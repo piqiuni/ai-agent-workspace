@@ -28,6 +28,10 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
   const [path, setPath] = useState('');
   const [newKind, setNewKind] = useState<Kind>('file');
   const [existingId, setExistingId] = useState('');
+  const [taskRef, setTaskRef] = useState('');
+  const [runId, setRunId] = useState('');
+  const [criterionRef, setCriterionRef] = useState('');
+  const [targetTask, setTargetTask] = useState(false);
   const selected = rows.find(row => row.versionId === selectedId);
   const siblings = rows.filter(row => row.artifactId === selected?.artifactId && row.versionId !== selectedId);
   const filtered = useMemo(() => rows.filter(row => (!kind || row.kind === kind) &&
@@ -62,20 +66,22 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
+  const reviewTarget = targetTask ? selected?.workItemRef : selected?.canonicalRef;
   const accept = selected?.acceptanceEvents.find(event => event.action === 'accept' &&
-    event.targetRef === selected.canonicalRef &&
+    event.targetRef === reviewTarget &&
     !selected.acceptanceEvents.some(other => other.action === 'revoke' && other.targetAcceptEventId === event.eventId));
   const review = () => selected && perform(() => artifactsApi.acceptance(projectId, {
-    operationId: crypto.randomUUID(), targetRef: selected.canonicalRef,
+    operationId: crypto.randomUUID(), targetRef: reviewTarget ?? selected.canonicalRef,
     artifactRef: selected.canonicalRef, versionRef: selected.versionRef,
     action: accept ? 'revoke' : 'accept', targetAcceptEventId: accept?.eventId,
     evidence: [{ artifactRef: selected.canonicalRef, versionRef: selected.versionRef,
-      digest: selected.digest, criterionRef: null }], note,
+      digest: selected.digest, criterionRef: criterionRef || null }], note,
   }));
   const register = (event: React.FormEvent) => {
     event.preventDefault();
     void perform(() => artifactsApi.register(projectId, {
       operationId: crypto.randomUUID(), title, kind: newKind, artifactId: existingId || undefined,
+      workItemRef: taskRef || undefined, runId: runId || undefined,
       source: newKind === 'external' ? { externalUrl: path } : { workspaceId: workspace, relativePath: path },
     }));
   };
@@ -99,7 +105,7 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
       <aside className="plan-artifacts__list" aria-label={t('pm.artifacts.title')}>
         {!filtered.length ? <p>{t('pm.artifacts.empty')}</p> : filtered.map(row =>
           <button type="button" key={row.versionId} aria-current={selectedId === row.versionId ? 'page' : undefined}
-            onClick={() => { setSelectedId(row.versionId); setCompareId(''); setNote(''); }}>
+            onClick={() => { setSelectedId(row.versionId); setCompareId(''); setNote(''); setTargetTask(false); setCriterionRef(''); }}>
             <FileText size={15} /><strong>{row.title}</strong>
             <span>{t(`pm.artifacts.${row.kind}`)} · {new Date(row.createdAt).toLocaleString()}</span>
             <span>{t(row.accepted ? 'pm.artifacts.accepted' : 'pm.artifacts.pending')}</span>
@@ -112,6 +118,11 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
             <dt>{t('pm.artifacts.bytes')}</dt><dd>{selected.bytes ?? '—'}</dd>
           </dl>
           <code>{'relativePath' in selected.source ? selected.source.relativePath : selected.source.externalUrl}</code>
+          {selected.workItemRef ? <label>{t('pm.artifacts.target')}<select value={targetTask ? 'task' : 'artifact'}
+            onChange={event => setTargetTask(event.target.value === 'task')}>
+            <option value="artifact">{t('pm.artifacts.identity')}</option>
+            <option value="task">{t('pm.artifacts.task')}</option>
+          </select></label> : null}
           <label>{t('pm.artifacts.compare')}<select value={compareId} onChange={event => setCompareId(event.target.value)}>
             <option value="">—</option>{siblings.map(row => <option key={row.versionId} value={row.versionId}>
               {new Date(row.createdAt).toLocaleString()} · {row.versionId}
@@ -121,8 +132,9 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
             <div>{content(preview)}</div>{compareId ? <div>{content(comparison)}</div> : null}
           </div>
           <label>{t('pm.artifacts.note')}<textarea value={note} onChange={event => setNote(event.target.value)} maxLength={4000} /></label>
+          <label>{t('pm.artifacts.criterion')}<input value={criterionRef} onChange={event => setCriterionRef(event.target.value)} /></label>
           <button type="button" className="button button--small" disabled={busy || !preview ||
-            (!accept && preview.availability !== 'available')} onClick={() => void review()}>
+            (!accept && preview.availability !== 'available' && !('externalUrl' in selected.source))} onClick={() => void review()}>
             {accept ? <Undo2 size={14} /> : <Check size={14} />}
             {t(accept ? 'pm.artifacts.revoke' : 'pm.artifacts.accept')}
           </button>
@@ -142,6 +154,8 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
       </select></label>
       {newKind !== 'external' ? <label>{t('pm.artifacts.workspace')}<input required value={workspace} onChange={event => setWorkspace(event.target.value)} /></label> : null}
       <label>{t('pm.artifacts.path')}<input required value={path} onChange={event => setPath(event.target.value)} /></label>
+      <label>{t('pm.artifacts.task')}<input value={taskRef} onChange={event => setTaskRef(event.target.value)} /></label>
+      <label>{t('pm.artifacts.run')}<input value={runId} onChange={event => setRunId(event.target.value)} /></label>
       <button type="submit" className="button button--small" disabled={busy || !projectId}><Plus size={14} />{t('pm.artifacts.register')}</button>
     </form>
   </section>;

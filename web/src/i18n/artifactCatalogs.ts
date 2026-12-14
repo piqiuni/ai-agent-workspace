@@ -16,6 +16,8 @@ export const artifactEn = {
   'pm.artifacts.media': 'Media', 'pm.artifacts.external': 'External link',
   'pm.artifacts.refresh': 'Refresh', 'pm.artifacts.bytes': 'Bytes',
   'pm.artifacts.new': 'New artifact', 'pm.artifacts.identity': 'Artifact',
+  'pm.artifacts.task': 'Task reference', 'pm.artifacts.run': 'Run ID',
+  'pm.artifacts.criterion': 'Acceptance criterion reference', 'pm.artifacts.target': 'Review target',
 } as const;
 export const artifactZh = {
   'pm.artifacts.title': '成果', 'pm.artifacts.empty': '暂无成果',
@@ -33,6 +35,8 @@ export const artifactZh = {
   'pm.artifacts.media': '媒体', 'pm.artifacts.external': '外部链接',
   'pm.artifacts.refresh': '刷新', 'pm.artifacts.bytes': '字节',
   'pm.artifacts.new': '新成果', 'pm.artifacts.identity': '成果',
+  'pm.artifacts.task': '任务引用', 'pm.artifacts.run': 'Run ID',
+  'pm.artifacts.criterion': '验收标准引用', 'pm.artifacts.target': '验收对象',
 } as const;
 const checkedEnglish: Record<keyof typeof artifactZh, string> = artifactEn;
 registerCatalogMessages('en-US', checkedEnglish);

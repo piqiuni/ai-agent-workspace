@@ -101,7 +101,9 @@ export function appendArtifactAcceptance(
   }
   const normalized = { operationId: input.operationId, targetRef: input.targetRef,
     artifactRef: input.artifactRef, versionRef: input.versionRef, action: input.action,
-    targetAcceptEventId: input.targetAcceptEventId ?? null, evidence: input.evidence, note: input.note ?? null };
+    targetAcceptEventId: input.targetAcceptEventId ?? null,
+    evidence: input.evidence.map(({ artifactRef, versionRef, digest, criterionRef }) =>
+      ({ artifactRef, versionRef, digest, criterionRef })), note: input.note ?? null };
   const digest = crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
   const ownTransaction = !database.isTransaction;
   if (ownTransaction) database.exec("BEGIN IMMEDIATE");

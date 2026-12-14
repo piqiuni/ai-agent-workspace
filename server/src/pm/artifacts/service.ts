@@ -144,6 +144,9 @@ export function artifactPreview(userId: string, projectId: string, versionId: st
 export async function recordArtifactAcceptance(userId: string, projectId: string, input: ArtifactAcceptanceInput) {
   authorize(userId, projectId);
   if (!input || !Array.isArray(input.evidence)) throw new McpSkillsError("Evidence required", 400, "validation_failed");
+  if (listArtifactAcceptance(db, userId, projectId).some(event => event.operationId === input.operationId)) {
+    return appendArtifactAcceptance(db, userId, projectId, input, { assertVersion: () => {} });
+  }
   const target = requireCanonicalReference(projectId, input.targetRef);
   if (input.action === "accept") {
     if (!input.evidence.length) throw new McpSkillsError("Acceptance evidence required", 400, "validation_failed");
@@ -158,12 +161,14 @@ export async function recordArtifactAcceptance(userId: string, projectId: string
     if (!version || version.canonicalRef !== artifactRef || version.versionRef !== versionRef) {
       throw new McpSkillsError("Artifact version not found", 404, "not_found");
     }
+    for (const evidence of input.evidence.filter(entry => entry?.versionRef === versionRef)) {
+      if (evidence.digest !== version.digest) throw new McpSkillsError("Evidence digest mismatch", 409, "artifact_changed");
+    }
+    if (input.action === "accept" && "workspaceId" in version.source &&
+      artifactPreview(userId, projectId, version.versionId).availability !== "available") {
+      throw new McpSkillsError("Artifact source changed or is unavailable for review", 409, "artifact_changed");
+    }
     return version;
   };
-  for (const evidence of input.evidence) {
-    if (!evidence || typeof evidence !== "object") throw new McpSkillsError("Invalid evidence", 400, "validation_failed");
-    const version = assertVersion(evidence.artifactRef, evidence.versionRef);
-    if (evidence.digest !== version.digest) throw new McpSkillsError("Evidence digest mismatch", 409, "artifact_changed");
-  }
   return appendArtifactAcceptance(db, userId, projectId, input, { assertVersion });
 }

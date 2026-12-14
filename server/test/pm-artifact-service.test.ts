@@ -5,6 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import express from "express";
 import test, { after } from "node:test";
+import { listenOnEphemeralPort } from "./ephemeral-port.ts";
 import type { RegisterArtifactInput } from "../src/pm/artifacts/service.js";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-artifact-"));
 process.env.CODEX_HUB_DATA = path.join(root, "data");
@@ -97,6 +98,35 @@ test("source and provenance reject escaping, foreign workspaces and fabricated R
   assert.throws(() => service.artifactPreview(other.id, f.id, version.versionId));
 });
 
+test("artifact Run provenance is copied only from the stored same-project Run and never completes the task", async () => {
+  const f = fixture("run-source");
+  const bindings = await import("../src/db/pmBindings.js");
+  const coupling = await import("../src/pm/workspaceCoupling.js");
+  const history = await import("../src/pm/runHistory.js");
+  const runs = await import("../src/db/pmRuns.js");
+  bindings.setProjectDefinitionWorkspace(f.id, f.id, f.workspaceId);
+  const adapter = coupling.createAdapterForContext(coupling.resolveProjectPmContext(f.id, f.id));
+  const task = await adapter.createItem({ title: "Keep task ready", status: "ready" });
+  const prepared = history.prepareStartRun(f.id, history.workItemIdentity(f.id, f.id, task.ref), {
+    operationId: "run-source", role: "primary", workspaceId: f.workspaceId,
+    hostId: `h-${f.id}`, provider: "codex",
+  }, { mode: "primary" });
+  runs.appendPmRunEvent(f.id, f.id, prepared.run.id, {
+    sourceEventId: "known-session", kind: "session", state: "running", at: prepared.run.createdAt + 1,
+    source: "fixture", patch: { sessionId: "stored-session" },
+  });
+  const version = await service.registerArtifact(f.id, f.id, { ...f.input, runId: prepared.run.id });
+  assert.equal(version.workItemRef, prepared.run.canonicalRef);
+  assert.deepEqual(version.session, { hostId: `h-${f.id}`, provider: "codex", sessionId: "stored-session" });
+  await service.recordArtifactAcceptance(f.id, f.id, {
+    operationId: "review-run-result", action: "accept", targetRef: version.canonicalRef,
+    artifactRef: version.canonicalRef, versionRef: version.versionRef,
+    evidence: [{ artifactRef: version.canonicalRef, versionRef: version.versionRef, digest: version.digest, criterionRef: null }],
+  });
+  assert.equal((await adapter.getItem(task.ref))!.status, "ready");
+  assert.equal(runs.getPmRun(f.id, f.id, prepared.run.id)!.state, "running");
+});
+
 test("explicit human accept and revoke retain immutable evidence, ignore forged actor and never follow task status", async () => {
   const f = fixture("human");
   const version = await service.registerArtifact(f.id, f.id, f.input);
@@ -117,6 +147,52 @@ test("explicit human accept and revoke retain immutable evidence, ignore forged 
     evidence: [{ ...input.evidence[0]!, digest: "sha256:wrong" }] }));
 });
 
+test("workspace remapping and symlinked paths cannot serve bytes under an earlier source identity", async () => {
+  const f = fixture("remapping"), other = fixture("remapping-other");
+  const version = await service.registerArtifact(f.id, f.id, f.input);
+  fs.symlinkSync(other.repo, path.join(f.repo, "linked"), process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(service.registerArtifact(f.id, f.id, {
+    ...f.input, operationId: "linked", source: { workspaceId: f.workspaceId, relativePath: "linked/report.md" },
+  }));
+  db.savePathMapping({ userId: f.id, hostId: `h-${f.id}`, workspaceId: f.workspaceId,
+    localRoot: other.repo, hostRoot: other.repo, state: "verified",
+    platform: process.platform === "win32" ? "win32" : "posix", caseSensitivity: "sensitive",
+    homePath: os.homedir(), verifiedAt: Date.now(), error: null, errorCode: null });
+  const preview = service.artifactPreview(f.id, f.id, version.versionId);
+  assert.equal(preview.availability, "unverified");
+  assert.equal(preview.text, null);
+  assert.equal(service.listProjectArtifacts(f.id, f.id).versions.length, 1);
+  await assert.rejects(service.recordArtifactAcceptance(f.id, f.id, {
+    operationId: "remapped-accept", action: "accept", targetRef: version.canonicalRef,
+    artifactRef: version.canonicalRef, versionRef: version.versionRef,
+    evidence: [{ artifactRef: version.canonicalRef, versionRef: version.versionRef,
+      digest: version.digest, criterionRef: null }],
+  }), (error: unknown) => (error as { status: number }).status === 409);
+  assert.equal(service.listProjectArtifacts(f.id, f.id).versions[0]!.acceptanceEvents.length, 0);
+});
+
+test("new local acceptance checks current bytes while receipts and revocations survive changed and deleted sources", async () => {
+  const f = fixture("accept-cas");
+  const version = await service.registerArtifact(f.id, f.id, f.input);
+  const request = { operationId: "accepted-before-change", targetRef: version.canonicalRef,
+    artifactRef: version.canonicalRef, versionRef: version.versionRef, action: "accept" as const,
+    evidence: [{ artifactRef: version.canonicalRef, versionRef: version.versionRef,
+      digest: version.digest, criterionRef: null }] };
+  const accepted = await service.recordArtifactAcceptance(f.id, f.id, request);
+  fs.writeFileSync(path.join(f.repo, "report.md"), "Changed after human review");
+  await assert.rejects(service.recordArtifactAcceptance(f.id, f.id, { ...request, operationId: "stale" }),
+    (error: unknown) => (error as { status: number }).status === 409);
+  assert.equal(service.listProjectArtifacts(f.id, f.id).versions[0]!.acceptanceEvents.length, 1);
+  assert.deepEqual(await service.recordArtifactAcceptance(f.id, f.id, request), accepted);
+  fs.unlinkSync(path.join(f.repo, "report.md"));
+  await assert.rejects(service.recordArtifactAcceptance(f.id, f.id, { ...request, operationId: "missing" }),
+    (error: unknown) => (error as { status: number }).status === 409);
+  await service.recordArtifactAcceptance(f.id, f.id, { ...request, operationId: "revoke-after-delete",
+    action: "revoke", targetAcceptEventId: accepted.eventId });
+  assert.equal(service.listProjectArtifacts(f.id, f.id).versions[0]!.accepted, false);
+  assert.equal(service.listProjectArtifacts(f.id, f.id).versions[0]!.acceptanceEvents.length, 2);
+});
+
 test("artifact HTTP router authenticates before accessing project data and returns structured metadata", async () => {
   const f = fixture("http");
   const app = express(); app.use(express.json());
@@ -126,10 +202,8 @@ test("artifact HTTP router authenticates before accessing project data and retur
     }; next();
   });
   app.use("/projects/:id/pm", createPmArtifactsRouter());
-  const server = http.createServer(app);
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address(); assert.ok(address && typeof address === "object");
-  const url = `http://127.0.0.1:${address.port}/projects/${f.id}/pm/artifacts`;
+  const { server, url: baseUrl } = await listenOnEphemeralPort(() => http.createServer(app));
+  const url = `${baseUrl}/projects/${f.id}/pm/artifacts`;
   try {
     assert.equal((await fetch(url)).status, 401);
     const headers = { cookie: `ch_session=${auth.createSessionToken(f.id)}`, "content-type": "application/json" };
