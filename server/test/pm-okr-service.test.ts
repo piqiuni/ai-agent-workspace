@@ -91,3 +91,25 @@ test("custom path append is fenced, revision protected, idempotent and preserves
   assert.throws(() => service.appendProjectOkrEvidence(f.userId, f.projectId, input), { code: "okr_scan_incomplete" });
   assert.equal(fs.readFileSync(absolute, "utf8"), original);
 });
+
+test("invalid sibling KR diagnostics reject evidence without changing file bytes or mtime", () => {
+  const f = setup("invalid", true);
+  const relative = "planning/outcomes/q1.md";
+  const absolute = path.join(f.repo, relative);
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  for (const invalid of ["- current: NaN\n", "- baseline: 1\n- target: 1\n- current: 1\n",
+    "- baseline: 0\n- target: 1\n- current: 1\n- unit: count\n- currentUnit: ms\n"]) {
+    const content = "# 2027 Q1 OKR\n## O-01 Objective\n### KR-GOOD Result\n- baseline: 0\n- target: 1\n- current: null\n### KR-BAD Invalid\n" + invalid;
+    fs.writeFileSync(absolute, content);
+    const stat = fs.statSync(absolute);
+    const read = service.getProjectOkr(f.userId, f.projectId);
+    assert.ok(read.diagnostics.some((diagnostic) => diagnostic.includes("KR-BAD:")));
+    assert.throws(() => service.appendProjectOkrEvidence(f.userId, f.projectId, {
+      path: relative, expectedDigest: read.documents[0]!.digest,
+      event: { projectId: f.projectId, cycle: "2027-Q1", krId: "KR-GOOD", eventId: "one",
+        timestamp: "2027-01-01T00:00:00Z", source: "eval/1", action: "measurement", value: 1 },
+    }), { code: "okr_identity_mismatch" });
+    assert.equal(fs.readFileSync(absolute, "utf8"), content);
+    assert.equal(fs.statSync(absolute).mtimeMs, stat.mtimeMs);
+  }
+});

@@ -118,6 +118,9 @@ export function parseOkrDocument(input: { projectId: string; relativePath: strin
     item.measurement = item.diagnostics.length
       ? { state: "invalid", ratio: null, percentage: null, diagnostics: [...item.diagnostics] }
       : calculateMetric(item);
+    if (item.measurement.state === "invalid") {
+      document.diagnostics.push(...item.measurement.diagnostics.map((diagnostic) => `${item.krId}:${diagnostic}`));
+    }
   }
   return document;
 }
