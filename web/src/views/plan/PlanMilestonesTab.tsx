@@ -20,9 +20,11 @@ export interface PlanMilestonesTabProps {
 
 export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, onSettings }: PlanMilestonesTabProps) {
   const { t } = useT();
-  const [view, setView] = useState(initialData ?? null);
+  const [storedView, setView] = useState(initialData ?? null);
+  const view = storedView?.projectId === projectId ? storedView : null;
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<{ unavailable: boolean; message: string } | null>(null);
+  const [storedFailure, setFailure] = useState<{ projectId: string; mode: string; unavailable: boolean; message: string } | null>(null);
+  const failure = storedFailure?.projectId === projectId && storedFailure.mode === mode ? storedFailure : null;
   const generation = useRef(0);
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -34,6 +36,7 @@ export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, 
       if (current === generation.current) setView(result);
     } catch (error) {
       if (current === generation.current) setFailure({
+        projectId, mode,
         unavailable: error instanceof ApiError && error.status === 409,
         message: error instanceof Error ? error.message : t('pm.error.load'),
       });
@@ -42,7 +45,10 @@ export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, 
     }
   }, [projectId, mode, t]);
   useEffect(() => {
-    if (initialData?.projectId === projectId) { setView(initialData); return; }
+    if (initialData?.projectId === projectId) {
+      generation.current++; setFailure(null); setLoading(false); setView(initialData);
+      return () => { generation.current++; };
+    }
     void load();
     return () => { generation.current++; };
   }, [projectId, initialData, load]);
@@ -94,7 +100,7 @@ export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, 
               <ul>{node.acceptance.map((entry, i) => <li key={i}>
                 {entry.checked ? <CheckCircle2 size={13} aria-hidden="true" /> : <span aria-hidden="true">[ ]</span>}
                 <span>{entry.checked ? '[x] ' : '[ ] '}{entry.text}</span></li>)}</ul></div> : null}
-            <ul className="pm-milestones__items">{node.items.map(item => <li key={item.ref}>
+            <ul className="pm-milestones__items">{node.items.map(item => <li key={JSON.stringify([projectId, 'work-item', 'markdown', item.ref])}>
               <button className="button button--small button--ghost" onClick={() => onSelectItem?.(item)}>
                 {item.ref}: {item.title}</button><span>{item.status}</span>
             </li>)}</ul>
@@ -103,7 +109,7 @@ export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, 
           </article>)}
           {view.unscheduled.length ? <section className="pm-milestones__node">
             <h4>{t('pm.milestones.unscheduled')} ({view.unscheduled.length})</h4>
-            <ul>{view.unscheduled.map(item => <li key={item.ref}><button className="button button--small button--ghost"
+            <ul>{view.unscheduled.map(item => <li key={JSON.stringify([projectId, 'work-item', 'markdown', item.ref])}><button className="button button--small button--ghost"
               onClick={() => onSelectItem?.(item)}>{item.ref}: {item.title}</button></li>)}</ul>
           </section> : null}
         </> : null}

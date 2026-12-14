@@ -37,6 +37,12 @@ test('configured empty planning keeps source diagnostics visible and catalogs ha
   }
 });
 
+test('first render cannot expose a previous project fixture before effects clear it', () => {
+  const html = renderToStaticMarkup(React.createElement(PlanMilestonesTab,
+    { projectId: 'p2', mode: 'markdown', initialData: fixture }));
+  assert.doesNotMatch(html, /missing_document|docs\/roadmap.md/);
+});
+
 test('client encodes project/timezone and preserves unavailable as an error', async () => {
   let requested = '';
   configureHubClient(createHubClient({ fetcher: async (input) => {
