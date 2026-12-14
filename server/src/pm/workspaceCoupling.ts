@@ -175,19 +175,9 @@ export function createAdapterForContext(
     );
   }
 
-  if (
-    ctx.definition &&
-    !ctx.definition.definition.documentPaths.issues.replace(/\\/g, "/").endsWith("/issues")
-  ) {
-    throw new McpSkillsError(
-      "The legacy Markdown adapter requires a v2 issues directory ending in /issues; exact-path indexing belongs to #252",
-      400,
-      "validation_failed",
-    );
-  }
-
   return new MarkdownTrackerAdapter(ctx.localRoot, {
     mdRoot: ctx.config.mdRoot,
+    issuesPath: ctx.definition?.definition.documentPaths.issues,
     roadmapPath: ctx.config.roadmapPath,
   });
 }
