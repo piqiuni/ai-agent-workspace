@@ -1,8 +1,8 @@
 # Sovrel 声明式插件开发者指南
 
-Sovrel 插件采用 **100% 声明式 JSON 清单**（`sovrel-plugin-v1` / `sovrel-plugin-v2`）：无需打包脚本、不执行任何插件代码、不联网拉取第三方代码，即可安全扩展提示词模板、编排预设、只读态势状态卡、说明面板与受控 HTTPS 外链。
+Sovrel 插件采用 **100% 声明式 JSON 清单**（`sovrel-plugin-v1` / `sovrel-plugin-v2` / `sovrel-plugin-v3`）：无需打包脚本、不执行任何插件代码、不联网拉取第三方代码，即可安全扩展提示词模板、编排预设、只读态势状态卡、说明面板、受控 HTTPS 外链，以及项目页、任务字段、成果类型和项目快捷操作。
 
-完整的架构决策、HTTP 契约与安全不变量请参阅 [ADR 0025](adr/0025-local-plugin-manifest-and-collab-channel-boundary.md) 与 [ADR 0027](adr/0027-plugin-ecosystem-v2-contributions-and-local-lifecycle.md)。
+完整的架构决策、HTTP 契约与安全不变量请参阅 [ADR 0025](adr/0025-local-plugin-manifest-and-collab-channel-boundary.md)、[ADR 0027](adr/0027-plugin-ecosystem-v2-contributions-and-local-lifecycle.md) 与 [ADR 0031](adr/0031-project-plugin-extension-points-and-grants.md)。
 
 ---
 
@@ -24,11 +24,21 @@ ${CODEX_HUB_DATA}/plugins/<plugin-id>/plugin.json
 2. **手动落盘安装**：在 `${CODEX_HUB_DATA}/plugins/<plugin-id>/` 下放入经 CLI 校验通过的 `plugin.json`，随后在 ④ Extensions 中点击刷新即可发现。
 
 > [!TIP]
-> 每个用户的插件**启用 / 禁用**状态仅保存在本机前端存储（`sovrel.prefs.plugins.enabled.v1.<userId>`），停用后不会删除磁盘上的 `plugin.json`。
+> 每个用户的插件**全局启用 / 禁用**状态仅保存在本机前端存储（`sovrel.prefs.plugins.enabled.v1.<userId>`），停用后不会删除磁盘上的 `plugin.json`。全局启用不等于项目授权：项目扩展点还必须拥有当前不透明 `projectId` 对应的 active `PluginGrant`。
 
 ---
 
-## 2. 完整 `sovrel-plugin-v2` 清单示例
+## 2. 清单版本与完整 `sovrel-plugin-v2` 示例
+
+版本兼容矩阵：
+
+| 清单版本 | 加载规则 | 项目扩展点 |
+| --- | --- | --- |
+| `sovrel-plugin-v1` | 原样兼容；字段语义不变 | 不支持；归一化为空数组 |
+| `sovrel-plugin-v2` | 原样兼容；7 项 v1/v2 能力语义不变 | 不支持；归一化为空数组 |
+| `sovrel-plugin-v3` | 新增项目扩展点、权限和版本协商 | 支持 |
+
+旧清单无需迁移。v1/v2 清单如果声明 `requires`、`permissions`、`projectPages`、`taskFields`、`artifactTypes`、`projectQuickActions` 或任一 v3 能力，整个清单会以 `v3_feature_requires_v3_schema` 拒绝。不存在 v3 到 v2 的静默降级。
 
 以下示例覆盖了全部 7 项声明式能力，可直接保存为 `plugin.json` 并通过 `npm run plugin:validate` 校验：
 
@@ -116,6 +126,74 @@ ${CODEX_HUB_DATA}/plugins/<plugin-id>/plugin.json
 }
 ```
 
+### 2.1 最小 `sovrel-plugin-v3` 项目插件示例
+
+该清单只使用项目扩展点；`id` 同时是稳定 namespace。
+
+```json
+{
+  "schemaVersion": "sovrel-plugin-v3",
+  "id": "project-quality",
+  "version": "1.0.0",
+  "displayName": "Project Quality",
+  "description": "Declarative project page, task field, artifact type, and navigation action.",
+  "entrySlot": "extensions",
+  "requires": {
+    "minHostApiVersion": "1.0.0",
+    "contracts": {
+      "project-management": 2,
+      "plugin-contributions": 3
+    }
+  },
+  "capabilities": [
+    "project-pages",
+    "task-fields",
+    "artifact-types",
+    "project-quick-actions"
+  ],
+  "permissions": [
+    "project.page.read",
+    "project.task-field.declare",
+    "project.artifact-type.declare",
+    "project.quick-action.invoke"
+  ],
+  "projectPages": [
+    {
+      "id": "quality-overview",
+      "title": "Quality Overview",
+      "description": "Read-only quality evidence summary.",
+      "slot": "project-overview"
+    }
+  ],
+  "taskFields": [
+    {
+      "id": "risk-level",
+      "label": "Risk level",
+      "description": "Project-owned risk classification.",
+      "valueType": "enum",
+      "enumOptions": ["low", "medium", "high"]
+    }
+  ],
+  "artifactTypes": [
+    {
+      "id": "test-report",
+      "title": "Test report",
+      "description": "Retained test report artifact.",
+      "acceptedLocatorKinds": ["file", "report"]
+    }
+  ],
+  "projectQuickActions": [
+    {
+      "id": "open-quality-tasks",
+      "label": "Open quality tasks",
+      "action": "open-project-tasks"
+    }
+  ]
+}
+```
+
+贡献身份统一为 `plugin:<plugin-id>/<kind>/<contribution-id>`，例如 `plugin:project-quality/task-field/risk-level`。同名贡献在不同 namespace 下仍是不同身份；重复 namespace 等同重复插件 `id`，必须全部拒绝。
+
 ---
 
 ## 3. 字段与约束速查表
@@ -124,13 +202,13 @@ ${CODEX_HUB_DATA}/plugins/<plugin-id>/plugin.json
 
 | 字段 | 必填 | 版本 | 类型与约束 |
 | --- | --- | --- | --- |
-| `schemaVersion` | 是 | v1 / v2 | `"sovrel-plugin-v1"` 或 `"sovrel-plugin-v2"` |
-| `id` | 是 | v1 / v2 | 正则 `^[a-z0-9][a-z0-9-_]{1,47}$`；不可使用保留字 `sessions` / `orchestrate` / `nodes` / `extensions`；跨目录不可重复 |
-| `version` | 是 | v1 / v2 | 合法 semver 字符串（如 `1.0.0`），最长 `32` 字符 |
-| `displayName` | 是 | v1 / v2 | 非空字符串，最长 `64` 字符 |
-| `description` | 是 | v1 / v2 | 字符串，最长 `240` 字符 |
-| `entrySlot` | 是 | v1 / v2 | `"extensions"` 或 `"collab"` |
-| `capabilities` | 是 | v1 / v2 | 非空去重数组；v1 仅允许前 3 项，v2 允许全部 7 项 |
+| `schemaVersion` | 是 | v1 / v2 / v3 | `"sovrel-plugin-v1"`、`"sovrel-plugin-v2"` 或 `"sovrel-plugin-v3"` |
+| `id` | 是 | v1 / v2 / v3 | 正则 `^[a-z0-9][a-z0-9-_]{1,47}$`；同时是稳定 namespace；不可使用保留字 `sessions` / `orchestrate` / `nodes` / `extensions`；跨目录不可重复 |
+| `version` | 是 | v1 / v2 / v3 | 合法 semver 字符串（如 `1.0.0`），最长 `32` 字符 |
+| `displayName` | 是 | v1 / v2 / v3 | 非空字符串，最长 `64` 字符 |
+| `description` | 是 | v1 / v2 / v3 | 字符串，最长 `240` 字符 |
+| `entrySlot` | 是 | v1 / v2 / v3 | `"extensions"` 或 `"collab"` |
+| `capabilities` | 是 | v1 / v2 / v3 | 非空去重数组；v1 仅允许前 3 项，v2 允许 7 项基础能力，v3 额外允许 4 项项目能力 |
 
 ### 3.2 能力与贡献点字段约束
 
@@ -146,6 +224,112 @@ ${CODEX_HUB_DATA}/plugins/<plugin-id>/plugin.json
 
 > [!NOTE]
 > 所有文本字段均拒绝 C0/C1 控制字符（多行 `prompt` 与 `instructions` 允许 `\n`/`\t`），且在输出时经过脱敏防火墙过滤。
+
+### 3.3 `sovrel-plugin-v3` 项目扩展点
+
+| 能力 | 对应字段 | 数量 / 取值范围 | 最低权限 |
+| --- | --- | --- | --- |
+| `project-pages` | `projectPages` | `1..8`；`slot`: `project-overview` / `task-detail` / `artifact-detail` | `project.page.read` |
+| `task-fields` | `taskFields` | `1..16`；`valueType`: `text` / `number` / `date` / `boolean` / `enum`；枚举 `1..16` 个唯一选项 | `project.task-field.declare` |
+| `artifact-types` | `artifactTypes` | `1..12`；`acceptedLocatorKinds`: `file` / `url` / `diff` / `report` / `note` | `project.artifact-type.declare` |
+| `project-quick-actions` | `projectQuickActions` | `1..8`；只允许固定项目导航枚举 | `project.quick-action.invoke` |
+
+`permissions` 必须恰好覆盖已声明项目能力的最小权限集合。能力缺少权限时拒绝为 `missing_permission`；权限没有对应能力时拒绝为 `invalid_permissions`；未知权限为 `unknown_permission`。不存在 `project.write` 或任意脚本/路由/网络权限。
+
+项目快捷操作仅允许：
+
+```text
+open-project-overview | open-project-tasks | open-project-roadmap |
+open-project-okr | open-project-artifacts | open-project-settings
+```
+
+这些动作只做已认证界面导航，不自动发送、dispatch、审批、merge 或联网。
+
+### 3.4 全局启用、项目授权与最小权限
+
+| 事实 | 所有者 | 作用域 | 效果 |
+| --- | --- | --- | --- |
+| 全局启用 | 本机用户偏好 | 整个安装 | 关闭后任何项目都不展示该插件贡献 |
+| 项目授权 | Hub `PluginGrant` | 单个 opaque `projectId` | active grant 仅授权它列出的权限子集 |
+| 兼容性 | Host/contract 协商 | 整个 Host | 不兼容时不加载项目贡献，且不重写清单 |
+
+二者不是同一个布尔值。仅全局启用会得到 `project_grant_missing`；仅有 grant 但全局关闭会得到 `globally_disabled`。同一 Project、插件和 namespace 出现多个 active grant 时 fail closed 为 `project_grant_conflict`，不会合并权限。
+
+grant 的 `projectId` 是 ADR 0030 的不透明 Project UUID，不能使用项目名、目录、仓库 slug 或 Issue 编号代替。插件贡献可用还必须同时满足：清单兼容、全局启用、唯一 active grant、grant 包含贡献所需全部权限。
+
+### 3.5 版本协商
+
+`sovrel-plugin-v3` 的 `requires` 字段：
+
+```json
+{
+  "minHostApiVersion": "1.0.0",
+  "contracts": {
+    "project-management": 2,
+    "plugin-contributions": 3
+  }
+}
+```
+
+| 条件 | 结果 |
+| --- | --- |
+| v1/v2 清单没有 `requires` | 兼容，安全回退 |
+| 要求的 `minHostApiVersion` 不高于 Host | 兼容 |
+| 要求更高的 Host API | `host_version_incompatible` |
+| 未知 contract | `unknown_contract` |
+| contract 版本与 Host 支持版本不同 | `contract_version_incompatible` |
+| `requires` 缺失、畸形或 semver 非法 | `invalid_requires` / `host_version_incompatible` |
+
+Host API 版本是插件宿主契约版本，不是安装包版本号。清单不能携带 semver 范围表达式、依赖解析器或任意执行逻辑。不兼容 v3 不会部分启用，也不会自动降级到 v2。
+
+### 3.6 撤销、禁用与卸载
+
+| 操作 | 立即行为 | 数据规则 | 源文件规则 |
+| --- | --- | --- | --- |
+| 全局禁用 | 所有项目立即隐藏贡献 | 项目字段、成果和 grant 记录保留 | 不重写 |
+| 撤销项目授权 | 立即返回 `project_grant_revoked` | grant 保留 `status: "revoked"`、时间和 revision；项目数据保留 | 不重写 |
+| 重新授权 | 必须显式创建新的 active grant | 既有数据仍可读 | 不重写 |
+| 卸载插件 | 仅移除受控插件包；贡献暂不可用 | 原始项目字段、成果引用和内容仍可读 | 不重写 |
+
+撤销和卸载不会删除 Markdown 源文件、GitHub Issues、项目元数据、Run 历史或成果内容，也不会自动重写 `.sovrel/project.yaml` / `.sovrel/issues/*.md`。相同 namespace 重装后可重新接续既有贡献身份。
+
+### 3.7 机器可读错误码
+
+| 错误码 | 含义 |
+| --- | --- |
+| `v3_feature_requires_v3_schema` | v1/v2 使用了 v3 字段或能力 |
+| `invalid_requires` | `requires` 缺失或不是对象 |
+| `host_version_incompatible` | Host API 版本不足或版本格式非法 |
+| `unknown_contract` | contract ID 未知 |
+| `contract_version_incompatible` | contract 版本不匹配 |
+| `unknown_permission` | 权限不在 v3 白名单 |
+| `missing_permission` | 项目能力缺少最低权限 |
+| `invalid_permissions` | 权限重复、冗余或格式非法 |
+| `invalid_project_pages` | 项目页数量、槽位或字段非法 |
+| `invalid_task_fields` | 任务字段数量、类型、枚举或 id 非法 |
+| `invalid_artifact_types` | 成果类型数量、定位器或字段非法 |
+| `invalid_project_quick_actions` | 快捷操作数量、动作或字段非法 |
+| `duplicate_namespace` | 两个安装声明同一 namespace |
+| `duplicate_contribution_id` | 两个清单声明同一完整贡献身份 |
+| `project_grant_missing` | 当前项目没有 grant |
+| `project_grant_revoked` | 当前项目 grant 已撤销 |
+| `project_grant_conflict` | 当前项目存在多个 active grant |
+| `permission_denied` | active grant 缺少所需权限 |
+| `globally_disabled` | 全局启用偏好为关闭 |
+| `incompatible` | Host/contract 协商失败 |
+
+### 3.8 MCP、Skills、事件与独立服务边界
+
+| 表面 | 插件清单边界 |
+| --- | --- |
+| MCP | 不能声明 MCP server、tool、连接、token 或执行能力；继续使用既有认证 MCP 配置与审批路径 |
+| Skills | 不能安装、导入或调用 Skill；Skill 继续作为带来源审查的 Agent/仓库资产 |
+| 事件 | 不能通过清单订阅 Gateway 事件、Webhook 或 SSE；事件消费走既有认证事件系统 |
+| 独立服务 | 不能注册路由、反向代理、Host、服务映射或轮询器；服务访问继续受既有认证/路径边界约束 |
+| 代码 | 禁止 `eval`、`new Function`、动态 import、`require`、`child_process`、Web Worker、WASM 或任意脚本 |
+| 网络 | 默认禁止联网；仅保留既有 v1/v2 安全 HTTPS 外链展示，安装器从不下载清单 |
+
+插件清单不能借声明绕过 Gateway 登录、项目所有权、CSRF、`fsFence`、Provider capability、人工审批、Worker review/apply 或密钥/凭据边界。
 
 ---
 
@@ -191,6 +375,8 @@ npm run plugin:validate -- ./my-plugin/plugin.json --json
 
 所有端点均需登录态（`requireUser`）；写操作受全局 CSRF 保护（`remote-secure` 模式下须携带 `x-csrf-token` 与同源 `Origin`），且永不返回本机绝对路径：
 
+`GET /api/plugins` 的发现信封 `schemaVersion` 为 `"sovrel-plugin-v3"`，`supportedSchemas` 同时包含 v1/v2/v3；已安装的 v1/v2 清单仍原样返回。本工单没有新增项目授权 HTTP 写路由。
+
 | 端点 | 方法 | 用途 | 关键状态码 |
 | --- | --- | --- | --- |
 | `/api/plugins` | `GET` | 发现本地已安装插件、诊断信息与内置 `catalog` | `200`, `401` |
@@ -221,3 +407,9 @@ npm run plugin:validate -- ./my-plugin/plugin.json --json
 
 **Q6：已有的 `sovrel-plugin-v1` 插件需要立刻升级到 v2 吗？**
 不需要。Gateway 100% 向下兼容 `sovrel-plugin-v1`，原有清单无需任何修改即可继续运行；仅当需要使用 `prompt-templates`、`workflow-presets`、`status-widgets` 或 `links-group` 时，才需将 `schemaVersion` 升级为 `"sovrel-plugin-v2"`。
+
+**Q7：全局启用插件后，为什么项目扩展点仍不可见？**
+全局启用只决定该安装是否展示插件。项目扩展点还要求当前不透明 Project UUID 对应的唯一 active `PluginGrant`，并且 grant 权限覆盖目标贡献。缺少授权返回 `project_grant_missing`；撤销返回 `project_grant_revoked`。
+
+**Q8：插件清单可以声明 MCP、Skill、事件订阅或独立服务吗？**
+不可以。这些表面均保持独立的产品边界与认证流程。插件清单只能声明本指南中的安全扩展点；不能借声明绕过登录、CSRF、项目所有权、路径围栏、审批、Provider capability 或网络边界。
