@@ -1,5 +1,6 @@
 import { jsonBody, request } from './core';
 import type { ProviderId } from './types/contracts';
+import type { PmRunEvent, PmRunView } from './types/pmRuns';
 import type {
   OwnerFileConflict,
   PhaseSummary,
@@ -25,6 +26,10 @@ function pmBase(projectId: string): string {
 }
 
 export const pmApi = {
+  pmRun: (projectId: string, runId: string): Promise<{ run: PmRunView; events: PmRunEvent[] }> =>
+    request(`${pmBase(projectId)}/runs/${encodeURIComponent(runId)}`),
+  pmRuns: (projectId: string, ref?: string): Promise<{ runs: PmRunView[] }> =>
+    request(`${pmBase(projectId)}/runs${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`),
   pmOpenDocumentIndex: (projectId: string, lease: string): Promise<unknown> =>
     request(`${pmBase(projectId)}/documents/index?lease=${encodeURIComponent(lease)}`),
   pmCloseDocumentIndex: (projectId: string, lease: string): Promise<unknown> =>
@@ -92,8 +97,9 @@ export const pmApi = {
     projectId: string,
     ref: string,
     comment: string,
+    revision: Pick<WorkItemPatch, 'expectedDigest' | 'expectedUpdatedAt'> = {},
   ): Promise<{ item: WorkItem }> =>
-    request(`${pmBase(projectId)}/items/${encodeURIComponent(ref)}/comments`, jsonBody({ comment })),
+    request(`${pmBase(projectId)}/items/${encodeURIComponent(ref)}/comments`, jsonBody({ comment, ...revision })),
 
   pmWaveCheck: (
     projectId: string,

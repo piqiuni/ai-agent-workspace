@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   FileCode2,
@@ -25,8 +25,12 @@ import {
   formatDeliveryReceiptComment,
   type DeliveryReceiptDraft,
 } from './issueDraftParser';
+import { WorkItemEditor } from './WorkItemEditor';
+import { RunHistory } from './RunHistory';
+import { itemDraft, draftPatch, type WorkItemDraft } from './workItemEdit';
 
 export interface IssueDetailPaneProps {
+  userId?: string;
   projectId: string;
   workItemRef: string;
   initialItem?: WorkItem | null;
@@ -43,6 +47,8 @@ const STATUSES: readonly WorkItemStatus[] = [
   'review',
   'blocked',
   'done',
+  'inbox',
+  'cancelled',
 ];
 
 function errMsg(cause: unknown, fallback: string): string {
@@ -52,6 +58,7 @@ function errMsg(cause: unknown, fallback: string): string {
 }
 
 export function IssueDetailPane({
+  userId = '',
   projectId,
   workItemRef,
   initialItem = null,
@@ -67,6 +74,28 @@ export function IssueDetailPane({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [draft, setDraft] = useState<WorkItemDraft | null>(initialItem ? itemDraft(initialItem) : null);
+  const [base, setBase] = useState<WorkItem | null>(initialItem);
+  const [current, setCurrent] = useState<WorkItem | null>(null);
+  const [unknown, setUnknown] = useState(false);
+  const [discard, setDiscard] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const paneRef = useRef<HTMLElement>(null);
+  const writing = useRef(false);
+  const [tracker, setTracker] = useState('');
+  const draftKey = `pm-detail:${JSON.stringify([userId, projectId, tracker, workItemRef])}`;
+  const dirty = Boolean(draft && base && JSON.stringify(draft) !== JSON.stringify(itemDraft(base)));
+  const requestClose = () => {
+    if (saving || writing.current) return;
+    if (dirty || receiptDirty || unknown) setDiscard(true);
+    else onClose();
+  };
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    paneRef.current?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
 
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [receiptStatus, setReceiptStatus] = useState<DeliveryReceiptDraft['status']>('done');
@@ -74,35 +103,59 @@ export function IssueDetailPane({
   const [receiptBranch, setReceiptBranch] = useState('');
   const [receiptFilesRaw, setReceiptFilesRaw] = useState('');
   const [receiptSummary, setReceiptSummary] = useState('');
-
-  useEffect(() => {
-    setItem(initialItem);
-  }, [initialItem]);
+  const receiptDirty = Boolean(receiptSummary || receiptChecksRaw || receiptFilesRaw || receiptBranch || receiptStatus !== 'done');
+  const markPending = () => {
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ draft, base, unknown: true,
+        receipt: { status: receiptStatus, checks: receiptChecksRaw, branch: receiptBranch, files: receiptFilesRaw, summary: receiptSummary } }));
+    } catch { /* Keep the active in-memory draft when storage is unavailable. */ }
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') requestClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, dirty, receiptDirty, unknown, saving]);
 
   useEffect(() => {
     if (!projectId || !workItemRef) return;
     let active = true;
     if (!initialItem) setLoading(true);
     setError('');
-    void api
-      .getPmItem(projectId, workItemRef)
-      .then((res) => {
+    setLoadFailed(false);
+    void Promise.all([api.getPmItem(projectId, workItemRef), api.pmConfig(projectId)])
+      .then(([res, configuration]) => {
         if (!active) return;
         setItem(res.item);
+        setBase(res.item); setDraft(itemDraft(res.item));
+        const source = configuration.config.mode === 'markdown' ? 'markdown' : `github:${configuration.config.githubRepo}`;
+        setTracker(source);
+        try {
+          const saved = sessionStorage.getItem(`pm-detail:${JSON.stringify([userId, projectId, source, workItemRef])}`);
+          if (saved) {
+            const restored = JSON.parse(saved) as { draft?: WorkItemDraft; base?: WorkItem; unknown?: boolean;
+              receipt?: { status: DeliveryReceiptDraft['status']; checks: string; branch: string; files: string; summary: string } };
+            if (restored.draft && restored.base && restored.base.ref === workItemRef &&
+                Object.values(restored.draft).every(value => typeof value === 'string')) {
+              setDraft(restored.draft); setBase(restored.base); setUnknown(Boolean(restored.unknown));
+              if (restored.receipt) {
+                setReceiptStatus(restored.receipt.status); setReceiptChecksRaw(restored.receipt.checks);
+                setReceiptBranch(restored.receipt.branch); setReceiptFilesRaw(restored.receipt.files);
+                setReceiptSummary(restored.receipt.summary);
+                setReceiptOpen(Boolean(restored.receipt.summary || restored.receipt.checks || restored.receipt.files));
+              }
+              if (restored.base.contentDigest !== res.item.contentDigest ||
+                  restored.base.updatedAt !== res.item.updatedAt) setCurrent(res.item);
+            }
+          }
+        } catch { /* Storage may be unavailable; keep the in-memory draft. */ }
         setBindings(res.bindings);
-        const firstBranch = res.bindings.find((b) => Boolean(b.branch))?.branch;
-        if (firstBranch) setReceiptBranch((prev) => prev || firstBranch);
       })
       .catch((cause) => {
-        if (active && !initialItem) {
+        if (active) {
+          setLoadFailed(true);
           setError(errMsg(cause, t('pm.error.load')));
         }
       })
@@ -112,7 +165,46 @@ export function IssueDetailPane({
     return () => {
       active = false;
     };
-  }, [initialItem, projectId, t, workItemRef]);
+  }, [projectId, workItemRef]);
+
+  useEffect(() => {
+    if (loading || !tracker || !draft || !base) return;
+    try {
+      if (dirty || unknown || saving || receiptDirty) {
+        sessionStorage.setItem(draftKey, JSON.stringify({ draft, base, unknown: unknown || saving,
+          receipt: { status: receiptStatus, checks: receiptChecksRaw, branch: receiptBranch, files: receiptFilesRaw, summary: receiptSummary } }));
+      }
+      else sessionStorage.removeItem(draftKey);
+    } catch { /* Private browsing or quota limits must not discard the active draft. */ }
+  }, [draftKey, draft, base, dirty, unknown, loading, saving, receiptSummary, receiptChecksRaw, receiptFilesRaw, receiptStatus, receiptBranch]);
+
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (dirty || receiptDirty || unknown || saving) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [dirty, receiptDirty, unknown, saving]);
+
+  const acceptItem = (next: WorkItem) => {
+    setItem(next); setBase(next); setDraft(itemDraft(next)); setCurrent(null);
+    onUpdated?.(next);
+  };
+  const assertSource = async () => {
+    const { config } = await api.pmConfig(projectId);
+    const source = config.mode === 'markdown' ? 'markdown' : `github:${config.githubRepo}`;
+    if (!tracker || source !== tracker) {
+      setLoadFailed(true);
+      throw new Error(t('pm.edit.sourceChanged'));
+    }
+  };
+  const writeError = async (cause: unknown) => {
+    setError(errMsg(cause, t('pm.error.save')));
+    if (cause instanceof ApiError && cause.status === 409 && item) {
+      try { setCurrent((await api.getPmItem(projectId, item.ref)).item); }
+      catch (readError) { setError(errMsg(readError, t('pm.error.load'))); }
+    } else if (!(cause instanceof ApiError) || cause.status >= 500) setUnknown(true);
+  };
 
   const receiptPreview = useMemo(() => {
     const checks = receiptChecksRaw
@@ -134,58 +226,86 @@ export function IssueDetailPane({
   }, [receiptBranch, receiptChecksRaw, receiptFilesRaw, receiptStatus, receiptSummary]);
 
   const handleStatusChange = async (status: WorkItemStatus) => {
-    if (!item || saving) return;
+    if (!item || saving || unknown || loadFailed || writing.current) return;
+    writing.current = true;
+    markPending();
     setSaving(true);
     setError('');
     try {
-      const res = await api.updatePmItem(projectId, item.ref, { status });
-      setItem(res.item);
-      onUpdated?.(res.item);
+      await assertSource();
+      const res = await api.updatePmItem(projectId, item.ref, { status, expectedDigest: item.contentDigest, expectedUpdatedAt: item.updatedAt });
+      acceptItem(res.item);
     } catch (cause) {
-      setError(errMsg(cause, t('pm.error.save')));
+      await writeError(cause);
     } finally {
+      writing.current = false;
       setSaving(false);
     }
   };
 
   const handleToggleDod = async (index: number, checked: boolean) => {
-    if (!item || saving) return;
+    if (!item || saving || unknown || loadFailed || writing.current) return;
+    writing.current = true;
+    markPending();
     setSaving(true);
     setError('');
     try {
+      await assertSource();
       const res = await api.updatePmItem(projectId, item.ref, {
         dodIndex: index,
         dodChecked: checked,
+        expectedDigest: item.contentDigest, expectedUpdatedAt: item.updatedAt,
       });
-      setItem(res.item);
-      onUpdated?.(res.item);
+      acceptItem(res.item);
     } catch (cause) {
-      setError(errMsg(cause, t('pm.error.save')));
+      await writeError(cause);
     } finally {
+      writing.current = false;
       setSaving(false);
     }
   };
 
   const handleSubmitReceipt = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!item || !receiptPreview || saving) return;
+    if (!item || !item.contentDigest || !receiptPreview || saving || unknown || loadFailed || writing.current) return;
+    writing.current = true;
+    markPending();
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      const res = await api.appendPmComment(projectId, item.ref, receiptPreview);
-      setItem(res.item);
-      onUpdated?.(res.item);
+      await assertSource();
+      const res = await api.appendPmComment(projectId, item.ref, receiptPreview, {
+        expectedDigest: item.contentDigest, expectedUpdatedAt: item.updatedAt,
+      });
+      acceptItem(res.item);
       setReceiptSummary('');
       setReceiptChecksRaw('');
       setReceiptFilesRaw('');
       setNotice(t('pm.detail.receiptSaved'));
       setReceiptOpen(false);
     } catch (cause) {
-      setError(errMsg(cause, t('pm.error.save')));
+      await writeError(cause);
     } finally {
+      writing.current = false;
       setSaving(false);
     }
+  };
+  const saveDraft = async () => {
+    if (!draft || !base || saving || unknown || loadFailed || writing.current) return;
+    writing.current = true; markPending(); setSaving(true); setError('');
+    try {
+      await assertSource();
+      const result = await api.updatePmItem(projectId, base.ref, draftPatch(draft, base));
+      setItem(result.item); setBase(result.item); setDraft(itemDraft(result.item)); setCurrent(null);
+      onUpdated?.(result.item);
+    } catch (cause) {
+      setError(errMsg(cause, t('pm.error.save')));
+      if (cause instanceof ApiError && cause.status === 409) {
+        try { setCurrent((await api.getPmItem(projectId, base.ref)).item); }
+        catch (readError) { setError(errMsg(readError, t('pm.error.load'))); }
+      } else if (!(cause instanceof ApiError) || cause.status >= 500) setUnknown(true);
+    } finally { writing.current = false; setSaving(false); }
   };
 
   return (
@@ -193,7 +313,7 @@ export function IssueDetailPane({
       className="plan-detail-backdrop"
       data-testid="issue-detail-backdrop"
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       <aside
@@ -202,6 +322,7 @@ export function IssueDetailPane({
         aria-modal="false"
         aria-labelledby="issue-detail-title"
         data-testid="issue-detail-pane"
+        ref={paneRef} tabIndex={-1}
       >
         <header className="plan-detail-pane__head">
           <div className="plan-detail-pane__title-block">
@@ -212,13 +333,17 @@ export function IssueDetailPane({
             type="button"
             className="button button--small button--ghost"
             aria-label={t('pm.detail.close')}
-            onClick={onClose}
+            onClick={requestClose}
           >
             <X size={14} aria-hidden="true" />
           </button>
         </header>
 
         <div className="plan-detail-pane__body">
+          {unknown ? <p role="alert">{t('pm.edit.unknown')}</p> : null}
+          {discard ? <div role="alertdialog"><p>{t('pm.edit.discard')}</p>
+            <button onClick={() => setDiscard(false)}>{t('pm.edit.keep')}</button>
+            <button onClick={() => { try { sessionStorage.removeItem(draftKey); } catch {} onClose(); }}>{t('pm.edit.close')}</button></div> : null}
           {error ? (
             <div className="plan-alert plan-alert--error" role="alert">
               {error}
@@ -242,7 +367,7 @@ export function IssueDetailPane({
                   <span>{t('pm.detail.status')}</span>
                   <select
                     value={item.status}
-                    disabled={saving}
+                    disabled={saving || unknown || dirty || loadFailed || loading || Boolean(current)}
                     onChange={(e) => void handleStatusChange(e.target.value as WorkItemStatus)}
                     data-testid="detail-status-select"
                   >
@@ -264,6 +389,10 @@ export function IssueDetailPane({
                   <strong>{item.priority.toUpperCase()}</strong>
                 </div>
               </div>
+              {draft ? <WorkItemEditor draft={draft} current={current} busy={saving || unknown || loading || loadFailed}
+                onChange={setDraft} onSave={() => void saveDraft()}
+                onRebase={() => { if (current) { setBase(current); setItem(current); setCurrent(null); } }} /> : null}
+              <RunHistory projectId={projectId} workItemRef={workItemRef} />
 
               <section className="plan-detail-section">
                 <div className="plan-detail-section__head">
@@ -272,7 +401,8 @@ export function IssueDetailPane({
                     <button
                       type="button"
                       className="button button--small button--accent"
-                      onClick={() => onStartWork(projectId, item)}
+                      onClick={() => { void assertSource().then(() => onStartWork(projectId, item)).catch(cause => setError(errMsg(cause, t('pm.error.load')))); }}
+                      disabled={saving || unknown || dirty || loading || loadFailed || receiptDirty || Boolean(current)}
                       data-testid="detail-start-work-btn"
                     >
                       <Play size={12} aria-hidden="true" />
@@ -305,7 +435,7 @@ export function IssueDetailPane({
                         role="checkbox"
                         aria-checked={check.checked}
                         className={`plan-dod-item${check.checked ? ' plan-dod-item--done' : ''}`}
-                        disabled={saving}
+                        disabled={saving || unknown || dirty || loading || loadFailed || Boolean(current)}
                         onClick={() => void handleToggleDod(idx, !check.checked)}
                       >
                         {check.checked ? (
@@ -350,6 +480,7 @@ export function IssueDetailPane({
               ) : null}
 
               <section className="plan-detail-section">
+                {!item.contentDigest ? <p role="status">{t('pm.edit.receiptUnsupported')}</p> : null}
                 <div className="plan-detail-section__head">
                   <h3>{t('pm.detail.receiptHeading')}</h3>
                   <button
@@ -372,6 +503,7 @@ export function IssueDetailPane({
                     onSubmit={(e) => void handleSubmitReceipt(e)}
                     data-testid="detail-receipt-form"
                   >
+                    <fieldset disabled={saving || unknown || loadFailed || loading || Boolean(current)} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <label className="plan-field">
                       <span>{t('pm.detail.receiptStatusLabel')}</span>
                       <select
@@ -439,13 +571,14 @@ export function IssueDetailPane({
                       <button
                         type="submit"
                         className="button button--small button--accent"
-                        disabled={!receiptPreview || saving}
+                        disabled={!item.contentDigest || !receiptPreview || saving || unknown || dirty || loading || loadFailed || Boolean(current)}
                         data-testid="detail-receipt-submit-btn"
                       >
                         {saving ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
                         <span>{t('pm.detail.receiptSubmit')}</span>
                       </button>
                     </div>
+                    </fieldset>
                   </form>
                 ) : null}
               </section>

@@ -568,7 +568,15 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       }
       const ctx = resolveProjectPmContext(userId, projectId);
       const adapter = createAdapterForContext(ctx, deps);
-      const updated = await adapter.appendComment(ref, comment);
+      const revision = req.body as { expectedDigest?: unknown; expectedUpdatedAt?: unknown };
+      if ((revision.expectedDigest !== undefined && typeof revision.expectedDigest !== "string") ||
+          (revision.expectedUpdatedAt !== undefined && (typeof revision.expectedUpdatedAt !== "number" || !Number.isFinite(revision.expectedUpdatedAt)))) {
+        throw new McpSkillsError("Invalid comment revision", 400, "validation_failed");
+      }
+      const updated = await adapter.appendComment(ref, comment, {
+        expectedDigest: revision.expectedDigest as string | undefined,
+        expectedUpdatedAt: revision.expectedUpdatedAt as number | undefined,
+      });
       const [enriched] = enrichItemsWithBindings(userId, projectId, [updated]);
       res.status(201).json({ item: enriched ?? updated });
     } catch (error) {

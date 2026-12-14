@@ -15,6 +15,17 @@ import {
   validateGitHubRepo,
 } from "../src/pm/githubGhAdapter.js";
 
+test("conditional GitHub evidence append fails before any external command", async () => {
+  let commands = 0;
+  const adapter = new GitHubGhAdapter({ githubRepo: "o/r", runner: async () => {
+    commands++;
+    return { stdout: "", stderr: "", exitCode: 0 };
+  } });
+  await assert.rejects(adapter.appendComment("#1", "evidence", { expectedUpdatedAt: 1 }),
+    (error: unknown) => error instanceof McpSkillsError && error.status === 409);
+  assert.equal(commands, 0);
+});
+
 test("probeGitHubCapabilities detects version, sub-issues >= 2.94, missing scopes, and redacts tokens", async () => {
   assert.equal(parseGhVersion("gh version 2.94.0 (2026-10-01)"), "2.94.0");
   assert.equal(supportsNativeSubIssues("2.94.0"), true);

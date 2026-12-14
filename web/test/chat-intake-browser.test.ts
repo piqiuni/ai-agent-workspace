@@ -152,6 +152,13 @@ test('hydrated message collection: selection, cancel, one submit, draft isolatio
     await navigation.getByTestId('nav-window').click();
     await navigation.waitForFunction(() => document.activeElement?.getAttribute('data-transcript-item') === 'message-0');
     await navigation.reload();
+    await navigation.getByTestId('nav-other-provider').click();
+    assert.equal(await navigation.getByTestId('nav-active').textContent(), 'agy/other-session');
+    await navigation.getByTestId('nav-window').click();
+    await navigation.waitForFunction(() => document.activeElement?.getAttribute('data-transcript-item') === 'message-0');
+    assert.equal(await navigation.getByTestId('nav-active').textContent(), 'codex/nav-session');
+    await navigation.screenshot({ path: path.join(artifactDir, 'cross-provider-focus.png'), fullPage: true });
+    await navigation.reload();
     await navigation.getByTestId('nav-server').click();
     await navigation.waitForFunction(() => document.activeElement?.getAttribute('data-transcript-item') === 'server-message');
     assert.equal(await navigation.getByTestId('nav-loads').textContent(), '1');

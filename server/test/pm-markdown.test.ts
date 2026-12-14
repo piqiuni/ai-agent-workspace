@@ -10,6 +10,30 @@ import { listProjectPmDocs, readProjectPmDoc } from "../src/pm/roadmapParser.js"
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-pm-markdown-test-"));
 
+test("conditional evidence append rejects stale revisions without writing and preserves unconditional callers", async () => {
+  const repo = path.join(tempRoot, "conditional-comments");
+  fs.mkdirSync(repo, { recursive: true });
+  const adapter = new MarkdownTrackerAdapter(repo);
+  const original = await adapter.createItem({ title: "Evidence", status: "ready" });
+  const filename = path.join(repo, original.sourcePath!);
+  const before = fs.readFileSync(filename, "utf8");
+  for (const revision of [
+    { expectedDigest: "stale" },
+    { expectedUpdatedAt: original.updatedAt - 1000 },
+  ]) {
+    await assert.rejects(adapter.appendComment(original.ref, "must not append", revision),
+      (error: unknown) => error instanceof McpSkillsError && error.status === 409);
+    assert.equal(fs.readFileSync(filename, "utf8"), before);
+  }
+  const saved = await adapter.appendComment(original.ref, "verified", {
+    expectedDigest: original.contentDigest, expectedUpdatedAt: original.updatedAt,
+  });
+  assert.equal(saved.status, "ready");
+  assert.match(saved.body, /verified/);
+  const compatible = await adapter.appendComment(original.ref, "legacy append");
+  assert.match(compatible.body, /legacy append/);
+});
+
 after(() => {
   try {
     fs.rmSync(tempRoot, { recursive: true, force: true });

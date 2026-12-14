@@ -7,6 +7,7 @@ import {
   type OwnerFileConflict,
   type PmStartWorkResult,
   type WorkItem,
+  type Workspace,
 } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import { Spinner } from '../../components/ui';
@@ -52,6 +53,24 @@ export function IssueStartWorkModal({
   const [error, setError] = useState('');
   const [result, setResult] = useState<PmStartWorkResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState('');
+  const [checking, setChecking] = useState(true);
+  const [liveConflicts, setLiveConflicts] = useState(conflicts);
+  const [unknown, setUnknown] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([api.logicalProjects(), api.pmWaveCheck(projectId, [item.ref])])
+      .then(([projects, wave]) => {
+        if (!active) return;
+        setWorkspaces(projects.projects.find(project => project.id === projectId)?.workspaces ?? []);
+        setLiveConflicts(wave.conflicts);
+      }).catch(cause => { if (active) { setCheckFailed(true); setError(errMsg(cause, t('pm.error.load'))); } })
+      .finally(() => { if (active) setChecking(false); });
+    return () => { active = false; };
+  }, [projectId, item.ref, t]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -62,18 +81,19 @@ export function IssueStartWorkModal({
   }, [onClose]);
 
   const itemConflicts = useMemo(
-    () => conflicts.filter((c) => c.leftRef === item.ref || c.rightRef === item.ref),
-    [conflicts, item.ref],
+    () => liveConflicts.filter((c) => c.leftRef === item.ref || c.rightRef === item.ref),
+    [liveConflicts, item.ref],
   );
 
   const handleConfirmStart = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || checking || unknown || !workspaceId) return;
     setSubmitting(true);
     setError('');
     try {
       const res = await api.pmStartWork(projectId, item.ref, {
         mode,
+        workspaceId,
         branchName: mode === 'worktree' ? branchName.trim() || undefined : undefined,
         baseBranch: mode === 'worktree' ? baseBranch.trim() || undefined : undefined,
       });
@@ -81,6 +101,7 @@ export function IssueStartWorkModal({
       onStarted(res);
     } catch (cause) {
       setError(errMsg(cause, t('pm.error.save')));
+      if (!(cause instanceof ApiError) || cause.status >= 500) setUnknown(true);
     } finally {
       setSubmitting(false);
     }
@@ -135,6 +156,7 @@ export function IssueStartWorkModal({
               {error}
             </div>
           ) : null}
+          {unknown ? <p role="alert">{t('pm.edit.unknown')}</p> : null}
 
           {itemConflicts.length > 0 ? (
             <div className="plan-alert plan-alert--warn" data-testid="start-work-conflict-warn">
@@ -167,6 +189,15 @@ export function IssueStartWorkModal({
 
           {!result ? (
             <form className="plan-modal__form" onSubmit={(e) => void handleConfirmStart(e)}>
+              <label className="plan-field"><span>{t('pm.startWork.workspace')}</span>
+                <select value={workspaceId} disabled={checking || submitting || unknown}
+                  data-testid="start-work-workspace" onChange={event => setWorkspaceId(event.target.value)}>
+                  <option value="">{t('pm.startWork.chooseWorkspace')}</option>
+                  {workspaces.map(workspace => <option value={workspace.id} key={workspace.id}>
+                    {workspace.hostId} · {workspace.cwd}
+                  </option>)}
+                </select>
+              </label>
               <div className="plan-mode-cards" role="radiogroup" aria-label={t('pm.startWork.modeHeading')}>
                 <button
                   type="button"
@@ -246,7 +277,7 @@ export function IssueStartWorkModal({
                 <button
                   type="submit"
                   className="button button--small button--accent"
-                  disabled={submitting}
+                  disabled={submitting || checking || checkFailed || unknown || !workspaceId}
                   data-testid="start-work-confirm-btn"
                 >
                   {submitting ? <Spinner size={12} /> : <Play size={12} aria-hidden="true" />}

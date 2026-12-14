@@ -237,6 +237,6 @@ export interface ProjectTrackerAdapter {
   getItem(ref: string): Promise<WorkItem | null>;
   createItem(input: WorkItemInput): Promise<WorkItem>;
   updateItem(ref: string, patch: WorkItemPatch): Promise<WorkItem>;
-  appendComment(ref: string, comment: string): Promise<WorkItem>;
+  appendComment(ref: string, comment: string, revision?: Pick<WorkItemPatch, "expectedDigest" | "expectedUpdatedAt">): Promise<WorkItem>;
   listPhases(): Promise<PhaseSummary[]>;
 }
