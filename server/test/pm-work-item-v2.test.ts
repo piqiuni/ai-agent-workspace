@@ -9,6 +9,7 @@ import { McpSkillsError } from "../src/mcpSkills/fsFence.js";
 import { WorkItemRevisionConflictError } from "../src/pm/frontmatter.js";
 import { MarkdownTrackerAdapter } from "../src/pm/markdownAdapter.js";
 import type { WorkItemPatch } from "../src/pm/types.js";
+import { listenOnEphemeralPort } from "./ephemeral-port.ts";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-pm-work-item-v2-"));
 process.env.CODEX_HUB_DATA = path.join(tempRoot, "data");
@@ -508,11 +509,7 @@ test("HTTP WorkItem patch keeps legacy clients compatible and returns revision c
     next();
   });
   app.use("/api/projects/:id/pm", createPmRouter());
-  const server = http.createServer(app);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const { server, url: baseUrl } = await listenOnEphemeralPort(() => http.createServer(app));
   const cookie = `ch_session=${authMod.createSessionToken(user.id)}`;
 
   try {
