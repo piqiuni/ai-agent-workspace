@@ -12,10 +12,22 @@ export interface EphemeralListener {
   url: string;
 }
 
+// WHATWG Fetch "bad port" table, also enforced by Node's built-in fetch.
+// Keep this local: test setup must not depend on private Node/Undici exports.
+const fetchBlockedPorts = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
+  87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137,
+  139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+  540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723,
+  2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
+  6669, 6679, 6697, 10080,
+]);
+
 function validPort(server: Server): number | null {
   const address = server.address();
   if (!address || typeof address === "string") return null;
   return Number.isInteger(address.port) && address.port >= 1 && address.port <= 65_535
+    && !fetchBlockedPorts.has(address.port)
     ? address.port
     : null;
 }
@@ -33,7 +45,8 @@ function describeError(error: unknown): string {
 
 /**
  * Start an in-process test listener and return only after its address has a
- * usable port. A failed or zero-port attempt is closed before the bounded retry.
+ * Fetch-compatible port. Failed, invalid or Fetch-blocked attempts are closed
+ * before the bounded retry.
  */
 export async function listenOnEphemeralPort(
   create: () => Server,
@@ -54,7 +67,7 @@ export async function listenOnEphemeralPort(
         const address = server.address();
         const observed =
           address && typeof address === "object" ? `port ${address.port}` : String(address);
-        throw new Error(`listener returned an invalid address: ${observed}`);
+        throw new Error(`listener returned an invalid or Fetch-blocked address: ${observed}`);
       }
       return { server, port, url: `http://${host}:${port}` };
     } catch (error) {
