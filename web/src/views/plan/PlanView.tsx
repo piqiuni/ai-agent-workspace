@@ -21,6 +21,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
+import { PlanReviewsTab } from './PlanReviewsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanArtifactsTab } from './PlanArtifactsTab';
@@ -41,7 +42,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'okr' | 'tasks' | 'artifacts';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'reviews' | 'okr' | 'tasks' | 'artifacts';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -270,6 +271,11 @@ export function PlanView({
             data-plan-tab="tasks" onClick={() => setTab('tasks')}>
             <ClipboardList size={13} /><span>{t('pm.tasks.title')}</span>
           </button>
+          <button type="button" role="tab" aria-selected={tab === 'reviews'}
+            className={`plan-subtab${tab === 'reviews' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="reviews" onClick={() => setTab('reviews')}>
+            <FileText size={13} /><span>{t('pm.reviews.title')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'artifacts'}
             className={`plan-subtab${tab === 'artifacts' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="artifacts" onClick={() => setTab('artifacts')}>
@@ -391,6 +397,8 @@ export function PlanView({
         <div className="plan-loading">
           <Spinner size={18} />
         </div>
+      ) : tab === 'reviews' ? (
+        <PlanReviewsTab key={projectId} projectId={projectId} />
       ) : tab === 'overview' ? (
         <PlanOverview items={items} phases={phases} docs={docs} runs={runs} projectId={projectId}
           tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}

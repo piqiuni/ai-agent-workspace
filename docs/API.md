@@ -8,6 +8,9 @@ by that user; ownership is checked server-side on every request.
 Project execution history, session association, start-work idempotency and the
 WorkItem archive overlay are documented in [Project execution history](project-run-history.md).
 
+Project review preview, explicit confirmation and source conflict behavior are
+documented in [Review drafts](pm-review-drafts.md).
+
 ## Product health
 
 `GET /api/health` is unauthenticated and returns
