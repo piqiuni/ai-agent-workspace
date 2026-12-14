@@ -98,6 +98,28 @@ test("physical source cannot be replayed through another project namespace or re
     assert.ok(independent.sourcePath?.startsWith("other/"));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+test("same project and ref in another directory cannot provide a trusted alias or parent", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "promotion-parent-"));
+  try {
+    const first = new MarkdownTrackerAdapter(root);
+    await first.createItem({ title: "First parent" });
+    const runner = async () => ({ exitCode: 0, stdout: "https://github.com/a/repo/issues/1", stderr: "" });
+    await promoteMarkdownPhaseToGitHub(root, { projectId: "p", githubRepo: "a/repo" }, { ghRunner: runner });
+    const other = new MarkdownTrackerAdapter(root, { issuesPath: "other/issues" });
+    const parent = await other.createItem({ title: "Other parent" });
+    await other.updateItem(parent.ref, { githubIssue: "#1" });
+    await other.createItem({ title: "Child", parentRef: parent.ref });
+    const calls: string[][] = [];
+    await promoteMarkdownPhaseToGitHub(root, { projectId: "p", githubRepo: "a/repo", issuesPath: "other/issues" },
+      { ghRunner: async args => { calls.push([...args]); return runner(); } }).then(result => {
+        assert.equal(result.items.find(item => item.ref === parent.ref)?.aliasState, "unverified");
+      });
+    const create = calls.find(args => args[1] === "create")!;
+    assert.ok(create);
+    assert.equal(create.includes("--parent"), false);
+    assert.match(create[create.indexOf("--body") + 1]!, /Source Parent Ref: MD-001/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 test("bound field preview uses remote current values and explicit custom option IDs", async () => {
   const calls: string[][] = [];
   const result = await previewIssueProjectFields("a", 1, "a/repo", "https://github.com/a/repo/issues/7",

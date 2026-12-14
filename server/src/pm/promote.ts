@@ -3,7 +3,7 @@ import { assertFencedPath, atomicWriteFile, McpSkillsError } from "../mcpSkills/
 import { defaultGhRunner, redactGitHubOutput, type GhCommandRunner } from "./githubCapabilities.js";
 import { assertAllowedGhArgs, GitHubGhAdapter, validateGitHubRepo } from "./githubGhAdapter.js";
 import { MarkdownTrackerAdapter } from "./markdownAdapter.js";
-import { assertPromotionTarget, claimPromotionIntent, readPromotionIntent, recordPromotionIntent } from "./githubPromotionIntent.js";
+import { assertPromotionSource, assertPromotionTarget, claimPromotionIntent, readPromotionIntent, recordPromotionIntent } from "./githubPromotionIntent.js";
 import { createPromotionIssue } from "./githubPromotionReceipt.js";
 import type { ProjectTrackerAdapter, WorkItem } from "./types.js";
 
@@ -40,6 +40,15 @@ export interface SnapshotResult {
 }
 
 const GH_REF_RE = /^#?\d+$/;
+
+function trustedMappedReceipt(root: string, projectId: string, item: WorkItem, repository: string): boolean {
+  try {
+    const receipt = readPromotionIntent(root, projectId, item.ref, repository);
+    if (!receipt || receipt.state !== "mapped" || receipt.issueRef !== item.githubIssue?.trim() || !item.sourcePath) return false;
+    assertPromotionSource(root, receipt, item.sourcePath);
+    return true;
+  } catch { return false; }
+}
 
 function resolveParentRefForGitHub(
   item: WorkItem,
@@ -85,8 +94,7 @@ export async function promoteMarkdownPhaseToGitHub(
   const mappedByRef = new Map<string, string>();
   for (const existing of allItems) {
     if (existing.githubIssue?.trim()) {
-      const receipt = readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", existing.ref, githubRepo);
-      if (receipt?.state === "mapped" && receipt.issueRef === existing.githubIssue.trim()) {
+      if (trustedMappedReceipt(repoRoot, options.projectId ?? "legacy-local", existing, githubRepo)) {
         mappedByRef.set(existing.ref.toLowerCase(), existing.githubIssue.trim());
       }
     }
@@ -136,7 +144,7 @@ export async function promoteMarkdownPhaseToGitHub(
         phase: item.phase,
         action: "skipped_mapped",
         githubIssue: item.githubIssue.trim(),
-        aliasState: readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo)
+        aliasState: trustedMappedReceipt(repoRoot, options.projectId ?? "legacy-local", item, githubRepo)
           ? "verified_receipt" : "unverified",
         projectOutcome: readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo)?.projectOutcome,
       });
