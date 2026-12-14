@@ -9,6 +9,12 @@ project metadata or change a remote Issue.
 Promotion writes a versioned local receipt under `.sovrel/promotion-intents`.
 The identity includes logical project ID, Markdown reference and repository;
 legacy callers without a project ID use the physical root plus `legacy-local`.
+New receipts also bind the adapter's actual canonical document path. A durable
+exclusive physical-source claim precedes the project-namespaced journal, so
+changing logical project ID cannot create a second Issue from the same source.
+Claims survive crashes and are never silently removed. Different issue
+directories containing the same Markdown reference remain distinct sources.
+Legacy receipts without a source path conservatively block namespace changes.
 Issue bodies and credentials are not stored in this journal.
 
 States are `sending`, `remote_created`, `mapped`, and `outcome_unknown`.
@@ -34,6 +40,8 @@ It reports valid, missing, permission denied, repurposed, or unknown. It never
 adopts a title match. `continuePromotionMapping` is an explicit local-only
 recovery command for a `remote_created` receipt: it rechecks remote identity,
 rechecks the operation receipt, and requires the current Markdown digest.
+Recovery also checks the physical source claim and operation ID; selecting a
+different issues directory cannot reuse a receipt for an equal Markdown ref.
 Unknown outcomes cannot use this command and cannot issue a second create.
 
 Example request:
@@ -78,6 +86,7 @@ read and verified before any future write implementation can consume them.
 The existing bare `githubIssue: "#123"` pointer remains compatible; the journal
 retains its full repository identity. Legacy pointers without receipts do not
 prove which repository originally owned the alias.
+Such aliases are explicitly `unverified` and do not establish parent mappings.
 
 Tests use fake `gh` runners only. Real GitHub permissions and API variations are
 not exercised by these fixtures. Filesystem fencing rejects observed symlinks;

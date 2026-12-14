@@ -69,6 +69,35 @@ test("Project unknown is durable and mapped pointer deletion is never a create p
     assert.equal(creates, 1);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+test("physical source cannot be replayed through another project namespace or recovery directory", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "promotion-source-"));
+  try {
+    const adapter = new MarkdownTrackerAdapter(root);
+    const item = await adapter.createItem({ title: "Original" });
+    let creates = 0;
+    const runner = async (args: readonly string[]) => {
+      if (args[1] === "create") {
+        creates++;
+        await adapter.updateItem(item.ref, { title: "Changed" });
+        return { exitCode: 0, stdout: "https://github.com/a/repo/issues/1", stderr: "" };
+      }
+      return { exitCode: 0, stdout: '{"number":1,"url":"https://github.com/a/repo/issues/1"}', stderr: "" };
+    };
+    await promoteMarkdownPhaseToGitHub(root, { githubRepo: "a/repo" }, { ghRunner: runner });
+    const changed = await promoteMarkdownPhaseToGitHub(root, { githubRepo: "a/repo", projectId: "new-id" }, { ghRunner: runner });
+    assert.equal(changed.items[0]?.action, "failed");
+    assert.equal(creates, 1);
+    const other = new MarkdownTrackerAdapter(root, { issuesPath: "other/issues" });
+    const otherItem = await other.createItem({ title: "Other" });
+    const intent = readPromotionIntent(root, "legacy-local", item.ref, "a/repo")!;
+    await assert.rejects(continuePromotionMapping(root, { projectId: "legacy-local", sourceRef: item.ref,
+      repository: "a/repo", operationId: intent.operationId, expectedDigest: otherItem.contentDigest!,
+      issuesPath: "other/issues" }, { runner }), /source/i);
+    assert.equal((await other.getItem(otherItem.ref))?.githubIssue, null);
+    const independent = claimPromotionIntent(root, "other-project", otherItem.ref, "a/repo", otherItem.sourcePath!);
+    assert.ok(independent.sourcePath?.startsWith("other/"));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 test("bound field preview uses remote current values and explicit custom option IDs", async () => {
   const calls: string[][] = [];
   const result = await previewIssueProjectFields("a", 1, "a/repo", "https://github.com/a/repo/issues/7",

@@ -16,6 +16,7 @@ export interface PromoteItemPlan {
   error?: string;
   outcome?: "outcome_unknown" | "remote_created" | "mapped" | "target_changed";
   projectOutcome?: "pending" | "added" | "outcome_unknown";
+  aliasState?: "verified_receipt" | "unverified";
 }
 
 export interface PromoteResult {
@@ -84,7 +85,10 @@ export async function promoteMarkdownPhaseToGitHub(
   const mappedByRef = new Map<string, string>();
   for (const existing of allItems) {
     if (existing.githubIssue?.trim()) {
-      mappedByRef.set(existing.ref.toLowerCase(), existing.githubIssue.trim());
+      const receipt = readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", existing.ref, githubRepo);
+      if (receipt?.state === "mapped" && receipt.issueRef === existing.githubIssue.trim()) {
+        mappedByRef.set(existing.ref.toLowerCase(), existing.githubIssue.trim());
+      }
     }
   }
 
@@ -106,7 +110,7 @@ export async function promoteMarkdownPhaseToGitHub(
 
   for (const item of ordered) {
     try {
-      assertPromotionTarget(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo);
+      assertPromotionTarget(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo, item.sourcePath ?? undefined);
       const prior = readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo);
       if (prior?.state === "mapped" && item.githubIssue?.trim() !== prior.issueRef) {
         plan.push({ ref: item.ref, title: item.title, phase: item.phase, action: "failed",
@@ -132,6 +136,8 @@ export async function promoteMarkdownPhaseToGitHub(
         phase: item.phase,
         action: "skipped_mapped",
         githubIssue: item.githubIssue.trim(),
+        aliasState: readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo)
+          ? "verified_receipt" : "unverified",
         projectOutcome: readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo)?.projectOutcome,
       });
     } else if (dryRun) {
@@ -187,7 +193,8 @@ export async function promoteMarkdownPhaseToGitHub(
       const projectId = options.projectId ?? "legacy-local";
       const previous = readPromotionIntent(repoRoot, projectId, item.ref, githubRepo);
       if (previous) throw new McpSkillsError("Prior promotion requires manual reconciliation", 409, "operation_outcome_unknown");
-      intent = claimPromotionIntent(repoRoot, projectId, item.ref, githubRepo);
+      if (!item.sourcePath) throw new McpSkillsError("Physical Markdown source required", 409, "promotion_source_changed");
+      intent = claimPromotionIntent(repoRoot, projectId, item.ref, githubRepo, item.sourcePath);
       const { parentRef, noteLine } = resolveParentRefForGitHub(item, mappedByRef);
       const sourceNote = `Source Markdown Ref: \`${item.ref}\``;
       const headerNotes = noteLine ? `${sourceNote}\n${noteLine}` : sourceNote;

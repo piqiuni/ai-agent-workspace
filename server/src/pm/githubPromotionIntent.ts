@@ -8,6 +8,7 @@ export interface PromotionIntent {
   version: 1;
   projectId: string;
   sourceRef: string;
+  sourcePath?: string;
   repository: string;
   operationId: string;
   state: "sending" | "remote_created" | "mapped" | "outcome_unknown";
@@ -25,12 +26,42 @@ function validIntent(value: unknown): value is PromotionIntent {
     || typeof item.operationId !== "string" || !item.operationId || !Number.isFinite(item.createdAt)
     || !["sending", "remote_created", "mapped", "outcome_unknown"].includes(item.state)) return false;
   try { validateGitHubRepo(item.repository); } catch { return false; }
+  if (item.sourcePath !== undefined && (typeof item.sourcePath !== "string" || !item.sourcePath)) return false;
   if (item.projectOutcome !== undefined && (!["pending", "added", "outcome_unknown"].includes(item.projectOutcome)
     || !Number.isSafeInteger(item.projectNumber) || item.projectNumber! < 1)) return false;
   if (item.issueRef === null && item.issueUrl === null) return !["remote_created", "mapped"].includes(item.state);
   return typeof item.issueRef === "string" && /^#[1-9]\d*$/.test(item.issueRef)
     && typeof item.issueUrl === "string"
     && item.issueUrl.toLowerCase() === `https://github.com/${item.repository}/issues/${item.issueRef.slice(1)}`.toLowerCase();
+}
+export function canonicalPromotionSource(root: string, sourcePath: string): string {
+  const realRoot = fs.realpathSync(root);
+  const absolute = path.resolve(realRoot, sourcePath);
+  assertFencedPath(realRoot, absolute);
+  const realFile = fs.realpathSync(absolute);
+  assertFencedPath(realRoot, realFile);
+  const relative = path.relative(realRoot, realFile).replace(/\\/g, "/");
+  return process.platform === "win32" ? relative.toLowerCase() : relative;
+}
+function physicalLock(root: string, sourcePath: string, sourceRef: string): string {
+  const key = crypto.createHash("sha256").update(JSON.stringify([sourcePath, sourceRef])).digest("hex");
+  const file = path.resolve(fs.realpathSync(root), ".sovrel", "promotion-sources", `${key}.json`);
+  assertFencedPath(root, file);
+  return file;
+}
+export function assertPromotionSource(root: string, intent: PromotionIntent, actualSourcePath: string): void {
+  const source = canonicalPromotionSource(root, actualSourcePath);
+  if (!intent.sourcePath || intent.sourcePath !== source) {
+    throw new McpSkillsError("Promotion source requires manual reconciliation", 409, "promotion_source_changed");
+  }
+  const file = physicalLock(root, source, intent.sourceRef);
+  const read = readBoundedFile(file, 16_384);
+  let lock: PromotionIntent | null = null;
+  try { lock = JSON.parse(read?.content ?? "null") as PromotionIntent | null; } catch { /* Fail closed. */ }
+  if (!validIntent(lock) || lock.operationId !== intent.operationId || lock.projectId !== intent.projectId
+    || lock.sourcePath !== source || lock.repository.toLowerCase() !== intent.repository.toLowerCase()) {
+    throw new McpSkillsError("Promotion physical claim changed", 409, "operation_outcome_unknown");
+  }
 }
 function location(root: string, projectId: string, sourceRef: string, repository: string): string {
   const key = crypto.createHash("sha256").update(JSON.stringify([projectId, sourceRef, repository.toLowerCase()])).digest("hex");
@@ -52,7 +83,18 @@ export function readPromotionIntent(root: string, projectId: string, sourceRef: 
   return value;
 }
 /** Existing histories fence a changed target; reads never initialize metadata. */
-export function assertPromotionTarget(root: string, projectId: string, sourceRef: string, repository: string): void {
+export function assertPromotionTarget(root: string, projectId: string, sourceRef: string, repository: string, sourcePath?: string): void {
+  const source = sourcePath ? canonicalPromotionSource(root, sourcePath) : undefined;
+  if (source) {
+    const lockFile = physicalLock(root, source, sourceRef);
+    if (readBoundedFile(lockFile, 16_384)) {
+      const own = readPromotionIntent(root, projectId, sourceRef, repository);
+      if (!own || own.sourcePath !== source) {
+        throw new McpSkillsError("Physical source is already claimed; manual reconciliation required", 409, "promotion_source_changed");
+      }
+      assertPromotionSource(root, own, sourcePath!);
+    }
+  }
   const directory = path.resolve(root, ".sovrel", "promotion-intents");
   assertFencedPath(root, directory);
   if (!fs.existsSync(directory)) return;
@@ -64,20 +106,36 @@ export function assertPromotionTarget(root: string, projectId: string, sourceRef
     let value: unknown;
     try { value = JSON.parse(read?.content ?? "null"); } catch { /* Fail closed below. */ }
     if (!validIntent(value)) throw new McpSkillsError("Invalid promotion history", 409, "operation_outcome_unknown");
+    if (value.sourceRef === sourceRef && (!value.sourcePath || !source || value.sourcePath === source)
+      && value.projectId !== projectId) {
+      throw new McpSkillsError("Physical source already has promotion history in another project namespace", 409, "promotion_source_changed");
+    }
     if (value.projectId === projectId && value.sourceRef === sourceRef
       && value.repository.toLowerCase() !== repository.toLowerCase()) {
       throw new McpSkillsError("Promotion target changed; review existing repository history", 409, "promotion_target_changed");
     }
   }
 }
-export function claimPromotionIntent(root: string, projectId: string, sourceRef: string, repository: string): PromotionIntent {
+export function claimPromotionIntent(root: string, projectId: string, sourceRef: string, repository: string, sourcePath?: string): PromotionIntent {
   const repo = validateGitHubRepo(repository);
-  assertPromotionTarget(root, projectId, sourceRef, repo);
+  assertPromotionTarget(root, projectId, sourceRef, repo, sourcePath);
   const file = location(root, projectId, sourceRef, repo);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   assertFencedPath(root, file);
   const intent: PromotionIntent = { version: 1, projectId, sourceRef, repository: repo,
+    sourcePath: sourcePath ? canonicalPromotionSource(root, sourcePath) : undefined,
     operationId: crypto.randomUUID(), state: "sending", createdAt: Date.now(), issueRef: null, issueUrl: null };
+  if (intent.sourcePath) {
+    const lock = physicalLock(root, intent.sourcePath, sourceRef);
+    fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+    assertFencedPath(root, lock);
+    const lockFd = fs.openSync(lock, "wx", 0o600);
+    try {
+      assertFencedPath(root, lock);
+      fs.writeFileSync(lockFd, JSON.stringify(intent)); fs.fsyncSync(lockFd);
+    } finally { fs.closeSync(lockFd); }
+    assertPromotionSource(root, intent, sourcePath!);
+  }
   let fd: number;
   try { fd = fs.openSync(file, "wx", 0o600); }
   catch (error) {
@@ -105,6 +163,7 @@ export function recordPromotionIntent(root: string, intent: PromotionIntent): vo
     outcome_unknown: ["outcome_unknown"],
   };
   if (!validIntent(intent) || !previous || previous.operationId !== intent.operationId
+    || previous.sourcePath !== intent.sourcePath
     || previous.createdAt !== intent.createdAt || !transitions[previous.state].includes(intent.state)
     || (previous.projectNumber !== undefined && previous.projectNumber !== intent.projectNumber)
     || (previous.projectOutcome === "pending" && intent.projectOutcome === undefined)

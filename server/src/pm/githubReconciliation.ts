@@ -1,7 +1,7 @@
 import { defaultGhRunner, type GhCommandRunner } from "./githubCapabilities.js";
 import { assertAllowedGhArgs, validateGitHubRepo } from "./githubGhAdapter.js";
 import type { PromotionIntent } from "./githubPromotionIntent.js";
-import { readPromotionIntent, recordPromotionIntent } from "./githubPromotionIntent.js";
+import { assertPromotionSource, readPromotionIntent, recordPromotionIntent } from "./githubPromotionIntent.js";
 import { McpSkillsError } from "../mcpSkills/fsFence.js";
 import { MarkdownTrackerAdapter } from "./markdownAdapter.js";
 
@@ -32,11 +32,14 @@ export async function continuePromotionMapping(root: string, request: {
   if (!item || (item.githubIssue && item.githubIssue !== intent.issueRef)) {
     throw new McpSkillsError("Local mapping changed", 409, "revision_conflict");
   }
+  if (!item.sourcePath) throw new McpSkillsError("Physical Markdown source required", 409, "promotion_source_changed");
+  assertPromotionSource(root, intent, item.sourcePath);
   const current = readPromotionIntent(root, request.projectId, request.sourceRef, request.repository);
   if (!current || current.operationId !== intent.operationId || current.state !== "remote_created"
     || current.issueRef !== intent.issueRef || current.issueUrl !== intent.issueUrl) {
     throw new McpSkillsError("Promotion receipt changed during reconciliation", 409, "operation_outcome_unknown");
   }
+  assertPromotionSource(root, current, item.sourcePath);
   await adapter.updateItem(request.sourceRef, { githubIssue: intent.issueRef, expectedDigest: request.expectedDigest });
   const mapped = { ...intent, state: "mapped" as const };
   recordPromotionIntent(root, mapped);
