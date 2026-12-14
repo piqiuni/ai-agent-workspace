@@ -19,6 +19,7 @@ import { vault } from './vault';
 import { workspace } from './workspace';
 import { quickWindow } from './quickWindow';
 import { pm } from './pm';
+import { reviews } from './reviews';
 import { artifactZh } from '../../artifactCatalogs';
 import { wp11Sync } from './wp11Sync';
 
@@ -41,6 +42,7 @@ export const zhCN = {
   ...workspace,
   ...quickWindow,
   ...pm,
+  ...reviews,
   ...artifactZh,
   ...wp11Sync,
   ...settings,
