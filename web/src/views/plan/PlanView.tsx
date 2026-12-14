@@ -389,6 +389,7 @@ export function PlanView({
           onSelect={item => handleSelectWorkItem(projectId, item)} onDocs={() => setTab('docs')} />
       ) : tab === 'board' ? (
         <PlanBoardTab
+          projectId={projectId}
           items={items}
           conflicts={conflicts}
           phases={phaseNames}

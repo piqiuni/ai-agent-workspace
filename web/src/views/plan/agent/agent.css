@@ -1,0 +1,9 @@
+.pm-agent-panel { border-bottom: 1px solid var(--border); padding: 12px 0; min-width: 0; }
+.pm-agent-panel summary { cursor: pointer; font-weight: 600; }
+.pm-agent-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding-top: 10px; }
+.pm-agent-controls label { display: grid; gap: 4px; flex: 1 1 100%; min-width: 0; }
+.pm-agent-controls textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 12px monospace; }
+.pm-agent-panel button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.pm-agent-preview { padding-top: 12px; min-width: 0; }
+.pm-agent-preview pre, .pm-agent-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; font-size: 12px; }
+.pm-agent-preview button + button { margin-left: 8px; }

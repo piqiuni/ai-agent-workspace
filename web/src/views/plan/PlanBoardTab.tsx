@@ -11,6 +11,7 @@ import type {
 } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
+import { AgentProposalPanel } from './agent/AgentProposalPanel';
 
 const COLUMNS: readonly WorkItemStatus[] = [
   'backlog',
@@ -22,6 +23,7 @@ const COLUMNS: readonly WorkItemStatus[] = [
 ];
 
 export interface PlanBoardTabProps {
+  projectId?: string;
   items: readonly WorkItem[];
   conflicts: readonly OwnerFileConflict[];
   phases: readonly string[];
@@ -33,6 +35,7 @@ export interface PlanBoardTabProps {
 }
 
 export function PlanBoardTab({
+  projectId,
   items,
   conflicts,
   phases,
@@ -115,6 +118,7 @@ export function PlanBoardTab({
 
   return (
     <div className="plan-board-wrap" data-testid="plan-board-tab">
+      {projectId && <AgentProposalPanel key={projectId} projectId={projectId} />}
       <div className="plan-board-toolbar">
         <input
           type="search"
