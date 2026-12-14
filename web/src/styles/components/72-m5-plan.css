@@ -60,6 +60,8 @@
 
 .plan-subtabs {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 4px;
   padding: 3px;

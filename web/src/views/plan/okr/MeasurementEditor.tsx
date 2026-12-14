@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Check, Eye, Pencil, X } from 'lucide-react';
 import { ApiError } from '../../../lib/api/core';
 import { pmOkrApi, type OkrDocument, type OkrKeyResult } from '../../../lib/api/pmOkr';
@@ -10,6 +10,7 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
   userId: string; document: OkrDocument; kr: OkrKeyResult; onSaved: () => void;
 }) {
   const { t } = useT();
+  const fieldId = useId();
   const key = pendingKey(userId, document, kr);
   const draftKey = `${key}:draft`;
   const [draft] = useState(() => {
@@ -78,9 +79,12 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
     {!editing ? <button className="button button--small" disabled={pending || Boolean(document.diagnostics.length)}
       onClick={() => setEditing(true)}><Pencil size={14} />{t(kr.evidence.length ? 'pm.okr.correct' : 'pm.okr.record')}</button> :
       <div className="pm-okr__draft">
-        <label>{t('pm.okr.value')}<input value={value} onChange={event => { setValue(event.target.value); setPreview(null); }} disabled={busy || pending} /></label>
-        <label>{t('pm.okr.source')}<input value={source} maxLength={512} onChange={event => { setSource(event.target.value); setPreview(null); }} disabled={busy || pending} /></label>
-        <label>{t('pm.okr.note')}<textarea value={note} maxLength={4000} onChange={event => { setNote(event.target.value); setPreview(null); }} disabled={busy || pending} /></label>
+        <div className="pm-okr__field"><label htmlFor={`${fieldId}-value`}>{t('pm.okr.value')}</label>
+          <input id={`${fieldId}-value`} value={value} onChange={event => { setValue(event.target.value); setPreview(null); }} disabled={busy || pending} /></div>
+        <div className="pm-okr__field"><label htmlFor={`${fieldId}-source`}>{t('pm.okr.source')}</label>
+          <input id={`${fieldId}-source`} value={source} maxLength={512} onChange={event => { setSource(event.target.value); setPreview(null); }} disabled={busy || pending} /></div>
+        <div className="pm-okr__field"><label htmlFor={`${fieldId}-note`}>{t('pm.okr.note')}</label>
+          <textarea id={`${fieldId}-note`} value={note} maxLength={4000} onChange={event => { setNote(event.target.value); setPreview(null); }} disabled={busy || pending} /></div>
         <div className="pm-okr__actions">
           <button className="button button--small" disabled={busy || pending || !source.trim()} onClick={showPreview}><Eye size={14} />{t('pm.okr.preview')}</button>
           <button className="button button--small button--ghost" disabled={busy} onClick={() => { setEditing(false); setPreview(null); }}><X size={14} />{t('pm.okr.cancel')}</button>

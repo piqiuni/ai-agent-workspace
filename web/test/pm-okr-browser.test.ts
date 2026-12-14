@@ -106,7 +106,7 @@ test('OKR browser filters, navigation, conflict drafts and unknown write fences'
     await page.addInitScript(() => localStorage.setItem('codex.prefs.locale', 'en-US'));
     await route(page);
     await page.goto(url);
-    await page.locator('.pm-okr__editor button').first().click();
+    await page.getByRole('button', { name: 'Record measurement', exact: true }).first().click();
     await page.getByLabel('Value', { exact: true }).fill('3');
     await page.getByLabel('Evidence source', { exact: true }).fill('audit');
     await page.getByLabel('Note', { exact: true }).fill('retained draft');
@@ -116,7 +116,8 @@ test('OKR browser filters, navigation, conflict drafts and unknown write fences'
     await page.getByText('Document changed.', { exact: false }).waitFor();
     assert.equal(writes, 1);
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await page.locator('.pm-okr__editor button').first().click();
+    await page.waitForFunction(() => !document.querySelector('.pm-okr__header button')?.hasAttribute('disabled'));
+    await page.getByRole('button', { name: 'Record measurement', exact: true }).first().click();
     assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), '3');
     assert.equal(await page.getByLabel('Note', { exact: true }).inputValue(), 'retained draft');
     outcome = 'unknown';

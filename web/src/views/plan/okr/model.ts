@@ -1,4 +1,5 @@
 import { activeEvidence } from '../../../../../server/src/pm/okr/activeEvidence';
+import { parsePlanningReference } from '../../../../../server/src/pm/milestones/types';
 import type { MetricValue, OkrDocument, OkrEvidence, OkrKeyResult } from '../../../lib/api/pmOkr';
 
 export function parseMetricValue(raw: string): MetricValue | undefined {
@@ -12,13 +13,8 @@ export function parseMetricValue(raw: string): MetricValue | undefined {
 
 /** ADR 0029 canonical tuple; never infer project identity from a bare MD ref. */
 export function parseTaskReference(raw: string): { projectId: string; tracker: string; ref: string } | null {
-  try {
-    if (!raw.startsWith('sovrel-ref:v1:') || raw.length > 4096) return null;
-    const parts: unknown = JSON.parse(raw.slice('sovrel-ref:v1:'.length));
-    if (!Array.isArray(parts) || parts.length !== 4 || parts[1] !== 'work-item'
-      || !parts.every(part => typeof part === 'string' && part.length > 0 && part.length <= 1024)) return null;
-    return { projectId: parts[0], tracker: parts[2], ref: parts[3] };
-  } catch { return null; }
+  const parts = parsePlanningReference(raw);
+  return parts?.[1] === 'work-item' ? { projectId: parts[0], tracker: parts[2], ref: parts[3] } : null;
 }
 
 export function measurementHistory(kr: OkrKeyResult): Array<{ event: OkrEvidence; value: MetricValue }> {
