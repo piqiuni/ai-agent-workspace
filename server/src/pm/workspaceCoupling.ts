@@ -20,6 +20,8 @@ import { detectOwnerFileConflicts } from "./conflicts.js";
 import { redactGitHubOutput, type GhCommandRunner } from "./githubCapabilities.js";
 import { GitHubGhAdapter } from "./githubGhAdapter.js";
 import { MarkdownTrackerAdapter, slugifyWorkItemTitle } from "./markdownAdapter.js";
+import { getProjectDefinitionForResolution } from "./projectDefinition.js";
+import type { ProjectDefinitionReadModel } from "./projectDefinitionTypes.js";
 import type {
   OwnerFileConflict,
   PhaseSummary,
@@ -33,9 +35,11 @@ import type {
 export interface PmWorkspaceContext {
   project: ProjectRow;
   config: ProjectPmConfig;
+  definition: ProjectDefinitionReadModel | null;
   workspace: WorkspaceRow | null;
   host: HostRow | null;
   localRoot: string | null;
+  workspaceRoot: string | null;
 }
 
 export interface PmCouplingDeps {
@@ -81,14 +85,22 @@ export function resolveProjectPmContext(
   if (!project) {
     throw new McpSkillsError(`Project not found: ${projectId}`, 404, "not_found");
   }
-  const config = getOrDefaultProjectPmConfig(userId, projectId);
+  const storedConfig = getOrDefaultProjectPmConfig(userId, projectId);
+  const definition =
+    storedConfig.mode === "markdown"
+      ? getProjectDefinitionForResolution(userId, projectId)
+      : null;
   const projectWorkspaces = listWorkspaces(userId, projectId);
 
-  let workspace: WorkspaceRow | null = null;
+  const definitionWorkspace =
+    definition
+      ? projectWorkspaces.find((ws) => ws.id === definition.workspaceId) ?? null
+      : null;
+  let workspace: WorkspaceRow | null = definitionWorkspace;
   if (preferredWorkspaceId) {
     workspace = projectWorkspaces.find((ws) => ws.id === preferredWorkspaceId) ?? null;
   }
-  if (!workspace) {
+  if (!workspace && storedConfig.mode === "github") {
     workspace =
       projectWorkspaces.find((ws) => ws.kind === "checkout") ??
       projectWorkspaces[0] ??
@@ -97,13 +109,43 @@ export function resolveProjectPmContext(
 
   const host = workspace ? getHost(userId, workspace.hostId) : null;
   let localRoot: string | null = null;
+  let workspaceRoot: string | null = null;
+  if (definitionWorkspace) {
+    const definitionHost = getHost(userId, definitionWorkspace.hostId);
+    if (definitionHost?.config.kind === "local" && definitionHost.config.enabled !== false) {
+      const scopes = verifiedWorkspaceScopes(userId, definitionHost);
+      const matched = scopes.find((s) => s.workspaceId === definitionWorkspace.id);
+      localRoot = matched ? path.resolve(matched.root) : null;
+    }
+  }
   if (workspace && host?.config.kind === "local" && host.config.enabled !== false) {
     const scopes = verifiedWorkspaceScopes(userId, host);
-    const matched = scopes.find((s) => s.workspaceId === workspace!.id);
-    localRoot = matched ? path.resolve(matched.root) : path.resolve(workspace.cwd);
+    const matched = scopes.find((s) => s.workspaceId === workspace.id);
+    workspaceRoot = matched ? path.resolve(matched.root) : path.resolve(workspace.cwd);
   }
 
-  return { project, config, workspace, host, localRoot };
+  let config = storedConfig;
+  if (definition) {
+    config = {
+      ...storedConfig,
+      roadmapPath: definition.definition.documentPaths.roadmap,
+    };
+    const issuesPath = definition.definition.documentPaths.issues.replace(/\\/g, "/");
+    const parts = issuesPath.split("/");
+    if (parts.at(-1) === "issues") {
+      config.mdRoot = parts.slice(0, -1).join("/") || ".";
+    }
+  }
+
+  return {
+    project,
+    config,
+    definition,
+    workspace,
+    host,
+    localRoot,
+    workspaceRoot,
+  };
 }
 
 export function createAdapterForContext(
@@ -128,6 +170,17 @@ export function createAdapterForContext(
   if (!ctx.localRoot) {
     throw new McpSkillsError(
       "Local workspace root is required for Markdown PM mode",
+      400,
+      "validation_failed",
+    );
+  }
+
+  if (
+    ctx.definition &&
+    !ctx.definition.definition.documentPaths.issues.replace(/\\/g, "/").endsWith("/issues")
+  ) {
+    throw new McpSkillsError(
+      "The legacy Markdown adapter requires a v2 issues directory ending in /issues; exact-path indexing belongs to #252",
       400,
       "validation_failed",
     );
@@ -281,7 +334,7 @@ export async function startWorkOnItem(
   if (input.mode === "worktree") {
     const branchName = input.branchName?.trim() || renderBranchName(ctx.config.branchTemplate, item);
     if (ctx.host.config.kind === "local") {
-      const rootDir = ctx.localRoot ?? ctx.workspace.cwd;
+      const rootDir = ctx.workspaceRoot ?? ctx.workspace.cwd;
       const runCreate = deps.createWorktree ?? createSessionWorktree;
       worktreeResult = await runCreate(rootDir, {
         branchName,

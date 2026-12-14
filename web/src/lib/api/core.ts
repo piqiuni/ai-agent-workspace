@@ -128,9 +128,16 @@ export async function parseApiError(response: Response): Promise<ApiError> {
       operationId?: unknown;
     };
     payload = body as Record<string, unknown>;
-    const candidate = body.error ?? body.message;
+    const nested =
+      body.error && typeof body.error === 'object'
+        ? body.error as {
+            code?: ApiErrorCode;
+            message?: unknown;
+          }
+        : null;
+    const candidate = nested?.message ?? body.error ?? body.message;
     if (typeof candidate === 'string' && candidate.trim()) detail = candidate;
-    code = body.code ?? null;
+    code = body.code ?? nested?.code ?? null;
     operationId = typeof body.operationId === 'string' ? body.operationId : null;
   } catch {
     // Non-JSON error bodies keep the status text.

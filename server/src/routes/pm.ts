@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type Router } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import { getProject } from "../db.js";
 import {
   getOrDefaultProjectPmConfig,
   listWorkItemBindings,
@@ -12,6 +13,24 @@ import { McpSkillsError } from "../mcpSkills/fsFence.js";
 import { previewOrBootstrapProjectPm, previewOrSyncPmSkills } from "../pm/bootstrap.js";
 import { detectOwnerFileConflicts } from "../pm/conflicts.js";
 import { probeGitHubCapabilities } from "../pm/githubCapabilities.js";
+import {
+  archiveProjectDefinition,
+  confirmProjectDefinitionSource,
+  getProjectArchive,
+  getProjectDefinitionSelection,
+  normalizeProjectOperationId,
+  previewProjectDefinitionSource,
+  projectHardDeleteContract,
+  restoreProjectDefinition,
+} from "../pm/projectDefinition.js";
+import {
+  confirmProjectInitialization,
+  previewProjectInitialization,
+} from "../pm/projectDefinitionInit.js";
+import {
+  ProjectDefinitionError,
+  type ProjectInitializationInput,
+} from "../pm/projectDefinitionTypes.js";
 import { exportGitHubProgressSnapshot, promoteMarkdownPhaseToGitHub } from "../pm/promote.js";
 import { listProjectPmDocs, readProjectPmDoc } from "../pm/roadmapParser.js";
 import {
@@ -30,6 +49,12 @@ function uid(req: Request): string {
 }
 
 function handlePmError(res: Response, error: unknown): void {
+  if (error instanceof ProjectDefinitionError) {
+    res.status(error.status).json({
+      error: { code: error.code, message: sanitizePmErrorMessage(error.message) },
+    });
+    return;
+  }
   if (error instanceof McpSkillsError || error instanceof GitInspectorError || error instanceof WorkspaceScopeError) {
     const status = error.status >= 400 && error.status < 600 ? error.status : 500;
     const details = (error as { details?: unknown }).details;
@@ -46,6 +71,41 @@ function handlePmError(res: Response, error: unknown): void {
   res.status(500).json({ error: { code: "internal_error", message: sanitizePmErrorMessage(msg) } });
 }
 
+function handleDefinitionError(
+  res: Response,
+  error: unknown,
+  operationId: string,
+): void {
+  if (error instanceof ProjectDefinitionError) {
+    res.status(error.status).json({
+      error: sanitizePmErrorMessage(error.message),
+      code: error.code,
+      operationId,
+      details: error.details,
+    });
+    return;
+  }
+  if (error instanceof McpSkillsError || error instanceof WorkspaceScopeError) {
+    res.status(error.status).json({
+      error: sanitizePmErrorMessage(error.message),
+      code: error.status === 403 ? "path_forbidden" : error.code,
+      operationId,
+      details: {},
+    });
+    return;
+  }
+  res.status(500).json({
+    error: sanitizePmErrorMessage(error instanceof Error ? error.message : "PM operation failed"),
+    code: "internal_error",
+    operationId,
+    details: {},
+  });
+}
+
+function bodyOf(req: Request): Record<string, unknown> {
+  return (req.body ?? {}) as Record<string, unknown>;
+}
+
 export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
 
@@ -53,11 +113,156 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
     try {
       const userId = uid(req);
       const projectId = String(req.params.id ?? "");
-      resolveProjectPmContext(userId, projectId);
+      const project = getProject(userId, projectId);
+      if (!project) {
+        res.status(404).json({ error: { code: "not_found", message: "Project not found" } });
+        return;
+      }
       res.json({ config: getOrDefaultProjectPmConfig(userId, projectId) });
     } catch (error) {
       handlePmError(res, error);
     }
+  });
+
+  router.get("/definition", requireUser, (req: Request, res: Response) => {
+    const operationId = normalizeProjectOperationId(
+      req.header("Idempotency-Key"),
+      bodyOf(req),
+    );
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      res.json(getProjectDefinitionSelection(userId, projectId));
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/source/preview", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const workspaceId = String(body.workspaceId ?? "").trim();
+      res.json(previewProjectDefinitionSource(userId, projectId, workspaceId, operationId));
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/source/confirm", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const workspaceId = String(body.workspaceId ?? "").trim();
+      const previewDigest = String(body.previewDigest ?? "").trim();
+      res.json(
+        confirmProjectDefinitionSource(
+          userId,
+          projectId,
+          workspaceId,
+          previewDigest,
+          operationId,
+        ),
+      );
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/init/preview", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      res.json(
+        previewProjectInitialization(
+          userId,
+          projectId,
+          body as ProjectInitializationInput,
+          operationId,
+        ),
+      );
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/init/confirm", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const previewDigest = String(body.previewDigest ?? "").trim();
+      res.json(
+        confirmProjectInitialization(
+          userId,
+          projectId,
+          body as ProjectInitializationInput,
+          previewDigest,
+          operationId,
+        ),
+      );
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.get("/definition/archive", requireUser, (req: Request, res: Response) => {
+    const operationId = normalizeProjectOperationId(
+      req.header("Idempotency-Key"),
+      bodyOf(req),
+    );
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      res.json({ archive: getProjectArchive(userId, projectId) });
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/archive", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const reason =
+        typeof body.reason === "string" ? body.reason.trim() || null : null;
+      res.json(archiveProjectDefinition(userId, projectId, reason, operationId));
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/archive/restore", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      res.json(restoreProjectDefinition(userId, projectId, operationId));
+    } catch (error) {
+      handleDefinitionError(res, error, operationId);
+    }
+  });
+
+  router.post("/definition/hard-delete", requireUser, (req: Request, res: Response) => {
+    const body = bodyOf(req);
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
+    const contract = projectHardDeleteContract();
+    res.status(contract.status).json({
+      error: contract.message,
+      code: contract.code,
+      operationId,
+      details: contract.details,
+    });
   });
 
   router.put("/config", requireUser, (req: Request, res: Response) => {

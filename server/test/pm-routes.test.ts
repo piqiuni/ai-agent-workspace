@@ -131,6 +131,45 @@ test("HTTP /api/projects/:id/pm enforces auth, IDOR, bootstrap, CRUD, wave check
     });
     assert.equal(idor.status, 404);
 
+    const unbound = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/capabilities`, {
+      headers: { cookie: cookie1 },
+    });
+    assert.equal(unbound.status, 409);
+    const sourcePreview = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/source/preview`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "ws-http" }),
+    });
+    assert.equal(sourcePreview.status, 200);
+    const preview = await sourcePreview.json() as { previewDigest: string };
+    const sourceConfirm = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/source/confirm`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "ws-http", previewDigest: preview.previewDigest }),
+    });
+    assert.equal(sourceConfirm.status, 200);
+    const initPreview = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/init/preview`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "HTTP project" }),
+    });
+    assert.equal(initPreview.status, 200);
+    const initialization = await initPreview.json() as { previewDigest: string };
+    assert.equal(fs.existsSync(path.join(repoDir, ".sovrel/project.yaml")), false);
+    const staleInit = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/init/confirm`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "HTTP project", previewDigest: "stale" }),
+    });
+    assert.equal(staleInit.status, 409);
+    const initConfirm = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/init/confirm`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "HTTP project", previewDigest: initialization.previewDigest }),
+    });
+    assert.equal(initConfirm.status, 200);
+    assert.equal(fs.existsSync(path.join(repoDir, ".sovrel/project.yaml")), true);
+
     // 2. Capabilities + bootstrap + skills sync
     const capRes = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/capabilities`, {
       headers: { cookie: cookie1 },
