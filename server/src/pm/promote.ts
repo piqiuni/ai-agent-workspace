@@ -1,8 +1,10 @@
 import path from "node:path";
 import { assertFencedPath, atomicWriteFile, McpSkillsError } from "../mcpSkills/fsFence.js";
-import { redactGitHubOutput, type GhCommandRunner } from "./githubCapabilities.js";
-import { GitHubGhAdapter, validateGitHubRepo } from "./githubGhAdapter.js";
+import { defaultGhRunner, redactGitHubOutput, type GhCommandRunner } from "./githubCapabilities.js";
+import { assertAllowedGhArgs, GitHubGhAdapter, validateGitHubRepo } from "./githubGhAdapter.js";
 import { MarkdownTrackerAdapter } from "./markdownAdapter.js";
+import { assertPromotionTarget, claimPromotionIntent, readPromotionIntent, recordPromotionIntent } from "./githubPromotionIntent.js";
+import { createPromotionIssue } from "./githubPromotionReceipt.js";
 import type { ProjectTrackerAdapter, WorkItem } from "./types.js";
 
 export interface PromoteItemPlan {
@@ -12,6 +14,8 @@ export interface PromoteItemPlan {
   action: "would_create" | "created" | "skipped_mapped" | "failed";
   githubIssue?: string | null;
   error?: string;
+  outcome?: "outcome_unknown" | "remote_created" | "mapped" | "target_changed";
+  projectOutcome?: "added" | "outcome_unknown";
 }
 
 export interface PromoteResult {
@@ -56,6 +60,8 @@ export async function promoteMarkdownPhaseToGitHub(
   repoRoot: string,
   options: {
     mdRoot?: string;
+    issuesPath?: string;
+    projectId?: string;
     roadmapPath?: string;
     phase?: string | null;
     githubRepo: string;
@@ -70,6 +76,7 @@ export async function promoteMarkdownPhaseToGitHub(
 
   const mdAdapter = new MarkdownTrackerAdapter(repoRoot, {
     mdRoot: options.mdRoot,
+    issuesPath: options.issuesPath,
     roadmapPath: options.roadmapPath,
   });
 
@@ -98,6 +105,20 @@ export async function promoteMarkdownPhaseToGitHub(
   const toCreate: WorkItem[] = [];
 
   for (const item of ordered) {
+    try {
+      assertPromotionTarget(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo);
+      const prior = readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo);
+      if (prior && prior.state !== "mapped") {
+        plan.push({ ref: item.ref, title: item.title, phase: item.phase, action: "failed",
+          githubIssue: prior.issueRef, outcome: prior.state === "remote_created" ? "remote_created" : "outcome_unknown",
+          error: "Prior promotion requires manual reconciliation" });
+        continue;
+      }
+    } catch (error) {
+      plan.push({ ref: item.ref, title: item.title, phase: item.phase, action: "failed",
+        outcome: "target_changed", error: redactGitHubOutput(error instanceof Error ? error.message : "Invalid promotion history") });
+      continue;
+    }
     if (item.githubIssue?.trim()) {
       plan.push({
         ref: item.ref,
@@ -127,7 +148,7 @@ export async function promoteMarkdownPhaseToGitHub(
       items: plan,
       createdCount: 0,
       skippedCount: plan.filter((entry) => entry.action === "skipped_mapped").length,
-      failedCount: 0,
+      failedCount: plan.filter((entry) => entry.action === "failed").length,
     };
   }
 
@@ -143,14 +164,23 @@ export async function promoteMarkdownPhaseToGitHub(
     if (item.phase?.trim()) targetPhases.add(item.phase.trim());
   }
   for (const targetPhase of targetPhases) {
-    await ghAdapter.ensureMilestone(targetPhase).catch(() => null);
+    // Promotion never creates a second remote resource with an unjournaled outcome.
+    const phases = await ghAdapter.listPhases();
+    if (!phases.some(phase => phase.title === targetPhase || phase.id === targetPhase)) {
+      throw new McpSkillsError("Create the target GitHub milestone explicitly before promotion", 409, "milestone_required");
+    }
   }
 
   let createdCount = 0;
-  let failedCount = 0;
+  let failedCount = plan.filter((entry) => entry.action === "failed").length;
 
   for (const item of toCreate) {
+    let intent = null as ReturnType<typeof readPromotionIntent>;
     try {
+      const projectId = options.projectId ?? "legacy-local";
+      const previous = readPromotionIntent(repoRoot, projectId, item.ref, githubRepo);
+      if (previous) throw new McpSkillsError("Prior promotion requires manual reconciliation", 409, "operation_outcome_unknown");
+      intent = claimPromotionIntent(repoRoot, projectId, item.ref, githubRepo);
       const { parentRef, noteLine } = resolveParentRefForGitHub(item, mappedByRef);
       const sourceNote = `Source Markdown Ref: \`${item.ref}\``;
       const headerNotes = noteLine ? `${sourceNote}\n${noteLine}` : sourceNote;
@@ -158,7 +188,7 @@ export async function promoteMarkdownPhaseToGitHub(
         ? `${headerNotes}\n\n${item.body.trim()}`
         : headerNotes;
 
-      const created = await ghAdapter.createItem({
+      const created = await createPromotionIssue(githubRepo, {
         title: item.title,
         type: item.type,
         phase: item.phase,
@@ -170,20 +200,40 @@ export async function promoteMarkdownPhaseToGitHub(
         dod: item.dod,
         body,
         labels: item.labels,
-      });
+      }, deps.ghRunner);
 
+      intent = { ...intent, state: "remote_created", issueRef: created.ref, issueUrl: created.url };
+      recordPromotionIntent(repoRoot, intent);
       // Persist githubIssue atomically right after each creation for crash/resume safety.
-      await mdAdapter.updateItem(item.ref, { githubIssue: created.ref });
+      await mdAdapter.updateItem(item.ref, { githubIssue: created.ref,
+        expectedDigest: item.contentDigest, expectedUpdatedAt: item.updatedAt });
+      intent = { ...intent, state: "mapped" };
+      recordPromotionIntent(repoRoot, intent);
       mappedByRef.set(item.ref.toLowerCase(), created.ref);
       createdCount += 1;
+      let projectOutcome: PromoteItemPlan["projectOutcome"];
+      if (options.githubProjectNumber != null) {
+        const args = ["project", "item-add", String(options.githubProjectNumber), "--owner",
+          githubRepo.split("/")[0]!, "--url", created.url];
+        assertAllowedGhArgs(args);
+        try {
+          const added = await (deps.ghRunner ?? defaultGhRunner)(args);
+          projectOutcome = added.exitCode === 0 ? "added" : "outcome_unknown";
+        } catch { projectOutcome = "outcome_unknown"; }
+      }
       plan.push({
         ref: item.ref,
         title: item.title,
         phase: item.phase,
         action: "created",
         githubIssue: created.ref,
+        outcome: "mapped",
+        projectOutcome,
       });
     } catch (error) {
+      if (intent?.state === "sending") {
+        try { recordPromotionIntent(repoRoot, { ...intent, state: "outcome_unknown" }); } catch { /* Keep durable sending fence. */ }
+      }
       failedCount += 1;
       const rawMessage = error instanceof Error ? error.message : "Failed to promote issue";
       plan.push({
@@ -191,6 +241,7 @@ export async function promoteMarkdownPhaseToGitHub(
         title: item.title,
         phase: item.phase,
         action: "failed",
+        outcome: intent?.state === "remote_created" ? "remote_created" : "outcome_unknown",
         error: redactGitHubOutput(rawMessage),
       });
     }
