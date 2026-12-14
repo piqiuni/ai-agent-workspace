@@ -1,4 +1,5 @@
 import express, { type Request, type Response, type Router } from "express";
+import { createPmTemplatesRouter } from "./pmTemplates.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { getProject } from "../db.js";
 import {
@@ -108,6 +109,7 @@ function bodyOf(req: Request): Record<string, unknown> {
 
 export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
+  router.use("/templates", createPmTemplatesRouter());
 
   router.get("/config", requireUser, (req: Request, res: Response) => {
     try {
