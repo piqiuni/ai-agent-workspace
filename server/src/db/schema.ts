@@ -7,6 +7,7 @@ import { ensureTaskWorkspacesSchema } from "./taskWorkspaces.js";
 import { ensureSchedulesSchema } from "./schedules.js";
 import { ensureConversationQuickWindowColumns } from "./conversations.js";
 import { ensurePmTables } from "./pmBindings.js";
+import { ensurePluginProjectGrantsSchema } from "./pluginProjectGrants.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -758,4 +759,5 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensureSchedulesSchema(database);
   ensureConversationQuickWindowColumns(database);
   ensurePmTables(database);
+  ensurePluginProjectGrantsSchema(database);
 }

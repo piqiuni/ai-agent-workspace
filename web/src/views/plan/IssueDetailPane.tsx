@@ -28,6 +28,7 @@ import {
 import { WorkItemEditor } from './WorkItemEditor';
 import { RunHistory } from './RunHistory';
 import { itemDraft, draftPatch, type WorkItemDraft } from './workItemEdit';
+const ProjectExtensions = React.lazy(() => import('./projectExtensions/ProjectExtensions'));
 
 export interface IssueDetailPaneProps {
   userId?: string;
@@ -599,6 +600,10 @@ export function IssueDetailPane({
             </>
           ) : null}
         </div>
+        <React.Suspense fallback={null}>
+          <ProjectExtensions key={`${userId}:${projectId}`} userId={userId}
+            projectId={projectId} slotOnly slot="task-detail" />
+        </React.Suspense>
       </aside>
     </div>
   );

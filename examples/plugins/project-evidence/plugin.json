@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "sovrel-plugin-v3",
+  "id": "project-evidence",
+  "version": "1.0.0",
+  "displayName": "Project Evidence",
+  "description": "Optional declarations for reviewing project evidence.",
+  "entrySlot": "extensions",
+  "requires": {
+    "minHostApiVersion": "1.0.0",
+    "contracts": { "project-management": 2, "plugin-contributions": 3 }
+  },
+  "capabilities": ["project-pages", "task-fields", "artifact-types", "project-quick-actions"],
+  "permissions": ["project.page.read", "project.task-field.declare", "project.artifact-type.declare", "project.quick-action.invoke"],
+  "projectPages": [{
+    "id": "evidence-overview",
+    "title": "Evidence overview",
+    "description": "Review project artifacts and their acceptance independently from execution status.",
+    "slot": "project-overview"
+  }],
+  "taskFields": [{
+    "id": "evidence-note",
+    "label": "Evidence note",
+    "description": "Optional project-owned evidence annotation.",
+    "valueType": "text"
+  }],
+  "artifactTypes": [{
+    "id": "verification-report",
+    "title": "Verification report",
+    "acceptedLocatorKinds": ["file", "report"]
+  }],
+  "projectQuickActions": [{
+    "id": "review-artifacts",
+    "label": "Review artifacts",
+    "action": "open-project-artifacts"
+  }]
+}
