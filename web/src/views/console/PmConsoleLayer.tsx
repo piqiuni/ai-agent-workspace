@@ -12,6 +12,8 @@ import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import { IssueDetailPane } from '../plan/IssueDetailPane';
 import { IssueIntakeModal } from '../plan/IssueIntakeModal';
+import { ChatCollectionModal } from '../plan/ChatCollectionModal';
+import { CHAT_COLLECT_EVENT, type ChatSource } from '../plan/chatIntake';
 import { IssueStartWorkModal } from '../plan/IssueStartWorkModal';
 import { PromoteToGitHubDialog } from '../plan/PromoteToGitHubDialog';
 import {
@@ -70,6 +72,15 @@ export function PmConsoleLayer({
   } | null>(null);
   const [promoteState, setPromoteState] = useState<PmOpenPromoteDetail | null>(null);
   const [resolveError, setResolveError] = useState('');
+  const [chatCollection, setChatCollection] = useState<{ source: ChatSource; snapshot: string } | null>(null);
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const detail = (event as CustomEvent<{ source: ChatSource; snapshot: string }>).detail;
+      if (detail?.snapshot) setChatCollection(detail);
+    };
+    window.addEventListener(CHAT_COLLECT_EVENT, receive);
+    return () => window.removeEventListener(CHAT_COLLECT_EVENT, receive);
+  }, []);
 
   const handleOpenDetailEvent = useCallback(
     (detail: PmOpenDetailDetail) => {
@@ -130,6 +141,9 @@ export function PmConsoleLayer({
 
   return (
     <>
+      {chatCollection ? <ChatCollectionModal projects={logicalProjects} {...chatCollection}
+        onClose={() => setChatCollection(null)}
+        onSaved={(projectId) => { setChatCollection(null); dispatchPmChanged({ projectId }); }} /> : null}
       {resolveError ? (
         <div
           className="plan-floating-toast plan-alert--error"
