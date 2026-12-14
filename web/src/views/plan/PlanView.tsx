@@ -27,6 +27,7 @@ import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
 import { PlanOkr } from './okr/PlanOkr';
+import { PlanTasks } from './tasks/PlanTasks';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
@@ -39,7 +40,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'okr';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'okr' | 'tasks';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -263,6 +264,11 @@ export function PlanView({
         </div>
 
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'tasks'}
+            className={`plan-subtab${tab === 'tasks' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="tasks" onClick={() => setTab('tasks')}>
+            <ClipboardList size={13} /><span>{t('pm.tasks.title')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'okr'}
             className={`plan-subtab${tab === 'okr' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="okr" title={t('pm.okr.title')} onClick={() => setTab('okr')}>
@@ -369,7 +375,9 @@ export function PlanView({
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
       /> : null}
 
-      {tab === 'okr' ? (
+      {tab === 'tasks' ? (
+        <PlanTasks userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
+      ) : tab === 'okr' ? (
         <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
       ) : loading ? (
         <div className="plan-loading">

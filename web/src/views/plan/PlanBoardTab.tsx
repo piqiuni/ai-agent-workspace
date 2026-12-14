@@ -11,15 +11,9 @@ import type {
 } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
+import { TASK_STATUSES } from './tasks/model';
 
-const COLUMNS: readonly WorkItemStatus[] = [
-  'backlog',
-  'ready',
-  'in_progress',
-  'review',
-  'blocked',
-  'done',
-];
+const COLUMNS = TASK_STATUSES;
 
 export interface PlanBoardTabProps {
   items: readonly WorkItem[];
