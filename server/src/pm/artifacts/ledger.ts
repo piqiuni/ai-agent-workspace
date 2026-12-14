@@ -14,6 +14,7 @@ export function artifactReference(projectId: string, artifactId: string, version
 }
 
 export function requireCanonicalReference(projectId: string, reference: string): readonly string[] {
+  if (typeof reference !== "string") throw new McpSkillsError("Canonical project reference required", 400, "validation_failed");
   let tuple: unknown;
   try { tuple = JSON.parse(reference.slice("sovrel-ref:v1:".length)); } catch { /* rejected below */ }
   if (!reference.startsWith("sovrel-ref:v1:") || reference.length > 2048 ||
@@ -83,6 +84,9 @@ export function appendArtifactAcceptance(
     throw new McpSkillsError("Revocation requires an explicit accept event", 400, "validation_failed");
   }
   for (const evidence of input.evidence) {
+    if (!evidence || typeof evidence !== "object") {
+      throw new McpSkillsError("Invalid evidence entry", 400, "validation_failed");
+    }
     const evidenceArtifact = requireCanonicalReference(projectId, evidence.artifactRef);
     const evidenceVersion = requireCanonicalReference(projectId, evidence.versionRef);
     if (evidence.artifactRef !== artifactReference(projectId, evidenceArtifact[3]!) ||

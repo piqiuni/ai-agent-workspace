@@ -18,7 +18,7 @@ export interface ArtifactVersion extends ArtifactIdentity {
   workItemRef: string | null;
   runId: string | null;
   session: { hostId: string; provider: string; sessionId: string } | null;
-  source: { workspaceId: string; relativePath: string } | { externalUrl: string };
+  source: { workspaceId: string; relativePath: string; sourceIdentity: string } | { externalUrl: string };
   digest: string | null;
   bytes: number | null;
   mediaType: string | null;
@@ -74,7 +74,7 @@ export interface ArtifactAcceptanceInput {
 }
 
 export interface ArtifactVersionView extends ArtifactVersion {
-  availability: "available" | "missing" | "unverified";
+  availability: "available" | "missing" | "unverified" | "stale";
   preview: "text" | "image" | "metadata";
   accepted: boolean;
   acceptanceEvents: ArtifactAcceptanceEvent[];
