@@ -1,0 +1,15 @@
+.pm-milestones { min-width: 0; margin-bottom: 24px; }
+.pm-milestones__header, .pm-milestones__node > header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pm-milestones__header { justify-content: space-between; }
+.pm-milestones h3 { font-size: 16px; margin: 0; }
+.pm-milestones h4 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.pm-milestones__node { padding: 16px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.pm-milestones__node p { margin: 8px 0; }
+.pm-milestones__node > header > span { font-size: 12px; }
+.pm-milestones__source { font-size: 12px; opacity: .7; overflow-wrap: anywhere; }
+.pm-milestones__diagnostics { font-size: 12px; overflow-wrap: anywhere; }
+.pm-milestones__items { padding-left: 0; list-style: none; }
+.pm-milestones__items li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.pm-milestones .button { white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+.pm-milestones li { overflow-wrap: anywhere; }
+.pm-milestones .plan-alert { align-items: flex-start; }
