@@ -28,7 +28,9 @@ test('artifacts localize filters and compare versions without executing preview 
         route.fulfill({ json: { availability: 'available', mode: 'text', bytes: 72,
           text: `<script>window.artifactExecuted=true</script>\n${route.request().url().includes('version-1') ? 'Previous' : 'Current'} evidence` } }));
       await page.goto(`http://127.0.0.1:${address.port}/test/fixtures/plan-artifacts.html`);
-      await page.getByTestId('plan-artifacts-tab').waitFor();
+      await page.getByTestId('plan-artifacts-tab').waitFor().catch(cause => {
+        throw new Error(`Artifact fixture did not render: ${errors.join('; ')}`, { cause });
+      });
       await page.getByRole('button', { name: /Release evidence/ }).first().click();
       await page.locator('.plan-artifacts__text').waitFor();
       await page.getByLabel(locale === 'zh-CN' ? '对比版本' : 'Compare version').selectOption('version-1');
@@ -38,6 +40,19 @@ test('artifacts localize filters and compare versions without executing preview 
       assert.equal(await page.locator('body').innerText().then(text => text.includes('⟦')), false);
       assert.deepEqual(errors, []);
       await page.screenshot({ path: `.artifacts/pm-artifacts/${locale}-${width}.png`, fullPage: true });
+      const form = page.locator('.plan-artifacts__register');
+      for (const input of await form.locator('input').all()) await input.fill('prior-project');
+      await form.locator('select').first().selectOption('artifact_fixture');
+      await form.locator('select').last().selectOption('external');
+      await page.locator('.plan-artifacts__detail textarea').fill('prior review');
+      await page.locator('.plan-artifacts__detail input').fill('prior criterion');
+      await form.getByRole('button').scrollIntoViewIfNeeded();
+      assert.equal(await form.getByRole('button').isVisible(), true);
+      await page.getByRole('button', { name: 'Switch project' }).click();
+      assert.equal(await page.locator('.plan-artifacts__detail textarea').count(), 0);
+      for (const input of await form.locator('input').all()) assert.equal(await input.inputValue(), '');
+      assert.equal(await form.locator('select').first().inputValue(), '');
+      assert.equal(await form.locator('select').last().inputValue(), 'file');
       await context.close();
     }
   } finally { await browser.close(); await server.close(); }

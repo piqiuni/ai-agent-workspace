@@ -56,6 +56,16 @@ test("index retains both versions and same-name artifacts while stale and missin
   await assert.rejects(service.registerArtifact(f.id, f.id, { ...f.input, title: "changed operation" }));
 });
 
+test("registration rejects non-string operation IDs without indexing a version", async () => {
+  const f = fixture("operation-types");
+  for (const operationId of [undefined, null, 123, {}, ["valid"]]) {
+    await assert.rejects(service.registerArtifact(f.id, f.id,
+      { ...f.input, operationId } as RegisterArtifactInput),
+    (error: unknown) => (error as { status: number }).status === 400);
+  }
+  assert.equal(service.listProjectArtifacts(f.id, f.id).versions.length, 0);
+});
+
 test("oversize, SVG, HTML, binary and external artifacts never produce executable preview content", async () => {
   const f = fixture("formats");
   for (const [name, text] of [["file.svg", "<svg onload='alert(1)'/>"], ["file.html", "<script>alert(1)</script>"],

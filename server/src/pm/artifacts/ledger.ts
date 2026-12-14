@@ -63,7 +63,7 @@ export function appendArtifactAcceptance(
   database: DatabaseSync, userId: string, projectId: string, input: ArtifactAcceptanceInput,
   options: { now?: () => number; assertVersion: (artifactRef: string, versionRef: string) => void },
 ): ArtifactAcceptanceEvent {
-  if (!userId || !/^[A-Za-z0-9._:-]{1,160}$/.test(input.operationId) ||
+  if (!userId || !input || typeof input.operationId !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(input.operationId) ||
     !["accept", "revoke"].includes(input.action) || !Array.isArray(input.evidence) ||
     input.evidence.length > 64 || (input.note != null && (typeof input.note !== "string" || input.note.length > 4000))) {
     throw new McpSkillsError("Invalid acceptance request", 400, "validation_failed");

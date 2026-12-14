@@ -58,7 +58,7 @@ async function validateTask(userId: string, projectId: string, canonicalRef: str
 
 export async function registerArtifact(userId: string, projectId: string, input: RegisterArtifactInput) {
   authorize(userId, projectId);
-  if (!input || !/^[A-Za-z0-9._:-]{1,160}$/.test(input.operationId) ||
+  if (!input || typeof input.operationId !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(input.operationId) ||
     typeof input.title !== "string" || !input.title.trim() || input.title.length > 500 ||
     !KINDS.includes(input.kind) || !input.source || typeof input.source !== "object") {
     throw new McpSkillsError("Invalid artifact request", 400, "validation_failed");

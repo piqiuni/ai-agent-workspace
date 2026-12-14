@@ -44,6 +44,9 @@ export function PlanArtifactsTab({ projectId, initialVersions }: PlanArtifactsTa
     let active = true;
     setRows(initialVersions ?? []); setSelectedId(''); setCompareId('');
     setPreview(null); setComparison(null); setError('');
+    setKind(''); setSince(''); setTitle(''); setWorkspace(''); setPath('');
+    setNewKind('file'); setExistingId(''); setTaskRef(''); setRunId('');
+    setCriterionRef(''); setTargetTask(false); setNote('');
     if (!initialVersions && projectId) void artifactsApi.list(projectId).then(result => {
       if (active) setRows(result.versions);
     }).catch(cause => { if (active) setError(String(cause.message ?? cause)); });

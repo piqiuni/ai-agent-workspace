@@ -16,6 +16,11 @@ const rows: ArtifactRow[] = [2, 1].map(number => ({
   source: { workspaceId: 'workspace', relativePath: 'reports/release-evidence.md', sourceIdentity: 'fixture' },
   bytes: 72, digest: `digest-${number}`, mediaType: null, accepted: false, acceptanceEvents: [],
 }));
-createRoot(document.getElementById('root')!).render(<main style={{ maxWidth: 1100, margin: 'auto', height: '100vh', overflowY: 'auto' }}>
-  <PlanArtifactsTab projectId="project" initialVersions={rows} />
-</main>);
+function Fixture() {
+  const [projectId, setProjectId] = React.useState('project');
+  return <main style={{ maxWidth: 1100, margin: 'auto', height: '100vh', overflowY: 'auto' }}>
+    <button onClick={() => setProjectId('other')}>Switch project</button>
+    <PlanArtifactsTab projectId={projectId} initialVersions={rows} />
+  </main>;
+}
+createRoot(document.getElementById('root')!).render(<Fixture />);

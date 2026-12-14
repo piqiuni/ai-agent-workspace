@@ -66,6 +66,18 @@ test("human acceptance preserves immutable receipts and explicit version-specifi
   } finally { database.close(); }
 });
 
+test("non-string operation IDs cannot append acceptance events", () => {
+  const { database, options, input } = fixture();
+  try {
+    for (const operationId of [undefined, null, 123, {}, ["valid"]]) {
+      assert.throws(() => appendArtifactAcceptance(database, "u", "p",
+        { ...input, operationId } as ArtifactAcceptanceInput, options),
+      (error: unknown) => (error as { status: number }).status === 400);
+    }
+    assert.equal(listArtifactAcceptance(database, "u", "p").length, 0);
+  } finally { database.close(); }
+});
+
 test("revocations cannot cross target, version or user, and failure never appends an event", () => {
   const { database, options, input } = fixture();
   try {
