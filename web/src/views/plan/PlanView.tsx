@@ -27,6 +27,8 @@ import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
 import { PlanOkr } from './okr/PlanOkr';
+import { PlanWorkbench } from './workbench/PlanWorkbench';
+import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
@@ -94,6 +96,8 @@ export function PlanView({
   const [error, setError] = useState('');
   const [resourceErrors, setResourceErrors] = useState<string[]>([]);
   const [runs, setRuns] = useState<PmRunView[]>([]);
+  const canvas = useRef<HTMLDivElement>(null);
+  useWorkbenchReturn(canvas, userId, projectId, tab, loading);
   const loadGeneration = useRef(0);
   useEffect(() => {
     const restore = () => {
@@ -252,7 +256,7 @@ export function PlanView({
   };
 
   return (
-    <div className="plan-canvas" data-testid="plan-view" data-activity-canvas="plan">
+    <div ref={canvas} className="plan-canvas" data-testid="plan-view" data-activity-canvas="plan">
       <header className="plan-header">
         <div className="plan-header__title">
           <ClipboardList size={18} aria-hidden="true" />
@@ -376,9 +380,15 @@ export function PlanView({
           <Spinner size={18} />
         </div>
       ) : tab === 'overview' ? (
+        <>
+        <PlanWorkbench projectId={projectId} items={items} runs={runs}
+          tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
+          onSelect={item => handleSelectWorkItem(projectId, item)}
+          onCreate={() => setTab('board')} onDocs={() => setTab('docs')} />
         <PlanOverview items={items} phases={phases} docs={docs} runs={runs} projectId={projectId}
           tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
           onSelect={item => handleSelectWorkItem(projectId, item)} onDocs={() => setTab('docs')} />
+        </>
       ) : tab === 'board' ? (
         <PlanBoardTab
           items={items}

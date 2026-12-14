@@ -1,0 +1,20 @@
+.plan-workbench {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  min-width: 0;
+}
+.plan-workbench section { min-width: 0; }
+.plan-workbench h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.plan-workbench h3 small { margin-left: auto; font-weight: normal; }
+.plan-workbench .plan-overview-row { width: 100%; min-width: 0; text-align: left; }
+.plan-workbench .plan-overview-row span { overflow-wrap: anywhere; min-width: 0; }
+.plan-workbench__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 900px) {
+  .plan-workbench { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}

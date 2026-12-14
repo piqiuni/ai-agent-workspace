@@ -316,3 +316,15 @@ project was built or launched for this slice.
   physical touch device or real isolated-new-user Hub click-through was used.
   WP1.5b therefore stays In Progress: the real new-user Hub click-through and
   the Tauri first-launch isolation acceptance are still missing.
+
+## Project Workbench (Issue #263)
+
+The project overview places review/inbox tasks before blocked work, running
+executions, and ready/in-progress work. Run completion does not accept or close
+a task. Matching uses project, tracker, and canonical task identity.
+
+The existing Plan activity owns navigation. A session-scoped scroll preference
+restores the overview after opening task details; it never changes project
+files. Preference storage failure does not prevent navigation. Lists use a
+single column at 900px and below and retain the existing board and documents
+entry points. No online status is inferred from local task data.
