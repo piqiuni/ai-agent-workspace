@@ -41,21 +41,22 @@ class FixtureListener extends EventEmitter {
   }
 }
 
-test("Fetch-blocked ports close before retrying with a compatible port", async () => {
+test("Fetch-blocked ports stay reserved during retry and close before returning", async () => {
   const blocked = new FixtureListener(10080);
   const compatible = new FixtureListener(10081);
   let created = 0;
   const result = await listenOnEphemeralPort(() => {
     created += 1;
     if (created === 1) return blocked.asServer();
-    assert.equal(blocked.closed, true);
-    assert.equal(blocked.listening, false);
+    assert.equal(blocked.closed, false);
+    assert.equal(blocked.listening, true);
     return compatible.asServer();
   });
   assert.equal(created, 2);
   assert.equal(result.server, compatible.asServer());
   assert.equal(result.port, 10081);
   assert.equal(result.url, "http://127.0.0.1:10081");
+  assert.equal(blocked.closed, true);
   assert.equal(compatible.closed, false);
   await new Promise<void>((resolve) => compatible.close(() => resolve()));
 });
@@ -79,7 +80,7 @@ test("blocked-port exhaustion is bounded and closes every listener", async () =>
   const listeners: FixtureListener[] = [];
   await assert.rejects(
     listenOnEphemeralPort(() => {
-      assert.ok(listeners.every((listener) => listener.closed && !listener.listening));
+      assert.ok(listeners.every((listener) => !listener.closed && listener.listening));
       const listener = new FixtureListener(6667);
       listeners.push(listener);
       return listener.asServer();
@@ -88,6 +89,21 @@ test("blocked-port exhaustion is bounded and closes every listener", async () =>
   );
   assert.equal(listeners.length, 3);
   assert.ok(listeners.every((listener) => listener.closed && !listener.listening));
+});
+
+test("holding a rejected port prevents allocator reuse until a safe port is found", async () => {
+  const blocked = new FixtureListener(6669);
+  const safe = new FixtureListener(49152);
+  let attempts = 0;
+  const result = await listenOnEphemeralPort(() => {
+    attempts += 1;
+    // Simulate an allocator that reuses a released blocked port immediately.
+    return attempts === 1 || !blocked.listening ? blocked.asServer() : safe.asServer();
+  });
+  assert.equal(attempts, 2);
+  assert.equal(result.port, 49152);
+  assert.equal(blocked.closed, true);
+  await new Promise<void>((resolve) => safe.close(() => resolve()));
 });
 
 test("invalid numeric ports still fail and close the listener", async () => {

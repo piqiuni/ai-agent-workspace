@@ -45,8 +45,8 @@ function describeError(error: unknown): string {
 
 /**
  * Start an in-process test listener and return only after its address has a
- * Fetch-compatible port. Failed, invalid or Fetch-blocked attempts are closed
- * before the bounded retry.
+ * Fetch-compatible port. Keep rejected listeners bound until retries finish:
+ * Windows can immediately reassign a just-released Fetch-blocked port.
  */
 export async function listenOnEphemeralPort(
   create: () => Server,
@@ -55,7 +55,9 @@ export async function listenOnEphemeralPort(
   const host = options.host ?? "127.0.0.1";
   const attempts = options.attempts ?? 5;
   let lastError: unknown = new Error("listener was not started");
+  const rejected: Server[] = [];
 
+  try {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let server: Server | null = null;
     try {
@@ -73,6 +75,10 @@ export async function listenOnEphemeralPort(
     } catch (error) {
       lastError = error;
       if (server) {
+        if (server.listening) {
+          rejected.push(server);
+          continue;
+        }
         try {
           await closeListener(server);
         } catch (closeError) {
@@ -89,6 +95,9 @@ export async function listenOnEphemeralPort(
     `could not start a test listener after ${attempts} attempts: ${describeError(lastError)}`,
     { cause: lastError },
   );
+  } finally {
+    await Promise.all(rejected.map(closeListener));
+  }
 }
 
 /**
