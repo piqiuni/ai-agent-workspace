@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, GitBranch, Layers, Play, X } from 'lucide-react';
 import {
   api,
@@ -7,13 +7,17 @@ import {
   type OwnerFileConflict,
   type PmStartWorkResult,
   type WorkItem,
+  type Workspace,
 } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
+import { knownStartRejection, readStartIntent, startIntentKey } from './startWorkIntent';
 
 export interface IssueStartWorkModalProps {
+  tracker?: string;
+  userId?: string;
   projectId: string;
   item: WorkItem;
   conflicts?: readonly OwnerFileConflict[];
@@ -38,6 +42,8 @@ function slugSuggestion(item: WorkItem): string {
 }
 
 export function IssueStartWorkModal({
+  userId = '',
+  tracker: sourceTracker,
   projectId,
   item,
   conflicts = [],
@@ -52,6 +58,39 @@ export function IssueStartWorkModal({
   const [error, setError] = useState('');
   const [result, setResult] = useState<PmStartWorkResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState('');
+  const [checking, setChecking] = useState(true);
+  const [liveConflicts, setLiveConflicts] = useState(conflicts);
+  const [unknown, setUnknown] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [intentKey, setIntentKey] = useState('');
+  const sending = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([api.logicalProjects(), api.pmWaveCheck(projectId, [item.ref]), api.pmConfig(projectId)])
+      .then(([projects, wave, configuration]) => {
+        if (!active) return;
+        setWorkspaces(projects.projects.find(project => project.id === projectId)?.workspaces ?? []);
+        setLiveConflicts(wave.conflicts);
+        const tracker = configuration.config.mode === 'markdown' ? 'markdown' : `github:${configuration.config.githubRepo}`;
+        if (!sourceTracker || sourceTracker !== tracker) {
+          setCheckFailed(true); setError(t('pm.edit.sourceChanged')); return;
+        }
+        const key = startIntentKey(userId, projectId, tracker, item.ref);
+        setIntentKey(key);
+        const saved = readStartIntent(key);
+        if (saved) {
+          setMode(saved.request.mode); setWorkspaceId(saved.request.workspaceId);
+          setBranchName(saved.request.branchName ?? ''); setBaseBranch(saved.request.baseBranch ?? '');
+          if (saved.result) setResult(saved.result);
+          else setUnknown(true);
+        }
+      }).catch(cause => { if (active) { setCheckFailed(true); setError(errMsg(cause, t('pm.error.load'))); } })
+      .finally(() => { if (active) setChecking(false); });
+    return () => { active = false; };
+  }, [projectId, item.ref, userId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -62,27 +101,43 @@ export function IssueStartWorkModal({
   }, [onClose]);
 
   const itemConflicts = useMemo(
-    () => conflicts.filter((c) => c.leftRef === item.ref || c.rightRef === item.ref),
-    [conflicts, item.ref],
+    () => liveConflicts.filter((c) => c.leftRef === item.ref || c.rightRef === item.ref),
+    [liveConflicts, item.ref],
   );
 
   const handleConfirmStart = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submitting) return;
+    if (sending.current || submitting || checking || checkFailed || unknown || !workspaceId || !intentKey) return;
+    sending.current = true;
     setSubmitting(true);
     setError('');
     try {
-      const res = await api.pmStartWork(projectId, item.ref, {
+      const { config } = await api.pmConfig(projectId);
+      const tracker = config.mode === 'markdown' ? 'markdown' : `github:${config.githubRepo}`;
+      if (!sourceTracker || tracker !== sourceTracker || intentKey !== startIntentKey(userId, projectId, tracker, item.ref)) {
+        setCheckFailed(true); setError(t('pm.edit.sourceChanged')); return;
+      }
+      // Persist the immutable request before transmission; reopening never retries it.
+      if (readStartIntent(intentKey)) { setUnknown(true); return; }
+      const request = {
         mode,
+        workspaceId,
         branchName: mode === 'worktree' ? branchName.trim() || undefined : undefined,
         baseBranch: mode === 'worktree' ? baseBranch.trim() || undefined : undefined,
-      });
+        operationId: `start-work_${crypto.randomUUID()}`,
+      };
+      sessionStorage.setItem(intentKey, JSON.stringify({ request }));
+      const res = await api.pmStartWork(projectId, item.ref, request);
+      sessionStorage.setItem(intentKey, JSON.stringify({ request, result: res }));
       setResult(res);
       onStarted(res);
     } catch (cause) {
       setError(errMsg(cause, t('pm.error.save')));
+      if (knownStartRejection(cause)) sessionStorage.removeItem(intentKey);
+      else setUnknown(true);
     } finally {
       setSubmitting(false);
+      sending.current = false;
     }
   };
 
@@ -135,6 +190,7 @@ export function IssueStartWorkModal({
               {error}
             </div>
           ) : null}
+          {unknown ? <p role="alert">{t('pm.edit.unknown')}</p> : null}
 
           {itemConflicts.length > 0 ? (
             <div className="plan-alert plan-alert--warn" data-testid="start-work-conflict-warn">
@@ -167,6 +223,16 @@ export function IssueStartWorkModal({
 
           {!result ? (
             <form className="plan-modal__form" onSubmit={(e) => void handleConfirmStart(e)}>
+              <fieldset disabled={submitting || checking || unknown || checkFailed} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+              <label className="plan-field"><span>{t('pm.startWork.workspace')}</span>
+                <select value={workspaceId} disabled={checking || submitting || unknown}
+                  data-testid="start-work-workspace" onChange={event => setWorkspaceId(event.target.value)}>
+                  <option value="">{t('pm.startWork.chooseWorkspace')}</option>
+                  {workspaces.map(workspace => <option value={workspace.id} key={workspace.id}>
+                    {workspace.hostId} · {workspace.cwd}
+                  </option>)}
+                </select>
+              </label>
               <div className="plan-mode-cards" role="radiogroup" aria-label={t('pm.startWork.modeHeading')}>
                 <button
                   type="button"
@@ -246,13 +312,14 @@ export function IssueStartWorkModal({
                 <button
                   type="submit"
                   className="button button--small button--accent"
-                  disabled={submitting}
+                  disabled={submitting || checking || checkFailed || unknown || !workspaceId}
                   data-testid="start-work-confirm-btn"
                 >
                   {submitting ? <Spinner size={12} /> : <Play size={12} aria-hidden="true" />}
                   <span>{t('pm.startWork.confirmStart')}</span>
                 </button>
               </footer>
+              </fieldset>
             </form>
           ) : (
             <div className="plan-modal__form" data-testid="start-work-result">

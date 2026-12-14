@@ -728,14 +728,14 @@ export class MarkdownTrackerAdapter implements ProjectTrackerAdapter {
     };
   }
 
-  async appendComment(ref: string, comment: string): Promise<WorkItem> {
+  async appendComment(ref: string, comment: string, revision?: Pick<WorkItemPatch, "expectedDigest" | "expectedUpdatedAt">): Promise<WorkItem> {
     const record = this.findRecord(ref);
     if (!record) {
       throw new McpSkillsError(`WorkItem not found: ${ref}`, 404, "work_item_not_found");
     }
     const clean = comment.trim();
     if (!clean) return record.item;
-    const current = this.readRevision(record);
+    const current = this.readRevision(record, revision);
     const patched = appendCommentToMarkdown(current.content, clean);
     atomicWriteFile(record.filePath, patched, ISSUE_FILE_MODE);
     return (await this.getItem(record.meta.id))!;

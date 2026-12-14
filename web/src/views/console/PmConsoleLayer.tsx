@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   LogicalProject,
   OwnerFileConflict,
@@ -8,9 +8,11 @@ import type {
   WorkItem,
   Workspace,
 } from '../../lib/api';
+import { api } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import { IssueDetailPane } from '../plan/IssueDetailPane';
+import { canonicalItemRef, parseItemRef } from '../plan/workItemEdit';
 import { IssueIntakeModal } from '../plan/IssueIntakeModal';
 import { ChatCollectionModal } from '../plan/ChatCollectionModal';
 import { CHAT_COLLECT_EVENT, type ChatSource } from '../plan/chatIntake';
@@ -75,6 +77,7 @@ export function PmConsoleLayer({
   const [promoteState, setPromoteState] = useState<PmOpenPromoteDetail | null>(null);
   const [resolveError, setResolveError] = useState('');
   const [chatCollection, setChatCollection] = useState<{ source: ChatSource; snapshot: string } | null>(null);
+  const detailGeneration = useRef(0);
   useEffect(() => {
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<{ source: ChatSource; snapshot: string }>).detail;
@@ -104,9 +107,50 @@ export function PmConsoleLayer({
         workItemRef: detail.workItemRef,
         initialItem: detail.initialItem ?? null,
       });
+      const generation = ++detailGeneration.current;
+      void api.pmConfig(projectId).then(({ config }) => {
+        if (generation !== detailGeneration.current) return;
+        const tracker = config.mode === 'markdown' ? 'markdown' : `github:${config.githubRepo}`;
+        const url = new URL(window.location.href);
+        const identity = canonicalItemRef(projectId, detail.workItemRef, tracker);
+        if (url.searchParams.get('pmItem') !== identity) {
+          url.searchParams.set('pmItem', identity);
+          window.history.pushState(null, '', url);
+        }
+      }).catch(() => {});
     },
     [logicalProjects, t, workspaces],
   );
+
+  useEffect(() => {
+    const restore = async () => {
+      const request = ++detailGeneration.current;
+      const value = new URL(window.location.href).searchParams.get('pmItem');
+      const parsed = value ? parseItemRef(value) : null;
+      if (parsed && logicalProjects.some(project => project.id === parsed.projectId)) {
+        try {
+          const { config } = await api.pmConfig(parsed.projectId);
+          if (request !== detailGeneration.current) return;
+          const tracker = config.mode === 'markdown' ? 'markdown' : `github:${config.githubRepo}`;
+          if (tracker !== parsed.tracker) { setDetailState(null); setResolveError(t('pm.error.load')); return; }
+          setDetailState({ projectId: parsed.projectId, workItemRef: parsed.ref });
+        } catch {
+          if (request === detailGeneration.current) { setDetailState(null); setResolveError(t('pm.error.load')); }
+        }
+      } else setDetailState(null);
+    };
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => { detailGeneration.current++; window.removeEventListener('popstate', restore); };
+  }, [logicalProjects, t]);
+
+  const closeDetail = () => {
+    detailGeneration.current++;
+    setDetailState(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('pmItem');
+    window.history.replaceState(null, '', url);
+  };
 
   useEffect(() => {
     const onIntake = (event: Event) => {
@@ -174,6 +218,9 @@ export function PmConsoleLayer({
 
       {startWorkState ? (
         <IssueStartWorkModal
+          key={JSON.stringify([userId, startWorkState.projectId, startWorkState.tracker, startWorkState.item.ref])}
+          userId={userId}
+          tracker={startWorkState.tracker}
           projectId={startWorkState.projectId}
           item={startWorkState.item}
           conflicts={startWorkState.conflicts as readonly OwnerFileConflict[] | undefined}
@@ -187,16 +234,18 @@ export function PmConsoleLayer({
 
       {detailState ? (
         <IssueDetailPane
+          userId={userId}
+          key={`${detailState.projectId}:${detailState.workItemRef}`}
           projectId={detailState.projectId}
           workItemRef={detailState.workItemRef}
           initialItem={detailState.initialItem}
-          onClose={() => setDetailState(null)}
+          onClose={closeDetail}
           onUpdated={() => {
             dispatchPmChanged({ projectId: detailState.projectId });
           }}
-          onStartWork={(pid, item) => {
-            setDetailState(null);
-            dispatchPmOpenStartWork({ projectId: pid, item });
+          onStartWork={(pid, item, tracker) => {
+            closeDetail();
+            dispatchPmOpenStartWork({ projectId: pid, item, tracker });
           }}
         />
       ) : null}

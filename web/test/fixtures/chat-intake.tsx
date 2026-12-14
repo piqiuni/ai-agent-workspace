@@ -73,13 +73,14 @@ function NavigationFixture() {
   });
   const [structure, setStructure] = useState(navStore.getStructure());
   const [sessionId, setSessionId] = useState('nav-session');
+  const [provider, setProvider] = useState('codex');
   const [notice, setNotice] = useState('');
   const [loads, setLoads] = useState(0);
   const unavailable = React.useCallback(() => setNotice('unavailable'), []);
   const open = useChatSourceNavigation({
     sessions: new Map([['host-a', [{ hostId: 'host-a', id: 'nav-session', provider: 'codex' } as SessionSummary]]]),
-    hostId: 'host-a', sessionId, provider: 'codex', onUnavailable: unavailable,
-    onOpen: (_host, summary) => setSessionId(summary.id),
+    hostId: 'host-a', sessionId, provider, onUnavailable: unavailable,
+    onOpen: (_host, summary) => { setSessionId(summary.id); setProvider(summary.provider); },
   });
   useEffect(() => navStore.setStructureListener(setStructure), [navStore]);
   const source = (turnId: string, itemId: string) => ({
@@ -95,10 +96,12 @@ function NavigationFixture() {
       }))]);
     }, 400);
   };
-  return <main data-host-id="host-a" data-source-provider="codex">
+  return <main data-host-id="host-a" data-source-provider={provider}>
     <button data-testid="nav-window" onClick={() => open(source('nav-0', 'message-0'))}>Window</button>
     <button data-testid="nav-server" onClick={() => open(source('server-old', 'server-message'))}>Server</button>
     <button data-testid="nav-switch" onClick={() => setSessionId('elsewhere')}>Switch</button>
+    <button data-testid="nav-other-provider" onClick={() => { setSessionId('other-session'); setProvider('agy'); }}>Other provider</button>
+    <output data-testid="nav-active">{provider}/{sessionId}</output>
     <output data-testid="nav-notice">{notice}</output><output data-testid="nav-loads">{loads}</output>
     <div style={{ height: 600, display: 'flex' }}>
       <Transcript hostId="host-a" sessionId={sessionId} store={navStore} structure={structure}

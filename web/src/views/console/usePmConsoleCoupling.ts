@@ -19,6 +19,7 @@ export interface PmOpenIntakeDetail {
 }
 
 export interface PmOpenStartWorkDetail {
+  tracker?: string;
   projectId: string;
   item: WorkItem;
   conflicts?: readonly OwnerFileConflict[];

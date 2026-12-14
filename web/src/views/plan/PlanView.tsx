@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardList, FileText, Kanban, Layers, Sparkles, UploadCloud } from 'lucide-react';
 import {
   api,
@@ -24,7 +24,10 @@ import { PlanDocsTab } from './PlanDocsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
+import { PlanOverview } from './PlanOverview';
+import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
+import { parseItemRef } from './workItemEdit';
 import {
   dispatchPmOpenDetail,
   dispatchPmOpenIntake,
@@ -34,7 +37,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'board' | 'phases' | 'docs';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -63,7 +66,7 @@ export interface PlanViewProps {
 export function PlanView({
   userId = '',
   logicalProjects: passedProjects,
-  initialTab = 'board',
+  initialTab = 'overview',
   initialData,
   headerActions,
   onSelectWorkItem,
@@ -87,6 +90,19 @@ export function PlanView({
   const [docs, setDocs] = useState<PmDocEntry[]>(initialData?.docs ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [resourceErrors, setResourceErrors] = useState<string[]>([]);
+  const [runs, setRuns] = useState<PmRunView[]>([]);
+  const loadGeneration = useRef(0);
+  useEffect(() => {
+    const restore = () => {
+      const value = new URL(window.location.href).searchParams.get('pmItem');
+      const parsed = value ? parseItemRef(value) : null;
+      if (parsed && projects.some(project => project.id === parsed.projectId)) setProjectId(parsed.projectId);
+    };
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [projects]);
 
   useEffect(() => {
     if (!projectId || initialData) return;
@@ -128,27 +144,29 @@ export function PlanView({
   const loadProjectData = useCallback(
     async (targetId: string) => {
       if (!targetId) return;
+      const generation = ++loadGeneration.current;
       setLoading(true);
       setError('');
-      try {
-        const [cfgRes, capRes, boardRes, phaseRes, docsRes] = await Promise.all([
+      setResourceErrors([]);
+      setConfig(null); setCapabilities(null); setItems([]); setConflicts([]);
+      setPhases([]); setDocs([]); setRuns([]);
+      const results = await Promise.allSettled([
           api.pmConfig(targetId),
           api.pmCapabilities(targetId),
-          api.pmBoard(targetId).catch(() => ({ items: [] as WorkItem[], conflicts: [] as OwnerFileConflict[] })),
-          api.pmPhases(targetId).catch(() => ({ phases: [] as PhaseSummary[] })),
-          api.pmDocs(targetId).catch(() => ({ docs: [] as PmDocEntry[] })),
+          api.pmBoard(targetId), api.pmPhases(targetId), api.pmDocs(targetId), api.pmRuns(targetId),
         ]);
-        setConfig(cfgRes.config);
-        setCapabilities(capRes.capabilities);
-        setItems(boardRes.items);
-        setConflicts(boardRes.conflicts);
-        setPhases(phaseRes.phases);
-        setDocs(docsRes.docs);
-      } catch (cause) {
-        setError(cause instanceof ApiError ? cause.message : t('pm.error.load'));
-      } finally {
-        setLoading(false);
-      }
+      if (generation !== loadGeneration.current) return;
+      const [cfg, cap, board, phase, documents, history] = results;
+      if (cfg.status === 'fulfilled') setConfig(cfg.value.config);
+      if (cap.status === 'fulfilled') setCapabilities(cap.value.capabilities);
+      if (board.status === 'fulfilled') { setItems(board.value.items); setConflicts(board.value.conflicts); }
+      if (phase.status === 'fulfilled') setPhases(phase.value.phases);
+      if (documents.status === 'fulfilled') setDocs(documents.value.docs);
+      if (history.status === 'fulfilled') setRuns(history.value.runs);
+      const names = ['pm.settings.mode', 'pm.overview.capabilities', 'pm.tabs.board', 'pm.tabs.phases', 'pm.tabs.docs', 'pm.overview.runs'] as const;
+      setResourceErrors(results.flatMap((result, i) => result.status === 'rejected'
+        ? [`${t(names[i]!)}: ${result.reason instanceof Error ? result.reason.message : t('pm.error.load')}`] : []));
+      setLoading(false);
     },
     [t],
   );
@@ -156,6 +174,7 @@ export function PlanView({
   useEffect(() => {
     if (initialData || !projectId) return;
     void loadProjectData(projectId);
+    return () => { loadGeneration.current += 1; };
   }, [initialData, loadProjectData, projectId]);
 
   useEffect(() => {
@@ -179,7 +198,8 @@ export function PlanView({
   const handleStartWorkItem =
     onStartWorkItem ??
     ((pid: string, item: WorkItem) => {
-      dispatchPmOpenStartWork({ projectId: pid, item, conflicts });
+      dispatchPmOpenStartWork({ projectId: pid, item, conflicts,
+        tracker: config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : undefined });
     });
 
   const phaseNames = useMemo(() => {
@@ -201,6 +221,7 @@ export function PlanView({
       await loadProjectData(projectId);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
+      throw cause;
     }
   };
 
@@ -208,7 +229,8 @@ export function PlanView({
     if (!projectId) return;
     setError('');
     try {
-      await api.updatePmItem(projectId, ref, { status });
+      const item = items.find(entry => entry.ref === ref);
+      await api.updatePmItem(projectId, ref, { status, expectedDigest: item?.contentDigest, expectedUpdatedAt: item?.updatedAt });
       await loadProjectData(projectId);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
@@ -219,7 +241,8 @@ export function PlanView({
     if (!projectId) return;
     setError('');
     try {
-      await api.updatePmItem(projectId, ref, { dodIndex, dodChecked: checked });
+      const item = items.find(entry => entry.ref === ref);
+      await api.updatePmItem(projectId, ref, { dodIndex, dodChecked: checked, expectedDigest: item?.contentDigest, expectedUpdatedAt: item?.updatedAt });
       await loadProjectData(projectId);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
@@ -238,6 +261,11 @@ export function PlanView({
         </div>
 
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'overview'}
+            className={`plan-subtab${tab === 'overview' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="overview" onClick={() => setTab('overview')}>
+            <ClipboardList size={13} /><span>{t('pm.tabs.overview')}</span>
+          </button>
           <button
             type="button"
             role="tab"
@@ -326,6 +354,7 @@ export function PlanView({
           {error}
         </div>
       ) : null}
+      {resourceErrors.map(message => <div key={message} className="plan-alert plan-alert--error" role="alert">{message}</div>)}
 
       {tab === 'board' && projects.find(project => project.id === projectId) ? <IntakeInboxPanel
         key={projectId} userId={userId} project={projects.find(project => project.id === projectId)!} items={items}
@@ -337,6 +366,10 @@ export function PlanView({
         <div className="plan-loading">
           <Spinner size={18} />
         </div>
+      ) : tab === 'overview' ? (
+        <PlanOverview items={items} phases={phases} docs={docs} runs={runs} projectId={projectId}
+          tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
+          onSelect={item => handleSelectWorkItem(projectId, item)} onDocs={() => setTab('docs')} />
       ) : tab === 'board' ? (
         <PlanBoardTab
           items={items}

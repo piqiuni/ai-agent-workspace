@@ -1,4 +1,25 @@
 /* Milestone M5: Native Project Management full-canvas Plan view */
+.plan-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 20px;
+}
+.plan-overview section { min-width: 0; border-top: 1px solid var(--border); padding-top: 8px; }
+.plan-overview h3 { font-size: var(--fs-body); display: flex; gap: 6px; align-items: center; }
+.plan-overview-row {
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  padding: 8px 0; background: transparent; color: inherit; border: 0;
+  text-align: left; border-bottom: 1px solid var(--border); min-width: 0;
+}
+.plan-overview-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-overview-row small { color: var(--muted); }
+.plan-overview-row progress { width: 30%; }
+.plan-item-editor { display: grid; gap: 10px; min-width: 0; }
+.plan-item-editor input, .plan-item-editor textarea { width: 100%; box-sizing: border-box; }
+.plan-item-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+.plan-run-row { display: flex; flex-wrap: wrap; gap: 6px 10px; border-bottom: 1px solid var(--border); padding: 10px 0; }
+.plan-run-row code { overflow-wrap: anywhere; min-width: 0; }
+.plan-run-row details { flex-basis: 100%; }
 .plan-canvas {
   display: flex;
   flex-direction: column;

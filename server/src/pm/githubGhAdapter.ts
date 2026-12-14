@@ -434,7 +434,10 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
     return (await this.getItem(String(num)))!;
   }
 
-  async appendComment(ref: string, comment: string): Promise<WorkItem> {
+  async appendComment(ref: string, comment: string, revision?: Pick<WorkItemPatch, "expectedDigest" | "expectedUpdatedAt">): Promise<WorkItem> {
+    if (revision?.expectedDigest != null || revision?.expectedUpdatedAt != null) {
+      throw new McpSkillsError("Conditional GitHub comments are unsupported", 409, "conditional_comment_unsupported");
+    }
     const num = normalizeIssueNumber(ref);
     const clean = comment.trim();
     if (clean) {
