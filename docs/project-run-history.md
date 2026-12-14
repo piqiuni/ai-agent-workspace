@@ -60,3 +60,8 @@ wave checks and start-work conflict peers hide archived tasks. The board accepts
 `includeArchived=true`. Restore retains all Run history. Run snapshots have no
 cascading project/Host/workspace locator keys, so locator removal does not erase
 execution evidence. No API deletes history.
+
+The legacy `DELETE /api/projects/:id` also returns 409
+`hard_delete_policy_required` when either stored Runs or legacy bindings exist.
+The project stays addressable for history queries; archive it instead. Empty
+projects retain the existing delete behavior.

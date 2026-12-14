@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import http from "node:http";
+import express from "express";
 import test, { after } from "node:test";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-runs-"));
@@ -264,5 +266,48 @@ test("approval revocation, disconnect and failure-only evidence remain distinct"
   } finally {
     connection.listPendingRequests = original;
     hub.dropConnection(user.id, "runs-local");
+  }
+});
+
+test("legacy project DELETE refuses Run and binding history without mutating source or records", async () => {
+  const { projectsRouter } = await import("../src/routes/projects.js");
+  const auth = await import("../src/auth.js");
+  const app = express();
+  app.use((req, _res, next) => {
+    (req as { cookies?: Record<string, string> }).cookies = {
+      ch_session: String(req.headers.cookie ?? "").replace("ch_session=", ""),
+    };
+    next();
+  });
+  app.use("/api", projectsRouter);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const headers = { cookie: `ch_session=${auth.createSessionToken(user.id)}` };
+  const remove = (id: string) => fetch(`http://127.0.0.1:${address.port}/api/projects/${id}`,
+    { method: "DELETE", headers });
+  try {
+    const sourceDir = path.join(tempRoot, ".sovrel", "issues");
+    const source = fs.readdirSync(sourceDir).map((file) => fs.readFileSync(path.join(sourceDir, file)));
+    const before = history.listRunHistory(user.id, projectId);
+    const denied = await remove(projectId);
+    assert.equal(denied.status, 409);
+    assert.equal((await denied.json() as { code: string }).code, "hard_delete_policy_required");
+    assert.deepEqual(history.listRunHistory(user.id, projectId), before);
+    assert.deepEqual(fs.readdirSync(sourceDir).map((file) => fs.readFileSync(path.join(sourceDir, file))), source);
+    assert.ok(dbMod.getProject(user.id, projectId));
+    dbMod.insertProject(user.id, "legacy-delete-binding", "Legacy");
+    pmDb.createWorkItemBinding({
+      userId: user.id, projectId: "legacy-delete-binding", workItemRef: "MD-001", role: "primary",
+    });
+    assert.equal((await remove("legacy-delete-binding")).status, 409);
+    assert.equal(pmDb.listWorkItemBindings(user.id, { projectId: "legacy-delete-binding" }).length, 1);
+    dbMod.insertProject(user.id, "empty-delete", "Empty");
+    assert.equal((await remove("empty-delete")).status, 200);
+    assert.equal(dbMod.getProject(user.id, "empty-delete"), null);
+    assert.equal((await remove("missing-project")).status, 404);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
