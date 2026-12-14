@@ -127,6 +127,7 @@ function OkrDocumentView({ document, projectName, userId, display, openTask, onS
             onClick={() => void openTask(raw)}><ArrowUpRight size={13} />{task.projectId} / {task.ref}</button>
             : <span key={raw}>{t('pm.okr.unavailable')}</span>;
         })}</div> : null}
+        {kr.source ? <p><span>{t('pm.okr.originalSource')}</span>: {kr.source}</p> : null}
         <details><summary><TrendingUp size={14} />{t('pm.okr.trend')} · {kr.evidence.length}</summary>
           <ol>{measurementHistory(kr).map(({ event, value }) => <li key={event.eventId}>
             <time dateTime={event.timestamp}>{event.timestamp}</time><strong>{display(value)}</strong>

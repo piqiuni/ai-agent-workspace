@@ -18,6 +18,7 @@ domain: Quality
 - baseline: 0
 - target: 10
 - current: 0
+- source: evaluation/baseline.csv
 - dependsOn:
   - 'sovrel-ref:v1:["a","work-item","markdown","MD-001"]'
   - 'sovrel-ref:v1:["b","work-item","markdown","MD-001"]'
@@ -38,6 +39,9 @@ test('cross-project view preserves zero, unavailable references and empty projec
     assert.match(html, /data-project-id="a"[^>]*data-tracker="markdown"[^>]*data-task-ref="MD-001"/);
     assert.match(html, /data-project-id="b"[^>]*data-tracker="markdown"[^>]*data-task-ref="MD-001"/);
     assert.match(html, /<dd>0/);
+    assert.match(html, /Original source|原始来源/);
+    assert.match(html, /evaluation\/baseline\.csv/);
+    assert.equal(document.objectives[0]!.keyResults[0]!.evidence.length, 0);
     const revoked = renderToStaticMarkup(React.createElement(PlanOkr, { ...props, projects: [{ id: 'a', name: 'Alpha' }] }));
     assert.doesNotMatch(revoked, /data-project-id="b"|Beta/);
     assert.match(revoked, /Reference unavailable|引用不可访问/);

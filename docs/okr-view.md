@@ -22,6 +22,8 @@ project access and tracker identity before using the existing task navigation.
 The view displays baseline, current and target values separately from progress.
 Null is unmeasured and zero is measured. Evidence history follows file order,
 including corrections and revocations; timestamps never reorder events.
+An existing KR `source` is displayed as original provenance. It does not create
+a timestamped evidence event or imply acceptance.
 
 `POST /api/projects/:id/pm/okr/evidence` accepts one owning document:
 

@@ -1,4 +1,5 @@
 export const pm = {
+  'pm.okr.originalSource': '原始来源',
   'pm.okr.tab': 'OKR',
   'pm.okr.scanIncomplete': 'OKR 扫描不完整或无效，请处理项目诊断后再记录测量。',
   'pm.okr.title': '目标与关键结果',
