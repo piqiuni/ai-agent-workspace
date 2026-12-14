@@ -20,6 +20,7 @@ import { vault } from './vault';
 import { workspace } from './workspace';
 import { quickWindow } from './quickWindow';
 import { pm } from './pm';
+import { artifactEn } from '../../artifactCatalogs';
 import { wp11Sync } from './wp11Sync';
 
 export const enUS: Catalog = {
@@ -41,6 +42,7 @@ export const enUS: Catalog = {
   ...workspace,
   ...quickWindow,
   ...pm,
+  ...artifactEn,
   ...wp11Sync,
   ...settings,
   ...settingsExtras,

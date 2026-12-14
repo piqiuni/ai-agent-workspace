@@ -74,3 +74,4 @@
 @import '../views/plan/milestones.css';
 @import '../views/plan/okr/okr.css';
 @import '../views/plan/workbench/workbench.css';
+@import './artifacts.css';
