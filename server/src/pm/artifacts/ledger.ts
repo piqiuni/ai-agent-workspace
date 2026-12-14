@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { McpSkillsError } from "../../mcpSkills/fsFence.js";
 import type { ArtifactAcceptanceEvent, ArtifactAcceptanceInput } from "./types.js";
+import { normalizeAcceptance } from "./requests.js";
 
 export function artifactReference(projectId: string, artifactId: string, versionId?: string): string {
   if (!/^artifact_[A-Za-z0-9-]{1,100}$/.test(artifactId) ||
@@ -14,6 +15,7 @@ export function artifactReference(projectId: string, artifactId: string, version
 }
 
 export function requireCanonicalReference(projectId: string, reference: string): readonly string[] {
+  if (typeof reference !== "string") throw new McpSkillsError("Canonical project reference required", 400, "validation_failed");
   let tuple: unknown;
   try { tuple = JSON.parse(reference.slice("sovrel-ref:v1:".length)); } catch { /* rejected below */ }
   if (!reference.startsWith("sovrel-ref:v1:") || reference.length > 2048 ||
@@ -62,7 +64,7 @@ export function appendArtifactAcceptance(
   database: DatabaseSync, userId: string, projectId: string, input: ArtifactAcceptanceInput,
   options: { now?: () => number; assertVersion: (artifactRef: string, versionRef: string) => void },
 ): ArtifactAcceptanceEvent {
-  if (!userId || !/^[A-Za-z0-9._:-]{1,160}$/.test(input.operationId) ||
+  if (!userId || !input || typeof input.operationId !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(input.operationId) ||
     !["accept", "revoke"].includes(input.action) || !Array.isArray(input.evidence) ||
     input.evidence.length > 64 || (input.note != null && (typeof input.note !== "string" || input.note.length > 4000))) {
     throw new McpSkillsError("Invalid acceptance request", 400, "validation_failed");
@@ -83,6 +85,9 @@ export function appendArtifactAcceptance(
     throw new McpSkillsError("Revocation requires an explicit accept event", 400, "validation_failed");
   }
   for (const evidence of input.evidence) {
+    if (!evidence || typeof evidence !== "object") {
+      throw new McpSkillsError("Invalid evidence entry", 400, "validation_failed");
+    }
     const evidenceArtifact = requireCanonicalReference(projectId, evidence.artifactRef);
     const evidenceVersion = requireCanonicalReference(projectId, evidence.versionRef);
     if (evidence.artifactRef !== artifactReference(projectId, evidenceArtifact[3]!) ||
@@ -95,9 +100,7 @@ export function appendArtifactAcceptance(
     }
     if (evidence.criterionRef !== null) requireCanonicalReference(projectId, evidence.criterionRef);
   }
-  const normalized = { operationId: input.operationId, targetRef: input.targetRef,
-    artifactRef: input.artifactRef, versionRef: input.versionRef, action: input.action,
-    targetAcceptEventId: input.targetAcceptEventId ?? null, evidence: input.evidence, note: input.note ?? null };
+  const normalized = normalizeAcceptance(input);
   const digest = crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
   const ownTransaction = !database.isTransaction;
   if (ownTransaction) database.exec("BEGIN IMMEDIATE");

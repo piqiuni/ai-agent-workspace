@@ -5,6 +5,7 @@ import { createPmChatIntakeRouter } from "./pmChatIntake.js";
 import { createPmRunsRouter } from "./pmRuns.js";
 import { createPmMilestonesRouter } from "./pmMilestones.js";
 import { createPmOkrRouter } from "./pmOkr.js";
+import { createPmArtifactsRouter } from "./pmArtifacts.js";
 import { PmRunError } from "../pm/pmRunTypes.js";
 import { activeWorkItems } from "../pm/runHistory.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
@@ -131,6 +132,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   router.use(createPmRunsRouter(deps));
   router.use(createPmMilestonesRouter());
   router.use(createPmOkrRouter());
+  router.use(createPmArtifactsRouter());
 
   router.get("/config", requireUser, (req: Request, res: Response) => {
     try {

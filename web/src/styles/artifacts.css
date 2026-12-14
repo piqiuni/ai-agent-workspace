@@ -1,0 +1,27 @@
+.plan-artifacts { min-width: 0; padding: 16px; }
+.plan-artifacts__toolbar { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.plan-artifacts label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 12px; }
+.plan-artifacts input, .plan-artifacts select, .plan-artifacts textarea { max-width: 100%; min-width: 0; padding: 7px; font: inherit; }
+.plan-artifacts__split { display: grid; grid-template-columns: minmax(180px, 30%) minmax(0, 1fr); margin-top: 16px; border-top: 1px solid var(--border); }
+.plan-artifacts__list { min-width: 0; border-right: 1px solid var(--border); }
+.plan-artifacts__list > button { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; width: 100%; text-align: left; padding: 12px; background: transparent; color: inherit; border: 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.plan-artifacts__list > button[aria-current] { background: var(--bg-hover); }
+.plan-artifacts__list span { grid-column: 2; font-size: 11px; }
+.plan-artifacts__list strong, .plan-artifacts code { overflow-wrap: anywhere; }
+.plan-artifacts__detail { padding: 12px; min-width: 0; }
+.plan-artifacts__detail h3 { font-size: 16px; margin: 0 0 12px; }
+.plan-artifacts__detail dl { font-size: 12px; }
+.plan-artifacts__detail dd { margin: 4px 0 12px; overflow-wrap: anywhere; }
+.plan-artifacts__detail > label { margin: 12px 0; }
+.plan-artifacts__previews { display: grid; min-width: 0; gap: 12px; }
+.plan-artifacts__previews--compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plan-artifacts__previews > div { min-width: 0; }
+.plan-artifacts__text { overflow: auto; max-height: 420px; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); font-size: 12px; }
+.plan-artifacts__register { border-top: 1px solid var(--border); padding-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.plan-artifacts__register h3 { grid-column: 1 / -1; font-size: 14px; }
+.plan-artifacts__register button { justify-self: start; align-self: end; }
+@media (max-width: 600px) {
+  .plan-artifacts__split { grid-template-columns: minmax(0, 1fr); }
+  .plan-artifacts__list { border-right: 0; }
+  .plan-artifacts__previews--compare, .plan-artifacts__register { grid-template-columns: minmax(0, 1fr); }
+}
