@@ -5,19 +5,12 @@ import test from 'node:test';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
 
-test('hydrated message collection: selection, cancel, one submit, draft isolation, permission recovery and inbox', { timeout: 120_000 }, async t => {
-  let browser;
-  try {
-    browser = await chromium.launch({
-      ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } :
-        process.env.PLAYWRIGHT_CHANNEL || process.platform === 'win32'
-          ? { channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' } : {}),
-      headless: true,
-    });
-  } catch (error) {
-    t.skip(`Browser unavailable: ${String(error)}`);
-    return;
-  }
+test('hydrated message collection: selection, cancel, one submit, draft isolation, permission recovery and inbox', { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({
+    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } :
+      { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }),
+    headless: true,
+  });
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
     server: { host: '127.0.0.1', port: 19454, open: false }, logLevel: 'error' });
   try { await server.listen(); } catch (error) { await server.close(); await browser.close(); throw error; }
@@ -99,6 +92,8 @@ test('hydrated message collection: selection, cancel, one submit, draft isolatio
       await page.getByTestId('chat-collect-title').fill('Draft in B');
       await modal.locator('select').nth(0).selectOption('project-a');
       assert.equal(await page.getByTestId('chat-collect-title').inputValue(), 'Draft in A');
+      await page.waitForFunction(() =>
+        document.querySelectorAll<HTMLSelectElement>('[data-testid="chat-collect"] select')[2]?.value === 'PM-0099');
       assert.equal(await modal.locator('select').nth(2).inputValue(), 'PM-0099');
       await modal.locator('select').nth(1).selectOption('inbox');
       // Focus remains within the real modal, including reverse tab wrapping.

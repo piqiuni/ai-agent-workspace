@@ -10,31 +10,13 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { WebSocketServer } from "ws";
 import { prepareServerDist } from "./dist-fixture.ts";
+import { ephemeralPort, listenOnEphemeralPort } from "./ephemeral-port.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 const distDir = prepareServerDist();
 
-async function pickFreePort(): Promise<number> {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    const port = 35_000 + Math.floor(Math.random() * 4_000);
-    const probe = createServer();
-    probe.listen(port, "127.0.0.1");
-    const settled = await Promise.race([
-      once(probe, "listening").then(() => true),
-      once(probe, "error").then(() => false),
-    ]);
-    if (!settled) {
-      probe.close();
-      continue;
-    }
-    await new Promise<void>((resolve) => probe.close(() => resolve()));
-    return port;
-  }
-  throw new Error("could not allocate a delegation capability fixture port");
-}
-
-const PORT = await pickFreePort();
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let BASE = "";
 const dataDir = path.join(os.tmpdir(), `codex-hub-capability-issuer-${crypto.randomUUID()}`);
 fs.mkdirSync(dataDir, { recursive: true });
 const capabilityDir = path.join(dataDir, "agent-capabilities");
@@ -44,8 +26,26 @@ const bootPath = path.join(capabilityDir, ".boot");
 let child: ReturnType<typeof spawn> | null = null;
 let diagnostics = "";
 
-async function bootGateway(): Promise<void> {
+async function bootGateway(allocatePort = ephemeralPort): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    PORT = await allocatePort();
+    BASE = `http://127.0.0.1:${PORT}`;
+    try {
+      await bootGatewayAttempt();
+      return;
+    } catch (error) {
+      const addressInUse = diagnostics.includes("EADDRINUSE");
+      await stopGateway();
+      if (!addressInUse || attempt === 4) throw error;
+    }
+  }
+}
+
+async function bootGatewayAttempt(): Promise<void> {
   diagnostics = "";
+  let ready = false;
+  let spawnError: Error | null = null;
+  let startupOutput = "";
   const instance = spawn(process.execPath, [path.join(distDir, "index.js")], {
     cwd: repo,
     env: {
@@ -59,17 +59,27 @@ async function bootGateway(): Promise<void> {
     windowsHide: true,
   });
   child = instance;
+  instance.once("error", (error) => { spawnError = error; });
+  instance.stdout.on("data", (chunk: Buffer) => {
+    startupOutput = (startupOutput + chunk.toString("utf8")).slice(-4_000);
+    ready ||= startupOutput.includes(`codex-hub listening on ${BASE}`);
+  });
   for (const stream of [instance.stdout, instance.stderr]) {
     stream.on("data", (chunk: Buffer) => {
       diagnostics = (diagnostics + chunk.toString("utf8")).slice(-4_000);
     });
   }
   for (let attempt = 0; attempt < 300; attempt += 1) {
-    try {
-      const response = await fetch(`${BASE}/api/health`);
-      if (response.ok) return;
-    } catch {
-      /* not up yet */
+    if (spawnError) throw spawnError;
+    if (instance.exitCode !== null || instance.signalCode !== null) break;
+    // A colliding server must never satisfy this child's readiness check.
+    if (ready) {
+      try {
+        const response = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(1_000) });
+        if (response.ok) return;
+      } catch {
+        /* not up yet */
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -80,14 +90,14 @@ async function stopGateway(): Promise<void> {
   const instance = child;
   if (!instance) return;
   child = null;
-  if (instance.exitCode === null) {
+  if (instance.exitCode === null && instance.signalCode === null && instance.pid !== undefined) {
     instance.stdin.write("shutdown\n");
     await Promise.race([
       once(instance, "exit"),
       new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
     ]);
   }
-  if (instance.exitCode === null) {
+  if (instance.exitCode === null && instance.signalCode === null && instance.pid !== undefined) {
     instance.kill();
     await once(instance, "exit");
   }
@@ -216,7 +226,21 @@ test("capability issuer is control-gated, binding-bound and non-dispatching", as
     }
   });
 
-  await bootGateway();
+  let impostorRequests = 0;
+  const occupied = await listenOnEphemeralPort(() => createServer((_request, response) => {
+    impostorRequests += 1;
+    response.end('{"ok":true}');
+  }));
+  let allocations = 0;
+  try {
+    await bootGateway(async () => ++allocations === 1 ? occupied.port : ephemeralPort());
+    assert.equal(allocations, 2, "an occupied port must cause one fresh allocation");
+    assert.notEqual(PORT, occupied.port);
+    assert.equal(impostorRequests, 0, "health must wait for the spawned child's own readiness");
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      occupied.server.close((error) => error ? reject(error) : resolve()));
+  }
 
   const control = controlSecret();
   assert.match(control, /^[0-9a-f]{64}$/);
