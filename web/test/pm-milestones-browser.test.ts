@@ -9,8 +9,7 @@ test('milestone delivery renders localized states and fits narrow and desktop vi
   const browser = await chromium.launch({ headless: true,
     ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
-      : process.env.PLAYWRIGHT_CHANNEL || process.platform === 'win32'
-        ? { channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' } : {}),
+      : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }),
   });
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
     server: { host: '127.0.0.1', port: 19459, open: false }, logLevel: 'error' });
