@@ -32,8 +32,13 @@ function uid(req: Request): string {
 function handlePmError(res: Response, error: unknown): void {
   if (error instanceof McpSkillsError || error instanceof GitInspectorError || error instanceof WorkspaceScopeError) {
     const status = error.status >= 400 && error.status < 600 ? error.status : 500;
+    const details = (error as { details?: unknown }).details;
     res.status(status).json({
-      error: { code: error.code, message: sanitizePmErrorMessage(error.message) },
+      error: {
+        code: error.code,
+        message: sanitizePmErrorMessage(error.message),
+        ...(details === undefined ? {} : { details }),
+      },
     });
     return;
   }
@@ -209,6 +214,27 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
             }))
           : undefined,
         body: typeof body.body === "string" ? body.body : undefined,
+        githubIssue:
+          typeof body.githubIssue === "string" || body.githubIssue === null
+            ? body.githubIssue
+            : undefined,
+        milestoneRef:
+          typeof body.milestoneRef === "string" || body.milestoneRef === null
+            ? body.milestoneRef
+            : undefined,
+        keyResultRefs: Array.isArray(body.keyResultRefs)
+          ? body.keyResultRefs.map(String)
+          : undefined,
+        startDate:
+          typeof body.startDate === "string" || body.startDate === null
+            ? body.startDate
+            : undefined,
+        dueDate:
+          typeof body.dueDate === "string" || body.dueDate === null ? body.dueDate : undefined,
+        estimateMinutes:
+          typeof body.estimateMinutes === "number" || body.estimateMinutes === null
+            ? body.estimateMinutes
+            : undefined,
         labels: Array.isArray(body.labels) ? body.labels.map(String) : undefined,
       });
 
@@ -261,9 +287,45 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         ownerFiles: Array.isArray(body.ownerFiles) ? body.ownerFiles.map(String) : undefined,
         dependsOn: Array.isArray(body.dependsOn) ? body.dependsOn.map(String) : undefined,
         parentRef: typeof body.parentRef === "string" || body.parentRef === null ? body.parentRef : undefined,
+        githubIssue:
+          typeof body.githubIssue === "string" || body.githubIssue === null
+            ? body.githubIssue
+            : undefined,
+        dod: Array.isArray(body.dod)
+          ? body.dod.map((d) => ({
+              text: String((d as { text?: unknown }).text ?? ""),
+              checked: Boolean((d as { checked?: unknown }).checked),
+            }))
+          : undefined,
         dodIndex: typeof body.dodIndex === "number" ? body.dodIndex : undefined,
         dodChecked: typeof body.dodChecked === "boolean" ? body.dodChecked : undefined,
         body: typeof body.body === "string" ? body.body : undefined,
+        milestoneRef:
+          typeof body.milestoneRef === "string" || body.milestoneRef === null
+            ? body.milestoneRef
+            : undefined,
+        keyResultRefs: Array.isArray(body.keyResultRefs)
+          ? body.keyResultRefs.map(String)
+          : undefined,
+        startDate:
+          typeof body.startDate === "string" || body.startDate === null
+            ? body.startDate
+            : undefined,
+        dueDate:
+          typeof body.dueDate === "string" || body.dueDate === null ? body.dueDate : undefined,
+        estimateMinutes:
+          typeof body.estimateMinutes === "number" || body.estimateMinutes === null
+            ? body.estimateMinutes
+            : undefined,
+        labels: Array.isArray(body.labels) ? body.labels.map(String) : undefined,
+        expectedDigest:
+          typeof body.expectedDigest === "string" || body.expectedDigest === null
+            ? body.expectedDigest
+            : undefined,
+        expectedUpdatedAt:
+          typeof body.expectedUpdatedAt === "number" || body.expectedUpdatedAt === null
+            ? body.expectedUpdatedAt
+            : undefined,
       });
       const [enriched] = enrichItemsWithBindings(userId, projectId, [updated]);
       res.json({ item: enriched ?? updated });
