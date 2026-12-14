@@ -10,6 +10,7 @@ import type {
   ProjectPmConfigPatch,
   WorkItemBinding,
 } from "../pm/types.js";
+import type { ProjectArchiveMetadata } from "../pm/projectDefinitionTypes.js";
 
 const DEFAULT_MD_ROOT = ".sovrel";
 const DEFAULT_ROADMAP_PATH = "docs/roadmap.md";
@@ -58,6 +59,7 @@ export function ensurePmTables(database: DatabaseSync): void {
       github_project_number INTEGER,
       branch_template TEXT NOT NULL DEFAULT '${DEFAULT_BRANCH_TEMPLATE}',
       worktree_root TEXT,
+      definition_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, project_id)
@@ -83,7 +85,25 @@ export function ensurePmTables(database: DatabaseSync): void {
       ON work_item_bindings(user_id, project_id, work_item_ref);
     CREATE INDEX IF NOT EXISTS idx_pm_bindings_workspace
       ON work_item_bindings(user_id, task_workspace_id);
+
+    CREATE TABLE IF NOT EXISTS project_archive_metadata (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      archived_at INTEGER NOT NULL,
+      reason TEXT,
+      PRIMARY KEY (user_id, project_id)
+    );
   `);
+
+  const columns = database
+    .prepare("PRAGMA table_info(project_pm_configs)")
+    .all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "definition_workspace_id")) {
+    database.exec(`
+      ALTER TABLE project_pm_configs
+      ADD COLUMN definition_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL
+    `);
+  }
 }
 
 function rowToConfig(row: RawPmConfigRow): ProjectPmConfig {
@@ -167,6 +187,141 @@ export function getProjectPmConfig(userId: string, projectId: string): ProjectPm
 
 export function getOrDefaultProjectPmConfig(userId: string, projectId: string): ProjectPmConfig {
   return getProjectPmConfig(userId, projectId) ?? defaultProjectPmConfig(userId, projectId);
+}
+
+export function getProjectDefinitionWorkspaceId(
+  userId: string,
+  projectId: string,
+): string | null {
+  const row = db
+    .prepare(
+      `SELECT definition_workspace_id
+       FROM project_pm_configs
+       WHERE user_id = ? AND project_id = ?`,
+    )
+    .get(userId, projectId) as { definition_workspace_id: string | null } | undefined;
+  return row?.definition_workspace_id?.trim() || null;
+}
+
+export function setProjectDefinitionWorkspace(
+  userId: string,
+  projectId: string,
+  workspaceId: string,
+): { previousWorkspaceId: string | null; workspaceId: string; changed: boolean } {
+  assertProjectOwner(userId, projectId);
+  const normalized = workspaceId.trim();
+  if (!normalized) {
+    throw new McpBindingError("definition workspace id is required", 400, "validation_failed");
+  }
+  const workspace = db
+    .prepare("SELECT id FROM workspaces WHERE user_id = ? AND project_id = ? AND id = ?")
+    .get(userId, projectId, normalized) as { id: string } | undefined;
+  if (!workspace) {
+    throw new McpBindingError(
+      "definition workspace must belong to this project",
+      409,
+      "config_source_conflict",
+    );
+  }
+
+  const existing = getOrDefaultProjectPmConfig(userId, projectId);
+  const previous = getProjectDefinitionWorkspaceId(userId, projectId);
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO project_pm_configs (
+       user_id, project_id, mode, md_root, roadmap_path, github_repo,
+       github_project_number, branch_template, worktree_root,
+       definition_workspace_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, project_id) DO UPDATE SET
+       definition_workspace_id = excluded.definition_workspace_id,
+       updated_at = excluded.updated_at`,
+  ).run(
+    userId,
+    projectId,
+    existing.mode,
+    existing.mdRoot,
+    existing.roadmapPath,
+    existing.githubRepo,
+    existing.githubProjectNumber,
+    existing.branchTemplate,
+    existing.worktreeRoot,
+    normalized,
+    existing.createdAt,
+    now,
+  );
+  return {
+    previousWorkspaceId: previous,
+    workspaceId: normalized,
+    changed: previous !== normalized,
+  };
+}
+
+export function getProjectArchiveMetadata(
+  userId: string,
+  projectId: string,
+): ProjectArchiveMetadata {
+  assertProjectOwner(userId, projectId);
+  const row = db
+    .prepare(
+      `SELECT archived_at, reason
+       FROM project_archive_metadata
+       WHERE user_id = ? AND project_id = ?`,
+    )
+    .get(userId, projectId) as { archived_at: number; reason: string | null } | undefined;
+  if (!row) {
+    return {
+      projectId,
+      state: "active",
+      archivedAt: null,
+      reason: null,
+    };
+  }
+  return {
+    projectId,
+    state: "archived",
+    archivedAt: Number(row.archived_at),
+    reason: row.reason ?? null,
+  };
+}
+
+export function archiveProject(
+  userId: string,
+  projectId: string,
+  reason: string | null,
+): { archive: ProjectArchiveMetadata; changed: boolean } {
+  assertProjectOwner(userId, projectId);
+  const existing = getProjectArchiveMetadata(userId, projectId);
+  if (existing.state === "archived") {
+    return { archive: existing, changed: false };
+  }
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO project_archive_metadata (user_id, project_id, archived_at, reason)
+     VALUES (?, ?, ?, ?)`,
+  ).run(userId, projectId, now, reason?.trim() || null);
+  return {
+    archive: getProjectArchiveMetadata(userId, projectId),
+    changed: true,
+  };
+}
+
+export function restoreProject(
+  userId: string,
+  projectId: string,
+): { archive: ProjectArchiveMetadata; changed: boolean } {
+  assertProjectOwner(userId, projectId);
+  const existing = getProjectArchiveMetadata(userId, projectId);
+  if (existing.state === "active") {
+    return { archive: existing, changed: false };
+  }
+  db.prepare(
+    "DELETE FROM project_archive_metadata WHERE user_id = ? AND project_id = ?",
+  ).run(userId, projectId);
+  return {
+    archive: getProjectArchiveMetadata(userId, projectId),
+    changed: true,
+  };
 }
 
 export function upsertProjectPmConfig(
@@ -348,4 +503,16 @@ export function deleteWorkItemBinding(userId: string, id: string): boolean {
     .prepare("DELETE FROM work_item_bindings WHERE user_id = ? AND id = ?")
     .run(userId, id);
   return Number(res.changes ?? 0) > 0;
+}
+
+class McpBindingError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = "McpBindingError";
+    this.status = status;
+    this.code = code;
+  }
 }

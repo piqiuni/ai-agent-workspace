@@ -131,6 +131,24 @@ test("HTTP /api/projects/:id/pm enforces auth, IDOR, bootstrap, CRUD, wave check
     });
     assert.equal(idor.status, 404);
 
+    const unbound = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/capabilities`, {
+      headers: { cookie: cookie1 },
+    });
+    assert.equal(unbound.status, 409);
+    const sourcePreview = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/source/preview`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "ws-http" }),
+    });
+    assert.equal(sourcePreview.status, 200);
+    const preview = await sourcePreview.json() as { previewDigest: string };
+    const sourceConfirm = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/definition/source/confirm`, {
+      method: "POST",
+      headers: { cookie: cookie1, "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "ws-http", previewDigest: preview.previewDigest }),
+    });
+    assert.equal(sourceConfirm.status, 200);
+
     // 2. Capabilities + bootstrap + skills sync
     const capRes = await fetch(`${srv.baseUrl}/api/projects/proj-http/pm/capabilities`, {
       headers: { cookie: cookie1 },
