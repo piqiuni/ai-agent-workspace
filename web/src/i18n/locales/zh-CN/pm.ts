@@ -1,5 +1,9 @@
 export const pm = {
   'pm.collect.title': '收集任务',
+  'pm.collect.resumeDraft': '继续草稿',
+  'pm.collect.openTask': '打开任务',
+  'pm.collect.pending': '正在保存…',
+  'pm.collect.sourceUnavailable': '来源不可用，快照已保留',
   'pm.collect.project': '项目',
   'pm.collect.destination': '收集位置',
   'pm.collect.inbox': '收集箱',

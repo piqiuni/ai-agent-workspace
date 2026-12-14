@@ -31,6 +31,7 @@ import {
 } from './usePmConsoleCoupling';
 
 export interface PmConsoleLayerProps {
+  userId?: string;
   logicalProjects: readonly LogicalProject[];
   workspaces: readonly Workspace[];
   onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
@@ -58,6 +59,7 @@ function toTaskWorkspaceRecord(result: PmStartWorkResult): TaskWorkspace {
 }
 
 export function PmConsoleLayer({
+  userId,
   logicalProjects,
   workspaces,
   onTaskWorkspaceCreated,
@@ -141,7 +143,7 @@ export function PmConsoleLayer({
 
   return (
     <>
-      {chatCollection ? <ChatCollectionModal projects={logicalProjects} {...chatCollection}
+      {chatCollection ? <ChatCollectionModal userId={userId} projects={logicalProjects} {...chatCollection}
         onClose={() => setChatCollection(null)}
         onSaved={(projectId) => { setChatCollection(null); dispatchPmChanged({ projectId }); }} /> : null}
       {resolveError ? (

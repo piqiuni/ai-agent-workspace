@@ -102,6 +102,7 @@ export interface ConsoleSelection {
   selectedIndexedSession: SessionSummary | null;
   selectedForkOrigin: SessionSummary['forkOrigin'] | undefined;
   selectSession: (hostId: string, sessionId: string) => void;
+  selectVerifiedSession: (hostId: string, summary: SessionSummary) => void;
   selectForkSource: (source: {
     sourceProviderId: string;
     sourceHostId: string;
@@ -189,12 +190,13 @@ export function useConsoleSelection({
       selectedHostId && selectedSessionId
         ? tabSessionsByHost
             .get(selectedHostId)
-            ?.find((entry) => entry.id === selectedSessionId) ?? null
+            ?.find((entry) => entry.id === selectedSessionId && entry.provider === providerState) ?? null
         : null,
-    [selectedHostId, selectedSessionId, tabSessionsByHost],
+    [selectedHostId, selectedSessionId, tabSessionsByHost, providerState],
   );
   const activeSessionMeta =
-    session && session.id === selectedSessionId ? session : selectedIndexedSession;
+    session && session.id === selectedSessionId && session.hostId === selectedHostId
+      && session.provider === providerState ? session : selectedIndexedSession;
   const provider: ProviderId = selectedSessionId
     ? resolveEffectiveSessionProvider({
         sessionId: selectedSessionId,
@@ -211,9 +213,9 @@ export function useConsoleSelection({
   const selectedForkOrigin =
     selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
 
-  const selectSession = (hostId: string, sessionId: string) => {
+  const selectSession = (hostId: string, sessionId: string, verified?: SessionSummary) => {
     const indexed =
-      tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ??
+      verified ?? tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ??
       null;
     const providerId = indexed?.provider ?? inferSessionProvider(sessionId);
     setProvider(providerId);
@@ -323,6 +325,7 @@ export function useConsoleSelection({
     selectedIndexedSession,
     selectedForkOrigin,
     selectSession,
+    selectVerifiedSession: (hostId, summary) => selectSession(hostId, summary.id, summary),
     selectForkSource,
     handleForkCreated,
     handleHandoffComplete,

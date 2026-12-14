@@ -1,5 +1,9 @@
 export const pm = {
   'pm.collect.title': 'Collect task',
+  'pm.collect.resumeDraft': 'Resume draft',
+  'pm.collect.openTask': 'Open task',
+  'pm.collect.pending': 'Saving…',
+  'pm.collect.sourceUnavailable': 'Source unavailable; snapshot retained',
   'pm.collect.project': 'Project',
   'pm.collect.destination': 'Destination',
   'pm.collect.inbox': 'Inbox',

@@ -1,33 +1,40 @@
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Inbox, X } from 'lucide-react';
-import { api, type LogicalProject, type WorkItem } from '../../lib/api';
+import { api, ApiError, type LogicalProject, type WorkItem } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import {
   freshChatDraft, loadChatDraft, saveChatDraft, submitChatDraft, type ChatIntakeDraft, type ChatSource,
 } from './chatIntake';
-import '../../styles/components/74-chat-intake.css';
 
 export interface ChatCollectionProps {
+  userId?: string;
   projects: readonly LogicalProject[];
   source: ChatSource;
   snapshot: string;
+  initialProjectId?: string;
+  resume?: boolean;
   onClose: () => void;
   onSaved: (projectId: string, item: WorkItem) => void;
 }
-export function ChatCollectionModal({ projects, source, snapshot, onClose, onSaved }: ChatCollectionProps) {
+export function ChatCollectionModal({ userId = '', projects, source, snapshot, initialProjectId, resume, onClose, onSaved }: ChatCollectionProps) {
   const { t } = useT();
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? '');
-  const project = projects.find(p => p.id === projectId);
+  const [projectId, setProjectId] = useState(initialProjectId ?? projects[0]?.id ?? '');
   const [draft, setDraft] = useState<ChatIntakeDraft>(() =>
-    loadChatDraft(projects[0]?.userId ?? '', projects[0]?.id ?? '') ?? freshChatDraft(source, snapshot));
+    (resume ? loadChatDraft(userId, projectId) : null) ?? freshChatDraft(source, snapshot));
   const [items, setItems] = useState<WorkItem[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
   const firstInput = useRef<HTMLInputElement>(null);
-  useEffect(() => { firstInput.current?.focus(); }, []);
+  const dialog = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    firstInput.current?.focus();
+    if (firstInput.current?.disabled) dialog.current?.focus();
+    return () => { if (previous instanceof HTMLElement) previous.focus(); };
+  }, []);
   useEffect(() => {
     let active = true;
     setItems([]);
@@ -37,13 +44,12 @@ export function ChatCollectionModal({ projects, source, snapshot, onClose, onSav
   const update = (patch: Partial<ChatIntakeDraft>) => {
     const next = { ...draft, ...patch };
     setDraft(next);
-    saveChatDraft(project?.userId ?? '', projectId, next);
+    saveChatDraft(userId, projectId, next);
   };
   const switchProject = (nextId: string) => {
-    saveChatDraft(project?.userId ?? '', projectId, draft);
-    const next = projects.find(p => p.id === nextId);
+    saveChatDraft(userId, projectId, draft);
     setProjectId(nextId);
-    setDraft(loadChatDraft(next?.userId ?? '', nextId) ?? freshChatDraft(source, snapshot));
+    setDraft(loadChatDraft(userId, nextId) ?? freshChatDraft(source, snapshot));
     setError('');
   };
   const submit = async (event: React.FormEvent) => {
@@ -56,21 +62,37 @@ export function ChatCollectionModal({ projects, source, snapshot, onClose, onSav
     update({ submitted: true });
     try {
       const result = await submitChatDraft(projectId, draft);
-      saveChatDraft(project?.userId ?? '', projectId, null);
+      saveChatDraft(userId, projectId, null);
       onSaved(projectId, result.item);
-    } catch {
-      setError(t('pm.collect.unknown'));
+    } catch (cause) {
+      if (cause instanceof ApiError && [400, 401, 403, 404].includes(cause.status)
+        && cause.code !== 'operation_outcome_unknown') {
+        update({ submitted: false });
+        setError(cause.message);
+      } else setError(t('pm.collect.unknown'));
     } finally {
       setBusy(false);
       guard.current = false;
     }
   };
   const duplicate = items.find(item => item.title.trim().toLowerCase() === draft.title.trim().toLowerCase());
-  const sourceLabel = [draft.source.sessionId, draft.source.turnId, draft.source.itemId].filter(Boolean).join(' / ');
+  const sourceLabel = [draft.source.hostId, draft.source.provider, draft.source.sessionId,
+    draft.source.turnId, draft.source.itemId].filter(Boolean).join(' / ');
   return <div className="plan-modal-backdrop" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) onClose();
+    if (event.key === 'Tab') {
+      const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]',
+      ) ?? []);
+      const first = controls[0], last = controls.at(-1);
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {
+        event.preventDefault(); last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first?.focus();
+      }
+    }
   }}>
-    <section className="plan-modal chat-collect" role="dialog" aria-modal="true"
+    <section ref={dialog} tabIndex={-1} className="plan-modal chat-collect" role="dialog" aria-modal="true"
       aria-labelledby="chat-collect-title" data-testid="chat-collect">
       <header className="plan-modal__head">
         <h2 id="chat-collect-title"><Inbox size={16} />{t('pm.collect.title')}</h2>
@@ -109,11 +131,12 @@ export function ChatCollectionModal({ projects, source, snapshot, onClose, onSav
         </label>
         {sourceLabel ? <p className="chat-collect__source">{t('pm.collect.source')}: {sourceLabel}</p> : null}
         {duplicate ? <p role="status">{t('pm.collect.duplicate', { ref: duplicate.ref })}</p> : null}
-        {error || draft.submitted ? <p role="alert">{error || t('pm.collect.unknown')}</p> : null}
+        {busy ? <p role="status">{t('pm.collect.pending')}</p>
+          : error || draft.submitted ? <p role="alert">{error || t('pm.collect.unknown')}</p> : null}
         <footer className="plan-modal__footer">
           <button type="button" className="button" disabled={busy} onClick={onClose}>{t('pm.intake.cancel')}</button>
           <button type="button" className="button" disabled={busy}
-            onClick={() => { saveChatDraft(project?.userId ?? '', projectId, draft); onClose(); }}>
+            onClick={() => { saveChatDraft(userId, projectId, draft); onClose(); }}>
             {t('pm.collect.keepDraft')}
           </button>
           <button type="submit" className="button button--accent"
