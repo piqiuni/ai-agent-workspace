@@ -11,6 +11,7 @@ import {
 } from "../src/plugins/projectExtensions.js";
 import {
   negotiatePluginCompatibility,
+  negotiateVersionRequirements,
   PLUGIN_CONTRACT_VERSIONS,
 } from "../src/plugins/pluginCompatibility.js";
 import {
@@ -230,6 +231,27 @@ test("version negotiation rejects incompatible host and contract requirements", 
   const incompatible = negotiatePluginCompatibility(plugin, { hostApiVersion: "0.9.0" });
   assert.equal(incompatible.compatible, false);
   assert.ok(incompatible.issues.some((issue) => issue.code === "host_version_incompatible"));
+
+  const prereleaseHost = negotiatePluginCompatibility(plugin, {
+    hostApiVersion: "1.0.0-beta",
+  });
+  assert.equal(prereleaseHost.compatible, false);
+  assert.ok(prereleaseHost.issues.some((issue) => issue.code === "host_version_incompatible"));
+
+  const prereleaseRequirement = {
+    minHostApiVersion: "1.0.0-beta.2",
+    contracts: plugin.requires!.contracts,
+  };
+  assert.equal(
+    negotiateVersionRequirements(prereleaseRequirement, { hostApiVersion: "1.0.0-beta.10" })
+      .compatible,
+    true,
+  );
+  assert.equal(
+    negotiateVersionRequirements(prereleaseRequirement, { hostApiVersion: "1.0.0-beta.1" })
+      .compatible,
+    false,
+  );
 });
 
 test("unknown fields, permissions, capabilities, duplicate ids, and array limits fail closed", () => {

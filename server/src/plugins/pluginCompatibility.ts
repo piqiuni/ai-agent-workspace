@@ -13,7 +13,8 @@ export const PLUGIN_CONTRACT_VERSIONS: Readonly<Record<PluginContractId, number>
   "plugin-contributions": 3,
 };
 
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const SEMVER_RE =
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const CONTRACT_ID_SET = new Set<string>(Object.keys(PLUGIN_CONTRACT_VERSIONS));
 const REQUIRES_KEYS = new Set<string>(["minHostApiVersion", "contracts"]);
 
@@ -34,22 +35,66 @@ function safeLabel(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "_").slice(0, 80);
 }
 
-function parseSemver(value: unknown): string | null {
-  return typeof value === "string" && value.length <= 32 && SEMVER_RE.test(value) ? value : null;
+interface ParsedSemver {
+  core: [number, number, number];
+  prerelease: string[] | null;
 }
 
-function semverCore(value: string): [number, number, number] {
+function parseSemverParts(value: string): ParsedSemver | null {
   const match = SEMVER_RE.exec(value);
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [0, 0, 0];
+  if (!match) return null;
+  const core = [Number(match[1]), Number(match[2]), Number(match[3])] as [number, number, number];
+  if (core.some((part) => !Number.isSafeInteger(part))) return null;
+  const prerelease = match[4] === undefined ? null : match[4].split(".");
+  if (
+    prerelease?.some(
+      (identifier) =>
+        identifier.length === 0 ||
+        (/^\d+$/.test(identifier) && identifier.length > 1 && identifier.startsWith("0")),
+    )
+  ) {
+    return null;
+  }
+  return { core, prerelease };
 }
 
 function compareSemver(left: string, right: string): number {
-  const a = semverCore(left);
-  const b = semverCore(right);
+  const parsedA = parseSemverParts(left);
+  const parsedB = parseSemverParts(right);
+  if (!parsedA || !parsedB) return 0;
+  const { core: a, prerelease: preA } = parsedA;
+  const { core: b, prerelease: preB } = parsedB;
   for (let i = 0; i < 3; i += 1) {
     if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
   }
+  if (preA === null || preB === null) {
+    if (preA !== preB) return preA === null ? 1 : -1;
+    return 0;
+  }
+  for (let i = 0; i < Math.min(preA.length, preB.length); i += 1) {
+    const leftId = preA[i]!;
+    const rightId = preB[i]!;
+    if (leftId === rightId) continue;
+    const leftNumeric = /^\d+$/.test(leftId);
+    const rightNumeric = /^\d+$/.test(rightId);
+    if (leftNumeric && rightNumeric) {
+      const leftNumber = Number(leftId);
+      const rightNumber = Number(rightId);
+      if (leftNumber !== rightNumber) return leftNumber < rightNumber ? -1 : 1;
+    } else if (leftNumeric !== rightNumeric) {
+      return leftNumeric ? -1 : 1;
+    } else {
+      return leftId < rightId ? -1 : 1;
+    }
+  }
+  if (preA.length !== preB.length) return preA.length < preB.length ? -1 : 1;
   return 0;
+}
+
+function parseSemver(value: unknown): string | null {
+  return typeof value === "string" && value.length <= 32 && parseSemverParts(value)
+    ? value
+    : null;
 }
 
 export interface PluginCompatibilityContext {
