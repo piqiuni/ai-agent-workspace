@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { createServer } from "node:http";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "w19-slash-mentions-test-"));
 const homeDir = path.join(tmpRoot, "home");
@@ -173,10 +175,7 @@ test("#206 GET /api/hosts/:id/slash-commands serves authenticated response and v
     next();
   });
   app.use("/api/hosts", slashCommandsRouter);
-  const server = app.listen(0);
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const { server, url: baseUrl } = await listenOnEphemeralPort(() => createServer(app));
 
   try {
     const okRes = await fetch(`${baseUrl}/api/hosts/${host.id}/slash-commands?provider=codex`, {
