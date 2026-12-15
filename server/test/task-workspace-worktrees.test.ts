@@ -9,11 +9,13 @@ import express from "express";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-worktrees-"));
 process.env.CODEX_HUB_DATA = path.join(root, "data");
+process.env.PASEO_HOME = path.join(root, "paseo");
 const db = await import("../src/db.js");
 const auth = await import("../src/auth.js");
 const taskDb = await import("../src/db/taskWorkspaces.js");
 const { taskWorkspacesRouter } = await import("../src/routes/taskWorkspaces.js");
 const { gitWorktreesRouter } = await import("../src/routes/gitWorktrees.js");
+const { paseoImportRouter } = await import("../src/routes/paseoImport.js");
 const service = await import("../src/taskWorkspaceWorktrees.js");
 const { db: connection } = await import("../src/db/core.js");
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -46,6 +48,7 @@ app.use((req, _res, next) => {
 });
 app.use("/api/task-workspaces", taskWorkspacesRouter);
 app.use("/api/hosts", gitWorktreesRouter);
+app.use("/api/hosts", paseoImportRouter);
 const server = http.createServer(app);
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
@@ -167,10 +170,16 @@ test("workspace listing and automatic Paseo synchronization wait for the mutatio
   const listing = request("/task-workspaces", undefined, "GET").then(result => {
     settled = true; return result;
   });
+  let importSettled = false;
+  const imported = request(`/hosts/${hosts[0].id}/import-paseo`, undefined, "POST").then(result => {
+    importSettled = true; return result;
+  });
   // A fence checkpoint queued after the GET must remain pending as well.
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(settled, false);
+  assert.equal(importSettled, false);
   release();
   await mutation;
   assert.equal((await listing).status, 200);
+  assert.equal((await imported).status, 200);
 });

@@ -23,10 +23,11 @@ primary/locked/prunable state and exclusive ownership. Branches are retained.
 Native session identity and the underlying immutable Workspace cwd never change.
 
 Ordinary PATCH cannot modify branch/path. Generic Git removal rejects bound
-local checkouts, including force requests. Binding changes, deletion and native
-session attachment share a process-local asynchronous fence. External Git and
-filesystem programs remain outside this fence; cleanup uses non-force Git and
-checks ignored assets immediately beforehand.
+local checkouts, including force requests. Binding changes, deletion, workspace
+listing/import synchronization and native session attachment share a
+process-local asynchronous fence. External Git and filesystem programs remain
+outside this fence; cleanup uses non-force Git and checks ignored assets
+immediately beforehand.
 
 The list always uses two rows: title/counts, then branch/path/state. Visible rows
 refresh every 15 seconds and on window focus, with two concurrent requests,
