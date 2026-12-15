@@ -1,5 +1,6 @@
 /* Import order mirrors the former single-file cascade. Later modules intentionally override earlier passes. */
 @import '../views/plan/reviews.css';
+@import '../views/plan/context/projectContext.css';
 @import './components/01-entry.css';
 @import './components/02-quick-compose.css';
 @import './components/03-foundations.css';
@@ -78,4 +79,5 @@
 @import '../views/plan/tasks/tasks.css';
 @import '../views/plan/tasks/time/time.css';
 @import './artifacts.css';
+@import './components/project-extensions.css';
 @import '../views/plan/agent/agent.css';

@@ -109,7 +109,7 @@ const PAGE_SLOT_SET = new Set<string>(PLUGIN_PROJECT_PAGE_SLOTS);
 const TASK_FIELD_TYPE_SET = new Set<string>(PLUGIN_TASK_FIELD_TYPES);
 const ARTIFACT_LOCATOR_SET = new Set<string>(PLUGIN_ARTIFACT_LOCATOR_KINDS);
 const PROJECT_QUICK_ACTION_SET = new Set<string>(PLUGIN_PROJECT_QUICK_ACTIONS);
-const PROJECT_PAGE_KEYS = new Set<string>(["id", "title", "description", "slot"]);
+const PROJECT_PAGE_KEYS = new Set<string>(["id", "title", "description", "slot", "view"]);
 const TASK_FIELD_KEYS = new Set<string>(["id", "label", "description", "valueType", "enumOptions"]);
 const ARTIFACT_TYPE_KEYS = new Set<string>([
   "id",
@@ -302,13 +302,27 @@ function validateProjectPages(
         ? (item.slot as PluginProjectPageSlot)
         : null;
     if (!slot) addIssue(issues, `${path}.slot`, "invalid_project_pages", "slot is not whitelisted");
-    if (id && title && description.ok && slot) {
+    let view: PluginProjectPage["view"];
+    let viewValid = true;
+    if (item.view !== undefined) {
+      if (!isPlainRecord(item.view) || item.view.kind !== "project-context" ||
+          typeof item.view.query !== "string" || !item.view.query.trim() ||
+          item.view.query.length > 200 || CONTROL_CHAR_RE.test(item.view.query) ||
+          Object.keys(item.view).some(key => key !== "kind" && key !== "query")) {
+        addIssue(issues, `${path}.view`, "invalid_project_pages", "view must be a bounded project-context query");
+        viewValid = false;
+      } else {
+        view = { kind: "project-context", query: sanitizer.clip(sanitizer.redact(item.view.query.trim()), 200).text };
+      }
+    }
+    if (id && title && description.ok && slot && viewValid) {
       out.push({
         id,
         contributionId: pluginContributionId(namespace, "project-page", id),
         title,
         description: description.value,
         slot,
+        ...(view ? { view } : {}),
       });
     }
   }
@@ -646,6 +660,14 @@ export function validateProjectPluginManifest(
     deps.sanitizer,
     issues,
   );
+  if (requirements && projectPages.some(page => page.view) &&
+      !negotiateVersionRequirements(
+        { minHostApiVersion: "1.1.0", contracts: {} },
+        { hostApiVersion: requirements.minHostApiVersion },
+      ).compatible) {
+    addIssue(issues, "requires.minHostApiVersion", "host_version_incompatible",
+      "Project context views require declaring host API 1.1.0 or newer");
+  }
   const taskFields = validateTaskFields(
     raw.taskFields,
     namespace,

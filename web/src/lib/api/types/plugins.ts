@@ -1,8 +1,10 @@
 export const PLUGIN_SCHEMA_V1 = 'sovrel-plugin-v1' as const;
 export const PLUGIN_SCHEMA_V2 = 'sovrel-plugin-v2' as const;
+export const PLUGIN_SCHEMA_V3 = 'sovrel-plugin-v3' as const;
 export const SUPPORTED_PLUGIN_SCHEMAS = [
   PLUGIN_SCHEMA_V1,
   PLUGIN_SCHEMA_V2,
+  PLUGIN_SCHEMA_V3,
 ] as const;
 
 export type PluginSchemaVersion = (typeof SUPPORTED_PLUGIN_SCHEMAS)[number];
@@ -16,7 +18,11 @@ export type PluginCapability =
   | 'prompt-templates'
   | 'workflow-presets'
   | 'status-widgets'
-  | 'links-group';
+  | 'links-group'
+  | 'project-pages'
+  | 'task-fields'
+  | 'artifact-types'
+  | 'project-quick-actions';
 
 export type PluginQuickAction =
   | 'open-sessions'
@@ -95,9 +101,17 @@ export type PluginDiagnosticCode =
   | 'invalid_prompt_templates'
   | 'invalid_workflow_presets'
   | 'invalid_status_widgets'
-  | 'invalid_links_group';
+  | 'invalid_links_group'
+  | import('../../../../../server/src/plugins/types').PluginDiagnosticCode;
 
 export interface PluginManifestSummary {
+  namespace?: string;
+  requires?: import('../../../../../server/src/plugins/types').PluginVersionRequirements | null;
+  permissions?: import('../../../../../server/src/plugins/types').PluginProjectPermission[];
+  projectPages?: import('../../../../../server/src/plugins/types').PluginProjectPage[];
+  taskFields?: import('../../../../../server/src/plugins/types').PluginTaskField[];
+  artifactTypes?: import('../../../../../server/src/plugins/types').PluginArtifactType[];
+  projectQuickActions?: import('../../../../../server/src/plugins/types').PluginProjectQuickActionItem[];
   schemaVersion: PluginSchemaVersion;
   id: string;
   version: string;
