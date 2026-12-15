@@ -114,6 +114,7 @@ export interface PluginProjectPage {
   title: string;
   description: string | null;
   slot: PluginProjectPageSlot;
+  view?: { kind: "project-context"; query: string };
 }
 
 export type PluginTaskFieldValueType = "text" | "number" | "date" | "boolean" | "enum";
