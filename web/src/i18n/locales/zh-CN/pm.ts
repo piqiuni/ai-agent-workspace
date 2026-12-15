@@ -309,4 +309,13 @@ export const pm = {
   'pm.snapshot.previewBtn': '预览进度 Markdown',
   'pm.snapshot.writeBtn': '确认并写入快照文件',
   'pm.snapshot.writtenNotice': '已写入 {path}（完成 {done}/{total}）。',
+  'pm.workbench.recent': '最近成果',
+  'pm.workbench.loading': '加载中…',
+  'pm.workbench.accepted': '已验收',
+  'pm.workbench.unaccepted': '未验收',
+  'pm.workbench.offline': '当前离线，依赖连接的数据可能不可用。',
+  'pm.workbench.approvals': '审批',
+  'pm.workbench.drafts': '计划草稿',
+  'pm.workbench.sessions': '会话',
+  'pm.workbench.settings': '项目设置',
 } as const;

@@ -5,6 +5,24 @@ export interface BuiltinPmSkillDefinition {
   content: string;
 }
 
+const AGENT_PROPOSAL_CONTRACT = `
+## Native project proposal contract
+Read GET /api/projects/:projectId/pm/agent/query for goals, dependencies, file conflicts,
+and human acceptance context. Query and preview confer no execution authority.
+Use POST /api/projects/:projectId/pm/agent/preview with JSON:
+{"provider":"codex","intent":"breakdown","actions":[{"kind":"create","input":{"title":"Example","dod":["Independent verification"]}}]}
+Use the actual provider id (codex, claude-code, or agy). Intents: goals, dependencies,
+breakdown, schedule, acceptance, retrospective, document.
+Allowed actions: create inbox task; update startDate/dueDate/estimateMinutes/priority;
+prepare-work with task ref and primary/worktree mode; document-proposal with configured
+Markdown path and after text. A document proposal never writes its body.
+Present the project, host, action diff, conflicts, and expiry to the human.
+Only the human may confirm the exact preview id/digest using the native confirmation UI.
+Never call confirmation autonomously, mark acceptance, send a first provider message,
+or treat prepared work / completed Run as task completion. Changed or expired previews
+require fresh review. Unknown dispatch results must never be replayed.
+`;
+
 export const BUILTIN_PM_SKILLS: readonly BuiltinPmSkillDefinition[] = [
   {
     id: "sovrel-pm-plan",
@@ -108,9 +126,9 @@ summary: Short verified summary of changes ready for human review.
 ];
 
 export function listBuiltinPmSkills(): readonly BuiltinPmSkillDefinition[] {
-  return BUILTIN_PM_SKILLS;
+  return BUILTIN_PM_SKILLS.map(skill => ({ ...skill, content: skill.content + AGENT_PROPOSAL_CONTRACT }));
 }
 
 export function getBuiltinPmSkill(id: string): BuiltinPmSkillDefinition | undefined {
-  return BUILTIN_PM_SKILLS.find((skill) => skill.id === id);
+  return listBuiltinPmSkills().find((skill) => skill.id === id);
 }

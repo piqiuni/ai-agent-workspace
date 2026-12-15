@@ -11,11 +11,13 @@ import type {
 } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
+import { AgentProposalPanel } from './agent/AgentProposalPanel';
 import { TASK_STATUSES } from './tasks/model';
 
 const COLUMNS = TASK_STATUSES;
 
 export interface PlanBoardTabProps {
+  projectId?: string;
   items: readonly WorkItem[];
   conflicts: readonly OwnerFileConflict[];
   phases: readonly string[];
@@ -24,9 +26,11 @@ export interface PlanBoardTabProps {
   onToggleDod: (ref: string, dodIndex: number, checked: boolean) => Promise<void>;
   onSelectItem?: (item: WorkItem) => void;
   onStartWorkItem?: (item: WorkItem) => void;
+  initialCreating?: boolean;
 }
 
 export function PlanBoardTab({
+  projectId,
   items,
   conflicts,
   phases,
@@ -35,12 +39,13 @@ export function PlanBoardTab({
   onToggleDod,
   onSelectItem,
   onStartWorkItem,
+  initialCreating = false,
 }: PlanBoardTabProps) {
   const { t } = useT();
   const [search, setSearch] = useState('');
   const [phaseFilter, setPhaseFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<'' | WorkItemPriority>('');
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initialCreating);
 
   const [newTitle, setNewTitle] = useState('');
   const [newPhase, setNewPhase] = useState('');
@@ -109,6 +114,7 @@ export function PlanBoardTab({
 
   return (
     <div className="plan-board-wrap" data-testid="plan-board-tab">
+      {projectId && <AgentProposalPanel key={projectId} projectId={projectId} />}
       <div className="plan-board-toolbar">
         <input
           type="search"

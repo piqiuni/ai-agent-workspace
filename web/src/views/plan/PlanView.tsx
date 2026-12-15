@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardList, FileText, Kanban, Layers, Sparkles, Target, UploadCloud } from 'lucide-react';
+import { ClipboardList, FileText, Inbox, Kanban, Layers, MessageSquare, RefreshCw, Settings, Sparkles, Target, UploadCloud } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -29,6 +29,8 @@ import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
 import { PlanOkr } from './okr/PlanOkr';
+import { PlanWorkbench, RecentArtifacts } from './workbench/PlanWorkbench';
+import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
 import { PlanTasks } from './tasks/PlanTasks';
 import { ProjectContext } from './context/ProjectContext';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
@@ -60,6 +62,7 @@ export interface PlanViewProps {
   hosts?: readonly Host[];
   logicalProjects?: readonly LogicalProject[];
   onSelectActivity?: (id: ActivityId) => void;
+  onOpenInbox?: () => void;
   onOpenSession?: (hostId: string, sessionId: string) => void;
   onOpenChatSource?: (source: ChatSource) => void;
   initialTab?: PlanSubTab;
@@ -79,6 +82,8 @@ export function PlanView({
   onStartWorkItem,
   onOpenSession,
   onOpenChatSource,
+  onSelectActivity,
+  onOpenInbox,
 }: PlanViewProps) {
   const { t } = useT();
   const [projects, setProjects] = useState<readonly LogicalProject[]>(passedProjects ?? []);
@@ -98,6 +103,17 @@ export function PlanView({
   const [error, setError] = useState('');
   const [resourceErrors, setResourceErrors] = useState<string[]>([]);
   const [runs, setRuns] = useState<PmRunView[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [createFirst, setCreateFirst] = useState(false);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update); window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
+  const canvas = useRef<HTMLDivElement>(null);
+  useWorkbenchReturn(canvas, userId, projectId, tab, loading);
   const loadGeneration = useRef(0);
   useEffect(() => {
     const restore = () => {
@@ -125,9 +141,9 @@ export function PlanView({
   }, [projectId, initialData]);
 
   useEffect(() => {
-    if (passedProjects && passedProjects.length > 0) {
+    if (passedProjects) {
       setProjects(passedProjects);
-      setProjectId((prev) => prev || passedProjects[0]?.id || '');
+      setProjectId(prev => passedProjects.some(project => project.id === prev) ? prev : passedProjects[0]?.id || '');
       return;
     }
     if (initialData) return;
@@ -139,9 +155,7 @@ export function PlanView({
         setProjects(res.projects);
         setProjectId((prev) => prev || res.projects[0]?.id || '');
       })
-      .catch(() => {
-        /* ignore if unauthenticated/fixture */
-      });
+      .catch(() => { if (active) setError(t('pm.error.load')); });
     return () => {
       active = false;
     };
@@ -256,7 +270,7 @@ export function PlanView({
   };
 
   return (
-    <div className="plan-canvas" data-testid="plan-view" data-activity-canvas="plan">
+    <div ref={canvas} className="plan-canvas" data-testid="plan-view" data-activity-canvas="plan">
       <header className="plan-header">
         <div className="plan-header__title">
           <ClipboardList size={18} aria-hidden="true" />
@@ -328,7 +342,24 @@ export function PlanView({
         </nav>
       </header>
 
-      <PlanSettingsBar
+      {!online ? <div className="plan-alert" role="status">{t('pm.workbench.offline')}</div> : null}
+      <div className="plan-workbench__navigation">
+        <label>{t('pm.settings.project')}<select value={projectId} disabled={!projects.length}
+          onChange={event => setProjectId(event.target.value)}>
+          {!projects.length ? <option value="">{t('pm.settings.noProjects')}</option> :
+            projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+        <button type="button" disabled={!onOpenInbox} onClick={onOpenInbox}><Inbox size={14} />{t('pm.workbench.approvals')}</button>
+        <button type="button" disabled={!projectId} aria-expanded={inboxOpen}
+          onClick={() => setInboxOpen(value => !value)}><FileText size={14} />{t('pm.workbench.drafts')}</button>
+        <button type="button" disabled={!onSelectActivity}
+          onClick={() => onSelectActivity?.('sessions')}><MessageSquare size={14} />{t('pm.workbench.sessions')}</button>
+        <button type="button" aria-expanded={settingsOpen}
+          onClick={() => setSettingsOpen(value => !value)}><Settings size={14} />{t('pm.workbench.settings')}</button>
+        <button type="button" disabled={!projectId || loading}
+          onClick={() => void loadProjectData(projectId)}><RefreshCw size={14} />{t('pm.actions.refresh')}</button>
+      </div>
+      <div hidden={!settingsOpen}><PlanSettingsBar
         projects={projects}
         projectId={projectId}
         onSelectProject={setProjectId}
@@ -373,7 +404,7 @@ export function PlanView({
             {headerActions}
           </>
         }
-      />
+      /></div>
 
       {error ? (
         <div className="plan-alert plan-alert--error" role="alert">
@@ -386,7 +417,14 @@ export function PlanView({
         <ProjectContext key={projectId} projectId={projectId} />
       </details> : null}
 
-      {tab === 'board' && projects.find(project => project.id === projectId) ? <IntakeInboxPanel
+      {inboxOpen ? <section className="plan-workbench__drafts">
+        <h3>{t('pm.workbench.drafts')}</h3>
+        <button type="button" disabled={!projectId} onClick={() => dispatchPmOpenIntake({ projectId, phases: phaseNames })}>
+          <Sparkles size={14} />{t('pm.actions.intakeChat')}
+        </button>
+        {!items.some(item => item.status === 'inbox') ? <p className="plan-muted-note">{t('pm.overview.empty')}</p> : null}
+      </section> : null}
+      {(tab === 'board' || inboxOpen) && projects.find(project => project.id === projectId) ? <IntakeInboxPanel
         key={projectId} userId={userId} project={projects.find(project => project.id === projectId)!} items={items}
         onChanged={() => void loadProjectData(projectId)}
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
@@ -405,11 +443,21 @@ export function PlanView({
       ) : tab === 'reviews' ? (
         <PlanReviewsTab key={projectId} projectId={projectId} />
       ) : tab === 'overview' ? (
+        <>
+        <PlanWorkbench projectId={projectId} items={items} runs={runs}
+          tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
+          onSelect={item => handleSelectWorkItem(projectId, item)}
+          onCreate={() => { setCreateFirst(true); setTab('board'); }} onDocs={() => setTab('docs')} />
+        <RecentArtifacts key={`${userId}:${projectId}`} userId={userId} projectId={projectId}
+          onOpen={() => setTab('artifacts')} />
         <PlanOverview items={items} phases={phases} docs={docs} runs={runs} projectId={projectId}
           tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
           onSelect={item => handleSelectWorkItem(projectId, item)} onDocs={() => setTab('docs')} />
+        </>
       ) : tab === 'board' ? (
         <PlanBoardTab
+          projectId={projectId}
+          initialCreating={createFirst}
           items={items}
           conflicts={conflicts}
           phases={phaseNames}
