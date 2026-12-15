@@ -351,21 +351,31 @@ test('workspace header, tab strip, optional split slot, and history menu hold th
         path: `.artifacts/issue-328/session-header-1440-${theme}.png`,
       });
 
-      await page.setViewportSize({ width: 640, height: 260 });
-      await page.setContent(
-        `<style>${styles}</style>${renderTabs(false, { embedded: true })}`,
-      );
-      await page.evaluate((value) => {
-        document.documentElement.dataset.theme = value;
-      }, theme);
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        true,
-        'the combined session header fits at 640px',
-      );
-      await page.screenshot({
-        path: `.artifacts/issue-328/session-header-640-${theme}.png`,
-      });
+      for (const width of [640, 768, 900, 1023]) {
+        await page.setViewportSize({ width, height: 260 });
+        await page.setContent(`<style>${styles}</style>${renderTabs(true)}`);
+        await page.evaluate((value) => {
+          document.documentElement.dataset.theme = value;
+        }, theme);
+        assert.equal(await page.locator('.workspace-header__tabs').count(), 0);
+        assert.equal(await page.locator('.workspace-tabs--compact').count(), 1);
+        assert.equal(await page.locator('.workspace-tabs__trigger').isVisible(), true);
+        assert.ok(
+          await page.locator('.workspace-header__name').evaluate(
+            (element) => element.getBoundingClientRect().width,
+          ) > 40,
+        );
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          true,
+          `the compact session header fits at ${width}px`,
+        );
+        if (width === 640) {
+          await page.screenshot({
+            path: `.artifacts/issue-328/session-header-640-${theme}.png`,
+          });
+        }
+      }
 
       await page.setViewportSize({ width: 390, height: 260 });
       await page.setContent(`<style>${styles}</style>${renderTabs(true)}`);

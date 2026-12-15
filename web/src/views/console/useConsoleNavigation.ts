@@ -13,6 +13,9 @@ export interface ConsoleNavigationController {
   compactHeader: boolean;
 }
 
+export const COMPACT_HEADER_MAX_WIDTH = 1023;
+const COMPACT_HEADER_QUERY = `(max-width: ${COMPACT_HEADER_MAX_WIDTH}px)`;
+
 export function useConsoleNavigation({
   onNarrowArtifact,
   enableCtrlKSearch = true,
@@ -23,7 +26,7 @@ export function useConsoleNavigation({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [compactHeader, setCompactHeader] = useState(() =>
-    window.matchMedia('(max-width: 639px)').matches,
+    window.matchMedia(COMPACT_HEADER_QUERY).matches,
   );
   const [focusDrawerSearch, setFocusDrawerSearch] = useState(false);
 
@@ -37,7 +40,7 @@ export function useConsoleNavigation({
   }, []);
 
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 639px)');
+    const media = window.matchMedia(COMPACT_HEADER_QUERY);
     const sync = () => setCompactHeader(media.matches);
     sync();
     media.addEventListener('change', sync);
