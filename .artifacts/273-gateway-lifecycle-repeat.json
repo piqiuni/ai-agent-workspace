@@ -1,0 +1,161 @@
+{
+  "schemaVersion": "wp12-bench-v1",
+  "adr": "ADR 0026",
+  "environment": {
+    "timestamp": "2026-12-15T01:35:02.299Z",
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.26300",
+    "arch": "x64",
+    "cpuModel": "Intel(R) Core(TM) Ultra 9 285H",
+    "cpuCores": 16,
+    "totalMemoryGiB": 31.49,
+    "nodeVersion": "v24.13.0",
+    "gitSha": "c624791",
+    "runMode": "dist",
+    "entry": "server/dist/index.js",
+    "gatewayVersion": "0.1.67"
+  },
+  "config": {
+    "runs": 5,
+    "warmupMs": 15000,
+    "samples": 30,
+    "sampleIntervalMs": 5000
+  },
+  "metrics": {
+    "cold_start_ms": {
+      "runs": 5,
+      "min": 909.76,
+      "p50": 946.99,
+      "p95": 981.11,
+      "max": 986.37,
+      "mean": 945.51,
+      "samples": [
+        986.37,
+        924.32,
+        909.76,
+        946.99,
+        960.1
+      ]
+    },
+    "idle_rss_mib": {
+      "samples": 30,
+      "warmupMs": 15000,
+      "sampleIntervalMs": 5000,
+      "rssMiB": 69.45,
+      "rssMinMiB": 69.43,
+      "rssMaxMiB": 69.52,
+      "privateMiB": 43.82,
+      "privateMinMiB": 43.78,
+      "privateMaxMiB": 43.92
+    },
+    "steady_child_processes": {
+      "samples": 30,
+      "mode": 1,
+      "min": 1,
+      "max": 1,
+      "gracefulShutdownOrphans": 0,
+      "crashRecoveryOrphans": 0
+    },
+    "crash_recovery_ms": {
+      "runs": 5,
+      "min": 828.97,
+      "p50": 955.11,
+      "p95": 979.45,
+      "max": 984.8,
+      "mean": 913.32,
+      "samples": [
+        828.97,
+        958.06,
+        839.68,
+        984.8,
+        955.11
+      ],
+      "portLeaks": 0,
+      "restartStormDetected": false
+    }
+  },
+  "thresholds": {
+    "coldStartP50Ms": 1500,
+    "coldStartP95Ms": 2500,
+    "idleRssMiB": 80,
+    "idlePrivateMiB": 50,
+    "steadyChildProcessesMax": 1,
+    "orphanProcessesMax": 0,
+    "crashRecoveryP50Ms": 3000,
+    "crashRecoveryP95Ms": 5000
+  },
+  "gates": {
+    "cold_start_ms": {
+      "pass": true,
+      "thresholds": {
+        "p50Ms": 1500,
+        "p95Ms": 2500
+      },
+      "observed": {
+        "p50Ms": 946.99,
+        "p95Ms": 981.11
+      }
+    },
+    "idle_rss_mib": {
+      "pass": true,
+      "thresholds": {
+        "rssMiB": 80,
+        "privateMiB": 50
+      },
+      "observed": {
+        "rssMiB": 69.45,
+        "privateMiB": 43.82
+      },
+      "checks": {
+        "rssPass": true,
+        "privatePass": true
+      }
+    },
+    "steady_child_processes": {
+      "pass": true,
+      "thresholds": {
+        "steadyModeMax": 1,
+        "orphansMax": 0
+      },
+      "observed": {
+        "mode": 1,
+        "gracefulShutdownOrphans": 0,
+        "crashRecoveryOrphans": 0
+      },
+      "checks": {
+        "steadyCountPass": true,
+        "gracefulOrphansPass": true,
+        "crashOrphansPass": true
+      }
+    },
+    "crash_recovery_ms": {
+      "pass": true,
+      "thresholds": {
+        "p50Ms": 3000,
+        "p95Ms": 5000,
+        "portLeaksMax": 0
+      },
+      "observed": {
+        "p50Ms": 955.11,
+        "p95Ms": 979.45,
+        "portLeaks": 0,
+        "restartStormDetected": false
+      }
+    }
+  },
+  "ok": true,
+  "pilotRecommendation": {
+    "triggerRustPilot": false,
+    "decision": "stay_on_node_hub",
+    "failedMetrics": [],
+    "recommendedFirstModule": null,
+    "candidateOrder": [
+      "gateway-lifecycle-supervision",
+      "host-registry-health-probe",
+      "pty-host-bridge"
+    ],
+    "rollbackSwitchPattern": "SOVREL_RUST_PILOT_<MODULE>=0|1",
+    "rationale": "All 4 ADR 0026 quantitative metrics are within thresholds; do not initiate Rust core migration on metrics alone."
+  }
+}

@@ -1,0 +1,164 @@
+{
+  "schemaVersion": "wp12-bench-v1",
+  "adr": "ADR 0026",
+  "environment": {
+    "timestamp": "2026-12-15T01:29:03.457Z",
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.26300",
+    "arch": "x64",
+    "cpuModel": "Intel(R) Core(TM) Ultra 9 285H",
+    "cpuCores": 16,
+    "totalMemoryGiB": 31.49,
+    "nodeVersion": "v24.13.0",
+    "gitSha": "82589c6",
+    "runMode": "dist",
+    "entry": "server/dist/index.js",
+    "gatewayVersion": "0.1.67"
+  },
+  "config": {
+    "runs": 5,
+    "warmupMs": 5000,
+    "samples": 30,
+    "sampleIntervalMs": 5000
+  },
+  "metrics": {
+    "cold_start_ms": {
+      "runs": 5,
+      "min": 1015.84,
+      "p50": 1185.77,
+      "p95": 1303.11,
+      "max": 1306.01,
+      "mean": 1173.89,
+      "samples": [
+        1070.33,
+        1291.48,
+        1015.84,
+        1306.01,
+        1185.77
+      ]
+    },
+    "idle_rss_mib": {
+      "samples": 30,
+      "warmupMs": 5000,
+      "sampleIntervalMs": 5000,
+      "rssMiB": 81.57,
+      "rssMinMiB": 81.53,
+      "rssMaxMiB": 94.48,
+      "privateMiB": 42.93,
+      "privateMinMiB": 42.91,
+      "privateMaxMiB": 56.67
+    },
+    "steady_child_processes": {
+      "samples": 30,
+      "mode": 1,
+      "min": 1,
+      "max": 1,
+      "gracefulShutdownOrphans": 0,
+      "crashRecoveryOrphans": 0
+    },
+    "crash_recovery_ms": {
+      "runs": 5,
+      "min": 656.21,
+      "p50": 694.5,
+      "p95": 767.22,
+      "max": 778.1,
+      "mean": 707.99,
+      "samples": [
+        778.1,
+        723.7,
+        687.42,
+        694.5,
+        656.21
+      ],
+      "portLeaks": 0,
+      "restartStormDetected": false
+    }
+  },
+  "thresholds": {
+    "coldStartP50Ms": 1500,
+    "coldStartP95Ms": 2500,
+    "idleRssMiB": 80,
+    "idlePrivateMiB": 50,
+    "steadyChildProcessesMax": 1,
+    "orphanProcessesMax": 0,
+    "crashRecoveryP50Ms": 3000,
+    "crashRecoveryP95Ms": 5000
+  },
+  "gates": {
+    "cold_start_ms": {
+      "pass": true,
+      "thresholds": {
+        "p50Ms": 1500,
+        "p95Ms": 2500
+      },
+      "observed": {
+        "p50Ms": 1185.77,
+        "p95Ms": 1303.11
+      }
+    },
+    "idle_rss_mib": {
+      "pass": false,
+      "thresholds": {
+        "rssMiB": 80,
+        "privateMiB": 50
+      },
+      "observed": {
+        "rssMiB": 81.57,
+        "privateMiB": 42.93
+      },
+      "checks": {
+        "rssPass": false,
+        "privatePass": true
+      }
+    },
+    "steady_child_processes": {
+      "pass": true,
+      "thresholds": {
+        "steadyModeMax": 1,
+        "orphansMax": 0
+      },
+      "observed": {
+        "mode": 1,
+        "gracefulShutdownOrphans": 0,
+        "crashRecoveryOrphans": 0
+      },
+      "checks": {
+        "steadyCountPass": true,
+        "gracefulOrphansPass": true,
+        "crashOrphansPass": true
+      }
+    },
+    "crash_recovery_ms": {
+      "pass": true,
+      "thresholds": {
+        "p50Ms": 3000,
+        "p95Ms": 5000,
+        "portLeaksMax": 0
+      },
+      "observed": {
+        "p50Ms": 694.5,
+        "p95Ms": 767.22,
+        "portLeaks": 0,
+        "restartStormDetected": false
+      }
+    }
+  },
+  "ok": false,
+  "pilotRecommendation": {
+    "triggerRustPilot": true,
+    "decision": "evaluate_single_module_pilot",
+    "failedMetrics": [
+      "idle_rss_mib"
+    ],
+    "recommendedFirstModule": "gateway-lifecycle-supervision",
+    "candidateOrder": [
+      "gateway-lifecycle-supervision",
+      "host-registry-health-probe",
+      "pty-host-bridge"
+    ],
+    "requireConsecutiveReproduction": true,
+    "rollbackSwitchPattern": "SOVREL_RUST_PILOT_<MODULE>=0|1",
+    "rationale": "Threshold breach detected on [idle_rss_mib]. Per ADR 0026, reproduce across >=2 consecutive runs, rule out low-cost Node-side fixes first, then evaluate incremental single-module pilot starting with gateway-lifecycle-supervision (never a full Node Hub rewrite)."
+  }
+}

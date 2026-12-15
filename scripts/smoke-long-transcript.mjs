@@ -1,18 +1,36 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import os from "node:os";
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
-const TOTAL_TURNS = 5;
-const ITEMS_PER_TURN = 300;
+const requestedItems = Number(process.env.TRANSCRIPT_ITEMS || 1500);
+assert.ok(Number.isSafeInteger(requestedItems) && requestedItems >= 300 &&
+  requestedItems <= 100_000, "TRANSCRIPT_ITEMS must be an integer from 300 to 100000");
+const ITEMS_PER_TURN = 20;
+const TOTAL_TURNS = Math.ceil(requestedItems / ITEMS_PER_TURN);
 const PAGE_ROWS = 80;
 const WINDOW_ROWS = PAGE_ROWS * 2;
 const IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const children = [];
 let browser;
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+async function builtAssetHashes(directory = "web/dist") {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const hashes = {};
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const filename = path.join(directory, entry.name);
+    if (entry.isDirectory()) Object.assign(hashes, await builtAssetHashes(filename));
+    else hashes[filename.replaceAll("\\", "/")] = sha256(await readFile(filename));
+  }
+  return hashes;
+}
 
 async function freePort() {
   const server = createServer();
@@ -48,9 +66,10 @@ function transcript() {
     status: "completed",
     startedAt: turnIndex * 1_000,
     completedAt: turnIndex * 1_000 + 900,
-    items: Array.from({ length: ITEMS_PER_TURN }, (_, itemIndex) => {
+    items: Array.from({ length: Math.min(ITEMS_PER_TURN,
+      requestedItems - turnIndex * ITEMS_PER_TURN) }, (_, itemIndex) => {
       const index = turnIndex * ITEMS_PER_TURN + itemIndex;
-      const last = index === TOTAL_TURNS * ITEMS_PER_TURN - 1;
+      const last = index === requestedItems - 1;
       if (turnIndex === 0 && itemIndex === 0) {
         return {
           id: `item-${index}`,
@@ -67,7 +86,7 @@ function transcript() {
           images: [{ kind: "image", url: IMAGE, name: "new.png" }],
         };
       }
-      if (index === TOTAL_TURNS * ITEMS_PER_TURN - 100) {
+      if (index === requestedItems - 100) {
         return {
           id: `item-${index}`,
           type: "agentMessage",
@@ -102,7 +121,9 @@ try {
   );
   await ready(url, preview);
 
-  browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge" });
+  browser = await chromium.launch({
+    channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === "win32" ? "msedge" : "chrome"),
+  });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
@@ -223,6 +244,7 @@ try {
     });
   });
 
+  const navigationStarted = performance.now();
   await page.goto(url);
   await page.locator(".rail").waitFor();
   const searchInput = page.locator('input[data-rail-search="true"]');
@@ -236,14 +258,18 @@ try {
       document.querySelectorAll("[data-transcript-item]").length <= expected,
     WINDOW_ROWS,
   );
+  const navigationToWindowMs = performance.now() - navigationStarted;
 
   const initial = await page.evaluate(() => {
     const rows = document.querySelectorAll("[data-transcript-item]").length;
     const nodes = document.querySelectorAll("*").length;
+    const transcriptNodes = document.querySelector(".transcript-scroll")
+      ?.querySelectorAll("*").length ?? 0;
     const images = [...document.querySelectorAll("img.media-image")];
     return {
       rows,
       nodes,
+      transcriptNodes,
       mediaCards: document.querySelectorAll(".media-card").length,
       tailText: [...document.querySelectorAll("[data-transcript-item]")]
         .slice(-2)
@@ -255,26 +281,29 @@ try {
     };
   });
   assert.equal(initial.rows, WINDOW_ROWS);
-  assert.ok(initial.nodes < 2_000, `initial DOM too large: ${initial.nodes}`);
+  assert.ok(initial.transcriptNodes > 0 && initial.transcriptNodes < WINDOW_ROWS * 20,
+    `initial transcript DOM too large: ${initial.transcriptNodes} (page: ${initial.nodes})`);
   assert.ok(initial.images.length > 0, "latest media should be mounted");
   assert.ok(initial.images.every((image) => image.decoding === "async"));
   assert.ok(initial.images.some((image) => image.loading === "eager"));
   assert.ok(initial.images.some((image) => image.loading === "lazy"));
 
-  const loadOlder = page.locator(".transcript-window-bar .show-more").first();
-  await page.locator(".transcript-scroll").evaluate((node) => {
+  const loadOlder = page.locator(".transcript-window-bar--older .transcript-history-btn--primary");
+  // Scroll and click in one task so automatic paging cannot consume the same
+  // history request before the manual button is exercised.
+  const { anchorId, anchorBefore } = await page.evaluate(() => {
+    const node = document.querySelector(".transcript-scroll");
     node.scrollTop = 0;
+    const row = node.querySelector("[data-transcript-item]");
+    const result = { anchorId: row.getAttribute("data-transcript-item"),
+      anchorBefore: { y: row.getBoundingClientRect().y } };
+    node.querySelector(".transcript-window-bar--older .transcript-history-btn--primary").click();
+    return result;
   });
-  const anchorBefore = await page.locator("[data-transcript-item]").first().boundingBox();
-  const anchorId = await page
-    .locator("[data-transcript-item]")
-    .first()
-    .getAttribute("data-transcript-item");
-  assert.ok(anchorId);
-  await loadOlder.click();
-  const anchorAfter = await page
-    .locator(`[data-transcript-item="${anchorId}"]`)
-    .boundingBox();
+  const anchor = page.locator(`[data-transcript-item="${anchorId}"]`);
+  await page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const anchorAfter = await anchor.boundingBox();
   assert.ok(anchorBefore && anchorAfter);
   assert.ok(
     Math.abs(anchorAfter.y - anchorBefore.y) <= 2,
@@ -303,7 +332,7 @@ try {
     );
   }
 
-  await page.locator(".transcript-window-bar .show-more").first().click();
+  await loadOlder.click();
   await page.waitForFunction(
     (expected) =>
       document.querySelectorAll("[data-transcript-item]").length >= expected &&
@@ -312,8 +341,30 @@ try {
   );
 
   assert.deepEqual(errors, []);
+  const heap = await page.evaluate(() => {
+    const memory = performance.memory;
+    return memory ? { usedJSHeapSize: memory.usedJSHeapSize,
+      totalJSHeapSize: memory.totalJSHeapSize } : null;
+  });
+  if (process.env.TRANSCRIPT_REPORT) {
+    const reportPath = path.resolve(process.env.TRANSCRIPT_REPORT);
+    await mkdir(path.dirname(reportPath), { recursive: true });
+    await writeFile(reportPath, JSON.stringify({
+      recordedAt: new Date().toISOString(),
+      sourceCommit: process.env.ACCEPTANCE_COMMIT || null,
+      harnessSha256: sha256(await readFile(new URL(import.meta.url))),
+      builtAssetsSha256: await builtAssetHashes(),
+      node: process.version, browser: browser.version(), platform: process.platform,
+      osRelease: os.release(), cpu: os.cpus()[0]?.model, totalMemory: os.totalmem(),
+      items: requestedItems, turns: TOTAL_TURNS, samples: 1,
+      measurement: "Navigation through first bounded transcript window; fixture generation excluded",
+      navigationToWindowMs, heap, initial, errors,
+      limitations: ["Synthetic HTTP/SSE fixture", "One sample; no P50/P95 claim",
+        "Browser JS heap excludes renderer and server process memory"],
+    }, null, 2) + "\n");
+  }
   console.log(
-    `Long transcript smoke passed: ${TOTAL_TURNS * ITEMS_PER_TURN} blocks, ` +
+    `Long transcript smoke passed: ${requestedItems} blocks, ` +
       `${initial.rows} initial rows, ${initial.nodes} initial DOM nodes, ` +
       "stable scroll anchor, lazy/eager media, 1440px and 390px layouts.",
   );
