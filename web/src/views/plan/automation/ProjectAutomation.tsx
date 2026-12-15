@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Pause, Play, Plus, RefreshCw, Save } from 'lucide-react';
 import type { AutomationRule, AutomationRun } from '../../../../../server/src/pm/automation/types';
-import { request, jsonBody } from '../../../lib/api/core';
+import { ApiError, request, jsonBody } from '../../../lib/api/core';
 import { reviewApi, type ReviewPreview } from '../../../lib/api/pmReviews';
 import { useT } from '../../../i18n/store';
 import '../../../i18n/automationCatalogs';
@@ -24,6 +24,8 @@ function AutomationScope({ projectId }: { projectId: string }) {
   const [preview, setPreview] = useState<ReviewPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false), live = useRef(true);
+  const creation = useRef<{ operationId: string; enabled: boolean; timeZone: string;
+    trigger: AutomationRule['trigger'] } | null>(null);
   const load = async () => {
     const value = await request<{ rules: AutomationRule[]; runs: AutomationRun[] }>(base);
     if (live.current) { setRules(value.rules); setRuns(value.runs); }
@@ -41,12 +43,21 @@ function AutomationScope({ projectId }: { projectId: string }) {
   };
   const saveRule = async (rule?: AutomationRule) => {
     setPreview(null);
-    await request(`${base}/rules`, jsonBody(rule ? {
-      id: rule.id, expectedRevision: rule.revision, enabled: !rule.enabled,
-      timeZone: rule.timeZone, trigger: rule.trigger,
-    } : { operationId: crypto.randomUUID(), enabled: true, timeZone: zone, trigger: kind === 'weekly'
-      ? { kind, weekday, hour } : { kind, status } }));
+    if (!rule && !creation.current) creation.current = {
+      operationId: crypto.randomUUID(), enabled: true, timeZone: zone,
+      trigger: kind === 'weekly' ? { kind, weekday, hour } : { kind, status },
+    };
+    try {
+      await request(`${base}/rules`, jsonBody(rule ? {
+        id: rule.id, expectedRevision: rule.revision, enabled: !rule.enabled,
+        timeZone: rule.timeZone, trigger: rule.trigger,
+      } : creation.current));
+    } catch (cause) {
+      if (!rule && cause instanceof ApiError && cause.status === 400) creation.current = null;
+      throw cause;
+    }
     await load();
+    if (!rule) creation.current = null;
   };
   return <section className="pm-automation" data-testid="project-automation">
     <header><h3>{t('pm.auto.title')}</h3><button disabled={busy} title={t('pm.auto.refresh')}

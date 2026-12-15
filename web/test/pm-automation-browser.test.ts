@@ -25,14 +25,21 @@ test('automation creation, pause and confirmed review remain bounded and bilingu
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       let rules: Record<string, unknown>[] = [], saves = 0;
+      let creationId: string | null = null, creationAttempts = 0;
       await page.route('**/api/**', async route => {
         const pathname = new URL(route.request().url()).pathname;
         if (!pathname.startsWith('/api/')) return route.continue();
         const json = (body: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
         if (pathname.endsWith('/rules')) {
           const input = route.request().postDataJSON();
-          if (!input.id) assert.match(input.operationId, /^[a-f0-9-]{36}$/);
+          if (!input.id) {
+            assert.match(input.operationId, /^[a-f0-9-]{36}$/);
+            creationAttempts++;
+            if (creationId) assert.equal(input.operationId, creationId);
+            creationId = input.operationId;
+          }
           rules = [{ ...input, id: 'rule', revision: 1, nextAt: 1800000000000 }];
+          if (!input.id && creationAttempts === 1) return route.abort('failed');
           return json({ rule: rules[0] });
         }
         if (pathname.endsWith('/preview')) return json({ content: '# Review\nEvidence', previewId: 'one', previewDigest: 'digest' });
@@ -49,7 +56,11 @@ test('automation creation, pause and confirmed review remain bounded and bilingu
       await root.waitFor();
       assert.deepEqual(errors, []);
       await root.getByRole('button', { name: locale === 'zh-CN' ? '创建规则' : 'Create rule' }).click();
+      await root.getByRole('alert').waitFor();
+      // The first POST committed but its response was lost. Retry the same intent.
+      await root.getByRole('button', { name: locale === 'zh-CN' ? '创建规则' : 'Create rule' }).click();
       const pause = root.getByRole('button', { name: locale === 'zh-CN' ? '暂停' : 'Pause', exact: true });
+      assert.equal(creationAttempts, 2);
       await pause.click();
       await root.getByRole('button', { name: locale === 'zh-CN' ? '恢复' : 'Resume', exact: true }).waitFor();
       assert.equal(rules[0]!.enabled, false);
