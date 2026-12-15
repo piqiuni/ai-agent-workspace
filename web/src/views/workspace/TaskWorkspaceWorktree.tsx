@@ -67,18 +67,35 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
   const dialog = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLSpanElement>(null);
   const generation = useRef(0);
-  useEffect(() => { setCurrent(workspace); }, [workspace]);
+  const bindingKey = useRef(contextKey(workspace));
+  useEffect(() => {
+    const key = contextKey(workspace);
+    if (key !== bindingKey.current) setContext(undefined);
+    bindingKey.current = key;
+    setCurrent(workspace);
+  }, [workspace]);
   async function refresh(force = true) {
     const revision = generation.current;
-    try { const value = await loadContext(current, force); if (generation.current === revision) setContext(value); }
-    catch { if (generation.current === revision) setContext({ state: 'unknown', path: current.worktreePath, branch: current.branchName, changed: null }); }
+    const key = contextKey(current);
+    try {
+      const value = await loadContext(current, force);
+      if (generation.current === revision && bindingKey.current === key) setContext(value);
+    }
+    catch {
+      if (generation.current === revision && bindingKey.current === key) {
+        setContext({ state: 'unknown', path: current.worktreePath, branch: current.branchName, changed: null });
+      }
+    }
   }
   useEffect(() => {
     let alive = true;
     let visible = false;
     const update = () => {
       if (!visible || document.visibilityState === 'hidden') return;
-      void loadContext(current).then(value => { if (alive) setContext(value); }, () => {});
+      const key = contextKey(current);
+      void loadContext(current).then(value => {
+        if (alive && bindingKey.current === key) setContext(value);
+      }, () => {});
     };
     const observer = new IntersectionObserver(([entry]) => { visible = entry?.isIntersecting ?? false; update(); });
     if (anchor.current) observer.observe(anchor.current);
@@ -124,11 +141,15 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
       const result = await api.changeTaskWorkspaceWorktree(current.id, {
         action, worktreePath: selected, expectedPath: current.worktreePath, confirmed,
       });
+      const bindKey = contextKey(result.taskWorkspace);
+      bindingKey.current = bindKey;
       setCurrent(result.taskWorkspace); setConfirmed(false);
       cache.delete(contextKey(current));
       setContext(undefined);
       window.dispatchEvent(new Event('task-workspace-binding-changed'));
-      void loadContext(result.taskWorkspace, true).then(setContext, () => {});
+      void loadContext(result.taskWorkspace, true).then(value => {
+        if (bindingKey.current === bindKey) setContext(value);
+      }, () => {});
       setOpen(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }

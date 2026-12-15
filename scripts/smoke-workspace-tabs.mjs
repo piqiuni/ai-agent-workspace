@@ -270,6 +270,9 @@ try {
   await page.getByRole("button", { name: "Open terminal", exact: true }).click();
   await page.locator('.workspace-tab[data-tab-kind="terminal"]').waitFor();
   assert.equal(await page.locator(".workspace-tab").count(), 3, "two sessions plus one terminal tab");
+  for (let attempt = 0; attempt < 30 && [...openStreams.values()].includes("session-b"); attempt++) {
+    await delay(100);
+  }
   assert.equal([...openStreams.values()].includes("session-b"), false, "terminal tab owns no transcript stream");
 
   await page.getByRole("button", { name: "Show Preview", exact: true }).click();
