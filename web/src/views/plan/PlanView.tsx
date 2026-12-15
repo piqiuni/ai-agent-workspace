@@ -34,7 +34,6 @@ import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
 import { PlanTasks } from './tasks/PlanTasks';
 import { ProjectContext } from './context/ProjectContext';
 const ProjectExtensions = React.lazy(() => import('./projectExtensions/ProjectExtensions'));
-import { ProjectContext } from './context/ProjectContext';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
