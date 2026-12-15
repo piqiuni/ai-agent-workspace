@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-scenarios-"));
@@ -15,18 +14,13 @@ const history = await import("../src/pm/runHistory.js");
 const artifacts = await import("../src/pm/artifacts/service.js");
 const reviews = await import("../src/pm/reviews/service.js");
 const indexes = await import("../src/pm/documentIndexRegistry.js");
-// Before the research branch is integrated, explicitly select its locked contract
-// checkout. The final integrated run uses this repository without an override.
-const contractRoot = process.env.PM_RESEARCH_CONTRACT_ROOT ??
-  path.resolve(import.meta.dirname, "../..");
-const loadContract = (filename: string) => import(pathToFileURL(path.join(contractRoot, filename)).href);
-const { validatePluginManifest } = await loadContract("server/src/plugins/schema.ts");
+const { validatePluginManifest } = await import("../src/plugins/schema.js");
 const { pluginManifestDigest, mutateProjectGrant } =
-  await loadContract("server/src/plugins/projectGrantService.ts");
+  await import("../src/plugins/projectGrantService.js");
 const { ensurePluginProjectGrantsSchema, listPluginProjectGrants } =
-  await loadContract("server/src/db/pluginProjectGrants.ts");
-const { projectExtensionRegistry } = await loadContract("web/src/lib/projectExtensionRegistry.ts");
-const manifest = JSON.parse(fs.readFileSync(path.join(contractRoot,
+  await import("../src/db/pluginProjectGrants.js");
+const { projectExtensionRegistry } = await import("../../web/src/lib/projectExtensionRegistry.js");
+const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../..",
   "examples/plugins/research/plugin.json"), "utf8"));
 const plugin = validatePluginManifest(manifest).plugin;
 assert.ok(plugin, "Research manifest must validate against its actual host contract");
