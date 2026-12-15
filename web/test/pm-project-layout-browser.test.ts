@@ -5,16 +5,18 @@ import test from 'node:test';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
+import { listenOnEphemeralPort } from '../../server/test/ephemeral-port.js';
 
 test('project layout restores references, renders actual paired content and drops revoked content', { timeout: 180_000 }, async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
-    ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : { channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' }) });
-  const vite = await createServer({ configFile: path.resolve('web/vite.config.ts'), server: { middlewareMode: true, hmr: false }, logLevel: 'error' });
-  const http = createHttpServer(vite.middlewares);
+    ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }) });
+  const listener = await listenOnEphemeralPort(createHttpServer);
+  const http = listener.server as ReturnType<typeof createHttpServer>;
+  const vite = await createServer({ configFile: path.resolve('web/vite.config.ts'),
+    server: { middlewareMode: true, hmr: { server: http } }, logLevel: 'error' });
+  http.on('request', vite.middlewares);
   let writes = 0;
   try {
-    await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
-    const address = http.address(); assert.ok(address && typeof address === 'object');
     fs.mkdirSync('.artifacts/pm-layout', { recursive: true });
     for (const locale of ['en-US', 'zh-CN']) for (const width of [390, 1440]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -35,7 +37,7 @@ test('project layout restores references, renders actual paired content and drop
         else if (url.includes('/git/')) await route.fulfill({ json: { files: [{ path: 'req.md', status: 'M', diff: '+Diff preview', additions: 1, deletions: 0 }] } });
         else await route.fulfill({ json: { doc: { content: '# Markdown requirements' } } });
       });
-      await page.goto(`http://127.0.0.1:${address.port}/test/fixtures/project-layouts.html`);
+      await page.goto(`${listener.url}/test/fixtures/project-layouts.html`);
       try { await page.getByTestId('project-layout').waitFor({ timeout: 10_000 }); }
       catch (error) { throw new Error(`Layout failed: ${errors.join('; ')} ${await page.locator('body').innerText()}`, { cause: error }); }
       const selects = page.locator('.pm-layout__pane select');
