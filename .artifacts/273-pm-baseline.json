@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 1,
+  "datasetVersion": "pm-scale-v1",
+  "measuredAt": "2026-12-15T01:20:55.442Z",
+  "sourceSha": "d44697f46fe6bfd96831235afb60b7d30e6a0b2a",
+  "harnessSha256": "5bea923f873b52ce8b4aee7d97fb074dd4949ba2dc3a15b64f551b0135c0ab65",
+  "fixtureSha256": "61e25263e53ec215f1ce600226a890394bdfc5061915e22cb0cc578a2e80d432",
+  "seedSha256": "114d76f009b37238f559b0a810caf35a18ad3042a47b50f2fbc6ed22f74ebb16",
+  "samplerSha256": "f37577fa6d64840a2b4ede9ba80df8768e0d972244f2c5f2298302a9f0bd2c27",
+  "serverDistSha256": "5080e696bbc52780b048f1774a7ae8677bafae9deaa4b8915764df99e678552b",
+  "webDistSha256": "7554174724e80f09fa1c3e7e666eb26c9f6132ed3043ba93a32baebd20b8bd24",
+  "environment": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "release": "10.0.26300",
+    "architecture": "x64",
+    "cpu": "Intel(R) Core(TM) Ultra 9 285H",
+    "logicalCpus": 16,
+    "totalMemoryMiB": 32244.81,
+    "browserChannel": "msedge",
+    "browserVersion": "158.0.4370.61"
+  },
+  "contract": {
+    "cold": "Fresh browser context: page.goto through Plan navigation and target overview task visible; Gateway already healthy.",
+    "incremental": "External single-card title write completed: explicit Refresh click through new title visible.",
+    "switch": "Project select action through target-specific overview title visible.",
+    "cache": "No OS file-cache flush. Fresh context per cold sample; later samples share browser/context and Gateway caches.",
+    "memory": "Separate Gateway/browser process-tree sampled RSS/Working Set and Windows Private Bytes, ~250ms plus sampler overhead; not continuous maxima.",
+    "network": "Real built UI and loopback Gateway; no PM API interception. Provider homes isolated; browser external requests blocked.",
+    "units": "Latency milliseconds; memory MiB. R-7 interpolated P50/P95. No UI budget inferred from ADR 0026.",
+    "seedExcludedFromLatency": true
+  },
+  "options": {
+    "rounds": 2,
+    "projects": 100,
+    "tasks": 100,
+    "cold": 5,
+    "refresh": 20,
+    "switch": 20,
+    "output": "273-pm-baseline.json"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "projects": 100,
+      "tasks": 10000,
+      "fileCount": 10300,
+      "verifiedTasks": 10000,
+      "sourceDigest": "26aa7eeecffec988c6797067922466f3572c171d23b9bb96c833047c3aa925ad",
+      "finalSourceDigest": "26aa7eeecffec988c6797067922466f3572c171d23b9bb96c833047c3aa925ad",
+      "identityDigest": "d7ee73bfe2c4ea4bb56df89018e5656e71320ad7c2e2569554fc94069a564cbb",
+      "latencyMs": {
+        "cold": {
+          "runs": 5,
+          "min": 2050.97,
+          "p50": 2487.38,
+          "p95": 4042.24,
+          "max": 4430.53,
+          "mean": 2775.88,
+          "samples": [
+            4430.53,
+            2421.43,
+            2050.97,
+            2489.09,
+            2487.38
+          ]
+        },
+        "incremental": {
+          "runs": 20,
+          "min": 823.98,
+          "p50": 852.67,
+          "p95": 870.9,
+          "max": 872.28,
+          "mean": 853.32,
+          "samples": [
+            856.22,
+            840.83,
+            846.87,
+            872.28,
+            823.98,
+            849.21,
+            853.19,
+            851.63,
+            841.45,
+            863.46,
+            858.03,
+            852.22,
+            861.29,
+            850.99,
+            853.49,
+            870.83,
+            853.13,
+            867.44,
+            849.71,
+            850.15
+          ]
+        },
+        "switch": {
+          "runs": 20,
+          "min": 819.48,
+          "p50": 831.97,
+          "p95": 837.9,
+          "max": 848.58,
+          "mean": 831.32,
+          "samples": [
+            834.48,
+            833.5,
+            819.48,
+            837.34,
+            823.68,
+            826.12,
+            823.09,
+            827.44,
+            834.14,
+            831.8,
+            829.32,
+            832.13,
+            835.29,
+            832.36,
+            825.04,
+            848.58,
+            836.04,
+            831.65,
+            831.71,
+            833.12
+          ]
+        }
+      },
+      "memory": {
+        "gateway": {
+          "samples": 94,
+          "rssMiB": 262.32,
+          "privateMiB": 320.78,
+          "processesMax": 2
+        },
+        "browser": {
+          "samples": 94,
+          "rssMiB": 727.38,
+          "privateMiB": 439.89,
+          "processesMax": 9
+        },
+        "samplingGaps": [],
+        "samplingDurationMs": 71811,
+        "roundDurationMs": 75804,
+        "completeCoverage": true
+      },
+      "sourceBytesPreserved": true
+    },
+    {
+      "round": 2,
+      "projects": 100,
+      "tasks": 10000,
+      "fileCount": 10300,
+      "verifiedTasks": 10000,
+      "sourceDigest": "26aa7eeecffec988c6797067922466f3572c171d23b9bb96c833047c3aa925ad",
+      "finalSourceDigest": "26aa7eeecffec988c6797067922466f3572c171d23b9bb96c833047c3aa925ad",
+      "identityDigest": "d7ee73bfe2c4ea4bb56df89018e5656e71320ad7c2e2569554fc94069a564cbb",
+      "latencyMs": {
+        "cold": {
+          "runs": 5,
+          "min": 1843.22,
+          "p50": 2540.41,
+          "p95": 4323.19,
+          "max": 4703.5,
+          "mean": 2844.35,
+          "samples": [
+            4703.5,
+            2332.65,
+            2801.94,
+            2540.41,
+            1843.22
+          ]
+        },
+        "incremental": {
+          "runs": 20,
+          "min": 834.79,
+          "p50": 856.82,
+          "p95": 871.43,
+          "max": 871.47,
+          "mean": 854.29,
+          "samples": [
+            838.2,
+            844.99,
+            851.03,
+            857.91,
+            849.93,
+            860.39,
+            856.06,
+            834.79,
+            839.18,
+            846.65,
+            862.6,
+            871.47,
+            858.36,
+            849.27,
+            861.11,
+            858.69,
+            871.43,
+            844.9,
+            857.57,
+            871.18
+          ]
+        },
+        "switch": {
+          "runs": 20,
+          "min": 818.36,
+          "p50": 830.84,
+          "p95": 839.13,
+          "max": 850.94,
+          "mean": 830.64,
+          "samples": [
+            818.36,
+            831.32,
+            829.56,
+            821.01,
+            833.53,
+            850.94,
+            838.51,
+            832.45,
+            831.28,
+            826.29,
+            830.66,
+            830.96,
+            834.73,
+            830.71,
+            833.9,
+            829.8,
+            832.86,
+            826.39,
+            830.29,
+            819.24
+          ]
+        }
+      },
+      "memory": {
+        "gateway": {
+          "samples": 93,
+          "rssMiB": 260.8,
+          "privateMiB": 316.1,
+          "processesMax": 1
+        },
+        "browser": {
+          "samples": 93,
+          "rssMiB": 744.98,
+          "privateMiB": 461.23,
+          "processesMax": 9
+        },
+        "samplingGaps": [],
+        "samplingDurationMs": 72118,
+        "roundDurationMs": 76358,
+        "completeCoverage": true
+      },
+      "sourceBytesPreserved": true
+    }
+  ]
+}

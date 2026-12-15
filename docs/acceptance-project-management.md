@@ -1,6 +1,6 @@
 # Project management cross-version acceptance (#273)
 
-Status: integrated acceptance in progress; this is not a passing final report.
+Status: integrated automated scenarios passed; native/external checks remain untested.
 
 ## Evidence rules
 
@@ -11,23 +11,66 @@ with R-7 P50/P95; fixture generation is outside latency measurements.
 Never infer a native, remote, or installed-app result from a browser fixture.
 
 The final baseline must contain #264, #265, #271, and #272. Final integrated
-results remain pending until those dependencies are merged and main CI passes.
+baseline includes all four dependencies; #264 main CI 49443976143 passed.
+
+## Final integrated evidence
+
+Measured source: `8091884522fe40cdfded6359fc22dc648b5100d2`.
+Independent tests started at `3d5f6f3`; the later main merge changed ancestry
+only, with no file differences. All 1777 tests passed, zero failures/skips.
+Typecheck, 1116-file line audit, strict i18n and sequential build passed.
+Dual-platform CI 49442937604 passed for the identical tested contents.
+
+Raw reports are committed under `.artifacts/273-*-final.json`; they include
+source/harness/build hashes and individual samples. The observation report is
+`.artifacts/273-gateway-observation-final.json`. Environment is listed below.
+
+| Measurement | Round 1 P50/P95 (ms) | Round 2 P50/P95 (ms) |
+| --- | --- | --- |
+| Cold navigation, 5 samples each | 1785.88 / 1860.43 | 1794.84 / 1965.61 |
+| Refresh, 20 samples each | 848.77 / 864.38 | 844.44 / 863.48 |
+| Project switch, 20 samples each | 832.19 / 838.28 | 829.92 / 838.53 |
+
+Both rounds used 100 projects / 10,000 tasks, verified every task and preserved
+all source bytes. Sampled Gateway peak RSS was 281.12 / 286.27 MiB; browser
+process-tree peak RSS 754.39 / 759.89 MiB. Sampling had no gaps.
+These workload observations are not idle-resource budgets.
+
+The 100,000-message synthetic transcript mounted 160 rows / 2808 DOM nodes,
+with no errors or overflow at 1440px/390px. Navigation-to-window was 952.85 ms
+and used JS heap 50,048,034 bytes. This single sample has no P50/P95 claim.
+
+Ten-minute isolated idle Gateway observation: 600,008 ms, 120 samples,
+119 CPU deltas, zero failures and clean exit. RSS median/peak/last:
+72.75 / 84.97 / 73.29 MiB; private memory median/peak: 44.96 / 75.00 MiB.
+Single-core CPU median/peak: 0 / 1.883%; normalized over 16 logical CPUs:
+0 / 0.118%. Sampling intervals were 4866–5180 ms. The machine concurrently
+ran the independent full test suite; idle refers to this Gateway, which only
+received health polling. This finite observation proves neither long-term
+stability nor a new CPU/resource budget, and peak RSS exceeded 80 MiB.
+
+Final Gateway lifecycle run: five cold starts and five crash recoveries,
+15-second warmup and thirty five-second idle samples. Cold P50/P95:
+981.12 / 1053.83 ms; recovery: 660.14 / 689.53 ms. Median idle RSS:
+69.11 MiB; private: 43.65 MiB. All four existing ADR 0026 gates passed,
+with no orphan processes, port leaks or restart storm. These median-based
+gates are separate from the ten-minute observation's sampled maximum.
 
 ## Scenario matrix
 
 | Scenario | Required evidence | Current result |
 | --- | --- | --- |
-| Software project | Local Markdown initialization, task lifecycle, Run history, explicit review, artifact provenance, review draft | Pending integrated run |
-| Research project | Literature status and experiment references in Markdown, authorized read-only research page | Core scenario passed; final baseline pending |
-| Plugin uninstall | Research entry disappears; ordinary project remains usable; source bytes unchanged | Pending integrated run |
-| Legacy open | Older project opens without file writes or implicit migration | Pending integrated run |
+| Software project | Local Markdown initialization, task lifecycle, Run history, explicit review, artifact provenance, review draft | Passed integrated automated scenario |
+| Research project | Literature status and experiment references in Markdown, authorized read-only research page | Passed integrated scenario and localized browser fixtures |
+| Plugin uninstall | Research entry disappears; ordinary project remains usable; source bytes unchanged | Passed automated grant/revoke/removal coverage |
+| Legacy open | Older project opens without file writes or implicit migration | Passed isolated HTTP/runtime coverage |
 | Upgrade and rollback | Compare original file bytes and canonical references before/after explicit migration and restoration in an isolated copy | Source-file rollback passed; historical binary/database downgrade untested |
-| Large history | 100,000 synthetic messages; bounded visible window; report memory and latency | Preliminary sample passed; final baseline pending |
+| Large history | 100,000 synthetic messages; bounded visible window; report memory and latency | Final synthetic sample passed |
 | Concurrent sessions | Ten simulated sessions; identify protocol and concurrency boundaries | Two connectors, five concurrent requests each passed; real CLIs untested |
-| Plugin scale | Twenty declarative plugins; compatibility, authorization, revoke and namespace checks | Focused test passed; final baseline pending |
+| Plugin scale | Twenty declarative plugins; compatibility, authorization, revoke and namespace checks | Passed integrated full suite |
 | Multiple hosts | Simulated disconnect/reconnect; unknown writes are never replayed | Transport isolation passed; existing Run/delegation unknown-state regression passed |
-| Desktop/mobile browser | English/Chinese, narrow/wide viewport, task/detail/layout/plugin flows | Pending final baseline |
-| Long running | State duration, sampling interval, observed CPU/memory and failure count | Pending |
+| Desktop/mobile browser | English/Chinese, narrow/wide viewport, task/detail/layout/plugin flows | Passed browser fixtures; native/mobile devices untested |
+| Long running | State duration, sampling interval, observed CPU/memory and failure count | Ten-minute idle observation passed health/cleanup; longer stability untested |
 
 ## Existing tools
 
@@ -95,5 +138,7 @@ Not executed by the synthetic acceptance suite:
 - Signed packages or release installation.
 
 Keep these as explicit acceptance gaps with their existing tracking issues.
+Native/external follow-up remains in #29; its historical candidate package
+version does not identify this integrated source baseline.
 No publishing, deployment, automatic merge of worker output, or automatic
 acceptance of artifacts belongs to this suite.
