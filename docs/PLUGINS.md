@@ -375,7 +375,7 @@ npm run plugin:validate -- ./my-plugin/plugin.json --json
 
 所有端点均需登录态（`requireUser`）；写操作受全局 CSRF 保护（`remote-secure` 模式下须携带 `x-csrf-token` 与同源 `Origin`），且永不返回本机绝对路径：
 
-`GET /api/plugins` 的发现信封 `schemaVersion` 为 `"sovrel-plugin-v3"`，`supportedSchemas` 同时包含 v1/v2/v3；已安装的 v1/v2 清单仍原样返回。本工单没有新增项目授权 HTTP 写路由。
+`GET /api/plugins` 的发现信封 `schemaVersion` 为 `"sovrel-plugin-v3"`，`supportedSchemas` 同时包含 v1/v2/v3；已安装的 v1/v2 清单仍原样返回。
 
 | 端点 | 方法 | 用途 | 关键状态码 |
 | --- | --- | --- | --- |
@@ -413,3 +413,19 @@ npm run plugin:validate -- ./my-plugin/plugin.json --json
 
 **Q8：插件清单可以声明 MCP、Skill、事件订阅或独立服务吗？**
 不可以。这些表面均保持独立的产品边界与认证流程。插件清单只能声明本指南中的安全扩展点；不能借声明绕过登录、CSRF、项目所有权、路径围栏、审批、Provider capability 或网络边界。
+
+## 8. 项目授权与声明式插槽
+
+项目设置中的扩展管理展示全局开关、权限摘要、项目授权和禁用/卸载预览。全局偏好沿用当前用户的本地设置；项目授权保存于服务端数据库，并按用户与项目隔离。只有兼容的 v3 清单、当前用户全局启用、清单摘要匹配且授权有效时，项目贡献才显示。
+
+| 端点 | 方法 | 请求与响应 |
+| --- | --- | --- |
+| `/api/projects/:id/pm/extensions` | `GET` | 返回 `projectId`、插件、诊断、冲突、授权和清单摘要；仅项目所有者可读 |
+| `/api/projects/:id/pm/extensions/grants` | `POST` | `{ pluginId, permissions, manifestDigest, operationId }`，成功 `201 { grant, operationId }` |
+| `/api/projects/:id/pm/extensions/grants/:grantId/revoke` | `POST` | `{ expectedRevision, operationId }`，成功 `200 { grant, operationId }` |
+
+写操作受登录、项目所有权与 CSRF 保护。`operationId` 也可通过 `Idempotency-Key` 发送；它绑定用户、项目和完整请求。同一请求重复提交返回已记录结果，复用标识但改变请求返回 `409`。撤销采用 revision 检查；清单发生变化后必须撤销旧授权，再审阅并授权新清单，新增权限不会继承。
+
+禁用立即隐藏贡献；卸载只移除插件安装目录，撤销记录与业务数据保留。项目视图在授权变更后刷新，执行快捷导航前重新读取授权。恢复安装且清单摘要一致时仍按保存的授权状态判断；插件升级导致摘要改变时停止展示。v1/v2 的原有全局贡献保持兼容，不获得项目插槽权限。
+
+`examples/plugins/project-evidence/plugin.json` 是可移除的通用示例，声明概览只读页面、任务字段、成果类型及成果页导航；不会自动安装。页面只渲染文本声明，任务字段与成果类型展示声明信息，当前不提供插件字段值编辑器。快捷操作仅导航到宿主白名单页面。核心项目管理不依赖此示例，也不加载插件脚本或外部数据源。

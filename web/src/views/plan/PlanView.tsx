@@ -33,6 +33,7 @@ import { PlanWorkbench, RecentArtifacts } from './workbench/PlanWorkbench';
 import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
 import { PlanTasks } from './tasks/PlanTasks';
 import { ProjectContext } from './context/ProjectContext';
+const ProjectExtensions = React.lazy(() => import('./projectExtensions/ProjectExtensions'));
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
@@ -405,6 +406,16 @@ export function PlanView({
           </>
         }
       /></div>
+      {settingsOpen && projectId ? <React.Suspense fallback={null}>
+        <ProjectExtensions key={`${userId}:${projectId}`} userId={userId} projectId={projectId}
+          onNavigate={action => {
+            if (action === 'open-project-settings') setSettingsOpen(true);
+            else setTab(action === 'open-project-tasks' ? 'tasks'
+              : action === 'open-project-roadmap' ? 'phases'
+              : action === 'open-project-okr' ? 'okr'
+              : action === 'open-project-artifacts' ? 'artifacts' : 'overview');
+          }} />
+      </React.Suspense> : null}
 
       {error ? (
         <div className="plan-alert plan-alert--error" role="alert">
@@ -444,6 +455,10 @@ export function PlanView({
         <PlanReviewsTab key={projectId} projectId={projectId} />
       ) : tab === 'overview' ? (
         <>
+        {projectId ? <React.Suspense fallback={null}>
+          <ProjectExtensions key={`slot:${userId}:${projectId}`} userId={userId}
+            projectId={projectId} slotOnly />
+        </React.Suspense> : null}
         <PlanWorkbench projectId={projectId} items={items} runs={runs}
           tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
           onSelect={item => handleSelectWorkItem(projectId, item)}
