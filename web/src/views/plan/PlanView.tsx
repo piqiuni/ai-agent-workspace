@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardList, FileText, Inbox, Kanban, Layers, MessageSquare, RefreshCw, Settings, Sparkles, Target, UploadCloud } from 'lucide-react';
+import { ClipboardList, FileText, Inbox, Kanban, Layers, MessageSquare, PanelsTopLeft, RefreshCw, Settings, Sparkles, Target, UploadCloud } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -33,6 +33,7 @@ import { PlanOkr } from './okr/PlanOkr';
 import { PlanWorkbench, RecentArtifacts } from './workbench/PlanWorkbench';
 import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
 import { PlanTasks } from './tasks/PlanTasks';
+import { ProjectLayouts } from '../shell/projectLayouts/ProjectLayouts';
 import { ProjectContext } from './context/ProjectContext';
 const ProjectExtensions = React.lazy(() => import('./projectExtensions/ProjectExtensions'));
 import type { PmRunView } from '../../lib/api/types/pmRuns';
@@ -47,7 +48,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'reviews' | 'okr' | 'tasks' | 'artifacts';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'reviews' | 'okr' | 'tasks' | 'artifacts' | 'layout';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -76,6 +77,7 @@ export interface PlanViewProps {
 
 export function PlanView({
   userId = '',
+  hosts = [],
   logicalProjects: passedProjects,
   initialTab = 'overview',
   initialData,
@@ -283,6 +285,11 @@ export function PlanView({
         </div>
 
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'layout'}
+            className={`plan-subtab${tab === 'layout' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="layout" onClick={() => setTab('layout')}>
+            <PanelsTopLeft size={13} /><span>{t('pm.layout.title')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'tasks'}
             className={`plan-subtab${tab === 'tasks' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="tasks" onClick={() => setTab('tasks')}>
@@ -444,6 +451,12 @@ export function PlanView({
 
       {tab === 'tasks' ? (
         <PlanTasks userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
+      ) : tab === 'layout' ? (
+        <ProjectLayouts userId={userId} project={projects.find(project => project.id === projectId)}
+          hosts={hosts} items={config?.projectId === projectId ? items : []}
+          docs={config?.projectId === projectId ? docs : []} runs={runs}
+          tracker={config?.projectId !== projectId ? '' : config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
+          onOpenTask={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenSession} />
       ) : tab === 'artifacts' ? (
         <PlanArtifactsTab key={`${userId}:${projectId}`} userId={userId} projectId={projectId} />
       ) : tab === 'okr' ? (

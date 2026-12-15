@@ -5,12 +5,15 @@ import test from 'node:test';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
+import { listenOnEphemeralPort } from '../../server/test/ephemeral-port.js';
 
 test('time views share filters, bounded rows, detail links and immediate access revocation', { timeout: 180_000 }, async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
-    ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : { channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' }) });
-  const vite = await createServer({ configFile: path.resolve('web/vite.config.ts'), server: { middlewareMode: true, hmr: false }, logLevel: 'error' });
-  const http = createHttpServer(vite.middlewares);
+    ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }) });
+  const listener = await listenOnEphemeralPort(createHttpServer);
+  const http = listener.server as ReturnType<typeof createHttpServer>;
+  const vite = await createServer({ configFile: path.resolve('web/vite.config.ts'), server: { middlewareMode: true, hmr: { server: http } }, logLevel: 'error' });
+  http.on('request', vite.middlewares);
   const items = Array.from({ length: 1000 }, (_, index) => ({
     id: `MD-${index}`, ref: `MD-${index}`, title: `Task ${index}`, type: 'task', phase: null,
     status: 'ready', priority: 'p1', ownerFiles: [], dependsOn: index ? [`MD-${index - 1}`] : ['unknown'],
@@ -19,7 +22,6 @@ test('time views share filters, bounded rows, detail links and immediate access 
   }));
   let writes = 0;
   try {
-    await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
     const address = http.address(); assert.ok(address && typeof address === 'object');
     fs.mkdirSync('.artifacts/pm-time', { recursive: true });
     for (const locale of ['en-US', 'zh-CN']) for (const width of [390, 1280]) {
