@@ -928,6 +928,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/delegations/:id` | - | `{ delegation }` |
 | GET | `/api/delegations/:id/runtime` | - | `{ execution: null | <latest runtime> }`; read-only and user-scoped |
 | POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceProfiles?, acceptanceCommands?, dependsOn?, timeoutSeconds? }` | 201 `{ delegation }` |
+| POST | `/api/delegations/batch` | `{ sourceAgentId, sourceHostId?, sourceSessionId?, aggregationAgentId?, maxRounds?, steps: [{ stepId, target, taskText, permission, acceptanceProfiles?, acceptanceCommands?, timeoutSeconds?, dependsOnStepIds? }] }` + `Idempotency-Key` | 201 `{ review, plans, steps }`; 400 `validation_failed` / `duplicate_step_id` / `unknown_step_dependency` / `dependency_depth_exceeded`; 409 `dependency_cycle` / `provider_not_supported` |
 | POST | `/api/delegations/:id/cancel` | - | `{ delegation }` |
 | POST | `/api/delegations/:id/execute` | `{ executor: "fixture" }` | 201 `{ execution, operationToken }` |
 | GET | `/api/delegations/:id/execution` | - | `{ execution }` |
@@ -1100,6 +1101,17 @@ into the single shared authorized source session when `{ reinject: true }` is
 explicitly passed, with `(reviewId, digest)` idempotency and no replay on
 `outcome_unknown`. Neither controller nor aggregation auto-merges, pushes, or
 runs acceptance commands.
+
+`POST /api/delegations/batch` accepts 2–20 prepared steps and atomically creates
+one plan per step plus one `pending_confirmation` review. Step dependencies use
+preset-local `stepId` values, which are resolved to freshly generated plan IDs;
+the dependency graph must be acyclic and at most three rounds deep. All target
+Host, verified Workspace, advertised Provider, permission, task, acceptance,
+and dependency validation runs inside one immediate SQLite transaction, so any
+failure leaves no partial plan or review. The route never dispatches a plan,
+calls a Provider, creates a runtime/queue row, Worktree, or acceptance result.
+`Idempotency-Key` replays the original receipt for the same payload and rejects
+key reuse for different content.
 
 `POST /api/delegations/:id/execute` currently accepts only a body containing
 `executor: "fixture"` and no acceptance execution parameters. Any other

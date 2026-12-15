@@ -29,10 +29,12 @@ import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
 import { OrchestrateTasksCard } from './OrchestrateTasksCard';
 import { WorkflowPresetsCard } from './WorkflowPresetsCard';
+import { DelegationPresetPanel } from './DelegationPresetPanel';
 
 export type OrchestrateTabId = 'all' | 'workers' | 'delegations' | 'tasks' | 'memory';
 
 export interface OrchestrateViewProps {
+  userId?: string | null;
   hosts: Host[];
   onOpenSession: (hostId: string, sessionId: string) => void;
   onOpenTasks: () => void;
@@ -86,6 +88,7 @@ export function summarizeOrchestrateWorkers(workers: readonly CodexWorkerSnapsho
 }
 
 export function OrchestrateView({
+  userId = null,
   hosts,
   onOpenSession,
   onOpenTasks,
@@ -290,6 +293,14 @@ export function OrchestrateView({
           </div>
         </div>
       </section>
+
+      {showDelegations ? (
+        <DelegationPresetPanel
+          userId={userId}
+          hosts={hosts}
+          onOpenDelegationReview={onOpenDelegationReview}
+        />
+      ) : null}
 
       {showDelegations ? (
         <WorkflowPresetsCard
