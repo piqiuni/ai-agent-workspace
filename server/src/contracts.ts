@@ -64,6 +64,7 @@ export type ProviderLoginStatus = "authenticated" | "unauthenticated" | "unknown
  */
 export type ProviderProbeErrorKind =
   | "cli-missing"
+  | "cli-not-executable"
   | "not-configured"
   | "unsupported-host"
   | "timeout"

@@ -6,11 +6,14 @@ import path from "node:path";
  */
 export const REMOTE_BOOTSTRAP_PATH_ENTRIES: readonly string[] = [
   "$HOME/.local/bin",
+  "$HOME/.codex/bin",
   "$HOME/.npm-global/bin",
   "$HOME/.cargo/bin",
   "$HOME/.bun/bin",
   "$HOME/bin",
   "$HOME/.volta/bin",
+  "$HOME/.yarn/bin",
+  "$HOME/.local/share/pnpm",
   "/usr/local/bin",
   "/home/linuxbrew/.linuxbrew/bin",
   "/opt/homebrew/bin",

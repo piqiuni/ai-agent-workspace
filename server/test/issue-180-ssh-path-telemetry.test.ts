@@ -34,10 +34,13 @@ test("remotePathBootstrap prepends user-space PATH dirs, sources nvm silently, a
   const wrapped = bootstrap.wrapRemoteShellCommand("'codex' '--version'");
   for (const entry of [
     "$HOME/.local/bin",
+    "$HOME/.codex/bin",
     "$HOME/.npm-global/bin",
     "$HOME/.cargo/bin",
     "$HOME/bin",
     "$HOME/.volta/bin",
+    "$HOME/.yarn/bin",
+    "$HOME/.local/share/pnpm",
     "/usr/local/bin",
   ]) {
     assert.ok(wrapped.includes(entry), `wrapped command must include ${entry}`);

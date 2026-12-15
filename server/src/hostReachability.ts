@@ -26,7 +26,7 @@ export interface HostConnectivityInput {
  * - A `local` Host is always reachable while the Gateway is running on it.
  * - An `ssh` Host whose SSH telemetry succeeded, or whose CLI probe reached the
  *   remote shell (available or missing), or whose Codex handshake failed only
- *   because `codex` CLI is missing (`cli-missing`), is reachable at the OS/SSH
+ *   because the CLI is missing or not executable, is reachable at the OS/SSH
  *   layer even when Codex sessions cannot be listed yet.
  */
 export function projectHostConnectivity(
@@ -52,6 +52,7 @@ export function projectHostConnectivity(
     cliStatus = "ready";
   } else if (
     input.errorKind === "cli-missing" ||
+    input.errorKind === "cli-not-executable" ||
     codexProbe?.availability === "missing"
   ) {
     cliStatus = "missing";
@@ -80,6 +81,7 @@ export function projectHostConnectivity(
     hostReachable =
       input.connectionStatus === "online" ||
       input.errorKind === "cli-missing" ||
+      input.errorKind === "cli-not-executable" ||
       telemetryReached ||
       anyProbeReachedHost;
   } else {

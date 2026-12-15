@@ -17,6 +17,10 @@ const HOST_ERROR_PATTERNS: readonly HostErrorPattern[] = [
     key: 'settings.hosts.err.hostKey',
   },
   {
+    pattern: /provider cli is not executable|cli-not-executable|spawn [^\\s]+ eacces/i,
+    key: 'settings.hosts.err.cliNotExecutable',
+  },
+  {
     pattern: /ssh authentication failed|provider or ssh authentication required|permission denied/i,
     key: 'settings.hosts.err.authRequired',
   },

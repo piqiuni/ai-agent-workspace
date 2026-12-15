@@ -38,6 +38,7 @@ export const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, Message
 
 export const PROVIDER_PROBE_KIND_LABELS: Record<ProviderProbeErrorKind, MessageKey> = {
   'cli-missing': 'dialog.host.probeKindCliMissing',
+  'cli-not-executable': 'dialog.host.probeKindCliNotExecutable',
   'not-configured': 'dialog.host.probeKindNotConfigured',
   'unsupported-host': 'dialog.host.probeKindUnsupportedHost',
   timeout: 'dialog.host.probeKindTimeout',
@@ -51,6 +52,7 @@ export const PROVIDER_PROBE_KIND_LABELS: Record<ProviderProbeErrorKind, MessageK
 
 export const PROVIDER_PROBE_DETAILS: Record<ProviderProbeErrorKind, MessageKey> = {
   'cli-missing': 'dialog.host.providerProbeDetailCliMissing',
+  'cli-not-executable': 'dialog.host.providerProbeDetailCliNotExecutable',
   'not-configured': 'dialog.host.providerProbeDetailNotConfigured',
   'unsupported-host': 'dialog.host.providerProbeDetailUnsupportedHost',
   timeout: 'dialog.host.providerProbeDetailTimeout',

@@ -420,6 +420,7 @@ export const dialogs = {
   'dialog.host.probeKindUnreachable': 'Unreachable',
   'dialog.host.probeKindTimeout': 'Timed out',
   'dialog.host.probeKindCliMissing': 'CLI missing',
+  'dialog.host.probeKindCliNotExecutable': 'CLI not executable',
   'dialog.host.probeKindProtocolError': 'Protocol error',
   'dialog.host.probeKindInternal': 'Probe failed',
   'dialog.host.probeKindNotConfigured': 'Not configured',
@@ -428,6 +429,8 @@ export const dialogs = {
   'dialog.host.probeKindFailed': 'Probe failed',
   'dialog.host.providerProbeDetailCliMissing':
     'Install this CLI on the Host or set its binary path in Host settings, then probe again.',
+  'dialog.host.providerProbeDetailCliNotExecutable':
+    'The CLI exists but cannot be executed on this Host. Check its permissions or set another binary path.',
   'dialog.host.providerProbeDetailNotConfigured':
     'No CLI path is configured for this Provider on this Host.',
   'dialog.host.providerProbeDetailUnsupportedHost':

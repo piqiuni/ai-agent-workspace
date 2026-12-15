@@ -414,6 +414,7 @@ export const dialogs = {
   'dialog.host.probeKindUnreachable': '无法访问',
   'dialog.host.probeKindTimeout': '已超时',
   'dialog.host.probeKindCliMissing': 'CLI 缺失',
+  'dialog.host.probeKindCliNotExecutable': 'CLI 不可执行',
   'dialog.host.probeKindProtocolError': '协议错误',
   'dialog.host.probeKindInternal': '探测失败',
   'dialog.host.probeKindNotConfigured': '未配置',
@@ -422,6 +423,8 @@ export const dialogs = {
   'dialog.host.probeKindFailed': '探测失败',
   'dialog.host.providerProbeDetailCliMissing':
     '请在此 Host 上安装该 CLI，或在 Host 设置中填写可执行文件路径后重新探测。',
+  'dialog.host.providerProbeDetailCliNotExecutable':
+    'CLI 已存在但无法在此 Host 上执行。请检查文件权限或填写其他可执行文件路径。',
   'dialog.host.providerProbeDetailNotConfigured': '此 Host 未为此 Provider 配置 CLI 路径。',
   'dialog.host.providerProbeDetailUnsupportedHost': 'Provider 探测仅支持本地和 SSH Host。',
   'dialog.host.providerProbeDetailAuthRequired':

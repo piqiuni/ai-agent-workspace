@@ -35,6 +35,13 @@ export function providerAuthBadge(row: HostProviderAuthProvider): ProviderAuthBa
     };
   }
   if (row.availability === 'missing') {
+    if (row.errorKind === 'cli-not-executable') {
+      return {
+        tone: 'error',
+        labelKey: 'settings.providerAuth.cliNotExecutable',
+        detailKey: 'settings.providerAuth.cliNotExecutableDetail',
+      };
+    }
     return {
       tone: 'error',
       labelKey: 'settings.providerAuth.cliMissing',

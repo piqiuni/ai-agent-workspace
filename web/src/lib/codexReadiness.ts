@@ -91,6 +91,16 @@ export function codexReadinessView(
   }
   if (probe.availability === 'missing') {
     const configured = options.codexBin.trim();
+    if (probe.errorKind === 'cli-not-executable') {
+      return {
+        tone: 'error',
+        blocked: true,
+        label: 'Codex CLI is not executable',
+        detail: configured
+          ? `The configured Codex CLI (${configured}) cannot be executed on ${options.hostName}. Check its permissions or set another binary path in Host settings.`
+          : `The Codex CLI on ${options.hostName} exists but cannot be executed. Check its permissions or set an explicit binary path in Host settings.`,
+      };
+    }
     return {
       tone: 'error',
       blocked: true,

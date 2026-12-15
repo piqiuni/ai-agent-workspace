@@ -105,6 +105,18 @@ test("missing CLI explains install and binary path recovery", () => {
   assert.match(withPath.detail, /correct the binary path/);
 });
 
+test("non-executable CLI stays distinct and explains permission recovery", () => {
+  const view = codexReadinessView(
+    probe("missing", null, null, "cli-not-executable"),
+    defaults,
+  );
+  assert.equal(view.tone, "error");
+  assert.equal(view.blocked, true);
+  assert.equal(view.label, "Codex CLI is not executable");
+  assert.match(view.detail, /cannot be executed/);
+  assert.match(view.detail, /permissions/);
+});
+
 test("unsupported and unknown availability cannot verify readiness", () => {
   const unsupported = codexReadinessView(probe("unsupported"), defaults);
   assert.equal(unsupported.tone, "warn");
