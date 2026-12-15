@@ -5,6 +5,7 @@ import {
   Folder,
   GitBranch,
   Globe,
+  Monitor,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
@@ -24,6 +25,10 @@ export interface WorkspaceHeaderProps {
   onInspector: (mode: InspectorMode) => void;
   inspectorAvailable?: Partial<Record<InspectorMode, boolean>>;
   sessionActions?: ReactNode;
+  /** Desktop session tabs embedded in the same 40px band as project/Host. */
+  tabs?: ReactNode;
+  /** Host identity kept beside the project without adding another header row. */
+  contextLabel?: string;
   /** @deprecated Moved to full-width GlobalTopBar in Wave 11. */
   windowControls?: ReactNode;
   /** @deprecated Moved to ActivityBar / MobileTabBar in Sovrel UI v2. */
@@ -60,6 +65,8 @@ export function WorkspaceHeader({
     worker: true,
   },
   sessionActions,
+  tabs,
+  contextLabel,
 }: WorkspaceHeaderProps) {
   const { t } = useT();
   const choices: Array<[InspectorMode, LucideIcon, string]> = [
@@ -72,7 +79,7 @@ export function WorkspaceHeader({
 
   return (
     <header
-      className="workspace-header"
+      className={`workspace-header${tabs ? ' workspace-header--with-tabs' : ''}`}
       aria-label={t('common.label.workspaceHeader')}
       data-tauri-drag-region=""
     >
@@ -94,7 +101,18 @@ export function WorkspaceHeader({
       >
         <Folder size={13} aria-hidden="true" />
         <span className="workspace-header__name">{title}</span>
+        {contextLabel ? (
+          <span className="workspace-header__context" title={contextLabel}>
+            <Monitor size={11} aria-hidden="true" />
+            <span>{contextLabel}</span>
+          </span>
+        ) : null}
       </div>
+      {tabs ? (
+        <div className="workspace-header__tabs" data-tauri-drag-region="false">
+          {tabs}
+        </div>
+      ) : null}
       <div className="workspace-header__actions" data-tauri-drag-region="false">
         {sessionActions}
         <div

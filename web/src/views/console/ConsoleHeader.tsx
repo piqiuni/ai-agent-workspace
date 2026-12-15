@@ -81,6 +81,23 @@ export function ConsoleHeader({
   const selectedHost =
     hosts.find((host) => host.id === railProps.selectedHostId) ?? null;
   const stripHost = selectedHost ?? hosts[0] ?? null;
+  const tabBar =
+    tabBarSlot ?? (
+      <WorkspaceTabBar
+        items={tabItems}
+        activeId={activeTabId}
+        compact={compactHeader}
+        onSelect={onSelectTab}
+        onClose={onCloseTab}
+        onCloseOthers={onCloseOtherTabs}
+        onNewSession={onNewSession}
+        onOpenTerminal={onOpenTerminal}
+        historyMenu={historyMenu}
+        secondaryTabId={secondaryTabId}
+        onSplitTab={onSplitTab}
+        sessionContextHandlers={sessionContextHandlers}
+      />
+    );
 
   return (
     <>
@@ -128,23 +145,10 @@ export function ConsoleHeader({
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
           sessionActions={sessionActions}
+          contextLabel={stripHost?.name ?? t('console.start.noHost')}
+          tabs={compactHeader ? undefined : tabBar}
         />
-        {tabBarSlot ?? (
-          <WorkspaceTabBar
-            items={tabItems}
-            activeId={activeTabId}
-            compact={compactHeader}
-            onSelect={onSelectTab}
-            onClose={onCloseTab}
-            onCloseOthers={onCloseOtherTabs}
-            onNewSession={onNewSession}
-            onOpenTerminal={onOpenTerminal}
-            historyMenu={historyMenu}
-            secondaryTabId={secondaryTabId}
-            onSplitTab={onSplitTab}
-            sessionContextHandlers={sessionContextHandlers}
-          />
-        )}
+        {compactHeader ? tabBar : null}
         {children}
       </main>
     </>

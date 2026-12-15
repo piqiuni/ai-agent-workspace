@@ -24,23 +24,38 @@ export function PlanWorkbench({ projectId, tracker, items, runs, onSelect, onCre
     running: 'pm.run.running',
     continue: 'pm.overview.next',
   } as const;
+  const groups = (['attention', 'blocked', 'running', 'continue'] as WorkbenchGroup[])
+    .map(group => ({ group, entries: entries.filter(entry => entry.group === group) }))
+    .filter(group => group.entries.length > 0);
   return <div className="plan-workbench" data-testid="plan-workbench">
-    {(['attention', 'blocked', 'running', 'continue'] as WorkbenchGroup[]).map(group => {
-      const visible = entries.filter(entry => entry.group === group);
-      return <section key={group} aria-label={t(labels[group])}>
-        <h3>{group === 'running' ? <Play size={14} /> : <ClipboardList size={14} />}
-          {t(labels[group])}<small>{visible.length}</small></h3>
-        {visible.slice(0, 20).map(entry => <button type="button" key={entry.key}
-          className="plan-overview-row" onClick={() => onSelect(entry.item)}>
-          <code>{entry.item.ref}</code><span>{entry.item.title}</span>
-          <small>{t(`pm.board.col.${entry.item.status}`)}</small>
-          <ArrowRight size={14} aria-hidden="true" />
-        </button>)}
-        {!visible.length ? <p className="plan-muted-note">{t('pm.overview.empty')}</p> : null}
-      </section>;
-    })}
+    {groups.length ? <div className="plan-workbench__grid">
+      {groups.map(({ group, entries: visible }) =>
+        <section key={group} className={`plan-workbench__section plan-workbench__section--${group}`}
+          data-workbench-group={group} aria-label={t(labels[group])}>
+          <header className="plan-workbench__section-head">
+            <span className="plan-workbench__section-icon" aria-hidden="true">
+              {group === 'running' ? <Play size={14} /> : <ClipboardList size={14} />}
+            </span>
+            <h3>{t(labels[group])}</h3>
+            <span className="plan-workbench__count">{visible.length}</span>
+          </header>
+          <div className="plan-workbench__list">
+            {visible.slice(0, 20).map(entry => <button type="button" key={entry.key}
+              className="plan-overview-row plan-workbench__row" title={entry.item.title}
+              onClick={() => onSelect(entry.item)}>
+              <code className="plan-workbench__ref">{entry.item.ref}</code>
+              <span className="plan-workbench__title">{entry.item.title}</span>
+              <small className="plan-workbench__status">{t(`pm.board.col.${entry.item.status}`)}</small>
+              <ArrowRight size={14} aria-hidden="true" />
+            </button>)}
+          </div>
+        </section>)}
+    </div> : <div className="plan-workbench__empty-state">
+      <ClipboardList size={18} aria-hidden="true" />
+      <p>{t('pm.workbench.empty')}</p>
+    </div>}
     <div className="plan-workbench__actions">
-      <button type="button" className="button button--small" onClick={onCreate}>
+      <button type="button" className="button button--accent button--small" onClick={onCreate}>
         <Plus size={14} />{t('pm.actions.newIssue')}
       </button>
       <button type="button" className="button button--small button--ghost" onClick={onDocs}>
