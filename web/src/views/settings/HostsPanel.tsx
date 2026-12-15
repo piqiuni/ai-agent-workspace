@@ -669,7 +669,9 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                     </button>
                   </div>
                   <div className="provider-auth-grid">
-                    {group.providers.map((row) => {
+                    {group.providers
+                      .filter((row) => row.availability === 'available')
+                      .map((row) => {
                       const badge = providerAuthBadge(row);
                       const showStale = shouldShowProviderAuthStaleBadge(row);
 
@@ -716,8 +718,28 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                           />
                         </div>
                       );
-                    })}
+                      })}
                   </div>
+                  {group.providers.some((row) => row.availability !== 'available') ? (
+                    <p
+                      className="provider-auth-unavailable"
+                      data-provider-auth-unavailable={group.hostId}
+                      title={group.providers
+                        .filter((row) => row.availability !== 'available')
+                        .map((row) => {
+                          const badge = providerAuthBadge(row);
+                          return `${PROVIDER_AUTH_LABELS[row.provider]}: ${t(badge.labelKey)}`;
+                        })
+                        .join(' · ')}
+                    >
+                      {t('settings.providerAuth.unavailableSummary', {
+                        providers: group.providers
+                          .filter((row) => row.availability !== 'available')
+                          .map((row) => PROVIDER_AUTH_LABELS[row.provider])
+                          .join(' · '),
+                      })}
+                    </p>
+                  ) : null}
                 </div>
               );
             })}

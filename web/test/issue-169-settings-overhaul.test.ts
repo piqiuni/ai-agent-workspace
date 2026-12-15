@@ -169,6 +169,59 @@ test('#23: authenticated CLI rows never display stale/已过期 badge even when 
   assert.match(markup, /provider-auth-row__refresh/);
   assert.doesNotMatch(markup, /已过期/);
   assert.doesNotMatch(markup, /data-provider-auth-stale="true"/);
+
+  const collapsedMarkup = renderToStaticMarkup(
+    createElement(HostsPanel, {
+      snapshot: {
+        hostCounts: { online: 1, offline: 0, disabled: 0 },
+        displayHosts: [],
+        hosts: [],
+        telemetry: {},
+        probes: {},
+        samplingResources: false,
+        probeBusyId: null,
+        busy: false,
+        providerAuth: {
+          ...matrix,
+          groups: [{
+            hostId: 'host-local',
+            name: '本机',
+            kind: 'local',
+            providers: [signedInStale, unauthStale, missingRow],
+          }],
+        },
+        providerAuthBusy: false,
+        providerAuthBusyTarget: null,
+        providerAuthFeedback: '',
+        providerAuthError: '',
+        agents: [],
+        agentName: '',
+        agentToken: null,
+        copied: false,
+        revokeAgentFor: null,
+      },
+      actions: {
+        sampleResources: () => {},
+        onAddHost: () => {},
+        onImportSshConfig: () => {},
+        probeHost: () => {},
+        toggleHost: () => {},
+        onEditHost: () => {},
+        revokeAgent: () => {},
+        createAgent: () => {},
+        copyToken: () => {},
+        setRevokeAgentFor: () => {},
+        setAgentName: () => {},
+        setServicesOpen: () => {},
+        refreshProviderAuth: () => {},
+      },
+    }) as never,
+  );
+  assert.match(collapsedMarkup, /data-provider-auth="codex"/);
+  assert.match(collapsedMarkup, /data-provider-auth="claude-code"/);
+  assert.doesNotMatch(collapsedMarkup, /data-provider-auth="agy"/);
+  assert.match(collapsedMarkup, /data-provider-auth-unavailable="host-local"/);
+  assert.match(collapsedMarkup, /不可用：AGY/);
   setLocale('en-US');
 });
 

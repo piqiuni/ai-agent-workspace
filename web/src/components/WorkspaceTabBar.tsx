@@ -25,6 +25,7 @@ import {
 import { desktopBridge } from '../lib/desktop';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
+import { AgentProviderBadge } from './AgentProviderBadge';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/32-paseo-nav.css');
@@ -70,6 +71,13 @@ const KIND_ICON = {
 function KindGlyph({ kind, size = 13 }: { kind: WorkspaceTabKind; size?: number }) {
   const Glyph = KIND_ICON[kind];
   return <Glyph size={size} aria-hidden="true" />;
+}
+
+function TabGlyph({ item, size = 13 }: { item: WorkspaceTabItem; size?: number }) {
+  if (item.kind === 'agent' && item.session) {
+    return <AgentProviderBadge session={item.session} compact />;
+  }
+  return <KindGlyph kind={item.kind} size={size} />;
 }
 
 function statusLabel(item: WorkspaceTabItem, t: Translator['t']): string {
@@ -226,7 +234,7 @@ export function WorkspaceTabBar({
           aria-controls="workspace-tab-menu"
           onClick={() => setMenuOpen((open) => !open)}
         >
-          {active ? <KindGlyph kind={active.kind} /> : <MessageSquare size={13} aria-hidden="true" />}
+          {active ? <TabGlyph item={active} /> : <MessageSquare size={13} aria-hidden="true" />}
           <span className="workspace-tabs__trigger-title">
             {active?.title ?? t('workspace.tabs.noOpen')}
           </span>
@@ -268,7 +276,7 @@ export function WorkspaceTabBar({
                       triggerRef.current?.focus();
                     }}
                   >
-                    <KindGlyph kind={item.kind} size={14} />
+                    <TabGlyph item={item} size={14} />
                     <span className="workspace-tab-menu__title">{item.title}</span>
                     {(item.swarmActiveCount ?? 0) > 0 ? (
                       <span
@@ -376,7 +384,7 @@ export function WorkspaceTabBar({
                     }
                   }}
                 >
-                  <KindGlyph kind={item.kind} />
+                  <TabGlyph item={item} />
                   <span className="workspace-tab__title">{item.title}</span>
                   {(item.swarmActiveCount ?? 0) > 0 ? (
                     <span

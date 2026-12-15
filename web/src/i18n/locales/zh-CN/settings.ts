@@ -337,6 +337,7 @@ export const settings = {
   'settings.providerAuth.cliMissing': 'CLI 缺失',
   'settings.providerAuth.loginUnknown': '登录状态未知',
   'settings.providerAuth.notConfigured': '未配置',
+  'settings.providerAuth.unavailableSummary': '不可用：{providers}',
   'settings.providerAuth.unknown': '未知',
   'settings.providerAuth.notChecked': '未检查',
   'settings.providerAuth.stale': '已过期',
