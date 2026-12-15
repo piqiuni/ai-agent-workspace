@@ -158,8 +158,10 @@ test("pairing transcript v1 is byte-stable and hashes raw bytes", () => {
   const tampered = Buffer.from(actual);
   tampered[tampered.length - 1] ^= 1;
   assert.equal(verifyEd25519Signature(bundle.ed25519PublicKey, tampered, signature), false);
+  const tamperedSignature = Buffer.from(signature, "base64url");
+  tamperedSignature[0] ^= 1;
   assert.equal(
-    verifyEd25519Signature(bundle.ed25519PublicKey, actual, `A${signature.slice(1)}`),
+    verifyEd25519Signature(bundle.ed25519PublicKey, actual, tamperedSignature.toString("base64url")),
     false,
   );
 });
