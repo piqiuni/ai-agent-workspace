@@ -9,6 +9,7 @@ import {
   extractWorkItemRefFromTags,
 } from '../console/usePmConsoleCoupling';
 import { useT } from '../../i18n/store';
+import { TaskWorkspaceWorktreeControl } from './TaskWorkspaceWorktree';
 
 export interface TaskWorkspaceListProps {
   listKey: string;
@@ -80,14 +81,6 @@ export function TaskWorkspaceList({
               <span className="task-ws-item__top">
                 <Icon size={13} aria-hidden="true" className="task-ws-item__icon" />
                 <span className="task-ws-item__title">{tw.title}</span>
-                {tw.branchName ? (
-                  <span className="ws-rail-card__branch" title={tw.branchName}>
-                    {tw.branchName}
-                  </span>
-                ) : null}
-              </span>
-              {visibleTags.length > 0 || boundCount > 0 || openTabs > 0 ? (
-                <span className="task-ws-item__meta">
                   {visibleTags.length > 0 ? (
                     <span className="task-ws-item__tags">
                       {visibleTags.map((tag) => (
@@ -99,9 +92,7 @@ export function TaskWorkspaceList({
                         </span>
                       ))}
                     </span>
-                  ) : (
-                    <span className="task-ws-item__spacer" />
-                  )}
+                  ) : null}
                   <span className="ws-rail-card__counts">
                     {openTabs > 0 ? (
                       <span className="ws-rail-card__tabs-count">
@@ -114,9 +105,9 @@ export function TaskWorkspaceList({
                       </span>
                     ) : null}
                   </span>
-                </span>
-              ) : null}
+              </span>
             </button>
+            <TaskWorkspaceWorktreeControl workspace={tw} />
             {pmRef ? (
               <button
                 type="button"

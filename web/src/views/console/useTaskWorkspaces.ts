@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   type Host,
@@ -33,6 +33,7 @@ export function useTaskWorkspaces({
   const [tagsTarget, setTagsTarget] = useState<TaskWorkspace | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState('');
+  const createdWorktree = useRef<{ key: string; path: string; branch: string; cwd: string } | null>(null);
 
   const refreshTaskWorkspaces = useCallback(async () => {
     try {
@@ -44,6 +45,11 @@ export function useTaskWorkspaces({
   }, []);
 
   const hostFingerprint = hosts.map((host) => `${host.id}:${host.status}`).join('|');
+  useEffect(() => {
+    const refresh = () => { void refreshTaskWorkspaces(); };
+    window.addEventListener('task-workspace-binding-changed', refresh);
+    return () => window.removeEventListener('task-workspace-binding-changed', refresh);
+  }, [refreshTaskWorkspaces]);
   useEffect(() => {
     if (hosts.length === 0) return;
     void refreshTaskWorkspaces();
@@ -66,6 +72,7 @@ export function useTaskWorkspaces({
 
   const openCreateDialog = useCallback(
     (target: CreateTaskWorkspaceTarget) => {
+      createdWorktree.current = null;
       setDialogError('');
       setRenameTarget(null);
       setTagsTarget(null);
@@ -104,13 +111,17 @@ export function useTaskWorkspaces({
         let projectCwd = input.projectCwd;
 
         if (input.createWorktree) {
-          const wt = await api.gitCreateWorktree(input.hostId, {
-            cwd: input.projectCwd,
-            branchName: input.branchName || undefined,
-          });
-          worktreePath = wt.worktreePath;
-          branchName = wt.branch;
-          projectCwd = wt.repoRoot || input.projectCwd;
+          const key = JSON.stringify([input.hostId, input.projectCwd, input.branchName]);
+          if (createdWorktree.current?.key !== key) {
+            const wt = await api.gitCreateWorktree(input.hostId, {
+              cwd: input.projectCwd,
+              branchName: input.branchName || undefined,
+            });
+            createdWorktree.current = { key, path: wt.worktreePath, branch: wt.branch, cwd: wt.repoRoot || input.projectCwd };
+          }
+          worktreePath = createdWorktree.current.path;
+          branchName = createdWorktree.current.branch;
+          projectCwd = createdWorktree.current.cwd;
           onRefreshProjects?.();
         }
 
@@ -122,6 +133,7 @@ export function useTaskWorkspaces({
           worktreePath,
         });
         upsertLocal(response.taskWorkspace);
+        createdWorktree.current = null;
         setCreateTarget(null);
         onSelectTaskWorkspace?.(response.taskWorkspace);
       } catch (cause: unknown) {

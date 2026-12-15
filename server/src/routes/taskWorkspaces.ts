@@ -15,6 +15,8 @@ import {
 } from "../db/taskWorkspaces.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { syncLocalPaseoTaskWorkspaces } from "../sessions/paseoTaskWorkspaceSync.js";
+import { GitInspectorError } from "../git/inspector.js";
+import { assertInitialTaskWorktreeClean, changeTaskWorktree, taskWorkspaceGitContext, validateTaskWorktree, withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
 import {
   isAbsoluteHostPath,
   launchLocalOpenFolder,
@@ -74,7 +76,8 @@ function sendOpenFolder(res: Response, host: HostRow, targetDir: string): void {
   }
 }
 
-taskWorkspacesRouter.get("/", requireUser, (req: Request, res: Response) => {
+taskWorkspacesRouter.get("/", requireUser, async (req: Request, res: Response) => {
+  await withTaskWorkspaceFence(() => {
   ensureTaskWorkspacesSchema();
   const userId = userIdOf(req);
   const hostId =
@@ -87,9 +90,10 @@ taskWorkspacesRouter.get("/", requireUser, (req: Request, res: Response) => {
 
   if (syncPaseo) maybeAutoSyncLocalPaseo(userId, hostId);
   res.json({ taskWorkspaces: listTaskWorkspaces(userId, { hostId, includeArchived }) });
+  });
 });
 
-taskWorkspacesRouter.post("/", requireUser, (req: Request, res: Response) => {
+taskWorkspacesRouter.post("/", requireUser, async (req: Request, res: Response) => {
   ensureTaskWorkspacesSchema();
   const userId = userIdOf(req);
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -128,19 +132,61 @@ taskWorkspacesRouter.post("/", requireUser, (req: Request, res: Response) => {
         }))
         .filter((item) => item.sessionId.length > 0)
     : undefined;
+  if (initialSessions?.some(session => session.hostId !== hostId)) {
+    res.status(409).json({ code: "host_mismatch", error: "Initial sessions must use the workspace Host" });
+    return;
+  }
 
-  const taskWorkspace = createTaskWorkspace({
+  try {
+  const taskWorkspace = await withTaskWorkspaceFence(async () => {
+  const target = typeof body.worktreePath === "string" ? body.worktreePath.trim() : "";
+  const binding = target ? await validateTaskWorktree(userId, hostId, projectCwd, target) : null;
+  if (binding) {
+    if (initialSessions?.length) throw new GitInspectorError(409, "workspace_busy", "Attach native sessions after creating the isolated workspace");
+    await assertInitialTaskWorktreeClean(binding.entry.path);
+  }
+  return createTaskWorkspace({
     userId,
     hostId,
     projectCwd,
     title,
-    branchName: typeof body.branchName === "string" ? body.branchName : null,
-    worktreePath: typeof body.worktreePath === "string" ? body.worktreePath : null,
+    branchName: binding?.entry.branch ?? null,
+    worktreePath: binding?.entry.path ?? null,
     tags: normalizeTaskWorkspaceTags(body.tags),
     pinned: body.pinned === true,
     initialSessions,
   });
+  });
   res.status(201).json({ taskWorkspace });
+  } catch (error) { sendWorktreeError(res, error); }
+});
+
+function sendWorktreeError(res: Response, error: unknown): void {
+  const status = error instanceof GitInspectorError ? error.status : 409;
+  const code = error instanceof GitInspectorError ? error.code : "worktree_unavailable";
+  res.status(status).json({ code, error: error instanceof Error ? error.message : "Worktree unavailable" });
+}
+
+taskWorkspacesRouter.get("/:id/worktree", requireUser, async (req, res) => {
+  const workspace = getTaskWorkspace(userIdOf(req), String(req.params.id));
+  if (!workspace) { res.status(404).json({ code: "not_found" }); return; }
+  res.json({ gitContext: await taskWorkspaceGitContext(workspace) });
+});
+
+taskWorkspacesRouter.post("/:id/worktree", requireUser, async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (body.action !== "bind" && body.action !== "cleanup" && body.action !== "unbind") {
+    res.status(400).json({ code: "invalid_action" }); return;
+  }
+  try {
+    const taskWorkspace = await changeTaskWorktree(userIdOf(req), String(req.params.id), {
+      action: body.action,
+      worktreePath: typeof body.worktreePath === "string" ? body.worktreePath : undefined,
+      expectedPath: typeof body.expectedPath === "string" ? body.expectedPath : null,
+      confirmed: body.confirmed === true,
+    });
+    res.json({ taskWorkspace });
+  } catch (error) { sendWorktreeError(res, error); }
 });
 
 taskWorkspacesRouter.post("/open-folder", requireUser, (req: Request, res: Response) => {
@@ -163,6 +209,10 @@ taskWorkspacesRouter.post("/open-folder", requireUser, (req: Request, res: Respo
 taskWorkspacesRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
   ensureTaskWorkspacesSchema();
   const body = (req.body ?? {}) as Record<string, unknown>;
+  if ("branchName" in body || "worktreePath" in body) {
+    res.status(409).json({ code: "guarded_binding_required", error: "Use the confirmed worktree binding endpoint" });
+    return;
+  }
   const updated = updateTaskWorkspace(userIdOf(req), String(req.params.id), {
     title: typeof body.title === "string" ? body.title : undefined,
     branchName:
@@ -182,16 +232,23 @@ taskWorkspacesRouter.patch("/:id", requireUser, (req: Request, res: Response) =>
   res.json({ taskWorkspace: updated });
 });
 
-taskWorkspacesRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
+taskWorkspacesRouter.delete("/:id", requireUser, async (req: Request, res: Response) => {
+  await withTaskWorkspaceFence(() => {
   ensureTaskWorkspacesSchema();
+  if (getTaskWorkspace(userIdOf(req), String(req.params.id))?.worktreePath) {
+    res.status(409).json({ code: "worktree_bound", error: "Clean up the bound worktree before deleting this workspace" });
+    return;
+  }
   if (!deleteTaskWorkspace(userIdOf(req), String(req.params.id))) {
     res.status(404).json({ error: "task workspace not found", code: "not_found" });
     return;
   }
   res.json({ ok: true });
+  });
 });
 
-taskWorkspacesRouter.post("/:id/sessions", requireUser, (req: Request, res: Response) => {
+taskWorkspacesRouter.post("/:id/sessions", requireUser, async (req: Request, res: Response) => {
+  await withTaskWorkspaceFence(() => {
   ensureTaskWorkspacesSchema();
   const userId = userIdOf(req);
   const id = String(req.params.id);
@@ -208,6 +265,10 @@ taskWorkspacesRouter.post("/:id/sessions", requireUser, (req: Request, res: Resp
   }
   const hostId =
     typeof body.hostId === "string" && body.hostId.trim() ? body.hostId.trim() : existing.hostId;
+  if (hostId !== existing.hostId || !getHost(userId, hostId)) {
+    res.status(409).json({ code: "host_mismatch", error: "Session must belong to the workspace Host" });
+    return;
+  }
   const updated =
     body.action === "unbind"
       ? unbindTaskWorkspaceSession(userId, id, hostId, sessionId)
@@ -218,6 +279,7 @@ taskWorkspacesRouter.post("/:id/sessions", requireUser, (req: Request, res: Resp
           sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : undefined,
         });
   res.json({ taskWorkspace: updated });
+  });
 });
 
 taskWorkspacesRouter.post("/:id/open-folder", requireUser, (req: Request, res: Response) => {

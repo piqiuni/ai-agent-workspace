@@ -4,6 +4,7 @@ import { getHost } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { importLocalPaseoForHost } from "../sessions/paseoImport.js";
 import { invalidateSessionListCache } from "./sessions.js";
+import { withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
 
 export const paseoImportRouter = express.Router();
 
@@ -12,7 +13,7 @@ export const paseoImportRouter = express.Router();
  * local Host (strictly read-only), registers missing workspaces in Sovrel,
  * and associates Paseo custom titles with their canonical native sessions.
  */
-paseoImportRouter.post("/:id/import-paseo", requireUser, (req: Request, res: Response) => {
+paseoImportRouter.post("/:id/import-paseo", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
@@ -32,9 +33,11 @@ paseoImportRouter.post("/:id/import-paseo", requireUser, (req: Request, res: Res
   }
 
   try {
-    const result = importLocalPaseoForHost(user.id, host);
-    invalidateSessionListCache(user.id, host.id);
-    res.json(result);
+    await withTaskWorkspaceFence(() => {
+      const result = importLocalPaseoForHost(user.id, host);
+      invalidateSessionListCache(user.id, host.id);
+      res.json(result);
+    });
   } catch (error) {
     res.status(500).json({
       error: (error as Error).message || "Failed to import Paseo data",

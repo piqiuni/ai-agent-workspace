@@ -211,6 +211,7 @@ const EXPECTED_METHODS = [
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'taskWorkspaces', 'createTaskWorkspace', 'updateTaskWorkspace', 'deleteTaskWorkspace',
   'updateTaskWorkspaceSession', 'openTaskWorkspaceFolder', 'openHostFolder',
+  'taskWorkspaceGitContext', 'changeTaskWorkspaceWorktree',
   'hostStorage', 'cleanupHostStorage',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
