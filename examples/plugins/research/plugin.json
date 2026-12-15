@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "sovrel-plugin-v3",
+  "id": "research-library",
+  "version": "1.0.0",
+  "displayName": "Research Library",
+  "description": "Optional local literature and experiment references.",
+  "entrySlot": "extensions",
+  "requires": {
+    "minHostApiVersion": "1.1.0",
+    "contracts": { "project-management": 2, "plugin-contributions": 3 }
+  },
+  "capabilities": ["project-pages", "task-fields", "artifact-types"],
+  "permissions": ["project.page.read", "project.task-field.declare", "project.artifact-type.declare"],
+  "projectPages": [
+    {
+      "id": "papers",
+      "title": "Research papers / 科研文献",
+      "description": "Local reading status and source references.",
+      "slot": "project-overview",
+      "view": { "kind": "project-context", "query": "research-paper" }
+    },
+    {
+      "id": "experiments",
+      "title": "Experiment reports / 实验报告",
+      "description": "Read-only local experiment references.",
+      "slot": "project-overview",
+      "view": { "kind": "project-context", "query": "research-experiment" }
+    }
+  ],
+  "taskFields": [{
+    "id": "reading-status",
+    "label": "Reading status / 阅读状态",
+    "description": "Source-owned annotation; edit the Markdown literature record.",
+    "valueType": "enum",
+    "enumOptions": ["unread", "reading", "read"]
+  }],
+  "artifactTypes": [{
+    "id": "experiment-report",
+    "title": "Experiment report / 实验报告",
+    "acceptedLocatorKinds": ["file", "report"]
+  }]
+}

@@ -7,7 +7,7 @@ import type {
   PluginVersionRequirements,
 } from "./types.js";
 
-export const PLUGIN_HOST_API_VERSION = "1.0.0";
+export const PLUGIN_HOST_API_VERSION = "1.1.0";
 export const PLUGIN_CONTRACT_VERSIONS: Readonly<Record<PluginContractId, number>> = {
   "project-management": 2,
   "plugin-contributions": 3,

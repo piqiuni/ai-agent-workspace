@@ -9,6 +9,7 @@ import { isPluginEnabled } from '../../../lib/pluginPrefs';
 import { projectExtensionRegistry, type ProjectExtensionsResponse } from '../../../lib/projectExtensionRegistry';
 import type { PluginProjectQuickAction } from '../../../../../server/src/plugins/types';
 import { requiredProjectPermissions } from '../../../../../server/src/plugins/projectAccess';
+import { ProjectContextPage } from './ProjectContextPage';
 
 export interface ProjectExtensionsProps {
   userId: string;
@@ -112,7 +113,8 @@ function ScopedProjectExtensions({
     const artifactTypes = slot === 'artifact-detail' ? registry?.artifactTypes ?? [] : [];
     if (!pages.length && !fields.length && !artifactTypes.length) return null;
     return <section className="project-extensions" aria-label={t('pm.extensions.slot')}>
-      {pages.map(page => <article key={page.contributionId}>
+      {pages.map(page => page.view ? <ProjectContextPage key={page.contributionId}
+        page={page} projectId={projectId} /> : <article key={page.contributionId}>
         <h3>{page.title}</h3><p>{page.description}</p>
       </article>)}
       {fields.map(field => <article key={field.contributionId}>
