@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { ArrowDown, ArrowUp, Columns3, Kanban, List, Save } from 'lucide-react';
+import { ArrowDown, ArrowUp, Columns3, Kanban, List, Save, Calendar, GitBranch, GanttChart } from 'lucide-react';
+import '../../../i18n/timeViewCatalogs';
 import { useT } from '../../../i18n/store';
 import { TASK_STATUSES, type TaskFilter, type TaskProject } from './model';
 import { type TaskView } from './preferences';
@@ -15,6 +16,7 @@ export function TaskFilters({ view, projects, update, onSave }: {
   return <div className="pm-tasks__filters">
     <div role="group" aria-label={t('pm.tasks.mode')}>{([
       ['list', List], ['table', Columns3], ['board', Kanban],
+      ['timeline', GanttChart], ['calendar', Calendar], ['dependencies', GitBranch],
     ] as const).map(([mode, Icon]) => <button key={mode} title={t(`pm.tasks.${mode}`)}
       aria-label={t(`pm.tasks.${mode}`)} aria-pressed={view.mode === mode}
       onClick={() => update({ ...view, mode })}><Icon size={16} /></button>)}</div>

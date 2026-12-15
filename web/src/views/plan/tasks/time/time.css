@@ -1,0 +1,18 @@
+.pm-time { min-width: 0; }
+.pm-time__toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.pm-time__calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line-strong); }
+.pm-time__calendar > section { min-width: 0; border-bottom: 1px solid var(--line-strong); border-inline-end: 1px solid var(--line-strong); padding: 4px; }
+.pm-time h4 { font-size: 12px; margin: 6px 0; overflow-wrap: anywhere; }
+.pm-time__empty { font-size: 11px; opacity: .65; margin: 4px 0; }
+.pm-time__window { max-height: 240px; overflow: auto; min-width: 0; }
+.pm-time__row { height: 56px; display: flex; flex-direction: column; justify-content: center; min-width: 0; gap: 3px; }
+.pm-time__row button { text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; }
+.pm-time__dates, .pm-time__deps { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.pm-time__track { display: block; height: 4px; background: var(--line-strong); }
+.pm-time__track > span { display: block; height: 4px; background: var(--accent); }
+.pm-time-zones { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.pm-time-zones label { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; }
+.pm-time-zones input { width: 180px; max-width: 100%; }
+@media (max-width: 600px) {
+  .pm-time__calendar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

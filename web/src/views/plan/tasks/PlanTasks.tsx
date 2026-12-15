@@ -10,6 +10,8 @@ import { defaultTaskView, parseTaskView, preferenceKey, serializeTaskView } from
 import { executeBulk, previewBulk, type BulkChange, type BulkPreview, type BulkResult } from './bulk';
 import { TaskFilters } from './TaskFilters';
 import { TaskRows } from './TaskRows';
+import { TimeViews } from './time/TimeViews';
+import { validZone, zoneOrUtc } from './time/dates';
 
 export interface PlanTasksProps {
   userId: string;
@@ -27,6 +29,13 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     try { return parseTaskView(localStorage.getItem(storageKey)); } catch { return defaultTaskView(); }
   });
   const [data, setData] = useState<TaskProject[]>([]);
+  const [zones, setZones] = useState<Record<string, string>>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(preferenceKey(userId, 'time-zones')) ?? '{}');
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).filter(([, zone]) => validZone(zone))) : {};
+    } catch { return {}; }
+  });
   const [selected, setSelected] = useState(new Set<string>());
   const [failures, setFailures] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -46,8 +55,8 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     return () => { access.current = ''; generation.current++; };
   }, [identity]);
   const allowedIds = new Set(projects.map(project => project.id));
-  const visible = data.filter(project => allowedIds.has(project.id));
-  const rows = useMemo(() => taskDataset(visible), [data, identity]);
+  const visible = data.filter(project => allowedIds.has(project.id)).map(project => ({ ...project, timeZone: zoneOrUtc(zones[project.id]) }));
+  const rows = useMemo(() => taskDataset(visible), [data, identity, zones]);
   const rowsRef = useRef(rows); rowsRef.current = rows;
   const filtered = useMemo(() => filterTasks(rows, view.filter, Date.now()), [rows, view.filter]);
   const counts = statusCounts(filtered);
@@ -125,6 +134,10 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     busyRef.current = false;
   };
   const displayPreview = previewAccess.current === identity ? preview : null;
+  const timeMode = view.mode === 'timeline' || view.mode === 'calendar' || view.mode === 'dependencies' ? view.mode : null;
+  const openRow = (row: typeof rows[number]) => {
+    if (rowsRef.current.some(current => current.key === row.key)) onSelectItem?.(row.projectId, row.item);
+  };
   return <section className="pm-tasks" data-testid="plan-tasks">
     <header><h3>{t('pm.tasks.title')}</h3><button title={t('pm.actions.refresh')} aria-label={t('pm.actions.refresh')}
       disabled={loading || busy} onClick={() => void load()}><RefreshCw size={16} /></button></header>
@@ -135,10 +148,20 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
       }} />
     {saved ? <p role="status">{t('pm.tasks.viewSaved')}</p> : null}
     {storageFailure ? <p role="alert">{t('pm.tasks.storageUnavailable')}</p> : null}
+    <div className="pm-time-zones">{visible.map(project => <label key={project.id}>
+      {project.name} · {t('pm.time.zone')}
+      <input key={`${project.id}:${project.timeZone}`} defaultValue={project.timeZone}
+        aria-label={`${project.name} ${t('pm.time.zone')}`} onBlur={event => {
+          if (!validZone(event.target.value)) { event.target.value = project.timeZone; return; }
+          const next = { ...zones, [project.id]: event.target.value }; setZones(next);
+          try { localStorage.setItem(preferenceKey(userId, 'time-zones'), JSON.stringify(next)); }
+          catch { setStorageFailure(true); }
+        }} />
+    </label>)}</div>
     {failures.filter(id => allowedIds.has(id)).map(id => <p key={id} role="status">{projects.find(project => project.id === id)?.name}: {t('pm.error.load')}</p>)}
     <div className="pm-tasks__counts"><output data-testid="task-total">{filtered.length}</output>
       {TASK_STATUSES.map(status => <span key={status}>{t(`pm.board.col.${status}`)} <output>{counts[status]}</output></span>)}</div>
-    <div className="pm-tasks__bulk">
+    {!timeMode ? <div className="pm-tasks__bulk">
       <label><input type="checkbox" disabled={!filtered.length || busy} checked={!!filtered.length && filtered.every(row => selected.has(row.key))}
         onChange={event => setSelected(current => {
           const next = new Set(current); for (const row of filtered) if (event.target.checked) next.add(row.key); else next.delete(row.key);
@@ -152,7 +175,7 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
         onChange={event => { setChange(current => ({ ...current, priority: event.target.value as BulkChange['priority'] || undefined })); setPreview(null); }}>
         <option value="">{t('pm.tasks.keepPriority')}</option>{['p0', 'p1', 'p2', 'p3'].map(priority => <option key={priority} value={priority}>{priority.toUpperCase()}</option>)}</select>
       <button disabled={!selected.size || (!change.status && !change.priority) || busy || loading} onClick={makePreview}>{t('pm.tasks.preview')}</button>
-    </div>
+    </div> : null}
     {displayPreview ? <section className="pm-tasks__preview" aria-label={t('pm.tasks.preview')}>
       <ul>{displayPreview.map(entry => <li key={entry.row.key}>{entry.row.projectName} / {entry.row.item.ref}: {entry.blocked
         ? t(`pm.tasks.block.${entry.blocked}`) : `${change.status ? t(`pm.board.col.${change.status}`) : ''} ${change.priority?.toUpperCase() ?? ''}`}</li>)}</ul>
@@ -163,9 +186,9 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
       const row = rows.find(candidate => candidate.key === result.key);
       return row ? <li key={result.key}>{row.projectName} / {row.item.ref}: {t(`pm.tasks.outcome.${result.outcome}`)}</li> : null;
     })}</ul> : null}
-    {loading ? <p role="status">{t('pm.detail.loading')}</p> : <TaskRows rows={filtered} mode={view.mode}
-      columns={view.columns} selected={selected} onToggle={toggle} onOpen={row => {
-        if (rowsRef.current.some(current => current.key === row.key)) onSelectItem?.(row.projectId, row.item);
-      }} />}
+    {loading ? <p role="status">{t('pm.detail.loading')}</p> : timeMode
+      ? <TimeViews rows={filtered} mode={timeMode} onOpen={openRow} />
+      : <TaskRows rows={filtered} mode={view.mode} columns={view.columns}
+        selected={selected} onToggle={toggle} onOpen={openRow} />}
   </section>;
 }
