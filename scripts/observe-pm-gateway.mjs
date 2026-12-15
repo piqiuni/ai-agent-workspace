@@ -48,8 +48,9 @@ const child = spawn(process.execPath, ["server/dist/index.js"], {
   cwd: repository, env: environment, stdio: ["pipe", "ignore", "pipe"], windowsHide: true,
 });
 child.on("error", error => report.failures.push({ kind: "spawn", message: error.message }));
+child.stdin.on("error", error => report.failures.push({ kind: "gateway-stdin", message: error.message }));
 child.stderr.resume();
-const sampler = createProcessSampler();
+let sampler;
 let previous = new Map(), previousAt = null;
 let started;
 async function bounded(promise, label, timeout = 15_000) {
@@ -61,6 +62,7 @@ async function bounded(promise, label, timeout = 15_000) {
   } finally { clearTimeout(timer); }
 }
 try {
+  sampler = createProcessSampler();
   const deadline = performance.now() + 30_000;
   while (true) {
     const response = await fetch(`http://127.0.0.1:${port}/api/health`,
@@ -111,9 +113,13 @@ try {
   }
   report.observedDurationMs = Math.round(performance.now() - started);
 } finally {
-  try { await bounded(sampler.close(), "Sampler cleanup"); }
+  try { await bounded(sampler?.close(), "Sampler cleanup"); }
   catch (error) { report.failures.push({ kind: "sampler-cleanup", message: error.message }); }
-  child.stdin?.write("shutdown\n"); child.stdin?.end();
+  try {
+    child.stdin?.write("shutdown\n"); child.stdin?.end();
+  } catch (error) {
+    report.failures.push({ kind: "gateway-shutdown", message: error.message });
+  }
   for (let attempt = 0; child.exitCode === null && child.signalCode === null && attempt < 50; attempt++) await delay(100);
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
