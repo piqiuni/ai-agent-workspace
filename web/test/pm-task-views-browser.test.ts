@@ -6,6 +6,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
 import { chromium, type Page } from 'playwright-core';
 import { TASK_STATUSES } from '../src/views/plan/tasks/model';
+import { listenOnEphemeralPort } from '../../server/test/ephemeral-port.js';
 
 const items = Array.from({ length: 5000 }, (_, index) => ({
   id: `MD-${index}`, ref: `MD-${index}`, title: `Task ${index}`, type: 'task', phase: null,
@@ -18,9 +19,11 @@ test('unified task views virtualize 10k rows, preserve filters, isolate access a
     ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
       : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }),
   });
+  const listener = await listenOnEphemeralPort(createHttpServer);
+  const http = listener.server as ReturnType<typeof createHttpServer>;
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
-    server: { middlewareMode: true }, logLevel: 'error' });
-  const http = createHttpServer(server.middlewares);
+    server: { middlewareMode: true, hmr: { server: http } }, logLevel: 'error' });
+  http.on('request', server.middlewares);
   let writes = 0;
   let outcome: 'conflict' | 'unknown' | 'saved' = 'conflict';
   let holdConfig = false;
@@ -43,9 +46,7 @@ test('unified task views virtualize 10k rows, preserve filters, isolate access a
     else await route.fulfill({ status: 404, json: { error: 'missing' } });
   });
   try {
-    await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
-    const address = http.address(); assert.ok(address && typeof address === 'object');
-    const url = `http://127.0.0.1:${address.port}/test/fixtures/plan-tasks.html`;
+    const url = `${listener.url}/test/fixtures/plan-tasks.html`;
     fs.mkdirSync('.artifacts/pm-tasks', { recursive: true });
     for (const locale of ['en-US', 'zh-CN']) for (const width of [390, 1280]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });

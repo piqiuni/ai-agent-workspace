@@ -169,7 +169,7 @@ async function runRound(round) {
   async function open(page, index) {
     await page.goto(url);
     await page.locator('[data-activity-id="plan"]').click();
-    const select = page.getByTestId("plan-settings-bar").locator("select").first();
+    const select = page.locator(".plan-workbench__navigation select");
     await select.selectOption(manifest.projects[index].projectId);
     await visible(page, taskTitle(index, 0));
   }
@@ -207,7 +207,7 @@ async function runRound(round) {
       const edited = original.toString("utf8").replaceAll(taskTitle(0, 0), title);
       fs.writeFileSync(file, edited);
       const start = performance.now();
-      await page.getByTestId("plan-settings-bar").getByRole("button", { name: "Refresh", exact: true }).click();
+      await page.locator(".plan-workbench__navigation").getByRole("button", { name: "Refresh", exact: true }).click();
       await visible(page, title);
       latencies.incremental.push(performance.now() - start);
     }
@@ -215,14 +215,14 @@ async function runRound(round) {
     const lastTitle = `${taskTitle(0, 0)} revision ${options.refresh}`;
     assert.equal(fs.readFileSync(file, "utf8"), original.toString("utf8").replaceAll(taskTitle(0, 0), lastTitle));
     fs.writeFileSync(file, original);
-    await page.getByTestId("plan-settings-bar").getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.locator(".plan-workbench__navigation").getByRole("button", { name: "Refresh", exact: true }).click();
     await visible(page, taskTitle(0, 0));
     assert.ok(options.projects > 1, "Project switch requires at least two projects");
     process.stderr.write(`Round ${round} project switch (${options.switch} samples)\n`);
     for (let i = 0; i < options.switch; i++) {
       const index = (i + 1) % options.projects;
       const start = performance.now();
-      await page.getByTestId("plan-settings-bar").locator("select").first()
+      await page.locator(".plan-workbench__navigation select")
         .selectOption(manifest.projects[index].projectId);
       await visible(page, taskTitle(index, 0));
       latencies.switch.push(performance.now() - start);

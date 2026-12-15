@@ -12,9 +12,11 @@ test('review preview requires confirmation, invalidates edited previews and neve
     ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
       : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }), headless: true,
   });
+  const listener = await listenOnEphemeralPort(() => http.createServer());
+  const fixtureHttp = listener.server as http.Server;
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
-    server: { middlewareMode: true, open: false, hmr: false }, logLevel: 'error' });
-  const listener = await listenOnEphemeralPort(() => http.createServer(server.middlewares));
+    server: { middlewareMode: true, open: false, hmr: { server: fixtureHttp } }, logLevel: 'error' });
+  fixtureHttp.on('request', server.middlewares);
   const artifacts = path.resolve('.artifacts/pm-reviews');
   fs.mkdirSync(artifacts, { recursive: true });
   try {
