@@ -9,6 +9,11 @@
 - **手动试跑（`workflow_dispatch`）**：默认 `dry_run: true`（仅构建安装包、生成清单并上传 Workflow Artifacts，不创建 GitHub Release），支持指定 `version` 与 `channel`（`stable` / `beta` / `rc` / `nightly`）。
 - **版本 Tag（`v*`）**：仅当 `v<semver>` 与 `package.json`、`src-tauri/tauri.conf.json` 三方版本一致时通过预检，最终仅创建/更新 **Draft Release**（`--draft`），必须经人工核对后再公开，禁止自动 Publish。
 
+手动试跑的 `version` 也必须匹配源码版本，不能仅用输入值给旧版本安装包改标签。
+非 dry-run 必须预先创建版本 tag，且 tag 解析出的提交必须等于本次工作流的
+`github.sha`；缺失或不一致时拒绝上传。创建 Release 使用 `--verify-tag`，
+并将 `docs/releases/<version>.md`（存在时）附入草稿说明。
+
 | 平台 | GitHub Runner | 产物格式 | 平台标识（Manifest） | 前置质量门禁 |
 | --- | --- | --- | --- | --- |
 | Windows | `windows-latest` | `.msi`（WiX）+ `-setup.exe`（NSIS） | `windows-x86_64` | Node 24、Rust stable、`npm run typecheck`、`npm run build`、`node scripts/ci-rust-tests.mjs` |
