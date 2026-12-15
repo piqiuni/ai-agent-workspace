@@ -7,6 +7,7 @@ import { createPmRunsRouter } from "./pmRuns.js";
 import { createPmMilestonesRouter } from "./pmMilestones.js";
 import { createPmOkrRouter } from "./pmOkr.js";
 import { createPmArtifactsRouter } from "./pmArtifacts.js";
+import { createPmContextRouter } from "./pmContext.js";
 import { createPmExtensionsRouter } from "./pmExtensions.js";
 import { createPmContextRouter } from "./pmContext.js";
 import { PmRunError } from "../pm/pmRunTypes.js";

@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import test from 'node:test';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
+import { listenOnEphemeralPort } from '../../server/test/ephemeral-port.js';
 
 test('context preview and correction fit bilingual mobile and desktop layouts', { timeout: 120_000 }, async () => {
-  const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
+      : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }) });
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
-    server: { host: '127.0.0.1', port: 19470, open: false }, logLevel: 'error' });
+    server: { middlewareMode: true, hmr: false, open: false }, logLevel: 'error' });
+  const listener = await listenOnEphemeralPort(() => http.createServer(server.middlewares));
   try {
-    await server.listen();
-    const address = server.httpServer!.address();
-    assert.ok(address && typeof address === 'object');
     fs.mkdirSync('.artifacts/project-context', { recursive: true });
     for (const locale of ['en-US', 'zh-CN']) for (const width of [390, 1280]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -32,7 +34,7 @@ test('context preview and correction fit bilingual mobile and desktop layouts', 
         } });
         return route.fulfill({ json: { overlay: { revision: 1 } } });
       });
-      await page.goto(`http://127.0.0.1:${address.port}/test/fixtures/project-context.html`);
+      await page.goto(`${listener.url}/test/fixtures/project-context.html`);
       await page.getByText('Research evidence', { exact: true }).waitFor();
       await page.getByLabel(locale === 'zh-CN' ? '记忆范围' : 'Memory scope').waitFor();
       await page.getByRole('checkbox').last().check();
@@ -43,5 +45,8 @@ test('context preview and correction fit bilingual mobile and desktop layouts', 
       await page.screenshot({ path: `.artifacts/project-context/${locale}-${width}.png`, fullPage: true });
       await context.close();
     }
-  } finally { await server.close(); await browser.close(); }
+  } finally {
+    await new Promise<void>((resolve, reject) => listener.server.close(error => error ? reject(error) : resolve()));
+    await server.close(); await browser.close();
+  }
 });
