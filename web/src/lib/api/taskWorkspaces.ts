@@ -10,6 +10,13 @@ export interface TaskWorkspaceSession {
   addedAt: number;
 }
 
+export interface TaskWorkspaceGitContext {
+  state: 'clean' | 'dirty' | 'unbound' | 'unknown' | 'unsupported';
+  branch: string | null;
+  path: string | null;
+  changed: number | null;
+}
+
 export interface TaskWorkspace {
   id: string;
   userId: string;
@@ -72,6 +79,15 @@ export interface OpenFolderResponse {
 }
 
 export const taskWorkspacesApi = {
+  async taskWorkspaceGitContext(id: string): Promise<{ gitContext: TaskWorkspaceGitContext }> {
+    return request(`/task-workspaces/${encodeURIComponent(id)}/worktree`);
+  },
+  async changeTaskWorkspaceWorktree(id: string, input: {
+    action: 'bind' | 'cleanup' | 'unbind'; worktreePath?: string;
+    expectedPath: string | null; confirmed: boolean;
+  }): Promise<TaskWorkspaceResponse> {
+    return request(`/task-workspaces/${encodeURIComponent(id)}/worktree`, jsonBody(input));
+  },
   async taskWorkspaces(params?: {
     hostId?: string;
     includeArchived?: boolean;

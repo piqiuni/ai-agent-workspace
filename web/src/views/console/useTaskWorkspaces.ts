@@ -45,6 +45,11 @@ export function useTaskWorkspaces({
 
   const hostFingerprint = hosts.map((host) => `${host.id}:${host.status}`).join('|');
   useEffect(() => {
+    const refresh = () => { void refreshTaskWorkspaces(); };
+    window.addEventListener('task-workspace-binding-changed', refresh);
+    return () => window.removeEventListener('task-workspace-binding-changed', refresh);
+  }, [refreshTaskWorkspaces]);
+  useEffect(() => {
     if (hosts.length === 0) return;
     void refreshTaskWorkspaces();
   }, [hostFingerprint, refreshTaskWorkspaces]);

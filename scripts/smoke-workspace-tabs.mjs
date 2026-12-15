@@ -364,6 +364,78 @@ try {
   );
   await snapshot(page, "tabs-390");
 
+  // Worktree controls reuse the existing authenticated UI fixture, without native execution.
+  const taskFixture = {
+    id: "worktree-ui-fixture", userId, hostId, projectCwd: "/work/alpha",
+    title: "A long isolated workspace title for truncation verification",
+    branchName: null, worktreePath: null, tags: [], archived: false, pinned: false,
+    createdAt: now, updatedAt: now, sessions: [],
+  };
+  let createCount = 0;
+  await page.route("**/api/task-workspaces**", async route => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith("/worktree")) {
+      await route.fulfill({ status: request.method() === "GET" ? 200 : 409,
+        contentType: "application/json", body: JSON.stringify(request.method() === "GET"
+          ? { gitContext: { state: "unbound", branch: null, path: null, changed: null } }
+          : { code: "binding_conflict", error: "Fixture binding changed; refresh before continuing" }) });
+    } else if (pathname === "/api/task-workspaces") {
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ taskWorkspaces: [taskFixture] }) });
+    } else await route.fallback();
+  });
+  await page.route("**/api/hosts/*/git/worktrees?*", route => route.fulfill({
+    contentType: "application/json", body: JSON.stringify({
+      repoRoot: "/work/alpha", worktrees: [{ path: "/work/alpha/isolated-created", branch: "fixture-create",
+        head: "abc", isMain: false, locked: false, prunable: false, bare: false }],
+    }),
+  }));
+  await page.route("**/api/hosts/*/git/worktree", route => {
+    createCount++;
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({
+      repoRoot: "/work/alpha", worktreePath: "/work/alpha/isolated-created", branch: "fixture-create",
+    }) });
+  });
+  for (const locale of ["en-US", "zh-CN"]) {
+    await page.evaluate(value => localStorage.setItem("codex.prefs.locale", value), locale);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    const item = page.locator('[data-task-workspace-id="worktree-ui-fixture"]');
+    await item.waitFor();
+    const dimensions = await item.evaluate(element => {
+      const title = element.querySelector(".task-ws-item__title");
+      const line = element.querySelector(".task-ws-worktree-control");
+      return { titleTop: title.getBoundingClientRect().top, lineTop: line.getBoundingClientRect().top,
+        titleOverflow: getComputedStyle(title).textOverflow };
+    });
+    assert.ok(dimensions.lineTop > dimensions.titleTop, "Git context occupies the second row");
+    assert.equal(dimensions.titleOverflow, "ellipsis");
+    await snapshot(page, `worktree-list-${locale}-1440`);
+    const manage = item.locator(".task-ws-worktree-control button");
+    await manage.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    assert.equal(await dialog.evaluate(element => element.parentElement.parentElement === document.body), true, "portal escapes rail");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await dialog.evaluate(element => element.contains(document.activeElement)), true, "focus remains in dialog");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await dialog.evaluate(element => element.getBoundingClientRect().right <= innerWidth), true);
+    await snapshot(page, `worktree-dialog-${locale}-390`);
+    if (locale === "en-US") {
+      await dialog.locator('input:not([type="checkbox"])').fill("fixture-create");
+      await dialog.locator('input[type="checkbox"]').check();
+      await dialog.getByRole("button", { name: "Create and bind", exact: true }).click();
+      await dialog.getByRole("alert").waitFor();
+      assert.equal(createCount, 1);
+      assert.equal(await dialog.getByRole("button", { name: "Create and bind", exact: true }).isDisabled(), true);
+      assert.equal(await dialog.locator("select").inputValue(), "/work/alpha/isolated-created", "created checkout remains recoverable");
+    }
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal(await manage.evaluate(element => document.activeElement === element), true, "close restores trigger focus");
+  }
+
   assert.deepEqual(errors, []);
   console.log("Workspace tabs smoke passed: 3 tabs, one live stream, reload restore, dormant fallback, terminal stop.");
 } finally {

@@ -15,6 +15,7 @@ import { HostPathError } from "../hostPath.js";
 import { HostPathReportError } from "../hostPathReport.js";
 import { WorkspaceScopeError } from "../hostPathScope.js";
 import { resolveAuthorizedGitCwd } from "./git.js";
+import { assertWorktreeUnbound, withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
 
 export const gitWorktreeSettingsRouter = express.Router();
 gitWorktreeSettingsRouter.use(requireUser);
@@ -104,8 +105,11 @@ gitWorktreesRouter.post("/:id/git/worktrees/remove", async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const ctx = await resolveHostAndGitCwd(req, res, body.cwd);
     if (!ctx) return;
-    const result = await removeGitWorktree(ctx.host, ctx.cwd, String(body.worktreePath ?? ""), {
-      force: body.force === true,
+    const result = await withTaskWorkspaceFence(async () => {
+      if (ctx.host.config.kind === "local") assertWorktreeUnbound(String(body.worktreePath ?? ""));
+      return removeGitWorktree(ctx.host, ctx.cwd, String(body.worktreePath ?? ""), {
+        force: body.force === true,
+      });
     });
     res.json(result);
   } catch (error) {
