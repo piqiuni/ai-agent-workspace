@@ -80,8 +80,8 @@ jobs:
           if (!semverRe.test(version)) {
             throw new Error(`Invalid SemVer release version: ${version}`);
           }
-          if (isTag && version !== pkg.version) {
-            throw new Error(`Tag version (${version}) must match package.json (${pkg.version})`);
+          if (version !== pkg.version) {
+            throw new Error(`Release version (${version}) must match package.json (${pkg.version})`);
           }
 
           let channel = String(process.env.INPUT_CHANNEL || "").trim();
@@ -440,8 +440,14 @@ jobs:
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           RELEASE_CHANNEL: ${{ needs.preflight.outputs.channel }}
+          SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
+          TAG_COMMIT="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq .sha)"
+          if [[ "$TAG_COMMIT" != "$SOURCE_COMMIT" ]]; then
+            echo "Release tag must exist and point to the exact build commit" >&2
+            exit 1
+          fi
           ASSETS=()
           while IFS= read -r -d '' file; do
             ASSETS+=("$file")
@@ -460,6 +466,10 @@ jobs:
           - Signing status: Inspect \`signed\` and \`signatureStatus\` in \`release-manifest.json\` (\`NotSigned\` / \`unsigned\` if platform signing secrets were not configured).
           - Rollback & data backup runbook: see \`docs/RELEASE-AND-ROLLBACK.md\`.
           EOF
+          if [[ -f "docs/releases/${RELEASE_VERSION}.md" ]]; then
+            printf '\n' >> "$NOTES_FILE"
+            cat "docs/releases/${RELEASE_VERSION}.md" >> "$NOTES_FILE"
+          fi
 
           if IS_DRAFT="$(gh release view "$RELEASE_TAG" --json isDraft -q .isDraft 2>/dev/null)"; then
             if [[ "$IS_DRAFT" != "true" ]]; then
@@ -469,6 +479,7 @@ jobs:
             gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              --verify-tag \
               --draft \
               --title "Sovrel ${RELEASE_TAG}" \
               --notes-file "$NOTES_FILE"
