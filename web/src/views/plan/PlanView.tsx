@@ -33,6 +33,7 @@ import { PlanWorkbench, RecentArtifacts } from './workbench/PlanWorkbench';
 import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
 import { PlanTasks } from './tasks/PlanTasks';
 import { ProjectLayouts } from '../shell/projectLayouts/ProjectLayouts';
+import { ProjectContext } from './context/ProjectContext';
 const ProjectExtensions = React.lazy(() => import('./projectExtensions/ProjectExtensions'));
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
@@ -429,6 +430,10 @@ export function PlanView({
         </div>
       ) : null}
       {resourceErrors.map(message => <div key={message} className="plan-alert plan-alert--error" role="alert">{message}</div>)}
+      {projectId && config?.mode === 'markdown' ? <details className="plan-project-context">
+        <summary>{t('projectContext.title')}</summary>
+        <ProjectContext key={projectId} projectId={projectId} />
+      </details> : null}
 
       {inboxOpen ? <section className="plan-workbench__drafts">
         <h3>{t('pm.workbench.drafts')}</h3>
