@@ -25,6 +25,7 @@ import {
   usePluginEcosystem,
   type ContributedPromptTemplate,
 } from '../lib/pluginContributions';
+import { recordDeliveredInputForUser } from '../lib/inputReuse/store';
 import { resolveAgyConversationId } from '../lib/sessionStream';
 import { quickWindowDesktop } from '../lib/quickWindowDesktop';
 import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
@@ -34,6 +35,10 @@ import {
   PromptTemplatesPopover,
   PromptTemplatesTrigger,
 } from '../components/composer/PromptTemplatesPopover';
+import {
+  InputReusePopover,
+  InputReuseTrigger,
+} from '../components/composer/InputReusePopover';
 import {
   ComposerVoiceBanner,
   ComposerVoiceTrigger,
@@ -86,6 +91,7 @@ export function QuickComposeView({
   const [historyTab, setHistoryTab] = useState<'temporary' | 'projects'>('temporary');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [reuseOpen, setReuseOpen] = useState(false);
 
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
@@ -286,6 +292,7 @@ export function QuickComposeView({
     setError('');
     setPickerOpen(false);
     setTemplatesOpen(false);
+    setReuseOpen(false);
     storeRef.current.reset([]);
     messageRef.current?.focus();
   };
@@ -294,6 +301,8 @@ export function QuickComposeView({
     setSelected(session);
     setError('');
     setPickerOpen(false);
+    setTemplatesOpen(false);
+    setReuseOpen(false);
     storeRef.current.reset([]);
     if (expandWindow) setExpandedState(true);
     setHistoryOpen(false);
@@ -388,9 +397,11 @@ export function QuickComposeView({
           activeSession.conversationId ??
           resolveAgyConversationId(activeSession.id, activeSession, 'agy') ??
           nativeId;
-        await api.agySend(hostId, convId, message);
+        const result = await api.agySend(hostId, convId, message);
+        recordDeliveredInputForUser(user.id, message, result);
       } else {
-        await api.sendMessage(hostId, nativeId, { text: message });
+        const result = await api.sendMessage(hostId, nativeId, { text: message });
+        recordDeliveredInputForUser(user.id, message, result);
       }
       setMessage('');
       messageRef.current?.focus();
@@ -442,9 +453,10 @@ export function QuickComposeView({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (pickerOpen || templatesOpen) {
+      if (pickerOpen || templatesOpen || reuseOpen) {
         setPickerOpen(false);
         setTemplatesOpen(false);
+        setReuseOpen(false);
       } else if (historyOpen) {
         setHistoryOpen(false);
       } else if (expanded) {
@@ -557,9 +569,30 @@ export function QuickComposeView({
             provider={effectiveProvider ?? null}
             disabled={!canSend || sending}
             open={templatesOpen}
-            onToggle={() => setTemplatesOpen((current) => !current)}
+            onToggle={() => {
+              setReuseOpen(false);
+              setTemplatesOpen((current) => !current);
+            }}
+          />
+          <InputReuseTrigger
+            open={reuseOpen}
+            disabled={!canSend || sending}
+            onToggle={() => {
+              setTemplatesOpen(false);
+              setReuseOpen((current) => !current);
+            }}
           />
         </div>
+        <InputReusePopover
+          userId={user.id}
+          currentText={message}
+          open={reuseOpen}
+          onClose={() => setReuseOpen(false)}
+          onInsertDraft={(prompt) => {
+            setMessage((current) => insertPromptTemplateIntoDraft(current, prompt));
+            messageRef.current?.focus();
+          }}
+        />
         <PromptTemplatesPopover
           templates={activeTemplates}
           provider={effectiveProvider ?? null}

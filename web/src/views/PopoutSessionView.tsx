@@ -26,7 +26,7 @@ const noopMarkRead = () => {};
 const noopPatch = () => {};
 
 export function PopoutSessionView({
-  user: _user,
+  user,
   hostId,
   sessionId,
 }: {
@@ -204,6 +204,7 @@ export function PopoutSessionView({
           />
         ) : (
           <Composer
+            userId={user.id}
             hostId={hostId}
             sessionId={activeSessionId}
             provider={effectiveProvider}
