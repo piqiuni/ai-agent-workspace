@@ -2,22 +2,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
+import { listenOnEphemeralPort } from '../../server/test/ephemeral-port.js';
 import { validatePluginManifest } from '../../server/src/plugins/schema.js';
 
 test('research page uses only authorized local projections and removes all data on revoke/project switch',
-  { timeout: 90_000 }, async t => {
-  let browser;
-  try { browser = await chromium.launch({ headless: true,
-    ...(process.platform === 'win32' ? { channel: 'msedge' } : {}) }); }
-  catch (error) { t.skip(`Browser unavailable: ${String(error)}`); return; }
+  { timeout: 90_000 }, async () => {
+  const browser = await chromium.launch({ headless: true,
+    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
+      : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }) });
+  const listener = await listenOnEphemeralPort(createHttpServer);
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
-    server: { host: '127.0.0.1', port: 23072, open: false, hmr: false }, logLevel: 'error' });
+    server: { middlewareMode: true, hmr: { server: listener.server } }, logLevel: 'error' });
+  listener.server.on('request', server.middlewares);
   try {
-    await server.listen();
-    const address = server.httpServer!.address();
-    assert.ok(address && typeof address === 'object');
     const plugin = validatePluginManifest(JSON.parse(fs.readFileSync(
       'examples/plugins/research/plugin.json', 'utf8'))).plugin!;
     for (const locale of ['en-US', 'zh-CN']) {
@@ -56,7 +57,7 @@ test('research page uses only authorized local projections and removes all data 
           }] : [],
         }) });
       });
-      await page.goto(`http://127.0.0.1:${address.port}/test/fixtures/research-plugin.html`);
+      await page.goto(`${listener.url}/test/fixtures/research-plugin.html`);
       const grant = locale === 'en-US' ? 'Authorize for this project' : '授权此项目';
       const revoke = locale === 'en-US' ? 'Revoke project access' : '撤销项目授权';
       await page.getByRole('button', { name: grant }).waitFor();
@@ -65,7 +66,13 @@ test('research page uses only authorized local projections and removes all data 
       await page.getByText('Reading status: reading', { exact: true }).waitFor();
       await page.getByText('Report: experiments/retrieval-baseline.md', { exact: true }).waitFor();
       fs.mkdirSync('.artifacts/research-plugin', { recursive: true });
+      await page.waitForFunction(() => document.querySelectorAll('.project-context-page pre').length === 2);
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await page.getByText('Reading status: reading', { exact: true }).waitFor();
       await page.screenshot({ path: `.artifacts/research-plugin/${locale}-mobile.png`, fullPage: true });
+      await page.locator('.project-extensions').filter({ has: page.locator('.project-context-page') })
+        .screenshot({ path: `.artifacts/research-plugin/${locale}-mobile-projections.png` });
       await page.setViewportSize({ width: 1440, height: 1000 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await page.screenshot({ path: `.artifacts/research-plugin/${locale}-desktop.png`, fullPage: true });
@@ -91,5 +98,8 @@ test('research page uses only authorized local projections and removes all data 
       assert.deepEqual(errors, []);
       await page.close();
     }
-  } finally { await browser.close(); await server.close(); }
+  } finally {
+    await browser.close(); await server.close();
+    await new Promise<void>(resolve => listener.server.close(() => resolve()));
+  }
 });
