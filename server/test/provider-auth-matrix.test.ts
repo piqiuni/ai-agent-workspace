@@ -193,6 +193,37 @@ test("one failed probe stays isolated to its target", async () => {
   assert.doesNotMatch(JSON.stringify(summary), /home\/secret|sk-live|auth token/i);
 });
 
+test("explicit refresh invalidates each Host before launching probes", async () => {
+  const hosts = [
+    host("host-a", { name: "A", kind: "local", enabled: true }),
+    host("host-b", { name: "B", kind: "ssh", sshTarget: "b@example.test", enabled: true }),
+  ];
+  const invalidated: string[] = [];
+  const probed: string[] = [];
+
+  const summary = await refreshProviderAuth(
+    USER_ID,
+    hosts,
+    [
+      { hostId: "host-a", provider: "codex" },
+      { hostId: "host-b", provider: "codex" },
+      { hostId: "host-a", provider: "agy" },
+    ],
+    {
+      now: 1_000,
+      invalidate: (_userId, hostId) => invalidated.push(hostId),
+      probe: async (_userId, target, provider) => {
+        probed.push(`${target.id}:${provider}`);
+        return probe(provider, "available", "authenticated", "1.0.0");
+      },
+    },
+  );
+
+  assert.deepEqual(invalidated, ["host-a", "host-b"]);
+  assert.deepEqual(probed.sort(), ["host-a:agy", "host-a:codex", "host-b:codex"]);
+  assert.ok(summary.results.every((entry) => entry.status === "refreshed"));
+});
+
 test("disabled, foreign and switched-off targets never reach the probe", async () => {
   const hosts = [
     host("host-a", {

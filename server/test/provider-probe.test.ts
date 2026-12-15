@@ -218,6 +218,76 @@ test("SSH transport startup failures never masquerade as a missing remote CLI", 
   probe.clearProviderProbes("probe-user", remoteHost.id);
 });
 
+test("SSH missing CLI probes fall back to the login-shell PATH without leaking it", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const host = sshHost("probe-ssh-login-shell", "probe-user");
+  const resolvedBinary = "/home/fixture/.local/bin/codex";
+  const commands: string[][] = [];
+
+  const value = await probe.probeProvider("probe-user", host, "codex", {
+    now: 1_000,
+    runner: async (_config: unknown, command: string[], timeoutMs: number) => {
+      commands.push(command);
+      if (command[0] === "bash" && command[1] === "-lc") {
+        assert.equal(
+          command[2],
+          'p=$(command -v "$1") && printf "__SOVREL_PROVIDER_BINARY__=%s\\n" "$p"',
+        );
+        assert.equal(command[4], "codex");
+        assert.ok(timeoutMs <= 4_000);
+        return {
+          ok: true,
+          stdout: `profile banner\n__SOVREL_PROVIDER_BINARY__=${resolvedBinary}\n`,
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      }
+      if (command[0] === resolvedBinary && command[1] === "--version") {
+        return {
+          ok: true,
+          stdout: "codex-cli 0.172.0\n",
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      }
+      if (command[0] === resolvedBinary && command[1] === "login") {
+        return {
+          ok: true,
+          stdout: "Logged in as fixture@example.test\n",
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      }
+      return {
+        ok: false,
+        stdout: "",
+        stderr: "bash: line 1: codex: command not found\n",
+        code: 127,
+        timedOut: false,
+      };
+    },
+  });
+
+  assert.deepEqual(commands[0], ["codex", "--version"]);
+  assert.deepEqual(commands[1], [
+    "bash",
+    "-lc",
+    'p=$(command -v "$1") && printf "__SOVREL_PROVIDER_BINARY__=%s\\n" "$p"',
+    "sovrel-provider-probe",
+    "codex",
+  ]);
+  assert.deepEqual(commands[2], [resolvedBinary, "--version"]);
+  assert.deepEqual(commands[3], [resolvedBinary, "login", "status"]);
+  assert.equal(value.availability, "available");
+  assert.equal(value.version, "0.172.0");
+  assert.equal(value.loginStatus, "authenticated");
+  assert.doesNotMatch(JSON.stringify(value), /home\/fixture|local\/bin/);
+  probe.clearProviderProbes("probe-user", host.id);
+});
+
 test("SSH authentication and host-key failures keep sanitized probe kinds", async () => {
   const probe = await import(distModule("provider-probe.js"));
   const cases: Array<{

@@ -7,7 +7,11 @@ import {
   type ProviderProbeErrorKind,
 } from "./contracts.js";
 import type { HostConfig, HostRow } from "./db.js";
-import { latestProviderProbe, probeProvider } from "./provider-probe.js";
+import {
+  clearProviderProbes,
+  latestProviderProbe,
+  probeProvider,
+} from "./provider-probe.js";
 
 /**
  * Upper bound for one explicit refresh request. The UI refreshes one Host group
@@ -91,6 +95,8 @@ export interface ProviderAuthRefreshRuntime extends ProviderAuthMatrixRuntime {
     host: HostRow,
     provider: ProviderId,
   ) => Promise<ProviderProbe>;
+  /** Test seam for invalidating cached evidence before an explicit refresh. */
+  invalidate?: (userId: string, hostId: string) => void;
 }
 
 function probeCapable(config: HostConfig): boolean {
@@ -181,6 +187,8 @@ export async function refreshProviderAuth(
     options.probe ??
     ((ownerId: string, host: HostRow, provider: ProviderId) =>
       probeProvider(ownerId, host, provider, { force: true, now }));
+  const invalidate =
+    options.invalidate ?? (options.probe ? undefined : clearProviderProbes);
   const byId = new Map(hosts.map((host) => [host.id, host]));
   const seen = new Set<string>();
   const results: ProviderAuthRefreshResult[] = [];
@@ -227,6 +235,12 @@ export async function refreshProviderAuth(
     const index = results.length;
     results.push({ hostId, provider: target.provider, status: "failed", reason: "probe_failed" });
     pending.push({ index, host, provider: target.provider });
+  }
+
+  // Explicit refresh must start from fresh evidence. Invalidate once per Host so
+  // a stale persisted row or an older in-flight probe cannot win the race.
+  for (const hostId of new Set(pending.map((entry) => entry.host.id))) {
+    invalidate?.(userId, hostId);
   }
 
   let cursor = 0;

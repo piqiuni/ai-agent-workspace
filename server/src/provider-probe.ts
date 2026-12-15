@@ -24,7 +24,10 @@ import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
 const AUTH_PROBE_TIMEOUT_MS = 5_000;
+const LOGIN_SHELL_PROBE_TIMEOUT_MS = 4_000;
 const PROBE_CONNECT_TIMEOUT_SECONDS = 5;
+const REMOTE_LOGIN_SHELLS: readonly string[] = ["bash", "sh"];
+const REMOTE_LOGIN_SHELL_PATH_MARKER = "__SOVREL_PROVIDER_BINARY__=";
 
 /**
  * Test hook: replaces the bounded CLI runner. The product path uses
@@ -142,6 +145,53 @@ function providerBinary(config: HostConfig, provider: ProviderId): string | null
 function versionOf(stdout: string): string | null {
   const match = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)/.exec(stdout);
   return match?.[1] ?? null;
+}
+
+function remoteExecutablePath(stdout: string): string | null {
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith(REMOTE_LOGIN_SHELL_PATH_MARKER)) continue;
+    const candidate = line.slice(REMOTE_LOGIN_SHELL_PATH_MARKER.length).trim();
+    if (
+      candidate.length > 4_096 ||
+      !candidate.startsWith("/") ||
+      /[\u0000-\u001f\u007f]/.test(candidate)
+    ) {
+      continue;
+    }
+    return candidate;
+  }
+  return null;
+}
+
+/**
+ * Non-login SSH commands often miss a user's shell-profile PATH even after the
+ * standard bootstrap directories. Only after a direct probe reports a missing
+ * CLI, ask a login shell to resolve the same binary and validate its absolute
+ * executable path. Authentication and transport failures never reach here.
+ */
+async function resolveSshBinaryFromLoginShell(
+  config: HostConfig,
+  binary: string,
+  runner: ProviderProbeRunner,
+): Promise<string | null> {
+  if (config.kind !== "ssh") return null;
+  for (const shell of REMOTE_LOGIN_SHELLS) {
+    const resolved = await runner(
+      config,
+      [
+        shell,
+        "-lc",
+        'p=$(command -v "$1") && printf "__SOVREL_PROVIDER_BINARY__=%s\\n" "$p"',
+        "sovrel-provider-probe",
+        binary,
+      ],
+      LOGIN_SHELL_PROBE_TIMEOUT_MS,
+    );
+    if (resolved.timedOut) continue;
+    const candidate = remoteExecutablePath(resolved.stdout);
+    if (resolved.code === 0 && candidate) return candidate;
+  }
+  return null;
 }
 
 /**
@@ -463,17 +513,35 @@ async function probeUncached(
     };
   }
 
-  const result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
-  const { availability, error, errorKind } = classifyProbe(result, config);
+  let probeBinary = binary;
+  let result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
+  let classified = classifyProbe(result, config);
+  if (classified.availability === "missing" && config.kind === "ssh") {
+    const loginShellBinary = await resolveSshBinaryFromLoginShell(
+      config,
+      binary,
+      runner,
+    );
+    if (loginShellBinary && loginShellBinary !== binary) {
+      probeBinary = loginShellBinary;
+      result = await runner(config, [probeBinary, "--version"], PROBE_TIMEOUT_MS);
+      classified = classifyProbe(result, config);
+    }
+  }
+  const { availability, error, errorKind } = classified;
   let loginStatus: ProviderLoginStatus | null = null;
   if (availability === "available") {
     if (provider === "codex") {
-      const loginResult = await runner(config, [binary, "login", "status"], PROBE_TIMEOUT_MS);
+      const loginResult = await runner(
+        config,
+        [probeBinary, "login", "status"],
+        PROBE_TIMEOUT_MS,
+      );
       loginStatus = classifyLoginStatus(loginResult);
     } else if (provider === "claude-code") {
-      loginStatus = await probeClaudeLoginStatus(config, binary, runner, envMap);
+      loginStatus = await probeClaudeLoginStatus(config, probeBinary, runner, envMap);
     } else if (provider === "agy") {
-      loginStatus = await probeAgyLoginStatus(config, binary, runner, envMap);
+      loginStatus = await probeAgyLoginStatus(config, probeBinary, runner, envMap);
     }
   }
   return {
