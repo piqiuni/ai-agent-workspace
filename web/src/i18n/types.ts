@@ -2,6 +2,7 @@ import type { zhCN } from './locales/zh-CN';
 
 export type MessageKey = keyof typeof zhCN
   | keyof typeof import('./projectLayoutCatalogs').projectLayouts
+  | keyof typeof import('./automationCatalogs').automationZh
   | keyof typeof import('./projectContextCatalogs').contextZh
   | keyof typeof import('./locales/zh-CN/projectExtensions').projectExtensions
   | keyof typeof import('./timeViewCatalogs').timeViews
@@ -11,6 +12,7 @@ export type MessageKey = keyof typeof zhCN
 /** Every locale catalog must contain exactly the zh-CN keys. */
 export type Catalog = Record<keyof typeof zhCN, string>
   & Partial<Record<keyof typeof import('./projectLayoutCatalogs').projectLayouts, string>>
+  & Partial<Record<keyof typeof import('./automationCatalogs').automationZh, string>>
   & Partial<Record<keyof typeof import('./projectContextCatalogs').contextZh, string>>
   & Partial<Record<keyof typeof import('./locales/zh-CN/projectExtensions').projectExtensions, string>>
   & Partial<Record<keyof typeof import('./timeViewCatalogs').timeViews, string>>

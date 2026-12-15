@@ -82,3 +82,4 @@
 @import '../views/shell/projectLayouts/layouts.css';
 @import './components/project-extensions.css';
 @import '../views/plan/agent/agent.css';
+@import "./components/project-automation.css";
