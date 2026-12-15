@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { ApiError, type Host, type SessionSummary, type SessionStatus } from '../src/lib/api';
 import { hostsLoadErrorMessage, useHostsData } from '../src/views/console/useHostsData';
+import { COMPACT_HEADER_MAX_WIDTH } from '../src/views/console/useConsoleNavigation';
 import {
   buildSessionIndex,
   sessionIndexDebounceMs,
@@ -125,6 +126,10 @@ test('filter key and query preserve the existing filter mapping', () => {
 test('search keeps the 220ms debounce while filter changes repaint immediately', () => {
   assert.equal(sessionIndexDebounceMs(''), 0);
   assert.equal(sessionIndexDebounceMs('build'), 220);
+});
+
+test('compact navigation shares the drawer breakpoint through 1023px', () => {
+  assert.equal(COMPACT_HEADER_MAX_WIDTH, 1023);
 });
 
 test('index grouping ignores unknown hosts and retains warned provider rows', () => {
