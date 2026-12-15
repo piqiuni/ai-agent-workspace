@@ -67,6 +67,11 @@ async function candidate(userId: string, projectId: string, input: ReviewDraftIn
   return { source, summary, draft, digest, existing };
 }
 
+export async function validateProjectReviewCandidate(userId: string, projectId: string,
+  input: ReviewDraftInput, deps: PmCouplingDeps = {}) {
+  await candidate(userId, projectId, input, Date.now(), deps);
+}
+
 export async function previewProjectReview(userId: string, projectId: string, input: ReviewDraftInput, deps: PmCouplingDeps = {}) {
   if (!input || (input.notes !== undefined && typeof input.notes !== "string")) {
     throw new McpSkillsError("Invalid review input", 400, "validation_failed");

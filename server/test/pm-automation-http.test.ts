@@ -72,6 +72,15 @@ test("automation HTTP enforces ownership, durable creation, CAS and legacy zero 
     assert.equal((await request("/rules", update, userId)).status, 409);
     assert.equal((await request("/rules", { ...input, operationId: "short" }, userId)).status, 400);
     assert.equal((await request("/runs/foreign/preview", {}, userId)).status, 409);
+    const reviews = await import("../src/pm/reviews/service.js");
+    const period = { startDate: "2026-12-01", endDate: "2026-12-08", timeZone: "UTC" };
+    for (let index = 0; index < 260; index++) {
+      await reviews.validateProjectReviewCandidate(userId, projectId, period);
+    }
+    const preview = await reviews.previewProjectReview(userId, projectId, period);
+    assert.ok(preview.previewId);
+    bindings.upsertProjectPmConfig(userId, projectId, { mode: "github", githubRepo: "example/research" });
+    assert.equal((await request("/rules", { ...input, operationId: "github_operation_0001" }, userId)).status, 409);
   } finally {
     await new Promise<void>((resolve, reject) => listener.server.close(error => error ? reject(error) : resolve()));
   }

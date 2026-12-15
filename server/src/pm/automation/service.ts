@@ -3,7 +3,7 @@ import { db } from "../../db.js";
 import { getProjectArchiveMetadata } from "../../db/pmBindings.js";
 import { McpSkillsError } from "../../mcpSkills/fsFence.js";
 import { resolveProjectPmContext } from "../workspaceCoupling.js";
-import { previewProjectReview } from "../reviews/service.js";
+import { previewProjectReview, validateProjectReviewCandidate } from "../reviews/service.js";
 import { resolveReviewPeriod } from "../reviews/period.js";
 import { nextOccurrence } from "./clock.js";
 import { AutomationEngine } from "./engine.js";
@@ -13,7 +13,7 @@ import { WORK_ITEM_STATUSES } from "../types.js";
 
 function authorize(rule: Pick<AutomationRule, "userId" | "projectId">): void {
   const context = resolveProjectPmContext(rule.userId, rule.projectId);
-  if (!context.localRoot || context.definition?.source !== "project-v2" ||
+  if (context.config.mode !== "markdown" || !context.localRoot || context.definition?.source !== "project-v2" ||
     context.definition.freshness !== "fresh" || !context.definition.identity.matches ||
     getProjectArchiveMetadata(rule.userId, rule.projectId).state === "archived") {
     throw new McpSkillsError("Verified active local project required", 409, "automation_source_unavailable");
@@ -22,7 +22,7 @@ function authorize(rule: Pick<AutomationRule, "userId" | "projectId">): void {
 
 export const projectAutomation = new AutomationEngine({
   database: db, now: Date.now, authorize,
-  preview: (rule, run) => previewProjectReview(rule.userId, rule.projectId, run.period),
+  preview: (rule, run) => validateProjectReviewCandidate(rule.userId, rule.projectId, run.period),
 });
 
 export function automationState(userId: string, projectId: string) {
