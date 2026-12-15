@@ -72,6 +72,12 @@ Intel Core Ultra 9 285H, 16 logical CPUs, 32,244.81 MiB visible memory.
   gave median RSS **81.57 MiB**, failing the existing ADR 0026 80 MiB gate;
   median private memory 42.93 MiB passed its 50 MiB gate. This short
   observation does not establish long-running stability; CPU remains unmeasured.
+- A repeat with 15-second warmup (first run used five seconds), the same
+  thirty five-second idle samples and five lifecycle samples passed all four
+  gates: median RSS 69.45 MiB, private memory 43.82 MiB; cold P50/P95
+  946.99/981.11 ms and recovery 955.11/979.45 ms. Both results are retained.
+  The changed warmup and shared-machine load prevent attributing the first
+  result to a confirmed product regression or claiming the failure resolved.
 
 The benchmark's obsolete hidden-settings selector was replaced with the visible
 workbench navigation. The initial timeout is retained as a failed harness run.

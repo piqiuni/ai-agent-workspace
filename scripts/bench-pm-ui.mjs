@@ -259,11 +259,20 @@ async function runRound(round) {
     throw new Error(`Round ${round}: ${error.message}; Gateway tail: ${gatewayLog.replaceAll(session, "[session]")}`, { cause: error });
   } finally {
     samplingFinished = true;
-    await bounded(sampling, "Sampler completion", 15_000);
-    await sampler?.close();
-    await bounded(browser?.close(), "Browser close");
-    await bounded(server?.close(), "Browser server close");
-    await stop(gateway);
+    const cleanupErrors = [];
+    for (const [label, cleanup] of [
+      ["Sampler completion", () => bounded(sampling, "Sampler completion", 15_000)],
+      ["Sampler close", () => sampler?.close()],
+      ["Browser close", () => bounded(browser?.close(), "Browser close")],
+      ["Browser server close", () => bounded(server?.close(), "Browser server close")],
+      ["Gateway stop", () => stop(gateway)],
+    ]) {
+      try { await cleanup(); }
+      catch (error) {
+        cleanupErrors.push(error);
+        process.stderr.write(`${label} failed: ${error.message}\n`);
+      }
+    }
     const absolute = path.resolve(temporary);
     assert.ok(absolute.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(absolute).startsWith("pm-ui-round-"));
     try {
@@ -271,6 +280,7 @@ async function runRound(round) {
     } catch (error) {
       process.stderr.write(`Isolated fixture cleanup failed (${error.code}); retained ${absolute}\n`);
     }
+    if (cleanupErrors.length) throw new AggregateError(cleanupErrors, "Benchmark cleanup failed");
   }
 }
 
