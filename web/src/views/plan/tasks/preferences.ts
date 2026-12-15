@@ -4,7 +4,7 @@ export const TASK_COLUMNS = ['ref', 'title', 'project', 'status', 'priority', 'd
 export type TaskColumn = typeof TASK_COLUMNS[number];
 export interface TaskView {
   name: string;
-  mode: 'list' | 'table' | 'board';
+  mode: 'list' | 'table' | 'board' | 'timeline' | 'calendar' | 'dependencies';
   filter: TaskFilter;
   columns: TaskColumn[];
 }
@@ -28,7 +28,7 @@ export function parseTaskView(raw: string | null): TaskView {
     const columns = strings(input.columns).filter((column): column is TaskColumn => TASK_COLUMNS.includes(column as TaskColumn));
     return {
       name: typeof input.name === 'string' ? input.name.slice(0, 120) : '',
-      mode: ['list', 'table', 'board'].includes(input.mode) ? input.mode : fallback.mode,
+      mode: ['list', 'table', 'board', 'timeline', 'calendar', 'dependencies'].includes(input.mode) ? input.mode : fallback.mode,
       columns: [...columns, ...TASK_COLUMNS.filter(column => !columns.includes(column))],
       filter: {
         search: typeof f.search === 'string' ? f.search.slice(0, 1024) : '',

@@ -1,5 +1,6 @@
 import type { WorkItem, WorkItemPriority, WorkItemStatus } from '../../../lib/api/types/pm';
 import { canonicalItemRef } from '../workItemEdit';
+import { calendarDay, isOverdue } from './time/dates';
 
 export const TASK_STATUSES: readonly WorkItemStatus[] = [
   'inbox', 'backlog', 'ready', 'in_progress', 'review', 'blocked', 'done', 'cancelled',
@@ -8,6 +9,7 @@ export interface TaskProject {
   id: string;
   name: string;
   tracker: string;
+  timeZone?: string;
   items: readonly WorkItem[];
 }
 export interface TaskRow {
@@ -15,6 +17,7 @@ export interface TaskRow {
   projectId: string;
   projectName: string;
   tracker: string;
+  timeZone?: string;
   item: WorkItem;
 }
 export interface TaskFilter {
@@ -36,40 +39,25 @@ export function taskDataset(projects: readonly TaskProject[]): TaskRow[] {
   for (const project of projects) for (const item of project.items) {
     const key = canonicalItemRef(project.id, item.ref, project.tracker);
     if (rows.has(key)) { ambiguous.add(key); continue; }
-    rows.set(key, { key, projectId: project.id, projectName: project.name, tracker: project.tracker, item });
+    rows.set(key, { key, projectId: project.id, projectName: project.name, tracker: project.tracker, timeZone: project.timeZone, item });
   }
   return [...rows.values()].filter(row => !ambiguous.has(row.key));
 }
 export function filterTasks(rows: readonly TaskRow[], filter: TaskFilter, now: number): TaskRow[] {
   const search = filter.search.trim().toLocaleLowerCase();
-  return rows.filter(({ projectId, item }) => {
+  return rows.filter(({ projectId, item, timeZone }) => {
     if (filter.projects.length && !filter.projects.includes(projectId)) return false;
     if (filter.statuses.length && !filter.statuses.includes(item.status)) return false;
     if (filter.priorities.length && !filter.priorities.includes(item.priority)) return false;
     if (filter.labels.length && !filter.labels.every(label => item.labels?.includes(label))) return false;
     if (filter.keyResults.length && !filter.keyResults.every(ref => item.keyResultRefs?.includes(ref))) return false;
-    const due = dueInstant(item.dueDate);
+    const due = calendarDay(item.dueDate, timeZone);
     if (filter.due === 'none' && item.dueDate) return false;
     if (filter.due === 'dated' && due === null) return false;
-    if (filter.due === 'overdue' && (due === null || due >= now || ['done', 'cancelled'].includes(item.status))) return false;
+    if (filter.due === 'overdue' && (!isOverdue(item.dueDate, now, timeZone) || ['done', 'cancelled'].includes(item.status))) return false;
     return !search || [item.ref, item.title, ...(item.labels ?? []), ...item.ownerFiles]
       .some(text => text.toLocaleLowerCase().includes(search));
   });
-}
-function dueInstant(value: string | null | undefined): number | null {
-  if (!value) return null;
-  // Date-only deadlines finish at the local calendar day's end, matching the view's timezone.
-  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  let instant: number;
-  if (dateOnly) {
-    const year = Number(dateOnly[1]), month = Number(dateOnly[2]) - 1, day = Number(dateOnly[3]);
-    const date = new Date(0);
-    date.setFullYear(year, month, day);
-    date.setHours(23, 59, 59, 999);
-    if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return null;
-    instant = date.getTime();
-  } else instant = Date.parse(value);
-  return Number.isFinite(instant) ? instant : null;
 }
 export function statusCounts(rows: readonly TaskRow[]): Record<WorkItemStatus, number> {
   const counts = Object.fromEntries(TASK_STATUSES.map(status => [status, 0])) as Record<WorkItemStatus, number>;
