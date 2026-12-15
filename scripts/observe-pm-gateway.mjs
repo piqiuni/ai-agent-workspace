@@ -52,6 +52,14 @@ child.stderr.resume();
 const sampler = createProcessSampler();
 let previous = new Map(), previousAt = null;
 let started;
+async function bounded(promise, label, timeout = 15_000) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeout);
+    })]);
+  } finally { clearTimeout(timer); }
+}
 try {
   const deadline = performance.now() + 30_000;
   while (true) {
@@ -66,7 +74,7 @@ try {
   while (performance.now() - started < durationMs) {
     const at = performance.now();
     try {
-      const rows = await sampler.query([{ pid: child.pid }]);
+      const rows = await bounded(sampler.query([{ pid: child.pid }]), "Process sampling");
       assert.ok(rows.some(row => row.pid === child.pid), "Gateway process disappeared");
       const ids = rows.map(row => Number(row.pid));
       const command = `$ErrorActionPreference='Stop'; @(${ids.join(",")}) | ForEach-Object { ` +
@@ -103,13 +111,14 @@ try {
   }
   report.observedDurationMs = Math.round(performance.now() - started);
 } finally {
-  try { await sampler.close(); }
+  try { await bounded(sampler.close(), "Sampler cleanup"); }
   catch (error) { report.failures.push({ kind: "sampler-cleanup", message: error.message }); }
   child.stdin?.write("shutdown\n"); child.stdin?.end();
   for (let attempt = 0; child.exitCode === null && child.signalCode === null && attempt < 50; attempt++) await delay(100);
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
-    await once(child, "exit");
+    try { await bounded(once(child, "exit"), "Gateway cleanup"); }
+    catch (error) { report.failures.push({ kind: "gateway-cleanup", message: error.message }); }
   }
   report.gatewayExit = { code: child.exitCode, signal: child.signalCode };
   const summarize = values => values.length ? {
