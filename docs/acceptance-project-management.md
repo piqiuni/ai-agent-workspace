@@ -1,6 +1,6 @@
 # Project management cross-version acceptance (#273)
 
-Status: preparation; this document is not a passing acceptance report.
+Status: integrated acceptance in progress; this is not a passing final report.
 
 ## Evidence rules
 
@@ -18,14 +18,14 @@ results remain pending until those dependencies are merged and main CI passes.
 | Scenario | Required evidence | Current result |
 | --- | --- | --- |
 | Software project | Local Markdown initialization, task lifecycle, Run history, explicit review, artifact provenance, review draft | Pending integrated run |
-| Research project | Literature status and experiment references in Markdown, authorized read-only research page | Pending #272 |
+| Research project | Literature status and experiment references in Markdown, authorized read-only research page | Core scenario passed; final baseline pending |
 | Plugin uninstall | Research entry disappears; ordinary project remains usable; source bytes unchanged | Pending integrated run |
 | Legacy open | Older project opens without file writes or implicit migration | Pending integrated run |
-| Upgrade and rollback | Compare original file bytes and canonical references before/after explicit migration and restoration in an isolated copy | Pending integrated run |
-| Large history | 100,000 synthetic messages; bounded visible window; report memory and latency | Pending |
-| Concurrent sessions | Ten simulated sessions; identify protocol and concurrency boundaries | Pending |
-| Plugin scale | Twenty declarative plugins; compatibility, authorization, revoke and namespace checks | Pending |
-| Multiple hosts | Simulated disconnect/reconnect; unknown writes are never replayed | Pending |
+| Upgrade and rollback | Compare original file bytes and canonical references before/after explicit migration and restoration in an isolated copy | Source-file rollback passed; historical binary/database downgrade untested |
+| Large history | 100,000 synthetic messages; bounded visible window; report memory and latency | Preliminary sample passed; final baseline pending |
+| Concurrent sessions | Ten simulated sessions; identify protocol and concurrency boundaries | Two connectors, five concurrent requests each passed; real CLIs untested |
+| Plugin scale | Twenty declarative plugins; compatibility, authorization, revoke and namespace checks | Focused test passed; final baseline pending |
+| Multiple hosts | Simulated disconnect/reconnect; unknown writes are never replayed | Transport isolation passed; existing Run/delegation unknown-state regression passed |
 | Desktop/mobile browser | English/Chinese, narrow/wide viewport, task/detail/layout/plugin flows | Pending final baseline |
 | Long running | State duration, sampling interval, observed CPU/memory and failure count | Pending |
 
@@ -37,13 +37,46 @@ results remain pending until those dependencies are merged and main CI passes.
 - `scripts/bench-wp12-gateway.mjs`: isolated Gateway cold start, idle resources,
   process lifecycle and crash recovery.
 - `scripts/smoke-long-transcript.mjs`: browser transcript behavior with synthetic
-  HTTP/SSE responses. Its existing 1,500-item fixture is insufficient evidence
-  for the 100,000-message acceptance requirement.
+  HTTP/SSE responses; `TRANSCRIPT_ITEMS=100000` selects the acceptance dataset.
+  `TRANSCRIPT_REPORT` records source, harness and built-asset hashes.
 - Feature HTTP and browser tests: authorization, stale revisions, unknown
   outcomes, read-only references and localized responsive views.
 
 Reuse these tools and shared test fixtures. Do not introduce a separate
 production execution path for acceptance.
+
+## Preliminary measurements
+
+These measurements precede the final #264/#271 integration and must be rerun
+against the final baseline. Raw reports are in the worktree `.artifacts/`
+directory; they are diagnostic evidence, not final release acceptance.
+
+Environment: Windows 10.0.26300 x64, Node 24.13.0, Edge 158.0.4370.61,
+Intel Core Ultra 9 285H, 16 logical CPUs, 32,244.81 MiB visible memory.
+
+- Real built UI: two isolated rounds, each 100 projects / 10,000 tasks;
+  5 cold, 20 refresh and 20 switch samples per round. Cold P50/P95:
+  2487.38/4042.24 ms and 2540.41/4323.19 ms. Refresh:
+  852.67/870.90 ms and 856.82/871.43 ms. Switch:
+  831.97/837.90 ms and 830.84/839.13 ms. Source byte digests matched.
+- Gateway sampled peak RSS: 262.32 / 260.80 MiB; browser process-tree peak
+  RSS: 727.38 / 744.98 MiB under the scale workload. Sampling covered
+  71.8 / 72.1 seconds with no gaps. These are observed peaks, not budgets.
+- Synthetic 100,000-message transcript: one sample, 160 mounted rows,
+  2808 page DOM nodes, 1129.33 ms navigation-to-window, approximately
+  48.93 MiB used JS heap. No page errors or narrow/wide overflow.
+  One sample does not support P50/P95, and JS heap excludes process memory.
+- Isolated Gateway lifecycle: five cold starts and five crash recoveries;
+  P50/P95 1185.77/1303.11 ms and 694.50/767.22 ms. No orphan processes,
+  port leaks or restart storm. Thirty idle samples at five-second intervals
+  gave median RSS **81.57 MiB**, failing the existing ADR 0026 80 MiB gate;
+  median private memory 42.93 MiB passed its 50 MiB gate. This short
+  observation does not establish long-running stability; CPU remains unmeasured.
+
+The benchmark's obsolete hidden-settings selector was replaced with the visible
+workbench navigation. The initial timeout is retained as a failed harness run.
+The signature-negative fixture now flips a byte, avoiding a random unchanged
+signature when its first character already matched the replacement.
 
 ## Native and external checks
 
