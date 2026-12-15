@@ -1,3 +1,4 @@
+import '../../../i18n/projectExtensionsCatalogs';
 import {
   ApiError,
   type PluginCapability,
@@ -17,6 +18,10 @@ export const CAPABILITY_LABEL_KEYS: Record<PluginCapability, MessageKey> = {
   'workflow-presets': 'shell.plugins.capWorkflowPresets',
   'status-widgets': 'shell.plugins.capStatusWidgets',
   'links-group': 'shell.plugins.capLinksGroup',
+  'project-pages': 'pm.extensions.pages',
+  'task-fields': 'pm.extensions.fields',
+  'artifact-types': 'pm.extensions.artifacts',
+  'project-quick-actions': 'pm.extensions.actions',
 };
 
 export const QUICK_ACTION_KEYS: Record<PluginQuickAction, MessageKey> = {

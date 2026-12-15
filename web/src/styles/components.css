@@ -79,4 +79,5 @@
 @import '../views/plan/tasks/time/time.css';
 @import './artifacts.css';
 @import '../views/shell/projectLayouts/layouts.css';
+@import './components/project-extensions.css';
 @import '../views/plan/agent/agent.css';
