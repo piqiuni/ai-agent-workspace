@@ -77,5 +77,6 @@
 @import '../views/plan/okr/okr.css';
 @import '../views/plan/workbench/workbench.css';
 @import '../views/plan/tasks/tasks.css';
+@import '../views/plan/tasks/time/time.css';
 @import './artifacts.css';
 @import '../views/plan/agent/agent.css';
