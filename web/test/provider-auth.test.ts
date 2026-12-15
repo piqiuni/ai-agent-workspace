@@ -44,6 +44,12 @@ test('badges collapse cached CLI rows into stable states with actionable failure
   assert.equal(missing.tone, 'error');
   assert.equal(missing.labelKey, 'settings.providerAuth.cliMissing');
 
+  const notExecutable = providerAuthBadge(
+    row('codex', { availability: 'missing', errorKind: 'cli-not-executable' }),
+  );
+  assert.equal(notExecutable.tone, 'error');
+  assert.equal(notExecutable.labelKey, 'settings.providerAuth.cliNotExecutable');
+
   const notConfigured = providerAuthBadge(
     row('claude-code', { availability: 'unsupported', errorKind: 'not-configured' }),
   );

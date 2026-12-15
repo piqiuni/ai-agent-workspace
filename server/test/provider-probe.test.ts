@@ -288,6 +288,44 @@ test("SSH missing CLI probes fall back to the login-shell PATH without leaking i
   probe.clearProviderProbes("probe-user", host.id);
 });
 
+test("a CLI that cannot execute is distinct from a missing binary", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  for (const [name, host, result] of [
+    [
+      "local",
+      localHost("probe-local-not-executable", "probe-user"),
+      {
+        ok: false,
+        stdout: "",
+        stderr: "spawn codex EACCES /private/fixture/bin/codex",
+        code: null,
+        timedOut: false,
+      },
+    ],
+    [
+      "ssh",
+      sshHost("probe-ssh-not-executable", "probe-user"),
+      {
+        ok: false,
+        stdout: "",
+        stderr: "bash: line 1: /private/fixture/bin/codex: Permission denied\n",
+        code: 126,
+        timedOut: false,
+      },
+    ],
+  ] as const) {
+    const value = await probe.probeProvider("probe-user", host, "codex", {
+      now: 1_000,
+      runner: async () => result,
+    });
+    assert.equal(value.availability, "missing", name);
+    assert.equal(value.errorKind, "cli-not-executable", name);
+    assert.equal(value.error, "provider CLI is not executable", name);
+    assert.doesNotMatch(JSON.stringify(value), /private\/fixture|EACCES|Permission denied/);
+    probe.clearProviderProbes("probe-user", host.id);
+  }
+});
+
 test("SSH authentication and host-key failures keep sanitized probe kinds", async () => {
   const probe = await import(distModule("provider-probe.js"));
   const cases: Array<{

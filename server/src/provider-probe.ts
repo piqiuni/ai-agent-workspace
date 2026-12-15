@@ -237,6 +237,16 @@ function classifyProbe(
     }
   }
   if (
+    result.code === 126 ||
+    /eacces|not executable|cannot execute|text file busy/.test(output)
+  ) {
+    return {
+      availability: "missing",
+      error: "provider CLI is not executable",
+      errorKind: "cli-not-executable",
+    };
+  }
+  if (
     result.code === 127
     || /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)
   ) {
