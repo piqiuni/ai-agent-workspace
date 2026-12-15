@@ -236,6 +236,12 @@ export function ownedMentionSnapshot(userId: string, snapshotId: string): Mentio
   return entry.citation;
 }
 
+/** Existing explicit captures only; this never discovers or reads native sessions. */
+export function ownedMentionSnapshots(userId: string): MentionCitation[] {
+  return [...snapshotCache.values()].filter(entry => entry.userId === userId)
+    .map(entry => structuredClone(entry.citation));
+}
+
 /**
  * Turn explicit owned snapshots into bounded read-only text. The Provider sees
  * this as context, never as a native mention, and the source history is not
