@@ -26,6 +26,8 @@ import {
 } from "../../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { buildCitationContext, MentionRequestError } from "../../mentions.js";
+import { contextForDelivery, projectForContextSession } from "../../pm/context/delivery.js";
+import { ContextError } from "../../pm/context/types.js";
 import { cachedSession } from "../../sessions.js";
 import { isPaseoSessionId } from "../../sessions/localPaseoSessions.js";
 import { TurnLeaseBusyError } from "../../sessions/turnLease.js";
@@ -44,6 +46,14 @@ import { hostOr404 } from "./shared.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
 
 export const sessionInputRouter = express.Router();
+
+sessionInputRouter.get("/:id/sessions/:sid/project-context", requireUser, (req, res) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  res.set("Cache-Control", "no-store").json({
+    projectId: projectForContextSession(context.userId, context.host, String(req.params.sid)),
+  });
+});
 
 export interface ClaudeSessionInputContext {
   userId: string;
@@ -301,6 +311,16 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   const host = context.host;
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
+  if (body.context !== undefined && (!body.context || typeof body.context !== "object" || Array.isArray(body.context))) {
+    res.status(400).json({ error: "Invalid message context", code: "validation_failed" });
+    return;
+  }
+  const requestedContext = body.context as Record<string, unknown> | undefined;
+  if (requestedContext?.projectSelection !== undefined &&
+      (threadId.startsWith("claude:") || threadId.startsWith("agy:"))) {
+    res.status(409).json({ error: "Project references are not supported by this provider", code: "context_unsupported" });
+    return;
+  }
   if (isPaseoSessionId(threadId)) {
     res.status(409).json({
       error: "Paseo sessions are read-only mirrors",
@@ -374,7 +394,8 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   if (body.context !== undefined) {
     const contextBody = (body.context ?? {}) as Record<string, unknown>;
     const snapshotIds = contextBody.citationSnapshotIds;
-    if (!Array.isArray(snapshotIds)) {
+    if (snapshotIds !== undefined && !Array.isArray(snapshotIds) ||
+        snapshotIds === undefined && contextBody.projectSelection === undefined) {
       res.status(400).json({
         error: "context.citationSnapshotIds must be an array",
         code: "validation_failed",
@@ -383,10 +404,14 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
       return;
     }
     try {
-      citationContext = buildCitationContext(
-        context.userId,
-        snapshotIds.map((entry) => String(entry)),
-      );
+      if (Array.isArray(snapshotIds) && snapshotIds.length) {
+        citationContext = buildCitationContext(context.userId, snapshotIds.map(String));
+      }
+      if (contextBody.projectSelection !== undefined) {
+        const projectText = contextForDelivery(context.userId, host, threadId, contextBody.projectSelection);
+        citationContext = { citations: citationContext?.citations ?? [],
+          text: [citationContext?.text, projectText].filter(Boolean).join("\n\n").slice(0, 28_000) };
+      }
     } catch (error) {
       if (error instanceof MentionRequestError) {
         res.status(error.status).json({
@@ -396,9 +421,13 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
         });
         return;
       }
+      if (error instanceof ContextError || error instanceof WorkspaceScopeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
       throw error;
     }
-    items.unshift({ type: "text", text: citationContext.text });
+    if (citationContext) items.unshift({ type: "text", text: citationContext.text });
   }
   const mode = String(body.mode ?? "auto");
   const clientId = newClientMessageId();

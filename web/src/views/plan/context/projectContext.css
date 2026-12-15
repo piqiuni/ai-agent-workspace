@@ -1,0 +1,12 @@
+.project-context { min-width: 0; padding: 12px; }
+.project-context-toolbar, .project-context-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.project-context-toolbar label { display: flex; align-items: center; gap: 6px; }
+.project-context-toolbar input[type="number"] { width: 88px; }
+.project-context-sources { display: grid; gap: 8px; margin: 12px 0; max-height: 420px; overflow: auto; }
+.project-context-sources article { border-bottom: 1px solid var(--line); padding: 10px 0; min-width: 0; }
+.project-context-sources article > label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.project-context-sources code, .project-context-sources p { overflow-wrap: anywhere; }
+.project-context-source-actions input { flex: 1; min-width: 120px; }
+.project-context-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+.composer-project-context { position: relative; display: flex; align-items: center; gap: 6px; }
+.composer-project-context-picker { position: absolute; bottom: 100%; left: 0; width: min(680px, calc(100vw - 40px)); max-height: 70vh; overflow: auto; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; z-index: 30; }

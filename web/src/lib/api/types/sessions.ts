@@ -183,7 +183,8 @@ export interface SendMessageInput {
   effort?: string;
   permission?: 'default' | 'readonly' | 'workspace' | 'full';
   context?: {
-    citationSnapshotIds: string[];
+    citationSnapshotIds?: string[];
+    projectSelection?: { projectId: string; selectionId: string };
   };
 }
 

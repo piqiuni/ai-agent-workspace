@@ -6,6 +6,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/artifactCatalogs';
 import { ApiError } from '../../lib/api/core';
 import { intentKey, readIntent, reconcileIntent, type ArtifactIntent } from './artifactIntent';
+const ProjectExtensions = React.lazy(() => import('./projectExtensions/ProjectExtensions'));
 
 type Kind = ArtifactRow['kind'];
 const kinds: Kind[] = ['file', 'diff', 'report', 'media', 'external'];
@@ -153,6 +154,10 @@ export function PlanArtifactsTab({ userId, projectId, initialVersions }: PlanArt
       <p>{t('pm.artifacts.metadata')}</p>}
   </> : null;
   return <section className="plan-artifacts" data-testid="plan-artifacts-tab">
+    <React.Suspense fallback={null}>
+      <ProjectExtensions key={`${userId}:${projectId}`} userId={userId}
+        projectId={projectId} slotOnly slot="artifact-detail" />
+    </React.Suspense>
     {error ? <div role="alert" className="plan-alert plan-alert--error">{error}</div> : null}
     <div className="plan-artifacts__toolbar">
       <label>{t('pm.artifacts.kind')}<select value={kind} onChange={event => setKind(event.target.value)}>
