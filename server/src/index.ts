@@ -32,6 +32,7 @@ import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
+import { startProjectAutomation, stopProjectAutomation } from "./pm/automation/runtime.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
@@ -353,6 +354,7 @@ const server = app.listen(env.port, env.host, () => {
   process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);
   startAutoSwitchDaemon();
   startScheduleEngine();
+  startProjectAutomation();
 });
 
 const agentSocketServer = new WebSocketServer({ noServer: true });
@@ -432,6 +434,7 @@ const shutdown = (): void => {
   closeAllLocalClaudeResumeTurns();
   stopAutoSwitchDaemon();
   stopScheduleEngine();
+  stopProjectAutomation();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {

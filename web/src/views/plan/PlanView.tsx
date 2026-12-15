@@ -22,6 +22,7 @@ import '../../i18n/pmCatalogs';
 import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
 import { PlanReviewsTab } from './PlanReviewsTab';
+import { ProjectAutomation } from './automation/ProjectAutomation';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanArtifactsTab } from './PlanArtifactsTab';
@@ -436,7 +437,10 @@ export function PlanView({
           <Spinner size={18} />
         </div>
       ) : tab === 'reviews' ? (
-        <PlanReviewsTab key={projectId} projectId={projectId} />
+        <>
+          <PlanReviewsTab key={projectId} projectId={projectId} />
+          <ProjectAutomation projectId={projectId} userId={userId} />
+        </>
       ) : tab === 'overview' ? (
         <>
         <PlanWorkbench projectId={projectId} items={items} runs={runs}
