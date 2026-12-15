@@ -72,7 +72,12 @@ function makeHistoryItem(index: number, archived = false): HistorySessionItem {
 
 function renderTabs(
   compact = false,
-  options: { withSplit?: boolean; openHistory?: boolean; historyTab?: 'active' | 'archived' } = {},
+  options: {
+    withSplit?: boolean;
+    openHistory?: boolean;
+    historyTab?: 'active' | 'archived';
+    embedded?: boolean;
+  } = {},
 ) {
   const activeHistory = Array.from({ length: 24 }, (_, idx) => makeHistoryItem(idx, false));
   const inheritedArchived = makeHistoryItem(99, true);
@@ -100,6 +105,20 @@ function renderTabs(
     onToggleArchive: () => {},
   });
 
+  const tabBar = createElement(WorkspaceTabBar, {
+    items,
+    activeId: items[0].id,
+    compact,
+    onSelect: () => {},
+    onClose: () => {},
+    onNewSession: () => {},
+    onOpenTerminal: () => {},
+    historyMenu,
+    ...(options.withSplit
+      ? { secondaryTabId: items[1].id, onSplitTab: () => {} }
+      : {}),
+  });
+
   return renderToStaticMarkup(
     createElement(
       'div',
@@ -110,20 +129,10 @@ function renderTabs(
         onToggleRail: () => {},
         inspector: 'changes',
         onInspector: () => {},
+        contextLabel: 'Studio host',
+        tabs: options.embedded ? tabBar : undefined,
       }),
-      createElement(WorkspaceTabBar, {
-        items,
-        activeId: items[0].id,
-        compact,
-        onSelect: () => {},
-        onClose: () => {},
-        onNewSession: () => {},
-        onOpenTerminal: () => {},
-        historyMenu,
-        ...(options.withSplit
-          ? { secondaryTabId: items[1].id, onSplitTab: () => {} }
-          : {}),
-      }),
+      options.embedded ? null : tabBar,
     ),
   );
 }
@@ -162,6 +171,38 @@ test('workspace header, tab strip, optional split slot, and history menu hold th
       1,
       'history dropdown trigger lives on the right side of the tab bar',
     );
+
+    await page.setContent(
+      `<style>${styles}</style>${renderTabs(false, { embedded: true })}`,
+    );
+    assert.match(
+      await page.locator('.workspace-header__tabs').evaluate((element) => element.outerHTML),
+      /data-tauri-drag-region="false"/,
+    );
+    assert.equal(await page.locator('.workspace-tabs').count(), 1);
+    assert.equal(
+      await page.locator('.workspace-header__tabs .workspace-tabs').evaluate(
+        (element) => element.getBoundingClientRect().height,
+      ),
+      40,
+    );
+    assert.equal(
+      await page.locator('.workspace-header__context').innerText(),
+      'Studio host',
+    );
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      'the combined desktop header fits at 1440px',
+    );
+    await page.setViewportSize({ width: 1024, height: 900 });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      'the combined desktop header fits at 1024px',
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setContent(`<style>${styles}</style>${markup}`);
 
     const strip = await page.locator('.workspace-tabs__scroll').evaluate((el) => {
       const style = getComputedStyle(el);
@@ -293,6 +334,61 @@ test('workspace header, tab strip, optional split slot, and history menu hold th
       true,
       'compact tab menu stays inside 390px',
     );
+
+    fs.mkdirSync('.artifacts/issue-328', { recursive: true });
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.setViewportSize({ width: 1440, height: 260 });
+      await page.setContent(
+        `<style>${styles}</style>${renderTabs(false, { embedded: true })}`,
+      );
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.screenshot({
+        path: `.artifacts/issue-328/session-header-1440-${theme}.png`,
+      });
+
+      await page.setViewportSize({ width: 640, height: 260 });
+      await page.setContent(
+        `<style>${styles}</style>${renderTabs(false, { embedded: true })}`,
+      );
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        'the combined session header fits at 640px',
+      );
+      await page.screenshot({
+        path: `.artifacts/issue-328/session-header-640-${theme}.png`,
+      });
+
+      await page.setViewportSize({ width: 390, height: 260 });
+      await page.setContent(`<style>${styles}</style>${renderTabs(true)}`);
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      assert.equal(await page.locator('.workspace-header__tabs').count(), 0);
+      assert.equal(await page.locator('.workspace-tabs').count(), 1);
+      assert.equal(await page.locator('.workspace-header__context').isVisible(), false);
+      assert.ok(
+        await page.locator('.workspace-header__name').evaluate(
+          (element) => element.getBoundingClientRect().width,
+        ) > 40,
+      );
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        'the narrow session header stays inside 390px',
+      );
+      await page.screenshot({
+        path: `.artifacts/issue-328/session-header-390-${theme}.png`,
+      });
+    }
   } finally {
     await browser.close();
   }

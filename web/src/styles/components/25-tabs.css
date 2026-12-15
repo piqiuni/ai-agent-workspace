@@ -40,6 +40,56 @@
   text-overflow: ellipsis;
 }
 
+.workspace-header__context {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 150px;
+  padding-left: 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.workspace-header__context span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-header--with-tabs .workspace-header__title {
+  flex: 0 1 auto;
+  max-width: 300px;
+}
+
+.workspace-header__tabs {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workspace-header__tabs .workspace-tabs {
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+  flex: 1 1 auto;
+}
+
+.workspace-header__tabs .workspace-tabs__scroll {
+  padding: 0 3px;
+}
+
+@media (max-width: 639px) {
+  .workspace-header__context {
+    display: none;
+  }
+}
+
 .workspace-header__actions {
   display: flex;
   align-items: center;
