@@ -11,13 +11,8 @@ import type {
 import { api } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
-import { IssueDetailPane } from '../plan/IssueDetailPane';
 import { canonicalItemRef, parseItemRef } from '../plan/workItemEdit';
-import { IssueIntakeModal } from '../plan/IssueIntakeModal';
-import { ChatCollectionModal } from '../plan/ChatCollectionModal';
 import { CHAT_COLLECT_EVENT, type ChatSource } from '../plan/chatIntake';
-import { IssueStartWorkModal } from '../plan/IssueStartWorkModal';
-import { PromoteToGitHubDialog } from '../plan/PromoteToGitHubDialog';
 import {
   dispatchPmChanged,
   dispatchPmOpenStartWork,
@@ -31,6 +26,32 @@ import {
   type PmOpenPromoteDetail,
   type PmOpenStartWorkDetail,
 } from './usePmConsoleCoupling';
+
+const ChatCollectionModal = React.lazy(() =>
+  import('../plan/ChatCollectionModal').then((module) => ({
+    default: module.ChatCollectionModal,
+  })),
+);
+const IssueIntakeModal = React.lazy(() =>
+  import('../plan/IssueIntakeModal').then((module) => ({
+    default: module.IssueIntakeModal,
+  })),
+);
+const IssueStartWorkModal = React.lazy(() =>
+  import('../plan/IssueStartWorkModal').then((module) => ({
+    default: module.IssueStartWorkModal,
+  })),
+);
+const IssueDetailPane = React.lazy(() =>
+  import('../plan/IssueDetailPane').then((module) => ({
+    default: module.IssueDetailPane,
+  })),
+);
+const PromoteToGitHubDialog = React.lazy(() =>
+  import('../plan/PromoteToGitHubDialog').then((module) => ({
+    default: module.PromoteToGitHubDialog,
+  })),
+);
 
 export interface PmConsoleLayerProps {
   userId?: string;
@@ -187,9 +208,13 @@ export function PmConsoleLayer({
 
   return (
     <>
-      {chatCollection ? <ChatCollectionModal userId={userId} projects={logicalProjects} {...chatCollection}
-        onClose={() => setChatCollection(null)}
-        onSaved={(projectId) => { setChatCollection(null); dispatchPmChanged({ projectId }); }} /> : null}
+      {chatCollection ? (
+        <React.Suspense fallback={null}>
+          <ChatCollectionModal userId={userId} projects={logicalProjects} {...chatCollection}
+            onClose={() => setChatCollection(null)}
+            onSaved={(projectId) => { setChatCollection(null); dispatchPmChanged({ projectId }); }} />
+        </React.Suspense>
+      ) : null}
       {resolveError ? (
         <div
           className="plan-floating-toast plan-alert--error"
@@ -201,67 +226,75 @@ export function PmConsoleLayer({
       ) : null}
 
       {intakeState ? (
-        <IssueIntakeModal
-          projectId={intakeState.projectId}
-          projectName={activeIntakeProject?.name}
-          initialNotes={intakeState.initialNotes}
-          initialDraftText={intakeState.initialDraftText}
-          phases={intakeState.phases}
-          onClose={() => setIntakeState(null)}
-          onCreated={() => {
-            const pid = intakeState.projectId;
-            setIntakeState(null);
-            dispatchPmChanged({ projectId: pid });
-          }}
-        />
+        <React.Suspense fallback={null}>
+          <IssueIntakeModal
+            projectId={intakeState.projectId}
+            projectName={activeIntakeProject?.name}
+            initialNotes={intakeState.initialNotes}
+            initialDraftText={intakeState.initialDraftText}
+            phases={intakeState.phases}
+            onClose={() => setIntakeState(null)}
+            onCreated={() => {
+              const pid = intakeState.projectId;
+              setIntakeState(null);
+              dispatchPmChanged({ projectId: pid });
+            }}
+          />
+        </React.Suspense>
       ) : null}
 
       {startWorkState ? (
-        <IssueStartWorkModal
-          key={JSON.stringify([userId, startWorkState.projectId, startWorkState.tracker, startWorkState.item.ref])}
-          userId={userId}
-          tracker={startWorkState.tracker}
-          projectId={startWorkState.projectId}
-          item={startWorkState.item}
-          conflicts={startWorkState.conflicts as readonly OwnerFileConflict[] | undefined}
-          onClose={() => setStartWorkState(null)}
-          onStarted={(result) => {
-            onTaskWorkspaceCreated?.(toTaskWorkspaceRecord(result));
-            dispatchPmChanged({ projectId: startWorkState.projectId });
-          }}
-        />
+        <React.Suspense fallback={null}>
+          <IssueStartWorkModal
+            key={JSON.stringify([userId, startWorkState.projectId, startWorkState.tracker, startWorkState.item.ref])}
+            userId={userId}
+            tracker={startWorkState.tracker}
+            projectId={startWorkState.projectId}
+            item={startWorkState.item}
+            conflicts={startWorkState.conflicts as readonly OwnerFileConflict[] | undefined}
+            onClose={() => setStartWorkState(null)}
+            onStarted={(result) => {
+              onTaskWorkspaceCreated?.(toTaskWorkspaceRecord(result));
+              dispatchPmChanged({ projectId: startWorkState.projectId });
+            }}
+          />
+        </React.Suspense>
       ) : null}
 
       {detailState ? (
-        <IssueDetailPane
-          userId={userId}
-          key={`${detailState.projectId}:${detailState.workItemRef}`}
-          projectId={detailState.projectId}
-          workItemRef={detailState.workItemRef}
-          initialItem={detailState.initialItem}
-          onClose={closeDetail}
-          onUpdated={() => {
-            dispatchPmChanged({ projectId: detailState.projectId });
-          }}
-          onStartWork={(pid, item, tracker) => {
-            closeDetail();
-            dispatchPmOpenStartWork({ projectId: pid, item, tracker });
-          }}
-        />
+        <React.Suspense fallback={null}>
+          <IssueDetailPane
+            userId={userId}
+            key={`${detailState.projectId}:${detailState.workItemRef}`}
+            projectId={detailState.projectId}
+            workItemRef={detailState.workItemRef}
+            initialItem={detailState.initialItem}
+            onClose={closeDetail}
+            onUpdated={() => {
+              dispatchPmChanged({ projectId: detailState.projectId });
+            }}
+            onStartWork={(pid, item, tracker) => {
+              closeDetail();
+              dispatchPmOpenStartWork({ projectId: pid, item, tracker });
+            }}
+          />
+        </React.Suspense>
       ) : null}
 
       {promoteState ? (
-        <PromoteToGitHubDialog
-          projectId={promoteState.projectId}
-          githubRepo={promoteState.githubRepo}
-          githubProjectNumber={promoteState.githubProjectNumber}
-          phases={promoteState.phases}
-          initialTab={promoteState.initialTab}
-          onClose={() => setPromoteState(null)}
-          onChanged={() => {
-            dispatchPmChanged({ projectId: promoteState.projectId });
-          }}
-        />
+        <React.Suspense fallback={null}>
+          <PromoteToGitHubDialog
+            projectId={promoteState.projectId}
+            githubRepo={promoteState.githubRepo}
+            githubProjectNumber={promoteState.githubProjectNumber}
+            phases={promoteState.phases}
+            initialTab={promoteState.initialTab}
+            onClose={() => setPromoteState(null)}
+            onChanged={() => {
+              dispatchPmChanged({ projectId: promoteState.projectId });
+            }}
+          />
+        </React.Suspense>
       ) : null}
     </>
   );
