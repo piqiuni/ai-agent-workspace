@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, ApiError, type User } from './lib/api';
-import { ConsoleView } from './views/ConsoleView';
 import { DesktopContextMenuHost } from './components/ContextMenu';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { IconButton, Spinner } from './components/ui';
@@ -16,6 +15,9 @@ import { useT } from './i18n/store';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
 const popoutRoute = parsePopoutRoute(window.location.search);
+const ConsoleView = lazy(() =>
+  import('./views/ConsoleView').then((module) => ({ default: module.ConsoleView })),
+);
 const LoginView = lazy(() =>
   import('./views/LoginView').then((module) => ({ default: module.LoginView })),
 );
@@ -225,7 +227,11 @@ export default function App() {
       );
     }
 
-    return <ConsoleView user={user} onSignedOut={() => setUser(null)} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <ConsoleView user={user} onSignedOut={() => setUser(null)} />
+      </Suspense>
+    );
   };
 
   return (
