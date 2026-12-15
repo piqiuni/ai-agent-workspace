@@ -16,7 +16,7 @@ import {
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { syncLocalPaseoTaskWorkspaces } from "../sessions/paseoTaskWorkspaceSync.js";
 import { GitInspectorError } from "../git/inspector.js";
-import { changeTaskWorktree, taskWorkspaceGitContext, validateTaskWorktree, withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
+import { assertInitialTaskWorktreeClean, changeTaskWorktree, taskWorkspaceGitContext, validateTaskWorktree, withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
 import {
   isAbsoluteHostPath,
   launchLocalOpenFolder,
@@ -76,7 +76,8 @@ function sendOpenFolder(res: Response, host: HostRow, targetDir: string): void {
   }
 }
 
-taskWorkspacesRouter.get("/", requireUser, (req: Request, res: Response) => {
+taskWorkspacesRouter.get("/", requireUser, async (req: Request, res: Response) => {
+  await withTaskWorkspaceFence(() => {
   ensureTaskWorkspacesSchema();
   const userId = userIdOf(req);
   const hostId =
@@ -89,6 +90,7 @@ taskWorkspacesRouter.get("/", requireUser, (req: Request, res: Response) => {
 
   if (syncPaseo) maybeAutoSyncLocalPaseo(userId, hostId);
   res.json({ taskWorkspaces: listTaskWorkspaces(userId, { hostId, includeArchived }) });
+  });
 });
 
 taskWorkspacesRouter.post("/", requireUser, async (req: Request, res: Response) => {
@@ -139,6 +141,10 @@ taskWorkspacesRouter.post("/", requireUser, async (req: Request, res: Response) 
   const taskWorkspace = await withTaskWorkspaceFence(async () => {
   const target = typeof body.worktreePath === "string" ? body.worktreePath.trim() : "";
   const binding = target ? await validateTaskWorktree(userId, hostId, projectCwd, target) : null;
+  if (binding) {
+    if (initialSessions?.length) throw new GitInspectorError(409, "workspace_busy", "Attach native sessions after creating the isolated workspace");
+    await assertInitialTaskWorktreeClean(binding.entry.path);
+  }
   return createTaskWorkspace({
     userId,
     hostId,

@@ -81,6 +81,13 @@ export async function validateTaskWorktree(
   return { host, entry, cwd: authorized.cwd };
 }
 
+export async function assertInitialTaskWorktreeClean(target: string): Promise<void> {
+  const status = await inspectGitStatus(target);
+  if (status.totalChanged || await ignoredFiles(target)) {
+    fail("worktree_not_clean", "Initial worktree contains uncommitted or ignored files");
+  }
+}
+
 export interface TaskWorkspaceGitContext {
   state: "clean" | "dirty" | "unbound" | "unknown" | "unsupported";
   branch: string | null;

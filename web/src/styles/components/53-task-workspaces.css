@@ -76,6 +76,7 @@
 .task-ws-git__path { flex: 1; }
 .task-ws-git [data-git-state] { flex: none; }
 .task-ws-git [data-git-state="dirty"] { color: var(--text); font-weight: 600; }
+.task-ws-worktree-actions { flex-wrap: wrap; gap: 6px; }
 
 .task-ws-item:hover {
   border-color: var(--line-subtle);

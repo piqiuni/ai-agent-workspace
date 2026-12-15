@@ -74,6 +74,17 @@ test("HTTP bindings isolate real checkouts and reject bypasses, dirty cleanup an
   assert.equal((await create(trees[0], 1)).status, 409, "same physical checkout across local host aliases");
   assert.equal((await create(repo)).status, 409, "main worktree is not isolated");
   assert.equal((await create(root)).status, 409, "arbitrary path");
+  fs.writeFileSync(path.join(trees[2], "initial-untracked"), "keep");
+  assert.equal((await create(trees[2])).body.code, "worktree_not_clean");
+  fs.unlinkSync(path.join(trees[2], "initial-untracked"));
+  fs.mkdirSync(path.join(trees[2], "ignored"));
+  fs.writeFileSync(path.join(trees[2], "ignored", "initial"), "keep");
+  assert.equal((await create(trees[2])).body.code, "worktree_not_clean");
+  fs.rmSync(path.join(trees[2], "ignored"), { recursive: true });
+  assert.equal((await request("/task-workspaces", {
+    hostId: hosts[0].id, projectCwd: repo, title: "Existing sessions",
+    worktreePath: trees[2], initialSessions: [{ sessionId: "existing" }],
+  })).body.code, "workspace_busy");
   git(repo, "worktree", "lock", trees[2]);
   assert.equal((await create(trees[2])).status, 409, "locked checkout");
   git(repo, "worktree", "unlock", trees[2]);
@@ -143,4 +154,23 @@ test("shared fence orders session attachment before rebind validation", async ()
   release();
   await attachment;
   await assert.rejects(cleanup, /native sessions/);
+});
+
+test("workspace listing and automatic Paseo synchronization wait for the mutation fence", async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const mutation = service.withTaskWorkspaceFence(async () => { entered(); await barrier; });
+  await started;
+  let settled = false;
+  const listing = request("/task-workspaces", undefined, "GET").then(result => {
+    settled = true; return result;
+  });
+  // A fence checkpoint queued after the GET must remain pending as well.
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  release();
+  await mutation;
+  assert.equal((await listing).status, 200);
 });

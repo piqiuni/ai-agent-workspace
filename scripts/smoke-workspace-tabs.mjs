@@ -249,6 +249,7 @@ try {
     .locator('.paseo-workspace[data-managed="true"] .paseo-workspace__main')
     .filter({ hasText: "Gamma workspace" });
 
+  if (process.env.SMOKE_WORKTREE_ONLY !== "1") {
   // First entry into Alpha workspace automatically opens its newest session.
   await alphaWorkspace.click();
   await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
@@ -363,6 +364,7 @@ try {
     "390px workspace tabs do not overflow horizontally",
   );
   await snapshot(page, "tabs-390");
+  }
 
   // Worktree controls reuse the existing authenticated UI fixture, without native execution.
   const taskFixture = {
@@ -400,6 +402,7 @@ try {
     await page.evaluate(value => localStorage.setItem("codex.prefs.locale", value), locale);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
+    await page.locator('[data-activity-id="workspaces"]').click();
     const item = page.locator('[data-task-workspace-id="worktree-ui-fixture"]');
     await item.waitFor();
     const dimensions = await item.evaluate(element => {
@@ -430,14 +433,16 @@ try {
       assert.equal(await dialog.getByRole("button", { name: "Create and bind", exact: true }).isDisabled(), true);
       assert.equal(await dialog.locator("select").inputValue(), "/work/alpha/isolated-created", "created checkout remains recoverable");
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
-    await page.setViewportSize({ width: 1440, height: 900 });
     assert.equal(await manage.evaluate(element => document.activeElement === element), true, "close restores trigger focus");
   }
 
   assert.deepEqual(errors, []);
-  console.log("Workspace tabs smoke passed: 3 tabs, one live stream, reload restore, dormant fallback, terminal stop.");
+  console.log(process.env.SMOKE_WORKTREE_ONLY === "1"
+    ? "Worktree UI smoke passed: two-row context, desktop/mobile, English/Chinese, focus, creation conflict recovery."
+    : "Workspace tabs smoke passed: 3 tabs, one live stream, reload restore, dormant fallback, terminal stop, worktree controls.");
 } finally {
   await browser?.close();
   await Promise.all(children.map(async (child) => {
