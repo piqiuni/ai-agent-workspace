@@ -71,6 +71,7 @@ export interface GitWorktreeEntry {
   path: string;
   head: string | null;
   branch: string | null;
+  dirty: boolean | null;
   bare: boolean;
   detached: boolean;
   locked: boolean;
@@ -307,6 +308,7 @@ export function parseWorktreePorcelain(stdout: string): GitWorktreeEntry[] {
       path: worktreePath,
       head,
       branch,
+      dirty: null,
       bare,
       detached,
       locked,
@@ -339,9 +341,28 @@ export async function listGitWorktrees(
   const repoRoot = await resolveHostRepoRoot(host, cwd);
   if (!repoRoot) return { repoRoot: null, worktrees: [] };
   const { stdout } = await execGitForHost(host, repoRoot, ["worktree", "list", "--porcelain"]);
+  const parsed = parseWorktreePorcelain(stdout);
+  const worktrees: GitWorktreeEntry[] = [];
+  for (const entry of parsed) {
+    if (entry.bare || entry.prunable) {
+      worktrees.push(entry);
+      continue;
+    }
+    try {
+      const status = await execGitForHost(
+        host,
+        entry.path,
+        ["status", "--porcelain", "--untracked-files=normal"],
+        5_000,
+      );
+      worktrees.push({ ...entry, dirty: status.stdout.trim().length > 0 });
+    } catch {
+      worktrees.push({ ...entry, dirty: null });
+    }
+  }
   return {
     repoRoot,
-    worktrees: parseWorktreePorcelain(stdout),
+    worktrees,
   };
 }
 

@@ -40,6 +40,7 @@ test('GitWorktreesPanel renders preferences form and worktrees lifecycle list bi
           path: '/srv/app',
           head: '1234567890abcdef',
           branch: 'main',
+          dirty: false,
           bare: false,
           detached: false,
           locked: false,
@@ -52,12 +53,26 @@ test('GitWorktreesPanel renders preferences form and worktrees lifecycle list bi
           path: '/srv/app-wt/feat-a',
           head: 'fedcba0987654321',
           branch: 'sovrel/feat-a',
+          dirty: true,
           bare: false,
           detached: false,
           locked: true,
           lockReason: 'busy',
           prunable: true,
           pruneReason: 'missing',
+          isMain: false,
+        },
+        {
+          path: '/srv/app-wt/detached',
+          head: 'abcdefabcdefabcd',
+          branch: null,
+          dirty: null,
+          bare: false,
+          detached: true,
+          locked: false,
+          lockReason: null,
+          prunable: false,
+          pruneReason: null,
           isMain: false,
         },
       ],
@@ -67,6 +82,12 @@ test('GitWorktreesPanel renders preferences form and worktrees lifecycle list bi
   assert.match(htmlEn, /data-settings-section="git-preferences"/);
   assert.match(htmlEn, /data-settings-section="worktrees-manager"/);
   assert.match(htmlEn, /sovrel\/feat-a/);
+  assert.match(htmlEn, /data-worktree-branch="sovrel\/feat-a"/);
+  assert.match(htmlEn, /data-worktree-dirty="dirty"/);
+  assert.match(htmlEn, /Uncommitted changes/);
+  assert.match(htmlEn, /data-worktree-branch="detached"/);
+  assert.match(htmlEn, /data-worktree-dirty="unknown"/);
+  assert.match(htmlEn, /Status unavailable/);
   assert.match(htmlEn, /Force remove/);
 
   setLocale('zh-CN');
