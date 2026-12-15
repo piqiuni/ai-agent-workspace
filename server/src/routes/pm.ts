@@ -2,6 +2,8 @@ import express, { type Request, type Response, type Router } from "express";
 import { createPmAgentRouter } from "./pmAgent.js";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
 import { createPmReviewsRouter } from "./pmReviews.js";
+import { createPmAutomationRouter } from "./pmAutomation.js";
+import { projectAutomation } from "../pm/automation/service.js";
 import { createPmChatIntakeRouter } from "./pmChatIntake.js";
 import { createPmRunsRouter } from "./pmRuns.js";
 import { createPmMilestonesRouter } from "./pmMilestones.js";
@@ -130,6 +132,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
   router.use("/agent", createPmAgentRouter(deps));
   router.use("/reviews", createPmReviewsRouter(deps));
+  router.use("/automation", createPmAutomationRouter());
   router.use("/context", createPmContextRouter());
   router.use("/documents", createPmDocumentsRouter());
   router.use("/templates", createPmTemplatesRouter());
@@ -514,6 +517,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const ctx = resolveProjectPmContext(userId, projectId);
       const adapter = createAdapterForContext(ctx, deps);
       const body = (req.body ?? {}) as Record<string, unknown>;
+      const beforeStatus = typeof body.status === "string" ? await adapter.getItem(ref) : null;
       const updated = await adapter.updateItem(ref, {
         title: typeof body.title === "string" ? body.title : undefined,
         type: typeof body.type === "string" ? (body.type as never) : undefined,
@@ -564,6 +568,10 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
             : undefined,
       });
       const [enriched] = enrichItemsWithBindings(userId, projectId, [updated]);
+      if (beforeStatus && beforeStatus.status !== updated.status) {
+        void projectAutomation.statusEvent({ userId, projectId, status: updated.status,
+          eventId: `${updated.ref}:${updated.updatedAt}`, origin: "tracker" }).catch(() => {});
+      }
       res.json({ item: enriched ?? updated });
     } catch (error) {
       handlePmError(res, error);

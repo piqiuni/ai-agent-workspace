@@ -1,0 +1,35 @@
+import { registerCatalogMessages } from './store';
+export const automationZh = {
+  'pm.auto.title': '自动化',
+  'pm.auto.weekly': '每周复盘',
+  'pm.auto.status': '任务状态',
+  'pm.auto.zone': '时区',
+  'pm.auto.weekday': '星期（0–6）',
+  'pm.auto.hour': '小时',
+  'pm.auto.create': '创建规则',
+  'pm.auto.pause': '暂停',
+  'pm.auto.resume': '恢复',
+  'pm.auto.next': '下次触发',
+  'pm.auto.history': '运行历史',
+  'pm.auto.preview': '审阅草稿',
+  'pm.auto.save': '确认保存',
+  'pm.auto.error': '操作未完成，请刷新后检查状态',
+  'pm.auto.refresh': '刷新',
+  'pm.auto.ready': '待审阅',
+  'pm.auto.pending': '处理中',
+  'pm.auto.failed': '失败',
+  'pm.auto.blocked': '已阻止',
+  'pm.auto.unknown': '结果未知',
+  'pm.auto.saved': '已保存',
+};
+registerCatalogMessages('zh-CN', automationZh);
+registerCatalogMessages('en-US', {
+  'pm.auto.title': 'Automation', 'pm.auto.weekly': 'Weekly review', 'pm.auto.status': 'Task status',
+  'pm.auto.zone': 'Time zone', 'pm.auto.weekday': 'Weekday (0–6)', 'pm.auto.hour': 'Hour',
+  'pm.auto.create': 'Create rule', 'pm.auto.pause': 'Pause', 'pm.auto.resume': 'Resume',
+  'pm.auto.next': 'Next occurrence', 'pm.auto.history': 'Run history', 'pm.auto.preview': 'Review draft',
+  'pm.auto.save': 'Confirm save', 'pm.auto.error': 'Operation incomplete; refresh to check its state',
+  'pm.auto.refresh': 'Refresh', 'pm.auto.ready': 'Awaiting review', 'pm.auto.pending': 'Pending',
+  'pm.auto.failed': 'Failed', 'pm.auto.blocked': 'Blocked', 'pm.auto.unknown': 'Outcome unknown',
+  'pm.auto.saved': 'Saved',
+});
