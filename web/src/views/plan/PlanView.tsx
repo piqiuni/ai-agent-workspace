@@ -10,6 +10,7 @@ import {
   type PhaseSummary,
   type PmCapabilities,
   type PmDocEntry,
+  type ProjectDefinitionSelection,
   type ProjectPmConfig,
   type WorkItem,
   type WorkItemInput,
@@ -24,6 +25,7 @@ import { PlanDocsTab } from './PlanDocsTab';
 import { PlanReviewsTab } from './PlanReviewsTab';
 import { ProjectAutomation } from './automation/ProjectAutomation';
 import { PlanPhasesTab } from './PlanPhasesTab';
+import { ProjectDefinitionSourcePanel } from './ProjectDefinitionSourcePanel';
 import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanArtifactsTab } from './PlanArtifactsTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
@@ -96,6 +98,8 @@ export function PlanView({
   );
   const [tab, setTab] = useState<PlanSubTab>(initialTab);
   const [config, setConfig] = useState<ProjectPmConfig | null>(initialData?.config ?? null);
+  const [definitionSelection, setDefinitionSelection] =
+    useState<ProjectDefinitionSelection | null>(null);
   const [capabilities, setCapabilities] = useState<PmCapabilities | null>(
     initialData?.capabilities ?? null,
   );
@@ -172,8 +176,24 @@ export function PlanView({
       setLoading(true);
       setError('');
       setResourceErrors([]);
+      setDefinitionSelection(null);
       setConfig(null); setCapabilities(null); setItems([]); setConflicts([]);
       setPhases([]); setDocs([]); setRuns([]);
+      let selection: ProjectDefinitionSelection;
+      try {
+        selection = await api.projectDefinitionSelection(targetId);
+      } catch (cause) {
+        if (generation !== loadGeneration.current) return;
+        setError(cause instanceof Error ? cause.message : t('pm.error.load'));
+        setLoading(false);
+        return;
+      }
+      if (generation !== loadGeneration.current) return;
+      setDefinitionSelection(selection);
+      if (selection.requiresWorkspaceSelection) {
+        setLoading(false);
+        return;
+      }
       const results = await Promise.allSettled([
           api.pmConfig(targetId),
           api.pmCapabilities(targetId),
@@ -284,6 +304,7 @@ export function PlanView({
           </div>
         </div>
 
+        {definitionSelection?.requiresWorkspaceSelection ? null : (
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
           <button type="button" role="tab" aria-selected={tab === 'layout'}
             className={`plan-subtab${tab === 'layout' ? ' plan-subtab--active' : ''}`}
@@ -349,8 +370,18 @@ export function PlanView({
             <span>{t('pm.tabs.docs')}</span>
           </button>
         </nav>
+        )}
       </header>
 
+      {definitionSelection?.requiresWorkspaceSelection ? (
+        <ProjectDefinitionSourcePanel
+          projectId={projectId}
+          projectName={projects.find((project) => project.id === projectId)?.name ?? ''}
+          selection={definitionSelection}
+          onConfirmed={() => void loadProjectData(projectId)}
+        />
+      ) : (
+        <>
       {!online ? <div className="plan-alert" role="status">{t('pm.workbench.offline')}</div> : null}
       <div className="plan-workbench__navigation">
         <label>{t('pm.settings.project')}<select value={projectId} disabled={!projects.length}
@@ -516,6 +547,8 @@ export function PlanView({
           docs={docs}
           initialSelectedDoc={initialData?.selectedDoc ?? null}
         />
+      )}
+        </>
       )}
     </div>
   );

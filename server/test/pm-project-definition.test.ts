@@ -94,6 +94,33 @@ test("legacy read is zero-write and keeps custom paths during explicit migration
   assert.equal(fs.readFileSync(path.join(repo, ".sovrel/pm.json"), "utf8"), legacy);
 });
 
+test("ambiguous source selection keeps every candidate and its availability", () => {
+  const fixture = setup("candidates");
+  db.insertWorkspace({
+    id: "ws-candidates-offline",
+    userId: fixture.userId,
+    projectId: fixture.projectId,
+    hostId: `host-${fixture.projectId}`,
+    cwd: path.join(root, "missing-candidate"),
+    branch: "offline",
+    kind: "worktree",
+    parentWorkspaceId: fixture.workspaceId,
+  });
+  const selection = definition.getProjectDefinitionSelection(
+    fixture.userId,
+    fixture.projectId,
+  );
+  assert.equal(selection.requiresWorkspaceSelection, true);
+  assert.equal(selection.bindingWorkspaceId, null);
+  assert.equal(selection.candidates.length, 2);
+  assert.equal(selection.candidates[0]?.workspaceId, fixture.workspaceId);
+  assert.equal(selection.candidates[0]?.available, true);
+  assert.equal(selection.candidates[1]?.workspaceId, "ws-candidates-offline");
+  assert.equal(selection.candidates[1]?.available, false);
+  assert.equal(selection.candidates[1]?.branch, "offline");
+  assert.deepEqual(fs.readdirSync(fixture.repo), []);
+});
+
 test("project definitions reject unsafe paths and preserve semantic fields through serialization", () => {
   for (const unsafe of ["../outside", "C:/private", "/tmp/private", ".git/config"]) {
     assert.throws(() => yaml.defaultDocumentPaths({ project: unsafe }), { code: "path_forbidden" });
