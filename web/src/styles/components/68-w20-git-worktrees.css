@@ -143,6 +143,14 @@
   gap: 6px;
 }
 
+.git-wt-row__top strong {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .git-wt-badge {
   display: inline-flex;
   align-items: center;
@@ -172,7 +180,13 @@
   font-family: var(--mono-font);
   font-size: var(--fs-xs);
   color: var(--muted);
-  word-break: break-all;
+}
+
+.git-wt-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .git-wt-row__actions {

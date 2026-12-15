@@ -342,7 +342,11 @@ export function GitWorktreesPanel({
               <div key={wt.path} className="git-wt-row" data-worktree-path={wt.path}>
                 <div className="git-wt-row__main">
                   <div className="git-wt-row__top">
-                    <strong>{wt.branch ?? (wt.detached ? 'DETACHED HEAD' : 'worktree')}</strong>
+                    <strong data-worktree-branch={wt.branch ?? (wt.detached ? 'detached' : '')}>
+                      {wt.branch ?? (wt.detached
+                        ? t('settings.gitWorktrees.detached')
+                        : t('settings.gitWorktrees.noBranch'))}
+                    </strong>
                     {wt.isMain ? (
                       <span className="git-wt-badge git-wt-badge--main">
                         {t('settings.gitWorktrees.mainBadge')}
@@ -359,9 +363,19 @@ export function GitWorktreesPanel({
                         {t('settings.gitWorktrees.prunableBadge')}
                       </span>
                     ) : null}
+                    <span
+                      className={`git-wt-badge${wt.dirty ? ' git-wt-badge--warn' : ''}`}
+                      data-worktree-dirty={wt.dirty === null ? 'unknown' : wt.dirty ? 'dirty' : 'clean'}
+                    >
+                      {wt.dirty === null
+                        ? t('settings.gitWorktrees.dirtyUnknown')
+                        : wt.dirty
+                          ? t('settings.gitWorktrees.dirty')
+                          : t('settings.gitWorktrees.clean')}
+                    </span>
                     {wt.head ? <code className="git-wt-head">{wt.head.slice(0, 8)}</code> : null}
                   </div>
-                  <code className="git-wt-path">{wt.path}</code>
+                  <code className="git-wt-path" title={wt.path}>{wt.path}</code>
                 </div>
                 <div className="git-wt-row__actions">
                   {!wt.isMain ? (

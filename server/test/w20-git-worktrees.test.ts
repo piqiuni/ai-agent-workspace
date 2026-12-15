@@ -134,6 +134,13 @@ test("settings persistence and real local Git worktree lifecycle protect main an
   assert.equal(listed.worktrees.length, 2);
   assert.equal(listed.worktrees[0]!.isMain, true);
   assert.equal(listed.worktrees[1]!.branch, "feature/test-wt");
+  assert.equal(listed.worktrees[0]!.dirty, false);
+  assert.equal(listed.worktrees[1]!.dirty, false);
+  fs.writeFileSync(path.join(created.worktreePath, "dirty-only.txt"), "pending\n", "utf8");
+  const dirty = await worktreesMod.listGitWorktrees(host, repoDir);
+  assert.equal(dirty.worktrees[1]!.branch, "feature/test-wt");
+  assert.equal(dirty.worktrees[1]!.dirty, true);
+  fs.unlinkSync(path.join(created.worktreePath, "dirty-only.txt"));
 
   const hookRes = await worktreesMod.runPostCreateHook(host, created.worktreePath, "echo hook-ran");
   assert.equal(hookRes.executed, true);

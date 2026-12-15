@@ -95,6 +95,7 @@ export interface GitWorktreeEntry {
   path: string;
   head: string | null;
   branch: string | null;
+  dirty: boolean | null;
   bare: boolean;
   detached: boolean;
   locked: boolean;
