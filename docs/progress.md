@@ -12,7 +12,7 @@
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP8.9（Issue #21/#23/#24/#27）、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影、WP8.9.1/2/3 全部完成（M3 工程主线收口）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
 - 回归基线：自动发现 340 个测试文件，`npm test` 1811/1811；typecheck、build、`check:lines`、`check:i18n` 与 Rust 门禁（94 passed/1 ignored）通过。
-- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 发布候选包含工作台层级、项目排期、SSH CLI 探测与入口分包修复，正在生成跨平台安装包。仍有未签名包、注册式升级和真机桌面验收边界。
+- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；仍有未签名包、注册式升级和真机桌面验收边界。
 - 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP8.9/WP9 与 M3 工程主线已收口（Issue #21/#23/#24/#25/#26/#27 完成）。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
@@ -46,8 +46,11 @@
     双行层级与项目排期工作台重排；1440/640/390 明暗主题截图复核通过。
   - #329 增加 SSH PATH 扩展、登录 Shell 兜底、刷新时缓存失效及 CLI 不可执行诊断；
     真实 Tencent Host 复测仍待用户安装 0.1.70 后确认。
-  - 发布树完整回归 1811/1811，Rust 94 passed / 1 ignored；跨平台 workflow 与
-    安装包 SHA-256 将在发布完成后补录。
+  - 发布树完整回归 1811/1811，Rust 94 passed / 1 ignored；release PR CI
+    `49669885814` 与 tagged workflow `49671239690` 通过。
+  - Windows MSI 隔离 payload、Gateway health `0.1.70`、优雅退出、端口释放与
+    临时目录清理通过；六个产物与 `release-manifest.json` / `SHA256SUMS.txt`
+    一致，全部为 `unsigned`，Draft Release 等待人工发布核对。
 
 - 2026-12-04 WP11 SecretBundle 与配置同步全量收口（Issue #57，Refs #12；含前置 #54/#55/#56）：
   - **Wave 1 后端与桌面加密基座（#54 / #55 / #56）**：冻结 ADR 0024 契约并落地 `ProfileV1` 独立实体与四级白名单（`profiles` / `profile_host_bindings`、`409 profile_revision_conflict`）、零知识 `SecretBundle v1` 服务端密文库与 grant/防重放/脱敏审计门禁（`/api/secret-bundles*`），以及 Rust Tauri loopback-only 加密与 OS 原生确认 IPC（`secret_bundle_seal_upload` / `secret_bundle_fetch_unseal`，与 Node 跨语言 Golden Test Vector 逐字节一致）。
