@@ -595,6 +595,8 @@ test('Composer renders Templates trigger and PromptTemplatesPopover stays strict
   );
   assert.match(withTemplatesHtml, /data-testid="composer-templates-trigger"/);
   assert.match(withTemplatesHtml, /Templates/);
+  assert.match(withTemplatesHtml, /data-testid="composer-input-reuse-trigger"/);
+  assert.doesNotMatch(withTemplatesHtml, /data-testid="composer-input-reuse-popover"/);
 
   const withoutTemplatesHtml = renderToStaticMarkup(
     createElement(Composer, {

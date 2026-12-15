@@ -1,0 +1,131 @@
+.input-reuse-popover {
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(72vh, 640px);
+  overflow: auto;
+}
+
+.input-reuse-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.input-reuse-history {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.input-reuse-history__toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.input-reuse-history__hint {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.input-reuse-row {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+
+.input-reuse-row__main {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 6px 8px;
+}
+
+.input-reuse-row__head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--text);
+}
+
+.input-reuse-row__head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.input-reuse-row__preview {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.input-reuse-row__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding-right: 2px;
+}
+
+.input-reuse-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 9px;
+}
+
+.input-reuse-editor textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+}
+
+.input-reuse-editor__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.input-reuse-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.input-reuse-foot__hint {
+  flex: 1;
+  min-width: 120px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+@media (max-width: 560px) {
+  .input-reuse-popover {
+    max-height: 76vh;
+  }
+
+  .input-reuse-row__actions {
+    flex-wrap: wrap;
+    max-width: 84px;
+  }
+
+  .input-reuse-foot__hint {
+    width: 100%;
+  }
+}

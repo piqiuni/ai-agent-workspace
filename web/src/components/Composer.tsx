@@ -17,11 +17,13 @@ import { mentionSendError } from '../lib/mentions';
 import { beginOptimisticSend, cancelOptimisticSend, markOptimisticSendStreaming } from '../lib/optimisticSend';
 import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../lib/sessionStream';
 import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
+import { recordDeliveredInputForUser } from '../lib/inputReuse/store';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
 import { HandoffNoticeBanner, HandoffProviderSelector, resolveComposerInputState, useHostProviderCapabilities } from './HandoffProviderBar';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
+import { InputReusePopover, InputReuseTrigger } from './composer/InputReusePopover';
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import {
@@ -32,17 +34,9 @@ import { IconButton, Spinner } from './ui';
 import { ComposerProjectContext } from './composer/ComposerProjectContext';
 import type { ProjectContextSelection } from '../lib/api/projectContext';
 
-interface PendingMessage {
-  id: string;
-  text: string;
-  attachments: MediaRef[];
-  citationSnapshotIds?: string[];
-  projectSelection?: { projectId: string; selectionId: string };
-  queued?: boolean;
-}
-
+interface PendingMessage { id: string; text: string; attachments: MediaRef[]; citationSnapshotIds?: string[]; projectSelection?: { projectId: string; selectionId: string }; queued?: boolean; }
 export interface ComposerProps {
-  hostId: string | null;
+  userId?: string | null; hostId: string | null;
   sessionId: string | null;
   running: boolean;
   activeTurnId: string | null;
@@ -58,7 +52,7 @@ export interface ComposerProps {
 }
 
 export function Composer({
-  hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
+  userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
   provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
@@ -73,6 +67,7 @@ export function Composer({
   const [error, setError] = useState('');
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [reuseOpen, setReuseOpen] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState(() => loadShortcutPrefs().sendKeyMode);
   useEffect(() => subscribeShortcutPrefs((next) => setSendKeyMode(next.sendKeyMode)), []);
   const ecosystem = usePluginEcosystem();
@@ -296,6 +291,7 @@ export function Composer({
         if (optimisticId) cancelOptimisticSend(optimisticId);
         storePending([...pending, { ...message, id: `queued-${Date.now()}-${pending.length}`, queued: true }]);
       } else if (optimisticId) markOptimisticSendStreaming(optimisticId);
+      if (userId) recordDeliveredInputForUser(userId, message.text, result);
     } catch (cause) {
       if (optimisticId) cancelOptimisticSend(optimisticId);
       persistText(text);
@@ -314,7 +310,7 @@ export function Composer({
     setBusy(true);
     setError('');
     try {
-      await deliver(message, 'steer');
+      const result = await deliver(message, 'steer'); if (userId) recordDeliveredInputForUser(userId, message.text, result);
       storePending(pending.filter((item) => item.id !== message.id));
     } catch (cause) { setError(messageOf(cause, t('composer.error.steer'))); }
     finally { setBusy(false); }
@@ -352,7 +348,7 @@ export function Composer({
 
   const markdownEditing = useComposerMarkdownEditing({
     text, disabled, sendKeyMode,
-    blockPopovers: pickers.hasOpenPicker || templatesOpen || menus.menu !== 'none',
+    blockPopovers: pickers.hasOpenPicker || templatesOpen || reuseOpen || menus.menu !== 'none',
     textareaRef: inputRef, persistText,
     onTextMutated: () => { if (error === slashBlockReason) setError(''); },
   });
@@ -373,11 +369,12 @@ export function Composer({
           voice.abort();
           return;
         }
-        if (menus.menu === 'none' && !pickers.hasOpenPicker && !templatesOpen) return;
+        if (menus.menu === 'none' && !pickers.hasOpenPicker && !templatesOpen && !reuseOpen) return;
         event.preventDefault();
         menus.closeMenu();
         pickers.closePickers();
         setTemplatesOpen(false);
+        setReuseOpen(false);
       }}
     >
       <div className="composer-track">
@@ -488,6 +485,7 @@ export function Composer({
       />
 
       <ComposerPickers pickers={pickers} cwd={cwd} />
+      <InputReusePopover userId={userId ?? null} currentText={textRef.current} open={reuseOpen} onClose={() => setReuseOpen(false)} onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }} />
       <PromptTemplatesPopover
         templates={activeTemplates} provider={currentProvider} open={templatesOpen}
         onClose={() => setTemplatesOpen(false)}
@@ -570,8 +568,9 @@ export function Composer({
             provider={targetProvider}
             disabled={disabled}
             open={templatesOpen}
-            onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen((v) => !v); }}
+            onToggle={() => { menus.closeMenu(); pickers.closePickers(); setReuseOpen(false); setTemplatesOpen((v) => !v); }}
           />
+          <InputReuseTrigger open={reuseOpen} disabled={disabled} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen(false); setReuseOpen((v) => !v); }} />
           <ComposerVoiceTrigger
             state={voice.state}
             disabled={disabled}

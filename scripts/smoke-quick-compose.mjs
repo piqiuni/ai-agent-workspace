@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,6 +10,7 @@ import { chromium } from "playwright-core";
 
 const tempBase = await realpath(tmpdir());
 const temp = await mkdtemp(path.join(tempBase, "aiaw-quick-compose-"));
+const snapshotDir = process.env.SMOKE_SNAPSHOT_DIR;
 const children = [];
 let browser;
 
@@ -40,6 +41,12 @@ async function ready(url, child) {
     await delay(100);
   }
   throw new Error(`Preview did not start: ${url}`);
+}
+
+async function snapshot(page, name) {
+  if (!snapshotDir) return;
+  await mkdir(snapshotDir, { recursive: true });
+  await page.screenshot({ path: path.join(snapshotDir, `${name}.png`) });
 }
 
 function descriptor(hostId, provider, send) {
@@ -77,7 +84,9 @@ try {
   browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge" });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {
-    localStorage.setItem("codex.prefs.locale", "en-US");
+    if (!localStorage.getItem("codex.prefs.locale")) {
+      localStorage.setItem("codex.prefs.locale", "en-US");
+    }
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
@@ -291,6 +300,7 @@ try {
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.locator('[data-qw-expanded="true"]').waitFor();
   await page.locator('[data-qw-transcript="true"]').getByText("Hello temporary chat").waitFor();
+  for (let attempt = 0; attempt < 20 && messageRequests.length < 1; attempt++) await delay(100);
   assert.equal(createdSessions.length, 1);
   assert.equal(createdSessions[0].mode, "temporary");
   assert.equal(messageRequests.length, 1);
@@ -318,8 +328,118 @@ try {
     const textarea = document.querySelector(".quick-compose__editor textarea");
     return textarea instanceof HTMLTextAreaElement && textarea.value === "";
   });
+  for (let attempt = 0; attempt < 20 && messageRequests.length < 2; attempt++) await delay(100);
   assert.equal(messageRequests.length, 2);
   assert.ok(searchTerms.includes("agy"));
+
+  // Personal input reuse stays local, records only the successful send, and
+  // selection fills the editable draft without invoking another send.
+  const inputTrigger = page.locator('[data-testid="composer-input-reuse-trigger"]');
+  await inputTrigger.click();
+  const inputPopover = page.locator('[data-testid="composer-input-reuse-popover"]');
+  await inputPopover.getByText("Recent history is off. Saved templates remain available.").waitFor();
+  await inputPopover.getByRole("checkbox", { name: "Remember successful sends" }).check();
+  await page.waitForFunction(() => {
+    const raw = localStorage.getItem("sovrel.input-reuse.v1.user-1");
+    return raw ? JSON.parse(raw).historyEnabled === true : false;
+  });
+  await page.keyboard.press("Escape");
+  await inputPopover.waitFor({ state: "detached" });
+  assert.equal(
+    await inputTrigger.evaluate((element) => document.activeElement === element),
+    true,
+    "Escape closes personal inputs and restores trigger focus",
+  );
+
+  await message.fill("Remember this input");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  for (let attempt = 0; attempt < 20 && messageRequests.length < 3; attempt++) await delay(100);
+  assert.equal(messageRequests.length, 3);
+  await page.waitForFunction(() => {
+    const raw = localStorage.getItem("sovrel.input-reuse.v1.user-1");
+    if (!raw) return false;
+    return JSON.parse(raw).entries.some((entry) => entry.text === "Remember this input");
+  });
+
+  await message.fill("Draft prefix");
+  await inputTrigger.click();
+  const recentRow = inputPopover.locator('[data-input-reuse-id]').first();
+  await recentRow.waitFor();
+  await recentRow.click();
+  const inserted = await message.inputValue();
+  assert.match(inserted, /Draft prefix/);
+  assert.match(inserted, /Remember this input/);
+  assert.equal(
+    await message.evaluate((element) => document.activeElement === element),
+    true,
+    "reuse closes into the editable draft",
+  );
+  assert.equal(messageRequests.length, 3, "selecting a reusable input must not send");
+
+  await inputTrigger.click();
+  await inputPopover.getByRole("button", { name: "Save current draft", exact: true }).click();
+  await inputPopover.getByLabel("Template name").fill("Smoke template");
+  await inputPopover.getByRole("button", { name: "Save", exact: true }).click();
+  await inputPopover.getByText("Smoke template").waitFor();
+  await inputPopover.getByRole("button", { name: "Pin template", exact: true }).click();
+  await inputPopover.getByRole("button", { name: "Unpin template", exact: true }).waitFor();
+  await inputTrigger.click();
+
+  const stored = await page.evaluate(() => localStorage.getItem("sovrel.input-reuse.v1.user-1"));
+  assert.ok(stored, "personal input state is stored under the user namespace");
+  assert.equal(JSON.parse(stored).userId, "user-1");
+
+  await page.reload();
+  await page.waitForFunction(() => {
+    const textarea = document.querySelector(".quick-compose__editor textarea");
+    return textarea instanceof HTMLTextAreaElement && !textarea.disabled;
+  });
+  await inputTrigger.click();
+  await inputPopover.getByRole("button", { name: "Saved", exact: true }).click();
+  await inputPopover.getByText("Smoke template").waitFor();
+  await inputPopover.getByRole("button", { name: "Unpin template", exact: true }).waitFor();
+  await snapshot(page, "input-reuse-en-US-1440");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(
+    await inputPopover.evaluate((element) => element.getBoundingClientRect().right <= innerWidth),
+    true,
+    "personal inputs fit at 390px",
+  );
+  await snapshot(page, "input-reuse-en-US-390");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inputTrigger.click();
+
+  await page.evaluate(() => localStorage.setItem("codex.prefs.locale", "zh-CN"));
+  await page.reload();
+  await page.waitForFunction(() => {
+    const textarea = document.querySelector(".quick-compose__editor textarea");
+    return textarea instanceof HTMLTextAreaElement && !textarea.disabled;
+  });
+  await inputTrigger.click();
+  await inputPopover.getByText("个人输入库").waitFor();
+  await inputPopover.getByRole("button", { name: "收藏", exact: true }).click();
+  await inputPopover.getByText("Smoke template").waitFor();
+  await snapshot(page, "input-reuse-zh-CN-1440");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snapshot(page, "input-reuse-zh-CN-390");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inputTrigger.click();
+
+  await page.evaluate(() => localStorage.setItem("codex.prefs.locale", "en-US"));
+  await page.reload();
+  await page.waitForFunction(() => {
+    const textarea = document.querySelector(".quick-compose__editor textarea");
+    return textarea instanceof HTMLTextAreaElement && !textarea.disabled;
+  });
+  await inputTrigger.click();
+  await inputPopover.getByRole("button", { name: "Saved", exact: true }).click();
+  await inputPopover.getByRole("searchbox", { name: "Search personal inputs" }).fill("Smoke");
+  await inputPopover.getByRole("button", { name: "Delete input", exact: true }).click();
+  await inputPopover.getByText("No saved templates match this search.").waitFor();
+  await inputPopover.getByRole("checkbox", { name: "Remember successful sends" }).uncheck();
+  await inputPopover.getByRole("button", { name: "Recent", exact: true }).click();
+  await inputPopover.getByText("Recent history is off. Saved templates remain available.").waitFor();
+  await inputTrigger.click();
 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -331,7 +451,7 @@ try {
   }
   assert.deepEqual(errors, []);
   await context.close();
-  console.log("Quick Window smoke passed: temporary mode, compact->expanded resize, fail-closed capability, slash guard, pin, history search, and 1440px/390px layouts.");
+  console.log("Quick Window smoke passed: temporary mode, compact->expanded resize, fail-closed capability, slash guard, pin, history search, personal input reuse and 1440px/390px layouts.");
 } finally {
   await browser?.close();
   await Promise.all(children.map(async (child) => {

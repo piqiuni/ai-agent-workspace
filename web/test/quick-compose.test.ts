@@ -211,6 +211,8 @@ test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render c
   );
   assert.match(viewHtml, /quick-compose--compact/);
   assert.match(viewHtml, /data-qw-mode="temporary"/);
+  assert.match(viewHtml, /composer-input-reuse-trigger/);
+  assert.doesNotMatch(viewHtml, /data-testid="composer-input-reuse-popover"/);
 });
 
 test('Quick Window CSS files use only theme tokens with zero color literals or static transitions', () => {

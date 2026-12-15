@@ -51,6 +51,7 @@ import {
 import { useT } from '../../i18n/store';
 
 export interface ConsoleMainProps {
+  userId: string;
   activeTab: WorkspaceTab | null;
   activeTabKind: WorkspaceTabKind | null;
   currentService: ServiceInfo | null;
@@ -133,6 +134,7 @@ export interface ConsoleMainProps {
 export function ConsoleMain(props: ConsoleMainProps) {
   const { t } = useT();
   const {
+    userId,
     activeTab, activeTabKind, currentService, services = [], onSwitchService, hosts, visibleHosts,
     hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
     logicalProjects, scopeHostName, visibleSessionCount, cliProbe,
@@ -721,6 +723,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         selectedHostId &&
         selectedSessionId ? (
         <Composer
+          userId={userId}
           hostId={selectedHostId}
           sessionId={selectedSessionId}
           provider={effectiveProvider}
