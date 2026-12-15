@@ -640,3 +640,112 @@
   justify-content: center;
   padding: 28px;
 }
+
+.plan-definition-source {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.plan-definition-source__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.plan-definition-source__head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.plan-definition-source__head h3 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.plan-definition-source__head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.plan-definition-source__candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 10px;
+}
+
+.plan-definition-source__candidate {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-definition-source__candidate:hover,
+.plan-definition-source__candidate:focus-visible,
+.plan-definition-source__candidate.is-active {
+  border-color: var(--accent-border);
+  outline: 1px solid var(--accent-border);
+}
+
+.plan-definition-source__candidate > span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-definition-source__candidate > span.is-ready {
+  color: var(--success);
+}
+
+.plan-definition-source__candidate > span.is-warning {
+  color: var(--warning);
+}
+
+.plan-definition-source__preview {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--accent-border);
+  background: var(--surface-subtle);
+  font-size: var(--fs-sm);
+}
+
+.plan-definition-source__preview .is-warning {
+  margin: 0;
+  color: var(--warning);
+}
+
+.plan-definition-source__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .plan-definition-source {
+    padding: 14px;
+  }
+
+  .plan-definition-source__candidates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plan-definition-source__candidate > span {
+    white-space: normal;
+  }
+}

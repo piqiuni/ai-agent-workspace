@@ -246,6 +246,7 @@ const EXPECTED_METHODS = [
   'quickWindowHistory', 'promoteQuickWindowHistory', 'deleteQuickWindowHistory', 'pruneQuickWindowHistory',
   'pmConfig', 'updatePmConfig', 'pmCapabilities', 'pmBoard', 'pmPhases', 'pmDocs', 'pmDocContent', 'pmRuns', 'pmRun',
   'pmOpenDocumentIndex', 'pmCloseDocumentIndex',
+  'projectDefinitionSelection', 'previewProjectDefinitionSource', 'confirmProjectDefinitionSource',
   'createPmItem', 'getPmItem', 'updatePmItem', 'appendPmComment', 'pmWaveCheck', 'pmBootstrap',
   'pmSyncSkills', 'pmPrepareIntake', 'pmStartWork', 'pmPromoteToGitHub', 'pmExportSnapshot',
 ];

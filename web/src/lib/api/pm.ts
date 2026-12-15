@@ -20,6 +20,11 @@ import type {
   WorkItemInput,
   WorkItemPatch,
 } from './types/pm';
+import type {
+  ProjectDefinitionSelection,
+  ProjectDefinitionSourceConfirmResult,
+  ProjectDefinitionSourcePreview,
+} from './types/projectDefinition';
 
 function pmBase(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/pm`;
@@ -36,6 +41,26 @@ export const pmApi = {
     request(`${pmBase(projectId)}/documents/index?lease=${encodeURIComponent(lease)}`, { method: 'DELETE' }),
   pmConfig: (projectId: string): Promise<{ config: ProjectPmConfig }> =>
     request(`${pmBase(projectId)}/config`),
+
+  projectDefinitionSelection: (projectId: string): Promise<ProjectDefinitionSelection> =>
+    request(`${pmBase(projectId)}/definition`),
+
+  previewProjectDefinitionSource: (
+    projectId: string,
+    workspaceId: string,
+    operationId: string,
+  ): Promise<ProjectDefinitionSourcePreview> =>
+    request(`${pmBase(projectId)}/definition/source/preview`,
+      jsonBody({ workspaceId, operationId })),
+
+  confirmProjectDefinitionSource: (
+    projectId: string,
+    workspaceId: string,
+    previewDigest: string,
+    operationId: string,
+  ): Promise<ProjectDefinitionSourceConfirmResult> =>
+    request(`${pmBase(projectId)}/definition/source/confirm`,
+      jsonBody({ workspaceId, previewDigest, operationId })),
 
   updatePmConfig: (
     projectId: string,
