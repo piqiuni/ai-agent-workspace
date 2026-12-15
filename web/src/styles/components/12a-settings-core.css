@@ -592,6 +592,17 @@
   margin-top: 6px;
 }
 
+.provider-auth-unavailable {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
 .provider-auth-row {
   display: flex;
   flex-wrap: wrap;

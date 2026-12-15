@@ -338,6 +338,7 @@ export const settings = {
   'settings.providerAuth.cliMissing': 'CLI missing',
   'settings.providerAuth.loginUnknown': 'login unknown',
   'settings.providerAuth.notConfigured': 'not configured',
+  'settings.providerAuth.unavailableSummary': 'Not available: {providers}',
   'settings.providerAuth.unknown': 'unknown',
   'settings.providerAuth.notChecked': 'not checked',
   'settings.providerAuth.stale': 'stale',

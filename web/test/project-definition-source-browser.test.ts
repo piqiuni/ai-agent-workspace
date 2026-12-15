@@ -165,6 +165,12 @@ test('definition source recovery previews and confirms one candidate explicitly'
       if (pathname.endsWith('/pm/phases')) return json({ phases: [] });
       if (pathname.endsWith('/pm/docs')) return json({ docs: [] });
       if (pathname.endsWith('/pm/runs')) return json({ runs: [] });
+      if (pathname.endsWith('/pm/context/search')) return json({
+        candidates: [],
+        total: 0,
+        diagnostics: { clippedSources: 0, limited: false },
+      });
+      if (pathname.endsWith('/pm/artifacts')) return json({ versions: [] });
       return json({});
     });
 
@@ -189,6 +195,7 @@ test('definition source recovery previews and confirms one candidate explicitly'
     assert.equal(confirms, 1);
     assert.equal(await page.locator('.plan-subtabs').isVisible(), true);
     assert.equal(await page.getByTestId('plan-view').isVisible(), true);
+    await page.waitForTimeout(600);
     assert.equal(await page.getByRole('alert').count(), 0);
 
     for (const width of [390, 1440]) {

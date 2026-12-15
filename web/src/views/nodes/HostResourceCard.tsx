@@ -366,7 +366,10 @@ export function HostResourceCard({
       <footer className="nodes-clean-foot">
         <div className="nodes-clean-clis">
           {cliGroup ? (
-            cliGroup.providers.map((row) => {
+            <>
+            {cliGroup.providers
+              .filter((row) => row.availability === 'available')
+              .map((row) => {
               const badge = providerAuthBadge(row);
               const chipTone =
                 badge.tone === 'ok'
@@ -391,7 +394,28 @@ export function HostResourceCard({
                   {row.version ? ` ${row.version}` : ''}
                 </span>
               );
-            })
+              })}
+            {cliGroup.providers.some((row) => row.availability !== 'available') ? (
+              <span
+                className="canvas-note nodes-clean-cli-unavailable"
+                data-nodes-cli-unavailable={host.id}
+                title={cliGroup.providers
+                  .filter((row) => row.availability !== 'available')
+                  .map((row) => {
+                    const badge = providerAuthBadge(row);
+                    return `${PROVIDER_AUTH_LABELS[row.provider]}: ${t(badge.labelKey)}`;
+                  })
+                  .join(' · ')}
+              >
+                {t('settings.providerAuth.unavailableSummary', {
+                  providers: cliGroup.providers
+                    .filter((row) => row.availability !== 'available')
+                    .map((row) => PROVIDER_AUTH_LABELS[row.provider])
+                    .join(' · '),
+                })}
+              </span>
+            ) : null}
+            </>
           ) : (
             <span className="canvas-note">{t('shell.nodes.hosts.cliSection')}</span>
           )}

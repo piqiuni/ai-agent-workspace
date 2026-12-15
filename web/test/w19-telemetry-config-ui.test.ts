@@ -15,7 +15,7 @@ import {
 } from '../src/lib/telemetryPrefs';
 import { HostResourceCard } from '../src/views/nodes/HostResourceCard';
 import { TelemetryIntervalBar } from '../src/views/nodes/TelemetryIntervalBar';
-import type { Host, HostTelemetry } from '../src/lib/api';
+import type { Host, HostProviderAuthGroup, HostTelemetry } from '../src/lib/api';
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -138,6 +138,66 @@ test('#203 HostResourceCard renders multi-card GPUs, network Rx/Tx, bandwidth & 
   assert.match(fullHtml, /12\.0 MB\/s/);
   assert.match(fullHtml, /ens3f0 · 10 Gbps/);
   assert.match(fullHtml, /data-metric-tile="swap-uptime"/);
+
+  const cliGroup: HostProviderAuthGroup = {
+    hostId: host.id,
+    name: host.name,
+    kind: host.kind,
+    providers: [
+      {
+        provider: 'codex',
+        availability: 'available',
+        version: '0.172.0',
+        loginStatus: 'authenticated',
+        errorKind: null,
+        cachedAt: 1,
+        stale: false,
+      },
+      {
+        provider: 'claude-code',
+        availability: 'missing',
+        version: null,
+        loginStatus: null,
+        errorKind: 'cli-missing',
+        cachedAt: 1,
+        stale: false,
+      },
+      {
+        provider: 'agy',
+        availability: 'unsupported',
+        version: null,
+        loginStatus: null,
+        errorKind: 'not-configured',
+        cachedAt: 1,
+        stale: false,
+      },
+    ],
+  };
+  const cliHtml = renderToStaticMarkup(
+    createElement(HostResourceCard, {
+      host,
+      sample,
+      probe: null,
+      cliGroup,
+      sampling: false,
+      telemetryGraceMs: 15_000,
+      paused: false,
+      metrics: TELEMETRY_DEFAULT_METRICS,
+      probeBusy: false,
+      cliBusy: false,
+      anyCliBusy: false,
+      toggleBusy: false,
+      onProbe: () => {},
+      onRefreshCli: () => {},
+      onToggleHost: () => {},
+      onEditHost: () => {},
+    }),
+  );
+  assert.match(cliHtml, /data-nodes-cli="zgca-1:codex"/);
+  assert.doesNotMatch(cliHtml, /data-nodes-cli="zgca-1:claude-code"/);
+  assert.doesNotMatch(cliHtml, /data-nodes-cli="zgca-1:agy"/);
+  assert.match(cliHtml, /data-nodes-cli-unavailable="zgca-1"/);
+  assert.match(cliHtml, /不可用：Claude · AGY/);
 
   const minimalHtml = renderToStaticMarkup(
     createElement(HostResourceCard, {

@@ -43,6 +43,8 @@ const items = Array.from({ length: 6 }, (_, index) => ({
   running: index === 3,
   approval: index === 4,
   dormant: index === 5,
+  hostId: 'host-a',
+  session: makeHistoryItem(index).session,
 }));
 
 function makeHistoryItem(index: number, archived = false): HistorySessionItem {
@@ -127,6 +129,9 @@ function renderTabs(
 }
 
 test('workspace header, tab strip, optional split slot, and history menu hold their layout', async (context) => {
+  const markup = renderTabs();
+  assert.match(markup, /agent-badge--agy[^>]*>AGY</);
+  assert.match(markup, /agent-badge--codex[^>]*>Codex</);
   let browser;
   try {
     browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
@@ -136,7 +141,7 @@ test('workspace header, tab strip, optional split slot, and history menu hold th
   }
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.setContent(`<style>${styles}</style>${renderTabs()}`);
+    await page.setContent(`<style>${styles}</style>${markup}`);
 
     assert.equal(
       await page.locator('.workspace-header').evaluate((el) => el.getBoundingClientRect().height),
