@@ -110,6 +110,9 @@ function sumRows(rows) {
 }
 async function runRound(round) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), `pm-ui-round-${round}-`));
+  let gateway, server, browser, sampler, sampling, roundError;
+  let samplingFinished = false;
+  try {
   const sources = path.join(temporary, "sources");
   const data = path.join(temporary, "data");
   const home = path.join(temporary, "home");
@@ -129,13 +132,11 @@ async function runRound(round) {
   const { manifest, sourceDigest, fileCount, session } = JSON.parse(seeded);
   const before = hashTree(sources);
   assert.equal(treeDigest(before), sourceDigest);
-  const gateway = spawn(process.execPath, ["server/dist/index.js"],
+  gateway = spawn(process.execPath, ["server/dist/index.js"],
     { cwd: repository, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let gatewayLog = "";
   for (const stream of [gateway.stdout, gateway.stderr]) stream.on("data",
     chunk => { gatewayLog = (gatewayLog + chunk.toString()).slice(-4_000); });
-  let server, browser, sampler, sampling;
-  let samplingFinished = false;
   const samplingGaps = [];
   const samplingStartedAt = performance.now();
   let samplingEndedAt;
@@ -257,15 +258,19 @@ async function runRound(round) {
     process.stderr.write(`Round ${round} failed: ${error.message}\n`);
     // Only isolated fixture logs; no secrets/session values are copied into artifacts.
     throw new Error(`Round ${round}: ${error.message}; Gateway tail: ${gatewayLog.replaceAll(session, "[session]")}`, { cause: error });
+  }
+  } catch (error) {
+    roundError = error;
+    throw error;
   } finally {
     samplingFinished = true;
     const cleanupErrors = [];
     for (const [label, cleanup] of [
       ["Sampler completion", () => bounded(sampling, "Sampler completion", 15_000)],
-      ["Sampler close", () => sampler?.close()],
+      ["Sampler close", () => bounded(sampler?.close(), "Sampler close")],
       ["Browser close", () => bounded(browser?.close(), "Browser close")],
       ["Browser server close", () => bounded(server?.close(), "Browser server close")],
-      ["Gateway stop", () => stop(gateway)],
+      ["Gateway stop", () => bounded(stop(gateway), "Gateway stop", 15_000)],
     ]) {
       try { await cleanup(); }
       catch (error) {
@@ -280,7 +285,8 @@ async function runRound(round) {
     } catch (error) {
       process.stderr.write(`Isolated fixture cleanup failed (${error.code}); retained ${absolute}\n`);
     }
-    if (cleanupErrors.length) throw new AggregateError(cleanupErrors, "Benchmark cleanup failed");
+    if (cleanupErrors.length) throw new AggregateError(
+      [...(roundError ? [roundError] : []), ...cleanupErrors], "Benchmark cleanup failed");
   }
 }
 
