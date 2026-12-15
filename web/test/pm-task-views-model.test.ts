@@ -35,13 +35,13 @@ test('revocation removes dataset and selection; duplicate source identities fail
   assert.equal(taskDataset([project('a', [item(), item()])]).length, 0);
   assert.equal(reconcileSelection(selected, taskDataset([])).size, 0);
 });
-test('calendar deadlines reject normalized invalid dates and expire at local day end', () => {
+test('calendar deadlines reject normalized invalid dates and expire at the default UTC day end', () => {
   const rows = taskDataset([project('a', [{ ...item(), dueDate: '2026-02-31' },
     { ...item(1), dueDate: '2026-02-28' }])]);
-  const now = new Date(2026, 1, 28, 12).getTime();
+  const now = Date.parse('2026-02-28T12:00:00Z');
   assert.equal(filterTasks(rows, { ...emptyFilter(), due: 'dated' }, now).length, 1);
   assert.equal(filterTasks(rows, { ...emptyFilter(), due: 'overdue' }, now).length, 0);
-  assert.equal(filterTasks(rows, { ...emptyFilter(), due: 'overdue' }, new Date(2026, 2, 1).getTime()).length, 1);
+  assert.equal(filterTasks(rows, { ...emptyFilter(), due: 'overdue' }, Date.parse('2026-03-01T00:00:00Z')).length, 1);
 });
 test('saved views preserve filters and ordered columns, isolate users and reject malformed preferences', () => {
   const view = defaultTaskView();
