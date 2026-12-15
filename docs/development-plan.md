@@ -188,7 +188,7 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 - [x] 首次创建管理员后幂等建立或引导配置唯一的 Local Host；重启不得重复创建，失败时提供可恢复入口。
 - [x] 新建首个 Codex 会话前检查 Host 上 Codex CLI 的路径、版本与登录/运行就绪状态；仅在 CLI 明确缺失时阻止创建并说明安装/配置路径，未知、未登录或探测失败显示警告并允许尝试，不展示误导性的“可用”状态。
 - [x] 新用户隔离验收覆盖（浏览器级即时帧，证据 `artifacts/wp15b-firstuse-browser-20261201/`）：创建管理员 → 配置/发现 Local Host → 检查 CLI readiness → 选择已验证 Workspace → 创建会话；缺少 CLI 和未登录两种路径均可诊断，修复后能重新检查。
-- [x] 首个会话的首条消息与刷新恢复（2026-12-01，隔离 loopback synthetic turn）：Edge 发送 `Synthetic first message`，loopback 收到恰好 1 次 `POST /v1/responses`，即时帧显示用户消息与 `Synthetic loopback reply.`；重载后 rail 索引 1 条 `Synthetic first message`，点击重开可见回复。证据 `artifacts/wp15b-firstuse-turn-20261201/evidence.json`。未捕获 Running 帧，未验证外部真实模型；重开额外出现 AGENTS/environment 上下文块（无对应 assistant 文本，另 agent 正在定位），不得据此宣称模型可用或正式桌面验收。
+- [x] 首个会话的首条消息与刷新恢复（2026-12-01，隔离 loopback synthetic turn）：Edge 发送 `Synthetic first message`，loopback 收到恰好 1 次 `POST /v1/responses`，即时帧显示用户消息与 `Synthetic loopback reply.`；重载后 rail 索引 1 条 `Synthetic first message`，点击重开可见回复。证据 `artifacts/wp15b-firstuse-turn-20261201/evidence.json`。未捕获 Running 帧，未验证外部真实模型；当时的 AGENTS/environment 额外投影已由结构化 `chatProjection` 过滤修复，不得据此宣称模型可用或正式桌面验收。
 - [x] Tauri 首启**测试变体**实测（2026-12-01，T1）：临时 `--config` 只覆盖独立 identifier、绝对 `appDirectoriesOverride` 和隐藏窗口标题，`--no-bundle` 构建；真实 Tauri 窗口/WebView2/Gateway/托盘/全局快捷键均在隔离根下启动。证据 `artifacts/windows-0.1.15-tauri-first-launch-t1-20261201/TEST-INFO.txt`。该变体不是用户安装版本。
 - [x] 把 T1 手工步骤固化为仓库内验收脚本 `scripts/tauri-lifecycle-acceptance.mjs`：
   强制显式隔离 identifier、绝对 app root、非 8060 端口；检查变体元数据、Gateway
@@ -294,9 +294,10 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
   即时帧显示用户消息、`Synthetic loopback reply.` 与 Idle → 重载后 rail 索引 1 条
   `Synthetic first message` → 点击重开可见回复；`pageErrors=[]`。
 - 边界：合成 turn 完成过快，未捕获 Running 帧；`externalModel=false`，未验证外部
-  模型、真实网络或真实凭据；重开后额外渲染大段 AGENTS/environment 上下文为
-  assistant 块，rollout 无对应 assistant 文本，疑似 transcript 投影 bug，另 agent
-  正在定位；不代替正式 MSI/Tauri 桌面首启、安装/升级/卸载验收。
+  模型、真实网络或真实凭据。历史上重开后额外渲染的 AGENTS/environment 上下文已
+  在 2026-12-16 由结构化 `chatProjection` provenance 过滤修复；回归覆盖
+  `server/test/chat-projection.test.ts`。不代替正式 MSI/Tauri 桌面首启、
+  安装/升级/卸载验收。
 
 ## WP1.6 · Windows Quick Compose
 
