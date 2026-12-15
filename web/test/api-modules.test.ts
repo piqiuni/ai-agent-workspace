@@ -195,7 +195,7 @@ const EXPECTED_METHODS = [
   'gitWorktreeSettings', 'updateGitWorktreeSettings', 'gitWorktrees', 'gitRemoveWorktree', 'gitPruneWorktrees',
   'delegations', 'delegationReviews', 'delegationReviewController',
   'advanceDelegationReviewController', 'cancelDelegationReviewController',
-  'aggregateDelegationReviewController', 'createDelegation', 'delegation', 'delegationExecution',
+  'aggregateDelegationReviewController', 'createDelegation', 'createDelegationBatch', 'delegation', 'delegationExecution',
   'delegationApplyPreflight',
   'delegationRuntime', 'cancelDelegationRuntime', 'delegationQueue', 'delegationSchedule',
   'prepareDelegationScheduleIntents', 'confirmDelegationScheduleIntents',

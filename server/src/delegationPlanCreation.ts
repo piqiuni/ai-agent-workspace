@@ -62,6 +62,8 @@ export interface DelegationPlanCreationInput {
   sourceAgentId: string;
   sourceHostId?: string | null;
   sourceSessionId?: string | null;
+  /** Internal batch creation only; browser and CLI cannot choose plan IDs. */
+  delegationId?: string;
   body: Record<string, unknown>;
 }
 
@@ -112,6 +114,20 @@ function fail(status: number, code: string, message: string, details?: Record<st
 export function createDelegationPlan(input: DelegationPlanCreationInput): DelegationRow {
   const userId = input.userId;
   const body = input.body;
+  const forcedId =
+    input.delegationId === undefined ? null : optionalId(input.delegationId, 100);
+  if (
+    input.delegationId !== undefined &&
+    (!forcedId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        forcedId,
+      ))
+  ) {
+    fail(400, "validation_failed", "delegationId must be a UUID");
+  }
+  if (forcedId && listDelegations(userId).some((plan) => plan.id === forcedId)) {
+    fail(409, "conflict", "delegation ID already exists");
+  }
 
   const sourceAgentId = optionalId(input.sourceAgentId, 100);
   if (!sourceAgentId) {
@@ -250,7 +266,7 @@ export function createDelegationPlan(input: DelegationPlanCreationInput): Delega
     requestedDependencies.push(dependencyId);
   }
 
-  const delegationId = crypto.randomUUID();
+  const delegationId = forcedId ?? crypto.randomUUID();
   const dependencyValidation = validateDelegationDependencies(
     delegationId,
     requestedDependencies,

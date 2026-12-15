@@ -1,6 +1,8 @@
 import type {
   AdvanceDelegationReviewControllerInput,
   AggregateDelegationReviewControllerInput,
+  DelegationBatchCreateInput,
+  DelegationBatchResponse,
   CreateDelegationInput,
   DelegationApplyPreflightResponse,
   DelegationDispatchIntentResponse,
@@ -73,6 +75,17 @@ export const delegationsApi = {
 
   async createDelegation(input: CreateDelegationInput): Promise<DelegationResponse> {
     return request<DelegationResponse>('/delegations', jsonBody(input));
+  },
+
+  async createDelegationBatch(
+    input: DelegationBatchCreateInput,
+    operationId?: string,
+  ): Promise<DelegationBatchResponse> {
+    const init = jsonBody(input);
+    if (operationId) {
+      init.headers = { ...(init.headers as Record<string, string>), 'Idempotency-Key': operationId };
+    }
+    return request<DelegationBatchResponse>('/delegations/batch', init);
   },
 
   async delegation(id: string): Promise<DelegationResponse> {

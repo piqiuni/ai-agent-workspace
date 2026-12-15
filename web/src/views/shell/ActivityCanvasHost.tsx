@@ -87,6 +87,7 @@ export function ActivityCanvasHost({
         }
         render={(OrchestrateView) => (
           <OrchestrateView
+            userId={user.id}
             hosts={hosts}
             onOpenSession={onOpenSession}
             onOpenTasks={() => dialogs.setTasksOpen(true)}

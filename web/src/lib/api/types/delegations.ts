@@ -28,6 +28,14 @@ import type {
   RoundPlanDispatchSkipped,
   RoundPlanDispatchSuccess,
 } from '../../../../../server/src/delegation/roundControllerContract.js';
+import type {
+  DelegationBatchCreateInput,
+  DelegationBatchPlanReceipt,
+  DelegationBatchResponse,
+  DelegationBatchReviewReceipt,
+  DelegationBatchStepInput,
+  DelegationBatchStepReceipt,
+} from '../../../../../server/src/delegationBatchContract.js';
 
 export type {
   DelegationRoundAggregation,
@@ -41,6 +49,12 @@ export type {
   DelegationRoundReinjectionStatus,
   RoundPlanDispatchSkipped,
   RoundPlanDispatchSuccess,
+  DelegationBatchCreateInput,
+  DelegationBatchPlanReceipt,
+  DelegationBatchResponse,
+  DelegationBatchReviewReceipt,
+  DelegationBatchStepInput,
+  DelegationBatchStepReceipt,
 };
 
 export interface DelegationPlanRecord extends DelegationPlan {
