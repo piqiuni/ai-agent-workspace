@@ -59,7 +59,11 @@ function Fixture() {
       <option value="valid">Valid</option><option value="missing">Missing</option><option value="mismatch">Mismatch</option>
     </select>
     <output data-testid="opened-source">{opened}</output>
-    <PmConsoleLayer userId="fixture-user" logicalProjects={projects} workspaces={[]} />
+    <PmConsoleLayer userId="fixture-user" logicalProjects={projects} workspaces={[]}
+      onOpenChatSource={source => {
+        setOpened(`${source.hostId}/${source.provider}/${source.sessionId}/${source.turnId}/${source.itemId}`);
+        openSource(source);
+      }} />
   </main>;
 }
 function NavigationFixture() {

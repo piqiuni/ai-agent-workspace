@@ -62,6 +62,30 @@ export const dialogs = {
   'dialog.approval.title': 'Approval inbox',
   'dialog.approval.close': 'Close approval inbox',
   'dialog.approval.refresh': 'Refresh approvals',
+  'dialog.approval.purpose':
+    'Pending requests and attention across Hosts. This is not a message inbox or task queue; opening a row navigates to its session.',
+  'dialog.approval.filterLabel': 'Filter approval inbox',
+  'dialog.approval.filterBoundary':
+    'Filtering only changes this view. Decisions are still made in the originating session.',
+  'dialog.approval.errorBoundary':
+    'No approvals or sessions were changed. Refresh to try again.',
+  'dialog.approval.filter.all': 'All',
+  'dialog.approval.filter.approvals': 'Approvals',
+  'dialog.approval.filter.activity': 'Running & completed',
+  'dialog.approval.filter.failures': 'Failures',
+  'dialog.approval.filter.delegations': 'Delegations',
+  'dialog.approval.activityPurpose':
+    'Recent running and completed turns, not a backlog. Opening a row only navigates.',
+  'dialog.approval.hostFailuresPurpose':
+    'Connection failures and recoveries belong to Host health, not task or message state.',
+  'dialog.approval.sessionFailuresPurpose':
+    'Turns that failed for this Host. Opening a row does not retry the turn.',
+  'dialog.approval.delegationPurpose':
+    'Delegation results waiting for human review. Review never merges or applies changes automatically.',
+  'dialog.approval.otherPendingPurpose':
+    'Other pending Provider requests. Opening a row shows its session; this inbox never answers it.',
+  'dialog.approval.hostProblemsPurpose':
+    'Unreachable Hosts are unknown, not empty. Their requests cannot be confirmed from this view.',
   'dialog.approval.unavailable': 'Unavailable',
   'dialog.approval.checkingHosts': 'Checking hosts',
   'dialog.approval.otherPending': 'Other pending requests',
@@ -114,20 +138,28 @@ export const dialogs = {
   'dialog.approval.error.pending': 'Could not read pending approvals',
   'dialog.approval.error.check': 'Could not check pending approvals',
   'dialog.approval.scanUnobserved': 'Host connection is not observed; approval status is unknown.',
-  'dialog.approval.emptyUnavailable': 'Approval status is unavailable',
-  'dialog.approval.emptyChecking': 'Checking hosts',
-  'dialog.approval.emptyNoHosts': 'No enabled Hosts to check',
-  'dialog.approval.emptyNoSupported': 'No supported approvals to list',
-  'dialog.approval.emptyNoAvailable': 'No approvals found on available Hosts',
-  'dialog.approval.emptyNone': 'No pending approvals',
-  'dialog.approval.hostProblemOffline': 'Host is offline; approval status is unknown.',
+  'dialog.approval.emptyUnavailable':
+    'Approval status is unavailable. No requests were changed; refresh to try again.',
+  'dialog.approval.emptyChecking':
+    'Checking Hosts for pending requests. This is not a message list.',
+  'dialog.approval.emptyNoHosts':
+    'No enabled Hosts to check for pending requests. This view cannot show messages or tasks.',
+  'dialog.approval.emptyNoSupported':
+    'Pending requests exist, but none are supported approvals. Open the session to respond.',
+  'dialog.approval.emptyNoAvailable':
+    'No pending approvals on available Hosts. Unreachable Hosts remain unknown, not empty.',
+  'dialog.approval.emptyNone':
+    'No pending approvals. This list only contains requests that need attention, not message history.',
+  'dialog.approval.hostProblemOffline':
+    'Host is offline; approval status is unknown, not empty.',
   'dialog.approval.hostProblemAuthRequired':
-    'Host requires authentication; approval status is unknown.',
+    'Host requires authentication; approval status is unknown, not empty.',
   'dialog.approval.hostProblemHostKey':
-    'SSH host key verification failed; update known_hosts, then reconnect. Approval status is unknown.',
-  'dialog.approval.hostProblemDisabled': 'Host is disabled; approval status is unknown.',
+    'SSH host key verification failed; update known_hosts, then reconnect. Approval status is unknown, not empty.',
+  'dialog.approval.hostProblemDisabled':
+    'Host is disabled; approval status is unknown, not empty.',
   'dialog.approval.hostProblemUnobserved':
-    'Host has not been observed online; approval status is unknown.',
+    'Host has not been observed online; approval status is unknown, not empty.',
   'dialog.approval.sessionFallbackTitle': 'Session {id}',
   'dialog.approval.history.unavailable': 'Host history is unavailable',
   'dialog.approval.history.checking': 'Checking Host history',

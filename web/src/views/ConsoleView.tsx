@@ -752,6 +752,7 @@ export function ConsoleView({
     openAgent: workspaceTabs.openAgent,
     onTaskWorkspaceCreated: (tw: TaskWorkspace) => { taskWs.upsertLocal(tw); workspaceMode.selectTaskWorkspace(tw); },
     onSignedOut,
+    onOpenChatSource: openChatSource,
   };
 
   return (

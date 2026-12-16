@@ -182,6 +182,7 @@ async function verifyInbox(
 
     const dialog = page.getByRole("dialog", { name: "Approval inbox" });
     await dialog.waitFor();
+    await dialog.getByText(/not a message inbox or task queue/i).waitFor();
     const activitySection = dialog
       .locator(".approval-inbox-section")
       .filter({ hasText: "Turn activity" });
@@ -205,7 +206,7 @@ async function verifyInbox(
       2,
       "expected both activity rows to route into the existing session",
     );
-    await dialog.getByText(/approval status is unknown\./).first().waitFor();
+    await dialog.getByText(/approval status is unknown/i).first().waitFor();
     assert.equal(await dialog.getByText("No pending approvals", { exact: true }).count(), 0);
     await dialog.getByRole("button", { name: "Close approval inbox" }).click();
     await dialog.waitFor({ state: "detached" });
@@ -314,7 +315,11 @@ async function verifyInbox(
     });
 
     await page.reload();
-    await page.locator(".workbench-empty").waitFor();
+    await page.locator(".workbench-empty").waitFor().catch(async (error) => {
+      console.error(await page.locator("body").innerText());
+      await page.screenshot({ path: path.resolve(".artifacts/approval-inbox-reload-failure.png"), fullPage: true });
+      throw error;
+    });
     await openInbox();
     await dialog.waitFor();
     const rows = dialog.locator(".approval-inbox-actionable .approval-inbox-row");
@@ -324,6 +329,17 @@ async function verifyInbox(
     const otherRow = rows.filter({ hasText: "item/tool/requestUserInput" });
     assert.equal(await approvalRow.count(), 1);
     assert.equal(await otherRow.count(), 1);
+    await dialog.locator('[data-approval-filter="approvals"]').click();
+    assert.equal(await approvalRow.count(), 1);
+    assert.equal(
+      await dialog.locator(".approval-inbox-section").count(),
+      0,
+      "approval filter should not render unrelated attention sections",
+    );
+    await dialog.locator('[data-approval-filter="failures"]').click();
+    assert.equal(await approvalRow.count(), 0);
+    await dialog.locator('[data-approval-filter="all"]').click();
+    await approvalRow.waitFor();
     assert.match(await approvalRow.textContent(), /Command/);
     assert.match(await approvalRow.textContent(), /Codex fixture/);
     assert.match(await otherRow.textContent(), /Input/);

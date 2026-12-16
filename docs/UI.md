@@ -357,3 +357,19 @@ route; it contains no task records and does not establish another navigation
 store. Browser coverage includes 390/900/1440 widths, English/Chinese, both
 themes, return scroll, keyboard activation, offline state, artifact read failure
 and empty-project creation. Native Tauri and real remote hosts are not exercised.
+
+## Collection and attention semantics (#365)
+
+The transcript action is `Collect as task` / `收集为任务`, not a generic
+"collect" or Agent upload. The modal states its purpose inline, shows the target
+project and destination before saving, and retains the exact Host / Provider /
+session / turn / item source. After a successful save it shows the new task
+reference, an explicit Open task action, View source when the caller can route
+the session, and a Done action; the save does not execute the task.
+
+The Approval inbox states that it contains pending requests and attention across
+Hosts, not chat messages or a task queue. Its type filter covers approvals,
+running/completed turns, failures and delegation results. Filtering changes only
+the current projection; decisions remain in the originating session. Empty and
+unreachable states distinguish "unknown" from "nothing pending", and refresh
+failure explains that no request or session was modified.

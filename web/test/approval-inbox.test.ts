@@ -362,18 +362,24 @@ test("localized approval helpers cover empty states, scan failures and Host warn
     [{ host: host({ name: "Remote lab", status: "offline" }), requests: [] }],
     tZh,
   );
-  assert.equal(inbox.problems[0]?.message, "Host 离线；审批状态未知。");
-  assert.equal(approvalInboxEmptyMessage(inbox, false, tZh), "审批状态不可用");
+  assert.equal(inbox.problems[0]?.message, "Host 离线；审批状态未知，不能视为没有请求。");
+  assert.equal(approvalInboxEmptyMessage(inbox, false, tZh), "审批状态不可用；没有改动请求，请刷新后重试。");
   assert.equal(
     approvalInboxEmptyMessage(
       { items: [], problems: [], scannedHosts: 0, otherRequests: 0 },
       false,
       tEn,
     ),
-    "No enabled Hosts to check",
+    "No enabled Hosts to check for pending requests. This view cannot show messages or tasks.",
   );
-  assert.equal(approvalInboxEmptyMessage(null, true, tZh), "审批状态不可用");
-  assert.equal(approvalInboxEmptyMessage(null, false, tZh), "正在检查 Host");
+  assert.equal(
+    approvalInboxEmptyMessage(null, true, tZh),
+    "审批状态不可用；没有改动请求，请刷新后重试。",
+  );
+  assert.equal(
+    approvalInboxEmptyMessage(null, false, tZh),
+    "正在检查各 Host 的待处理请求；这里不是消息列表。",
+  );
 });
 
 test("turn activity keeps the exact running count while bounding visible rows", () => {

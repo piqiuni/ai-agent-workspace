@@ -10,6 +10,7 @@ import type {
 import type { AttentionSnapshot } from '../../lib/desktop';
 import { ConsoleDialogs } from './ConsoleDialogs';
 import { PmConsoleLayer } from './PmConsoleLayer';
+import type { ChatSource } from '../plan/chatIntake';
 import type { ConsoleDialogsController } from './useConsoleDialogs';
 import type { ConsoleSelection } from './useConsoleSelection';
 
@@ -36,6 +37,7 @@ export function ConsoleDialogsHost({
   openAgent,
   onTaskWorkspaceCreated,
   onSignedOut,
+  onOpenChatSource,
 }: {
   dialogs: ConsoleDialogsController;
   selection: ConsoleSelection;
@@ -59,6 +61,7 @@ export function ConsoleDialogsHost({
   openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
   onSignedOut: () => void;
+  onOpenChatSource?: (source: ChatSource) => void;
 }) {
   return (
     <>
@@ -67,6 +70,7 @@ export function ConsoleDialogsHost({
         logicalProjects={logicalProjects}
         workspaces={workspaces}
         onTaskWorkspaceCreated={onTaskWorkspaceCreated}
+        onOpenChatSource={onOpenChatSource}
       />
       {dialogs.modalOpen ? (
         <ConsoleDialogs
