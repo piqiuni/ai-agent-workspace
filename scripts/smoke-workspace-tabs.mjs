@@ -231,7 +231,7 @@ try {
   await page.locator(".workbench-empty").waitFor();
   assert.equal(await rail.locator(".rail-mode-tabs").count(), 0, "RailModeTabs removed");
   assert.equal(await page.locator(".workspace-header").evaluate((el) => el.getBoundingClientRect().height), 40);
-  assert.equal(await page.locator(".workspace-tabs").evaluate((el) => el.getBoundingClientRect().height), 36);
+  assert.equal(await page.locator(".workspace-tabs").evaluate((el) => el.getBoundingClientRect().height), 40);
   await snapshot(page, "guide-1440");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(
