@@ -268,6 +268,7 @@ test('#2 AgySwarmPanel syncs overview counts strictly from snapshot.members and 
       hostId: 'local',
       conversationId: 'conv-1',
       initialSnapshot: staleSummarySnapshot,
+      sessionStatus: 'running',
       onClose: () => {},
     }),
   );

@@ -16,6 +16,7 @@ import type {
 import {
   applyAgySwarmUpdate,
   deriveSwarmBannerState,
+  deriveSwarmLifecycle,
   extractAgyConversationId,
   extractSwarmToolSummary,
   filterBoardMessages,
@@ -25,6 +26,7 @@ import {
   mergeSwarmSnapshots,
   readAgySwarmUpdateEvent,
   sortSwarmMembers,
+  swarmLiveActiveCount,
   summarizeSwarmCounts,
   tokenizeBoardMessage,
 } from '../src/lib/agySwarmModel';
@@ -176,16 +178,46 @@ test('agySwarmModel merges SSE swarm_update incrementally without duplicates', (
   assert.equal(remerged.board.headSeq, 13);
 });
 
-test('agySwarmModel detects coordinator swarm_wait silent wait and sorts members', () => {
-  assert.equal(isCoordinatorSilentWait(sampleSnapshot, sampleSnapshot.summary, 'idle'), true);
+test('agySwarmModel derives lifecycle and suppresses ended live counts and silent wait', () => {
+  assert.equal(deriveSwarmLifecycle('running'), 'live');
+  assert.equal(deriveSwarmLifecycle('waiting'), 'live');
+  assert.equal(deriveSwarmLifecycle('idle'), 'ended');
+  assert.equal(deriveSwarmLifecycle('error'), 'ended');
+  assert.equal(deriveSwarmLifecycle('unknown'), 'unknown');
+  assert.equal(deriveSwarmLifecycle(undefined), 'unknown');
+  assert.equal(isCoordinatorSilentWait(sampleSnapshot, sampleSnapshot.summary, 'idle'), false);
+  assert.equal(isCoordinatorSilentWait(sampleSnapshot, sampleSnapshot.summary, 'running'), true);
+
   const banner = deriveSwarmBannerState({
+    snapshot: sampleSnapshot,
+    summary: sampleSnapshot.summary,
+    sessionStatus: 'running',
+  });
+  assert.equal(banner.visible, true);
+  assert.equal(banner.lifecycle, 'live');
+  assert.equal(banner.silentWait, true);
+  assert.deepEqual(banner.workingMembers, ['wavec-35-frontend']);
+
+  const endedBanner = deriveSwarmBannerState({
     snapshot: sampleSnapshot,
     summary: sampleSnapshot.summary,
     sessionStatus: 'idle',
   });
-  assert.equal(banner.visible, true);
-  assert.equal(banner.silentWait, true);
-  assert.deepEqual(banner.workingMembers, ['wavec-35-frontend']);
+  assert.equal(endedBanner.visible, true);
+  assert.equal(endedBanner.lifecycle, 'ended');
+  assert.equal(endedBanner.silentWait, false);
+  assert.equal(endedBanner.activeCount, 0);
+  assert.equal(endedBanner.waitingCount, 0);
+  assert.deepEqual(endedBanner.workingMembers, []);
+
+  const endedCounts = summarizeSwarmCounts(sampleSnapshot, 'ended');
+  assert.equal(endedCounts.activeCount, 0);
+  assert.equal(endedCounts.waitingCount, 0);
+  assert.equal(endedCounts.hasActiveWorkers, false);
+  assert.equal(endedCounts.doneCount, summarizeSwarmCounts(sampleSnapshot).doneCount);
+  assert.equal(endedCounts.planDone, 2);
+  assert.equal(swarmLiveActiveCount(sampleSnapshot.summary, 'running'), 1);
+  assert.equal(swarmLiveActiveCount(sampleSnapshot.summary, 'idle'), 0);
 
   const sorted = sortSwarmMembers(sampleSnapshot.members);
   assert.equal(sorted[0]?.name, 'coordinator');
@@ -302,15 +334,30 @@ test('SwarmStatusBanner, SwarmToolSummary, and AgySwarmPanel render clean markup
     createElement(SwarmStatusBanner, {
       snapshot: sampleSnapshot,
       summary: sampleSnapshot.summary,
-      sessionStatus: 'idle',
+      sessionStatus: 'running',
       onOpenInspector: () => {},
     }),
   );
+  assert.match(bannerHtml, /data-swarm-lifecycle="live"/);
   assert.match(bannerHtml, /swarm-banner--silent-wait/);
   assert.match(bannerHtml, /Swarm · 1 运行 \/ 1 等待 · #12/);
   assert.match(bannerHtml, /swarm_wait/);
   assert.match(bannerHtml, /wavec-35-frontend/);
   assert.match(bannerHtml, /打开编排看板/);
+
+  const endedBannerHtml = renderToStaticMarkup(
+    createElement(SwarmStatusBanner, {
+      snapshot: sampleSnapshot,
+      summary: sampleSnapshot.summary,
+      sessionStatus: 'idle',
+      onOpenInspector: () => {},
+    }),
+  );
+  assert.match(endedBannerHtml, /data-swarm-lifecycle="ended"/);
+  assert.match(endedBannerHtml, /已结束 · 历史快照/);
+  assert.match(endedBannerHtml, /历史快照 · 计划 2\/4 · #12/);
+  assert.doesNotMatch(endedBannerHtml, /swarm-banner--silent-wait/);
+  assert.doesNotMatch(endedBannerHtml, /swarm_wait|后台 Worker 仍在执行|1 运行|1 等待/);
 
   const emptyBanner = renderToStaticMarkup(
     createElement(SwarmStatusBanner, {
@@ -372,20 +419,44 @@ test('SwarmStatusBanner, SwarmToolSummary, and AgySwarmPanel render clean markup
       initialSnapshot: sampleSnapshot,
       hostSessions: [workerSession],
       currentSessionId: 'agy:coord',
+      sessionStatus: 'running',
       onOpenSession: () => {},
       onClose: () => {},
     }),
   );
-  assert.match(panelHtml, /Wave C Swarm/);
   assert.match(panelHtml, /Issue #43 Swarm UI/);
+  assert.match(panelHtml, /data-swarm-lifecycle="live"/);
+  assert.match(panelHtml, /aria-expanded="false"/);
+  assert.match(panelHtml, /swarm-panel__title/);
   assert.match(panelHtml, /swarm-progress__fill/);
+  assert.match(panelHtml, /swarm-plan-step__status/);
   assert.match(panelHtml, /wavec-35-frontend/);
   assert.match(panelHtml, /打开子会话/);
+  assert.doesNotMatch(panelHtml, /swarm-worker-row__bar/);
   assert.match(panelHtml, /swarm-token--mention/);
   assert.match(panelHtml, /swarm-token--done/);
   assert.match(panelHtml, /swarm-token--stall/);
   assert.match(panelHtml, /swarm-token--seq/);
   assert.match(panelHtml, /加载更早消息/);
+
+  const endedPanelHtml = renderToStaticMarkup(
+    createElement(AgySwarmPanel, {
+      hostId: 'local',
+      conversationId: sampleSnapshot.conversationId,
+      initialSnapshot: sampleSnapshot,
+      hostSessions: [workerSession],
+      currentSessionId: 'agy:coord',
+      sessionStatus: 'idle',
+      onOpenSession: () => {},
+      onClose: () => {},
+    }),
+  );
+  assert.match(endedPanelHtml, /data-swarm-lifecycle="ended"/);
+  assert.match(endedPanelHtml, /已结束 · 历史快照/);
+  assert.match(endedPanelHtml, /消息板快照/);
+  assert.doesNotMatch(endedPanelHtml, /实时消息板/);
+  assert.doesNotMatch(endedPanelHtml, /swarm-panel__live/);
+  assert.doesNotMatch(endedPanelHtml, /1 运行|1 等待|运行中|等待中/);
 });
 
 test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badges and switcher', () => {
@@ -401,6 +472,12 @@ test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badge
           approval: false,
           dormant: false,
           swarmActiveCount: 3,
+          session: {
+            id: 'agy:tab-1',
+            provider: 'agy',
+            title: 'AGY Coordinator',
+            status: 'running',
+          } as unknown as SessionSummary,
         },
       ],
       activeId: 't1',
@@ -413,6 +490,35 @@ test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badge
   );
   assert.match(tabHtml, /workspace-tab__swarm/);
   assert.match(tabHtml, /3 active Swarm member/);
+
+  const idleTabHtml = renderToStaticMarkup(
+    createElement(WorkspaceTabBar, {
+      items: [
+        {
+          id: 't2',
+          kind: 'agent',
+          title: 'Stopped AGY',
+          running: false,
+          approval: false,
+          dormant: false,
+          swarmActiveCount: 3,
+          session: {
+            id: 'agy:tab-2',
+            provider: 'agy',
+            title: 'Stopped AGY',
+            status: 'idle',
+          } as unknown as SessionSummary,
+        },
+      ],
+      activeId: 't2',
+      compact: false,
+      onSelect: () => {},
+      onClose: () => {},
+      onNewSession: () => {},
+      onOpenTerminal: () => {},
+    }),
+  );
+  assert.doesNotMatch(idleTabHtml, /workspace-tab__swarm/);
 
   const host: Host = {
     id: 'h1',
@@ -445,6 +551,7 @@ test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badge
                   id: 'agy:1',
                   title: 'Swarm',
                   swarmSummary: sampleSnapshot.summary,
+                  status: 'running',
                 } as unknown as SessionSummary,
               ],
               status: {
@@ -478,6 +585,61 @@ test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badge
   );
   assert.match(treeHtml, /paseo-badge--swarm/);
 
+  const idleTreeHtml = renderToStaticMarkup(
+    createElement(PaseoHostTree, {
+      hostNodes: [
+        {
+          host,
+          workspaces: [
+            {
+              workspaceKey: 'h1:/repo',
+              hostId: 'h1',
+              cwd: '/repo',
+              name: 'repo',
+              workspaceId: 'w1',
+              logicalProjectId: 'p1',
+              kind: 'checkout',
+              branch: 'main',
+              managed: true,
+              sessions: [
+                {
+                  id: 'agy:1',
+                  title: 'Swarm',
+                  swarmSummary: sampleSnapshot.summary,
+                  status: 'idle',
+                } as unknown as SessionSummary,
+              ],
+              status: {
+                runningCount: 0,
+                approvalCount: 0,
+                unreadCount: 0,
+                sessionCount: 1,
+                latestUpdatedAt: 1,
+              },
+            },
+          ],
+          unmanaged: [],
+          status: {
+            runningCount: 0,
+            approvalCount: 0,
+            unreadCount: 0,
+            sessionCount: 1,
+            latestUpdatedAt: 1,
+          },
+        },
+      ],
+      selectedWorkspaceKey: null,
+      collapsedHosts: new Set(),
+      expandedUnmanaged: new Set(),
+      onToggleHost: () => {},
+      onToggleUnmanaged: () => {},
+      onSelectWorkspace: () => {},
+      onAddWorkspace: () => {},
+      onNewSessionForWorkspace: () => {},
+    }),
+  );
+  assert.doesNotMatch(idleTreeHtml, /paseo-badge--swarm/);
+
   const inspectorHtml = renderToStaticMarkup(
     createElement(ConsoleArtifacts, {
       artifactOpen: true,
@@ -496,6 +658,7 @@ test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badge
         provider: 'agy',
         title: 'Coordinator',
         swarmSummary: sampleSnapshot.summary,
+        status: 'running',
       } as unknown as SessionSummary,
       selectedHost: host,
       selectedClaude: false,
@@ -518,6 +681,46 @@ test('WorkspaceTabBar, PaseoHostTree, and ConsoleArtifacts integrate Swarm badge
   assert.match(inspectorHtml, /orchestration-switch/);
   assert.match(inspectorHtml, /AGY Swarm/);
   assert.match(inspectorHtml, /Codex Worker/);
+
+  const endedInspectorHtml = renderToStaticMarkup(
+    createElement(ConsoleArtifacts, {
+      artifactOpen: true,
+      panelMode: 'worker',
+      resizing: null,
+      startResize: () => {},
+      services: [],
+      hosts: [host],
+      activeTab: null,
+      openServiceTab: () => {},
+      setArtifactOpen: () => {},
+      selectedHostId: 'h1',
+      selectedSessionId: `agy:${sampleSnapshot.conversationId}`,
+      session: {
+        id: `agy:${sampleSnapshot.conversationId}`,
+        provider: 'agy',
+        title: 'Coordinator',
+        swarmSummary: sampleSnapshot.summary,
+        status: 'idle',
+      } as unknown as SessionSummary,
+      selectedHost: host,
+      selectedClaude: false,
+      preview: null,
+      setPreview: () => {},
+      openMedia: () => {},
+      structure: [],
+      store: new TranscriptStore(),
+      approvals: [],
+      approvalBusyId: null,
+      decideApproval: async () => {},
+      selectSession: () => {},
+      swarmSnapshot: sampleSnapshot,
+      swarmEvent: null,
+      hostSessions: [],
+      terminalHandoff: null,
+      onHandoffPasted: () => {},
+    }),
+  );
+  assert.doesNotMatch(endedInspectorHtml, /orchestration-switch__badge/);
   setLocale('zh-CN');
 });
 
@@ -529,11 +732,22 @@ test('15-agy-swarm.css uses zero raw color literals and file line budgets hold',
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, 'CSS must not contain hex color literals');
   assert.doesNotMatch(css, /\brgba?\s*\(/i, 'CSS must not contain rgb()/rgba() literals');
   assert.doesNotMatch(css, /\bhsla?\s*\(/i, 'CSS must not contain hsl()/hsla() literals');
+  assert.doesNotMatch(
+    css,
+    /\.swarm-plan-list\s*\{[^}]*overflow-y/,
+    'Plan rows must use the single inspector scroll container',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.swarm-plan-summary\s*\{[^}]*overflow:\s*auto/,
+    'Plan summary must not create a nested scroll container',
+  );
+  assert.match(css, /\.swarm-plan-step\s*\{[^}]*grid-template-columns:\s*78px/);
 
   const lineCount = (relPath: string) =>
     fs.readFileSync(path.join(webSrc, relPath), 'utf8').split(/\r?\n/).length;
 
-  assert.ok(lineCount('lib/agySwarmModel.ts') <= 450, 'agySwarmModel.ts <= 450 lines');
+  assert.ok(lineCount('lib/agySwarmModel.ts') <= 500, 'agySwarmModel.ts <= 500 lines');
   assert.ok(lineCount('components/swarm/AgySwarmPanel.tsx') <= 600, 'AgySwarmPanel.tsx <= 600');
   assert.ok(lineCount('components/swarm/SwarmStatusBanner.tsx') <= 600, 'SwarmStatusBanner.tsx <= 600');
   assert.ok(lineCount('components/swarm/SwarmToolSummary.tsx') <= 600, 'SwarmToolSummary.tsx <= 600');

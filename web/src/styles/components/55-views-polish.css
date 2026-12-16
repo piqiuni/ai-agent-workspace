@@ -175,6 +175,101 @@
   min-width: 0;
 }
 
+.swarm-panel .swarm-workers-list { gap: 4px; }
+
+.swarm-panel .swarm-worker-row {
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.swarm-panel .swarm-worker-row__main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swarm-panel .swarm-worker-row__toggle {
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-meta);
+}
+
+.swarm-panel .swarm-worker-row__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-panel .swarm-worker-row__role {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.swarm-panel .swarm-worker-row__role--coordinator {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.swarm-panel .swarm-worker-row__badge {
+  padding: 1px 6px;
+  font-size: 10px;
+}
+
+.swarm-panel .swarm-worker-row__badge--stopped {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.swarm-panel .swarm-worker-row__badge--unknown {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--faint);
+}
+
+.swarm-panel .swarm-worker-row__time { font-size: 10px; }
+
+.swarm-panel .swarm-worker-row__task {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-panel .swarm-worker-row__drill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent-text);
+}
+
+.swarm-panel .swarm-worker-row__drill:hover {
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
 .swarm-worker-row {
   display: flex;
   flex-direction: column;

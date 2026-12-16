@@ -9,6 +9,7 @@ import {
   Plus,
 } from 'lucide-react';
 import type { Host, SessionSummary } from '../../lib/api';
+import { swarmLiveActiveCount } from '../../lib/agySwarmModel';
 import { formatRelative } from '../../lib/format';
 import type { PaseoHostNode, PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { resolveSessionMark } from '../../lib/sessionStatus';
@@ -71,7 +72,7 @@ function WorkspaceBadges({
   const { t } = useT();
   const { runningCount, approvalCount, unreadCount, sessionCount } = node.status;
   const swarmActiveCount = node.sessions.reduce(
-    (sum, session) => sum + (session.swarmSummary?.activeCount ?? 0),
+    (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, session.status),
     0,
   );
   const showCount =
