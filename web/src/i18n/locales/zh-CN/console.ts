@@ -206,6 +206,7 @@ export const console = {
   'console.action.moreSessionActions': '更多会话操作',
   'console.action.forkDetails': '分支详情',
   'console.action.forkConversation': '分支会话',
+  'console.action.sideChat': '侧聊',
   'console.action.webServices': 'Web 服务',
   'console.action.showActivity': '显示活动',
   'console.action.hideActivity': '隐藏活动',

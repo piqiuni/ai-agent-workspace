@@ -546,18 +546,10 @@ export function ConsoleView({
       .sort((left, right) => (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0))
       .slice(0, 5);
   }, [visibleHosts, sessionsByHost]);
-  const handleForkCurrentSession = useCallback((_turnId?: string, options?: { contextOnly?: boolean }) => {
-    if (!selectedHostId || !session) return;
-    setForkDialog({
-      kind: 'create',
-      hostId: selectedHostId,
-      contextOnly: options?.contextOnly === true,
-      source: {
-        ...session, provider, hostId: selectedHostId,
-        nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
-      },
-    });
-  }, [provider, selectedAgyId, selectedHostId, selectedSessionId, session, setForkDialog]);
+  const handleForkCurrentSession = (_turnId?: string, options?: { contextOnly?: boolean }) =>
+    dialogs.openForkDialog({ source: session, provider, hostId: selectedHostId, nativeId: selectedAgyId ?? selectedSessionId, contextOnly: options?.contextOnly });
+  const handleOpenSideChat = () =>
+    dialogs.openSideChat({ source: session, provider, hostId: selectedHostId, nativeId: selectedAgyId ?? selectedSessionId });
   const consoleMainProps = {
     userId: user.id,
     activeTab, activeTabKind, currentService, services, onSwitchService: openServiceTab, hosts, visibleHosts,
@@ -681,6 +673,7 @@ export function ConsoleView({
             forkId={selectedForkOrigin?.id ?? null} showActivity={showActivity}
             onForkDetails={(forkId) => setForkDialog({ kind: 'details', forkId })}
             onForkConversation={handleForkCurrentSession}
+            onSideChat={handleOpenSideChat}
             onOpenServices={() => setServicesOpen(true)}
             onToggleActivity={() => setShowActivity((current) => !current)}
           />

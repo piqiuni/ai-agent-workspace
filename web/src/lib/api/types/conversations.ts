@@ -56,6 +56,47 @@ export interface ForkRequestInput {
   kind?: 'auto' | 'native' | 'context';
 }
 
+export type SideChatStorage = 'ephemeral' | 'persistent';
+export type SideChatStatus = 'creating' | 'ready' | 'failed' | 'closed';
+
+export interface ConversationSideChatRecord {
+  id: string;
+  parentConversationId: string;
+  childConversationId: string | null;
+  providerId: ProviderId;
+  hostId: string;
+  workspaceId: string | null;
+  forkKind: 'native' | 'context';
+  storage: SideChatStorage;
+  requestedStorage: SideChatStorage;
+  storageDowngraded: boolean;
+  boundary: {
+    at: number;
+    sourceTurnId: string | null;
+    sourceItems: number;
+    digest: string;
+  };
+  status: SideChatStatus;
+  model: string | null;
+  reasoningEffort: string | null;
+  permission: 'readonly';
+  parentStatus: string | null;
+  childStatus: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  closedAt: number | null;
+}
+
+export interface CreateSideChatInput {
+  parentConversationId: string;
+  workspaceId: string;
+  storage: SideChatStorage;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  initialMessage?: string | null;
+}
+
 export interface AgyConversation extends SessionSummary {
   provider: 'agy';
   conversationId: string;

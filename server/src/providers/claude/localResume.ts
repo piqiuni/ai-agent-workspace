@@ -123,12 +123,15 @@ export async function sendLocalClaudeResumeMessage(
     throw new LocalClaudeResumeError("message is too long", 400, "validation_failed");
   }
 
-  const nativeId = options.sessionId
+  const parentNativeId = options.sessionId
     ? normalizeClaudeSessionId(options.sessionId)
-    : crypto.randomUUID();
-  if (!nativeId) {
+    : null;
+  if (options.sessionId && !parentNativeId) {
     throw new LocalClaudeResumeError("invalid Claude Code session id", 400, "validation_failed");
   }
+  const nativeId = options.forkSession
+    ? crypto.randomUUID()
+    : parentNativeId ?? crypto.randomUUID();
   if (activeLocalClaudeTurns.has(nativeId)) {
     throw new LocalClaudeResumeError(
       "Claude Code is still answering; wait for the turn to finish",
@@ -142,12 +145,19 @@ export async function sendLocalClaudeResumeMessage(
   const pending = pendingLocalClaudeSessions.get(nativeId) ?? null;
   const occupancy = inspectLocalClaudeSessionOccupancy({
     claudeHome,
-    rawId: nativeId,
+    rawId: options.forkSession ? parentNativeId ?? nativeId : nativeId,
     inHubGrace: isWithinLocalClaudeHubGrace(nativeId, now),
     paseoDir: options.paseoDir,
     now,
   });
 
+  if (options.forkSession && parentNativeId && activeLocalClaudeTurns.has(parentNativeId)) {
+    throw new LocalClaudeResumeError(
+      "Wait for the parent Claude Code turn to finish before starting a side chat.",
+      409,
+      "conflict",
+    );
+  }
   if (occupancy.externalBusy) {
     throw new LocalClaudeResumeError(
       "This Claude Code session is currently busy in an external process. Try again once it finishes.",
@@ -155,15 +165,37 @@ export async function sendLocalClaudeResumeMessage(
       "session_busy_external",
     );
   }
-  const isCreate = Boolean(options.newSession) || (!occupancy.exists && Boolean(pending));
+  const isCreate =
+    !options.forkSession &&
+    (Boolean(options.newSession) || (!occupancy.exists && Boolean(pending)));
   if (!isCreate && !occupancy.exists) {
     throw new LocalClaudeResumeError("Claude Code session not found", 404, "not_found");
+  }
+  if (options.forkSession) {
+    pendingLocalClaudeSessions.set(nativeId, {
+      nativeId,
+      userId: options.userId,
+      hostId: options.host.id,
+      cwd: options.cwd ?? occupancy.cwd ?? "",
+      model: options.model?.trim() || null,
+      effort: options.effort?.trim() || null,
+      permissionMode: options.permissionMode?.trim() || null,
+      createdAt: now,
+      updatedAt: now,
+      title: "Claude · side chat",
+    });
   }
 
   const spec = buildLocalClaudeResumeCommand({
     hostConfig: options.host.config,
-    sessionId: isCreate && !options.sessionId ? null : nativeId,
+    sessionId: options.forkSession
+      ? parentNativeId
+      : isCreate && !options.sessionId
+        ? null
+        : nativeId,
     newSession: isCreate,
+    forkSession: options.forkSession === true,
+    persistSession: options.persistSession !== false,
     cwd: options.cwd ?? occupancy.cwd ?? pending?.cwd ?? null,
     model: options.model ?? pending?.model ?? null,
     effort: options.effort ?? pending?.effort ?? null,
@@ -212,6 +244,14 @@ export async function sendLocalClaudeResumeMessage(
   let stdoutCarry = "";
   let stderrBuf = "";
   let released = false;
+  let resolvedNativeId: string | null = null;
+  let initSettled = false;
+  let resolveInit: (() => void) | null = null;
+  const initWait = options.forkSession
+    ? new Promise<void>((resolve) => {
+        resolveInit = resolve;
+      })
+    : Promise.resolve();
 
   const turn: ActiveLocalClaudeTurn = {
     nativeId,
@@ -233,8 +273,14 @@ export async function sendLocalClaudeResumeMessage(
     release: () => {
       if (released) return;
       released = true;
-      if (activeLocalClaudeTurns.get(nativeId) === turn) activeLocalClaudeTurns.delete(nativeId);
-      recentClaudeHubEndedAt.set(nativeId, Date.now());
+      const releasedId = turn.nativeId;
+      if (activeLocalClaudeTurns.get(releasedId) === turn) {
+        activeLocalClaudeTurns.delete(releasedId);
+      }
+      if (activeLocalClaudeTurns.get(nativeId) === turn) {
+        activeLocalClaudeTurns.delete(nativeId);
+      }
+      recentClaudeHubEndedAt.set(releasedId, Date.now());
       if (turnState.status === "running") {
         turnState.status = turn.interrupted ? "cancelled" : "completed";
         turnState.completedAt = Date.now();
@@ -245,7 +291,7 @@ export async function sendLocalClaudeResumeMessage(
         hostId: options.host.id,
         hostName: options.host.config.name,
         provider: "claude-code",
-        sessionId,
+        sessionId: turn.sessionId,
         model: turn.model,
         active: false,
       });
@@ -253,10 +299,13 @@ export async function sendLocalClaudeResumeMessage(
         userId: options.userId,
         hostId: options.host.id,
         provider: "claude-code",
-        sessionId,
+        sessionId: turn.sessionId,
       });
-      emitClaudeStream(nativeId, "patch", { turns: [turnState] });
-      emitClaudeStream(nativeId, "status", { threadId: sessionId, status: "idle" });
+      emitClaudeStream(releasedId, "patch", { turns: [turnState] });
+      emitClaudeStream(releasedId, "status", {
+        threadId: turn.sessionId,
+        status: "idle",
+      });
     },
   };
 
@@ -311,6 +360,33 @@ export async function sendLocalClaudeResumeMessage(
     setUsage: (usage) => { turn.usage = usage; },
     emit: (event, data) => emitClaudeStream(nativeId, event, data),
     reportFailure,
+    onInit: (reportedId) => {
+      const resolved = normalizeClaudeSessionId(reportedId);
+      if (!resolved || resolvedNativeId) return;
+      resolvedNativeId = resolved;
+      if (activeLocalClaudeTurns.get(nativeId) === turn) {
+        activeLocalClaudeTurns.delete(nativeId);
+      }
+      turn.nativeId = resolved;
+      turn.sessionId = `claude:${resolved}`;
+      activeLocalClaudeTurns.set(resolved, turn);
+      const pendingEntry = pendingLocalClaudeSessions.get(nativeId);
+      if (pendingEntry) {
+        pendingEntry.nativeId = resolved;
+        pendingEntry.updatedAt = Date.now();
+        pendingLocalClaudeSessions.set(resolved, pendingEntry);
+        pendingLocalClaudeSessions.delete(nativeId);
+      }
+      emitClaudeStream(resolved, "patch", { turns: [turnState] });
+      emitClaudeStream(resolved, "status", {
+        threadId: `claude:${resolved}`,
+        status: "running",
+      });
+      if (!initSettled) {
+        initSettled = true;
+        resolveInit?.();
+      }
+    },
   });
 
   child.stdout.setEncoding("utf8");
@@ -356,10 +432,14 @@ export async function sendLocalClaudeResumeMessage(
           return;
         }
         reportFailure(msg, signal ? `signal_${signal}` : `exit_${code ?? "unknown"}`);
-      } else if (code === 0 && pending) {
-        pendingLocalClaudeSessions.delete(nativeId);
+      } else if (code === 0 && pendingLocalClaudeSessions.has(turn.nativeId)) {
+        pendingLocalClaudeSessions.delete(turn.nativeId);
       }
       turn.release();
+    if (!initSettled) {
+      initSettled = true;
+      resolveInit?.();
+    }
       finish();
     });
   });
@@ -372,7 +452,38 @@ export async function sendLocalClaudeResumeMessage(
   }
 
   await startupCheck;
-  return { ok: true, mode: isCreate ? "create" : "resume", sessionId, nativeId, turnId, pid: child.pid ?? null };
+  if (options.forkSession) {
+    const initTimer = setTimeout(() => {
+      if (!initSettled) {
+        initSettled = true;
+        resolveInit?.();
+      }
+    }, Math.max(1_000, options.spawnGraceMs ?? 4_000));
+    try {
+      await initWait;
+    } finally {
+      clearTimeout(initTimer);
+    }
+    if (!resolvedNativeId) {
+      turn.interrupted = true;
+      turn.terminate();
+      turn.release();
+      throw new LocalClaudeResumeError(
+        "Claude Code did not report a forked session ID",
+        502,
+        "upstream_failed",
+      );
+    }
+  }
+  const reportedNativeId = resolvedNativeId ?? nativeId;
+  return {
+    ok: true,
+    mode: options.forkSession ? "resume" : isCreate ? "create" : "resume",
+    sessionId: `claude:${reportedNativeId}`,
+    nativeId: reportedNativeId,
+    turnId,
+    pid: child.pid ?? null,
+  };
 }
 
 export function interruptLocalClaudeResume(rawSessionId: string): { ok: boolean } {

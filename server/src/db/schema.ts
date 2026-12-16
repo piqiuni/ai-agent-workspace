@@ -347,6 +347,32 @@ CREATE INDEX IF NOT EXISTS idx_conversation_forks_source
   ON conversation_forks(user_id, source_conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_conversation_forks_target
   ON conversation_forks(user_id, target_conversation_id);
+CREATE TABLE IF NOT EXISTS conversation_side_chats (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  parent_conversation_id TEXT NOT NULL,
+  child_conversation_id TEXT,
+  provider TEXT NOT NULL,
+  host_id TEXT NOT NULL,
+  workspace_id TEXT,
+  fork_kind TEXT NOT NULL CHECK (fork_kind IN ('native', 'context')),
+  storage TEXT NOT NULL CHECK (storage IN ('ephemeral', 'persistent')),
+  requested_storage TEXT NOT NULL CHECK (requested_storage IN ('ephemeral', 'persistent')),
+  storage_downgraded INTEGER NOT NULL DEFAULT 0,
+  boundary_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'failed', 'closed')),
+  model TEXT,
+  reasoning_effort TEXT,
+  permission TEXT NOT NULL CHECK (permission IN ('readonly')),
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  closed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_side_chats_parent
+  ON conversation_side_chats(user_id, parent_conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_conversation_side_chats_child
+  ON conversation_side_chats(user_id, child_conversation_id);
 CREATE TABLE IF NOT EXISTS delegations (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

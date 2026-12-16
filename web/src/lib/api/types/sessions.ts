@@ -107,6 +107,16 @@ export interface SessionSummary {
   ephemeral?: boolean;
   promotedWorkspaceId?: string | null;
   promotedProjectId?: string | null;
+  sideChat?: {
+    id: string;
+    parentConversationId: string;
+    forkKind: 'native' | 'context';
+    storage: 'ephemeral' | 'persistent';
+    requestedStorage: 'ephemeral' | 'persistent';
+    storageDowngraded: boolean;
+    status: 'creating' | 'ready' | 'failed' | 'closed';
+    permission: 'readonly';
+  } | null;
 }
 
 export interface MediaRef {

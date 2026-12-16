@@ -14,6 +14,7 @@ export interface SessionActionsProps {
   showActivity: boolean;
   onForkDetails: (forkId: string) => void;
   onForkConversation: () => void;
+  onSideChat: () => void;
   onOpenServices: () => void;
   onToggleActivity: () => void;
 }
@@ -28,6 +29,7 @@ export function SessionActions({
   showActivity,
   onForkDetails,
   onForkConversation,
+  onSideChat,
   onOpenServices,
   onToggleActivity,
 }: SessionActionsProps) {
@@ -94,6 +96,7 @@ export function SessionActions({
                 run(() => onForkDetails(nextId))
               }
               onForkConversation={() => run(onForkConversation)}
+              onSideChat={() => run(onSideChat)}
               onOpenServices={() => run(onOpenServices)}
               onToggleActivity={() => run(onToggleActivity)}
             />

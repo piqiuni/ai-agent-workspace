@@ -94,6 +94,7 @@ export function ConsoleDialogsHost({
           delegationComposePreset={dialogs.delegationComposePreset}
           servicesOpen={dialogs.servicesOpen}
           forkDialog={dialogs.forkDialog}
+          sideChatDialog={dialogs.sideChatDialog}
           setHostDialog={dialogs.setHostDialog}
           setNewSessionOpen={dialogs.setNewSessionOpen}
           setNewSessionProjectId={dialogs.setNewSessionProjectId}
@@ -108,6 +109,7 @@ export function ConsoleDialogsHost({
           setDelegationComposePreset={dialogs.setDelegationComposePreset}
           setServicesOpen={dialogs.setServicesOpen}
           setForkDialog={dialogs.setForkDialog}
+          setSideChatDialog={dialogs.setSideChatDialog}
           setHosts={setHosts}
           setLogicalProjects={setLogicalProjects}
           setClaudeCapabilityReload={reloadClaudeCapability}

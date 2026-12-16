@@ -7,6 +7,8 @@ import type {
   ApprovalDecision,
   ConversationArchiveAncestor,
   ConversationForkRecord,
+  ConversationSideChatRecord,
+  CreateSideChatInput,
   ForkPreview,
   ForkRequestInput,
   MentionCitation,
@@ -279,6 +281,53 @@ export const sessionsApi = {
   async conversationFork(id: string): Promise<{ fork: ConversationForkRecord }> {
     return request<{ fork: ConversationForkRecord }>(
       `/sessions/forks/${encodeURIComponent(id)}`,
+    );
+  },
+
+  async conversationSideChats(
+    parentConversationId: string,
+  ): Promise<{ sideChats: ConversationSideChatRecord[] }> {
+    return request<{ sideChats: ConversationSideChatRecord[] }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side`,
+    );
+  },
+
+  async createConversationSideChat(
+    input: CreateSideChatInput,
+  ): Promise<{ sideChat: ConversationSideChatRecord; session: SessionSummary }> {
+    return request<{ sideChat: ConversationSideChatRecord; session: SessionSummary }>(
+      `/conversations/${encodeURIComponent(input.parentConversationId)}/side`,
+      jsonBody(input),
+    );
+  },
+
+  async closeConversationSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ sideChat: ConversationSideChatRecord }> {
+    return request<{ sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async reopenConversationSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ sideChat: ConversationSideChatRecord }> {
+    return request<{ sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/reopen`,
+      jsonBody({}),
+    );
+  },
+
+  async saveConversationSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ sideChat: ConversationSideChatRecord }> {
+    return request<{ sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/save`,
+      jsonBody({}),
     );
   },
 

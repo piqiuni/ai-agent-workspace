@@ -33,6 +33,7 @@ export * from "./db/taskOperations.js";
 export * from "./db/queuedMessages.js";
 export * from "./db/projects.js";
 export * from "./db/conversations.js";
+export * from "./db/sideChats.js";
 export * from "./db/mediaRefs.js";
 export * from "./db/users.js";
 export * from "./db/userSettings.js";

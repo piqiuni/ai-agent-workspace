@@ -1,4 +1,4 @@
-import { GitBranch, GitFork, Globe, ListFilter } from 'lucide-react';
+import { GitBranch, GitFork, Globe, ListFilter, MessageSquarePlus } from 'lucide-react';
 import { useT } from '../../i18n/store';
 
 export function SessionActionsMenu({
@@ -8,6 +8,7 @@ export function SessionActionsMenu({
   showActivity,
   onForkDetails,
   onForkConversation,
+  onSideChat,
   onOpenServices,
   onToggleActivity,
 }: {
@@ -17,6 +18,7 @@ export function SessionActionsMenu({
   showActivity: boolean;
   onForkDetails: (forkId: string) => void;
   onForkConversation: () => void;
+  onSideChat: () => void;
   onOpenServices: () => void;
   onToggleActivity: () => void;
 }) {
@@ -40,6 +42,10 @@ export function SessionActionsMenu({
           <span>{t('console.action.forkConversation')}</span>
         </button>
       ) : null}
+      <button type="button" className="session-actions__item" onClick={onSideChat}>
+        <MessageSquarePlus size={14} aria-hidden="true" />
+        <span>{t('console.action.sideChat')}</span>
+      </button>
       {!selectedClaude ? (
         <>
           <button type="button" className="session-actions__item" onClick={onOpenServices}>

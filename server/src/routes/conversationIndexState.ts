@@ -1,5 +1,6 @@
 import {
   getConversationForkByTarget,
+  getConversationSideChatByChild,
   getConversationState,
   isConversationEffectivelyArchived,
   type HostRow,
@@ -52,6 +53,16 @@ export interface IndexedSession extends Record<string, unknown> {
     kind: "native" | "context";
     state: "creating" | "ready" | "failed";
   } | null;
+  sideChat?: {
+    id: string;
+    parentConversationId: string;
+    forkKind: "native" | "context";
+    storage: "ephemeral" | "persistent";
+    requestedStorage: "ephemeral" | "persistent";
+    storageDowngraded: boolean;
+    status: "creating" | "ready" | "failed" | "closed";
+    permission: "readonly";
+  } | null;
 }
 
 export function stateOf(
@@ -72,6 +83,7 @@ export function stateOf(
   });
   const saved = getConversationState(userId, identityKey);
   const fork = getConversationForkByTarget(userId, identityKey);
+  const sideChat = getConversationSideChatByChild(userId, identityKey);
   const archivedBy = archivedByOf(userId, identityKey);
   const cwd = typeof ownedSession.cwd === "string" ? ownedSession.cwd : null;
   const workspace = workspaceFor(host.id, cwd, workspaces);
@@ -124,6 +136,18 @@ export function stateOf(
           sourceTitle: fork.sourceTitle,
           kind: fork.kind,
           state: fork.state,
+        }
+      : null,
+    sideChat: sideChat
+      ? {
+          id: sideChat.id,
+          parentConversationId: sideChat.parentConversationId,
+          forkKind: sideChat.forkKind,
+          storage: sideChat.storage,
+          requestedStorage: sideChat.requestedStorage,
+          storageDowngraded: sideChat.storageDowngraded,
+          status: sideChat.status,
+          permission: sideChat.permission,
         }
       : null,
   } as IndexedSession;

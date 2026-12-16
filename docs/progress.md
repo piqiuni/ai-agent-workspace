@@ -30,6 +30,18 @@
 
 ## 最近进度
 
+- 2026-12-17 Issue #351 统一 Side Chat 工程切片（Refs #351）：
+  - 新增 `ConversationSideChat` 持久关系与 `/api/conversations/:id/side`
+    生命周期；侧聊子会话从普通会话索引隐藏，只在母会话关系下展示。
+  - Codex 使用原生 `thread/fork` 的 `ephemeral`、`tui_side_chat`、
+    `developerInstructions` 与 `lastTurnId`；Claude 使用
+    `--resume --fork-session` 并从 `system/init` 捕获新 session ID；AGY
+    仅在 ACP 声明 `sessionCapabilities.fork` 时调用 `session/fork`。
+  - 侧聊强制只读；临时/持久存储、AGY 持久降级、关闭确认、持久重开和
+    父/子状态展示已接入会话操作菜单与 SplitStage。
+  - 新增 server 契约测试（Codex/Claude/AGY）和 UI 静态回归；真实 CLI
+    父子 stream、真实 AGY ACP、桌面窄屏与键盘焦点仍属外部验收。
+
 - 2026-12-17 Issue #352 统一 Agent 用户输入通道（Refs #352）：
   - 新增版本化 `UserInputRequest` / `UserInputResponse` 投影，覆盖 Codex
     `item/tool/requestUserInput` 与 MCP elicitation form；字段限定为确认、

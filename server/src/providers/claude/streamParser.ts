@@ -340,6 +340,8 @@ export interface ClaudeStreamTurnContext {
   setUsage: (usage: SessionUsage) => void;
   emit: (event: string, data: unknown) => void;
   reportFailure: (message: string, errorCode: string) => void;
+  /** Native Claude session ID announced by the `system/init` event. */
+  onInit?: (sessionId: string) => void;
 }
 
 export function createClaudeStreamLineProcessor(ctx: ClaudeStreamTurnContext): (line: string) => void {
@@ -355,6 +357,9 @@ export function createClaudeStreamLineProcessor(ctx: ClaudeStreamTurnContext): (
   return (line: string): void => {
     const parsed = parseClaudeStreamJsonLine(line);
     if (!parsed) return;
+    if (parsed.kind === "init" && parsed.sessionId) {
+      ctx.onInit?.(parsed.sessionId);
+    }
     if (parsed.model) ctx.setModel(parsed.model);
     if (parsed.kind === "delta" && parsed.text) {
       assistantText += parsed.text;
