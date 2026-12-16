@@ -123,6 +123,7 @@ export function HostResourceCard({
   const netDetailLabel = netDetailParts.length > 0
     ? netDetailParts.join(' · ')
     : t('shell.nodes.hosts.noMetric');
+  const netValueLines = netValueLabel.split(' · ').filter(Boolean);
   const swapPercent = sample?.swap ? clampPercent(sample.swap.percent) : null;
 
   const freshnessLabel = paused
@@ -328,12 +329,19 @@ export function HostResourceCard({
         ) : null}
 
         {showNetwork ? (
-          <div className="nodes-metric nodes-clean-metric" data-metric-tile="network">
+          <div
+            className="nodes-metric nodes-clean-metric nodes-clean-metric--network"
+            data-metric-tile="network"
+          >
             <div className="nodes-metric__head">
               <span className="nodes-metric__label">{t('shell.nodes.hosts.metricNetwork')}</span>
-              <span className="nodes-metric__value nodes-clean-net-value" title={netValueLabel}>
-                {netValueLabel}
-              </span>
+            </div>
+            <div className="nodes-clean-net-lines" title={netValueLabel}>
+              {netValueLines.map((line, index) => (
+                <span className="nodes-clean-net-value" key={`${line}-${index}`}>
+                  {line}
+                </span>
+              ))}
             </div>
             <span className="nodes-metric__detail nodes-metric__detail--wrap" title={netDetailLabel}>
               {netDetailLabel}
