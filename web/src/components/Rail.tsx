@@ -18,7 +18,6 @@ import type {
   User,
   Workspace,
 } from '../lib/api';
-import { desktopBridge } from '../lib/desktop';
 import {
   groupHostWorkspaces,
   searchGlobalSessions,
@@ -39,6 +38,13 @@ import {
 import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
+import {
+  COLLAPSED_HOSTS_KEY,
+  EXPANDED_WORKSPACES_KEY,
+  loadCollapsedSet,
+  saveCollapsedSet,
+  toggled,
+} from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { EmptyState, IconButton, StatusDot } from './ui';
 import { useT } from '../i18n/store';
@@ -50,33 +56,6 @@ import {
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/32-paseo-nav.css');
-}
-
-const COLLAPSED_HOSTS_KEY = 'codex.rail.collapsedHosts';
-const EXPANDED_WORKSPACES_KEY = 'codex.rail.expandedWorkspaces';
-
-function loadCollapsedSet(key: string): Set<string> {
-  try {
-    const raw = desktopBridge.storage.getItem(key);
-    return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
-  } catch {
-    return new Set<string>();
-  }
-}
-
-function saveCollapsedSet(key: string, value: Set<string>): void {
-  try {
-    desktopBridge.storage.setItem(key, JSON.stringify([...value]));
-  } catch {
-    /* private mode */
-  }
-}
-
-function toggled(current: Set<string>, key: string): Set<string> {
-  const next = new Set(current);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  return next;
 }
 
 export interface RailProps {
