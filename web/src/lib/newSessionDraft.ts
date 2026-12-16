@@ -8,6 +8,11 @@ import { MAX_DRAFT_CHARS } from './composerDraft';
 
 export const NEW_SESSION_DRAFT_KEY = 'codex.newSessionDraft';
 
+export function newSessionDraftKey(userId?: string | null): string {
+  const scope = userId?.trim();
+  return scope ? `${NEW_SESSION_DRAFT_KEY}:${scope}` : NEW_SESSION_DRAFT_KEY;
+}
+
 export interface NewSessionComposerDraft {
   text: string;
   provider: ProviderId;
@@ -31,10 +36,13 @@ function boundedString(value: unknown, max = 200): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-export function readNewSessionDraft(store: KeyValueStore): NewSessionComposerDraft | null {
+export function readNewSessionDraft(
+  store: KeyValueStore,
+  userId?: string | null,
+): NewSessionComposerDraft | null {
   let raw: string | null;
   try {
-    raw = store.getItem(NEW_SESSION_DRAFT_KEY);
+    raw = store.getItem(newSessionDraftKey(userId));
   } catch {
     return null;
   }
@@ -77,6 +85,7 @@ export function writeNewSessionDraft(
   store: KeyValueStore,
   draft: Omit<NewSessionComposerDraft, 'updatedAt'>,
   now = Date.now(),
+  userId?: string | null,
 ): NewSessionComposerDraft {
   const next: NewSessionComposerDraft = {
     text: draft.text.slice(0, MAX_DRAFT_CHARS),
@@ -88,16 +97,16 @@ export function writeNewSessionDraft(
     updatedAt: now,
   };
   try {
-    store.setItem(NEW_SESSION_DRAFT_KEY, JSON.stringify(next));
+    store.setItem(newSessionDraftKey(userId), JSON.stringify(next));
   } catch {
     /* local persistence is a convenience, never a send requirement */
   }
   return next;
 }
 
-export function clearNewSessionDraft(store: KeyValueStore): void {
+export function clearNewSessionDraft(store: KeyValueStore, userId?: string | null): void {
   try {
-    store.removeItem(NEW_SESSION_DRAFT_KEY);
+    store.removeItem(newSessionDraftKey(userId));
   } catch {
     /* ignore storage privacy/quota failures */
   }

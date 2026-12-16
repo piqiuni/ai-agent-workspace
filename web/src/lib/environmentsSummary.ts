@@ -50,7 +50,10 @@ export function effectiveHostStatus(
   if (host.status === 'online') return 'online';
   if (host.kind === 'local') {
     if (host.status === 'auth-required') return 'auth-required';
-    if (host.errorKind === 'cli-missing' || host.cliStatus === 'missing') {
+    if (
+      host.cliStatus === 'missing' ||
+      (!host.cliStatus && host.errorKind === 'cli-missing')
+    ) {
       return 'degraded';
     }
     return 'online';
@@ -65,8 +68,9 @@ export function effectiveHostStatus(
         host.cliStatus === 'missing' ||
         host.cliStatus === 'error' ||
         host.cliStatus === 'unauthenticated' ||
-        host.errorKind === 'cli-missing' ||
-        host.errorKind === 'cli-not-executable';
+        (!host.cliStatus &&
+          (host.errorKind === 'cli-missing' ||
+            host.errorKind === 'cli-not-executable'));
       return cliProblem ? 'degraded' : 'online';
     }
   }

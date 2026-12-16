@@ -58,24 +58,27 @@ export function projectHostConnectivity(
   let cliStatus: HostCliStatus = "unknown";
   if (input.connectionStatus === "online") {
     cliStatus = "ready";
-  } else if (
-    codexEnabled &&
-    (input.errorKind === "cli-missing" ||
-      input.errorKind === "cli-not-executable" ||
-      codexProbe?.availability === "missing")
-  ) {
-    cliStatus = "missing";
   } else if (codexProbe?.availability === "available") {
     cliStatus =
       codexProbe.loginStatus === "unauthenticated" ? "unauthenticated" : "ready";
+  } else if (codexProbe?.errorKind === "auth-required") {
+    cliStatus = "unauthenticated";
+  } else if (
+    codexProbe?.availability === "missing" ||
+    codexProbe?.errorKind === "cli-missing" ||
+    codexProbe?.errorKind === "cli-not-executable"
+  ) {
+    cliStatus = "missing";
   } else if (anyCliAvailable) {
     cliStatus = "ready";
   } else if (
     codexEnabled &&
-    (input.errorKind === "auth-required" ||
-      codexProbe?.errorKind === "auth-required")
+    (input.errorKind === "cli-missing" ||
+      input.errorKind === "cli-not-executable" ||
+      input.errorKind === "auth-required")
   ) {
-    cliStatus = "unauthenticated";
+    cliStatus =
+      input.errorKind === "auth-required" ? "unauthenticated" : "missing";
   } else if (codexEnabled && input.errorKind) {
     cliStatus = "error";
   } else if (

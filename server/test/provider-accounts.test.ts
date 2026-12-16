@@ -300,6 +300,42 @@ test("#193 AGY reads the wrapped token from the current CLI root path", () => {
   assert.equal(overview.accounts.find((entry) => entry.id === "acc-a")?.tokenSynced, true);
 });
 
+test("#193 AGY reads and writes the legacy auth token location as a fallback", async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "agy-legacy-token-"));
+  const paths = seedAgyFixture(dir, { activeId: "acc-a", authEmail: null });
+  const legacyToken = {
+    access_token: "ya29.legacy-alpha",
+    refresh_token: "1//legacy-alpha",
+    id_token_email: "alpha@example.com",
+  };
+  fs.writeFileSync(
+    path.join(paths.authDir, "antigravity-oauth-token"),
+    JSON.stringify(legacyToken),
+  );
+
+  const overview = listAgyAccounts({ homeDir: dir });
+  assert.equal(overview.authEmail, "alpha@example.com");
+  assert.equal(overview.accounts.find((entry) => entry.id === "acc-a")?.tokenSynced, true);
+
+  await switchAgyAccount("acc-b", { homeDir: dir });
+  const currentPayload = JSON.parse(
+    fs.readFileSync(
+      path.join(dir, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+  const legacyPayload = JSON.parse(
+    fs.readFileSync(
+      path.join(dir, ".gemini", "antigravity-cli", "auth", "antigravity-oauth-token"),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+  assert.equal(currentPayload.id_token_email, "beta@example.com");
+  assert.ok(currentPayload.token && typeof currentPayload.token === "object");
+  assert.equal(legacyPayload.id_token_email, "beta@example.com");
+  assert.equal(legacyPayload.access_token, "ya29.secret-access-token-beta");
+});
+
 test("#193 Codex account vault snapshots OAuth & API keys, auto-backups before switch, renames, and deletes", () => {
   const dir = fs.mkdtempSync(path.join(tmpRoot, "codex-vault-"));
   const codexHome = path.join(dir, ".codex");

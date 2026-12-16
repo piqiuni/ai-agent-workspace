@@ -9,6 +9,7 @@ import { resolveDraftSession, submitDraftSession } from '../src/lib/draftSession
 import {
   clearNewSessionDraft,
   NEW_SESSION_DRAFT_KEY,
+  newSessionDraftKey,
   readNewSessionDraft,
   writeNewSessionDraft,
 } from '../src/lib/newSessionDraft';
@@ -110,6 +111,16 @@ test('Issue 349: Claude/AGY-only Hosts stay online without a missing-Codex label
   });
   assert.equal(effectiveHostStatus(claudeOnly), 'online');
   assert.equal(hostTrouble(claudeOnly), null);
+
+  const refreshed = host({
+    kind: 'ssh',
+    status: 'offline',
+    hostReachable: true,
+    cliStatus: 'ready',
+    error: 'stale probe said Codex CLI was missing',
+    errorKind: 'cli-missing',
+  });
+  assert.equal(effectiveHostStatus(refreshed), 'online');
 
   const unavailable = host({
     kind: 'ssh',
@@ -241,6 +252,39 @@ test('Issue 349: new-session draft persistence keeps text and all run options', 
 
   store.setItem(NEW_SESSION_DRAFT_KEY, JSON.stringify({ text: 'safe', provider: 'invalid' }));
   assert.equal(readNewSessionDraft(store)?.provider, 'codex');
+
+  writeNewSessionDraft(
+    store,
+    {
+      text: 'Account A only',
+      provider: 'codex',
+      model: '',
+      effort: '',
+      agyMode: '',
+      permission: 'default',
+    },
+    43,
+    'user-a',
+  );
+  writeNewSessionDraft(
+    store,
+    {
+      text: 'Account B only',
+      provider: 'codex',
+      model: '',
+      effort: '',
+      agyMode: '',
+      permission: 'default',
+    },
+    44,
+    'user-b',
+  );
+  assert.equal(readNewSessionDraft(store, 'user-a')?.text, 'Account A only');
+  assert.equal(readNewSessionDraft(store, 'user-b')?.text, 'Account B only');
+  assert.notEqual(newSessionDraftKey('user-a'), NEW_SESSION_DRAFT_KEY);
+  clearNewSessionDraft(store, 'user-a');
+  assert.equal(store.getItem(newSessionDraftKey('user-a')), null);
+  assert.equal(readNewSessionDraft(store, 'user-b')?.text, 'Account B only');
 });
 
 test('Issue 349: AGY model and effort route on the send, not conversation creation', async () => {

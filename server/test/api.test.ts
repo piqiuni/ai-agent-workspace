@@ -2601,7 +2601,7 @@ test("api", async (t) => {
                     {
                       type: "turnCompleted",
                       turnId: "source-turn-1",
-                      status: "completed",
+                      status: forkSourceRunning ? "running" : "completed",
                       completedAt: Math.floor(Date.now() / 1000),
                     },
                   ],
@@ -5199,10 +5199,16 @@ test("api", async (t) => {
       kind: string;
       sourceConversationId: string;
       sourceNativeId: string;
+      transferredContent: string | null;
     };
     session: { forkOrigin: { sourceConversationId: string; sourceNativeId: string } };
   };
   assert.equal(runningContextResult.fork.kind, "context");
+  assert.match(runningContextResult.fork.transferredContent ?? "", /context version one/);
+  assert.match(
+    runningContextResult.fork.transferredContent ?? "",
+    /synthetic assistant response/,
+  );
   assert.equal(
     runningContextResult.session.forkOrigin.sourceNativeId,
     "indexed-codex-thread-1",

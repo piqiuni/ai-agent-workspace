@@ -60,6 +60,7 @@ function resolvePaths(opts: AgyAccountsOptions = {}) {
   const home = opts.homeDir ?? os.homedir();
   const toolsDir = opts.toolsDir ?? path.join(home, ".antigravity_tools");
   const authDir = opts.authDir ?? path.join(home, ".gemini", "antigravity-cli");
+  const legacyAuthDir = path.join(authDir, "auth");
   const googleAccountsPath =
     opts.googleAccountsPath ?? path.join(home, ".gemini", "google_accounts.json");
   return {
@@ -67,8 +68,11 @@ function resolvePaths(opts: AgyAccountsOptions = {}) {
     accountsDir: path.join(toolsDir, "accounts"),
     indexPath: path.join(toolsDir, "accounts.json"),
     authDir,
+    legacyAuthDir,
     antigravityTokenPath: path.join(authDir, "antigravity-oauth-token"),
     jetskiTokenPath: path.join(authDir, "jetski-standalone-oauth-token"),
+    legacyAntigravityTokenPath: path.join(legacyAuthDir, "antigravity-oauth-token"),
+    legacyJetskiTokenPath: path.join(legacyAuthDir, "jetski-standalone-oauth-token"),
     googleAccountsPath,
   };
 }
@@ -108,6 +112,18 @@ function cliOAuthPayload(token: unknown, email: string): Record<string, unknown>
         : "consumer",
     id_token_email: email,
   };
+}
+
+function legacyOAuthPayload(token: unknown, email: string): Record<string, unknown> {
+  const record =
+    token && typeof token === "object" && !Array.isArray(token)
+      ? (token as Record<string, unknown>)
+      : {};
+  const nested =
+    record.token && typeof record.token === "object" && !Array.isArray(record.token)
+      ? (record.token as Record<string, unknown>)
+      : record;
+  return { ...nested, id_token_email: email };
 }
 
 function readJsonSafe(filePath: string): unknown {
@@ -226,8 +242,22 @@ function readAuthTokenEmail(filePath: string): string | null {
         ? rec.email.trim()
         : null;
   if (direct) return direct;
+  const nested =
+    rec.token && typeof rec.token === "object" && !Array.isArray(rec.token)
+      ? (rec.token as Record<string, unknown>)
+      : null;
+  const nestedEmail =
+    nested && typeof nested.id_token_email === "string" && nested.id_token_email.trim()
+      ? nested.id_token_email.trim()
+      : nested && typeof nested.email === "string" && nested.email.trim()
+        ? nested.email.trim()
+        : null;
+  if (nestedEmail) return nestedEmail;
   if (typeof rec.id_token === "string") {
     return extractEmailFromJwt(rec.id_token);
+  }
+  if (nested && typeof nested.id_token === "string") {
+    return extractEmailFromJwt(nested.id_token);
   }
   return null;
 }
@@ -249,8 +279,12 @@ function extractEmailFromJwt(token: string): string | null {
 export function listAgyAccounts(opts: AgyAccountsOptions = {}): AgyAccountsOverview {
   const paths = resolvePaths(opts);
   const rawIndex = readJsonSafe(paths.indexPath) as RawAgyAccountsIndex | null;
-  const authEmailMain = readAuthTokenEmail(paths.antigravityTokenPath);
-  const authEmailJetski = readAuthTokenEmail(paths.jetskiTokenPath);
+  const authEmailMain =
+    readAuthTokenEmail(paths.antigravityTokenPath) ??
+    readAuthTokenEmail(paths.legacyAntigravityTokenPath);
+  const authEmailJetski =
+    readAuthTokenEmail(paths.jetskiTokenPath) ??
+    readAuthTokenEmail(paths.legacyJetskiTokenPath);
   const authEmail = authEmailMain ?? authEmailJetski;
 
   if (!rawIndex || typeof rawIndex !== "object" || !Array.isArray(rawIndex.accounts)) {
@@ -381,8 +415,11 @@ export async function switchAgyAccount(
   // New AGY builds wrap the OAuth token; legacy builds read the flattened token.
   const sessionTokenPayload = cliOAuthPayload(token, email);
   const serializedToken = JSON.stringify(sessionTokenPayload, null, 2);
+  const legacySerializedToken = JSON.stringify(legacyOAuthPayload(token, email), null, 2);
   atomicWritePrivateFile(paths.antigravityTokenPath, serializedToken, 0o600);
   atomicWritePrivateFile(paths.jetskiTokenPath, serializedToken, 0o600);
+  atomicWritePrivateFile(paths.legacyAntigravityTokenPath, legacySerializedToken, 0o600);
+  atomicWritePrivateFile(paths.legacyJetskiTokenPath, legacySerializedToken, 0o600);
 
   // Update accounts/<id>.json last_used
   const nextRecord: RawAgyAccountRecord = {
@@ -499,11 +536,12 @@ function isolatedAgyHome(token: unknown, email: string): string | null {
   const authDir = path.join(cliHome, "auth");
   fs.mkdirSync(authDir, { recursive: true });
   const encoded = JSON.stringify(cliOAuthPayload(token, email), null, 2);
+  const legacyEncoded = JSON.stringify(legacyOAuthPayload(token, email), null, 2);
   atomicWritePrivateFile(path.join(cliHome, "antigravity-oauth-token"), encoded, 0o600);
-  atomicWritePrivateFile(path.join(authDir, "antigravity-oauth-token"), encoded, 0o600);
+  atomicWritePrivateFile(path.join(authDir, "antigravity-oauth-token"), legacyEncoded, 0o600);
   atomicWritePrivateFile(
     path.join(authDir, "jetski-standalone-oauth-token"),
-    encoded,
+    legacyEncoded,
     0o600,
   );
   return root;
@@ -595,7 +633,9 @@ export function snapshotCurrentAgyAccount(
   const nowSec = Math.floor((opts.now ?? Date.now()) / 1000);
   const tokenRaw =
     (readJsonSafe(paths.antigravityTokenPath) as Record<string, unknown> | null) ??
-    (readJsonSafe(paths.jetskiTokenPath) as Record<string, unknown> | null);
+    (readJsonSafe(paths.jetskiTokenPath) as Record<string, unknown> | null) ??
+    (readJsonSafe(paths.legacyAntigravityTokenPath) as Record<string, unknown> | null) ??
+    (readJsonSafe(paths.legacyJetskiTokenPath) as Record<string, unknown> | null);
   if (!tokenRaw || typeof tokenRaw !== "object" || Array.isArray(tokenRaw)) {
     throw new ProviderAccountError(
       404,

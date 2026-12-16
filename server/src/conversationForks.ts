@@ -118,7 +118,6 @@ function textMessages(turns: TranscriptTurn[]): {
   const messages: Array<{ role: "user" | "assistant"; content: string }> = [];
   let omittedItems = 0;
   for (const turn of turns) {
-    if (/running|inprogress|active/i.test(turn.status)) continue;
     for (const item of turn.items) {
       const role =
         item.type.toLowerCase() === "usermessage"

@@ -28,6 +28,7 @@ import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { useT } from '../i18n/store';
 
 export interface DraftSessionViewProps {
+  userId?: string;
   draft: DraftSessionState;
   hosts: Host[];
   workspaces: Workspace[];
@@ -53,6 +54,7 @@ function errorOf(cause: unknown, fallback: string): string {
 }
 
 export function DraftSessionView({
+  userId,
   draft,
   hosts,
   workspaces,
@@ -82,7 +84,9 @@ export function DraftSessionView({
   };
 
   useEffect(() => {
-    const restored = draft.initialText ? null : readNewSessionDraft(desktopBridge.storage);
+    const restored = draft.initialText
+      ? null
+      : readNewSessionDraft(desktopBridge.storage, userId);
     setText(draft.initialText || restored?.text || '');
     setError('');
     setUserPickedProvider(false);
@@ -210,14 +214,19 @@ export function DraftSessionView({
 
   useEffect(() => {
     if (draft.lockWorkspace) return;
-    writeNewSessionDraft(desktopBridge.storage, {
-      text,
-      provider: draft.provider,
-      model: draft.model,
-      effort: draft.effort,
-      agyMode: draft.agyMode ?? '',
-      permission: draft.permission,
-    });
+    writeNewSessionDraft(
+      desktopBridge.storage,
+      {
+        text,
+        provider: draft.provider,
+        model: draft.model,
+        effort: draft.effort,
+        agyMode: draft.agyMode ?? '',
+        permission: draft.permission,
+      },
+      Date.now(),
+      userId,
+    );
   }, [
     draft.agyMode,
     draft.effort,
@@ -253,6 +262,7 @@ export function DraftSessionView({
       model: '',
       effort: '',
     });
+    setUserPickedProvider(false);
   };
 
   const handleSelectWorkspace = (nextWorkspaceId: string) => {
@@ -287,7 +297,7 @@ export function DraftSessionView({
       });
       extras.clearAttachments();
       worktree.clearCache();
-      clearNewSessionDraft(desktopBridge.storage);
+      clearNewSessionDraft(desktopBridge.storage, userId);
       beginOptimisticSend({
         hostId: selectedHost.id,
         sessionId: createdSession.id,
@@ -463,7 +473,9 @@ export function DraftSessionView({
                   hostModels={models}
                   claudeResumeMode={claudeResumeMode}
                   onChangeDraft={(next) => {
-                    setUserPickedProvider(true);
+                    if (next.provider !== draft.provider) {
+                      setUserPickedProvider(true);
+                    }
                     setError('');
                     updatePendingCreated(null);
                     updateDraft(next);

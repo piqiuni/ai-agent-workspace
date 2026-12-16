@@ -312,6 +312,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
   if (draftSession && onChangeDraft && onDraftSessionCreated) {
     return (
       <DraftSessionView
+        userId={userId}
         draft={draftSession}
         hosts={hosts}
         workspaces={workspaces}

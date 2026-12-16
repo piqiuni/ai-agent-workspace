@@ -132,6 +132,30 @@ test("projectHostConnectivity separates OS/SSH reachability from Codex CLI avail
     { hostReachable: true, cliStatus: "missing" },
   );
 
+  // A fresh successful probe wins over stale app-server error metadata.
+  assert.deepEqual(
+    projectHostConnectivity({
+      kind: "ssh",
+      enabled: true,
+      connectionStatus: "offline",
+      errorKind: "cli-missing",
+      telemetry: null,
+      providerProbes: [
+        {
+          provider: "codex",
+          availability: "available",
+          version: "0.172.0",
+          loginStatus: "authenticated",
+          probedAt: Date.now(),
+          expiresAt: Date.now() + 600_000,
+          error: null,
+          errorKind: null,
+        },
+      ],
+    }),
+    { hostReachable: true, cliStatus: "ready" },
+  );
+
   // Truly unreachable SSH host without telemetry stays unreachable.
   assert.deepEqual(
     projectHostConnectivity({

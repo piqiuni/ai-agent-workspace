@@ -24,6 +24,18 @@ export interface RailRevealInput {
   ensureExpanded: (workspaceKey: string) => void;
 }
 
+export function revealRailTarget(aside: HTMLElement, target: HTMLElement): void {
+  const scroller = aside.querySelector<HTMLElement>('.rail-list') ?? aside;
+  const asideRect = scroller.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (
+    targetRect.top < asideRect.top + 8 ||
+    targetRect.bottom > asideRect.bottom - 8
+  ) {
+    scroller.scrollTop += targetRect.top - asideRect.top - 16;
+  }
+}
+
 /**
  * Keeps the left rail aligned with the active session tab. The index can load
  * after the tab selection, so this waits for both the workspace and session
@@ -75,16 +87,7 @@ export function useRailReveal(input: RailRevealInput): void {
 
     const frame =
       typeof globalThis.requestAnimationFrame === 'function'
-        ? globalThis.requestAnimationFrame(() => {
-            const asideRect = aside.getBoundingClientRect();
-            const targetRect = target.getBoundingClientRect();
-            if (
-              targetRect.top < asideRect.top + 8 ||
-              targetRect.bottom > asideRect.bottom - 8
-            ) {
-              aside.scrollTop += targetRect.top - asideRect.top - 16;
-            }
-          })
+        ? globalThis.requestAnimationFrame(() => revealRailTarget(aside, target))
         : null;
     return () => {
       if (frame !== null) globalThis.cancelAnimationFrame(frame);
