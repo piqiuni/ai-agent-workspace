@@ -78,6 +78,7 @@ export const quickWindow = {
   'quickWindow.picker.temporaryOption': 'Temporary chat (isolated from project list)',
   'quickWindow.picker.projectHeading': 'Project / Workspace',
   'quickWindow.picker.providerHeading': 'Agent / Provider',
+  'quickWindow.picker.providerDisabled': 'Disabled in Host settings',
   'quickWindow.transcript.empty':
     'Start a fast temporary chat or switch to a project workspace above. Temporary chats never clutter your project sidebar.',
   'quickWindow.transcript.you': 'You',

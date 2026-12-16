@@ -569,9 +569,36 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 6px;
   border-top: 1px solid var(--line-subtle);
+}
+
+.draft-composer-options {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+
+.draft-composer-options .composer-chip {
+  min-height: 26px;
+}
+
+.draft-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.draft-option-row svg {
+  color: var(--accent-strong);
 }
 
 .draft-session__composer-meta {

@@ -20,6 +20,7 @@ import { desktopBridge } from '../lib/desktop';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { nativeSlashBlockReason } from '../lib/providerCapability';
 import { quickComposeCanSend } from '../lib/quickCompose';
+import { providerSelectable } from '../lib/providerSelection';
 import {
   insertPromptTemplateIntoDraft,
   usePluginEcosystem,
@@ -234,15 +235,22 @@ export function QuickComposeView({
 
   const effectiveProvider = useMemo<ProviderId | undefined>(() => {
     if (selected?.provider) return selected.provider;
-    if (selectedProvider !== 'auto') return selectedProvider;
+    const targetHost = hosts.find((host) => host.id === targetHostId) ?? null;
+    if (
+      selectedProvider !== 'auto' &&
+      providerSelectable(targetHost, selectedProvider, hostCapabilities)
+    ) {
+      return selectedProvider;
+    }
     for (const candidate of PROVIDER_ORDER) {
+      if (!providerSelectable(targetHost, candidate, hostCapabilities)) continue;
       const cap = hostCapabilities.find(
         (item) => item.hostId === targetHostId && item.provider === candidate,
       );
       if (cap?.capabilities.send === 'supported') return candidate;
     }
-    return hostCapabilities.find((item) => item.hostId === targetHostId)?.provider ?? 'codex';
-  }, [selected?.provider, selectedProvider, hostCapabilities, targetHostId]);
+    return undefined;
+  }, [hosts, selected?.provider, selectedProvider, hostCapabilities, targetHostId]);
 
   const capability = useMemo(
     () =>

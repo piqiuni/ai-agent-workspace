@@ -61,7 +61,13 @@ export function effectiveHostStatus(
       host.errorKind === 'cli-missing' ||
       hasReachableTelemetry(telemetry);
     if (sshUp) {
-      return 'degraded';
+      const cliProblem =
+        host.cliStatus === 'missing' ||
+        host.cliStatus === 'error' ||
+        host.cliStatus === 'unauthenticated' ||
+        host.errorKind === 'cli-missing' ||
+        host.errorKind === 'cli-not-executable';
+      return cliProblem ? 'degraded' : 'online';
     }
   }
   return host.status;
@@ -521,7 +527,7 @@ export function hostTrouble(
       label: t ? t('settings.hosts.probeCliMissing') : 'CLI missing',
       detail: t
         ? t('settings.hosts.degradedHint')
-        : 'SSH is connected, but Codex CLI is not installed on this host.',
+        : 'SSH is connected, but an enabled Provider CLI is unavailable on this host.',
     };
   }
   const rawDetail = (host.error ?? '').trim();

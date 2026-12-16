@@ -39,6 +39,11 @@ import { latestProviderProbe } from "../../provider-probe.js";
 import { discoverLocalAgySessions } from "../../sessions/localAgySessions.js";
 import { discoverRemoteAgySessions } from "../../sessions/remoteAgySessions.js";
 import { hostOr404 } from "./shared.js";
+import {
+  enabledHostProviders,
+  hostProviderEnabled,
+} from "../../hostProviderEnablement.js";
+import type { ProviderId } from "../../contracts.js";
 
 export const sessionListRouter = express.Router();
 
@@ -134,6 +139,14 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
 
   if (provider !== "codex" && provider !== "agy" && provider !== "claude-code") {
     res.status(400).json({ error: "provider is invalid", code: "validation_failed" });
+    return;
+  }
+  if (!hostProviderEnabled(context.host.config, provider as ProviderId)) {
+    res.status(409).json({
+      error: `${provider} is disabled for this Host`,
+      code: "provider_disabled",
+      kind: "provider-disabled",
+    });
     return;
   }
   if (model.length > 200) {
@@ -410,7 +423,12 @@ sessionListRouter.get("/:id/projects", requireUser, async (req: Request, res: Re
   };
   let rpcWarning: string | null = null;
   const codexProbe = latestProviderProbe(context.userId, host.id, "codex");
-  const codexMissing = codexProbe?.availability === "missing" || connection.state.errorKind === "cli-missing";
+  const enabledProviders = enabledHostProviders(host.config);
+  const codexEnabled = enabledProviders.includes("codex");
+  const codexMissing =
+    !codexEnabled ||
+    codexProbe?.availability === "missing" ||
+    connection.state.errorKind === "cli-missing";
   if (!codexMissing) {
     try {
       const result = await connection.request<{ data?: unknown[] }>(
@@ -439,13 +457,16 @@ sessionListRouter.get("/:id/projects", requireUser, async (req: Request, res: Re
       const codexSess = await listSessions(connection, { limit: 150, requestTimeoutMs: 12_000 }).catch(() => null);
       for (const s of codexSess?.sessions ?? []) addRoot(s.cwd);
     }
-    if (host.config.kind === "local" || host.config.kind === "ssh") {
+    if (
+      (host.config.kind === "local" || host.config.kind === "ssh") &&
+      enabledProviders.includes("claude-code")
+    ) {
       const claudeSess = await discoverClaudeSessions(host.config, 150, 10_000).catch(() => []);
       for (const s of claudeSess) addRoot(s.cwd);
     }
-    if (host.config.kind === "local") {
+    if (host.config.kind === "local" && enabledProviders.includes("agy")) {
       for (const s of discoverLocalAgySessions({ limit: 150 })) addRoot(s.cwd);
-    } else if (host.config.kind === "ssh") {
+    } else if (host.config.kind === "ssh" && enabledProviders.includes("agy")) {
       const remoteAgy = await discoverRemoteAgySessions(host.config, { limit: 150 }).catch(() => []);
       for (const s of remoteAgy) addRoot(s.cwd);
     }

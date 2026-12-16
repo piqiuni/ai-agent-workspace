@@ -1,4 +1,6 @@
-import type { CodexSshTransport, Host, HostInput, HostKind } from './api';
+import type { CodexSshTransport, Host, HostInput, HostKind, ProviderId } from './api';
+import { PROVIDER_IDS } from '../../../server/src/contracts.js';
+import { providersSupportedByHostKind } from './hostProviders';
 
 export interface HostFormDraft {
   name: string;
@@ -16,6 +18,7 @@ export interface HostFormDraft {
   agyBin: string;
   claudeHome: string;
   proxySocket: string;
+  providers: ProviderId[];
 }
 
 export const DEFAULT_CODEX_SSH_TRANSPORT: CodexSshTransport = 'proxy';
@@ -62,6 +65,9 @@ export function hostFormDraft(host: Host | null): HostFormDraft {
     agyBin: host?.agyBin ?? '',
     claudeHome: host?.claudeHome ?? '',
     proxySocket: host?.proxySocket ?? '',
+    providers: Array.isArray(host?.providers)
+      ? PROVIDER_IDS.filter((provider) => host.providers!.includes(provider))
+      : [...PROVIDER_IDS],
   };
 }
 
@@ -92,6 +98,9 @@ export function buildHostFormInput(draft: HostFormDraft): HostFormResult {
     claudeHome: draft.claudeHome.trim(),
     proxySocket: draft.proxySocket.trim() || undefined,
     enabled: draft.enabled,
+    providers: providersSupportedByHostKind(draft.kind).filter((provider) =>
+      draft.providers.includes(provider),
+    ),
   };
 
   if (draft.kind === 'ssh') {

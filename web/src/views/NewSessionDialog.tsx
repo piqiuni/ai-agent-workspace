@@ -28,28 +28,19 @@ import {
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
 import { useDialogFocus } from '../lib/dialogFocus';
+import { useClaudeResumeMode } from '../lib/claudeMode';
+import { providerSelectable } from '../lib/providerSelection';
 import { useT, type Translator } from '../i18n/store';
 
-type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
 
 function supportsProvider(
   host: Host,
   provider: ProviderId,
   descriptors: HostProviderCapability[],
+  claudeResumeMode: 'turn-resume' | 'pty-only',
 ): boolean {
-  if (host.enabled === false || provider === 'claude-code') return false;
-  const descriptor = descriptors.find(
-    (entry) => entry.hostId === host.id && entry.provider === provider,
-  );
-  if (descriptor) {
-    return descriptor.availability === 'available' && descriptor.capabilities.send === 'supported';
-  }
-  if (provider === 'agy') return (host.providers ?? []).includes('agy');
-  if (host.kind === 'agent' && Array.isArray(host.providers)) {
-    return host.providers.includes('codex');
-  }
-  return true;
+  return providerSelectable(host, provider, descriptors, claudeResumeMode);
 }
 
 function canStartOnHost(host: Host): boolean {
@@ -64,10 +55,20 @@ function initialProvider(
   requested: ProviderId,
   hosts: Host[],
   descriptors: HostProviderCapability[],
+  claudeResumeMode: 'turn-resume' | 'pty-only',
 ): ProviderId {
-  if (hosts.some((host) => supportsProvider(host, requested, descriptors))) return requested;
-  if (hosts.some((host) => supportsProvider(host, 'codex', descriptors))) return 'codex';
-  if (hosts.some((host) => supportsProvider(host, 'agy', descriptors))) return 'agy';
+  if (hosts.some((host) => supportsProvider(host, requested, descriptors, claudeResumeMode))) {
+    return requested;
+  }
+  if (hosts.some((host) => supportsProvider(host, 'codex', descriptors, claudeResumeMode))) {
+    return 'codex';
+  }
+  if (hosts.some((host) => supportsProvider(host, 'agy', descriptors, claudeResumeMode))) {
+    return 'agy';
+  }
+  if (hosts.some((host) => supportsProvider(host, 'claude-code', descriptors, claudeResumeMode))) {
+    return 'claude-code';
+  }
   return 'codex';
 }
 
@@ -128,6 +129,7 @@ export function NewSessionDialog({
   onCreated: (hostId: string, result: NewSessionResult) => void;
 }) {
   const { t } = useT();
+  const [claudeResumeMode] = useClaudeResumeMode();
   const projectSnapshot =
     initialProjectId === null
       ? null
@@ -145,7 +147,7 @@ export function NewSessionDialog({
   const providerChanged = useRef(false);
   const hostChanged = useRef(Boolean(initialHostId));
   const [provider, setProvider] = useState<ProviderId>(() =>
-    initialProvider(requestedProvider, initialScopedHosts, []),
+    initialProvider(requestedProvider, initialScopedHosts, [], claudeResumeMode),
   );
   const [hostId, setHostId] = useState(initialHostId ?? '');
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -180,21 +182,30 @@ export function NewSessionDialog({
       id: 'codex',
       label: 'Codex',
       available: scopedHosts.some((host) =>
-        supportsProvider(host, 'codex', providerCapabilities),
+        supportsProvider(host, 'codex', providerCapabilities, claudeResumeMode),
       ),
     },
     {
       id: 'agy',
       label: 'Antigravity AGY',
       available: scopedHosts.some((host) =>
-        supportsProvider(host, 'agy', providerCapabilities),
+        supportsProvider(host, 'agy', providerCapabilities, claudeResumeMode),
       ),
     },
-    { id: 'claude-code', label: 'Claude Code (not available yet)', available: false },
+    {
+      id: 'claude-code',
+      label: 'Claude Code',
+      available: scopedHosts.some((host) =>
+        supportsProvider(host, 'claude-code', providerCapabilities, claudeResumeMode),
+      ),
+    },
   ];
   const providerHosts = useMemo(
-    () => scopedHosts.filter((host) => supportsProvider(host, provider, providerCapabilities)),
-    [scopedHosts, provider, providerCapabilities],
+    () =>
+      scopedHosts.filter((host) =>
+        supportsProvider(host, provider, providerCapabilities, claudeResumeMode),
+      ),
+    [claudeResumeMode, scopedHosts, provider, providerCapabilities],
   );
   const selectedHost = providerHosts.find((host) => host.id === hostId) ?? null;
   const selectedDescriptor = selectedHost
@@ -291,7 +302,9 @@ export function NewSessionDialog({
         setProviderCapabilities(result.providers);
         setCapabilityWarning('');
         if (!providerChanged.current) {
-          setProvider(initialProvider(requestedProvider, scopedHosts, result.providers));
+          setProvider(
+            initialProvider(requestedProvider, scopedHosts, result.providers, claudeResumeMode),
+          );
         }
       })
       .catch((cause: unknown) => {
@@ -300,7 +313,7 @@ export function NewSessionDialog({
     return () => {
       active = false;
     };
-  }, [scopedHosts, requestedProvider]);
+  }, [claudeResumeMode, scopedHosts, requestedProvider]);
 
   useEffect(() => {
     let active = true;
@@ -410,9 +423,8 @@ export function NewSessionDialog({
   }, [provider, hostId]);
 
   const changeProvider = (next: ProviderId) => {
-    if (next === 'claude-code') return;
     providerChanged.current = true;
-    setProvider(next as CreatableProvider);
+    setProvider(next);
     setError('');
     setWorkspaceVerifyError('');
     setModelId('');
@@ -446,10 +458,10 @@ export function NewSessionDialog({
     setError('');
     try {
       const result = await api.createSession(selectedHost.id, {
-        provider: provider as CreatableProvider,
+        provider,
         workspaceId: workspaceId || null,
         model: provider === 'codex' ? modelId || null : null,
-        permission: provider === 'codex' ? permission : 'default',
+        permission: provider === 'codex' || provider === 'claude-code' ? permission : 'default',
       });
       onCreated(selectedHost.id, result);
     } catch (cause) {
@@ -674,27 +686,35 @@ export function NewSessionDialog({
           {workspaceVerifyError ? <div className="field-error">{workspaceVerifyError}</div> : null}
           {launchGate.message ? <div className="field-error">{launchGate.message}</div> : null}
 
-          {provider === 'codex' ? (
+          {provider === 'codex' || provider === 'claude-code' ? (
             <>
               <div className="form-row">
                 <label className="field-label" htmlFor="new-session-model">
                   {t('dialog.newSession.model')}
                 </label>
-                <select
-                  id="new-session-model"
-                  value={modelId}
-                  onChange={(event) => setModelId(event.target.value)}
-                  disabled={modelsLoading || !hostId}
-                >
-                  <option value="">{t('dialog.newSession.providerDefault')}</option>
-                  {models.map((model) => (
-                    <option value={model.id} key={model.id}>
-                      {model.displayName}{model.isDefault ? ' · default' : ''}
-                    </option>
-                  ))}
-                </select>
+                {provider === 'codex' ? (
+                  <select
+                    id="new-session-model"
+                    value={modelId}
+                    onChange={(event) => setModelId(event.target.value)}
+                    disabled={modelsLoading || !hostId}
+                  >
+                    <option value="">{t('dialog.newSession.providerDefault')}</option>
+                    {models.map((model) => (
+                      <option value={model.id} key={model.id}>
+                        {model.displayName}{model.isDefault ? ' · default' : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select id="new-session-model" value="provider" disabled>
+                    <option value="provider">{t('dialog.newSession.providerManaged')}</option>
+                  </select>
+                )}
               </div>
-              {modelWarning ? <div className="field-hint">{modelWarning}</div> : null}
+              {provider === 'codex' && modelWarning ? (
+                <div className="field-hint">{modelWarning}</div>
+              ) : null}
               <div className="form-row">
                 <label className="field-label" htmlFor="new-session-permission">
                   {t('dialog.newSession.permission')}

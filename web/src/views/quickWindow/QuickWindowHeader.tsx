@@ -19,6 +19,7 @@ import type {
   QuickWindowProjectRef,
 } from '../../lib/api';
 import { useT } from '../../i18n/store';
+import { enabledHostProviderIds } from '../../lib/hostProviders';
 import '../../i18n/dialogCatalogs';
 import '../../i18n/quickWindowCatalogs';
 
@@ -96,6 +97,8 @@ export function QuickWindowHeader({
         ? `${t('quickWindow.picker.providerHeading').split(' ')[0]} · ${PROVIDER_LABELS[effectiveProvider]}`
         : 'Auto'
       : PROVIDER_LABELS[selectedProvider];
+  const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
+  const enabledProviders = enabledHostProviderIds(selectedHost);
 
   return (
     <header className="quick-compose__header" data-tauri-drag-region="">
@@ -209,7 +212,9 @@ export function QuickWindowHeader({
                   >
                     Auto
                   </button>
-                  {PROVIDERS.map((provider) => (
+                  {PROVIDERS.map((provider) => {
+                    const enabled = enabledProviders.includes(provider);
+                    return (
                     <button
                       key={provider}
                       type="button"
@@ -217,12 +222,20 @@ export function QuickWindowHeader({
                         selectedProvider === provider ? ' quick-window__chip--active' : ''
                       }`}
                       data-qw-pick-provider={provider}
+                      disabled={!enabled}
+                      title={enabled ? undefined : t('quickWindow.picker.providerDisabled')}
                       onClick={() => onSelectProvider(provider)}
                     >
                       {PROVIDER_LABELS[provider]}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
+                {PROVIDERS.some((provider) => !enabledProviders.includes(provider)) ? (
+                  <span className="quick-window__picker-sub">
+                    {t('quickWindow.picker.providerDisabled')}
+                  </span>
+                ) : null}
               </div>
             </div>
           ) : null}

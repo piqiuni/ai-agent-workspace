@@ -35,6 +35,10 @@ import {
   setUserQuickWindowSettings,
   type QuickWindowMode,
 } from "../quickWindow.js";
+import {
+  enabledHostProviders,
+  hostProviderEnabled,
+} from "../hostProviderEnablement.js";
 
 export interface QuickWindowSessionCreateDeps {
   startProviderSession?: (input: {
@@ -124,10 +128,7 @@ function resolveRequestedProvider(raw: unknown, host: HostRow, fallback: "auto" 
     return raw as ProviderId;
   }
   if (fallback !== "auto") return fallback;
-  const providers = (host.config.providers ?? []).filter((p): p is ProviderId =>
-    PROVIDER_IDS.includes(p as ProviderId),
-  );
-  return providers[0] ?? "codex";
+  return enabledHostProviders(host.config)[0] ?? "codex";
 }
 
 export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {}): Router {
@@ -164,6 +165,14 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
     }
 
     const provider = resolveRequestedProvider(body.provider, host, prefs.defaultProvider);
+    if (!hostProviderEnabled(host.config, provider)) {
+      res.status(409).json({
+        error: `${provider} is disabled for this Host`,
+        code: "provider_disabled",
+        kind: "provider-disabled",
+      });
+      return;
+    }
     const model = typeof body.model === "string" ? body.model.trim().slice(0, 200) : undefined;
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 140) : undefined;
 

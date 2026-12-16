@@ -82,9 +82,14 @@ The shared Provider vocabulary defines IDs (`codex`, `agy`, `claude-code`),
 capability names, availability, version, and per-capability
 `supported | unsupported | unknown` values. Runtime descriptors are available
 from `GET /api/providers` (all user Hosts) and
-`GET /api/providers/:provider?hostId=...` (one Provider on one Host). Existing
-`Host.providers` remains a list of provider IDs; it is not a capability grant.
-Descriptors are conservative metadata and do not authorize writes.
+`GET /api/providers/:provider?hostId=...` (one Provider on one Host).
+`Host.providers` is the Host-level Provider allowlist: omitted means all,
+`[]` means none, and any explicit list is authoritative across descriptors,
+probes, refresh, Host status, Quick Window, and session creation. It is not a
+capability grant. Descriptors for Providers outside this allowlist are omitted;
+a direct descriptor or probe request returns
+`409 { code: "provider_disabled" }` before touching the Provider. Descriptors
+are conservative metadata and do not authorize writes.
 `availability` describes whether the configured adapter supports the target;
 `runtimeStatus` is separate (`unknown`, `online`, `offline`, `auth-required`).
 Reads do not launch providers or open connections. For Codex, `online` and
@@ -108,7 +113,8 @@ explicit binary), and `unknown` covers timeouts, SSH reachability failures,
 or an unclassified exit. The command is fixed and never writes on the
 target. The JSON body is optional: `{ force?: boolean }`. Omitting it or
 sending `true` forces a fresh bounded probe; `force: false` reuses a valid
-60-second cache entry and only launches the CLI when no cache exists.
+60-second cache entry and only launches the CLI when no cache exists. A
+Provider outside `Host.providers` returns `409 provider_disabled`.
 Concurrent probes for the same user/Host/Provider share one subprocess.
 Changing Host configuration advances that Host's probe epoch, so cached and
 in-flight results from the old configuration are never reused. GET
@@ -355,6 +361,7 @@ type HostInput = {
   claudeHome?: string;     // optional local/SSH Claude Code data home; defaults to ~/.claude
   proxySocket?: string;    // optional app-server control socket path
   enabled?: boolean;       // default true; disabled Hosts are hidden from active work
+  providers?: ProviderId[]; // Host allowlist; omitted means all, [] means none
 }
 
 type Host = HostInput & {
@@ -580,7 +587,9 @@ PTY without reconnecting.
 connect to this Host right now?" A refused connection is therefore a normal
 result: the endpoint returns **HTTP 200** with `ok: false`, a stable `kind`,
 and a bounded, sanitized `detail`. It never returns raw provider stderr or
-server-side paths. A disabled Host still returns `409` (see above).
+server-side paths. When Codex is disabled by `Host.providers`, the probe checks
+only the enabled local/SSH Providers instead of claiming the Host is missing
+Codex. A disabled Host still returns `409` (see above).
 
 | `kind` | Meaning |
 | --- | --- |

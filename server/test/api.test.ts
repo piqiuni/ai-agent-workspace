@@ -1189,7 +1189,7 @@ test("api", async (t) => {
   assert.equal(claudeCapabilities?.capabilities.discover, "supported");
   assert.equal(claudeCapabilities?.capabilities.read, "supported");
   assert.equal(claudeCapabilities?.capabilities.terminal, "unsupported");
-  assert.equal(claudeCapabilities?.capabilities.send, "unsupported");
+  assert.equal(claudeCapabilities?.capabilities.send, "supported");
   assert.deepEqual(claudeCapabilities?.nativeInput, {
     slash: "unsupported",
     mention: "unsupported",
@@ -1244,7 +1244,7 @@ test("api", async (t) => {
   );
   assert.equal(
     (claudeBinDescriptor.body as { capabilities: Record<string, string> }).capabilities.send,
-    "unsupported",
+    "supported",
   );
   assert.deepEqual((claudeBinDescriptor.body as { nativeInput: unknown }).nativeInput, {
     slash: "native-pty",

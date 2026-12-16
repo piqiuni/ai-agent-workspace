@@ -112,6 +112,7 @@ export const console = {
   'console.cli.checking': '正在检查 {name}...',
   'console.cli.ready': '{providers} 已在 {name} 上就绪',
   'console.cli.none': '{name} 上没有可用的 Agent CLI。请安装或设置其路径。',
+  'console.cli.noProviders': '{name} 未启用任何 Provider。请在 Host 设置中选择。',
   'console.cli.noHost': '没有可用的 Host。请先设置这台电脑或添加 Host。',
   'console.cli.providerClaude': 'Claude',
   'console.cli.providerCodex': 'CODEX',

@@ -12,6 +12,7 @@ import {
   latestProviderProbe,
   probeProvider,
 } from "./provider-probe.js";
+import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
 
 /**
  * Upper bound for one explicit refresh request. The UI refreshes one Host group
@@ -104,15 +105,6 @@ function probeCapable(config: HostConfig): boolean {
   return config.kind === "local" || config.kind === "ssh";
 }
 
-/**
- * A Host-level `providers` array narrows which adapters are enabled. An absent
- * array means every Provider is enabled; an empty array means none are.
- */
-function enabledProviders(config: HostConfig): ProviderId[] {
-  const allowed = Array.isArray(config.providers) ? config.providers : PROVIDER_IDS;
-  return PROVIDER_IDS.filter((provider) => allowed.includes(provider));
-}
-
 function summarizeProvider(
   provider: ProviderId,
   probe: ProviderProbe | null,
@@ -151,7 +143,7 @@ export function providerAuthMatrix(
       hostId: host.id,
       name: host.config.name,
       kind: host.config.kind,
-      providers: enabledProviders(host.config).map((provider) =>
+      providers: enabledHostProviders(host.config).map((provider) =>
         summarizeProvider(provider, lookup(userId, host.id, provider), now),
       ),
     }))
@@ -222,7 +214,7 @@ export async function refreshProviderAuth(
       results.push({ hostId, provider: target.provider, status: "skipped", reason: "unsupported" });
       continue;
     }
-    if (Array.isArray(host.config.providers) && !host.config.providers.includes(target.provider)) {
+    if (!hostProviderEnabled(host.config, target.provider)) {
       results.push({
         hostId,
         provider: target.provider,

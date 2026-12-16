@@ -69,6 +69,9 @@ Screens:
    Only this view when `GET /api/me` is 401.
 2. `ConsoleView`: rail + transcript + composer.
 3. `HostDialog`: add/edit a host (`local` / `ssh` / `ws`), probe result badge.
+   Provider detection includes Codex, Claude, and AGY switches backed by
+   `Host.providers`; unsupported Host-kind combinations stay visible but
+   disabled with an explanation.
 4. `SettingsDrawer`: account, sign out, admin user management when role=admin.
 
 Transcript items (from `Item.type`):
@@ -98,6 +101,14 @@ Composer behaviour:
   the host, otherwise uploaded to the hub first.
 - The composer is not mounted when no Host/session is selected. The start
   panel owns the primary action instead of leaving a disabled composer.
+
+Blank new conversations expose Provider, model, reasoning effort, permission,
+and AGY mode inline in the Composer. The Provider/model control opens the same
+anchored searchable popover used by selected sessions, grouped by enabled
+Provider. Disabled, missing, or unsupported Providers remain visible in menus
+with a fixed explanation but never expose selectable models. The new-session
+draft text and options are stored locally and survive remounts, reloads, and
+option changes until the first send succeeds. Escape closes every picker.
 
 State rules:
 

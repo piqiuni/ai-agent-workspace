@@ -12,9 +12,11 @@ import type { HostConfig, HostRow } from "./db.js";
 import { agentHasRecentHeartbeat, agentSessionFor } from "./agents.js";
 import { observedConnectionFor } from "./hub.js";
 import { latestProviderProbe } from "./provider-probe.js";
+import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
 import { env } from "./env.js";
 import { parseCodexVersion, resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
 import { hostConfigSupportsAcp } from "./providers/acp.js";
+import { getUserClaudeResumeMode } from "./db.js";
 
 function capabilities(
   values: Partial<Record<ProviderCapability, CapabilitySupport>>,
@@ -33,7 +35,7 @@ function nativeInput(values: Partial<NativeInputChannels>): NativeInputChannels 
 
 function available(host: HostConfig, provider: ProviderId): boolean {
   if (host.enabled === false) return false;
-  if (Array.isArray(host.providers) && !host.providers.includes(provider)) return false;
+  if (!hostProviderEnabled(host, provider)) return false;
   if (provider === "agy") {
     return host.kind === "agent" || hostConfigSupportsAcp(host);
   }
@@ -44,6 +46,7 @@ function available(host: HostConfig, provider: ProviderId): boolean {
 function adapterDescriptor(
   host: HostConfig,
   provider: ProviderId,
+  claudeStructured = false,
 ): ProviderCapabilityDescriptor {
   if (!available(host, provider)) {
     return {
@@ -134,10 +137,12 @@ function adapterDescriptor(
     provider,
     availability: "available",
     version: null,
-    adapterMode: "pty-opaque",
+    adapterMode: claudeStructured ? "native-structured" : "pty-opaque",
     capabilities: capabilities({
       discover: "supported",
       read: "supported",
+      send: claudeStructured ? "supported" : "unsupported",
+      interrupt: claudeStructured ? "supported" : "unsupported",
       terminal:
         // Match the PTY launch precondition: a whitespace-only env value is
         // not a configured executable.
@@ -190,7 +195,13 @@ function observeRuntime(
 }
 
 export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId): ProviderCapabilityDescriptor {
-  const descriptor = adapterDescriptor(host.config, provider);
+  const descriptor = adapterDescriptor(
+    host.config,
+    provider,
+    provider === "claude-code" &&
+      host.config.kind === "local" &&
+      getUserClaudeResumeMode(host.userId) === "turn-resume",
+  );
   if (descriptor.availability === "available" && provider === "codex" && host.config.kind === "agent") {
     const session = agentSessionFor(host.userId, host.id);
     const info = session && agentHasRecentHeartbeat(session) ? session.hosts.get(host.config.agentAlias ?? "") : null;
@@ -208,5 +219,7 @@ export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId
 }
 
 export function providerCapabilityDescriptors(host: HostRow): ProviderCapabilityDescriptor[] {
-  return PROVIDER_IDS.map((provider) => providerCapabilityDescriptor(host, provider));
+  return enabledHostProviders(host.config).map((provider) =>
+    providerCapabilityDescriptor(host, provider),
+  );
 }

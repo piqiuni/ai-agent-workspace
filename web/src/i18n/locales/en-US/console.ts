@@ -112,6 +112,7 @@ export const console = {
   'console.cli.checking': 'Checking {name}...',
   'console.cli.ready': '{providers} ready on {name}',
   'console.cli.none': 'No agent CLI is available on {name}. Install one or set its path.',
+  'console.cli.noProviders': 'No Provider is enabled on {name}. Select one in Host settings.',
   'console.cli.noHost': 'No Host is available. Set up this computer or add a Host first.',
   'console.cli.providerClaude': 'Claude',
   'console.cli.providerCodex': 'CODEX',

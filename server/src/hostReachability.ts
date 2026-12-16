@@ -1,4 +1,4 @@
-import type { ProviderProbe } from "./contracts.js";
+import type { ProviderId, ProviderProbe } from "./contracts.js";
 import type { HostConfig } from "./db.js";
 import type { HostTelemetry } from "./telemetry.js";
 
@@ -14,6 +14,7 @@ export interface HostConnectivityProjection {
 export interface HostConnectivityInput {
   kind: HostConfig["kind"];
   enabled?: boolean;
+  providers?: readonly ProviderId[];
   connectionStatus: string;
   errorKind: string | null;
   telemetry: HostTelemetry | null;
@@ -36,8 +37,15 @@ export function projectHostConnectivity(
     return { hostReachable: false, cliStatus: "unknown" };
   }
 
-  const codexProbe =
-    input.providerProbes.find((entry) => entry?.provider === "codex") ?? null;
+  const providers = input.providers ?? input.providerProbes
+    .map((entry) => entry?.provider)
+    .filter((provider): provider is ProviderId => Boolean(provider));
+  // Older callers omit the allowlist and retain the Codex-centric projection;
+  // Host routes always pass the explicit enabled list.
+  const codexEnabled = input.providers ? input.providers.includes("codex") : true;
+  const codexProbe = codexEnabled
+    ? input.providerProbes.find((entry) => entry?.provider === "codex") ?? null
+    : null;
   const anyCliAvailable = input.providerProbes.some(
     (entry) => entry?.availability === "available",
   );
@@ -51,9 +59,10 @@ export function projectHostConnectivity(
   if (input.connectionStatus === "online") {
     cliStatus = "ready";
   } else if (
-    input.errorKind === "cli-missing" ||
-    input.errorKind === "cli-not-executable" ||
-    codexProbe?.availability === "missing"
+    codexEnabled &&
+    (input.errorKind === "cli-missing" ||
+      input.errorKind === "cli-not-executable" ||
+      codexProbe?.availability === "missing")
   ) {
     cliStatus = "missing";
   } else if (codexProbe?.availability === "available") {
@@ -62,12 +71,18 @@ export function projectHostConnectivity(
   } else if (anyCliAvailable) {
     cliStatus = "ready";
   } else if (
-    input.errorKind === "auth-required" ||
-    codexProbe?.errorKind === "auth-required"
+    codexEnabled &&
+    (input.errorKind === "auth-required" ||
+      codexProbe?.errorKind === "auth-required")
   ) {
     cliStatus = "unauthenticated";
-  } else if (input.errorKind) {
+  } else if (codexEnabled && input.errorKind) {
     cliStatus = "error";
+  } else if (
+    providers.length > 0 &&
+    input.providerProbes.some((entry) => entry?.availability === "missing")
+  ) {
+    cliStatus = "missing";
   }
 
   let hostReachable = false;
@@ -80,8 +95,9 @@ export function projectHostConnectivity(
         (input.telemetry.status === "stale" && input.telemetry.sampledAt !== null));
     hostReachable =
       input.connectionStatus === "online" ||
-      input.errorKind === "cli-missing" ||
-      input.errorKind === "cli-not-executable" ||
+      (codexEnabled &&
+        (input.errorKind === "cli-missing" ||
+          input.errorKind === "cli-not-executable")) ||
       telemetryReached ||
       anyProbeReachedHost;
   } else {

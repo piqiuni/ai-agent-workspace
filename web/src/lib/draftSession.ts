@@ -108,8 +108,10 @@ export async function submitDraftSession(options: {
       provider: draft.provider,
       workspaceId: effectiveWorkspaceId ?? undefined,
       cwd: targetCwd ?? undefined,
-      model: draft.model || undefined,
-      effort: draft.effort || undefined,
+      // AGY accepts model/effort on the turn invocation, not during conversation
+      // creation. Passing them here used to be rejected before the first send.
+      model: draft.provider === 'agy' ? undefined : draft.model || undefined,
+      effort: draft.provider === 'agy' ? undefined : draft.effort || undefined,
       mode: draft.provider === 'agy' && draft.agyMode ? draft.agyMode : undefined,
       permission: draft.provider === 'codex' || draft.provider === 'claude-code'
         ? draft.permission

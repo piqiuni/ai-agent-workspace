@@ -9,6 +9,7 @@ import {
 } from "./contracts.js";
 import type { HostConfig, HostRow } from "./db.js";
 import { latestProviderProbe } from "./provider-probe.js";
+import { enabledHostProviders } from "./hostProviderEnablement.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 
 /**
@@ -371,7 +372,7 @@ export async function inventoryHostConfig(
     runtime.cachedProbe ??
     ((uid: string, hid: string, provider: ProviderId) =>
       latestProviderProbe(uid, hid, provider));
-  const providerProbes = PROVIDER_IDS.map((provider) =>
+  const providerProbes = enabledHostProviders(config).map((provider) =>
     summarizeProbe(provider, lookup(userId, host.id, provider, now)),
   );
 
