@@ -305,6 +305,7 @@ export const console = {
   'console.item.attachedImage': '附加图片',
   'console.item.openImage': '打开图片',
   'console.item.previewImage': '预览图片',
+  'console.item.agentReply': 'Agent 回复',
   'console.item.sessionError': '会话报告了错误',
   'console.approval.allow': '允许',
   'console.approval.allowSession': '本会话允许',

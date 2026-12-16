@@ -178,9 +178,6 @@ export function HostResourceCard({
           >
             {hostStatusLabel(hostStatus, t)}
           </span>
-          <span className={`canvas-chip nodes-clean-freshness${freshnessTone}`}>
-            {freshnessLabel}
-          </span>
           <div className="nodes-clean-head__icons">
             {enabled &&
             (hostStatus === 'online' || hostStatus === 'degraded') &&
@@ -364,6 +361,20 @@ export function HostResourceCard({
       </div>
 
       <footer className="nodes-clean-foot">
+        <div className="nodes-clean-telemetry-footer" data-nodes-telemetry-footer={host.id}>
+          {sample?.sampledAt ? (
+            <time
+              className={`canvas-chip nodes-clean-freshness${freshnessTone}`}
+              dateTime={new Date(sample.sampledAt).toISOString()}
+            >
+              {freshnessLabel}
+            </time>
+          ) : (
+            <span className={`canvas-chip nodes-clean-freshness${freshnessTone}`}>
+              {freshnessLabel}
+            </span>
+          )}
+        </div>
         <div className="nodes-clean-clis">
           {cliGroup ? (
             <>

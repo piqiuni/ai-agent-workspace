@@ -166,7 +166,7 @@ function UserMessage({
   };
 
   return (
-    <div className="item-row item-row--user">
+    <div className="item-row item-row--user" data-message-role="user">
       <div className="user-message">
         <div className="item-author">{t('console.item.you')}</div>
         <div className="user-content">
@@ -232,13 +232,25 @@ function AgentMessage({
   const text = item.text ?? '';
   const media = collectMedia(item);
   return (
-    <div className="item-row item-row--agent" data-item-id={item.id}>
-      {text ? (
-        <Markdown source={text} onOpenFile={onOpenFile} />
-      ) : (
-        <span className="muted">{t('console.item.working')}</span>
-      )}
-      <MediaGallery media={media} onOpen={onOpenMedia} eager={eagerMedia} />
+    <div
+      className="item-row item-row--agent"
+      data-item-id={item.id}
+      data-message-role="agent"
+    >
+      <div className="agent-message">
+        <div className="item-author item-author--agent">
+          <span className="agent-message__mark" aria-hidden="true" />
+          <span>{t('console.item.agentReply')}</span>
+        </div>
+        <div className="agent-message__content">
+          {text ? (
+            <Markdown source={text} onOpenFile={onOpenFile} />
+          ) : (
+            <span className="muted">{t('console.item.working')}</span>
+          )}
+          <MediaGallery media={media} onOpen={onOpenMedia} eager={eagerMedia} />
+        </div>
+      </div>
     </div>
   );
 }

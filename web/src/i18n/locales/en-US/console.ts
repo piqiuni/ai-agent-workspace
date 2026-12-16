@@ -305,6 +305,7 @@ export const console = {
   'console.item.attachedImage': 'Attached image',
   'console.item.openImage': 'Open image',
   'console.item.previewImage': 'Preview image',
+  'console.item.agentReply': 'Agent reply',
   'console.item.sessionError': 'The session reported an error',
   'console.approval.allow': 'Allow',
   'console.approval.allowSession': 'Allow for session',

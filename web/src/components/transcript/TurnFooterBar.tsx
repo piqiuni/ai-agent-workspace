@@ -7,11 +7,12 @@ import { desktopBridge } from '../../lib/desktop';
 import {
   formatCacheHitRate,
   formatOutputSpeed,
-  formatTurnClockTime,
+  formatTurnTimestamp,
   formatTurnDuration,
   resolveTurnOutputMetrics,
   resolveTurnTiming,
 } from '../../lib/sessionUsage';
+import { asRecord, readString } from '../../lib/format';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
 import { useT } from '../../i18n/store';
 
@@ -41,6 +42,24 @@ export function extractTurnAssistantMarkdown(
   return parts.join('\n\n');
 }
 
+export function extractTurnModel(
+  turn: Pick<TurnView, 'itemIds'>,
+  store: Pick<TranscriptStore, 'getItem'>,
+): string | null {
+  for (const itemId of turn.itemIds) {
+    const raw = asRecord(store.getItem(itemId)?.raw);
+    if (!raw) continue;
+    const direct = readString(raw, 'model') ?? readString(raw, 'model_name');
+    const turnContext = asRecord(raw.turn_context);
+    const config = asRecord(raw.config);
+    const fromContext =
+      readString(turnContext, 'model') ?? readString(config, 'model');
+    const model = (direct ?? fromContext)?.trim();
+    if (model) return model.slice(0, 80);
+  }
+  return null;
+}
+
 export interface TurnFooterBarProps {
   sessionId?: string | null;
   turn: TurnView;
@@ -56,7 +75,7 @@ export const TurnFooterBar = memo(function TurnFooterBar({
   fallbackUsage = null,
   onForkTurn,
 }: TurnFooterBarProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -108,8 +127,6 @@ export const TurnFooterBar = memo(function TurnFooterBar({
     onForkTurn?.(turn.id);
   }, [onForkTurn, sessionId, turn.id]);
 
-  if (!hasAssistantReply || isLiveTurnStatus(turn.status)) return null;
-
   const timing = resolveTurnTiming(turn, store, fallbackUsage);
   const metrics = resolveTurnOutputMetrics(
     {
@@ -120,23 +137,26 @@ export const TurnFooterBar = memo(function TurnFooterBar({
     },
     fallbackUsage,
   );
-  const timeText = formatTurnClockTime(timing.completedAt);
+  const timestamp = formatTurnTimestamp(timing.completedAt, locale);
   const durationText = formatTurnDuration(timing.durationMs ?? metrics.durationMs);
   const cacheHitText = formatCacheHitRate(metrics.cacheHitRate);
   const speedText = formatOutputSpeed(metrics.tokensPerSecond);
+  const model = extractTurnModel(turn, store);
 
   const hasMetrics =
-    timeText !== null ||
+    timestamp !== null ||
     durationText !== null ||
     metrics.outputTokens !== null ||
     cacheHitText !== null ||
-    speedText !== null;
+    speedText !== null ||
+    model !== null;
 
   return (
     <div className="turn-footer-meta" data-turn-meta={turn.id}>
       <div className="turn-footer-meta__actions">
         <button type="button" className="turn-footer-meta__btn" data-turn-action="collect"
           title={t('pm.collect.title')} aria-label={t('pm.collect.title')}
+          disabled={!hasAssistantReply || isLiveTurnStatus(turn.status)}
           onClick={event => {
             const item = turn.itemIds.map(id => store.getItem(id)).find(entry =>
               entry?.type.toLowerCase().replace(/[_\s-]/g, '') === 'agentmessage');
@@ -158,6 +178,7 @@ export const TurnFooterBar = memo(function TurnFooterBar({
               ? t('console.transcript.copiedMessage')
               : t('console.transcript.copyMessage')
           }
+          disabled={!hasAssistantReply || isLiveTurnStatus(turn.status)}
           onClick={() => void handleCopy()}
         >
           {copied ? (
@@ -188,10 +209,16 @@ export const TurnFooterBar = memo(function TurnFooterBar({
 
       {hasMetrics ? (
         <div className="turn-footer-meta__metrics" data-turn-metrics={turn.id}>
-          {timeText !== null ? (
-            <span className="turn-footer-meta__item" data-turn-time={timeText}>
-              {timeText}
-            </span>
+          {timestamp !== null ? (
+            <time
+              className="turn-footer-meta__item turn-footer-meta__time"
+              data-turn-time={timestamp.clock}
+              dateTime={timestamp.iso}
+              title={timestamp.title}
+            >
+              <span>{timestamp.relative}</span>
+              <span className="turn-footer-meta__absolute">{timestamp.absolute}</span>
+            </time>
           ) : null}
           {durationText !== null ? (
             <span className="turn-footer-meta__item" data-turn-duration={durationText}>
@@ -218,8 +245,19 @@ export const TurnFooterBar = memo(function TurnFooterBar({
               {t('console.acp.speed', { tps: speedText })}
             </span>
           ) : null}
+          {model !== null ? (
+            <span className="turn-footer-meta__item" data-turn-model={model}>
+              {model}
+            </span>
+          ) : null}
         </div>
-      ) : null}
+      ) : (
+        <div
+          className="turn-footer-meta__metrics"
+          data-turn-metrics={turn.id}
+          data-turn-metrics-empty="true"
+        />
+      )}
     </div>
   );
 });

@@ -1,6 +1,13 @@
 import type { AcpUsage } from './api';
-import { asRecord, normalizeTimestamp, readNumber, readString } from './format';
+import {
+  asRecord,
+  formatRelative,
+  normalizeTimestamp,
+  readNumber,
+  readString,
+} from './format';
 import type { TranscriptStore, TurnView } from './transcriptStore';
+import type { Locale } from '../i18n/types';
 
 function positiveNumber(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -64,6 +71,47 @@ export function formatTurnClockTime(timestamp: number | null | undefined): strin
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
+}
+
+export interface TurnTimestampView {
+  clock: string;
+  relative: string;
+  absolute: string;
+  title: string;
+  iso: string;
+}
+
+export function formatTurnTimestamp(
+  timestamp: number | null | undefined,
+  locale: Locale = 'en-US',
+): TurnTimestampView | null {
+  const normalized = normalizeTimestamp(timestamp);
+  if (normalized === null) return null;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return null;
+  const clock = formatTurnClockTime(normalized);
+  if (clock === null) return null;
+  return {
+    clock,
+    relative: formatRelative(normalized),
+    absolute: date.toLocaleString(locale, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    title: date.toLocaleString(locale, {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }),
+    iso: date.toISOString(),
+  };
 }
 
 function readTimestampCandidate(value: unknown): number | null {

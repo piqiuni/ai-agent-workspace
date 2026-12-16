@@ -108,16 +108,31 @@ export const TurnSection = memo(function TurnSection({
   const shouldUnifiedFoldCompleted = !isLive && hasFinalReply && totalProcessCount > 0;
   const unifiedExpanded = showActivity || isActivityExpanded;
   const liveOrIncompleteExpanded = showActivity || isActivityExpanded;
+  const windowedItemIds = new Set(itemIds);
 
-  const visibleItemIds = itemIds.filter((itemId) => {
+  const visibleItemIds = shouldUnifiedFoldCompleted
+    ? turnView.itemIds.filter((itemId) => {
+        const item = store.getItem(itemId);
+        if (!item) return false;
+        if (
+          isUserMessageItem(item.type) ||
+          isAgentMessageItem(item.type) ||
+          isErrorItem(item.type)
+        ) {
+          // A window boundary can cut a long turn before its final reply. Keep
+          // every conversational message in the turn even when process rows are
+          // outside the current slice.
+          return true;
+        }
+        return (
+          unifiedExpanded &&
+          windowedItemIds.has(itemId) &&
+          (isToolUsageItem(item.type) || isActivityItem(item.type))
+        );
+      })
+    : itemIds.filter((itemId) => {
     const item = store.getItem(itemId);
     if (!item) return true;
-    if (shouldUnifiedFoldCompleted) {
-      if (isToolUsageItem(item.type) || isActivityItem(item.type)) {
-        return unifiedExpanded;
-      }
-      return true;
-    }
     if (isLive) {
       // Stream intermediate thinking & tool steps live while the turn runs.
       if (isToolUsageItem(item.type) || isActivityItem(item.type)) {

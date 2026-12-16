@@ -112,6 +112,8 @@ test('#190 NodesRemoteView renders TelemetryIntervalBar and clean HostResourceCa
   assert.match(html, /data-testid="telemetry-interval-bar"/);
   assert.match(html, /data-testid="telemetry-interval-select"/);
   assert.match(html, /nodes-host-card--clean/);
+  assert.match(html, /data-nodes-telemetry-footer="h-win"/);
+  assert.match(html, /<time[^>]*dateTime="[^"]+"[^>]*>[^<]*新鲜/);
   assert.doesNotMatch(html, /已过期/);
   setLocale('en-US');
 });
