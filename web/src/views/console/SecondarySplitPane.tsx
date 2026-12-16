@@ -23,13 +23,14 @@ import {
   sessionProviderFor,
 } from '../../lib/sessionStream';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
+import type { SessionOpenProgress } from '../../lib/sessionOpenLifecycle';
 import type { WorkspaceTab } from '../../lib/workspaceTabs';
 import { LazyPanel } from '../../components/LazyPanel';
 import { Transcript } from '../../components/Transcript';
-import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import { useSessionActions } from './useSessionActions';
 import { useSessionStream } from './useSessionStream';
+import { SessionOpenNotice } from './SessionOpenNotice';
 import {
   useConsoleSplitPane,
   type ConsoleSplitPaneController,
@@ -78,6 +79,7 @@ export interface SecondarySplitSessionState {
   swarmEvent: AgySwarmUpdateEvent | null;
   swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
+  sessionOpen: SessionOpenProgress;
   hasServerOlder: boolean;
   loadingOlderHistory: boolean;
   loadFullHistory: () => Promise<void>;
@@ -191,6 +193,7 @@ export function useSecondarySplitSession({
     swarmEvent: stream.swarmEvent,
     swarmSnapshot: stream.swarmSnapshot,
     sessionLoading: stream.sessionLoading,
+    sessionOpen: stream.sessionOpen,
     hasServerOlder: stream.hasServerOlder,
     loadingOlderHistory: stream.loadingOlderHistory,
     loadFullHistory: stream.loadFullHistory,
@@ -207,6 +210,7 @@ export interface SecondarySplitPaneProps {
   openMedia: (media: MediaRef) => void;
   onOpenSwarm?: () => void;
   onCloseTab: (tabId: string) => void;
+  onRetrySession?: () => void;
 }
 
 /**
@@ -220,6 +224,7 @@ export function SecondarySplitPane({
   openMedia,
   onOpenSwarm,
   onCloseTab,
+  onRetrySession,
 }: SecondarySplitPaneProps) {
   const { t } = useT();
   const { tab } = secondary;
@@ -299,14 +304,16 @@ export function SecondarySplitPane({
     );
   }
 
-  if (secondary.sessionLoading && secondary.structure.length === 0) {
+  if (
+    secondary.sessionOpen.phase !== 'ready' &&
+    secondary.structure.length === 0
+  ) {
     return (
-      <div className="workbench-empty">
-        <span className="session-loading">
-          <Spinner />
-          {t('console.start.openingSession')}
-        </span>
-      </div>
+      <SessionOpenNotice
+        progress={secondary.sessionOpen}
+        onRetry={onRetrySession}
+        onCancel={() => onCloseTab(tab.id)}
+      />
     );
   }
 

@@ -74,17 +74,24 @@ including multipart media uploads, also bypass this contract.
 `SessionSummary.liveOwner` remains the compatible active-writer hint
 (`hub | external | null`). The additive `ownership` field describes session
 control ownership independently: `hub-owned`, `native-external`,
-`linked-readonly`, or `unknown`. Current discovery can assert `hub-owned` for
-loaded Hub sessions; it leaves other cases `unknown` until a Provider can
-reliably identify them.
+`linked-readonly`, or `unknown`. A loaded thread is not ownership evidence:
+opening multiple read-only windows does not create a Hub owner. External
+ownership is bounded by `externalActivity.observedAt` / `expiresAt` from an
+actual writer-lock, Paseo metadata, or transcript-growth observation. Canonical
+`idle` / `error` status always clears `externalBusy` and `liveOwner`.
 
 The shared Provider vocabulary defines IDs (`codex`, `agy`, `claude-code`),
 capability names, availability, version, and per-capability
 `supported | unsupported | unknown` values. Runtime descriptors are available
 from `GET /api/providers` (all user Hosts) and
-`GET /api/providers/:provider?hostId=...` (one Provider on one Host). Existing
-`Host.providers` remains a list of provider IDs; it is not a capability grant.
-Descriptors are conservative metadata and do not authorize writes.
+`GET /api/providers/:provider?hostId=...` (one Provider on one Host).
+`Host.providers` is the Host-level Provider allowlist: omitted means all,
+`[]` means none, and any explicit list is authoritative across descriptors,
+probes, refresh, Host status, Quick Window, and session creation. It is not a
+capability grant. Descriptors for Providers outside this allowlist are omitted;
+a direct descriptor or probe request returns
+`409 { code: "provider_disabled" }` before touching the Provider. Descriptors
+are conservative metadata and do not authorize writes.
 `availability` describes whether the configured adapter supports the target;
 `runtimeStatus` is separate (`unknown`, `online`, `offline`, `auth-required`).
 Reads do not launch providers or open connections. For Codex, `online` and
@@ -108,7 +115,8 @@ explicit binary), and `unknown` covers timeouts, SSH reachability failures,
 or an unclassified exit. The command is fixed and never writes on the
 target. The JSON body is optional: `{ force?: boolean }`. Omitting it or
 sending `true` forces a fresh bounded probe; `force: false` reuses a valid
-60-second cache entry and only launches the CLI when no cache exists.
+60-second cache entry and only launches the CLI when no cache exists. A
+Provider outside `Host.providers` returns `409 provider_disabled`.
 Concurrent probes for the same user/Host/Provider share one subprocess.
 Changing Host configuration advances that Host's probe epoch, so cached and
 in-flight results from the old configuration are never reused. GET
@@ -355,6 +363,7 @@ type HostInput = {
   claudeHome?: string;     // optional local/SSH Claude Code data home; defaults to ~/.claude
   proxySocket?: string;    // optional app-server control socket path
   enabled?: boolean;       // default true; disabled Hosts are hidden from active work
+  providers?: ProviderId[]; // Host allowlist; omitted means all, [] means none
 }
 
 type Host = HostInput & {
@@ -580,7 +589,9 @@ PTY without reconnecting.
 connect to this Host right now?" A refused connection is therefore a normal
 result: the endpoint returns **HTTP 200** with `ok: false`, a stable `kind`,
 and a bounded, sanitized `detail`. It never returns raw provider stderr or
-server-side paths. A disabled Host still returns `409` (see above).
+server-side paths. When Codex is disabled by `Host.providers`, the probe checks
+only the enabled local/SSH Providers instead of claiming the Host is missing
+Codex. A disabled Host still returns `409` (see above).
 
 | `kind` | Meaning |
 | --- | --- |
@@ -1296,6 +1307,12 @@ type SessionSummary = {
   preview: string | null;
   liveOwner: 'hub' | 'external' | null;
   ownership: 'hub-owned' | 'native-external' | 'linked-readonly' | 'unknown';
+  externalBusy?: boolean;
+  externalActivity?: {
+    source: 'codex-writer-lock' | 'paseo-metadata' | 'agy-transcript' | 'send-conflict';
+    observedAt: number;
+    expiresAt: number;
+  } | null;
   forkOrigin?: {
     id: string;
     sourceConversationId: string;
@@ -1354,13 +1371,18 @@ its transcript is not readable.
 
 | Method | Path | Query / body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/sessions/forks/preview` | source and target IDs, optional `turns` | `{ preview }` |
-| POST | `/api/sessions/forks` | `{ source, target, turns?, previewHash? }` | 201 `{ fork, session }` |
+| GET | `/api/sessions/forks/preview` | source and target IDs, optional `turns`, `kind` | `{ preview }` |
+| POST | `/api/sessions/forks` | `{ source, target, turns?, previewHash?, kind? }` | 201 `{ fork, session }` |
 | GET | `/api/sessions/forks?conversationId=...` | source or target conversation identity key | `{ forks }` |
 | GET | `/api/sessions/forks/:forkId` | - | `{ fork }` |
 
 `source` is `{ providerId: "codex" | "agy", hostId, nativeId }`.
 `target` is `{ providerId: "codex" | "agy", hostId, workspaceId? }`.
+`kind` is `auto | native | context` and defaults to `auto`. The External
+follow-only UI sends `context`, which allows a bounded snapshot read while the
+source turn is still running. A requested native fork remains blocked with
+`409 conflict` until that turn finishes; requesting native on a different
+Provider/Host is also rejected rather than silently downgraded.
 The target Workspace, when provided, must belong to the selected Host and have
 a `verified` `PathMapping` on that Host. A missing or cross-Host Workspace is
 `404 not_found`; an unverified mapping is `409 path_unverified`, and unusable

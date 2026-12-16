@@ -191,15 +191,19 @@ test("#193 AGY switch writes both session token files with id_token_email, updat
   assert.equal(switched.overview.currentAccountId, "acc-b");
   assert.equal(switched.overview.activeDrift, false);
 
-  const mainTok = JSON.parse(
+  const mainPayload = JSON.parse(
     fs.readFileSync(path.join(paths.authDir, "antigravity-oauth-token"), "utf8"),
   ) as Record<string, unknown>;
-  const jetskiTok = JSON.parse(
+  const jetskiPayload = JSON.parse(
     fs.readFileSync(path.join(paths.authDir, "jetski-standalone-oauth-token"), "utf8"),
   ) as Record<string, unknown>;
-  assert.equal(mainTok.id_token_email, "beta@example.com");
-  assert.equal(jetskiTok.id_token_email, "beta@example.com");
+  const mainTok = mainPayload.token as Record<string, unknown>;
+  const jetskiTok = jetskiPayload.token as Record<string, unknown>;
+  assert.equal(mainPayload.auth_method, "consumer");
+  assert.equal(jetskiPayload.id_token_email, "beta@example.com");
+  assert.equal(mainPayload.id_token_email, "beta@example.com");
   assert.equal(mainTok.access_token, "ya29.secret-access-token-beta");
+  assert.equal(jetskiTok.access_token, "ya29.secret-access-token-beta");
 
   const googleAccounts = JSON.parse(fs.readFileSync(paths.googleAccountsPath, "utf8")) as {
     active: string;
@@ -216,9 +220,14 @@ test("#193 AGY switch writes both session token files with id_token_email, updat
   assert.equal(snap.accounts[0]?.email, "beta@example.com");
 });
 
-test("#193 AGY refresh preserves inactive accounts' quotas and handles partial probe failure safely", async () => {
+test("#193 AGY refresh updates every saved account without switching the active login", async () => {
   const dir = fs.mkdtempSync(path.join(tmpRoot, "agy-refresh-"));
-  const paths = seedAgyFixture(dir, { activeId: "acc-a", geminiPctA: 60, geminiPctB: 82 });
+  const paths = seedAgyFixture(dir, {
+    activeId: "acc-a",
+    authEmail: "beta@example.com",
+    geminiPctA: 60,
+    geminiPctB: 82,
+  });
 
   const failed = await refreshAgyAccountQuotas({
     ...paths,
@@ -227,36 +236,104 @@ test("#193 AGY refresh preserves inactive accounts' quotas and handles partial p
     },
   });
   assert.equal(failed.refreshed, false);
+  assert.match(failed.warning ?? "", /alpha@example\.com|beta@example\.com/);
   assert.equal(failed.accounts.find((a) => a.id === "acc-b")?.minRemainingPercent, 82);
 
+  const calls: Array<{ accountId?: string; homeOverride?: string }> = [];
+  const bucket = (percent: number) => [
+    {
+      limitId: "agy-gemini",
+      groupName: "Gemini Models",
+      limitName: "Gemini Models",
+      primary: null,
+      secondary: null,
+      sampledAt: 1_800_000_000_000,
+      buckets: [
+        {
+          bucketId: "gemini-5h",
+          label: "5h",
+          windowMinutes: 300,
+          usedPercent: 100 - percent,
+          remainingPercent: percent,
+          resetsAt: 1_800_000_000_000,
+          isResetting: false,
+          projectedExhaustedAt: null,
+        },
+      ],
+    },
+  ];
   const refreshed = await refreshAgyAccountQuotas({
     ...paths,
-    probeQuota: async () => [
-      {
-        limitId: "agy-gemini",
-        groupName: "Gemini Models",
-        limitName: "Gemini Models",
-        primary: null,
-        secondary: null,
-        sampledAt: 1_800_000_000_000,
-        buckets: [
-          {
-            bucketId: "gemini-5h",
-            label: "5h",
-            windowMinutes: 300,
-            usedPercent: 25,
-            remainingPercent: 75,
-            resetsAt: 1_800_000_000_000,
-            isResetting: false,
-            projectedExhaustedAt: null,
-          },
-        ],
-      },
-    ],
+    probeQuota: async (options) => {
+      calls.push({ accountId: options.accountId, homeOverride: options.homeOverride });
+      return bucket(options.accountId === "acc-b" ? 42 : 75);
+    },
   });
   assert.equal(refreshed.refreshed, true);
   assert.equal(refreshed.accounts.find((a) => a.id === "acc-a")?.minRemainingPercent, 75);
-  assert.equal(refreshed.accounts.find((a) => a.id === "acc-b")?.minRemainingPercent, 82);
+  assert.equal(refreshed.accounts.find((a) => a.id === "acc-b")?.minRemainingPercent, 42);
+  assert.deepEqual(calls.map((call) => call.accountId), ["acc-a", "acc-b"]);
+  assert.ok(calls[0]?.homeOverride, "index account must not borrow another login");
+  assert.equal(calls[1]?.homeOverride, undefined);
+});
+
+test("#193 AGY reads the wrapped token from the current CLI root path", () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "agy-current-token-"));
+  seedAgyFixture(dir, { activeId: "acc-a", authEmail: null });
+  const cliHome = path.join(dir, ".gemini", "antigravity-cli");
+  const account = JSON.parse(
+    fs.readFileSync(path.join(dir, ".antigravity_tools", "accounts", "acc-a.json"), "utf8"),
+  ) as { token: Record<string, unknown> };
+  fs.mkdirSync(cliHome, { recursive: true });
+  fs.writeFileSync(
+    path.join(cliHome, "antigravity-oauth-token"),
+    JSON.stringify({
+      token: account.token,
+      auth_method: "consumer",
+      id_token_email: "alpha@example.com",
+    }),
+  );
+
+  const overview = listAgyAccounts({ homeDir: dir });
+  assert.equal(overview.authEmail, "alpha@example.com");
+  assert.equal(overview.activeDrift, false);
+  assert.equal(overview.accounts.find((entry) => entry.id === "acc-a")?.tokenSynced, true);
+});
+
+test("#193 AGY reads and writes the legacy auth token location as a fallback", async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "agy-legacy-token-"));
+  const paths = seedAgyFixture(dir, { activeId: "acc-a", authEmail: null });
+  const legacyToken = {
+    access_token: "ya29.legacy-alpha",
+    refresh_token: "1//legacy-alpha",
+    id_token_email: "alpha@example.com",
+  };
+  fs.writeFileSync(
+    path.join(paths.authDir, "antigravity-oauth-token"),
+    JSON.stringify(legacyToken),
+  );
+
+  const overview = listAgyAccounts({ homeDir: dir });
+  assert.equal(overview.authEmail, "alpha@example.com");
+  assert.equal(overview.accounts.find((entry) => entry.id === "acc-a")?.tokenSynced, true);
+
+  await switchAgyAccount("acc-b", { homeDir: dir });
+  const currentPayload = JSON.parse(
+    fs.readFileSync(
+      path.join(dir, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+  const legacyPayload = JSON.parse(
+    fs.readFileSync(
+      path.join(dir, ".gemini", "antigravity-cli", "auth", "antigravity-oauth-token"),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+  assert.equal(currentPayload.id_token_email, "beta@example.com");
+  assert.ok(currentPayload.token && typeof currentPayload.token === "object");
+  assert.equal(legacyPayload.id_token_email, "beta@example.com");
+  assert.equal(legacyPayload.access_token, "ya29.secret-access-token-beta");
 });
 
 test("#193 Codex account vault snapshots OAuth & API keys, auto-backups before switch, renames, and deletes", () => {

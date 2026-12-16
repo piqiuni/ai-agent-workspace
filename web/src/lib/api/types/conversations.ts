@@ -53,6 +53,7 @@ export interface ForkRequestInput {
     workspaceId?: string | null;
   };
   turns?: number;
+  kind?: 'auto' | 'native' | 'context';
 }
 
 export interface AgyConversation extends SessionSummary {

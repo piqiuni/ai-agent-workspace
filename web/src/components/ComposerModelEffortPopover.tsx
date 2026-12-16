@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
-import type { ModelInfo } from '../lib/api';
+import type { ModelInfo, ProviderId } from '../lib/api';
 import { useT } from '../i18n/store';
 
 export const DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -107,16 +107,26 @@ export function ComposerModelEffortTrigger({
 export interface ComposerModelEffortPopoverProps {
   open: boolean;
   models: readonly ModelInfo[];
+  providerGroups?: readonly ComposerModelProviderGroup[];
   modelOverride: string;
   effortOverride: string;
   effortOptions: readonly string[];
   sessionModel?: string | null;
   sessionEffort?: string | null;
   onSelectModel: (entry: ModelInfo) => void;
+  onSelectProviderModel?: (provider: ProviderId, entry: ModelInfo) => void;
   onResetModel: () => void;
   onChangeEffort: (value: string) => void;
   onResetEffort: () => void;
   onClose: () => void;
+}
+
+export interface ComposerModelProviderGroup {
+  provider: ProviderId;
+  label: string;
+  enabled: boolean;
+  reason?: string | null;
+  models: readonly ModelInfo[];
 }
 
 /**
@@ -126,12 +136,14 @@ export interface ComposerModelEffortPopoverProps {
 export function ComposerModelEffortPopover({
   open,
   models,
+  providerGroups,
   modelOverride,
   effortOverride,
   effortOptions,
   sessionModel,
   sessionEffort,
   onSelectModel,
+  onSelectProviderModel,
   onResetModel,
   onChangeEffort,
   onResetEffort,
@@ -160,6 +172,23 @@ export function ComposerModelEffortPopover({
     () => filterComposerModels(models, query),
     [models, query],
   );
+  const filteredGroups = useMemo(() => {
+    if (!providerGroups) return [];
+    const needle = query.trim().toLowerCase();
+    return providerGroups.map((group) => ({
+      ...group,
+      models: filterComposerModels(
+        needle &&
+          `${group.label} ${group.provider}`.toLowerCase().includes(needle)
+          ? group.models
+          : group.models,
+        needle &&
+          `${group.label} ${group.provider}`.toLowerCase().includes(needle)
+          ? ''
+          : query,
+      ),
+    }));
+  }, [providerGroups, query]);
 
   const currentEffort = effortOverride || sessionEffort || '';
   const levels = useMemo(
@@ -180,6 +209,13 @@ export function ComposerModelEffortPopover({
       role="dialog"
       aria-label={t('composer.modelEffort.triggerTitle')}
       data-testid="composer-model-effort-popover"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}
     >
       <div className="composer-model-effort__section composer-model-effort__section--models">
         <div className="composer-model-effort__head">
@@ -201,7 +237,7 @@ export function ComposerModelEffortPopover({
           ) : null}
         </div>
 
-        {models.length > 0 ? (
+        {(providerGroups ? providerGroups.length > 0 : models.length > 0) ? (
           <div className="composer-model-effort__search">
             <Search size={12} aria-hidden="true" />
             <input
@@ -217,7 +253,62 @@ export function ComposerModelEffortPopover({
         ) : null}
 
         <div className="composer-model-effort__list" data-testid="composer-model-list" role="listbox">
-          {models.length === 0 ? (
+          {providerGroups ? (
+            filteredGroups.map((group) => (
+              <div
+                key={group.provider}
+                className="composer-model-effort__group"
+                data-model-provider-group={group.provider}
+              >
+                <div className="composer-model-effort__group-head">
+                  <span>{group.label}</span>
+                  {!group.enabled && group.reason ? (
+                    <span className="composer-model-effort__group-reason">{group.reason}</span>
+                  ) : null}
+                </div>
+                {group.enabled
+                  ? group.models.map((entry) => {
+                      const isSelected =
+                        activeModelId === entry.id || activeModelId === entry.displayName;
+                      return (
+                        <button
+                          key={`${group.provider}:${entry.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          data-model-option={entry.id}
+                          data-model-provider={group.provider}
+                          className={`composer-model-effort__item${isSelected ? ' is-active' : ''}`}
+                          onClick={() =>
+                            onSelectProviderModel
+                              ? onSelectProviderModel(group.provider, entry)
+                              : onSelectModel(entry)
+                          }
+                        >
+                          <span className="composer-model-effort__item-main">
+                            <span className="composer-model-effort__item-name">
+                              {entry.displayName}
+                            </span>
+                            {entry.description ? (
+                              <span className="composer-model-effort__item-desc">
+                                {entry.description.slice(0, 84)}
+                              </span>
+                            ) : null}
+                          </span>
+                          {isSelected ? (
+                            <Check
+                              size={13}
+                              className="composer-model-effort__check"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </button>
+                      );
+                    })
+                  : null}
+              </div>
+            ))
+          ) : models.length === 0 ? (
             <div className="composer-menu-empty">{t('composer.menu.noModels')}</div>
           ) : filteredModels.length === 0 ? (
             <div className="composer-menu-empty">{t('composer.modelEffort.noMatch')}</div>

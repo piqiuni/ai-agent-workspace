@@ -144,6 +144,34 @@
   scrollbar-width: thin;
 }
 
+.composer-model-effort__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-model-effort__group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 4px 1px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.composer-model-effort__group-reason {
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-model-effort__item {
   display: flex;
   align-items: center;

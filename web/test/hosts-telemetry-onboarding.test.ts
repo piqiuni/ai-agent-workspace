@@ -60,7 +60,7 @@ const freshTelemetry = (now: number): HostTelemetry => ({
   error: null,
 });
 
-test('local win and SSH-reachable tencent with missing Codex CLI count as 2/2 online with 1 missing CLI', () => {
+test('local win and SSH-reachable tencent with an unavailable enabled CLI count as 2/2 online', () => {
   setLocale('zh-CN');
   const now = 1_700_000_000_000;
   const win = makeHost({
@@ -86,7 +86,7 @@ test('local win and SSH-reachable tencent with missing Codex CLI count as 2/2 on
 
   assert.equal(effectiveHostStatus(win, telemetry.win), 'online');
   assert.equal(effectiveHostStatus(tencent, telemetry.tencent), 'degraded');
-  assert.equal(hostStatusLabel('degraded', tNow), '在线 · 缺少 Codex CLI');
+  assert.equal(hostStatusLabel('degraded', tNow), '在线 · CLI 不可用');
 
   const counts = environmentDetailedCounts([win, tencent], telemetry);
   assert.deepEqual(counts, {
@@ -104,10 +104,10 @@ test('local win and SSH-reachable tencent with missing Codex CLI count as 2/2 on
   // Both local and SSH-reachable degraded hosts remain telemetry targets.
   assert.deepEqual(telemetryTargets([win, tencent]), ['win', 'tencent']);
 
-  // Trouble copy explains SSH is connected and only Codex CLI is missing.
+  // Trouble copy stays Provider-agnostic instead of blaming Codex.
   const trouble = hostTrouble(tencent, tNow, telemetry.tencent);
   assert.ok(trouble);
-  assert.match(trouble.detail, /SSH 已连通.*Codex CLI/);
+  assert.match(trouble.detail, /SSH 已连通.*Provider CLI/);
 
   // Probe summary for SSH-reachable cli-missing uses warn tone + friendly Chinese.
   const probe = probeSummary(
@@ -120,7 +120,7 @@ test('local win and SSH-reachable tencent with missing Codex CLI count as 2/2 on
     tNow,
   );
   assert.equal(probe?.tone, 'warn');
-  assert.equal(probe?.label, 'SSH 已连通 · 缺少 Codex CLI');
+  assert.equal(probe?.label, 'SSH 已连通 · 已启用 CLI 不可用');
   assert.match(probe?.detail ?? '', /SSH 已连通/);
 });
 

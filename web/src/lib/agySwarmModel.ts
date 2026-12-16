@@ -26,8 +26,11 @@ export interface SwarmCounts {
   hasActiveWorkers: boolean;
 }
 
+export type SwarmLifecycle = 'live' | 'ended' | 'unknown';
+
 export interface SwarmBannerState {
   visible: boolean;
+  lifecycle: SwarmLifecycle;
   silentWait: boolean;
   title: string | null;
   activeCount: number;
@@ -66,6 +69,31 @@ const SWARM_TOOL_SET = new Set<SwarmToolName>([
   'swarm', 'post_message', 'read_board', 'swarm_wait', 'invoke_subagent',
 ]);
 const TOKEN_RE = /(@[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|\[done\]|\[stall\]|#\d{1,6})/gi;
+
+/**
+ * One session-status projection for every Swarm surface. Only a running or
+ * waiting session may claim live workers; idle/error sessions keep their
+ * snapshot but never revive live counts or badges.
+ */
+export function deriveSwarmLifecycle(sessionStatus?: SessionStatus | null): SwarmLifecycle {
+  if (sessionStatus === 'running' || sessionStatus === 'waiting') return 'live';
+  if (sessionStatus === 'idle' || sessionStatus === 'error') return 'ended';
+  return 'unknown';
+}
+
+export function swarmLiveActiveCount(
+  summary: AgySwarmSummary | null | undefined,
+  sessionStatus?: SessionStatus | null,
+): number {
+  return liveSwarmCount(summary?.activeCount ?? 0, sessionStatus);
+}
+
+export function liveSwarmCount(
+  count: number,
+  sessionStatus?: SessionStatus | null,
+): number {
+  return deriveSwarmLifecycle(sessionStatus) === 'live' ? Math.max(0, count) : 0;
+}
 
 export function isAgySession(
   sessionId: string | null | undefined,
@@ -209,6 +237,7 @@ export function mergeSwarmSnapshots(
 
 export function summarizeSwarmCounts(
   input: AgySwarmSnapshot | AgySwarmSummary | null | undefined,
+  lifecycle: SwarmLifecycle = 'live',
 ): SwarmCounts {
   const snapshot = input && 'summary' in input ? input : null;
   const summary: AgySwarmSummary | null = !input ? null : 'summary' in input ? input.summary : input;
@@ -234,8 +263,8 @@ export function summarizeSwarmCounts(
     : summary.stoppedCount;
   const totalMembers = hasMembers ? members.length : summary.totalMembers;
   return {
-    activeCount,
-    waitingCount,
+    activeCount: lifecycle === 'live' ? activeCount : 0,
+    waitingCount: lifecycle === 'live' ? waitingCount : 0,
     doneCount,
     stoppedCount,
     killedCount,
@@ -245,7 +274,7 @@ export function summarizeSwarmCounts(
     planTotal: summary.planTotal,
     planPercent:
       summary.planTotal > 0 ? Math.min(100, Math.round((summary.planDone / summary.planTotal) * 100)) : 0,
-    hasActiveWorkers: activeCount > 0,
+    hasActiveWorkers: lifecycle === 'live' && activeCount > 0,
   };
 }
 
@@ -255,6 +284,7 @@ export function isCoordinatorSilentWait(
   summary?: AgySwarmSummary | null,
   sessionStatus?: SessionStatus,
 ): boolean {
+  if (deriveSwarmLifecycle(sessionStatus) !== 'live') return false;
   const effective = snapshot?.summary ?? summary ?? null;
   if (!effective || effective.activeCount <= 0) return false;
   if (snapshot && snapshot.members.length > 0) {
@@ -275,17 +305,22 @@ export function deriveSwarmBannerState({
   summary?: AgySwarmSummary | null;
   sessionStatus?: SessionStatus;
 }): SwarmBannerState {
+  const lifecycle = deriveSwarmLifecycle(sessionStatus);
   const effective = snapshot?.summary ?? summary ?? null;
   if (!effective) {
     return {
-      visible: false, silentWait: false, title: null, activeCount: 0, waitingCount: 0,
+      visible: false, lifecycle, silentWait: false, title: null, activeCount: 0, waitingCount: 0,
       totalMembers: 0, boardHeadSeq: 0, planDone: 0, planTotal: 0, workingMembers: [],
     };
   }
-  const counts = summarizeSwarmCounts(snapshot ?? effective);
+  const counts = summarizeSwarmCounts(snapshot ?? effective, lifecycle);
   return {
-    visible: counts.activeCount > 0 || counts.waitingCount > 0 || counts.totalMembers > 0,
-    silentWait: isCoordinatorSilentWait(snapshot, effective, sessionStatus),
+    visible:
+      lifecycle === 'live'
+        ? counts.activeCount > 0 || counts.waitingCount > 0 || counts.totalMembers > 0
+        : counts.totalMembers > 0 || counts.planTotal > 0 || counts.boardHeadSeq > 0,
+    lifecycle,
+    silentWait: lifecycle === 'live' && isCoordinatorSilentWait(snapshot, effective, sessionStatus),
     title: effective.title,
     activeCount: counts.activeCount,
     waitingCount: counts.waitingCount,
@@ -293,9 +328,12 @@ export function deriveSwarmBannerState({
     boardHeadSeq: counts.boardHeadSeq,
     planDone: counts.planDone,
     planTotal: counts.planTotal,
-    workingMembers: (snapshot?.members ?? [])
-      .filter((member) => member.state === 'working' && member.role === 'worker')
-      .map((member) => member.name),
+    workingMembers:
+      lifecycle === 'live'
+        ? (snapshot?.members ?? [])
+          .filter((member) => member.state === 'working' && member.role === 'worker')
+          .map((member) => member.name)
+        : [],
   };
 }
 

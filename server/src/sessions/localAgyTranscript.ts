@@ -452,6 +452,7 @@ export function buildLocalAgyReadResult(
     liveOwner: activity.liveOwner,
     ownership: activity.ownership,
     externalBusy: activity.externalBusy,
+    externalActivity: activity.externalActivity,
     canDirectResume: true,
     rolloutPath: null,
     archived: Boolean(state.dbMeta?.archived),

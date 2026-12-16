@@ -42,6 +42,25 @@ test('new SSH Hosts default to proxy without inventing a known hosts path', () =
   assert.equal(normalizeCodexSshTransport('unexpected'), 'proxy');
 });
 
+test('Host Provider switches round-trip and an explicit empty list is preserved', () => {
+  const existing = hostFormDraft(
+    host({ sshTarget: 'ubuntu@fixture.invalid', providers: ['agy', 'claude-code'] }),
+  );
+  assert.deepEqual(existing.providers, ['agy', 'claude-code']);
+  assert.deepEqual(buildHostFormInput(existing).input?.providers, ['agy', 'claude-code']);
+
+  const cleared = buildHostFormInput({ ...existing, providers: [] });
+  assert.deepEqual(cleared.input?.providers, []);
+
+  const ws = buildHostFormInput({
+    ...existing,
+    name: 'WS box',
+    kind: 'ws',
+    wsUrl: 'ws://127.0.0.1:8811',
+  });
+  assert.deepEqual(ws.input?.providers, []);
+});
+
 test('editing an SSH Host preserves known hosts and managed transport', () => {
   const draft = hostFormDraft(
     host({

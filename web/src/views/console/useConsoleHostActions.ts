@@ -8,6 +8,7 @@ import {
 import { localizeHostError } from '../../lib/hostErrorLocale';
 import { applyLocalHostSetup } from '../../lib/localSetup';
 import { useT, type Translator } from '../../i18n/store';
+import { enabledHostProviderIds } from '../../lib/hostProviders';
 import { messageOf } from './sessionEvents';
 
 export type CliProbe = {
@@ -136,10 +137,14 @@ export function useConsoleHostActions({
       });
       try {
         if (host.kind === 'local' || host.kind === 'ssh') {
-          const providersToCheck: ProviderId[] =
-            Array.isArray(host.providers) && host.providers.length > 0
-              ? host.providers
-              : ['codex', 'agy', 'claude-code'];
+          const providersToCheck = enabledHostProviderIds(host);
+          if (providersToCheck.length === 0) {
+            setCliProbe({
+              status: 'unknown',
+              detail: t('console.cli.noProviders', { name: host.name }),
+            });
+            return;
+          }
           await api.refreshHostProviderAuth(
             providersToCheck.map((provider) => ({ hostId: host.id, provider })),
           );

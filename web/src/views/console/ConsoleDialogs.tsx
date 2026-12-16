@@ -100,7 +100,12 @@ export interface ConsoleDialogsProps {
   delegationComposePreset?: PluginWorkflowPreset | null;
   servicesOpen: boolean;
   forkDialog:
-    | { kind: 'create'; hostId: string; source: SessionSummary }
+    | {
+        kind: 'create';
+        hostId: string;
+        source: SessionSummary;
+        contextOnly?: boolean;
+      }
     | { kind: 'details'; forkId: string }
     | null;
   setHostDialog: Setter<{ host: Host | null; importOpen?: boolean } | null>;
@@ -117,7 +122,12 @@ export interface ConsoleDialogsProps {
   setDelegationComposePreset?: Setter<PluginWorkflowPreset | null>;
   setServicesOpen: Setter<boolean>;
   setForkDialog: Setter<
-    | { kind: 'create'; hostId: string; source: SessionSummary }
+    | {
+        kind: 'create';
+        hostId: string;
+        source: SessionSummary;
+        contextOnly?: boolean;
+      }
     | { kind: 'details'; forkId: string }
     | null
   >;
@@ -535,6 +545,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
               source={forkDialog.source}
               sourceHostId={forkDialog.hostId}
               hosts={hosts}
+              contextOnly={forkDialog.contextOnly === true}
               onClose={() => setForkDialog(null)}
               onCreated={handleForkCreated}
               onTaskWorkspaceCreated={onTaskWorkspaceCreated}

@@ -93,9 +93,9 @@ test('#16 NodesRemoteView always preserves host name on first line and wraps lon
   // Deduplicated status text: StatusDot in first row keeps dot + aria-label only (no visible text),
   // and each host's visible status label renders exactly once in .nodes-host-card__status-row.
   assert.match(html, /class="status-dot status-dot--ok"[^>]*aria-label="在线"><span class="status-dot__dot"[^>]*><\/span><\/span>/);
-  assert.match(html, /class="status-dot status-dot--warn"[^>]*aria-label="在线 · 缺少 Codex CLI"><span class="status-dot__dot"[^>]*><\/span><\/span>/);
+  assert.match(html, /class="status-dot status-dot--warn"[^>]*aria-label="在线 · CLI 不可用"><span class="status-dot__dot"[^>]*><\/span><\/span>/);
   assert.equal((html.match(/>在线</g) ?? []).length, 1);
-  assert.equal((html.match(/>在线 · 缺少 Codex CLI</g) ?? []).length, 1);
+  assert.equal((html.match(/>在线 · CLI 不可用</g) ?? []).length, 1);
 });
 
 test('#15/#2/#14 OrchestrateView removes internal codenames, syncs worker stats, defaults workers collapsed, and bounds Task Center scroll', () => {
@@ -268,6 +268,7 @@ test('#2 AgySwarmPanel syncs overview counts strictly from snapshot.members and 
       hostId: 'local',
       conversationId: 'conv-1',
       initialSnapshot: staleSummarySnapshot,
+      sessionStatus: 'running',
       onClose: () => {},
     }),
   );

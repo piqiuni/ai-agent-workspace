@@ -133,6 +133,13 @@
   border-top: 1px solid var(--line-subtle);
 }
 
+.nodes-clean-telemetry-footer {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  margin-right: auto;
+}
+
 .nodes-clean-clis {
   display: flex;
   flex-wrap: wrap;

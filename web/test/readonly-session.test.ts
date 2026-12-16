@@ -61,6 +61,11 @@ test('readonlyMirrorKind distinguishes Paseo mirrors, local AGY transcripts, and
     status: 'running',
     liveOwner: 'external',
     externalBusy: true,
+    externalActivity: {
+      source: 'agy-transcript',
+      observedAt: Date.now() - 500,
+      expiresAt: Date.now() + 9_500,
+    },
     originSource: 'paseo',
     paseoProvider: 'antigravity',
   });

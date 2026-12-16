@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, Lock, Monitor, Send, Sparkles, SquareTerminal } from 'lucide-react';
 import {
-  api, ApiError, type AgyMode, type ClaudeResumeMode, type Host, type HostProviderCapability,
-  type ModelInfo, type NewSessionPermission, type ProviderId, type SessionSummary, type Workspace,
+  api, ApiError, type ClaudeResumeMode, type Host, type HostProviderCapability,
+  type ModelInfo, type ProviderId, type SessionSummary, type Workspace,
 } from '../lib/api';
 import { useClaudeResumeMode } from '../lib/claudeMode';
+import { desktopBridge } from '../lib/desktop';
+import {
+  clearNewSessionDraft,
+  readNewSessionDraft,
+  writeNewSessionDraft,
+} from '../lib/newSessionDraft';
+import { providerSelectable } from '../lib/providerSelection';
 import {
   findMatchingWorkspaceForCwd, scheduleDraftInputFocus, submitDraftSession,
   type DraftSessionState, type PendingCreatedDraftSession,
@@ -14,12 +21,14 @@ import { beginOptimisticSend, dispatchSendActivity } from '../lib/optimisticSend
 import { OptimisticProgressBanner } from './composer/OptimisticSendCard';
 import { Spinner } from './ui';
 import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } from './composer/DraftComposerExtras';
+import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { useT } from '../i18n/store';
 
 export interface DraftSessionViewProps {
+  userId?: string;
   draft: DraftSessionState;
   hosts: Host[];
   workspaces: Workspace[];
@@ -29,61 +38,13 @@ export interface DraftSessionViewProps {
   onOpenTerminal?: (host: Host) => void;
 }
 
-const DRAFT_PROVIDERS: ReadonlyArray<{ id: ProviderId; label: string }> = [
-  { id: 'codex', label: 'Codex' },
-  { id: 'agy', label: 'AGY' },
-  { id: 'claude-code', label: 'Claude' },
-];
-
-const FALLBACK_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
-const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-const AGY_MODEL_PRESETS = [
-  'claude-opus-4-6',
-  'claude-sonnet-4-6',
-  'gemini-2.5-pro',
-  'gpt-5',
-] as const;
-
 export function providerCanSend(
   host: Host | null,
   provider: ProviderId,
   capabilities: readonly HostProviderCapability[],
   claudeResumeMode: ClaudeResumeMode = 'turn-resume',
 ): boolean {
-  if (!host || host.enabled === false) return false;
-  if (provider === 'claude-code') {
-    if (claudeResumeMode === 'pty-only') return false;
-    const descriptor = capabilities.find(
-      (entry) => entry.hostId === host.id && entry.provider === 'claude-code',
-    );
-    if (descriptor) {
-      if (descriptor.availability === 'missing' || descriptor.availability === 'unsupported') {
-        return false;
-      }
-      return (
-        descriptor.availability === 'available' ||
-        descriptor.capabilities.send === 'supported'
-      );
-    }
-    if (host.kind === 'agent' && Array.isArray(host.providers)) {
-      return host.providers.includes('claude-code');
-    }
-    return true;
-  }
-  const descriptor = capabilities.find(
-    (entry) => entry.hostId === host.id && entry.provider === provider,
-  );
-  if (descriptor) {
-    return (
-      descriptor.availability === 'available' &&
-      descriptor.capabilities.send === 'supported'
-    );
-  }
-  if (provider === 'agy') return (host.providers ?? []).includes('agy');
-  if (host.kind === 'agent' && Array.isArray(host.providers)) {
-    return host.providers.includes('codex');
-  }
-  return true;
+  return providerSelectable(host, provider, capabilities, claudeResumeMode);
 }
 
 function errorOf(cause: unknown, fallback: string): string {
@@ -93,6 +54,7 @@ function errorOf(cause: unknown, fallback: string): string {
 }
 
 export function DraftSessionView({
+  userId,
   draft,
   hosts,
   workspaces,
@@ -122,14 +84,27 @@ export function DraftSessionView({
   };
 
   useEffect(() => {
-    setText(draft.initialText);
+    const restored = draft.initialText
+      ? null
+      : readNewSessionDraft(desktopBridge.storage, userId);
+    setText(draft.initialText || restored?.text || '');
     setError('');
     setUserPickedProvider(false);
     worktree.reset();
     updatePendingCreated(null);
     extras.clearAttachments();
     extras.closePopovers();
-    return scheduleDraftInputFocus(textareaRef, draft.initialText);
+    if (restored) {
+      onChangeDraft({
+        ...draft,
+        provider: restored.provider,
+        model: restored.model,
+        effort: restored.effort,
+        agyMode: restored.agyMode,
+        permission: restored.permission,
+      });
+    }
+    return scheduleDraftInputFocus(textareaRef, draft.initialText || restored?.text || '');
   }, [draft.id]);
 
   const enabledHosts = useMemo(
@@ -204,7 +179,13 @@ export function DraftSessionView({
       providerCanSend(selectedHost, candidate, capabilities, claudeResumeMode),
     );
     if (fallback && fallback !== draft.provider) {
-      onChangeDraft({ ...draft, provider: fallback });
+      onChangeDraft({
+        ...draft,
+        provider: fallback,
+        model: '',
+        effort: '',
+        agyMode: fallback === 'agy' ? draft.agyMode ?? '' : '',
+      });
     }
   }, [capabilities, claudeResumeMode, draft, onChangeDraft, selectedHost, userPickedProvider]);
 
@@ -227,14 +208,34 @@ export function DraftSessionView({
     };
   }, [effectiveHostId, draft.provider]);
 
-  const activeModel = useMemo(
-    () => models.find((entry) => entry.id === draft.model) ?? null,
-    [models, draft.model],
-  );
-  const efforts = useMemo(() => {
-    const supported = activeModel?.supportedReasoningEfforts ?? [];
-    return supported.length > 0 ? supported : [...FALLBACK_EFFORTS];
-  }, [activeModel]);
+  const updateDraft = (next: DraftSessionState) => {
+    onChangeDraft(next);
+  };
+
+  useEffect(() => {
+    if (draft.lockWorkspace) return;
+    writeNewSessionDraft(
+      desktopBridge.storage,
+      {
+        text,
+        provider: draft.provider,
+        model: draft.model,
+        effort: draft.effort,
+        agyMode: draft.agyMode ?? '',
+        permission: draft.permission,
+      },
+      Date.now(),
+      userId,
+    );
+  }, [
+    draft.agyMode,
+    draft.effort,
+    draft.lockWorkspace,
+    draft.model,
+    draft.permission,
+    draft.provider,
+    text,
+  ]);
 
   const canSendProvider = providerCanSend(
     selectedHost,
@@ -253,7 +254,7 @@ export function DraftSessionView({
     if (draft.lockWorkspace) return;
     updatePendingCreated(null);
     const firstWorkspace = workspaces.find((ws) => ws.hostId === nextHostId) ?? null;
-    onChangeDraft({
+    updateDraft({
       ...draft,
       hostId: nextHostId,
       workspaceId: firstWorkspace?.id ?? null,
@@ -261,13 +262,14 @@ export function DraftSessionView({
       model: '',
       effort: '',
     });
+    setUserPickedProvider(false);
   };
 
   const handleSelectWorkspace = (nextWorkspaceId: string) => {
     if (draft.lockWorkspace) return;
     updatePendingCreated(null);
     const target = hostWorkspaces.find((ws) => ws.id === nextWorkspaceId) ?? null;
-    onChangeDraft({
+    updateDraft({
       ...draft,
       workspaceId: target?.id ?? null,
       cwd: target?.cwd ?? null,
@@ -295,6 +297,7 @@ export function DraftSessionView({
       });
       extras.clearAttachments();
       worktree.clearCache();
+      clearNewSessionDraft(desktopBridge.storage, userId);
       beginOptimisticSend({
         hostId: selectedHost.id,
         sessionId: createdSession.id,
@@ -349,50 +352,6 @@ export function DraftSessionView({
             </div>
           ) : (
             <div className="draft-session__controls">
-              <div
-                className="draft-session__agents"
-                role="radiogroup"
-                aria-label={t('console.draft.agentLabel')}
-              >
-                {DRAFT_PROVIDERS.map((entry) => {
-                  const available = providerCanSend(
-                    selectedHost,
-                    entry.id,
-                    capabilities,
-                    claudeResumeMode,
-                  );
-                  const active = draft.provider === entry.id;
-                  const statusText =
-                    entry.id === 'claude-code' && claudeResumeMode === 'pty-only'
-                      ? t('console.draft.providerTerminalOnly')
-                      : available
-                        ? t('console.draft.providerReady')
-                        : t('console.draft.providerUnavailable');
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-draft-provider={entry.id}
-                      data-provider-available={available ? 'true' : 'false'}
-                      className={`draft-agent-pill${active ? ' is-active' : ''}${
-                        !available ? ' is-muted' : ''
-                      }`}
-                      onClick={() => {
-                        setUserPickedProvider(true);
-                        setError('');
-                        updatePendingCreated(null);
-                        onChangeDraft({ ...draft, provider: entry.id });
-                      }}
-                    >
-                      <span className="draft-agent-pill__name">{entry.label}</span>
-                      <span className="draft-agent-pill__status">{statusText}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
               <div className="draft-session__scope-row">
                 <label className="draft-session__field">
                   <Monitor size={12} aria-hidden="true" />
@@ -451,123 +410,7 @@ export function DraftSessionView({
                 </label>
               </div>
 
-              {draft.provider === 'codex' ? (
-                <div className="draft-session__options-row">
-                  <label className="draft-session__field">
-                    <span>{t('console.draft.modelLabel')}</span>
-                    <select
-                      aria-label={t('console.draft.modelLabel')}
-                      value={draft.model}
-                      onChange={(event) =>
-                        onChangeDraft({ ...draft, model: event.target.value })
-                      }
-                    >
-                      <option value="">{t('console.draft.defaultOption')}</option>
-                      {models.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.displayName || item.id}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="draft-session__field">
-                    <span>{t('console.draft.effortLabel')}</span>
-                    <select
-                      aria-label={t('console.draft.effortLabel')}
-                      value={draft.effort}
-                      onChange={(event) =>
-                        onChangeDraft({ ...draft, effort: event.target.value })
-                      }
-                    >
-                      <option value="">{t('console.draft.defaultOption')}</option>
-                      {efforts.map((effort) => (
-                        <option key={effort} value={effort}>
-                          {effort}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="draft-session__field">
-                    <span>{t('console.draft.permissionLabel')}</span>
-                    <select
-                      aria-label={t('console.draft.permissionLabel')}
-                      value={draft.permission}
-                      onChange={(event) =>
-                        onChangeDraft({
-                          ...draft,
-                          permission: event.target.value as NewSessionPermission,
-                        })
-                      }
-                    >
-                      <option value="default">{t('console.draft.defaultOption')}</option>
-                      <option value="readonly">{t('console.draft.permissionReadonly')}</option>
-                      <option value="workspace">{t('console.draft.permissionWorkspace')}</option>
-                      <option value="full">{t('console.draft.permissionFull')}</option>
-                    </select>
-                  </label>
-                </div>
-              ) : draft.provider === 'agy' ? (
-                <div className="draft-session__options-row" data-draft-agy-options="true">
-                  <label className="draft-session__field">
-                    <span>{t('console.draft.modelLabel')}</span>
-                    <select
-                      aria-label={t('console.draft.modelLabel')}
-                      data-draft-agy-model="true"
-                      value={draft.model}
-                      onChange={(event) =>
-                        onChangeDraft({ ...draft, model: event.target.value })
-                      }
-                    >
-                      <option value="">{t('console.draft.defaultOption')}</option>
-                      {AGY_MODEL_PRESETS.map((preset) => (
-                        <option key={preset} value={preset}>
-                          {preset}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="draft-session__field">
-                    <span>{t('console.draft.effortLabel')}</span>
-                    <select
-                      aria-label={t('console.draft.effortLabel')}
-                      data-draft-agy-effort="true"
-                      value={draft.effort}
-                      onChange={(event) =>
-                        onChangeDraft({ ...draft, effort: event.target.value })
-                      }
-                    >
-                      <option value="">{t('console.draft.defaultOption')}</option>
-                      {AGY_EFFORTS.map((effort) => (
-                        <option key={effort} value={effort}>
-                          {effort}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="draft-session__field">
-                    <span>{t('console.draft.modeLabel')}</span>
-                    <select
-                      aria-label={t('console.draft.modeLabel')}
-                      data-draft-agy-mode="true"
-                      value={draft.agyMode ?? ''}
-                      onChange={(event) =>
-                        onChangeDraft({
-                          ...draft,
-                          agyMode: event.target.value as AgyMode | '',
-                        })
-                      }
-                    >
-                      <option value="">{t('console.draft.defaultOption')}</option>
-                      <option value="accept-edits">{t('console.draft.agyModeAcceptEdits')}</option>
-                      <option value="auto">{t('console.draft.agyModeAuto')}</option>
-                      <option value="plan">{t('console.draft.agyModePlan')}</option>
-                    </select>
-                  </label>
-                  {!canSendProvider ? (
-                    <p className="draft-session__hint">{t('console.draft.unavailableNote')}</p>
-                  ) : null}
-                </div>
-              ) : claudeResumeMode === 'pty-only' ? (
+              {draft.provider === 'claude-code' && claudeResumeMode === 'pty-only' ? (
                 <div className="draft-session__claude-pty" role="note" data-draft-claude-pty="true">
                   <p className="draft-session__hint">{t('console.draft.claudePtyOnlyNote')}</p>
                   {onOpenTerminal && selectedHost ? (
@@ -577,13 +420,11 @@ export function DraftSessionView({
                     </button>
                   ) : null}
                 </div>
-              ) : (
-                <p className="draft-session__hint" role="note" data-draft-claude-turn="true">
-                  {canSendProvider
-                    ? t('console.draft.claudeTurnResumeNote')
-                    : t('console.draft.unavailableNote')}
+              ) : !canSendProvider ? (
+                <p className="draft-session__hint" role="note">
+                  {t('console.draft.unavailableNote')}
                 </p>
-              )}
+              ) : null}
               <DraftWorktreeOption controller={worktree} visible={canUseWorktree} disabled={sending} onToggleChange={() => updatePendingCreated(null)} />
             </div>
           )}
@@ -610,7 +451,10 @@ export function DraftSessionView({
               disabled={sending}
               placeholder={t('console.draft.placeholder')}
               aria-label={t('console.draft.placeholder')}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setText(next);
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
@@ -621,6 +465,23 @@ export function DraftSessionView({
             <div className="draft-session__composer-foot">
               <DraftComposerToolbar extras={extras} provider={draft.provider} disabled={sending || !selectedHost} />
               <ComposerVoiceTrigger state={voice.state} disabled={sending || !selectedHost} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
+              {selectedHost ? (
+                <DraftComposerOptions
+                  draft={draft}
+                  host={selectedHost}
+                  capabilities={capabilities}
+                  hostModels={models}
+                  claudeResumeMode={claudeResumeMode}
+                  onChangeDraft={(next) => {
+                    if (next.provider !== draft.provider) {
+                      setUserPickedProvider(true);
+                    }
+                    setError('');
+                    updatePendingCreated(null);
+                    updateDraft(next);
+                  }}
+                />
+              ) : null}
               <span className="draft-session__composer-meta">
                 {selectedHost ? `${selectedHost.name}` : ''}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}

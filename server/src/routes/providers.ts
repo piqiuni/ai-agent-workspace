@@ -6,6 +6,7 @@ import {
   providerCapabilityDescriptors,
 } from "../providers.js";
 import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
+import { hostProviderEnabled } from "../hostProviderEnablement.js";
 
 export const providersRouter = express.Router();
 
@@ -51,6 +52,14 @@ providersRouter.get("/:provider", requireUser, (req: Request, res: Response) => 
   const host = getHost(user.id, hostId);
   if (!host) {
     res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  if (host.config.enabled !== false && !hostProviderEnabled(host.config, provider)) {
+    res.status(409).json({
+      error: `${provider} is disabled for this Host`,
+      code: "provider_disabled",
+      kind: "provider-disabled",
+    });
     return;
   }
   res.json({

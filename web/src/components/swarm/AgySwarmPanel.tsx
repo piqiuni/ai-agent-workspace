@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Network,
   Pause,
   Play,
@@ -13,10 +15,12 @@ import {
   type AgySwarmBoardMessage,
   type AgySwarmSnapshot,
   type AgySwarmUpdateEvent,
+  type SessionStatus,
   type SessionSummary,
 } from '../../lib/api';
 import {
   applyAgySwarmUpdate,
+  deriveSwarmLifecycle,
   filterBoardMessages,
   findMemberDrilldownSession,
   mergeSwarmSnapshots,
@@ -24,6 +28,7 @@ import {
   summarizeSwarmCounts,
   tokenizeBoardMessage,
   type SwarmBoardTagFilter,
+  type SwarmLifecycle,
 } from '../../lib/agySwarmModel';
 import { formatRelative } from '../../lib/format';
 import { IconButton, Spinner } from '../ui';
@@ -42,9 +47,16 @@ export interface AgySwarmPanelProps {
   liveUpdate?: AgySwarmUpdateEvent | null;
   hostSessions?: readonly SessionSummary[];
   currentSessionId?: string | null;
+  sessionStatus?: SessionStatus;
   onOpenSession?: (hostId: string, sessionId: string) => void;
   onClose: () => void;
 }
+
+const LIFECYCLE_KEY: Record<SwarmLifecycle, MessageKey> = {
+  live: 'swarm.lifecycle.live',
+  ended: 'swarm.lifecycle.ended',
+  unknown: 'swarm.lifecycle.unknown',
+};
 
 const PLAN_STATUS_KEY: Record<string, MessageKey> = {
   pending: 'swarm.plan.status.pending',
@@ -129,6 +141,7 @@ export function AgySwarmPanel({
   liveUpdate = null,
   hostSessions = [],
   currentSessionId = null,
+  sessionStatus,
   onOpenSession,
   onClose,
 }: AgySwarmPanelProps) {
@@ -139,6 +152,7 @@ export function AgySwarmPanel({
   const [error, setError] = useState('');
   const [liveSync, setLiveSync] = useState(true);
   const [showPlanSummary, setShowPlanSummary] = useState(false);
+  const [titleExpanded, setTitleExpanded] = useState(false);
   const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
   const [agentFilter, setAgentFilter] = useState('all');
   const [tagFilter, setTagFilter] = useState<SwarmBoardTagFilter>('all');
@@ -184,6 +198,7 @@ export function AgySwarmPanel({
     setTagFilter('all');
     setSearchQuery('');
     setShowPlanSummary(false);
+    setTitleExpanded(false);
     setExpandedMembers({});
     if (!hostId || !conversationId) {
       setSnapshot(initialSnapshot);
@@ -199,12 +214,13 @@ export function AgySwarmPanel({
   }, [hostId, conversationId]);
 
   useEffect(() => {
-    if (!liveSync || !liveUpdate || !conversationId) return;
+    if (deriveSwarmLifecycle(sessionStatus) !== 'live' || !liveSync || !liveUpdate || !conversationId) return;
     if (liveUpdate.conversationId.toLowerCase() !== conversationId.toLowerCase()) return;
     setSnapshot((current) => applyAgySwarmUpdate(current, liveUpdate));
-  }, [conversationId, liveSync, liveUpdate]);
+  }, [conversationId, liveSync, liveUpdate, sessionStatus]);
 
-  const counts = useMemo(() => summarizeSwarmCounts(snapshot), [snapshot]);
+  const lifecycle = deriveSwarmLifecycle(sessionStatus);
+  const counts = useMemo(() => summarizeSwarmCounts(snapshot, lifecycle), [lifecycle, snapshot]);
   const sortedMembers = useMemo(
     () => sortSwarmMembers(snapshot?.members ?? []),
     [snapshot?.members],
@@ -250,34 +266,60 @@ export function AgySwarmPanel({
     setAgentFilter((current) => (current === name ? 'all' : name));
   };
 
-  const panelTitle = snapshot?.summary.title || t('swarm.panel.title');
+  const panelTitle =
+    snapshot?.plan?.title?.trim() || snapshot?.summary.title?.trim() || t('swarm.panel.title');
 
   return (
-    <section className="swarm-panel" aria-label={t('swarm.panel.title')}>
+    <section
+      className="swarm-panel"
+      aria-label={t('swarm.panel.title')}
+      data-swarm-lifecycle={lifecycle}
+    >
       <header className="swarm-panel__head">
-        <div className="swarm-panel__title" title={panelTitle}>
-          <Network size={14} aria-hidden="true" />
-          <span>{panelTitle}</span>
-        </div>
         <button
           type="button"
-          className={`swarm-panel__live${liveSync ? ' is-live' : ''}`}
-          aria-pressed={liveSync}
-          aria-label={t('swarm.panel.toggleLive')}
-          title={t('swarm.panel.toggleLive')}
-          onClick={() => setLiveSync((value) => !value)}
+          className={`swarm-panel__title${titleExpanded ? ' is-expanded' : ''}`}
+          aria-expanded={titleExpanded}
+          aria-label={
+            titleExpanded ? t('swarm.panel.collapseTitle') : t('swarm.panel.expandTitle')
+          }
+          title={panelTitle}
+          onClick={() => setTitleExpanded((open) => !open)}
         >
-          <span className="swarm-panel__live-dot" aria-hidden="true" />
-          {liveSync ? <Pause size={10} aria-hidden="true" /> : <Play size={10} aria-hidden="true" />}
-          <span>{liveSync ? t('swarm.panel.liveOn') : t('swarm.panel.livePaused')}</span>
+          <Network size={14} aria-hidden="true" />
+          <span>{panelTitle}</span>
+          {titleExpanded ? (
+            <ChevronUp size={12} aria-hidden="true" />
+          ) : (
+            <ChevronDown size={12} aria-hidden="true" />
+          )}
         </button>
-        <IconButton
-          icon={RefreshCw}
-          label={t('swarm.panel.refresh')}
-          disabled={loading || !hostId || !conversationId}
-          onClick={() => void loadSnapshot({ refresh: true })}
-        />
-        <IconButton icon={X} label={t('common.action.close')} onClick={onClose} />
+        <div className="swarm-panel__actions">
+          <span className={`swarm-lifecycle swarm-lifecycle--${lifecycle}`}>
+            {t(LIFECYCLE_KEY[lifecycle])}
+          </span>
+          {lifecycle === 'live' ? (
+            <button
+              type="button"
+              className={`swarm-panel__live${liveSync ? ' is-live' : ''}`}
+              aria-pressed={liveSync}
+              aria-label={t('swarm.panel.toggleLive')}
+              title={t('swarm.panel.toggleLive')}
+              onClick={() => setLiveSync((value) => !value)}
+            >
+              <span className="swarm-panel__live-dot" aria-hidden="true" />
+              {liveSync ? <Pause size={10} aria-hidden="true" /> : <Play size={10} aria-hidden="true" />}
+              <span>{liveSync ? t('swarm.panel.liveOn') : t('swarm.panel.livePaused')}</span>
+            </button>
+          ) : null}
+          <IconButton
+            icon={RefreshCw}
+            label={t('swarm.panel.refresh')}
+            disabled={loading || !hostId || !conversationId}
+            onClick={() => void loadSnapshot({ refresh: true })}
+          />
+          <IconButton icon={X} label={t('common.action.close')} onClick={onClose} />
+        </div>
       </header>
 
       <div className="swarm-panel__body">
@@ -323,20 +365,27 @@ export function AgySwarmPanel({
                 <h3 className="swarm-section__title">{t('swarm.overview.title')}</h3>
                 <span className="swarm-section__meta">#{counts.boardHeadSeq}</span>
               </div>
-              <div className="swarm-overview-card">
-                <div className="swarm-overview-card__title">
-                  {snapshot.plan?.title || snapshot.summary.title || t('swarm.overview.untitled')}
+              <div className="swarm-overview-card" data-swarm-lifecycle={lifecycle}>
+                <div className="swarm-overview-card__status">
+                  <span className={`swarm-lifecycle swarm-lifecycle--${lifecycle}`}>
+                    {t(LIFECYCLE_KEY[lifecycle])}
+                  </span>
+                  <span className="swarm-overview-card__seq">#{counts.boardHeadSeq}</span>
                 </div>
                 <div className="swarm-stat-pills" data-testid="swarm-overview-counts">
                   <span className="swarm-pill">
                     {t('swarm.overview.membersTotal', { count: counts.totalMembers })}
                   </span>
-                  <span className="swarm-pill swarm-pill--working">
-                    {t('swarm.overview.active', { count: counts.activeCount })}
-                  </span>
-                  <span className="swarm-pill swarm-pill--waiting">
-                    {t('swarm.overview.waiting', { count: counts.waitingCount })}
-                  </span>
+                  {lifecycle === 'live' ? (
+                    <>
+                      <span className="swarm-pill swarm-pill--working">
+                        {t('swarm.overview.active', { count: counts.activeCount })}
+                      </span>
+                      <span className="swarm-pill swarm-pill--waiting">
+                        {t('swarm.overview.waiting', { count: counts.waitingCount })}
+                      </span>
+                    </>
+                  ) : null}
                   <span className="swarm-pill swarm-pill--done">
                     {t('swarm.overview.done', { count: counts.doneCount })}
                   </span>
@@ -386,10 +435,12 @@ export function AgySwarmPanel({
                         key={`${step.title}-${index}`}
                         className={`swarm-plan-step swarm-plan-step--${step.status}`}
                       >
-                        <span className="swarm-plan-step__badge">
+                        <span className="swarm-plan-step__status">
                           {t(PLAN_STATUS_KEY[step.status] ?? 'swarm.plan.status.pending')}
                         </span>
-                        <span className="swarm-plan-step__title">{step.title}</span>
+                        <span className="swarm-plan-step__title" title={step.title}>
+                          {step.title}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -414,7 +465,11 @@ export function AgySwarmPanel({
               </div>
             </section>
 
-            <section className="swarm-section" aria-label={t('swarm.members.title')}>
+            <section
+              className="swarm-section"
+              aria-label={t('swarm.members.title')}
+              data-swarm-lifecycle={lifecycle}
+            >
               <div className="swarm-section__head">
                 <h3 className="swarm-section__title">{t('swarm.members.title')}</h3>
                 <span className="swarm-section__meta">{sortedMembers.length}</span>
@@ -437,6 +492,7 @@ export function AgySwarmPanel({
                         selectedForFilter={agentFilter === member.name}
                         drillSession={drillSession}
                         hostId={hostId}
+                        lifecycle={lifecycle}
                         onToggleExpand={toggleMemberExpand}
                         onFilterBoard={toggleMemberFilter}
                         onOpenSession={onOpenSession}
@@ -447,9 +503,17 @@ export function AgySwarmPanel({
               )}
             </section>
 
-            <section className="swarm-section" aria-label={t('swarm.board.title')}>
+            <section
+              className="swarm-section"
+              aria-label={t(
+                lifecycle === 'live' ? 'swarm.board.title' : 'swarm.board.historicalTitle',
+              )}
+              data-swarm-lifecycle={lifecycle}
+            >
               <div className="swarm-section__head">
-                <h3 className="swarm-section__title">{t('swarm.board.title')}</h3>
+                <h3 className="swarm-section__title">
+                  {t(lifecycle === 'live' ? 'swarm.board.title' : 'swarm.board.historicalTitle')}
+                </h3>
                 <span className="swarm-section__meta">
                   {filteredMessages.length}/{snapshot.board.messages.length}
                 </span>

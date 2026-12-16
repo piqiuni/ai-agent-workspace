@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SessionSummary } from '../lib/api';
+import { liveSwarmCount } from '../lib/agySwarmModel';
 import type { WorkspaceTabKind } from '../lib/workspaceTabs';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
@@ -85,6 +86,10 @@ function statusLabel(item: WorkspaceTabItem, t: Translator['t']): string {
   if (item.running) return t('workspace.tabs.statusRunning');
   if (item.dormant) return t('workspace.tabs.statusDormant');
   return t('workspace.tabs.statusIdle');
+}
+
+function liveSwarmBadgeCount(item: WorkspaceTabItem): number {
+  return liveSwarmCount(item.swarmActiveCount ?? 0, item.session?.status);
 }
 
 export function WorkspaceTabBar({
@@ -278,13 +283,13 @@ export function WorkspaceTabBar({
                   >
                     <TabGlyph item={item} size={14} />
                     <span className="workspace-tab-menu__title">{item.title}</span>
-                    {(item.swarmActiveCount ?? 0) > 0 ? (
+                    {liveSwarmBadgeCount(item) > 0 ? (
                       <span
                         className="workspace-tab__swarm"
-                        title={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
-                        aria-label={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
+                        title={t('swarm.badge.tabActive', { count: liveSwarmBadgeCount(item) })}
+                        aria-label={t('swarm.badge.tabActive', { count: liveSwarmBadgeCount(item) })}
                       >
-                        {item.swarmActiveCount}
+                        {liveSwarmBadgeCount(item)}
                       </span>
                     ) : null}
                     <span
@@ -386,13 +391,13 @@ export function WorkspaceTabBar({
                 >
                   <TabGlyph item={item} />
                   <span className="workspace-tab__title">{item.title}</span>
-                  {(item.swarmActiveCount ?? 0) > 0 ? (
+                  {liveSwarmBadgeCount(item) > 0 ? (
                     <span
                       className="workspace-tab__swarm"
-                      title={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
-                      aria-label={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
+                      title={t('swarm.badge.tabActive', { count: liveSwarmBadgeCount(item) })}
+                      aria-label={t('swarm.badge.tabActive', { count: liveSwarmBadgeCount(item) })}
                     >
-                      {item.swarmActiveCount}
+                      {liveSwarmBadgeCount(item)}
                     </span>
                   ) : null}
                   <span

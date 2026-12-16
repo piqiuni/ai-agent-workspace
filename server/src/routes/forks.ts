@@ -22,6 +22,7 @@ import {
 } from "../db.js";
 import {
   buildForkPreview,
+  type ConversationForkKindPreference,
   ForkRequestError,
   type ForkPreview,
   type ForkSourceInput,
@@ -136,6 +137,18 @@ function requestParts(value: unknown): {
   return { source: sourceInput(body.source), target: targetInput(body.target) };
 }
 
+function forkKindPreference(value: unknown): ConversationForkKindPreference {
+  if (value === undefined || value === null || value === "") return "auto";
+  if (value === "auto" || value === "native" || value === "context") {
+    return value as ConversationForkKindPreference;
+  }
+  throw new ForkRequestError(
+    "fork kind must be auto, native, or context",
+    400,
+    "validation_failed",
+  );
+}
+
 function handleError(error: unknown, res: Response): void {
   if (error instanceof ForkRequestError) {
     res.status(error.status).json({ error: error.message, code: error.code });
@@ -166,6 +179,7 @@ forksRouter.get("/preview", requireUser, async (req: Request, res: Response) => 
       source,
       target,
       Number(req.query.turns ?? 6),
+      { kind: forkKindPreference(req.query.kind) },
     );
     res.json({ preview });
   } catch (error) {
@@ -180,15 +194,23 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
   let sourceHost: NonNullable<ReturnType<typeof getHost>>;
   let targetHost: NonNullable<ReturnType<typeof getHost>>;
   let preview: ForkPreview;
+  let kind: ConversationForkKindPreference;
   try {
     ({ source, target } = requestParts(req.body));
+    kind = forkKindPreference(req.body?.kind);
     const foundSourceHost = getHost(user.id, source.hostId);
     const foundTargetHost = getHost(user.id, target.hostId);
     ensureProviderAvailable(foundSourceHost, source.providerId, "source");
     ensureProviderAvailable(foundTargetHost, target.providerId, "target");
     sourceHost = foundSourceHost;
     targetHost = foundTargetHost;
-    preview = await buildForkPreview(user.id, source, target, Number(req.body?.turns ?? 6));
+    preview = await buildForkPreview(
+      user.id,
+      source,
+      target,
+      Number(req.body?.turns ?? 6),
+      { kind },
+    );
     if (preview.kind === "context") {
       const expectedHash = String(req.body?.previewHash ?? "");
       if (!/^[a-f0-9]{64}$/i.test(expectedHash) || expectedHash !== preview.contextHash) {

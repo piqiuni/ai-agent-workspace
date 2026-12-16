@@ -30,6 +30,39 @@
 
 ## 最近进度
 
+- 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
+  - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
+    模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。
+  - Host 增加 Codex/Claude/AGY 级 Provider 开关，探测、刷新、能力矩阵、
+    Quick Window 与会话创建共享同一 allowlist；成功探测优先于陈旧
+    `cli-missing`，Host 采样时间移入稳定 footer。
+  - `idle/error` AGY 会话不再显示实时 Swarm 运行/等待；编排面板降为紧凑
+    lifecycle 摘要、固定任务状态列和成员表格，并标注历史快照。
+  - Transcript 跨窗口保留对话正文，媒体改为紧凑横向预览条；footer 固定
+    展示相对+绝对时间与模型，用户/Agent 消息增加稳定角色层级。
+  - 外部占用使用可过期 ownership 证据；打开会话有明确超时/失败/重试/
+    取消状态；运行中来源可创建带来源链接的 context fork。
+  - 刷新 Host 时旧 CLI 错误不再覆盖新探测；legacy AGY `auth/` token 路径
+    保持读写兼容。顶部会话选择会展开并滚动左侧 rail 到对应节点。
+  - 验证：`npm test` 348 文件全绿，`typecheck`、`check:lines`、
+    `check:i18n` 与 `build` 通过；真实 Tencent SSH 与桌面窄屏真机复核仍按
+    验收清单执行。
+
+- 2026-12-16 Issue #349 会话生命周期与外部占用收敛（Refs #349，需求 5/6/11）：
+  - 打开会话改为有界状态机：连接、加载 transcript、恢复、重试、就绪、
+    超时、失败；初始打开超时或失败会停止本次 SSE 重试并清空 Spinner，
+    提供稳定的重试/取消入口。主窗、分屏与弹出窗共享同一状态。
+  - 外部跟随 footer 改为“分支到新对话”，明确仅复制用户/助手文本，并显示
+    Provider + 已知模型；分支创建后保留来源 identity。fork API 新增
+    `auto|native|context` 选择：运行中的来源只能创建上下文分支，原生分支
+    继续以 `409 conflict` 阻塞。
+  - 外部占用改为 `observedAt`/`expiresAt` 有界证据；canonical idle/error
+    清除 `externalBusy`/`liveOwner`，陈旧 Paseo/AGY transcript 证据自然过期。
+    删除 `thread/loaded/list` 产生的伪 ownership，多个只读窗口不再制造占用。
+  - 新增 lifecycle/ownership/fork 契约测试，并更新既有 stale-owner 回归。
+  - 验证：`npm test` 344 文件 1824/1824；`typecheck`、`check:lines`、
+    `check:i18n`、`build` 通过。
+
 - 2026-12-16 `v0.1.69` 发布与验收基线（Refs #29）：
   - Tag commit `4e0adb4`；release workflow `49610336545` 完成 Windows、macOS、Linux
     构建、manifest 与 Draft Release 上传，candidate dry-run `49607464251` 通过。

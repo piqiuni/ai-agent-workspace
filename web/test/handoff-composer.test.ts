@@ -248,8 +248,8 @@ test('DraftSessionView exposes unified composer tools, stays <= 650 lines, and p
       onSessionCreated: () => {},
     }),
   );
-  assert.match(agyDraftHtml, /data-draft-agy-options="true"/);
-  assert.match(agyDraftHtml, /data-draft-agy-mode="true"/);
+  assert.match(agyDraftHtml, /data-testid="draft-composer-options"[^>]*data-draft-provider="agy"/);
+  assert.match(agyDraftHtml, /aria-controls="draft-agy-mode-menu"/);
 
   const claudeDraftHtml = renderToStaticMarkup(
     createElement(DraftSessionView, {
@@ -261,7 +261,10 @@ test('DraftSessionView exposes unified composer tools, stays <= 650 lines, and p
       onSessionCreated: () => {},
     }),
   );
-  assert.match(claudeDraftHtml, /data-draft-claude-turn="true"/);
+  assert.match(
+    claudeDraftHtml,
+    /data-testid="draft-composer-options"[^>]*data-draft-provider="claude-code"/,
+  );
 
   // Mention insertion helper
   assert.equal(buildInsertMentionText('', 'src/App.tsx'), '@src/App.tsx ');

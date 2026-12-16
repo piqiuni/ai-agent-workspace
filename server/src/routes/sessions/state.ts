@@ -26,6 +26,9 @@ import {
   readSession,
   searchFiles,
 } from "../../sessions.js";
+import {
+  normalizeExternalActivity,
+} from "../../sessions/ownershipEvidence.js";
 import { connectionFor } from "../../hub.js";
 import { agentExecForConfig } from "../../agents.js";
 import {
@@ -60,10 +63,27 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
       codexHome: host.config.codexHome,
     });
     localCodexOverlay = hubOwned
-      ? { status: "running", liveOwner: "hub", ownership: "hub-owned", externalBusy: false }
-      : lockInfo.externalBusy
-        ? { status: "running", liveOwner: "external", externalBusy: true }
-        : { externalBusy: false };
+      ? {
+          status: "running",
+          liveOwner: "hub",
+          ownership: "hub-owned",
+          externalBusy: false,
+          externalActivity: null,
+        }
+      : lockInfo.externalBusy &&
+          result.session.status !== "idle" &&
+          result.session.status !== "error"
+        ? {
+            status: "running",
+            liveOwner: "external",
+            externalBusy: true,
+            externalActivity: {
+              source: "codex-writer-lock",
+              observedAt: Date.now(),
+              expiresAt: Date.now() + 15_000,
+            },
+          }
+        : { externalBusy: false, liveOwner: null, externalActivity: null };
   }
   const enriched = enrichNativeSessionWithPaseo(
     {
@@ -83,7 +103,9 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
   );
   return {
     ...result,
-    session: savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched,
+    session: normalizeExternalActivity(
+      savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched,
+    ),
   };
 }
 

@@ -409,8 +409,7 @@ test('#8 & #4: DraftSessionView renders modeless empty chat, locks original cwd 
   );
   assert.match(draftHtml, /data-testid="draft-session-view"/);
   assert.match(draftHtml, /data-draft-provider="codex"/);
-  assert.match(draftHtml, /data-draft-provider="agy"/);
-  assert.match(draftHtml, /data-draft-provider="claude-code"/);
+  assert.match(draftHtml, /data-testid="draft-composer-options"/);
   assert.match(draftHtml, /已锁定原目录/);
   assert.match(draftHtml, /Continued from Paseo session\.\.\./);
 

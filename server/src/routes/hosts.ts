@@ -17,7 +17,12 @@ import {
 import { connectionFor, dropConnection } from "../hub.js";
 import { agentHostState, agentVersionFor } from "../agents.js";
 import { clearHostTelemetry, peekHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
-import { clearProviderProbes, latestProviderProbe, probeProvider } from "../provider-probe.js";
+import {
+  clearProviderProbes,
+  latestProviderProbe,
+  probeProvider,
+} from "../provider-probe.js";
+import { probeHostWithoutCodex } from "../hostProviderProbe.js";
 import { projectHostConnectivity } from "../hostReachability.js";
 import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
 import {
@@ -36,6 +41,7 @@ import {
 } from "../providerAuthMatrix.js";
 import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { MAX_OBSERVED_REPLAY_EVENTS, runRemoteAsync } from "../rpc/host-connection.js";
+import { enabledHostProviders } from "../hostProviderEnablement.js";
 
 export const hostsRouter = express.Router();
 
@@ -216,12 +222,13 @@ function describe(
     };
   }
   const connection = connectionFor(userId, { id: hostId, userId, config, createdAt: 0, updatedAt: 0 });
-  const providerProbes = PROVIDER_IDS.map((provider) =>
+  const providerProbes = enabledHostProviders(config).map((provider) =>
     latestProviderProbe(userId, hostId, provider),
   );
   const connectivity = projectHostConnectivity({
     kind: config.kind,
     enabled: config.enabled,
+    providers: enabledHostProviders(config),
     connectionStatus: connection.state.status,
     errorKind: connection.state.errorKind,
     telemetry: peekHostTelemetry(userId, hostId),
@@ -647,6 +654,23 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
   const connection = connectionFor(user.id, host);
   const started = Date.now();
   try {
+    const withoutCodex = await probeHostWithoutCodex(user.id, host, {
+      startedAt: started,
+      connectionStatus: connection.state.status,
+      lastErrorAt: connection.state.lastErrorAt,
+    });
+    if (withoutCodex) {
+      res.json(withoutCodex);
+      return;
+    }
+  } catch (error) {
+    res.status(502).json({
+      error: redactAbsolutePaths((error as Error).message) || "provider probe failed",
+      code: "upstream_failed",
+    });
+    return;
+  }
+  try {
     await connection.ensureConnected();
     if (latestProviderProbe(user.id, host.id, "codex")?.availability === "missing") {
       clearProviderProbes(user.id, host.id);
@@ -741,6 +765,14 @@ hostsRouter.post("/:id/providers/:provider/probe", requireUser, async (req: Requ
       error: "host is disabled",
       code: "conflict",
       kind: "disabled",
+    });
+    return;
+  }
+  if (!enabledHostProviders(host.config).includes(provider)) {
+    res.status(409).json({
+      error: `${provider} is disabled for this Host`,
+      code: "provider_disabled",
+      kind: "provider-disabled",
     });
     return;
   }

@@ -84,7 +84,12 @@ export function upsertSessionInHostMap(
 }
 
 type ForkDialog =
-  | { kind: 'create'; hostId: string; source: SessionSummary }
+  | {
+      kind: 'create';
+      hostId: string;
+      source: SessionSummary;
+      contextOnly?: boolean;
+    }
   | { kind: 'details'; forkId: string }
   | null;
 

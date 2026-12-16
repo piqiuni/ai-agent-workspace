@@ -341,7 +341,7 @@ test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out l
   await syncUsageForUser(user.id, { hostIds: [host.id] }, { now: () => now, listAcpSessions: () => [] });
 
   assert.deepEqual(listLedgerRowsForUser(user.id, { hostId: host.id, provider: "agy" }), []);
-  const overview = buildUsageOverview(user.id, { range: "all" }, now);
+  const overview = buildUsageOverview(user.id, { range: "all", hostId: host.id }, now);
   assert.equal(overview.totals.unpricedSessions, 0);
   assert.equal(overview.totals.unpricedTokens, 0);
 

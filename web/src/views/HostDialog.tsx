@@ -10,6 +10,7 @@ import {
   type HostKind,
   type HostTelemetry,
   type ProbeResult,
+  type ProviderId,
   type SshConfigImportResult,
 } from '../lib/api';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../lib/agentAssistPrompts';
 import { formatRelative } from '../lib/format';
 import { buildHostFormInput, normalizeCodexSshTransport } from '../lib/hostForm';
+import { providersSupportedByHostKind } from '../lib/hostProviders';
 import {
   loadHostSshExtras,
   removeHostSshExtras,
@@ -40,6 +42,7 @@ import {
 } from './hostDialog/ConnectionModeCards';
 import { HostConnectionFields } from './hostDialog/HostConnectionFields';
 import { HostStatusPanels } from './hostDialog/HostStatusPanels';
+import { HostProviderToggles } from './hostDialog/HostProviderToggles';
 import { SshImportPanel } from './hostDialog/SshImportPanel';
 import {
   deselectAllVisibleSshAliases,
@@ -83,6 +86,11 @@ export function HostDialog({
   const [agyBin, setAgyBin] = useState(host?.agyBin ?? '');
   const [claudeHome, setClaudeHome] = useState(host?.claudeHome ?? '');
   const [proxySocket, setProxySocket] = useState(host?.proxySocket ?? '');
+  const [providers, setProviders] = useState<ProviderId[]>(
+    Array.isArray(host?.providers)
+      ? host.providers
+      : providersSupportedByHostKind(host?.kind ?? 'local'),
+  );
   const [sshExtras, setSshExtras] = useState<HostSshExtras>(() => loadHostSshExtras(host?.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -127,6 +135,7 @@ export function HostDialog({
       agyBin,
       claudeHome,
       proxySocket,
+      providers,
     });
     if (result.error) setError(result.error);
     return result.input;
@@ -318,6 +327,16 @@ export function HostDialog({
   }, [savedHost?.id]);
 
   useEffect(() => {
+    const allowed =
+      kind === 'local' || kind === 'ssh'
+        ? ['codex', 'agy', 'claude-code']
+        : kind === 'agent'
+          ? ['codex', 'agy']
+          : ['codex'];
+    setProviders((current) => current.filter((provider) => allowed.includes(provider)));
+  }, [kind]);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
@@ -503,6 +522,17 @@ export function HostDialog({
                 {enabled ? t('dialog.host.enabled') : t('dialog.host.disabled')}
               </span>
             </div>
+          </div>
+
+          <div className="form-row">
+            <span className="field-label">{t('dialog.host.providers')}</span>
+            <HostProviderToggles
+              kind={kind}
+              providers={providers}
+              onChange={setProviders}
+              t={t}
+            />
+            <span className="field-hint">{t('dialog.host.providersHint')}</span>
           </div>
 
           <HostConnectionFields

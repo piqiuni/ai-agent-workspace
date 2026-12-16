@@ -655,7 +655,7 @@ test("input.ts and stream.ts guard paseo:/claude: boundaries and enrichCodexStre
     source: "codex",
     updatedAt: Date.now(),
     createdAt: Date.now(),
-    status: "idle",
+    status: "running",
     model: "gpt-5.4",
     reasoningEffort: null,
     preview: null,

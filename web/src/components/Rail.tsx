@@ -38,6 +38,7 @@ import {
 import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
+import { useRailReveal } from './rail/useRailReveal';
 import { EmptyState, IconButton, StatusDot } from './ui';
 import { useT } from '../i18n/store';
 
@@ -287,6 +288,17 @@ export function Rail({
       return next;
     });
   };
+
+  useRailReveal({
+    asideRef,
+    selectedWorkspaceKey,
+    selectedHostId,
+    selectedSessionId,
+    hostNodes,
+    sessionsByHost,
+    expandedWorkspaces,
+    ensureExpanded: ensureWorkspaceExpanded,
+  });
 
   const filterCount =
     Number(providerFilter !== 'all') +

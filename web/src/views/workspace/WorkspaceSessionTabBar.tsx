@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SessionSummary } from '../../lib/api';
+import { liveSwarmCount } from '../../lib/agySwarmModel';
 import { formatRelative } from '../../lib/format';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
@@ -632,7 +633,7 @@ export function WorkspaceSessionTabBar({
                     <KindGlyph kind={item.kind} />
                   )}
                   <span className="workspace-tab__title">{item.title}</span>
-                  {(item.swarmActiveCount ?? 0) > 0 ? (
+                  {liveSwarmCount(item.swarmActiveCount ?? 0, item.session?.status) > 0 ? (
                     <span
                       className="workspace-tab__swarm"
                       title={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}

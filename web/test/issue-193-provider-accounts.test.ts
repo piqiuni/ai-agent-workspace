@@ -43,13 +43,43 @@ const SAMPLE_SNAPSHOT: ProviderAccountsSnapshot = {
             groupKey: 'gemini',
             displayName: 'Gemini Models',
             minRemainingPercent: 45,
-            buckets: [],
+            buckets: [
+              {
+                bucketId: 'gemini-5h',
+                window: '5h',
+                remainingPercent: 45,
+                resetsAt: null,
+                observedAt: 1_795_000_000_000,
+              },
+              {
+                bucketId: 'gemini-weekly',
+                window: 'weekly',
+                remainingPercent: 68,
+                resetsAt: null,
+                observedAt: 1_795_000_000_000,
+              },
+            ],
           },
           {
             groupKey: 'claude-gpt',
             displayName: 'Claude and GPT models',
             minRemainingPercent: 90,
-            buckets: [],
+            buckets: [
+              {
+                bucketId: '3p-5h',
+                window: '5h',
+                remainingPercent: 90,
+                resetsAt: null,
+                observedAt: 1_795_000_000_000,
+              },
+              {
+                bucketId: '3p-weekly',
+                window: 'weekly',
+                remainingPercent: 94,
+                resetsAt: null,
+                observedAt: 1_795_000_000_000,
+              },
+            ],
           },
         ],
       },
@@ -140,6 +170,10 @@ test('#193 ProviderAccountsPanel renders AGY accounts, drift alert, Codex cards,
   assert.match(html, /other@example\.com/);
   assert.match(html, /primary@example\.com/);
   assert.match(html, /data-agy-switch-btn="acc-2"/);
+  assert.equal((html.match(/data-quota-bucket=/g) ?? []).length, 4);
+  assert.match(html, /5 小时额度/);
+  assert.match(html, /每周额度/);
+  assert.match(html, /额度更新于/);
   assert.match(html, /Team OAuth/);
   assert.match(html, /Webhook 已配置/);
   assert.match(html, /data-testid="auto-switch-policy-card"/);

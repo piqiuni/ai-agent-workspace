@@ -12,6 +12,7 @@ import {
 import {
   extractAgyConversationId,
   isAgySession,
+  liveSwarmCount,
 } from '../../lib/agySwarmModel';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
@@ -137,11 +138,13 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     orchestrationChoice && orchestrationChoice.scope === sessionScopeKey
       ? orchestrationChoice.tab
       : defaultOrchestrationTab;
-  const swarmActiveCount =
+  const swarmActiveCount = liveSwarmCount(
     swarmEvent?.summary?.activeCount ??
-    swarmSnapshot?.summary?.activeCount ??
-    session?.swarmSummary?.activeCount ??
-    0;
+      swarmSnapshot?.summary?.activeCount ??
+      session?.swarmSummary?.activeCount ??
+      0,
+    session?.status,
+  );
 
   if (
     !artifactOpen ||
@@ -223,6 +226,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
                   liveUpdate={swarmEvent}
                   hostSessions={hostSessions}
                   currentSessionId={selectedSessionId}
+                  sessionStatus={session?.status}
                   onOpenSession={selectSession}
                   onClose={() => setArtifactOpen(false)}
                 />

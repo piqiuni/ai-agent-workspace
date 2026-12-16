@@ -20,6 +20,7 @@ import { wrapRemoteShellCommand } from "./rpc/remotePathBootstrap.js";
 import { remoteCommand } from "./rpc/ssh.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
+import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
 
 export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
@@ -635,6 +636,19 @@ export async function probeProvider(
   provider: ProviderId,
   options: ProviderProbeOptions = {},
 ): Promise<ProviderProbe> {
+  if (!hostProviderEnabled(host.config, provider)) {
+    const now = options.now ?? Date.now();
+    return {
+      provider,
+      availability: "unsupported",
+      version: null,
+      loginStatus: null,
+      probedAt: now,
+      expiresAt: now + PROVIDER_PROBE_TTL_MS,
+      error: "provider is disabled for this Host",
+      errorKind: "not-configured",
+    };
+  }
   const now = options.now ?? Date.now();
   const runner = options.runner ?? defaultRunner;
   const envMap = options.envMap ?? process.env;
@@ -662,6 +676,8 @@ export async function probeHostProviders(
   options: ProviderProbeOptions = {},
 ): Promise<ProviderProbe[]> {
   return Promise.all(
-    PROVIDER_IDS.map((provider) => probeProvider(userId, host, provider, options)),
+    enabledHostProviders(host.config).map((provider) =>
+      probeProvider(userId, host, provider, options),
+    ),
   );
 }

@@ -30,7 +30,7 @@ import type {
   SessionsResponse,
   Turn,
 } from './types';
-import { request, jsonBody } from './core';
+import { request, requestWithTimeout, jsonBody } from './core';
 
 function messageAttachments(images: MediaRef[] | undefined): unknown[] {
   if (!images) return [];
@@ -218,15 +218,17 @@ export const sessionsApi = {
   async session(
     hostId: string,
     sessionId: string,
-    options: { turns?: number; all?: boolean; fresh?: boolean } = {},
+    options: { turns?: number; all?: boolean; fresh?: boolean; timeoutMs?: number } = {},
   ): Promise<SessionResponse> {
     const query = new URLSearchParams();
     if (options.turns !== undefined) query.set('turns', String(options.turns));
     if (options.all) query.set('all', '1');
     if (options.fresh) query.set('fresh', '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
-    return request<SessionResponse>(
+    return requestWithTimeout<SessionResponse>(
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}${suffix}`,
+      {},
+      options.timeoutMs ?? 15_000,
     );
   },
 
@@ -253,6 +255,7 @@ export const sessionsApi = {
       turns: String(input.turns ?? 6),
     });
     if (input.target.workspaceId) query.set('targetWorkspaceId', input.target.workspaceId);
+    if (input.kind) query.set('kind', input.kind);
     return request<{ preview: ForkPreview }>(`/sessions/forks/preview?${query.toString()}`);
   },
 
@@ -266,6 +269,7 @@ export const sessionsApi = {
         target: input.target,
         turns: input.turns ?? 6,
         previewHash: input.previewHash ?? null,
+        kind: input.kind,
       }),
     );
   },

@@ -1,0 +1,103 @@
+import { useEffect, useRef, type RefObject } from 'react';
+
+interface RailRevealWorkspace {
+  workspaceKey: string;
+}
+
+interface RailRevealHostNode {
+  workspaces: readonly RailRevealWorkspace[];
+  unmanaged: readonly RailRevealWorkspace[];
+}
+
+interface RailRevealSession {
+  id: string;
+}
+
+export interface RailRevealInput {
+  asideRef: RefObject<HTMLElement | null>;
+  selectedWorkspaceKey: string | null;
+  selectedHostId: string | null;
+  selectedSessionId: string | null;
+  hostNodes: readonly RailRevealHostNode[];
+  sessionsByHost: ReadonlyMap<string, readonly RailRevealSession[]>;
+  expandedWorkspaces: ReadonlySet<string>;
+  ensureExpanded: (workspaceKey: string) => void;
+}
+
+export function revealRailTarget(aside: HTMLElement, target: HTMLElement): void {
+  const scroller = aside.querySelector<HTMLElement>('.rail-list') ?? aside;
+  const asideRect = scroller.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (
+    targetRect.top < asideRect.top + 8 ||
+    targetRect.bottom > asideRect.bottom - 8
+  ) {
+    scroller.scrollTop += targetRect.top - asideRect.top - 16;
+  }
+}
+
+/**
+ * Keeps the left rail aligned with the active session tab. The index can load
+ * after the tab selection, so this waits for both the workspace and session
+ * evidence before scrolling and retries when that index changes.
+ */
+export function useRailReveal(input: RailRevealInput): void {
+  const lastRevealRef = useRef('');
+
+  useEffect(() => {
+    const aside = input.asideRef.current;
+    if (!aside || !input.selectedWorkspaceKey) return;
+
+    input.ensureExpanded(input.selectedWorkspaceKey);
+    const sessionLoaded =
+      input.selectedHostId !== null &&
+      input.selectedSessionId !== null &&
+      (input.sessionsByHost.get(input.selectedHostId) ?? []).some(
+        (session) => session.id === input.selectedSessionId,
+      );
+    const workspaceLoaded = input.hostNodes.some(
+      (hostNode) =>
+        hostNode.workspaces.some(
+          (workspace) => workspace.workspaceKey === input.selectedWorkspaceKey,
+        ) ||
+        hostNode.unmanaged.some(
+          (workspace) => workspace.workspaceKey === input.selectedWorkspaceKey,
+        ),
+    );
+    if (!workspaceLoaded) return;
+
+    const targetSession = sessionLoaded
+      ? [...aside.querySelectorAll<HTMLElement>('[data-context-type="session"]')].find(
+          (node) =>
+            node.dataset.hostId === input.selectedHostId &&
+            node.dataset.sessionId === input.selectedSessionId,
+        )
+      : null;
+    const targetWorkspace = [
+      ...aside.querySelectorAll<HTMLElement>('[data-workspace-key]'),
+    ].find((node) => node.dataset.workspaceKey === input.selectedWorkspaceKey);
+    const target = targetSession ?? targetWorkspace;
+    if (!target) return;
+
+    const revealKey = `${input.selectedWorkspaceKey}:${
+      targetSession ? input.selectedSessionId : ''
+    }`;
+    if (revealKey === lastRevealRef.current) return;
+    lastRevealRef.current = revealKey;
+
+    const frame =
+      typeof globalThis.requestAnimationFrame === 'function'
+        ? globalThis.requestAnimationFrame(() => revealRailTarget(aside, target))
+        : null;
+    return () => {
+      if (frame !== null) globalThis.cancelAnimationFrame(frame);
+    };
+  }, [
+    input.expandedWorkspaces,
+    input.hostNodes,
+    input.selectedHostId,
+    input.selectedSessionId,
+    input.selectedWorkspaceKey,
+    input.sessionsByHost,
+  ]);
+}

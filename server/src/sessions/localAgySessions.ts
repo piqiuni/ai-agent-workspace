@@ -16,7 +16,11 @@ import {
   unwrapToolArgs,
 } from "./localSessionUtils.js";
 import { findLocalPaseoAgentForUnderlying } from "./localPaseoSessions.js";
-import { isPaseoAgentActivelyRunning } from "./paseoMerge.js";
+import {
+  isPaseoAgentActivelyRunning,
+  PASEO_RUNNING_STALE_MS,
+} from "./paseoMerge.js";
+import type { SessionExternalActivityEvidence } from "./ownershipEvidence.js";
 import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
@@ -94,6 +98,7 @@ export interface LocalAgyBusyInspection {
   externalBusy: boolean;
   busy: boolean;
   reason: "hub_active" | "paseo_running" | "transcript_active" | null;
+  externalActivity: SessionExternalActivityEvidence | null;
 }
 
 export class LocalAgySessionError extends Error {
@@ -289,14 +294,34 @@ export function evaluateLocalAgyRuntimeActivity(options: {
   ownership: "hub-owned" | "native-external";
   externalBusy: boolean;
   reason: "hub_active" | "paseo_running" | "transcript_active" | null;
+  externalActivity: SessionExternalActivityEvidence | null;
 } {
   const now = options.now ?? Date.now();
   if (isLocalAgyHubTurnActive(options.conversationId)) {
-    return { status: "running", liveOwner: "hub", ownership: "hub-owned", externalBusy: false, reason: "hub_active" };
+    return {
+      status: "running",
+      liveOwner: "hub",
+      ownership: "hub-owned",
+      externalBusy: false,
+      reason: "hub_active",
+      externalActivity: null,
+    };
   }
   const paseo = findLocalPaseoAgentForUnderlying("agy", options.conversationId, { paseoDir: options.paseoDir });
   if (isPaseoAgentActivelyRunning(paseo, null, now)) {
-    return { status: "running", liveOwner: "external", ownership: "native-external", externalBusy: true, reason: "paseo_running" };
+    const observedAt = paseo?.updatedAt ?? now;
+    return {
+      status: "running",
+      liveOwner: "external",
+      ownership: "native-external",
+      externalBusy: true,
+      reason: "paseo_running",
+      externalActivity: {
+        source: "paseo-metadata",
+        observedAt,
+        expiresAt: observedAt + PASEO_RUNNING_STALE_MS,
+      },
+    };
   }
   const inHubGrace = isWithinLocalAgyHubGraceWindow(options.conversationId, now);
   const externalGrowthAt =
@@ -311,9 +336,31 @@ export function evaluateLocalAgyRuntimeActivity(options: {
     now - externalGrowthAt < EXTERNAL_ACTIVE_WINDOW_MS;
   const recentMtime = !inHubGrace && now - options.fileMtimeMs < EXTERNAL_ACTIVE_WINDOW_MS;
   if (recentGrowth || (recentMtime && options.hasOpenTurn)) {
-    return { status: "running", liveOwner: "external", ownership: "native-external", externalBusy: true, reason: "transcript_active" };
+    const observedAt =
+      typeof externalGrowthAt === "number" && externalGrowthAt > 0
+        ? externalGrowthAt
+        : options.fileMtimeMs;
+    return {
+      status: "running",
+      liveOwner: "external",
+      ownership: "native-external",
+      externalBusy: true,
+      reason: "transcript_active",
+      externalActivity: {
+        source: "agy-transcript",
+        observedAt,
+        expiresAt: observedAt + EXTERNAL_ACTIVE_WINDOW_MS,
+      },
+    };
   }
-  return { status: "idle", liveOwner: null, ownership: "native-external", externalBusy: false, reason: null };
+  return {
+    status: "idle",
+    liveOwner: null,
+    ownership: "native-external",
+    externalBusy: false,
+    reason: null,
+    externalActivity: null,
+  };
 }
 
 function parseLocalAgySummary(
@@ -433,6 +480,7 @@ function parseLocalAgySummary(
       liveOwner: activity.liveOwner,
       ownership: activity.ownership,
       externalBusy: activity.externalBusy,
+      externalActivity: activity.externalActivity,
       canDirectResume: true,
       rolloutPath: null,
       archived: Boolean(dbMeta?.archived),
@@ -498,6 +546,7 @@ export function discoverLocalAgySessions(
         liveOwner: activity.liveOwner,
         ownership: activity.ownership,
         externalBusy: activity.externalBusy,
+        externalActivity: activity.externalActivity,
         archived: Boolean(dbMetaMap.get(file.conversationId)?.archived),
       };
     } else {
@@ -610,5 +659,6 @@ export function inspectLocalAgyBusyState(
     externalBusy: activity.externalBusy,
     busy: activity.status === "running",
     reason: activity.reason,
+    externalActivity: activity.externalActivity,
   };
 }

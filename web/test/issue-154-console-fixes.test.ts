@@ -157,6 +157,11 @@ test('Item 1 [P0]: 409 externalBusyNotice survives stale idle first frame and cl
     status: 'running',
     liveOwner: 'external',
     externalBusy: true,
+    externalActivity: {
+      source: 'agy-transcript',
+      observedAt: Date.now() - 500,
+      expiresAt: Date.now() + 9_500,
+    },
   });
   notice = reconcileExternalBusyNotice(afterStaleIdle, busySession)!;
   assert.ok(notice);
@@ -492,8 +497,14 @@ test('Item 5 [P1]: mergeStreamSessionSummary preserves Paseo metadata, tags, cus
     paseoProvider: 'agy',
     tags: ['Bug', 'Important'],
     markedUnread: true,
+    status: 'running',
     externalBusy: true,
     liveOwner: 'external',
+    externalActivity: {
+      source: 'paseo-metadata',
+      observedAt: Date.now() - 500,
+      expiresAt: Date.now() + 119_500,
+    },
   });
 
   const sparseStreamPayload = makeSession('agy:conv-9', {
@@ -554,17 +565,11 @@ test('Item 6 [P1]: DraftSessionView reuses created session on send retry, expose
       onSessionCreated: () => {},
     }),
   );
-  assert.match(agyHtml, /data-draft-agy-model="true"/);
-  assert.match(agyHtml, /data-draft-agy-effort="true"/);
-  assert.match(agyHtml, /data-draft-agy-mode="true"/);
-  assert.match(agyHtml, /value="accept-edits"/);
-  assert.match(agyHtml, /value="auto"/);
-  assert.match(agyHtml, /value="plan"/);
-  // Claude is enabled (not greyed out) in default turn-resume mode
-  assert.match(
-    agyHtml,
-    /data-draft-provider="claude-code"[^>]*data-provider-available="true"/,
-  );
+  assert.match(agyHtml, /data-testid="draft-composer-options"/);
+  assert.match(agyHtml, /data-testid="composer-model-effort-trigger"/);
+  assert.match(agyHtml, /aria-controls="draft-agy-mode-menu"/);
+  assert.match(agyHtml, /Accept edits/);
+  // Claude is enabled in default turn-resume mode without weakening the gate.
   assert.equal(providerCanSend(host, 'claude-code', [], 'turn-resume'), true);
   assert.equal(providerCanSend(host, 'claude-code', [], 'pty-only'), false);
 

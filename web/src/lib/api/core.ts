@@ -115,6 +115,29 @@ export async function request<T>(path: string, init?: RequestInit, retried = fal
   return JSON.parse(text) as T;
 }
 
+/**
+ * User-triggered reads must never leave a spinner permanently disabled when the
+ * Gateway, SSH host, or a very large transcript stops responding.
+ */
+export async function requestWithTimeout<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 15_000,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await request<T>(path, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new ApiError(504, `Request timed out after ${timeoutMs}ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function parseApiError(response: Response): Promise<ApiError> {
   let detail = response.statusText || `HTTP ${response.status}`;
   let code: ApiErrorCode | null = null;

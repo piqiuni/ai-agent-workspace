@@ -73,6 +73,7 @@ export const quickWindow = {
   'quickWindow.picker.temporaryOption': '临时草稿对话（不污染工作区侧栏）',
   'quickWindow.picker.projectHeading': '切换绑定项目 / 工作区',
   'quickWindow.picker.providerHeading': 'Agent / 提供方',
+  'quickWindow.picker.providerDisabled': '已在 Host 设置中关闭',
   'quickWindow.transcript.empty':
     '立即发起一轮临时对话，或从左上角切换目标项目与 Agent；临时对话默认隔离保存，不进入工作区侧栏。',
   'quickWindow.transcript.you': '我',

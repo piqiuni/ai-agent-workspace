@@ -16,6 +16,10 @@ import {
 } from "./cache.js";
 import { pairToolCalls } from "./toolItems.js";
 import { mapItem, mapThread, mapTurn, normalizeEpoch } from "./transcript.js";
+import {
+  normalizeExternalActivity,
+  withExternalActivity,
+} from "./ownershipEvidence.js";
 import type {
   FileHit,
   ListOptions,
@@ -56,24 +60,6 @@ export async function listSessions(
         : cachedTurnStatus;
     rememberSummary(connection.host.id, session.id, session);
   }
-  if (connection.host.config.kind !== "agent") {
-    try {
-      const loaded = await connection.request<{ data?: unknown[] }>(
-        "thread/loaded/list",
-        {},
-        options.ownershipTimeoutMs ?? 10_000,
-      );
-      const loadedIds = new Set((loaded.data ?? []).map((id) => String(id)));
-      for (const session of sessions) {
-        if (loadedIds.has(session.id)) {
-          session.liveOwner = "hub";
-          session.ownership = "hub-owned";
-        }
-      }
-    } catch {
-      /* the loaded list is only an ownership hint */
-    }
-  }
   if (connection.host.config.kind === "local") {
     for (const session of sessions) {
       const hubOwned = isLocalCodexThreadHubOwned(connection.host.id, session.id);
@@ -82,21 +68,37 @@ export async function listSessions(
         session.liveOwner = "hub";
         session.ownership = "hub-owned";
         session.externalBusy = false;
+        session.externalActivity = null;
       } else {
         const lockInfo = inspectLocalCodexExternalBusy(session.id, {
           hubOwned: false,
           codexHome: connection.host.config.codexHome,
         });
         if (lockInfo.externalBusy) {
-          session.status = "running";
-          session.liveOwner = "external";
-          session.externalBusy = true;
+          const observedAt = Date.now();
+          Object.assign(
+            session,
+            withExternalActivity(session, {
+              source: "codex-writer-lock",
+              observedAt,
+              expiresAt: observedAt + 15_000,
+            }),
+          );
         } else {
-          session.externalBusy = false;
+          Object.assign(
+            session,
+            normalizeExternalActivity(
+              { ...session, externalBusy: false, liveOwner: null },
+            ),
+          );
         }
       }
-      rememberSummary(connection.host.id, session.id, session);
+      Object.assign(session, normalizeExternalActivity(session));
     }
+  }
+  for (const session of sessions) {
+    Object.assign(session, normalizeExternalActivity(session));
+    rememberSummary(connection.host.id, session.id, session);
   }
   return { sessions, nextCursor: result?.nextCursor ?? null };
 }

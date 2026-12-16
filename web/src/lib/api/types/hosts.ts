@@ -27,6 +27,8 @@ export interface HostInput {
   claudeHome?: string;
   proxySocket?: string;
   enabled?: boolean;
+  /** Explicitly enabled Provider adapters. Omitted means all; [] means none. */
+  providers?: ProviderId[];
 }
 
 export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';

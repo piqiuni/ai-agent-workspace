@@ -7,7 +7,12 @@ import type { Host, PluginWorkflowPreset, SessionSummary } from '../../lib/api';
 
 type HostDialog = { host: Host | null; importOpen?: boolean } | null;
 type ForkDialog =
-  | { kind: 'create'; hostId: string; source: SessionSummary }
+  | {
+      kind: 'create';
+      hostId: string;
+      source: SessionSummary;
+      contextOnly?: boolean;
+    }
   | { kind: 'details'; forkId: string }
   | null;
 

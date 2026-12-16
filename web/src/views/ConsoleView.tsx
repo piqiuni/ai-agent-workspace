@@ -546,19 +546,18 @@ export function ConsoleView({
       .sort((left, right) => (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0))
       .slice(0, 5);
   }, [visibleHosts, sessionsByHost]);
-
-  const handleForkCurrentSession = useCallback(() => {
+  const handleForkCurrentSession = useCallback((_turnId?: string, options?: { contextOnly?: boolean }) => {
     if (!selectedHostId || !session) return;
     setForkDialog({
       kind: 'create',
       hostId: selectedHostId,
+      contextOnly: options?.contextOnly === true,
       source: {
         ...session, provider, hostId: selectedHostId,
         nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
       },
     });
   }, [provider, selectedAgyId, selectedHostId, selectedSessionId, session, setForkDialog]);
-
   const consoleMainProps = {
     userId: user.id,
     activeTab, activeTabKind, currentService, services, onSwitchService: openServiceTab, hosts, visibleHosts,
@@ -567,7 +566,8 @@ export function ConsoleView({
     recentSessions: recentResumeSessions, onSelectSession: selectLiveSession, checkCli,
     openNewSession: draft.openDraftSession, openProjectImport, setHostDialog, closeTab: handleCloseTab,
     selectedHostId, selectedSessionId, session, selectedHost, selectedClaude,
-    provider, sessionLoading, hasServerOlder, loadingOlderHistory,
+    provider, sessionLoading, sessionOpen: sessionStream.sessionOpen,
+    onRetrySession: () => setStreamRetryKey((key) => key + 1), hasServerOlder, loadingOlderHistory,
     onLoadServerHistory: () => { void loadFullHistory(); },
     structure, store, approvals, approvalBusyId,
     decideApproval, showActivity, openLocalFile, openMedia, swarmSnapshot,
@@ -733,6 +733,7 @@ export function ConsoleView({
                 secondary={secondarySplit} hosts={hosts} showActivity={showActivity}
                 openLocalFile={openLocalFile} openMedia={openMedia}
                 onOpenSwarm={openSwarmInspector} onCloseTab={closeWorkspaceTab}
+                onRetrySession={() => setStreamRetryKey((key) => key + 1)}
               />
             ) : null
           }
