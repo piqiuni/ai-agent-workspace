@@ -9,15 +9,20 @@ import {
   type UsageProviderId,
   type UsageRemotePricingMeta,
   type UsageSettingsResponse,
+  type UsageSpeedPanelConfig,
   type UsageUserSettings,
 } from '../../lib/api';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
+import { saveUsageSpeedPrefs } from '../../lib/usageSpeedPrefs';
 import { UsageRemotePricingCard } from './UsageRemotePricingCard';
+import { RelayQuotaSettings } from './RelayQuotaSettings';
+import { UsageSpeedPanelSettings } from './UsageSpeedPanelSettings';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 
 export interface UsageSettingsPanelProps {
   initialData?: UsageSettingsResponse | null;
+  hosts?: readonly { id: string; name: string }[];
   unpricedModels?: readonly string[];
   quickAction?: { mode: 'override' | 'alias'; model: string; nonce: number } | null;
   autoLoad?: boolean;
@@ -38,6 +43,19 @@ function emptySettings(): UsageUserSettings {
     budgets: { global: { ...DEFAULT_BUDGET }, byProvider: {} },
     remotePricingUrl: null,
     modelAliases: {},
+    speedPanel: {
+      enabled: true,
+      position: 'both',
+      hostIds: [],
+      metrics: {
+        concurrency: true,
+        tps: true,
+        peakTps: true,
+        tokenRate: true,
+        quotaBurn: false,
+      },
+      refreshSec: 3,
+    },
   };
 }
 
@@ -49,6 +67,7 @@ function normalizeSettings(raw?: UsageUserSettings | null): UsageUserSettings {
     budgets: raw.budgets ?? { global: { ...DEFAULT_BUDGET }, byProvider: {} },
     remotePricingUrl: raw.remotePricingUrl ?? null,
     modelAliases: raw.modelAliases ?? {},
+    speedPanel: raw.speedPanel ?? emptySettings().speedPanel,
   };
 }
 
@@ -72,6 +91,7 @@ function errorMessage(cause: unknown, fallback: string): string {
 
 export function UsageSettingsPanel({
   initialData = null,
+  hosts = [],
   unpricedModels: propUnpricedModels = [],
   quickAction = null,
   autoLoad = true,
@@ -112,6 +132,7 @@ export function UsageSettingsPanel({
         setDefaultPricing(res.defaultPricing);
         setRemotePricing(res.remotePricing ?? null);
         setServerUnpriced(res.unpricedModels ?? []);
+        saveUsageSpeedPrefs(res.settings?.speedPanel);
         setError('');
       })
       .catch((cause) => {
@@ -221,6 +242,7 @@ export function UsageSettingsPanel({
       setDefaultPricing(res.defaultPricing);
       setRemotePricing(res.remotePricing ?? null);
       setServerUnpriced(res.unpricedModels ?? []);
+      saveUsageSpeedPrefs(res.settings.speedPanel);
       setNotice(tRef.current('usage.settings.saved', { count: res.recalculatedSessions }));
       onSaved?.(res.recalculatedSessions);
     } catch (cause) {
@@ -230,6 +252,13 @@ export function UsageSettingsPanel({
     }
   };
 
+  const speedPanel = settings.speedPanel ?? emptySettings().speedPanel;
+  const updateSpeedPanel = (patch: Partial<UsageSpeedPanelConfig>) => {
+    setSettings((cur) => ({
+      ...cur,
+      speedPanel: { ...(cur.speedPanel ?? emptySettings().speedPanel), ...patch },
+    }));
+  };
   const budgetScopes: Array<'global' | UsageProviderId> = ['global', ...USAGE_PROVIDERS];
 
   return (
@@ -317,6 +346,8 @@ export function UsageSettingsPanel({
             onError={setError}
           />
 
+          <RelayQuotaSettings autoLoad={autoLoad} />
+
           <div className="usage-settings-block">
             <h3 className="usage-settings-block__title">{t('usage.settings.sectionModes')}</h3>
             <div className="usage-modes-grid">
@@ -337,6 +368,12 @@ export function UsageSettingsPanel({
               ))}
             </div>
           </div>
+
+          <UsageSpeedPanelSettings
+            config={speedPanel}
+            hosts={hosts}
+            onChange={updateSpeedPanel}
+          />
 
           <div className="usage-settings-block">
             <h3 className="usage-settings-block__title">{t('usage.settings.sectionBudgets')}</h3>

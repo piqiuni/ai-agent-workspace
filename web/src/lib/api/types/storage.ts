@@ -1,4 +1,5 @@
 export type StorageAgentId = 'codex' | 'agy' | 'claude' | 'paseo' | 'sovrel';
+export type StoragePathStatus = 'observed' | 'not_found' | 'permission_denied' | 'unknown';
 
 export interface StorageCategoryEntry {
   id: string;
@@ -15,6 +16,8 @@ export interface AgentStorageBucket {
   agent: StorageAgentId;
   rootPath: string;
   exists: boolean;
+  pathStatus: StoragePathStatus;
+  observedPaths: string[];
   totalBytes: number;
   reclaimableBytes: number;
   protectedBytes: number;
@@ -28,6 +31,7 @@ export interface DeviceStorageReport {
   hostKind: string;
   scannedAt: number;
   scanMethod: 'local-fs' | 'ssh-python' | 'ssh-du';
+  homeDir: string | null;
   totalBytes: number;
   reclaimableBytes: number;
   protectedBytes: number;
@@ -47,4 +51,53 @@ export interface DeviceStorageCleanupResponse {
   freedBytes: number;
   removedFiles: number;
   results: StorageCleanupItemResult[];
+}
+
+export type StoragePolicyAgent = 'codex' | 'claude' | 'agy';
+
+export interface StorageRetentionPolicy {
+  agent: StoragePolicyAgent;
+  retainDays: number;
+  maxHistory: number;
+  action: 'archive';
+}
+
+export interface StoragePolicyFilePreview {
+  relativePath: string;
+  bytes: number;
+  modifiedAt: number;
+  sessionId: string | null;
+}
+
+export interface StoragePolicyPreview {
+  hostId: string;
+  agent: StoragePolicyAgent;
+  supported: boolean;
+  reason: string | null;
+  action: 'archive';
+  retainDays: number;
+  maxHistory: number;
+  scannedAt: number;
+  root: string | null;
+  totalFiles: number;
+  totalBytes: number;
+  keepFiles: number;
+  keepBytes: number;
+  archiveFiles: number;
+  archiveBytes: number;
+  excludedActive: number;
+  excludedRecent: number;
+  files: StoragePolicyFilePreview[];
+  warnings: string[];
+}
+
+export interface StoragePolicyExecuteResponse {
+  hostId: string;
+  agent: StoragePolicyAgent;
+  archivedFiles: number;
+  archivedBytes: number;
+  skippedActive: number;
+  archiveDir: string | null;
+  warnings: string[];
+  report: DeviceStorageReport;
 }

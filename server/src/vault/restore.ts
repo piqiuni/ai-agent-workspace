@@ -123,6 +123,7 @@ function mergeUsageSettingsNonDestructive(
     budgets: { global: globalBudget, byProvider },
     remotePricingUrl: current.remotePricingUrl ?? incoming.remotePricingUrl,
     modelAliases,
+    speedPanel: current.speedPanel,
   };
   const checked = validateUsageUserSettings(merged);
   return checked.ok ? checked.settings : current;

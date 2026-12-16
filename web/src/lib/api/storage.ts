@@ -2,6 +2,9 @@ import { request } from './core';
 import type {
   DeviceStorageCleanupResponse,
   DeviceStorageReport,
+  StoragePolicyExecuteResponse,
+  StoragePolicyPreview,
+  StorageRetentionPolicy,
 } from './types/storage';
 
 export const storageApi = {
@@ -17,5 +20,23 @@ export const storageApi = {
     request(`/hosts/${encodeURIComponent(hostId)}/storage/cleanup`, {
       method: 'POST',
       body: JSON.stringify({ categoryIds }),
+    }),
+
+  previewHostStoragePolicy: (
+    hostId: string,
+    policy: StorageRetentionPolicy,
+  ): Promise<StoragePolicyPreview> =>
+    request(`/hosts/${encodeURIComponent(hostId)}/storage/policy/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ policy }),
+    }),
+
+  executeHostStoragePolicy: (
+    hostId: string,
+    policy: StorageRetentionPolicy,
+  ): Promise<StoragePolicyExecuteResponse> =>
+    request(`/hosts/${encodeURIComponent(hostId)}/storage/policy/execute`, {
+      method: 'POST',
+      body: JSON.stringify({ policy, confirmed: true }),
     }),
 };

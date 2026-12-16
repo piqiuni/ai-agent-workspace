@@ -6,6 +6,8 @@ import type {
   UsageOverviewResponse,
   UsagePricingRefreshRequest,
   UsagePricingRefreshResponse,
+  RelayQuotaListResponse,
+  RelayQuotaUpdateRequest,
   UsageSessionDetailResponse,
   UsageSessionsQuery,
   UsageSessionsResponse,
@@ -108,4 +110,17 @@ export const usageApi = {
     }),
   refreshUsagePricing: (payload: UsagePricingRefreshRequest = {}) =>
     request<UsagePricingRefreshResponse>('/usage/pricing/refresh', jsonBody(payload)),
+  relayQuotas: () => request<RelayQuotaListResponse>('/usage/relay-quotas'),
+  updateRelayQuota: (payload: RelayQuotaUpdateRequest) =>
+    request<RelayQuotaListResponse>('/usage/relay-quotas', jsonBody(payload)),
+  deleteRelayQuota: (id: string) =>
+    request<RelayQuotaListResponse>(
+      `/usage/relay-quotas/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  refreshRelayQuota: (id: string) =>
+    request<RelayQuotaListResponse>(
+      `/usage/relay-quotas/${encodeURIComponent(id)}/refresh`,
+      { method: 'POST' },
+    ),
 };

@@ -40,7 +40,6 @@ import {
   useUsageDirtyAutoSync,
 } from './usageAutoSync';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
-
 const RANGES: readonly UsageRange[] = ['today', '7d', '30d', 'all'];
 const PAGE_LIMIT = 50;
 
@@ -406,6 +405,7 @@ export function UsageAnalyticsView({
       {settingsOpen ? (
         <UsageSettingsPanel
           initialData={initialSettings}
+          hosts={configuredHosts}
           unpricedModels={unpricedModels}
           quickAction={quickAction}
           autoLoad={autoLoad}
