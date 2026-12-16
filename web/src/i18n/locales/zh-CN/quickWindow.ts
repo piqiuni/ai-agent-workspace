@@ -17,8 +17,19 @@ export const quickWindow = {
   'settings.quickWindow.presets': '推荐预设',
   'settings.quickWindow.statusRegistered': '全局热键已激活（{shortcut}）',
   'settings.quickWindow.statusConflict': '热键注册冲突或失败：{error}',
+  'settings.quickWindow.statusUnavailable': '热键状态不可用：{error}',
+  'settings.quickWindow.statusPending': '待应用：{shortcut}',
+  'settings.quickWindow.statusMismatch': '桌面端当前仍报告 {shortcut}，请检查状态。',
+  'settings.quickWindow.statusUnknown': '尚未检查当前热键注册状态。',
   'settings.quickWindow.statusDisabled': '热键已停用',
   'settings.quickWindow.statusBrowserOnly': '全局系统热键仅在桌面客户端中生效。',
+  'settings.quickWindow.applyHotkey': '应用快捷键',
+  'settings.quickWindow.checkStatus': '检查状态',
+  'settings.quickWindow.restoreDefaultHotkey': '恢复默认',
+  'settings.quickWindow.hotkeyPendingNotice':
+    '已选择 {shortcut}，但尚未注册。点击“应用快捷键”完成注册。',
+  'settings.quickWindow.hotkeyConflictHint':
+    '若组合键已被输入法或其他应用占用，请改选其他预设；应用不会强制抢占。',
   'settings.quickWindow.defaultMode': '默认对话模式',
   'settings.quickWindow.modeTemporary': '临时对话（默认隔离，不进入左侧项目列表）',
   'settings.quickWindow.modeProject': '绑定项目 / 工作区对话',
@@ -42,6 +53,15 @@ export const quickWindow = {
   'settings.quickWindow.savedNotice': '快捷小窗设置已保存。',
   'settings.quickWindow.error.load': '加载快捷小窗设置失败。',
   'settings.quickWindow.error.save': '保存快捷小窗设置失败。',
+  'settings.quickWindow.error.nativeTimeout':
+    '桌面端 3 秒内未响应。请检查桌面应用状态后重试。',
+  'settings.quickWindow.error.nativeBehavior':
+    '快捷键已注册，但窗口置顶或行为设置未完成。请重新打开设置核对。',
+  'settings.quickWindow.error.hotkeyConflict':
+    '该快捷键已被输入法或其他应用占用，已保留原快捷键。',
+  'settings.quickWindow.error.hotkeyUnavailable':
+    '桌面端无法注册该快捷键，已保留原快捷键。',
+  'settings.quickWindow.error.summonFailed': '上次热键唤出失败：{error}',
   'settings.quickWindow.history.searchPlaceholder': '按标题、Host 或摘要筛选小窗临时对话...',
   'settings.quickWindow.history.count': '共 {count} 条临时小窗对话',
   'settings.quickWindow.history.empty': '暂无小窗临时对话记录。',

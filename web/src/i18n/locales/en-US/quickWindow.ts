@@ -19,9 +19,20 @@ export const quickWindow = {
   'settings.quickWindow.presets': 'Presets',
   'settings.quickWindow.statusRegistered': 'Registered globally ({shortcut})',
   'settings.quickWindow.statusConflict': 'Registration failed or conflict: {error}',
+  'settings.quickWindow.statusUnavailable': 'Shortcut status unavailable: {error}',
+  'settings.quickWindow.statusPending': 'Pending apply: {shortcut}',
+  'settings.quickWindow.statusMismatch': 'The desktop shell still reports {shortcut}. Check status.',
+  'settings.quickWindow.statusUnknown': 'Shortcut status has not been checked yet.',
   'settings.quickWindow.statusDisabled': 'Hotkey disabled',
   'settings.quickWindow.statusBrowserOnly':
     'Global shortcut registration requires the desktop shell.',
+  'settings.quickWindow.applyHotkey': 'Apply shortcut',
+  'settings.quickWindow.checkStatus': 'Check status',
+  'settings.quickWindow.restoreDefaultHotkey': 'Restore default',
+  'settings.quickWindow.hotkeyPendingNotice':
+    '{shortcut} is selected but not registered yet. Apply the shortcut to register it.',
+  'settings.quickWindow.hotkeyConflictHint':
+    'If another app or the input method owns this combination, choose another preset. Nothing is force-claimed.',
   'settings.quickWindow.defaultMode': 'Default launch mode',
   'settings.quickWindow.modeTemporary': 'Temporary chat (isolated from workspace sidebar)',
   'settings.quickWindow.modeProject': 'Bound project / workspace chat',
@@ -45,6 +56,16 @@ export const quickWindow = {
   'settings.quickWindow.savedNotice': 'Quick Window settings saved.',
   'settings.quickWindow.error.load': 'Could not load Quick Window settings.',
   'settings.quickWindow.error.save': 'Could not save Quick Window settings.',
+  'settings.quickWindow.error.nativeTimeout':
+    'The desktop shell did not answer within 3 seconds. Check the native app and retry.',
+  'settings.quickWindow.error.nativeBehavior':
+    'The shortcut was registered, but the window pin or behavior update did not complete. Reopen settings to verify.',
+  'settings.quickWindow.error.hotkeyConflict':
+    'This shortcut is already occupied by the input method or another app. The previous shortcut was kept.',
+  'settings.quickWindow.error.hotkeyUnavailable':
+    'The desktop shell could not register this shortcut. The previous shortcut was kept.',
+  'settings.quickWindow.error.summonFailed':
+    'The last hotkey summon failed: {error}',
   'settings.quickWindow.history.searchPlaceholder':
     'Search temporary chats by title, host, or preview...',
   'settings.quickWindow.history.count': '{count} temporary chats',

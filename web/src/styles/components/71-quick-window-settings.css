@@ -62,6 +62,23 @@
   margin-right: 4px;
 }
 
+.qw-hotkey-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qw-hotkey-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.qw-hotkey-hint--warn {
+  color: var(--warn-text);
+}
+
 .qw-hotkey-status {
   padding: 8px 10px;
   border-radius: var(--radius-sm);

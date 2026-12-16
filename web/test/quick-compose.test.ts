@@ -7,6 +7,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { HostProviderCapability } from '../src/lib/api';
+import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
 import { quickComposeCanSend } from '../src/lib/quickCompose';
 import { setLocale } from '../src/i18n/store';
 import { QuickComposeView } from '../src/views/QuickComposeView';
@@ -16,6 +17,8 @@ import {
   DEFAULT_QUICK_WINDOW_SETTINGS,
   QuickWindowSettingsPanel,
   isValidGlobalHotkey,
+  selectHotkeyDraft,
+  shortcutStatusKind,
 } from '../src/views/settings/quickWindow/QuickWindowSettingsPanel';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,8 +60,49 @@ test('quick window can send through explicitly supported Codex, AGY, or Claude C
 test('hotkey validation requires a modifier and non-modifier key', () => {
   assert.equal(isValidGlobalHotkey('Ctrl+Shift+Space'), true);
   assert.equal(isValidGlobalHotkey('Alt+Space'), true);
+  assert.equal(isValidGlobalHotkey('Meta+Space'), true);
+  assert.equal(isValidGlobalHotkey('Ctrl+Alt+Space'), true);
+  assert.equal(isValidGlobalHotkey('Ctrl+Space+K'), false);
   assert.equal(isValidGlobalHotkey('Space'), false);
   assert.equal(isValidGlobalHotkey(''), false);
+});
+
+test('desktop shortcut states distinguish registered, conflict, unavailable, and disabled', () => {
+  assert.equal(
+    shortcutStatusKind({ shortcut: 'Ctrl+Shift+Space', registered: true, error: null }),
+    'registered',
+  );
+  assert.equal(
+    shortcutStatusKind({
+      shortcut: 'Ctrl+Shift+Space',
+      registered: false,
+      status: 'conflict',
+      error: 'HotKey already registered by IME',
+    }),
+    'conflict',
+  );
+  assert.equal(
+    shortcutStatusKind({
+      shortcut: 'Ctrl+Shift+Space',
+      registered: false,
+      status: 'unavailable',
+      error: 'desktop shell did not answer',
+    }),
+    'unavailable',
+  );
+  assert.equal(shortcutStatusKind(null), 'unknown');
+});
+
+test('every recommended preset updates the editable shortcut while remaining pending', () => {
+  const base = { ...DEFAULT_QUICK_WINDOW_SETTINGS, enabled: false };
+  for (const preset of ['Ctrl+Shift+Space', 'Alt+Space', 'Ctrl+Alt+Space', 'Ctrl+Shift+K']) {
+    const next = selectHotkeyDraft(base, preset);
+    assert.equal(next?.shortcut, preset);
+    assert.equal(next?.enabled, true);
+    assert.equal(next?.shortcut, preset);
+  }
+  assert.equal(selectHotkeyDraft(base, 'Space'), null);
+  assert.equal(selectHotkeyDraft(base, 'Ctrl+Space+K'), null);
 });
 
 test('QuickWindowSettingsPanel renders hotkey recorder, behavior toggles, and temporary history', () => {
@@ -125,6 +169,33 @@ test('QuickWindowSettingsPanel renders hotkey recorder, behavior toggles, and te
   assert.match(html, /Ctrl\+Shift\+Space/);
   assert.match(html, /Quick question about Tauri/);
   assert.match(html, /Move to Project/);
+});
+
+test('QuickWindowSettingsPanel exposes explicit apply/check actions and a conflict recovery path', () => {
+  setLocale('en-US');
+  configureDesktopBridge({
+    ...createBrowserDesktopBridge(),
+    hasNativeShell: true,
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(QuickWindowSettingsPanel, {
+      autoLoad: false,
+      shortcutStatus: {
+        shortcut: 'Ctrl+Shift+Space',
+        registered: false,
+        status: 'conflict',
+        error: 'HotKey already registered by IME',
+      },
+      initialSettings: DEFAULT_QUICK_WINDOW_SETTINGS,
+      initialHistory: [],
+    }),
+  );
+  assert.match(html, /data-qw-hotkey-apply="true"/);
+  assert.match(html, /Apply shortcut/);
+  assert.match(html, /Check status/);
+  assert.match(html, /Restore default/);
+  assert.match(html, /already registered by IME/);
+  configureDesktopBridge(createBrowserDesktopBridge());
 });
 
 test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render cleanly under SSR', () => {

@@ -19,4 +19,6 @@ export const auth = {
   'auth.boot.gatewayStartFailed': '本地 Gateway 启动失败',
   'auth.boot.restartGateway': '重启 Gateway',
   'auth.boot.retryConnection': '重试连接',
+  'auth.boot.startupFailed': '应用界面未能完成启动。',
+  'auth.boot.reload': '重新加载',
 } as const;

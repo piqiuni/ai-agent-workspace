@@ -28,6 +28,8 @@ struct QuickWindowInner {
     registered_spec: Option<String>,
     expanded: bool,
     suppress_blur_until: Option<Instant>,
+    last_hotkey_error: Option<String>,
+    last_hotkey_at: Option<i64>,
 }
 
 pub struct QuickWindowManager {
@@ -67,6 +69,17 @@ impl QuickWindowManager {
             .unwrap_or(false)
     }
 
+    fn record_hotkey_result(&self, error: Option<String>) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.last_hotkey_error = error;
+        guard.last_hotkey_at = Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as i64)
+                .unwrap_or(0),
+        );
+    }
+
     pub fn config_snapshot(&self) -> QuickWindowRuntimeConfig {
         self.inner
             .lock()
@@ -90,6 +103,8 @@ impl QuickWindowManager {
             shortcut_status,
             enabled: guard.config.enabled,
             shortcut: guard.config.shortcut.clone(),
+            last_hotkey_error: guard.last_hotkey_error.clone(),
+            last_hotkey_at: guard.last_hotkey_at,
             pinned: guard.config.always_on_top,
             visible,
             expanded: guard.expanded,
@@ -110,6 +125,9 @@ fn spawn_hotkey_handler(app: &AppHandle, spec: &str) -> Result<(), String> {
                     let mgr = app.state::<QuickWindowManager>();
                     if let Err(error) = toggle_quick_window(&app, &gateway, &mgr) {
                         log::warn!("Could not toggle Quick Window: {error}");
+                        mgr.record_hotkey_result(Some(error));
+                    } else {
+                        mgr.record_hotkey_result(None);
                     }
                 });
             }
@@ -192,10 +210,17 @@ fn apply_shortcut_internal(
             )
         }
         Err(err) => {
+            let mut restored = false;
             if prev_cfg.enabled {
                 if let Some(old) = prev_spec.as_deref() {
-                    let _ = spawn_hotkey_handler(app, old);
+                    restored = spawn_hotkey_handler(app, old).is_ok();
                 }
+            }
+            if !restored {
+                mgr.inner
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .registered_spec = None;
             }
             QuickComposeShortcutStatus::from_registration_result_for(&next_label, Err(err))
         }
@@ -553,4 +578,26 @@ pub fn open_in_main_window(
         },
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_summon_result_is_visible_and_cleared() {
+        let manager = QuickWindowManager::default();
+        manager.record_hotkey_result(Some("Gateway is not ready".to_string()));
+        {
+            let guard = manager.inner.lock().unwrap_or_else(|p| p.into_inner());
+            assert_eq!(
+                guard.last_hotkey_error.as_deref(),
+                Some("Gateway is not ready")
+            );
+            assert!(guard.last_hotkey_at.unwrap_or_default() > 0);
+        }
+        manager.record_hotkey_result(None);
+        let guard = manager.inner.lock().unwrap_or_else(|p| p.into_inner());
+        assert_eq!(guard.last_hotkey_error, None);
+    }
 }
