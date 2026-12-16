@@ -32,6 +32,10 @@ import {
   commitVerifiedPathReport,
   verificationWriteStillCurrent,
 } from "../workspaceVerification.js";
+import {
+  buildWorkspaceReadOnlyPreview,
+  WorkspacePreviewError,
+} from "../workspacePreview.js";
 
 export const projectsRouter = express.Router();
 
@@ -434,6 +438,62 @@ projectsRouter.delete("/projects/:id", requireUser, (req: Request, res: Response
 projectsRouter.get("/workspaces", requireUser, (req: Request, res: Response) => {
   res.json({ workspaces: listWorkspaces(userIdOf(req)).map(publicWorkspace) });
 });
+
+/**
+ * A bounded, read-only directory preview for a registered Workspace. It is
+ * intentionally not a path-authority endpoint: it accepts no path input and
+ * cannot be used to open a session, terminal, media read or write.
+ */
+projectsRouter.get(
+  "/workspaces/:id/preview",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const workspace = getWorkspace(userId, String(req.params.id));
+    if (!workspace) {
+      res.status(404).json({ error: "workspace not found", code: "not_found" });
+      return;
+    }
+    const host = getHost(userId, workspace.hostId);
+    if (!host) {
+      res.status(404).json({ error: "workspace host not found", code: "not_found" });
+      return;
+    }
+    if (isHostDisabled(host.config)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+    const mapping = getPathMappingForWorkspace(userId, workspace.id);
+    try {
+      const preview = await buildWorkspaceReadOnlyPreview(
+        {
+          workspaceId: workspace.id,
+          hostId: workspace.hostId,
+          cwd: workspace.cwd,
+          mapping: mapping
+            ? {
+                state: mapping.state,
+                errorCode: mapping.errorCode,
+                error: mapping.error,
+              }
+            : null,
+        },
+        host.config,
+      );
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ preview });
+    } catch (error) {
+      if (error instanceof WorkspacePreviewError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({
+        error: (error as Error).message || "failed to preview workspace",
+        code: "upstream_failed",
+      });
+    }
+  },
+);
 
 projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -20,6 +21,8 @@ import {
   tagToneIndex,
 } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
+import { workspaceWarningKey } from '../../lib/workspaceWarningPrefs';
+import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
 
@@ -33,6 +36,7 @@ export interface PaseoHostTreeProps {
   collapsedHosts: ReadonlySet<string>;
   expandedUnmanaged: ReadonlySet<string>;
   expandedWorkspaces?: ReadonlySet<string>;
+  ignoredWorkspaceWarnings?: ReadonlySet<string>;
   onToggleHost: (hostId: string) => void;
   onToggleUnmanaged: (hostId: string) => void;
   onToggleWorkspace?: (workspaceKey: string) => void;
@@ -46,6 +50,7 @@ export interface PaseoHostTreeProps {
   onAddWorkspace: (host: Host) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onToggleWorkspaceWarning?: (node: PaseoWorkspaceNode, ignored: boolean) => void;
 }
 
 export function visibleWorkspaceSessions(
@@ -301,6 +306,7 @@ export function PaseoHostTree({
   collapsedHosts,
   expandedUnmanaged,
   expandedWorkspaces,
+  ignoredWorkspaceWarnings = new Set(),
   onToggleHost,
   onToggleUnmanaged,
   onToggleWorkspace,
@@ -310,6 +316,7 @@ export function PaseoHostTree({
   onAddWorkspace,
   onNewSessionForWorkspace,
   onManageWorkspace,
+  onToggleWorkspaceWarning,
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
@@ -332,6 +339,16 @@ export function PaseoHostTree({
     const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
     const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
     const projectId = ws.logicalProjectId ?? ws.workspaceId ?? ws.workspaceKey;
+    const warningKey = workspaceWarningKey(ws.hostId, ws.workspaceId);
+    const warningIgnored = Boolean(
+      warningKey && ignoredWorkspaceWarnings.has(warningKey),
+    );
+    const unverified =
+      !unmanaged &&
+      Boolean(ws.workspaceId) &&
+      (ws.verification === null ||
+        ws.verification === undefined ||
+        ws.verification.state !== 'verified');
 
     return (
       <div
@@ -389,6 +406,15 @@ export function PaseoHostTree({
                 </span>
               ) : null}
             </span>
+            {unverified && !warningIgnored ? (
+              <span
+                className="paseo-workspace__warning"
+                title={t('common.workspacePreview.unverified')}
+                aria-label={t('common.workspacePreview.unverified')}
+              >
+                <AlertTriangle size={11} aria-hidden="true" />
+              </span>
+            ) : null}
             <WorkspaceBadges node={ws} selected={selected} />
           </button>
           {unmanaged ? (
@@ -413,6 +439,19 @@ export function PaseoHostTree({
             />
           )}
         </div>
+
+        {expanded && unverified && ws.workspaceId ? (
+          <WorkspaceDirectoryPreview
+            workspaceId={ws.workspaceId}
+            hostId={ws.hostId}
+            cwd={ws.cwd ?? ''}
+            compact
+            warningIgnored={warningIgnored}
+            onToggleWarning={(ignored) =>
+              onToggleWorkspaceWarning?.(ws, ignored)
+            }
+          />
+        ) : null}
 
         {expanded ? (
           <WorkspaceSessionsList

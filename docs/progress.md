@@ -30,6 +30,21 @@
 
 ## 最近进度
 
+- 2026-12-17 Issue #359 工作区树、未验证预览与重连状态（Refs #359）：
+  - 展开状态按 `hostId::normalizedCwd` 隔离；自动展开仅响应选中项变化，
+    手动收起不再被 rail reveal 立即弹回。
+  - 新增 `GET /api/workspaces/:id/preview` 只读目录预览：不接收任意路径，
+    最多 80 个顶层条目，只返回元数据，明确 `pathAuthority: preview_only`
+    与 `writeAuthority: none`，不升级 PathMapping，也不开放会话/终端/写入。
+  - 未验证工作区可展开查看目录摘要；警告可按 Host + Workspace 持久隐藏并
+    恢复，所有写入口保持 disabled。
+  - 会话 SSE 改为最多 4 次自动重试，展示失败原因、次数、手动重试与取消；
+    成功后清除旧重试文案，observer/speed 流的生命周期重连保持不变。
+  - 验证：新增 preview/state-tree/warning-prefs/finite-SSE 回归；定向
+    26/26，全量 1849/1850（唯一失败为无关的 `pm-automation-http`
+    `ECONNRESET`，单跑通过）；`typecheck`、`build`、`check:lines`、
+    `check:i18n` 通过。真实 zgca SSH 断线与桌面窄屏视觉仍需低频现场验收。
+
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
     模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。

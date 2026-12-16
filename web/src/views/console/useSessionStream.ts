@@ -343,7 +343,7 @@ export function useSessionStream({
     setStreamPhase('connecting');
 
     const streamCallbacks: StreamCallbacks = {
-      onPhase: (phase, attempt) => {
+      onPhase: (phase, attempt, detail) => {
         if (!active) return;
         setStreamPhase(phase);
         setStreamAttempt(attempt);
@@ -353,7 +353,18 @@ export function useSessionStream({
           );
         } else if (!openSettled && phase === 'retrying') {
           setSessionOpen((current) =>
-            advanceSessionOpen(current, 'retrying', { attempt }),
+            advanceSessionOpen(current, 'retrying', {
+              attempt,
+              detail: detail ?? '',
+            }),
+          );
+        } else if (!openSettled && phase === 'failed') {
+          setSessionLoading(false);
+          setSessionOpen((current) =>
+            advanceSessionOpen(current, 'failed', {
+              attempt,
+              detail: detail ?? t('console.error.stream'),
+            }),
           );
         }
         if (phase === 'retrying' && !agyId) setApprovals([]);

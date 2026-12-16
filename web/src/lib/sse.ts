@@ -1,14 +1,26 @@
 import { agyStreamPath, fetchHubStream, streamPath } from './api';
 
-export type StreamPhase = 'connecting' | 'live' | 'retrying' | 'stopped';
+export type StreamPhase = 'connecting' | 'live' | 'retrying' | 'failed' | 'stopped';
 
 export interface StreamCallbacks {
   onEvent(event: string, data: unknown, eventId: string | null): void;
-  onPhase(phase: StreamPhase, attempt: number): void;
+  onPhase(phase: StreamPhase, attempt: number, detail?: string): void;
 }
 
 export interface StreamHandle {
   close(): void;
+  retry(): void;
+}
+
+export interface StreamOptions {
+  /**
+   * Omit for the shared observer/speed streams, which intentionally reconnect
+   * for the lifetime of the surface. Session streams pass a finite budget so a
+   * dead SSH Host settles into a retryable error instead of spinning forever.
+   */
+  maxRetries?: number | null;
+  retryBaseDelayMs?: number;
+  retryMaxDelayMs?: number;
 }
 
 interface ParsedFrame {
@@ -46,12 +58,26 @@ function readData(data: string): unknown {
   }
 }
 
-export function connectEventStream(path: string, callbacks: StreamCallbacks): StreamHandle {
+export function connectEventStream(
+  path: string,
+  callbacks: StreamCallbacks,
+  options: StreamOptions = {},
+): StreamHandle {
   let closed = false;
   let attempt = 0;
   let lastEventId: string | null = null;
   let abortController: AbortController | null = null;
   let retryTimer: number | null = null;
+  let terminal = false;
+  const maxRetries =
+    options.maxRetries === null || options.maxRetries === undefined
+      ? null
+      : Math.max(0, Math.trunc(options.maxRetries));
+  const retryBaseDelayMs = Math.max(1, options.retryBaseDelayMs ?? 800);
+  const retryMaxDelayMs = Math.max(
+    retryBaseDelayMs,
+    options.retryMaxDelayMs ?? 8_000,
+  );
 
   const cleanup = () => {
     if (retryTimer !== null) {
@@ -63,19 +89,27 @@ export function connectEventStream(path: string, callbacks: StreamCallbacks): St
   };
 
   const retry = (detail: string) => {
-    if (closed) return;
+    if (closed || terminal) return;
+    if (maxRetries !== null && attempt >= maxRetries) {
+      terminal = true;
+      cleanup();
+      callbacks.onPhase('failed', attempt, detail);
+      return;
+    }
     attempt += 1;
-    callbacks.onPhase('retrying', attempt);
-    const delay = Math.min(8_000, 800 + attempt * 700);
+    callbacks.onPhase('retrying', attempt, detail);
+    const delay = Math.min(
+      retryMaxDelayMs,
+      retryBaseDelayMs * 2 ** Math.max(0, attempt - 1),
+    );
     retryTimer = window.setTimeout(() => {
       retryTimer = null;
-      void run(detail);
+      if (!closed && !terminal) void run(detail);
     }, delay);
   };
 
   const run = async (detail: string): Promise<void> => {
-    if (closed) return;
-    callbacks.onPhase(attempt === 0 ? 'connecting' : 'retrying', attempt);
+    if (closed || terminal) return;
     abortController = new AbortController();
 
     try {
@@ -129,6 +163,7 @@ export function connectEventStream(path: string, callbacks: StreamCallbacks): St
     }
   };
 
+  callbacks.onPhase('connecting', 0);
   void run('connect');
 
   return {
@@ -137,6 +172,14 @@ export function connectEventStream(path: string, callbacks: StreamCallbacks): St
       cleanup();
       callbacks.onPhase('stopped', attempt);
     },
+    retry() {
+      if (closed) return;
+      terminal = false;
+      cleanup();
+      attempt = 0;
+      callbacks.onPhase('connecting', 0);
+      void run('manual retry');
+    },
   };
 }
 
@@ -144,14 +187,16 @@ export function connectSessionStream(
   hostId: string,
   sessionId: string,
   callbacks: StreamCallbacks,
+  options: StreamOptions = { maxRetries: 4 },
 ): StreamHandle {
-  return connectEventStream(streamPath(hostId, sessionId), callbacks);
+  return connectEventStream(streamPath(hostId, sessionId), callbacks, options);
 }
 
 export function connectAgyStream(
   hostId: string,
   conversationId: string,
   callbacks: StreamCallbacks,
+  options: StreamOptions = { maxRetries: 4 },
 ): StreamHandle {
-  return connectEventStream(agyStreamPath(hostId, conversationId), callbacks);
+  return connectEventStream(agyStreamPath(hostId, conversationId), callbacks, options);
 }
