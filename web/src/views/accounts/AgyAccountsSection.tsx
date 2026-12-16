@@ -18,6 +18,15 @@ function groupTitle(key: 'gemini' | 'claude-gpt', t: ReturnType<typeof useT>['t'
     : t('settings.accounts.groupGemini');
 }
 
+function bucketTitle(window: string, t: ReturnType<typeof useT>['t']): string {
+  const normalized = window.trim().toLowerCase();
+  if (normalized === '5h') return t('settings.accounts.window5h');
+  if (normalized === 'weekly' || normalized === '7d') {
+    return t('settings.accounts.windowWeekly');
+  }
+  return window || t('settings.accounts.windowUnknown');
+}
+
 export interface AgyAccountsSectionProps {
   agy: AgyAccountsOverview;
   busy: boolean;
@@ -137,28 +146,60 @@ export function AgyAccountsSection({
               {acc.quotaGroups.length > 0 ? (
                 <div className="account-quotas">
                   {acc.quotaGroups.map((group) => {
-                    const pct = group.minRemainingPercent;
+                    const buckets =
+                      group.buckets.length > 0
+                        ? group.buckets
+                        : [
+                            {
+                              bucketId: `${group.groupKey}:summary`,
+                              window: '',
+                              remainingPercent: group.minRemainingPercent,
+                              resetsAt: null,
+                              observedAt: null,
+                            },
+                          ];
                     return (
-                      <div key={group.groupKey} className="account-quota-row">
-                        <div className="account-quota-row__head">
-                          <span className="account-quota-row__name">
-                            {groupTitle(group.groupKey, t)}
-                          </span>
-                          <span className="account-quota-row__pct">
-                            {pct !== null
-                              ? t('settings.accounts.remainingPct', { percent: pct })
-                              : '—'}
-                          </span>
+                      <div key={group.groupKey} className="account-quota-group">
+                        <div className="account-quota-group__title">
+                          {groupTitle(group.groupKey, t)}
                         </div>
-                        <div className="account-meter">
-                          <div
-                            className={`account-meter__fill${meterTone(pct)}`}
-                            style={{ width: `${pct ?? 0}%` }}
-                          />
-                        </div>
+                        {buckets.map((bucket) => {
+                          const pct = bucket.remainingPercent;
+                          return (
+                            <div
+                              key={bucket.bucketId}
+                              className="account-quota-row"
+                              data-quota-bucket={bucket.bucketId}
+                            >
+                              <div className="account-quota-row__head">
+                                <span className="account-quota-row__name">
+                                  {bucketTitle(bucket.window, t)}
+                                </span>
+                                <span className="account-quota-row__pct">
+                                  {pct !== null
+                                    ? t('settings.accounts.remainingPct', { percent: pct })
+                                    : '—'}
+                                </span>
+                              </div>
+                              <div className="account-meter">
+                                <div
+                                  className={`account-meter__fill${meterTone(pct)}`}
+                                  style={{ width: `${pct ?? 0}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     );
                   })}
+                  {acc.quotaUpdatedAt ? (
+                    <span className="account-quota-stamp">
+                      {t('settings.accounts.quotaUpdatedAt', {
+                        time: formatRelative(acc.quotaUpdatedAt),
+                      })}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
 

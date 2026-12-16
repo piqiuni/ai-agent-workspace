@@ -123,6 +123,25 @@
   gap: 4px;
 }
 
+.account-quota-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.account-quota-group__title {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.account-quota-stamp {
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+}
+
 .account-quota-row__head {
   display: flex;
   align-items: center;

@@ -59,7 +59,7 @@ const VALID_ID_RE = /^[A-Za-z0-9._-]+$/;
 function resolvePaths(opts: AgyAccountsOptions = {}) {
   const home = opts.homeDir ?? os.homedir();
   const toolsDir = opts.toolsDir ?? path.join(home, ".antigravity_tools");
-  const authDir = opts.authDir ?? path.join(home, ".gemini", "antigravity-cli", "auth");
+  const authDir = opts.authDir ?? path.join(home, ".gemini", "antigravity-cli");
   const googleAccountsPath =
     opts.googleAccountsPath ?? path.join(home, ".gemini", "google_accounts.json");
   return {
@@ -79,6 +79,35 @@ function assertValidAccountId(accountId: string): string {
     throw new ProviderAccountError(400, "invalid_account_id", "Invalid Antigravity account ID");
   }
   return clean;
+}
+
+function cliOAuthPayload(token: unknown, email: string): Record<string, unknown> {
+  const record =
+    token && typeof token === "object" && !Array.isArray(token)
+      ? (token as Record<string, unknown>)
+      : {};
+  const nested = record.token;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    return {
+      ...record,
+      auth_method:
+        typeof record.auth_method === "string" && record.auth_method.trim()
+          ? record.auth_method
+          : "consumer",
+      id_token_email:
+        typeof record.id_token_email === "string" && record.id_token_email.trim()
+          ? record.id_token_email
+          : email,
+    };
+  }
+  return {
+    token: record,
+    auth_method:
+      typeof record.auth_method === "string" && record.auth_method.trim()
+        ? record.auth_method
+        : "consumer",
+    id_token_email: email,
+  };
 }
 
 function readJsonSafe(filePath: string): unknown {
@@ -349,11 +378,8 @@ export async function switchAgyAccount(
     throw new ProviderAccountError(400, "missing_email", `Antigravity account "${safeId}" has no email`);
   }
 
-  // Exact `agy-use` token synchronization: inject `id_token_email` alongside token fields
-  const sessionTokenPayload = {
-    ...(token as Record<string, unknown>),
-    id_token_email: email,
-  };
+  // New AGY builds wrap the OAuth token; legacy builds read the flattened token.
+  const sessionTokenPayload = cliOAuthPayload(token, email);
   const serializedToken = JSON.stringify(sessionTokenPayload, null, 2);
   atomicWritePrivateFile(paths.antigravityTokenPath, serializedToken, 0o600);
   atomicWritePrivateFile(paths.jetskiTokenPath, serializedToken, 0o600);
@@ -461,9 +487,34 @@ function mergeCliGroupsIntoRawQuota(
   return {
     ...base,
     last_updated: Math.floor(nowMs / 1000),
-    is_forbidden: false,
+    quota_source: "agy-cli",
     quota_groups: mappedGroups,
   };
+}
+
+function isolatedAgyHome(token: unknown, email: string): string | null {
+  if (!token || typeof token !== "object" || Array.isArray(token)) return null;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-agy-quota-"));
+  const cliHome = path.join(root, ".gemini", "antigravity-cli");
+  const authDir = path.join(cliHome, "auth");
+  fs.mkdirSync(authDir, { recursive: true });
+  const encoded = JSON.stringify(cliOAuthPayload(token, email), null, 2);
+  atomicWritePrivateFile(path.join(cliHome, "antigravity-oauth-token"), encoded, 0o600);
+  atomicWritePrivateFile(path.join(authDir, "antigravity-oauth-token"), encoded, 0o600);
+  atomicWritePrivateFile(
+    path.join(authDir, "jetski-standalone-oauth-token"),
+    encoded,
+    0o600,
+  );
+  return root;
+}
+
+function removeIsolatedAgyHome(root: string): void {
+  try {
+    fs.rmSync(root, { recursive: true, force: true });
+  } catch {
+    /* best-effort cleanup; the directory contains a short-lived token copy */
+  }
 }
 
 export async function refreshAgyAccountQuotas(
@@ -476,28 +527,64 @@ export async function refreshAgyAccountQuotas(
   }
   const probe = opts.probeQuota ?? probeAgyCliSubscriptionQuota;
   const nowMs = opts.now ?? Date.now();
-  try {
-    const groups = await probe({ binaryOverride: opts.agyBin, now: nowMs, bypassCache: true });
-    if (!groups || groups.length === 0) {
-      return { ...overview, refreshed: false, warning: "agy_usage_unavailable" };
-    }
-    const accountPath = path.join(paths.accountsDir, `${overview.currentAccountId}.json`);
+  const liveEmail = overview.authEmail?.trim().toLowerCase() ?? "";
+  const liveAccount =
+    liveEmail
+      ? overview.accounts.find((account) => account.email.trim().toLowerCase() === liveEmail)
+      : null;
+  let refreshedCount = 0;
+  const warnings: string[] = [];
+
+  for (const account of overview.accounts) {
+    const accountPath = path.join(paths.accountsDir, `${account.id}.json`);
     const record = readJsonSafe(accountPath) as RawAgyAccountRecord | null;
-    if (record && typeof record === "object") {
+    if (!record || typeof record !== "object") continue;
+    const usesLiveCli = liveAccount?.id === account.id;
+    let isolatedHome: string | null = null;
+    if (!usesLiveCli) {
+      try {
+        isolatedHome = isolatedAgyHome(record.token, account.email);
+      } catch (error) {
+        warnings.push(
+          `${account.email}: ${(error as Error).message || "isolated_auth_failed"}`,
+        );
+        continue;
+      }
+    }
+    if (!usesLiveCli && !isolatedHome) {
+      warnings.push(`${account.email}: account token unavailable`);
+      continue;
+    }
+    try {
+      const groups = await probe({
+        binaryOverride: opts.agyBin,
+        now: nowMs,
+        bypassCache: true,
+        accountId: account.id,
+        homeOverride: isolatedHome ?? undefined,
+      });
+      if (!groups || groups.length === 0) {
+        warnings.push(`${account.email}: agy_usage_unavailable`);
+        continue;
+      }
       const nextRecord = {
         ...record,
         quota: mergeCliGroupsIntoRawQuota(record.quota, groups, nowMs),
       };
       atomicWritePrivateFile(accountPath, JSON.stringify(nextRecord, null, 2), 0o600);
+      refreshedCount += 1;
+    } catch (error) {
+      warnings.push(`${account.email}: ${(error as Error).message || "quota_probe_failed"}`);
+    } finally {
+      if (isolatedHome) removeIsolatedAgyHome(isolatedHome);
     }
-    return { ...listAgyAccounts(opts), refreshed: true };
-  } catch (error) {
-    return {
-      ...overview,
-      refreshed: false,
-      warning: (error as Error).message || "quota_probe_failed",
-    };
   }
+
+  return {
+    ...listAgyAccounts(opts),
+    refreshed: refreshedCount > 0,
+    warning: warnings.length > 0 ? warnings.join("; ") : undefined,
+  };
 }
 
 export function snapshotCurrentAgyAccount(

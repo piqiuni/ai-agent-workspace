@@ -44,7 +44,16 @@ export interface ProbeAgyCliOptions {
   binaryOverride?: string | null;
   now?: number;
   bypassCache?: boolean;
-  runner?: (binary: string, args: string[], timeoutMs: number) => Promise<string>;
+  /** Test/diagnostic identity; the CLI itself always reads the current profile. */
+  accountId?: string;
+  /** Isolated home used to verify a saved account without switching the live one. */
+  homeOverride?: string;
+  runner?: (
+    binary: string,
+    args: string[],
+    timeoutMs: number,
+    env?: NodeJS.ProcessEnv,
+  ) => Promise<string>;
 }
 interface SniffCacheEntry {
   at: number;
@@ -390,12 +399,18 @@ export function parseAgyCliUsageJson(rawStdout: string, now = Date.now()): AgyCl
   return groups;
 }
 
-function defaultAgyCliRunner(binary: string, args: string[], timeoutMs: number): Promise<string> {
+function defaultAgyCliRunner(
+  binary: string,
+  args: string[],
+  timeoutMs: number,
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
       windowsHide: true,
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
+      env,
     });
     const chunks: Buffer[] = [];
     let totalBytes = 0;
@@ -442,23 +457,27 @@ export async function probeAgyCliSubscriptionQuota(
     ? (options.binaryOverride?.trim() || null)
     : resolveProviderBinary(hostConfig, "agy");
   if (!binary) return [];
+  const cacheKey = options.homeOverride ? `${binary}\0${options.homeOverride}` : binary;
 
   if (!options.bypassCache) {
-    const cached = agyCliCache.get(binary);
+    const cached = agyCliCache.get(cacheKey);
     if (cached && now >= cached.at && now - cached.at < AGY_CLI_CACHE_TTL_MS) {
       return cached.stdout ? parseAgyCliUsageJson(cached.stdout, now) : [];
     }
   }
 
-  let pending = !options.bypassCache ? agyCliInFlight.get(binary) : undefined;
+  let pending = !options.bypassCache ? agyCliInFlight.get(cacheKey) : undefined;
   if (!pending) {
+    const cliEnv = options.homeOverride
+      ? { ...process.env, HOME: options.homeOverride, USERPROFILE: options.homeOverride }
+      : process.env;
     const runner = options.runner ?? defaultAgyCliRunner;
-    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS)
+    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS, cliEnv)
       .then((stdout) => {
         const trimmed = stdout.trim();
         const groups = trimmed ? parseAgyCliUsageJson(trimmed, Date.now()) : [];
         if (groups.length > 0) {
-          agyCliCache.set(binary, { at: options.now ?? Date.now(), stdout: trimmed });
+          agyCliCache.set(cacheKey, { at: options.now ?? Date.now(), stdout: trimmed });
           return trimmed;
         }
         return null;
@@ -468,13 +487,13 @@ export async function probeAgyCliSubscriptionQuota(
         const baseAt = options.now ?? Date.now();
         // Avoid repeated 8s hangs within a short window on missing binaries or transient timeouts.
         const penaltyAt = code === "ENOENT" ? baseAt : baseAt - (AGY_CLI_CACHE_TTL_MS - 15_000);
-        agyCliCache.set(binary, { at: penaltyAt, stdout: "" });
+        agyCliCache.set(cacheKey, { at: penaltyAt, stdout: "" });
         return null;
       })
       .finally(() => {
-        if (agyCliInFlight.get(binary) === pending) agyCliInFlight.delete(binary);
+        if (agyCliInFlight.get(cacheKey) === pending) agyCliInFlight.delete(cacheKey);
       });
-    if (!options.bypassCache) agyCliInFlight.set(binary, pending);
+    if (!options.bypassCache) agyCliInFlight.set(cacheKey, pending);
   }
 
   const stdout = await pending;

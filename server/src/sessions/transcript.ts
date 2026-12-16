@@ -1,5 +1,6 @@
 import { withoutHarnessContext } from "../chatProjection.js";
 import { collectMedia } from "./media.js";
+import { boundTranscriptRaw } from "./transcriptBounds.js";
 import { pairToolCalls, TOOL_CALL_TYPES, toolInfoOf } from "./toolItems.js";
 import type {
   MediaRef,
@@ -70,7 +71,7 @@ export function mapItem(raw: unknown, hostId: string, cwd: string | null): Trans
     text,
     media,
     tool: tool ?? undefined,
-    raw,
+    raw: boundTranscriptRaw(record),
   };
 }
 

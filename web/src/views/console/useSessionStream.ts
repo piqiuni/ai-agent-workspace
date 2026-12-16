@@ -571,7 +571,7 @@ export function useSessionStream({
       : window.setTimeout(() => {
           if (!active || delivered) return;
           void api
-            .session(hostId, sessionId, { turns: 100 })
+            .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
             .then((detail) => {
               if (!active) return;
               setSession((current) =>
@@ -662,6 +662,7 @@ export function useSessionStream({
         turns: 500,
         all: true,
         fresh: true,
+        timeoutMs: 20_000,
       });
       fullHistoryLoadedRef.current = key;
       store.mergeTurns(detail.turns);
