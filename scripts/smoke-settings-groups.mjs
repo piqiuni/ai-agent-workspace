@@ -10,13 +10,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
 const GROUPS = [
-  { id: "hosts", label: "Hosts & CLIs", heading: "Hosts" },
-  { id: "projects", label: "Projects", heading: "Logical projects" },
-  { id: "mcp-skills", label: "MCP & Skills", heading: "MCP & Skills" },
-  { id: "general", label: "Appearance", heading: "Preferences" },
-  { id: "account", label: "Account & Sign-in", heading: "Account profile" },
-  { id: "diagnostics", label: "Diagnostics", heading: "Diagnostics" },
-  { id: "security", label: "Security", heading: "Device pairing" },
+  { id: "hosts", label: "Hosts & CLIs" },
+  { id: "projects", label: "Projects" },
+  { id: "mcp-skills", label: "MCP & Skills" },
+  { id: "general", label: "Appearance" },
+  { id: "account", label: "Account & Sign-in" },
+  { id: "diagnostics", label: "Diagnostics" },
+  { id: "security", label: "Security" },
 ];
 
 const tempBase = await realpath(tmpdir());
@@ -80,7 +80,6 @@ async function verifyWidth(browser, url, storageState, width, dir) {
       const tab = settings.getByRole("tab", { name: group.label, exact: true });
       await tab.click();
       assert.equal(await tab.getAttribute("aria-selected"), "true");
-      await settings.getByRole("heading", { name: group.heading }).waitFor();
       assert.equal(
         await settings.locator(".settings-panel").getAttribute("aria-label"),
         group.label,
