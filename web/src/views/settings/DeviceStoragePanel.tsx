@@ -1,11 +1,20 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { HardDrive, Lock, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  HardDrive,
+  Lock,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import {
   api,
   ApiError,
   type DeviceStorageReport,
   type Host,
+  type StoragePolicyAgent,
+  type StoragePolicyPreview,
   type StorageCategoryEntry,
 } from '../../lib/api';
 import { Spinner } from '../../components/ui';
@@ -53,6 +62,12 @@ export function DeviceStoragePanel({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [policyAgent, setPolicyAgent] = useState<StoragePolicyAgent>('codex');
+  const [retainDays, setRetainDays] = useState(30);
+  const [maxHistory, setMaxHistory] = useState(50);
+  const [policyPreview, setPolicyPreview] = useState<StoragePolicyPreview | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyConfirm, setPolicyConfirm] = useState(false);
 
   useEffect(() => {
     if (!selectedHostId && eligibleHosts.length > 0) {
@@ -66,6 +81,8 @@ export function DeviceStoragePanel({
     setError('');
     setNotice('');
     setConfirmOpen(false);
+    setPolicyPreview(null);
+    setPolicyConfirm(false);
     try {
       const data = await api.hostStorage(hostId, refresh);
       setReport(data);
@@ -125,6 +142,63 @@ export function DeviceStoragePanel({
     }
   };
 
+  const handlePolicyPreview = async () => {
+    if (!selectedHostId) return;
+    setPolicyBusy(true);
+    setPolicyConfirm(false);
+    setError('');
+    setNotice('');
+    try {
+      const preview = await api.previewHostStoragePolicy(selectedHostId, {
+        agent: policyAgent,
+        retainDays,
+        maxHistory,
+        action: 'archive',
+      });
+      setPolicyPreview(preview);
+      if (!preview.supported) {
+        setError(
+          t('settings.storage.policy.unsupported', {
+            reason: preview.reason ?? 'unknown',
+          }),
+        );
+      }
+    } catch (cause) {
+      setPolicyPreview(null);
+      setError(errMsg(cause, t('settings.storage.policy.errorPreview')));
+    } finally {
+      setPolicyBusy(false);
+    }
+  };
+
+  const handlePolicyExecute = async () => {
+    if (!selectedHostId || !policyPreview?.supported) return;
+    setPolicyBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await api.executeHostStoragePolicy(selectedHostId, {
+        agent: policyPreview.agent,
+        retainDays: policyPreview.retainDays,
+        maxHistory: policyPreview.maxHistory,
+        action: 'archive',
+      });
+      setReport(result.report);
+      setPolicyPreview(null);
+      setPolicyConfirm(false);
+      setNotice(
+        t('settings.storage.policy.executed', {
+          files: result.archivedFiles,
+          size: formatStorageBytes(result.archivedBytes),
+        }),
+      );
+    } catch (cause) {
+      setError(errMsg(cause, t('settings.storage.policy.errorExecute')));
+    } finally {
+      setPolicyBusy(false);
+    }
+  };
+
   const labelFor = (key: string): string => t(key as MessageKey);
 
   return (
@@ -140,6 +214,8 @@ export function DeviceStoragePanel({
           value={selectedHostId}
           onChange={(e) => {
             setSelectedHostId(e.target.value);
+            setPolicyPreview(null);
+            setPolicyConfirm(false);
             void loadStorage(e.target.value, false);
           }}
         >
@@ -164,6 +240,137 @@ export function DeviceStoragePanel({
           <span className="storage-agent-card__path">
             {t('settings.storage.methodLabel', { method: report.scanMethod })}
           </span>
+        ) : null}
+      </div>
+
+      <div className="storage-policy">
+        <div className="storage-policy__head">
+          <Archive size={13} aria-hidden="true" />
+          <span>{t('settings.storage.policy.title')}</span>
+        </div>
+        <p className="storage-policy__hint">{t('settings.storage.policy.hint')}</p>
+        <div className="storage-policy__controls">
+          <label>
+            <span>{t('settings.storage.policy.agent')}</span>
+            <select
+              value={policyAgent}
+              onChange={(e) => {
+                setPolicyAgent(e.target.value as StoragePolicyAgent);
+                setPolicyPreview(null);
+                setPolicyConfirm(false);
+              }}
+            >
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+                <option value="agy">AGY</option>
+            </select>
+          </label>
+          <label>
+            <span>{t('settings.storage.policy.retainDays')}</span>
+            <input
+              type="number"
+              min={0}
+              max={3650}
+              value={retainDays}
+              onChange={(e) => {
+                setRetainDays(Math.max(0, Math.min(3650, Number(e.target.value) || 0)));
+                setPolicyPreview(null);
+                setPolicyConfirm(false);
+              }}
+            />
+          </label>
+          <label>
+            <span>{t('settings.storage.policy.maxHistory')}</span>
+            <input
+              type="number"
+              min={0}
+              max={100000}
+              value={maxHistory}
+              onChange={(e) => {
+                setMaxHistory(Math.max(0, Math.min(100000, Number(e.target.value) || 0)));
+                setPolicyPreview(null);
+                setPolicyConfirm(false);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            disabled={policyBusy || !selectedHostId}
+            onClick={() => void handlePolicyPreview()}
+          >
+            {policyBusy ? <Spinner size={12} /> : <Archive size={12} aria-hidden="true" />}
+            <span>{t('settings.storage.policy.preview')}</span>
+          </button>
+        </div>
+
+        {policyPreview?.supported ? (
+          <div className="storage-policy__preview" data-testid="storage-policy-preview">
+            <div className="storage-policy__summary">
+              <span>{t('settings.storage.policy.root', { path: policyPreview.root ?? '—' })}</span>
+              <strong>
+                {t('settings.storage.policy.summary', {
+                  total: policyPreview.totalFiles,
+                  keep: policyPreview.keepFiles,
+                  archive: policyPreview.archiveFiles,
+                  size: formatStorageBytes(policyPreview.archiveBytes),
+                })}
+              </strong>
+            </div>
+            {policyPreview.excludedActive > 0 || policyPreview.excludedRecent > 0 ? (
+              <p className="storage-policy__held">
+                {t('settings.storage.policy.held', {
+                  active: policyPreview.excludedActive,
+                  recent: policyPreview.excludedRecent,
+                })}
+              </p>
+            ) : null}
+            {policyPreview.files.length > 0 ? (
+              <ul className="storage-policy__files">
+                {policyPreview.files.slice(0, 12).map((file) => (
+                  <li key={file.relativePath}>
+                    <code>{file.relativePath}</code>
+                    <span>{formatStorageBytes(file.bytes)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="git-wt-empty">{t('settings.storage.policy.nothing')}</p>
+            )}
+            {policyPreview.archiveFiles > 0 ? (
+              <div className="storage-policy__actions">
+                {!policyConfirm ? (
+                  <button
+                    type="button"
+                    className="button button--accent button--small"
+                    onClick={() => setPolicyConfirm(true)}
+                  >
+                    <Archive size={12} aria-hidden="true" />
+                    <span>{t('settings.storage.policy.execute')}</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="button button--accent button--small"
+                      disabled={policyBusy}
+                      onClick={() => void handlePolicyExecute()}
+                    >
+                      {policyBusy ? <Spinner size={12} /> : <Archive size={12} aria-hidden="true" />}
+                      <span>{t('settings.storage.policy.confirm')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--ghost button--small"
+                      onClick={() => setPolicyConfirm(false)}
+                    >
+                      {t('common.action.cancel')}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -267,11 +474,28 @@ export function DeviceStoragePanel({
                       {bucket.agent}
                     </span>
                     <strong>{formatStorageBytes(bucket.totalBytes)}</strong>
+                    <span
+                      className={`storage-path-status storage-path-status--${
+                        bucket.pathStatus ?? (bucket.exists ? 'observed' : 'not_found')
+                      }`}
+                    >
+                      {t(
+                        (bucket.pathStatus ?? (bucket.exists ? 'observed' : 'not_found')) === 'observed'
+                          ? 'settings.storage.pathObserved'
+                          : bucket.pathStatus === 'permission_denied'
+                            ? 'settings.storage.pathPermissionDenied'
+                            : 'settings.storage.pathNotFound',
+                      )}
+                    </span>
                     <span className="storage-agent-card__path">
                       {t('settings.storage.filesCount', { count: bucket.fileCount })}
                     </span>
                   </div>
-                  <code className="storage-agent-card__path">{bucket.rootPath}</code>
+                  <code className="storage-agent-card__path">
+                    {(bucket.observedPaths ?? []).length > 0
+                      ? (bucket.observedPaths ?? []).join(' · ')
+                      : bucket.rootPath}
+                  </code>
                 </div>
 
                 <div className="storage-agent-card__cats">

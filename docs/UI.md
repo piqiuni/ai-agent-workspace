@@ -357,3 +357,24 @@ route; it contains no task records and does not establish another navigation
 store. Browser coverage includes 390/900/1440 widths, English/Chinese, both
 themes, return scroll, keyboard activation, offline state, artifact read failure
 and empty-project creation. Native Tauri and real remote hosts are not exercised.
+
+## Relay quotas, live-speed display, and storage retention (#362 / #363)
+
+Usage settings now expose a compact relay monitor editor. Each card shows the
+Sub2API endpoint, masked key state, refresh cadence, remaining/used/limit/reset
+time, sample age, and a status chip. No-key, timeout, TLS, HTTP, unexpected JSON,
+unsupported, unknown, and stale states remain visually distinct; missing values
+render as `—`, never as a fabricated zero. Refresh, pause/resume, edit, and delete
+are icon actions with accessible labels and tooltips.
+
+The live-speed block configures position (top pill / Usage / both / hidden),
+Hosts, metrics, and cadence. Empty Host selection means all Hosts; active polling
+uses the stored cadence while idle polling stays quiet. The quota-burn row is
+explicitly unavailable until a trustworthy burn source exists.
+
+Device storage now labels every bucket as observed, not found, or permission
+denied and lists the actual observed paths. The retention section is preview
+first: choose Codex/Claude/AGY, keep days, and newest count; inspect the dry-run
+file list and held-back active/recent counts; then explicitly confirm the archive.
+AGY shows `native_compaction_unsupported` rather than pretending to compact.
+Desktop and narrow layouts keep the controls in one column below 767px.

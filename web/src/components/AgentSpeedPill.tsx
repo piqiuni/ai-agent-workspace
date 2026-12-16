@@ -4,6 +4,10 @@ import { api, type UsageSpeedSnapshot } from '../lib/api';
 import { hasAnyActiveOptimisticSend, SEND_ACTIVITY_EVENT } from '../lib/optimisticSend';
 import { connectEventStream, type StreamHandle } from '../lib/sse';
 import { useT } from '../i18n/store';
+import {
+  loadUsageSpeedPrefs,
+  subscribeUsageSpeedPrefs,
+} from '../lib/usageSpeedPrefs';
 import '../i18n/usageCatalogs';
 import {
   formatTokensCompact,
@@ -12,7 +16,6 @@ import {
 } from '../views/usage/usageFormat';
 import { scheduleStartupUsageSync } from '../views/usage/usageAutoSync';
 
-const ACTIVE_POLL_MS = 1_500;
 const IDLE_POLL_MS = 30_000;
 
 export interface AgentSpeedPillProps {
@@ -46,11 +49,14 @@ export function AgentSpeedPill({
   const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
   const [sendingActive, setSendingActive] = useState(false);
   const [open, setOpen] = useState(initialOpen);
+  const [prefs, setPrefs] = useState(() => loadUsageSpeedPrefs());
   const rootRef = useRef<HTMLDivElement | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   const activeRef = useRef((initialSpeed?.activeConcurrency ?? 0) > 0);
   activeRef.current = (speed?.activeConcurrency ?? 0) > 0 || sendingActive;
+
+  useEffect(() => subscribeUsageSpeedPrefs(setPrefs), []);
 
   const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -92,7 +98,10 @@ export function AgentSpeedPill({
     const schedule = () => {
       if (cancelled || document.hidden) return;
       if (timer !== null) window.clearTimeout(timer);
-      const delay = openRef.current || activeRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+      const delay =
+        openRef.current || activeRef.current
+          ? Math.max(1_500, prefs.refreshSec * 500)
+          : IDLE_POLL_MS;
       timer = window.setTimeout(() => {
         void run();
       }, delay);
@@ -140,7 +149,7 @@ export function AgentSpeedPill({
       window.removeEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [autoLoad, fetchSpeed]);
+  }, [autoLoad, fetchSpeed, prefs.refreshSec]);
 
   useEffect(() => {
     if (!open || !autoLoad) return;
@@ -168,6 +177,16 @@ export function AgentSpeedPill({
   const slowdown = Boolean(speed?.slowdownDetected);
   const sparkline = speed?.sparkline ?? [];
   const sparkMax = Math.max(1, ...sparkline.map((b) => b.tps));
+  const byHost = (speed?.byHost ?? []).filter(
+    (host) => prefs.hostIds.length === 0 || prefs.hostIds.includes(host.hostId),
+  );
+  const activeSessions = (speed?.activeSessions ?? []).filter(
+    (session) => prefs.hostIds.length === 0 || prefs.hostIds.includes(session.hostId),
+  );
+
+  if (!prefs.enabled || prefs.position === 'hidden' || prefs.position === 'usage') {
+    return null;
+  }
 
   const pillLabel = isActive
     ? currentTps > 0
@@ -231,15 +250,15 @@ export function AgentSpeedPill({
           </div>
 
           <div className="agent-speed-metrics">
-            <div className="agent-speed-metric">
+            {prefs.metrics.tps ? <div className="agent-speed-metric">
               <span className="agent-speed-metric__label">{t('usage.speed.currentTps')}</span>
               <span className="agent-speed-metric__val">{`${formatTps(currentTps)} tok/s`}</span>
-            </div>
-            <div className="agent-speed-metric">
+            </div> : null}
+            {prefs.metrics.peakTps ? <div className="agent-speed-metric">
               <span className="agent-speed-metric__label">{t('usage.speed.peakTps')}</span>
               <span className="agent-speed-metric__val">{`${formatTps(peakTps)} tok/s`}</span>
-            </div>
-            <div className="agent-speed-metric">
+            </div> : null}
+            {prefs.metrics.tokenRate ? <div className="agent-speed-metric">
               <span className="agent-speed-metric__label">{t('usage.speed.tokens60s')}</span>
               <span className="agent-speed-metric__val">
                 {formatTokensCompact(
@@ -248,7 +267,7 @@ export function AgentSpeedPill({
                     : speed?.totalTokens60s ?? 0,
                 )}
               </span>
-            </div>
+            </div> : null}
           </div>
 
           {sparkline.length > 0 ? (
@@ -280,11 +299,11 @@ export function AgentSpeedPill({
             </div>
           ) : null}
 
-          {(speed?.byHost.length ?? 0) > 0 ? (
+          {byHost.length > 0 ? (
             <div className="agent-speed-section">
               <div className="agent-speed-section__title">{t('usage.speed.byHost')}</div>
               <ul className="agent-speed-list">
-                {speed!.byHost.map((host) => (
+                {byHost.map((host) => (
                   <li key={host.hostId} className="agent-speed-row">
                     <span className="agent-speed-row__name">
                       <Server size={11} aria-hidden="true" />
@@ -299,11 +318,11 @@ export function AgentSpeedPill({
             </div>
           ) : null}
 
-          {(speed?.activeSessions.length ?? 0) > 0 ? (
+          {activeSessions.length > 0 ? (
             <div className="agent-speed-section">
               <div className="agent-speed-section__title">{t('usage.speed.activeSessions')}</div>
               <ul className="agent-speed-list">
-                {speed!.activeSessions.slice(0, 6).map((sess) => (
+                {activeSessions.slice(0, 6).map((sess) => (
                   <li
                     key={`${sess.hostId}:${sess.provider}:${sess.sessionId}`}
                     className="agent-speed-row"

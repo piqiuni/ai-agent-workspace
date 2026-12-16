@@ -1777,3 +1777,63 @@ secrets, CEKs, KEKs, or device private keys.
   `device_audit`. Revoking a device (`POST /api/auth/devices/:id/revoke`)
   immediately blocks future envelope reads and rekey inclusion, but cannot erase
   copies already downloaded locally.
+
+## Relay quota monitors, speed-panel prefs, and storage retention
+
+### Relay quota monitors
+
+`/api/usage/relay-quotas` is authenticated and `no-store`. It is separate from
+SecretBundle: a relay key must be usable by the local Gateway poller, so it is
+stored in an owner-only file under the Gateway data directory (mode `0600`,
+user-hashed path) and is never returned to the page, logs, or build output.
+The API returns only `secretConfigured` and a masked suffix.
+
+- `GET /api/usage/relay-quotas`: `{ monitors, snapshots }`.
+- `POST /api/usage/relay-quotas`: create/update a Sub2API monitor with
+  `{ id?, name, adapter: "sub2api", baseUrl, refreshIntervalSec, enabled,
+  apiKey?, clearApiKey? }`. `baseUrl` accepts `https://` or loopback
+  `http://127.0.0.1` / `http://localhost`, rejects embedded credentials and
+  fragments, and never accepts arbitrary schemes.
+- `POST /api/usage/relay-quotas/:id/refresh`: bounded GET (8s timeout,
+  256 KiB response cap, redirect refusal) parsed by the Sub2API adapter.
+  Snapshots are `ok`, `no_key`, `timeout`, `http_error`, `tls_error`,
+  `invalid_json`, `unsupported`, `unknown`, or `stale`; failures never become a
+  zero balance.
+- `DELETE /api/usage/relay-quotas/:id`: removes the monitor and its local key.
+
+### Speed panel settings
+
+`UsageUserSettings.speedPanel` is persisted with the existing usage settings:
+
+```ts
+{
+  enabled: boolean,
+  position: "pill" | "usage" | "both" | "hidden",
+  hostIds: string[],             // empty means all Hosts
+  metrics: {
+    concurrency, tps, peakTps, tokenRate, quotaBurn: boolean
+  },
+  refreshSec: 3 | 5 | 10 | 15 | 30 | 60
+}
+```
+
+The top-bar pill and Usage panel consume the same settings event. When no
+stream is active both surfaces expose standby; `quotaBurn` remains explicitly
+unsupported until a trustworthy burn source is available.
+
+### Storage retention policy
+
+- `GET /api/hosts/:id/storage`: bucket-level `pathStatus`
+  (`observed`/`not_found`/`permission_denied`/`unknown`) plus observed paths.
+  SSH resolution uses the remote account's real `pw_dir`, `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR`, `CODEX_HUB_AGY_APP_DATA_DIR`, and multiple AGY/Claude
+  layouts. Missing directories are not reported as successful `0 B`.
+- `POST /api/hosts/:id/storage/policy/preview`: accepts
+  `{ policy: { agent: "codex"|"claude"|"agy", retainDays, maxHistory,
+  action: "archive" } }` and returns a dry-run preview. Active sessions and
+  files modified within 15 minutes are held back; symlinks and paths escaping
+  the history root are ignored. AGY history remains explicitly unsupported.
+- `POST /api/hosts/:id/storage/policy/execute`: same policy plus
+  `confirmed: true`. It re-scans the source, moves only the previewed old JSONL
+  files into the Gateway data directory, and returns a refreshed storage report.
+  Provider-native compaction is not claimed.

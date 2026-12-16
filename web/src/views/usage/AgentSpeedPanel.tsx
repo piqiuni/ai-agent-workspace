@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, RefreshCw, Server, Zap } from 'lucide-react';
 import { api, type UsageSpeedBucket, type UsageSpeedSnapshot } from '../../lib/api';
 import { useT } from '../../i18n/store';
+import {
+  loadUsageSpeedPrefs,
+  subscribeUsageSpeedPrefs,
+} from '../../lib/usageSpeedPrefs';
 import { formatTokensCompact, providerBadgeClass, providerDisplayName } from './usageFormat';
 
-const ACTIVE_POLL_MS = 3_000;
 const IDLE_POLL_MS = 15_000;
 const SPARK_W = 360;
 const SPARK_H = 64;
@@ -39,8 +42,11 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
   const { t } = useT();
   const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
   const [refreshing, setRefreshing] = useState(false);
+  const [prefs, setPrefs] = useState(() => loadUsageSpeedPrefs());
   const activeRef = useRef((initialSpeed?.activeConcurrency ?? 0) > 0);
   activeRef.current = (speed?.activeConcurrency ?? 0) > 0;
+
+  useEffect(() => subscribeUsageSpeedPrefs(setPrefs), []);
 
   const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -58,7 +64,10 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
 
     const schedule = () => {
       if (cancelled || document.hidden) return;
-      timer = window.setTimeout(() => void run(), activeRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+      timer = window.setTimeout(
+        () => void run(),
+        activeRef.current ? prefs.refreshSec * 1_000 : IDLE_POLL_MS,
+      );
     };
     const run = async () => {
       if (cancelled || document.hidden) return;
@@ -83,7 +92,7 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
       controller?.abort();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [autoLoad, fetchSpeed]);
+  }, [autoLoad, fetchSpeed, prefs.refreshSec]);
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -103,9 +112,17 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
   const slowdown = Boolean(speed?.slowdownDetected);
   const sparkline = speed && speed.sparkline.length > 0 ? speed.sparkline : emptySparkline();
   const sparkMax = Math.max(1, ...sparkline.map((b) => b.tps));
-  const byHost = speed?.byHost ?? [];
-  const activeSessions = speed?.activeSessions ?? [];
+  const byHost = (speed?.byHost ?? []).filter(
+    (host) => prefs.hostIds.length === 0 || prefs.hostIds.includes(host.hostId),
+  );
+  const activeSessions = (speed?.activeSessions ?? []).filter(
+    (session) => prefs.hostIds.length === 0 || prefs.hostIds.includes(session.hostId),
+  );
   const hasTraffic = isActive || byHost.length > 0 || activeSessions.length > 0;
+
+  if (!prefs.enabled || prefs.position === 'hidden' || prefs.position === 'pill') {
+    return null;
+  }
 
   return (
     <section
@@ -153,23 +170,33 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
 
       <div className="agent-speed-panel__body">
         <div className="agent-speed-panel__stats">
-          <div className="agent-speed-panel__stat">
+          {prefs.metrics.concurrency ? <div className="agent-speed-panel__stat">
             <span className="agent-speed-metric__label">{t('usage.speed.concurrencyLabel')}</span>
             <span className="agent-speed-panel__val">{concurrency}</span>
-          </div>
-          <div className="agent-speed-panel__stat">
+          </div> : null}
+          {prefs.metrics.tps ? <div className="agent-speed-panel__stat">
             <span className="agent-speed-metric__label">{t('usage.speed.currentTps')}</span>
             <span className="agent-speed-panel__val">{`${formatTps(currentTps)} tok/s`}</span>
-          </div>
-          <div className="agent-speed-panel__stat">
+          </div> : null}
+          {prefs.metrics.peakTps ? <div className="agent-speed-panel__stat">
             <span className="agent-speed-metric__label">{t('usage.speed.peakTps')}</span>
             <span className="agent-speed-panel__val">{`${formatTps(peakTps)} tok/s`}</span>
-          </div>
-          <div className="agent-speed-panel__stat">
+          </div> : null}
+          {prefs.metrics.tokenRate ? <div className="agent-speed-panel__stat">
             <span className="agent-speed-metric__label">{t('usage.speed.tokens60s')}</span>
             <span className="agent-speed-panel__val">{formatTokensCompact(tokens60s)}</span>
             <span className="agent-speed-panel__sub">{t('usage.speed.avgTps', { tps: formatTps(avgTps) })}</span>
-          </div>
+          </div> : null}
+          {prefs.metrics.quotaBurn ? (
+            <div className="agent-speed-panel__stat" data-testid="agent-speed-quota-burn">
+              <span className="agent-speed-metric__label">
+                {t('usage.settings.speedMetricQuotaBurn')}
+              </span>
+              <span className="agent-speed-panel__val">
+                {t('usage.speed.quotaBurnUnsupported')}
+              </span>
+            </div>
+          ) : null}
         </div>
 
         <div className="agent-speed-panel__wave">

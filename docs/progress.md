@@ -30,6 +30,24 @@
 
 ## 最近进度
 
+- 2026-12-17 Issue #362/#363 中转额度、速率面板与存储策略（Refs #362, #363）：
+  - 用量设置新增可配置 Sub2API 中转额度监控；密钥写入网关数据目录下的
+    所有者文件（0600、用户哈希路径），页面只显示遮罩后缀。URL 仅允许
+    `https://` 或 loopback HTTP，请求有 8 秒超时、256 KiB 上限与重定向拒绝；
+    `ok/no_key/timeout/http_error/tls_error/invalid_json/unsupported/stale`
+    均显式展示，失败不会伪装为零余额。
+  - 实时速率面板增加用户级位置、Host、指标与刷新节奏配置，顶栏胶囊与用量页
+    共用同一保存配置；空闲保持 standby，额度消耗速率在数据不足时明确不可用。
+  - 存储扫描改用远端账号实际 HOME 与多套 AGY/Claude 布局，输出
+    `observed/not_found/permission_denied`，不再把缺失目录显示成成功 `0 B`。
+  - 新增 Codex/Claude 历史保留策略：扫描 → dry-run 预览 → 二次确认 → 归档到
+    Gateway 数据目录 → 重新扫描。运行中或 15 分钟内修改的会话会保留，AGY
+    原生压缩明确为 `unsupported`。
+  - 验证：新增服务端/前端契约测试通过；全量 `npm test` 1851/1852，唯一失败
+    `pm-automation-http` 为 ECONNRESET，单独重跑通过；`typecheck`、
+    `check:lines`、`check:i18n`、`build` 通过。真实中转密钥与 zgca 远端扫描
+    仍属外部验收。
+
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
     模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。

@@ -17,6 +17,7 @@ import {
   type UsageModelPrice,
   type UsagePricingCatalogEntry,
   type UsageProviderId,
+  type UsageSpeedPanelConfig,
   type UsageUserSettings,
 } from "./types.js";
 
@@ -43,11 +44,30 @@ const MAX_MODEL_ALIASES = 128;
 const MAX_MODEL_KEY_LEN = 128;
 const MAX_PRICE_PER_1M = 10_000;
 const MAX_ALIAS_HOPS = 3;
+const MAX_SPEED_HOSTS = 128;
+const SPEED_POSITIONS = new Set(["pill", "usage", "both", "hidden"]);
+const SPEED_REFRESH_SECONDS = new Set([3, 5, 10, 15, 30, 60]);
 const SUBSCRIPTION_PLAN_RE = /^(?:plus|pro|team|enterprise|business|edu|chatgpt|max)/i;
 const PROVIDER_SET = new Set<string>(USAGE_PROVIDERS);
 
 export function defaultUsageBudgetLimit(): UsageBudgetLimit {
   return { monthlyUsdLimit: null, monthlyTokenLimit: null, warnThresholdPercent: 80 };
+}
+
+export function defaultUsageSpeedPanel(): UsageSpeedPanelConfig {
+  return {
+    enabled: true,
+    position: "both",
+    hostIds: [],
+    metrics: {
+      concurrency: true,
+      tps: true,
+      peakTps: true,
+      tokenRate: true,
+      quotaBurn: false,
+    },
+    refreshSec: 3,
+  };
 }
 
 export function defaultUsageUserSettings(): UsageUserSettings {
@@ -57,6 +77,7 @@ export function defaultUsageUserSettings(): UsageUserSettings {
     budgets: { global: defaultUsageBudgetLimit(), byProvider: {} },
     remotePricingUrl: null,
     modelAliases: {},
+    speedPanel: defaultUsageSpeedPanel(),
   };
 }
 
@@ -149,6 +170,7 @@ export function validateUsageUserSettings(
     "budgets",
     "remotePricingUrl",
     "modelAliases",
+    "speedPanel",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowedTop.has(key)) {
@@ -255,6 +277,9 @@ export function validateUsageUserSettings(
     }
   }
 
+  const speedPanel = validateUsageSpeedPanel(raw.speedPanel);
+  if (!speedPanel.ok) return speedPanel;
+
   return {
     ok: true,
     settings: {
@@ -266,6 +291,75 @@ export function validateUsageUserSettings(
       },
       remotePricingUrl,
       modelAliases,
+      speedPanel: speedPanel.config,
+    },
+  };
+}
+
+function validateUsageSpeedPanel(
+  raw: unknown,
+): { ok: true; config: UsageSpeedPanelConfig } | { ok: false; error: string } {
+  const fallback = defaultUsageSpeedPanel();
+  if (raw === undefined || raw === null) return { ok: true, config: fallback };
+  if (!isPlainRecord(raw)) {
+    return { ok: false, error: "speedPanel must be an object" };
+  }
+  const allowed = new Set(["enabled", "position", "hostIds", "metrics", "refreshSec"]);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) {
+      return { ok: false, error: `Unknown speedPanel field "${key}"` };
+    }
+  }
+  if (typeof raw.enabled !== "boolean") {
+    return { ok: false, error: "speedPanel.enabled must be a boolean" };
+  }
+  if (typeof raw.position !== "string" || !SPEED_POSITIONS.has(raw.position)) {
+    return { ok: false, error: "speedPanel.position must be pill, usage, both, or hidden" };
+  }
+  if (!Array.isArray(raw.hostIds) || raw.hostIds.length > MAX_SPEED_HOSTS) {
+    return { ok: false, error: `speedPanel.hostIds must be an array of at most ${MAX_SPEED_HOSTS} Host IDs` };
+  }
+  const hostIds: string[] = [];
+  for (const value of raw.hostIds) {
+    if (typeof value !== "string" || !value.trim() || value.length > 128) {
+      return { ok: false, error: "speedPanel.hostIds contains an invalid Host ID" };
+    }
+    const id = value.trim();
+    if (!hostIds.includes(id)) hostIds.push(id);
+  }
+  if (!isPlainRecord(raw.metrics)) {
+    return { ok: false, error: "speedPanel.metrics must be an object" };
+  }
+  const metricKeys = ["concurrency", "tps", "peakTps", "tokenRate", "quotaBurn"];
+  for (const key of Object.keys(raw.metrics)) {
+    if (!metricKeys.includes(key)) {
+      return { ok: false, error: `Unknown speedPanel.metrics field "${key}"` };
+    }
+  }
+  const metrics = { ...fallback.metrics };
+  for (const key of metricKeys) {
+    const value = raw.metrics[key];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") {
+      return { ok: false, error: `speedPanel.metrics.${key} must be a boolean` };
+    }
+    metrics[key as keyof typeof metrics] = value;
+  }
+  if (
+    typeof raw.refreshSec !== "number" ||
+    !Number.isSafeInteger(raw.refreshSec) ||
+    !SPEED_REFRESH_SECONDS.has(raw.refreshSec)
+  ) {
+    return { ok: false, error: "speedPanel.refreshSec must be 3, 5, 10, 15, 30, or 60" };
+  }
+  return {
+    ok: true,
+    config: {
+      enabled: raw.enabled,
+      position: raw.position as UsageSpeedPanelConfig["position"],
+      hostIds,
+      metrics,
+      refreshSec: raw.refreshSec as UsageSpeedPanelConfig["refreshSec"],
     },
   };
 }
