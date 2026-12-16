@@ -877,7 +877,10 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   保留行中最后状态为 running 的会话降级为 unknown，避免旧索引状态驱动 Composer steer/queue。
   API、budget forwarding、UI 合并策略测试以及浏览器 smoke、typecheck、build、全量测试结果见 `docs/progress.md`。
 - [x] WP6.2 通知策略（source-scoped Done，2026-12-03）：只推需要操作的审批、
-  失败和任务完成，可按设备静音；不含 Windows Toast 或跨 Gateway 持久基线。
+  失败和任务完成，可按设备静音；该切片本身不含 Windows Toast 或跨 Gateway
+  持久基线。Issue #353 已在同一 source-scoped identity 之上增加 opt-in
+  Windows Toast / 浏览器 Notification delivery 与点击导航，仍不改变上述
+  采集基线与静音边界。
 - [x] WP6.2a Windows 托盘注意信号逻辑（代码与定向测试完成，未做桌面运行验收）：Tauri 工作线程每 30s 读取 WebView2 `ch_session` cookie，经本机 Gateway 只读 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures`；按 `hostId:requestId` 与 `hostId:threadId:turnId` 身份键去重，首次成功扫描建立基线，之后仅新进入的键触发托盘提示/`request_user_attention`。托盘审批徽标按本轮可读 Host 更新，认证失效会清空该会话计数，普通网络错误保留上次可观测值；Settings 提供设备级静音，静音时主动停止当前托盘闪烁。托盘动作只显示主窗口，不审批、不发送、不写库。`cargo test --lib` 8/8 通过；真实指针/焦点/托盘菜单运行态仍待隔离验收。该切片未做任务完成通知与运行中计数；后续 WP6.2b 已补齐，WP6.2 按 source-scoped 范围关闭。
 - [x] WP6.2b 显式 turn 活动与托盘完成/运行计数：`turn_activity` 只由
   `HostConnection` 的 `turn/started`/`turn/completed` 通知写入，成功完成仅接受

@@ -70,8 +70,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'general',
     labelKey: 'settings.group.general',
     descKey: 'settings.groupDesc.general',
-    meta: '3',
-    sections: ['preferences', 'voice-input', 'account'],
+    meta: '4',
+    sections: ['preferences', 'notifications', 'voice-input', 'account'],
   },
   {
     id: 'shortcuts',

@@ -20,6 +20,7 @@ import {
   type LiveSessionSpeedSample,
 } from '../../lib/sessionUsage';
 import type { DraftSessionState } from '../../lib/draftSession';
+import type { NotificationTarget } from '../../lib/desktop';
 import type {
   ClaudeTerminalReadiness,
 } from '../../lib/claudeTerminalReadiness';
@@ -95,6 +96,7 @@ export interface ConsoleMainProps {
   store: TranscriptStore;
   approvals: ApprovalEvent[];
   approvalBusyId: string | null;
+  notificationTarget?: NotificationTarget | null;
   decideApproval: (
     approval: ApprovalEvent,
     decision: ApprovalDecision,
@@ -150,7 +152,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
     session, selectedHost, selectedClaude, provider, sessionLoading,
     sessionOpen = null, onRetrySession,
     hasServerOlder = false, loadingOlderHistory = false, onLoadServerHistory,
-    structure, store, approvals, approvalBusyId, decideApproval, showActivity,
+    structure, store, approvals, approvalBusyId, notificationTarget = null,
+    decideApproval, showActivity,
     openLocalFile, openMedia, swarmSnapshot = null, onOpenSwarm, acpUsage,
     acpConfigOptions, acpConfigBusy, updateAcpConfig, claudeReadiness,
     claudeWorkspaceBusy, claudeWorkspaceError, openClaudeTerminal,
@@ -582,6 +585,13 @@ export function ConsoleMain(props: ConsoleMainProps) {
             store={store}
             approvals={approvals}
             approvalBusyId={approvalBusyId}
+            focusApprovalId={
+              notificationTarget?.kind === 'approval' &&
+              notificationTarget.hostId === selectedHostId &&
+              notificationTarget.sessionId === selectedSessionId
+                ? notificationTarget.requestId
+                : null
+            }
             onApprovalDecision={handleApprovalDecision}
             showActivity={showActivity && !effectiveClaude && !readonlyMirror}
             onOpenFile={openLocalFile}

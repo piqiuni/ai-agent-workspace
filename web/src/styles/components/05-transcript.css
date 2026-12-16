@@ -681,6 +681,14 @@
   background: transparent;
 }
 
+.approval-row--targeted {
+  padding-inline: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 .approval-head {
   display: flex;
   align-items: center;

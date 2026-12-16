@@ -75,6 +75,21 @@ Side chat entry:
   storage, and error text truncate inside their row instead of pushing the
   open/close actions out of the panel.
 
+## System notifications
+
+Settings separates `Tray alerts` from the opt-in `System notifications`
+section. OS notifications default off and can independently enable approvals,
+failures and completions; `Show Host name` suppresses the Host display label in
+the notification body. The same settings projection drives the desktop Tauri
+notification plugin and the page-lived browser `Notification` API.
+
+Native toast actions are navigation intents only. A click focuses the main
+window and validates the target Host/session/pending request before selecting
+the session. An expired, offline or removed target opens the Approval Inbox with
+an explicit notice. A notification never approves, retries, sends or executes a
+Provider operation. Windows Focus Assist / macOS notification settings can still
+suppress the toast; the tray attention badge remains the fallback.
+
 With no session selected, the header title reads `Projects` and the meta line
 carries the Host scope. The rail's `New session` control is secondary (solid)
 while the center empty panel shows the accent CTA; it becomes the accent
