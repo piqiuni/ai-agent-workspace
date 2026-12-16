@@ -17,6 +17,18 @@ import {
   validatePluginPayload,
   type PluginStoreOptions,
 } from "../plugins/store.js";
+import {
+  buildPluginCreationPrompt,
+} from "../plugins/creationPrompt.js";
+import {
+  installPluginFromControl,
+  previewPluginInstall,
+  pluginControlSnapshot,
+  PluginControlError,
+  readPluginEnablement,
+  setPluginEnablement,
+  PLUGIN_CONTROL_SCHEMA,
+} from "../plugins/control.js";
 
 /**
  * ADR 0025 & ADR 0027: Authenticated declarative plugin & read-only CollabRoom routes:
@@ -46,6 +58,10 @@ export function createPluginsRouter(deps: PluginsRouterDeps = {}): express.Route
   const storeOptions: PluginStoreOptions =
     deps.storeOptions ??
     (deps.discoverOptions?.dataDir ? { dataDir: deps.discoverOptions.dataDir } : {});
+  const controlOptions = {
+    discoverOptions: deps.discoverOptions,
+    storeOptions,
+  };
 
   router.get("/plugins", requireUser, (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
@@ -142,6 +158,145 @@ export function createPluginsRouter(deps: PluginsRouterDeps = {}): express.Route
       });
     }
   });
+
+  router.get("/plugins/control", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const projectId = req.query.projectId;
+    if (
+      projectId !== undefined &&
+      (typeof projectId !== "string" || !projectId || projectId.length > 200)
+    ) {
+      res.status(400).json({ error: "projectId is invalid", code: "validation_failed" });
+      return;
+    }
+    try {
+      const user = (req as AuthenticatedRequest).user!;
+      res.json(pluginControlSnapshot(user.id, controlOptions, projectId as string | undefined));
+    } catch (error) {
+      if (error instanceof PluginControlError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          ...error.extra,
+        });
+        return;
+      }
+      res.status(500).json({ error: "Unable to read plugin controls", code: "internal_error" });
+    }
+  });
+
+  router.get("/plugins/control/preferences", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const user = (req as AuthenticatedRequest).user!;
+    res.json({
+      schemaVersion: PLUGIN_CONTROL_SCHEMA,
+      ...readPluginEnablement(user.id),
+    });
+  });
+
+  router.get("/plugins/control/prompt", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const entrySlot = req.query.entrySlot;
+    if (
+      entrySlot !== undefined &&
+      entrySlot !== "extensions" &&
+      entrySlot !== "collab"
+    ) {
+      res.status(400).json({
+        error: 'entrySlot must be "extensions" or "collab"',
+        code: "validation_failed",
+      });
+      return;
+    }
+    res.json(buildPluginCreationPrompt({
+      entrySlot: entrySlot as "extensions" | "collab" | undefined,
+    }));
+  });
+
+  router.post("/plugins/control/preview-install", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (
+      !isPlainObject(req.body) ||
+      Object.keys(req.body).length !== 1 ||
+      !Object.prototype.hasOwnProperty.call(req.body, "manifest")
+    ) {
+      res.status(400).json({
+        error: 'Request body must contain only "manifest"',
+        code: "invalid_request",
+      });
+      return;
+    }
+    res.json(previewPluginInstall(req.body.manifest, controlOptions));
+  });
+
+  router.post("/plugins/control/install", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!isPlainObject(req.body)) {
+      res.status(400).json({ error: "Request body must be a JSON object", code: "invalid_request" });
+      return;
+    }
+    const allowed = new Set(["manifest", "expectedDigest", "confirmed", "overwrite"]);
+    if (Object.keys(req.body).some((key) => !allowed.has(key))) {
+      res.status(400).json({
+        error: "Request body contains an unsupported field",
+        code: "invalid_request",
+      });
+      return;
+    }
+    try {
+      const installed = installPluginFromControl(req.body.manifest, {
+        expectedDigest: req.body.expectedDigest,
+        confirmed: req.body.confirmed,
+        overwrite: req.body.overwrite,
+      }, controlOptions);
+      res.status(201).json(installed);
+    } catch (error) {
+      if (error instanceof PluginControlError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          ...error.extra,
+        });
+        return;
+      }
+      res.status(500).json({ error: "Unable to install plugin", code: "internal_error" });
+    }
+  });
+
+  const enablement = (enabled: boolean) => (req: Request, res: Response): void => {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      res.status(400).json({ error: "Request body must be empty", code: "invalid_request" });
+      return;
+    }
+    try {
+      const user = (req as AuthenticatedRequest).user!;
+      const result = setPluginEnablement(
+        user.id,
+        String(req.params.id ?? ""),
+        enabled,
+        controlOptions,
+      );
+      res.json({
+        schemaVersion: PLUGIN_CONTROL_SCHEMA,
+        pluginId: String(req.params.id ?? ""),
+        enabled,
+        preferences: result.preferences,
+      });
+    } catch (error) {
+      if (error instanceof PluginControlError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          ...error.extra,
+        });
+        return;
+      }
+      res.status(500).json({ error: "Unable to change plugin enablement", code: "internal_error" });
+    }
+  };
+  router.post("/plugins/control/:id/enable", requireUser, enablement(true));
+  router.post("/plugins/control/:id/disable", requireUser, enablement(false));
 
   router.get("/collab/timeline", requireUser, async (req: Request, res: Response) => {
     const user = (req as AuthenticatedRequest).user!;

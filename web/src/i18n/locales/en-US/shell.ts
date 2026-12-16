@@ -53,6 +53,11 @@ export const shell = {
   'shell.plugins.tabCollab': 'Collab Channel',
   'shell.plugins.tabsLabel': 'Extensions slot views',
   'shell.plugins.refresh': 'Rescan manifests',
+  'shell.plugins.aiPrompt': 'Copy AI creation prompt',
+  'shell.plugins.aiPromptCopied': 'AI plugin-creation prompt copied',
+  'shell.plugins.aiPromptCopyError': 'Could not copy the AI plugin-creation prompt',
+  'shell.plugins.enablementSyncError':
+    'Enablement changed locally, but the Agent control preference could not be synced',
   'shell.plugins.discoveredTitle': 'Local plugin manifests (sovrel-plugin-v1 / v2)',
   'shell.plugins.discoveredCount': '{enabled}/{total} enabled',
   'shell.plugins.schemaV1': 'v1',

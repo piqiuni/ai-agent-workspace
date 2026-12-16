@@ -183,6 +183,109 @@ export interface PluginDeleteResponse {
   id: string;
 }
 
+export interface PluginCapabilityDescriptor {
+  id: PluginCapability;
+  manifestField: string;
+  schema: PluginSchemaVersion;
+  permission: string | null;
+  contributionKind: string | null;
+  projectScoped: boolean;
+}
+
+export interface PluginContributionCounts {
+  promptTemplates: number;
+  workflowPresets: number;
+  statusWidgets: number;
+  links: number;
+  projectPages: number;
+  taskFields: number;
+  artifactTypes: number;
+  projectQuickActions: number;
+}
+
+export interface PluginControlInstalledSummary {
+  id: string;
+  namespace: string;
+  schemaVersion: PluginSchemaVersion;
+  version: string;
+  displayName: string;
+  entrySlot: PluginEntrySlot;
+  capabilities: PluginCapability[];
+  permissions: import('../../../../../server/src/plugins/types').PluginProjectPermission[];
+  requiredProjectPermissions: import('../../../../../server/src/plugins/types').PluginProjectPermission[];
+  enabled: boolean;
+  manifestDigest: string;
+  contributionCounts: PluginContributionCounts;
+}
+
+export interface PluginControlGrantSummary {
+  grantId: string;
+  pluginId: string;
+  namespace: string;
+  permissions: import('../../../../../server/src/plugins/types').PluginProjectPermission[];
+  status: 'active' | 'revoked';
+  grantedAt: number;
+  revokedAt: number | null;
+  revision: number;
+}
+
+export interface PluginControlResponse {
+  schemaVersion: 'sovrel-plugin-control-v1';
+  supportedSchemas: PluginSchemaVersion[];
+  slots: { id: PluginEntrySlot; description: string }[];
+  capabilities: PluginCapabilityDescriptor[];
+  installed: PluginControlInstalledSummary[];
+  authorization: {
+    mode: 'project-grant';
+    projectId: string | null;
+    grants: PluginControlGrantSummary[];
+  };
+  conflicts: {
+    namespaceConflicts: import('../../../../../server/src/plugins/projectAccess').PluginNamespaceConflict[];
+    contributionConflicts: import('../../../../../server/src/plugins/projectAccess').PluginContributionConflict[];
+  };
+  diagnostics: PluginDiagnostic[];
+  scannedAt: number;
+}
+
+export interface PluginEnablementResponse {
+  schemaVersion: 'sovrel-plugin-control-v1';
+  preferences: Record<string, boolean>;
+  pluginId?: string;
+  enabled?: boolean;
+}
+
+export interface PluginInstallPreview {
+  schemaVersion: 'sovrel-plugin-install-preview-v1';
+  valid: boolean;
+  canInstall: boolean;
+  requiresOverwrite: boolean;
+  code: PluginDiagnosticCode | 'invalid_manifest' | 'plugin_already_exists' | null;
+  digest: string | null;
+  plugin: PluginManifestSummary | null;
+  validation: PluginValidateResponse;
+  conflicts: PluginControlResponse['conflicts'];
+  existingPluginId: string | null;
+}
+
+export interface PluginInstallFromControlRequest {
+  manifest: unknown;
+  expectedDigest: string;
+  confirmed: true;
+  overwrite?: boolean;
+}
+
+export interface PluginCreationPromptResponse {
+  schemaVersion: 'sovrel-plugin-creation-prompt-v1';
+  prompt: string;
+  sampleManifest: Record<string, unknown>;
+  sampleValidation: {
+    valid: boolean;
+    errors: string[];
+  };
+  supportedSchemas: PluginSchemaVersion[];
+}
+
 export type CollabTimelineSource = 'agy-swarm' | 'codex-worker' | 'delegation';
 export type CollabTimelineSourceFilter = 'all' | CollabTimelineSource;
 export type CollabTimelineOrder = 'desc' | 'asc';

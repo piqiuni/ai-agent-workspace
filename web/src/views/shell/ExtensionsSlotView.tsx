@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   MessagesSquare,
   Puzzle,
   RefreshCw,
@@ -26,6 +27,7 @@ import {
   isPluginEnabled,
   loadPluginEnabledPrefs,
   loadPluginOrderPrefs,
+  savePluginEnabledPrefs,
   savePluginOrderPrefs,
   setPluginEnabledPref,
   type PluginEnabledPrefs,
@@ -106,6 +108,7 @@ export function ExtensionsSlotView({
   const [error, setError] = useState<string>('');
   const [notice, setNotice] = useState<string>('');
   const [uninstallingId, setUninstallingId] = useState<string | null>(null);
+  const [copyingPrompt, setCopyingPrompt] = useState(false);
   const [enabledPrefs, setEnabledPrefs] = useState<PluginEnabledPrefs>(() =>
     loadPluginEnabledPrefs(userId),
   );
@@ -128,6 +131,19 @@ export function ExtensionsSlotView({
       setDiscovery(result);
       pluginEcosystemStore.setDiscovery(result);
       setError('');
+      try {
+        const serverPreferences = await api.pluginControlPreferences();
+        if (serverPreferences.preferences && Object.keys(serverPreferences.preferences).length > 0) {
+          const merged = {
+            ...loadPluginEnabledPrefs(userId),
+            ...serverPreferences.preferences,
+          };
+          savePluginEnabledPrefs(userId, merged);
+          setEnabledPrefs(merged);
+        }
+      } catch {
+        // Discovery remains usable when Agent control preference sync is unavailable.
+      }
     } catch (cause) {
       if (seq !== loadSeqRef.current) return;
       setError(pluginErrorMessage(cause, t('shell.plugins.loadError')));
@@ -189,9 +205,41 @@ export function ExtensionsSlotView({
       const updated = setPluginEnabledPref(userId, pluginId, nextEnabled);
       setEnabledPrefs(updated);
       pluginEcosystemStore.syncUser(userId);
+      void api.setPluginEnabled(pluginId, nextEnabled).catch(cause => {
+        setError(pluginErrorMessage(cause, t('shell.plugins.enablementSyncError')));
+      });
     },
-    [userId],
+    [t, userId],
   );
+
+  const handleCopyAiPrompt = useCallback(async () => {
+    setCopyingPrompt(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = await api.pluginCreationPrompt(activeTab === 'collab' ? 'collab' : 'extensions');
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+      if (clipboard?.writeText) {
+        await clipboard.writeText(payload.prompt);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = payload.prompt;
+        area.setAttribute('readonly', 'true');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const copied = document.execCommand('copy');
+        area.remove();
+        if (!copied) throw new Error('copy_failed');
+      }
+      setNotice(t('shell.plugins.aiPromptCopied'));
+    } catch (cause) {
+      setError(pluginErrorMessage(cause, t('shell.plugins.aiPromptCopyError')));
+    } finally {
+      setCopyingPrompt(false);
+    }
+  }, [activeTab, t]);
 
   const handleReorderPlugins = useCallback(
     (orderedIds: string[]) => {
@@ -310,6 +358,20 @@ export function ExtensionsSlotView({
             <button
               type="button"
               className="button button--small button--ghost"
+              disabled={copyingPrompt}
+              data-testid="copy-ai-plugin-prompt"
+              onClick={() => void handleCopyAiPrompt()}
+            >
+              {copyingPrompt ? (
+                <Spinner size={12} />
+              ) : (
+                <Bot size={12} aria-hidden="true" />
+              )}
+              <span>{t('shell.plugins.aiPrompt')}</span>
+            </button>
+            <button
+              type="button"
+              className="button button--small button--ghost"
               disabled={loading}
               onClick={() => void loadDiscovery()}
             >
@@ -323,6 +385,15 @@ export function ExtensionsSlotView({
           </div>
         ) : null}
       </div>
+
+      {activeTab === 'catalog' && error ? (
+        <div className="field-error" role="alert" data-testid="extensions-error">{error}</div>
+      ) : null}
+      {activeTab === 'catalog' && notice ? (
+        <div className="plugin-status-banner" role="status" data-testid="extensions-notice">
+          {notice}
+        </div>
+      ) : null}
 
       {activeTab === 'collab' ? (
         <CollabRoomPanel

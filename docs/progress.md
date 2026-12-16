@@ -38,6 +38,16 @@
   - 验证：聊天收集浏览器回归覆盖中英文、390/1440、保存后任务/来源出口、
     草稿隔离与快速 Tab 循环；类型、行数与 i18n 门禁通过。
 
+- 2026-12-17 插件 AI 创建提示词与 Agent 控制接口（Refs #364）：
+  - 扩展页新增一键复制 AI 插件创建提示词；提示词由服务端 schema 常量生成，
+    包含 v1/v2/v3 兼容边界、能力/权限矩阵、示例 manifest、校验命令与生命周期。
+    样例通过官方 schema 校验与 `validate-plugin` CLI 兼容校验。
+  - 新增 `sovrel-plugin-control-v1` 查询、安装预览、摘要绑定安装与按用户启停
+    接口；安装预览不写盘，安装要求 `expectedDigest + confirmed: true`，不重放
+    未知写入；项目授权继续由 ADR 0031 grant 路由独占。
+  - 验证：定向 server 控制接口 3/3、提示词复制浏览器回归与 390/1440 截图、
+    类型/行数/i18n 门禁通过；真实外部 Agent 创建与真实 SSH Host 验收仍未执行。
+
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
     模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。
