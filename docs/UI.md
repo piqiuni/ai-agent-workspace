@@ -433,3 +433,19 @@ first: choose Codex/Claude/AGY, keep days, and newest count; inspect the dry-run
 file list and held-back active/recent counts; then explicitly confirm the archive.
 AGY shows `native_compaction_unsupported` rather than pretending to compact.
 Desktop and narrow layouts keep the controls in one column below 767px.
+
+## Collection and attention semantics (#365)
+
+The transcript action is `Collect as task` / `收集为任务`, not a generic
+"collect" or Agent upload. The modal states its purpose inline, shows the target
+project and destination before saving, and retains the exact Host / Provider /
+session / turn / item source. After a successful save it shows the new task
+reference, an explicit Open task action, View source when the caller can route
+the session, and a Done action; the save does not execute the task.
+
+The Approval inbox states that it contains pending requests and attention across
+Hosts, not chat messages or a task queue. Its type filter covers approvals,
+running/completed turns, failures and delegation results. Filtering changes only
+the current projection; decisions remain in the originating session. Empty and
+unreachable states distinguish "unknown" from "nothing pending", and refresh
+failure explains that no request or session was modified.

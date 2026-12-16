@@ -34,6 +34,7 @@ export function ApprovalInboxSections({
   delegationError,
   onOpenSession,
   onReviewDelegation,
+  filter,
   t,
 }: {
   hosts: Host[];
@@ -55,6 +56,7 @@ export function ApprovalInboxSections({
   delegationError: string;
   onOpenSession: (hostId: string, threadId: string) => void;
   onReviewDelegation: (delegationId: string) => void;
+  filter: 'all' | 'approvals' | 'activity' | 'failures' | 'delegations';
   t: Translator['t'];
 }) {
   const activityRunning = sessionActivity?.running ?? [];
@@ -65,6 +67,7 @@ export function ApprovalInboxSections({
 
   return (
     <>
+      {filter === 'all' || filter === 'activity' ? (
       <section className="approval-inbox-section">
         <div className="approval-inbox-section-head">
           <span>{t('dialog.approval.turnActivity')}</span>
@@ -97,6 +100,9 @@ export function ApprovalInboxSections({
             ) : null}
           </div>
         </div>
+        <p className="approval-inbox-section-purpose">
+          {t('dialog.approval.activityPurpose')}
+        </p>
         {attention?.completionSources?.length ? (
           <div className="approval-inbox-coverage">
             {t('dialog.approval.completionCoverage', {
@@ -140,12 +146,17 @@ export function ApprovalInboxSections({
           </div>
         )}
       </section>
+      ) : null}
 
+      {filter === 'all' || filter === 'failures' ? (
       <section className="approval-inbox-section">
         <div className="approval-inbox-section-head">
           <span>{t('dialog.approval.hostFailures')}</span>
           {hostHistory ? <span className="approval-inbox-count">{historyItems.length}</span> : null}
         </div>
+        <p className="approval-inbox-section-purpose">
+          {t('dialog.approval.hostFailuresPurpose')}
+        </p>
         {hostHistoryError ? <div className="field-error">{hostHistoryError}</div> : null}
         {reconnectNotice ? (
           <div className="approval-inbox-problem" role="status" aria-live="polite">
@@ -175,7 +186,9 @@ export function ApprovalInboxSections({
           </div>
         )}
       </section>
+      ) : null}
 
+      {filter === 'all' || filter === 'failures' ? (
       <section className="approval-inbox-section">
         <div className="approval-inbox-section-head">
           <span>{t('dialog.approval.sessionFailures')}</span>
@@ -183,6 +196,9 @@ export function ApprovalInboxSections({
             <span className="approval-inbox-count">{failureItems.length}</span>
           ) : null}
         </div>
+        <p className="approval-inbox-section-purpose">
+          {t('dialog.approval.sessionFailuresPurpose')}
+        </p>
         {sessionFailuresError ? <div className="field-error">{sessionFailuresError}</div> : null}
         {failureItems.length === 0 ? (
           <div className="settings-loading">
@@ -200,7 +216,9 @@ export function ApprovalInboxSections({
           </div>
         )}
       </section>
+      ) : null}
 
+      {filter === 'all' || filter === 'delegations' ? (
       <section className="approval-inbox-section">
         <div className="approval-inbox-section-head">
           <span>{t('dialog.approval.delegationResults')}</span>
@@ -208,6 +226,9 @@ export function ApprovalInboxSections({
             <span className="approval-inbox-count">{delegationItems.length}</span>
           ) : null}
         </div>
+        <p className="approval-inbox-section-purpose">
+          {t('dialog.approval.delegationPurpose')}
+        </p>
         {delegationError ? <div className="field-error">{delegationError}</div> : null}
         {delegationItems.length === 0 ? (
           <div className="settings-loading">
@@ -233,6 +254,7 @@ export function ApprovalInboxSections({
           </div>
         )}
       </section>
+      ) : null}
     </>
   );
 }

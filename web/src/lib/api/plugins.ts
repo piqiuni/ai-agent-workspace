@@ -2,7 +2,12 @@ import { jsonBody, request } from './core';
 import type {
   CollabTimelineQueryParams,
   CollabTimelineResponse,
+  PluginControlResponse,
+  PluginCreationPromptResponse,
   PluginDeleteResponse,
+  PluginEnablementResponse,
+  PluginInstallFromControlRequest,
+  PluginInstallPreview,
   PluginInstallRequest,
   PluginInstallResponse,
   PluginsDiscoveryResponse,
@@ -42,6 +47,27 @@ export const pluginsApi = {
     request<PluginDeleteResponse>(`/plugins/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  pluginControl: (projectId?: string) =>
+    request<PluginControlResponse>(
+      projectId ? `/plugins/control?projectId=${encodeURIComponent(projectId)}` : '/plugins/control',
+    ),
+  pluginControlPreferences: () =>
+    request<PluginEnablementResponse>('/plugins/control/preferences'),
+  pluginCreationPrompt: (entrySlot?: 'extensions' | 'collab') =>
+    request<PluginCreationPromptResponse>(
+      entrySlot
+        ? `/plugins/control/prompt?entrySlot=${encodeURIComponent(entrySlot)}`
+        : '/plugins/control/prompt',
+    ),
+  previewPluginInstall: (manifest: unknown) =>
+    request<PluginInstallPreview>('/plugins/control/preview-install', jsonBody({ manifest })),
+  installPluginFromControl: (payload: PluginInstallFromControlRequest) =>
+    request<PluginInstallResponse>('/plugins/control/install', jsonBody(payload)),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    request<PluginEnablementResponse>(
+      `/plugins/control/${encodeURIComponent(id)}/${enabled ? 'enable' : 'disable'}`,
+      jsonBody({}),
+    ),
   collabTimeline: (query: CollabTimelineQueryParams = {}) =>
     request<CollabTimelineResponse>(collabTimelinePath(query)),
 };

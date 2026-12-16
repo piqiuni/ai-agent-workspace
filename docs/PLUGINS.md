@@ -383,6 +383,11 @@ npm run plugin:validate -- ./my-plugin/plugin.json --json
 | `/api/plugins/validate` | `POST` | 纯内存 dry-run 校验 `{ manifest }`（不写盘） | `200`, `400`, `401`, `403` |
 | `/api/plugins/install` | `POST` | 按 `{ catalogId, overwrite? }` 或 `{ manifest, overwrite? }` 原子写入本地插件目录 | `201`, `400`, `401`, `403`, `404`, `409` |
 | `/api/plugins/:id` | `DELETE` | 在 `realpath` 安全围栏内删除指定插件目录 | `200`, `400`, `401`, `403`, `404` |
+| `/api/plugins/control` | `GET` | 版本化槽位、能力、已安装插件、启停与项目授权摘要 | `200`, `401`, `404` |
+| `/api/plugins/control/preview-install` | `POST` | 只读安装预览、冲突与 manifest digest | `200`, `400`, `401`, `403` |
+| `/api/plugins/control/install` | `POST` | 摘要绑定 + 显式确认的受控安装 | `201`, `400`, `401`, `403`, `409` |
+| `/api/plugins/control/:id/enable` / `disable` | `POST` | 记录当前用户对已安装插件的启停偏好 | `200`, `400`, `401`, `403`, `404` |
+| `/api/plugins/control/prompt` | `GET` | 当前 schema 的 AI 创建提示词与可校验样例 | `200`, `400`, `401` |
 
 详细请求/响应结构与错误码见 [ADR 0027 §4](adr/0027-plugin-ecosystem-v2-contributions-and-local-lifecycle.md)。
 
@@ -429,3 +434,59 @@ npm run plugin:validate -- ./my-plugin/plugin.json --json
 禁用立即隐藏贡献；卸载只移除插件安装目录，撤销记录与业务数据保留。项目视图在授权变更后刷新，执行快捷导航前重新读取授权。恢复安装且清单摘要一致时仍按保存的授权状态判断；插件升级导致摘要改变时停止展示。v1/v2 的原有全局贡献保持兼容，不获得项目插槽权限。
 
 `examples/plugins/project-evidence/plugin.json` 是可移除的通用示例，声明概览只读页面、任务字段、成果类型及成果页导航；不会自动安装。页面只渲染文本声明，任务字段与成果类型展示声明信息，当前不提供插件字段值编辑器。快捷操作仅导航到宿主白名单页面。核心项目管理不依赖此示例，也不加载插件脚本或外部数据源。
+
+## 9. AI 创建提示词与 Agent 控制能力（#364）
+
+扩展页顶部提供 **复制 AI 创建提示词**。提示词由服务端基于当前 schema 常量生成，不会读取或携带本地绝对路径、密钥、Cookie、对话正文或个人配置。它包含：
+
+- v1/v2/v3 的兼容边界、完整 manifest 字段、贡献点与权限矩阵；
+- `<PROJECT_ID>` / `<EXTENSION_SLOT>` 安全占位符；
+- 文件布局 `${CODEX_HUB_DATA}/plugins/<plugin-id>/plugin.json`；
+- 可直接通过 `node scripts/validate-plugin.mjs <file-or-dir> --json` 的 v3 样例；
+- 预览、安装、启停、卸载与项目授权生命周期；
+- 禁止任意主进程代码、未声明权限、远程拉取和未知写入重放的硬边界。
+
+### 9.1 权限矩阵
+
+| 能力 | manifest 字段 | 最低权限 | 贡献身份 |
+| --- | --- | --- | --- |
+| `project-pages` | `projectPages` | `project.page.read` | `plugin:<id>/project-page/<contribution-id>` |
+| `task-fields` | `taskFields` | `project.task-field.declare` | `plugin:<id>/task-field/<contribution-id>` |
+| `artifact-types` | `artifactTypes` | `project.artifact-type.declare` | `plugin:<id>/artifact-type/<contribution-id>` |
+| `project-quick-actions` | `projectQuickActions` | `project.quick-action.invoke` | `plugin:<id>/project-quick-action/<contribution-id>` |
+
+基础 v1 能力（`readonly-panel`、`external-link`、`quick-action`）不需要项目权限；v2 的提示词、编排预设、态势卡与外链组也不需要项目权限。项目贡献的权限集合必须与已声明能力的最小并集完全一致。
+
+### 9.2 控制契约
+
+`GET /api/plugins/control[?projectId=<uuid>]` 返回 `sovrel-plugin-control-v1`：
+
+- `slots`：`extensions` / `collab`；
+- `capabilities`：能力、manifest 字段、schema、权限与贡献类型；
+- `installed`：插件身份、schema/version、能力、权限、启停、digest 与贡献计数；
+- `authorization`：项目模式及当前用户的 grant 摘要；
+- `conflicts` / `diagnostics` / `scannedAt`。
+
+`POST /api/plugins/control/preview-install` 只接受 `{ manifest }`，不写盘。成功返回 `canInstall`、`requiresOverwrite`、`digest`、规范化插件与冲突列表；manifest 无效时返回 `valid: false` 和结构化校验错误。
+
+`POST /api/plugins/control/install` 只接受 `{ manifest, expectedDigest, confirmed, overwrite? }`。`expectedDigest` 必须等于预览返回的 64 位 SHA-256；`confirmed` 必须为 `true`。摘要变化返回 `409 revision_conflict`，不重放未知写入；同一插件已存在时需显式 `overwrite: true`。
+
+`POST /api/plugins/control/<plugin-id>/enable|disable` 只更新当前登录用户对已安装插件的启停偏好。浏览器仍以本地偏好作为交互入口；加载扩展页时会读取服务端镜像以保持 Agent 查询与 UI 一致。该偏好不含密钥或执行权限。
+
+`DELETE /api/plugins/<plugin-id>` 仍负责卸载。卸载只移除受控插件包，不删除项目字段值、成果引用、Markdown 源文件或授权历史。
+
+### 9.3 错误与安全边界
+
+| 错误码 | 含义 |
+| --- | --- |
+| `invalid_request` | 请求信封包含未知字段或缺失必填字段 |
+| `validation_failed` | 字段类型/范围错误 |
+| `plugin_not_found` | 启停/卸载目标未安装 |
+| `project_not_found` | 授权摘要请求的项目不存在或不属于当前用户 |
+| `plugin_already_exists` | 安装预览发现同名插件，需显式覆盖 |
+| `duplicate_namespace` / `duplicate_contribution_id` | 插件身份冲突 |
+| `revision_conflict` | 预览摘要已变化，必须重新预览 |
+| `confirmation_required` | 安装缺少 `confirmed: true` |
+| `enablement_limit` | 启停偏好超过 256 项上限 |
+
+Agent 控制接口不会执行插件代码、不会读取 secret store、不会自动创建项目 grant、不会批准/派发/合并任何内容。所有写操作仍受登录态、全局 CSRF、路径围栏与 ADR 0031 项目所有权约束。

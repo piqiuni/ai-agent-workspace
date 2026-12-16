@@ -1897,7 +1897,6 @@ secrets, CEKs, KEKs, or device private keys.
   `device_audit`. Revoking a device (`POST /api/auth/devices/:id/revoke`)
   immediately blocks future envelope reads and rekey inclusion, but cannot erase
   copies already downloaded locally.
-
 ## Relay quota monitors, speed-panel prefs, and storage retention
 
 ### Relay quota monitors
@@ -1957,3 +1956,32 @@ unsupported until a trustworthy burn source is available.
   `confirmed: true`. It re-scans the source, moves only the previewed old JSONL
   files into the Gateway data directory, and returns a refreshed storage report.
   Provider-native compaction is not claimed.
+
+### Declarative plugin AI prompt and Agent control
+
+All routes require the authenticated user and `Cache-Control: no-store`.
+Mutating routes inherit the global CSRF middleware. Responses never include a
+local absolute path or a secret.
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| `GET /api/plugins/control` | optional `projectId` | `sovrel-plugin-control-v1` with slots, capabilities, installed plugins, enablement, project grants, conflicts and diagnostics |
+| `GET /api/plugins/control/preferences` | none | current user's plugin enablement mirror |
+| `GET /api/plugins/control/prompt` | optional `entrySlot=extensions\|collab` | `sovrel-plugin-creation-prompt-v1`, a validator-ready sample manifest and its validation |
+| `POST /api/plugins/control/preview-install` | `{ manifest }` | read-only installation preview, normalized plugin, SHA-256 digest and conflicts |
+| `POST /api/plugins/control/install` | `{ manifest, expectedDigest, confirmed: true, overwrite? }` | digest-bound, explicit installation |
+| `POST /api/plugins/control/:id/enable` / `disable` | `{}` | per-user enablement mirror for an installed plugin |
+| `DELETE /api/plugins/:id` | none | controlled uninstall |
+
+The prompt is generated from the same schema constants as discovery. It states
+the v1/v2/v3 compatibility matrix, allowed capabilities and project permissions,
+file layout, validator command, lifecycle and the prohibition on executable
+code, remote fetches and undeclared permissions. `<PROJECT_ID>` and
+`<EXTENSION_SLOT>` are placeholders only; the endpoint does not read a user
+directory, key, token, cookie or conversation body.
+
+Preview never writes. Install rejects a missing or changed digest with
+`409 revision_conflict`, rejects `confirmed !== true` with
+`confirmation_required`, and never replays an unknown write. Project grants
+remain owned by `POST /api/projects/:id/pm/extensions/grants`; the control
+snapshot is read-only for authorization.

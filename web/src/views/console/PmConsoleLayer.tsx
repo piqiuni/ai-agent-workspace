@@ -15,6 +15,7 @@ import { canonicalItemRef, parseItemRef } from '../plan/workItemEdit';
 import { CHAT_COLLECT_EVENT, type ChatSource } from '../plan/chatIntake';
 import {
   dispatchPmChanged,
+  dispatchPmOpenDetail,
   dispatchPmOpenStartWork,
   resolveProjectForWorkspace,
   SOVREL_PM_OPEN_DETAIL_EVENT,
@@ -58,6 +59,7 @@ export interface PmConsoleLayerProps {
   logicalProjects: readonly LogicalProject[];
   workspaces: readonly Workspace[];
   onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
+  onOpenChatSource?: (source: ChatSource) => void;
 }
 
 function toTaskWorkspaceRecord(result: PmStartWorkResult): TaskWorkspace {
@@ -86,6 +88,7 @@ export function PmConsoleLayer({
   logicalProjects,
   workspaces,
   onTaskWorkspaceCreated,
+  onOpenChatSource,
 }: PmConsoleLayerProps) {
   const { t } = useT();
   const [intakeState, setIntakeState] = useState<PmOpenIntakeDetail | null>(null);
@@ -212,7 +215,11 @@ export function PmConsoleLayer({
         <React.Suspense fallback={null}>
           <ChatCollectionModal userId={userId} projects={logicalProjects} {...chatCollection}
             onClose={() => setChatCollection(null)}
-            onSaved={(projectId) => { setChatCollection(null); dispatchPmChanged({ projectId }); }} />
+            onSaved={(projectId) => { dispatchPmChanged({ projectId }); }}
+            onOpenTask={(projectId, item) => {
+              dispatchPmOpenDetail({ projectId, workItemRef: item.ref, initialItem: item });
+            }}
+            onViewSource={onOpenChatSource} />
         </React.Suspense>
       ) : null}
       {resolveError ? (

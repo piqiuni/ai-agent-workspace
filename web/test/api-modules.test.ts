@@ -229,6 +229,8 @@ const EXPECTED_METHODS = [
   'userMemoryIndex', 'userMemoryIndexDiffIntent', 'userMemoryIndexApply',
   'userMemoryIndexHistory', 'userMemoryIndexRollback',
   'plugins', 'validatePlugin', 'installPlugin', 'uninstallPlugin', 'collabTimeline',
+  'pluginControl', 'pluginControlPreferences', 'pluginCreationPrompt',
+  'previewPluginInstall', 'installPluginFromControl', 'setPluginEnabled',
   'files', 'listHostFiles', 'fileText', 'mountMedia', 'revealLocalFile', 'openLocalFileDefault', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',

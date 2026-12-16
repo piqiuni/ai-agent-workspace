@@ -65,6 +65,29 @@ export const dialogs = {
   'dialog.approval.title': '审批收件箱',
   'dialog.approval.close': '关闭审批收件箱',
   'dialog.approval.refresh': '刷新审批',
+  'dialog.approval.purpose':
+    '跨 Host 的待处理请求与注意力入口，不是聊天收件箱或任务队列；打开一行只会跳到对应会话。',
+  'dialog.approval.filterLabel': '筛选审批收件箱',
+  'dialog.approval.filterBoundary':
+    '筛选只改变当前视图；批准或回答仍在来源会话内完成。',
+  'dialog.approval.errorBoundary': '没有改动审批或会话；请刷新后重试。',
+  'dialog.approval.filter.all': '全部',
+  'dialog.approval.filter.approvals': '待审批',
+  'dialog.approval.filter.activity': '运行与完成',
+  'dialog.approval.filter.failures': '失败',
+  'dialog.approval.filter.delegations': '委派结果',
+  'dialog.approval.activityPurpose':
+    '最近运行或完成的回合，不是任务待办；打开一行只做会话导航。',
+  'dialog.approval.hostFailuresPurpose':
+    'Host 连接失败与恢复属于主机健康状态，不是任务或消息状态。',
+  'dialog.approval.sessionFailuresPurpose':
+    '这些会话中的回合失败；打开一行不会自动重试。',
+  'dialog.approval.delegationPurpose':
+    '等待人工审阅的委派结果；审阅不会自动合并或应用改动。',
+  'dialog.approval.otherPendingPurpose':
+    '其他待处理的 Provider 请求；打开一行只会显示来源会话，本收件箱不会代为回答。',
+  'dialog.approval.hostProblemsPurpose':
+    '无法连接的 Host 是“未知”而不是“没有请求”；此视图无法确认它们的待处理项。',
   'dialog.approval.unavailable': '不可用',
   'dialog.approval.checkingHosts': '正在检查 Host',
   'dialog.approval.otherPending': '其他待处理请求',
@@ -117,18 +140,21 @@ export const dialogs = {
   'dialog.approval.error.pending': '无法读取待处理审批',
   'dialog.approval.error.check': '无法检查待处理审批',
   'dialog.approval.scanUnobserved': '尚未观测到 Host 连接；审批状态未知。',
-  'dialog.approval.emptyUnavailable': '审批状态不可用',
-  'dialog.approval.emptyChecking': '正在检查 Host',
-  'dialog.approval.emptyNoHosts': '没有可检查的已启用 Host',
-  'dialog.approval.emptyNoSupported': '没有可列出的受支持审批',
-  'dialog.approval.emptyNoAvailable': '可用的 Host 上没有审批',
-  'dialog.approval.emptyNone': '没有待处理审批',
-  'dialog.approval.hostProblemOffline': 'Host 离线；审批状态未知。',
-  'dialog.approval.hostProblemAuthRequired': 'Host 需要认证；审批状态未知。',
+  'dialog.approval.emptyUnavailable': '审批状态不可用；没有改动请求，请刷新后重试。',
+  'dialog.approval.emptyChecking': '正在检查各 Host 的待处理请求；这里不是消息列表。',
+  'dialog.approval.emptyNoHosts': '没有可检查的已启用 Host；此视图不展示消息或任务。',
+  'dialog.approval.emptyNoSupported':
+    '存在待处理请求，但没有可在此列出的受支持审批；请打开来源会话处理。',
+  'dialog.approval.emptyNoAvailable':
+    '可用 Host 上暂无待处理审批；无法连接的 Host 仍是未知状态，不能当作空结果。',
+  'dialog.approval.emptyNone':
+    '没有待处理审批。这里只列出需要注意的请求，不是聊天消息历史。',
+  'dialog.approval.hostProblemOffline': 'Host 离线；审批状态未知，不能视为没有请求。',
+  'dialog.approval.hostProblemAuthRequired': 'Host 需要认证；审批状态未知，不能视为没有请求。',
   'dialog.approval.hostProblemHostKey':
-    'SSH Host 密钥验证失败；请更新 known_hosts 后重连，审批状态未知。',
-  'dialog.approval.hostProblemDisabled': 'Host 已禁用；审批状态未知。',
-  'dialog.approval.hostProblemUnobserved': '尚未观测到 Host 在线；审批状态未知。',
+    'SSH Host 密钥验证失败；请更新 known_hosts 后重连，审批状态未知，不能视为没有请求。',
+  'dialog.approval.hostProblemDisabled': 'Host 已禁用；审批状态未知，不能视为没有请求。',
+  'dialog.approval.hostProblemUnobserved': '尚未观测到 Host 在线；审批状态未知，不能视为没有请求。',
   'dialog.approval.sessionFallbackTitle': '会话 {id}',
   'dialog.approval.history.unavailable': 'Host 历史不可用',
   'dialog.approval.history.checking': '正在检查 Host 历史',

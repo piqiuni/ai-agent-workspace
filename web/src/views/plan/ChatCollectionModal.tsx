@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Inbox, X } from 'lucide-react';
+import { ArrowRight, ExternalLink, Inbox, X } from 'lucide-react';
 import { api, ApiError, type LogicalProject, type WorkItem } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
@@ -17,13 +17,19 @@ export interface ChatCollectionProps {
   resume?: boolean;
   onClose: () => void;
   onSaved: (projectId: string, item: WorkItem) => void;
+  onOpenTask?: (projectId: string, item: WorkItem) => void;
+  onViewSource?: (source: ChatSource) => void;
 }
-export function ChatCollectionModal({ userId = '', projects, source, snapshot, initialProjectId, resume, onClose, onSaved }: ChatCollectionProps) {
+export function ChatCollectionModal({
+  userId = '', projects, source, snapshot, initialProjectId, resume, onClose, onSaved,
+  onOpenTask, onViewSource,
+}: ChatCollectionProps) {
   const { t } = useT();
   const [projectId, setProjectId] = useState(initialProjectId ?? projects[0]?.id ?? '');
   const [draft, setDraft] = useState<ChatIntakeDraft>(() =>
     (resume ? loadChatDraft(userId, projectId) : null) ?? freshChatDraft(source, snapshot));
   const [items, setItems] = useState<WorkItem[]>([]);
+  const [saved, setSaved] = useState<{ projectId: string; item: WorkItem } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
@@ -63,6 +69,7 @@ export function ChatCollectionModal({ userId = '', projects, source, snapshot, i
     try {
       const result = await submitChatDraft(projectId, draft);
       saveChatDraft(userId, projectId, null);
+      setSaved({ projectId, item: result.item });
       onSaved(projectId, result.item);
     } catch (cause) {
       if (cause instanceof ApiError && [400, 401, 403, 404].includes(cause.status)
@@ -78,6 +85,12 @@ export function ChatCollectionModal({ userId = '', projects, source, snapshot, i
   const duplicate = items.find(item => item.title.trim().toLowerCase() === draft.title.trim().toLowerCase());
   const sourceLabel = [draft.source.hostId, draft.source.provider, draft.source.sessionId,
     draft.source.turnId, draft.source.itemId].filter(Boolean).join(' / ');
+  const project = projects.find(entry => entry.id === projectId);
+  const destination = draft.mode === 'append'
+    ? t('pm.collect.destinationAppend')
+    : draft.mode === 'new'
+      ? t('pm.collect.destinationNew')
+      : t('pm.collect.destinationInbox');
   return <div className="plan-modal-backdrop" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) onClose();
     if (event.key === 'Tab') {
@@ -99,7 +112,59 @@ export function ChatCollectionModal({ userId = '', projects, source, snapshot, i
         <button type="button" className="button button--ghost" aria-label={t('pm.detail.close')}
           disabled={busy} onClick={onClose}><X size={16} /></button>
       </header>
+      <p className="chat-collect__purpose">{t('pm.collect.purpose')}</p>
+      {saved ? (
+        <div className="plan-modal__body chat-collect__saved" role="status">
+          <p className="chat-collect__saved-title">
+            {t('pm.collect.saved', { ref: saved.item.ref })}
+          </p>
+          <p>{t('pm.collect.savedBoundary')}</p>
+          <p className="chat-collect__target">
+            {t('pm.collect.targetProject', {
+              project: projects.find(entry => entry.id === saved.projectId)?.name ?? saved.projectId,
+            })}
+          </p>
+          {sourceLabel ? (
+            <p className="chat-collect__source">
+              {t('pm.collect.source')}: {sourceLabel}
+            </p>
+          ) : null}
+          <footer className="plan-modal__footer chat-collect__saved-actions">
+            {onOpenTask ? (
+              <button type="button" className="button button--accent"
+                data-testid="chat-collect-open-task" onClick={() => {
+                  onOpenTask(saved.projectId, saved.item);
+                  onClose();
+                }}>
+                <ArrowRight size={13} aria-hidden="true" />
+                {t('pm.collect.openTask')}
+              </button>
+            ) : null}
+            {onViewSource ? (
+              <button type="button" className="button"
+                data-testid="chat-collect-view-source" onClick={() => {
+                  onViewSource(source);
+                  onClose();
+                }}>
+                <ExternalLink size={13} aria-hidden="true" />
+                {t('pm.collect.openSource')}
+              </button>
+            ) : null}
+            <button type="button" className="button button--ghost" onClick={onClose}>
+              {t('pm.collect.done')}
+            </button>
+          </footer>
+        </div>
+      ) : (
       <form className="plan-modal__body" onSubmit={event => void submit(event)}>
+        {project ? (
+          <p className="chat-collect__target" data-testid="chat-collect-target">
+            {t('pm.collect.targetProjectWithDestination', {
+              project: project.name,
+              destination,
+            })}
+          </p>
+        ) : null}
         <label className="plan-field"><span>{t('pm.collect.project')}</span>
           <select value={projectId} disabled={busy} onChange={event => switchProject(event.target.value)}>
             {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -130,6 +195,13 @@ export function ChatCollectionModal({ userId = '', projects, source, snapshot, i
             onChange={event => update({ snapshot: event.target.value })} data-testid="chat-collect-snapshot" />
         </label>
         {sourceLabel ? <p className="chat-collect__source">{t('pm.collect.source')}: {sourceLabel}</p> : null}
+        {onViewSource && sourceLabel ? (
+          <button type="button" className="button button--small button--ghost chat-collect__source-link"
+            onClick={() => onViewSource(source)}>
+            <ExternalLink size={12} aria-hidden="true" />
+            {t('pm.collect.openSource')}
+          </button>
+        ) : null}
         {duplicate ? <p role="status">{t('pm.collect.duplicate', { ref: duplicate.ref })}</p> : null}
         {busy ? <p role="status">{t('pm.collect.pending')}</p>
           : error || draft.submitted ? <p role="alert">{error || t('pm.collect.unknown')}</p> : null}
@@ -146,6 +218,7 @@ export function ChatCollectionModal({ userId = '', projects, source, snapshot, i
           </button>
         </footer>
       </form>
+      )}
     </section>
   </div>;
 }

@@ -85,6 +85,7 @@ test('hydrated message collection: selection, cancel, one submit, draft isolatio
       }
       await page.setViewportSize({ width: 390, height: 844 });
       await page.getByTestId('chat-collect-title').fill('Draft in A');
+      assert.match(await page.getByTestId('chat-collect-target').innerText(), /Research/);
       await modal.locator('select').nth(1).selectOption('append');
       await modal.locator('select').nth(2).selectOption('PM-0099');
       await modal.locator('select').nth(0).selectOption('project-b');
@@ -109,6 +110,10 @@ test('hydrated message collection: selection, cancel, one submit, draft isolatio
       await page.getByTestId('chat-collect-title').fill('Corrected task');
       fault = 'none';
       await page.getByTestId('chat-collect-submit').evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+      await page.getByTestId('chat-collect-open-task').waitFor();
+      await page.getByTestId('chat-collect-view-source').waitFor();
+      assert.match(await modal.getByRole('status').innerText(), /PM-0100/);
+      await modal.getByRole('button', { name: /Done|完成/ }).click();
       await modal.waitFor({ state: 'hidden' });
       assert.equal(submitted.length, 2);
       assert.equal(submitted[1]!.body.title, 'Corrected task');
