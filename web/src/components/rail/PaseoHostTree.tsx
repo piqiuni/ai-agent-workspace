@@ -10,10 +10,18 @@ import {
 } from 'lucide-react';
 import type { Host, SessionSummary } from '../../lib/api';
 import { swarmLiveActiveCount } from '../../lib/agySwarmModel';
-import { formatRelative } from '../../lib/format';
+import {
+  formatAbsoluteTimestamp,
+  formatRelative,
+  normalizeTimestamp,
+} from '../../lib/format';
 import type { PaseoHostNode, PaseoWorkspaceNode } from '../../lib/projectGroups';
+import {
+  normalizeSessionOwnership,
+} from '../../lib/readonlySession';
 import { resolveSessionMark } from '../../lib/sessionStatus';
 import { IconButton, StatusDot } from '../ui';
+import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import {
   AgentProviderBadge,
   resolveAgentProvider,
@@ -55,7 +63,11 @@ export function visibleWorkspaceSessions(
   return sessions
     .filter((entry) => (archivedView ? entry.archived === true : entry.archived !== true))
     .slice()
-    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+    .sort(
+      (left, right) =>
+        (normalizeTimestamp(right.updatedAt) ?? 0) -
+        (normalizeTimestamp(left.updatedAt) ?? 0),
+    );
 }
 
 export function providerBadgeOf(session: SessionSummary): { id: string; label: string } {
@@ -75,8 +87,16 @@ function WorkspaceBadges({
     (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, session.status),
     0,
   );
+  const delegationActiveCount = node.sessions.reduce(
+    (sum, session) => sum + Math.max(0, session.activeDelegationCount ?? 0),
+    0,
+  );
   const showCount =
-    runningCount === 0 && approvalCount === 0 && swarmActiveCount === 0 && sessionCount > 0;
+    runningCount === 0 &&
+    approvalCount === 0 &&
+    swarmActiveCount === 0 &&
+    delegationActiveCount === 0 &&
+    sessionCount > 0;
 
   return (
     <span className="paseo-workspace__badges">
@@ -87,6 +107,19 @@ function WorkspaceBadges({
           aria-label={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
         >
           {swarmActiveCount}
+        </span>
+      ) : null}
+      {delegationActiveCount > 0 ? (
+        <span
+          className="paseo-badge paseo-badge--delegation"
+          title={t('rail.workspace.activeDelegations', {
+            count: delegationActiveCount,
+          })}
+          aria-label={t('rail.workspace.activeDelegations', {
+            count: delegationActiveCount,
+          })}
+        >
+          {delegationActiveCount}
         </span>
       ) : null}
       {runningCount > 0 ? (
@@ -182,10 +215,16 @@ function WorkspaceSessionsList({
         const key = `${node.hostId}:${session.id}`;
         const isSelected =
           node.hostId === selectedHostId && session.id === selectedSessionId;
-        const mark = resolveSessionMark(session);
+        const normalized = normalizeSessionOwnership(session);
+        const externalActive =
+          normalized.externalBusy === true &&
+          normalized.liveOwner === 'external';
+        const mark = resolveSessionMark(normalized);
         const showStatusDot = mark === 'running' || mark === 'error';
         const markLabel =
-          mark === 'running'
+          externalActive
+            ? t('rail.session.externalRunning')
+            : mark === 'running'
             ? t('rail.session.inProgress')
             : t('rail.session.failed');
         const title = session.title || t('common.label.untitledSession');
@@ -215,6 +254,9 @@ function WorkspaceSessionsList({
             data-host-id={node.hostId}
             data-project-id={projectId}
             data-workspace-key={node.workspaceKey}
+            data-activity-at={normalizeTimestamp(session.updatedAt) ?? undefined}
+            data-live-owner={normalized.liveOwner ?? undefined}
+            data-external-busy={externalActive ? 'true' : 'false'}
             aria-current={isSelected ? 'true' : undefined}
             title={title}
             onClick={() => onSelectSession?.(node.hostId, session.id)}
@@ -271,7 +313,22 @@ function WorkspaceSessionsList({
                 aria-label={t('common.label.unread')}
               />
             ) : null}
-            <span className="paseo-session-row__time">
+            {externalActive ? (
+              <span
+                className="paseo-session-row__owner"
+                title={t('rail.session.externalRunning')}
+              >
+                {t('rail.session.externalShort')}
+              </span>
+            ) : null}
+            <SessionDelegationBadge
+              count={session.delegationCount}
+              activeCount={session.activeDelegationCount}
+            />
+            <span
+              className="paseo-session-row__time"
+              title={formatAbsoluteTimestamp(session.updatedAt)}
+            >
               {formatRelative(session.updatedAt)}
             </span>
           </button>

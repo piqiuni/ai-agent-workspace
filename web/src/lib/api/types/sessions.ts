@@ -93,6 +93,8 @@ export interface SessionSummary {
   archivedByUnresolved?: boolean;
   /** Bounded count of delegation plans bound to this session, when indexed. */
   delegationCount?: number;
+  /** Delegations currently queued, dispatching, running, or cancel requested. */
+  activeDelegationCount?: number;
   internal?: boolean;
   conversationId?: string;
   originSource?: 'paseo' | null;

@@ -32,6 +32,7 @@ import { connectionFor } from "../hub.js";
 import { registerManagedCodexInput, withCodexInput } from "../codexInput.js";
 import { mapThread } from "../sessions.js";
 import { invalidateSessionListCache } from "./sessions.js";
+import { invalidateSessionIndexSnapshots } from "./conversations.js";
 
 export const forksRouter = express.Router();
 
@@ -322,6 +323,7 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
     const ready = completeConversationFork(user.id, id, targetConversationId, targetNativeId);
     if (!ready) throw new Error("fork record could not be updated");
     invalidateSessionListCache(user.id, target.hostId);
+    invalidateSessionIndexSnapshots(user.id);
     const origin = forkOrigin(ready);
     res.status(201).json({
       fork: publicFork(ready, true),

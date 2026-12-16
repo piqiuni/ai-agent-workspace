@@ -478,6 +478,42 @@ export function useSessionStream({
                 ),
             );
           }
+          if (indexedBaseline && turnStatus) {
+            const activityAt =
+              normalizeTimestamp(turn?.completedAt) ??
+              normalizeTimestamp(turn?.startedAt) ??
+              Date.now();
+            const running = isRunningStatus(turnStatus);
+            const waiting = /wait|approval|pending/i.test(turnStatus);
+            const failed = /error|fail/i.test(turnStatus);
+            const status = running
+              ? waiting
+                ? 'waiting'
+                : 'running'
+              : failed
+                ? 'error'
+                : 'idle';
+            const updatedAt = Math.max(
+              normalizeTimestamp(indexedBaseline.updatedAt) ?? 0,
+              activityAt,
+            );
+            patchSessionSummary(hostId, sessionId, {
+              ...indexedBaseline,
+              status,
+              updatedAt,
+              lastTurnStatus: turnStatus,
+            });
+            setSession((current) =>
+              current?.id === sessionId
+                ? {
+                    ...current,
+                    status,
+                    updatedAt,
+                    lastTurnStatus: turnStatus,
+                  }
+                : current,
+            );
+          }
           return;
         }
         if (event === 'item') {

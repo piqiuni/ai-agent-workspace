@@ -16,6 +16,7 @@ import {
   formatTokensFull,
   formatUsd,
 } from '../views/usage/usageFormat';
+import { classifySessionUsageState } from '../lib/sessionUsage';
 
 export interface SessionUsageInspectorCardProps {
   hostId: string | null;
@@ -44,6 +45,11 @@ export function SessionUsageInspectorCard({
   );
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
+  const sessionRefreshKey = [
+    session?.updatedAt ?? '',
+    session?.status ?? '',
+    session?.lastTurnStatus ?? '',
+  ].join(':');
 
   useEffect(() => {
     if (!autoLoad) return;
@@ -91,7 +97,7 @@ export function SessionUsageInspectorCard({
     return () => {
       active = false;
     };
-  }, [autoLoad, hostId, initialDetail, sessionId, t]);
+  }, [autoLoad, hostId, initialDetail, sessionId, sessionRefreshKey, t]);
 
   if (!hostId || !sessionId) return null;
 
@@ -102,6 +108,7 @@ export function SessionUsageInspectorCard({
     context && context.used !== null && context.size && context.size > 0
       ? clampPercent((context.used / context.size) * 100)
       : null;
+  const usageState = classifySessionUsageState(detail, session);
 
   const costBadge = (() => {
     if (!row) return null;
@@ -149,6 +156,7 @@ export function SessionUsageInspectorCard({
       aria-label={t('usage.inspector.title')}
       data-testid="session-usage-inspector"
       data-cost-source={row?.costSource ?? 'none'}
+      data-usage-state={usageState}
     >
       <header className="usage-inspector-card__head">
         <div className="usage-inspector-card__title">
@@ -170,11 +178,25 @@ export function SessionUsageInspectorCard({
           {error}
         </p>
       ) : notFound || !row ? (
-        <p className="usage-inspector-card__note">
-          {t('usage.inspector.empty')}
-        </p>
+        <div className="usage-inspector-card__empty" data-usage-state={usageState}>
+          <p className="usage-inspector-card__note">
+            {usageState === 'pending'
+              ? t('usage.inspector.pending')
+              : t('usage.inspector.unobserved')}
+          </p>
+          {usageState === 'pending' ? (
+            <p className="usage-inspector-card__note usage-inspector-card__note--aside">
+              {t('usage.inspector.pendingHint')}
+            </p>
+          ) : null}
+        </div>
       ) : (
         <>
+          {usageState === 'zero' ? (
+            <p className="usage-inspector-card__note">{t('usage.inspector.zero')}</p>
+          ) : usageState === 'unpriced' ? (
+            <p className="usage-inspector-card__note">{t('usage.inspector.unpriced')}</p>
+          ) : null}
           <div className="usage-inspector-card__headline">
             <div className="usage-inspector-card__stat">
               <span className="usage-inspector-card__stat-label">

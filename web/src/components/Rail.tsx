@@ -25,6 +25,7 @@ import {
   type PaseoWorkspaceNode,
 } from '../lib/projectGroups';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
+import { formatRelative } from '../lib/format';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
   type ContextMenuCustomEventDetail,
@@ -95,6 +96,9 @@ export interface RailProps {
   runningStarts: Map<string, number | null>;
   approvalCounts?: ReadonlyMap<string, number>;
   indexWarning: SessionIndexWarningSummary | null;
+  sessionsSnapshotAt?: number | null;
+  sessionsStale?: boolean;
+  sessionsRefreshing?: boolean;
   drawer?: boolean;
   onSearch: (value: string) => void;
   onRetrySessions: () => void;
@@ -150,6 +154,9 @@ export function Rail({
   unread,
   approvalCounts,
   indexWarning,
+  sessionsSnapshotAt = null,
+  sessionsStale = false,
+  sessionsRefreshing = false,
   drawer = false,
   onSearch,
   onRetrySessions,
@@ -734,6 +741,18 @@ export function Rail({
             >
               {t('rail.empty.retry')}
             </button>
+          </div>
+        ) : null}
+        {(sessionsStale || sessionsRefreshing) && sessionsSnapshotAt ? (
+          <div
+            className="rail-cache-state"
+            data-rail-cache-state={sessionsStale ? 'stale' : 'refreshing'}
+          >
+            <span>
+              {sessionsStale
+                ? t('rail.cache.stale', { time: formatRelative(sessionsSnapshotAt) })
+                : t('rail.cache.refreshing')}
+            </span>
           </div>
         ) : null}
       </div>
