@@ -10,6 +10,7 @@ import {
   type HostProviderCapability,
   type LogicalProject,
   type ProviderId,
+  type ProfileV1,
   type QuickWindowHistoryItem,
   type QuickWindowMode,
   type QuickWindowProjectRef,
@@ -84,6 +85,8 @@ export function QuickComposeView({
   const [mode, setMode] = useState<QuickWindowMode>('temporary');
   const [selectedProject, setSelectedProject] = useState<QuickWindowProjectRef | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<'auto' | ProviderId>('auto');
+  const [profiles, setProfiles] = useState<ProfileV1[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState('');
   const [selected, setSelected] = useState<SessionSummary | null>(null);
 
   const [pinned, setPinned] = useState(false);
@@ -141,6 +144,14 @@ export function QuickComposeView({
       })
       .catch(() => {
         /* optional temporary history fallback */
+      });
+
+    void api.profiles()
+      .then(({ profiles: result }) => {
+        if (active) setProfiles(result);
+      })
+      .catch(() => {
+        if (active) setProfiles([]);
       });
 
     void api.quickWindowSettings()
@@ -251,6 +262,10 @@ export function QuickComposeView({
     }
     return undefined;
   }, [hosts, selected?.provider, selectedProvider, hostCapabilities, targetHostId]);
+
+  const availableProfiles = profiles.filter(
+    (profile) => profile.providerId === effectiveProvider,
+  );
 
   const capability = useMemo(
     () =>
@@ -376,6 +391,7 @@ export function QuickComposeView({
           workspaceId: mode === 'project' ? selectedProject?.workspaceId ?? null : null,
           cwd: mode === 'project' ? selectedProject?.cwd ?? null : null,
           provider: effectiveProvider,
+          profileId: selectedProfileId || null,
         });
         activeSession = created.session;
         setSelected(created.session);
@@ -522,7 +538,10 @@ export function QuickComposeView({
           setSelectedProject(projectRef);
           resetForNewChat();
         }}
-        onSelectProvider={(provider) => setSelectedProvider(provider)}
+        onSelectProvider={(provider) => {
+          setSelectedProvider(provider);
+          setSelectedProfileId('');
+        }}
         onToggleExpand={() => setExpandedState(!expanded)}
         onTogglePin={handleTogglePin}
         onOpenInMain={handleOpenInMain}
@@ -571,6 +590,21 @@ export function QuickComposeView({
             <span className="quick-window__provider-tag">
               {PROVIDER_LABELS[effectiveProvider]}
             </span>
+          ) : null}
+          {!selected && availableProfiles.length > 0 ? (
+            <select
+              className="quick-window__profile-select"
+              aria-label={t('dialog.newSession.profile')}
+              value={selectedProfileId}
+              onChange={(event) => setSelectedProfileId(event.target.value)}
+            >
+              <option value="">{t('dialog.newSession.noProfile')}</option>
+              {availableProfiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.displayName}
+                </option>
+              ))}
+            </select>
           ) : null}
           <PromptTemplatesTrigger
             templates={activeTemplates}

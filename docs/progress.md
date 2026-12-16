@@ -58,6 +58,22 @@
     `typecheck`、`check:lines`、`check:i18n` 通过；真实 Codex/MCP provider
     turn-resume 仍待低频真机 smoke。
 
+- 2026-12-17 CLI Runtime Profile 与受限原生配置（Refs #354 / #355）：
+  - ProfileV1 新增显式 `defaultMode` 与可选 `systemPrompt`，仍沿用独立 UUID、
+    revision/digest 与 `409` 冲突裁决；Host binding 记录最近
+    `applied/failed/skipped` 与时间。
+  - 新增 `/api/profiles/:id/targets|apply|sync`：按目标 Host 重新检查
+    Provider/模型/capability，返回逐 Host 结果；应用只影响下一次新建或恢复
+    会话，不写原生配置文件。
+  - 新增 `/api/hosts/:id/cli-config/:provider` 与 preview/apply/backups/
+    rollback：Codex TOML、Claude/AGY JSONC 仅编辑白名单字段，保留注释与未知
+    字段；固定 CLI home 文件名、1 MiB 上限、拒绝 symlink、原子替换、最多五份
+    备份，并在写入后重新读取校验。
+  - New Session 增加 Runtime Profile 选择器；Profile 表单与卡片增加模式、
+    系统提示词、应用目标、最近结果和原生配置入口。
+  - 验证边界：本地/SSH fixture 覆盖编辑、冲突、备份与回滚；真实 Codex/
+    Claude/AGY 重启后读取、Tauri 原生确认与真实远端账号仍待低频验收。
+
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
     模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。

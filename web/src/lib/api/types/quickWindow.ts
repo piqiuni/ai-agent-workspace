@@ -45,6 +45,7 @@ export interface CreateQuickWindowSessionInput {
   cwd?: string | null;
   provider?: ProviderId | 'auto';
   model?: string;
+  profileId?: string | null;
   title?: string;
 }
 

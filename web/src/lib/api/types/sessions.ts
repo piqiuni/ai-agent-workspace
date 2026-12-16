@@ -218,6 +218,7 @@ export interface AgySendOptions {
 
 export interface NewSessionInput {
   provider: ProviderId;
+  profileId?: string | null;
   workspaceId?: string | null;
   cwd?: string | null;
   model?: string | null;

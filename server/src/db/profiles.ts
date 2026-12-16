@@ -37,6 +37,10 @@ export interface ProfileHostBindingRow {
   userId: string;
   boundRevision: number;
   boundAt: number;
+  lastAppliedAt: number | null;
+  lastApplyStatus: "applied" | "failed" | "skipped" | null;
+  lastApplyDigest: string | null;
+  lastApplyError: string | null;
 }
 
 export type UpdateProfileRowOutcome =
@@ -81,6 +85,22 @@ export function ensureProfilesSchema(database: DatabaseSync = db): void {
     CREATE INDEX IF NOT EXISTS idx_profile_host_bindings_host
       ON profile_host_bindings(user_id, host_id);
   `);
+  const columns = database
+    .prepare("PRAGMA table_info(profile_host_bindings)")
+    .all() as Array<{ name: string }>;
+  const names = new Set(columns.map((column) => column.name));
+  if (!names.has("last_applied_at")) {
+    database.exec("ALTER TABLE profile_host_bindings ADD COLUMN last_applied_at INTEGER");
+  }
+  if (!names.has("last_apply_status")) {
+    database.exec("ALTER TABLE profile_host_bindings ADD COLUMN last_apply_status TEXT");
+  }
+  if (!names.has("last_apply_digest")) {
+    database.exec("ALTER TABLE profile_host_bindings ADD COLUMN last_apply_digest TEXT");
+  }
+  if (!names.has("last_apply_error")) {
+    database.exec("ALTER TABLE profile_host_bindings ADD COLUMN last_apply_error TEXT");
+  }
 }
 
 function hydrateProfileRow(raw: Record<string, unknown>): ProfileRow {
@@ -111,6 +131,24 @@ function hydrateBindingRow(raw: Record<string, unknown>): ProfileHostBindingRow 
     userId: String(raw.user_id),
     boundRevision: Number(raw.bound_revision),
     boundAt: Number(raw.bound_at),
+    lastAppliedAt:
+      raw.last_applied_at === null || raw.last_applied_at === undefined
+        ? null
+        : Number(raw.last_applied_at),
+    lastApplyStatus:
+      raw.last_apply_status === "applied" ||
+      raw.last_apply_status === "failed" ||
+      raw.last_apply_status === "skipped"
+        ? (raw.last_apply_status as ProfileHostBindingRow["lastApplyStatus"])
+        : null,
+    lastApplyDigest:
+      typeof raw.last_apply_digest === "string" && raw.last_apply_digest
+        ? raw.last_apply_digest
+        : null,
+    lastApplyError:
+      typeof raw.last_apply_error === "string" && raw.last_apply_error
+        ? raw.last_apply_error
+        : null,
   };
 }
 
@@ -335,6 +373,72 @@ export function upsertProfileHostBindingTransactional(input: {
       binding: hydrateBindingRow(bindingRaw),
       profile,
     };
+  });
+}
+
+export type RecordProfileApplyOutcome =
+  | { outcome: "profile_not_found" }
+  | { outcome: "host_not_found" }
+  | { outcome: "recorded"; binding: ProfileHostBindingRow };
+
+/**
+ * Records the latest explicit Runtime Profile application for one Host. The
+ * applied digest is the Profile digest, never a native config file digest.
+ */
+export function recordProfileApplyTransactional(input: {
+  userId: string;
+  profileId: string;
+  hostId: string;
+  revision: number;
+  digest: string;
+  status: "applied" | "failed" | "skipped";
+  error?: string | null;
+  now: number;
+}): RecordProfileApplyOutcome {
+  ensureProfilesSchema(db);
+  return inImmediateTransaction(() => {
+    const profileRaw = db
+      .prepare("SELECT * FROM profiles WHERE id = ? AND user_id = ?")
+      .get(input.profileId, input.userId) as Record<string, unknown> | undefined;
+    if (!profileRaw) return { outcome: "profile_not_found" };
+    const hostExists = db
+      .prepare("SELECT id FROM hosts WHERE id = ? AND user_id = ?")
+      .get(input.hostId, input.userId) as { id: string } | undefined;
+    if (!hostExists) return { outcome: "host_not_found" };
+
+    db.prepare(
+      `INSERT INTO profile_host_bindings (
+        host_id, profile_id, user_id, bound_revision, bound_at,
+        last_applied_at, last_apply_status, last_apply_digest, last_apply_error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(host_id, profile_id) DO UPDATE SET
+        bound_revision = excluded.bound_revision,
+        bound_at = profile_host_bindings.bound_at,
+        last_applied_at = excluded.last_applied_at,
+        last_apply_status = excluded.last_apply_status,
+        last_apply_digest = excluded.last_apply_digest,
+        last_apply_error = excluded.last_apply_error
+      WHERE profile_host_bindings.user_id = excluded.user_id`,
+    ).run(
+      input.hostId,
+      input.profileId,
+      input.userId,
+      input.revision,
+      input.now,
+      input.now,
+      input.status,
+      input.digest,
+      input.error?.slice(0, 500) ?? null,
+    );
+
+    const bindingRaw = db
+      .prepare(
+        `SELECT * FROM profile_host_bindings
+         WHERE user_id = ? AND profile_id = ? AND host_id = ?`,
+      )
+      .get(input.userId, input.profileId, input.hostId) as Record<string, unknown> | undefined;
+    if (!bindingRaw) throw new Error("recorded profile apply binding could not be read back");
+    return { outcome: "recorded", binding: hydrateBindingRow(bindingRaw) };
   });
 }
 

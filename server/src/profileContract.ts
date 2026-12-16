@@ -29,6 +29,9 @@ export type ProfilePermission = (typeof PROFILE_PERMISSIONS)[number];
 export const PROFILE_CODEX_SSH_TRANSPORTS = ["proxy", "managed-websocket"] as const;
 export type ProfileCodexSshTransport = (typeof PROFILE_CODEX_SSH_TRANSPORTS)[number];
 
+export const PROFILE_MODES = ["default", "plan", "accept-edits", "auto"] as const;
+export type ProfileMode = (typeof PROFILE_MODES)[number];
+
 export const PROFILE_SECRET_REF_KINDS = ["keychain", "env", "file"] as const;
 export type ProfileSecretRefKind = (typeof PROFILE_SECRET_REF_KINDS)[number];
 
@@ -58,11 +61,13 @@ export interface ProfileMcpServer {
 
 export interface ProfileSyncableFields {
   defaultModel?: string;
+  defaultMode?: ProfileMode;
   reasoningEffort?: string;
   endpointBaseUrl?: string;
   defaultPermission?: ProfilePermission;
   mcpServers?: ProfileMcpServer[];
   codexSshTransport?: ProfileCodexSshTransport;
+  systemPrompt?: string;
 }
 
 export interface ProfileSecretRef {
@@ -109,8 +114,9 @@ export interface ProfileContractFailure {
 export type ProfileContractResult<T> = ({ ok: true } & T) | ProfileContractFailure;
 
 export const SYNCABLE_FIELD_NAMES = new Set<string>([
-  "providerId", "displayName", "defaultModel", "reasoningEffort",
+  "providerId", "displayName", "defaultModel", "defaultMode", "reasoningEffort",
   "endpointBaseUrl", "defaultPermission", "mcpServers", "codexSshTransport",
+  "systemPrompt",
 ]);
 
 export const REFERENCE_FIELD_NAMES = new Set<string>([
@@ -153,6 +159,7 @@ const PLAINTEXT_CREDENTIAL_PATTERNS: readonly RegExp[] = [
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const REASONING_EFFORT_PATTERN = /^[A-Za-z0-9._-]{1,40}$/;
+const SYSTEM_PROMPT_LIMIT = 8_000;
 const UNKNOWN_VALUE_TYPES = new Set<ProfileUnknownValueType>([
   "string", "number", "boolean", "array", "object", "null",
 ]);
@@ -506,6 +513,7 @@ export function canonicalProfileContentJson(content: ProfileCanonicalContent): s
   const syncable: ProfileSyncableFields = {};
   if (content.syncable.codexSshTransport !== undefined) syncable.codexSshTransport = content.syncable.codexSshTransport;
   if (content.syncable.defaultModel !== undefined) syncable.defaultModel = content.syncable.defaultModel;
+  if (content.syncable.defaultMode !== undefined) syncable.defaultMode = content.syncable.defaultMode;
   if (content.syncable.defaultPermission !== undefined) syncable.defaultPermission = content.syncable.defaultPermission;
   if (content.syncable.endpointBaseUrl !== undefined) syncable.endpointBaseUrl = content.syncable.endpointBaseUrl;
   if (content.syncable.mcpServers !== undefined) {
@@ -513,6 +521,7 @@ export function canonicalProfileContentJson(content: ProfileCanonicalContent): s
     syncable.mcpServers = Array.from(byName.values()).sort((a, b) => compareCodeUnits(a.name, b.name));
   }
   if (content.syncable.reasoningEffort !== undefined) syncable.reasoningEffort = content.syncable.reasoningEffort;
+  if (content.syncable.systemPrompt !== undefined) syncable.systemPrompt = content.syncable.systemPrompt;
 
   const reference: ProfileReferenceFields = {};
   if (content.reference.cliExecutable !== undefined) reference.cliExecutable = content.reference.cliExecutable;
@@ -575,6 +584,14 @@ function parseSyncableSection(
       const res = validateBoundedString(value, "syncable.defaultModel", LIMITS.model);
       if (!res.ok) return res;
       syncable.defaultModel = res.value;
+    } else if (key === "defaultMode") {
+      if (typeof value !== "string" || !(PROFILE_MODES as readonly string[]).includes(value)) {
+        return validationFailed(
+          `syncable.defaultMode must be one of ${PROFILE_MODES.join(", ")}`,
+          "syncable.defaultMode",
+        );
+      }
+      syncable.defaultMode = value as ProfileMode;
     } else if (key === "reasoningEffort") {
       if (typeof value !== "string" || !REASONING_EFFORT_PATTERN.test(value.trim())) {
         return validationFailed("syncable.reasoningEffort must be an alphanumeric identifier (1..40 chars)", "syncable.reasoningEffort");
@@ -598,6 +615,25 @@ function parseSyncableSection(
         return validationFailed(`syncable.codexSshTransport must be one of ${PROFILE_CODEX_SSH_TRANSPORTS.join(", ")}`, "syncable.codexSshTransport");
       }
       syncable.codexSshTransport = value as ProfileCodexSshTransport;
+    } else if (key === "systemPrompt") {
+      if (typeof value !== "string") {
+        return validationFailed("syncable.systemPrompt must be a string", "syncable.systemPrompt");
+      }
+      const trimmed = value.trim();
+      if (!trimmed || trimmed.length > SYSTEM_PROMPT_LIMIT || CONTROL_CHAR_PATTERN.test(trimmed)) {
+        return validationFailed(
+          `syncable.systemPrompt must be a non-empty string up to ${SYSTEM_PROMPT_LIMIT} visible characters`,
+          "syncable.systemPrompt",
+        );
+      }
+      if (containsPlaintextCredentialValue(trimmed)) {
+        return forbiddenField(
+          "syncable.systemPrompt",
+          "authorization",
+          "plaintext credential value is forbidden in \"syncable.systemPrompt\"",
+        );
+      }
+      syncable.systemPrompt = trimmed;
     } else if (REFERENCE_FIELD_NAMES.has(key)) {
       return validationFailed(`field "${key}" belongs under reference, not syncable`, `syncable.${key}`);
     } else {
