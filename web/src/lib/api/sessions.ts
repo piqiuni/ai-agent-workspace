@@ -29,6 +29,8 @@ import type {
   SessionSummary,
   SessionsResponse,
   Turn,
+  UserInputRequestsResponse,
+  UserInputResponse,
 } from './types';
 import { request, requestWithTimeout, jsonBody } from './core';
 
@@ -324,6 +326,26 @@ export const sessionsApi = {
   async requests(hostId: string): Promise<RequestsResponse> {
     return request<RequestsResponse>(
       `/hosts/${encodeURIComponent(hostId)}/requests`,
+    );
+  },
+
+  async userInputRequests(
+    hostId: string,
+    sessionId: string,
+  ): Promise<UserInputRequestsResponse> {
+    return request<UserInputRequestsResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/user-input`,
+    );
+  },
+
+  async respondUserInput(
+    hostId: string,
+    sessionId: string,
+    response: UserInputResponse,
+  ): Promise<{ ok: boolean; requestId: string; decision: string }> {
+    return request<{ ok: boolean; requestId: string; decision: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/user-input/${encodeURIComponent(response.requestId)}`,
+      jsonBody(response),
     );
   },
 };

@@ -217,7 +217,7 @@ const EXPECTED_METHODS = [
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
   'turnLinks', 'handoffTurn',
-  'interrupt', 'decideApproval', 'requests',
+  'interrupt', 'decideApproval', 'requests', 'userInputRequests', 'respondUserInput',
   'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',
   'deleteProject', 'importProjects', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
   'deleteWorkspace',

@@ -443,6 +443,16 @@ export function ApprovalRow({
 }) {
   const { t } = useT();
   const details = useMemo(() => serializeUnknown(approval.params), [approval.params]);
+  const offeredOptions = useMemo(() => {
+    const params = asRecord(approval.params);
+    if (!params || !Array.isArray(params.options)) return [];
+    return params.options.flatMap((entry) => {
+      const option = asRecord(entry);
+      const label = option ? readString(option, 'name') ?? readString(option, 'label') : null;
+      const detail = option ? readString(option, 'description') : null;
+      return label ? [{ label, detail }] : [];
+    });
+  }, [approval.params]);
   return (
     <div className="approval-row">
       <div className="approval-head">
@@ -453,6 +463,16 @@ export function ApprovalRow({
         {busy ? <Spinner /> : null}
       </div>
       {details ? <pre className="approval-detail">{details}</pre> : null}
+      {offeredOptions.length > 0 ? (
+        <div className="approval-options" aria-label={t('console.approval.options')}>
+          {offeredOptions.map((option) => (
+            <span className="approval-option" key={option.label}>
+              {option.label}
+              {option.detail ? <span className="approval-option__detail">{option.detail}</span> : null}
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className="approval-actions">
         {APPROVAL_ACTIONS.map((action) => (
           <button

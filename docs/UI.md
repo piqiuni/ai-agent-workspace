@@ -89,6 +89,12 @@ Transcript items (from `Item.type`):
   preload="metadata">` for video with a download action, `<audio controls>`.
   Show filename and byte size. Never break layout for portrait or wide media.
 - approvals: action row with Allow / Allow for session / Deny / Deny + stop.
+- Agent user-input requests render as a compact, non-approval panel at the end
+  of the owning transcript. It supports confirm, single-select, multi-select,
+  bounded text, and multi-field elicitation forms. Submit and cancel are
+  session-bound; unsupported schemas and external URLs show the explicit
+  fail-closed state instead of a guessed form. The Approval Inbox keeps a
+  read-only navigation row, and pending request identity is the Hub request ID.
 
 Composer behaviour:
 
