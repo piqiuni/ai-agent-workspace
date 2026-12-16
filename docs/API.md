@@ -74,9 +74,11 @@ including multipart media uploads, also bypass this contract.
 `SessionSummary.liveOwner` remains the compatible active-writer hint
 (`hub | external | null`). The additive `ownership` field describes session
 control ownership independently: `hub-owned`, `native-external`,
-`linked-readonly`, or `unknown`. Current discovery can assert `hub-owned` for
-loaded Hub sessions; it leaves other cases `unknown` until a Provider can
-reliably identify them.
+`linked-readonly`, or `unknown`. A loaded thread is not ownership evidence:
+opening multiple read-only windows does not create a Hub owner. External
+ownership is bounded by `externalActivity.observedAt` / `expiresAt` from an
+actual writer-lock, Paseo metadata, or transcript-growth observation. Canonical
+`idle` / `error` status always clears `externalBusy` and `liveOwner`.
 
 The shared Provider vocabulary defines IDs (`codex`, `agy`, `claude-code`),
 capability names, availability, version, and per-capability
@@ -1305,6 +1307,12 @@ type SessionSummary = {
   preview: string | null;
   liveOwner: 'hub' | 'external' | null;
   ownership: 'hub-owned' | 'native-external' | 'linked-readonly' | 'unknown';
+  externalBusy?: boolean;
+  externalActivity?: {
+    source: 'codex-writer-lock' | 'paseo-metadata' | 'agy-transcript' | 'send-conflict';
+    observedAt: number;
+    expiresAt: number;
+  } | null;
   forkOrigin?: {
     id: string;
     sourceConversationId: string;
@@ -1363,13 +1371,18 @@ its transcript is not readable.
 
 | Method | Path | Query / body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/sessions/forks/preview` | source and target IDs, optional `turns` | `{ preview }` |
-| POST | `/api/sessions/forks` | `{ source, target, turns?, previewHash? }` | 201 `{ fork, session }` |
+| GET | `/api/sessions/forks/preview` | source and target IDs, optional `turns`, `kind` | `{ preview }` |
+| POST | `/api/sessions/forks` | `{ source, target, turns?, previewHash?, kind? }` | 201 `{ fork, session }` |
 | GET | `/api/sessions/forks?conversationId=...` | source or target conversation identity key | `{ forks }` |
 | GET | `/api/sessions/forks/:forkId` | - | `{ fork }` |
 
 `source` is `{ providerId: "codex" | "agy", hostId, nativeId }`.
 `target` is `{ providerId: "codex" | "agy", hostId, workspaceId? }`.
+`kind` is `auto | native | context` and defaults to `auto`. The External
+follow-only UI sends `context`, which allows a bounded snapshot read while the
+source turn is still running. A requested native fork remains blocked with
+`409 conflict` until that turn finishes; requesting native on a different
+Provider/Host is also rejected rather than silently downgraded.
 The target Workspace, when provided, must belong to the selected Host and have
 a `verified` `PathMapping` on that Host. A missing or cross-Host Workspace is
 `404 not_found`; an unverified mapping is `409 path_unverified`, and unusable

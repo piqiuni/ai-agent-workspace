@@ -163,6 +163,9 @@ export const console = {
   'console.readonly.continueError': '无法在 Sovrel 中创建续聊会话。',
   'console.readonly.copyContext': '复制上下文',
   'console.readonly.copiedContext': '已复制上下文',
+  'console.readonly.branchToNewConversation': '分支到新对话',
+  'console.readonly.branchContextHint':
+    '仅复制最近的用户与助手文本；工具活动、推理、审批、文件、图片和实时工作区状态不会复制。',
   'console.readonly.recheckStatus': '重检状态',
   'console.readonly.rechecking': '正在重检…',
   'console.label.openFiles': '打开文件',
@@ -183,6 +186,18 @@ export const console = {
   'console.start.serviceDetail': '此服务已不在其 Host 上映射。请关闭标签或重新加载服务。',
   'console.start.closeTab': '关闭标签',
   'console.start.openingSession': '正在打开会话',
+  'console.sessionOpen.connecting': '正在连接会话',
+  'console.sessionOpen.loadingTranscript': '正在加载 transcript',
+  'console.sessionOpen.restoring': '正在恢复会话状态',
+  'console.sessionOpen.retrying': '连接中断，正在重试（第 {attempt} 次）',
+  'console.sessionOpen.timedOut': '打开会话超时',
+  'console.sessionOpen.failed': '无法打开会话',
+  'console.sessionOpen.timeoutDetail':
+    'Provider 未在限定时间内返回 transcript。可重试，或关闭此标签后选择其他会话。',
+  'console.sessionOpen.failedDetail':
+    '会话状态无法恢复。可重试，或关闭此标签后选择其他会话。',
+  'console.sessionOpen.retry': '重试',
+  'console.sessionOpen.cancel': '取消',
   'console.action.resizeRail': '调整会话侧栏宽度',
   'console.action.resizeArtifact': '调整变更面板宽度',
   'console.action.sessionRail': '会话侧栏',

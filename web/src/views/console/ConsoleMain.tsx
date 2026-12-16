@@ -25,6 +25,7 @@ import type {
 } from '../../lib/claudeTerminalReadiness';
 import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../../lib/sessionStream';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
+import type { SessionOpenProgress } from '../../lib/sessionOpenLifecycle';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../lib/workspaceTabs';
 import { Composer } from '../../components/Composer';
@@ -48,6 +49,7 @@ import {
   ReadonlySessionBanner,
   ReadonlySessionFooter,
 } from './ReadonlySessionFooter';
+import { SessionOpenNotice } from './SessionOpenNotice';
 import { useT } from '../../i18n/store';
 
 export interface ConsoleMainProps {
@@ -84,6 +86,8 @@ export interface ConsoleMainProps {
   selectedClaude: boolean;
   provider: 'codex' | 'agy' | 'claude-code';
   sessionLoading: boolean;
+  sessionOpen?: SessionOpenProgress | null;
+  onRetrySession?: () => void;
   hasServerOlder?: boolean;
   loadingOlderHistory?: boolean;
   onLoadServerHistory?: () => void;
@@ -125,7 +129,10 @@ export interface ConsoleMainProps {
   onDraftSessionCreated?: (hostId: string, session: SessionSummary) => void;
   onOpenHostTerminal?: (host: Host) => void;
   onSessionRechecked?: (hostId: string, session: SessionSummary) => void;
-  onForkConversation?: (turnId?: string) => void;
+  onForkConversation?: (
+    turnId?: string,
+    options?: { contextOnly?: boolean },
+  ) => void;
   missingTabNotice?: { tabId: string; sessionId: string; hostId: string } | null;
   onDismissMissingTab?: (tabId: string) => void;
   onHandoffComplete?: (result: CrossAgentHandoffResponse) => void;
@@ -141,6 +148,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
     recentSessions = [], onSelectSession, checkCli, openNewSession,
     openProjectImport, setHostDialog, closeTab, selectedHostId, selectedSessionId,
     session, selectedHost, selectedClaude, provider, sessionLoading,
+    sessionOpen = null, onRetrySession,
     hasServerOlder = false, loadingOlderHistory = false, onLoadServerHistory,
     structure, store, approvals, approvalBusyId, decideApproval, showActivity,
     openLocalFile, openMedia, swarmSnapshot = null, onOpenSwarm, acpUsage,
@@ -183,6 +191,20 @@ export function ConsoleMain(props: ConsoleMainProps) {
     setExternalBusyNotice((current) => reconcileExternalBusyNotice(current, session));
   }, [session?.id, session?.status, session?.liveOwner, session?.externalBusy]);
 
+  useEffect(() => {
+    if (!externalBusyNotice) return;
+    const delay = Math.max(0, externalBusyNotice.evidence.expiresAt - Date.now());
+    const timer = window.setTimeout(() => {
+      setExternalBusyNotice((current) =>
+        current?.sessionId === externalBusyNotice.sessionId &&
+        current.evidence.expiresAt <= Date.now()
+          ? null
+          : current,
+      );
+    }, delay + 20);
+    return () => window.clearTimeout(timer);
+  }, [externalBusyNotice]);
+
   const handleRecheckExternalBusy = async () => {
     if (!selectedHostId || !selectedSessionId || recheckingExternalBusy) return;
     setRecheckingExternalBusy(true);
@@ -211,6 +233,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
           status: 'running' as const,
           liveOwner: 'external' as const,
           externalBusy: true,
+          externalActivity: externalBusyNotice.evidence,
         }
       : session;
 
@@ -507,6 +530,14 @@ export function ConsoleMain(props: ConsoleMainProps) {
             />
           )}
         />
+      ) : sessionOpen &&
+        (sessionOpen.phase !== 'ready') &&
+        structure.length === 0 ? (
+        <SessionOpenNotice
+          progress={sessionOpen}
+          onRetry={onRetrySession}
+          onCancel={() => closeTab(activeTab.id)}
+        />
       ) : sessionLoading && structure.length === 0 ? (
         <div className="workbench-empty">
           <span className="session-loading">
@@ -687,8 +718,6 @@ export function ConsoleMain(props: ConsoleMainProps) {
       ) : externalBusy && activeTabKind === 'agent' ? (
         <ExternalBusyFooter
           session={effectiveSession}
-          structure={structure}
-          store={store}
           notice={
             externalBusyNotice?.sessionId === selectedSessionId
               ? externalBusyNotice.message
@@ -696,6 +725,9 @@ export function ConsoleMain(props: ConsoleMainProps) {
           }
           rechecking={recheckingExternalBusy}
           onRecheck={() => void handleRecheckExternalBusy()}
+          onBranchToNewConversation={() =>
+            onForkConversation?.(undefined, { contextOnly: true })
+          }
         />
       ) : effectiveClaude && claudeResumeMode === 'pty-only' && activeTabKind === 'agent' ? (
         <LazyPanel

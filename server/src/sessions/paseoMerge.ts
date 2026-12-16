@@ -1,10 +1,15 @@
 import type { ProviderId } from "../contracts.js";
 import type { LocalPaseoSessionSummary } from "./localPaseoSessions.js";
+import {
+  normalizeExternalActivity,
+  type SessionExternalActivityEvidence,
+  withExternalActivity,
+} from "./ownershipEvidence.js";
 
 const GENERIC_NATIVE_TITLE_RE =
   /^(?:AGY · [A-Za-z0-9]{4,}|Untitled\b|New (?:AGY|Codex|Claude) |Codex · |Claude · )/i;
 const GENERIC_PASEO_TITLE_RE = /^Paseo · [A-Za-z0-9]{4,}$/i;
-const PASEO_RUNNING_STALE_MS = 120_000;
+export const PASEO_RUNNING_STALE_MS = 120_000;
 
 export function normalizeNativeSessionId(provider: ProviderId, rawId: string): string {
   const trimmed = rawId.trim();
@@ -79,6 +84,7 @@ export interface MergeableNativeSession {
   paseoAgentId?: string | null;
   paseoProvider?: string | null;
   externalBusy?: boolean;
+  externalActivity?: SessionExternalActivityEvidence | null;
 }
 
 export function enrichNativeSessionWithPaseo<T extends MergeableNativeSession>(
@@ -97,34 +103,50 @@ export function enrichNativeSessionWithPaseo<T extends MergeableNativeSession>(
   }
 
   const now = options.now ?? Date.now();
-  const paseoRunning = isPaseoAgentActivelyRunning(paseo, null, now);
-  const hubOwnedRunning = nativeSession.liveOwner === "hub" && nativeSession.status === "running";
-  const mergedExternalBusy = !hubOwnedRunning && (nativeSession.externalBusy === true || paseoRunning);
+  const normalizedNative = normalizeExternalActivity(nativeSession, now);
+  const canonicalInactive =
+    normalizedNative.status === "idle" || normalizedNative.status === "error";
+  const paseoRunning =
+    !canonicalInactive && isPaseoAgentActivelyRunning(paseo, null, now);
+  const hubOwnedRunning =
+    normalizedNative.liveOwner === "hub" && normalizedNative.status === "running";
+  const paseoObservedAt = paseo.updatedAt ?? 0;
+  const externalBase = paseoRunning
+    ? withExternalActivity(normalizedNative, {
+        source: "paseo-metadata",
+        observedAt: paseoObservedAt,
+        expiresAt: paseoObservedAt + PASEO_RUNNING_STALE_MS,
+      }, now)
+    : normalizeExternalActivity(normalizedNative, now);
+  const mergedExternalBusy =
+    !hubOwnedRunning && !canonicalInactive && externalBase.externalBusy === true;
   const mergedStatus = hubOwnedRunning
     ? "running"
     : mergedExternalBusy
       ? "running"
-      : nativeSession.status;
+      : normalizedNative.status;
   const mergedLiveOwner = hubOwnedRunning
     ? "hub"
     : mergedExternalBusy
       ? "external"
-      : (nativeSession.liveOwner ?? null);
+      : null;
   const mergedUpdatedAt =
-    nativeSession.updatedAt !== null || paseo.updatedAt !== null
-      ? Math.max(nativeSession.updatedAt ?? 0, paseo.updatedAt ?? 0) || null
+    normalizedNative.updatedAt !== null || paseo.updatedAt !== null
+      ? Math.max(normalizedNative.updatedAt ?? 0, paseo.updatedAt ?? 0) || null
       : null;
 
   return {
-    ...nativeSession,
+    ...normalizedNative,
     title: nextTitle,
-    cwd: nativeSession.cwd || paseo.cwd || null,
-    model: nativeSession.model || paseo.model || null,
-    reasoningEffort: nativeSession.reasoningEffort || paseo.reasoningEffort || null,
+    cwd: normalizedNative.cwd || paseo.cwd || null,
+    model: normalizedNative.model || paseo.model || null,
+    reasoningEffort:
+      normalizedNative.reasoningEffort || paseo.reasoningEffort || null,
     updatedAt: mergedUpdatedAt,
     status: mergedStatus,
     liveOwner: mergedLiveOwner,
     externalBusy: mergedExternalBusy,
+    externalActivity: mergedExternalBusy ? externalBase.externalActivity : null,
     originSource: "paseo",
     paseoAgentId: paseo.agentId,
     paseoProvider: paseo.paseoProvider,

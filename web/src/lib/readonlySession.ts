@@ -8,6 +8,7 @@ import {
 import type { DraftSessionSeed } from './draftSession';
 import type { TranscriptStore, TurnView } from './transcriptStore';
 import { normalizeWorkspacePath } from './workspaceTabs';
+import type { SessionExternalActivityEvidence } from '../../../server/src/sessions/ownershipEvidence';
 
 export type ReadonlyMirrorKind = 'paseo' | 'agy-local';
 export type SessionInteractionMode = 'paseo-mirror' | 'external-busy' | 'agy-local-direct' | null;
@@ -16,28 +17,115 @@ export interface ExternalBusyNoticeState {
   sessionId: string;
   message: string;
   observedActive: boolean;
+  evidence: SessionExternalActivityEvidence;
+}
+
+type OwnershipSnapshot = Pick<
+  SessionSummary,
+  'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'
+>;
+
+const MAX_EXTERNAL_EVIDENCE_LIFETIME_MS = 10 * 60_000;
+const MAX_CLOCK_SKEW_MS = 60_000;
+
+export function hasFreshExternalActivity(
+  session: OwnershipSnapshot | null | undefined,
+  now = Date.now(),
+): boolean {
+  const evidence = session?.externalActivity;
+  if (!evidence) return false;
+  if (!Number.isFinite(evidence.observedAt) || !Number.isFinite(evidence.expiresAt)) {
+    return false;
+  }
+  if (
+    evidence.observedAt <= 0 ||
+    evidence.expiresAt <= evidence.observedAt ||
+    evidence.observedAt > now + MAX_CLOCK_SKEW_MS ||
+    evidence.expiresAt <= now
+  ) {
+    return false;
+  }
+  return evidence.expiresAt - evidence.observedAt <= MAX_EXTERNAL_EVIDENCE_LIFETIME_MS;
+}
+
+/**
+ * Keeps the client's ownership view bounded even if a sparse stream merge or an
+ * older server payload omitted the canonical reset fields.
+ */
+export function normalizeSessionOwnership<T extends OwnershipSnapshot>(
+  session: T,
+  now = Date.now(),
+): T {
+  if (session.status === 'idle' || session.status === 'error') {
+    return {
+      ...session,
+      liveOwner: null,
+      externalBusy: false,
+      externalActivity: null,
+    };
+  }
+  if (hasFreshExternalActivity(session, now)) {
+    return {
+      ...session,
+      liveOwner: 'external',
+      externalBusy: true,
+    };
+  }
+  if (session.externalBusy === true || session.liveOwner === 'external') {
+    return {
+      ...session,
+      status:
+        session.status === 'running' && session.liveOwner === 'external'
+          ? 'idle'
+          : session.status,
+      liveOwner: null,
+      externalBusy: false,
+      externalActivity: null,
+    };
+  }
+  return session;
 }
 
 export function isSessionExternallyActive(
   session:
-    | Pick<SessionSummary, 'status' | 'liveOwner' | 'externalBusy'>
+    | Pick<SessionSummary, 'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'>
     | null
     | undefined,
+  now = Date.now(),
 ): boolean {
   if (!session) return false;
-  if (session.externalBusy === true) return true;
-  return session.status === 'running' && session.liveOwner !== 'hub';
+  const normalized = normalizeSessionOwnership(session, now);
+  return (
+    normalized.externalBusy === true &&
+    normalized.liveOwner === 'external'
+  );
 }
 
 export function createExternalBusyNotice(
   sessionId: string,
   message: string,
-  session?: Pick<SessionSummary, 'status' | 'liveOwner' | 'externalBusy'> | null,
+  session?: Pick<
+    SessionSummary,
+    'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'
+  > | null,
+  now = Date.now(),
 ): ExternalBusyNoticeState {
+  const existing = session?.externalActivity;
+  const evidence: SessionExternalActivityEvidence =
+    existing &&
+    session &&
+    hasFreshExternalActivity({ ...session, externalActivity: existing }, now)
+      ? existing
+      : {
+          source: 'send-conflict',
+          observedAt: now,
+          expiresAt: now + 15_000,
+        };
   return {
     sessionId,
     message,
     observedActive: isSessionExternallyActive(session),
+    evidence,
   };
 }
 
@@ -59,10 +147,11 @@ export function reconcileExternalBusyNotice(
   if (!notice) return null;
   if (!session) return notice;
   if (session.id !== notice.sessionId) return null;
-  if (isSessionExternallyActive(session)) {
+  const normalized = normalizeSessionOwnership(session);
+  if (isSessionExternallyActive(normalized)) {
     return notice.observedActive ? notice : { ...notice, observedActive: true };
   }
-  if (session.status === 'idle' && session.externalBusy !== true) {
+  if (normalized.status === 'idle' && normalized.externalBusy !== true) {
     if (options.confirmedIdle || notice.observedActive) {
       return null;
     }
@@ -88,14 +177,18 @@ export function isLocalAgySession(
 
 export function isExternalBusySession(
   sessionId: string | null | undefined,
-  session?: Pick<SessionSummary, 'id' | 'source' | 'provider' | 'status' | 'liveOwner' | 'externalBusy'> | null,
+  session?: Pick<
+    SessionSummary,
+    'id' | 'source' | 'provider' | 'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'
+  > | null,
 ): boolean {
   if (!session || isPaseoSession(sessionId, session)) return false;
-  if (session.externalBusy === true) return true;
+  const normalized = normalizeSessionOwnership(session);
+  if (normalized.externalBusy === true) return true;
   return (
     isLocalAgySession(sessionId, session) &&
-    session.status === 'running' &&
-    session.liveOwner === 'external'
+    normalized.status === 'running' &&
+    normalized.liveOwner === 'external'
   );
 }
 
@@ -122,6 +215,27 @@ export function readonlyMirrorKind(
   if (isPaseoSession(sessionId, session)) return 'paseo';
   if (isLocalAgySession(sessionId, session)) return 'agy-local';
   return null;
+}
+
+export function sessionProviderIdentity(
+  session: SessionSummary | null | undefined,
+): string | null {
+  if (!session) return null;
+  if (session.paseoProvider) return session.paseoProvider;
+  if (session.provider) return session.provider;
+  if (session.id.startsWith('agy:')) return 'agy';
+  if (session.id.startsWith('claude:')) return 'claude-code';
+  if (session.source === 'paseo') return 'paseo';
+  return null;
+}
+
+export function sessionProviderModelIdentity(
+  session: SessionSummary | null | undefined,
+): string | null {
+  const provider = sessionProviderIdentity(session);
+  const model = session?.model?.trim() || null;
+  if (!provider && !model) return null;
+  return [provider, model].filter(Boolean).join(' · ');
 }
 
 /**

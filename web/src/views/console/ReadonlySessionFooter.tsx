@@ -1,10 +1,19 @@
 import { useState } from 'react';
-import { Check, Copy, Eye, Radio, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Eye,
+  GitBranch,
+  Radio,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import type { SessionSummary } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import {
   buildReadonlyContinuationContext,
   isPaseoSession,
+  sessionProviderModelIdentity,
   sessionInteractionMode,
 } from '../../lib/readonlySession';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
@@ -43,10 +52,7 @@ export function ReadonlySessionBanner({
       ? t('console.readonly.agyLocalBannerHint')
       : t('console.readonly.paseoBannerHint');
 
-  const meta =
-    isPaseoMirror && session?.paseoProvider
-      ? session.paseoProvider
-      : session?.model ?? null;
+  const meta = sessionProviderModelIdentity(session);
 
   const variantClass = isLiveExternal
     ? 'live'
@@ -81,32 +87,19 @@ export function ReadonlySessionBanner({
 
 export function ExternalBusyFooter({
   session,
-  structure,
-  store,
   notice,
   rechecking = false,
   onRecheck,
+  onBranchToNewConversation,
 }: {
   session: SessionSummary | null;
-  structure: readonly TurnView[];
-  store: TranscriptStore;
   notice?: string;
   rechecking?: boolean;
   onRecheck?: () => void;
+  onBranchToNewConversation?: () => void;
 }) {
   const { t } = useT();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      const summary = buildReadonlyContinuationContext(session, structure, store);
-      await desktopBridge.copyText(summary);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const identity = sessionProviderModelIdentity(session);
 
   return (
     <div
@@ -121,6 +114,14 @@ export function ExternalBusyFooter({
         </span>
         <span className="composer-readonly-detail">
           {notice || t('console.readonly.externalBusyDetail')}
+        </span>
+        {identity ? (
+          <span className="composer-readonly-detail readonly-session-footer__identity">
+            {identity}
+          </span>
+        ) : null}
+        <span className="composer-readonly-detail readonly-session-footer__context-disclosure">
+          {t('console.readonly.branchContextHint')}
         </span>
       </div>
       <div className="readonly-session-footer__actions">
@@ -139,10 +140,12 @@ export function ExternalBusyFooter({
         <button
           type="button"
           className="button button--small composer-readonly-action"
-          onClick={() => void handleCopy()}
+          data-testid="external-busy-branch"
+          disabled={!onBranchToNewConversation}
+          onClick={onBranchToNewConversation}
         >
-          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-          {copied ? t('console.readonly.copiedContext') : t('console.readonly.copyContext')}
+          <GitBranch size={12} aria-hidden="true" />
+          {t('console.readonly.branchToNewConversation')}
         </button>
       </div>
     </div>
@@ -172,6 +175,7 @@ export function ReadonlySessionFooter({
 
   const badgeLabel = t('console.readonly.paseoBadge');
   const detailLabel = t('console.readonly.paseoDetail');
+  const identity = sessionProviderModelIdentity(session);
 
   const handleCopy = async () => {
     try {
@@ -198,6 +202,11 @@ export function ReadonlySessionFooter({
       <div className="readonly-session-footer__copy">
         <span className="composer-readonly-headline">{badgeLabel}</span>
         <span className="composer-readonly-detail">{detailLabel}</span>
+        {identity ? (
+          <span className="composer-readonly-detail readonly-session-footer__identity">
+            {identity}
+          </span>
+        ) : null}
         {continueError ? <span className="field-error">{continueError}</span> : null}
       </div>
       <div className="readonly-session-footer__actions">

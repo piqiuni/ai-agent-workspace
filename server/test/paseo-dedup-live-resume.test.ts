@@ -210,9 +210,12 @@ test("#144-1 Paseo underlying ref extraction & deduplication merges AGY/Codex cl
   assert.equal(mergedCodex.title, "开题报告深度审阅 - GPT");
   assert.equal(mergedCodex.originSource, "paseo");
   assert.equal(mergedCodex.paseoAgentId, "paseo-codex-1");
-  assert.equal(mergedCodex.status, "running");
-  assert.equal(mergedCodex.externalBusy, true);
-  assert.equal(mergedCodex.liveOwner, "external");
+  // The canonical native snapshot is idle. Fresh Paseo metadata may enrich the
+  // title and model, but it must not resurrect an external owner for an idle
+  // conversation observed after #349.
+  assert.equal(mergedCodex.status, "idle");
+  assert.equal(mergedCodex.externalBusy, false);
+  assert.equal(mergedCodex.liveOwner, null);
 });
 
 test("#144-2 Local AGY live tail increments on appended lines and accurately transitions running -> idle without false positives on old files", () => {

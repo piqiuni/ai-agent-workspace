@@ -14,6 +14,8 @@ export interface SessionForkDialogProps {
   sourceHostId: string;
   hosts: Host[];
   initialMode?: SessionForkMode;
+  /** A running source may be snapshotted into a context fork, never a native fork. */
+  contextOnly?: boolean;
   onClose: () => void;
   onCreated: (hostId: string, session: SessionSummary) => void;
   onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
@@ -37,6 +39,7 @@ export function SessionForkDialog({
   sourceHostId,
   hosts,
   initialMode = 'standard',
+  contextOnly = false,
   onClose,
   onCreated,
   onTaskWorkspaceCreated,
@@ -51,6 +54,7 @@ export function SessionForkDialog({
   const host = hosts.find((entry) => entry.id === sourceHostId) ?? null;
   const canWorktree = Boolean(host?.kind === 'local' && source.cwd);
   const sourceRef = resolveForkSource(source, sourceHostId);
+  const nativeForkBlocked = source.status === 'running' && !contextOnly;
   const targetProvider: ProviderId =
     source.provider === 'agy' || source.provider === 'claude-code' ? source.provider : 'codex';
 
@@ -66,7 +70,7 @@ export function SessionForkDialog({
   }, [busy, onClose]);
 
   const handleSubmit = async () => {
-    if (busy || source.status === 'running' || (mode === 'worktree' && !canWorktree)) return;
+    if (busy || nativeForkBlocked || (mode === 'worktree' && !canWorktree)) return;
     setBusy(true);
     setError('');
     try {
@@ -88,9 +92,14 @@ export function SessionForkDialog({
       let createdSession: SessionSummary;
       if (sourceRef && (targetProvider === 'codex' || targetProvider === 'agy')) {
         const target = { providerId: targetProvider, hostId: sourceHostId, workspaceId: targetWorkspaceId };
-        const previewRes = await api.forkPreview({ source: sourceRef, target, turns: 6 });
+        const kind = contextOnly ? 'context' : 'auto';
+        const previewRes = await api.forkPreview({ source: sourceRef, target, turns: 6, kind });
         const forkRes = await api.createConversationFork({
-          source: sourceRef, target, turns: 6, previewHash: previewRes.preview.contextHash,
+          source: sourceRef,
+          target,
+          turns: 6,
+          previewHash: previewRes.preview.contextHash,
+          kind,
         });
         createdSession = forkRes.session;
       } else {
@@ -154,7 +163,15 @@ export function SessionForkDialog({
             <strong>{source.title || t('dialog.fork.untitled')}</strong>
             <small>{source.cwd || sourceHostId}</small>
           </div>
-          {source.status === 'running' ? <div className="field-error">{t('dialog.fork.waitTurn')}</div> : null}
+          {nativeForkBlocked ? (
+            <div className="field-error">{t('dialog.fork.waitTurn')}</div>
+          ) : null}
+          {contextOnly ? (
+            <>
+              <p className="field-hint">{t('dialog.fork.runningContextSnapshot')}</p>
+              <p className="field-hint">{t('dialog.fork.contextHint')}</p>
+            </>
+          ) : null}
 
           <div className="session-fork-options" role="radiogroup" aria-label={t('dialog.fork.modeLabel')}>
             <button
@@ -227,7 +244,7 @@ export function SessionForkDialog({
             type="button"
             className="button button--small button--accent"
             data-fork-submit="true"
-            disabled={busy || source.status === 'running' || (mode === 'worktree' && !canWorktree)}
+            disabled={busy || nativeForkBlocked || (mode === 'worktree' && !canWorktree)}
             onClick={() => void handleSubmit()}
           >
             {busy ? <Spinner /> : null}

@@ -16,8 +16,9 @@ import { AgentProviderBadge } from '../components/AgentProviderBadge';
 import { Composer } from '../components/Composer';
 import { Transcript } from '../components/Transcript';
 import { WindowControls } from '../components/WindowControls';
-import { IconButton, Spinner } from '../components/ui';
+import { IconButton } from '../components/ui';
 import { ReadonlySessionBanner, ReadonlySessionFooter } from './console/ReadonlySessionFooter';
+import { SessionOpenNotice } from './console/SessionOpenNotice';
 import { useSessionActions } from './console/useSessionActions';
 import { useSessionStream } from './console/useSessionStream';
 import { useT } from '../i18n/store';
@@ -109,6 +110,7 @@ export function PopoutSessionView({
     approvals,
     acpUsage,
     sessionLoading,
+    sessionOpen,
     hasServerOlder,
     loadingOlderHistory,
     loadFullHistory,
@@ -166,11 +168,11 @@ export function PopoutSessionView({
       {error ? <div className="popout-shell__error">{error}</div> : null}
 
       <main className="popout-shell__body">
-        {sessionLoading && structure.length === 0 ? (
-          <div className="popout-shell__loading">
-            <Spinner size={16} />
-            <span>{t('console.start.loadingHosts')}</span>
-          </div>
+        {sessionOpen.phase !== 'ready' && structure.length === 0 ? (
+          <SessionOpenNotice
+            progress={sessionOpen}
+            onRetry={() => setStreamRetryKey((key) => key + 1)}
+          />
         ) : (
           <>
             {interactionMode ? (
@@ -193,7 +195,7 @@ export function PopoutSessionView({
           </>
         )}
 
-        {readonlyMirror ? (
+        {sessionOpen.phase === 'ready' && readonlyMirror ? (
           <ReadonlySessionFooter
             sessionId={activeSessionId}
             session={session}
@@ -202,7 +204,7 @@ export function PopoutSessionView({
             continueBusy={false}
             continueError=""
           />
-        ) : (
+        ) : sessionOpen.phase === 'ready' ? (
           <Composer
             userId={user.id}
             hostId={hostId}
@@ -217,7 +219,7 @@ export function PopoutSessionView({
               setActiveSessionId(result.targetSessionId);
             }}
           />
-        )}
+        ) : null}
       </main>
     </div>
   );

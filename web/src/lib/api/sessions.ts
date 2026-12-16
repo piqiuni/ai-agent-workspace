@@ -255,6 +255,7 @@ export const sessionsApi = {
       turns: String(input.turns ?? 6),
     });
     if (input.target.workspaceId) query.set('targetWorkspaceId', input.target.workspaceId);
+    if (input.kind) query.set('kind', input.kind);
     return request<{ preview: ForkPreview }>(`/sessions/forks/preview?${query.toString()}`);
   },
 
@@ -268,6 +269,7 @@ export const sessionsApi = {
         target: input.target,
         turns: input.turns ?? 6,
         previewHash: input.previewHash ?? null,
+        kind: input.kind,
       }),
     );
   },

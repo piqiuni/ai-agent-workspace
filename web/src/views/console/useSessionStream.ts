@@ -26,6 +26,14 @@ import { asRecord, normalizeTimestamp, readString } from '../../lib/format';
 import { dispatchSendActivity } from '../../lib/optimisticSend';
 import { readUsage } from '../../lib/sessionUsage';
 import { markUsageDirty } from '../usage/usageAutoSync';
+import { normalizeSessionOwnership } from '../../lib/readonlySession';
+import {
+  advanceSessionOpen,
+  beginSessionOpen,
+  SESSION_OPEN_TIMEOUT_MS,
+  timeoutSessionOpen,
+  type SessionOpenProgress,
+} from '../../lib/sessionOpenLifecycle';
 import {
   connectAgyStream,
   connectSessionStream,
@@ -56,6 +64,11 @@ import {
   readTurn,
   sessionKey,
 } from './sessionEvents';
+import {
+  mergeStreamSessionSummary,
+} from './streamSessionSummary';
+
+export { mergeStreamSessionSummary };
 
 export interface UseSessionStreamOptions {
   store: TranscriptStore;
@@ -90,6 +103,7 @@ export interface SessionStreamController {
   structure: TurnView[];
   streamPhase: StreamPhase;
   streamAttempt: number;
+  sessionOpen: SessionOpenProgress;
   approvals: ApprovalEvent[];
   acpUsage: AcpUsage | null;
   acpConfigOptions: AcpConfigOption[];
@@ -117,68 +131,6 @@ function addApproval(
     : [...current, approval];
 }
 
-/**
- * Merges incoming SSE `meta` / `snapshot` / `patch` session payloads without
- * wiping previously merged Paseo/external-busy/user metadata when omitted by
- * the stream payload.
- */
-export function mergeStreamSessionSummary(
-  current: SessionSummary | null | undefined,
-  incoming: SessionSummary,
-): SessionSummary {
-  if (!current || current.id !== incoming.id) {
-    return incoming;
-  }
-  const customTitle =
-    incoming.customTitle !== undefined ? incoming.customTitle : current.customTitle;
-  const originalTitle =
-    incoming.originalTitle !== undefined
-      ? incoming.originalTitle
-      : current.originalTitle ?? (current.customTitle ? undefined : current.title);
-  return {
-    ...current,
-    ...incoming,
-    customTitle,
-    originalTitle,
-    title: customTitle || incoming.title || current.title,
-    originSource:
-      incoming.originSource !== undefined ? incoming.originSource : current.originSource,
-    paseoAgentId:
-      incoming.paseoAgentId !== undefined ? incoming.paseoAgentId : current.paseoAgentId,
-    paseoProvider:
-      incoming.paseoProvider !== undefined ? incoming.paseoProvider : current.paseoProvider,
-    tags: incoming.tags !== undefined ? incoming.tags : current.tags,
-    markedUnread:
-      incoming.markedUnread !== undefined ? incoming.markedUnread : current.markedUnread,
-    externalBusy:
-      incoming.externalBusy !== undefined ? incoming.externalBusy : current.externalBusy,
-    canDirectResume:
-      incoming.canDirectResume !== undefined
-        ? incoming.canDirectResume
-        : current.canDirectResume,
-    liveOwner: incoming.liveOwner !== undefined ? incoming.liveOwner : current.liveOwner,
-    ownership: incoming.ownership !== undefined ? incoming.ownership : current.ownership,
-    source: incoming.source !== undefined ? incoming.source : current.source,
-    archived: incoming.archived !== undefined ? incoming.archived : current.archived,
-    archivedBy: incoming.archivedBy !== undefined ? incoming.archivedBy : current.archivedBy,
-    archivedByUnresolved:
-      incoming.archivedByUnresolved !== undefined
-        ? incoming.archivedByUnresolved
-        : current.archivedByUnresolved,
-    swarmSummary:
-      incoming.swarmSummary !== undefined ? incoming.swarmSummary : current.swarmSummary,
-    identityKey:
-      incoming.identityKey !== undefined ? incoming.identityKey : current.identityKey,
-    workspaceId:
-      incoming.workspaceId !== undefined ? incoming.workspaceId : current.workspaceId,
-    logicalProjectId:
-      incoming.logicalProjectId !== undefined
-        ? incoming.logicalProjectId
-        : current.logicalProjectId,
-    forkOrigin: incoming.forkOrigin !== undefined ? incoming.forkOrigin : current.forkOrigin,
-  };
-}
-
 export function useSessionStream({
   store,
   streamRef,
@@ -203,6 +155,9 @@ export function useSessionStream({
   const fullHistoryLoadedRef = useRef<string | null>(null);
   const [streamPhase, setStreamPhase] = useState<StreamPhase>('connecting');
   const [streamAttempt, setStreamAttempt] = useState(0);
+  const [sessionOpen, setSessionOpen] = useState<SessionOpenProgress>(
+    beginSessionOpen(),
+  );
   const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
   const [acpUsage, setAcpUsage] = useState<AcpUsage | null>(null);
   const [acpConfigOptions, setAcpConfigOptions] = useState<AcpConfigOption[]>([]);
@@ -233,6 +188,10 @@ export function useSessionStream({
       setSwarmEvent(null);
       setSwarmSnapshot(null);
       setStreamPhase('stopped');
+      setSessionLoading(false);
+      setSessionOpen((current) =>
+        advanceSessionOpen(beginSessionOpen(), 'ready'),
+      );
       setClaudeDetail(null);
       setClaudeSetup(null);
       if (ref?.surface === 'terminal') {
@@ -268,14 +227,42 @@ export function useSessionStream({
     setSwarmEvent(null);
     setSwarmSnapshot(null);
     setError('');
+    const startedAt = Date.now();
+    let openSettled = false;
+    let openTimeout: number | null = null;
+    setSessionOpen(beginSessionOpen(startedAt));
+    const settleOpen = (
+      phase: SessionOpenProgress['phase'],
+      detail = '',
+    ): boolean => {
+      if (!active || openSettled) return false;
+      openSettled = true;
+      if (openTimeout !== null) window.clearTimeout(openTimeout);
+      setSessionOpen((current) =>
+        advanceSessionOpen(current, phase, { detail, at: Date.now() }),
+      );
+      setSessionLoading(false);
+      return true;
+    };
+    openTimeout = window.setTimeout(() => {
+      if (!active || openSettled) return;
+      openSettled = true;
+      setSessionOpen((current) => timeoutSessionOpen(current, Date.now()));
+      setSessionLoading(false);
+      if (fallback !== null) window.clearTimeout(fallback);
+      handle?.close();
+    }, SESSION_OPEN_TIMEOUT_MS);
     if (isPaseo) {
       setSessionLoading(true);
       setStreamPhase('stopped');
+      setSessionOpen((current) =>
+        advanceSessionOpen(current, 'loading-transcript'),
+      );
       setClaudeDetail(null);
       void api
         .session(hostId, sessionId, { turns: 80 })
         .then((detail) => {
-          if (!active) return;
+          if (!active || openSettled) return;
           const nextSession: SessionSummary = {
             ...detail.session,
             source: 'paseo',
@@ -289,26 +276,34 @@ export function useSessionStream({
           }
           delivered = true;
           markIndexedSessionRead(hostId, nextSession);
+          settleOpen('ready');
         })
         .catch((cause: unknown) => {
-          if (active) setError(messageOf(cause, t('console.error.openSession')));
+          if (!active || openSettled) return;
+          const message = messageOf(cause, t('console.error.openSession'));
+          settleOpen('failed', message);
+          setError(message);
         })
         .finally(() => {
           if (active) setSessionLoading(false);
         });
       return () => {
         active = false;
+        if (openTimeout !== null) window.clearTimeout(openTimeout);
         markReadSession(key);
       };
     }
     if (claude) {
       setSessionLoading(true);
       setStreamPhase('stopped');
+      setSessionOpen((current) =>
+        advanceSessionOpen(current, 'loading-transcript'),
+      );
       setClaudeDetail(null);
       void api
         .session(hostId, sessionId, { turns: 100 })
         .then((detail) => {
-          if (!active) return;
+          if (!active || openSettled) return;
           setSession(detail.session);
           setClaudeDetail({
             hostId,
@@ -327,15 +322,20 @@ export function useSessionStream({
             provider: 'claude-code',
             nativeId: sessionId.slice('claude:'.length),
           });
+          settleOpen('ready');
         })
         .catch((cause: unknown) => {
-          if (active) setError(messageOf(cause, t('console.error.openClaude')));
+          if (!active || openSettled) return;
+          const message = messageOf(cause, t('console.error.openClaude'));
+          settleOpen('failed', message);
+          setError(message);
         })
         .finally(() => {
           if (active) setSessionLoading(false);
         });
       return () => {
         active = false;
+        if (openTimeout !== null) window.clearTimeout(openTimeout);
         markReadSession(key);
       };
     }
@@ -347,6 +347,15 @@ export function useSessionStream({
         if (!active) return;
         setStreamPhase(phase);
         setStreamAttempt(attempt);
+        if (!openSettled && phase === 'live') {
+          setSessionOpen((current) =>
+            advanceSessionOpen(current, 'loading-transcript'),
+          );
+        } else if (!openSettled && phase === 'retrying') {
+          setSessionOpen((current) =>
+            advanceSessionOpen(current, 'retrying', { attempt }),
+          );
+        }
         if (phase === 'retrying' && !agyId) setApprovals([]);
       },
       onEvent: (event, data) => {
@@ -362,6 +371,11 @@ export function useSessionStream({
             nativeId: agyId ?? sessionId,
           } satisfies SessionSummary;
           const mergedMeta = mergeStreamSessionSummary(indexedBaseline, metaSession);
+          if (!openSettled) {
+            setSessionOpen((current) =>
+              advanceSessionOpen(current, 'restoring'),
+            );
+          }
           setSession((current) =>
             mergeStreamSessionSummary(current?.id === sessionId ? current : indexedBaseline, metaSession),
           );
@@ -374,6 +388,7 @@ export function useSessionStream({
           if (!snapshot) return;
           delivered = true;
           setSessionLoading(false);
+          settleOpen('ready');
           const indexedSession = {
             ...snapshot.session,
             provider: agyId ? 'agy' : 'codex',
@@ -442,6 +457,7 @@ export function useSessionStream({
             }
           }
           setSessionLoading(false);
+          settleOpen('ready');
           return;
         }
         if (event === 'turn') {
@@ -474,7 +490,15 @@ export function useSessionStream({
           const status = readStatusEvent(data);
           if (!status) return;
           setSession((current) =>
-            current ? { ...current, status: status.status } : current,
+            current
+              ? normalizeSessionOwnership({
+                  ...current,
+                  status: status.status,
+                  externalBusy: status.externalBusy,
+                  liveOwner: status.liveOwner,
+                  externalActivity: status.externalActivity,
+                })
+              : current,
           );
           patchSessionStatus(hostId, sessionId, status.status);
           if (status.status !== 'running') {
@@ -549,7 +573,9 @@ export function useSessionStream({
         if (event === 'error') {
           const record = asRecord(data);
           const message = record ? readString(record, 'message') : null;
-          setError(message ?? t('console.error.stream'));
+          const detail = message ?? t('console.error.stream');
+          if (settleOpen('failed', detail)) handle?.close();
+          setError(detail);
           return;
         }
         if (event === 'warning') {
@@ -573,7 +599,7 @@ export function useSessionStream({
           void api
             .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
             .then((detail) => {
-              if (!active) return;
+              if (!active || openSettled) return;
               setSession((current) =>
                 mergeStreamSessionSummary(
                   current?.id === sessionId ? current : indexedBaseline,
@@ -591,9 +617,13 @@ export function useSessionStream({
                 provider: 'codex',
                 nativeId: sessionId,
               });
+              settleOpen('ready');
             })
             .catch((cause: unknown) => {
-              if (active) setError(messageOf(cause, t('console.error.openSession')));
+              if (!active || openSettled) return;
+              const message = messageOf(cause, t('console.error.openSession'));
+              settleOpen('failed', message);
+              setError(message);
             })
             .finally(() => {
               if (active) setSessionLoading(false);
@@ -602,6 +632,7 @@ export function useSessionStream({
 
     return () => {
       active = false;
+      if (openTimeout !== null) window.clearTimeout(openTimeout);
       if (fallback !== null) window.clearTimeout(fallback);
       handle?.close();
       markReadSession(key);
@@ -682,6 +713,7 @@ export function useSessionStream({
     structure,
     streamPhase,
     streamAttempt,
+    sessionOpen,
     approvals,
     acpUsage,
     acpConfigOptions,

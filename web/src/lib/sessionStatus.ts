@@ -1,4 +1,5 @@
 import type { SessionSummary } from './api';
+import { normalizeSessionOwnership } from './readonlySession';
 
 export type SessionMarkTone = 'running' | 'done' | 'error' | 'unknown';
 
@@ -9,13 +10,22 @@ export type SessionMarkTone = 'running' | 'done' | 'error' | 'unknown';
  */
 export function isStaticReadonlySession(
   session:
-    | Pick<SessionSummary, 'id' | 'source' | 'ownership' | 'liveOwner' | 'externalBusy'>
+    | Pick<
+        SessionSummary,
+        'id' | 'source' | 'ownership' | 'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'
+      >
     | null
     | undefined,
 ): boolean {
   if (!session) return false;
-  if (session.liveOwner === 'hub' || session.ownership === 'hub-owned') return false;
-  if (session.externalBusy === true && session.liveOwner === 'external') return false;
+  const normalized = normalizeSessionOwnership(session);
+  if (normalized.liveOwner === 'hub' || normalized.ownership === 'hub-owned') return false;
+  if (
+    normalized.externalBusy === true &&
+    normalized.liveOwner === 'external'
+  ) {
+    return false;
+  }
   if (session.ownership === 'linked-readonly') return true;
   if (session.source === 'paseo' || session.source === 'agy-local') return true;
   return session.id.startsWith('paseo:');
@@ -23,22 +33,28 @@ export function isStaticReadonlySession(
 
 export function isSessionActivelyRunning(
   session:
-    | Pick<SessionSummary, 'id' | 'source' | 'ownership' | 'status' | 'liveOwner' | 'externalBusy'>
+    | Pick<
+        SessionSummary,
+        'id' | 'source' | 'ownership' | 'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'
+      >
     | null
     | undefined,
 ): boolean {
   if (!session || isStaticReadonlySession(session)) return false;
-  return session.status === 'running';
+  return normalizeSessionOwnership(session).status === 'running';
 }
 
 export function isSessionWaitingApproval(
   session:
-    | Pick<SessionSummary, 'id' | 'source' | 'ownership' | 'status' | 'liveOwner' | 'externalBusy'>
+    | Pick<
+        SessionSummary,
+        'id' | 'source' | 'ownership' | 'status' | 'liveOwner' | 'externalBusy' | 'externalActivity'
+      >
     | null
     | undefined,
 ): boolean {
   if (!session || isStaticReadonlySession(session)) return false;
-  return session.status === 'waiting';
+  return normalizeSessionOwnership(session).status === 'waiting';
 }
 
 /**
@@ -50,9 +66,10 @@ export function isSessionWaitingApproval(
 export function resolveSessionMark(
   session: Pick<
     SessionSummary,
-    'id' | 'source' | 'ownership' | 'status' | 'lastTurnStatus' | 'liveOwner' | 'externalBusy'
+    'id' | 'source' | 'ownership' | 'status' | 'lastTurnStatus' | 'liveOwner' | 'externalBusy' | 'externalActivity'
   >,
 ): SessionMarkTone {
+  session = normalizeSessionOwnership(session);
   if (isStaticReadonlySession(session)) {
     return session.status === 'error' ? 'error' : 'done';
   }

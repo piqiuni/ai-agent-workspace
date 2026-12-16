@@ -18,6 +18,10 @@ import { inspectLocalCodexExternalBusy } from "../../providers/codex/writerLock.
 import type { HostEvent } from "../../rpc/host-connection.js";
 import { LocalAgySessionError } from "../../sessions/localAgySessions.js";
 import {
+  normalizeExternalActivity,
+  withExternalActivity,
+} from "../../sessions/ownershipEvidence.js";
+import {
   findLocalPaseoAgentForUnderlying,
   isPaseoSessionId,
   LocalPaseoSessionError,
@@ -81,7 +85,9 @@ export function enrichCodexStreamSummary(
       null,
       { savedCustomTitle },
     );
-    return savedCustomTitle ? { ...merged, customTitle: savedCustomTitle } : merged;
+    return normalizeExternalActivity(
+      savedCustomTitle ? { ...merged, customTitle: savedCustomTitle } : merged,
+    );
   }
 
   const hubOwned = isLocalCodexThreadHubOwned(host.id, summary.id);
@@ -90,31 +96,38 @@ export function enrichCodexStreamSummary(
     codexHome: host.config.codexHome,
   });
   const paseoMatch = findLocalPaseoAgentForUnderlying("codex", summary.id);
-  const base: SessionSummary = {
-    ...summary,
-    ...(hubOwned
-      ? {
-          status: "running" as const,
-          liveOwner: "hub" as const,
-          ownership: "hub-owned" as const,
+  const base: SessionSummary = hubOwned
+    ? {
+        ...summary,
+        status: "running",
+        liveOwner: "hub",
+        ownership: "hub-owned",
+        externalBusy: false,
+        externalActivity: null,
+      }
+    : lockInfo.externalBusy
+      ? withExternalActivity(
+          { ...summary, provider: "codex" as const, nativeId: summary.id },
+          {
+            source: "codex-writer-lock",
+            observedAt: Date.now(),
+            expiresAt: Date.now() + 15_000,
+          },
+        )
+      : normalizeExternalActivity({
+          ...summary,
           externalBusy: false,
-        }
-      : lockInfo.externalBusy
-        ? {
-            status: "running" as const,
-            liveOwner: "external" as const,
-            externalBusy: true,
-          }
-        : {
-            externalBusy: false,
-          }),
-  };
+          liveOwner: null,
+          externalActivity: null,
+        });
   const enriched = enrichNativeSessionWithPaseo(
     { ...base, provider: "codex" as const, nativeId: summary.id },
     paseoMatch,
     { savedCustomTitle },
   );
-  return savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched;
+  return normalizeExternalActivity(
+    savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched,
+  );
 }
 
 function startReadOnlyTranscriptStream(
@@ -460,12 +473,15 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
         status: enrichedSession.status,
         externalBusy: enrichedSession.externalBusy === true,
         liveOwner: enrichedSession.liveOwner ?? null,
+        externalActivity: enrichedSession.externalActivity ?? null,
       });
     }
     const metaKey = [
       enrichedSession.status,
       enrichedSession.externalBusy ? "1" : "0",
       enrichedSession.liveOwner ?? "",
+      enrichedSession.externalActivity?.source ?? "",
+      enrichedSession.externalActivity?.expiresAt ?? "",
       enrichedSession.title,
       enrichedSession.originSource ?? "",
       enrichedSession.paseoAgentId ?? "",
@@ -548,6 +564,8 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       metaSession.status,
       metaSession.externalBusy ? "1" : "0",
       metaSession.liveOwner ?? "",
+      metaSession.externalActivity?.source ?? "",
+      metaSession.externalActivity?.expiresAt ?? "",
       metaSession.title,
       metaSession.originSource ?? "",
       metaSession.paseoAgentId ?? "",
@@ -561,6 +579,8 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
         metaSession.status,
         metaSession.externalBusy ? "1" : "0",
         metaSession.liveOwner ?? "",
+        metaSession.externalActivity?.source ?? "",
+        metaSession.externalActivity?.expiresAt ?? "",
         metaSession.title,
         metaSession.originSource ?? "",
         metaSession.paseoAgentId ?? "",

@@ -30,6 +30,21 @@
 
 ## 最近进度
 
+- 2026-12-16 Issue #349 会话生命周期与外部占用收敛（Refs #349，需求 5/6/11）：
+  - 打开会话改为有界状态机：连接、加载 transcript、恢复、重试、就绪、
+    超时、失败；初始打开超时或失败会停止本次 SSE 重试并清空 Spinner，
+    提供稳定的重试/取消入口。主窗、分屏与弹出窗共享同一状态。
+  - 外部跟随 footer 改为“分支到新对话”，明确仅复制用户/助手文本，并显示
+    Provider + 已知模型；分支创建后保留来源 identity。fork API 新增
+    `auto|native|context` 选择：运行中的来源只能创建上下文分支，原生分支
+    继续以 `409 conflict` 阻塞。
+  - 外部占用改为 `observedAt`/`expiresAt` 有界证据；canonical idle/error
+    清除 `externalBusy`/`liveOwner`，陈旧 Paseo/AGY transcript 证据自然过期。
+    删除 `thread/loaded/list` 产生的伪 ownership，多个只读窗口不再制造占用。
+  - 新增 lifecycle/ownership/fork 契约测试，并更新既有 stale-owner 回归。
+  - 验证：`npm test` 344 文件 1824/1824；`typecheck`、`check:lines`、
+    `check:i18n`、`build` 通过。
+
 - 2026-12-16 `v0.1.69` 发布与验收基线（Refs #29）：
   - Tag commit `4e0adb4`；release workflow `49610336545` 完成 Windows、macOS、Linux
     构建、manifest 与 Draft Release 上传，candidate dry-run `49607464251` 通过。

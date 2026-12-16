@@ -13,6 +13,7 @@ import { ApiError } from '../../lib/api';
 import { readUsage } from '../../lib/sessionUsage';
 import { unarchiveBlockedReason } from '../../lib/sessionArchive';
 import type { TurnView } from '../../lib/transcriptStore';
+import type { SessionExternalActivityEvidence } from '../../../../server/src/sessions/ownershipEvidence.js';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -104,7 +105,13 @@ export function readItemEvent(data: unknown): { turnId: string; item: Item } | n
 
 export function readStatusEvent(
   data: unknown,
-): { status: SessionStatus; threadId: string } | null {
+): {
+  status: SessionStatus;
+  threadId: string;
+  externalBusy: boolean;
+  liveOwner: 'hub' | 'external' | null;
+  externalActivity: SessionExternalActivityEvidence | null;
+} | null {
   const record = asRecord(data);
   if (!record) return null;
   const status = readString(record, 'status');
@@ -112,7 +119,39 @@ export function readStatusEvent(
   if (!status || !threadId) return null;
   const allowed: SessionStatus[] = ['running', 'waiting', 'idle', 'error', 'unknown'];
   if (!allowed.includes(status as SessionStatus)) return null;
-  return { status: status as SessionStatus, threadId };
+  const liveOwnerValue = readString(record, 'liveOwner');
+  const liveOwner =
+    liveOwnerValue === 'hub' || liveOwnerValue === 'external'
+      ? liveOwnerValue
+      : null;
+  const rawEvidence = asRecord(record.externalActivity);
+  const source = rawEvidence ? readString(rawEvidence, 'source') : null;
+  const allowedSources = new Set<SessionExternalActivityEvidence['source']>([
+    'codex-writer-lock',
+    'paseo-metadata',
+    'agy-transcript',
+    'send-conflict',
+  ]);
+  const observedAt = rawEvidence?.observedAt;
+  const expiresAt = rawEvidence?.expiresAt;
+  const externalActivity =
+    source &&
+    allowedSources.has(source as SessionExternalActivityEvidence['source']) &&
+    typeof observedAt === 'number' &&
+    typeof expiresAt === 'number'
+      ? {
+          source: source as SessionExternalActivityEvidence['source'],
+          observedAt,
+          expiresAt,
+        }
+      : null;
+  return {
+    status: status as SessionStatus,
+    threadId,
+    externalBusy: record.externalBusy === true,
+    liveOwner,
+    externalActivity,
+  };
 }
 
 export function readApprovalEvent(data: unknown): ApprovalEvent | null {

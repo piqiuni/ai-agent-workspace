@@ -679,7 +679,7 @@ test("session summary distinguishes ownership from active writer", async () => {
   assert.equal(preferred.projectId, "native-project-2");
 });
 
-test("session discovery forwards bounded list and ownership request budgets", async () => {
+test("session discovery forwards bounded list and does not infer loaded ownership", async () => {
   const { listSessions } = await import(distModule("sessions.js"));
   const calls: Array<{ method: string; timeoutMs: number | undefined }> = [];
   const connection = {
@@ -699,10 +699,8 @@ test("session discovery forwards bounded list and ownership request budgets", as
   });
 
   assert.deepEqual(result.sessions.map((session: { id: string }) => session.id), ["thread-1"]);
-  assert.deepEqual(calls, [
-    { method: "thread/list", timeoutMs: 15_000 },
-    { method: "thread/loaded/list", timeoutMs: 2_000 },
-  ]);
+  assert.deepEqual(calls, [{ method: "thread/list", timeoutMs: 15_000 }]);
+  assert.equal(result.sessions[0]!.liveOwner, null);
 });
 
 test("rollout scan finds the active turn and its items", async () => {

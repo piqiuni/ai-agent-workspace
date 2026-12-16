@@ -2385,6 +2385,7 @@ test("api", async (t) => {
   let appServerTurn: { id: string; status: string } | null = null;
   let managedThreadMaterialized = false;
   let returnStructuredThreadReadStatus = false;
+  let forkSourceRunning = false;
   let failThreadResume = false;
   let managedWriteBehavior: "normal" | "hold" | "disconnect" = "normal";
   let releaseManagedWrite: (() => void) | null = null;
@@ -2554,7 +2555,11 @@ test("api", async (t) => {
                   id: request.params?.threadId,
                   name: "Indexed Codex conversation",
                   cwd: "/workspace/new-session",
-                  status: returnStructuredThreadReadStatus ? { type: "idle", activeFlags: [] } : "idle",
+                  status: forkSourceRunning
+                    ? "running"
+                    : returnStructuredThreadReadStatus
+                      ? { type: "idle", activeFlags: [] }
+                      : "idle",
                   updatedAt: Math.floor(Date.now() / 1000),
                 },
               }
@@ -5142,6 +5147,72 @@ test("api", async (t) => {
     null,
   );
 
+  // A running source blocks a native fork but explicitly permits a bounded
+  // context snapshot branch. The latter keeps the source conversation link.
+  forkSourceRunning = true;
+  const runningSource = {
+    providerId: "codex",
+    hostId: rpcHostId,
+    nativeId: "indexed-codex-thread-1",
+  };
+  const runningTarget = {
+    providerId: "codex",
+    hostId: rpcHostId,
+    workspaceId: rpcWorkspaceId,
+  };
+  const runningNativePreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${rpcHostId}` +
+      `&sourceNativeId=indexed-codex-thread-1&targetProviderId=codex` +
+      `&targetHostId=${rpcHostId}&targetWorkspaceId=${rpcWorkspaceId}&turns=6`,
+  );
+  assert.equal(runningNativePreview.status, 409);
+  assert.equal(
+    (runningNativePreview.body as { code?: string }).code,
+    "conflict",
+  );
+
+  const runningContextPreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${rpcHostId}` +
+      `&sourceNativeId=indexed-codex-thread-1&targetProviderId=codex` +
+      `&targetHostId=${rpcHostId}&targetWorkspaceId=${rpcWorkspaceId}` +
+      `&turns=6&kind=context`,
+  );
+  assert.equal(runningContextPreview.status, 200);
+  const runningContextData = runningContextPreview.body as {
+    preview: { kind: string; contextHash: string; sourceConversationId: string };
+  };
+  assert.equal(runningContextData.preview.kind, "context");
+
+  const runningContextFork = await call("/api/sessions/forks", {
+    method: "POST",
+    body: {
+      source: runningSource,
+      target: runningTarget,
+      turns: 6,
+      kind: "context",
+      previewHash: runningContextData.preview.contextHash,
+    },
+  });
+  assert.equal(runningContextFork.status, 201);
+  const runningContextResult = runningContextFork.body as {
+    fork: {
+      kind: string;
+      sourceConversationId: string;
+      sourceNativeId: string;
+    };
+    session: { forkOrigin: { sourceConversationId: string; sourceNativeId: string } };
+  };
+  assert.equal(runningContextResult.fork.kind, "context");
+  assert.equal(
+    runningContextResult.session.forkOrigin.sourceNativeId,
+    "indexed-codex-thread-1",
+  );
+  assert.equal(
+    runningContextResult.session.forkOrigin.sourceConversationId,
+    runningContextData.preview.sourceConversationId,
+  );
+  forkSourceRunning = false;
+
   const forkTargetHostResponse = await call("/api/hosts", {
     method: "POST",
     body: {
@@ -5511,7 +5582,7 @@ test("api", async (t) => {
       `conversation:v1:["codex","default","${rpcHostId}","indexed-codex-thread-1"]`,
     )}`,
   );
-  assert.equal((relatedForks.body as { forks: unknown[] }).forks.length, 2);
+  assert.equal((relatedForks.body as { forks: unknown[] }).forks.length, 3);
   const storedContextFork = await call(`/api/sessions/forks/${contextFork.fork.id}`);
   assert.equal(storedContextFork.status, 200);
   assert.match(

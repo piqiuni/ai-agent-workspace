@@ -42,6 +42,28 @@ export interface ForkPreview {
   omittedMessages: number;
 }
 
+export type ConversationForkKindPreference = "auto" | "native" | "context";
+
+export function resolveConversationForkKind(
+  source: Pick<ForkSourceInput, "providerId" | "hostId">,
+  target: Pick<ForkTargetInput, "providerId" | "hostId">,
+  preference: ConversationForkKindPreference = "auto",
+): "native" | "context" {
+  if (preference === "context") return "context";
+  const nativeAvailable =
+    source.providerId === "codex" &&
+    target.providerId === "codex" &&
+    source.hostId === target.hostId;
+  return nativeAvailable && preference !== "native" ? "native" : "context";
+}
+
+export function runningSourceBlocksFork(
+  kind: "native" | "context",
+  status: string,
+): boolean {
+  return status === "running" && kind === "native";
+}
+
 export class ForkRequestError extends Error {
   constructor(
     message: string,
@@ -152,6 +174,7 @@ async function readSource(
   userId: string,
   source: ForkSourceInput,
   turns: number,
+  allowRunningSnapshot = false,
 ): Promise<{ host: HostRow; nativeId: string; summary: SessionSummary; transcript: TranscriptTurn[] }> {
   const host = getHost(userId, source.hostId);
   if (!host || host.config.enabled === false) {
@@ -164,7 +187,7 @@ async function readSource(
         turns,
         fresh: true,
       });
-      if (result.session.status === "running") {
+      if (result.session.status === "running" && !allowRunningSnapshot) {
         throw new ForkRequestError("wait for the source turn to finish before forking", 409, "conflict");
       }
       return { host, nativeId, summary: result.session, transcript: result.turns };
@@ -204,7 +227,7 @@ async function readSource(
     if (!conversation) {
       throw new ForkRequestError("source AGY conversation was not found", 404, "not_found");
     }
-    if (conversation.status === "running") {
+    if (conversation.status === "running" && !allowRunningSnapshot) {
       throw new ForkRequestError("wait for the source turn to finish before forking", 409, "conflict");
     }
     return {
@@ -244,6 +267,7 @@ export async function buildForkPreview(
   source: ForkSourceInput,
   target: ForkTargetInput,
   requestedTurns = 6,
+  options: { kind?: ConversationForkKindPreference } = {},
 ): Promise<ForkPreview> {
   const targetHost = getHost(userId, target.hostId);
   if (!targetHost || targetHost.config.enabled === false) {
@@ -272,10 +296,19 @@ export async function buildForkPreview(
     hostId: source.hostId,
     nativeId: sourceNativeId,
   });
-  const isNative =
-    source.providerId === "codex" &&
-    target.providerId === "codex" &&
-    source.hostId === target.hostId;
+  const resolvedKind = resolveConversationForkKind(
+    source,
+    target,
+    options.kind ?? "auto",
+  );
+  if (options.kind === "native" && resolvedKind !== "native") {
+    throw new ForkRequestError(
+      "a native fork requires the same Codex provider and Host",
+      409,
+      "conflict",
+    );
+  }
+  const isNative = resolvedKind === "native";
   if (isNative) {
     const sourceHost = getHost(userId, source.hostId);
     if (!sourceHost || sourceHost.config.enabled === false) {
@@ -289,13 +322,31 @@ export async function buildForkPreview(
         { threadId: sourceNativeId },
         20_000,
       );
-      sourceTitle = mapThread(result.thread).title;
-    } catch {
+      const nativeSource = mapThread(result.thread);
+      sourceTitle = nativeSource.title;
+      if (runningSourceBlocksFork(resolvedKind, nativeSource.status)) {
+        throw new ForkRequestError(
+          "wait for the source turn to finish before creating a native fork",
+          409,
+          "conflict",
+        );
+      }
+    } catch (error) {
+      if (error instanceof ForkRequestError) throw error;
       try {
         const listed = await listSessions(connection, { limit: 200 });
-        sourceTitle =
-          listed.sessions.find((entry) => entry.id === sourceNativeId)?.title ?? sourceTitle;
-      } catch {
+        const listedSource =
+          listed.sessions.find((entry) => entry.id === sourceNativeId) ?? null;
+        sourceTitle = listedSource?.title ?? sourceTitle;
+        if (listedSource && runningSourceBlocksFork(resolvedKind, listedSource.status)) {
+          throw new ForkRequestError(
+            "wait for the source turn to finish before creating a native fork",
+            409,
+            "conflict",
+          );
+        }
+      } catch (listError) {
+        if (listError instanceof ForkRequestError) throw listError;
         /* the native fork RPC remains the source of truth for availability */
       }
     }
@@ -323,6 +374,7 @@ export async function buildForkPreview(
     userId,
     { ...source, nativeId: sourceNativeId },
     limit,
+    resolvedKind === "context",
   );
   const { messages, omittedItems } = textMessages(sourceResult.transcript);
   if (messages.length === 0) {

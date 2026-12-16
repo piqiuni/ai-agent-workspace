@@ -527,6 +527,8 @@ export const dialogs = {
   'dialog.fork.sourceConversation': 'Source conversation',
   'dialog.fork.untitled': 'Untitled session',
   'dialog.fork.waitTurn': 'Wait for the source turn to finish before forking.',
+  'dialog.fork.runningContextSnapshot':
+    'The source is running externally. This branch uses a read-only context snapshot; a native fork remains unavailable until the turn ends.',
   'dialog.fork.targetProvider': 'Target provider',
   'dialog.fork.targetHost': 'Target host',
   'dialog.fork.targetWorkspace': 'Target workspace',

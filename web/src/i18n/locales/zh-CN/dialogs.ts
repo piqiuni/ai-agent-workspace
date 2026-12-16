@@ -517,6 +517,8 @@ export const dialogs = {
   'dialog.fork.sourceConversation': '来源会话',
   'dialog.fork.untitled': '未命名会话',
   'dialog.fork.waitTurn': '请等待来源回合结束后再分支。',
+  'dialog.fork.runningContextSnapshot':
+    '来源会话正在外部运行。此分支使用只读上下文快照；原生分支将在回合结束后才可用。',
   'dialog.fork.targetProvider': '目标 Provider',
   'dialog.fork.targetHost': '目标 Host',
   'dialog.fork.targetWorkspace': '目标工作区',

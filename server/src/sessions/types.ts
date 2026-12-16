@@ -1,4 +1,5 @@
 import type { SessionLiveOwner, SessionOwnership } from "../contracts.js";
+import type { SessionExternalActivityEvidence } from "./ownershipEvidence.js";
 
 export type SessionStatus = "running" | "waiting" | "idle" | "error" | "unknown";
 
@@ -37,6 +38,8 @@ export interface SessionSummary {
   paseoAgentId?: string | null;
   paseoProvider?: string | null;
   externalBusy?: boolean;
+  /** Bounded evidence for an external writer; required by ownership-aware UI. */
+  externalActivity?: SessionExternalActivityEvidence | null;
   canDirectResume?: boolean;
 }
 

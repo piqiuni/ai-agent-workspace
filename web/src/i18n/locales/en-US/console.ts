@@ -163,6 +163,9 @@ export const console = {
   'console.readonly.continueError': 'Could not create a continuation session in Sovrel.',
   'console.readonly.copyContext': 'Copy context',
   'console.readonly.copiedContext': 'Context copied',
+  'console.readonly.branchToNewConversation': 'Branch to new conversation',
+  'console.readonly.branchContextHint':
+    'Copies recent user and assistant text only. Tool activity, reasoning, approvals, files, images, and live workspace state are not copied.',
   'console.readonly.recheckStatus': 'Recheck status',
   'console.readonly.rechecking': 'Rechecking…',
   'console.label.openFiles': 'Open files',
@@ -183,6 +186,18 @@ export const console = {
   'console.start.serviceDetail': 'This service is no longer mapped on its Host. Close the tab or reload services.',
   'console.start.closeTab': 'Close tab',
   'console.start.openingSession': 'Opening session',
+  'console.sessionOpen.connecting': 'Connecting to session',
+  'console.sessionOpen.loadingTranscript': 'Loading transcript',
+  'console.sessionOpen.restoring': 'Restoring session state',
+  'console.sessionOpen.retrying': 'Connection interrupted. Retrying ({attempt})',
+  'console.sessionOpen.timedOut': 'Session opening timed out',
+  'console.sessionOpen.failed': 'Could not open session',
+  'console.sessionOpen.timeoutDetail':
+    'The provider did not return a transcript in time. Retry, or close this tab and try another session.',
+  'console.sessionOpen.failedDetail':
+    'The session could not be restored. Retry, or close this tab and try another session.',
+  'console.sessionOpen.retry': 'Retry',
+  'console.sessionOpen.cancel': 'Cancel',
   'console.action.resizeRail': 'Resize session rail',
   'console.action.resizeArtifact': 'Resize artifacts panel',
   'console.action.sessionRail': 'Session rail',

@@ -2,7 +2,6 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   countTurnActivity,
-  getConversationForkByTarget,
   getConversationState,
   getHost,
   isConversationEffectivelyArchived,
@@ -17,7 +16,6 @@ import {
 import {
   conversationIdentityKey,
   PROVIDER_IDS,
-  type ConversationArchiveAncestor,
   type ProviderId,
 } from "../contracts.js";
 import { discoverClaudeSessions } from "../claude.js";
@@ -55,11 +53,11 @@ import {
   workspaceFor,
   type SessionDiscoveryWarning,
 } from "./conversationDiscoveryHelpers.js";
+import { stateOf, type IndexedSession } from "./conversationIndexState.js";
 import {
   matchesEphemeralSessionFilter,
   parseConversationStatePatch,
   parseEphemeralSessionFilter,
-  resolveConversationMetadata,
   type EphemeralSessionFilter,
 } from "./conversationStateHelpers.js";
 
@@ -67,115 +65,6 @@ export const conversationsRouter = express.Router();
 
 const SESSION_INDEX_PROVIDER_TIMEOUT_MS = 15_000;
 const SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS = 30_000;
-const SESSION_INDEX_OWNERSHIP_TIMEOUT_MS = 2_000;
-
-interface IndexedSession extends Record<string, unknown> {
-  id: string;
-  title: string;
-  cwd: string | null;
-  updatedAt: number | null;
-  status: string;
-  provider: ProviderId;
-  hostId: string;
-  hostName: string;
-  nativeId: string;
-  identityKey: string;
-  workspaceId: string | null;
-  logicalProjectId: string | null;
-  archived: boolean;
-  /**
-   * Ancestors whose archived state cascades to this session. Empty for a
-   * session archived on its own; a non-empty list means restoring this session
-   * alone cannot bring it back into the active list.
-   */
-  archivedBy: ConversationArchiveAncestor[];
-  /**
-   * True when at least one stored archive link could not be parsed into a
-   * conversation identity. The session stays archived; the client must not
-   * pretend there is no ancestor just because the provenance is corrupt.
-   */
-  archivedByUnresolved: boolean;
-  /** Bounded number of delegation plans bound to this Codex session. */
-  delegationCount?: number;
-  unread: boolean;
-  customTitle?: string | null;
-  markedUnread?: boolean;
-  tags?: string[];
-  ephemeral?: boolean;
-  promotedWorkspaceId?: string | null;
-  promotedProjectId?: string | null;
-  forkOrigin?: {
-    id: string;
-    sourceConversationId: string;
-    sourceProviderId: ProviderId;
-    sourceHostId: string;
-    sourceNativeId: string;
-    sourceTitle: string;
-    kind: "native" | "context";
-    state: "creating" | "ready" | "failed";
-  } | null;
-}
-
-function stateOf(
-  userId: string,
-  provider: ProviderId,
-  host: HostRow,
-  nativeId: string,
-  session: Record<string, unknown>,
-  workspaces: WorkspaceRow[],
-): IndexedSession {
-  const identityKey = conversationIdentityKey({
-    providerId: provider,
-    hostId: host.id,
-    nativeId,
-  });
-  const saved = getConversationState(userId, identityKey);
-  const fork = getConversationForkByTarget(userId, identityKey);
-  const archivedBy = archivedByOf(userId, identityKey);
-  const cwd = typeof session.cwd === "string" ? session.cwd : null;
-  const workspace = workspaceFor(host.id, cwd, workspaces);
-  const updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : null;
-  const meta = resolveConversationMetadata(String(session.title ?? ""), updatedAt, saved);
-  const isExternalLive = session.externalBusy === true && session.liveOwner === "external";
-  const isHubLive = session.liveOwner === "hub";
-  const isStaticReadonly =
-    !isExternalLive && !isHubLive &&
-    (session.ownership === "linked-readonly" || session.source === "paseo" || session.source === "agy-local");
-  const demoteGhostRunning =
-    isStaticReadonly && (session.status === "running" || session.status === "waiting");
-  const nativeArchived = session.archived === true;
-  const nativeUnarchivedInHub = Boolean(
-    saved?.unarchivedAt && !saved.archived && saved.unarchivedAt >= (updatedAt ?? 0),
-  );
-  return {
-    ...session,
-    status: demoteGhostRunning ? "idle" : session.status,
-    ...meta,
-    provider,
-    hostId: host.id,
-    hostName: host.config.name,
-    nativeId,
-    identityKey,
-    cwd,
-    workspaceId: workspace?.id ?? null,
-    logicalProjectId: workspace?.projectId ?? null,
-    archived: isConversationEffectivelyArchived(userId, identityKey) || (nativeArchived && !nativeUnarchivedInHub),
-    archivedBy: archivedBy.ancestors,
-    archivedByUnresolved: archivedBy.unresolved,
-    forkOrigin: fork
-      ? {
-          id: fork.id,
-          sourceConversationId: fork.sourceConversationId,
-          sourceProviderId: fork.sourceProviderId,
-          sourceHostId: fork.sourceHostId,
-          sourceNativeId: fork.sourceNativeId,
-          sourceTitle: fork.sourceTitle,
-          kind: fork.kind,
-          state: fork.state,
-        }
-      : null,
-  } as IndexedSession;
-}
 
 async function discoverForHost(
   userId: string,
@@ -201,7 +90,6 @@ async function discoverForHost(
               limit: 150,
               search: query || null,
               requestTimeoutMs: providerTimeoutMs,
-              ownershipTimeoutMs: SESSION_INDEX_OWNERSHIP_TIMEOUT_MS,
             });
             sessions.push(
               ...result.sessions.map((session) =>

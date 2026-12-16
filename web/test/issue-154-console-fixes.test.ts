@@ -157,6 +157,11 @@ test('Item 1 [P0]: 409 externalBusyNotice survives stale idle first frame and cl
     status: 'running',
     liveOwner: 'external',
     externalBusy: true,
+    externalActivity: {
+      source: 'agy-transcript',
+      observedAt: Date.now() - 500,
+      expiresAt: Date.now() + 9_500,
+    },
   });
   notice = reconcileExternalBusyNotice(afterStaleIdle, busySession)!;
   assert.ok(notice);
@@ -492,8 +497,14 @@ test('Item 5 [P1]: mergeStreamSessionSummary preserves Paseo metadata, tags, cus
     paseoProvider: 'agy',
     tags: ['Bug', 'Important'],
     markedUnread: true,
+    status: 'running',
     externalBusy: true,
     liveOwner: 'external',
+    externalActivity: {
+      source: 'paseo-metadata',
+      observedAt: Date.now() - 500,
+      expiresAt: Date.now() + 119_500,
+    },
   });
 
   const sparseStreamPayload = makeSession('agy:conv-9', {

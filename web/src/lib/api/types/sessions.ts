@@ -6,6 +6,7 @@ import type {
   SessionOwnership,
 } from '../../../../../server/src/contracts.js';
 import type { SessionUsage } from '../../../../../server/src/sessions.js';
+import type { SessionExternalActivityEvidence } from '../../../../../server/src/sessions/ownershipEvidence.js';
 import type { ToolCallInfo } from '../../../../../server/src/sessions.js';
 import type { AgySwarmSummary } from './contracts';
 import type { HostKind } from './hosts';
@@ -98,6 +99,7 @@ export interface SessionSummary {
   paseoAgentId?: string | null;
   paseoProvider?: string | null;
   externalBusy?: boolean;
+  externalActivity?: SessionExternalActivityEvidence | null;
   canDirectResume?: boolean;
   turnCount?: number;
   forkOrigin?: ConversationForkOrigin | null;
