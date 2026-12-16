@@ -1,4 +1,17 @@
 import { buildPopoutUrl } from './popoutRoute';
+import {
+  createBrowserNotificationBridge,
+  createTauriNotificationBridge,
+  type DesktopNotificationBridge,
+} from './desktopNotifications';
+
+export type {
+  NotificationCapabilities,
+  NotificationKind,
+  NotificationSettings,
+  NotificationTarget,
+  NotificationTestResult,
+} from './desktopNotifications';
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -259,6 +272,8 @@ export interface DesktopBridge {
   serveActivityOpen?: (handler: () => void) => Promise<() => void>;
   /** Consume a native Activity request that may predate the WebView listener. */
   consumeActivityOpen?: () => Promise<boolean>;
+  /** Persisted OS notification preferences and toast click navigation. */
+  notifications?: DesktopNotificationBridge;
   /** Mint a one-use local CLI capability. Absent outside the native shell. */
   issueDelegationCapability?: (
     binding: DelegationCapabilityIssueInput,
@@ -324,6 +339,7 @@ export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
     async consumeActivityOpen() {
       return false;
     },
+    notifications: createBrowserNotificationBridge(),
     secretBundle: createUnsupportedSecretBundleBridge(),
   };
 }
@@ -649,6 +665,7 @@ export function createTauriDesktopBridge(
         return false;
       }
     },
+    notifications: createTauriNotificationBridge(invoke),
     async issueDelegationCapability(binding) {
       try {
         return await invoke<IssuedDelegationCapability>(
@@ -687,6 +704,7 @@ type DesktopBridgeReady = DesktopBridge & {
   serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
   serveActivityOpen: (handler: () => void) => Promise<() => void>;
   consumeActivityOpen: () => Promise<boolean>;
+  notifications: DesktopNotificationBridge;
   issueDelegationCapability: (
     binding: DelegationCapabilityIssueInput,
   ) => Promise<IssuedDelegationCapability | null>;
@@ -736,6 +754,7 @@ export const desktopBridge: DesktopBridgeReady = {
     activeDesktopBridge.serveActivityOpen?.(handler) ?? Promise.resolve(() => {}),
   consumeActivityOpen: () =>
     activeDesktopBridge.consumeActivityOpen?.() ?? Promise.resolve(false),
+  notifications: activeDesktopBridge.notifications ?? createBrowserNotificationBridge(),
   issueDelegationCapability: (binding) =>
     activeDesktopBridge.issueDelegationCapability?.(binding) ?? Promise.resolve(null),
   secretBundle: {

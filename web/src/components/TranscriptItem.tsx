@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronRight, Copy, Inbox, Pencil, Terminal } from 'lucide-react';
 import { collectChatMessage } from '../views/plan/chatIntake';
 import '../i18n/pmCatalogs';
@@ -435,16 +435,28 @@ const APPROVAL_ACTIONS: { decision: ApprovalDecision; label: MessageKey }[] = [
 export function ApprovalRow({
   approval,
   busy,
+  focused = false,
   onDecision,
 }: {
   approval: ApprovalEvent;
   busy: boolean;
+  focused?: boolean;
   onDecision: (decision: ApprovalDecision) => void;
 }) {
   const { t } = useT();
   const details = useMemo(() => serializeUnknown(approval.params), [approval.params]);
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    rowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focused]);
   return (
-    <div className="approval-row">
+    <div
+      ref={rowRef}
+      className={`approval-row${focused ? ' approval-row--targeted' : ''}`}
+      data-approval-id={approval.approvalId}
+      data-notification-target={focused ? 'true' : undefined}
+    >
       <div className="approval-head">
         <AlertTriangle size={14} aria-hidden="true" />
         <span className="approval-kind">

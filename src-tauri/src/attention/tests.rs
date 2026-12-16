@@ -125,6 +125,42 @@ fn approval_identity_replacement_alerts_even_when_count_is_unchanged() {
 }
 
 #[test]
+fn detailed_observers_return_fresh_keys_only_once() {
+    let mut memory = MonitorMemory::new();
+    assert_eq!(
+        memory
+            .observe_approvals_detailed(vec!["host-a:1".to_string()])
+            .keys
+            .len(),
+        0
+    );
+    let fresh = memory.observe_approvals_detailed(vec!["host-a:1".to_string()]);
+    assert_eq!(fresh.count, 0);
+    assert!(fresh.keys.is_empty());
+
+    memory.observe_failures_detailed(vec!["host-a:thread-1:turn-1".to_string()]);
+    let failures = memory.observe_failures_detailed(vec![
+        "host-a:thread-1:turn-1".to_string(),
+        "host-a:thread-1:turn-2".to_string(),
+    ]);
+    assert_eq!(failures.count, 1);
+    assert_eq!(failures.keys, vec!["host-a:thread-1:turn-2"]);
+    let repeated = memory.observe_failures_detailed(vec![
+        "host-a:thread-1:turn-1".to_string(),
+        "host-a:thread-1:turn-2".to_string(),
+    ]);
+    assert_eq!(repeated.count, 0);
+
+    memory.observe_completions_detailed_at(Vec::new(), Instant::now());
+    let completions = memory.observe_completions_detailed_at(
+        vec!["host-a:thread-1:turn-3".to_string()],
+        Instant::now(),
+    );
+    assert_eq!(completions.count, 1);
+    assert_eq!(completions.keys, vec!["host-a:thread-1:turn-3"]);
+}
+
+#[test]
 fn failure_baseline_is_not_reported_again() {
     let mut memory = MonitorMemory::new();
     assert_eq!(

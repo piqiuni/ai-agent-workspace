@@ -1581,6 +1581,54 @@ HTTP loopback upstream regardless of this setting.
 
 ## SSE conventions
 
+## Desktop notification bridge (Tauri IPC)
+
+The native shell owns OS notification settings and delivery. This is not an
+HTTP route and is unavailable to the remote Gateway origin:
+
+```ts
+type NotificationSettings = {
+  enabled: boolean;       // opt-in, default false
+  approvals: boolean;
+  failures: boolean;
+  completions: boolean;
+  showHostName: boolean;
+};
+
+type NotificationTarget = {
+  kind: "approval" | "failure" | "completion";
+  hostId: string;
+  sessionId: string;
+  requestId: string | null; // approval only
+  turnId: string | null;    // failure/completion only
+  createdAt: number;
+};
+```
+
+Tauri commands:
+
+- `notification_settings` returns the persisted settings.
+- `notification_capabilities` returns platform, desktop support, permission
+  status, the Focus Assist hint and the last preparation error.
+- `set_notification_settings({ settings })` validates and persists the settings
+  in the app config directory before applying them.
+- `send_test_notification` sends one explicit test toast.
+- `consume_notification_target` returns and clears a click target that may
+  predate the WebView listener.
+
+The shell emits `sovrel:open-notification-target` with a validated
+`NotificationTarget` when a toast body is clicked. The WebView revalidates every
+field and re-reads the current Host/session/pending request before navigation;
+it never accepts provider text, URLs or commands from the notification payload.
+An expired, offline or deleted target opens the Approval Inbox instead.
+
+The 30-second attention worker remains the only identity source. Delivery is a
+projection of newly entered `hostId:requestId` and
+`hostId:threadId:turnId` keys; reconnects, Gateway restarts and mute changes do
+not replay old identities. Browser/PWA delivery is page-lived only: it polls the
+same read-only routes, uses the browser `Notification` permission, and publishes
+the same in-app attention badge when permission is denied or unsupported.
+
 `GET /api/hosts/:id/sessions/:sid/stream` emits:
 
 ```

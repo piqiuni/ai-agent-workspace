@@ -30,6 +30,18 @@
 
 ## 最近进度
 
+- 2026-12-16 Issue #353 原生系统通知与安全点击路由（Refs #353）：
+  - 桌面端接入固定版本 `tauri-plugin-notification`，在现有 30 秒 attention
+    去重之后增加 opt-in 审批/失败/完成 Toast；设置独立于托盘提醒，并在
+    Rust 应用配置目录持久化，支持测试通知与能力/最近投递错误展示。
+  - Toast 只携带固定 schema 的 `hostId/sessionId/requestId|turnId` 导航意图；
+    点击后重新读取 Host/待处理请求/会话，失效目标回退审批收件箱，不直接
+    审批、重试、发送或执行任何 Provider 写操作。
+  - 浏览器/PWA 在页面存活时使用 `Notification` API，并按相同的身份键更新
+    应用内徽标；拒绝权限或不支持时稳定降级，不实现后台 Push。
+  - 新增 Rust delivery/identity 单测与 Web 设置、目标校验、点击路由测试；
+    真实 Windows 安装版 Toast/焦点/权限与窄屏截图仍待低频真机验收。
+
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
     模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。
