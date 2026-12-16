@@ -751,8 +751,7 @@ export function ConsoleView({
     setHostEnabled, retrySessions, markIndexedSessionRead,
     openAgent: workspaceTabs.openAgent,
     onTaskWorkspaceCreated: (tw: TaskWorkspace) => { taskWs.upsertLocal(tw); workspaceMode.selectTaskWorkspace(tw); },
-    onSignedOut,
-    onOpenChatSource: openChatSource,
+    onSignedOut, onOpenChatSource: openChatSource,
   };
 
   return (
