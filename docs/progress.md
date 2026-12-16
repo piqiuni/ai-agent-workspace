@@ -1,18 +1,18 @@
 # 开发进度
 
-## 当前状态（2026-12-16）
+## 当前状态（2026-12-17）
 
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.70` 已进入发布候选，注册式安装/升级/卸载、托盘、Quick Compose、全新用户/VM、真实 TUI paste 与签名包仍待现场验收；这些验收不阻塞工程继续推进。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已进入发布候选，注册式安装/升级/卸载、托盘、Quick Compose、全新用户/VM、真实 TUI paste 与签名包仍待现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
 | M4 · 跨平台与加固 | In Progress | WP11（ProfileV1 实体、SecretBundle v1 端到端加密与前端显式管理/审计，Issue #12 / #54–#57）工程级完成；WP12 按 ADR 0026 保持 Node Hub，WP13 三平台发布 workflow、PWA 与签名降级流程已落地；剩余 macOS/Linux 安装态与签名实机验收。 |
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP8.9（Issue #21/#23/#24/#27）、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影、WP8.9.1/2/3 全部完成（M3 工程主线收口）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
 - 回归基线：自动发现 340 个测试文件，`npm test` 1811/1811；typecheck、build、`check:lines`、`check:i18n` 与 Rust 门禁（94 passed/1 ignored）通过。
-- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；仍有未签名包、注册式升级和真机桌面验收边界。
+- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；`v0.1.71` 汇总 #351–#365 工程切片并进入发布候选，仍有未签名包、注册式升级和真机桌面验收边界。
 - 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP8.9/WP9 与 M3 工程主线已收口（Issue #21/#23/#24/#25/#26/#27 完成）。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
@@ -29,6 +29,16 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-17 `v0.1.71` 汇总发布候选（Refs #351–#365）：
+  - 统一 Side Chat 生命周期、会话内用户输入/elicitation、原生系统通知与安全点击路由、
+    CLI Runtime Profile 与受限原生配置、会话活动/用量/导航快照、工作区树与未验证预览。
+  - 增加中转额度监控、实时速率面板配置、存储保留策略与真实远端 HOME 路径解析；
+    扩展页提供可校验的 AI 插件创建提示词和受控查询/安装/启停接口。
+  - 工作台遥测与项目身份、Markdown 表格/正文图片全屏查看、审批收件箱与“收集为任务”
+    语义、弹出窗/快捷小窗热键状态机均已收口。
+  - 验证与安装包边界记录在 `docs/releases/0.1.71.md`；真实 CLI、SSH、Windows Toast、
+    安装版热键与低频视觉验收仍不把 CI/确定性夹具等同于真机验收。
 
 - 2026-12-17 Issue #351 统一 Side Chat 工程切片（Refs #351）：
   - 新增 `ConversationSideChat` 持久关系与 `/api/conversations/:id/side`
