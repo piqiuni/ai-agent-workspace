@@ -1,0 +1,155 @@
+/* Issue 357: focused fullscreen transcript media viewer. */
+.media-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  outline: none;
+}
+
+.media-lightbox__backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--overlay-bg);
+  cursor: zoom-out;
+}
+
+.media-lightbox__shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 1440px);
+  height: min(88dvh, 1000px);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.media-lightbox__head,
+.media-lightbox__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 10px;
+  background: var(--surface-raised);
+}
+
+.media-lightbox__head {
+  border-bottom: 1px solid var(--line);
+}
+
+.media-lightbox__foot {
+  border-top: 1px solid var(--line);
+}
+
+.media-lightbox__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-lightbox__meta {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.media-lightbox__close {
+  flex: none;
+  margin-left: auto;
+}
+
+.media-lightbox__stage {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.media-lightbox__image,
+.media-lightbox__video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.media-lightbox__stage--actual {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.media-lightbox__stage--actual .media-lightbox__image,
+.media-lightbox__stage--actual .media-lightbox__video {
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+}
+
+.media-lightbox__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.media-lightbox__error code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+}
+
+.media-lightbox__carousel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.media-lightbox__size {
+  margin-left: auto;
+}
+
+@media (max-width: 639px) {
+  .media-lightbox__shell {
+    width: 100vw;
+    height: 92dvh;
+    border-radius: 0;
+  }
+
+  .media-lightbox__stage {
+    padding: 6px;
+  }
+
+  .media-lightbox__foot {
+    flex-wrap: wrap;
+  }
+}

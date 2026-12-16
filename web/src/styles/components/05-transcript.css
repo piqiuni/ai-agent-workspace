@@ -459,9 +459,11 @@
 .media-card__target {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   width: 100%;
-  height: 100%;
+  height: auto;
   min-width: 0;
+  min-height: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -522,6 +524,28 @@
   flex: none;
   margin-left: auto;
   color: var(--muted);
+}
+
+.media-card__panel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.media-card__panel:hover,
+.media-card__panel:focus-visible {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .media-image-link {

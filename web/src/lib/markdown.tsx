@@ -1,9 +1,12 @@
-import { Fragment, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Check, FileText } from 'lucide-react';
 import { desktopBridge } from './desktop';
 import type { CodeWhitespaceMode } from './prefs';
+import type { MediaRef } from './api';
+import { MediaLightbox } from '../components/MediaLightbox';
 
 const SAFE_LINK = /^(https?:\/\/|mailto:|\/|#)/i;
+const SAFE_IMAGE = /^(https?:\/\/|\/)/i;
 const UNSAFE_SCHEME = /^(?:javascript|vbscript|data):/i;
 const LOCAL_FILE =
   /^(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/][^\\/\s]+|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes|etc|workspace)\/|~[\\/])/;
@@ -202,6 +205,49 @@ function LocalFilePill({
   );
 }
 
+function MarkdownImage({ src, label }: { src: string; label: string }) {
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const alt = label || 'Markdown image';
+  const entry: MediaRef = { kind: 'image', url: src, name: alt };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="md-image"
+        aria-label={alt}
+        title={alt}
+        ref={trigger}
+        data-md-image={src}
+        onClick={() => setOpen(true)}
+      >
+        {failed ? (
+          <span className="md-image__missing">{alt}</span>
+        ) : (
+          <img
+            src={src}
+            alt={alt}
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailed(true)}
+          />
+        )}
+      </button>
+      {open ? (
+        <MediaLightbox
+          media={[entry]}
+          onClose={() => {
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
 const BARE_LOCAL_PATH_RE =
   /((?:file:\/\/\/?|sandbox:\/\/\/?)?(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/][^\\/\s]+|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes)\/|~[\\/])[^\s<>()'"`\]]+)/g;
 
@@ -313,7 +359,15 @@ function inlineText(
       const linkLabel = link?.[1] ?? '';
       const rawHref = (link?.[2] ?? link?.[3] ?? '').trim();
       const filePath = rawHref ? localPathOf(rawHref) : null;
-      if (link && filePath) {
+      if (link && isImage && rawHref && SAFE_IMAGE.test(rawHref)) {
+        nodes.push(
+          <MarkdownImage
+            key={key}
+            src={rawHref}
+            label={linkLabel.replace(/[*_`]/g, '').trim()}
+          />,
+        );
+      } else if (link && filePath) {
         const cleanLabel = /^`([^`\n]+)`$/.exec(linkLabel)?.[1] ?? linkLabel;
         const baseFallback = filePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || filePath;
         nodes.push(

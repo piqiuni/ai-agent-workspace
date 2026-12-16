@@ -28,6 +28,10 @@ import {
   type DefaultCwdPolicy,
   type ProjectRulePrefs,
 } from '../lib/projectPrefs';
+import {
+  dedupeWorkspaces,
+  disambiguatedWorkspaceNames,
+} from '../lib/workspaceIdentity';
 import { FieldError, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
 import { MemoryIndexSection } from './settings/projects/MemoryIndexSection';
@@ -35,13 +39,6 @@ import { ProjectListSection } from './settings/projects/ProjectListSection';
 import { hostKindName } from './settings/projects/types';
 import { UserMemoryIndexSection } from './settings/projects/UserMemoryIndexSection';
 import { useUserMemoryIndex } from './settings/projects/useUserMemoryIndex';
-
-function folderBasename(cwd: string): string {
-  const cleaned = cwd.trim().replace(/[\\/]+$/, '');
-  if (!cleaned) return cwd;
-  const idx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
-  return idx >= 0 ? cleaned.slice(idx + 1) || cleaned : cleaned;
-}
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -105,12 +102,15 @@ export function ProjectWorkspaceSettings({
     [hosts],
   );
 
-  const projectById = useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
-    [projects],
-  );
-
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
+  const visibleWorkspaces = useMemo(
+    () => dedupeWorkspaces(workspaces),
+    [workspaces],
+  );
+  const workspaceNames = useMemo(
+    () => disambiguatedWorkspaceNames(visibleWorkspaces, projects),
+    [visibleWorkspaces, projects],
+  );
 
   const refresh = async () => {
     setLoading(true);
@@ -121,7 +121,7 @@ export function ProjectWorkspaceSettings({
         api.workspaces(),
       ]);
       onProjectsChange(projectResult.projects);
-      setWorkspaces(workspaceResult.workspaces);
+      setWorkspaces(dedupeWorkspaces(workspaceResult.workspaces));
     } catch (cause) {
       setError(messageOf(cause, t('settings.projects.error.load')));
     } finally {
@@ -289,7 +289,7 @@ export function ProjectWorkspaceSettings({
         <div className="settings-section-head">
           <Folder size={14} aria-hidden="true" />
           <h3 className="settings-section-title">{t('settings.projects.managedTitle')}</h3>
-          <span className="settings-section-count">{workspaces.length}</span>
+          <span className="settings-section-count">{visibleWorkspaces.length}</span>
         </div>
         <p className="settings-note">{t('settings.projects.managedDesc')}</p>
 
@@ -304,18 +304,16 @@ export function ProjectWorkspaceSettings({
           <div className="settings-loading">
             <Spinner /> {t('settings.projects.loading')}
           </div>
-        ) : workspaces.length === 0 ? (
+        ) : visibleWorkspaces.length === 0 ? (
           <div className="project-empty-box" data-testid="managed-workspaces-empty">
             {t('settings.projects.managedEmpty')}
           </div>
         ) : (
           <div className="project-workspace-list" data-testid="managed-workspaces-list">
-            {workspaces.map((workspace) => {
-              const project = workspace.projectId
-                ? projectById.get(workspace.projectId)
-                : undefined;
+            {visibleWorkspaces.map((workspace) => {
               const host = hostById.get(workspace.hostId);
-              const displayName = project?.name || folderBasename(workspace.cwd);
+              const displayName =
+                workspaceNames.get(workspace.id) || workspace.cwd;
               const confirming = removeConfirmId === workspace.id;
               return (
                 <div
