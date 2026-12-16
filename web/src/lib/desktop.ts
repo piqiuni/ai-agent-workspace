@@ -9,6 +9,8 @@ export interface KeyValueStore {
 export interface QuickComposeShortcutStatus {
   shortcut: string;
   registered: boolean;
+  /** Stable desktop state: registered | conflict | unavailable | disabled. */
+  status?: 'registered' | 'conflict' | 'unavailable' | 'disabled';
   error: string | null;
 }
 

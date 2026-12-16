@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, ApiError, type User } from './lib/api';
 import { DesktopContextMenuHost } from './components/ContextMenu';
+import { PopoutErrorBoundary } from './components/PopoutErrorBoundary';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
@@ -10,11 +11,13 @@ import { unreachableGatewayMessage } from './lib/offlineShell';
 import { pluginEcosystemStore } from './lib/pluginContributions';
 import { pluginPrefsStorageKey } from './lib/pluginPrefs';
 import { useTabTitleStatus } from './lib/tabTitleStatus';
-import { parsePopoutRoute } from './lib/popoutRoute';
+import { parsePopoutRequest } from './lib/popoutRoute';
 import { useT } from './i18n/store';
+import { PopoutRouteErrorView } from './views/PopoutRouteErrorView';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
-const popoutRoute = parsePopoutRoute(window.location.search);
+const popoutRequest = parsePopoutRequest(window.location.search);
+const popoutRoute = popoutRequest.route;
 const ConsoleView = lazy(() =>
   import('./views/ConsoleView').then((module) => ({ default: module.ConsoleView })),
 );
@@ -146,6 +149,10 @@ export default function App() {
   }, [user]);
 
   const renderView = () => {
+    if (popoutRequest.requested && !popoutRoute) {
+      return <PopoutRouteErrorView error={popoutRequest.error} />;
+    }
+
     if (checking) {
       return (
         <div className="boot-view">
@@ -218,11 +225,13 @@ export default function App() {
     if (popoutRoute) {
       return (
         <Suspense fallback={<RouteFallback />}>
-          <PopoutSessionView
-            user={user}
-            hostId={popoutRoute.hostId}
-            sessionId={popoutRoute.sessionId}
-          />
+          <PopoutErrorBoundary>
+            <PopoutSessionView
+              user={user}
+              hostId={popoutRoute.hostId}
+              sessionId={popoutRoute.sessionId}
+            />
+          </PopoutErrorBoundary>
         </Suspense>
       );
     }

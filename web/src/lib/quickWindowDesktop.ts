@@ -4,6 +4,8 @@ export interface QuickWindowNativeState {
   shortcutStatus: QuickComposeShortcutStatus;
   enabled: boolean;
   shortcut: string;
+  lastHotkeyError?: string | null;
+  lastHotkeyAt?: number | null;
   pinned: boolean;
   visible: boolean;
   expanded: boolean;
@@ -20,11 +22,37 @@ export interface QuickWindowOpenSessionEvent {
 export const QUICK_WINDOW_OPEN_CHANNEL = 'sovrel-quick-window-open-session';
 export const QUICK_WINDOW_DOM_EVENT = 'sovrel:quick-window-open-session';
 
+const QUICK_WINDOW_IPC_TIMEOUT_MS = 3_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(null);
+    }, timeoutMs);
+    promise
+      .then((value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      });
+  });
+}
+
 async function invokeQuickWindow<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!desktopBridge.hasNativeShell) return null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    return await invoke<T>(command, args);
+    return await withTimeout(invoke<T>(command, args), QUICK_WINDOW_IPC_TIMEOUT_MS);
   } catch {
     return null;
   }

@@ -128,6 +128,7 @@ fn gateway_status_exposes_diagnostics_fields() {
         "Ctrl+Shift+Space"
     );
     assert_eq!(value["quickComposeShortcut"]["registered"], true);
+    assert_eq!(value["quickComposeShortcut"]["status"], "registered");
     assert!(value["quickComposeShortcut"]["error"].is_null());
 }
 

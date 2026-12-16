@@ -15,6 +15,8 @@ pub const QUICK_COMPOSE_SHORTCUT_LABEL: &str = "Ctrl+Shift+Space";
 pub struct QuickComposeShortcutStatus {
     pub shortcut: String,
     pub registered: bool,
+    /// Stable UI state: registered | conflict | unavailable | disabled.
+    pub status: String,
     pub error: Option<String>,
 }
 
@@ -33,18 +35,21 @@ impl QuickComposeShortcutStatus {
             Ok(()) => Self {
                 shortcut,
                 registered: true,
+                status: "registered".to_string(),
                 error: None,
             },
             Err(error) => {
                 let detail = error.to_string().trim().to_string();
+                let message = if detail.is_empty() {
+                    "Global shortcut registration failed".to_string()
+                } else {
+                    detail
+                };
                 Self {
                     shortcut,
                     registered: false,
-                    error: Some(if detail.is_empty() {
-                        "Global shortcut registration failed".to_string()
-                    } else {
-                        detail
-                    }),
+                    status: classify_shortcut_error(&message),
+                    error: Some(message),
                 }
             }
         }
@@ -59,8 +64,22 @@ impl QuickComposeShortcutStatus {
         Self {
             shortcut,
             registered: false,
+            status: "disabled".to_string(),
             error: None,
         }
+    }
+}
+
+fn classify_shortcut_error(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("already registered")
+        || lower.contains("conflict")
+        || lower.contains("in use")
+        || lower.contains("occupied")
+    {
+        "conflict".to_string()
+    } else {
+        "unavailable".to_string()
     }
 }
 
@@ -215,6 +234,7 @@ mod tests {
         let json = serde_json::to_value(&status).expect("shortcut status must serialize");
         assert_eq!(json["shortcut"], "Ctrl+Shift+Space");
         assert_eq!(json["registered"], true);
+        assert_eq!(json["status"], "registered");
         assert!(json["error"].is_null());
     }
 
@@ -225,6 +245,7 @@ mod tests {
         ));
         assert_eq!(conflict.shortcut, "Ctrl+Shift+Space");
         assert!(!conflict.registered);
+        assert_eq!(conflict.status, "conflict");
         assert_eq!(
             conflict.error.as_deref(),
             Some("HotKey already registered by IME")
@@ -232,6 +253,7 @@ mod tests {
 
         let empty = QuickComposeShortcutStatus::from_registration_result(Err("   "));
         assert!(!empty.registered);
+        assert_eq!(empty.status, "unavailable");
         assert_eq!(
             empty.error.as_deref(),
             Some("Global shortcut registration failed")
