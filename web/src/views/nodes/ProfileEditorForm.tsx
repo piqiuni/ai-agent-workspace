@@ -6,6 +6,7 @@ import type {
 } from '../../lib/api';
 import {
   PROFILE_CODEX_SSH_TRANSPORTS,
+  PROFILE_MODES,
   PROFILE_PERMISSIONS,
   shortDigest,
   type ProfileConflictState,
@@ -170,6 +171,23 @@ export function ProfileEditorForm({
             />
           </label>
           <label className="wp11-field">
+            <span className="wp11-field__label">{t('wp11.profiles.fieldDefaultMode')}</span>
+            <select
+              value={draft.defaultMode}
+              onChange={(e) =>
+                onChangeDraft((p) => ({
+                  ...p,
+                  defaultMode: e.target.value as '' | (typeof PROFILE_MODES)[number],
+                }))
+              }
+            >
+              <option value="">{t('wp11.profiles.fieldPermissionUnset')}</option>
+              {PROFILE_MODES.map((mode) => (
+                <option key={mode} value={mode}>{mode}</option>
+              ))}
+            </select>
+          </label>
+          <label className="wp11-field">
             <span className="wp11-field__label">{t('wp11.profiles.fieldEndpoint')}</span>
             <input
               type="url"
@@ -222,6 +240,14 @@ export function ProfileEditorForm({
               value={draft.mcpServersText}
               placeholder={t('wp11.profiles.fieldMcpPlaceholder')}
               onChange={(e) => onChangeDraft((p) => ({ ...p, mcpServersText: e.target.value }))}
+            />
+          </label>
+          <label className="wp11-field wp11-field--full">
+            <span className="wp11-field__label">{t('wp11.profiles.fieldSystemPrompt')}</span>
+            <textarea
+              value={draft.systemPrompt}
+              placeholder={t('wp11.profiles.fieldSystemPromptPlaceholder')}
+              onChange={(e) => onChangeDraft((p) => ({ ...p, systemPrompt: e.target.value }))}
             />
           </label>
         </div>

@@ -1743,6 +1743,45 @@ and mutating routes enforce `csrfProtection`.
 - `DELETE /api/profiles/:id/bindings/:hostId`: unbinds the Host without deleting
   the Profile or Host.
 
+### CLI Runtime Profiles and restricted native config (#354/#355)
+
+Runtime application never writes a native CLI file. `POST
+/api/profiles/:id/apply` requires `{ hostId, workspaceId?, confirmed: true }`,
+revalidates Provider enablement/model availability, records `lastAppliedAt`,
+`lastApplyStatus`, `lastApplyDigest` and `lastApplyError` on the Host binding,
+and returns the exact `sessionInput` projection. `POST
+/api/profiles/:id/sync` accepts 1..32 unique Host IDs and returns independent
+`applied | failed` results; one Host failure never changes another Host's
+result. `GET /api/profiles/:id/targets` returns Provider capability descriptors,
+field support and a per-Host diff. Runtime fields are `defaultModel`,
+`reasoningEffort`, `defaultPermission`, `defaultMode` and `systemPrompt` only
+where the Provider descriptor supports them; unsupported fields fail visibly.
+
+Native config adapters are fixed to local/SSH Hosts and fixed files:
+`~/.codex/config.toml` (or Host `codexHome`), `~/.claude/settings.json` (or
+`claudeHome`) and `~/.gemini/antigravity-cli/settings.json`. The browser never
+supplies a path or command. Reads are bounded to 1 MiB; symlink components are
+rejected. All routes set `Cache-Control: no-store`.
+
+- `GET /api/hosts/:id/cli-config/:provider`: capability, sanitized path label,
+  whitelisted scalar fields, unknown-field count, file digest and backups.
+- `POST /api/hosts/:id/cli-config/:provider/preview`: `{ fields }`; parses and
+  applies only declared fields, preserving comments/unknown keys/line endings,
+  and returns the current revision, `nextDigest` and field diff.
+- `POST /api/hosts/:id/cli-config/:provider/apply`: `{ fields, expectedDigest?,
+  confirmed: true }`; mismatch returns `409 config_revision_conflict`. The Host
+  adapter writes a sibling temp file, fsyncs, renames atomically, keeps at most
+  five backups under `.aiaw-config-backups`, re-reads the file and restores the
+  backup as `500 config_write_rollback` if validation fails. It never restarts a
+  running CLI/session; new or resumed sessions read the file next.
+- `GET .../backups` and `POST .../rollback` (`{ backupId, confirmed: true }`)
+  list/restore redacted backup metadata; config bodies never appear in responses
+  or logs.
+- `POST /api/profiles/:id/apply-native` and `POST
+  /api/profiles/:id/sync-native` project only the Runtime Profile fields with a
+  native adapter and return per-Host results; `reference` paths and secrets are
+  never read or written.
+
 ### Zero-knowledge SecretBundle v1 endpoints
 
 SecretBundle v1 (`sb:v1:<uuid-v4>`) encrypts payloads client-side with

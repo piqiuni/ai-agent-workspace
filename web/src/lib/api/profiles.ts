@@ -4,10 +4,17 @@ import type {
   ProfileDeleteResponse,
   ProfileResponse,
   ProfileRevisionConflict,
+  ProfileApplyResponse,
+  ProfileSyncResponse,
+  ProfileTargetsResponse,
   ProfilesListResponse,
   ProfileUnbindResponse,
   ProfileUpdateInput,
   ProfileUpdateResponse,
+  CliNativeApplyResponse,
+  CliNativeBackupsResponse,
+  CliNativeConfigView,
+  CliNativePreviewResponse,
   SecretBundleDetailResponse,
   SecretBundlesFilter,
   SecretBundlesListResponse,
@@ -127,6 +134,102 @@ export const profilesApi = {
     );
   },
 
+  async profileTargets(profileId: string): Promise<ProfileTargetsResponse> {
+    return request<ProfileTargetsResponse>(
+      `/profiles/${encodeURIComponent(profileId)}/targets`,
+    );
+  },
+
+  async applyProfile(
+    profileId: string,
+    hostId: string,
+    workspaceId?: string | null,
+  ): Promise<ProfileApplyResponse> {
+    return request<ProfileApplyResponse>(
+      `/profiles/${encodeURIComponent(profileId)}/apply`,
+      jsonBody({ hostId, workspaceId: workspaceId ?? null, confirmed: true }),
+    );
+  },
+  async syncProfile(profileId: string, hostIds: string[]): Promise<ProfileSyncResponse> {
+    return request<ProfileSyncResponse>(
+      `/profiles/${encodeURIComponent(profileId)}/sync`,
+      jsonBody({ hostIds, confirmed: true }),
+    );
+  },
+  async cliConfig(hostId: string, provider: string): Promise<CliNativeConfigView> {
+    return request<CliNativeConfigView>(
+      `/hosts/${encodeURIComponent(hostId)}/cli-config/${encodeURIComponent(provider)}`,
+    );
+  },
+  async previewCliConfig(
+    hostId: string,
+    provider: string,
+    fields: Record<string, string>,
+  ): Promise<CliNativePreviewResponse> {
+    return request<CliNativePreviewResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/cli-config/${encodeURIComponent(provider)}/preview`,
+      jsonBody({ fields }),
+    );
+  },
+  async applyCliConfig(
+    hostId: string,
+    provider: string,
+    fields: Record<string, string>,
+    expectedDigest?: string,
+  ): Promise<CliNativeApplyResponse> {
+    return request<CliNativeApplyResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/cli-config/${encodeURIComponent(provider)}/apply`,
+      jsonBody({ fields, expectedDigest, confirmed: true }),
+    );
+  },
+  async cliConfigBackups(
+    hostId: string,
+    provider: string,
+  ): Promise<CliNativeBackupsResponse> {
+    return request<CliNativeBackupsResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/cli-config/${encodeURIComponent(provider)}/backups`,
+    );
+  },
+  async rollbackCliConfig(
+    hostId: string,
+    provider: string,
+    backupId: string,
+  ): Promise<CliNativeApplyResponse> {
+    return request<CliNativeApplyResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/cli-config/${encodeURIComponent(provider)}/rollback`,
+      jsonBody({ backupId, confirmed: true }),
+    );
+  },
+  async applyProfileNative(
+    profileId: string,
+    hostId: string,
+    expectedDigest?: string,
+  ): Promise<{
+    profile: ProfileResponse['profile'];
+    binding: unknown;
+    preview: CliNativePreviewResponse;
+    apply: CliNativeApplyResponse;
+  }> {
+    return request(
+      `/profiles/${encodeURIComponent(profileId)}/apply-native`,
+      jsonBody({ hostId, expectedDigest, confirmed: true }),
+    );
+  },
+  async syncProfileNative(
+    profileId: string,
+    hostIds: string[],
+  ): Promise<{
+    profile: ProfileResponse['profile'];
+    results: Array<Record<string, unknown>>;
+    applied: number;
+    skipped: number;
+    failed: number;
+  }> {
+    return request(
+      `/profiles/${encodeURIComponent(profileId)}/sync-native`,
+      jsonBody({ hostIds, confirmed: true }),
+    );
+  },
   async secretBundles(
     filter?: SecretBundlesFilter,
   ): Promise<SecretBundlesListResponse> {
@@ -138,7 +241,6 @@ export const profilesApi = {
       query ? `/secret-bundles?${query}` : '/secret-bundles',
     );
   },
-
   async secretBundle(bundleId: string): Promise<SecretBundleDetailResponse> {
     return request<SecretBundleDetailResponse>(
       `/secret-bundles/${encodeURIComponent(bundleId)}`,

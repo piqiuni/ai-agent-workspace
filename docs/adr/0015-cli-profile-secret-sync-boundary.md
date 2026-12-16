@@ -159,3 +159,13 @@ Profile 身份，Profile 会被机器、SSH target 或重建后的 Host 绑定�
   避免旧 token 在新设备上复活。
 - CLI 配置 schema 版本漂移的策略：保留 unknown 字段、拒绝整份配置，还是提供
   Provider 专用迁移器。
+
+## Increment: Runtime vs native apply (#354/#355)
+
+Saving or applying a Runtime Profile does not write a native CLI file. Runtime
+apply validates Host/Provider capability and returns a session projection;
+native apply is a separate explicit operation against a fixed file under the
+Host CLI home. Native apply preserves comments/unknown keys, uses atomic rename
+and a bounded backup, re-reads the file, and never starts or restarts a CLI.
+Configuration bodies, resolved absolute homes and secrets never enter Profile
+digests, HTTP errors or logs.

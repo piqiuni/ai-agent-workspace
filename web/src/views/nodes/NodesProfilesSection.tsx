@@ -28,6 +28,8 @@ import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/wp11SyncCatalogs';
 import { ProfileEditorForm } from './ProfileEditorForm';
+import { CliNativeConfigPanel } from './CliNativeConfigPanel';
+import { ProfileRuntimeActions } from './ProfileRuntimeActions';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/34-wp11-sync.css');
@@ -72,6 +74,7 @@ export function NodesProfilesSection({
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [bindSelection, setBindSelection] = useState<Record<string, string>>({});
   const [busyProfileId, setBusyProfileId] = useState<string | null>(null);
+  const [nativeProfile, setNativeProfile] = useState<ProfileV1 | null>(null);
 
   const hostNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -328,11 +331,9 @@ export function NodesProfilesSection({
           </button>
         </div>
       </header>
-
       <p className="canvas-note" data-testid="wp11-profiles-intro">
         {t('wp11.profiles.simpleIntro')}
       </p>
-
       <details className="wp11-banner" data-testid="wp11-profiles-tech-details">
         <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
           {t('wp11.profiles.techDetailsSummary')}
@@ -342,10 +343,8 @@ export function NodesProfilesSection({
           <span>{t('wp11.profiles.boundaryNote')}</span>
         </div>
       </details>
-
       {error ? <div className="field-error">{error}</div> : null}
       {notice ? <div className="wp11-banner wp11-banner--ok">{notice}</div> : null}
-
       {formMode !== 'closed' ? (
         <ProfileEditorForm
           mode={formMode}
@@ -358,6 +357,13 @@ export function NodesProfilesSection({
           onSave={() => void handleSave()}
           onReloadRemoteConflict={() => void handleReloadRemoteConflict()}
           onExplicitConflictResubmit={() => void handleExplicitConflictResubmit()}
+        />
+      ) : null}
+      {nativeProfile ? (
+        <CliNativeConfigPanel
+          profile={nativeProfile}
+          hosts={hosts}
+          onClose={() => setNativeProfile(null)}
         />
       ) : null}
 
@@ -398,6 +404,16 @@ export function NodesProfilesSection({
                             {hostNameById.get(binding.hostId) ?? binding.hostId} ·{' '}
                             {t('wp11.profiles.boundAtRev', { rev: binding.boundRevision })}
                           </span>
+                          {binding.lastApplyStatus ? (
+                            <span className="canvas-note">
+                              {t('wp11.profiles.lastApply', {
+                                status: binding.lastApplyStatus,
+                                at: binding.lastAppliedAt
+                                  ? new Date(binding.lastAppliedAt).toLocaleString()
+                                  : t('wp11.profiles.unknownTime'),
+                              })}
+                            </span>
+                          ) : null}
                           <button
                             type="button"
                             className="button button--small button--ghost"
@@ -473,6 +489,14 @@ export function NodesProfilesSection({
                 </div>
 
                 <div className="canvas-row__actions">
+                  <ProfileRuntimeActions
+                    profile={profile}
+                    hosts={hosts}
+                    onApplied={upsertLocalProfile}
+                    onNotice={setNotice}
+                    onError={setError}
+                    onOpenNative={() => setNativeProfile(profile)}
+                  />
                   <button
                     type="button"
                     className="button button--small"

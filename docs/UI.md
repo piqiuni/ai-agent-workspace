@@ -357,3 +357,23 @@ route; it contains no task records and does not establish another navigation
 store. Browser coverage includes 390/900/1440 widths, English/Chinese, both
 themes, return scroll, keyboard activation, offline state, artifact read failure
 and empty-project creation. Native Tauri and real remote hosts are not exercised.
+
+## CLI Runtime Profiles and native config (#354/#355)
+
+The existing cross-device ProfileV1 card is the Runtime Profile entry. The
+editor exposes typed controls for Provider mode and an optional Codex system
+prompt in addition to model, effort, permission, MCP and reference fields.
+Each card can explicitly apply a Profile to a selected Host; the result records
+`last applied/failed/skipped` and time on the Host binding and shows that the
+next new or resumed session will use it. The New Session dialog has a Profile
+selector that updates model, effort and permission while leaving every field
+editable.
+
+The native config action opens a Host-scoped panel. It states the fixed path
+label, capability, file digest, unknown-field count and last five backups.
+Only declared scalar fields are editable; enum fields use selects. Preview
+shows a field-level diff and never writes. Apply and restore are disabled until
+the user checks the explicit confirmation control. A successful apply shows the
+backup ID and digest and states that running sessions are not restarted. Parse,
+path, symlink, timeout, conflict and rollback failures remain visible. The
+panel stacks to one column below 768px and uses no formatted config text area.

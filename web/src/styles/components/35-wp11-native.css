@@ -1,0 +1,55 @@
+.wp11-native {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.wp11-native .wp11-form__head {
+  align-items: center;
+}
+
+.wp11-native .wp11-form__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.wp11-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wp11-confirm input {
+  margin-top: 1px;
+  accent-color: var(--accent);
+}
+
+.wp11-preview,
+.wp11-backups {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 767px) {
+  .wp11-native {
+    padding: 10px 8px;
+  }
+}

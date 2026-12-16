@@ -16,6 +16,7 @@ export * from './types/memory';
 export * from './types/memoryIndex';
 export * from './types/plugins';
 export * from './types/profiles';
+export * from './types/cliProfiles';
 export * from './types/projects';
 export * from './types/providers';
 export * from './types/quickWindow';

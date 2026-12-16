@@ -6,6 +6,7 @@ import type {
   ProfileCreateInput,
   ProfileMcpServer,
   ProfileMcpTransport,
+  ProfileMode,
   ProfilePermission,
   ProfileRevisionConflict,
   ProfileSecretRef,
@@ -31,6 +32,13 @@ export const PROFILE_CODEX_SSH_TRANSPORTS: readonly ProfileCodexSshTransport[] =
   'managed-websocket',
 ];
 
+export const PROFILE_MODES: readonly ProfileMode[] = [
+  'default',
+  'plan',
+  'accept-edits',
+  'auto',
+];
+
 const MCP_TRANSPORTS = new Set<ProfileMcpTransport>([
   'stdio',
   'http',
@@ -52,6 +60,7 @@ export interface ProfileFormDraft {
   providerId: ProviderId;
   displayName: string;
   defaultModel: string;
+  defaultMode: '' | ProfileMode;
   reasoningEffort: string;
   endpointBaseUrl: string;
   defaultPermission: '' | ProfilePermission;
@@ -61,6 +70,7 @@ export interface ProfileFormDraft {
   secretRefsText: string;
   hostAliasesText: string;
   workspacePathsText: string;
+  systemPrompt: string;
 }
 
 export interface ProfileDraftDiffRow {
@@ -91,6 +101,7 @@ export function emptyProfileDraft(providerId: ProviderId = 'codex'): ProfileForm
     providerId,
     displayName: '',
     defaultModel: '',
+    defaultMode: '',
     reasoningEffort: '',
     endpointBaseUrl: '',
     defaultPermission: '',
@@ -100,6 +111,7 @@ export function emptyProfileDraft(providerId: ProviderId = 'codex'): ProfileForm
     secretRefsText: '',
     hostAliasesText: '',
     workspacePathsText: '',
+    systemPrompt: '',
   };
 }
 
@@ -120,6 +132,7 @@ export function draftFromProfile(profile: ProfileV1): ProfileFormDraft {
     providerId: profile.providerId,
     displayName: profile.displayName,
     defaultModel: profile.syncable.defaultModel ?? '',
+    defaultMode: profile.syncable.defaultMode ?? '',
     reasoningEffort: profile.syncable.reasoningEffort ?? '',
     endpointBaseUrl: profile.syncable.endpointBaseUrl ?? '',
     defaultPermission: profile.syncable.defaultPermission ?? '',
@@ -129,6 +142,7 @@ export function draftFromProfile(profile: ProfileV1): ProfileFormDraft {
     secretRefsText: formatSecretRefsText(profile.reference.secretRefs),
     hostAliasesText: (profile.reference.hostAliases ?? []).join('\n'),
     workspacePathsText: (profile.reference.workspacePaths ?? []).join('\n'),
+    systemPrompt: profile.syncable.systemPrompt ?? '',
   };
 }
 
@@ -162,10 +176,12 @@ export function buildProfilePayloadFromDraft(
 
   const syncable: NonNullable<ProfileCreateInput['syncable']> = {};
   if (draft.defaultModel.trim()) syncable.defaultModel = draft.defaultModel.trim();
+  if (draft.defaultMode) syncable.defaultMode = draft.defaultMode;
   if (draft.reasoningEffort.trim()) syncable.reasoningEffort = draft.reasoningEffort.trim();
   if (draft.endpointBaseUrl.trim()) syncable.endpointBaseUrl = draft.endpointBaseUrl.trim();
   if (draft.defaultPermission) syncable.defaultPermission = draft.defaultPermission;
   if (draft.codexSshTransport) syncable.codexSshTransport = draft.codexSshTransport;
+  if (draft.systemPrompt.trim()) syncable.systemPrompt = draft.systemPrompt.trim();
 
   const mcpLines = splitNonEmptyLines(draft.mcpServersText);
   if (mcpLines.length > 0) {
@@ -240,7 +256,9 @@ export function computeProfileDraftDiff(
     ['displayName', remote.displayName, localDraft.displayName],
     ['providerId', remote.providerId, localDraft.providerId],
     ['syncable.defaultModel', remote.defaultModel, localDraft.defaultModel],
+    ['syncable.defaultMode', remote.defaultMode, localDraft.defaultMode],
     ['syncable.reasoningEffort', remote.reasoningEffort, localDraft.reasoningEffort],
+    ['syncable.systemPrompt', remote.systemPrompt, localDraft.systemPrompt],
     ['syncable.endpointBaseUrl', remote.endpointBaseUrl, localDraft.endpointBaseUrl],
     ['syncable.defaultPermission', remote.defaultPermission, localDraft.defaultPermission],
     ['syncable.codexSshTransport', remote.codexSshTransport, localDraft.codexSshTransport],

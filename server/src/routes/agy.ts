@@ -52,6 +52,7 @@ import {
 import { recordSpeedEvent } from "../usage/speedTracker.js";
 import { notifySessionUsageChanged } from "../usage/sync.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
+import { sessionRuntimeDefaults } from "../sessionRuntimeDefaults.js";
 
 export const agyRouter = express.Router();
 
@@ -545,24 +546,32 @@ agyRouter.post(
       if (!hostSupportsAgy(context.host)) {
         if (context.host.config.kind === "local") {
           const body = (req.body ?? {}) as Record<string, unknown>;
+          const defaults = sessionRuntimeDefaults(
+            context.userId,
+            context.host.id,
+            `agy:${cid}`,
+          );
           const result = await sendLocalAgyResumeMessage({
             userId: context.userId,
             host: context.host,
             conversationId: cid,
             text,
-            model: typeof body.model === "string" ? body.model : null,
+            model:
+              typeof body.model === "string"
+                ? body.model
+                : defaults?.model ?? null,
             effort:
               typeof body.effort === "string"
                 ? body.effort
                 : typeof body.reasoningEffort === "string"
                   ? body.reasoningEffort
-                  : null,
+                  : defaults?.effort ?? null,
             mode:
               typeof body.mode === "string"
                 ? body.mode
                 : typeof body.permissionMode === "string"
                   ? body.permissionMode
-                  : null,
+                  : defaults?.mode ?? null,
           });
           res.json(result);
           return;

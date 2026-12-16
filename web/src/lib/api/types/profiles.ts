@@ -12,6 +12,7 @@ export type ProfileFieldClassification =
 
 export type ProfilePermission = 'readonly' | 'workspace' | 'full';
 export type ProfileCodexSshTransport = 'proxy' | 'managed-websocket';
+export type ProfileMode = 'default' | 'plan' | 'accept-edits' | 'auto';
 export type ProfileSecretRefKind = 'keychain' | 'env' | 'file';
 export type ProfileMcpTransport =
   | 'stdio'
@@ -37,11 +38,13 @@ export interface ProfileMcpServer {
 
 export interface ProfileSyncableFields {
   defaultModel?: string;
+  defaultMode?: ProfileMode;
   reasoningEffort?: string;
   endpointBaseUrl?: string;
   defaultPermission?: ProfilePermission;
   mcpServers?: ProfileMcpServer[];
   codexSshTransport?: ProfileCodexSshTransport;
+  systemPrompt?: string;
 }
 
 export interface ProfileSecretRef {
@@ -72,6 +75,10 @@ export interface ProfileHostBinding {
   profileId: string;
   boundRevision: number;
   boundAt: number;
+  lastAppliedAt?: number | null;
+  lastApplyStatus?: 'applied' | 'failed' | 'skipped' | null;
+  lastApplyDigest?: string | null;
+  lastApplyError?: string | null;
 }
 
 export interface ProfileV1 {
