@@ -1,0 +1,132 @@
+/* Read-only Workspace directory preview. Metadata only: no file content,
+   no session/terminal authority, and no writing surface. */
+.workspace-directory-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  margin: 3px 6px 5px 26px;
+  padding: 7px 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.workspace-directory-preview__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-directory-preview__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-directory-preview__note,
+.workspace-directory-preview__loading,
+.workspace-directory-preview__summary,
+.workspace-directory-preview__empty,
+.workspace-directory-preview__more {
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.workspace-directory-preview__loading,
+.workspace-directory-preview__error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-directory-preview__error {
+  color: var(--danger);
+}
+
+.workspace-directory-preview__warning {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+
+.workspace-directory-preview__warning > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-directory-preview__entries {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-directory-preview__entries li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 22px;
+  padding: 2px 4px;
+  border-radius: calc(var(--radius-sm) - 1px);
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+
+.workspace-directory-preview__entries li:hover {
+  background: var(--surface-hover);
+}
+
+.workspace-directory-preview__entries svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.workspace-directory-preview__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-directory-preview__kind {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.workspace-directory-preview .button {
+  flex: none;
+}
+
+@media (max-width: 820px) {
+  .workspace-directory-preview {
+    margin-left: 8px;
+  }
+}

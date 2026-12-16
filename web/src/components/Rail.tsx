@@ -42,6 +42,11 @@ import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { useRailReveal } from './rail/useRailReveal';
 import { EmptyState, IconButton, StatusDot } from './ui';
 import { useT } from '../i18n/store';
+import {
+  WORKSPACE_WARNING_PREFS_EVENT,
+  loadIgnoredWorkspaceWarnings,
+  setWorkspaceWarningIgnored,
+} from '../lib/workspaceWarningPrefs';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/32-paseo-nav.css');
@@ -263,7 +268,18 @@ export function Rail({
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
     () => new Set<string>(),
   );
+  const [ignoredWorkspaceWarnings, setIgnoredWorkspaceWarnings] = useState<
+    Set<string>
+  >(() => loadIgnoredWorkspaceWarnings());
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () =>
+      setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
+    window.addEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
+    return () => window.removeEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
+  }, []);
 
   const lastAutoExpandedRef = useRef<string | null>(selectedWorkspaceKey);
   useEffect(() => {
@@ -433,7 +449,8 @@ export function Rail({
 
   const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
     if (node.workspaceKey === selectedWorkspaceKey) {
-      toggleWorkspace(node.workspaceKey);
+      ensureWorkspaceExpanded(node.workspaceKey);
+      onSelectWorkspace?.(node);
       return;
     }
     ensureWorkspaceExpanded(node.workspaceKey);
@@ -713,6 +730,7 @@ export function Rail({
             collapsedHosts={collapsedHosts}
             expandedUnmanaged={expandedUnmanaged}
             expandedWorkspaces={expandedWorkspaces}
+            ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
             onToggleHost={(hostId) => {
               const next = toggled(collapsedHosts, hostId);
               setCollapsedHosts(next);
@@ -728,6 +746,10 @@ export function Rail({
             onAddWorkspace={() => openImport()}
             onNewSessionForWorkspace={handleNewSessionForWorkspace}
             onManageWorkspace={onManageWorkspace}
+            onToggleWorkspaceWarning={(node, ignored) => {
+              setWorkspaceWarningIgnored(node.hostId, node.workspaceId, ignored);
+              setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
+            }}
           />
         )}
 

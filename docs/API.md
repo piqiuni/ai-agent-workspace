@@ -711,6 +711,7 @@ Project.
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
 | DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
+| GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
 `cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
 must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
@@ -758,6 +759,17 @@ cross-machine access by itself.
 
 This route only records authorization evidence. It does not by itself grant
 media reads, session execution, file writes, or cross-machine `@` authority.
+
+`GET /api/workspaces/:id/preview` is a separate metadata-only diagnostic for
+an unverified Workspace. It accepts no path input: the server uses the
+Workspace's immutable `hostId` and registered `cwd` to ask a local or SSH Host
+for at most 80 top-level directory entries. The response is explicitly
+`readOnly: true`, `pathAuthority: "preview_only"` and
+`writeAuthority: "none"`, and contains names, kinds, sizes and mtimes only --
+never file contents. It cannot create a session, terminal, media authorization
+or write, and it never upgrades `PathMapping.state`. Missing paths, disabled
+Hosts, unsupported Host kinds and timeouts return stable error codes instead of
+a fabricated empty directory.
 
 ```ts
 type Workspace = {

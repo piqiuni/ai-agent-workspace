@@ -7,6 +7,7 @@ import type {
   ProjectImportWorkspaceInput,
   Workspace,
   WorkspaceInput,
+  WorkspaceReadOnlyPreview,
 } from './types';
 import { request, jsonBody } from './core';
 
@@ -23,6 +24,12 @@ export const projectsApi = {
 
   async workspaces(): Promise<{ workspaces: Workspace[] }> {
     return request<{ workspaces: Workspace[] }>('/workspaces');
+  },
+
+  async previewWorkspace(id: string): Promise<{ preview: WorkspaceReadOnlyPreview }> {
+    return request<{ preview: WorkspaceReadOnlyPreview }>(
+      `/workspaces/${encodeURIComponent(id)}/preview`,
+    );
   },
 
   async createProject(name: string): Promise<{ project: Project }> {

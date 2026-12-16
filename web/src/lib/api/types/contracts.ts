@@ -14,6 +14,11 @@ export type {
 } from '../../../../../server/src/providers/acp.js';
 export type { Workspace, WorkspaceKind } from '../../../../../server/src/contracts.js';
 export type {
+  WorkspacePreviewEntry,
+  WorkspacePreviewSummary,
+  WorkspaceReadOnlyPreview,
+} from '../../../../../server/src/workspacePreview.js';
+export type {
   ProjectImportConflict,
   ProjectImportResult,
   ProjectImportWorkspaceInput,

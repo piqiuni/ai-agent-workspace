@@ -144,8 +144,21 @@ State rules:
   behavior changed by the UI-only slice. An `unknown` state is neutral, never a
   spinner.
 - Unread dots are client-side `localStorage`, cleared when a session is opened.
-- A dropped SSE connection shows a reconnect chip and retries with
-  `Last-Event-ID`; it must not blank the transcript.
+- A dropped session SSE connection shows a bounded retry chip with the latest
+  failure reason, retry count, manual Retry now and Cancel actions. Session
+  streams stop after four automatic attempts and settle into a retryable error;
+  observer/speed streams keep their lifetime reconnect behavior. A successful
+  `live` transition clears the old retry text, and `Last-Event-ID` resumes the
+  transcript without blanking it.
+- Workspace expansion state is keyed by the immutable
+  `hostId::normalizedCwd` identity. Auto-expansion happens only when the active
+  selection transitions, so a manual collapse stays collapsed. Unverified
+  Workspaces show a bounded, metadata-only directory preview inside the
+  expanded rail node; the preview is not path verification and never enables
+  sessions, terminals, media reads or writes.
+- The unverified path warning can be hidden per Host + Workspace identity in
+  Settings, and restored from the same card. Ignoring the warning does not
+  change `PathMapping.state`; every write entry point remains disabled.
 - Empty states are one start panel in the main pane, not a session list. It
   carries a scope line (`Projects` · the scoped Host, or `No active host`), one
   heading, one explanatory line and exactly one accent CTA: `Set up this

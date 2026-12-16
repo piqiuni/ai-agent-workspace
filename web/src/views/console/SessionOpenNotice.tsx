@@ -62,8 +62,11 @@ export function SessionOpenNotice({
             </p>
           </>
         )}
+        {pending && progress.phase === 'retrying' && progress.detail ? (
+          <p className="workbench-start__detail">{progress.detail}</p>
+        ) : null}
         <div className="session-open-state__actions">
-          {failed && onRetry ? (
+          {(failed || progress.phase === 'retrying') && onRetry ? (
             <button
               type="button"
               className="button button--small button--accent"
