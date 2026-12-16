@@ -362,7 +362,8 @@ async function runProfileSuite(browserInstance, url, storageState, hostId, sessi
     page.on("pageerror", (error) => errors.push(error.message));
 
     await attachFixtureRoutes(page, hostId, session, turns);
-    await page.goto(url, { waitUntil: "networkidle" });
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.locator(".activity-shell").waitFor();
 
     // Gate 1b & 7: Head metadata & safe-area CSS rules
     const headMeta = await page.evaluate(() => ({
