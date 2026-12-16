@@ -923,6 +923,8 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/codex/observer` | optional `threadId` | SSE `observer-descriptor` / `codex-observed`; read-only, no replay |
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus, inventory }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
+| GET | `/api/hosts/:id/sessions/:sid/user-input` | - | `{ schemaVersion: 1, requests: [UserInputRequest], connected, hostStatus }` |
+| POST | `/api/hosts/:id/sessions/:sid/user-input/:requestId` | `{ decision: "submit" \| "cancel", answers? }` | `{ ok, requestId, decision }` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
 | POST | `/api/hosts/:id/sessions/:sid/exec` | `{ command, workspaceId?, cwd? }` | `{ ok, exitCode, stdout, stderr, cwd, durationMs }` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | `{ text, attachments?, mode?, model?, effort?, permission?, context?: { citationSnapshotIds } }` | `{ ok, mode, turnId?, queued? }` |
@@ -983,6 +985,32 @@ ID. `handoffReady` is true only when no blocker exists.
 The diagnose route never begins a handoff, switches or transfers input
 control, resumes a thread, answers an approval/elicitation, or starts a turn.
 It is observation only and sets `Cache-Control: no-store`.
+
+### Agent user-input and elicitation
+
+`GET /api/hosts/:id/sessions/:sid/user-input` projects the pending Codex
+`item/tool/requestUserInput` and `mcpServer/elicitation/request` requests bound
+to exactly that thread. The versioned `UserInputRequest` projection contains
+`requestId`, `hostId`, `sessionId`, `providerId`, `sourceMethod`, one of
+`confirm | select | multiselect | text | form`, bounded plain-text
+`fields`, `expiresAt`, and an explicit `supported` flag. Unknown schemas and
+external-URL elicitations are returned with `supported: false` and no fields;
+the UI never opens the URL or guesses a response.
+
+`POST /api/hosts/:id/sessions/:sid/user-input/:requestId` accepts only
+`decision: submit | cancel` plus answers keyed by the projected field IDs.
+The route re-reads the pending request, verifies that its `threadId` matches
+the session URL, validates option IDs and text bounds, and writes one response
+to the original transport. A second write returns `404 stale`. Codex
+`requestUserInput` answers are returned as
+`{ answers: { [questionId]: { answers: [string] } } }`; MCP elicitation
+answers use `{ action: "accept", content: { ... }, _meta: null }` or
+`{ action: "cancel", content: null, _meta: null }`. Codex user-input requests
+cannot be canceled without an answer and return `409 unsupported_cancel`.
+
+The response never goes through the generic approval endpoint, never accepts a
+browser-selected transport or provider, and is not replayed after an
+`operation_outcome_unknown`.
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`

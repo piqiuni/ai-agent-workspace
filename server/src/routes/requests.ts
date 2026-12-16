@@ -9,6 +9,13 @@ import {
 import { assertStructuredApprovalOwner, InputWriteError } from "../codexInput.js";
 import { buildRequestInventory } from "../requestInventory.js";
 import {
+  nativeUserInputResult,
+  projectUserInputRequest,
+  projectUserInputRequests,
+  UserInputError,
+  validateUserInputResponse,
+} from "../userInputRequests.js";
+import {
   acpPermissionFor,
   AcpProviderError,
   pendingAcpPermissionsFor,
@@ -56,6 +63,109 @@ requestsRouter.get("/:id/requests", requireUser, (req: Request, res: Response) =
     inventory: buildRequestInventory(requests),
   });
 });
+
+requestsRouter.get(
+  "/:id/sessions/:sid/user-input",
+  requireUser,
+  (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const host = getHost(user.id, String(req.params.id));
+    if (!host) {
+      res.status(404).json({ error: "host not found", code: "not_found" });
+      return;
+    }
+    const sessionId = String(req.params.sid);
+    const snapshot = pendingRequestsSnapshotFor(user.id, host.id);
+    if (!snapshot.connected || snapshot.hostStatus !== "online") {
+      res.status(503).json({
+        error: "Host is not connected; user-input status is unknown",
+        code: "host_offline",
+        connected: snapshot.connected,
+        hostStatus: snapshot.hostStatus,
+      });
+      return;
+    }
+    const requests = snapshot.requests.filter(
+      (request) => request.params.threadId === sessionId,
+    );
+    res.setHeader("Cache-Control", "no-store").json({
+      schemaVersion: 1,
+      requests: projectUserInputRequests(requests, sessionId),
+      connected: true,
+      hostStatus: "online",
+    });
+  },
+);
+
+requestsRouter.post(
+  "/:id/sessions/:sid/user-input/:requestId",
+  requireUser,
+  (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const host = getHost(user.id, String(req.params.id));
+    if (!host) {
+      res.status(404).json({ error: "host not found", code: "not_found" });
+      return;
+    }
+    const sessionId = String(req.params.sid);
+    const requestId = String(req.params.requestId);
+    const pending = pendingRequestsFor(user.id, host.id).find(
+      (entry) => entry.id === requestId,
+    );
+    if (!pending) {
+      res.status(404).json({ error: "This request is no longer pending", code: "stale" });
+      return;
+    }
+    if (pending.params.threadId !== sessionId) {
+      res.status(409).json({
+        error: "This request belongs to another session",
+        code: "session_mismatch",
+      });
+      return;
+    }
+    const projected = projectUserInputRequest(pending, sessionId);
+    if (!projected) {
+      res.status(400).json({
+        error: "This request does not accept user input",
+        code: "unsupported_request",
+      });
+      return;
+    }
+    try {
+      const response = validateUserInputResponse(projected, req.body);
+      const native = nativeUserInputResult(projected, response);
+      const outcome = respondToRequest(
+        user.id,
+        host.id,
+        requestId,
+        native,
+        sessionId,
+      );
+      if (outcome === "stale") {
+        res.status(404).json({
+          error: "This request is no longer pending",
+          code: "stale",
+        });
+        return;
+      }
+      if (outcome === "outcome_unknown") {
+        res.status(409).json({
+          error:
+            "The response was dispatched but its Provider outcome is unknown; it will not be replayed",
+          code: "operation_outcome_unknown",
+        });
+        return;
+      }
+      res.json({ ok: true, requestId, decision: response.decision });
+    } catch (error) {
+      if (error instanceof UserInputError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      throw error;
+    }
+  },
+);
 
 requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;

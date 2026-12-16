@@ -19,6 +19,7 @@ import type {
 } from '../lib/api';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow } from './TranscriptItem';
+import { UserInputRequestPanel } from './UserInputRequestPanel';
 import { TurnSection } from './transcript/TurnSection';
 import { UnifiedHandoffSegments } from './UnifiedHandoffSegments';
 import {
@@ -538,6 +539,7 @@ export const Transcript = memo(function Transcript({
               onDecision={(decision) => onApprovalDecision(approval, decision)}
             />
           ))}
+          <UserInputRequestPanel hostId={hostId} sessionId={sessionId} />
           <OptimisticSendSection
             hostId={hostId}
             sessionId={sessionId}

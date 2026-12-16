@@ -30,6 +30,22 @@
 
 ## 最近进度
 
+- 2026-12-17 Issue #352 统一 Agent 用户输入通道（Refs #352）：
+  - 新增版本化 `UserInputRequest` / `UserInputResponse` 投影，覆盖 Codex
+    `item/tool/requestUserInput` 与 MCP elicitation form；字段限定为确认、
+    单选、多选、文本和多字段表单，未知 schema、嵌套对象与外部 URL 明确
+    fail closed，不猜测、不打开 URL、不写日志。
+  - 新增 session 绑定的查询/提交路由；Hub 重新校验 pending request 的
+    `threadId`、选项 ID、文本/数字边界与过期状态，只写回原 transport，
+    重复提交返回 `404 stale`，Codex 无答案取消返回
+    `409 unsupported_cancel`。
+  - Transcript 末尾增加紧凑用户输入面板；审批收件箱中的 user-input 仍为
+    只读导航行。ACP permission 提供具名 options 时，审批卡会显示这些名
+    称，但仍映射现有 allow/deny 语义，不绕过审批 owner。
+  - 验证：新增 server contract tests 与 390px 双语浏览器交互测试，
+    `typecheck`、`check:lines`、`check:i18n` 通过；真实 Codex/MCP provider
+    turn-resume 仍待低频真机 smoke。
+
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY
     模式；草稿按账号隔离持久化，Provider/Host 切换会重新计算可用 fallback。
