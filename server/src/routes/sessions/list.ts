@@ -47,6 +47,7 @@ import type { ProviderId } from "../../contracts.js";
 import { getProfile } from "../../profileStore.js";
 import { applyRuntimeProfile, RuntimeProfileError } from "../../cliRuntimeConfigs.js";
 import { rememberSessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
+import { invalidateSessionIndexSnapshots } from "../conversations.js";
 
 export const sessionListRouter = express.Router();
 
@@ -104,8 +105,14 @@ sessionListRouter.get("/:id/sessions", requireUser, async (req: Request, res: Re
               else if (/error|fail/i.test(status)) session.status = "error";
               else if (/wait|pending/i.test(status)) session.status = "waiting";
               session.lastTurnStatus = status || null;
-              const completedAt = Number(newest.completedAt ?? 0);
-              if (!session.updatedAt && completedAt) session.updatedAt = completedAt;
+              const activityAt = Math.max(
+                normalizeEpochMs(newest.completedAt),
+                normalizeEpochMs(newest.startedAt),
+                normalizeEpochMs(newest.updatedAt),
+              );
+              if (activityAt > 0) {
+                session.updatedAt = Math.max(session.updatedAt ?? 0, activityAt);
+              }
             }),
           );
         }
@@ -129,6 +136,12 @@ sessionListRouter.get("/:id/sessions", requireUser, async (req: Request, res: Re
     res.status(502).json({ error: (error as Error).message });
   }
 });
+
+function normalizeEpochMs(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return parsed < 1e11 ? Math.round(parsed * 1000) : parsed;
+}
 
 sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
@@ -307,6 +320,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
           systemPrompt: runtimeProfile.sessionInput.systemPrompt,
         });
       }
+      invalidateSessionIndexSnapshots(context.userId);
       res.status(201).json({
         provider,
         sessionId: created.sessionId,
@@ -359,6 +373,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
           code: "upstream_failed",
         });
       }
+      invalidateSessionIndexSnapshots(context.userId);
       return;
     }
     if (!hostSupportsAgy(context.host)) {
@@ -389,6 +404,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     } catch (error) {
       res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
     }
+    invalidateSessionIndexSnapshots(context.userId);
     return;
   }
 
@@ -467,6 +483,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
         systemPrompt: runtimeProfile.sessionInput.systemPrompt,
       });
     }
+    invalidateSessionIndexSnapshots(context.userId);
     res.status(201).json({ provider, sessionId, session });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });

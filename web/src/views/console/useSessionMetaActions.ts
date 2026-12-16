@@ -23,6 +23,7 @@ import type {
 } from '../../components/SessionMetaDialogs';
 import type { ConsoleDialogsController } from './useConsoleDialogs';
 import { messageOf, sessionKey } from './sessionEvents';
+import { invalidateSessionIndexCache } from '../../lib/sessionIndexCache';
 import { useT } from '../../i18n/store';
 
 function sessionStateIdentity(
@@ -268,6 +269,7 @@ export function useSessionMetaActions({
           customTitle,
         })
         .then((result) => {
+          invalidateSessionIndexCache();
           const serverTitle = (result as { title?: string | null }).title ?? null;
           patchLocalSessionMeta(hostId, target.id, (entry) =>
             applySessionRenameResult(
@@ -309,6 +311,7 @@ export function useSessionMetaActions({
           ...(readThroughAt !== undefined ? { readThroughAt } : {}),
         })
         .then((result) => {
+          invalidateSessionIndexCache();
           patchLocalSessionMeta(hostId, target.id, (entry) => ({
             ...entry,
             markedUnread: result.markedUnread,
@@ -345,6 +348,7 @@ export function useSessionMetaActions({
           tags,
         })
         .then((result) => {
+          invalidateSessionIndexCache();
           patchLocalSessionMeta(hostId, target.id, (entry) => ({
             ...entry,
             tags: result.tags,
@@ -383,6 +387,7 @@ export function useSessionMetaActions({
     async (hostId: string, target: SessionSummary, archived: boolean) => {
       const ok = await toggleSessionArchive(hostId, target, archived);
       if (ok === false) return;
+      invalidateSessionIndexCache();
       showToast(
         archived
           ? t('console.sessionMeta.archivedToast')

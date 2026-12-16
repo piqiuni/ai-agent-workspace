@@ -16,6 +16,11 @@ import {
   mergePartialSessionIndex,
   type SessionIndexWarning,
 } from '../../lib/sessionIndexWarnings';
+import {
+  readSessionIndexCache,
+  writeSessionIndexCache,
+} from '../../lib/sessionIndexCache';
+import { recordSessionNavigation } from '../../lib/sessionNavigationPerf';
 
 export interface SessionIndexFilters {
   hostFilter: string;
@@ -35,6 +40,7 @@ interface SessionIndexRequest {
   projectFilter: string;
   onSessionsMerged?: (sessions: Map<string, SessionSummary[]>) => void;
   onWorkspacesLoaded?: (workspaces: Workspace[]) => void;
+  userId?: string;
 }
 
 /**
@@ -51,6 +57,7 @@ export function useSessionIndex({
   onSessionsMerged,
   onWorkspacesLoaded,
   hosts,
+  userId = '',
 }: SessionIndexRequest & { hosts: readonly Host[] }) {
   const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
   /**
@@ -69,6 +76,9 @@ export function useSessionIndex({
   const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
   const [indexFilterKey, setIndexFilterKey] = useState('');
   const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
+  const [sessionsSnapshotAt, setSessionsSnapshotAt] = useState<number | null>(null);
+  const [sessionsStale, setSessionsStale] = useState(false);
+  const [sessionsRefreshing, setSessionsRefreshing] = useState(false);
 
   const retrySessions = () => setSessionsReloadKey((key) => key + 1);
 
@@ -95,7 +105,12 @@ export function useSessionIndex({
   // The fast list paints the rail immediately. Statuses for the visible head of
   // each host are enriched right after, so a spinner or red dot appears as soon
   // as the agent answers instead of delaying the whole list.
-  const refreshLiveStatus = async (hostIds: string[]) => {
+  const refreshLiveStatus = async (
+    hostIds: string[],
+    snapshotUserId: string,
+    snapshotFilterKey: string,
+    knownSnapshot: ReadonlyMap<string, SessionSummary[]>,
+  ) => {
     const updates = await Promise.all(
       hostIds.map(async (hostId) => {
         try {
@@ -106,29 +121,40 @@ export function useSessionIndex({
         }
       }),
     );
-    setSessionsByHost((current) => {
-      const next = new Map(current);
-      for (const update of updates) {
-        const list = next.get(update.hostId);
-        if (!list || update.sessions.length === 0) continue;
-        const liveById = new Map(update.sessions.map((entry) => [entry.id, entry]));
-        next.set(
-          update.hostId,
-          list.map((entry) => {
-            if (entry.provider && entry.provider !== 'codex') return entry;
-            const live = liveById.get(entry.id);
-            if (!live) return entry;
-            return {
-              ...entry,
-              status: live.status,
-              lastTurnStatus: live.lastTurnStatus ?? null,
-              updatedAt: live.updatedAt ?? entry.updatedAt,
-            };
-          }),
-        );
-      }
-      return next;
-    });
+    const nextSnapshot = new Map(sessionsByHost);
+    for (const update of updates) {
+      const list = nextSnapshot.get(update.hostId);
+      if (!list || update.sessions.length === 0) continue;
+      const liveById = new Map(update.sessions.map((entry) => [entry.id, entry]));
+      nextSnapshot.set(
+        update.hostId,
+        list.map((entry) => {
+          if (entry.provider && entry.provider !== 'codex') return entry;
+          const live = liveById.get(entry.id);
+          if (!live) return entry;
+          return {
+            ...entry,
+            status: live.status,
+            lastTurnStatus: live.lastTurnStatus ?? null,
+            updatedAt:
+              Math.max(
+                normalizeTimestamp(entry.updatedAt) ?? 0,
+                normalizeTimestamp(live.updatedAt) ?? 0,
+              ) || entry.updatedAt,
+          };
+        }),
+      );
+    }
+    setSessionsByHost(nextSnapshot);
+    writeSessionIndexCache(
+      snapshotUserId,
+      snapshotFilterKey,
+      {
+        sessionsByHost: nextSnapshot,
+        knownSessionsByHost: knownSnapshot,
+        warnings: indexWarnings,
+      },
+    );
   };
 
   useEffect(() => {
@@ -161,10 +187,46 @@ export function useSessionIndex({
     };
     const filterKey = sessionIndexFilterKey(filters);
     const retainPrevious = indexFilterKey !== '' && indexFilterKey === filterKey;
-    setSessionsLoading(true);
+    const cached = readSessionIndexCache(userId, filterKey);
+    const effectStartedAt = performance.now();
+    if (cached) {
+      setSessionsLoadError('');
+      setIndexFilterKey(filterKey);
+      setSessionsByHost(cached.sessionsByHost);
+      setKnownSessionsByHost(cached.knownSessionsByHost);
+      setIndexWarnings(cached.warnings);
+      setSessionsSnapshotAt(cached.fetchedAt);
+      setSessionsStale(cached.stale);
+      setSessionsLoaded(true);
+      onSessionsMerged?.(cached.sessionsByHost);
+      recordSessionNavigation(
+        cached.stale ? 'stale' : 'hot',
+        performance.now() - effectStartedAt,
+      );
+    }
+    const canReuseFreshSnapshot =
+      cached !== null && !cached.stale && sessionsReloadKey === 0;
+    setSessionsLoading(!cached);
+    setSessionsRefreshing(Boolean(cached) && !canReuseFreshSnapshot);
+    if (canReuseFreshSnapshot) {
+      // Paint the cached tree first. Only the bounded live-status head refresh
+      // runs in the background, never the whole Host/Provider discovery pass.
+      if (!search) {
+        void refreshLiveStatus(
+          activeHosts.map((host) => host.id),
+          userId,
+          filterKey,
+          cached.knownSessionsByHost,
+        );
+      }
+      return;
+    }
     const timer = window.setTimeout(() => {
       void api
-        .indexedSessions(sessionIndexQuery(filters))
+        .indexedSessions({
+          ...sessionIndexQuery(filters),
+          fresh: sessionsReloadKey > 0,
+        })
         .then((result) => {
           if (!active) return;
           setSessionsLoadError('');
@@ -177,23 +239,44 @@ export function useSessionIndex({
           setIndexWarnings(warnings);
           setIndexFilterKey(filterKey);
           setSessionsByHost(mergedSessions);
-          setKnownSessionsByHost((current) =>
-            mergeKnownSessionIndex(
-              current,
-              mergedSessions,
-              activeHosts.map((host) => host.id),
-            ),
+          const mergedKnown = mergeKnownSessionIndex(
+            knownSessionsByHost,
+            mergedSessions,
+            activeHosts.map((host) => host.id),
+          );
+          setKnownSessionsByHost(mergedKnown);
+          writeSessionIndexCache(
+            userId,
+            filterKey,
+            {
+              sessionsByHost: mergedSessions,
+              knownSessionsByHost: mergedKnown,
+              warnings,
+            },
           );
           setSessionsLoading(false);
+          setSessionsRefreshing(false);
           setSessionsLoaded(true);
+          setSessionsSnapshotAt(Date.now());
+          setSessionsStale(false);
+          recordSessionNavigation('cold', performance.now() - effectStartedAt);
           onSessionsMerged?.(mergedSessions);
-          if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
+          if (!search) {
+            void refreshLiveStatus(
+              activeHosts.map((host) => host.id),
+              userId,
+              filterKey,
+              mergedKnown,
+            );
+          }
         })
         .catch((cause: unknown) => {
           if (!active) return;
           setSessionsLoading(false);
+          setSessionsRefreshing(false);
           setSessionsLoaded(true);
-          setIndexWarnings([]);
+          if (!cached) setIndexWarnings([]);
+          setSessionsStale(Boolean(cached));
           setSessionsLoadError(sessionIndexLoadErrorMessage(cause, 'Could not load sessions'));
         });
     }, sessionIndexDebounceMs(search));
@@ -250,6 +333,9 @@ export function useSessionIndex({
     sessionsLoaded,
     sessionsLoadError,
     indexWarnings,
+    sessionsSnapshotAt,
+    sessionsStale,
+    sessionsRefreshing,
     retrySessions,
   };
 }

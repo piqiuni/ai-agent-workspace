@@ -36,6 +36,7 @@ export interface IndexedSession extends Record<string, unknown> {
   archivedBy: ConversationArchiveAncestor[];
   archivedByUnresolved: boolean;
   delegationCount?: number;
+  activeDelegationCount?: number;
   unread: boolean;
   customTitle?: string | null;
   markedUnread?: boolean;

@@ -84,6 +84,7 @@ export const sessionsApi = {
     archived?: '0' | '1' | 'all';
     ephemeral?: 'exclude' | 'only' | 'include';
     limit?: number;
+    fresh?: boolean;
   } = {}): Promise<SessionIndexResponse> {
     const query = new URLSearchParams();
     if (options.host) query.set('host', options.host);
@@ -94,6 +95,7 @@ export const sessionsApi = {
     if (options.archived) query.set('archived', options.archived);
     if (options.ephemeral) query.set('ephemeral', options.ephemeral);
     if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.fresh) query.set('fresh', '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     return request<SessionIndexResponse>(`/sessions${suffix}`);
   },

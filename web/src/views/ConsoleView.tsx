@@ -73,15 +73,10 @@ import {
 } from './console/useRunningStartBackfill';
 import { useSessionStream } from './console/useSessionStream';
 import { useWorkbenchPanels } from './console/useWorkbenchPanels';
-import {
-  archiveToggleBlockedReason,
-  lastRunningTurnView,
-  messageOf,
-} from './console/sessionEvents';
+import { archiveToggleBlockedReason, lastRunningTurnView, messageOf } from './console/sessionEvents';
 import { useT } from '../i18n/store';
 
 export { archiveToggleBlockedReason };
-
 export function ConsoleView({
   user,
   onSignedOut,
@@ -144,8 +139,10 @@ export function ConsoleView({
   const {
     sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
     projectsByHost, logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded,
-    sessionsLoadError, indexWarnings, retrySessions,
+    sessionsLoadError, indexWarnings, sessionsSnapshotAt, sessionsStale,
+    sessionsRefreshing, retrySessions,
   } = useSessionIndex({
+    userId: user.id,
     hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter,
     onWorkspacesLoaded: setWorkspaces,
     onSessionsMerged: (mergedSessions) =>
@@ -330,7 +327,6 @@ export function ConsoleView({
       .catch((cause: unknown) => setError(messageOf(cause, t('console.error.refreshProjects'))))
       .finally(() => retrySessions());
   };
-
   const openDraftProxyRef = useRef<(projectId?: string | null, seed?: { hostId?: string | null; projectId?: string | null; cwd?: string | null }) => void>(() => {});
   const paseo = usePaseoWorkspace({
     hosts: visibleHosts, sessionsByHost, tabSessionsByHost, projectsByHost,
@@ -411,6 +407,7 @@ export function ConsoleView({
     providerFilter, statusFilter, projectFilter, search, searchInputRef,
     selectedSessionId, selectedHostId, selectedWorkspaceKey: workspaceTabs.activeWorkspaceKey,
     unread, runningStarts, approvalCounts: paseo.approvalCounts, indexWarning,
+    sessionsSnapshotAt, sessionsStale, sessionsRefreshing,
     onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView,
     onHostFilter: setHostFilter, onProviderFilter: setProviderFilter,
     onStatusFilter: setStatusFilter, onProjectFilter: setProjectFilter,

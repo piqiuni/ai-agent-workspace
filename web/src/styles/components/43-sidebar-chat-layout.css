@@ -119,6 +119,17 @@
   white-space: nowrap;
 }
 
+.paseo-session-row__owner {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--warn-border, var(--line));
+  border-radius: var(--radius-sm);
+  color: var(--warn, var(--muted));
+  font-size: 9.5px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
 .paseo-workspace-sessions__more {
   display: inline-flex;
   align-items: center;
