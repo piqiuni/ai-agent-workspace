@@ -58,6 +58,23 @@ Header actions (session selected):
   toggle there. `Escape` closes it and returns focus to the trigger; a pointer
   press outside the control also closes it.
 
+Side chat entry:
+
+- `More session actions` includes an icon+text `Side chat` action for Codex,
+  Claude, and AGY. It opens a compact dialog in the current parent context,
+  never a global new-session form.
+- The dialog exposes storage, model, and effort. Claude also exposes the required
+  first message; Codex and AGY create the child before the composer opens.
+- Existing relations show storage, downgrade state, parent/child status, and
+  open/close controls. A temporary close requires an inline confirmation before
+  the Provider thread is discarded. Persistent closed chats can be reopened;
+  temporary closed chats remain closed with an explicit error.
+- The created child opens in the existing SplitStage beside the parent. Its
+  title starts with `Side ·` and its metadata carries the read-only boundary.
+- The relation list stays inside the dialog at 1440/820/390 widths. Status,
+  storage, and error text truncate inside their row instead of pushing the
+  open/close actions out of the panel.
+
 With no session selected, the header title reads `Projects` and the meta line
 carries the Host scope. The rail's `New session` control is secondary (solid)
 while the center empty panel shows the accent CTA; it becomes the accent

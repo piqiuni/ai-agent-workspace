@@ -206,6 +206,7 @@ export const console = {
   'console.action.moreSessionActions': 'More session actions',
   'console.action.forkDetails': 'Fork details',
   'console.action.forkConversation': 'Fork conversation',
+  'console.action.sideChat': 'Side chat',
   'console.action.webServices': 'Web services',
   'console.action.showActivity': 'Show activity',
   'console.action.hideActivity': 'Hide activity',

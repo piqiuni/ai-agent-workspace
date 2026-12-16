@@ -320,6 +320,10 @@ async function discoverIndexedSessions(
       .filter((session) => {
         if (filters.archiveFilter === "0" && session.archived) return false;
         if (filters.archiveFilter === "1" && !session.archived) return false;
+        // Side-chat children belong to their parent rail entry. They remain
+        // discoverable only through the relation API or an explicit ephemeral
+        // browse, never as ordinary top-level conversations.
+        if (session.sideChat && filters.ephemeralFilter === "exclude") return false;
         if (!matchesEphemeralSessionFilter(Boolean(session.ephemeral), filters.ephemeralFilter ?? "exclude")) return false;
         if (filters.statusFilter && session.status !== filters.statusFilter) return false;
         if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;

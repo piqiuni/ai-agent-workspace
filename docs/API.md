@@ -1409,6 +1409,47 @@ operation ID, and state. The session toolbar uses it to show fork details and
 navigate back to the source conversation. Fork records and transferred context
 are only visible to their owning user.
 
+## Conversation side chats
+
+`ConversationSideChat` is a native Provider derivation, not a context fork. It
+always uses the same Provider, Host, and verified Workspace as its parent. The
+relation is durable even when the Provider thread is temporary.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/conversations/:parentConversationId/side` | `{ workspaceId, storage, model?, reasoningEffort?, initialMessage? }` | 201 `{ sideChat, session }` |
+| GET | `/api/conversations/:parentConversationId/side` | - | `{ sideChats }` |
+| POST | `/api/conversations/:parentConversationId/side/:relationId/save` | - | `{ sideChat }` |
+| POST | `/api/conversations/:parentConversationId/side/:relationId/reopen` | - | `{ sideChat }` |
+| DELETE | `/api/conversations/:parentConversationId/side/:relationId` | - | `{ sideChat }` |
+
+`parentConversationId` is the versioned conversation identity key. `storage` is
+`ephemeral | persistent`. Side chats are forced to the `readonly` permission;
+the browser cannot widen the parent's approval or sandbox authority.
+
+The Provider adapters are intentionally different:
+
+- Codex uses native `thread/fork` with `threadSource: "tui_side_chat"`,
+  `ephemeral` for temporary chats, `developerInstructions` for the reference
+  boundary, and `lastTurnId` so a running parent forks through its last
+  completed turn.
+- Claude Code uses `--resume <parent> --fork-session` on local Hosts and
+  `--no-session-persistence` for temporary chats. The first message is required
+  because Claude reports the new session ID only in its `system/init` event.
+  SSH Hosts return `409 platform_unsupported`.
+- AGY uses ACP `session/fork` only after `initialize` advertises
+  `sessionCapabilities.fork`. Older adapters fail closed with
+  `409 platform_unsupported`. ACP does not advertise an ephemeral guarantee, so
+  a temporary request is created as persistent and the relation records
+  `storageDowngraded: true`.
+
+Side-chat children are omitted from the ordinary session index. They are
+listed under their parent relation and can be opened in the existing split
+pane. A temporary chat disappears from the Provider after close; a persistent
+chat may be reopened. Unknown Providers, offline Hosts, unverified Workspaces,
+and storage that cannot be promoted return structured errors and never replay a
+write.
+
 ## Media
 
 | Method | Path | Query / body | Response |
