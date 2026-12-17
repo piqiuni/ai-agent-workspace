@@ -15,20 +15,20 @@ setLocale('en-US');
 const { AgySwarmPanel } = await import('../src/components/swarm/AgySwarmPanel');
 
 const longTitle =
-  'Wave 17: full-stack verification of the multi-agent inspector, historical snapshots, and narrow layouts';
+  'Wave 17: full-stack verification of the multi-agent inspector, historical snapshots, and narrow layouts across desktop, tablet and mobile devices with multiple services';
 
 const snapshot: AgySwarmSnapshot = {
   conversationId: 'layout-swarm',
   summary: {
     hasSwarm: true,
     title: longTitle,
-    activeCount: 2,
-    waitingCount: 1,
-    stoppedCount: 1,
-    killedCount: 0,
+    activeCount: 1,
+    waitingCount: 2,
+    stoppedCount: 0,
+    killedCount: 1,
     totalMembers: 4,
     boardHeadSeq: 662,
-    planDone: 4,
+    planDone: 3,
     planTotal: 6,
     updatedAt: 1_700_000_000_000,
   },
@@ -47,7 +47,7 @@ const snapshot: AgySwarmSnapshot = {
       name: 'frontend-worker',
       role: 'worker',
       model: 'gemini-2.5-pro',
-      state: 'working',
+      state: 'waiting',
       workspaceMode: 'branch',
       briefPreview: 'Reconcile the right-side inspector geometry across desktop and narrow layouts',
       lastSeq: 660,
@@ -67,7 +67,7 @@ const snapshot: AgySwarmSnapshot = {
       name: 'archive-worker',
       role: 'worker',
       model: null,
-      state: 'stopped',
+      state: 'killed',
       workspaceMode: 'unknown',
       briefPreview: null,
       lastSeq: 640,
@@ -82,7 +82,7 @@ const snapshot: AgySwarmSnapshot = {
       { title: 'Suppress ended counts, banners, and tab badges', status: 'done' },
       { title: 'Rebuild inspector title, overview, plan, and member rows', status: 'in_progress' },
       { title: 'Add narrow and desktop geometry coverage', status: 'pending' },
-      { title: 'Run typecheck, i18n audit, and focused tests', status: 'pending' },
+      { title: 'Run typecheck, i18n audit, and focused tests', status: 'failed' },
     ],
     summaryMarkdown: 'Wave 17 is in progress.',
     updatedAt: 1_700_000_000_000,
@@ -92,6 +92,11 @@ const snapshot: AgySwarmSnapshot = {
     sinceSeq: 1,
     hasMore: false,
     messages: [
+      {
+        seq: 660, agent: 'frontend-worker', kind: 'message',
+        text: '[stall] Build output unavailable from the project host',
+        truncated: false, mentions: [], timestamp: 1_700_000_000_000,
+      },
       {
         seq: 661,
         agent: 'verifier-worker',
@@ -224,6 +229,12 @@ test('AgySwarmPanel keeps titles, plans, members and actions inside 390px and de
       );
       assert.deepEqual(nestedScrolls, [], `${width}px removes nested vertical scroll containers`);
       assert.equal(await page.locator('.swarm-lifecycle').count(), 1);
+      assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'), '50');
+      assert.equal(await page.locator('.swarm-plan-step--done').count(), 3);
+      assert.equal(await page.locator('[data-swarm-state="blocked"]').count(), 1);
+      assert.equal(await page.locator('.swarm-pill--blocked').innerText(), '1 blocked');
+      assert.equal(await page.locator('[data-swarm-state="killed"]').count(), 1);
+      assert.equal(await page.locator('.swarm-panel__body').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
       const step = page.locator('.swarm-plan-step__title summary').first();
       await step.click();
       assert.equal(await step.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
@@ -261,6 +272,7 @@ test('AgySwarmPanel keeps titles, plans, members and actions inside 390px and de
         `${width}px ended title and actions do not overlap`,
       );
       assert.equal(await page.locator('.swarm-panel__live').count(), 0, `${width}px ended panel hides live sync`);
+      assert.equal(await page.locator('.swarm-plan-step--in_progress, .swarm-plan-step--pending, [data-swarm-state="blocked"]').count(), 0);
       assert.equal(
         /1 working|1 waiting/.test(await page.locator('body').innerText()),
         false,
@@ -271,6 +283,14 @@ test('AgySwarmPanel keeps titles, plans, members and actions inside 390px and de
         /Ended · historical snapshot/,
         `${width}px ended panel is labelled historical`,
       );
+      setLocale('zh-CN');
+      await page.setContent(pageHtml(renderPanel('error')), { waitUntil: 'load' });
+      await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+      assert.match(await page.locator('.swarm-lifecycle').innerText(), /异常结束/);
+      assert.equal(await page.locator('.swarm-plan-step--incomplete').count(), 2);
+      assert.equal(await page.locator('.swarm-plan-step--failed').count(), 1);
+      await page.locator('.swarm-panel').screenshot({ path: `.artifacts/agy-swarm-layout/error-${width}.png` });
+      setLocale('en-US');
     }
   } finally {
     await browser.close();
