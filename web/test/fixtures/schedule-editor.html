@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /></head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { setLocale } from '/src/i18n/store';
+      import { ScheduleEditorDialog } from '/src/views/schedules/ScheduleEditorDialog';
+      import '/src/styles/theme.css';
+      import '/src/styles/components.css';
+      setLocale('en-US');
+      const root = createRoot(document.getElementById('root'));
+      const hosts = ['first', 'second'].map(id => ({ id, name: id, kind: 'local', enabled: true }));
+      const initial = { id: 'existing', hostId: 'first', name: 'Original', prompt: 'Run checks' };
+      const props = {
+        open: true, hosts, initial, saving: false, error: '',
+        onClose: () => render({ open: false }),
+        onSave: async (draft, id) => {
+          window.saves.push({ draft, id });
+          render({ saving: true });
+        },
+      };
+      window.saves = [];
+      function render(next) {
+        Object.assign(props, next);
+        root.render(React.createElement(ScheduleEditorDialog, { ...props }));
+      }
+      window.refresh = () => render({ hosts: hosts.slice(1), initial: { ...initial } });
+      window.disableHost = () => render({ hosts: [{ ...hosts[0], enabled: false }, hosts[1]] });
+      window.fail = () => render({ saving: false, error: 'Request failed' });
+      window.create = () => render({ open: true, initial: null, error: '' });
+      render({});
+    </script>
+  </body>
+</html>
