@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+  <body>
+    <main id="root"></main>
+    <script type="module">
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { configureDesktopBridge, createBrowserDesktopBridge } from '/src/lib/desktop.ts';
+      import { quickWindowDesktop } from '/src/lib/quickWindowDesktop.ts';
+      import { setLocale } from '/src/i18n/store.ts';
+      import { QuickWindowSettingsPanel, DEFAULT_QUICK_WINDOW_SETTINGS } from '/src/views/settings/quickWindow/QuickWindowSettingsPanel.tsx';
+      import '/src/styles/theme.css';
+      import '/src/styles/components.css';
+      setLocale('en-US');
+      configureDesktopBridge({ ...createBrowserDesktopBridge(), hasNativeShell: true });
+      quickWindowDesktop.updateShortcut = async (shortcut) => ({
+        shortcut, registered: false, status: 'conflict', error: 'Key in use',
+      });
+      createRoot(document.getElementById('root')).render(React.createElement(QuickWindowSettingsPanel, {
+        autoLoad: false, initialSettings: DEFAULT_QUICK_WINDOW_SETTINGS, initialHistory: [],
+      }));
+    </script>
+  </body>
+</html>

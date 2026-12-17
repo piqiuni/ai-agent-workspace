@@ -1,9 +1,15 @@
 /* Issue 214: Quick Window settings group & history manager */
-.qw-settings-stack {
+.qw-settings-stack,
+.qw-settings-controls {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
+.qw-settings-controls { padding: 0; margin: 0; border: 0; }
+.qw-settings-controls :is(input, select, .qw-field) { min-width: 0; max-width: 100%; }
+.qw-settings-controls :is(.qw-hotkey-status, [role="alert"]) { overflow-wrap: anywhere; }
+.qw-settings-controls .qw-hotkey-preset--pending { outline: 1px dashed var(--accent); outline-offset: 2px; }
 
 .qw-settings-card {
   display: flex;
