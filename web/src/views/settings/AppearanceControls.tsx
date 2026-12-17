@@ -82,6 +82,7 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
                 key={skin.value}
                 role="radio"
                 aria-checked={active}
+                title={t(SKIN_DESCS[skin.value])}
                 data-skin-option={skin.value}
                 className={`skin-card${active ? ' skin-card--active' : ''}`}
                 onClick={() => actions.setThemeSkin(skin.value)}
@@ -95,7 +96,6 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
                   {active ? <Check size={13} className="skin-card-check" aria-hidden="true" /> : null}
                 </span>
                 <span className="skin-card-name">{t(SKIN_NAMES[skin.value])}</span>
-                <span className="skin-card-desc">{t(SKIN_DESCS[skin.value])}</span>
               </button>
             );
           })}

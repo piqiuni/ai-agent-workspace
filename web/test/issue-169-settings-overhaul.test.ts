@@ -289,7 +289,7 @@ test('#24: ProjectWorkspaceSettings renders 3 plain-language cards and persists 
   assert.match(html, /Sovrel 工作台/);
   assert.match(html, /C:\\Projects\\ai-agent-workspace/);
   assert.match(html, /本机电脑/);
-  assert.match(html, /打开文件夹/);
+  assert.match(html, /复制路径/);
   assert.match(html, /移出列表/);
   assert.match(html, /data-project-action="manual-add"/);
   assert.match(html, /data-project-action="scan-local"/);

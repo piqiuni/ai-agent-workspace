@@ -384,9 +384,10 @@ function CommandItem({ item }: { item: Item }) {
   return (
     <details className="item-row item-row--detail command">
       <summary>
+        <ChevronRight size={13} aria-hidden="true" className="summary-chevron" />
         <Terminal size={14} aria-hidden="true" className="summary-icon" />
         <span className="detail-label">{t('console.item.ranCommand')}</span>
-        <code className="command-line">{clampText(commandPreview, 96)}</code>
+        <code className="command-line" title={command}>{clampText(commandPreview, 96)}</code>
         {exitCode !== null ? (
           <span className={`chip chip--${exitCode === 0 ? 'ok' : 'bad'}`}>
             {t('console.terminal.exit', { code: exitCode })}
@@ -397,7 +398,7 @@ function CommandItem({ item }: { item: Item }) {
         <div className="detail-toolbar">
           <code className="command-full">{command}</code>
           <IconButton
-            icon={Copy}
+            icon={copied ? Check : Copy}
             label={copied ? t('console.item.copiedCommand') : t('console.item.copyCommand')}
             onClick={() => void copy()}
           />

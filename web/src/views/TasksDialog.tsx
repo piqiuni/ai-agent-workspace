@@ -238,12 +238,13 @@ export function TaskRow({
             {availability}
           </span>
         ) : null}
-        <span className="task-kind">{taskKindLabel(task.kind, t)}</span>
-        <span className="task-provider">{taskProviderLabel(task, t)}</span>
-        <span className="tasks-row-title">{taskTitle(task, t)}</span>
+        <span className="tasks-row-title" title={taskTitle(task, t)}>{taskTitle(task, t)}</span>
+        {updated ? <time dateTime={new Date(task.updatedAt).toISOString()}>{updated}</time> : null}
       </div>
       <div className="tasks-row-meta">
-        <span className="tasks-row-host">{task.hostName}</span>
+        <span className="task-kind">{taskKindLabel(task.kind, t)}</span>
+        <span className="task-provider">{taskProviderLabel(task, t)}</span>
+        <span className="tasks-row-host" title={task.hostName}>{task.hostName}</span>
         {conversation ? (
           <span title={task.conversationId}>{conversation}</span>
         ) : null}
@@ -252,7 +253,6 @@ export function TaskRow({
             {shortId(task.nativeId, 24)}
           </span>
         ) : null}
-        {updated ? <span>{updated}</span> : null}
         <span className="tasks-row-source">{taskSourceLine(task, t)}</span>
       </div>
       <div className="tasks-row-actions">
@@ -455,6 +455,10 @@ export function TasksDialog({
     () => taskFilterCounts(loaded, kind, hostId),
     [loaded, kind, hostId],
   );
+  useEffect(() => {
+    dialogRef.current?.querySelector('.tasks-list')?.scrollTo({ top: 0 });
+    dialogRef.current?.querySelector('.tasks-center-body')?.scrollTo({ top: 0 });
+  }, [filter, kind, hostId, dialogRef]);
 
   const hostNames = new Map<string, string>();
   for (const host of hosts) hostNames.set(host.id, host.name);
@@ -560,7 +564,7 @@ export function TasksDialog({
             </div>
           </div>
 
-          <div className="tasks-summary">
+          <div className="tasks-summary" role="status">
             <span>{t('dialog.tasks.showing', { shown: visible.length })}</span>
             {nextCursor ? (
               <span className="tasks-summary-more">
@@ -584,7 +588,7 @@ export function TasksDialog({
                 : t('dialog.tasks.emptyFiltered')}
             </div>
           ) : (
-            <div className="tasks-list">
+            <div className="tasks-list" tabIndex={0} role="region" aria-label={t('dialog.tasks.title')}>
               {visible.map((task) => (
                 <TaskRow
                   task={task}

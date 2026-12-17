@@ -27,6 +27,7 @@ import { desktopBridge } from '../lib/desktop';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
 import { AgentProviderBadge } from './AgentProviderBadge';
+import { useRevealWorkspaceTab } from './useRevealWorkspaceTab';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/32-paseo-nav.css');
@@ -117,6 +118,7 @@ export function WorkspaceTabBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  useRevealWorkspaceTab(navRef, activeId, compact, items.length);
 
   useEffect(() => {
     const nav = navRef.current;
@@ -213,7 +215,7 @@ export function WorkspaceTabBar({
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest('.workspace-tabs--compact')) setMenuOpen(false);
+      if (!target?.closest('.workspace-tabs__trigger, .workspace-tab-menu')) setMenuOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('pointerdown', onPointerDown);
@@ -243,6 +245,10 @@ export function WorkspaceTabBar({
           <span className="workspace-tabs__trigger-title">
             {active?.title ?? t('workspace.tabs.noOpen')}
           </span>
+          {active && (
+            <span role="img" aria-label={statusLabel(active, t)} title={statusLabel(active, t)}
+              className={`workspace-tab__dot workspace-tab__dot--${active.approval ? 'approval' : active.running ? 'running' : active.dormant ? 'dormant' : 'idle'}`} />
+          )}
           {items.length > 0 ? (
             <span className="workspace-tabs__trigger-count">
               {t('workspace.tabs.count', { count: items.length })}

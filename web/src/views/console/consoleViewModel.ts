@@ -7,6 +7,8 @@ import type {
 import type { InspectorMode } from '../../components/WorkspaceHeader';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 import { basename, normalizeTimestamp } from '../../lib/format';
+import { swarmLiveActiveCount } from '../../lib/agySwarmModel';
+import { normalizeSessionOwnership } from '../../lib/readonlySession';
 import {
   isSessionActivelyRunning,
   isSessionWaitingApproval,
@@ -47,10 +49,11 @@ export function buildWorkspaceTabItems({
         dormant: view.dormant,
       };
     }
-    const indexed =
+    const row =
       tabSessionsByHost.get(tab.hostId)?.find(
         (entry) => entry.id === tab.sessionId,
       ) ?? null;
+    const indexed = row ? normalizeSessionOwnership(row) : null;
     const key = sessionKey(tab.hostId, tab.sessionId);
     return {
       id: tab.id,
@@ -67,7 +70,7 @@ export function buildWorkspaceTabItems({
         approvals.length > 0,
       dormant: view.dormant,
       swarmActiveCount:
-        tab.kind === 'agent' ? (indexed?.swarmSummary?.activeCount ?? 0) : 0,
+        tab.kind === 'agent' ? swarmLiveActiveCount(indexed?.swarmSummary, indexed?.status) : 0,
       hostId: tab.hostId,
       session: indexed,
       isUnread:

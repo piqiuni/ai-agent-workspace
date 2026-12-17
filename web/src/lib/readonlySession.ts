@@ -71,14 +71,14 @@ export function normalizeSessionOwnership<T extends OwnershipSnapshot>(
       externalBusy: true,
     };
   }
-  if (session.externalBusy === true || session.liveOwner === 'external') {
+  if (session.externalBusy === true || session.liveOwner === 'external' || session.externalActivity) {
     return {
       ...session,
       status:
-        session.status === 'running' && session.liveOwner === 'external'
+        (session.status === 'running' || session.status === 'waiting') && session.liveOwner !== 'hub'
           ? 'idle'
           : session.status,
-      liveOwner: null,
+      liveOwner: session.liveOwner === 'hub' ? 'hub' : null,
       externalBusy: false,
       externalActivity: null,
     };

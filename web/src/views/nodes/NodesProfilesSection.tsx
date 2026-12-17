@@ -302,7 +302,7 @@ export function NodesProfilesSection({
   };
 
   return (
-    <section className="canvas-card" aria-label={t('wp11.profiles.title')}>
+    <section className="canvas-card runtime-profiles" aria-label={t('wp11.profiles.title')}>
       <header className="canvas-card__head">
         <div className="canvas-card__title-group">
           <SlidersHorizontal size={14} aria-hidden="true" />

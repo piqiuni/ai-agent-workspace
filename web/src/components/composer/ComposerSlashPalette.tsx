@@ -75,6 +75,10 @@ export function ComposerSlashPalette({
   onChoose,
 }: ComposerSlashPaletteProps) {
   const { t } = useT();
+  const active = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, items.length]);
 
   return (
     <div
@@ -95,6 +99,8 @@ export function ComposerSlashPalette({
           <button
             type="button"
             key={item.id}
+            ref={index === activeIndex ? active : null}
+            title={[item.label, item.argumentHint, item.description].filter(Boolean).join(' ')}
             role="option"
             aria-selected={index === activeIndex}
             className={`composer-picker-item${index === activeIndex ? ' is-active' : ''}`}

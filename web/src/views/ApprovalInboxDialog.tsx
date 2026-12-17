@@ -237,6 +237,16 @@ export function ApprovalInboxDialog({
   const delegationItems = delegationInbox?.items ?? [];
   const historyItems = hostHistory ?? [];
   const failureItems = sessionFailures ?? [];
+  const categoryCounts = {
+    approvals: items.length + otherItems.length,
+    activity: (sessionActivity?.running.length ?? 0) + (sessionActivity?.completions.length ?? 0),
+    failures: historyItems.length + failureItems.length,
+    delegations: delegationItems.length,
+  };
+  const counts = {
+    ...categoryCounts,
+    all: Object.values(categoryCounts).reduce((total, count) => total + count, 0),
+  };
   const reconnectableKeys = new Set(unresolvedFailureKeys(historyItems, enabledHostIds));
   const completionProjection = projectAttention(attention);
 
@@ -300,18 +310,13 @@ export function ApprovalInboxDialog({
           <div className="dialog-head-meta">
             {inbox || delegationInbox
               ? t('dialog.approval.listed', {
-                  count: items.length + delegationItems.length + failureItems.length,
+                  count: counts[filter],
                 })
               : !loading && error
                 ? t('dialog.approval.unavailable')
                 : t('dialog.approval.checkingHosts')}
             {checkedAt ? (
               <span className="approval-inbox-checked">{formatRelative(checkedAt)}</span>
-            ) : null}
-            {sessionActivity ? (
-              <span className="approval-inbox-checked">
-                {t('dialog.approval.runningCount', { count: sessionActivity.runningCount })}
-              </span>
             ) : null}
           </div>
           <IconButton
@@ -333,10 +338,17 @@ export function ApprovalInboxDialog({
                 type="button"
                 className={`button button--small button--ghost approval-inbox-filter${filter === option ? ' is-active' : ''}`}
                 aria-pressed={filter === option}
+                aria-label={t(`dialog.approval.filter.${option}`)}
                 data-approval-filter={option}
-                onClick={() => setFilter(option)}
+                onClick={() => {
+                  setFilter(option);
+                  dialogRef.current?.querySelector('.dialog-body')?.scrollTo({ top: 0 });
+                }}
               >
                 {t(`dialog.approval.filter.${option}`)}
+                {counts[option] > 0 ? (
+                  <span className="approval-inbox-count" aria-hidden="true">{counts[option]}</span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -354,11 +366,11 @@ export function ApprovalInboxDialog({
             <>
               {filter === 'all' || filter === 'approvals' ? (
                 <>
-                  {items.length === 0 ? (
+                  {items.length === 0 && otherItems.length === 0 ? (
                     <div className="settings-loading">
                       {approvalInboxEmptyMessage(inbox, Boolean(error), t)}
                     </div>
-                  ) : (
+                  ) : items.length > 0 ? (
                     <div className="approval-inbox-list approval-inbox-actionable">
                       {items.map((item) => (
                         <ApprovalRow
@@ -368,10 +380,10 @@ export function ApprovalInboxDialog({
                         />
                       ))}
                     </div>
-                  )}
+                  ) : null}
 
                   {otherItems.length > 0 ? (
-                    <section className="approval-inbox-section">
+                    <section className="approval-inbox-pending">
                       <div className="approval-inbox-section-head">
                         <span>{t('dialog.approval.otherPending')}</span>
                         <span className="approval-inbox-count">{otherItems.length}</span>

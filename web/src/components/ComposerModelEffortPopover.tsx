@@ -72,7 +72,6 @@ export function ComposerModelEffortTrigger({
 }: ComposerModelEffortTriggerProps) {
   const { t } = useT();
   const effortLabel = displayEffort || t('composer.display.effortDefault');
-  const shortModel = displayModel.slice(0, 26);
 
   return (
     <button
@@ -80,7 +79,7 @@ export function ComposerModelEffortTrigger({
       className={`composer-chip composer-chip--model composer-chip--model-effort${
         open ? ' is-active' : ''
       }`}
-      title={t('composer.modelEffort.triggerTitle')}
+      title={t('composer.modelEffort.ariaLabel', { model: displayModel, effort: effortLabel })}
       aria-label={t('composer.modelEffort.ariaLabel', {
         model: displayModel,
         effort: effortLabel,
@@ -92,7 +91,7 @@ export function ComposerModelEffortTrigger({
       disabled={disabled}
       onClick={onToggle}
     >
-      <span className="composer-chip-label">{shortModel}</span>
+      <span className="composer-chip-label">{displayModel}</span>
       <span className="composer-model-effort__sep" aria-hidden="true">·</span>
       <span className="composer-chip-effort composer-chip--effort">{effortLabel}</span>
       {open ? (
@@ -108,6 +107,7 @@ export interface ComposerModelEffortPopoverProps {
   open: boolean;
   models: readonly ModelInfo[];
   providerGroups?: readonly ComposerModelProviderGroup[];
+  activeProvider?: ProviderId;
   modelOverride: string;
   effortOverride: string;
   effortOptions: readonly string[];
@@ -137,6 +137,7 @@ export function ComposerModelEffortPopover({
   open,
   models,
   providerGroups,
+  activeProvider,
   modelOverride,
   effortOverride,
   effortOptions,
@@ -152,6 +153,30 @@ export function ComposerModelEffortPopover({
   const { t } = useT();
   const [query, setQuery] = useState('');
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  React.useLayoutEffect(() => {
+    const menu = popoverRef.current;
+    const anchor = menu?.offsetParent;
+    if (!open || !menu || !anchor) return;
+    const position = () => {
+      const bounds = anchor.getBoundingClientRect();
+      const above = bounds.top - 14;
+      const below = window.innerHeight - bounds.bottom - 14;
+      const flip = above < 240 && below > above;
+      menu.style.maxHeight = `${Math.min(420, Math.max(0, flip ? below : above))}px`;
+      menu.toggleAttribute('data-below', flip);
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(anchor);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -178,16 +203,14 @@ export function ComposerModelEffortPopover({
     return providerGroups.map((group) => ({
       ...group,
       models: filterComposerModels(
-        needle &&
-          `${group.label} ${group.provider}`.toLowerCase().includes(needle)
-          ? group.models
-          : group.models,
+        group.models,
         needle &&
           `${group.label} ${group.provider}`.toLowerCase().includes(needle)
           ? ''
           : query,
       ),
-    }));
+    })).filter((group) => !needle || group.models.length ||
+      `${group.label} ${group.provider}`.toLowerCase().includes(needle));
   }, [providerGroups, query]);
 
   const currentEffort = effortOverride || sessionEffort || '';
@@ -213,7 +236,18 @@ export function ComposerModelEffortPopover({
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
+          event.currentTarget.closest('.composer')?.querySelector<HTMLButtonElement>('.composer-chip--model-effort')?.focus();
           onClose();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const target = event.target as HTMLElement;
+          if (!target.matches('[role="option"], input[type="search"]')) return;
+          const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+          if (!rows.length) return;
+          event.preventDefault();
+          const index = rows.findIndex((row) => row === target);
+          const next = event.key === 'ArrowDown' ? (index + 1) % rows.length :
+            index <= 0 ? rows.length - 1 : index - 1;
+          rows[next]?.focus();
         }
       }}
     >
@@ -253,7 +287,9 @@ export function ComposerModelEffortPopover({
         ) : null}
 
         <div className="composer-model-effort__list" data-testid="composer-model-list" role="listbox">
-          {providerGroups ? (
+          {providerGroups && !filteredGroups.length ? (
+            <div className="composer-menu-empty">{t('composer.modelEffort.noMatch')}</div>
+          ) : providerGroups ? (
             filteredGroups.map((group) => (
               <div
                 key={group.provider}
@@ -266,10 +302,13 @@ export function ComposerModelEffortPopover({
                     <span className="composer-model-effort__group-reason">{group.reason}</span>
                   ) : null}
                 </div>
-                {group.enabled
+                {group.enabled && !group.models.length ? (
+                  <div className="composer-menu-empty">{t('composer.menu.noModels')}</div>
+                ) : group.enabled
                   ? group.models.map((entry) => {
                       const isSelected =
-                        activeModelId === entry.id || activeModelId === entry.displayName;
+                        (!activeProvider || activeProvider === group.provider) &&
+                        (activeModelId === entry.id || activeModelId === entry.displayName);
                       return (
                         <button
                           key={`${group.provider}:${entry.id}`}
@@ -278,6 +317,7 @@ export function ComposerModelEffortPopover({
                           aria-selected={isSelected}
                           data-model-option={entry.id}
                           data-model-provider={group.provider}
+                          title={entry.displayName}
                           className={`composer-model-effort__item${isSelected ? ' is-active' : ''}`}
                           onClick={() =>
                             onSelectProviderModel
@@ -289,9 +329,9 @@ export function ComposerModelEffortPopover({
                             <span className="composer-model-effort__item-name">
                               {entry.displayName}
                             </span>
-                            {entry.description ? (
+                            {entry.id !== entry.displayName || entry.description ? (
                               <span className="composer-model-effort__item-desc">
-                                {entry.description.slice(0, 84)}
+                                {entry.id !== entry.displayName ? entry.id : entry.description}
                               </span>
                             ) : null}
                           </span>
@@ -323,6 +363,7 @@ export function ComposerModelEffortPopover({
                   role="option"
                   aria-selected={isSelected}
                   data-model-option={entry.id}
+                  title={entry.displayName}
                   className={`composer-model-effort__item${isSelected ? ' is-active' : ''}`}
                   onClick={() => onSelectModel(entry)}
                 >

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronRight,
+  Copy,
   Download,
   Folder,
-  FolderOpen,
   FolderPlus,
   FolderSearch,
   Plus,
@@ -144,7 +144,7 @@ export function ProjectWorkspaceSettings({
     }
   }, [hosts, manualHostId]);
 
-  const handleOpenFolder = async (workspace: Workspace) => {
+  const handleCopyPath = async (workspace: Workspace) => {
     try {
       await desktopBridge.copyText(workspace.cwd);
       setStatusNote(t('settings.projects.pathCopied', { path: workspace.cwd }));
@@ -333,9 +333,16 @@ export function ProjectWorkspaceSettings({
                           : t('settings.projects.hostUnknown')}
                       </span>
                     </div>
-                    <code className="project-workspace-row__path" title={workspace.cwd}>
-                      {workspace.cwd}
-                    </code>
+                    {workspace.cwd.length > 30 ? (
+                      <details className="project-path" title={workspace.cwd}>
+                        <summary>
+                          <ChevronRight size={14} aria-hidden="true" />
+                          <code className="project-workspace-row__path">{workspace.cwd}</code>
+                        </summary>
+                      </details>
+                    ) : (
+                      <code className="project-workspace-row__path">{workspace.cwd}</code>
+                    )}
                   </div>
                   <div className="project-workspace-row__actions">
                     {confirming ? (
@@ -363,10 +370,10 @@ export function ProjectWorkspaceSettings({
                         <button
                           type="button"
                           className="button button--small button--ghost"
-                          onClick={() => void handleOpenFolder(workspace)}
+                          onClick={() => void handleCopyPath(workspace)}
                         >
-                          <FolderOpen size={13} aria-hidden="true" />
-                          <span>{t('settings.projects.openFolder')}</span>
+                          <Copy size={13} aria-hidden="true" />
+                          <span>{t('common.contextMenu.copyPath')}</span>
                         </button>
                         <button
                           type="button"

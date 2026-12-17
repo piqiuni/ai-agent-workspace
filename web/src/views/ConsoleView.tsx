@@ -168,7 +168,7 @@ export function ConsoleView({
     patchSessionStatus,
     patchSessionSummary,
     patchSessionSwarmSummary,
-  } = useSessionIndexWriter({ setSessionsByHost });
+  } = useSessionIndexWriter({ setSessionsByHost, setKnownSessionsByHost });
   const allManagedWorkspaces = useMemo(
     () => [...logicalProjects.flatMap((project) => project.workspaces), ...workspaces],
     [logicalProjects, workspaces],

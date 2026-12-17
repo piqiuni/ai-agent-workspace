@@ -2,12 +2,17 @@
  * Uses theme.css semantic variables exclusively (zero literal colors, zero static color transitions). */
 
 .provider-accounts-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container: accounts / inline-size;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
 .accounts-head-left {
+  flex-wrap: wrap;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -64,13 +69,13 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
   min-width: 0;
 }
 
 .account-card.is-active {
   border-color: var(--accent-border);
-  background: var(--surface-raised);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  box-shadow: inset 3px 0 var(--accent);
 }
 
 .account-card__head {
@@ -184,6 +189,8 @@
 }
 
 .account-card__foot {
+  margin-top: auto;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -193,6 +200,7 @@
 }
 
 .account-card__actions {
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -231,6 +239,7 @@
 }
 
 .accounts-group-checks {
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -262,8 +271,22 @@
   color: var(--text-soft);
 }
 
-@media (max-width: 760px) {
+@container accounts (max-width: 750px) {
   .accounts-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .provider-accounts-panel :is(.accounts-head-actions, .accounts-head-left) {
+    margin-left: 0;
+    max-width: 100%;
+  }
+  .provider-accounts-panel :is(input, select) { min-width: 0; max-width: 100%; }
+  .provider-accounts-panel .accounts-inline-check { align-items: flex-start; }
+  .accounts-policy-card .settings-pref-row { flex-wrap: wrap; gap: 8px; }
+  .accounts-policy-card .settings-pref-label { flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: normal; }
+  .accounts-policy-card :is(.appearance-slider-wrap, .accounts-group-checks) {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .accounts-policy-card .appearance-slider-wrap input { flex: 1; width: auto; }
 }

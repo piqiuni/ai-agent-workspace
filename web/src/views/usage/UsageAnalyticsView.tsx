@@ -321,7 +321,7 @@ export function UsageAnalyticsView({
               className={`button button--small button--ghost${settingsOpen ? ' is-active' : ''}`}
               data-testid="usage-settings-toggle"
               aria-expanded={settingsOpen}
-              onClick={() => setSettingsOpen((current) => !current)}
+              onClick={() => { setQuickAction(null); setSettingsOpen((current) => !current); }}
             >
               <Settings2 size={12} aria-hidden="true" />
               <span>
@@ -409,7 +409,7 @@ export function UsageAnalyticsView({
           unpricedModels={unpricedModels}
           quickAction={quickAction}
           autoLoad={autoLoad}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => { setQuickAction(null); setSettingsOpen(false); }}
           onSaved={() => {
             if (autoLoad) void loadData();
           }}

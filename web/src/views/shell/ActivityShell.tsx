@@ -77,7 +77,7 @@ export function ActivityShell({
   const activeDomainLabel = activeEntry?.labelKey
     ? t(activeEntry.labelKey)
     : activeEntry?.label || canvasTitle || String(activeActivity);
-  const topBarContext = contextLabel ?? (isSessions ? '' : canvasSubtitle);
+  const topBarContext = isSessions || contextLabel !== canvasSubtitle ? contextLabel : undefined;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -174,16 +174,17 @@ export function ActivityShell({
               <header className="activity-canvas-header">
                 <button
                   type="button"
-                  className="button button--small button--ghost activity-canvas-header__back"
+                  className="icon-button activity-canvas-header__back"
+                  title={t('shell.canvas.backToSessions')}
+                  aria-label={t('shell.canvas.backToSessions')}
                   onClick={() => handleSelectActivity('sessions')}
                 >
-                  <ArrowLeft size={13} aria-hidden="true" />
-                  <span>{t('shell.canvas.backToSessions')}</span>
+                  <ArrowLeft size={17} aria-hidden="true" />
                 </button>
                 <div className="activity-canvas-header__heading">
-                  <h1 className="activity-canvas-header__title">{canvasTitle}</h1>
+                  <h1 className="activity-canvas-header__title" title={canvasTitle}>{canvasTitle}</h1>
                   {canvasSubtitle ? (
-                    <span className="activity-canvas-header__subtitle">
+                    <span className="activity-canvas-header__subtitle" title={canvasSubtitle}>
                       {canvasSubtitle}
                     </span>
                   ) : null}

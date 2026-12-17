@@ -1,4 +1,4 @@
-import { jsonBody, request } from './core';
+import { jsonBody, request, requestWithTimeout } from './core';
 import type {
   CreateQuickWindowSessionInput,
   CreateQuickWindowSessionResponse,
@@ -8,12 +8,12 @@ import type {
 
 export const quickWindowApi = {
   quickWindowSettings: (): Promise<{ settings: QuickWindowSettings }> =>
-    request('/quick-window/settings'),
+    requestWithTimeout('/quick-window/settings'),
 
   updateQuickWindowSettings: (
     patch: Partial<QuickWindowSettings>,
   ): Promise<{ settings: QuickWindowSettings }> =>
-    request('/quick-window/settings', {
+    requestWithTimeout('/quick-window/settings', {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
@@ -30,7 +30,7 @@ export const quickWindowApi = {
     const query = new URLSearchParams();
     if (q.trim()) query.set('q', q.trim());
     query.set('limit', String(limit));
-    return request(`/quick-window/history?${query.toString()}`);
+    return requestWithTimeout(`/quick-window/history?${query.toString()}`);
   },
 
   promoteQuickWindowHistory: (

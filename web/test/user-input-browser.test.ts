@@ -137,8 +137,9 @@ test('user-input panel submits selected options and cancels unsupported MCP URL 
       });
       assert.deepEqual(errors, []);
       await page.locator('.user-input-option').filter({ hasText: 'Host' }).click();
+      assert.equal(await page.locator('.user-input-option[aria-pressed="true"] .user-input-option__mark').count(), 1);
       await page.locator('textarea[aria-label="Note"]').fill('Deploy from the Host');
-      for (const width of [1440, 820, 390]) {
+      for (const width of [1440, 820, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),

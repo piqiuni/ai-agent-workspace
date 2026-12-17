@@ -106,6 +106,7 @@ export function QuickWindowTranscript({
   useEffect(() => {
     if (!expanded || !sessionHostId || !sessionId || typeof window === 'undefined') return;
     let active = true;
+    let streamed = false;
     let handle: StreamHandle | null = null;
     setLoadingTranscript(true);
 
@@ -117,7 +118,9 @@ export function QuickWindowTranscript({
     void loadInitial
       .then((turns) => {
         if (!active) return;
-        if (turns.length > 0 || store.getStructure().length === 0) {
+        if (streamed) {
+          store.mergeTurns(turns);
+        } else if (turns.length > 0 || store.getStructure().length === 0) {
           store.reset(turns);
         }
       })
@@ -137,19 +140,26 @@ export function QuickWindowTranscript({
         if (eventName === 'snapshot') {
           const snapshot = readSnapshot(data);
           if (snapshot && snapshot.turns.length > 0) {
-            store.mergeTurns(snapshot.turns);
+            streamed = true;
+            store.reset(snapshot.turns);
             setStreamingStatus(snapshot.session.status);
           }
           return;
         }
         if (eventName === 'turn') {
           const turn = readTurn(data);
-          if (turn) store.applyTurn(turn);
+          if (turn) {
+            streamed = true;
+            store.applyTurn(turn);
+          }
           return;
         }
         if (eventName === 'item') {
           const itemEvent = readItemEvent(data);
-          if (itemEvent) store.upsertItem(itemEvent.turnId, itemEvent.item);
+          if (itemEvent) {
+            streamed = true;
+            store.upsertItem(itemEvent.turnId, itemEvent.item);
+          }
           return;
         }
         if (eventName === 'status') {

@@ -213,7 +213,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -225,7 +225,7 @@
 
 .swarm-panel .swarm-worker-row__badge {
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 .swarm-panel .swarm-worker-row__badge--stopped {

@@ -10,6 +10,7 @@ import {
   type SessionSummary,
 } from '../../lib/api';
 import { loadReadMap, saveReadMap, sessionKey } from './sessionEvents';
+import { normalizeSessionOwnership } from '../../lib/readonlySession';
 
 export interface SessionIndexWriter {
   readMap: Record<string, number>;
@@ -34,12 +35,18 @@ export interface SessionIndexWriter {
 
 export function useSessionIndexWriter({
   setSessionsByHost,
+  setKnownSessionsByHost,
 }: {
   setSessionsByHost: Dispatch<
     SetStateAction<Map<string, SessionSummary[]>>
   >;
+  setKnownSessionsByHost: Dispatch<SetStateAction<Map<string, SessionSummary[]>>>;
 }): SessionIndexWriter {
   const [readMap, setReadMap] = useState<Record<string, number>>(loadReadMap);
+  const updateIndexes = (patch: (current: Map<string, SessionSummary[]>) => Map<string, SessionSummary[]>) => {
+    setSessionsByHost(patch);
+    setKnownSessionsByHost(patch);
+  };
 
   const markReadSession = (key: string) => {
     const stamp = Date.now();
@@ -76,7 +83,7 @@ export function useSessionIndexWriter({
         readThroughAt: indexed.updatedAt ?? Date.now(),
       })
       .then(() => {
-        setSessionsByHost((current) => {
+        updateIndexes((current) => {
           const sessions = current.get(hostId);
           if (!sessions) return current;
           const next = new Map(current);
@@ -101,7 +108,7 @@ export function useSessionIndexWriter({
     sessionId: string,
     status: SessionStatus,
   ) => {
-    setSessionsByHost((current) => {
+    updateIndexes((current) => {
       const list = current.get(hostId);
       if (!list) return current;
       if (!list.some((entry) => entry.id === sessionId && entry.status !== status)) {
@@ -110,7 +117,7 @@ export function useSessionIndexWriter({
       const next = new Map(current);
       next.set(
         hostId,
-        list.map((entry) => (entry.id === sessionId ? { ...entry, status } : entry)),
+        list.map((entry) => (entry.id === sessionId ? normalizeSessionOwnership({ ...entry, status }) : entry)),
       );
       return next;
     });
@@ -121,15 +128,15 @@ export function useSessionIndexWriter({
     sessionId: string,
     next: SessionSummary,
   ) => {
-    setSessionsByHost((current) => {
+    updateIndexes((current) => {
       const list = current.get(hostId);
-      if (!list) return current;
+      if (!list?.some((entry) => entry.id === sessionId)) return current;
       const updated = new Map(current);
       updated.set(
         hostId,
         list.map((entry) =>
           entry.id === sessionId
-            ? {
+            ? normalizeSessionOwnership({
                 ...entry,
                 title: entry.customTitle || next.title,
                 preview: next.preview,
@@ -138,6 +145,8 @@ export function useSessionIndexWriter({
                 updatedAt: next.updatedAt,
                 externalBusy:
                   next.externalBusy !== undefined ? next.externalBusy : entry.externalBusy,
+                externalActivity:
+                  next.externalActivity !== undefined ? next.externalActivity : entry.externalActivity,
                 liveOwner:
                   next.liveOwner !== undefined ? next.liveOwner : entry.liveOwner,
                 ownership:
@@ -148,7 +157,7 @@ export function useSessionIndexWriter({
                   next.swarmSummary !== undefined
                     ? next.swarmSummary
                     : entry.swarmSummary,
-              }
+              })
             : entry,
         ),
       );
@@ -161,7 +170,7 @@ export function useSessionIndexWriter({
     sessionId: string,
     swarmSummary: AgySwarmSummary | null,
   ) => {
-    setSessionsByHost((current) => {
+    updateIndexes((current) => {
       const list = current.get(hostId);
       if (!list || !list.some((entry) => entry.id === sessionId)) return current;
       const updated = new Map(current);

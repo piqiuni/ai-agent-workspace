@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CloudDownload, Link2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type {
   UsageModelPrice,
@@ -52,6 +52,8 @@ export function UsageRemotePricingCard({
   onError,
 }: UsageRemotePricingCardProps) {
   const { t } = useT();
+  const aliasField = useRef<HTMLInputElement>(null);
+  const overrideField = useRef<HTMLInputElement>(null);
   const [aliasDraft, setAliasDraft] = useState({
     from: quickAction?.mode === 'alias' ? quickAction.model : '',
     to: '',
@@ -66,6 +68,9 @@ export function UsageRemotePricingCard({
 
   useEffect(() => {
     if (!quickAction) return;
+    const field = quickAction.mode === 'alias' ? aliasField.current : overrideField.current;
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: 'center' });
     if (quickAction.mode === 'alias') {
       setAliasDraft((cur) => ({ ...cur, from: quickAction.model }));
     } else {
@@ -237,6 +242,7 @@ export function UsageRemotePricingCard({
         <p className="canvas-note">{t('usage.settings.aliasSubtitle')}</p>
         <div className="usage-alias-form">
           <input
+            ref={aliasField}
             type="text"
             className="usage-input usage-input--alias"
             aria-label={t('usage.settings.aliasFrom')}
@@ -298,6 +304,7 @@ export function UsageRemotePricingCard({
         <h3 className="usage-settings-block__title">{t('usage.settings.sectionOverrides')}</h3>
         <div className="usage-override-form">
           <input
+            ref={overrideField}
             type="text"
             className="usage-input"
             placeholder={t('usage.settings.modelPlaceholder')}

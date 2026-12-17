@@ -531,7 +531,7 @@ export function NewSessionDialog({
       >
         <header className="dialog-head">
           <h2 id="new-session-title">{t('dialog.newSession.title')}</h2>
-          <span className="dialog-head-meta">{scope.project?.name ?? ''}</span>
+          <span className="dialog-head-meta" title={scope.project?.name}>{scope.project?.name ?? ''}</span>
           <IconButton icon={X} label={t('dialog.newSession.close')} onClick={close} />
         </header>
 
@@ -563,6 +563,7 @@ export function NewSessionDialog({
             </label>
             <select
               id="new-session-host"
+              title={selectedHost?.name}
               value={hostId}
               onChange={(event) => changeHost(event.target.value)}
               disabled={providerHosts.length === 0}
@@ -648,6 +649,7 @@ export function NewSessionDialog({
             </label>
             <select
               id="new-session-workspace"
+              title={selectedWorkspace?.cwd}
               value={workspaceId}
               onChange={(event) => {
                 setWorkspaceId(event.target.value);

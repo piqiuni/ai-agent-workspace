@@ -1,14 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ChevronDown,
-  ChevronUp,
-  Network,
-  Pause,
-  Play,
-  RefreshCw,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, ChevronUp, Network, Pause, Play, RefreshCw, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -64,6 +55,8 @@ const PLAN_STATUS_KEY: Record<string, MessageKey> = {
   done: 'swarm.plan.status.done',
   skipped: 'swarm.plan.status.skipped',
   failed: 'swarm.plan.status.failed',
+  incomplete: 'swarm.plan.status.incomplete',
+  unknown: 'swarm.plan.status.unknown',
 };
 
 const TAG_FILTERS: Array<{ id: SwarmBoardTagFilter; key: MessageKey }> = [
@@ -134,7 +127,13 @@ function BoardMessageRow({
   );
 }
 
-export function AgySwarmPanel({
+export function AgySwarmPanel(props: AgySwarmPanelProps) {
+  const initial = props.initialSnapshot;
+  return <SwarmSessionPanel key={JSON.stringify([props.hostId, props.conversationId])} {...props}
+    initialSnapshot={initial?.conversationId.toLowerCase() === props.conversationId?.toLowerCase() ? initial : null} />;
+}
+
+function SwarmSessionPanel({
   hostId,
   conversationId,
   initialSnapshot = null,
@@ -158,6 +157,7 @@ export function AgySwarmPanel({
   const [tagFilter, setTagFilter] = useState<SwarmBoardTagFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [boardLimit, setBoardLimit] = useState(50);
+  const boardRef = useRef<HTMLElement>(null);
 
   const loadSnapshot = useCallback(
     async (opts: { refresh?: boolean; limit?: number; sinceSeq?: number } = {}) => {
@@ -194,22 +194,7 @@ export function AgySwarmPanel({
   );
 
   useEffect(() => {
-    setAgentFilter('all');
-    setTagFilter('all');
-    setSearchQuery('');
-    setShowPlanSummary(false);
-    setTitleExpanded(false);
-    setExpandedMembers({});
-    if (!hostId || !conversationId) {
-      setSnapshot(initialSnapshot);
-      setWarning(null);
-      setError('');
-      return;
-    }
-    if (initialSnapshot && initialSnapshot.conversationId.toLowerCase() === conversationId.toLowerCase()) {
-      setSnapshot(initialSnapshot);
-      return;
-    }
+    if (!hostId || !conversationId || initialSnapshot) return;
     void loadSnapshot({ limit: 50, sinceSeq: 0 });
   }, [hostId, conversationId]);
 
@@ -295,8 +280,8 @@ export function AgySwarmPanel({
           )}
         </button>
         <div className="swarm-panel__actions">
-          <span className={`swarm-lifecycle swarm-lifecycle--${lifecycle}`}>
-            {t(LIFECYCLE_KEY[lifecycle])}
+          <span className={`swarm-lifecycle swarm-lifecycle--${sessionStatus === 'error' ? 'error' : lifecycle}`}>
+            {t(sessionStatus === 'error' ? 'swarm.lifecycle.error' : LIFECYCLE_KEY[lifecycle])}
           </span>
           {lifecycle === 'live' ? (
             <button
@@ -366,12 +351,6 @@ export function AgySwarmPanel({
                 <span className="swarm-section__meta">#{counts.boardHeadSeq}</span>
               </div>
               <div className="swarm-overview-card" data-swarm-lifecycle={lifecycle}>
-                <div className="swarm-overview-card__status">
-                  <span className={`swarm-lifecycle swarm-lifecycle--${lifecycle}`}>
-                    {t(LIFECYCLE_KEY[lifecycle])}
-                  </span>
-                  <span className="swarm-overview-card__seq">#{counts.boardHeadSeq}</span>
-                </div>
                 <div className="swarm-stat-pills" data-testid="swarm-overview-counts">
                   <span className="swarm-pill">
                     {t('swarm.overview.membersTotal', { count: counts.totalMembers })}
@@ -382,10 +361,19 @@ export function AgySwarmPanel({
                         {t('swarm.overview.active', { count: counts.activeCount })}
                       </span>
                       <span className="swarm-pill swarm-pill--waiting">
-                        {t('swarm.overview.waiting', { count: counts.waitingCount })}
+                        {t('swarm.overview.waiting', { count: counts.waitingCount - counts.blockedCount })}
                       </span>
                     </>
                   ) : null}
+                  {counts.blockedCount > 0 ? (
+                    <button type="button" className="swarm-pill swarm-pill--blocked" onClick={() => {
+                      setAgentFilter('all');
+                      setTagFilter('stall');
+                      setSearchQuery('');
+                      boardRef.current?.scrollIntoView({ block: 'start' });
+                    }}>{t('swarm.overview.blocked', { count: counts.blockedCount })}</button>
+                  ) : null}
+                  {counts.unknownCount > 0 && <span className="swarm-pill">{t('swarm.overview.unknown', { count: counts.unknownCount })}</span>}
                   <span className="swarm-pill swarm-pill--done">
                     {t('swarm.overview.done', { count: counts.doneCount })}
                   </span>
@@ -430,19 +418,23 @@ export function AgySwarmPanel({
 
                 {snapshot.plan && snapshot.plan.steps.length > 0 ? (
                   <ul className="swarm-plan-list" aria-label={t('swarm.overview.planSteps')}>
-                    {snapshot.plan.steps.map((step, index) => (
-                      <li
-                        key={`${step.title}-${index}`}
-                        className={`swarm-plan-step swarm-plan-step--${step.status}`}
-                      >
-                        <span className="swarm-plan-step__status">
-                          {t(PLAN_STATUS_KEY[step.status] ?? 'swarm.plan.status.pending')}
-                        </span>
-                        <span className="swarm-plan-step__title" title={step.title}>
-                          {step.title}
-                        </span>
-                      </li>
-                    ))}
+                    {snapshot.plan.steps.map((step, index) => {
+                      const status = lifecycle !== 'live' && (step.status === 'pending' || step.status === 'in_progress')
+                        ? lifecycle === 'ended' ? 'incomplete' : 'unknown' : step.status;
+                      return (
+                        <li key={`${step.title}-${index}`} className={`swarm-plan-step swarm-plan-step--${status}`}>
+                          <span className="swarm-plan-step__status">
+                            {t(PLAN_STATUS_KEY[status] ?? 'swarm.plan.status.unknown')}
+                          </span>
+                          <details className="swarm-plan-step__title">
+                            <summary title={step.title}>
+                              <ChevronDown size={14} aria-hidden="true" />
+                              {step.title}
+                            </summary>
+                          </details>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : null}
 
@@ -504,6 +496,7 @@ export function AgySwarmPanel({
             </section>
 
             <section
+              ref={boardRef}
               className="swarm-section"
               aria-label={t(
                 lifecycle === 'live' ? 'swarm.board.title' : 'swarm.board.historicalTitle',

@@ -61,9 +61,41 @@ test('unified task views virtualize 10k rows, preserve filters, isolate access a
       assert.ok(await page.locator('[data-task-row]').count() <= 24);
       const mode = (en: string, zh: string) => page.getByRole('button', { name: locale === 'en-US' ? en : zh, exact: true });
       await mode('List', '列表').click(); assert.equal(await page.getByTestId('task-total').innerText(), '10000');
+      const grid = page.locator('[data-task-window]').first();
+      const checkCompactGrid = async () => {
+        await page.waitForFunction(() => document.querySelector('[data-task-window]')?.getAttribute('data-compact') === 'true');
+        assert.equal(await grid.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+        await grid.focus();
+        await page.keyboard.press('End');
+        await page.waitForFunction(() => {
+          const window = document.querySelector('[data-task-window]')!;
+          const active = window.querySelector('.pm-tasks__row--active');
+          return active && active.getAttribute('aria-rowindex') === window.getAttribute('aria-rowcount')
+            && active.getBoundingClientRect().bottom <= window.getBoundingClientRect().bottom + 1;
+        });
+        await page.keyboard.press('Home');
+        await page.waitForFunction(() => document.querySelector('.pm-tasks__row--active')?.getAttribute('aria-rowindex') === '1');
+        const first = grid.locator('[data-task-row]').first();
+        assert.equal(await first.evaluate(row => {
+          const ref = row.querySelector('[data-column="ref"]')!.getBoundingClientRect();
+          const title = row.querySelector('[data-column="title"]')!.getBoundingClientRect();
+          return title.bottom <= ref.top + 1 && title.width >= row.clientWidth * 0.7;
+        }), true);
+      };
+      if (width > 620) {
+        await grid.evaluate(node => { node.style.width = '360px'; });
+      }
+      await checkCompactGrid();
+      await grid.screenshot({ path: `.artifacts/pm-tasks/list-${locale}-${width}.png` });
+      if (width > 620) {
+        await grid.evaluate(node => { node.style.width = ''; });
+        await page.waitForFunction(() => document.querySelector('[data-task-window]')?.getAttribute('data-compact') === 'false');
+      }
       await mode('Board', '看板').click(); assert.equal(await page.getByTestId('task-total').innerText(), '10000');
       assert.equal(await page.locator('.pm-tasks__board section').count(), 8);
       assert.ok(await page.locator('[data-task-row]').count() <= 8 * 24);
+      await checkCompactGrid();
+      await page.locator('.pm-tasks__board').screenshot({ path: `.artifacts/pm-tasks/board-${locale}-${width}.png` });
       await page.locator('.pm-tasks__filters details').first().locator('summary').click();
       await page.locator('.pm-tasks__filter-fields select').nth(1).selectOption('cancelled');
       assert.equal(await page.getByTestId('task-total').innerText(), '1250');

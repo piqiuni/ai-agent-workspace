@@ -2,6 +2,8 @@
    Uses theme.css semantic variables exclusively (zero literal colors, zero static color transitions). */
 
 .media-tabs-pane {
+  container: media-preview / inline-size;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   border-bottom: 1px solid var(--line);
@@ -37,7 +39,7 @@
   flex: 1 1 0;
   min-width: 112px;
   max-width: 190px;
-  height: 24px;
+  height: 30px;
   padding: 0 6px 0 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -55,8 +57,8 @@
 }
 
 .media-tab.is-active {
-  border-color: var(--line-strong);
-  background: var(--surface);
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
   color: var(--text);
   font-weight: 500;
 }
@@ -84,8 +86,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -104,8 +106,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -171,10 +173,12 @@
 
 .media-tabs-toolbar__meta,
 .media-tabs-meta {
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--mono-font);
   font-size: 11px;
 }
+
+.media-tabs-zoom { width: 4ch; text-align: center; }
 
 .media-tabs-lang {
   padding: 1px 6px;
@@ -193,23 +197,29 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
+  height: 28px;
   padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-soft);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1;
   text-decoration: none;
   white-space: nowrap;
 }
 
-.media-tabs-icon-btn {
-  width: 22px;
+.media-tabs-icon-btn,
+.media-tabs-action-btn {
+  width: 28px;
   padding: 0;
+  border-color: transparent;
+  background: transparent;
   justify-content: center;
 }
+
+.media-tabs-icon-btn svg,
+.media-tabs-action-btn svg { width: 15px; height: 15px; }
 
 .media-tabs-chip:hover:not(:disabled),
 .media-tabs-icon-btn:hover:not(:disabled),
@@ -234,24 +244,25 @@
 }
 
 .media-tabs-action-btn:disabled,
+.media-tabs-icon-btn:disabled,
 .media-tabs-chip:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
 .media-tabs-body {
+  --preview-height: clamp(160px, 48dvh, 640px);
   background: var(--surface);
-  min-height: 140px;
-  max-height: 440px;
-  overflow: hidden;
+  max-height: var(--preview-height);
+  overflow: auto;
   display: flex;
   flex-direction: column;
 }
 
 .media-tabs-image-stage {
   flex: 1 1 auto;
-  min-height: 140px;
-  max-height: 440px;
+  min-height: 0;
+  height: var(--preview-height);
   padding: 8px;
   background: var(--surface-recessed);
 }
@@ -270,7 +281,7 @@
 .media-tabs-image--fit {
   display: block;
   max-width: 100%;
-  max-height: 420px;
+  max-height: 100%;
   object-fit: contain;
 }
 
@@ -282,7 +293,7 @@
 
 .media-tabs-code-scroll {
   flex: 1 1 auto;
-  max-height: 420px;
+  max-height: var(--preview-height);
   overflow: auto;
   padding: 8px 10px;
   background: var(--code-bg, var(--surface-code));
@@ -299,13 +310,15 @@
 
 .media-tabs-markdown {
   flex: 1 1 auto;
-  max-height: 420px;
+  max-height: var(--preview-height);
+  overflow-wrap: anywhere;
   overflow: auto;
   padding: 10px 12px;
 }
 
 .media-tabs-status,
 .media-tabs-error-inline {
+  overflow-wrap: anywhere;
   padding: 14px 12px;
   font-size: var(--fs-xs);
   color: var(--muted);
@@ -317,15 +330,17 @@
 
 .media-tabs-footer {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 6px;
-  padding: 7px 8px;
+  padding: 4px 8px;
   border-top: 1px solid var(--line);
   background: var(--surface-raised);
 }
 
 .media-tabs-path {
-  color: var(--faint);
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
   font-family: var(--mono-font);
   font-size: 11px;
   overflow: hidden;
@@ -335,6 +350,23 @@
 
 .media-tabs-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex: none;
+  gap: 2px;
+}
+
+@container media-preview (max-width: 270px) {
+  .media-tabs-footer { align-items: stretch; flex-direction: column; }
+  .media-tabs-path { flex: auto; }
+  .media-tabs-actions { justify-content: flex-end; }
+}
+
+@media (pointer: coarse) {
+  .media-tab { height: 42px; }
+  .media-tab__close, .media-tabs-close-others, .media-tabs-action-btn,
+  .media-tabs-icon-btn { width: 38px; height: 38px; }
+  .media-tabs-chip { height: 38px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .media-tabs-strip { scroll-behavior: auto; }
 }

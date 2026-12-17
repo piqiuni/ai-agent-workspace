@@ -18,6 +18,7 @@ import { PopoutRouteErrorView } from './views/PopoutRouteErrorView';
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
 const popoutRequest = parsePopoutRequest(window.location.search);
 const popoutRoute = popoutRequest.route;
+const secondaryWindow = quickComposeRoute || Boolean(popoutRoute);
 const ConsoleView = lazy(() =>
   import('./views/ConsoleView').then((module) => ({ default: module.ConsoleView })),
 );
@@ -77,6 +78,7 @@ export default function App() {
     applyFontPreset(loadFontPreset());
     let active = true;
     void (async () => {
+      const bootStarted = performance.now();
       let status: GatewayStatus | null = null;
       try {
         status = await desktopBridge.gatewayStatus?.() ?? null;
@@ -86,6 +88,11 @@ export default function App() {
       if (!active) return;
       setGatewayStatus(status);
       while (active && status?.phase === 'starting') {
+        if (secondaryWindow && performance.now() - bootStarted >= 15_000) {
+          setBootError(t('auth.boot.gatewayNotRunning'));
+          setChecking(false);
+          return;
+        }
         await delay(250);
         try {
           status = await desktopBridge.gatewayStatus?.() ?? null;
@@ -154,14 +161,11 @@ export default function App() {
     }
 
     if (checking) {
-      return (
-        <div className="boot-view">
-          <Spinner size={18} />
-        </div>
-      );
+      return <RouteFallback />;
     }
 
     if (bootError) {
+      if (secondaryWindow) return <SecondaryWindowRecovery message={bootError} />;
       const retry = async () => {
         if (gatewayStatus && gatewayStatus.phase !== 'ready') {
           const restarted = await desktopBridge.restartGateway?.();
@@ -217,7 +221,9 @@ export default function App() {
     if (quickComposeRoute) {
       return (
         <Suspense fallback={<RouteFallback />}>
-          <QuickComposeView user={user} />
+          <PopoutErrorBoundary>
+            <QuickComposeView user={user} />
+          </PopoutErrorBoundary>
         </Suspense>
       );
     }
@@ -258,9 +264,34 @@ export default function App() {
 }
 
 function RouteFallback() {
+  const { t } = useT();
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    if (!secondaryWindow) return;
+    const timer = window.setTimeout(() => setDelayed(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (delayed) return <SecondaryWindowRecovery message={t('auth.boot.hubUnreachable')} />;
   return (
     <div className="boot-view">
       <Spinner size={18} />
+    </div>
+  );
+}
+
+function SecondaryWindowRecovery({ message }: { message: string }) {
+  const { t } = useT();
+  return (
+    <div className="boot-view" data-testid="secondary-window-recovery">
+      <div className="boot-error" role="alert">
+        <span>{message}</span>
+        <button type="button" className="button button--small button--accent" onClick={() => window.location.reload()}>
+          <RefreshCw size={14} />{t('auth.boot.retryConnection')}
+        </button>
+        <button type="button" className="button button--small button--ghost" onClick={() => void desktopBridge.window.close()}>
+          {t('popout.error.close')}
+        </button>
+      </div>
     </div>
   );
 }

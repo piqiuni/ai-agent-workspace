@@ -44,12 +44,12 @@ export function PopoutSessionView({
   const [, setRunningStarts] = useState<Map<string, number | null>>(() => new Map());
   const [error, setError] = useState('');
   const [streamRetryKey, setStreamRetryKey] = useState(0);
-  const [hostRetryKey, setHostRetryKey] = useState(0);
   const [hostMissing, setHostMissing] = useState(false);
 
   useEffect(() => {
     setActiveSessionId(sessionId);
     setSession(null);
+    setHost(null);
     setError('');
     setHostMissing(false);
   }, [hostId, sessionId]);
@@ -62,13 +62,7 @@ export function PopoutSessionView({
         if (!active) return;
         const found = hosts.find((entry) => entry.id === hostId) ?? null;
         setHost(found);
-        if (found) {
-          setHostMissing(false);
-          setError('');
-        } else {
-          setHostMissing(true);
-          setError(t('popout.error.hostNotFound', { hostId }));
-        }
+        setHostMissing(!found);
       })
       .catch(() => {
         /* Host label is best-effort metadata; transcript still loads by hostId. */
@@ -76,7 +70,7 @@ export function PopoutSessionView({
     return () => {
       active = false;
     };
-  }, [hostId, hostRetryKey, t]);
+  }, [hostId, streamRetryKey]);
 
   const tabSessionsByHost = useMemo(() => {
     const map = new Map<string, SessionSummary[]>();
@@ -156,6 +150,11 @@ export function PopoutSessionView({
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const activeTurnId = structure.at(-1)?.id ?? null;
   const running = session?.status === 'running';
+  const retry = () => {
+    setHostMissing(false);
+    setError('');
+    setStreamRetryKey((key) => key + 1);
+  };
   const closeWindow = () => {
     void desktopBridge.window.close();
   };
@@ -165,8 +164,8 @@ export function PopoutSessionView({
       <header className="popout-shell__header" data-tauri-drag-region>
         <div className="popout-shell__identity" data-tauri-drag-region>
           <AgentProviderBadge provider={effectiveProvider} compact />
-          {host ? <span className="popout-shell__host">{host.name}</span> : null}
-          <h1 className="popout-shell__title" title={displayTitle}>
+          {host ? <span className="popout-shell__host" title={host.name} data-tauri-drag-region>{host.name}</span> : null}
+          <h1 className="popout-shell__title" title={displayTitle} data-tauri-drag-region>
             {displayTitle}
           </h1>
         </div>
@@ -174,7 +173,7 @@ export function PopoutSessionView({
           <IconButton
             icon={RefreshCw}
             label={t('common.contextMenu.refreshView')}
-            onClick={() => setStreamRetryKey((k) => k + 1)}
+            onClick={retry}
           />
           <WindowControls />
         </div>
@@ -197,10 +196,7 @@ export function PopoutSessionView({
                 <button
                   type="button"
                   className="button button--small button--accent"
-                  onClick={() => {
-                    setHostRetryKey((key) => key + 1);
-                    setStreamRetryKey((key) => key + 1);
-                  }}
+                  onClick={retry}
                 >
                   <RefreshCw size={12} aria-hidden="true" />
                   {t('popout.error.retry')}
@@ -219,7 +215,7 @@ export function PopoutSessionView({
         ) : sessionOpen.phase !== 'ready' && structure.length === 0 ? (
           <SessionOpenNotice
             progress={sessionOpen}
-            onRetry={() => setStreamRetryKey((key) => key + 1)}
+            onRetry={retry}
             onCancel={closeWindow}
           />
         ) : (

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, Copy, Globe, Search, Terminal, Wrench } from 'lucide-react';
+import { Check, ChevronRight, CircleAlert, Clock, Copy, Globe, Minus, Search, Terminal, Wrench } from 'lucide-react';
 import type { Item, ToolCallInfo } from '../../lib/api';
 import { extractSwarmToolSummary } from '../../lib/agySwarmModel';
 import { desktopBridge } from '../../lib/desktop';
@@ -68,7 +68,7 @@ function toolTone(tool: ToolCallInfo): 'ok' | 'bad' | 'warn' | 'idle' {
   if (tool.exitCode !== null && tool.exitCode !== 0) return 'bad';
   if (/error|fail|interrupt|cancel/i.test(tool.status ?? '') || tool.error) return 'bad';
   if (/in[\s_-]?progress|running|pending|wait/i.test(tool.status ?? '')) return 'warn';
-  if (tool.status) return 'ok';
+  if (tool.exitCode === 0 || /^(success|succeeded|completed|done|ok)$/i.test(tool.status ?? '')) return 'ok';
   return 'idle';
 }
 
@@ -101,6 +101,7 @@ export function ToolUsageItem({
   onOpenSwarm?: () => void;
 }) {
   const { t } = useT();
+  const [copied, setCopied] = useState(false);
   const swarmSummary = extractSwarmToolSummary(item);
   if (swarmSummary) {
     return (
@@ -145,7 +146,7 @@ export function ToolUsageItem({
     tool.exitCode !== null
       ? t('console.terminal.exit', { code: tool.exitCode })
       : tool.status ?? t('console.item.toolUnknown');
-  const [copied, setCopied] = useState(false);
+  const StatusIcon = { ok: Check, bad: CircleAlert, warn: Clock, idle: Minus }[statusTone];
 
   const copy = async () => {
     if (!tool.command) return;
@@ -170,14 +171,18 @@ export function ToolUsageItem({
       data-item-id={item.id}
     >
       <summary>
+        <ChevronRight size={13} aria-hidden="true" className="summary-chevron" />
         <Glyph size={14} aria-hidden="true" className="summary-icon" />
         <span className="detail-label">{label}</span>
-        <code className="tool-command">{detailLine}</code>
+        <code className="tool-command" title={tool.command ?? detailLine}>{detailLine}</code>
         <span
           className={`tool-status-dot tool-status-dot--${statusTone}`}
           title={statusLabel}
+          role="img"
           aria-label={statusLabel}
-        />
+        >
+          <StatusIcon size={14} aria-hidden="true" />
+        </span>
       </summary>
       <div className="detail-body tool-usage-body">
         {isCommand ? (
@@ -186,7 +191,7 @@ export function ToolUsageItem({
               <code className="command-full">{tool.command ?? t('console.item.toolCall')}</code>
               {tool.command ? (
                 <IconButton
-                  icon={Copy}
+                  icon={copied ? Check : Copy}
                   label={copied ? t('console.item.copiedCommand') : t('console.item.copyCommand')}
                   onClick={() => void copy()}
                 />

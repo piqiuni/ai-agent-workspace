@@ -205,12 +205,6 @@ export const TurnSection = memo(function TurnSection({
                   detail: processDetail,
                 })}
           </span>
-          {unifiedExpanded ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{t('console.transcript.hideTools')}</span>
-            </>
-          ) : null}
         </button>
       </div>
     ) : null

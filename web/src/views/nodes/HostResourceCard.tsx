@@ -257,7 +257,7 @@ export function HostResourceCard({
                 {card.detailLabel}
               </span>
               {card.thermalsLabel ? (
-                <span className="nodes-clean-gpu-thermals">{card.thermalsLabel}</span>
+                <span className="nodes-clean-gpu-thermals" title={card.thermalsLabel}>{card.thermalsLabel}</span>
               ) : null}
             </div>
           ))
@@ -356,6 +356,11 @@ export function HostResourceCard({
               <span className="nodes-metric__value">
                 {swapPercent === null ? t('shell.nodes.hosts.noMetric') : `${swapPercent}%`}
               </span>
+            </div>
+            <div className="nodes-metric__bar">
+              {swapPercent !== null ? (
+                <div className={meterToneClass(swapPercent)} style={{ width: `${swapPercent}%` }} />
+              ) : null}
             </div>
             <span className="nodes-metric__detail">
               {sample?.uptimeSec != null

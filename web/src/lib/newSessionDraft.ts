@@ -8,8 +8,13 @@ import { MAX_DRAFT_CHARS } from './composerDraft';
 
 export const NEW_SESSION_DRAFT_KEY = 'codex.newSessionDraft';
 
-export function newSessionDraftKey(userId?: string | null): string {
+type Target = { hostId: string; workspaceId: string | null; cwd: string | null };
+
+export function newSessionDraftKey(userId?: string | null, target?: Target): string {
   const scope = userId?.trim();
+  if (target) {
+    return `${NEW_SESSION_DRAFT_KEY}.v2:${JSON.stringify([scope, target.hostId, target.workspaceId, target.cwd])}`;
+  }
   return scope ? `${NEW_SESSION_DRAFT_KEY}:${scope}` : NEW_SESSION_DRAFT_KEY;
 }
 
@@ -39,10 +44,11 @@ function boundedString(value: unknown, max = 200): string {
 export function readNewSessionDraft(
   store: KeyValueStore,
   userId?: string | null,
+  target?: Target,
 ): NewSessionComposerDraft | null {
   let raw: string | null;
   try {
-    raw = store.getItem(newSessionDraftKey(userId));
+    raw = store.getItem(newSessionDraftKey(userId, target));
   } catch {
     return null;
   }
@@ -86,6 +92,7 @@ export function writeNewSessionDraft(
   draft: Omit<NewSessionComposerDraft, 'updatedAt'>,
   now = Date.now(),
   userId?: string | null,
+  target?: Target,
 ): NewSessionComposerDraft {
   const next: NewSessionComposerDraft = {
     text: draft.text.slice(0, MAX_DRAFT_CHARS),
@@ -97,16 +104,18 @@ export function writeNewSessionDraft(
     updatedAt: now,
   };
   try {
-    store.setItem(newSessionDraftKey(userId), JSON.stringify(next));
+    store.setItem(newSessionDraftKey(userId, target), JSON.stringify(next));
   } catch {
     /* local persistence is a convenience, never a send requirement */
   }
   return next;
 }
 
-export function clearNewSessionDraft(store: KeyValueStore, userId?: string | null): void {
+export function clearNewSessionDraft(store: KeyValueStore, userId?: string | null, target?: Target, expected?: NewSessionComposerDraft): void {
   try {
-    store.removeItem(newSessionDraftKey(userId));
+    const key = newSessionDraftKey(userId, target);
+    if (expected && store.getItem(key) !== JSON.stringify(expected)) return;
+    store.removeItem(key);
   } catch {
     /* ignore storage privacy/quota failures */
   }

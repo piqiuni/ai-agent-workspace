@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import {
   AppWindow,
   Blocks,
@@ -8,7 +9,6 @@ import {
   Server,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   UserRound,
   Users,
   Wrench,
@@ -45,10 +45,17 @@ export function SettingsGroupTabs({
   scalePercent?: number;
 }) {
   const { t } = useT();
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }, [active, scalePercent]);
   return (
     <div className="settings-sidebar">
-      <div className="settings-groups" role="tablist" aria-label={t('common.label.settingsGroups')}>
-        {SETTINGS_GROUPS.map((group) => {
+      <div ref={list} className="settings-groups" role="tablist" aria-label={t('common.label.settingsGroups')}>
+        {SETTINGS_GROUPS.map((group, index) => {
           const Icon = GROUP_ICONS[group.id];
           return (
             <button
@@ -62,11 +69,26 @@ export function SettingsGroupTabs({
               aria-label={t(group.labelKey)}
               aria-selected={group.id === active}
               aria-controls="settings-panel"
+              onKeyDown={(event) => {
+                const count = SETTINGS_GROUPS.length;
+                let next: number;
+                switch (event.key) {
+                  case 'Home': next = 0; break;
+                  case 'End': next = count - 1; break;
+                  case 'ArrowLeft':
+                  case 'ArrowUp': next = (index + count - 1) % count; break;
+                  case 'ArrowRight':
+                  case 'ArrowDown': next = (index + 1) % count; break;
+                  default: return;
+                }
+                event.preventDefault();
+                list.current?.querySelectorAll('button')[next]?.focus();
+                onSelect(SETTINGS_GROUPS[next]!.id);
+              }}
               onClick={() => onSelect(group.id)}
             >
-              <Icon size={14} aria-hidden="true" />
+              <Icon size={16} aria-hidden="true" />
               <span className="settings-group-label">{t(group.labelKey)}</span>
-              <span className="settings-group-meta">{group.meta}</span>
             </button>
           );
         })}
@@ -78,10 +100,6 @@ export function SettingsGroupTabs({
             <span>{t('settings.page.scaleBadge', { percent: scalePercent })}</span>
           </div>
         ) : null}
-        <div className="settings-sidebar-slot">
-          <Sparkles size={12} aria-hidden="true" />
-          <span>{t('settings.page.extensionSlots')}</span>
-        </div>
       </div>
     </div>
   );

@@ -11,7 +11,7 @@ import {
   listScheduledTasks,
   updateScheduledTask,
 } from "../db.js";
-import { discoverCodexAutomations, importCodexAutomations } from "../schedules/codexAutomationsImport.js";
+import { previewCodexAutomations, importCodexAutomations } from "../schedules/codexAutomationsImport.js";
 import {
   computeNextRunAt,
   ScheduleExpressionError,
@@ -133,8 +133,7 @@ schedulesRouter.get("/codex-automations", async (req, res) => {
       res.status(404).json({ error: resolved.error, code: "not_found" });
       return;
     }
-    const items = await discoverCodexAutomations(userId, resolved.host);
-    res.json({ hostId: resolved.host.id, items });
+    res.json(await previewCodexAutomations(userId, resolved.host));
   } catch (error) {
     sendError(res, error);
   }
@@ -143,15 +142,21 @@ schedulesRouter.get("/codex-automations", async (req, res) => {
 schedulesRouter.post("/codex-automations/import", async (req, res) => {
   try {
     const userId = userIdOf(req);
-    const body = (req.body ?? {}) as { hostId?: string; ids?: string[]; enabled?: boolean };
+    const body = (req.body ?? {}) as { hostId?: string; ids?: string[]; enabled?: boolean; previewVersion?: string };
+    if (typeof body.hostId !== "string" || !body.hostId.trim() || !Array.isArray(body.ids) ||
+        typeof body.previewVersion !== "string" || (body.enabled !== undefined && typeof body.enabled !== "boolean")) {
+      res.status(400).json({ error: "Host, automation ids and preview version are required", code: "validation_failed" });
+      return;
+    }
     const resolved = resolveImportHost(userId, body.hostId);
     if (!resolved.host) {
       res.status(404).json({ error: resolved.error, code: "not_found" });
       return;
     }
     const result = await importCodexAutomations(userId, resolved.host, {
-      ids: Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string") : undefined,
-      enabledOverride: typeof body.enabled === "boolean" ? body.enabled : undefined,
+      ids: body.ids,
+      previewVersion: body.previewVersion,
+      enabledOverride: body.enabled,
     });
     res.json({ hostId: resolved.host.id, ...result });
   } catch (error) {

@@ -109,9 +109,10 @@ test("Codex automations importer parses automation.toml and stays idempotent", a
     "utf8",
   );
 
-  const discoveredBefore = await importMod.discoverCodexAutomations(userId, host, {
+  const before = await importMod.previewCodexAutomations(userId, host, {
     rootDir: autoDir,
   });
+  const discoveredBefore = before.items;
   assert.equal(discoveredBefore.length, 2);
   const digest = discoveredBefore.find((c) => c.id === "daily-brief");
   assert.ok(digest);
@@ -120,17 +121,20 @@ test("Codex automations importer parses automation.toml and stays idempotent", a
 
   const firstImport = await importMod.importCodexAutomations(userId, host, {
     rootDir: autoDir,
+    ids: discoveredBefore.map(item => item.id), previewVersion: before.previewVersion,
   });
   assert.equal(firstImport.imported, 2);
   assert.equal(firstImport.updated, 0);
 
-  const discoveredAfter = await importMod.discoverCodexAutomations(userId, host, {
+  const after = await importMod.previewCodexAutomations(userId, host, {
     rootDir: autoDir,
   });
+  const discoveredAfter = after.items;
   assert.equal(discoveredAfter.every((c) => c.alreadyImported), true);
 
   const secondImport = await importMod.importCodexAutomations(userId, host, {
     rootDir: autoDir,
+    ids: discoveredAfter.map(item => item.id), previewVersion: after.previewVersion,
   });
   assert.equal(secondImport.imported, 0);
   assert.equal(secondImport.updated, 2);
@@ -212,6 +216,22 @@ test("schedule engine dispatches due tasks across providers and records success 
   assert.equal(pausedReloaded.lastRunAt, null);
 });
 
+test("a pause during a dispatch survives completion and cancels other queued work", async () => {
+  const { userId, hostId } = setupUserAndHost("pause");
+  const now = Date.now();
+  const tasks = [1, 2].map(i => dbMod.createScheduledTask({
+    userId, hostId, name: `Task ${i}`, provider: "codex", prompt: "check",
+    cwd: tmpRoot, scheduleKind: "interval", scheduleExpr: "every 15m",
+    enabled: true, nextRunAt: now - i * 1000,
+  }));
+  const results = await engineMod.tickScheduleEngine(now, async () => {
+    for (const task of tasks) dbMod.updateScheduledTask(userId, task.id, { enabled: false, nextRunAt: null });
+    return { sessionId: "isolated", turnId: "first", title: "Paused" };
+  });
+  assert.equal(results.length, 1);
+  for (const task of tasks) assert.equal(dbMod.getScheduledTask(userId, task.id)?.nextRunAt, null);
+});
+
 test("schedules HTTP routes enforce auth, validate input, CRUD, and expose run history", async () => {
   const { userId, hostId } = setupUserAndHost("routes");
   const token = authMod.createSessionToken(userId);
@@ -236,10 +256,57 @@ test("schedules HTTP routes enforce auth, validate input, CRUD, and expose run h
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as { port: number };
   const baseUrl = `http://127.0.0.1:${address.port}/api/schedules`;
+  const previousHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = path.join(tmpRoot, "isolated-codex");
 
   try {
     const unauth = await fetch(baseUrl);
     assert.equal(unauth.status, 401);
+
+    const dir = path.join(process.env.CODEX_HOME, "automations", "brief");
+    fs.mkdirSync(dir, { recursive: true });
+    const write = (name: string) => fs.writeFileSync(path.join(dir, "automation.toml"),
+      `name = "${name}"\nprompt = "Digest"\nstatus = "ACTIVE"\nrrule = "FREQ=DAILY;BYHOUR=9"`);
+    write("Original");
+    const preview = async () => {
+      const response = await fetch(`${baseUrl}/codex-automations?hostId=${hostId}`, { headers: { cookie } });
+      assert.equal(response.status, 200);
+      return await response.json() as Awaited<ReturnType<typeof importMod.previewCodexAutomations>>;
+    };
+    const submit = async (payload: unknown, status: number) => {
+      const response = await fetch(`${baseUrl}/codex-automations/import`, {
+        method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(payload),
+      });
+      assert.equal(response.status, status);
+      const data = await response.json() as { code?: string };
+      if (status !== 200) assert.equal(data.code, status === 409 ? "stale_preview" : "validation_failed");
+    };
+    const first = await preview();
+    assert.equal(first.hostId, hostId);
+    assert.equal(first.items[0]?.importedEnabled, null);
+    const body = { hostId, ids: ["brief"], previewVersion: first.previewVersion };
+    for (const ids of [[], [""], ["brief", null], undefined]) await submit({ ...body, ids }, 400);
+    await submit({ ...body, hostId: undefined }, 400);
+    await submit({ ...body, previewVersion: undefined }, 400);
+    await submit({ ...body, ids: ["brief", "unknown"] }, 409);
+    dbMod.insertHost(userId, "second-local", { name: "other", kind: "local" });
+    await submit({ ...body, hostId: "second-local" }, 409);
+    write("Renamed");
+    await submit(body, 409);
+    assert.deepEqual(dbMod.listScheduledTasks(userId), []);
+    const fresh = { ...body, previewVersion: (await preview()).previewVersion };
+    await submit(fresh, 200);
+    await submit(fresh, 409);
+    const imported = await preview();
+    const scheduleId = imported.items[0]!.importedScheduleId!;
+    assert.equal(imported.items[0]?.importedEnabled, true);
+    dbMod.updateScheduledTask(userId, scheduleId, { enabled: false, nextRunAt: null });
+    await submit({ ...body, previewVersion: imported.previewVersion }, 409);
+    const paused = await preview();
+    assert.equal(paused.items[0]?.importedEnabled, false);
+    await submit({ ...body, previewVersion: paused.previewVersion, enabled: true }, 200);
+    assert.equal(dbMod.getScheduledTask(userId, scheduleId)?.enabled, false);
+    assert.equal(dbMod.getScheduledTask(userId, scheduleId)?.nextRunAt, null);
 
     const bad = await fetch(baseUrl, {
       method: "POST",
@@ -294,6 +361,8 @@ test("schedules HTTP routes enforce auth, validate input, CRUD, and expose run h
     const delRes = await fetch(`${baseUrl}/${id}`, { method: "DELETE", headers: { cookie } });
     assert.equal(delRes.status, 200);
   } finally {
+    if (previousHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousHome;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

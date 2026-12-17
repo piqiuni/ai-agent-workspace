@@ -55,6 +55,7 @@ export function InputReuseTrigger({
       type="button"
       className={`composer-chip composer-chip--input-reuse${open ? ' is-active' : ''}`}
       aria-label={t('composer.inputReuse.ariaOpen')}
+      title={t('composer.inputReuse.ariaOpen')}
       aria-expanded={open}
       aria-controls="composer-input-reuse-popover"
       data-testid="composer-input-reuse-trigger"

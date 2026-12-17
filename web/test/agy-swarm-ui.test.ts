@@ -228,6 +228,29 @@ test('agySwarmModel derives lifecycle and suppresses ended live counts and silen
   assert.equal(isAgySession('codex-1', null), false);
 });
 
+test('a stopped worker needs completion evidence, and a kill always wins over an older done report', () => {
+  const member = sampleSnapshot.members[0]!;
+  const report = sampleSnapshot.board.messages.at(-1)!;
+  const state = (workerState: typeof member.state, text: string) => summarizeSwarmCounts({
+    ...sampleSnapshot, members: [{ ...member, state: workerState }],
+    board: { ...sampleSnapshot.board, messages: [report, { ...report, seq: 13, text }] },
+  });
+  assert.equal(state('killed', '[done]').doneCount, 0);
+  assert.equal(state('killed', '[done]').killedCount, 1);
+  assert.equal(state('stopped', '[done]').doneCount, 1);
+  assert.equal(state('stopped', '[done]').stoppedCount, 0);
+  assert.equal(state('stopped', 'starting a new task').doneCount, 0);
+  assert.equal(state('waiting', '[stall] cannot connect').blockedCount, 1);
+  assert.equal(state('working', '[stall] cannot connect').blockedCount, 0);
+  assert.equal(summarizeSwarmCounts(sampleSnapshot, 'ended').stoppedCount, 2);
+  assert.equal(summarizeSwarmCounts(sampleSnapshot, 'unknown').unknownCount, 2);
+  const cleared = applyAgySwarmUpdate(sampleSnapshot, {
+    conversationId: sampleSnapshot.conversationId, revision: 'clear', members: [],
+    updatedAt: sampleSnapshot.collectedAt + 1, truncated: false, summary: sampleSnapshot.summary,
+  });
+  assert.equal(summarizeSwarmCounts(cleared).totalMembers, 0);
+});
+
 test('agySwarmModel tokenizes mentions, [done], [stall], #seq and filters messages', () => {
   const tokens = tokenizeBoardMessage('@verifier [done] fixed [stall] on #43');
   assert.deepEqual(
@@ -742,7 +765,7 @@ test('15-agy-swarm.css uses zero raw color literals and file line budgets hold',
     /\.swarm-plan-summary\s*\{[^}]*overflow:\s*auto/,
     'Plan summary must not create a nested scroll container',
   );
-  assert.match(css, /\.swarm-plan-step\s*\{[^}]*grid-template-columns:\s*78px/);
+  assert.match(css, /\.swarm-plan-step\s*\{[^}]*grid-template-columns:.*var\(--fs-xs\).*minmax\(0, 1fr\)/);
 
   const lineCount = (relPath: string) =>
     fs.readFileSync(path.join(webSrc, relPath), 'utf8').split(/\r?\n/).length;

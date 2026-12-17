@@ -98,6 +98,7 @@ export interface ComposerPickersState {
   suppressNativeHandoff?: (draft: string) => boolean;
   closePickers: () => void;
   resetPickers: () => void;
+  restoreCitations: (entries: CitationDraft[]) => void;
   clearFilePicker: () => void;
 }
 
@@ -296,6 +297,7 @@ export function useComposerPickers({
 
   const toggleMentionPicker = () => {
     onCloseMenus();
+    setPicker(null);
     setMentionError('');
     if (mentionOpen) {
       setMentionOpen(false);
@@ -343,6 +345,7 @@ export function useComposerPickers({
   };
 
   const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (event.nativeEvent.isComposing) return false;
     if (picker) {
       const count = picker.kind === 'slash' ? slashItems.length : unifiedMentionItems.length;
       if (event.key === 'Escape') {
@@ -424,7 +427,7 @@ export function useComposerPickers({
     mentionBusyKey,
     mentionInputRef,
     hasOpenPicker: Boolean(picker || mentionOpen),
-    setMentionTab,
+    setMentionTab: (tab) => { setMentionTab(tab); setPickerIndex(0); },
     setMentionQuery,
     syncPicker,
     chooseFile,
@@ -438,6 +441,7 @@ export function useComposerPickers({
     suppressNativeHandoff,
     closePickers,
     resetPickers,
+    restoreCitations: setCitations,
     clearFilePicker: () => setPicker(null),
   };
 }
@@ -494,10 +498,8 @@ export function ComposerAttachmentsList({
       {attachments.map((attachment, index) => (
         <div className="attachment-row" key={`${attachment.url}-${index}`}>
           <ImagePlus size={12} aria-hidden="true" />
-          <span>
-            {attachment.name ??
-              basename(attachment.path ?? '') ??
-              t('composer.attachment.image')}
+          <span className="attachment-name" title={attachment.name || basename(attachment.path ?? '')}>
+            {attachment.name || basename(attachment.path ?? '') || t('composer.attachment.image')}
           </span>
           {attachment.bytes ? (
             <span className="muted">{formatBytes(attachment.bytes)}</span>

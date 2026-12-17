@@ -83,6 +83,20 @@ export function QuickWindowHeader({
   onHide,
 }: QuickWindowHeaderProps) {
   const { t } = useT();
+  const anchor = React.useRef<HTMLDivElement>(null);
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (!pickerOpen) return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && !anchor.current?.contains(event.target)) onClosePicker();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [pickerOpen, onClosePicker]);
   const hostNames = new Map(hosts.map((host) => [host.id, host.name]));
   const matchedProject = selectedProject?.logicalProjectId
     ? logicalProjects.find((project) => project.id === selectedProject.logicalProjectId)
@@ -107,6 +121,8 @@ export function QuickWindowHeader({
           type="button"
           className={`quick-window__pill${historyOpen ? ' quick-window__pill--active' : ''}`}
           aria-pressed={historyOpen}
+          title={t('quickWindow.header.history')}
+          aria-label={t('quickWindow.header.history')}
           data-qw-history-btn="true"
           onClick={onToggleHistory}
         >
@@ -118,17 +134,29 @@ export function QuickWindowHeader({
           type="button"
           className="quick-window__pill"
           data-qw-new-btn="true"
+          title={t('quickWindow.header.newChat')}
+          aria-label={t('quickWindow.header.newChat')}
           onClick={onNewChat}
         >
           <Plus size={13} aria-hidden="true" />
           <span>{t('quickWindow.header.newChat')}</span>
         </button>
 
-        <div className="quick-window__picker-anchor">
+        <div className="quick-window__picker-anchor" ref={anchor} onKeyDown={(event) => {
+          if (pickerOpen && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            onClosePicker();
+            trigger.current?.focus();
+          }
+        }}>
           <button
+            ref={trigger}
             type="button"
             className="quick-window__pill quick-window__pill--mode"
             aria-expanded={pickerOpen}
+            title={`${targetLabel} · ${providerLabel}`}
+            aria-haspopup="dialog"
             aria-label={t('quickWindow.picker.mode')}
             data-qw-mode-pill="true"
             onClick={onTogglePicker}
@@ -136,9 +164,11 @@ export function QuickWindowHeader({
             {mode === 'temporary' ? (
               <span className="quick-window__mode-badge">{t('quickWindow.mode.temporaryBadge')}</span>
             ) : (
-              <Sparkles size={12} aria-hidden="true" />
+              <>
+                <Sparkles size={14} aria-hidden="true" />
+                <span className="quick-window__mode-text">{targetLabel}</span>
+              </>
             )}
-            <span className="quick-window__mode-text">{targetLabel}</span>
             <span className="quick-window__mode-provider">{providerLabel}</span>
             <ChevronDown size={12} aria-hidden="true" />
           </button>
@@ -178,6 +208,7 @@ export function QuickWindowHeader({
                           isActive ? ' quick-window__picker-item--active' : ''
                         }`}
                         data-qw-pick-project={project.id}
+                        title={`${project.name} · ${ws?.cwd ?? hostLabel}`}
                         onClick={() => {
                           onSelectProject({
                             hostId,
@@ -282,6 +313,7 @@ export function QuickWindowHeader({
           className="icon-button"
           type="button"
           aria-label={t('dialog.quick.close')}
+          title={t('dialog.quick.close')}
           data-qw-close-btn="true"
           onClick={onHide}
         >

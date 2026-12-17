@@ -11,8 +11,9 @@ export interface ComposerDraft {
  * Drafts are a per-device convenience. They never leave the browser/Tauri
  * storage and must not be treated as sent or queued messages.
  */
-export function composerDraftKey(hostId: string, sessionId: string): string {
+export function composerDraftKey(hostId: string, sessionId: string, userId?: string | null): string {
   if (!hostId || !sessionId) return '';
+  if (userId) return `codex.draft.v2:${JSON.stringify([userId, hostId, sessionId])}`;
   return `codex.draft.${hostId}:${sessionId}`;
 }
 
@@ -20,8 +21,9 @@ export function readComposerDraft(
   store: KeyValueStore,
   hostId: string,
   sessionId: string,
+  userId?: string | null,
 ): ComposerDraft | null {
-  const key = composerDraftKey(hostId, sessionId);
+  const key = composerDraftKey(hostId, sessionId, userId);
   if (!key) return null;
   let raw: string | null;
   try {
@@ -51,8 +53,9 @@ export function writeComposerDraft(
   sessionId: string,
   text: string,
   now = Date.now(),
+  userId?: string | null,
 ): ComposerDraft | null {
-  const key = composerDraftKey(hostId, sessionId);
+  const key = composerDraftKey(hostId, sessionId, userId);
   if (!key) return null;
   const bounded = text.slice(0, MAX_DRAFT_CHARS);
   if (!bounded.trim()) {

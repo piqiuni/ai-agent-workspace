@@ -1,6 +1,5 @@
 .quick-compose {
-  height: 100vh;
-  max-height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -10,7 +9,8 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-dialog);
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .quick-compose--compact {
@@ -22,12 +22,26 @@
 }
 
 .quick-compose__header {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  flex: none;
+  background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-height: 32px;
   user-select: none;
+}
+
+.quick-window__header-left {
+  flex: 1;
+}
+
+.quick-window__header-right,
+.quick-window__pill > svg {
+  flex: none;
 }
 
 .quick-window__header-left,
@@ -42,11 +56,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  min-height: 30px;
   padding: 0 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--surface-raised);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-soft);
   font-size: var(--fs-xs);
   cursor: pointer;
@@ -65,12 +79,17 @@
 }
 
 .quick-window__pill--mode {
-  max-width: 280px;
+  max-width: 100%;
+  border-color: var(--line);
+  background: var(--surface-raised);
 }
 
 .quick-window__mode-badge {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
@@ -97,17 +116,18 @@
 }
 
 .quick-window__picker-anchor {
-  position: relative;
+  min-width: 0;
 }
 
 .quick-window__picker {
   position: absolute;
-  top: 32px;
-  left: 0;
+  top: calc(100% + 4px);
+  left: min(20%, 136px);
   z-index: 25;
-  width: 300px;
-  max-height: 300px;
+  width: min(340px, 80%);
+  max-height: min(360px, calc(100dvh - 64px));
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -146,6 +166,14 @@
   font-size: var(--fs-xs);
   text-align: left;
   cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.quick-window__picker-item strong {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .quick-window__picker-item:hover {
@@ -192,6 +220,8 @@
   flex-direction: column;
   gap: 8px;
   max-height: 210px;
+  min-height: 156px;
+  overflow: auto;
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -437,14 +467,15 @@
 }
 
 .quick-window__profile-select {
-  max-width: 180px;
-  height: 22px;
+  min-width: 0;
+  max-width: min(180px, 28%);
+  min-height: 26px;
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
 }
 
 .quick-compose__editor textarea {
@@ -487,8 +518,67 @@
 .quick-compose__error,
 .quick-compose__empty {
   padding: 7px 9px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
+}
+
+@media (max-width: 720px) {
+  .quick-window__header-left > button > span {
+    display: none;
+  }
+
+  .quick-window__header-left > button,
+  .quick-window__header-right .icon-button {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .quick-window__header-left,
+  .quick-window__header-right {
+    gap: 2px;
+  }
+
+  .quick-window__picker {
+    left: 0;
+    width: min(100%, 340px);
+  }
+}
+
+@media (max-width: 520px) {
+  .quick-window__mode-provider,
+  .quick-window__pill--mode > svg:first-child {
+    display: none;
+  }
+
+  .quick-compose__target {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .quick-compose__target strong {
+    flex: 1 1 64px;
+  }
+}
+
+@media (max-height: 260px) {
+  .quick-compose {
+    padding: 4px 8px 6px;
+    gap: 4px;
+  }
+
+  .quick-compose__editor {
+    gap: 4px;
+  }
+
+  .quick-compose__editor textarea {
+    padding: 5px 8px;
+    height: clamp(42px, calc(100dvh - 128px), 76px);
+    min-height: 0;
+  }
 }
 
 .quick-compose__notice {

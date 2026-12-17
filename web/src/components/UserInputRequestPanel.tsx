@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Send, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Circle, CircleDot, MessageCircleQuestion, Send, Square, SquareCheck, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -73,6 +73,7 @@ function FieldControl({
           disabled={disabled}
           onClick={() => onChange({ confirmed: true })}
         >
+          {answer.confirmed === true ? <Check size={14} aria-hidden="true" /> : null}
           {t('console.userInput.confirmYes')}
         </button>
         <button
@@ -82,6 +83,7 @@ function FieldControl({
           disabled={disabled}
           onClick={() => onChange({ confirmed: false })}
         >
+          {answer.confirmed === false ? <Check size={14} aria-hidden="true" /> : null}
           {t('console.userInput.confirmNo')}
         </button>
       </div>
@@ -93,6 +95,9 @@ function FieldControl({
       <div className="user-input-options" role="group" aria-label={field.label}>
         {(field.options ?? []).map((option) => {
           const active = selected.includes(option.id);
+          const Indicator = field.kind === 'select'
+            ? active ? CircleDot : Circle
+            : active ? SquareCheck : Square;
           return (
             <button
               key={option.id}
@@ -112,6 +117,7 @@ function FieldControl({
                 });
               }}
             >
+              <Indicator size={15} className="user-input-option__mark" aria-hidden="true" />
               <span className="user-input-option__label">{option.label}</span>
               {option.description ? (
                 <span className="user-input-option__detail">{option.description}</span>
@@ -197,12 +203,19 @@ function RequestCard({
       className={`user-input-request${expired ? ' is-expired' : ''}`}
       data-request-id={request.requestId}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !busy) onCancel();
+        if (event.nativeEvent.isComposing || busy || expired) return;
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onCancel();
+        } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement && request.supported) {
+          event.preventDefault();
+          onSubmit();
+        }
       }}
     >
       <div className="user-input-request__head">
         <span className="user-input-request__icon" aria-hidden="true">
-          <Check size={13} />
+          <MessageCircleQuestion size={15} />
         </span>
         <div className="user-input-request__heading">
           <span className="user-input-request__title">{request.title}</span>

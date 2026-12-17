@@ -12,7 +12,7 @@
   color: var(--text-soft);
   font-size: var(--fs-2xs);
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
   flex: none;
 }
 
@@ -35,9 +35,14 @@
 
 .composer-palette-hint {
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--mono-font);
   font-size: var(--fs-2xs);
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 26%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer-mention-tabs {
@@ -47,6 +52,22 @@
   padding: 6px 8px 4px;
   border-bottom: 1px solid var(--line-subtle);
   overflow-x: auto;
+  flex: none;
+}
+
+@container compose (max-width: 520px) {
+  .composer-palette--slash .composer-picker-item {
+    flex-wrap: wrap;
+    gap: 3px 6px;
+    padding-block: 7px;
+  }
+  .composer-palette--slash .composer-palette-desc {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+  .composer-palette--slash .composer-palette-badge {
+    margin-left: auto;
+  }
 }
 
 .composer-mention-tab {

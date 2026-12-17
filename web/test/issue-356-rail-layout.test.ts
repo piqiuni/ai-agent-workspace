@@ -62,6 +62,8 @@ function session(): SessionSummary {
     },
     delegationCount: 4,
     activeDelegationCount: 2,
+    tags: ['review-the-new-branch', '需要检查回归覆盖', 'queue'],
+    markedUnread: true,
   };
 }
 
@@ -75,7 +77,7 @@ function hostNode(): PaseoHostNode {
         workspaceKey: 'host-356:/work/issue-356',
         hostId: 'host-356',
         cwd: '/work/issue-356',
-        name: 'issue-356',
+        name: 'issue-356-with-a-long-workspace-name',
         workspaceId: null,
         logicalProjectId: null,
         kind: null,
@@ -101,7 +103,7 @@ function hostNode(): PaseoHostNode {
   };
 }
 
-test("#356 rail row keeps external ownership and time labels at 1440/390", async (context) => {
+test('#356 rail row preserves title, ownership, tags and time in narrow rails', async (context) => {
   let browser;
   try {
     browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
@@ -127,13 +129,18 @@ test("#356 rail row keeps external ownership and time labels at 1440/390", async
     );
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.setContent(
-      `<style>${styles}</style><aside class="rail rail--drawer" style="display:flex;position:relative;width:320px;height:220px">${markup}</aside>`,
+      `<style>${styles}</style><aside class="rail rail--drawer" style="display:flex;position:relative;height:420px"><div class="rail-list">${markup}</div></aside>`,
       { waitUntil: 'domcontentloaded' },
     );
     await page.locator('.paseo-session-row').waitFor();
 
-    for (const width of [1440, 390]) {
+    for (const [width, railWidth, scale] of [[1440, 340, 1], [820, 220, 1.44], [390, 280, 1]]) {
       await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(({ railWidth, scale }) => {
+        document.querySelector<HTMLElement>('.rail')!.style.width = `${railWidth}px`;
+        document.documentElement.style.setProperty('--ui-scale', String(scale));
+        document.documentElement.dataset.theme = railWidth === 340 ? 'dark' : 'light';
+      }, { railWidth, scale });
       const metrics = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
@@ -147,6 +154,11 @@ test("#356 rail row keeps external ownership and time labels at 1440/390", async
             ? getComputedStyle(document.querySelector('.paseo-session-row')!).visibility
             : '',
         rowHeight: document.querySelector('.paseo-session-row')?.getBoundingClientRect().height ?? 0,
+        titleWidth: document.querySelector('.paseo-session-row__title')!.getBoundingClientRect().width,
+        rowOverflow: [...document.querySelectorAll('.paseo-session-row, .paseo-session-row__meta, .paseo-workspace, .session-tags')]
+          .filter((element) => element.scrollWidth > element.clientWidth + 1)
+          .map((element) => element.className),
+        labelHeight: parseFloat(getComputedStyle(document.querySelector('.paseo-session-row__time')!).fontSize),
         external: document.querySelector('.paseo-session-row__owner')?.textContent ?? '',
         delegations:
           document.querySelector('.session-delegations')?.getAttribute('data-active-delegations') ?? '',
@@ -155,12 +167,15 @@ test("#356 rail row keeps external ownership and time labels at 1440/390", async
       }));
       assert.ok(metrics.scrollWidth <= metrics.innerWidth + 1, `${width}px has no page overflow`);
       assert.ok(metrics.rowWidth > 0, `${width}px row metrics: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.titleWidth >= metrics.rowWidth * 0.65, JSON.stringify(metrics));
+      assert.deepEqual(metrics.rowOverflow, [], JSON.stringify(metrics));
+      assert.ok(metrics.labelHeight >= 12);
       assert.equal(metrics.external, 'external');
       assert.equal(metrics.delegations, '2');
       assert.match(metrics.activityTitle, /202\d/);
 
       fs.mkdirSync(path.join(here, '../../smoke-artifacts/issue-356'), { recursive: true });
-      await page.screenshot({
+      await page.locator('.rail').screenshot({
         path: path.join(here, `../../smoke-artifacts/issue-356/rail-${width}.png`),
       });
     }

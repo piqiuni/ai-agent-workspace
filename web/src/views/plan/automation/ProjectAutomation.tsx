@@ -12,7 +12,16 @@ export function ProjectAutomation({ projectId, userId }: { projectId: string; us
 }
 
 function AutomationScope({ projectId }: { projectId: string }) {
-  const { t } = useT();
+  const { t, locale } = useT();
+  const nextOccurrence = (rule: AutomationRule) => {
+    if (rule.nextAt === null) return '-';
+    const date = new Date(rule.nextAt);
+    try {
+      return date.toLocaleString(locale, { timeZone: rule.timeZone, dateStyle: 'medium', timeStyle: 'short' });
+    } catch {
+      return date.toISOString();
+    }
+  };
   const base = `/projects/${encodeURIComponent(projectId)}/pm/automation`;
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [runs, setRuns] = useState<AutomationRun[]>([]);
@@ -80,7 +89,7 @@ function AutomationScope({ projectId }: { projectId: string }) {
     <ul>{rules.map(rule => <li key={rule.id}>
       <span>{t(rule.trigger.kind === 'weekly' ? 'pm.auto.weekly' : 'pm.auto.status')} · {rule.timeZone}
         {rule.trigger.kind === 'status' ? ` · ${t(`pm.board.col.${rule.trigger.status}` as Parameters<typeof t>[0])}` : ` · ${rule.trigger.weekday} / ${rule.trigger.hour}:00`}
-        {' · '}{t('pm.auto.next')}: {rule.nextAt === null ? '-' : new Date(rule.nextAt).toISOString()}</span>
+        <small>{t('pm.auto.next')}: {nextOccurrence(rule)}</small></span>
       <button disabled={busy} title={t(rule.enabled ? 'pm.auto.pause' : 'pm.auto.resume')}
         aria-label={t(rule.enabled ? 'pm.auto.pause' : 'pm.auto.resume')}
         onClick={() => void perform(() => saveRule(rule))}>{rule.enabled ? <Pause size={14} /> : <Play size={14} />}</button>

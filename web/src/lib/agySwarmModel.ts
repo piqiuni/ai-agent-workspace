@@ -11,6 +11,7 @@ import type {
   SessionSummary,
 } from './api';
 import { asRecord, clampText, readNumber, readString, serializeUnknown } from './format';
+import { countSwarmMembers } from './swarmPresentation';
 
 export interface SwarmCounts {
   activeCount: number;
@@ -18,6 +19,8 @@ export interface SwarmCounts {
   doneCount: number;
   stoppedCount: number;
   killedCount: number;
+  blockedCount: number;
+  unknownCount: number;
   totalMembers: number;
   boardHeadSeq: number;
   planDone: number;
@@ -188,7 +191,7 @@ export function applyAgySwarmUpdate(
   const firstSeq = messages[0]?.seq ?? 0;
   const nextMembers = event.members ?? (same ? current.members : []);
   const syncedSummary = { ...event.summary, boardHeadSeq: headSeq };
-  if (event.members && event.members.length > 0) {
+  if (event.members) {
     syncedSummary.activeCount = event.members.filter((m) => m.state === 'working').length;
     syncedSummary.waitingCount = event.members.filter((m) => m.state === 'waiting').length;
     syncedSummary.stoppedCount = event.members.filter((m) => m.state === 'stopped').length;
@@ -243,29 +246,27 @@ export function summarizeSwarmCounts(
   const summary: AgySwarmSummary | null = !input ? null : 'summary' in input ? input.summary : input;
   if (!summary) {
     return {
-      activeCount: 0, waitingCount: 0, doneCount: 0, stoppedCount: 0, killedCount: 0,
+      activeCount: 0, waitingCount: 0, doneCount: 0, stoppedCount: 0, killedCount: 0, blockedCount: 0, unknownCount: 0,
       totalMembers: 0, boardHeadSeq: 0, planDone: 0, planTotal: 0,
       planPercent: 0, hasActiveWorkers: false,
     };
   }
   const members = snapshot?.members ?? [];
   const hasMembers = members.length > 0;
-  const doneAgents = new Set<string>();
-  for (const msg of snapshot?.board.messages ?? []) {
-    if (/\[done\]/i.test(msg.text)) doneAgents.add(msg.agent.toLowerCase());
-  }
-  const activeCount = hasMembers ? members.filter((m) => m.state === 'working').length : summary.activeCount;
-  const waitingCount = hasMembers ? members.filter((m) => m.state === 'waiting').length : summary.waitingCount;
-  const stoppedCount = hasMembers ? members.filter((m) => m.state === 'stopped').length : summary.stoppedCount;
-  const killedCount = hasMembers ? members.filter((m) => m.state === 'killed').length : summary.killedCount;
-  const doneCount = hasMembers
-    ? members.filter((m) => m.role === 'worker' && (m.state === 'stopped' || (m.state !== 'working' && doneAgents.has(m.name.toLowerCase())))).length
-    : summary.stoppedCount;
+  const states = countSwarmMembers(members, snapshot?.board.messages ?? [], lifecycle);
+  const activeCount = hasMembers ? states.working : summary.activeCount;
+  const waitingCount = hasMembers ? states.waiting + states.blocked : summary.waitingCount;
+  const stoppedCount = hasMembers ? states.stopped : summary.stoppedCount +
+    (lifecycle === 'ended' ? summary.activeCount + summary.waitingCount : 0);
+  const killedCount = hasMembers ? states.killed : summary.killedCount;
   const totalMembers = hasMembers ? members.length : summary.totalMembers;
   return {
     activeCount: lifecycle === 'live' ? activeCount : 0,
     waitingCount: lifecycle === 'live' ? waitingCount : 0,
-    doneCount,
+    doneCount: states.done,
+    blockedCount: states.blocked,
+    unknownCount: hasMembers ? states.unknown : Math.max(0, totalMembers - stoppedCount - killedCount -
+      (lifecycle === 'live' ? activeCount + waitingCount : 0)),
     stoppedCount,
     killedCount,
     totalMembers,

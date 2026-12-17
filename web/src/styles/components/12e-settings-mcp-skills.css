@@ -1,6 +1,8 @@
 /* Settings center: MCP servers & SKILL.md manager (strictly theme.css tokens, zero literal colors). */
 
 .mcp-skills-section {
+  container: skills / inline-size;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -75,7 +77,8 @@
 }
 
 .mcp-filter-pills {
-  flex: none;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .mcp-search-input {
@@ -118,7 +121,6 @@
 }
 
 .mcp-server-card--disabled {
-  opacity: 0.72;
   background: var(--surface-recessed);
 }
 
@@ -343,6 +345,7 @@
 
 .mcp-form-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -364,6 +367,7 @@
 
 .skills-split {
   display: grid;
+  align-items: start;
   grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
@@ -380,6 +384,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: min(60dvh, 660px);
+  overflow-y: auto;
+  padding: 3px;
+  scrollbar-width: thin;
 }
 
 .skill-list-card {
@@ -407,10 +415,12 @@
 }
 
 .skill-list-card--disabled {
-  opacity: 0.7;
+  color: var(--text-soft);
 }
 
 .skill-list-card-head {
+  width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -444,6 +454,7 @@
 }
 
 .skill-list-meta {
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -522,6 +533,7 @@
 
 .skill-editor-label-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -560,10 +572,36 @@
   overflow-y: auto;
 }
 
-@media (max-width: 767px) {
+.skill-workspace-picker select, .mcp-form-grid > *, .mcp-secret-head > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.mcp-skills-section :is(button, select, input, textarea):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.mcp-skills-section :is(.button, .segment) {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}
+.mcp-secret-head, .mcp-form-head { flex-wrap: wrap; }
+.mcp-skills-section .skill-list-card--active {
+  box-shadow: inset 3px 0 var(--accent);
+}
+@container skills (max-width: 680px) {
+  .skills-split { grid-template-columns: minmax(0, 1fr); }
+  .skills-card-list { max-height: min(32dvh, 280px); }
+  .skill-editor-card, .mcp-form-card { padding: 10px; }
+}
+@container skills (max-width: 470px) {
   .mcp-form-grid,
-  .skills-split,
   .mcp-kv-row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+@media (max-width: 767px) {
+  .mcp-skills-section :is(input, select, textarea) { font-size: 16px; }
+  .mcp-skills-section :is(.button, .segment, .mcp-subtab) { min-height: 44px; }
 }

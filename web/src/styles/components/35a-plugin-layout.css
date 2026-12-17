@@ -1,0 +1,93 @@
+/* Keep the shared canvas and composer presets independent of the extensions page. */
+.plugins-shell .activity-canvas-grid--two {
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.plugins-shell .canvas-card {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.plugins-shell .canvas-card__head { padding: 0; border: 0; }
+.plugins-shell .canvas-card__title { font-size: var(--fs-md); }
+.plugins-shell .canvas-list { gap: 0; }
+.plugins-shell .canvas-row {
+  padding: 12px 4px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  border-radius: 0;
+}
+.plugins-shell .canvas-row:hover { background: var(--surface-hover); }
+.plugins-shell .canvas-chip { max-width: 100%; white-space: normal; }
+.plugins-shell .canvas-row__actions { min-width: 0; max-width: 100%; }
+.plugins-shell .button { max-width: 100%; height: auto; min-height: 32px; }
+.plugins-shell .button > span { white-space: normal; overflow-wrap: anywhere; }
+.plugins-shell .button > svg { flex: none; }
+.plugins-shell :is(button, a):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.plugins-empty {
+  margin: 0;
+  padding: 22px 12px;
+  color: var(--muted);
+  background: var(--surface-recessed);
+  border-radius: var(--radius);
+  text-align: center;
+  line-height: 1.6;
+  font-size: var(--fs-sm);
+}
+.plugins-search-box:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px var(--ring-focus); }
+.plugins-filter-bar .plugins-filter-pills {
+  padding: 3px;
+  background: var(--surface-recessed);
+  border-radius: var(--radius);
+  gap: 2px;
+}
+.plugins-filter-pills .collab-filter-pill {
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  height: auto;
+  min-height: 28px;
+}
+.plugins-filter-pills .collab-filter-pill:not(.is-active) { background: transparent; }
+.plugins-filter-pills .collab-filter-pill.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+@container plugins (max-width: 860px) {
+  .plugins-shell .activity-canvas-grid--two { grid-template-columns: minmax(0, 1fr); }
+  .plugins-shell .plugins-tabs__group { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .plugins-tabs__tab { height: 100%; flex-wrap: wrap; }
+  .plugins-tabs__tab .canvas-chip { display: none; }
+}
+
+@container plugins (max-width: 580px) {
+  .plugins-shell .plugins-tabs__tab { padding: 5px 2px; gap: 3px; flex-direction: column; line-height: 1.35; }
+  .plugins-tabs__tab span { text-wrap: balance; }
+  .plugins-tabs .plugins-tabs__actions { width: 100%; justify-content: space-between; }
+  .plugins-shell .plugins-filter-bar > * { flex-basis: 100%; }
+  .plugins-filter-pills .collab-filter-pill { flex: 1 1 0; padding-inline: 3px; }
+  .plugins-shell .canvas-row__main { flex-basis: 140px; }
+  .plugins-shell .canvas-row__actions { margin-inline-start: 0; }
+  .plugins-shell .canvas-row > .canvas-row__actions { margin-inline-start: auto; }
+  .plugins-shell .plugin-manifest-card { padding: 12px; }
+  .plugin-manifest-card__head { flex-wrap: wrap; }
+  .plugin-manifest-card__head-controls { margin-inline-start: auto; }
+  .plugins-shell .plugin-manifest-card__identity { flex: 1 1 75%; }
+  .plugins-shell .plugin-studio-editor { min-height: 150px; }
+}
+
+@media (max-width: 767px) {
+  .plugins-shell :is(.button, .plugins-tabs__tab, .collab-filter-pill, .collab-host-select, .plugins-search-box) {
+    min-height: 44px;
+  }
+  .plugins-shell :is(input, select, textarea) { font-size: 16px; }
+}

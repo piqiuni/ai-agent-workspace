@@ -50,12 +50,22 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | nul
 
 async function invokeQuickWindow<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!desktopBridge.hasNativeShell) return null;
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return await withTimeout(invoke<T>(command, args), QUICK_WINDOW_IPC_TIMEOUT_MS);
-  } catch {
-    return null;
-  }
+  return withTimeout(
+    import('@tauri-apps/api/core').then(({ invoke }) => invoke<T>(command, args)),
+    QUICK_WINDOW_IPC_TIMEOUT_MS,
+  );
+}
+
+/** Tauri serializes a successful Result<(), String> as null, also our timeout sentinel. */
+export async function runQuickWindowAction(action: Promise<unknown>): Promise<boolean> {
+  return (await withTimeout(action.then(() => true), QUICK_WINDOW_IPC_TIMEOUT_MS)) === true;
+}
+
+function invokeAction(command: string, args?: Record<string, unknown>): Promise<boolean> {
+  if (!desktopBridge.hasNativeShell) return Promise.resolve(false);
+  return runQuickWindowAction(
+    import('@tauri-apps/api/core').then(({ invoke }) => invoke(command, args)),
+  );
 }
 
 export const quickWindowDesktop = {
@@ -79,8 +89,7 @@ export const quickWindowDesktop = {
     rememberBounds: boolean;
     startCompact: boolean;
   }): Promise<boolean> {
-    const res = await invokeQuickWindow<unknown>('set_quick_window_behavior', input);
-    return res !== null;
+    return invokeAction('set_quick_window_behavior', input);
   },
 
   async resizeWindow(input: {
@@ -89,29 +98,21 @@ export const quickWindowDesktop = {
     anchor?: 'top' | 'center';
     expanded: boolean;
   }): Promise<boolean> {
-    const res = await invokeQuickWindow<unknown>('resize_quick_window', {
+    return invokeAction('resize_quick_window', {
       width: input.width ?? null,
       height: input.height ?? null,
       anchor: input.anchor ?? 'top',
       expanded: input.expanded,
     });
-    return res !== null;
   },
 
   async resetBounds(): Promise<boolean> {
-    const res = await invokeQuickWindow<unknown>('reset_quick_window_bounds');
-    return res !== null;
+    return invokeAction('reset_quick_window_bounds');
   },
 
   async openInMainWindow(hostId: string, sessionId: string): Promise<boolean> {
     if (desktopBridge.hasNativeShell) {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('open_in_main_window', { hostId, sessionId });
-        return true;
-      } catch {
-        return false;
-      }
+      return invokeAction('open_in_main_window', { hostId, sessionId });
     }
     if (typeof window !== 'undefined') {
       try {

@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { api, type Host, type HostProviderCapability, type ModelInfo } from '../src/lib/api';
 import type { KeyValueStore } from '../src/lib/desktop';
+import { readComposerDraft, writeComposerDraft } from '../src/lib/composerDraft';
+import { pendingMessagesKey } from '../src/components/composer/usePendingMessages';
 import { resolveDraftSession, submitDraftSession } from '../src/lib/draftSession';
 import {
   clearNewSessionDraft,
@@ -285,6 +287,62 @@ test('Issue 349: new-session draft persistence keeps text and all run options', 
   clearNewSessionDraft(store, 'user-a');
   assert.equal(store.getItem(newSessionDraftKey('user-a')), null);
   assert.equal(readNewSessionDraft(store, 'user-b')?.text, 'Account B only');
+});
+
+test('Issue 349: signed-in composers never import shared drafts or another account queue', () => {
+  const store = memoryStore();
+  writeComposerDraft(store, 'h', 's', 'legacy');
+  assert.equal(readComposerDraft(store, 'h', 's', 'alice'), null);
+  writeComposerDraft(store, 'h', 's', 'alice only', 1, 'alice');
+  writeComposerDraft(store, 'h', 's', 'bob only', 2, 'bob');
+  writeComposerDraft(store, 'h', 's', '', 3, 'alice');
+  assert.equal(readComposerDraft(store, 'h', 's', 'bob')?.text, 'bob only');
+  assert.equal(readComposerDraft(store, 'h', 's')?.text, 'legacy');
+  assert.notEqual(pendingMessagesKey('alice', 'h', 's'), pendingMessagesKey('bob', 'h', 's'));
+  assert.notEqual(pendingMessagesKey('a', 'h:s', '1'), pendingMessagesKey('a', 'h', 's:1'));
+});
+
+test('Issue 349: workspace drafts retain model and permission without stale send cleanup', () => {
+  const store = memoryStore();
+  const target = { hostId: 'host', workspaceId: 'a', cwd: '/root' };
+  const original = writeNewSessionDraft(store, {
+    provider: 'codex', text: 'first', model: 'gpt-5', effort: 'high', agyMode: '', permission: 'full',
+  }, 1, 'alice', target);
+  assert.deepEqual(readNewSessionDraft(store, 'alice', target), original);
+  for (const other of [{ hostId: 'other' }, { workspaceId: 'b' }, { cwd: '/root/other' }]) {
+    assert.equal(readNewSessionDraft(store, 'alice', { ...target, ...other }), null);
+  }
+  assert.equal(readNewSessionDraft(store, 'bob', target), null);
+  const current = writeNewSessionDraft(store, { ...original, text: 'second' }, 2, 'alice', target);
+  clearNewSessionDraft(store, 'alice', target, original);
+  assert.deepEqual(readNewSessionDraft(store, 'alice', target), current);
+  clearNewSessionDraft(store, 'alice', target, current);
+  assert.equal(readNewSessionDraft(store, 'alice', target), null);
+});
+
+test('Issue 349: a closed draft cannot send after a slow session creation', async () => {
+  const target = host();
+  const draft = resolveDraftSession({ hosts: [target], logicalProjects: [], workspaces: [] });
+  const create = api.createSession;
+  const send = api.sendMessage;
+  let active = true;
+  let sends = 0;
+  try {
+    api.createSession = (async () => {
+      await Promise.resolve();
+      active = false;
+      return { sessionId: 'late', provider: 'codex' };
+    }) as typeof api.createSession;
+    api.sendMessage = async () => { sends++; throw new Error('unexpected send'); };
+    await assert.rejects(submitDraftSession({
+      host: target, draft, matchedWorkspace: null, prompt: 'private', pendingCreated: null,
+      onPendingCreated: () => {}, isActive: () => active,
+    }), { name: 'AbortError' });
+    assert.equal(sends, 0);
+  } finally {
+    api.createSession = create;
+    api.sendMessage = send;
+  }
 });
 
 test('Issue 349: AGY model and effort route on the send, not conversation creation', async () => {

@@ -171,7 +171,8 @@ export class TranscriptStore {
           seen.add(item.id);
           itemIds.push(item.id);
         }
-        this.items.set(item.id, item);
+        // A historical read can finish after a live token update.
+        if (!this.items.has(item.id)) this.items.set(item.id, item);
       }
       if (!byId.has(turn.id)) order.push(turn.id);
       byId.set(turn.id, {
@@ -218,6 +219,18 @@ export class TranscriptStore {
     this.structure = order.map((id) => byId.get(id)!);
     this.emitStructure();
     this.notifyExisting();
+  }
+
+  /** A reconnect sends a recent suffix, not an older page. Keep the loaded prefix first. */
+  refreshSnapshot(turns: Turn[]): void {
+    if (!turns.length) return;
+    const incoming = new Set(turns.map(turn => turn.id));
+    const retained = this.structure.filter(turn => !incoming.has(turn.id));
+    const prefix = retained.map(({ itemIds, ...turn }) => ({
+      ...turn,
+      items: itemIds.flatMap(id => this.items.get(id) ?? []),
+    }));
+    this.reset([...prefix, ...turns]);
   }
 
   setTurnStatus(turnId: string, status: string): void {

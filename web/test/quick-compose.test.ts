@@ -20,6 +20,13 @@ import {
   selectHotkeyDraft,
   shortcutStatusKind,
 } from '../src/views/settings/quickWindow/QuickWindowSettingsPanel';
+import { runQuickWindowAction } from '../src/lib/quickWindowDesktop';
+
+test('#358 Tauri unit success is distinct from failed or unavailable IPC', async () => {
+  assert.equal(await runQuickWindowAction(Promise.resolve(null)), true);
+  assert.equal(await runQuickWindowAction(Promise.resolve(undefined)), true);
+  assert.equal(await runQuickWindowAction(Promise.reject(new Error('command unavailable'))), false);
+});
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 

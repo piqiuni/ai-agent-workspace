@@ -285,7 +285,17 @@ test("SSH missing CLI probes fall back to the login-shell PATH without leaking i
   assert.equal(value.version, "0.172.0");
   assert.equal(value.loginStatus, "authenticated");
   assert.doesNotMatch(JSON.stringify(value), /home\/fixture|local\/bin/);
+  assert.equal(probe.resolveSshCodexBinary(host, 1_001), resolvedBinary);
+  assert.equal(probe.resolveSshCodexBinary(host, value.expiresAt), "codex");
+  assert.equal(probe.resolveSshCodexBinary({ ...host, userId: "another-user" }, 1_001), "codex");
+  assert.equal(probe.resolveSshCodexBinary({
+    ...host, config: { ...host.config, sshTarget: "other.invalid" },
+  }, 1_001), "codex");
+  assert.equal(probe.resolveSshCodexBinary({
+    ...host, config: { ...host.config, codexBin: "/opt/custom/codex" },
+  }, 1_001), "/opt/custom/codex");
   probe.clearProviderProbes("probe-user", host.id);
+  assert.equal(probe.resolveSshCodexBinary(host, 1_001), "codex");
 });
 
 test("a CLI that cannot execute is distinct from a missing binary", async () => {

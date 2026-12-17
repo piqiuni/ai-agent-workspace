@@ -130,6 +130,7 @@ export function CatalogStudioTab({
   const [bundleError, setBundleError] = useState('');
   const [bundleNotice, setBundleNotice] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
 
   const byteCount = useMemo(() => utf8ByteLength(studioText), [studioText]);
   const bytesOverLimit = byteCount > PLUGIN_MANIFEST_MAX_BYTES;
@@ -171,6 +172,8 @@ export function CatalogStudioTab({
     setValidation(null);
     setStudioError('');
     setStudioNotice('');
+    editorRef.current?.focus({ preventScroll: true });
+    editorRef.current?.scrollIntoView({ block: 'center' });
   };
 
   const parseStudioManifest = (): { ok: true; value: unknown } | { ok: false } => {
@@ -508,6 +511,7 @@ export function CatalogStudioTab({
         </div>
 
         <textarea
+          ref={editorRef}
           className="plugin-studio-editor"
           rows={14}
           spellCheck={false}

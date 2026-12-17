@@ -16,20 +16,25 @@
 
 .composer-model-effort-popover {
   position: absolute;
-  left: 24px;
+  left: 0;
   right: auto;
-  bottom: 56px;
+  bottom: calc(100% + 6px);
   z-index: 34;
   display: flex;
   flex-direction: column;
-  width: min(340px, calc(100% - 32px));
-  max-height: 400px;
-  overflow: hidden;
+  width: min(440px, 100%);
+  max-height: min(420px, 56dvh);
+  overflow: auto;
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-menu-float);
+}
+
+.composer-model-effort-popover[data-below] {
+  bottom: auto;
+  top: calc(100% + 6px);
 }
 
 .composer-model-effort__section {
@@ -41,8 +46,8 @@
 }
 
 .composer-model-effort__section--models {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: 128px;
   overflow: hidden;
 }
 
@@ -54,6 +59,7 @@
 
 .composer-model-effort__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -142,6 +148,7 @@
   max-height: 196px;
   overflow-y: auto;
   scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
 
 .composer-model-effort__group {
@@ -149,6 +156,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: none;
 }
 
 .composer-model-effort__group-head {
@@ -158,7 +166,7 @@
   gap: 6px;
   padding: 3px 4px 1px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 
@@ -166,10 +174,10 @@
   flex: 1 1 auto;
   overflow: hidden;
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   text-align: right;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .composer-model-effort__item {
@@ -178,7 +186,8 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 7px 8px;
+  flex: none;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -208,7 +217,7 @@
 }
 
 .composer-model-effort__item-name {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -245,13 +254,16 @@
 
 .composer-effort-ticks {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
 }
 
 .composer-effort-tick {
-  flex: 1 1 0;
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 3px 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -277,10 +289,176 @@
   font-weight: 600;
 }
 
-@media (max-width: 639px) {
-  .composer-model-effort-popover {
-    left: 12px;
-    right: 12px;
-    width: auto;
+/* Both draft and live composers anchor menus to the full toolbar, independent
+   of the width of the currently selected model or the number of tool rows. */
+.composer-track .composer {
+  min-width: 0;
+  padding: 10px 12px;
+  gap: 8px;
+  border-radius: 8px;
+}
+
+.composer-track :is(.composer-tools, .draft-session__composer-foot) {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.composer-track :is(.composer-options, .draft-composer-options) {
+  position: static;
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+}
+
+.composer-track :is(.composer-chip, .handoff-provider-trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding-inline: 7px;
+  gap: 5px;
+  font-size: var(--fs-xs);
+}
+
+.composer-track .composer-chip--model-effort {
+  min-width: 0;
+  max-width: 264px;
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.composer-track .composer-chip--model-effort > :not(.composer-chip-label) {
+  flex: none;
+}
+
+.composer-track .composer-chip[aria-expanded="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.composer-track .composer-chip--danger {
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-utilities {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.composer-utilities .composer-chip-label {
+  display: none;
+}
+
+.composer-track .composer-utilities :is(.icon-button, .composer-chip) {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.composer-track .composer-utilities button:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.composer-track .composer-utilities button > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.composer-track .draft-session__composer-meta {
+  flex: 1 1 0;
+}
+
+.composer-track .draft-session__composer-foot > .icon-button--accent {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.composer-track .composer-menu--permission {
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: min(316px, 100%);
+  max-height: min(320px, 52dvh);
+}
+
+.composer-track .handoff-provider-menu {
+  max-width: calc(100cqi - 56px);
+  max-height: min(280px, 52dvh);
+}
+
+@container compose (max-width: 748px) {
+  .composer-track :is(.composer-options, .draft-composer-options) {
+    flex: 1 0 100%;
+  }
+  .composer-track .composer-chip--model-effort {
+    flex: 1;
+    max-width: none;
+  }
+}
+
+@container compose (max-width: 530px) {
+  .composer-track .composer-chip--permission {
+    width: 36px;
+    flex: none;
+    padding: 0;
+  }
+  .composer-track .composer-chip--permission .composer-chip-label,
+  .composer-track .draft-session__composer-meta {
+    display: none;
+  }
+  .composer-track .composer-utilities {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@container compose (max-width: 360px) {
+  .composer-effort-ticks:has(:nth-child(5)) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .composer-track .composer-chip--model-effort {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .composer-track .composer-model-effort__sep {
+    display: none;
+  }
+  .composer-track .composer-chip-effort {
+    max-width: 44%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .composer-track .composer-utilities :is(.icon-button, .composer-chip),
+  .composer-track .draft-session__composer-foot > .icon-button--accent,
+  .composer-track :is(.composer-chip, .attachment-row .icon-button) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .composer-track :is(.composer-options, .draft-composer-options) {
+    flex: 1 0 100%;
   }
 }

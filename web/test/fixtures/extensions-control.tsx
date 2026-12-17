@@ -4,6 +4,7 @@ import type { PluginsDiscoveryResponse } from '../../src/lib/api';
 import { initLocale } from '../../src/i18n/store';
 import '../../src/styles/theme.css';
 import '../../src/styles/components.css';
+import '../../src/styles/components/31-activity-shell.css';
 
 initLocale();
 
@@ -37,6 +38,7 @@ const discovery: PluginsDiscoveryResponse = {
 };
 
 createRoot(document.getElementById('root')!).render(
+  <div className="activity-canvas-body" style={{ height: '100dvh' }}>
   <ExtensionsSlotView
     activities={[]}
     onSelectActivity={() => {}}
@@ -44,5 +46,6 @@ createRoot(document.getElementById('root')!).render(
     initialDiscovery={discovery}
     initialTab="catalog"
     autoLoad={false}
-  />,
+  />
+  </div>,
 );

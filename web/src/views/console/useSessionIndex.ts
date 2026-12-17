@@ -12,6 +12,7 @@ import {
   type Workspace,
 } from '../../lib/api';
 import { normalizeTimestamp } from '../../lib/format';
+import { hasFreshExternalActivity, normalizeSessionOwnership } from '../../lib/readonlySession';
 import {
   mergePartialSessionIndex,
   type SessionIndexWarning,
@@ -75,12 +76,26 @@ export function useSessionIndex({
   const [sessionsLoadError, setSessionsLoadError] = useState('');
   const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
   const [indexFilterKey, setIndexFilterKey] = useState('');
+  const [indexUserId, setIndexUserId] = useState(userId);
   const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
   const [sessionsSnapshotAt, setSessionsSnapshotAt] = useState<number | null>(null);
   const [sessionsStale, setSessionsStale] = useState(false);
   const [sessionsRefreshing, setSessionsRefreshing] = useState(false);
 
   const retrySessions = () => setSessionsReloadKey((key) => key + 1);
+
+  // One timer for both trees. No SSE event is guaranteed when an external process exits.
+  useEffect(() => {
+    const now = Date.now();
+    const deadline = nextOwnershipExpiry([sessionsByHost, knownSessionsByHost], now);
+    if (deadline === null) return;
+    const timer = window.setTimeout(() => {
+      const expiredAt = Date.now();
+      setSessionsByHost((rows) => expireOwnership(rows, expiredAt));
+      setKnownSessionsByHost((rows) => expireOwnership(rows, expiredAt));
+    }, Math.max(0, deadline - now));
+    return () => window.clearTimeout(timer);
+  }, [sessionsByHost, knownSessionsByHost]);
 
   // Logical Projects and Workspaces share one request so a failure clears both
   // sources, matching the four-minute cache refresh path in Settings.
@@ -107,9 +122,9 @@ export function useSessionIndex({
   // as the agent answers instead of delaying the whole list.
   const refreshLiveStatus = async (
     hostIds: string[],
-    snapshotUserId: string,
-    snapshotFilterKey: string,
+    snapshot: ReadonlyMap<string, SessionSummary[]>,
     knownSnapshot: ReadonlyMap<string, SessionSummary[]>,
+    isActive: () => boolean,
   ) => {
     const updates = await Promise.all(
       hostIds.map(async (hostId) => {
@@ -121,41 +136,18 @@ export function useSessionIndex({
         }
       }),
     );
-    const nextSnapshot = new Map(sessionsByHost);
-    for (const update of updates) {
-      const list = nextSnapshot.get(update.hostId);
-      if (!list || update.sessions.length === 0) continue;
-      const liveById = new Map(update.sessions.map((entry) => [entry.id, entry]));
-      nextSnapshot.set(
-        update.hostId,
-        list.map((entry) => {
-          if (entry.provider && entry.provider !== 'codex') return entry;
-          const live = liveById.get(entry.id);
-          if (!live) return entry;
-          return {
-            ...entry,
-            status: live.status,
-            lastTurnStatus: live.lastTurnStatus ?? null,
-            updatedAt:
-              Math.max(
-                normalizeTimestamp(entry.updatedAt) ?? 0,
-                normalizeTimestamp(live.updatedAt) ?? 0,
-              ) || entry.updatedAt,
-          };
-        }),
-      );
-    }
-    setSessionsByHost(nextSnapshot);
-    writeSessionIndexCache(
-      snapshotUserId,
-      snapshotFilterKey,
-      {
-        sessionsByHost: nextSnapshot,
-        knownSessionsByHost: knownSnapshot,
-        warnings: indexWarnings,
-      },
-    );
+    if (!isActive()) return;
+    setSessionsByHost((rows) => applyLiveStatus(rows, snapshot, updates));
+    setKnownSessionsByHost((rows) => applyLiveStatus(rows, knownSnapshot, updates));
   };
+
+  // Persist SSE patches and live status without extending the original discovery TTL.
+  useEffect(() => {
+    if (!sessionsSnapshotAt || !indexFilterKey || indexUserId !== userId || !hosts.length) return;
+    writeSessionIndexCache(userId, indexFilterKey, {
+      sessionsByHost, knownSessionsByHost, warnings: indexWarnings,
+    }, sessionsSnapshotAt);
+  }, [sessionsByHost, knownSessionsByHost, sessionsSnapshotAt, indexFilterKey, indexWarnings, indexUserId, userId, hosts]);
 
   useEffect(() => {
     if (hosts.length === 0) {
@@ -176,7 +168,12 @@ export function useSessionIndex({
       return;
     }
     let active = true;
-    const previousSessions = sessionsByHost;
+    const previousSessions = indexUserId === userId ? sessionsByHost : new Map<string, SessionSummary[]>();
+    if (indexUserId !== userId) {
+      setSessionsByHost(new Map());
+      setKnownSessionsByHost(new Map());
+      setSessionsSnapshotAt(null);
+    }
     const filters: SessionIndexFilters = {
       hostFilter,
       search,
@@ -190,6 +187,7 @@ export function useSessionIndex({
     const cached = readSessionIndexCache(userId, filterKey);
     const effectStartedAt = performance.now();
     if (cached) {
+      setIndexUserId(userId);
       setSessionsLoadError('');
       setIndexFilterKey(filterKey);
       setSessionsByHost(cached.sessionsByHost);
@@ -214,12 +212,12 @@ export function useSessionIndex({
       if (!search) {
         void refreshLiveStatus(
           activeHosts.map((host) => host.id),
-          userId,
-          filterKey,
+          cached.sessionsByHost,
           cached.knownSessionsByHost,
+          () => active,
         );
       }
-      return;
+      return () => { active = false; };
     }
     const timer = window.setTimeout(() => {
       void api
@@ -237,23 +235,15 @@ export function useSessionIndex({
             retainPrevious,
           );
           setIndexWarnings(warnings);
+          setIndexUserId(userId);
           setIndexFilterKey(filterKey);
           setSessionsByHost(mergedSessions);
           const mergedKnown = mergeKnownSessionIndex(
-            knownSessionsByHost,
+            indexUserId === userId ? knownSessionsByHost : new Map(),
             mergedSessions,
             activeHosts.map((host) => host.id),
           );
           setKnownSessionsByHost(mergedKnown);
-          writeSessionIndexCache(
-            userId,
-            filterKey,
-            {
-              sessionsByHost: mergedSessions,
-              knownSessionsByHost: mergedKnown,
-              warnings,
-            },
-          );
           setSessionsLoading(false);
           setSessionsRefreshing(false);
           setSessionsLoaded(true);
@@ -264,9 +254,9 @@ export function useSessionIndex({
           if (!search) {
             void refreshLiveStatus(
               activeHosts.map((host) => host.id),
-              userId,
-              filterKey,
+              mergedSessions,
               mergedKnown,
+              () => active,
             );
           }
         })
@@ -294,6 +284,7 @@ export function useSessionIndex({
     statusFilter,
     projectFilter,
     sessionsReloadKey,
+    userId,
   ]);
 
   // Project names turn the rail from "last path segment" into the same folders
@@ -338,6 +329,72 @@ export function useSessionIndex({
     sessionsRefreshing,
     retrySessions,
   };
+}
+
+type SessionMap = Map<string, SessionSummary[]>;
+
+export function applyLiveStatus(
+  current: SessionMap,
+  snapshot: ReadonlyMap<string, SessionSummary[]>,
+  updates: { hostId: string; sessions: SessionSummary[] }[],
+): SessionMap {
+  let next = current;
+  for (const { hostId, sessions } of updates) {
+    const list = current.get(hostId);
+    if (!list || !sessions.length) continue;
+    const baseline = new Set(snapshot.get(hostId));
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const rows = list.map((entry) => {
+      // A completion or other stream patch replaced this row while the request was in flight.
+      if (!baseline.has(entry) || (entry.provider && entry.provider !== 'codex')) return entry;
+      const live = byId.get(entry.id);
+      if (!live || (live.provider && live.provider !== 'codex')) return entry;
+      const activity = normalizeTimestamp(live.updatedAt) ?? 0;
+      const indexed = normalizeTimestamp(entry.updatedAt) ?? 0;
+      if (activity && activity < indexed && live.status === 'running' && entry.status !== 'running') {
+        return entry;
+      }
+      return normalizeSessionOwnership({
+        ...entry,
+        status: live.status,
+        lastTurnStatus: live.lastTurnStatus ?? null,
+        liveOwner: live.liveOwner,
+        externalBusy: live.externalBusy,
+        externalActivity: live.externalActivity,
+        updatedAt: Math.max(indexed, activity) || entry.updatedAt,
+      });
+    });
+    if (next === current) next = new Map(current);
+    next.set(hostId, rows);
+  }
+  return next;
+}
+
+export function nextOwnershipExpiry(indexes: SessionMap[], now: number): number | null {
+  let next = Infinity;
+  for (const index of indexes) {
+    for (const rows of index.values()) {
+      for (const row of rows) {
+        if (!row.externalActivity && !row.externalBusy && row.liveOwner !== 'external') continue;
+        if (!hasFreshExternalActivity(row, now)) return now;
+        next = Math.min(next, row.externalActivity!.expiresAt);
+      }
+    }
+  }
+  return Number.isFinite(next) ? next : null;
+}
+
+export function expireOwnership(index: SessionMap, now: number): SessionMap {
+  let next = index;
+  for (const [hostId, rows] of index) {
+    const expired = (row: SessionSummary) =>
+      (row.externalActivity || row.externalBusy || row.liveOwner === 'external') &&
+      !hasFreshExternalActivity(row, now);
+    if (!rows.some(expired)) continue;
+    if (next === index) next = new Map(index);
+    next.set(hostId, rows.map((row) => expired(row) ? normalizeSessionOwnership(row, now) : row));
+  }
+  return next;
 }
 
 export function sessionIndexFilterKey(filters: SessionIndexFilters): string {

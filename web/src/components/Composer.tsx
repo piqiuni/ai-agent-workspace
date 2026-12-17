@@ -34,7 +34,7 @@ import { IconButton, Spinner } from './ui';
 import { ComposerProjectContext } from './composer/ComposerProjectContext';
 import type { ProjectContextSelection } from '../lib/api/projectContext';
 
-interface PendingMessage { id: string; text: string; attachments: MediaRef[]; citationSnapshotIds?: string[]; projectSelection?: { projectId: string; selectionId: string }; queued?: boolean; }
+import { usePendingMessages, type PendingMessage } from './composer/usePendingMessages';
 export interface ComposerProps {
   userId?: string | null; hostId: string | null;
   sessionId: string | null;
@@ -51,19 +51,30 @@ export interface ComposerProps {
   promptTemplates?: readonly ContributedPromptTemplate[];
 }
 
-export function Composer({
+export function Composer(props: ComposerProps) {
+  return <ScopedComposer key={JSON.stringify([props.userId, props.hostId, props.sessionId])} {...props} />;
+}
+
+function ScopedComposer({
   userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
   provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => hostId && sessionId
+    ? readComposerDraft(desktopBridge.storage, hostId, sessionId, userId)?.text ?? '' : '');
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const textRef = useRef(text);
   textRef.current = text;
   const [attachments, setAttachments] = useState<MediaRef[]>([]);
   const [projectContext, setProjectContext] = useState<ProjectContextSelection | null>(null);
-  const [pending, setPending] = useState<PendingMessage[]>([]);
+  const [pending, storePending] = usePendingMessages(userId, hostId, sessionId);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const sendingBlocked = busy || uploading;
   const [error, setError] = useState('');
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -82,7 +93,6 @@ export function Composer({
   const isClaude = currentProvider === 'claude-code';
   const providerDisplayName = isAgy ? 'AGY' : isClaude ? 'Claude' : 'Codex';
   const hasSession = !!hostId && !!sessionId;
-  const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
   const providerSyncKey = `${hostId ?? ''}:${sessionId ?? ''}:${currentProvider}`;
   const [handoffOverride, setHandoffOverride] = useState<{ key: string; provider: ProviderId } | null>(null);
   const targetProvider: ProviderId =
@@ -102,7 +112,7 @@ export function Composer({
     textRef.current = next;
     setText(next);
     if (hostId && sessionId) {
-      writeComposerDraft(desktopBridge.storage, hostId, sessionId, next);
+      writeComposerDraft(desktopBridge.storage, hostId, sessionId, next, Date.now(), userId);
     }
   };
 
@@ -117,7 +127,7 @@ export function Composer({
 
   const pickers = useComposerPickers({
     hostId, sessionId, isAgy: targetIsAgy, provider: targetProvider, cwd, capability, text, persistText,
-    onCloseMenus: menus.closeMenu, t,
+    onCloseMenus: () => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }, t,
   });
 
   const hideNativeHandoff = pickers.suppressNativeHandoff?.(text) ?? false;
@@ -135,42 +145,6 @@ export function Composer({
     },
   });
 
-  useEffect(() => {
-    if (!pendingKey) {
-      setPending([]);
-      return;
-    }
-    try {
-      const raw = desktopBridge.storage.getItem(pendingKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      setPending(Array.isArray(parsed) ? (parsed as PendingMessage[]) : []);
-    } catch {
-      setPending([]);
-    }
-  }, [pendingKey]);
-
-  // Restore a local draft when the selected session changes. Drafts belong to
-  // one Host/session pair and never leave this device's storage.
-  useEffect(() => {
-    if (!hostId || !sessionId) return;
-    const draft = readComposerDraft(desktopBridge.storage, hostId, sessionId);
-    const next = draft?.text ?? '';
-    textRef.current = next;
-    setText(next);
-    pickers.clearFilePicker();
-  }, [hostId, sessionId]);
-
-  const storePending = (next: PendingMessage[]) => {
-    setPending(next);
-    if (!pendingKey) return;
-    try {
-      if (next.length) desktopBridge.storage.setItem(pendingKey, JSON.stringify(next));
-      else desktopBridge.storage.removeItem(pendingKey);
-    } catch {
-      /* storage is a convenience, not a requirement */
-    }
-  };
-
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -181,11 +155,7 @@ export function Composer({
   }, [text]);
 
   const resetDraft = () => {
-    textRef.current = '';
-    setText('');
-    if (hostId && sessionId) {
-      writeComposerDraft(desktopBridge.storage, hostId, sessionId, '');
-    }
+    persistText('');
     setAttachments([]);
     setProjectContext(null);
     pickers.resetPickers();
@@ -209,7 +179,7 @@ export function Composer({
         cwd: cwd ?? undefined,
       });
       setTargetProvider(currentProvider);
-      onHandoffComplete?.(handoff);
+      if (mounted.current) onHandoffComplete?.(handoff);
       return { ok: true, mode: 'start' };
     }
     if (isAgy && resolvedAgyId) {
@@ -235,7 +205,7 @@ export function Composer({
   };
 
   const queue = () => {
-    if (!text.trim() || disabled) return;
+    if (!text.trim() || disabled || sendingBlocked) return;
     if (citationSendError) { setError(citationSendError); return; }
     if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock?.(text)) { setError(slashBlockReason); return; }
     storePending([
@@ -251,7 +221,7 @@ export function Composer({
   };
 
   const send = async () => {
-    if (disabled || !text.trim() || busy) return;
+    if (disabled || !text.trim() || sendingBlocked) return;
     if (citationSendError) { setError(citationSendError); return; }
     if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock?.(text)) { setError(slashBlockReason); return; }
     if (running && !isCrossAgentHandoff) {
@@ -277,24 +247,32 @@ export function Composer({
 
     setBusy(true);
     setError('');
-    const draftAttachments = attachments;
+    const draftCitations = pickers.citations;
     const optimisticId = hostId && sessionId ? beginOptimisticSend({ hostId, sessionId, text }) : null;
     resetDraft();
+    const message = {
+      id: `draft-${Date.now()}`, text, attachments,
+      citationSnapshotIds: draftCitations.map((entry) => entry.citation.snapshotId),
+      projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
+    };
     try {
-      const message = {
-        id: 'draft', text, attachments: draftAttachments,
-        citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
-        projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
-      };
       const result = await deliver(message, 'auto');
       if (result?.mode === 'queue') {
         if (optimisticId) cancelOptimisticSend(optimisticId);
-        storePending([...pending, { ...message, id: `queued-${Date.now()}-${pending.length}`, queued: true }]);
+        storePending((current) => [...current, { ...message, queued: true }]);
       } else if (optimisticId) markOptimisticSendStreaming(optimisticId);
       if (userId) recordDeliveredInputForUser(userId, message.text, result);
     } catch (cause) {
       if (optimisticId) cancelOptimisticSend(optimisticId);
-      persistText(text);
+      if (!mounted.current || textRef.current) {
+        storePending((current) => [...current, message]);
+        if (!mounted.current) return;
+      } else {
+        persistText(text);
+        setAttachments(attachments);
+        setProjectContext(projectContext);
+        pickers.restoreCitations(draftCitations);
+      }
       if (cause instanceof ApiError && cause.code === 'session_busy_external') {
         const msg = t('composer.error.sessionBusyExternal');
         setError(msg);
@@ -311,7 +289,7 @@ export function Composer({
     setError('');
     try {
       const result = await deliver(message, 'steer'); if (userId) recordDeliveredInputForUser(userId, message.text, result);
-      storePending(pending.filter((item) => item.id !== message.id));
+      storePending((current) => current.filter((item) => item.id !== message.id));
     } catch (cause) { setError(messageOf(cause, t('composer.error.steer'))); }
     finally { setBusy(false); }
   };
@@ -378,6 +356,7 @@ export function Composer({
       }}
     >
       <div className="composer-track">
+      <div className="composer-context">
       {pending.length > 0 ? (
         <div className="pending-list">
           {pending.map((message) => (
@@ -484,6 +463,7 @@ export function Composer({
         onDismissError={voice.dismissError}
       />
 
+      </div>
       <ComposerPickers pickers={pickers} cwd={cwd} />
       <InputReusePopover userId={userId ?? null} currentText={textRef.current} open={reuseOpen} onClose={() => setReuseOpen(false)} onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }} />
       <PromptTemplatesPopover
@@ -528,6 +508,7 @@ export function Composer({
           }
           disabled={disabled}
           aria-label={t('composer.aria.message')}
+          onFocus={() => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }}
           onChange={(event) => {
             const value = event.target.value;
             if (error === slashBlockReason) setError('');
@@ -537,24 +518,25 @@ export function Composer({
           onKeyDown={onKeyDown}
         />
         <div className="composer-tools">
-          <HandoffProviderSelector
-            currentProvider={currentProvider}
-            targetProvider={targetProvider}
-            disabled={!hasSession || busy}
-            onSelectTarget={setTargetProvider}
-          />
+          <div className="composer-options" onClickCapture={() => {
+            pickers.closePickers(); setTemplatesOpen(false); setReuseOpen(false);
+          }}>
+            <HandoffProviderSelector currentProvider={currentProvider} targetProvider={targetProvider}
+              disabled={!hasSession || busy} onSelectTarget={setTargetProvider} />
+            <ComposerMenuChips disabled={disabled} menus={menus} />
+          </div>
+          <div className="composer-utilities">
           {targetProvider === 'codex' ? (
             <>
               <IconButton
                 icon={ImagePlus}
                 label={t('composer.aria.attachImages')}
-                disabled={disabled || uploading}
+                disabled={disabled || sendingBlocked}
                 onClick={() => fileInputRef.current?.click()}
               />
               {uploading ? <Spinner /> : null}
             </>
           ) : null}
-          <ComposerMenuChips disabled={disabled} menus={menus} />
           <IconButton
             icon={Link2}
             label={t('composer.aria.reference')}
@@ -580,6 +562,7 @@ export function Composer({
             onAbort={voice.abort}
           />
           <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
+          </div>
           <span className="composer-actions">
             {running ? (
               <>
@@ -595,7 +578,7 @@ export function Composer({
                     icon={Send}
                     label={t('composer.aria.waitTurn')}
                     variant="accent"
-                    disabled={disabled || busy || !text.trim()}
+                    disabled={disabled || sendingBlocked || !text.trim()}
                     onClick={() => void send()}
                   />
                 ) : (
@@ -603,7 +586,7 @@ export function Composer({
                     icon={Send}
                     label={t('composer.aria.queueMessage')}
                     variant="accent"
-                    disabled={disabled || busy || !text.trim()}
+                    disabled={disabled || sendingBlocked || !text.trim()}
                     onClick={queue}
                   />
                 )}
@@ -613,19 +596,14 @@ export function Composer({
                 icon={Send}
                 label={t('composer.aria.sendMessage')}
                 variant="accent"
-                disabled={disabled || busy || !text.trim()}
+                disabled={disabled || sendingBlocked || !text.trim()}
                 onClick={() => void send()}
               />
             )}
           </span>
+          <ComposerMenus menus={menus} sessionModel={sessionModel} sessionEffort={sessionEffort} />
         </div>
       </div>
-
-      <ComposerMenus
-        menus={menus}
-        sessionModel={sessionModel}
-        sessionEffort={sessionEffort}
-      />
       </div>
     </div>
   );

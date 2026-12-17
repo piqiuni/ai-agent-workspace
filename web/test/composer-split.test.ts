@@ -13,6 +13,7 @@ import { setLocale } from '../src/i18n/store';
 import { composer as zhComposer } from '../src/i18n/locales/zh-CN/composer';
 import { composer as enComposer } from '../src/i18n/locales/en-US/composer';
 import { Composer } from '../src/components/Composer';
+import { ComposerModelEffortPopover } from '../src/components/ComposerModelEffortPopover';
 import {
   DEFAULT_VOICE_SETTINGS,
   resetVoiceSettingsStoreForTest,
@@ -83,6 +84,7 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
     }),
   );
   assert.match(codexHtml, /composer-chip--provider/);
+  assert.match(codexHtml, /composer-options.*composer-chip--model-effort.*composer-chip--permission.*composer-utilities.*composer-actions/);
   assert.match(codexHtml, /Codex/);
   assert.match(codexHtml, /aria-controls="composer-menu-permission"/);
   assert.match(codexHtml, /aria-controls="composer-menu-model-effort"/);
@@ -139,6 +141,25 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   } finally {
     resetVoiceSettingsStoreForTest();
   }
+});
+
+test('grouped model picker selects only the active provider when model IDs overlap', () => {
+  const model = {
+    id: 'shared-route', displayName: 'Shared model', isDefault: false,
+    description: null, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['medium'],
+  };
+  const html = renderToStaticMarkup(createElement(ComposerModelEffortPopover, {
+    open: true, models: [model], activeProvider: 'agy',
+    providerGroups: [
+      { provider: 'codex', label: 'Codex', enabled: true, models: [model] },
+      { provider: 'agy', label: 'AGY', enabled: true, models: [model] },
+    ],
+    modelOverride: model.id, effortOverride: '', effortOptions: ['medium'],
+    onSelectModel() {}, onResetModel() {}, onChangeEffort() {}, onResetEffort() {}, onClose() {},
+  }));
+  assert.match(html, /aria-selected="false"[^>]*data-model-provider="codex"/);
+  assert.match(html, /aria-selected="true"[^>]*data-model-provider="agy"/);
+  assert.match(html, /class="composer-model-effort__item-desc">shared-route</);
 });
 
 test('extracted ComposerMenus and ComposerPickers preserve exact popup IDs and classes', () => {

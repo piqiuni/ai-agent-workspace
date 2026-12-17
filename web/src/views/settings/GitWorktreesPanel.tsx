@@ -265,12 +265,14 @@ export function GitWorktreesPanel({
         <div className="git-wt-toolbar">
           <select
             aria-label={t('settings.gitWorktrees.hostLabel')}
+            disabled={!gitHosts.length}
             value={selectedHostId}
             onChange={(e) => {
               setSelectedHostId(e.target.value);
               setCwdInput('');
             }}
           >
+            {!gitHosts.length && <option value="">{t('settings.hosts.empty')}</option>}
             {gitHosts.map((h) => (
               <option key={h.id} value={h.id}>
                 {h.name} ({h.kind})

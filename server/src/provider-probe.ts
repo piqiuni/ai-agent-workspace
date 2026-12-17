@@ -15,9 +15,9 @@ import {
   getPersistedProviderProbe,
   upsertPersistedProviderProbe,
 } from "./db/providerProbeSchema.js";
-import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
+import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-remote-exec.js";
 import { wrapRemoteShellCommand } from "./rpc/remotePathBootstrap.js";
-import { remoteCommand } from "./rpc/ssh.js";
+import { quote, remoteCommand } from "./rpc/ssh.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
@@ -52,6 +52,8 @@ interface CachedProbe {
   value: ProviderProbe;
   expiresAt: number;
   epoch: number;
+  // Runtime evidence stays off the public probe and out of SQLite.
+  sshCodex?: { binary: string; configured: string; target?: string; port?: number };
 }
 
 export interface ProviderProbeOptions {
@@ -495,6 +497,7 @@ async function probeUncached(
   now: number,
   runner: ProviderProbeRunner,
   envMap: NodeJS.ProcessEnv,
+  onSshCodex: (binary: string, configured: string) => void,
 ): Promise<ProviderProbe> {
   const expiresAt = now + PROVIDER_PROBE_TTL_MS;
   if (config.kind !== "local" && config.kind !== "ssh") {
@@ -543,6 +546,7 @@ async function probeUncached(
   let loginStatus: ProviderLoginStatus | null = null;
   if (availability === "available") {
     if (provider === "codex") {
+      if (config.kind === "ssh" && probeBinary !== binary) onSshCodex(probeBinary, binary);
       const loginResult = await runner(
         config,
         [probeBinary, "login", "status"],
@@ -565,6 +569,37 @@ async function probeUncached(
     error,
     errorKind,
   };
+}
+
+export function resolveSshCodexBinary(host: HostRow, now = Date.now()): string {
+  const config = host.config;
+  const configured = resolveProviderBinary(config, "codex");
+  if (!configured) throw new Error("Codex CLI is not configured for this Host");
+  const cached = cache.get(providerProbeCacheKey(host.userId, host.id, "codex"));
+  const resolved = cached?.sshCodex;
+  if (resolved && cached.expiresAt > now && resolved.configured === configured &&
+      resolved.target === config.sshTarget && resolved.port === config.sshPort) {
+    return resolved.binary;
+  }
+  return configured;
+}
+
+/** A cold Gateway has only public probe metadata. Resolve a missing bare name
+ * inside the existing SSH session and keep login banners off the RPC stream. */
+export function withSshCodexLookup(binary: string, command: string): string {
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(binary)) return command;
+  const lookup = quote(`p=$(command -v "$1") && printf "\\n${REMOTE_LOGIN_SHELL_PATH_MARKER}%s\\n" "$p"`);
+  return [
+    `if ! command -v ${quote(binary)} >/dev/null 2>&1; then`,
+    `  for shell in ${REMOTE_LOGIN_SHELLS.join(" ")}; do`,
+    `    p=$("$shell" -lc ${lookup} sovrel-provider-probe ${quote(binary)} </dev/null 2>/dev/null | sed -n 's/^${REMOTE_LOGIN_SHELL_PATH_MARKER}//p' | tail -n 1)`,
+    `    case "$p" in */*:*) continue ;; /*/${binary}) if [ -f "$p" ] && [ -x "$p" ]; then`,
+    '      PATH="${p%/*}:$PATH"; export PATH; break',
+    '    fi ;; esac',
+    '  done',
+    'fi',
+    command,
+  ].join("\n");
 }
 
 export function cachedProviderProbe(
@@ -607,12 +642,15 @@ function startProbeTask(
   if (pending) return pending;
 
   const epoch = currentEpoch(userId, host.id);
-  const task = probeUncached(host.config, provider, now, runner, envMap)
+  let sshCodex: CachedProbe["sshCodex"];
+  const task = probeUncached(host.config, provider, now, runner, envMap, (binary, configured) => {
+    sshCodex = { binary, configured, target: host.config.sshTarget, port: host.config.sshPort };
+  })
     .then((value) => {
       // A configuration change during the probe makes this result stale; do not
       // overwrite the fresh cache entry a later request may already have filled.
       if (currentEpoch(userId, host.id) === epoch) {
-        cache.set(key, { value, expiresAt: value.expiresAt, epoch });
+        cache.set(key, { value, expiresAt: value.expiresAt, epoch, sshCodex });
         persistProbeSafely(userId, host.id, value);
       }
       return value;

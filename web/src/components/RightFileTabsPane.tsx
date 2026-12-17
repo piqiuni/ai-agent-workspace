@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Braces, Check, Copy, Download, ExternalLink, File, FileCode, FileText, Film,
   FolderOpen, Image as ImageIcon, ListX, Maximize2, Music, X, ZoomIn, ZoomOut,
@@ -18,7 +18,7 @@ if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/56-media-tabs.css');
 }
 
-const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+const ZOOM_STEPS = [0.05, 0.1, 0.15, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 
 export interface RightFileTabsPaneProps {
   tabs: MediaRef[];
@@ -62,14 +62,17 @@ export function RightFileTabsPane({
 
   const [zoomMode, setZoomMode] = useState<'fit' | 'actual' | 'custom'>('fit');
   const [zoomScale, setZoomScale] = useState(1);
-  const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const [measurement, setMeasurement] = useState<{ url: string; width: number; height: number; fit: number } | null>(null);
+  const imageDims = measurement && measurement.url === activeTab?.url ? measurement : null;
+  const displayScale = zoomMode === 'fit' ? imageDims?.fit : zoomScale;
   const [mdRenderMode, setMdRenderMode] = useState<'code' | 'rendered'>('code');
   const [copiedContent, setCopiedContent] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
+  const panelId = useId();
 
   useEffect(() => {
-    setImageDims(null);
     setZoomMode('fit');
     setZoomScale(1);
     setCopiedContent(false);
@@ -80,9 +83,27 @@ export function RightFileTabsPane({
       (node) => node instanceof HTMLElement && node.dataset.mediaTabId === resolvedActiveId,
     );
     if (activeEl instanceof HTMLElement && typeof activeEl.scrollIntoView === 'function') {
-      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }, [resolvedActiveId]);
+
+  useEffect(() => {
+    const image = imageRef.current;
+    if (!image || !activeTab || zoomMode !== 'fit') return;
+    const measure = () => {
+      if (!image.naturalWidth || !image.clientWidth) return;
+      setMeasurement({ url: activeTab.url, width: image.naturalWidth, height: image.naturalHeight,
+        fit: image.clientWidth / image.naturalWidth });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(image);
+    image.addEventListener('load', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      image.removeEventListener('load', measure);
+    };
+  }, [activeTab?.url, zoomMode]);
 
   const activeIsImage = activeTab ? isImageMedia(activeTab) : false;
   const activeIsTextual = activeTab ? !activeIsImage && isTextualMedia(activeTab) : false;
@@ -108,7 +129,7 @@ export function RightFileTabsPane({
   if (safeTabs.length === 0 && !openError) return null;
 
   const stepZoom = (delta: 1 | -1) => {
-    const base = zoomMode === 'fit' ? 1 : zoomScale;
+    const base = displayScale ?? 1;
     const next =
       delta > 0
         ? ZOOM_STEPS.find((step) => step > base + 0.01) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1]!
@@ -147,7 +168,7 @@ export function RightFileTabsPane({
       {safeTabs.length > 0 ? (
         <div className="media-tabs-strip-row">
           <div ref={stripRef} className="media-tabs-strip" role="tablist" aria-label={t('console.mediaTabs.tablist')}>
-            {safeTabs.map((tab) => {
+            {safeTabs.map((tab, index) => {
               const id = mediaTabIdOf(tab);
               const selected = id === resolvedActiveId;
               const label = tab.name ?? basename(tab.path ?? tab.url);
@@ -155,6 +176,8 @@ export function RightFileTabsPane({
                 <div
                   key={id}
                   role="tab"
+                  aria-controls={panelId}
+                  aria-label={label}
                   tabIndex={selected ? 0 : -1}
                   aria-selected={selected}
                   data-media-tab-id={id}
@@ -166,6 +189,27 @@ export function RightFileTabsPane({
                   className={`media-tab${selected ? ' is-active' : ''}`}
                   title={tab.path ?? label}
                   onClick={() => onSelectTab(id)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+                    const count = safeTabs.length;
+                    let next = index;
+                    switch (event.key) {
+                      case 'ArrowLeft': next = (index + count - 1) % count; break;
+                      case 'ArrowRight': next = (index + 1) % count; break;
+                      case 'Home': next = 0; break;
+                      case 'End': next = count - 1; break;
+                      case 'Delete':
+                        event.preventDefault();
+                        stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[index + 1 < count ? index + 1 : index - 1]?.focus();
+                        onCloseTab(id);
+                        return;
+                      case 'Enter': case ' ': break;
+                      default: return;
+                    }
+                    event.preventDefault();
+                    stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+                    onSelectTab(mediaTabIdOf(safeTabs[next]!));
+                  }}
                   onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
                   onAuxClick={(event) => {
                     if (event.button === 1) {
@@ -179,6 +223,7 @@ export function RightFileTabsPane({
                   <button
                     type="button"
                     className="media-tab__close"
+                    tabIndex={selected ? 0 : -1}
                     aria-label={t('console.mediaTabs.closeTab')}
                     title={t('console.mediaTabs.closeTab')}
                     onClick={(event) => { event.stopPropagation(); onCloseTab(id); }}
@@ -222,6 +267,7 @@ export function RightFileTabsPane({
                 <button
                   type="button"
                   className={`media-tabs-chip${zoomMode === 'fit' ? ' is-active' : ''}`}
+                  aria-pressed={zoomMode === 'fit'}
                   onClick={() => { setZoomMode('fit'); setZoomScale(1); }}
                 >
                   <Maximize2 size={11} aria-hidden="true" />
@@ -230,17 +276,18 @@ export function RightFileTabsPane({
                 <button
                   type="button"
                   className={`media-tabs-chip${zoomMode === 'actual' && zoomScale === 1 ? ' is-active' : ''}`}
+                  aria-pressed={zoomMode === 'actual'}
                   onClick={() => { setZoomMode('actual'); setZoomScale(1); }}
                 >
                   <span>{t('console.mediaTabs.actualSize')}</span>
                 </button>
-                <button type="button" className="media-tabs-icon-btn" aria-label={t('console.mediaTabs.zoomOut')} title={t('console.mediaTabs.zoomOut')} onClick={() => stepZoom(-1)}>
+                <button type="button" className="media-tabs-icon-btn" disabled={!displayScale || displayScale <= ZOOM_STEPS[0]} aria-label={t('console.mediaTabs.zoomOut')} title={t('console.mediaTabs.zoomOut')} onClick={() => stepZoom(-1)}>
                   <ZoomOut size={12} aria-hidden="true" />
                 </button>
-                <span className="media-tabs-meta">
-                  {zoomMode === 'fit' ? t('console.mediaTabs.fitWindow') : `${Math.round(zoomScale * 100)}%`}
+                <span className="media-tabs-meta media-tabs-zoom" aria-live="polite">
+                  {displayScale ? `${Math.max(1, Math.round(displayScale * 100))}%` : '...'}
                 </span>
-                <button type="button" className="media-tabs-icon-btn" aria-label={t('console.mediaTabs.zoomIn')} title={t('console.mediaTabs.zoomIn')} onClick={() => stepZoom(1)}>
+                <button type="button" className="media-tabs-icon-btn" disabled={!displayScale || displayScale >= ZOOM_STEPS[ZOOM_STEPS.length - 1]!} aria-label={t('console.mediaTabs.zoomIn')} title={t('console.mediaTabs.zoomIn')} onClick={() => stepZoom(1)}>
                   <ZoomIn size={12} aria-hidden="true" />
                 </button>
               </div>
@@ -257,10 +304,10 @@ export function RightFileTabsPane({
                 </span>
                 {activeIsMarkdown ? (
                   <>
-                    <button type="button" className={`media-tabs-chip${mdRenderMode === 'code' ? ' is-active' : ''}`} onClick={() => setMdRenderMode('code')}>
+                    <button type="button" aria-pressed={mdRenderMode === 'code'} className={`media-tabs-chip${mdRenderMode === 'code' ? ' is-active' : ''}`} onClick={() => setMdRenderMode('code')}>
                       {t('console.mediaTabs.markdownSource')}
                     </button>
-                    <button type="button" className={`media-tabs-chip${mdRenderMode === 'rendered' ? ' is-active' : ''}`} onClick={() => setMdRenderMode('rendered')}>
+                    <button type="button" aria-pressed={mdRenderMode === 'rendered'} className={`media-tabs-chip${mdRenderMode === 'rendered' ? ' is-active' : ''}`} onClick={() => setMdRenderMode('rendered')}>
                       {t('console.mediaTabs.markdownPreview')}
                     </button>
                   </>
@@ -277,6 +324,9 @@ export function RightFileTabsPane({
           ) : null}
 
           <div
+            id={panelId}
+            role="tabpanel"
+            aria-label={activeTitle}
             className="media-tabs-body"
             data-local-path={activeTab.path ?? undefined}
             data-media-url={activeTab.url}
@@ -287,11 +337,12 @@ export function RightFileTabsPane({
             {activeIsImage ? (
               <div className={`media-tabs-image-stage media-tabs-image-stage--${zoomMode === 'fit' ? 'fit' : 'scroll'}`}>
                 <img
+                  ref={imageRef}
+                  key={activeTab.url}
                   className={`media-tabs-image${zoomMode === 'fit' ? ' media-tabs-image--fit' : ' media-tabs-image--zoom'}`}
                   src={activeTab.url}
                   alt={activeTitle || t('console.artifact.file')}
                   style={zoomMode !== 'fit' && imageDims ? { width: `${Math.round(imageDims.width * zoomScale)}px` } : undefined}
-                  onLoad={(event) => setImageDims({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
                 />
               </div>
             ) : activeTab.kind === 'video' ? (
@@ -325,36 +376,35 @@ export function RightFileTabsPane({
               <button
                 type="button"
                 className="media-tabs-action-btn"
+                aria-label={t('console.mediaTabs.revealInFolder')}
                 disabled={!canOperateLocalFile}
                 title={canOperateLocalFile ? t('console.mediaTabs.revealInFolder') : t('console.mediaTabs.localOnlyHint')}
                 onClick={() => onRevealFile?.(activeTab)}
               >
                 <FolderOpen size={12} aria-hidden="true" />
-                <span>{t('console.mediaTabs.revealInFolder')}</span>
               </button>
               <button
                 type="button"
                 className="media-tabs-action-btn"
+                aria-label={t('console.mediaTabs.openDefault')}
                 disabled={!canOperateLocalFile}
                 title={canOperateLocalFile ? t('console.mediaTabs.openDefault') : t('console.mediaTabs.localOnlyHint')}
                 onClick={() => onOpenDefault?.(activeTab)}
               >
                 <ExternalLink size={12} aria-hidden="true" />
-                <span>{t('console.mediaTabs.openDefault')}</span>
               </button>
-              <button type="button" className={`media-tabs-action-btn${copiedPath ? ' is-copied' : ''}`} onClick={handleCopyPathClick}>
+              <button type="button" className={`media-tabs-action-btn${copiedPath ? ' is-copied' : ''}`}
+                aria-label={copiedPath ? t('console.mediaTabs.copiedPath') : t('console.mediaTabs.copyPath')}
+                title={copiedPath ? t('console.mediaTabs.copiedPath') : t('console.mediaTabs.copyPath')} onClick={handleCopyPathClick}>
                 {copiedPath ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                <span>{copiedPath ? t('console.mediaTabs.copiedPath') : t('console.mediaTabs.copyPath')}</span>
               </button>
               {onDownloadFile ? (
-                <button type="button" className="media-tabs-action-btn" onClick={() => onDownloadFile(activeTab)}>
+                <button type="button" className="media-tabs-action-btn" title={t('console.mediaTabs.download')} aria-label={t('console.mediaTabs.download')} onClick={() => onDownloadFile(activeTab)}>
                   <Download size={12} aria-hidden="true" />
-                  <span>{t('console.mediaTabs.download')}</span>
                 </button>
               ) : (
-                <a className="media-tabs-action-btn" href={mediaDownloadUrl(activeTab.url)} download={activeTitle || undefined}>
+                <a className="media-tabs-action-btn" title={t('console.mediaTabs.download')} aria-label={t('console.mediaTabs.download')} href={mediaDownloadUrl(activeTab.url)} download={activeTitle || undefined}>
                   <Download size={12} aria-hidden="true" />
-                  <span>{t('console.mediaTabs.download')}</span>
                 </a>
               )}
             </div>

@@ -74,10 +74,10 @@ export function NotificationSettingsPanel() {
     };
   }, []);
 
-  const update = async (patch: Partial<NotificationSettings>) => {
+  const update = async (patch: Partial<NotificationSettings>, notice = '') => {
     const next = { ...settings, ...patch };
     setSettings(next);
-    setFeedback('');
+    setFeedback(notice);
     const result = await persistNotificationSettings(next);
     setSettings(result.settings);
     if (result.error) {
@@ -91,7 +91,8 @@ export function NotificationSettingsPanel() {
     if (key === 'enabled' && next && !desktopBridge.hasNativeShell) {
       const permission = await requestBrowserNotificationPermission();
       if (permission !== 'granted') {
-        setFeedback(t('settings.notifications.permissionDenied'));
+        await update({ enabled: next }, t('settings.notifications.permissionDenied'));
+        return;
       }
     }
     await update({ [key]: next });
@@ -125,7 +126,7 @@ export function NotificationSettingsPanel() {
   };
 
   const permissionNeeded =
-    !desktopBridge.hasNativeShell &&
+    capabilities !== null && !desktopBridge.hasNativeShell &&
     capabilities?.permission !== 'granted' &&
     capabilities?.permission !== 'unsupported';
 
@@ -140,10 +141,10 @@ export function NotificationSettingsPanel() {
 
       <div className="appearance-card appearance-card--compact">
         <div className="settings-pref-row">
-          <span className="settings-pref-label">
-            {t('settings.notifications.osNotifications')}
-          </span>
-          <span className="settings-pref-state">{statusLabel(capabilities, t)}</span>
+          <div className="settings-row-copy">
+            <span className="settings-pref-label">{t('settings.notifications.osNotifications')}</span>
+            <span className="settings-pref-note" role="status">{statusLabel(capabilities, t)}</span>
+          </div>
           <button
             type="button"
             className={`toggle${settings.enabled ? ' is-on' : ''}`}

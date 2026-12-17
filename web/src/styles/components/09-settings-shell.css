@@ -63,16 +63,20 @@
   flex: none;
 }
 
-.settings-page-crumb {
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.settings-page .button--small {
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: var(--radius);
+  white-space: normal;
+  max-width: 100%;
+}
+
+.settings-page .settings-select,
+.settings-page .settings-text-input,
+.settings-page .field input,
+.settings-page .field select {
+  min-height: 34px;
+  border-radius: var(--radius);
 }
 
 .settings-page-head-right {
@@ -99,6 +103,7 @@
 
 .settings-page-search input {
   width: 100%;
+  min-width: 0;
   min-height: 30px;
   padding: 4px 10px 4px 28px;
   border: 1px solid var(--line);
@@ -120,7 +125,10 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  width: min(300px, 86vw);
+  width: min(360px, 60vw);
+  max-height: min(400px, 55dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -129,6 +137,8 @@
 }
 
 .settings-page-search-item {
+  cursor: pointer;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -147,8 +157,14 @@
   background: var(--hover);
 }
 
+.settings-page-search-item[aria-selected=true] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .settings-page-search-group {
-  flex: none;
+  flex: 0 0 40%;
+  text-align: right;
   color: var(--muted);
   font-size: var(--fs-xs);
 }
@@ -189,11 +205,12 @@
   color: var(--text);
   font-size: var(--fs-md);
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
 }
 
 .account-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
@@ -215,7 +232,8 @@
 }
 
 .account-copy {
-  flex: 1;
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -227,6 +245,7 @@
 
 .account-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: var(--muted);
@@ -341,21 +360,46 @@
     gap: 8px;
   }
 
-  .settings-page-crumb {
+  .settings-page .settings-head.settings-page-head {
+    position: relative;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .settings-page-head .settings-page-back {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .settings-page-back svg { flex: none; width: 16px; height: 16px; }
+
+  .settings-page-back span {
     display: none;
   }
 
+  .settings-page-head h2 {
+    font-size: var(--fs-sm);
+  }
+
   .settings-page-head-right {
-    flex: 1 1 auto;
+    flex: 1 1 156px;
     justify-content: flex-end;
   }
 
   .settings-page-search {
+    position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     flex: 1 1 130px;
     width: auto;
     max-width: none;
     min-width: 0;
   }
+
+  .settings-page-search input,
+  .settings-page-search-icon { grid-area: 1 / 1; }
+  .settings-page-search-icon { position: static; margin-left: 9px; z-index: 1; }
+  .settings-page-search-results { inset: 100% 10px auto; width: auto; }
 
   .settings-scroll {
     padding: 12px 10px 24px;

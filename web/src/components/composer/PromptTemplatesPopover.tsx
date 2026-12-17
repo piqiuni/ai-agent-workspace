@@ -40,6 +40,7 @@ export function PromptTemplatesTrigger({
       type="button"
       className={`composer-chip composer-chip--templates${open ? ' is-active' : ''}`}
       aria-label={t('composer.templates.ariaOpen')}
+      title={t('composer.templates.ariaOpen')}
       aria-expanded={open}
       aria-controls="composer-templates-popover"
       disabled={disabled}

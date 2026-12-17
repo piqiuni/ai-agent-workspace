@@ -16,6 +16,46 @@ test.after(() => {
   if (originalWindow) globalThis.window = originalWindow;
 });
 
+test('manual retry ignores late responses and trailing frames after close', async () => {
+  const old = Promise.withResolvers<Response>();
+  let requests = 0;
+  configureHubClient(createHubClient({
+    fetcher: async () => ++requests === 1 ? old.promise :
+      new Response('event: snapshot\ndata: 1\n\nevent: snapshot\ndata: 2\n\n'),
+  }));
+  const events: unknown[] = [];
+  const phases: StreamPhase[] = [];
+  const handle = connectEventStream('/fixture/retry', {
+    onPhase: phase => phases.push(phase),
+    onEvent: (_, data) => { events.push(data); handle.close(); },
+  });
+  handle.retry();
+  await new Promise(resolve => setImmediate(resolve));
+  old.resolve(new Response('event: snapshot\ndata: 3\n\n'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(phases, ['connecting', 'connecting', 'live', 'stopped']);
+  assert.deepEqual(events, [1]);
+});
+
+test('empty HTTP successes do not restart a finite reconnect budget', { timeout: 2500 }, async () => {
+  let requests = 0;
+  configureHubClient(createHubClient({ fetcher: async () => {
+    requests++;
+    return new Response('');
+  } }));
+  const failed = Promise.withResolvers<void>();
+  const handle = connectEventStream('/fixture/eof', {
+    onPhase: phase => { if (phase === 'failed') failed.resolve(); },
+    onEvent: () => {},
+  }, { maxRetries: 2, retryBaseDelayMs: 1 });
+  try {
+    await failed.promise;
+    assert.equal(requests, 3);
+  } finally {
+    handle.close();
+  }
+});
+
 test('session-style streams stop after a finite retry budget and expose a manual retry', async () => {
   let mode: 'fail' | 'succeed' = 'fail';
   let fetches = 0;

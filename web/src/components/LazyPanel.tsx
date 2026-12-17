@@ -186,12 +186,17 @@ export function LazyPanel({
 }: LazyPanelProps) {
   const [attempt, setAttempt] = useState(0);
   const boundaryKey = cacheKey ?? label;
-  const cachedComponent = cacheKey ? resolvedPanelCache.get(cacheKey) ?? null : null;
+  // Switching from Suspense to the warm path mid-session remounts the panel
+  // and loses its selected tab or unsaved form on the next parent render.
+  const cachedComponent = useMemo(
+    () => cacheKey ? resolvedPanelCache.get(cacheKey) ?? null : null,
+    [cacheKey, attempt],
+  );
   const LazyComponent = useMemo(() => {
     if (!load || cachedComponent) return null;
     if (!cacheKey) return lazy<ComponentType<any>>(load);
     return lazy<ComponentType<any>>(() => preloadLazyPanel(cacheKey, load));
-  }, [attempt, cacheKey, label, cachedComponent]);
+  }, [attempt, cacheKey, boundaryKey, cachedComponent]);
 
   useEffect(() => {
     if (!onClose) return;

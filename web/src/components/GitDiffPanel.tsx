@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   GitBranch,
   GitCommitHorizontal,
   RefreshCw,
@@ -64,6 +66,7 @@ export function GitDiffPanel({
     return first ? new Set([first]) : new Set();
   });
   const [commitMessage, setCommitMessage] = useState('');
+  const [commitExpanded, setCommitExpanded] = useState(true);
   const [stageAll, setStageAll] = useState(true);
   const [suggesting, setSuggesting] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -384,60 +387,64 @@ export function GitDiffPanel({
 
           <section className="git-panel__commit" aria-label={t('git.commit.sectionTitle')}>
             <div className="git-panel__commit-head">
-              <span className="git-panel__commit-title">{t('git.commit.sectionTitle')}</span>
+              <button type="button" className="git-panel__commit-title" aria-expanded={commitExpanded}
+                onClick={() => setCommitExpanded((value) => !value)}>
+                {commitExpanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                {t('git.commit.sectionTitle')}
+              </button>
               <button
                 type="button"
                 className="git-panel__suggest-btn"
                 data-git-action="suggest"
                 disabled={suggesting || committing || pushing}
-                onClick={() => void handleSuggestMessage()}
+                onClick={() => { setCommitExpanded(true); void handleSuggestMessage(); }}
               >
                 {suggesting ? <Spinner size={11} /> : <Sparkles size={11} aria-hidden="true" />}
                 <span>{suggesting ? t('git.commit.suggesting') : t('git.commit.suggest')}</span>
               </button>
             </div>
 
-            <textarea
-              className="git-panel__commit-input"
-              rows={2}
-              value={commitMessage}
-              disabled={committing || pushing}
-              placeholder={t('git.commit.placeholder')}
-              aria-label={t('git.commit.messageLabel')}
-              onChange={(event) => setCommitMessage(event.target.value)}
-            />
-
-            <label className="git-panel__stage-toggle">
-              <input
-                type="checkbox"
-                checked={stageAll}
+            <div className="git-panel__commit-fields" hidden={!commitExpanded}>
+              <textarea
+                className="git-panel__commit-input"
+                rows={2}
+                value={commitMessage}
                 disabled={committing || pushing}
-                onChange={(event) => setStageAll(event.target.checked)}
+                placeholder={t('git.commit.placeholder')}
+                aria-label={t('git.commit.messageLabel')}
+                onChange={(event) => setCommitMessage(event.target.value)}
               />
-              <span>{t('git.commit.stageAll')}</span>
-            </label>
-
-            <div className="git-panel__commit-actions">
-              <button
-                type="button"
-                className="button button--small button--accent git-panel__action-btn"
-                data-git-action="commit"
-                disabled={committing || pushing || !commitMessage.trim()}
-                onClick={() => void handleCommit()}
-              >
-                {committing ? <Spinner size={12} /> : <GitCommitHorizontal size={12} aria-hidden="true" />}
-                <span>{committing ? t('git.commit.committing') : t('git.commit.submit')}</span>
-              </button>
-              <button
-                type="button"
-                className="button button--small git-panel__action-btn"
-                data-git-action="push"
-                disabled={committing || pushing}
-                onClick={() => void handlePush()}
-              >
-                {pushing ? <Spinner size={12} /> : <Upload size={12} aria-hidden="true" />}
-                <span>{pushing ? t('git.push.pushing') : t('git.push.submit')}</span>
-              </button>
+              <label className="git-panel__stage-toggle">
+                <input
+                  type="checkbox"
+                  checked={stageAll}
+                  disabled={committing || pushing}
+                  onChange={(event) => setStageAll(event.target.checked)}
+                />
+                <span>{t('git.commit.stageAll')}</span>
+              </label>
+              <div className="git-panel__commit-actions">
+                <button
+                  type="button"
+                  className="button button--small button--accent git-panel__action-btn"
+                  data-git-action="commit"
+                  disabled={committing || pushing || !commitMessage.trim()}
+                  onClick={() => void handleCommit()}
+                >
+                  {committing ? <Spinner size={12} /> : <GitCommitHorizontal size={12} aria-hidden="true" />}
+                  <span>{committing ? t('git.commit.committing') : t('git.commit.submit')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="button button--small git-panel__action-btn"
+                  data-git-action="push"
+                  disabled={committing || pushing}
+                  onClick={() => void handlePush()}
+                >
+                  {pushing ? <Spinner size={12} /> : <Upload size={12} aria-hidden="true" />}
+                  <span>{pushing ? t('git.push.pushing') : t('git.push.submit')}</span>
+                </button>
+              </div>
             </div>
 
             {feedback ? (

@@ -87,16 +87,21 @@ export function DraftComposerOptions({
   capabilities,
   hostModels,
   claudeResumeMode,
+  onOpen,
   onChangeDraft,
+  disabled = false,
 }: {
+  disabled?: boolean;
   draft: DraftSessionState;
   host: Host | null;
   capabilities: readonly HostProviderCapability[];
   hostModels: readonly ModelInfo[];
   claudeResumeMode: ClaudeResumeMode;
+  onOpen?: () => void;
   onChangeDraft: (next: DraftSessionState) => void;
 }) {
   const { t } = useT();
+  const root = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<'provider' | 'permission' | 'agyMode' | 'modelEffort' | null>(
     null,
   );
@@ -108,8 +113,17 @@ export function DraftComposerOptions({
       event.preventDefault();
       setOpen(null);
     };
+    const onOutside = (event: Event) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(null);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onOutside);
+    window.addEventListener('focusin', onOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('focusin', onOutside);
+    };
   }, [open]);
 
   const selections = useMemo(
@@ -150,7 +164,8 @@ export function DraftComposerOptions({
   );
 
   const selectProvider = (provider: ProviderId, selectable: boolean) => {
-    if (!selectable) return;
+    if (!selectable || disabled) return;
+    if (provider === draft.provider) { setOpen(null); return; }
     onChangeDraft({
       ...draft,
       provider,
@@ -164,6 +179,8 @@ export function DraftComposerOptions({
   return (
     <div
       className="draft-composer-options"
+      ref={root}
+      onClickCapture={onOpen}
       data-testid="draft-composer-options"
       data-draft-provider={draft.provider}
     >
@@ -175,6 +192,7 @@ export function DraftComposerOptions({
         aria-haspopup="menu"
         aria-expanded={open === 'provider'}
         aria-controls="draft-provider-menu"
+        disabled={disabled}
         onClick={() => setOpen(open === 'provider' ? null : 'provider')}
       >
         <span className="composer-chip-label">{HOST_PROVIDER_LABELS[draft.provider]}</span>
@@ -188,7 +206,7 @@ export function DraftComposerOptions({
         displayModel={displayModel}
         displayEffort={draft.effort}
         open={open === 'modelEffort'}
-        disabled={!host}
+        disabled={!host || disabled}
         onToggle={() => setOpen(open === 'modelEffort' ? null : 'modelEffort')}
       />
       {draft.provider === 'agy' ? (
@@ -200,6 +218,9 @@ export function DraftComposerOptions({
           aria-haspopup="menu"
           aria-expanded={open === 'agyMode'}
           aria-controls="draft-agy-mode-menu"
+          disabled={disabled}
+          title={t('composer.aria.agyMode', { value: agyModeLabel })}
+          aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
           onClick={() => setOpen(open === 'agyMode' ? null : 'agyMode')}
         >
           <SlidersHorizontal size={12} aria-hidden="true" />
@@ -214,6 +235,9 @@ export function DraftComposerOptions({
           aria-haspopup="menu"
           aria-expanded={open === 'permission'}
           aria-controls="draft-permission-menu"
+          disabled={disabled}
+          title={t('composer.aria.permissions', { value: permissionLabel })}
+          aria-label={t('composer.aria.permissions', { value: permissionLabel })}
           onClick={() => setOpen(open === 'permission' ? null : 'permission')}
         >
           <Shield size={12} aria-hidden="true" />
@@ -294,21 +318,23 @@ export function DraftComposerOptions({
         open={open === 'modelEffort'}
         models={providerModels}
         providerGroups={groups}
+        activeProvider={draft.provider}
         modelOverride={draft.model}
         effortOverride={draft.effort}
         effortOptions={effortOptions}
         onSelectModel={(entry) =>
-          onChangeDraft({ ...draft, provider: draft.provider, model: entry.id })
+          onChangeDraft({ ...draft, model: entry.id, effort: entry.defaultReasoningEffort ?? '' })
         }
         onSelectProviderModel={(provider, entry) =>
           onChangeDraft({
             ...draft,
             provider,
             model: entry.id,
+            effort: entry.defaultReasoningEffort ?? '',
             agyMode: provider === 'agy' ? draft.agyMode ?? '' : '',
           })
         }
-        onResetModel={() => onChangeDraft({ ...draft, model: '' })}
+        onResetModel={() => onChangeDraft({ ...draft, model: '', effort: '' })}
         onChangeEffort={(value) => onChangeDraft({ ...draft, effort: value })}
         onResetEffort={() => onChangeDraft({ ...draft, effort: '' })}
         onClose={() => setOpen(null)}

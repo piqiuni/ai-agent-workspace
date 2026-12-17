@@ -1,3 +1,5 @@
+@import './04-rail-tree.css';
+
 .rail {
   display: flex;
   flex-direction: column;
@@ -89,7 +91,8 @@
 }
 
 .rail-search input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 22px;
   padding: 0;
   border: 0;

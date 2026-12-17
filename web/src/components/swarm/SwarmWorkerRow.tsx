@@ -2,10 +2,10 @@ import { ChevronDown, ChevronRight, ExternalLink, Filter } from 'lucide-react';
 import type {
   AgySwarmBoardMessage,
   AgySwarmMember,
-  AgySwarmMemberState,
   SessionSummary,
 } from '../../lib/api';
 import type { SwarmLifecycle } from '../../lib/agySwarmModel';
+import { swarmMemberState, type SwarmDisplayState } from '../../lib/swarmPresentation';
 import { clampText, formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
@@ -23,7 +23,9 @@ export interface SwarmWorkerRowProps {
   onOpenSession?: (hostId: string, sessionId: string) => void;
 }
 
-const MEMBER_STATE_KEY: Record<AgySwarmMember['state'], MessageKey> = {
+const MEMBER_STATE_KEY: Record<SwarmDisplayState, MessageKey> = {
+  done: 'swarm.members.state.done',
+  blocked: 'swarm.members.state.blocked',
   working: 'swarm.members.state.working',
   waiting: 'swarm.members.state.waiting',
   stopped: 'swarm.members.state.stopped',
@@ -51,28 +53,18 @@ export function SwarmWorkerRow({
   onOpenSession,
 }: SwarmWorkerRowProps) {
   const { t } = useT();
-  const latest = memberMessages.length > 0 ? memberMessages[memberMessages.length - 1] : null;
-  const hasDonePost = memberMessages.some((m) => /\[done\]/i.test(m.text));
-  const isDone = member.state === 'stopped' || (member.state !== 'working' && hasDonePost);
-  const summary = clampText(latest?.text || member.briefPreview || '', 96);
-  const displayState: AgySwarmMemberState =
-    lifecycle === 'live'
-      ? member.state
-      : lifecycle === 'ended'
-        ? member.state === 'working' || member.state === 'waiting'
-          ? 'stopped'
-          : member.state
-        : 'unknown';
-  const stateLabel = isDone && member.role === 'worker' && lifecycle === 'live'
-    ? t('swarm.members.state.done')
-    : t(MEMBER_STATE_KEY[displayState]);
+  const latest = memberMessages.at(-1);
+  const displayState = swarmMemberState(member, lifecycle, latest);
+  const stateLabel = t(MEMBER_STATE_KEY[displayState]);
+  const summary = latest?.text || member.briefPreview ||
+    (displayState === 'waiting' ? t('swarm.members.idleSummary') : t('swarm.members.noRecentMessages'));
   const recentMessages = memberMessages.slice(-4).reverse();
 
   return (
     <div
       className={`swarm-worker-row${expanded ? ' is-expanded' : ''}${selectedForFilter ? ' is-selected' : ''}`}
       data-swarm-member={member.name}
-      data-swarm-state={member.state}
+      data-swarm-state={displayState}
       data-swarm-lifecycle={lifecycle}
       data-swarm-member-expanded={expanded ? 'true' : 'false'}
     >
@@ -81,7 +73,8 @@ export function SwarmWorkerRow({
           type="button"
           className="swarm-worker-row__toggle"
           aria-expanded={expanded}
-          aria-label={expanded ? t('swarm.members.collapseDetails') : t('swarm.members.expandDetails')}
+          aria-label={`${member.name} · ${expanded ? t('swarm.members.collapseDetails') : t('swarm.members.expandDetails')}`}
+          title={member.name}
           onClick={() => onToggleExpand(member.name)}
         >
           <span className="swarm-worker-row__chevron" aria-hidden="true">
@@ -94,19 +87,9 @@ export function SwarmWorkerRow({
           />
           <span className="swarm-worker-row__name">{member.name}</span>
         </button>
-        <span
-          className={`swarm-worker-row__role${
-            member.role === 'coordinator' ? ' swarm-worker-row__role--coordinator' : ''
-          }`}
-        >
-          {t(member.role === 'coordinator' ? 'swarm.members.role.coordinator' : 'swarm.members.role.worker')}
-        </span>
         <span className={`swarm-worker-row__badge swarm-worker-row__badge--${displayState}`}>
           {stateLabel}
         </span>
-        {member.lastActiveAt ? (
-          <span className="swarm-worker-row__time">{formatRelative(member.lastActiveAt)}</span>
-        ) : null}
 
         {drillSession && hostId && onOpenSession ? (
           <button
@@ -121,8 +104,14 @@ export function SwarmWorkerRow({
         ) : null}
       </div>
 
-      <div className="swarm-worker-row__task" title={summary || t('swarm.members.idleSummary')}>
-        {summary || t('swarm.members.idleSummary')}
+      <div className="swarm-worker-row__attribution">
+        <span>{t(member.role === 'coordinator' ? 'swarm.members.role.coordinator' : 'swarm.members.role.worker')}</span>
+        {member.lastActiveAt ? (
+          <time title={new Date(member.lastActiveAt).toLocaleString()}>{formatRelative(member.lastActiveAt)}</time>
+        ) : null}
+      </div>
+      <div className="swarm-worker-row__task" title={summary}>
+        {expanded ? summary : clampText(summary, 120)}
       </div>
 
       {expanded ? (

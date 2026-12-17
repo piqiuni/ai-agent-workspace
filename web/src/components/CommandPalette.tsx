@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Columns2,
   Command,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Host, SessionSummary } from '../lib/api';
 import { loadThemeMode, setThemeMode, type ThemeMode } from '../lib/prefs';
+import { useDialogFocus } from '../lib/dialogFocus';
 import {
   isApplePlatform,
   isImeComposing,
@@ -92,7 +93,11 @@ export function CommandPalette({
   const { t } = useT();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const activeRef = useRef<HTMLDivElement>(null);
+  const { dialogRef, close, onKeyDown: navigateDialog } = useDialogFocus<HTMLDivElement>(
+    onClose, open ? '.cmd-palette__input' : undefined,
+  );
   const mod = isApplePlatform() ? '⌘' : 'Ctrl';
 
   const hostNames = useMemo(() => {
@@ -235,15 +240,17 @@ export function CommandPalette({
     [items, query],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
-    const frame = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !activeRef.current) return;
+    if (activeIndex === 0) activeRef.current.closest('[role="listbox"]')?.scrollTo(0, 0);
+    else activeRef.current.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, query, open]);
 
   useEffect(() => {
     setActiveIndex((current) => {
@@ -256,18 +263,18 @@ export function CommandPalette({
 
   const execute = (item: CommandPaletteItem | undefined) => {
     if (!item) return;
-    onClose();
+    close();
     item.run();
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(event)) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
+    if (event.key === 'Escape' || event.key === 'Tab') {
       event.stopPropagation();
-      onClose();
+      navigateDialog(event);
       return;
     }
+    if (!(event.target instanceof HTMLInputElement)) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (filtered.length > 0) setActiveIndex((i) => (i + 1) % filtered.length);
@@ -285,6 +292,10 @@ export function CommandPalette({
   };
 
   const renderIcon = (item: CommandPaletteItem) => {
+    if (item.category === 'domain') {
+      const Icon = activities.find((activity) => item.id === `domain:${activity.id}`)?.icon ?? Command;
+      return <Icon size={16} aria-hidden="true" />;
+    }
     if (item.category === 'session') return <MessageSquare size={14} aria-hidden="true" />;
     if (item.id === 'action:new-session') return <Plus size={14} aria-hidden="true" />;
     if (item.id === 'action:toggle-rail') return <PanelLeft size={14} aria-hidden="true" />;
@@ -295,16 +306,42 @@ export function CommandPalette({
     return <Command size={14} aria-hidden="true" />;
   };
 
+  const renderOption = (item: CommandPaletteItem, index: number) => {
+    const selected = index === activeIndex;
+    return (
+      <div
+        key={item.id}
+        id={`${listId}-${index}`}
+        ref={selected ? activeRef : undefined}
+        title={[item.title, item.subtitle].filter(Boolean).join('\n')}
+        role="option"
+        aria-selected={selected}
+        className={`cmd-palette__item${selected ? ' is-active' : ''}`}
+        onMouseMove={() => setActiveIndex(index)}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => execute(item)}
+      >
+        <span className="cmd-palette__icon">{renderIcon(item)}</span>
+        <span className="cmd-palette__copy">
+          <span className="cmd-palette__title">{item.title}</span>
+          {item.subtitle ? <span className="cmd-palette__subtitle">{item.subtitle}</span> : null}
+        </span>
+        {item.shortcut ? <kbd className="settings-shortcut-kbd">{item.shortcut}</kbd> : null}
+      </div>
+    );
+  };
+
   return (
     <div
       className="cmd-palette-layer"
       role="presentation"
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) close();
       }}
     >
       <div
         className="cmd-palette"
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t('settings.palette.title')}
@@ -312,10 +349,14 @@ export function CommandPalette({
         onKeyDown={handleKeyDown}
       >
         <div className="cmd-palette__head">
-          <Search size={14} className="cmd-palette__search-icon" aria-hidden="true" />
+          <Search size={18} className="cmd-palette__search-icon" aria-hidden="true" />
           <input
-            ref={inputRef}
-            type="search"
+            type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={filtered[activeIndex] ? `${listId}-${activeIndex}` : undefined}
             className="cmd-palette__input"
             value={query}
             placeholder={t('settings.palette.placeholder')}
@@ -329,54 +370,33 @@ export function CommandPalette({
             type="button"
             className="icon-button"
             aria-label={t('common.action.close')}
-            onClick={onClose}
+            title={t('common.action.close')}
+            onClick={close}
           >
             <X size={14} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="cmd-palette__list" role="listbox" aria-label={t('settings.palette.title')}>
+        <div className="cmd-palette__list" id={listId} role="listbox" aria-label={t('settings.palette.title')}>
           {filtered.length === 0 ? (
             <div className="cmd-palette__empty">{t('settings.palette.empty')}</div>
           ) : (
-            filtered.map((item, index) => {
-              const selected = index === activeIndex;
+            (['action', 'domain', 'session'] as const).map((category) => {
+              const start = filtered.findIndex((item) => item.category === category);
+              if (start === -1) return null;
+              const label = category === 'session' ? t('settings.palette.groupSession')
+                : category === 'domain' ? t('settings.palette.groupDomain')
+                : t('settings.palette.groupAction');
               return (
-                <button
-                  type="button"
-                  key={item.id}
-                  role="option"
-                  aria-selected={selected}
-                  className={`cmd-palette__item${selected ? ' is-active' : ''}`}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => execute(item)}
-                >
-                  <span className="cmd-palette__icon">{renderIcon(item)}</span>
-                  <span className="cmd-palette__copy">
-                    <span className="cmd-palette__title">{item.title}</span>
-                    {item.subtitle ? (
-                      <span className="cmd-palette__subtitle">{item.subtitle}</span>
-                    ) : null}
-                  </span>
-                  <span className="cmd-palette__badge">
-                    {item.category === 'session'
-                      ? t('settings.palette.groupSession')
-                      : item.category === 'domain'
-                        ? t('settings.palette.groupDomain')
-                        : t('settings.palette.groupAction')}
-                  </span>
-                  {item.shortcut ? (
-                    <kbd className="settings-shortcut-kbd">{item.shortcut}</kbd>
-                  ) : null}
-                </button>
+                <div role="group" aria-label={label} key={category}>
+                  <div className="cmd-palette__group" aria-hidden="true">{label}</div>
+                  {filtered.map((item, index) => item.category === category ? renderOption(item, index) : null)}
+                </div>
               );
             })
           )}
         </div>
 
-        <div className="cmd-palette__foot">
-          <span>{t('settings.palette.hint')}</span>
-        </div>
       </div>
     </div>
   );

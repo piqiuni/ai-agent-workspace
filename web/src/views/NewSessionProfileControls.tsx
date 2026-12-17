@@ -57,7 +57,7 @@ export function NewSessionProfileControls({
   };
 
   return (
-    <>
+    <div className="new-session-dialog__options">
       <div className="form-row">
         <label className="field-label" htmlFor="new-session-profile">
           {t('dialog.newSession.profile')}
@@ -158,6 +158,6 @@ export function NewSessionProfileControls({
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }
