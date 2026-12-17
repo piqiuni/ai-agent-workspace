@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100vh;
+  height: 100dvh;
   min-height: 0;
   background: var(--bg);
   color: var(--text);
@@ -16,8 +16,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 40px;
-  padding: 6px 12px;
+  min-height: 44px;
+  flex: none;
+  padding: 0 0 0 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   user-select: none;
@@ -32,12 +33,19 @@
 }
 
 .popout-shell__host {
+  max-width: 32%;
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-right: 1px solid var(--line);
+  padding-right: 8px;
   font-size: var(--fs-xs);
   color: var(--muted);
   white-space: nowrap;
 }
 
 .popout-shell__title {
+  min-width: 0;
   margin: 0;
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -55,6 +63,9 @@
 }
 
 .popout-shell__error {
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 6px 12px;
   border-bottom: 1px solid var(--warn-border);
   background: var(--warn-surface);
@@ -66,6 +77,7 @@
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   flex-direction: column;
 }
 
@@ -84,4 +96,24 @@
   min-height: 0;
   padding: 24px;
   overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .popout-shell__identity {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 8px;
+    padding-block: 6px;
+  }
+
+  .popout-shell__host {
+    max-width: 100%;
+    border: 0;
+    padding: 0;
+  }
+
+  .popout-shell__title {
+    grid-column: 1 / -1;
+  }
 }

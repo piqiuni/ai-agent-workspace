@@ -276,6 +276,28 @@ try {
     return textarea instanceof HTMLTextAreaElement && !textarea.disabled;
   });
 
+  // Match the native compact dimensions, including the popup's scroll boundary.
+  for (const width of [640, 390]) {
+    await page.setViewportSize({ width, height: 196 });
+    const modeButton = page.locator('[data-qw-mode-pill="true"]');
+    await snapshot(page, `quick-compact-${width}`);
+    await modeButton.click();
+    const picker = page.locator('.quick-window__picker');
+    await picker.waitFor();
+    await snapshot(page, `quick-picker-${width}`);
+    assert.ok(await picker.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+        && el.scrollWidth <= el.clientWidth;
+    }), `picker stays inside ${width}px compact window`);
+    assert.ok(await page.locator('.quick-compose__header').evaluate(el =>
+      el.scrollWidth <= el.clientWidth), `header fits ${width}px`);
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
+    assert.ok(await modeButton.evaluate(el => el === document.activeElement));
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // Switch provider to Codex -> fail-closed capability notice.
   await page.locator('[data-qw-mode-pill="true"]').click();
   await page.locator('[data-qw-pick-provider="codex"]').click();

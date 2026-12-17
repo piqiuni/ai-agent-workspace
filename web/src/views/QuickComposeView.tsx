@@ -247,11 +247,10 @@ export function QuickComposeView({
   const effectiveProvider = useMemo<ProviderId | undefined>(() => {
     if (selected?.provider) return selected.provider;
     const targetHost = hosts.find((host) => host.id === targetHostId) ?? null;
-    if (
-      selectedProvider !== 'auto' &&
-      providerSelectable(targetHost, selectedProvider, hostCapabilities)
-    ) {
-      return selectedProvider;
+    if (selectedProvider !== 'auto') {
+      return providerSelectable(targetHost, selectedProvider, hostCapabilities)
+        ? selectedProvider
+        : undefined;
     }
     for (const candidate of PROVIDER_ORDER) {
       if (!providerSelectable(targetHost, candidate, hostCapabilities)) continue;

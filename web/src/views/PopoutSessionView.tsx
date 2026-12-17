@@ -165,8 +165,8 @@ export function PopoutSessionView({
       <header className="popout-shell__header" data-tauri-drag-region>
         <div className="popout-shell__identity" data-tauri-drag-region>
           <AgentProviderBadge provider={effectiveProvider} compact />
-          {host ? <span className="popout-shell__host">{host.name}</span> : null}
-          <h1 className="popout-shell__title" title={displayTitle}>
+          {host ? <span className="popout-shell__host" title={host.name} data-tauri-drag-region>{host.name}</span> : null}
+          <h1 className="popout-shell__title" title={displayTitle} data-tauri-drag-region>
             {displayTitle}
           </h1>
         </div>
