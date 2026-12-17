@@ -316,21 +316,6 @@
   line-height: 1.5;
 }
 
-.turn-footer-meta__item {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.turn-footer-meta__item[data-turn-model] {
-  display: block;
-  max-width: min(100%, 24ch);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--mono-font);
-}
-
 .turn-footer-meta__time {
   display: inline-flex;
   align-items: baseline;
@@ -340,10 +325,6 @@
 
 .turn-footer-meta__absolute {
   color: var(--muted);
-}
-
-.turn-footer-meta__metrics .turn-footer-meta__item + .turn-footer-meta__item::before {
-  content: none;
 }
 
 @container turn (max-width: 540px) {

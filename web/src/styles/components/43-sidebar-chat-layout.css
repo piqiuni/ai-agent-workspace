@@ -456,28 +456,21 @@
 }
 
 /* Per-turn output token / speed / duration footer */
-.turn-footer-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-top: 6px;
-  padding-top: 4px;
-  color: var(--faint);
-  font-family: var(--mono-font);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-}
-
 .turn-footer-meta__item {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
-.turn-footer-meta__item + .turn-footer-meta__item::before {
-  content: "·";
-  margin-right: 12px;
-  color: var(--line-strong);
+.turn-footer-meta__item[data-turn-model] {
+  display: block;
+  max-width: min(100%, 24ch);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono-font);
 }
 
 /* 5. Local File Path Markdown Pill */
