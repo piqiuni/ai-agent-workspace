@@ -1,12 +1,21 @@
 .md {
   color: var(--text);
-  font-size: 13px;
-  line-height: 1.5;
+  min-width: 0;
+  font-size: var(--fs-body);
+  line-height: 1.64;
   overflow-wrap: anywhere;
 }
 
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
 .md p {
-  margin: 0 0 10px;
+  margin: 0 0 .7em;
 }
 
 .md p:last-child {
@@ -59,10 +68,9 @@
   background: var(--code-head-bg, var(--surface-code-head));
   color: var(--muted);
   font-family: var(--mono-font);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0;
 }
 
 .md-fence pre {
@@ -276,7 +284,7 @@
   font-size: 1.03em;
   font-weight: 600;
   line-height: 1.38;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 
 .md-heading:first-child {
@@ -352,7 +360,9 @@
   max-width: 100%;
   margin: 12px 0;
   overflow-x: auto;
-  overflow-y: hidden;
+  max-height: min(62dvh, 44rem);
+  overflow-y: auto;
+  overscroll-behavior-inline: contain;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -361,30 +371,36 @@
 
 .md-table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-sm, 13px);
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: max(14px, .95em);
+  font-variant-numeric: tabular-nums;
   line-height: 1.55;
 }
 
-.md-table th,
-.md-table td {
-  padding: 9px 12px;
+.md .md-table th,
+.md .md-table td {
+  min-width: 6em;
+  max-width: 32em;
+  padding: 8px 11px;
   border-right: 1px solid var(--line-subtle);
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
-  overflow-wrap: break-word;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .md-table .md-code {
   font-size: 0.95em;
 }
 
-.md-table th {
+.md .md-table th {
   background: var(--surface-code-head);
   color: var(--text-soft);
   font-weight: 600;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .md-table thead th {
@@ -393,8 +409,8 @@
   z-index: 1;
 }
 
-.md-table th:last-child,
-.md-table td:last-child {
+.md .md-table th:last-child,
+.md .md-table td:last-child {
   border-right: 0;
 }
 
@@ -402,8 +418,12 @@
   background: var(--surface-recessed);
 }
 
-.md-table tr:last-child td {
+.md .md-table tr:last-child td {
   border-bottom: 0;
+}
+
+.md-table tbody tr:hover td {
+  background: var(--surface-hover);
 }
 
 @media (min-width: 640px) and (max-width: 1023px) {

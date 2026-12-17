@@ -282,23 +282,21 @@
 }
 
 .tool-status-dot {
+  display: inline-flex;
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
+  color: var(--muted);
 }
 
 .tool-status-dot--ok {
-  background: var(--ok);
+  color: var(--ok-text);
 }
 
 .tool-status-dot--bad {
-  background: var(--danger);
+  color: var(--danger-text);
 }
 
 .tool-status-dot--warn {
-  background: var(--warn);
+  color: var(--warn);
 }
 
 .tool-meta {
@@ -308,6 +306,14 @@
   gap: 4px 10px;
   margin-bottom: 6px;
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tool-meta > span,
+.tool-list__item {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .tool-meta .chip {

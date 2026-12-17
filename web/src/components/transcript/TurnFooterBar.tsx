@@ -216,7 +216,9 @@ export const TurnFooterBar = memo(function TurnFooterBar({
               dateTime={timestamp.iso}
               title={timestamp.title}
             >
-              <span>{timestamp.relative}</span>
+              {timestamp.relative && !timestamp.absolute.includes(timestamp.relative) ? (
+                <span>{timestamp.relative}</span>
+              ) : null}
               <span className="turn-footer-meta__absolute">{timestamp.absolute}</span>
             </time>
           ) : null}
@@ -246,7 +248,7 @@ export const TurnFooterBar = memo(function TurnFooterBar({
             </span>
           ) : null}
           {model !== null ? (
-            <span className="turn-footer-meta__item" data-turn-model={model}>
+            <span className="turn-footer-meta__item" data-turn-model={model} title={model}>
               {model}
             </span>
           ) : null}

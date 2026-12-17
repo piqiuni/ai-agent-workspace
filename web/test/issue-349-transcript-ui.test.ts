@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import path from 'node:path';
 import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -16,6 +17,95 @@ const { MediaGallery } = await import('../src/components/transcript/MediaGallery
 const { TurnSection } = await import('../src/components/transcript/TurnSection');
 const { TurnFooterBar } = await import('../src/components/transcript/TurnFooterBar');
 const { TranscriptItem } = await import('../src/components/TranscriptItem');
+
+test('full transcript keeps message styles, tool summaries and long metrics inside the pane', async () => {
+  const store = new TranscriptStore();
+  const model = 'extended-model-'.repeat(6);
+  const longPath = `packages/${'demo-section/'.repeat(12)}index.ts`;
+  store.reset([{
+    id: 'turn-density',
+    status: 'completed',
+    startedAt: 1_800_000_000_000,
+    completedAt: 1_800_000_004_000,
+    items: [
+      { id: 'question', type: 'userMessage', text: 'Compare the two builds and check the test results.' },
+      { id: 'tool', type: 'commandExecution', text: '', raw: {
+        command: `npm test -- ${longPath}`, exitCode: 0, cwd: longPath, stdout: 'All tests passed.',
+      } },
+      { id: 'function', type: 'functionCall', text: '', raw: {
+        name: 'exec_command', command: 'npm run build', exitCode: 0, stdout: 'Build succeeded.',
+      } },
+      { id: 'reply', type: 'agentMessage', raw: { model }, text: [
+        '## Verification results',
+        'Both builds passed. The second build finished **12 seconds faster**.',
+        '',
+        '| Build | Result | Duration | Errors | Tests | Coverage |',
+        '| --- | --- | ---: | ---: | ---: | ---: |',
+        '| Main | Passed | 52s | 0 | 178 | 97.5% |',
+        '| Preview | Passed | 40s | 0 | 178 | 97.5% |',
+        '',
+        '```ts',
+        `import { build } from "${longPath}";`,
+        '```',
+      ].join('\n') },
+    ],
+  }]);
+  const turn = store.getStructure()[0]!;
+  const html = renderToStaticMarkup(createElement(TurnSection, {
+    turnId: turn.id, turnView: turn, itemIds: turn.itemIds, store,
+    showActivity: false, isActivityExpanded: true, isToolsCollapsed: false,
+    isEagerMediaTurn: false, fallbackUsage: null, onToggleActivity: () => {}, onToggleTools: () => {},
+  }));
+  const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${loadCss('theme.css', 'components.css')}</style>
+      <main class="transcript-body">${html}</main>`);
+    const tool = page.locator('details.tool-usage');
+    await tool.locator('summary').press('Enter', { timeout: 3000 });
+    assert.equal(await tool.evaluate(node => node.hasAttribute('open')), true);
+    await page.locator('details.command summary').press('Enter', { timeout: 3000 });
+    for (const [width, pane] of [[1440, 880], [1440, 330], [820, 690], [390, 390]] as const) {
+      await page.setViewportSize({ width, height: 960 });
+      await page.locator('main').evaluate((node, px) => { node.style.width = `${px}px`; }, pane);
+      for (const style of ['cards', 'bubbles', 'flat']) {
+        await page.evaluate(value => { document.documentElement.dataset.messageStyle = value; }, style);
+        const sizes = await page.locator('.turn').evaluate(node => {
+          const bubble = node.querySelector('.user-message')!;
+          const text = node.querySelector('.user-content')!;
+          const controls = node.querySelector('.user-message__actions')!;
+          const table = node.querySelector('.md-table-wrap')!;
+          return {
+            overflow: node.scrollWidth - node.clientWidth,
+            authorInline: controls.getBoundingClientRect().bottom <= text.getBoundingClientRect().top,
+            border: getComputedStyle(bubble).borderLeftWidth,
+            left: bubble.getBoundingClientRect().left - node.getBoundingClientRect().left,
+            right: node.getBoundingClientRect().right - bubble.getBoundingClientRect().right,
+            tableOverflow: table.scrollWidth - table.clientWidth,
+            footerHeight: node.querySelector('.turn-footer-meta')!.getBoundingClientRect().height,
+            tableSize: parseFloat(getComputedStyle(node.querySelector('.md-table td')!).fontSize),
+            bodySize: parseFloat(getComputedStyle(node.querySelector('.agent-message .md')!).fontSize),
+          };
+        });
+        assert.ok(sizes.overflow <= 1, `${pane}px ${style} overflowed by ${sizes.overflow}px`);
+        assert.equal(sizes.authorInline, true);
+        assert.ok(sizes.right < 1);
+        assert.ok(style === 'flat' ? sizes.left < 1 : sizes.left >= 8);
+        assert.equal(sizes.border, style === 'flat' ? '2px' : '1px');
+        assert.ok(sizes.tableSize >= sizes.bodySize * .9);
+        if (pane === 880) assert.ok(sizes.footerHeight <= 36, 'Metrics fit beside the actions');
+        if (pane <= 390) assert.ok(sizes.tableOverflow > 0);
+        if (process.env.TRANSCRIPT_SCREENSHOTS && style === 'cards') {
+          await page.locator('main').screenshot({
+            path: path.join(process.env.TRANSCRIPT_SCREENSHOTS, `turn-${pane}.png`),
+          });
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
 
 test('Issue #349: media attachments render as compact preview tiles, not players', () => {
   const html = renderToStaticMarkup(
