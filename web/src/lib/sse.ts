@@ -110,7 +110,9 @@ export function connectEventStream(
 
   const run = async (detail: string): Promise<void> => {
     if (closed || terminal) return;
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
+    const current = () => !closed && abortController === controller;
 
     try {
       const headers: Record<string, string> = { Accept: 'text/event-stream' };
@@ -118,10 +120,11 @@ export function connectEventStream(
 
       const response = await fetchHubStream(path, {
         headers,
-        signal: abortController.signal,
+        signal: controller.signal,
         cache: 'no-store',
       });
 
+      if (!current()) return;
       if (!response.ok) {
         retry(`Stream HTTP ${response.status}`);
         return;
@@ -131,33 +134,36 @@ export function connectEventStream(
         return;
       }
 
-      attempt = 0;
       callbacks.onPhase('live', 0);
+      if (!current()) return;
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
 
-      while (!closed) {
+      while (current()) {
         const chunk = await reader.read();
+        if (!current()) return;
         if (chunk.done) break;
-        buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+        buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, '\n');
 
         let boundary = buffer.indexOf('\n\n');
-        while (boundary >= 0) {
+        while (boundary >= 0 && current()) {
           const raw = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
           boundary = buffer.indexOf('\n\n');
           const frame = parseFrame(raw);
           if (!frame) continue;
+          // A 200 response followed by EOF is still a failed reconnect.
+          attempt = 0;
           if (frame.id) lastEventId = frame.id;
           callbacks.onEvent(frame.event, readData(frame.data), frame.id);
         }
       }
 
-      if (!closed) retry('Stream ended');
+      if (current()) retry('Stream ended');
     } catch (error) {
-      if (closed) return;
+      if (!current()) return;
       const message = error instanceof Error ? error.message : 'Stream error';
       retry(message || detail);
     }

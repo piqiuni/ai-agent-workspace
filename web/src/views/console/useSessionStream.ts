@@ -49,6 +49,7 @@ import type {
   ClaudeTranscriptDetail,
 } from '../../lib/claudeTerminalReadiness';
 import { useT } from '../../i18n/store';
+import { createSessionHistory } from './sessionHistory';
 import {
   isRunningStatus,
   isTurnRecord,
@@ -152,7 +153,7 @@ export function useSessionStream({
   const [sessionLoading, setSessionLoading] = useState(false);
   const [hasServerOlder, setHasServerOlder] = useState(false);
   const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
-  const fullHistoryLoadedRef = useRef<string | null>(null);
+  const historyRef = useRef<ReturnType<typeof createSessionHistory> | null>(null);
   const [streamPhase, setStreamPhase] = useState<StreamPhase>('connecting');
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [sessionOpen, setSessionOpen] = useState<SessionOpenProgress>(
@@ -181,6 +182,14 @@ export function useSessionStream({
   // reset the transcript or open a second SSE connection.
   useEffect(() => {
     const ref = streamRef;
+    setHasServerOlder(false);
+    setLoadingOlderHistory(false);
+    setStreamAttempt(0);
+    setAcpUsage(null);
+    setAcpConfigOptions([]);
+    setClaudeDetail(null);
+    setClaudeSetup(null);
+    historyRef.current = null;
     if (!ref || ref.surface !== 'agent') {
       setStructure([]);
       store.reset([]);
@@ -192,8 +201,6 @@ export function useSessionStream({
       setSessionOpen((current) =>
         advanceSessionOpen(beginSessionOpen(), 'ready'),
       );
-      setClaudeDetail(null);
-      setClaudeSetup(null);
       if (ref?.surface === 'terminal') {
         const indexed =
           tabSessionsByHost.get(ref.hostId)?.find(
@@ -208,7 +215,7 @@ export function useSessionStream({
 
     const hostId = ref.hostId;
     const sessionId = ref.sessionId;
-    const indexedBaseline =
+    let indexedBaseline =
       tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
     const isPaseo = sessionId.startsWith('paseo:');
     const agyId = !isPaseo && ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
@@ -218,18 +225,17 @@ export function useSessionStream({
     let handle: StreamHandle | null = null;
     let delivered = false;
     store.reset([]);
-    setHasServerOlder(false);
-    setLoadingOlderHistory(false);
-    fullHistoryLoadedRef.current = null;
+    const history = createSessionHistory(hostId, sessionId, store, setLoadingOlderHistory,
+      setHasServerOlder, cause => setError(messageOf(cause, t('console.error.openSession'))));
+    if (!agyId) historyRef.current = history;
     setApprovals([]);
-    setAcpUsage(null);
-    setAcpConfigOptions([]);
     setSwarmEvent(null);
     setSwarmSnapshot(null);
     setError('');
     const startedAt = Date.now();
     let openSettled = false;
     let openTimeout: number | null = null;
+    let fallback: number | null = null;
     setSessionOpen(beginSessionOpen(startedAt));
     const settleOpen = (
       phase: SessionOpenProgress['phase'],
@@ -258,7 +264,6 @@ export function useSessionStream({
       setSessionOpen((current) =>
         advanceSessionOpen(current, 'loading-transcript'),
       );
-      setClaudeDetail(null);
       void api
         .session(hostId, sessionId, { turns: 80 })
         .then((detail) => {
@@ -289,6 +294,7 @@ export function useSessionStream({
         });
       return () => {
         active = false;
+        history.close();
         if (openTimeout !== null) window.clearTimeout(openTimeout);
         markReadSession(key);
       };
@@ -299,7 +305,6 @@ export function useSessionStream({
       setSessionOpen((current) =>
         advanceSessionOpen(current, 'loading-transcript'),
       );
-      setClaudeDetail(null);
       void api
         .session(hostId, sessionId, { turns: 100 })
         .then((detail) => {
@@ -335,6 +340,7 @@ export function useSessionStream({
         });
       return () => {
         active = false;
+        history.close();
         if (openTimeout !== null) window.clearTimeout(openTimeout);
         markReadSession(key);
       };
@@ -359,13 +365,7 @@ export function useSessionStream({
             }),
           );
         } else if (!openSettled && phase === 'failed') {
-          setSessionLoading(false);
-          setSessionOpen((current) =>
-            advanceSessionOpen(current, 'failed', {
-              attempt,
-              detail: detail ?? t('console.error.stream'),
-            }),
-          );
+          settleOpen('failed', detail ?? t('console.error.stream'));
         }
         if (phase === 'retrying' && !agyId) setApprovals([]);
       },
@@ -382,6 +382,7 @@ export function useSessionStream({
             nativeId: agyId ?? sessionId,
           } satisfies SessionSummary;
           const mergedMeta = mergeStreamSessionSummary(indexedBaseline, metaSession);
+          indexedBaseline = mergedMeta;
           if (!openSettled) {
             setSessionOpen((current) =>
               advanceSessionOpen(current, 'restoring'),
@@ -406,14 +407,15 @@ export function useSessionStream({
             nativeId: agyId ?? sessionId,
           } satisfies SessionSummary;
           const mergedSnapshot = mergeStreamSessionSummary(indexedBaseline, indexedSession);
+          indexedBaseline = mergedSnapshot;
           setSession((current) =>
             mergeStreamSessionSummary(
               current?.id === sessionId ? current : indexedBaseline,
               indexedSession,
             ),
           );
-          if (fullHistoryLoadedRef.current === key) {
-            store.mergeTurns(snapshot.turns);
+          if (history.loaded) {
+            store.refreshSnapshot(snapshot.turns);
           } else {
             store.reset(snapshot.turns);
             setHasServerOlder(snapshot.hasOlder);
@@ -446,6 +448,7 @@ export function useSessionStream({
               nativeId: agyId ?? sessionId,
             } satisfies SessionSummary;
             const mergedPatch = mergeStreamSessionSummary(indexedBaseline, patchedSession);
+            indexedBaseline = mergedPatch;
             setSession((current) =>
               mergeStreamSessionSummary(
                 current?.id === sessionId ? current : indexedBaseline,
@@ -508,12 +511,13 @@ export function useSessionStream({
               normalizeTimestamp(indexedBaseline.updatedAt) ?? 0,
               activityAt,
             );
-            patchSessionSummary(hostId, sessionId, {
+            indexedBaseline = {
               ...indexedBaseline,
               status,
               updatedAt,
               lastTurnStatus: turnStatus,
-            });
+            };
+            patchSessionSummary(hostId, sessionId, indexedBaseline);
             setSession((current) =>
               current?.id === sessionId
                 ? {
@@ -537,7 +541,7 @@ export function useSessionStream({
           const status = readStatusEvent(data);
           if (!status) return;
           setSession((current) =>
-            current
+            current?.id === sessionId
               ? normalizeSessionOwnership({
                   ...current,
                   status: status.status,
@@ -582,7 +586,7 @@ export function useSessionStream({
           setSwarmEvent(update);
           setSwarmSnapshot((current) => applyAgySwarmUpdate(current, update));
           setSession((current) =>
-            current ? { ...current, swarmSummary: update.summary } : current,
+            current?.id === sessionId ? { ...current, swarmSummary: update.summary } : current,
           );
           patchSessionSwarmSummary?.(hostId, sessionId, update.summary);
           return;
@@ -639,14 +643,14 @@ export function useSessionStream({
     // The SSE stream sends header + snapshot itself. Reading the same thread a
     // second time here doubled the first-open latency, so only fall back when
     // the stream produced nothing at all.
-        const fallback = agyId
+    fallback = agyId
       ? null
       : window.setTimeout(() => {
-          if (!active || delivered) return;
+          if (!active || openSettled || delivered) return;
           void api
             .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
             .then((detail) => {
-              if (!active || openSettled) return;
+              if (!active || openSettled || delivered) return;
               setSession((current) =>
                 mergeStreamSessionSummary(
                   current?.id === sessionId ? current : indexedBaseline,
@@ -667,18 +671,16 @@ export function useSessionStream({
               settleOpen('ready');
             })
             .catch((cause: unknown) => {
-              if (!active || openSettled) return;
+              if (!active || openSettled || delivered) return;
               const message = messageOf(cause, t('console.error.openSession'));
               settleOpen('failed', message);
               setError(message);
-            })
-            .finally(() => {
-              if (active) setSessionLoading(false);
             });
         }, 8_000);
 
     return () => {
       active = false;
+      history.close();
       if (openTimeout !== null) window.clearTimeout(openTimeout);
       if (fallback !== null) window.clearTimeout(fallback);
       handle?.close();
@@ -727,34 +729,8 @@ export function useSessionStream({
   }, [selectedClaude, selectedHostId, claudeCapabilityReload]);
 
   const loadFullHistory = useCallback(async () => {
-    if (!streamRef || streamRef.surface !== 'agent') return;
-    if (streamRef.provider === 'agy') {
-      setHasServerOlder(false);
-      return;
-    }
-    const { hostId, sessionId } = streamRef;
-    const key = sessionKey(hostId, sessionId);
-    setLoadingOlderHistory(true);
-    try {
-      const detail = await api.session(hostId, sessionId, {
-        turns: 500,
-        all: true,
-        fresh: true,
-        timeoutMs: 20_000,
-      });
-      fullHistoryLoadedRef.current = key;
-      store.mergeTurns(detail.turns);
-      setHasServerOlder(detail.hasOlder === true);
-      if (detail.usage) {
-        const parsed = readUsage(detail.usage);
-        if (parsed) setAcpUsage(parsed);
-      }
-    } catch (cause: unknown) {
-      setError(messageOf(cause, t('console.error.openSession')));
-    } finally {
-      setLoadingOlderHistory(false);
-    }
-  }, [setError, store, streamRef, t]);
+    await historyRef.current?.load();
+  }, []);
 
   return {
     structure,
