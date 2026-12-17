@@ -87,6 +87,7 @@ export function DraftComposerOptions({
   capabilities,
   hostModels,
   claudeResumeMode,
+  onOpen,
   onChangeDraft,
 }: {
   draft: DraftSessionState;
@@ -94,9 +95,11 @@ export function DraftComposerOptions({
   capabilities: readonly HostProviderCapability[];
   hostModels: readonly ModelInfo[];
   claudeResumeMode: ClaudeResumeMode;
+  onOpen?: () => void;
   onChangeDraft: (next: DraftSessionState) => void;
 }) {
   const { t } = useT();
+  const root = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<'provider' | 'permission' | 'agyMode' | 'modelEffort' | null>(
     null,
   );
@@ -108,8 +111,17 @@ export function DraftComposerOptions({
       event.preventDefault();
       setOpen(null);
     };
+    const onOutside = (event: Event) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(null);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onOutside);
+    window.addEventListener('focusin', onOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('focusin', onOutside);
+    };
   }, [open]);
 
   const selections = useMemo(
@@ -164,6 +176,8 @@ export function DraftComposerOptions({
   return (
     <div
       className="draft-composer-options"
+      ref={root}
+      onClickCapture={onOpen}
       data-testid="draft-composer-options"
       data-draft-provider={draft.provider}
     >
@@ -200,6 +214,8 @@ export function DraftComposerOptions({
           aria-haspopup="menu"
           aria-expanded={open === 'agyMode'}
           aria-controls="draft-agy-mode-menu"
+          title={t('composer.aria.agyMode', { value: agyModeLabel })}
+          aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
           onClick={() => setOpen(open === 'agyMode' ? null : 'agyMode')}
         >
           <SlidersHorizontal size={12} aria-hidden="true" />
@@ -214,6 +230,8 @@ export function DraftComposerOptions({
           aria-haspopup="menu"
           aria-expanded={open === 'permission'}
           aria-controls="draft-permission-menu"
+          title={t('composer.aria.permissions', { value: permissionLabel })}
+          aria-label={t('composer.aria.permissions', { value: permissionLabel })}
           onClick={() => setOpen(open === 'permission' ? null : 'permission')}
         >
           <Shield size={12} aria-hidden="true" />
@@ -294,6 +312,7 @@ export function DraftComposerOptions({
         open={open === 'modelEffort'}
         models={providerModels}
         providerGroups={groups}
+        activeProvider={draft.provider}
         modelOverride={draft.model}
         effortOverride={draft.effort}
         effortOptions={effortOptions}

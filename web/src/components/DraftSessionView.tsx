@@ -463,8 +463,6 @@ export function DraftSessionView({
               }}
             />
             <div className="draft-session__composer-foot">
-              <DraftComposerToolbar extras={extras} provider={draft.provider} disabled={sending || !selectedHost} />
-              <ComposerVoiceTrigger state={voice.state} disabled={sending || !selectedHost} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
               {selectedHost ? (
                 <DraftComposerOptions
                   draft={draft}
@@ -472,6 +470,7 @@ export function DraftSessionView({
                   capabilities={capabilities}
                   hostModels={models}
                   claudeResumeMode={claudeResumeMode}
+                  onOpen={extras.closePopovers}
                   onChangeDraft={(next) => {
                     if (next.provider !== draft.provider) {
                       setUserPickedProvider(true);
@@ -482,13 +481,18 @@ export function DraftSessionView({
                   }}
                 />
               ) : null}
+              <div className="composer-utilities">
+                <DraftComposerToolbar extras={extras} provider={draft.provider} disabled={sending || !selectedHost} />
+                <ComposerVoiceTrigger state={voice.state} disabled={sending || !selectedHost} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
+              </div>
               <span className="draft-session__composer-meta">
                 {selectedHost ? `${selectedHost.name}` : ''}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}
               </span>
-              <button type="button" className="button button--small button--accent" disabled={!canSubmit} onClick={() => void handleSend()}>
-                {sending ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
-                <span>{sending ? t('console.draft.sending') : t('console.draft.send')}</span>
+              <button type="button" className="icon-button icon-button--accent" disabled={!canSubmit} onClick={() => void handleSend()}
+                title={sending ? t('console.draft.sending') : t('console.draft.send')}
+                aria-label={sending ? t('console.draft.sending') : t('console.draft.send')}>
+                {sending ? <Spinner size={16} /> : <Send size={16} aria-hidden="true" />}
               </button>
             </div>
           </div>

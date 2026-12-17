@@ -117,7 +117,7 @@ export function Composer({
 
   const pickers = useComposerPickers({
     hostId, sessionId, isAgy: targetIsAgy, provider: targetProvider, cwd, capability, text, persistText,
-    onCloseMenus: menus.closeMenu, t,
+    onCloseMenus: () => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }, t,
   });
 
   const hideNativeHandoff = pickers.suppressNativeHandoff?.(text) ?? false;
@@ -378,6 +378,7 @@ export function Composer({
       }}
     >
       <div className="composer-track">
+      <div className="composer-context">
       {pending.length > 0 ? (
         <div className="pending-list">
           {pending.map((message) => (
@@ -484,6 +485,7 @@ export function Composer({
         onDismissError={voice.dismissError}
       />
 
+      </div>
       <ComposerPickers pickers={pickers} cwd={cwd} />
       <InputReusePopover userId={userId ?? null} currentText={textRef.current} open={reuseOpen} onClose={() => setReuseOpen(false)} onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }} />
       <PromptTemplatesPopover
@@ -528,6 +530,7 @@ export function Composer({
           }
           disabled={disabled}
           aria-label={t('composer.aria.message')}
+          onFocus={() => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }}
           onChange={(event) => {
             const value = event.target.value;
             if (error === slashBlockReason) setError('');
@@ -537,12 +540,14 @@ export function Composer({
           onKeyDown={onKeyDown}
         />
         <div className="composer-tools">
-          <HandoffProviderSelector
-            currentProvider={currentProvider}
-            targetProvider={targetProvider}
-            disabled={!hasSession || busy}
-            onSelectTarget={setTargetProvider}
-          />
+          <div className="composer-options" onClickCapture={() => {
+            pickers.closePickers(); setTemplatesOpen(false); setReuseOpen(false);
+          }}>
+            <HandoffProviderSelector currentProvider={currentProvider} targetProvider={targetProvider}
+              disabled={!hasSession || busy} onSelectTarget={setTargetProvider} />
+            <ComposerMenuChips disabled={disabled} menus={menus} />
+          </div>
+          <div className="composer-utilities">
           {targetProvider === 'codex' ? (
             <>
               <IconButton
@@ -554,7 +559,6 @@ export function Composer({
               {uploading ? <Spinner /> : null}
             </>
           ) : null}
-          <ComposerMenuChips disabled={disabled} menus={menus} />
           <IconButton
             icon={Link2}
             label={t('composer.aria.reference')}
@@ -580,6 +584,7 @@ export function Composer({
             onAbort={voice.abort}
           />
           <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
+          </div>
           <span className="composer-actions">
             {running ? (
               <>
@@ -618,14 +623,9 @@ export function Composer({
               />
             )}
           </span>
+          <ComposerMenus menus={menus} sessionModel={sessionModel} sessionEffort={sessionEffort} />
         </div>
       </div>
-
-      <ComposerMenus
-        menus={menus}
-        sessionModel={sessionModel}
-        sessionEffort={sessionEffort}
-      />
       </div>
     </div>
   );

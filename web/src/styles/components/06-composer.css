@@ -1,5 +1,6 @@
 .composer-zone {
   position: relative;
+  container: compose / inline-size;
   flex: none;
   padding: 8px 16px 10px;
   border-top: 1px solid var(--line);
@@ -117,22 +118,44 @@
 
 .attachment-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 5px;
+  gap: 6px;
+  padding-block: 2px 6px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 
 .attachment-row {
   display: flex;
+  flex: none;
+  max-width: min(100%, 280px);
   align-items: center;
   gap: 4px;
   min-height: 24px;
   padding: 1px 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: transparent;
+  background: var(--surface-raised);
   color: var(--muted);
   font-size: var(--fs-xs);
+}
+
+.attachment-name {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--text);
+}
+
+.attachment-row > :not(.attachment-name) {
+  flex: none;
+}
+
+.composer-context {
+  max-height: min(28dvh, 220px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
 }
 
 .attachment-row .icon-button {

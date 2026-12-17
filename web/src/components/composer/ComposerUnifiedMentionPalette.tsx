@@ -167,6 +167,10 @@ export function ComposerUnifiedMentionPalette({
   onChoose = () => {},
 }: Partial<ComposerUnifiedMentionPaletteProps>) {
   const { t } = useT();
+  const active = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, items.length, tab]);
 
   return (
     <div
@@ -203,6 +207,8 @@ export function ComposerUnifiedMentionPalette({
           <button
             type="button"
             key={entry.key}
+            ref={index === activeIndex ? active : null}
+            title={entry.detail || entry.label}
             role="option"
             aria-selected={index === activeIndex}
             className={`composer-picker-item${index === activeIndex ? ' is-active' : ''}`}

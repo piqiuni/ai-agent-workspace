@@ -2,16 +2,18 @@
 .composer-picker {
   display: flex;
   flex-direction: column;
-  max-height: 268px;
+  max-height: min(268px, 36dvh);
   margin-bottom: 7px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--rail);
   scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
 
 .composer-picker-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -36,6 +38,7 @@
   font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
+  flex: none;
 }
 
 .composer-picker-item:hover,
@@ -49,9 +52,27 @@
 }
 
 .composer-picker-label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 58%;
+  text-overflow: ellipsis;
+  overflow: hidden;
   font-family: var(--mono-font);
   white-space: nowrap;
+}
+
+.composer-track .composer-picker-item.is-active {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--text);
+}
+
+.composer-track .composer-picker-item .composer-picker-path {
+  color: var(--muted);
+}
+
+.composer-track .plugin-templates-popover {
+  max-height: min(48dvh, 444px);
 }
 
 .composer-picker-path {

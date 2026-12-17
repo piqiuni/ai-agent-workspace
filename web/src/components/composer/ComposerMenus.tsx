@@ -277,12 +277,19 @@ export function ComposerMenuChips({
   } = menus;
   return (
     <>
+      <ComposerModelEffortTrigger
+        displayModel={displayModel}
+        displayEffort={displayEffort}
+        open={menu === 'modelEffort'}
+        disabled={disabled}
+        onToggle={() => toggleMenu('modelEffort')}
+      />
       {isAgy ? (
         <button
           type="button"
           className="composer-chip composer-chip--permission"
           data-composer-agy-mode={agyMode || 'default'}
-          title={t('composer.title.agyMode')}
+          title={t('composer.aria.agyMode', { value: agyModeLabel })}
           aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
           aria-haspopup="menu"
           aria-expanded={menu === 'agyMode'}
@@ -299,7 +306,7 @@ export function ComposerMenuChips({
           className={`composer-chip composer-chip--permission${
             permission === 'full' ? ' composer-chip--danger' : ''
           }`}
-          title={t('composer.title.permissions')}
+          title={t('composer.aria.permissions', { value: permissionLabel })}
           aria-label={t('composer.aria.permissions', { value: permissionLabel })}
           aria-haspopup="menu"
           aria-expanded={menu === 'permission'}
@@ -311,13 +318,6 @@ export function ComposerMenuChips({
           <span className="composer-chip-label">{permissionLabel}</span>
         </button>
       )}
-      <ComposerModelEffortTrigger
-        displayModel={displayModel}
-        displayEffort={displayEffort}
-        open={menu === 'modelEffort'}
-        disabled={disabled}
-        onToggle={() => toggleMenu('modelEffort')}
-      />
     </>
   );
 }
@@ -350,6 +350,21 @@ export function ComposerMenus({
     setEffortOverride,
     closeMenu,
   } = menus;
+
+  useEffect(() => {
+    if (menu === 'none' || menu === 'modelEffort') return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Element &&
+        event.target.closest('.composer-menu, .composer-chip--permission')) return;
+      closeMenu();
+    };
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('focusin', dismiss);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('focusin', dismiss);
+    };
+  }, [menu, closeMenu]);
 
   return (
     <>
