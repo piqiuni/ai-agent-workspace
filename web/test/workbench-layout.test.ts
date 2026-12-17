@@ -198,7 +198,7 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       await page.locator(".rail-title").evaluate(
         (element) => getComputedStyle(element).fontSize,
       ),
-      "12px",
+      "14.5px",
     );
     assert.equal(await page.locator(".paseo-host").count(), 1);
     assert.equal(await page.locator('.paseo-workspace[data-managed="true"]').count(), 2);

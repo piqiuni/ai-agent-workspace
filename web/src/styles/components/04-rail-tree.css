@@ -1,0 +1,296 @@
+/* Keep the same reading order in the native tree and workspace-only drawer. */
+.rail {
+  --tree-meta: max(12px, var(--fs-xs));
+  --tree-title: max(13px, var(--fs-sm));
+}
+
+.rail .rail-title {
+  color: var(--text);
+  font-size: var(--tree-title);
+  font-weight: 600;
+}
+
+.rail .rail-title svg,
+.rail .rail-search > svg {
+  flex: none;
+}
+
+.rail .rail-search input {
+  height: auto;
+  line-height: 1.4;
+}
+
+.rail .rail-search:focus-within {
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+.rail .rail-search input:focus-visible {
+  outline: none;
+}
+
+.rail .rail-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: 6px;
+  max-height: 38%;
+  overflow-y: auto;
+}
+
+.rail .rail-filters .rail-archive-toggle {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+
+.rail .rail-list {
+  padding: 7px 8px 14px;
+  scroll-padding-block: 10px;
+}
+
+.rail .rail-list button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.rail .paseo-tree,
+.rail .ws-rail-hosts {
+  gap: 12px;
+}
+
+.rail :is(.paseo-host__head, .ws-rail-host__head) {
+  min-height: 32px;
+  padding-inline: 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.rail .rail-list :is(.paseo-host__toggle, .ws-rail-host__toggle) {
+  height: auto;
+  min-height: 30px;
+  padding-inline: 4px;
+  letter-spacing: 0;
+  font-size: var(--tree-meta);
+  color: var(--muted);
+}
+
+.rail :is(.paseo-host__add, .ws-rail-host__add, .paseo-workspace__new, .ws-rail-card__new) {
+  width: 28px;
+  height: 28px;
+  opacity: 0.8;
+}
+
+.rail .paseo-workspaces {
+  margin-left: 0;
+  padding-left: 0;
+  border: 0;
+}
+
+.rail .paseo-workspace__chevron {
+  width: 26px;
+  min-height: 30px;
+  color: var(--muted);
+}
+
+.rail .paseo-workspace__chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rail .paseo-workspace__main {
+  flex-wrap: wrap;
+  min-height: 36px;
+  row-gap: 4px;
+  padding-block: 5px;
+}
+
+.rail .paseo-workspace__copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  flex: 1 1 min(95px, 70%);
+}
+
+.rail .paseo-workspace__name,
+.rail .ws-rail-card__name {
+  font-size: var(--tree-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.rail .rail-list :is(.paseo-workspace__branch, .ws-rail-card__branch) {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--tree-meta);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.rail .paseo-workspace__badges {
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.rail .paseo-workspace__badges:empty {
+  display: none;
+}
+
+.rail .paseo-workspace__badges .paseo-workspace__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: var(--tree-meta);
+}
+
+.rail .paseo-workspace__badges .paseo-badge:not(.paseo-badge--unread) {
+  height: auto;
+  min-height: 18px;
+  line-height: 1.35;
+}
+
+.rail .paseo-workspace-sessions {
+  margin: 0 0 5px 15px;
+  padding-left: 7px;
+  border-color: var(--line);
+  gap: 2px;
+}
+
+.rail .paseo-session-row,
+.rail .paseo-search-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 9px;
+  line-height: 1.35;
+  border-radius: var(--radius-sm);
+}
+
+.rail :is(.paseo-workspace, .ws-rail-card).is-selected {
+  box-shadow: none;
+  border-color: transparent;
+  background: var(--accent-soft);
+}
+
+.rail :is(.paseo-session-row, .paseo-search-row).is-selected {
+  box-shadow: inset 3px 0 var(--accent);
+  border-color: transparent;
+  background: var(--surface-selected);
+}
+
+.rail .paseo-session-row__headline,
+.rail .paseo-session-row__meta,
+.rail .paseo-search-row__badges,
+.rail .paseo-session-row .session-tags {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.rail .paseo-session-row__title {
+  font-size: var(--tree-title);
+  line-height: 1.4;
+}
+
+.rail .paseo-session-row__headline:has(.paseo-session-row__unread) .paseo-session-row__title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rail .paseo-search-row__meta {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.rail .paseo-session-row__meta,
+.rail .paseo-search-row__badges {
+  flex-wrap: wrap;
+}
+
+.rail .paseo-session-row .session-tags {
+  max-width: 100%;
+  overflow: visible;
+}
+
+.rail .session-tag {
+  display: block;
+  min-width: 0;
+  max-width: 42%;
+}
+
+.rail .session-tag--more {
+  flex: none;
+}
+
+.rail :is(.session-delegations, .agent-badge, .paseo-session-row__owner, .session-tag) {
+  font-size: max(11px, calc(var(--tree-meta) - 1px));
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.rail :is(.paseo-session-row__time, .session-time) {
+  margin-left: auto;
+  font-family: var(--ui-font);
+  font-size: var(--tree-meta);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rail .ws-rail-card {
+  background: transparent;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+}
+
+.rail .ws-rail-card__top,
+.rail .ws-rail-card__meta,
+.rail .ws-rail-card__counts,
+.rail .ws-rail-card__indicators {
+  flex-wrap: wrap;
+  max-width: 100%;
+  row-gap: 3px;
+}
+
+.rail .ws-rail-card__identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 1px;
+  flex-basis: min(125px, 100%);
+}
+
+.rail .ws-rail-card__branch {
+  grid-column: 2;
+}
+
+.rail .ws-rail-card__path {
+  flex-basis: 100%;
+}
+
+.rail :is(.ws-rail-card__path, .ws-rail-card__counts, .ws-rail-pill, .ws-rail-card__adopt,
+  .task-ws-git, .task-ws-archive-toggle, .ws-rail-unmanaged__toggle) {
+  font-size: var(--tree-meta);
+  line-height: 1.35;
+}
+
+.rail :is(.ws-rail-card__path, .ws-rail-card__counts, .ws-rail-unmanaged__toggle) {
+  color: var(--muted);
+}
+
+.rail .task-ws-item__title {
+  font-size: var(--tree-title);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .rail .rail-list :is(.paseo-host__toggle, .ws-rail-host__toggle, .paseo-workspace__main,
+    .paseo-workspace__chevron, .paseo-workspace__adopt, .ws-rail-card__adopt) {
+    min-height: 44px;
+  }
+
+  .rail :is(.paseo-host__add, .ws-rail-host__add, .paseo-workspace__new,
+    .paseo-workspace__chevron, .task-ws-item__new, .ws-rail-card__new) {
+    width: 38px;
+    height: 40px;
+    opacity: 1;
+  }
+}
