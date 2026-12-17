@@ -163,7 +163,7 @@ export function ComposerModelEffortPopover({
       const above = bounds.top - 14;
       const below = window.innerHeight - bounds.bottom - 14;
       const flip = above < 240 && below > above;
-      menu.style.setProperty('--menu-space', `${Math.max(0, flip ? below : above)}px`);
+      menu.style.maxHeight = `${Math.min(420, Math.max(0, flip ? below : above))}px`;
       menu.toggleAttribute('data-below', flip);
     };
     position();

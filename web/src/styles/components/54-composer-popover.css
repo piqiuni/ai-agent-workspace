@@ -23,7 +23,7 @@
   display: flex;
   flex-direction: column;
   width: min(440px, 100%);
-  max-height: min(420px, var(--menu-space, 56dvh));
+  max-height: min(420px, 56dvh);
   overflow: auto;
   padding: 0;
   border: 1px solid var(--line-strong);
@@ -416,9 +416,6 @@
 }
 
 @container compose (max-width: 530px) {
-  .composer-zone .composer-track {
-    padding-inline: 8px;
-  }
   .composer-track .composer-chip--permission {
     width: 36px;
     flex: none;
