@@ -212,6 +212,8 @@ test('Tasks center stays within desktop and mobile viewports in both themes', as
       for (const viewport of [
         { width: 1440, height: 900 },
         { width: 390, height: 844 },
+        { width: 320, height: 640 },
+        { width: 740, height: 360 },
       ]) {
         await page.setViewportSize(viewport);
         await page.setContent(markup());
@@ -255,6 +257,29 @@ test('Tasks center stays within desktop and mobile viewports in both themes', as
           await page.getByRole('button', { name: 'Open approval inbox' }).count(),
           1,
         );
+        const lastRow = await page.evaluate(() => {
+          document.querySelector('.tasks-stop-confirm-layer')?.remove();
+          const list = document.querySelector<HTMLElement>('.tasks-list')!;
+          const first = list.querySelector<HTMLElement>('.tasks-row')!;
+          for (let index = 0; index < 60; ++index) {
+            list.append(first.cloneNode(true));
+          }
+          const last = list.lastElementChild!;
+          last.querySelector('.tasks-row-title')!.textContent = 'long-task-name-'.repeat(8);
+          const scrollable = getComputedStyle(list).overflowY === 'auto'
+            ? list
+            : list.closest<HTMLElement>('.tasks-center-body')!;
+          scrollable.scrollTop = scrollable.scrollHeight;
+          const bounds = scrollable.getBoundingClientRect();
+          const end = last.getBoundingClientRect();
+          return {
+            scrollable: scrollable.scrollTop > 0,
+            reachable: end.bottom <= bounds.bottom + 1 && end.bottom > bounds.top,
+            overflow: scrollable.scrollWidth > scrollable.clientWidth + 1,
+          };
+        });
+        assert.deepEqual(lastRow, { scrollable: true, reachable: true, overflow: false },
+          `${theme} ${viewport.width}px must expose the end of a long task list`);
       }
     }
   } finally {
