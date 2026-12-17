@@ -56,14 +56,26 @@ test("extension canvas copies the current AI plugin prompt without overflow", { 
         "Object.defineProperty(navigator, 'clipboard', { configurable: true, value: " +
           "{ writeText: function (text) { window.__copiedPluginPrompt = text; } } })",
       );
-      for (const width of [390, 1440]) {
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.plugins-shell')!).containerName === 'plugins');
+      for (const width of [360, 390, 820, 900, 1440]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.evaluate(theme => document.documentElement.dataset.theme = theme, width === 390 || width === 900 ? 'light' : 'dark');
         await page.screenshot({ path: path.join(artifactDir, `${locale}-${width}.png`), fullPage: true });
+        assert.deepEqual(await page.locator('.activity-canvas-body, .plugins-shell, .plugins-tabs__group, .plugins-shell button, .plugin-manifest-card').evaluateAll(
+          nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className),
+        ), [], `${locale} at ${width}px`);
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           true,
         );
       }
+      await page.locator('[data-catalog-edit]').click();
+      assert.equal(await page.locator('[data-testid="plugin-manifest-studio"] textarea').evaluate(
+        node => node === document.activeElement && node.getBoundingClientRect().top < innerHeight,
+      ), true);
+      await page.getByRole('tab', { selected: true }).focus();
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await page.locator(':focus').getAttribute('data-extensions-tab-button'), 'plugins');
       await page.getByTestId("copy-ai-plugin-prompt").click();
       await page.getByTestId("extensions-notice").waitFor();
       assert.equal(

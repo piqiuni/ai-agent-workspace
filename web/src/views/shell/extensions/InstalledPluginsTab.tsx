@@ -220,7 +220,7 @@ export function InstalledPluginsTab({
                 onChange={(event) => setSearch(event.target.value)}
               />
             </label>
-            <div className="plugins-filter-pills" role="group">
+            <div className="plugins-filter-pills" role="group" aria-label={t('shell.plugins.filterSlotAll')}>
               {(
                 [
                   ['all', t('shell.plugins.filterSlotAll')],
@@ -238,6 +238,8 @@ export function InstalledPluginsTab({
                   {label}
                 </button>
               ))}
+            </div>
+            <div className="plugins-filter-pills" role="group" aria-label={t('shell.plugins.filterStateAll')}>
               {(
                 [
                   ['all', t('shell.plugins.filterStateAll')],
@@ -259,15 +261,15 @@ export function InstalledPluginsTab({
           </div>
         ) : null}
 
-        {error ? <div className="field-error">{error}</div> : null}
-        {notice ? <div className="plugin-status-banner">{notice}</div> : null}
+        {error ? <div className="field-error" role="alert">{error}</div> : null}
+        {notice ? <div className="plugin-status-banner" role="status">{notice}</div> : null}
 
         {loading && plugins.length === 0 ? (
           <p className="canvas-note">{t('shell.plugins.loading')}</p>
         ) : plugins.length === 0 ? (
-          <p className="canvas-note">{t('shell.plugins.empty')}</p>
+          error ? null : <p className="plugins-empty">{t('shell.plugins.empty')}</p>
         ) : filteredPlugins.length === 0 ? (
-          <p className="canvas-note">{t('shell.plugins.filterEmpty')}</p>
+          <p className="plugins-empty" role="status">{t('shell.plugins.filterEmpty')}</p>
         ) : (
           <div
             className="plugin-manifest-grid"

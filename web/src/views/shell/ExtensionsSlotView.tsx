@@ -303,10 +303,22 @@ export function ExtensionsSlotView({
           className="plugins-tabs__group"
           role="tablist"
           aria-label={t('shell.plugins.tabsLabel')}
+          onKeyDown={event => {
+            const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+            const index = tabs.indexOf(event.target as HTMLButtonElement);
+            if (index < 0) return;
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+              event.key === 'ArrowRight' ? (index + 1) % tabs.length :
+              event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1;
+            if (next < 0) return;
+            event.preventDefault();
+            tabs[next]?.focus();
+          }}
         >
           <button
             type="button"
             role="tab"
+            tabIndex={activeTab === 'plugins' ? 0 : -1}
             aria-selected={activeTab === 'plugins'}
             className={`plugins-tabs__tab${activeTab === 'plugins' ? ' is-active' : ''}`}
             data-extensions-tab-button="plugins"
@@ -325,6 +337,7 @@ export function ExtensionsSlotView({
           <button
             type="button"
             role="tab"
+            tabIndex={activeTab === 'catalog' ? 0 : -1}
             aria-selected={activeTab === 'catalog'}
             className={`plugins-tabs__tab${activeTab === 'catalog' ? ' is-active' : ''}`}
             data-extensions-tab-button="catalog"
@@ -340,6 +353,7 @@ export function ExtensionsSlotView({
           <button
             type="button"
             role="tab"
+            tabIndex={activeTab === 'collab' ? 0 : -1}
             aria-selected={activeTab === 'collab'}
             className={`plugins-tabs__tab${activeTab === 'collab' ? ' is-active' : ''}`}
             data-extensions-tab-button="collab"
