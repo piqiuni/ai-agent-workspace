@@ -90,7 +90,7 @@ function WorkspaceBadges({
   const { t } = useT();
   const { runningCount, approvalCount, unreadCount, sessionCount } = node.status;
   const swarmActiveCount = node.sessions.reduce(
-    (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, session.status),
+    (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, normalizeSessionOwnership(session).status),
     0,
   );
   const delegationActiveCount = node.sessions.reduce(

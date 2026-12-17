@@ -16,7 +16,11 @@ import { readSessionIndexCache, writeSessionIndexCache } from '../src/lib/sessio
 import { classifySessionUsageState } from '../src/lib/sessionUsage';
 import { summarizeSessionNavigation } from '../src/lib/sessionNavigationPerf';
 import type { PaseoHostNode } from '../src/lib/projectGroups';
-import { buildSessionIndex, type SessionIndexFilters } from '../src/views/console/useSessionIndex';
+import {
+  applyLiveStatus, buildSessionIndex, expireOwnership, nextOwnershipExpiry, type SessionIndexFilters,
+} from '../src/views/console/useSessionIndex';
+import { buildWorkspaceTabItems } from '../src/views/console/consoleViewModel';
+import { resolveSessionMark } from '../src/lib/sessionStatus';
 
 Object.assign(globalThis, { React });
 setLocale('en-US');
@@ -105,6 +109,50 @@ const allFilters: SessionIndexFilters = {
   statusFilter: 'all',
   projectFilter: 'all',
 };
+
+test('#356 late live probes cannot revive completed turns or replace filtered rows', () => {
+  const now = Date.now();
+  const running = session('h', 's', now, { status: 'running', liveOwner: 'hub' });
+  const ended = { ...running, status: 'idle' as const, lastTurnStatus: 'completed', liveOwner: null };
+  const probe = [{ hostId: 'h', sessions: [running] }];
+  const original = new Map([['h', [running]]]);
+  const current = new Map([['h', [ended, session('h', 'other', now)]]]);
+  const result = applyLiveStatus(current, original, probe);
+  assert.deepEqual(result.get('h'), current.get('h'));
+  assert.equal(applyLiveStatus(original, original, [{ hostId: 'h', sessions: [ended] }])
+    .get('h')![0].status, 'idle');
+  const newer = new Map([['h', [{ ...ended, updatedAt: now + 1_000 }]]]);
+  assert.equal(applyLiveStatus(newer, newer, probe).get('h')![0].status, 'idle');
+});
+
+test('#356 rail and tabs clear expired external activity even without a new stream event', () => {
+  const now = Date.now();
+  const external = session('h', 's', now, {
+    status: 'running', liveOwner: 'external', externalBusy: true,
+    externalActivity: { source: 'codex-writer-lock', observedAt: now, expiresAt: now + 15_000 },
+    swarmSummary: { activeCount: 3 } as NonNullable<SessionSummary['swarmSummary']>,
+  });
+  const base = new Map([['h', [session('h', 's', now)]]]);
+  const rows = applyLiveStatus(base, base, [{ hostId: 'h', sessions: [external] }]);
+  const tab = (tabSessionsByHost: Map<string, SessionSummary[]>) => buildWorkspaceTabItems({
+    views: [{ tab: { id: 'tab', kind: 'agent', hostId: 'h', sessionId: 's', lastActiveAt: now },
+      validity: 'live', dormant: false }],
+    tabSessionsByHost, services: [], selectedSessionId: 's', approvals: [], t: (key) => key,
+  })[0];
+  assert.equal(nextOwnershipExpiry([new Map(), rows], now), now + 15_000);
+  assert.equal(expireOwnership(rows, now + 14_999), rows);
+  assert.equal(tab(rows).running, true);
+  const expired = expireOwnership(rows, now + 15_000);
+  assert.equal(nextOwnershipExpiry([expired], now + 15_000), null);
+  assert.equal(resolveSessionMark(expired.get('h')![0]), 'done');
+  assert.equal(tab(expired).running, false);
+  assert.equal(tab(expired).session?.externalBusy, false);
+  assert.equal(tab(new Map([['h', [{ ...external, status: 'idle' }]]])).swarmActiveCount, 0);
+  const sparse = new Map([['h', [{ ...external, liveOwner: null, status: 'waiting' as const }]]]);
+  assert.equal(expireOwnership(sparse, now + 15_000).get('h')![0].status, 'idle');
+  const hub = new Map([['h', [{ ...external, liveOwner: 'hub' as const }]]]);
+  assert.equal(expireOwnership(hub, now + 15_000).get('h')![0].status, 'running');
+});
 
 test('#360 cache snapshots survive remounts and expire honestly', () => {
   const now = Date.now();
