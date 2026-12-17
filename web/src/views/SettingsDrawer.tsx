@@ -101,6 +101,25 @@ const SEARCH_ENTRIES: readonly {
   { group: 'security', labelKey: 'vault.title', keywords: 'vault backup restore export import sha256' },
 ];
 
+const SEARCH_TARGETS: Partial<Record<MessageKey, string>> = {
+  'settings.section.hosts': '[data-settings-section="hosts"]',
+  'settings.section.agents': '[data-settings-section="agents"]',
+  'settings.section.providerAuth': '[data-settings-section="provider-auth"]',
+  'settings.claudeMode.heading': '.claude-mode-card',
+  'settings.section.webServices': '[data-settings-section="web-services"]',
+  'settings.general.skinHeading': '.skin-grid',
+  'settings.general.typographyHeading': '#settings-ui-font-size',
+  'settings.general.codeHeading': '[data-testid="code-display-settings-card"]',
+  'settings.voice.heading': '[data-settings-section="voice-input"]',
+  'account.profile.heading': '[data-settings-section="account-profile"]',
+  'account.github.heading': '[data-settings-section="github-auth"]',
+  'account.sessions.heading': '[data-settings-section="account-sessions"]',
+  'settings.section.devicePairing': '[data-settings-section="device-pairing"]',
+  'settings.section.remoteEntry': '[data-settings-section="remote-entry"]',
+  'settings.section.users': '[data-settings-section="users"]',
+  'vault.title': '[data-settings-section="vault-backup"]',
+};
+
 export function SettingsDrawer({
   user,
   hosts,
@@ -147,6 +166,11 @@ export function SettingsDrawer({
     }
   }, [group]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [mcpDestination, setMcpDestination] = useState<{ tab: 'mcp' | 'skills'; revision: number }>({
+    tab: 'mcp', revision: 0,
+  });
+  const searchOpen = !!searchQuery.trim();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fontPreset, setFontPresetState] = useState(() => loadFontPreset());
@@ -191,6 +215,29 @@ export function SettingsDrawer({
       );
     }).slice(0, 6);
   }, [searchQuery, t]);
+
+  function chooseSearchResult(index: number) {
+    const item = searchResults[index];
+    if (!item) return;
+    if (item.group === 'mcp-skills') {
+      setMcpDestination(({ revision }) => ({
+        tab: item.labelKey === 'mcpSkills.tab.skills' ? 'skills' : 'mcp',
+        revision: revision + 1,
+      }));
+    }
+    setGroup(item.group);
+    setSearchQuery('');
+    requestAnimationFrame(() => {
+      const content = scrollContainerRef.current;
+      if (!content) return;
+      const selector = SEARCH_TARGETS[item.labelKey];
+      const anchor = selector ? content.querySelector(selector) : null;
+      const target = anchor?.closest('.appearance-card') ?? anchor;
+      if (target) target.scrollIntoView({ block: 'start' });
+      else content.scrollTop = 0;
+      content.focus({ preventScroll: true });
+    });
+  }
 
   const snapshot: SettingsPanelSnapshot = {
     user,
@@ -365,7 +412,7 @@ export function SettingsDrawer({
     ) : group === 'storage' ? (
       <DeviceStoragePanel hosts={hosts} />
     ) : group === 'mcp-skills' ? (
-      <McpSkillsPanel />
+      <McpSkillsPanel key={mcpDestination.revision} initialTab={mcpDestination.tab} />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
     ) : group === 'shortcuts' ? (
@@ -410,6 +457,8 @@ export function SettingsDrawer({
             <button
               type="button"
               className="button button--small button--ghost settings-page-back"
+              aria-label={t('settings.page.back')}
+              title={t('settings.page.back')}
               data-tauri-drag-region="false"
               onClick={close}
             >
@@ -417,41 +466,74 @@ export function SettingsDrawer({
               <span>{t('settings.page.back')}</span>
             </button>
             <h2 tabIndex={-1}>{t('settings.title')}</h2>
-            <span className="settings-page-crumb">{t(groupDefinition.labelKey)}</span>
           </div>
 
           <div className="settings-page-head-right" data-tauri-drag-region="false">
-            <div className="settings-page-search">
+            <div
+              className="settings-page-search"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setSearchQuery('');
+              }}
+              onKeyDown={(event) => {
+                if (!searchOpen || event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape') {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  setSearchQuery('');
+                  return;
+                }
+                if (!searchResults.length) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  chooseSearchResult(searchIndex);
+                }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  const count = searchResults.length;
+                  const next = (searchIndex + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+                  setSearchIndex(next);
+                  event.currentTarget.querySelectorAll('[role=option]')[next]?.scrollIntoView({ block: 'nearest' });
+                }
+              }}
+            >
               <Search size={13} className="settings-page-search-icon" aria-hidden="true" />
               <input
                 type="search"
+                role="combobox"
+                aria-expanded={searchOpen}
+                aria-controls={searchOpen ? 'settings-search-results' : undefined}
+                aria-autocomplete="list"
+                aria-activedescendant={searchOpen && searchResults.length ? `settings-result-${searchIndex}` : undefined}
                 value={searchQuery}
                 placeholder={t('settings.page.searchPlaceholder')}
                 aria-label={t('settings.page.searchPlaceholder')}
-                onChange={(event) => setSearchQuery(event.target.value)}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setSearchIndex(0);
+                }}
               />
-              {searchQuery.trim() ? (
-                <div className="settings-page-search-results" role="listbox">
+              {searchOpen ? (
+                <div className="settings-page-search-results" role="listbox" id="settings-search-results">
                   {searchResults.length === 0 ? (
                     <div className="settings-page-search-empty">
                       {t('settings.page.searchEmpty')}
                     </div>
                   ) : (
-                    searchResults.map((item) => (
-                      <button
-                        type="button"
+                    searchResults.map((item, index) => (
+                      <div
+                        role="option"
+                        aria-selected={index === searchIndex}
+                        id={`settings-result-${index}`}
                         key={`${item.group}:${item.labelKey}`}
                         className="settings-page-search-item"
-                        onClick={() => {
-                          setGroup(item.group);
-                          setSearchQuery('');
-                        }}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => chooseSearchResult(index)}
                       >
                         <span>{t(item.labelKey)}</span>
                         <span className="settings-page-search-group">
                           {t(settingsGroupDefinition(item.group).labelKey)}
                         </span>
-                      </button>
+                      </div>
                     ))
                   )}
                 </div>
@@ -470,6 +552,7 @@ export function SettingsDrawer({
           />
           <div
             ref={scrollContainerRef}
+            tabIndex={-1}
             className="settings-scroll settings-page-scroll"
             data-testid="settings-page-scroll"
           >

@@ -59,6 +59,7 @@
 }
 
 .storage-toolbar select {
+  max-width: 100%;
   padding: 6px 9px;
   border-radius: var(--radius);
   border: 1px solid var(--line);

@@ -62,6 +62,12 @@
   min-width: 0;
 }
 
+.git-wt-toolbar select { max-width: 100%; }
+@media (max-width: 767px) {
+  .git-wt-toolbar input { flex-basis: 100%; }
+  .git-wt-toolbar select { width: 100%; }
+}
+
 .git-wt-ws-chips {
   display: flex;
   flex-wrap: wrap;

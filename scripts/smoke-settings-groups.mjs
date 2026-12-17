@@ -11,9 +11,14 @@ import { chromium } from "playwright-core";
 
 const GROUPS = [
   { id: "hosts", label: "Hosts & CLIs" },
+  { id: "provider-accounts", label: "Provider Accounts" },
   { id: "projects", label: "Projects" },
+  { id: "git-worktrees", label: "Git & Worktrees" },
+  { id: "storage", label: "Device Storage" },
   { id: "mcp-skills", label: "MCP & Skills" },
   { id: "general", label: "Appearance" },
+  { id: "shortcuts", label: "Shortcuts" },
+  { id: "quick-window", label: "Quick Window" },
   { id: "account", label: "Account & Sign-in" },
   { id: "diagnostics", label: "Diagnostics" },
   { id: "security", label: "Security" },
@@ -75,6 +80,19 @@ async function verifyWidth(browser, url, storageState, width, dir) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
     const settings = await openSettings(page);
+    assert.equal(await settings.locator(".settings-group").count(), GROUPS.length);
+    const search = settings.locator(".settings-page-search input");
+    await search.fill("typography");
+    const results = settings.getByRole("listbox");
+    const bounds = await results.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+    await search.press("Escape");
+    await results.waitFor({ state: "hidden" });
+    await search.fill("typography");
+    await search.press("Enter");
+    await settings.locator("#settings-ui-font-size").waitFor();
+    await settings.locator("#settings-group-general").press("ArrowDown");
+    await settings.locator('#settings-group-shortcuts[aria-selected="true"]').waitFor();
 
     for (const group of GROUPS) {
       const tab = settings.getByRole("tab", { name: group.label, exact: true });
@@ -98,6 +116,25 @@ async function verifyWidth(browser, url, storageState, width, dir) {
         `${group.id} page overflows at ${width}px`,
       );
       await snapshot(page, dir, `settings-${group.id}-${width}`);
+      const overflow = await settings.locator(".settings-page-scroll").evaluate((element) =>
+        element.scrollWidth - element.clientWidth,
+      );
+      assert.ok(overflow <= 1, `${group.id} content overflows by ${overflow}px at ${width}px`);
+    }
+
+    await settings.locator("#settings-group-general").click();
+    await settings.locator('[data-settings-section="preferences"]').getByRole("button", { name: "Dark", exact: true }).click();
+    await settings.getByRole("button", { name: "中文", exact: true }).click();
+    const localized = page.locator('[data-settings-layout="fullpage"]');
+    await localized.locator('[data-font-preset-px]').last().click();
+    for (const group of GROUPS) {
+      const tab = localized.locator(`#settings-group-${group.id}`);
+      await tab.click();
+      await snapshot(page, dir, `settings-${group.id}-${width}-zh-dark-large`);
+      const overflow = await localized.locator(".settings-page-scroll").evaluate((element) =>
+        element.scrollWidth - element.clientWidth,
+      );
+      assert.ok(overflow <= 1, `${group.id} zh-dark-large overflows by ${overflow}px at ${width}px`);
     }
 
     assert.deepEqual(errors, []);
@@ -139,6 +176,7 @@ try {
     path.join(process.cwd(), "smoke-artifacts", "settings-groups");
 
   await verifyWidth(browser, url, storageState, 1440, dir);
+  await verifyWidth(browser, url, storageState, 820, dir);
   await verifyWidth(browser, url, storageState, 390, dir);
   await setup.close();
   console.log(`settings group screenshots written to ${dir}`);

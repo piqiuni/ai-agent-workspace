@@ -211,6 +211,7 @@ export function DeviceStoragePanel({
       <div className="storage-toolbar">
         <select
           aria-label={t('settings.storage.hostLabel')}
+          disabled={!eligibleHosts.length}
           value={selectedHostId}
           onChange={(e) => {
             setSelectedHostId(e.target.value);
@@ -219,6 +220,7 @@ export function DeviceStoragePanel({
             void loadStorage(e.target.value, false);
           }}
         >
+          {!eligibleHosts.length && <option value="">{t('settings.hosts.empty')}</option>}
           {eligibleHosts.map((host) => (
             <option key={host.id} value={host.id}>
               {host.name} ({host.kind})
