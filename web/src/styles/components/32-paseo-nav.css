@@ -273,6 +273,8 @@
   background: var(--warn);
 }
 
+.paseo-badge--delegation { min-width: 16px; height: 16px; padding: 0 4px; border: 1px solid var(--accent-border); border-radius: 999px; color: var(--accent); font-weight: 600; }
+
 .paseo-badge--unread {
   width: 6px;
   height: 6px;

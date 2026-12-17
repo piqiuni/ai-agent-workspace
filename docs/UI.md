@@ -58,6 +58,38 @@ Header actions (session selected):
   toggle there. `Escape` closes it and returns focus to the trigger; a pointer
   press outside the control also closes it.
 
+Side chat entry:
+
+- `More session actions` includes an icon+text `Side chat` action for Codex,
+  Claude, and AGY. It opens a compact dialog in the current parent context,
+  never a global new-session form.
+- The dialog exposes storage, model, and effort. Claude also exposes the required
+  first message; Codex and AGY create the child before the composer opens.
+- Existing relations show storage, downgrade state, parent/child status, and
+  open/close controls. A temporary close requires an inline confirmation before
+  the Provider thread is discarded. Persistent closed chats can be reopened;
+  temporary closed chats remain closed with an explicit error.
+- The created child opens in the existing SplitStage beside the parent. Its
+  title starts with `Side ·` and its metadata carries the read-only boundary.
+- The relation list stays inside the dialog at 1440/820/390 widths. Status,
+  storage, and error text truncate inside their row instead of pushing the
+  open/close actions out of the panel.
+
+## System notifications
+
+Settings separates `Tray alerts` from the opt-in `System notifications`
+section. OS notifications default off and can independently enable approvals,
+failures and completions; `Show Host name` suppresses the Host display label in
+the notification body. The same settings projection drives the desktop Tauri
+notification plugin and the page-lived browser `Notification` API.
+
+Native toast actions are navigation intents only. A click focuses the main
+window and validates the target Host/session/pending request before selecting
+the session. An expired, offline or removed target opens the Approval Inbox with
+an explicit notice. A notification never approves, retries, sends or executes a
+Provider operation. Windows Focus Assist / macOS notification settings can still
+suppress the toast; the tray attention badge remains the fallback.
+
 With no session selected, the header title reads `Projects` and the meta line
 carries the Host scope. The rail's `New session` control is secondary (solid)
 while the center empty panel shows the accent CTA; it becomes the accent
@@ -89,6 +121,12 @@ Transcript items (from `Item.type`):
   preload="metadata">` for video with a download action, `<audio controls>`.
   Show filename and byte size. Never break layout for portrait or wide media.
 - approvals: action row with Allow / Allow for session / Deny / Deny + stop.
+- Agent user-input requests render as a compact, non-approval panel at the end
+  of the owning transcript. It supports confirm, single-select, multi-select,
+  bounded text, and multi-field elicitation forms. Submit and cancel are
+  session-bound; unsupported schemas and external URLs show the explicit
+  fail-closed state instead of a guessed form. The Approval Inbox keeps a
+  read-only navigation row, and pending request identity is the Hub request ID.
 
 Composer behaviour:
 
@@ -121,8 +159,21 @@ State rules:
   behavior changed by the UI-only slice. An `unknown` state is neutral, never a
   spinner.
 - Unread dots are client-side `localStorage`, cleared when a session is opened.
-- A dropped SSE connection shows a reconnect chip and retries with
-  `Last-Event-ID`; it must not blank the transcript.
+- A dropped session SSE connection shows a bounded retry chip with the latest
+  failure reason, retry count, manual Retry now and Cancel actions. Session
+  streams stop after four automatic attempts and settle into a retryable error;
+  observer/speed streams keep their lifetime reconnect behavior. A successful
+  `live` transition clears the old retry text, and `Last-Event-ID` resumes the
+  transcript without blanking it.
+- Workspace expansion state is keyed by the immutable
+  `hostId::normalizedCwd` identity. Auto-expansion happens only when the active
+  selection transitions, so a manual collapse stays collapsed. Unverified
+  Workspaces show a bounded, metadata-only directory preview inside the
+  expanded rail node; the preview is not path verification and never enables
+  sessions, terminals, media reads or writes.
+- The unverified path warning can be hidden per Host + Workspace identity in
+  Settings, and restored from the same card. Ignoring the warning does not
+  change `PathMapping.state`; every write entry point remains disabled.
 - Empty states are one start panel in the main pane, not a session list. It
   carries a scope line (`Projects` · the scoped Host, or `No active host`), one
   heading, one explanatory line and exactly one accent CTA: `Set up this
@@ -357,3 +408,59 @@ route; it contains no task records and does not establish another navigation
 store. Browser coverage includes 390/900/1440 widths, English/Chinese, both
 themes, return scroll, keyboard activation, offline state, artifact read failure
 and empty-project creation. Native Tauri and real remote hosts are not exercised.
+## CLI Runtime Profiles and native config (#354/#355)
+
+The existing cross-device ProfileV1 card is the Runtime Profile entry. The
+editor exposes typed controls for Provider mode and an optional Codex system
+prompt in addition to model, effort, permission, MCP and reference fields.
+Each card can explicitly apply a Profile to a selected Host; the result records
+`last applied/failed/skipped` and time on the Host binding and shows that the
+next new or resumed session will use it. The New Session dialog has a Profile
+selector that updates model, effort and permission while leaving every field
+editable.
+
+The native config action opens a Host-scoped panel. It states the fixed path
+label, capability, file digest, unknown-field count and last five backups.
+Only declared scalar fields are editable; enum fields use selects. Preview
+shows a field-level diff and never writes. Apply and restore are disabled until
+the user checks the explicit confirmation control. A successful apply shows the
+backup ID and digest and states that running sessions are not restarted. Parse,
+path, symlink, timeout, conflict and rollback failures remain visible. The
+panel stacks to one column below 768px and uses no formatted config text area.
+
+## Relay quotas, live-speed display, and storage retention (#362 / #363)
+
+Usage settings now expose a compact relay monitor editor. Each card shows the
+Sub2API endpoint, masked key state, refresh cadence, remaining/used/limit/reset
+time, sample age, and a status chip. No-key, timeout, TLS, HTTP, unexpected JSON,
+unsupported, unknown, and stale states remain visually distinct; missing values
+render as `—`, never as a fabricated zero. Refresh, pause/resume, edit, and delete
+are icon actions with accessible labels and tooltips.
+
+The live-speed block configures position (top pill / Usage / both / hidden),
+Hosts, metrics, and cadence. Empty Host selection means all Hosts; active polling
+uses the stored cadence while idle polling stays quiet. The quota-burn row is
+explicitly unavailable until a trustworthy burn source exists.
+
+Device storage now labels every bucket as observed, not found, or permission
+denied and lists the actual observed paths. The retention section is preview
+first: choose Codex/Claude/AGY, keep days, and newest count; inspect the dry-run
+file list and held-back active/recent counts; then explicitly confirm the archive.
+AGY shows `native_compaction_unsupported` rather than pretending to compact.
+Desktop and narrow layouts keep the controls in one column below 767px.
+
+## Collection and attention semantics (#365)
+
+The transcript action is `Collect as task` / `收集为任务`, not a generic
+"collect" or Agent upload. The modal states its purpose inline, shows the target
+project and destination before saving, and retains the exact Host / Provider /
+session / turn / item source. After a successful save it shows the new task
+reference, an explicit Open task action, View source when the caller can route
+the session, and a Done action; the save does not execute the task.
+
+The Approval inbox states that it contains pending requests and attention across
+Hosts, not chat messages or a task queue. Its type filter covers approvals,
+running/completed turns, failures and delegation results. Filtering changes only
+the current projection; decisions remain in the originating session. Empty and
+unreachable states distinguish "unknown" from "nothing pending", and refresh
+failure explains that no request or session was modified.

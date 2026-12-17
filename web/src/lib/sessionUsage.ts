@@ -1,4 +1,8 @@
-import type { AcpUsage } from './api';
+import type {
+  AcpUsage,
+  SessionSummary,
+  UsageSessionDetailResponse,
+} from './api';
 import {
   asRecord,
   formatRelative,
@@ -143,6 +147,40 @@ export interface TurnTimingSummary {
   startedAt: number | null;
   completedAt: number | null;
   durationMs: number | null;
+}
+
+export type SessionUsageState =
+  | 'observed'
+  | 'zero'
+  | 'unpriced'
+  | 'pending'
+  | 'unobserved';
+
+/**
+ * A missing ledger row is not the same as zero usage. Recent/running sessions
+ * are still awaiting collection; old rows without a ledger record were never
+ * observed. A present row can additionally be zero-token or unpriced.
+ */
+export function classifySessionUsageState(
+  detail: UsageSessionDetailResponse | null,
+  session: Pick<SessionSummary, 'status' | 'updatedAt'> | null,
+  now = Date.now(),
+): SessionUsageState {
+  const row = detail?.session ?? null;
+  if (row) {
+    if (row.totalTokens === 0) return 'zero';
+    if (row.costSource === 'unpriced') return 'unpriced';
+    return 'observed';
+  }
+  if (!session) return 'unobserved';
+  if (session.status === 'running' || session.status === 'waiting') {
+    return 'pending';
+  }
+  const updatedAt = normalizeTimestamp(session.updatedAt);
+  if (updatedAt !== null && now - updatedAt <= 5 * 60_000) {
+    return 'pending';
+  }
+  return 'unobserved';
 }
 
 export function resolveTurnTiming(

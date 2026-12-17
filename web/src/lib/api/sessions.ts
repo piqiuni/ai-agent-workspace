@@ -7,6 +7,8 @@ import type {
   ApprovalDecision,
   ConversationArchiveAncestor,
   ConversationForkRecord,
+  ConversationSideChatRecord,
+  CreateSideChatInput,
   ForkPreview,
   ForkRequestInput,
   MentionCitation,
@@ -29,6 +31,8 @@ import type {
   SessionSummary,
   SessionsResponse,
   Turn,
+  UserInputRequestsResponse,
+  UserInputResponse,
 } from './types';
 import { request, requestWithTimeout, jsonBody } from './core';
 
@@ -80,6 +84,7 @@ export const sessionsApi = {
     archived?: '0' | '1' | 'all';
     ephemeral?: 'exclude' | 'only' | 'include';
     limit?: number;
+    fresh?: boolean;
   } = {}): Promise<SessionIndexResponse> {
     const query = new URLSearchParams();
     if (options.host) query.set('host', options.host);
@@ -90,6 +95,7 @@ export const sessionsApi = {
     if (options.archived) query.set('archived', options.archived);
     if (options.ephemeral) query.set('ephemeral', options.ephemeral);
     if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.fresh) query.set('fresh', '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     return request<SessionIndexResponse>(`/sessions${suffix}`);
   },
@@ -280,6 +286,53 @@ export const sessionsApi = {
     );
   },
 
+  async conversationSideChats(
+    parentConversationId: string,
+  ): Promise<{ sideChats: ConversationSideChatRecord[] }> {
+    return request<{ sideChats: ConversationSideChatRecord[] }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side`,
+    );
+  },
+
+  async createConversationSideChat(
+    input: CreateSideChatInput,
+  ): Promise<{ sideChat: ConversationSideChatRecord; session: SessionSummary }> {
+    return request<{ sideChat: ConversationSideChatRecord; session: SessionSummary }>(
+      `/conversations/${encodeURIComponent(input.parentConversationId)}/side`,
+      jsonBody(input),
+    );
+  },
+
+  async closeConversationSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ sideChat: ConversationSideChatRecord }> {
+    return request<{ sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async reopenConversationSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ sideChat: ConversationSideChatRecord }> {
+    return request<{ sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/reopen`,
+      jsonBody({}),
+    );
+  },
+
+  async saveConversationSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ sideChat: ConversationSideChatRecord }> {
+    return request<{ sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/save`,
+      jsonBody({}),
+    );
+  },
+
   async sendMessage(
     hostId: string,
     sessionId: string,
@@ -324,6 +377,26 @@ export const sessionsApi = {
   async requests(hostId: string): Promise<RequestsResponse> {
     return request<RequestsResponse>(
       `/hosts/${encodeURIComponent(hostId)}/requests`,
+    );
+  },
+
+  async userInputRequests(
+    hostId: string,
+    sessionId: string,
+  ): Promise<UserInputRequestsResponse> {
+    return request<UserInputRequestsResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/user-input`,
+    );
+  },
+
+  async respondUserInput(
+    hostId: string,
+    sessionId: string,
+    response: UserInputResponse,
+  ): Promise<{ ok: boolean; requestId: string; decision: string }> {
+    return request<{ ok: boolean; requestId: string; decision: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/user-input/${encodeURIComponent(response.requestId)}`,
+      jsonBody(response),
     );
   },
 };

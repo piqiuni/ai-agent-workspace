@@ -15,6 +15,10 @@ type ForkDialog =
     }
   | { kind: 'details'; forkId: string }
   | null;
+type SideChatDialog = {
+  hostId: string;
+  source: SessionSummary;
+} | null;
 
 export interface NewSessionSeed {
   hostId?: string | null;
@@ -27,6 +31,8 @@ export interface ConsoleDialogsController {
   setHostDialog: Dispatch<SetStateAction<HostDialog>>;
   forkDialog: ForkDialog;
   setForkDialog: Dispatch<SetStateAction<ForkDialog>>;
+  sideChatDialog: SideChatDialog;
+  setSideChatDialog: Dispatch<SetStateAction<SideChatDialog>>;
   newSessionOpen: boolean;
   setNewSessionOpen: Dispatch<SetStateAction<boolean>>;
   newSessionProjectId: string | null;
@@ -57,11 +63,25 @@ export interface ConsoleDialogsController {
   modalOpen: boolean;
   openNewSession: (projectId?: string | null, seed?: NewSessionSeed) => void;
   openProjectImport: () => void;
+  openForkDialog: (seed: {
+    hostId: string | null;
+    source: SessionSummary | null;
+    provider: SessionSummary['provider'];
+    nativeId?: string | null;
+    contextOnly?: boolean;
+  }) => void;
+  openSideChat: (seed: {
+    hostId: string | null;
+    source: SessionSummary | null;
+    provider: SessionSummary['provider'];
+    nativeId?: string | null;
+  }) => void;
 }
 
 export function useConsoleDialogs(): ConsoleDialogsController {
   const [hostDialog, setHostDialog] = useState<HostDialog>(null);
   const [forkDialog, setForkDialog] = useState<ForkDialog>(null);
+  const [sideChatDialog, setSideChatDialog] = useState<SideChatDialog>(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [newSessionProjectId, setNewSessionProjectId] =
     useState<string | null>(null);
@@ -82,6 +102,7 @@ export function useConsoleDialogs(): ConsoleDialogsController {
   const modalOpen = Boolean(
     hostDialog ||
       forkDialog ||
+      sideChatDialog ||
       newSessionOpen ||
       inboxOpen ||
       tasksOpen ||
@@ -110,11 +131,52 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     setDelegationComposeOpen(true);
   };
 
+  const openForkDialog = (seed: {
+    hostId: string | null;
+    source: SessionSummary | null;
+    provider: SessionSummary['provider'];
+    nativeId?: string | null;
+    contextOnly?: boolean;
+  }) => {
+    if (!seed.hostId || !seed.source) return;
+    setForkDialog({
+      kind: 'create',
+      hostId: seed.hostId,
+      contextOnly: seed.contextOnly === true,
+      source: {
+        ...seed.source,
+        provider: seed.provider,
+        hostId: seed.hostId,
+        nativeId: seed.nativeId ?? seed.source.nativeId,
+      },
+    });
+  };
+
+  const openSideChat = (seed: {
+    hostId: string | null;
+    source: SessionSummary | null;
+    provider: SessionSummary['provider'];
+    nativeId?: string | null;
+  }) => {
+    if (!seed.hostId || !seed.source) return;
+    setSideChatDialog({
+      hostId: seed.hostId,
+      source: {
+        ...seed.source,
+        provider: seed.provider,
+        hostId: seed.hostId,
+        nativeId: seed.nativeId ?? seed.source.nativeId,
+      },
+    });
+  };
+
   return {
     hostDialog,
     setHostDialog,
     forkDialog,
     setForkDialog,
+    sideChatDialog,
+    setSideChatDialog,
     newSessionOpen,
     setNewSessionOpen,
     newSessionProjectId,
@@ -143,5 +205,7 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     modalOpen,
     openNewSession,
     openProjectImport,
+    openForkDialog,
+    openSideChat,
   };
 }

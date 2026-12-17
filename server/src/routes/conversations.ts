@@ -32,7 +32,8 @@ import {
 } from "../providers/acp.js";
 import { cachedSummary, listSessions } from "../sessions.js";
 import { connectionFor } from "../hub.js";
-import { delegationCountsByBinding } from "../sessionRelations.js";
+import { BoundedCache } from "../boundedCache.js";
+import { delegationActivityByBinding } from "../sessionRelations.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
   boundedMentionItemIds,
@@ -65,6 +66,21 @@ export const conversationsRouter = express.Router();
 
 const SESSION_INDEX_PROVIDER_TIMEOUT_MS = 15_000;
 const SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS = 30_000;
+const SESSION_INDEX_CACHE_TTL_MS = 10_000;
+const SESSION_INDEX_STALE_TTL_MS = 2 * 60_000;
+const sessionIndexSnapshots = new BoundedCache<
+  string,
+  {
+    at: number;
+    result: { sessions: IndexedSession[]; warnings: SessionDiscoveryWarning[] };
+  }
+>({ maxEntries: 128 });
+const sessionIndexVersions = new Map<string, number>();
+
+/** Bump the user's snapshot generation after conversation metadata changes. */
+export function invalidateSessionIndexSnapshots(userId: string): void {
+  sessionIndexVersions.set(userId, (sessionIndexVersions.get(userId) ?? 0) + 1);
+}
 
 async function discoverForHost(
   userId: string,
@@ -272,6 +288,7 @@ interface IndexedSessionFilters {
   projectFilter: string;
   ephemeralFilter?: EphemeralSessionFilter;
   limit: number;
+  fresh?: boolean;
 }
 
 async function discoverIndexedSessions(
@@ -291,8 +308,14 @@ async function discoverIndexedSessions(
     filters.projectFilter,
     filters.ephemeralFilter ?? "exclude",
     filters.limit,
+    sessionIndexVersions.get(userId) ?? 0,
   ]);
-  return runSingleFlightDiscovery(flightKey, async () => {
+  const cached = sessionIndexSnapshots.get(flightKey);
+  if (!filters.fresh && cached && Date.now() - cached.at <= SESSION_INDEX_CACHE_TTL_MS) {
+    return cached.result;
+  }
+  try {
+    const result = await runSingleFlightDiscovery(flightKey, async () => {
     const warnings: SessionDiscoveryWarning[] = [];
     const groups = await Promise.all(
       filters.hosts.map((host) =>
@@ -307,19 +330,25 @@ async function discoverIndexedSessions(
       ),
     );
     const normalizedQuery = filters.query.toLowerCase();
-    const delegationCounts = delegationCountsByBinding(userId);
+    const delegationActivity = delegationActivityByBinding(userId);
     const sorted = groups
       .flat()
       .map((session): IndexedSession => ({
         ...session,
-        delegationCount:
-          session.provider === "codex"
-            ? delegationCounts.get(`${session.hostId}\u0000${session.nativeId}`) ?? 0
-            : 0,
+        delegationCount: session.provider === "codex"
+          ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.count ?? 0
+          : 0,
+        activeDelegationCount: session.provider === "codex"
+          ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.activeCount ?? 0
+          : 0,
       }))
       .filter((session) => {
         if (filters.archiveFilter === "0" && session.archived) return false;
         if (filters.archiveFilter === "1" && !session.archived) return false;
+        // Side-chat children belong to their parent rail entry. They remain
+        // discoverable only through the relation API or an explicit ephemeral
+        // browse, never as ordinary top-level conversations.
+        if (session.sideChat && filters.ephemeralFilter === "exclude") return false;
         if (!matchesEphemeralSessionFilter(Boolean(session.ephemeral), filters.ephemeralFilter ?? "exclude")) return false;
         if (filters.statusFilter && session.status !== filters.statusFilter) return false;
         if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
@@ -331,8 +360,27 @@ async function discoverIndexedSessions(
       })
       .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
     const sessions = selectBalancedSessions(sorted, filters.limit);
-    return { sessions, warnings };
-  });
+      return { sessions, warnings };
+    });
+    sessionIndexSnapshots.set(flightKey, { at: Date.now(), result });
+    return result;
+  } catch (error) {
+    if (cached && Date.now() - cached.at <= SESSION_INDEX_STALE_TTL_MS) {
+      return {
+        ...cached.result,
+        warnings: [
+          ...cached.result.warnings,
+          {
+            hostId: filters.hosts[0]?.id ?? "",
+            provider: filters.providers[0] ?? "codex",
+            message:
+              "Showing the cached session index because the latest refresh failed.",
+          },
+        ],
+      };
+    }
+    throw error;
+  }
 }
 
 async function findDiscoverableSession(
@@ -374,6 +422,7 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
   }
   const query = String(req.query.q ?? "").trim().slice(0, 160);
   const limit = Math.min(Math.max(Number(req.query.limit ?? 200) || 200, 1), 500);
+  const fresh = String(req.query.fresh ?? "") === "1";
   const archiveFilter = String(req.query.archived ?? "0");
   if (!["0", "1", "all"].includes(archiveFilter)) {
     res.status(400).json({ error: "archived filter is invalid", code: "validation_failed" });
@@ -392,7 +441,8 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
     : [...PROVIDER_IDS];
   const workspaces = listWorkspaces(user.id);
   const { sessions, warnings } = await discoverIndexedSessions(user.id, {
-    providers, hosts, workspaces, query, archiveFilter, statusFilter, projectFilter, ephemeralFilter, limit,
+    providers, hosts, workspaces, query, archiveFilter, statusFilter, projectFilter,
+    ephemeralFilter, limit, fresh,
   });
   res.json({ sessions, nextCursor: null, warnings });
 });
@@ -670,6 +720,7 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     nativeId,
     ...parsed.patch,
   });
+  invalidateSessionIndexSnapshots(user.id);
   const archivedBy = archivedByOf(user.id, identityKey);
   res.json({
     archived: isConversationEffectivelyArchived(user.id, identityKey),

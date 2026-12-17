@@ -83,7 +83,7 @@ export function releaseIdleAcpSession(state: AcpSessionState): boolean {
     reason: "idle_release",
     target: "localAgyTail",
   });
-  state.adapter.close();
+  if (!state.sharedAdapter) state.adapter.close();
   state.listeners.clear();
   return true;
 }
@@ -213,6 +213,11 @@ export async function createAcpSession(
       turnCounter: 0,
       toolCallIds: new Set(),
       error: null,
+      sessionCapabilities:
+        init?.sessionCapabilities && typeof init.sessionCapabilities === "object"
+          ? (init.sessionCapabilities as Record<string, unknown>)
+          : null,
+      sharedAdapter: false,
       idleReleaseMs:
         typeof options?.idleReleaseMs === "number" && Number.isFinite(options.idleReleaseMs) && options.idleReleaseMs >= 0
           ? Math.trunc(options.idleReleaseMs)
@@ -241,6 +246,203 @@ export async function createAcpSession(
       stderr
         ? `AGY ACP failed to start: ${bounded(stderr, 500)}`
         : `AGY ACP failed to start: ${(error as Error).message}`,
+    );
+  }
+}
+
+/**
+ * Creates an ACP-native side chat only when the agent explicitly advertises
+ * `sessionCapabilities.fork`. Unknown or older adapters fail closed; the
+ * caller must not fall back to an ordinary `session/new` and call it native.
+ */
+export async function forkAcpSession(
+  userId: string,
+  host: HostRow,
+  parentSessionId: string,
+  cwd: string,
+  options?: { idleReleaseMs?: number; launchOverride?: { command: string; args: string[] } },
+): Promise<AcpSessionState> {
+  ensureHostEnabled(host.config);
+  if (!hostSupportsAcp(host)) {
+    fail(409, "conflict", "ACP is available only on local and SSH Hosts");
+  }
+  const activeParent = acpSessionFor(userId, host.id, parentSessionId);
+  if (activeParent) {
+    const capabilities = activeParent.sessionCapabilities;
+    if (!capabilities || !Object.hasOwn(capabilities, "fork") || !capabilities.fork) {
+      fail(
+        409,
+        "platform_unsupported",
+        "This AGY ACP adapter does not advertise native session/fork support",
+      );
+    }
+    if (!cwd || !path.isAbsolute(cwd)) {
+      fail(409, "path_unverified", "verify a Workspace before forking an ACP session");
+    }
+    const result = (await activeParent.adapter.request(
+      "session/fork",
+      {
+        sessionId: activeParent.acpSessionId,
+        cwd,
+        mcpServers: [],
+      },
+      30_000,
+    )) as Record<string, unknown>;
+    const acpSessionId = text(result?.sessionId);
+    if (!acpSessionId) fail(502, "upstream_failed", "ACP agent did not return a forked session ID");
+    if (acpSessionId === activeParent.acpSessionId) {
+      fail(502, "upstream_failed", "ACP agent returned the parent session as a fork");
+    }
+    const now = Date.now();
+    const canonicalId = canonicalSessionId(acpSessionId);
+    const state: AcpSessionState = {
+      userId,
+      hostId: host.id,
+      hostName: host.config.name,
+      acpSessionId,
+      canonicalId,
+      cwd,
+      title: `AGY Side · ${basenameOf(cwd)}`,
+      status: "idle",
+      createdAt: now,
+      updatedAt: now,
+      turns: [],
+      currentTurnId: null,
+      usage: null,
+      configOptions: [],
+      availableCommands: [],
+      pendingPermissions: new Map(),
+      listeners: new Set(),
+      adapter: activeParent.adapter,
+      turnCounter: 0,
+      toolCallIds: new Set(),
+      error: null,
+      sessionCapabilities: capabilities,
+      sharedAdapter: true,
+      idleReleaseMs:
+        typeof options?.idleReleaseMs === "number" &&
+        Number.isFinite(options.idleReleaseMs) &&
+        options.idleReleaseMs >= 0
+          ? Math.trunc(options.idleReleaseMs)
+          : getDefaultAcpIdleReleaseMs(),
+      idleReleaseTimer: null,
+    };
+    applyConfigOptions(state, result?.configOptions);
+    attachSession(state);
+    sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    return state;
+  }
+  const launch = options?.launchOverride ?? acpLaunchForHost(host);
+  if (!launch) fail(409, "conflict", "AGY ACP is not configured for this Host");
+  if (!cwd || !path.isAbsolute(cwd)) {
+    fail(409, "path_unverified", "verify a Workspace before forking an ACP session");
+  }
+  const adapter = openClient({
+    host: host.config,
+    command: launch.command,
+    args: launch.args,
+    cwd: host.config.kind === "local" ? cwd : null,
+  });
+  const earlyUpdates: Record<string, unknown>[] = [];
+  let detachEarly = adapter.onMessage((message) => {
+    if (message.method === "session/update" && message.params) {
+      earlyUpdates.push(message.params);
+    }
+  });
+  try {
+    const init = (await adapter.request("initialize", initializeParams(), 20_000)) as Record<
+      string,
+      unknown
+    >;
+    const version = Number(init?.protocolVersion);
+    if (version !== ACP_PROTOCOL_VERSION) {
+      fail(
+        502,
+        "upstream_failed",
+        `ACP protocol version ${String(init?.protocolVersion ?? "unknown")} is not supported`,
+      );
+    }
+    const capabilities =
+      init?.sessionCapabilities && typeof init.sessionCapabilities === "object"
+        ? (init.sessionCapabilities as Record<string, unknown>)
+        : null;
+    if (!capabilities || !Object.hasOwn(capabilities, "fork") || !capabilities.fork) {
+      fail(
+        409,
+        "platform_unsupported",
+        "This AGY ACP adapter does not advertise native session/fork support",
+      );
+    }
+    const result = (await adapter.request(
+      "session/fork",
+      {
+        sessionId: parentSessionId,
+        cwd,
+        mcpServers: [],
+      },
+      30_000,
+    )) as Record<string, unknown>;
+    const acpSessionId = text(result?.sessionId);
+    if (!acpSessionId) fail(502, "upstream_failed", "ACP agent did not return a forked session ID");
+    if (acpSessionId === parentSessionId) {
+      fail(502, "upstream_failed", "ACP agent returned the parent session as a fork");
+    }
+    const now = Date.now();
+    const canonicalId = canonicalSessionId(acpSessionId);
+    const state: AcpSessionState = {
+      userId,
+      hostId: host.id,
+      hostName: host.config.name,
+      acpSessionId,
+      canonicalId,
+      cwd,
+      title: `AGY Side · ${basenameOf(cwd)}`,
+      status: "idle",
+      createdAt: now,
+      updatedAt: now,
+      turns: [],
+      currentTurnId: null,
+      usage: null,
+      configOptions: [],
+      availableCommands: [],
+      pendingPermissions: new Map(),
+      listeners: new Set(),
+      adapter,
+      turnCounter: 0,
+      toolCallIds: new Set(),
+      error: null,
+      sessionCapabilities: capabilities,
+      sharedAdapter: false,
+      idleReleaseMs:
+        typeof options?.idleReleaseMs === "number" &&
+        Number.isFinite(options.idleReleaseMs) &&
+        options.idleReleaseMs >= 0
+          ? Math.trunc(options.idleReleaseMs)
+          : getDefaultAcpIdleReleaseMs(),
+      idleReleaseTimer: null,
+    };
+    applyConfigOptions(state, result?.configOptions);
+    detachEarly();
+    detachEarly = () => {};
+    attachSession(state);
+    for (const update of earlyUpdates) {
+      if (String(update.sessionId ?? "") === acpSessionId) {
+        handleSessionUpdate(state, update);
+      }
+    }
+    sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    return state;
+  } catch (error) {
+    detachEarly();
+    adapter.close();
+    if (error instanceof AcpProviderError) throw error;
+    const stderr = adapter.stderrSummary;
+    fail(
+      502,
+      "upstream_failed",
+      stderr
+        ? `AGY ACP side chat failed: ${bounded(stderr, 500)}`
+        : `AGY ACP side chat failed: ${(error as Error).message}`,
     );
   }
 }
@@ -407,10 +609,38 @@ export async function setAcpConfigOption(
   }
 }
 
+/** Closes a Hub-owned side-chat session without touching the parent session. */
+export function closeAcpSession(
+  userId: string,
+  hostId: string,
+  canonicalId: string,
+): boolean {
+  const state = acpSessionFor(userId, hostId, canonicalId);
+  if (!state) return false;
+  clearIdleReleaseTimer(state);
+  if (state.status === "running" || state.status === "waiting") {
+    try {
+      cancelAcpPrompt(userId, hostId, canonicalId);
+    } catch {
+      /* adapter may already be gone */
+    }
+  }
+  const capabilities = state.sessionCapabilities;
+  if (capabilities && Object.hasOwn(capabilities, "close") && capabilities.close) {
+    void state.adapter
+      .request("session/close", { sessionId: state.acpSessionId }, 10_000)
+      .catch(() => undefined);
+  }
+  sessions.delete(sessionKey(userId, hostId, state.canonicalId));
+  state.listeners.clear();
+  if (!state.sharedAdapter) state.adapter.close();
+  return true;
+}
+
 export function closeAllAcpSessions(): void {
   for (const state of sessions.values()) {
     clearIdleReleaseTimer(state);
-    state.adapter.close();
+    if (!state.sharedAdapter) state.adapter.close();
     state.listeners.clear();
   }
   sessions.clear();

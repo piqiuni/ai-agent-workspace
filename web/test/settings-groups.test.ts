@@ -49,13 +49,14 @@ function settingsMarkup(initialGroup?: string): string {
 
 test('settings groups cover every section exactly once', () => {
   assert.equal(SETTINGS_GROUPS.length, 12);
-  assert.equal(SETTINGS_SECTION_IDS.length, 26);
+  assert.equal(SETTINGS_SECTION_IDS.length, 27);
   assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
   assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'provider-accounts'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'git-worktrees'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'storage'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'shortcuts'));
+  assert.ok(SETTINGS_SECTION_IDS.includes('notifications'));
 });
 
 test('settings groups render one active tab and one panel', () => {
@@ -91,6 +92,15 @@ test('initialGroup selects Security and keeps section headings singular', () => 
   assert.match(markup, /Device pairing/);
   assert.match(markup, /aria-label="Security"/);
   assert.doesNotMatch(markup, /data-settings-section="hosts"/);
+});
+
+test('general group renders the independent system notification controls', () => {
+  const markup = settingsMarkup('general');
+  assert.match(markup, /data-settings-section="notifications"/);
+  assert.match(markup, /System notifications/);
+  assert.match(markup, /OS notifications/);
+  assert.match(markup, /Tray alerts and system notifications are independent controls\./);
+  assert.match(markup, /Send test/);
 });
 
 test('device pairing note is rendered once even when a warning repeats it', () => {

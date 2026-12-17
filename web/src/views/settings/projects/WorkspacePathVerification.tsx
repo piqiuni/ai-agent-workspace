@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { Host, Workspace } from '../../../lib/api';
 import { formatRelative } from '../../../lib/format';
@@ -6,8 +7,14 @@ import {
   describeWorkspaceVerification,
 } from '../../../lib/workspaceVerification';
 import { Spinner } from '../../../components/ui';
+import { WorkspaceDirectoryPreview } from '../../../components/rail/WorkspaceDirectoryPreview';
 import { useT } from '../../../i18n/store';
 import '../../../i18n/settingsCatalogs';
+import {
+  WORKSPACE_WARNING_PREFS_EVENT,
+  isWorkspaceWarningIgnored,
+  setWorkspaceWarningIgnored,
+} from '../../../lib/workspaceWarningPrefs';
 
 export function WorkspacePathVerification({
   workspace,
@@ -44,6 +51,17 @@ export function WorkspacePathVerification({
         : verificationState.tone === 'warn'
           ? 'chip--warn'
           : '';
+  const [warningIgnored, setWarningIgnored] = useState(() =>
+    isWorkspaceWarningIgnored(workspace.hostId, workspace.id),
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () =>
+      setWarningIgnored(isWorkspaceWarningIgnored(workspace.hostId, workspace.id));
+    window.addEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
+    return () => window.removeEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
+  }, [workspace.hostId, workspace.id]);
 
   return (
     <div className="workspace-verification">
@@ -115,6 +133,24 @@ export function WorkspacePathVerification({
         >
           {verificationState.detail}
         </div>
+      ) : null}
+      {host &&
+      host.kind !== 'ws' &&
+      host.kind !== 'agent' &&
+      host.enabled !== false &&
+      verificationState.state !== 'verified' ? (
+        <WorkspaceDirectoryPreview
+          workspaceId={workspace.id}
+          hostId={workspace.hostId}
+          cwd={workspace.cwd}
+          autoLoad={false}
+          verificationState={verificationState.state}
+          warningIgnored={warningIgnored}
+          onToggleWarning={(ignored) => {
+            setWorkspaceWarningIgnored(workspace.hostId, workspace.id, ignored);
+            setWarningIgnored(ignored);
+          }}
+        />
       ) : null}
     </div>
   );

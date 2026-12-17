@@ -69,6 +69,8 @@ export function IntakeInboxPanel({ userId, project, items, onChanged, onSelect, 
     })}
     {resume && draft ? <ChatCollectionModal userId={userId} projects={[project]} source={draft.source} snapshot={draft.snapshot}
       initialProjectId={project.id} resume onClose={() => setResume(false)}
-      onSaved={() => { setResume(false); onChanged(); }} /> : null}
+      onSaved={() => { onChanged(); }}
+      onOpenTask={(_projectId, item) => onSelect(item)}
+      onViewSource={onOpenSession} /> : null}
   </section>;
 }

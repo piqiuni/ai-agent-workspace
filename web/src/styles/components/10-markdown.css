@@ -362,13 +362,13 @@
 .md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-xs);
-  line-height: 1.5;
+  font-size: var(--fs-sm, 13px);
+  line-height: 1.55;
 }
 
 .md-table th,
 .md-table td {
-  padding: 7px 11px;
+  padding: 9px 12px;
   border-right: 1px solid var(--line-subtle);
   border-bottom: 1px solid var(--line);
   text-align: left;
@@ -376,11 +376,21 @@
   overflow-wrap: break-word;
 }
 
+.md-table .md-code {
+  font-size: 0.95em;
+}
+
 .md-table th {
   background: var(--surface-code-head);
   color: var(--text-soft);
   font-weight: 600;
   white-space: nowrap;
+}
+
+.md-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .md-table th:last-child,
@@ -579,5 +589,41 @@
 
 .md-file-link:hover {
   color: var(--accent-strong);
+}
+
+.md-image {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  cursor: zoom-in;
+}
+
+.md-image img {
+  display: block;
+  max-width: min(100%, 720px);
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.md-image__missing {
+  padding: 8px 10px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+@media (max-width: 639px) {
+  .md-table {
+    min-width: min(100%, 36rem);
+  }
+
+  .md-image img {
+    max-height: 320px;
+  }
 }
 

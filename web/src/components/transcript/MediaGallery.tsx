@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   FileText,
   Image as ImageIcon,
@@ -15,6 +15,7 @@ import {
   readString,
 } from '../../lib/format';
 import { useT } from '../../i18n/store';
+import { MediaLightbox } from '../MediaLightbox';
 
 export function collectMedia(item: Item): MediaRef[] {
   const source = [...(item.images ?? []), ...(item.videos ?? []), ...(item.media ?? [])];
@@ -61,11 +62,22 @@ export function MediaGallery({
 }) {
   const { t } = useT();
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const lastTrigger = useRef<HTMLButtonElement | null>(null);
   if (media.length === 0) return null;
+  const viewable = media.filter(
+    (entry) => entry.kind === 'image' || entry.kind === 'video',
+  );
+
+  const closeViewer = () => {
+    setViewerIndex(null);
+    lastTrigger.current?.focus();
+  };
 
   return (
-    <div className="media-gallery media-gallery--compact" data-media-count={media.length}>
-      {media.map((entry, index) => {
+    <>
+      <div className="media-gallery media-gallery--compact" data-media-count={media.length}>
+        {media.map((entry, index) => {
         const label = entry.name ?? entry.path ? basename(entry.name ?? entry.path ?? '') : '';
         const size = formatBytes(entry.bytes);
         const MediaIcon =
@@ -85,45 +97,39 @@ export function MediaGallery({
                 ? t('console.item.audio')
                 : t('console.artifact.file');
         const unavailable = entry.kind === 'image' && failed.has(entry.url);
-        const content = (
-          <>
-            <span className={`media-card__visual media-card__visual--${entry.kind}`}>
-              {entry.kind === 'image' && !unavailable ? (
-                <img
-                  className="media-image"
-                  src={entry.url}
-                  alt={label || t('console.item.attachedImage')}
-                  loading={eager ? 'eager' : 'lazy'}
-                  decoding="async"
-                  onError={() =>
-                    setFailed((current) => new Set(current).add(entry.url))
-                  }
-                />
-              ) : entry.kind === 'video' ? (
-                <video
-                  className="media-video-preview"
-                  muted
-                  preload={eager ? 'metadata' : 'none'}
-                  src={entry.url}
-                  aria-hidden="true"
-                />
-              ) : (
-                <span className="media-card__glyph">
-                  <MediaIcon size={22} aria-hidden="true" />
-                </span>
-              )}
-              {unavailable ? (
-                <span className="media-missing">{t('console.item.imageUnavailable')}</span>
-              ) : null}
-            </span>
-            <figcaption className="media-card__meta">
-              <MediaIcon size={12} aria-hidden="true" />
-              <span className="media-name">{label || fallbackLabel}</span>
-              {size ? <span className="media-size">{size}</span> : null}
-              <Maximize2 className="media-card__open" size={12} aria-hidden="true" />
-            </figcaption>
-          </>
+        const visual = (
+          <span className={`media-card__visual media-card__visual--${entry.kind}`}>
+            {entry.kind === 'image' && !unavailable ? (
+              <img
+                className="media-image"
+                src={entry.url}
+                alt={label || t('console.item.attachedImage')}
+                loading={eager ? 'eager' : 'lazy'}
+                decoding="async"
+                onError={() =>
+                  setFailed((current) => new Set(current).add(entry.url))
+                }
+              />
+            ) : entry.kind === 'video' ? (
+              <video
+                className="media-video-preview"
+                muted
+                preload={eager ? 'metadata' : 'none'}
+                src={entry.url}
+                aria-hidden="true"
+              />
+            ) : (
+              <span className="media-card__glyph">
+                <MediaIcon size={22} aria-hidden="true" />
+              </span>
+            )}
+            {unavailable ? (
+              <span className="media-missing">{t('console.item.imageUnavailable')}</span>
+            ) : null}
+          </span>
         );
+        const viewerEntryIndex = viewable.findIndex((item) => item.url === entry.url);
+        const opensViewer = viewerEntryIndex >= 0;
         return (
           <figure
             className={`media-card media-card--${entry.kind}`}
@@ -134,15 +140,30 @@ export function MediaGallery({
             data-media-kind={entry.kind}
             data-media-name={label || undefined}
           >
-            {onOpen ? (
+            {opensViewer ? (
+              <button
+                type="button"
+                className="media-card__target"
+                aria-label={`${t('console.item.fullView')}: ${label || fallbackLabel}`}
+                title={t('console.item.fullView')}
+                data-media-action="lightbox"
+                onClick={(event) => {
+                  lastTrigger.current = event.currentTarget;
+                  setViewerIndex(viewerEntryIndex);
+                }}
+              >
+                {visual}
+              </button>
+            ) : onOpen ? (
               <button
                 type="button"
                 className="media-card__target"
                 aria-label={`${t('console.item.previewInPanel')}: ${label || fallbackLabel}`}
                 title={t('console.item.previewInPanel')}
+                data-media-action="panel"
                 onClick={() => onOpen(entry)}
               >
-                {content}
+                {visual}
               </button>
             ) : (
               <a
@@ -150,16 +171,43 @@ export function MediaGallery({
                 href={entry.url}
                 target="_blank"
                 rel="noreferrer noopener"
+                data-media-action="external"
                 aria-label={`${t('console.item.fullView')}: ${label || fallbackLabel}`}
                 title={t('console.item.fullView')}
               >
-                {content}
+                {visual}
               </a>
             )}
+            <figcaption className="media-card__meta">
+              <MediaIcon size={12} aria-hidden="true" />
+              <span className="media-name">{label || fallbackLabel}</span>
+              {size ? <span className="media-size">{size}</span> : null}
+              {onOpen && opensViewer ? (
+                <button
+                  type="button"
+                  className="media-card__panel"
+                  aria-label={`${t('console.item.previewInPanel')}: ${label || fallbackLabel}`}
+                  title={t('console.item.previewInPanel')}
+                  onClick={() => onOpen(entry)}
+                >
+                  <Maximize2 size={12} aria-hidden="true" />
+                </button>
+              ) : (
+                <Maximize2 className="media-card__open" size={12} aria-hidden="true" />
+              )}
+            </figcaption>
           </figure>
         );
       })}
-    </div>
+      </div>
+      {viewerIndex !== null && viewable.length > 0 ? (
+        <MediaLightbox
+          media={viewable}
+          initialIndex={viewerIndex}
+          onClose={closeViewer}
+        />
+      ) : null}
+    </>
   );
 }
 

@@ -4,6 +4,7 @@ import { THEME_MODES } from '../../lib/prefs';
 import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
 import { AppearanceControls } from './AppearanceControls';
+import { NotificationSettingsPanel } from './NotificationSettingsPanel';
 import { VoiceSettingsPanel } from './VoiceSettingsPanel';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -99,6 +100,7 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
         <AppearanceControls snapshot={snapshot} actions={actions} />
       </section>
 
+      <NotificationSettingsPanel />
       <VoiceSettingsPanel />
 
       <section className="settings-section" data-settings-section="account">

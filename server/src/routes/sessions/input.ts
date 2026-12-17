@@ -44,6 +44,7 @@ import {
 } from "../../providers/agy/localResume.js";
 import { hostOr404 } from "./shared.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
+import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
 
 export const sessionInputRouter = express.Router();
 
@@ -310,6 +311,7 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   if (!context?.host) return;
   const host = context.host;
   const threadId = String(req.params.sid);
+  const runtimeDefaults = sessionRuntimeDefaults(context.userId, host.id, threadId);
   const body = (req.body ?? {}) as Record<string, unknown>;
   if (body.context !== undefined && (!body.context || typeof body.context !== "object" || Array.isArray(body.context))) {
     res.status(400).json({ error: "Invalid message context", code: "validation_failed" });
@@ -342,7 +344,11 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
         host,
         sessionId: threadId,
         nativeId: threadId.slice("claude:".length),
-        body,
+        body: {
+          ...body,
+          model: body.model ?? runtimeDefaults?.model ?? undefined,
+          effort: body.effort ?? runtimeDefaults?.effort ?? undefined,
+        },
       });
       res.json(payload);
     } catch (error) {
@@ -366,9 +372,18 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
         host,
         conversationId: cid,
         text,
-        model: typeof body.model === "string" ? body.model : null,
-        effort: typeof body.effort === "string" ? body.effort : null,
-        mode: typeof body.mode === "string" ? body.mode : null,
+        model:
+          typeof body.model === "string"
+            ? body.model
+            : runtimeDefaults?.model ?? null,
+        effort:
+          typeof body.effort === "string"
+            ? body.effort
+            : runtimeDefaults?.effort ?? null,
+        mode:
+          typeof body.mode === "string"
+            ? body.mode
+            : runtimeDefaults?.mode ?? null,
       });
       res.json(result);
     } catch (error) {
@@ -536,9 +551,13 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
       }
 
       const turnParams: Record<string, unknown> = { threadId, clientUserMessageId: clientId, input: items };
-      if (body.model) turnParams.model = String(body.model);
-      if (body.effort) turnParams.effort = String(body.effort);
-      const permission = String(body.permission ?? "");
+      if (body.model || runtimeDefaults?.model) {
+        turnParams.model = String(body.model ?? runtimeDefaults?.model);
+      }
+      if (body.effort || runtimeDefaults?.effort) {
+        turnParams.effort = String(body.effort ?? runtimeDefaults?.effort);
+      }
+      const permission = String(body.permission ?? runtimeDefaults?.permission ?? "");
       if (permission === "full") {
         turnParams.approvalPolicy = "never";
         turnParams.sandboxPolicy = { type: "dangerFullAccess" };

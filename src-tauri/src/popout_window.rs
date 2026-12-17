@@ -29,6 +29,33 @@ pub(crate) fn session_window_label(host_id: &str, session_id: &str) -> Result<St
     Ok(format!("session-{hash:016x}"))
 }
 
+pub(crate) fn build_popout_url(
+    base: &Url,
+    host_id: &str,
+    session_id: &str,
+) -> Result<Url, String> {
+    let clean_host = host_id.trim();
+    let clean_session = session_id.trim();
+    if clean_host.is_empty()
+        || clean_session.is_empty()
+        || clean_host.len() > 256
+        || clean_session.len() > 256
+        || clean_host.chars().any(char::is_control)
+        || clean_session.chars().any(char::is_control)
+    {
+        return Err("Invalid host or session identifier for popout window".to_string());
+    }
+    let mut url = base.clone();
+    url.set_path("/");
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .append_pair("mode", "popout")
+        .append_pair("host", clean_host)
+        .append_pair("session", clean_session);
+    Ok(url)
+}
+
 pub fn open_session_window(
     app: &AppHandle,
     status: GatewayStatus,
@@ -65,16 +92,12 @@ pub fn open_session_window(
     let base_url = status
         .base_url
         .ok_or_else(|| "Gateway URL is unavailable".to_string())?;
-    let mut url = if cfg!(debug_assertions) {
+    let base = if cfg!(debug_assertions) {
         main.url().map_err(|error| error.to_string())?
     } else {
         Url::parse(&base_url).map_err(|error| error.to_string())?
     };
-    url.set_query(None);
-    url.query_pairs_mut()
-        .append_pair("mode", "popout")
-        .append_pair("host", host_id.trim())
-        .append_pair("session", session_id.trim());
+    let url = build_popout_url(&base, host_id, session_id)?;
 
     let clean_title = title
         .map(str::trim)
@@ -97,7 +120,7 @@ pub fn open_session_window(
 
 #[cfg(test)]
 mod tests {
-    use super::session_window_label;
+    use super::{build_popout_url, session_window_label};
 
     #[test]
     fn deterministic_safe_popout_labels() {
@@ -109,5 +132,28 @@ mod tests {
         assert!(a1.starts_with("session-"));
         assert!(session_window_label("", "s").is_err());
         assert!(session_window_label("h", "bad\nid").is_err());
+    }
+
+    #[test]
+    fn popout_url_replaces_inherited_route_and_encodes_identity() {
+        let base = url::Url::parse("http://127.0.0.1:8060/old/path?x=1#fragment")
+            .expect("valid base");
+        let built = build_popout_url(&base, "host-1", "agy:conv 1").expect("valid popout URL");
+        assert_eq!(built.path(), "/");
+        assert_eq!(built.fragment(), None);
+        let params = built
+            .query_pairs()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            params,
+            vec![
+                ("mode".to_string(), "popout".to_string()),
+                ("host".to_string(), "host-1".to_string()),
+                ("session".to_string(), "agy:conv 1".to_string()),
+            ]
+        );
+        assert!(build_popout_url(&base, "", "s").is_err());
+        assert!(build_popout_url(&base, "h", "bad\nid").is_err());
     }
 }

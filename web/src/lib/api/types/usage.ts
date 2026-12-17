@@ -87,12 +87,88 @@ export interface UsageBudgetsConfig {
   byProvider: Partial<Record<UsageProviderId, UsageBudgetLimit>>;
 }
 
+export type UsageSpeedPanelPosition = 'pill' | 'usage' | 'both' | 'hidden';
+
+export interface UsageSpeedPanelMetrics {
+  concurrency: boolean;
+  tps: boolean;
+  peakTps: boolean;
+  tokenRate: boolean;
+  quotaBurn: boolean;
+}
+
+export interface UsageSpeedPanelConfig {
+  enabled: boolean;
+  position: UsageSpeedPanelPosition;
+  hostIds: string[];
+  metrics: UsageSpeedPanelMetrics;
+  refreshSec: 3 | 5 | 10 | 15 | 30 | 60;
+}
+
 export interface UsageUserSettings {
   pricingOverrides: Record<string, UsageModelPrice>;
   providerModes: Partial<Record<UsageProviderId, UsageBillingMode>>;
   budgets: UsageBudgetsConfig;
   remotePricingUrl?: string | null;
   modelAliases?: Record<string, string>;
+  speedPanel: UsageSpeedPanelConfig;
+}
+
+export type RelayQuotaAdapterId = 'sub2api';
+
+export interface RelayQuotaMonitorConfig {
+  id: string;
+  name: string;
+  adapter: RelayQuotaAdapterId;
+  baseUrl: string;
+  refreshIntervalSec: number;
+  enabled: boolean;
+  secretConfigured: boolean;
+  maskedSecret: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type RelayQuotaSnapshotStatus =
+  | 'ok'
+  | 'unknown'
+  | 'no_key'
+  | 'timeout'
+  | 'http_error'
+  | 'tls_error'
+  | 'invalid_json'
+  | 'unsupported'
+  | 'stale';
+
+export interface RelayQuotaSnapshot {
+  configId: string;
+  status: RelayQuotaSnapshotStatus;
+  account: string | null;
+  currency: string | null;
+  remaining: number | null;
+  used: number | null;
+  limit: number | null;
+  resetAt: number | null;
+  sampledAt: number | null;
+  stale: boolean;
+  errorCode: string | null;
+  error: string | null;
+}
+
+export interface RelayQuotaListResponse {
+  monitors: RelayQuotaMonitorConfig[];
+  snapshots: RelayQuotaSnapshot[];
+}
+
+export interface RelayQuotaUpdateRequest {
+  id?: string;
+  name: string;
+  adapter: RelayQuotaAdapterId;
+  baseUrl: string;
+  refreshIntervalSec: number;
+  enabled: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
 }
 
 export interface UsageRemotePricingMeta {

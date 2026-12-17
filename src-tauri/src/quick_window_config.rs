@@ -67,6 +67,9 @@ pub struct QuickWindowState {
     pub shortcut_status: QuickComposeShortcutStatus,
     pub enabled: bool,
     pub shortcut: String,
+    /// Last background summon result. Cleared after a successful summon.
+    pub last_hotkey_error: Option<String>,
+    pub last_hotkey_at: Option<i64>,
     pub pinned: bool,
     pub visible: bool,
     pub expanded: bool,
@@ -269,25 +272,36 @@ pub fn load_persisted_config(app: &AppHandle) -> QuickWindowRuntimeConfig {
     let Some(path) = config_path(app) else {
         return QuickWindowRuntimeConfig::default();
     };
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return QuickWindowRuntimeConfig::default();
-    };
-    serde_json::from_str::<QuickWindowRuntimeConfig>(&raw).unwrap_or_default()
+    load_config_from_path(&path).unwrap_or_default()
 }
 
 pub fn persist_config(app: &AppHandle, config: &QuickWindowRuntimeConfig) {
     let Some(path) = config_path(app) else {
         return;
     };
+    if let Err(error) = persist_config_to_path(&path, config) {
+        log::warn!("Could not persist Quick Window config: {error}");
+    }
+}
+
+pub fn load_config_from_path(path: &std::path::Path) -> Result<QuickWindowRuntimeConfig, String> {
+    let raw = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str::<QuickWindowRuntimeConfig>(&raw)
+        .map_err(|error| format!("Quick Window config is invalid: {error}"))
+}
+
+pub fn persist_config_to_path(
+    path: &std::path::Path,
+    config: &QuickWindowRuntimeConfig,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    if let Ok(json) = serde_json::to_string_pretty(config) {
-        let tmp = path.with_extension("json.tmp");
-        if fs::write(&tmp, json).is_ok() {
-            let _ = fs::rename(&tmp, &path);
-        }
-    }
+    let json = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|error| error.to_string())?;
+    fs::rename(&tmp, path).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -339,5 +353,29 @@ mod tests {
         let (cx, cy) = compute_resized_position(100, 180, 640.0, 200.0, 640.0, 500.0, "center");
         assert_eq!(cx, 100);
         assert_eq!(cy, 30);
+    }
+
+    #[test]
+    fn config_round_trips_through_atomic_file_persistence() {
+        let dir = std::env::temp_dir().join(format!(
+            "sovrel-quick-window-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join(CONFIG_FILE_NAME);
+        let mut config = QuickWindowRuntimeConfig::default();
+        config.shortcut = "Ctrl+Alt+Space".to_string();
+        config.always_on_top = false;
+        config.start_compact = false;
+
+        persist_config_to_path(&path, &config).expect("config should persist");
+        let loaded = load_config_from_path(&path).expect("config should load");
+        assert_eq!(loaded, config);
+        assert!(!path.with_extension("json.tmp").exists());
+
+        fs::write(&path, "{not-json").expect("write invalid config");
+        assert!(load_config_from_path(&path).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,7 @@
 {
   "name": "ai-agent-workspace",
   "private": true,
-  "version": "0.1.70",
+  "version": "0.1.71",
   "type": "module",
   "description": "A desktop-first workspace for multiple coding agents and development hosts",
   "engines": {
@@ -20,6 +20,7 @@
     "tauri:build": "tauri build",
     "baseline:resources": "npm run build && node scripts/measure-resource-baseline.mjs",
     "bench:wp12": "node scripts/bench-wp12-gateway.mjs",
+    "bench:session-navigation": "node --import tsx scripts/bench-session-index-navigation.mjs",
     "smoke:providers": "npm run build && node scripts/smoke-provider-ui.mjs",
     "smoke:approval-inbox": "npm run build && node scripts/smoke-approval-inbox.mjs",
     "smoke:tasks-center": "npm run build && node scripts/smoke-tasks-center.mjs",
@@ -67,6 +68,7 @@
   "dependencies": {
     "@tauri-apps/api": "2.12.5",
     "express": "^4.21.2",
+    "jsonc-parser": "^3.3.1",
     "node-pty": "^1.1.0",
     "ws": "^8.18.0"
   },

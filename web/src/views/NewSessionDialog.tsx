@@ -12,6 +12,7 @@ import {
   type HostRecommendation,
   type ProviderId,
   type ProviderProbe,
+  type ProfileV1,
   type Workspace,
 } from '../lib/api';
 import { FieldError, IconButton, Spinner } from '../components/ui';
@@ -31,6 +32,7 @@ import { useDialogFocus } from '../lib/dialogFocus';
 import { useClaudeResumeMode } from '../lib/claudeMode';
 import { providerSelectable } from '../lib/providerSelection';
 import { useT, type Translator } from '../i18n/store';
+import { NewSessionProfileControls } from './NewSessionProfileControls';
 
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
 
@@ -158,7 +160,9 @@ export function NewSessionDialog({
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelWarning, setModelWarning] = useState('');
   const [modelId, setModelId] = useState('');
+  const [effort, setEffort] = useState('');
   const [permission, setPermission] = useState<PermissionMode>('readonly');
+  const [profileId, setProfileId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [codexProbe, setCodexProbe] = useState<ProviderProbe | null>(null);
@@ -428,6 +432,8 @@ export function NewSessionDialog({
     setError('');
     setWorkspaceVerifyError('');
     setModelId('');
+    setEffort('');
+    setProfileId('');
     setWorkspaceId('');
   };
 
@@ -436,8 +442,20 @@ export function NewSessionDialog({
     setHostId(next);
     setWorkspaceId('');
     setModelId('');
+    setEffort('');
+    setProfileId('');
     setError('');
     setWorkspaceVerifyError('');
+  };
+
+  const applyProfile = (profile: ProfileV1 | null) => {
+    setProfileId(profile?.id ?? '');
+    if (!profile) return;
+    if (profile.syncable.defaultModel) setModelId(profile.syncable.defaultModel);
+    setEffort(profile.syncable.reasoningEffort ?? '');
+    if (profile.syncable.defaultPermission) {
+      setPermission(profile.syncable.defaultPermission);
+    }
   };
 
   const create = async () => {
@@ -459,8 +477,10 @@ export function NewSessionDialog({
     try {
       const result = await api.createSession(selectedHost.id, {
         provider,
+        profileId: profileId || null,
         workspaceId: workspaceId || null,
         model: provider === 'codex' ? modelId || null : null,
+        effort: effort || null,
         permission: provider === 'codex' || provider === 'claude-code' ? permission : 'default',
       });
       onCreated(selectedHost.id, result);
@@ -587,6 +607,7 @@ export function NewSessionDialog({
             <div className="field-error">{selectedHostBlock}</div>
           ) : null}
 
+
           {provider === 'codex' && selectedHost && codexProbeable ? (
             <div
               className={`codex-readiness codex-readiness--${readiness.tone}`}
@@ -686,76 +707,21 @@ export function NewSessionDialog({
           {workspaceVerifyError ? <div className="field-error">{workspaceVerifyError}</div> : null}
           {launchGate.message ? <div className="field-error">{launchGate.message}</div> : null}
 
-          {provider === 'codex' || provider === 'claude-code' ? (
-            <>
-              <div className="form-row">
-                <label className="field-label" htmlFor="new-session-model">
-                  {t('dialog.newSession.model')}
-                </label>
-                {provider === 'codex' ? (
-                  <select
-                    id="new-session-model"
-                    value={modelId}
-                    onChange={(event) => setModelId(event.target.value)}
-                    disabled={modelsLoading || !hostId}
-                  >
-                    <option value="">{t('dialog.newSession.providerDefault')}</option>
-                    {models.map((model) => (
-                      <option value={model.id} key={model.id}>
-                        {model.displayName}{model.isDefault ? ' · default' : ''}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <select id="new-session-model" value="provider" disabled>
-                    <option value="provider">{t('dialog.newSession.providerManaged')}</option>
-                  </select>
-                )}
-              </div>
-              {provider === 'codex' && modelWarning ? (
-                <div className="field-hint">{modelWarning}</div>
-              ) : null}
-              <div className="form-row">
-                <label className="field-label" htmlFor="new-session-permission">
-                  {t('dialog.newSession.permission')}
-                </label>
-                <select
-                  id="new-session-permission"
-                  value={permission}
-                  onChange={(event) => setPermission(event.target.value as PermissionMode)}
-                >
-                  <option value="default">{t('dialog.newSession.providerDefault')}</option>
-                  <option value="readonly">{t('dialog.newSession.readOnly')}</option>
-                  <option value="workspace">{t('dialog.newSession.workspaceWrite')}</option>
-                  <option value="full">{t('dialog.newSession.fullAccess')}</option>
-                </select>
-              </div>
-              {permission === 'full' ? (
-                <div className="field-error">
-                  Full access disables approval prompts and removes sandbox restrictions.
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <div className="form-row">
-                <label className="field-label" htmlFor="new-session-agy-model">
-                  {t('dialog.newSession.model')}
-                </label>
-                <select id="new-session-agy-model" value="provider" disabled>
-                  <option value="provider">{t('dialog.newSession.providerManaged')}</option>
-                </select>
-              </div>
-              <div className="form-row">
-                <label className="field-label" htmlFor="new-session-agy-permission">
-                  {t('dialog.newSession.permission')}
-                </label>
-                <select id="new-session-agy-permission" value="provider" disabled>
-                  <option value="provider">{t('dialog.newSession.providerManaged')}</option>
-                </select>
-              </div>
-            </>
-          )}
+          <NewSessionProfileControls
+            provider={provider}
+            models={models}
+            modelsLoading={modelsLoading || !hostId}
+            modelId={modelId}
+            effort={effort}
+            permission={permission}
+            onModelChange={setModelId}
+            onEffortChange={setEffort}
+            onPermissionChange={setPermission}
+            onProfileSelect={applyProfile}
+          />
+          {provider === 'codex' && modelWarning ? (
+            <div className="field-hint">{modelWarning}</div>
+          ) : null}
 
           <FieldError>{error}</FieldError>
         </div>

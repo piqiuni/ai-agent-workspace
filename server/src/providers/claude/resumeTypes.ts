@@ -80,6 +80,10 @@ export interface BuildLocalClaudeResumeCommandOptions {
   hostConfig: HostConfig;
   sessionId?: string | null;
   newSession?: boolean;
+  /** Resume the parent with Claude's native `--fork-session` flag. */
+  forkSession?: boolean;
+  /** When false, pass `--no-session-persistence` for an ephemeral side chat. */
+  persistSession?: boolean;
   cwd?: string | null;
   model?: string | null;
   effort?: string | null;
@@ -105,6 +109,10 @@ export interface SendLocalClaudeResumeOptions {
   host: HostRow;
   sessionId?: string | null;
   newSession?: boolean;
+  /** Treat `sessionId` as the parent and create a native Claude fork. */
+  forkSession?: boolean;
+  /** Omit Claude's transcript persistence when false. */
+  persistSession?: boolean;
   cwd?: string | null;
   text: string;
   model?: string | null;
@@ -248,8 +256,12 @@ export function buildLocalClaudeResumeCommand(
   }
 
   const args: string[] = [];
-  if (rawId && !options.newSession) args.push("--resume", rawId);
+  if (rawId && !options.newSession) {
+    args.push("--resume", rawId);
+    if (options.forkSession) args.push("--fork-session");
+  }
   args.push("-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose");
+  if (options.persistSession === false) args.push("--no-session-persistence");
   if (rawId && options.newSession) args.push("--session-id", rawId);
 
   const model = options.model?.trim();

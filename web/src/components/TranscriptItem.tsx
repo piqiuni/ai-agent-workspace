@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronRight, Copy, Inbox, Pencil, Terminal } from 'lucide-react';
 import { collectChatMessage } from '../views/plan/chatIntake';
 import '../i18n/pmCatalogs';
@@ -435,16 +435,38 @@ const APPROVAL_ACTIONS: { decision: ApprovalDecision; label: MessageKey }[] = [
 export function ApprovalRow({
   approval,
   busy,
+  focused = false,
   onDecision,
 }: {
   approval: ApprovalEvent;
   busy: boolean;
+  focused?: boolean;
   onDecision: (decision: ApprovalDecision) => void;
 }) {
   const { t } = useT();
   const details = useMemo(() => serializeUnknown(approval.params), [approval.params]);
+  const offeredOptions = useMemo(() => {
+    const params = asRecord(approval.params);
+    if (!params || !Array.isArray(params.options)) return [];
+    return params.options.flatMap((entry) => {
+      const option = asRecord(entry);
+      const label = option ? readString(option, 'name') ?? readString(option, 'label') : null;
+      const detail = option ? readString(option, 'description') : null;
+      return label ? [{ label, detail }] : [];
+    });
+  }, [approval.params]);
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    rowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focused]);
   return (
-    <div className="approval-row">
+    <div
+      ref={rowRef}
+      className={`approval-row${focused ? ' approval-row--targeted' : ''}`}
+      data-approval-id={approval.approvalId}
+      data-notification-target={focused ? 'true' : undefined}
+    >
       <div className="approval-head">
         <AlertTriangle size={14} aria-hidden="true" />
         <span className="approval-kind">
@@ -453,6 +475,16 @@ export function ApprovalRow({
         {busy ? <Spinner /> : null}
       </div>
       {details ? <pre className="approval-detail">{details}</pre> : null}
+      {offeredOptions.length > 0 ? (
+        <div className="approval-options" aria-label={t('console.approval.options')}>
+          {offeredOptions.map((option) => (
+            <span className="approval-option" key={option.label}>
+              {option.label}
+              {option.detail ? <span className="approval-option__detail">{option.detail}</span> : null}
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className="approval-actions">
         {APPROVAL_ACTIONS.map((action) => (
           <button

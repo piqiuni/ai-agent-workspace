@@ -7,6 +7,7 @@ mod device_pairing;
 mod device_types;
 mod gateway;
 mod job;
+mod notifications;
 mod popout_window;
 mod quick_window;
 mod quick_window_config;
@@ -247,6 +248,7 @@ pub fn run() {
             show_main(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_chrome::window_state_flags())
@@ -254,6 +256,7 @@ pub fn run() {
         )
         .manage(GatewayState::default())
         .manage(AttentionState::default())
+        .manage(notifications::NotificationState::default())
         .manage(MemoryTrimState::default())
         .manage(window_chrome::WindowChromeTracker::default())
         .manage(quick_window::QuickWindowManager::default())
@@ -278,6 +281,11 @@ pub fn run() {
             attention::set_attention_muted,
             attention::acknowledge_attention_completions,
             attention::consume_activity_open,
+            notifications::notification_settings,
+            notifications::notification_capabilities,
+            notifications::set_notification_settings,
+            notifications::send_test_notification,
+            notifications::consume_notification_target,
             delegation_capability::issue_delegation_capability,
             device_pairing::device_identity_status,
             device_pairing::device_pairing_redeem,
@@ -296,6 +304,7 @@ pub fn run() {
             }
             window_chrome::configure_main_window(app);
             install_tray(app)?;
+            notifications::initialize(app.handle());
             let gateway_state = app.state::<GatewayState>();
             let quick_mgr = app.state::<quick_window::QuickWindowManager>();
             quick_window::register_startup_shortcut(app.handle(), &gateway_state, &quick_mgr);

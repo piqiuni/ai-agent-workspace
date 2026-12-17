@@ -108,6 +108,10 @@ export interface ConsoleDialogsProps {
       }
     | { kind: 'details'; forkId: string }
     | null;
+  sideChatDialog: {
+    hostId: string;
+    source: SessionSummary;
+  } | null;
   setHostDialog: Setter<{ host: Host | null; importOpen?: boolean } | null>;
   setNewSessionOpen: Setter<boolean>;
   setNewSessionProjectId: Setter<string | null>;
@@ -131,6 +135,10 @@ export interface ConsoleDialogsProps {
     | { kind: 'details'; forkId: string }
     | null
   >;
+  setSideChatDialog: Setter<{
+    hostId: string;
+    source: SessionSummary;
+  } | null>;
   setHosts: Setter<Host[]>;
   setLogicalProjects: Setter<LogicalProject[]>;
   setClaudeCapabilityReload: Setter<number>;
@@ -187,6 +195,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     delegationComposePreset = null,
     servicesOpen,
     forkDialog,
+    sideChatDialog,
     setHostDialog,
     setNewSessionOpen,
     setNewSessionProjectId,
@@ -201,6 +210,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     setDelegationComposePreset,
     setServicesOpen,
     setForkDialog,
+    setSideChatDialog,
     setHosts,
     setLogicalProjects,
     setClaudeCapabilityReload,
@@ -569,6 +579,28 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
               onOpenSource={() => {
                 if (selectedForkOrigin) selectForkSource(selectedForkOrigin);
               }}
+            />
+          )}
+        />
+      ) : null}
+
+      {sideChatDialog ? (
+        <LazyPanel
+          cacheKey="dialog:side-chat"
+          label={t('console.action.sideChat')}
+          onClose={() => setSideChatDialog(null)}
+          load={() =>
+            import('../../components/SideChatDialog').then((module) => ({
+              default: module.SideChatDialog,
+            }))
+          }
+          render={(SideChatDialog) => (
+            <SideChatDialog
+              source={sideChatDialog.source}
+              sourceHostId={sideChatDialog.hostId}
+              hosts={hosts}
+              onClose={() => setSideChatDialog(null)}
+              onCreated={handleForkCreated}
             />
           )}
         />

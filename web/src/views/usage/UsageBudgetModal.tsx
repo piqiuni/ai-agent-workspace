@@ -11,6 +11,7 @@ import {
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import { providerDisplayName } from './usageFormat';
+import { DEFAULT_USAGE_SPEED_PANEL } from '../../lib/usageSpeedPrefs';
 
 export type BudgetModalScope = 'global' | UsageProviderId;
 
@@ -38,6 +39,7 @@ function normalizeSettings(raw?: UsageUserSettings | null): UsageUserSettings {
     budgets: raw?.budgets ?? { global: { ...DEFAULT_BUDGET }, byProvider: {} },
     remotePricingUrl: raw?.remotePricingUrl ?? null,
     modelAliases: raw?.modelAliases ?? {},
+    speedPanel: raw?.speedPanel ?? DEFAULT_USAGE_SPEED_PANEL,
   };
 }
 

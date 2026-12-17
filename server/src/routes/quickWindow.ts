@@ -39,6 +39,9 @@ import {
   enabledHostProviders,
   hostProviderEnabled,
 } from "../hostProviderEnablement.js";
+import { getProfile } from "../profileStore.js";
+import { applyRuntimeProfile, RuntimeProfileError } from "../cliRuntimeConfigs.js";
+import { rememberSessionRuntimeDefaults } from "../sessionRuntimeDefaults.js";
 
 export interface QuickWindowSessionCreateDeps {
   startProviderSession?: (input: {
@@ -47,6 +50,10 @@ export interface QuickWindowSessionCreateDeps {
     provider: ProviderId;
     cwd: string;
     model?: string;
+    effort?: string;
+    permission?: "default" | "readonly" | "workspace" | "full";
+    mode?: string | null;
+    systemPrompt?: string;
   }) => Promise<{ sessionId: string; session: Record<string, unknown> }>;
 }
 
@@ -56,8 +63,12 @@ async function defaultStartProviderSession(input: {
   provider: ProviderId;
   cwd: string;
   model?: string;
+  effort?: string;
+  permission?: "default" | "readonly" | "workspace" | "full";
+  mode?: string | null;
+  systemPrompt?: string;
 }): Promise<{ sessionId: string; session: Record<string, unknown> }> {
-  const { userId, host, provider, cwd, model } = input;
+  const { userId, host, provider, cwd, model, effort } = input;
   if (provider === "claude-code") {
     if (getUserClaudeResumeMode(userId) === "pty-only" || host.config.kind !== "local") {
       throw new Error("Claude Code session creation requires local turn-resume mode");
@@ -67,6 +78,7 @@ async function defaultStartProviderSession(input: {
       host,
       cwd,
       model: model || null,
+      effort: effort || null,
     });
     return {
       sessionId: created.sessionId,
@@ -94,6 +106,18 @@ async function defaultStartProviderSession(input: {
 
   const params: Record<string, unknown> = { cwd };
   if (model) params.model = model;
+  if (input.systemPrompt) params.developerInstructions = input.systemPrompt;
+  if (input.mode && input.mode !== "auto") params.collaborationMode = input.mode;
+  if (input.permission === "readonly") {
+    params.approvalPolicy = "on-request";
+    params.sandbox = "read-only";
+  } else if (input.permission === "workspace") {
+    params.approvalPolicy = "on-request";
+    params.sandbox = "workspace-write";
+  } else if (input.permission === "full") {
+    params.approvalPolicy = "never";
+    params.sandbox = "danger-full-access";
+  }
   if (host.config.kind === "local") {
     const started = await startLocalEphemeralCodexThread({ userId, host, params });
     registerManagedCodexInput(host, started.sessionId);
@@ -175,6 +199,40 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
     }
     const model = typeof body.model === "string" ? body.model.trim().slice(0, 200) : undefined;
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 140) : undefined;
+    const requestedProfileId =
+      typeof body.profileId === "string" && body.profileId.trim()
+        ? body.profileId.trim()
+        : "";
+    let runtime: Awaited<ReturnType<typeof applyRuntimeProfile>> | null = null;
+    if (requestedProfileId) {
+      const profileResult = getProfile(user.id, requestedProfileId);
+      if (!profileResult.ok) {
+        res.status(404).json({ error: "profile was not found for this owner", code: "profile_not_found" });
+        return;
+      }
+      if (profileResult.profile.providerId !== provider) {
+        res.status(400).json({
+          error: "the Runtime Profile provider does not match the requested provider",
+          code: "profile_provider_mismatch",
+        });
+        return;
+      }
+      try {
+        runtime = await applyRuntimeProfile(
+          user.id,
+          profileResult.profile,
+          host.id,
+          provider,
+          null,
+        );
+      } catch (error) {
+        if (error instanceof RuntimeProfileError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        throw error;
+      }
+    }
 
     let cwd = "";
     let workspaceId: string | null = null;
@@ -228,12 +286,32 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
     }
 
     try {
-      const created = await startSession({ userId: user.id, host, provider, cwd, model });
+      const created = await startSession({
+        userId: user.id,
+        host,
+        provider,
+        cwd,
+        model: runtime?.sessionInput.model ?? model,
+        effort: runtime?.sessionInput.effort ?? undefined,
+        permission: runtime?.sessionInput.permission,
+        mode: runtime?.sessionInput.mode ?? undefined,
+        systemPrompt: runtime?.sessionInput.systemPrompt ?? undefined,
+      });
       const identityKey = conversationIdentityKey({
         providerId: provider,
         hostId: host.id,
         nativeId: created.sessionId,
       });
+      if (runtime) {
+        rememberSessionRuntimeDefaults(user.id, host.id, created.sessionId, {
+          provider,
+          model: runtime.sessionInput.model,
+          effort: runtime.sessionInput.effort,
+          permission: runtime.sessionInput.permission,
+          mode: runtime.sessionInput.mode,
+          systemPrompt: runtime.sessionInput.systemPrompt,
+        });
+      }
       if (mode === "temporary") {
         markConversationEphemeral({
           userId: user.id,

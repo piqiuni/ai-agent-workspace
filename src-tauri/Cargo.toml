@@ -1,6 +1,6 @@
 [package]
 name = "ai-agent-workspace"
-version = "0.1.70"
+version = "0.1.71"
 description = "Desktop shell for Sovrel"
 repository = "https://github.com/piqiuni/ai-agent-workspace"
 edition = "2024"
@@ -31,6 +31,7 @@ url = "2"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-window-state = "2.5.0"
 tauri-plugin-global-shortcut = "2.3.2"
+tauri-plugin-notification = "2.8.1"
 x25519-dalek = { version = "2.0.1", features = ["static_secrets", "zeroize"] }
 zeroize = "1.8.2"
 

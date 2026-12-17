@@ -37,18 +37,41 @@ export function revealRailTarget(aside: HTMLElement, target: HTMLElement): void 
 }
 
 /**
+ * Auto-expansion belongs to a selection transition, not to a render pass.
+ * Keeping this pure makes the collapse/expand matrix deterministic.
+ */
+export function shouldAutoExpandWorkspace(
+  previousSelected: string | null,
+  selected: string | null,
+): boolean {
+  return Boolean(selected && selected !== previousSelected);
+}
+
+/**
  * Keeps the left rail aligned with the active session tab. The index can load
  * after the tab selection, so this waits for both the workspace and session
  * evidence before scrolling and retries when that index changes.
  */
 export function useRailReveal(input: RailRevealInput): void {
   const lastRevealRef = useRef('');
+  const lastSelectedWorkspaceRef = useRef<string | null>(null);
 
   useEffect(() => {
     const aside = input.asideRef.current;
     if (!aside || !input.selectedWorkspaceKey) return;
 
-    input.ensureExpanded(input.selectedWorkspaceKey);
+    // Auto-expand only when the active selection changes. Re-running this on
+    // every dependency change made a manual collapse of the selected workspace
+    // spring back open immediately.
+    if (
+      shouldAutoExpandWorkspace(
+        lastSelectedWorkspaceRef.current,
+        input.selectedWorkspaceKey,
+      )
+    ) {
+      lastSelectedWorkspaceRef.current = input.selectedWorkspaceKey;
+      input.ensureExpanded(input.selectedWorkspaceKey);
+    }
     const sessionLoaded =
       input.selectedHostId !== null &&
       input.selectedSessionId !== null &&

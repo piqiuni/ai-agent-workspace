@@ -45,6 +45,10 @@ export interface AcpSessionState {
   turnCounter: number;
   toolCallIds: Set<string>;
   error: string | null;
+  /** Capability object returned by ACP `initialize`, including `fork`. */
+  sessionCapabilities: Record<string, unknown> | null;
+  /** The adapter process is shared with the parent ACP session. */
+  sharedAdapter: boolean;
   idleReleaseMs: number;
   idleReleaseTimer: NodeJS.Timeout | null;
 }

@@ -1,11 +1,15 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { HostRow } from "./db.js";
-import { env } from "./env.js";
 import { runRemoteAsync } from "./rpc/host-remote-exec.js";
-
-export type StorageAgentId = "codex" | "agy" | "claude" | "paseo" | "sovrel";
+import {
+  displayStoragePath,
+  remoteStorageRootsScript,
+  resolveLocalStoragePaths,
+  type StorageAgentId,
+  type StoragePathStatus,
+  type StorageScanOverrides,
+} from "./deviceStoragePaths.js";
 
 export interface StorageCategoryEntry {
   id: string;
@@ -22,6 +26,8 @@ export interface AgentStorageBucket {
   agent: StorageAgentId;
   rootPath: string;
   exists: boolean;
+  pathStatus: StoragePathStatus;
+  observedPaths: string[];
   totalBytes: number;
   reclaimableBytes: number;
   protectedBytes: number;
@@ -35,6 +41,7 @@ export interface DeviceStorageReport {
   hostKind: string;
   scannedAt: number;
   scanMethod: "local-fs" | "ssh-python" | "ssh-du";
+  homeDir: string | null;
   totalBytes: number;
   reclaimableBytes: number;
   protectedBytes: number;
@@ -54,12 +61,6 @@ export interface DeviceStorageCleanupResult {
   freedBytes: number;
   removedFiles: number;
   results: StorageCleanupItemResult[];
-}
-
-export interface StorageScanOverrides {
-  homeDir?: string;
-  dataDir?: string;
-  codexHome?: string;
 }
 
 export class DeviceStorageError extends Error {
@@ -194,20 +195,6 @@ function statDirRecursive(dirPath: string, budget = { remaining: 150_000 }): { b
   return { bytes, files };
 }
 
-function agentRoots(overrides?: StorageScanOverrides): Record<StorageAgentId, string[]> {
-  const home = overrides?.homeDir ?? os.homedir();
-  const codexRoot =
-    overrides?.codexHome ?? (process.env.CODEX_HOME?.trim() || path.join(home, ".codex"));
-  const sovrelRoot = overrides?.dataDir ?? env.dataDir;
-  return {
-    codex: [codexRoot],
-    agy: [path.join(home, ".gemini", "antigravity"), path.join(home, ".gemini", "antigravity-cli")],
-    claude: [path.join(home, ".claude")],
-    paseo: [path.join(home, ".paseo")],
-    sovrel: [sovrelRoot],
-  };
-}
-
 function realWithin(parent: string, child: string): boolean {
   try {
     const pReal = fs.realpathSync(parent);
@@ -226,7 +213,8 @@ export function scanLocalDeviceStorage(
   host: HostRow,
   overrides?: StorageScanOverrides,
 ): DeviceStorageReport {
-  const roots = agentRoots(overrides);
+  const paths = resolveLocalStoragePaths(overrides);
+  const roots = paths.roots;
   const agents: AgentStorageBucket[] = [];
   let grandTotal = 0;
   let grandReclaimable = 0;
@@ -300,8 +288,12 @@ export function scanLocalDeviceStorage(
 
     agents.push({
       agent,
-      rootPath: dirs.join(" · "),
+      rootPath: dirs.map((dir) => displayStoragePath(dir, paths.homeDir)).join(" · "),
       exists,
+      pathStatus: paths.status[agent],
+      observedPaths: dirs
+        .filter((dir) => fs.existsSync(dir))
+        .map((dir) => displayStoragePath(dir, paths.homeDir)),
       totalBytes,
       reclaimableBytes,
       protectedBytes,
@@ -316,6 +308,7 @@ export function scanLocalDeviceStorage(
     hostKind: host.config.kind,
     scannedAt: Date.now(),
     scanMethod: "local-fs",
+    homeDir: paths.homeDir,
     totalBytes: grandTotal,
     reclaimableBytes: grandReclaimable,
     protectedBytes: grandProtected,
@@ -352,6 +345,8 @@ export function parseDuFallbackOutput(
         agent,
         rootPath: hit?.path ?? `~/${agent}`,
         exists: Boolean(hit),
+        pathStatus: hit ? "observed" : "not_found",
+        observedPaths: hit?.path ? [hit.path] : [],
         totalBytes: bytes,
         reclaimableBytes: 0,
         protectedBytes: bytes,
@@ -378,6 +373,7 @@ export function parseDuFallbackOutput(
     hostKind: host.config.kind,
     scannedAt: Date.now(),
     scanMethod: "ssh-du",
+    homeDir: null,
     totalBytes,
     reclaimableBytes: 0,
     protectedBytes: totalBytes,
@@ -450,15 +446,7 @@ export async function inspectDeviceStorage(
   }
 
   const pyScript = [
-    "import json, os",
-    "home = os.path.expanduser('~')",
-    "roots = {",
-    "  'codex': [os.environ.get('CODEX_HOME') or os.path.join(home, '.codex')],",
-    "  'agy': [os.path.join(home, '.gemini', 'antigravity'), os.path.join(home, '.gemini', 'antigravity-cli')],",
-    "  'claude': [os.path.join(home, '.claude')],",
-    "  'paseo': [os.path.join(home, '.paseo')],",
-    "  'sovrel': [os.environ.get('CODEX_HUB_DATA') or os.path.join(home, '.codex-hub')],",
-    "}",
+    remoteStorageRootsScript(false),
     `specs = ${JSON.stringify(CLEANABLE_STORAGE_SPECS)}`,
     "def walk_size(p, cap=[150000]):",
     "  if not os.path.exists(p) or cap[0] <= 0: return 0, 0",
@@ -476,7 +464,7 @@ export async function inspectDeviceStorage(
     "out = []",
     "for agent in ['codex','agy','claude','paseo','sovrel']:",
     "  dirs = roots[agent]",
-    "  exists = any(os.path.exists(d) for d in dirs)",
+    "  exists = status.get(agent) in ('observed', 'permission_denied')",
     "  tb, tf = 0, 0",
     "  for d in dirs:",
     "    b, c = walk_size(d); tb += b; tf += c",
@@ -493,7 +481,8 @@ export async function inspectDeviceStorage(
     "    cats.append({'id': s['id'], 'agent': agent, 'labelKey': s['labelKey'], 'path': hp or os.path.join(dirs[0], s['relSubdirs'][0]), 'bytes': sb, 'fileCount': sf, 'cleanable': True, 'protectedReasonKey': None})",
     "  pb = max(0, tb - rb); pf = max(0, tf - rf)",
     "  cats.insert(0, {'id': f'{agent}.protected', 'agent': agent, 'labelKey': f'settings.storage.cat.{agent}Protected', 'path': ' · '.join(dirs), 'bytes': pb, 'fileCount': pf, 'cleanable': False, 'protectedReasonKey': f'settings.storage.protectedReason.{agent}'})",
-    "  out.append({'agent': agent, 'rootPath': ' · '.join(dirs), 'exists': exists, 'totalBytes': tb, 'reclaimableBytes': rb, 'protectedBytes': pb, 'fileCount': tf, 'categories': cats})",
+    "  observed = [display(d) for d in dirs if os.path.exists(d)]",
+    "  out.append({'agent': agent, 'rootPath': ' · '.join([display(d) for d in dirs]), 'exists': exists, 'pathStatus': status.get(agent), 'observedPaths': observed, 'totalBytes': tb, 'reclaimableBytes': rb, 'protectedBytes': pb, 'fileCount': tf, 'categories': cats})",
     "print(json.dumps(out))",
   ].join("\n");
 
@@ -528,6 +517,7 @@ export async function inspectDeviceStorage(
     hostKind: host.config.kind,
     scannedAt: Date.now(),
     scanMethod: "ssh-python",
+    homeDir: null,
     totalBytes: agents.reduce((acc, a) => acc + a.totalBytes, 0),
     reclaimableBytes: agents.reduce((acc, a) => acc + a.reclaimableBytes, 0),
     protectedBytes: agents.reduce((acc, a) => acc + a.protectedBytes, 0),
@@ -571,7 +561,7 @@ export async function cleanupDeviceStorage(
   reportCache.delete(`${host.userId}:${host.id}`);
 
   if (host.config.kind === "local") {
-    const roots = agentRoots(overrides);
+    const roots = resolveLocalStoragePaths(overrides).roots;
     const results: StorageCleanupItemResult[] = [];
     let freedBytes = 0;
     let removedFiles = 0;
@@ -601,14 +591,7 @@ export async function cleanupDeviceStorage(
 
   const pyScript = [
     "import json, os, re",
-    "home = os.path.expanduser('~')",
-    "roots = {",
-    "  'codex': [os.environ.get('CODEX_HOME') or os.path.join(home, '.codex')],",
-    "  'agy': [os.path.join(home, '.gemini', 'antigravity'), os.path.join(home, '.gemini', 'antigravity-cli')],",
-    "  'claude': [os.path.join(home, '.claude')],",
-    "  'paseo': [os.path.join(home, '.paseo')],",
-    "  'sovrel': [os.environ.get('CODEX_HUB_DATA') or os.path.join(home, '.codex-hub')],",
-    "}",
+    remoteStorageRootsScript(false),
     `selected = ${JSON.stringify(specs)}`,
     "prot = re.compile(r'(\\.(db|sqlite|sqlite3)(-wal|-shm|-journal)?$)|^(auth|credentials|\\.credentials)\\.json$', re.I)",
     "results = []",

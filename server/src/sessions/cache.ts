@@ -23,6 +23,23 @@ export function updateSummaryLastTurnStatus(
   if (cachedSummaryEntry) cachedSummaryEntry.lastTurnStatus = lastTurnStatus;
 }
 
+export function updateSummaryActivity(
+  hostId: string,
+  threadId: string,
+  activityAt: number | null,
+  lastTurnStatus: string | null,
+): void {
+  const cachedSummaryEntry = summaryCache.get(`${hostId}:${threadId}`);
+  if (!cachedSummaryEntry) return;
+  if (activityAt !== null) {
+    cachedSummaryEntry.updatedAt = Math.max(
+      cachedSummaryEntry.updatedAt ?? 0,
+      activityAt,
+    );
+  }
+  cachedSummaryEntry.lastTurnStatus = lastTurnStatus;
+}
+
 export interface SessionCacheEntry {
   at: number;
   value: SessionReadResult;

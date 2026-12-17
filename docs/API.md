@@ -711,6 +711,7 @@ Project.
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
 | DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
+| GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
 `cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
 must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
@@ -758,6 +759,17 @@ cross-machine access by itself.
 
 This route only records authorization evidence. It does not by itself grant
 media reads, session execution, file writes, or cross-machine `@` authority.
+
+`GET /api/workspaces/:id/preview` is a separate metadata-only diagnostic for
+an unverified Workspace. It accepts no path input: the server uses the
+Workspace's immutable `hostId` and registered `cwd` to ask a local or SSH Host
+for at most 80 top-level directory entries. The response is explicitly
+`readOnly: true`, `pathAuthority: "preview_only"` and
+`writeAuthority: "none"`, and contains names, kinds, sizes and mtimes only --
+never file contents. It cannot create a session, terminal, media authorization
+or write, and it never upgrades `PathMapping.state`. Missing paths, disabled
+Hosts, unsupported Host kinds and timeouts return stable error codes instead of
+a fabricated empty directory.
 
 ```ts
 type Workspace = {
@@ -923,6 +935,8 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/codex/observer` | optional `threadId` | SSE `observer-descriptor` / `codex-observed`; read-only, no replay |
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus, inventory }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
+| GET | `/api/hosts/:id/sessions/:sid/user-input` | - | `{ schemaVersion: 1, requests: [UserInputRequest], connected, hostStatus }` |
+| POST | `/api/hosts/:id/sessions/:sid/user-input/:requestId` | `{ decision: "submit" \| "cancel", answers? }` | `{ ok, requestId, decision }` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
 | POST | `/api/hosts/:id/sessions/:sid/exec` | `{ command, workspaceId?, cwd? }` | `{ ok, exitCode, stdout, stderr, cwd, durationMs }` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | `{ text, attachments?, mode?, model?, effort?, permission?, context?: { citationSnapshotIds } }` | `{ ok, mode, turnId?, queued? }` |
@@ -983,6 +997,32 @@ ID. `handoffReady` is true only when no blocker exists.
 The diagnose route never begins a handoff, switches or transfers input
 control, resumes a thread, answers an approval/elicitation, or starts a turn.
 It is observation only and sets `Cache-Control: no-store`.
+
+### Agent user-input and elicitation
+
+`GET /api/hosts/:id/sessions/:sid/user-input` projects the pending Codex
+`item/tool/requestUserInput` and `mcpServer/elicitation/request` requests bound
+to exactly that thread. The versioned `UserInputRequest` projection contains
+`requestId`, `hostId`, `sessionId`, `providerId`, `sourceMethod`, one of
+`confirm | select | multiselect | text | form`, bounded plain-text
+`fields`, `expiresAt`, and an explicit `supported` flag. Unknown schemas and
+external-URL elicitations are returned with `supported: false` and no fields;
+the UI never opens the URL or guesses a response.
+
+`POST /api/hosts/:id/sessions/:sid/user-input/:requestId` accepts only
+`decision: submit | cancel` plus answers keyed by the projected field IDs.
+The route re-reads the pending request, verifies that its `threadId` matches
+the session URL, validates option IDs and text bounds, and writes one response
+to the original transport. A second write returns `404 stale`. Codex
+`requestUserInput` answers are returned as
+`{ answers: { [questionId]: { answers: [string] } } }`; MCP elicitation
+answers use `{ action: "accept", content: { ... }, _meta: null }` or
+`{ action: "cancel", content: null, _meta: null }`. Codex user-input requests
+cannot be canceled without an answer and return `409 unsupported_cancel`.
+
+The response never goes through the generic approval endpoint, never accepts a
+browser-selected transport or provider, and is not replayed after an
+`operation_outcome_unknown`.
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`
@@ -1409,6 +1449,47 @@ operation ID, and state. The session toolbar uses it to show fork details and
 navigate back to the source conversation. Fork records and transferred context
 are only visible to their owning user.
 
+## Conversation side chats
+
+`ConversationSideChat` is a native Provider derivation, not a context fork. It
+always uses the same Provider, Host, and verified Workspace as its parent. The
+relation is durable even when the Provider thread is temporary.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/conversations/:parentConversationId/side` | `{ workspaceId, storage, model?, reasoningEffort?, initialMessage? }` | 201 `{ sideChat, session }` |
+| GET | `/api/conversations/:parentConversationId/side` | - | `{ sideChats }` |
+| POST | `/api/conversations/:parentConversationId/side/:relationId/save` | - | `{ sideChat }` |
+| POST | `/api/conversations/:parentConversationId/side/:relationId/reopen` | - | `{ sideChat }` |
+| DELETE | `/api/conversations/:parentConversationId/side/:relationId` | - | `{ sideChat }` |
+
+`parentConversationId` is the versioned conversation identity key. `storage` is
+`ephemeral | persistent`. Side chats are forced to the `readonly` permission;
+the browser cannot widen the parent's approval or sandbox authority.
+
+The Provider adapters are intentionally different:
+
+- Codex uses native `thread/fork` with `threadSource: "tui_side_chat"`,
+  `ephemeral` for temporary chats, `developerInstructions` for the reference
+  boundary, and `lastTurnId` so a running parent forks through its last
+  completed turn.
+- Claude Code uses `--resume <parent> --fork-session` on local Hosts and
+  `--no-session-persistence` for temporary chats. The first message is required
+  because Claude reports the new session ID only in its `system/init` event.
+  SSH Hosts return `409 platform_unsupported`.
+- AGY uses ACP `session/fork` only after `initialize` advertises
+  `sessionCapabilities.fork`. Older adapters fail closed with
+  `409 platform_unsupported`. ACP does not advertise an ephemeral guarantee, so
+  a temporary request is created as persistent and the relation records
+  `storageDowngraded: true`.
+
+Side-chat children are omitted from the ordinary session index. They are
+listed under their parent relation and can be opened in the existing split
+pane. A temporary chat disappears from the Provider after close; a persistent
+chat may be reopened. Unknown Providers, offline Hosts, unverified Workspaces,
+and storage that cannot be promoted return structured errors and never replay a
+write.
+
 ## Media
 
 | Method | Path | Query / body | Response |
@@ -1581,6 +1662,54 @@ HTTP loopback upstream regardless of this setting.
 
 ## SSE conventions
 
+## Desktop notification bridge (Tauri IPC)
+
+The native shell owns OS notification settings and delivery. This is not an
+HTTP route and is unavailable to the remote Gateway origin:
+
+```ts
+type NotificationSettings = {
+  enabled: boolean;       // opt-in, default false
+  approvals: boolean;
+  failures: boolean;
+  completions: boolean;
+  showHostName: boolean;
+};
+
+type NotificationTarget = {
+  kind: "approval" | "failure" | "completion";
+  hostId: string;
+  sessionId: string;
+  requestId: string | null; // approval only
+  turnId: string | null;    // failure/completion only
+  createdAt: number;
+};
+```
+
+Tauri commands:
+
+- `notification_settings` returns the persisted settings.
+- `notification_capabilities` returns platform, desktop support, permission
+  status, the Focus Assist hint and the last preparation error.
+- `set_notification_settings({ settings })` validates and persists the settings
+  in the app config directory before applying them.
+- `send_test_notification` sends one explicit test toast.
+- `consume_notification_target` returns and clears a click target that may
+  predate the WebView listener.
+
+The shell emits `sovrel:open-notification-target` with a validated
+`NotificationTarget` when a toast body is clicked. The WebView revalidates every
+field and re-reads the current Host/session/pending request before navigation;
+it never accepts provider text, URLs or commands from the notification payload.
+An expired, offline or deleted target opens the Approval Inbox instead.
+
+The 30-second attention worker remains the only identity source. Delivery is a
+projection of newly entered `hostId:requestId` and
+`hostId:threadId:turnId` keys; reconnects, Gateway restarts and mute changes do
+not replay old identities. Browser/PWA delivery is page-lived only: it polls the
+same read-only routes, uses the browser `Notification` permission, and publishes
+the same in-app attention badge when permission is denied or unsupported.
+
 `GET /api/hosts/:id/sessions/:sid/stream` emits:
 
 ```
@@ -1743,6 +1872,45 @@ and mutating routes enforce `csrfProtection`.
 - `DELETE /api/profiles/:id/bindings/:hostId`: unbinds the Host without deleting
   the Profile or Host.
 
+### CLI Runtime Profiles and restricted native config (#354/#355)
+
+Runtime application never writes a native CLI file. `POST
+/api/profiles/:id/apply` requires `{ hostId, workspaceId?, confirmed: true }`,
+revalidates Provider enablement/model availability, records `lastAppliedAt`,
+`lastApplyStatus`, `lastApplyDigest` and `lastApplyError` on the Host binding,
+and returns the exact `sessionInput` projection. `POST
+/api/profiles/:id/sync` accepts 1..32 unique Host IDs and returns independent
+`applied | failed` results; one Host failure never changes another Host's
+result. `GET /api/profiles/:id/targets` returns Provider capability descriptors,
+field support and a per-Host diff. Runtime fields are `defaultModel`,
+`reasoningEffort`, `defaultPermission`, `defaultMode` and `systemPrompt` only
+where the Provider descriptor supports them; unsupported fields fail visibly.
+
+Native config adapters are fixed to local/SSH Hosts and fixed files:
+`~/.codex/config.toml` (or Host `codexHome`), `~/.claude/settings.json` (or
+`claudeHome`) and `~/.gemini/antigravity-cli/settings.json`. The browser never
+supplies a path or command. Reads are bounded to 1 MiB; symlink components are
+rejected. All routes set `Cache-Control: no-store`.
+
+- `GET /api/hosts/:id/cli-config/:provider`: capability, sanitized path label,
+  whitelisted scalar fields, unknown-field count, file digest and backups.
+- `POST /api/hosts/:id/cli-config/:provider/preview`: `{ fields }`; parses and
+  applies only declared fields, preserving comments/unknown keys/line endings,
+  and returns the current revision, `nextDigest` and field diff.
+- `POST /api/hosts/:id/cli-config/:provider/apply`: `{ fields, expectedDigest?,
+  confirmed: true }`; mismatch returns `409 config_revision_conflict`. The Host
+  adapter writes a sibling temp file, fsyncs, renames atomically, keeps at most
+  five backups under `.aiaw-config-backups`, re-reads the file and restores the
+  backup as `500 config_write_rollback` if validation fails. It never restarts a
+  running CLI/session; new or resumed sessions read the file next.
+- `GET .../backups` and `POST .../rollback` (`{ backupId, confirmed: true }`)
+  list/restore redacted backup metadata; config bodies never appear in responses
+  or logs.
+- `POST /api/profiles/:id/apply-native` and `POST
+  /api/profiles/:id/sync-native` project only the Runtime Profile fields with a
+  native adapter and return per-Host results; `reference` paths and secrets are
+  never read or written.
+
 ### Zero-knowledge SecretBundle v1 endpoints
 
 SecretBundle v1 (`sb:v1:<uuid-v4>`) encrypts payloads client-side with
@@ -1777,3 +1945,91 @@ secrets, CEKs, KEKs, or device private keys.
   `device_audit`. Revoking a device (`POST /api/auth/devices/:id/revoke`)
   immediately blocks future envelope reads and rekey inclusion, but cannot erase
   copies already downloaded locally.
+## Relay quota monitors, speed-panel prefs, and storage retention
+
+### Relay quota monitors
+
+`/api/usage/relay-quotas` is authenticated and `no-store`. It is separate from
+SecretBundle: a relay key must be usable by the local Gateway poller, so it is
+stored in an owner-only file under the Gateway data directory (mode `0600`,
+user-hashed path) and is never returned to the page, logs, or build output.
+The API returns only `secretConfigured` and a masked suffix.
+
+- `GET /api/usage/relay-quotas`: `{ monitors, snapshots }`.
+- `POST /api/usage/relay-quotas`: create/update a Sub2API monitor with
+  `{ id?, name, adapter: "sub2api", baseUrl, refreshIntervalSec, enabled,
+  apiKey?, clearApiKey? }`. `baseUrl` accepts `https://` or loopback
+  `http://127.0.0.1` / `http://localhost`, rejects embedded credentials and
+  fragments, and never accepts arbitrary schemes.
+- `POST /api/usage/relay-quotas/:id/refresh`: bounded GET (8s timeout,
+  256 KiB response cap, redirect refusal) parsed by the Sub2API adapter.
+  Snapshots are `ok`, `no_key`, `timeout`, `http_error`, `tls_error`,
+  `invalid_json`, `unsupported`, `unknown`, or `stale`; failures never become a
+  zero balance.
+- `DELETE /api/usage/relay-quotas/:id`: removes the monitor and its local key.
+
+### Speed panel settings
+
+`UsageUserSettings.speedPanel` is persisted with the existing usage settings:
+
+```ts
+{
+  enabled: boolean,
+  position: "pill" | "usage" | "both" | "hidden",
+  hostIds: string[],             // empty means all Hosts
+  metrics: {
+    concurrency, tps, peakTps, tokenRate, quotaBurn: boolean
+  },
+  refreshSec: 3 | 5 | 10 | 15 | 30 | 60
+}
+```
+
+The top-bar pill and Usage panel consume the same settings event. When no
+stream is active both surfaces expose standby; `quotaBurn` remains explicitly
+unsupported until a trustworthy burn source is available.
+
+### Storage retention policy
+
+- `GET /api/hosts/:id/storage`: bucket-level `pathStatus`
+  (`observed`/`not_found`/`permission_denied`/`unknown`) plus observed paths.
+  SSH resolution uses the remote account's real `pw_dir`, `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR`, `CODEX_HUB_AGY_APP_DATA_DIR`, and multiple AGY/Claude
+  layouts. Missing directories are not reported as successful `0 B`.
+- `POST /api/hosts/:id/storage/policy/preview`: accepts
+  `{ policy: { agent: "codex"|"claude"|"agy", retainDays, maxHistory,
+  action: "archive" } }` and returns a dry-run preview. Active sessions and
+  files modified within 15 minutes are held back; symlinks and paths escaping
+  the history root are ignored. AGY history remains explicitly unsupported.
+- `POST /api/hosts/:id/storage/policy/execute`: same policy plus
+  `confirmed: true`. It re-scans the source, moves only the previewed old JSONL
+  files into the Gateway data directory, and returns a refreshed storage report.
+  Provider-native compaction is not claimed.
+
+### Declarative plugin AI prompt and Agent control
+
+All routes require the authenticated user and `Cache-Control: no-store`.
+Mutating routes inherit the global CSRF middleware. Responses never include a
+local absolute path or a secret.
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| `GET /api/plugins/control` | optional `projectId` | `sovrel-plugin-control-v1` with slots, capabilities, installed plugins, enablement, project grants, conflicts and diagnostics |
+| `GET /api/plugins/control/preferences` | none | current user's plugin enablement mirror |
+| `GET /api/plugins/control/prompt` | optional `entrySlot=extensions\|collab` | `sovrel-plugin-creation-prompt-v1`, a validator-ready sample manifest and its validation |
+| `POST /api/plugins/control/preview-install` | `{ manifest }` | read-only installation preview, normalized plugin, SHA-256 digest and conflicts |
+| `POST /api/plugins/control/install` | `{ manifest, expectedDigest, confirmed: true, overwrite? }` | digest-bound, explicit installation |
+| `POST /api/plugins/control/:id/enable` / `disable` | `{}` | per-user enablement mirror for an installed plugin |
+| `DELETE /api/plugins/:id` | none | controlled uninstall |
+
+The prompt is generated from the same schema constants as discovery. It states
+the v1/v2/v3 compatibility matrix, allowed capabilities and project permissions,
+file layout, validator command, lifecycle and the prohibition on executable
+code, remote fetches and undeclared permissions. `<PROJECT_ID>` and
+`<EXTENSION_SLOT>` are placeholders only; the endpoint does not read a user
+directory, key, token, cookie or conversation body.
+
+Preview never writes. Install rejects a missing or changed digest with
+`409 revision_conflict`, rejects `confirmed !== true` with
+`confirmation_required`, and never replays an unknown write. Project grants
+remain owned by `POST /api/projects/:id/pm/extensions/grants`; the control
+snapshot is read-only for authorization.

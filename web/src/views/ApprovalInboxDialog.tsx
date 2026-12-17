@@ -29,6 +29,14 @@ import { ApprovalInboxSections } from './approval/ApprovalInboxSections';
 export { ApprovalRow };
 
 const REFRESH_INTERVAL_MS = 15_000;
+type ApprovalInboxFilter = 'all' | 'approvals' | 'activity' | 'failures' | 'delegations';
+const APPROVAL_INBOX_FILTERS: readonly ApprovalInboxFilter[] = [
+  'all',
+  'approvals',
+  'activity',
+  'failures',
+  'delegations',
+];
 
 /**
  * Read-only view over pending Codex command/file-change approvals. Decisions
@@ -69,6 +77,7 @@ export function ApprovalInboxDialog({
   const [sessionActivityError, setSessionActivityError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [filter, setFilter] = useState<ApprovalInboxFilter>('all');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [acknowledging, setAcknowledging] = useState(false);
   const [reconnectingHostId, setReconnectingHostId] = useState<string | null>(null);
@@ -315,52 +324,84 @@ export function ApprovalInboxDialog({
         </header>
 
         <div className="dialog-body">
-          {error ? <div className="field-error">{error}</div> : null}
+          <p className="approval-inbox-purpose">{t('dialog.approval.purpose')}</p>
+          <div className="approval-inbox-filters" role="group"
+            aria-label={t('dialog.approval.filterLabel')}>
+            {APPROVAL_INBOX_FILTERS.map(option => (
+              <button
+                key={option}
+                type="button"
+                className={`button button--small button--ghost approval-inbox-filter${filter === option ? ' is-active' : ''}`}
+                aria-pressed={filter === option}
+                data-approval-filter={option}
+                onClick={() => setFilter(option)}
+              >
+                {t(`dialog.approval.filter.${option}`)}
+              </button>
+            ))}
+          </div>
+          <p className="approval-inbox-filter-boundary">{t('dialog.approval.filterBoundary')}</p>
+          {error ? (
+            <>
+              <div className="field-error">{error}</div>
+              <p className="approval-inbox-filter-boundary">{t('dialog.approval.errorBoundary')}</p>
+            </>
+          ) : null}
 
           {loading && !inbox && !delegationInbox ? (
             <div className="settings-loading">{t('dialog.approval.checkingHosts')}</div>
           ) : (
             <>
-              {items.length === 0 ? (
-                <div className="settings-loading">
-                  {approvalInboxEmptyMessage(inbox, Boolean(error), t)}
-                </div>
-              ) : (
-                <div className="approval-inbox-list approval-inbox-actionable">
-                  {items.map((item) => (
-                    <ApprovalRow
-                      key={item.key}
-                      item={item}
-                      onOpen={() => onOpenSession(item.hostId, item.threadId)}
-                    />
-                  ))}
-                </div>
-              )}
+              {filter === 'all' || filter === 'approvals' ? (
+                <>
+                  {items.length === 0 ? (
+                    <div className="settings-loading">
+                      {approvalInboxEmptyMessage(inbox, Boolean(error), t)}
+                    </div>
+                  ) : (
+                    <div className="approval-inbox-list approval-inbox-actionable">
+                      {items.map((item) => (
+                        <ApprovalRow
+                          key={item.key}
+                          item={item}
+                          onOpen={() => onOpenSession(item.hostId, item.threadId)}
+                        />
+                      ))}
+                    </div>
+                  )}
 
-              {otherItems.length > 0 ? (
-                <section className="approval-inbox-section">
-                  <div className="approval-inbox-section-head">
-                    <span>{t('dialog.approval.otherPending')}</span>
-                    <span className="approval-inbox-count">{otherItems.length}</span>
-                  </div>
-                  <div className="approval-inbox-list approval-inbox-actionable">
-                    {otherItems.map((item) => (
-                      <OtherRequestRow
-                        key={item.key}
-                        item={item}
-                        onOpen={
-                          item.threadId
-                            ? () => onOpenSession(item.hostId, item.threadId!)
-                            : null
-                        }
-                      />
-                    ))}
-                  </div>
-                </section>
+                  {otherItems.length > 0 ? (
+                    <section className="approval-inbox-section">
+                      <div className="approval-inbox-section-head">
+                        <span>{t('dialog.approval.otherPending')}</span>
+                        <span className="approval-inbox-count">{otherItems.length}</span>
+                      </div>
+                      <p className="approval-inbox-section-purpose">
+                        {t('dialog.approval.otherPendingPurpose')}
+                      </p>
+                      <div className="approval-inbox-list approval-inbox-actionable">
+                        {otherItems.map((item) => (
+                          <OtherRequestRow
+                            key={item.key}
+                            item={item}
+                            onOpen={
+                              item.threadId
+                                ? () => onOpenSession(item.hostId, item.threadId!)
+                                : null
+                            }
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  ) : null}
+                </>
               ) : null}
 
               {problems.length > 0 ? (
                 <div className="approval-inbox-problems">
+                  <p className="approval-inbox-section-purpose">
+                    {t('dialog.approval.hostProblemsPurpose')}
+                  </p>
                   {problems.map((problem) => (
                     <div className="approval-inbox-problem" key={problem.hostId}>
                       <StatusDot status={problem.hostStatus} />
@@ -393,6 +434,7 @@ export function ApprovalInboxDialog({
                 delegationError={delegationError}
                 onOpenSession={onOpenSession}
                 onReviewDelegation={onReviewDelegation}
+                filter={filter}
                 t={t}
               />
             </>

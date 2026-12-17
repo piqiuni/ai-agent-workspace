@@ -278,7 +278,7 @@
 .canvas-search input:focus { border-color: var(--line-accent); box-shadow: 0 0 0 2px var(--ring-focus); outline: none; }
 
 /* Nodes & Remote telemetry host grid */
-.nodes-host-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.nodes-host-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
 .nodes-host-card {
   display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px;
   border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface);
@@ -367,6 +367,7 @@
 
   .activity-shell__sessions > .console,
   .nodes-host-grid { grid-template-columns: minmax(0, 1fr); }
+  .nodes-metrics-grid { grid-template-columns: minmax(0, 1fr); }
 
   .activity-shell__sessions > .console > .rail,
   .activity-shell__sessions > .console > .rail-strip,

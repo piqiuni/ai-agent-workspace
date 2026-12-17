@@ -217,6 +217,7 @@ function handle(message) {
     respond(message.id, {
       protocolVersion: 1,
       agentCapabilities: { loadSession: false, promptCapabilities: {} },
+      sessionCapabilities: { fork: {}, close: {} },
       agentInfo: { name: "acp-fixture", title: "ACP fixture", version: "1.0.0" },
       authMethods: [],
     });
@@ -250,6 +251,46 @@ function handle(message) {
         },
       },
     });
+    return;
+  }
+  if (message.method === "session/fork") {
+    const parent = sessions.get(message.params?.sessionId);
+    if (!parent) {
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32002, message: "unknown session" },
+      });
+      return;
+    }
+    const id = `fixture-fork-${nextSessionId++}`;
+    const session = {
+      id,
+      cwd: message.params?.cwd ?? parent.cwd,
+      thoughtLevel: parent.thoughtLevel,
+      model: parent.model,
+      prompt: null,
+      forkedFrom: parent.id,
+    };
+    sessions.set(id, session);
+    respond(message.id, {
+      sessionId: id,
+      configOptions: configOptions(session),
+    });
+    return;
+  }
+  if (message.method === "session/close") {
+    const id = message.params?.sessionId;
+    if (!sessions.has(id)) {
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32002, message: "unknown session" },
+      });
+      return;
+    }
+    sessions.delete(id);
+    respond(message.id, {});
     return;
   }
   if (message.method === "session/prompt") {

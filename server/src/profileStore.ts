@@ -7,6 +7,7 @@ import {
   listBindingsForProfile,
   listBindingsForUser,
   listProfileRows,
+  recordProfileApplyTransactional,
   updateProfileRowTransactional,
   upsertProfileHostBindingTransactional,
   type ProfileHostBindingRow,
@@ -35,6 +36,10 @@ export interface ProfileHostBindingView {
   profileId: string;
   boundRevision: number;
   boundAt: number;
+  lastAppliedAt: number | null;
+  lastApplyStatus: "applied" | "failed" | "skipped" | null;
+  lastApplyDigest: string | null;
+  lastApplyError: string | null;
 }
 
 export interface ProfileWorkspacePathDeclaration {
@@ -98,6 +103,10 @@ function toBindingView(row: ProfileHostBindingRow): ProfileHostBindingView {
     profileId: row.profileId,
     boundRevision: row.boundRevision,
     boundAt: row.boundAt,
+    lastAppliedAt: row.lastAppliedAt,
+    lastApplyStatus: row.lastApplyStatus,
+    lastApplyDigest: row.lastApplyDigest,
+    lastApplyError: row.lastApplyError,
   };
 }
 
@@ -355,4 +364,35 @@ export function unbindProfileFromHost(
     hostId,
     profile: toProfileView(outcome.profile, bindings),
   };
+}
+
+export function recordProfileApplication(
+  userId: string,
+  profileId: string,
+  input: {
+    hostId: string;
+    revision: number;
+    digest: string;
+    status: "applied" | "failed" | "skipped";
+    error?: string | null;
+  },
+  now = Date.now(),
+): ProfileStoreResult<{ binding: ProfileHostBindingView }, 404> {
+  const outcome = recordProfileApplyTransactional({
+    userId,
+    profileId,
+    hostId: input.hostId,
+    revision: input.revision,
+    digest: input.digest,
+    status: input.status,
+    error: input.error,
+    now,
+  });
+  if (outcome.outcome === "profile_not_found") {
+    return fail(404, "profile_not_found", "profile was not found for this owner");
+  }
+  if (outcome.outcome === "host_not_found") {
+    return fail(404, "host_not_found", "host was not found for this owner");
+  }
+  return { ok: true, binding: toBindingView(outcome.binding) };
 }

@@ -145,6 +145,17 @@
 .settings-page .settings-pref-row:first-child { border-top: 0; padding-top: 2px; }
 .settings-page .settings-pref-row:last-child { padding-bottom: 2px; }
 
+.settings-page .settings-pref-note {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.settings-page .settings-pref-note--warn {
+  color: var(--warn);
+}
+
 .settings-row-copy {
   display: flex;
   flex-direction: column;

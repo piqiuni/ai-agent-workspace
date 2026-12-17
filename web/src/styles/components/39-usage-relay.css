@@ -1,0 +1,111 @@
+.usage-speed-config-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  margin-bottom: 10px;
+}
+.usage-speed-config-grid .usage-mode-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+}
+.usage-speed-config-section {
+  display: flex; flex-direction: column; gap: 7px; margin-top: 10px;
+}
+.usage-speed-config-label {
+  color: var(--muted); font-size: 11.5px; font-weight: 600;
+}
+.usage-speed-config-chips {
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+.usage-speed-config-check {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 8px; border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm); background: var(--surface-recessed);
+  color: var(--text); font-size: 11.5px; cursor: pointer;
+}
+.usage-relay-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+}
+.usage-relay-subtitle {
+  margin: 3px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; max-width: 72ch;
+}
+.usage-relay-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 18px; border: 1px dashed var(--line-subtle); border-radius: var(--radius-sm);
+  color: var(--muted); text-align: center;
+}
+.usage-relay-empty p { margin: 0; font-size: 11.5px; }
+.usage-relay-list {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+.usage-relay-card {
+  display: flex; flex-direction: column; gap: 9px; padding: 11px;
+  border: 1px solid var(--line-subtle); border-radius: var(--radius-sm);
+  background: var(--surface); min-width: 0;
+}
+.usage-relay-card.is-paused { opacity: 0.72; }
+.usage-relay-card__head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+}
+.usage-relay-card__title {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+}
+.usage-relay-card__url {
+  display: block; color: var(--faint); font-family: var(--mono-font);
+  font-size: 10.5px; overflow-wrap: anywhere;
+}
+.usage-relay-card__actions { display: inline-flex; gap: 3px; flex: none; }
+.usage-relay-card__meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  color: var(--muted); font-size: 11px;
+}
+.usage-relay-secret { display: inline-flex; align-items: center; gap: 4px; }
+.usage-relay-card__values {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+}
+.usage-relay-card__values div {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 6px; border: 1px solid var(--line-subtle); border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+.usage-relay-card__values span { color: var(--muted); font-size: 10.5px; }
+.usage-relay-card__values strong {
+  color: var(--text); font-family: var(--mono-font); font-size: 13px;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.usage-relay-card__foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  color: var(--faint); font-size: 10.5px;
+}
+.usage-relay-card__error {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--warn); overflow-wrap: anywhere;
+}
+.usage-relay-add { margin-top: 8px; }
+.usage-relay-form {
+  display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 12px;
+  border: 1px solid var(--accent-cyan-border); border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+.usage-relay-form__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.usage-relay-form__head h4 { margin: 0; font-size: 13px; }
+.usage-relay-form__grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px;
+}
+.usage-relay-form__grid label {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+}
+.usage-relay-form__grid label span { color: var(--muted); font-size: 11px; }
+.usage-relay-form__check {
+  display: inline-flex; flex-direction: row; align-items: center; gap: 6px;
+}
+.usage-relay-form__hint { margin: 0; color: var(--faint); font-size: 10.5px; line-height: 1.4; }
+.usage-relay-form__actions { display: flex; flex-wrap: wrap; gap: 7px; }
+
+@media (max-width: 1279px) {
+  .usage-relay-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 1023px) {
+  .usage-relay-card__values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usage-relay-form__grid, .usage-speed-config-grid { grid-template-columns: minmax(0, 1fr); }
+}

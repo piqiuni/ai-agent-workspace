@@ -12,7 +12,7 @@ import {
   getSessionCacheEntry,
   rememberSession,
   rememberSummary,
-  updateSummaryLastTurnStatus,
+  updateSummaryActivity,
 } from "./cache.js";
 import { pairToolCalls } from "./toolItems.js";
 import { mapItem, mapThread, mapTurn, normalizeEpoch } from "./transcript.js";
@@ -51,6 +51,16 @@ export async function listSessions(
   for (const session of sessions) {
     const known = cachedSession(connection.host.id, session.id);
     const cachedTurnStatus = known?.turns.at(-1)?.status ?? null;
+    const cachedActivityAt = Math.max(
+      0,
+      ...(known?.turns ?? []).flatMap((turn) => [
+        Number(turn.completedAt ?? 0),
+        Number(turn.startedAt ?? 0),
+      ]),
+    );
+    if (cachedActivityAt > 0) {
+      session.updatedAt = Math.max(session.updatedAt ?? 0, cachedActivityAt);
+    }
     // Never leak a stale inProgress/running turn status onto a static idle session.
     session.lastTurnStatus =
       session.status !== "running" &&
@@ -412,7 +422,17 @@ export async function readSession(
     );
   }
 
-  updateSummaryLastTurnStatus(hostId, threadId, mapped.at(-1)?.status ?? null);
+  updateSummaryActivity(
+    hostId,
+    threadId,
+    newest
+      ? Math.max(
+          Number(newest.completedAt ?? 0),
+          Number(newest.startedAt ?? 0),
+        )
+      : null,
+    mapped.at(-1)?.status ?? null,
+  );
 
   const value: SessionReadResult = {
     session,

@@ -12,6 +12,7 @@ import {
   isConversationEffectivelyArchived,
   listConversationArchiveAncestors,
   listDelegations,
+  listDelegationQueueExecutionStatuses,
   type DelegationRow,
   type HostRow,
 } from "./db.js";
@@ -233,6 +234,47 @@ export function delegationCountsByBinding(userId: string): Map<string, number> {
       Math.max(0, Number(row.count)),
     ]),
   );
+}
+
+/**
+ * Bounded source binding projection for the index. Active counts reuse the
+ * same persisted queue/runtime evidence as the Orchestrate view, so a process
+ * exit clears the badge without synthesizing a new conversation status.
+ */
+export function delegationActivityByBinding(
+  userId: string,
+): Map<string, { count: number; activeCount: number }> {
+  const rows = db
+    .prepare(
+      `SELECT id, source_host_id, source_session_id
+       FROM delegations
+       WHERE user_id = ?
+         AND source_host_id IS NOT NULL
+         AND source_session_id IS NOT NULL
+       ORDER BY created_at DESC
+       LIMIT ?`,
+    )
+    .all(userId, SESSION_DELEGATION_COUNT_LIMIT) as Array<{
+      id: string;
+      source_host_id: string;
+      source_session_id: string;
+    }>;
+  const statuses = listDelegationQueueExecutionStatuses(userId);
+  const active = new Set([
+    "queued",
+    "dispatching",
+    "running",
+    "cancel_requested",
+  ]);
+  const result = new Map<string, { count: number; activeCount: number }>();
+  for (const row of rows) {
+    const key = `${String(row.source_host_id)}\u0000${String(row.source_session_id)}`;
+    const current = result.get(key) ?? { count: 0, activeCount: 0 };
+    current.count += 1;
+    if (active.has(statuses.get(String(row.id)) ?? "")) current.activeCount += 1;
+    result.set(key, current);
+  }
+  return result;
 }
 
 function hostAvailability(

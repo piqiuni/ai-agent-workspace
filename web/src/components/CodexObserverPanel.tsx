@@ -3,6 +3,7 @@ import {
   connectCodexObserver,
   type ObserverActivity,
 } from '../lib/codexObserver';
+import type { StreamPhase } from '../lib/sse';
 import { useT } from '../i18n/store';
 
 const MAX_EVENTS = 12;
@@ -18,7 +19,7 @@ export function CodexObserverPanel({
 }) {
   const { t } = useT();
   const [events, setEvents] = useState<ObserverActivity[]>([]);
-  const [phase, setPhase] = useState<'connecting' | 'live' | 'retrying' | 'stopped'>('connecting');
+  const [phase, setPhase] = useState<StreamPhase>('connecting');
   const [rejected, setRejected] = useState(false);
   const [historyGap, setHistoryGap] = useState(false);
 

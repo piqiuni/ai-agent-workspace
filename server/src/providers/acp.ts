@@ -29,10 +29,12 @@ export {
 export { acpSessionFor, listAcpSessionsForHost } from "./acp/sessionStore.js";
 export {
   cancelAcpPrompt,
+  closeAcpSession,
   closeAllAcpSessions,
   createAcpSession,
   DEFAULT_ACP_IDLE_RELEASE_MS,
   getDefaultAcpIdleReleaseMs,
+  forkAcpSession,
   releaseIdleAcpSession,
   setAcpConfigOption,
   setDefaultAcpIdleReleaseMs,

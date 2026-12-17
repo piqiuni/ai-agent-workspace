@@ -8,13 +8,26 @@ function delegationCountLabel(count?: number): string | null {
 }
 
 /** A bounded index-row badge; it never fetches a relation graph. */
-export function SessionDelegationBadge({ count }: { count?: number }) {
+export function SessionDelegationBadge({
+  count,
+  activeCount = 0,
+}: {
+  count?: number;
+  activeCount?: number;
+}) {
   const { t } = useT();
   const label = delegationCountLabel(count);
   if (!label) return null;
-  const title = t('rail.session.delegations', { count: label });
+  const activeLabel = delegationCountLabel(activeCount);
+  const title = activeLabel
+    ? t('rail.session.activeDelegations', { count: activeLabel })
+    : t('rail.session.delegations', { count: label });
   return (
-    <span className="session-delegations" title={title}>
+    <span
+      className={`session-delegations${activeLabel ? ' session-delegations--active' : ''}`}
+      title={title}
+      data-active-delegations={activeLabel ?? '0'}
+    >
       {label}
     </span>
   );

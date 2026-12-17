@@ -17,6 +17,11 @@ use std::{
 
 use tauri::{AppHandle, Manager, State, Wry, menu::MenuItem};
 
+use crate::notifications::{
+    approval_intents, completion_intents, deliver, epoch_ms, failure_intents, host_display_names,
+    select_fresh_intents,
+};
+
 use cookie::{CookieRead, JsonRead, gateway_address, get_json, read_session_cookie};
 use memory::MonitorMemory;
 use snapshot::{
@@ -348,6 +353,7 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
     let ack_version = state.completion_ack_version();
     memory.apply_completion_ack(ack_version);
     let muted = state.muted();
+    let notification_settings = app.state::<crate::notifications::NotificationState>().settings();
     if stop.load(Ordering::Acquire) {
         return;
     }
@@ -375,7 +381,10 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
         JsonRead::Error => return,
     };
 
+    let now = epoch_ms();
+    let host_names = host_display_names(&hosts);
     let mut approval_keys = Vec::new();
+    let mut approval_notifications = Vec::new();
     for host_id in online_host_ids(&hosts) {
         if stop.load(Ordering::Acquire) {
             return;
@@ -383,6 +392,10 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
         match get_json(address, &requests_path(&host_id), &cookie) {
             JsonRead::Ok(requests) => {
                 approval_keys.extend(actionable_request_keys(&requests, &host_id));
+                let host_name = host_names.get(&host_id).cloned().unwrap_or_default();
+                approval_notifications.extend(
+                    approval_intents(&requests, &host_id, &host_name, now),
+                );
             }
             JsonRead::Unauthorized => {
                 clear_attention(app, memory, muted);
@@ -394,32 +407,57 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
     // The current badge is the union of this scan's readable Hosts. A Host that
     // could not be sampled must not contribute stale approvals, while its keys
     // remain in the dedupe history so a reconnect does not re-alert.
-    let new_approvals = memory.observe_approvals(approval_keys);
+    let new_approvals = memory.observe_approvals_detailed(approval_keys);
 
-    let new_failures = match get_json(address, "/api/sessions/failures?limit=50", &cookie) {
-        JsonRead::Ok(value) => memory.observe_failures(failure_keys(&value)),
+    let (new_failures, failure_intents) =
+        match get_json(address, "/api/sessions/failures?limit=50", &cookie) {
+        JsonRead::Ok(value) => (
+            memory.observe_failures_detailed(failure_keys(&value)),
+            failure_intents(&value, now),
+        ),
         JsonRead::Unauthorized => {
             clear_attention(app, memory, muted);
             return;
         }
-        JsonRead::Error => 0,
+        JsonRead::Error => (
+            memory.observe_failures_detailed(Vec::new()),
+            Vec::new(),
+        ),
     };
 
-    let new_completions = match get_json(address, "/api/sessions/activity?limit=50", &cookie) {
+    let (new_completions, completion_intents) =
+        match get_json(address, "/api/sessions/activity?limit=50", &cookie) {
         JsonRead::Ok(value) => {
             memory.observe_running(running_count(&value));
-            memory.observe_completions(completion_keys(&value))
+            (
+                memory.observe_completions_detailed_at(
+                    completion_keys(&value),
+                    Instant::now(),
+                ),
+                completion_intents(&value, now),
+            )
         }
         JsonRead::Unauthorized => {
             clear_attention(app, memory, muted);
             return;
         }
-        JsonRead::Error => 0,
+        JsonRead::Error => (
+            memory.observe_completions_detailed_at(Vec::new(), Instant::now()),
+            Vec::new(),
+        ),
     };
 
     if stop.load(Ordering::Acquire) {
         return;
     }
+    let notification_intents = [
+        select_fresh_intents(approval_notifications, &new_approvals.keys),
+        select_fresh_intents(failure_intents, &new_failures.keys),
+        select_fresh_intents(completion_intents, &new_completions.keys),
+    ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     apply(
         app,
         AttentionSnapshot {
@@ -430,10 +468,11 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
             muted,
             completion_sources: completion_sources(),
         },
-        new_approvals + new_failures + new_completions,
-        new_completions,
+        new_approvals.count + new_failures.count + new_completions.count,
+        new_completions.count,
         ack_version,
     );
+    deliver(app, &notification_settings, notification_intents);
 }
 
 fn clear_attention(app: &AppHandle, memory: &mut MonitorMemory, muted: bool) {

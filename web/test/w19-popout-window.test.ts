@@ -2,11 +2,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale, tNow } from '../src/i18n/store';
 import { createBrowserDesktopBridge, createTauriDesktopBridge } from '../src/lib/desktop';
-import { buildPopoutUrl, parsePopoutRoute } from '../src/lib/popoutRoute';
+import {
+  buildPopoutUrl,
+  parsePopoutRequest,
+  parsePopoutRoute,
+} from '../src/lib/popoutRoute';
 import { buildSessionContextMenuItems } from '../src/lib/sessionContextMenu';
 import type { SessionSummary } from '../src/lib/api';
+import { PopoutRouteErrorView } from '../src/views/PopoutRouteErrorView';
+
+Object.assign(globalThis, { React });
 
 test('#204 parsePopoutRoute & buildPopoutUrl round-trip host and session parameters safely', () => {
   const url = buildPopoutUrl('zgca-host', 'agy:conv-1234');
@@ -17,6 +26,42 @@ test('#204 parsePopoutRoute & buildPopoutUrl round-trip host and session paramet
   });
   assert.equal(parsePopoutRoute('?quick=1'), null);
   assert.equal(parsePopoutRoute('?mode=popout&host=only'), null);
+});
+
+test('#358 popout links report malformed host/session instead of falling through to a blank route', () => {
+  assert.deepEqual(parsePopoutRequest('?mode=popout&host=h&session=s'), {
+    requested: true,
+    route: { hostId: 'h', sessionId: 's' },
+    error: null,
+  });
+  assert.deepEqual(parsePopoutRequest('?mode=popout'), {
+    requested: true,
+    route: null,
+    error: 'missing_host',
+  });
+  assert.deepEqual(parsePopoutRequest('?mode=popout&host=h'), {
+    requested: true,
+    route: null,
+    error: 'missing_session',
+  });
+  assert.equal(parsePopoutRequest(`?mode=popout&host=h&session=${'x'.repeat(257)}`).error, 'invalid_session');
+  assert.equal(parsePopoutRequest('?mode=popout&host=h%0As&session=s').error, 'invalid_host');
+  assert.deepEqual(parsePopoutRequest('?quick=1'), {
+    requested: false,
+    route: null,
+    error: null,
+  });
+});
+
+test('#358 a malformed popout route renders a retryable error surface', () => {
+  setLocale('en-US');
+  const html = renderToStaticMarkup(
+    React.createElement(PopoutRouteErrorView, { error: 'missing_session' }),
+  );
+  assert.match(html, /data-testid="popout-route-error"/);
+  assert.match(html, /session identifier is missing/);
+  assert.match(html, /data-testid="popout-route-retry"/);
+  assert.match(html, /Close window/);
 });
 
 test('#204 buildSessionContextMenuItems exposes open in new window action and invokes bridge', async () => {

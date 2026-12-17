@@ -44,6 +44,10 @@ import {
   hostProviderEnabled,
 } from "../../hostProviderEnablement.js";
 import type { ProviderId } from "../../contracts.js";
+import { getProfile } from "../../profileStore.js";
+import { applyRuntimeProfile, RuntimeProfileError } from "../../cliRuntimeConfigs.js";
+import { rememberSessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
+import { invalidateSessionIndexSnapshots } from "../conversations.js";
 
 export const sessionListRouter = express.Router();
 
@@ -101,8 +105,14 @@ sessionListRouter.get("/:id/sessions", requireUser, async (req: Request, res: Re
               else if (/error|fail/i.test(status)) session.status = "error";
               else if (/wait|pending/i.test(status)) session.status = "waiting";
               session.lastTurnStatus = status || null;
-              const completedAt = Number(newest.completedAt ?? 0);
-              if (!session.updatedAt && completedAt) session.updatedAt = completedAt;
+              const activityAt = Math.max(
+                normalizeEpochMs(newest.completedAt),
+                normalizeEpochMs(newest.startedAt),
+                normalizeEpochMs(newest.updatedAt),
+              );
+              if (activityAt > 0) {
+                session.updatedAt = Math.max(session.updatedAt ?? 0, activityAt);
+              }
             }),
           );
         }
@@ -127,6 +137,12 @@ sessionListRouter.get("/:id/sessions", requireUser, async (req: Request, res: Re
   }
 });
 
+function normalizeEpochMs(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return parsed < 1e11 ? Math.round(parsed * 1000) : parsed;
+}
+
 sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
@@ -136,6 +152,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
   const requestedCwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
   const model = String(body.model ?? "").trim();
   const permission = String(body.permission ?? "default");
+  const requestedProfileId = String(body.profileId ?? "").trim();
 
   if (provider !== "codex" && provider !== "agy" && provider !== "claude-code") {
     res.status(400).json({ error: "provider is invalid", code: "validation_failed" });
@@ -152,6 +169,50 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
   if (model.length > 200) {
     res.status(400).json({ error: "model is too long", code: "validation_failed" });
     return;
+  }
+
+  let runtimeProfile: Awaited<ReturnType<typeof applyRuntimeProfile>> | null = null;
+  let runtimeModel = model;
+  let runtimeEffort =
+    typeof body.effort === "string" && body.effort.trim() ? body.effort.trim() : "";
+  let runtimePermission = permission;
+  let runtimeMode =
+    typeof body.mode === "string" && body.mode.trim() ? body.mode.trim() : "";
+  let runtimeSystemPrompt = "";
+  if (requestedProfileId) {
+    const profileResult = getProfile(context.userId, requestedProfileId);
+    if (!profileResult.ok) {
+      res.status(404).json({ error: "profile was not found for this owner", code: "profile_not_found" });
+      return;
+    }
+    if (profileResult.profile.providerId !== provider) {
+      res.status(400).json({
+        error: "the Runtime Profile provider does not match the requested provider",
+        code: "profile_provider_mismatch",
+      });
+      return;
+    }
+    try {
+      runtimeProfile = await applyRuntimeProfile(
+        context.userId,
+        profileResult.profile,
+        context.host.id,
+        provider as ProviderId,
+        workspaceId || null,
+      );
+      runtimeModel = runtimeProfile.sessionInput.model ?? runtimeModel;
+      runtimeEffort = runtimeProfile.sessionInput.effort ?? runtimeEffort;
+      runtimePermission = runtimeProfile.sessionInput.permission ?? runtimePermission;
+      runtimeMode = runtimeProfile.sessionInput.mode ?? runtimeMode;
+      runtimeSystemPrompt = runtimeProfile.sessionInput.systemPrompt ?? "";
+    } catch (error) {
+      if (error instanceof RuntimeProfileError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+      return;
+    }
   }
   if (requestedCwd && (requestedCwd.length > 4096 || /[\u0000-\u001f\u007f]/.test(requestedCwd))) {
     res.status(400).json({ error: "cwd is invalid", code: "invalid_path" });
@@ -233,13 +294,13 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
         userId: context.userId,
         host: context.host,
         cwd: workspaceCwd,
-        model: model || null,
-        effort: typeof body.effort === "string" ? body.effort : null,
+        model: runtimeModel || null,
+        effort: runtimeEffort || null,
         permissionMode:
           typeof body.permissionMode === "string"
             ? body.permissionMode
-            : permission !== "default"
-              ? mapGenericPermissionToClaudeMode(permission)
+            : runtimePermission !== "default"
+              ? mapGenericPermissionToClaudeMode(runtimePermission)
               : null,
         initialPrompt:
           typeof body.prompt === "string"
@@ -249,6 +310,17 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
               : null,
       });
       listCache.delete(`${context.userId}:${context.host.id}`);
+      if (runtimeProfile) {
+        rememberSessionRuntimeDefaults(context.userId, context.host.id, created.sessionId, {
+          provider,
+          model: runtimeProfile.sessionInput.model,
+          effort: runtimeProfile.sessionInput.effort,
+          permission: runtimeProfile.sessionInput.permission,
+          mode: runtimeProfile.sessionInput.mode,
+          systemPrompt: runtimeProfile.sessionInput.systemPrompt,
+        });
+      }
+      invalidateSessionIndexSnapshots(context.userId);
       res.status(201).json({
         provider,
         sessionId: created.sessionId,
@@ -266,7 +338,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
 
   if (provider === "agy") {
     if (hostSupportsAcp(context.host) && context.host.config.kind !== "agent") {
-      if (permission !== "default" || model) {
+      if (runtimePermission !== "default" || runtimeModel) {
         res.status(400).json({
           error: "AGY ACP uses provider-managed model and permission settings",
           code: "validation_failed",
@@ -301,6 +373,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
           code: "upstream_failed",
         });
       }
+      invalidateSessionIndexSnapshots(context.userId);
       return;
     }
     if (!hostSupportsAgy(context.host)) {
@@ -310,7 +383,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       });
       return;
     }
-    if (permission !== "default" || model) {
+    if (runtimePermission !== "default" || runtimeModel) {
       res.status(400).json({
         error: "AGY currently uses its provider-managed model and permission settings",
         code: "validation_failed",
@@ -331,6 +404,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     } catch (error) {
       res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
     }
+    invalidateSessionIndexSnapshots(context.userId);
     return;
   }
 
@@ -348,21 +422,23 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
   }
 
   const permissionModes = new Set(["default", "readonly", "workspace", "full"]);
-  if (!permissionModes.has(permission)) {
+  if (!permissionModes.has(runtimePermission)) {
     res.status(400).json({ error: "permission mode is invalid", code: "validation_failed" });
     return;
   }
 
   const params: Record<string, unknown> = {};
   if (workspaceCwd) params.cwd = workspaceCwd;
-  if (model) params.model = model;
-  if (permission === "readonly") {
+  if (runtimeModel) params.model = runtimeModel;
+  if (runtimeSystemPrompt) params.developerInstructions = runtimeSystemPrompt;
+  if (runtimeMode && runtimeMode !== "auto") params.collaborationMode = runtimeMode;
+  if (runtimePermission === "readonly") {
     params.approvalPolicy = "on-request";
     params.sandbox = "read-only";
-  } else if (permission === "workspace") {
+  } else if (runtimePermission === "workspace") {
     params.approvalPolicy = "on-request";
     params.sandbox = "workspace-write";
-  } else if (permission === "full") {
+  } else if (runtimePermission === "full") {
     params.approvalPolicy = "never";
     params.sandbox = "danger-full-access";
   }
@@ -391,10 +467,23 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     const session = {
       ...mapped,
       cwd: workspaceCwd ?? mapped.cwd,
-      model: model || mapped.model,
+      model: runtimeModel || mapped.model,
       provider: "codex" as const,
+      reasoningEffort: runtimeEffort || mapped.reasoningEffort,
+      profileId: requestedProfileId || null,
     };
     listCache.delete(`${context.userId}:${context.host.id}`);
+    if (runtimeProfile) {
+      rememberSessionRuntimeDefaults(context.userId, context.host.id, sessionId, {
+        provider,
+        model: runtimeProfile.sessionInput.model,
+        effort: runtimeProfile.sessionInput.effort,
+        permission: runtimeProfile.sessionInput.permission,
+        mode: runtimeProfile.sessionInput.mode,
+        systemPrompt: runtimeProfile.sessionInput.systemPrompt,
+      });
+    }
+    invalidateSessionIndexSnapshots(context.userId);
     res.status(201).json({ provider, sessionId, session });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -10,16 +11,26 @@ import {
 } from 'lucide-react';
 import type { Host, SessionSummary } from '../../lib/api';
 import { swarmLiveActiveCount } from '../../lib/agySwarmModel';
-import { formatRelative } from '../../lib/format';
+import {
+  formatAbsoluteTimestamp,
+  formatRelative,
+  normalizeTimestamp,
+} from '../../lib/format';
 import type { PaseoHostNode, PaseoWorkspaceNode } from '../../lib/projectGroups';
+import {
+  normalizeSessionOwnership,
+} from '../../lib/readonlySession';
 import { resolveSessionMark } from '../../lib/sessionStatus';
 import { IconButton, StatusDot } from '../ui';
+import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import {
   AgentProviderBadge,
   resolveAgentProvider,
   tagToneIndex,
 } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
+import { workspaceWarningKey } from '../../lib/workspaceWarningPrefs';
+import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
 
@@ -33,6 +44,7 @@ export interface PaseoHostTreeProps {
   collapsedHosts: ReadonlySet<string>;
   expandedUnmanaged: ReadonlySet<string>;
   expandedWorkspaces?: ReadonlySet<string>;
+  ignoredWorkspaceWarnings?: ReadonlySet<string>;
   onToggleHost: (hostId: string) => void;
   onToggleUnmanaged: (hostId: string) => void;
   onToggleWorkspace?: (workspaceKey: string) => void;
@@ -46,6 +58,7 @@ export interface PaseoHostTreeProps {
   onAddWorkspace: (host: Host) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onToggleWorkspaceWarning?: (node: PaseoWorkspaceNode, ignored: boolean) => void;
 }
 
 export function visibleWorkspaceSessions(
@@ -55,7 +68,11 @@ export function visibleWorkspaceSessions(
   return sessions
     .filter((entry) => (archivedView ? entry.archived === true : entry.archived !== true))
     .slice()
-    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+    .sort(
+      (left, right) =>
+        (normalizeTimestamp(right.updatedAt) ?? 0) -
+        (normalizeTimestamp(left.updatedAt) ?? 0),
+    );
 }
 
 export function providerBadgeOf(session: SessionSummary): { id: string; label: string } {
@@ -75,8 +92,16 @@ function WorkspaceBadges({
     (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, session.status),
     0,
   );
+  const delegationActiveCount = node.sessions.reduce(
+    (sum, session) => sum + Math.max(0, session.activeDelegationCount ?? 0),
+    0,
+  );
   const showCount =
-    runningCount === 0 && approvalCount === 0 && swarmActiveCount === 0 && sessionCount > 0;
+    runningCount === 0 &&
+    approvalCount === 0 &&
+    swarmActiveCount === 0 &&
+    delegationActiveCount === 0 &&
+    sessionCount > 0;
 
   return (
     <span className="paseo-workspace__badges">
@@ -87,6 +112,19 @@ function WorkspaceBadges({
           aria-label={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
         >
           {swarmActiveCount}
+        </span>
+      ) : null}
+      {delegationActiveCount > 0 ? (
+        <span
+          className="paseo-badge paseo-badge--delegation"
+          title={t('rail.workspace.activeDelegations', {
+            count: delegationActiveCount,
+          })}
+          aria-label={t('rail.workspace.activeDelegations', {
+            count: delegationActiveCount,
+          })}
+        >
+          {delegationActiveCount}
         </span>
       ) : null}
       {runningCount > 0 ? (
@@ -182,10 +220,16 @@ function WorkspaceSessionsList({
         const key = `${node.hostId}:${session.id}`;
         const isSelected =
           node.hostId === selectedHostId && session.id === selectedSessionId;
-        const mark = resolveSessionMark(session);
+        const normalized = normalizeSessionOwnership(session);
+        const externalActive =
+          normalized.externalBusy === true &&
+          normalized.liveOwner === 'external';
+        const mark = resolveSessionMark(normalized);
         const showStatusDot = mark === 'running' || mark === 'error';
         const markLabel =
-          mark === 'running'
+          externalActive
+            ? t('rail.session.externalRunning')
+            : mark === 'running'
             ? t('rail.session.inProgress')
             : t('rail.session.failed');
         const title = session.title || t('common.label.untitledSession');
@@ -215,6 +259,9 @@ function WorkspaceSessionsList({
             data-host-id={node.hostId}
             data-project-id={projectId}
             data-workspace-key={node.workspaceKey}
+            data-activity-at={normalizeTimestamp(session.updatedAt) ?? undefined}
+            data-live-owner={normalized.liveOwner ?? undefined}
+            data-external-busy={externalActive ? 'true' : 'false'}
             aria-current={isSelected ? 'true' : undefined}
             title={title}
             onClick={() => onSelectSession?.(node.hostId, session.id)}
@@ -271,7 +318,22 @@ function WorkspaceSessionsList({
                 aria-label={t('common.label.unread')}
               />
             ) : null}
-            <span className="paseo-session-row__time">
+            {externalActive ? (
+              <span
+                className="paseo-session-row__owner"
+                title={t('rail.session.externalRunning')}
+              >
+                {t('rail.session.externalShort')}
+              </span>
+            ) : null}
+            <SessionDelegationBadge
+              count={session.delegationCount}
+              activeCount={session.activeDelegationCount}
+            />
+            <span
+              className="paseo-session-row__time"
+              title={formatAbsoluteTimestamp(session.updatedAt)}
+            >
               {formatRelative(session.updatedAt)}
             </span>
           </button>
@@ -301,6 +363,7 @@ export function PaseoHostTree({
   collapsedHosts,
   expandedUnmanaged,
   expandedWorkspaces,
+  ignoredWorkspaceWarnings = new Set(),
   onToggleHost,
   onToggleUnmanaged,
   onToggleWorkspace,
@@ -310,6 +373,7 @@ export function PaseoHostTree({
   onAddWorkspace,
   onNewSessionForWorkspace,
   onManageWorkspace,
+  onToggleWorkspaceWarning,
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
@@ -332,6 +396,16 @@ export function PaseoHostTree({
     const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
     const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
     const projectId = ws.logicalProjectId ?? ws.workspaceId ?? ws.workspaceKey;
+    const warningKey = workspaceWarningKey(ws.hostId, ws.workspaceId);
+    const warningIgnored = Boolean(
+      warningKey && ignoredWorkspaceWarnings.has(warningKey),
+    );
+    const unverified =
+      !unmanaged &&
+      Boolean(ws.workspaceId) &&
+      (ws.verification === null ||
+        ws.verification === undefined ||
+        ws.verification.state !== 'verified');
 
     return (
       <div
@@ -389,6 +463,15 @@ export function PaseoHostTree({
                 </span>
               ) : null}
             </span>
+            {unverified && !warningIgnored ? (
+              <span
+                className="paseo-workspace__warning"
+                title={t('common.workspacePreview.unverified')}
+                aria-label={t('common.workspacePreview.unverified')}
+              >
+                <AlertTriangle size={11} aria-hidden="true" />
+              </span>
+            ) : null}
             <WorkspaceBadges node={ws} selected={selected} />
           </button>
           {unmanaged ? (
@@ -413,6 +496,19 @@ export function PaseoHostTree({
             />
           )}
         </div>
+
+        {expanded && unverified && ws.workspaceId ? (
+          <WorkspaceDirectoryPreview
+            workspaceId={ws.workspaceId}
+            hostId={ws.hostId}
+            cwd={ws.cwd ?? ''}
+            compact
+            warningIgnored={warningIgnored}
+            onToggleWarning={(ignored) =>
+              onToggleWorkspaceWarning?.(ws, ignored)
+            }
+          />
+        ) : null}
 
         {expanded ? (
           <WorkspaceSessionsList

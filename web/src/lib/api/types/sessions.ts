@@ -93,6 +93,8 @@ export interface SessionSummary {
   archivedByUnresolved?: boolean;
   /** Bounded count of delegation plans bound to this session, when indexed. */
   delegationCount?: number;
+  /** Delegations currently queued, dispatching, running, or cancel requested. */
+  activeDelegationCount?: number;
   internal?: boolean;
   conversationId?: string;
   originSource?: 'paseo' | null;
@@ -107,6 +109,16 @@ export interface SessionSummary {
   ephemeral?: boolean;
   promotedWorkspaceId?: string | null;
   promotedProjectId?: string | null;
+  sideChat?: {
+    id: string;
+    parentConversationId: string;
+    forkKind: 'native' | 'context';
+    storage: 'ephemeral' | 'persistent';
+    requestedStorage: 'ephemeral' | 'persistent';
+    storageDowngraded: boolean;
+    status: 'creating' | 'ready' | 'failed' | 'closed';
+    permission: 'readonly';
+  } | null;
 }
 
 export interface MediaRef {
@@ -208,6 +220,7 @@ export interface AgySendOptions {
 
 export interface NewSessionInput {
   provider: ProviderId;
+  profileId?: string | null;
   workspaceId?: string | null;
   cwd?: string | null;
   model?: string | null;

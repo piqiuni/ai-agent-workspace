@@ -19,4 +19,6 @@ export const auth = {
   'auth.boot.gatewayStartFailed': 'The local Gateway failed to start',
   'auth.boot.restartGateway': 'Restart Gateway',
   'auth.boot.retryConnection': 'Retry connection',
+  'auth.boot.startupFailed': 'The application shell could not finish starting.',
+  'auth.boot.reload': 'Reload',
 } as const;

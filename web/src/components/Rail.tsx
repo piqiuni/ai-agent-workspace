@@ -18,13 +18,13 @@ import type {
   User,
   Workspace,
 } from '../lib/api';
-import { desktopBridge } from '../lib/desktop';
 import {
   groupHostWorkspaces,
   searchGlobalSessions,
   type PaseoWorkspaceNode,
 } from '../lib/projectGroups';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
+import { formatRelative } from '../lib/format';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
   type ContextMenuCustomEventDetail,
@@ -38,39 +38,24 @@ import {
 import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
+import {
+  COLLAPSED_HOSTS_KEY,
+  EXPANDED_WORKSPACES_KEY,
+  loadCollapsedSet,
+  saveCollapsedSet,
+  toggled,
+} from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { EmptyState, IconButton, StatusDot } from './ui';
 import { useT } from '../i18n/store';
+import {
+  WORKSPACE_WARNING_PREFS_EVENT,
+  loadIgnoredWorkspaceWarnings,
+  setWorkspaceWarningIgnored,
+} from '../lib/workspaceWarningPrefs';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/32-paseo-nav.css');
-}
-
-const COLLAPSED_HOSTS_KEY = 'codex.rail.collapsedHosts';
-const EXPANDED_WORKSPACES_KEY = 'codex.rail.expandedWorkspaces';
-
-function loadCollapsedSet(key: string): Set<string> {
-  try {
-    const raw = desktopBridge.storage.getItem(key);
-    return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
-  } catch {
-    return new Set<string>();
-  }
-}
-
-function saveCollapsedSet(key: string, value: Set<string>): void {
-  try {
-    desktopBridge.storage.setItem(key, JSON.stringify([...value]));
-  } catch {
-    /* private mode */
-  }
-}
-
-function toggled(current: Set<string>, key: string): Set<string> {
-  const next = new Set(current);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  return next;
 }
 
 export interface RailProps {
@@ -95,6 +80,9 @@ export interface RailProps {
   runningStarts: Map<string, number | null>;
   approvalCounts?: ReadonlyMap<string, number>;
   indexWarning: SessionIndexWarningSummary | null;
+  sessionsSnapshotAt?: number | null;
+  sessionsStale?: boolean;
+  sessionsRefreshing?: boolean;
   drawer?: boolean;
   onSearch: (value: string) => void;
   onRetrySessions: () => void;
@@ -150,6 +138,9 @@ export function Rail({
   unread,
   approvalCounts,
   indexWarning,
+  sessionsSnapshotAt = null,
+  sessionsStale = false,
+  sessionsRefreshing = false,
   drawer = false,
   onSearch,
   onRetrySessions,
@@ -256,7 +247,18 @@ export function Rail({
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
     () => new Set<string>(),
   );
+  const [ignoredWorkspaceWarnings, setIgnoredWorkspaceWarnings] = useState<
+    Set<string>
+  >(() => loadIgnoredWorkspaceWarnings());
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () =>
+      setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
+    window.addEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
+    return () => window.removeEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
+  }, []);
 
   const lastAutoExpandedRef = useRef<string | null>(selectedWorkspaceKey);
   useEffect(() => {
@@ -426,7 +428,8 @@ export function Rail({
 
   const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
     if (node.workspaceKey === selectedWorkspaceKey) {
-      toggleWorkspace(node.workspaceKey);
+      ensureWorkspaceExpanded(node.workspaceKey);
+      onSelectWorkspace?.(node);
       return;
     }
     ensureWorkspaceExpanded(node.workspaceKey);
@@ -706,6 +709,7 @@ export function Rail({
             collapsedHosts={collapsedHosts}
             expandedUnmanaged={expandedUnmanaged}
             expandedWorkspaces={expandedWorkspaces}
+            ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
             onToggleHost={(hostId) => {
               const next = toggled(collapsedHosts, hostId);
               setCollapsedHosts(next);
@@ -721,6 +725,10 @@ export function Rail({
             onAddWorkspace={() => openImport()}
             onNewSessionForWorkspace={handleNewSessionForWorkspace}
             onManageWorkspace={onManageWorkspace}
+            onToggleWorkspaceWarning={(node, ignored) => {
+              setWorkspaceWarningIgnored(node.hostId, node.workspaceId, ignored);
+              setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
+            }}
           />
         )}
 
@@ -734,6 +742,18 @@ export function Rail({
             >
               {t('rail.empty.retry')}
             </button>
+          </div>
+        ) : null}
+        {(sessionsStale || sessionsRefreshing) && sessionsSnapshotAt ? (
+          <div
+            className="rail-cache-state"
+            data-rail-cache-state={sessionsStale ? 'stale' : 'refreshing'}
+          >
+            <span>
+              {sessionsStale
+                ? t('rail.cache.stale', { time: formatRelative(sessionsSnapshotAt) })
+                : t('rail.cache.refreshing')}
+            </span>
           </div>
         ) : null}
       </div>

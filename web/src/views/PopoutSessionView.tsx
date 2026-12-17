@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { AlertCircle, RefreshCw, X } from 'lucide-react';
 import {
   api,
   type ApprovalDecision,
@@ -12,6 +12,7 @@ import {
 import { resolveSessionStream, resolveEffectiveSessionProvider } from '../lib/sessionStream';
 import { TranscriptStore } from '../lib/transcriptStore';
 import { sessionInteractionMode } from '../lib/readonlySession';
+import { desktopBridge } from '../lib/desktop';
 import { AgentProviderBadge } from '../components/AgentProviderBadge';
 import { Composer } from '../components/Composer';
 import { Transcript } from '../components/Transcript';
@@ -43,11 +44,14 @@ export function PopoutSessionView({
   const [, setRunningStarts] = useState<Map<string, number | null>>(() => new Map());
   const [error, setError] = useState('');
   const [streamRetryKey, setStreamRetryKey] = useState(0);
+  const [hostRetryKey, setHostRetryKey] = useState(0);
+  const [hostMissing, setHostMissing] = useState(false);
 
   useEffect(() => {
     setActiveSessionId(sessionId);
     setSession(null);
     setError('');
+    setHostMissing(false);
   }, [hostId, sessionId]);
 
   useEffect(() => {
@@ -56,7 +60,15 @@ export function PopoutSessionView({
       .hosts()
       .then(({ hosts }) => {
         if (!active) return;
-        setHost(hosts.find((entry) => entry.id === hostId) ?? null);
+        const found = hosts.find((entry) => entry.id === hostId) ?? null;
+        setHost(found);
+        if (found) {
+          setHostMissing(false);
+          setError('');
+        } else {
+          setHostMissing(true);
+          setError(t('popout.error.hostNotFound', { hostId }));
+        }
       })
       .catch(() => {
         /* Host label is best-effort metadata; transcript still loads by hostId. */
@@ -64,7 +76,7 @@ export function PopoutSessionView({
     return () => {
       active = false;
     };
-  }, [hostId]);
+  }, [hostId, hostRetryKey, t]);
 
   const tabSessionsByHost = useMemo(() => {
     const map = new Map<string, SessionSummary[]>();
@@ -144,6 +156,9 @@ export function PopoutSessionView({
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const activeTurnId = structure.at(-1)?.id ?? null;
   const running = session?.status === 'running';
+  const closeWindow = () => {
+    void desktopBridge.window.close();
+  };
 
   return (
     <div className="popout-shell" data-testid="popout-session-view">
@@ -165,13 +180,47 @@ export function PopoutSessionView({
         </div>
       </header>
 
-      {error ? <div className="popout-shell__error">{error}</div> : null}
+      {error ? <div className="popout-shell__error" role="alert">{error}</div> : null}
 
       <main className="popout-shell__body">
-        {sessionOpen.phase !== 'ready' && structure.length === 0 ? (
+        {hostMissing && structure.length === 0 ? (
+          <div className="popout-shell__route-error">
+            <section className="workbench-start session-open-state" role="alert">
+              <p className="workbench-start__scope">
+                <AlertCircle size={13} aria-hidden="true" />
+                <span>{t('popout.error.hostNotFoundTitle')}</span>
+              </p>
+              <p className="workbench-start__detail">
+                {t('popout.error.hostNotFound', { hostId })}
+              </p>
+              <div className="session-open-state__actions">
+                <button
+                  type="button"
+                  className="button button--small button--accent"
+                  onClick={() => {
+                    setHostRetryKey((key) => key + 1);
+                    setStreamRetryKey((key) => key + 1);
+                  }}
+                >
+                  <RefreshCw size={12} aria-hidden="true" />
+                  {t('popout.error.retry')}
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  onClick={closeWindow}
+                >
+                  <X size={12} aria-hidden="true" />
+                  {t('popout.error.close')}
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : sessionOpen.phase !== 'ready' && structure.length === 0 ? (
           <SessionOpenNotice
             progress={sessionOpen}
             onRetry={() => setStreamRetryKey((key) => key + 1)}
+            onCancel={closeWindow}
           />
         ) : (
           <>

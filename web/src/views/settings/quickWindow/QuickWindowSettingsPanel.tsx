@@ -1,6 +1,12 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { AppWindow, Keyboard, RotateCcw, Sliders } from 'lucide-react';
+import {
+  AppWindow,
+  Keyboard,
+  RefreshCw,
+  RotateCcw,
+  Sliders,
+} from 'lucide-react';
 import {
   api,
   ApiError,
@@ -64,7 +70,57 @@ export function isValidGlobalHotkey(combo: string): boolean {
     .map((part) => part.trim())
     .filter(Boolean);
   if (parts.length < 2) return false;
-  return parts.some((part) => part === 'Ctrl' || part === 'Alt' || part === 'Shift');
+  const modifiers = new Set([
+    'ctrl',
+    'control',
+    'meta',
+    'super',
+    'cmd',
+    'command',
+    'win',
+    'alt',
+    'option',
+    'shift',
+  ]);
+  let modifierCount = 0;
+  let triggerCount = 0;
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (modifiers.has(lower)) {
+      modifierCount += 1;
+    } else {
+      triggerCount += 1;
+    }
+  }
+  return modifierCount > 0 && triggerCount === 1;
+}
+
+export type ShortcutStatusKind =
+  | 'registered'
+  | 'conflict'
+  | 'unavailable'
+  | 'disabled'
+  | 'unknown';
+
+export function shortcutStatusKind(
+  status: QuickComposeShortcutStatus | null,
+): ShortcutStatusKind {
+  if (!status) return 'unknown';
+  const state = status.status;
+  if (state === 'registered' || state === 'conflict' || state === 'unavailable' || state === 'disabled') {
+    return state;
+  }
+  if (status.registered) return 'registered';
+  if (status.error) return 'conflict';
+  return 'unknown';
+}
+
+export function selectHotkeyDraft(
+  settings: QuickWindowSettings,
+  combo: string,
+): QuickWindowSettings | null {
+  if (!isValidGlobalHotkey(combo)) return null;
+  return { ...settings, shortcut: combo, enabled: true };
 }
 
 export function QuickWindowSettingsPanel({
@@ -86,6 +142,9 @@ export function QuickWindowSettingsPanel({
   const [recording, setRecording] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [pendingShortcut, setPendingShortcut] = useState(false);
+  const [lastHotkeyError, setLastHotkeyError] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -103,6 +162,9 @@ export function QuickWindowSettingsPanel({
         setDraft(res.settings);
         if (nativeState?.shortcutStatus) {
           setShortcutStatus(nativeState.shortcutStatus);
+        }
+        if (nativeState?.lastHotkeyError) {
+          setLastHotkeyError(nativeState.lastHotkeyError);
         }
       })
       .catch((cause) => {
@@ -157,43 +219,129 @@ export function QuickWindowSettingsPanel({
     : '';
 
   const persistSettings = async (next: QuickWindowSettings, customNotice?: string) => {
+    if (next.enabled && !isValidGlobalHotkey(next.shortcut)) {
+      setError(t('settings.quickWindow.hotkeyInvalid'));
+      return;
+    }
     setSaving(true);
     setError('');
     setNotice('');
+    const previous = draft;
     try {
       const res = await api.updateQuickWindowSettings(next);
       setDraft(res.settings);
       if (desktopBridge.hasNativeShell) {
+        setCheckingStatus(true);
         const status = await quickWindowDesktop.updateShortcut(
           res.settings.shortcut,
           res.settings.enabled,
         );
-        if (status) setShortcutStatus(status);
-        await quickWindowDesktop.setPinned(res.settings.alwaysOnTop);
-        await quickWindowDesktop.setBehavior({
+        setCheckingStatus(false);
+        if (!status) {
+          setShortcutStatus({
+            shortcut: res.settings.shortcut,
+            registered: false,
+            status: 'unavailable',
+            error: t('settings.quickWindow.error.nativeTimeout'),
+          });
+          await api.updateQuickWindowSettings({
+            shortcut: previous.shortcut,
+            enabled: previous.enabled,
+          });
+          setDraft({
+            ...res.settings,
+            shortcut: next.shortcut,
+            enabled: next.enabled,
+          });
+          setPendingShortcut(true);
+          setError(t('settings.quickWindow.error.nativeTimeout'));
+          return;
+        }
+        setShortcutStatus(status);
+        if (status.registered) setLastHotkeyError('');
+        if (res.settings.enabled && !status.registered) {
+          await api.updateQuickWindowSettings({
+            shortcut: previous.shortcut,
+            enabled: previous.enabled,
+          });
+          setDraft({
+            ...res.settings,
+            shortcut: next.shortcut,
+            enabled: next.enabled,
+          });
+          setPendingShortcut(true);
+          setError(
+            shortcutStatusKind(status) === 'conflict'
+              ? t('settings.quickWindow.error.hotkeyConflict')
+              : t('settings.quickWindow.error.hotkeyUnavailable'),
+          );
+          void onRefreshGatewayStatus?.();
+          return;
+        }
+        const pinned = await quickWindowDesktop.setPinned(res.settings.alwaysOnTop);
+        const behavior = await quickWindowDesktop.setBehavior({
           hideOnBlurWhenUnpinned: res.settings.hideOnBlurWhenUnpinned,
           rememberBounds: res.settings.rememberBounds,
           startCompact: res.settings.startCompact,
         });
-        await onRefreshGatewayStatus?.();
+        if (pinned === null || !behavior) {
+          setError(t('settings.quickWindow.error.nativeBehavior'));
+        }
+        void onRefreshGatewayStatus?.();
       }
+      setPendingShortcut(false);
       setNotice(customNotice ?? t('settings.quickWindow.savedNotice'));
     } catch (cause) {
       setError(errMsg(cause, t('settings.quickWindow.error.save')));
     } finally {
       setSaving(false);
+      setCheckingStatus(false);
     }
   };
 
-  const applyHotkey = (combo: string) => {
-    if (!isValidGlobalHotkey(combo)) {
+  const selectHotkey = (combo: string) => {
+    const next = selectHotkeyDraft(draft, combo);
+    if (!next) {
       setError(t('settings.quickWindow.hotkeyInvalid'));
       return;
     }
-    const next = { ...draft, shortcut: combo, enabled: true };
     setDraft(next);
+    setPendingShortcut(true);
+    setError('');
+    setNotice(t('settings.quickWindow.hotkeyPendingNotice', { shortcut: combo }));
     setRecording(false);
-    void persistSettings(next);
+  };
+
+  const applySelectedHotkey = () => {
+    if (!draft.enabled) {
+      setError(t('settings.quickWindow.statusDisabled'));
+      return;
+    }
+    void persistSettings(draft);
+  };
+
+  const checkNativeStatus = async () => {
+    if (!desktopBridge.hasNativeShell) return;
+    setCheckingStatus(true);
+    setError('');
+    try {
+      const state = await quickWindowDesktop.getState();
+      if (!state) {
+        setError(t('settings.quickWindow.error.nativeTimeout'));
+        return;
+      }
+      setShortcutStatus(state.shortcutStatus);
+      setLastHotkeyError(state.lastHotkeyError ?? '');
+      if (state.lastHotkeyError) {
+        setError(
+          t('settings.quickWindow.error.summonFailed', {
+            error: state.lastHotkeyError,
+          }),
+        );
+      }
+    } finally {
+      setCheckingStatus(false);
+    }
   };
 
   const handleHotkeyKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -206,7 +354,7 @@ export function QuickWindowSettingsPanel({
     }
     const combo = comboFromKeyboardEvent(event);
     if (!combo) return;
-    applyHotkey(combo);
+    selectHotkey(combo);
   };
 
   const handleResetBounds = async () => {
@@ -215,10 +363,49 @@ export function QuickWindowSettingsPanel({
     const ok = await quickWindowDesktop.resetBounds();
     if (ok) {
       setNotice(t('settings.quickWindow.boundsResetNotice'));
+    } else {
+      setError(t('settings.quickWindow.error.nativeTimeout'));
     }
   };
 
   const enabledHosts = hosts.filter((host) => host.enabled !== false);
+  const statusKind = shortcutStatusKind(shortcutStatus);
+  const statusMatchesDraft =
+    shortcutStatus?.shortcut.trim().toLowerCase() === draft.shortcut.trim().toLowerCase();
+  const statusLabel = !draft.enabled
+    ? t('settings.quickWindow.statusDisabled')
+    : !desktopBridge.hasNativeShell
+      ? t('settings.quickWindow.statusBrowserOnly')
+      : pendingShortcut
+        ? t('settings.quickWindow.statusPending', { shortcut: draft.shortcut })
+        : statusKind === 'registered' && statusMatchesDraft
+          ? t('settings.quickWindow.statusRegistered', {
+              shortcut: shortcutStatus?.shortcut ?? draft.shortcut,
+            })
+          : statusKind === 'conflict'
+            ? t('settings.quickWindow.statusConflict', {
+                error: shortcutStatus?.error ?? '',
+              })
+            : statusKind === 'unavailable'
+              ? t('settings.quickWindow.statusUnavailable', {
+                  error: shortcutStatus?.error ?? '',
+                })
+              : statusKind === 'registered' && !statusMatchesDraft
+                ? t('settings.quickWindow.statusMismatch', {
+                    shortcut: shortcutStatus?.shortcut ?? '',
+                  })
+                : !shortcutStatus
+                  ? t('settings.quickWindow.statusUnknown')
+                  : t('settings.quickWindow.statusBrowserOnly');
+  const statusTone = !draft.enabled
+    ? 'muted'
+    : statusKind === 'registered' && statusMatchesDraft && !pendingShortcut
+      ? 'ok'
+      : statusKind === 'conflict' ||
+          statusKind === 'unavailable' ||
+          (desktopBridge.hasNativeShell && !shortcutStatus)
+        ? 'warn'
+        : 'muted';
 
   return (
     <div className="qw-settings-stack">
@@ -283,35 +470,88 @@ export function QuickWindowSettingsPanel({
               key={preset}
               type="button"
               className={`button button--small ${
-                draft.shortcut === preset ? 'button--accent' : 'button--ghost'
+                draft.shortcut === preset && !pendingShortcut
+                  ? 'button--accent'
+                  : draft.shortcut === preset
+                    ? 'button--accent qw-hotkey-preset--pending'
+                    : 'button--ghost'
               }`}
-              onClick={() => applyHotkey(preset)}
+              aria-pressed={draft.shortcut === preset}
+              onClick={() => selectHotkey(preset)}
             >
               {preset}
             </button>
           ))}
         </div>
 
+        <div className="qw-hotkey-actions">
+          <button
+            type="button"
+            className="button button--small button--accent"
+            data-qw-hotkey-apply="true"
+            disabled={
+              saving ||
+              checkingStatus ||
+              !desktopBridge.hasNativeShell ||
+              !draft.enabled
+            }
+            onClick={applySelectedHotkey}
+          >
+            {saving || checkingStatus ? (
+              <Spinner size={12} />
+            ) : (
+              <Keyboard size={12} aria-hidden="true" />
+            )}
+            <span>{t('settings.quickWindow.applyHotkey')}</span>
+          </button>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            disabled={!desktopBridge.hasNativeShell || checkingStatus}
+            onClick={() => void checkNativeStatus()}
+          >
+            {checkingStatus ? (
+              <Spinner size={12} />
+            ) : (
+              <RefreshCw size={12} aria-hidden="true" />
+            )}
+            <span>{t('settings.quickWindow.checkStatus')}</span>
+          </button>
+          {(statusKind === 'conflict' || statusKind === 'unavailable') && (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              onClick={() => selectHotkey('Ctrl+Shift+Space')}
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              <span>{t('settings.quickWindow.restoreDefaultHotkey')}</span>
+            </button>
+          )}
+        </div>
+
         <div
           className={`qw-hotkey-status ${
-            !draft.enabled
-              ? 'qw-hotkey-status--muted'
-              : shortcutStatus?.registered
-                ? 'qw-hotkey-status--ok'
-                : shortcutStatus?.error
-                  ? 'qw-hotkey-status--warn'
-                  : 'qw-hotkey-status--muted'
+            statusTone === 'ok'
+              ? 'qw-hotkey-status--ok'
+              : statusTone === 'warn'
+                ? 'qw-hotkey-status--warn'
+                : 'qw-hotkey-status--muted'
           }`}
           role="status"
+          data-qw-hotkey-status={statusKind}
         >
-          {!draft.enabled
-            ? t('settings.quickWindow.statusDisabled')
-            : shortcutStatus?.registered
-              ? t('settings.quickWindow.statusRegistered', { shortcut: shortcutStatus.shortcut })
-              : shortcutStatus?.error
-                ? t('settings.quickWindow.statusConflict', { error: shortcutStatus.error })
-                : t('settings.quickWindow.statusBrowserOnly')}
+          {statusLabel}
         </div>
+        {(statusKind === 'conflict' || statusKind === 'unavailable') && (
+          <p className="qw-hotkey-hint">
+            {t('settings.quickWindow.hotkeyConflictHint')}
+          </p>
+        )}
+        {lastHotkeyError ? (
+          <p className="qw-hotkey-hint qw-hotkey-hint--warn" role="alert">
+            {t('settings.quickWindow.error.summonFailed', { error: lastHotkeyError })}
+          </p>
+        ) : null}
       </section>
 
       <section

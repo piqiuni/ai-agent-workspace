@@ -463,3 +463,22 @@ recipients_digest = hex_lower(SHA-256(recipients_input))
 ### 合入顺序
 
 `11A` → `11B`（合入后在 `server/src/index.ts` 挂载 `/api/secret-bundles`）→ `11C`（与 `11A`/`11B` 文件完全正交，可并行合入），三路全部落盘后执行 Node ↔ Rust 跨语言端到端联调验收。
+
+### Runtime Profile extension (#354/#355)
+
+`syncable` additionally accepts two explicitly typed fields: `defaultMode`
+(`default | plan | accept-edits | auto`, mapped only where the target Provider
+descriptor supports it) and `systemPrompt` (non-empty, at most 8,000 visible
+characters; currently projected only into a Codex `developerInstructions`
+field). Both participate in the canonical digest because omission would let two
+semantically different Profiles share a digest. Unsupported Provider fields
+remain visible in the capability descriptor and fail closed on apply; they are
+never silently dropped.
+
+Native config writing is a separate, explicit Host operation. It reuses the
+Profile revision/digest for audit metadata but does not treat a Profile digest
+as a native file digest. Native adapters use fixed file names under the Host CLI
+home, a distinct `ai-agent-workspace/cli-native-config/v1\0` digest domain,
+1 MiB bounds, symlink rejection, atomic rename, at most five local backups and
+post-write re-read validation. No native config body or secret is stored in
+`profiles`, responses, logs or `device_audit`.

@@ -1,11 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { BootstrapFailureView } from './views/BootstrapFailureView';
 import './styles/theme.css';
 import './styles/components.css';
 import { configureDesktopRuntime } from './lib/desktop';
 import { initTheme } from './lib/prefs';
-import { initLocale } from './i18n/store';
+import { initLocale, tNow } from './i18n/store';
 import { attachBrowserPwaListeners, pwaUpdateController } from './lib/pwaUpdate';
 
 const root = document.getElementById('root');
@@ -19,12 +20,23 @@ initLocale();
 attachBrowserPwaListeners(pwaUpdateController);
 
 async function mount(container: HTMLElement): Promise<void> {
-  await configureDesktopRuntime();
-  createRoot(container).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
+  let startupError = '';
+  try {
+    await configureDesktopRuntime();
+  } catch (cause) {
+    startupError = cause instanceof Error ? cause.message : String(cause);
+    console.error('Desktop runtime failed to initialize', cause);
+  }
+  try {
+    createRoot(container).render(
+      <StrictMode>
+        {startupError ? <BootstrapFailureView detail={startupError} /> : <App />}
+      </StrictMode>,
+    );
+  } catch (cause) {
+    console.error('Application root failed to mount', cause);
+    container.textContent = tNow('auth.boot.startupFailed');
+  }
 }
 
 async function registerOfflineShell(): Promise<void> {

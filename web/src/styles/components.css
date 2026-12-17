@@ -37,6 +37,7 @@
 @import './components/29-visual-polish.css';
 @import './components/32-context-menu.css';
 @import './components/38-usage-analytics.css';
+@import './components/39-usage-relay.css';
 @import './components/39-mobile-sheet.css';
 @import './components/40-onboarding.css';
 @import './components/41-vault-backup.css';
@@ -73,6 +74,8 @@
 @import './components/72-m5-plan.css';
 @import './components/73-m5-plan-overlays.css';
 @import './components/74-chat-intake.css';
+@import './components/75-user-input.css';
+@import './components/75-media-lightbox.css';
 @import '../views/plan/milestones.css';
 @import '../views/plan/okr/okr.css';
 @import '../views/plan/workbench/workbench.css';
@@ -83,3 +86,4 @@
 @import './components/project-extensions.css';
 @import '../views/plan/agent/agent.css';
 @import "./components/project-automation.css";
+@import './components/75-workspace-preview.css';

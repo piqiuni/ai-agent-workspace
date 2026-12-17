@@ -13,6 +13,11 @@ pub(super) const MAX_COMPLETION_KEYS: usize = 64;
 const MAX_COMPLETION_HISTORY_KEYS: usize = 512;
 pub(super) const COMPLETION_TTL: Duration = Duration::from_secs(15 * 60);
 
+pub(super) struct FreshKeys {
+    pub count: u32,
+    pub keys: Vec<String>,
+}
+
 /// Key-based dedupe: a replacement approval or failure that keeps the aggregate
 /// count constant is still a newly entering identity and alerts.
 pub(super) struct MonitorMemory {
@@ -84,17 +89,27 @@ impl MonitorMemory {
     }
 
     pub(super) fn observe_approvals(&mut self, keys: Vec<String>) -> u32 {
+        self.observe_approvals_detailed(keys).count
+    }
+
+    pub(super) fn observe_approvals_detailed(&mut self, keys: Vec<String>) -> FreshKeys {
         let current: HashSet<String> = keys.into_iter().take(MAX_APPROVAL_KEYS).collect();
         self.approvals_current = current.clone();
         if self.approvals_seen.is_none() {
             self.approvals_seen = Some(current.clone());
             self.approval_order.extend(current.iter().cloned());
-            return 0;
+            return FreshKeys {
+                count: 0,
+                keys: Vec::new(),
+            };
         }
         let Some(seen) = self.approvals_seen.as_mut() else {
-            return 0;
+            return FreshKeys {
+                count: 0,
+                keys: Vec::new(),
+            };
         };
-        let mut fresh = 0;
+        let mut fresh = Vec::new();
         for key in current {
             if seen.contains(&key) {
                 continue;
@@ -105,21 +120,31 @@ impl MonitorMemory {
                 }
             }
             seen.insert(key.clone());
-            self.approval_order.push_back(key);
-            fresh += 1;
+            self.approval_order.push_back(key.clone());
+            fresh.push(key);
         }
-        fresh
+        self.fresh_keys(fresh)
     }
 
     pub(super) fn observe_failures(&mut self, keys: Vec<String>) -> u32 {
+        self.observe_failures_detailed(keys).count
+    }
+
+    pub(super) fn observe_failures_detailed(&mut self, keys: Vec<String>) -> FreshKeys {
         if self.failure_baseline.is_none() {
             self.failure_baseline = Some(keys.into_iter().take(MAX_FAILURE_KEYS).collect());
-            return 0;
+            return FreshKeys {
+                count: 0,
+                keys: Vec::new(),
+            };
         }
         let Some(baseline) = self.failure_baseline.as_ref() else {
-            return 0;
+            return FreshKeys {
+                count: 0,
+                keys: Vec::new(),
+            };
         };
-        let mut fresh = 0;
+        let mut fresh = Vec::new();
         for key in keys {
             if baseline.contains(&key) || self.failure_new.contains(&key) {
                 continue;
@@ -132,10 +157,10 @@ impl MonitorMemory {
                 }
             }
             self.failure_new.insert(key.clone());
-            self.failure_order.push_back(key);
-            fresh += 1;
+            self.failure_order.push_back(key.clone());
+            fresh.push(key);
         }
-        fresh
+        self.fresh_keys(fresh)
     }
 
     pub(super) fn observe_completions(&mut self, keys: Vec<String>) -> u32 {
@@ -143,15 +168,26 @@ impl MonitorMemory {
     }
 
     pub(super) fn observe_completions_at(&mut self, keys: Vec<String>, now: Instant) -> u32 {
+        self.observe_completions_detailed_at(keys, now).count
+    }
+
+    pub(super) fn observe_completions_detailed_at(
+        &mut self,
+        keys: Vec<String>,
+        now: Instant,
+    ) -> FreshKeys {
         self.prune_expired_completions(now);
         if self.completion_baseline.is_none() {
             self.completion_baseline = Some(HashSet::new());
             for key in keys.into_iter().take(MAX_COMPLETION_HISTORY_KEYS) {
                 self.remember_completion(key);
             }
-            return 0;
+            return FreshKeys {
+                count: 0,
+                keys: Vec::new(),
+            };
         }
-        let mut fresh = 0;
+        let mut fresh = Vec::new();
         for key in keys {
             if self.completion_known(&key) || self.completion_new.contains_key(&key) {
                 continue;
@@ -164,10 +200,17 @@ impl MonitorMemory {
             }
             self.completion_new
                 .insert(key.clone(), now + COMPLETION_TTL);
-            self.completion_new_order.push_back(key);
-            fresh += 1;
+            self.completion_new_order.push_back(key.clone());
+            fresh.push(key);
         }
-        fresh
+        self.fresh_keys(fresh)
+    }
+
+    fn fresh_keys(&self, keys: Vec<String>) -> FreshKeys {
+        FreshKeys {
+            count: keys.len() as u32,
+            keys,
+        }
     }
 
     fn completion_known(&self, key: &str) -> bool {

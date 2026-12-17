@@ -50,6 +50,7 @@ import { useConsoleDialogs } from './console/useConsoleDialogs';
 import { useConsoleHostActions } from './console/useConsoleHostActions';
 import { useClaudeWorkspace } from './console/useClaudeWorkspace';
 import { useAttentionBridge } from './console/useAttentionBridge';
+import { useNotificationTarget } from './console/useNotificationTarget';
 import { useConsoleFileActions } from './console/useConsoleFileActions';
 import { useConsoleFileOpener } from './console/useConsoleFileOpener';
 import { useConsoleSelection } from './console/useConsoleSelection';
@@ -73,15 +74,9 @@ import {
 } from './console/useRunningStartBackfill';
 import { useSessionStream } from './console/useSessionStream';
 import { useWorkbenchPanels } from './console/useWorkbenchPanels';
-import {
-  archiveToggleBlockedReason,
-  lastRunningTurnView,
-  messageOf,
-} from './console/sessionEvents';
+import { archiveToggleBlockedReason, lastRunningTurnView, messageOf } from './console/sessionEvents';
 import { useT } from '../i18n/store';
-
 export { archiveToggleBlockedReason };
-
 export function ConsoleView({
   user,
   onSignedOut,
@@ -144,14 +139,15 @@ export function ConsoleView({
   const {
     sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
     projectsByHost, logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded,
-    sessionsLoadError, indexWarnings, retrySessions,
+    sessionsLoadError, indexWarnings, sessionsSnapshotAt, sessionsStale,
+    sessionsRefreshing, retrySessions,
   } = useSessionIndex({
+    userId: user.id,
     hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter,
     onWorkspacesLoaded: setWorkspaces,
     onSessionsMerged: (mergedSessions) =>
       setRunningStarts((current) => mergeIndexedRunningStarts(current, mergedSessions)),
   });
-
   // Validity follows the union of the filtered index and every row this Host
   // has reported before. A search debounce or live-status refresh therefore
   // cannot turn the open tab into "missing" and swap the active session.
@@ -173,12 +169,10 @@ export function ConsoleView({
     patchSessionSummary,
     patchSessionSwarmSummary,
   } = useSessionIndexWriter({ setSessionsByHost });
-
   const allManagedWorkspaces = useMemo(
     () => [...logicalProjects.flatMap((project) => project.workspaces), ...workspaces],
     [logicalProjects, workspaces],
   );
-
   const [confirmedMissingRef, setConfirmedMissingRef] = useState<ReadonlySet<string>>(() => new Set());
   const workspaceTabs = useWorkspaceTabs({
     userId: user.id, hosts, sessions: tabSessionsByHost, workspaces: allManagedWorkspaces,
@@ -330,7 +324,6 @@ export function ConsoleView({
       .catch((cause: unknown) => setError(messageOf(cause, t('console.error.refreshProjects'))))
       .finally(() => retrySessions());
   };
-
   const openDraftProxyRef = useRef<(projectId?: string | null, seed?: { hostId?: string | null; projectId?: string | null; cwd?: string | null }) => void>(() => {});
   const paseo = usePaseoWorkspace({
     hosts: visibleHosts, sessionsByHost, tabSessionsByHost, projectsByHost,
@@ -411,6 +404,7 @@ export function ConsoleView({
     providerFilter, statusFilter, projectFilter, search, searchInputRef,
     selectedSessionId, selectedHostId, selectedWorkspaceKey: workspaceTabs.activeWorkspaceKey,
     unread, runningStarts, approvalCounts: paseo.approvalCounts, indexWarning,
+    sessionsSnapshotAt, sessionsStale, sessionsRefreshing,
     onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView,
     onHostFilter: setHostFilter, onProviderFilter: setProviderFilter,
     onStatusFilter: setStatusFilter, onProjectFilter: setProjectFilter,
@@ -463,6 +457,10 @@ export function ConsoleView({
   const openSwarmInspector = () => { setPanelMode('worker'); setArtifactOpen(true); };
   const openInbox = () => { setDrawerOpen(false); setInboxOpen(true); };
   const openSettings = () => { setDrawerOpen(false); setSettingsOpen(true); };
+  const notificationTarget = useNotificationTarget({
+    selectSession: (hostId, sessionId) => { draft.clearDraftSession(); ensureChatActivity(); selectSession(hostId, sessionId); },
+    openInbox, onError: setError,
+  });
   const toggleRail = () => {
     if (compactHeader || window.matchMedia('(max-width: 1023px)').matches) {
       setDrawerOpen((value) => !value);
@@ -546,18 +544,10 @@ export function ConsoleView({
       .sort((left, right) => (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0))
       .slice(0, 5);
   }, [visibleHosts, sessionsByHost]);
-  const handleForkCurrentSession = useCallback((_turnId?: string, options?: { contextOnly?: boolean }) => {
-    if (!selectedHostId || !session) return;
-    setForkDialog({
-      kind: 'create',
-      hostId: selectedHostId,
-      contextOnly: options?.contextOnly === true,
-      source: {
-        ...session, provider, hostId: selectedHostId,
-        nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
-      },
-    });
-  }, [provider, selectedAgyId, selectedHostId, selectedSessionId, session, setForkDialog]);
+  const handleForkCurrentSession = (_turnId?: string, options?: { contextOnly?: boolean }) =>
+    dialogs.openForkDialog({ source: session, provider, hostId: selectedHostId, nativeId: selectedAgyId ?? selectedSessionId, contextOnly: options?.contextOnly });
+  const handleOpenSideChat = () =>
+    dialogs.openSideChat({ source: session, provider, hostId: selectedHostId, nativeId: selectedAgyId ?? selectedSessionId });
   const consoleMainProps = {
     userId: user.id,
     activeTab, activeTabKind, currentService, services, onSwitchService: openServiceTab, hosts, visibleHosts,
@@ -584,6 +574,7 @@ export function ConsoleView({
     onChangeDraft: draft.setDraftSession, onDraftSessionCreated: draft.handleDraftCreated,
     onOpenHostTerminal: (host: Host) => { draft.clearDraftSession(); openHostTerminal(host); },
     onForkConversation: handleForkCurrentSession,
+    notificationTarget,
     onSessionRechecked: (hostId: string, refreshed: NonNullable<typeof session>) => {
       setSession((current) => (current?.id === refreshed.id ? { ...current, ...refreshed } : current));
       patchSessionSummary(hostId, refreshed.id, refreshed);
@@ -681,6 +672,7 @@ export function ConsoleView({
             forkId={selectedForkOrigin?.id ?? null} showActivity={showActivity}
             onForkDetails={(forkId) => setForkDialog({ kind: 'details', forkId })}
             onForkConversation={handleForkCurrentSession}
+            onSideChat={handleOpenSideChat}
             onOpenServices={() => setServicesOpen(true)}
             onToggleActivity={() => setShowActivity((current) => !current)}
           />
@@ -751,7 +743,7 @@ export function ConsoleView({
     setHostEnabled, retrySessions, markIndexedSessionRead,
     openAgent: workspaceTabs.openAgent,
     onTaskWorkspaceCreated: (tw: TaskWorkspace) => { taskWs.upsertLocal(tw); workspaceMode.selectTaskWorkspace(tw); },
-    onSignedOut,
+    onSignedOut, onOpenChatSource: openChatSource,
   };
 
   return (

@@ -1,18 +1,18 @@
 # 开发进度
 
-## 当前状态（2026-12-16）
+## 当前状态（2026-12-17）
 
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.70` 已进入发布候选，注册式安装/升级/卸载、托盘、Quick Compose、全新用户/VM、真实 TUI paste 与签名包仍待现场验收；这些验收不阻塞工程继续推进。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已进入发布候选，注册式安装/升级/卸载、托盘、Quick Compose、全新用户/VM、真实 TUI paste 与签名包仍待现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
 | M4 · 跨平台与加固 | In Progress | WP11（ProfileV1 实体、SecretBundle v1 端到端加密与前端显式管理/审计，Issue #12 / #54–#57）工程级完成；WP12 按 ADR 0026 保持 Node Hub，WP13 三平台发布 workflow、PWA 与签名降级流程已落地；剩余 macOS/Linux 安装态与签名实机验收。 |
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP8.9（Issue #21/#23/#24/#27）、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影、WP8.9.1/2/3 全部完成（M3 工程主线收口）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
-- 回归基线：自动发现 340 个测试文件，`npm test` 1811/1811；typecheck、build、`check:lines`、`check:i18n` 与 Rust 门禁（94 passed/1 ignored）通过。
-- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；仍有未签名包、注册式升级和真机桌面验收边界。
+- 回归基线：自动发现 366 个测试文件，`npm test` 1906 通过、0 断言失败、1 个浏览器套件在高负载下 120 秒取消（单独复跑 12.6 秒通过）；typecheck、build、`check:lines`、`check:i18n` 与 Rust 门禁（106 passed/1 ignored）通过。
+- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；`v0.1.71` 汇总 #351–#365 工程切片并进入发布候选，仍有未签名包、注册式升级和真机桌面验收边界。
 - 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP8.9/WP9 与 M3 工程主线已收口（Issue #21/#23/#24/#25/#26/#27 完成）。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
@@ -29,6 +29,140 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-17 `v0.1.71` 汇总发布候选（Refs #351–#365）：
+  - 统一 Side Chat 生命周期、会话内用户输入/elicitation、原生系统通知与安全点击路由、
+    CLI Runtime Profile 与受限原生配置、会话活动/用量/导航快照、工作区树与未验证预览。
+  - 增加中转额度监控、实时速率面板配置、存储保留策略与真实远端 HOME 路径解析；
+    扩展页提供可校验的 AI 插件创建提示词和受控查询/安装/启停接口。
+  - 工作台遥测与项目身份、Markdown 表格/正文图片全屏查看、审批收件箱与“收集为任务”
+    语义、弹出窗/快捷小窗热键状态机均已收口。
+  - 验证与安装包边界记录在 `docs/releases/0.1.71.md`；真实 CLI、SSH、Windows Toast、
+    安装版热键与低频视觉验收仍不把 CI/确定性夹具等同于真机验收。
+  - Windows MSI 隔离验收 14/14 gate 通过：payload 完整、exe 版本 `0.1.71`、
+    Gateway health `0.1.71`、5 个 UI 资产、浏览器加载、优雅退出、端口释放与临时目录清理；
+    两个安装包均未签名，未执行注册式安装、升级或替换运行中的 0.1.70。
+
+- 2026-12-17 Issue #351 统一 Side Chat 工程切片（Refs #351）：
+  - 新增 `ConversationSideChat` 持久关系与 `/api/conversations/:id/side`
+    生命周期；侧聊子会话从普通会话索引隐藏，只在母会话关系下展示。
+  - Codex 使用原生 `thread/fork` 的 `ephemeral`、`tui_side_chat`、
+    `developerInstructions` 与 `lastTurnId`；Claude 使用
+    `--resume --fork-session` 并从 `system/init` 捕获新 session ID；AGY
+    仅在 ACP 声明 `sessionCapabilities.fork` 时调用 `session/fork`。
+  - 侧聊强制只读；临时/持久存储、AGY 持久降级、关闭确认、持久重开和
+    父/子状态展示已接入会话操作菜单与 SplitStage。
+  - 新增 server 契约测试（Codex/Claude/AGY）和 UI 静态回归；真实 CLI
+    父子 stream、真实 AGY ACP、桌面窄屏与键盘焦点仍属外部验收。
+
+- 2026-12-17 Issue #352 统一 Agent 用户输入通道（Refs #352）：
+  - 新增版本化 `UserInputRequest` / `UserInputResponse` 投影，覆盖 Codex
+    `item/tool/requestUserInput` 与 MCP elicitation form；字段限定为确认、
+    单选、多选、文本和多字段表单，未知 schema、嵌套对象与外部 URL 明确
+    fail closed，不猜测、不打开 URL、不写日志。
+  - 新增 session 绑定的查询/提交路由；Hub 重新校验 pending request 的
+    `threadId`、选项 ID、文本/数字边界与过期状态，只写回原 transport，
+    重复提交返回 `404 stale`，Codex 无答案取消返回
+    `409 unsupported_cancel`。
+  - Transcript 末尾增加紧凑用户输入面板；审批收件箱中的 user-input 仍为
+    只读导航行。ACP permission 提供具名 options 时，审批卡会显示这些名
+    称，但仍映射现有 allow/deny 语义，不绕过审批 owner。
+  - 验证：新增 server contract tests 与 390px 双语浏览器交互测试，
+    `typecheck`、`check:lines`、`check:i18n` 通过；真实 Codex/MCP provider
+    turn-resume 仍待低频真机 smoke。
+
+- 2026-12-17 CLI Runtime Profile 与受限原生配置（Refs #354 / #355）：
+  - ProfileV1 新增显式 `defaultMode` 与可选 `systemPrompt`，仍沿用独立 UUID、
+    revision/digest 与 `409` 冲突裁决；Host binding 记录最近
+    `applied/failed/skipped` 与时间。
+  - 新增 `/api/profiles/:id/targets|apply|sync`：按目标 Host 重新检查
+    Provider/模型/capability，返回逐 Host 结果；应用只影响下一次新建或恢复
+    会话，不写原生配置文件。
+  - 新增 `/api/hosts/:id/cli-config/:provider` 与 preview/apply/backups/
+    rollback：Codex TOML、Claude/AGY JSONC 仅编辑白名单字段，保留注释与未知
+    字段；固定 CLI home 文件名、1 MiB 上限、拒绝 symlink、原子替换、最多五份
+    备份，并在写入后重新读取校验。
+  - New Session 增加 Runtime Profile 选择器；Profile 表单与卡片增加模式、
+    系统提示词、应用目标、最近结果和原生配置入口。
+  - 验证边界：本地/SSH fixture 覆盖编辑、冲突、备份与回滚；真实 Codex/
+    Claude/AGY 重启后读取、Tauri 原生确认与真实远端账号仍待低频验收。
+
+- 2026-12-17 Issue #362/#363 中转额度、速率面板与存储策略（Refs #362, #363）：
+  - 用量设置新增可配置 Sub2API 中转额度监控；密钥写入网关数据目录下的
+    所有者文件（0600、用户哈希路径），页面只显示遮罩后缀。URL 仅允许
+    `https://` 或 loopback HTTP，请求有 8 秒超时、256 KiB 上限与重定向拒绝；
+    `ok/no_key/timeout/http_error/tls_error/invalid_json/unsupported/stale`
+    均显式展示，失败不会伪装为零余额。
+  - 实时速率面板增加用户级位置、Host、指标与刷新节奏配置，顶栏胶囊与用量页
+    共用同一保存配置；空闲保持 standby，额度消耗速率在数据不足时明确不可用。
+  - 存储扫描改用远端账号实际 HOME 与多套 AGY/Claude 布局，输出
+    `observed/not_found/permission_denied`，不再把缺失目录显示成成功 `0 B`。
+  - 新增 Codex/Claude 历史保留策略：扫描 → dry-run 预览 → 二次确认 → 归档到
+    Gateway 数据目录 → 重新扫描。运行中或 15 分钟内修改的会话会保留，AGY
+    原生压缩明确为 `unsupported`。
+  - 验证：新增服务端/前端契约测试通过；全量 `npm test` 1851/1852，唯一失败
+    `pm-automation-http` 为 ECONNRESET，单独重跑通过；`typecheck`、
+    `check:lines`、`check:i18n`、`build` 通过。真实中转密钥与 zgca 远端扫描
+    仍属外部验收。
+
+- 2026-12-17 Issue #359 工作区树、未验证预览与重连状态（Refs #359）：
+  - 展开状态按 `hostId::normalizedCwd` 隔离；自动展开仅响应选中项变化，
+    手动收起不再被 rail reveal 立即弹回。
+  - 新增 `GET /api/workspaces/:id/preview` 只读目录预览：不接收任意路径，
+    最多 80 个顶层条目，只返回元数据，明确 `pathAuthority: preview_only`
+    与 `writeAuthority: none`，不升级 PathMapping，也不开放会话/终端/写入。
+  - 未验证工作区可展开查看目录摘要；警告可按 Host + Workspace 持久隐藏并
+    恢复，所有写入口保持 disabled。
+  - 会话 SSE 改为最多 4 次自动重试，展示失败原因、次数、手动重试与取消；
+    成功后清除旧重试文案，observer/speed 流的生命周期重连保持不变。
+  - 验证：新增 preview/state-tree/warning-prefs/finite-SSE 回归；定向
+    26/26，全量 1849/1850（唯一失败为无关的 `pm-automation-http`
+    `ECONNRESET`，单跑通过）；`typecheck`、`build`、`check:lines`、
+    `check:i18n` 通过。真实 zgca SSH 断线与桌面窄屏视觉仍需低频现场验收。
+
+- 2026-12-17 收集与审批收件箱语义（Refs #365）：
+  - “收集任务”改为“收集为任务”，展示目标项目、保存位置与来源；保存后提供
+    打开任务、查看来源与完成出口，不再直接关闭或暗示自动执行。
+  - 审批收件箱说明其“待处理请求与注意力”边界，并新增待审批、运行/完成、失败、
+    委派结果筛选；空态、读取失败和离线 Host 明确区分未知与空结果。
+  - 验证：聊天收集浏览器回归覆盖中英文、390/1440、保存后任务/来源出口、
+    草稿隔离与快速 Tab 循环；类型、行数与 i18n 门禁通过。
+
+- 2026-12-17 插件 AI 创建提示词与 Agent 控制接口（Refs #364）：
+  - 扩展页新增一键复制 AI 插件创建提示词；提示词由服务端 schema 常量生成，
+    包含 v1/v2/v3 兼容边界、能力/权限矩阵、示例 manifest、校验命令与生命周期。
+    样例通过官方 schema 校验与 `validate-plugin` CLI 兼容校验。
+  - 新增 `sovrel-plugin-control-v1` 查询、安装预览、摘要绑定安装与按用户启停
+    接口；安装预览不写盘，安装要求 `expectedDigest + confirmed: true`，不重放
+    未知写入；项目授权继续由 ADR 0031 grant 路由独占。
+  - 验证：定向 server 控制接口 3/3、提示词复制浏览器回归与 390/1440 截图、
+    类型/行数/i18n 门禁通过；真实外部 Agent 创建与真实 SSH Host 验收仍未执行。
+
+- 2026-12-17 Issue #358 独立会话窗与快捷小窗热键状态机（Refs #358）：
+  - Popout 路由区分缺失/非法 Host 与会话标识；主入口初始化、懒加载与
+    Transcript 渲染异常不再留下空白窗口，改为带重新加载/关闭入口的错误面。
+    Host 已删除或停用时显示明确空态，会话打开仍沿用有界重试/超时状态。
+  - 快捷小窗推荐预设与录制现在先更新草稿并标记“待应用”，显式应用后才
+    注册；原生 IPC 统一 3 秒上限，热键返回
+    `registered/conflict/unavailable/disabled` 稳定状态，冲突保留旧绑定并
+    提供恢复默认入口。
+  - 记录最近一次后台唤出失败并在诊断/设置中显示；成功唤出后清除。窗口
+    配置新增原子文件读写与持久化回归测试。
+  - 验证边界：自动化路由、SSR、热键状态与 Rust 配置测试不等于安装版桌面
+    验收；真实 `Ctrl+Shift+Space` 唤出、右键独立窗口与重启后保留设置仍待
+    Windows 安装态复核。
+
+- 2026-12-16 Issue #353 原生系统通知与安全点击路由（Refs #353）：
+  - 桌面端接入固定版本 `tauri-plugin-notification`，在现有 30 秒 attention
+    去重之后增加 opt-in 审批/失败/完成 Toast；设置独立于托盘提醒，并在
+    Rust 应用配置目录持久化，支持测试通知与能力/最近投递错误展示。
+  - Toast 只携带固定 schema 的 `hostId/sessionId/requestId|turnId` 导航意图；
+    点击后重新读取 Host/待处理请求/会话，失效目标回退审批收件箱，不直接
+    审批、重试、发送或执行任何 Provider 写操作。
+  - 浏览器/PWA 在页面存活时使用 `Notification` API，并按相同的身份键更新
+    应用内徽标；拒绝权限或不支持时稳定降级，不实现后台 Push。
+  - 新增 Rust delivery/identity 单测与 Web 设置、目标校验、点击路由测试；
+    真实 Windows 安装版 Toast/焦点/权限与窄屏截图仍待低频真机验收。
 
 - 2026-12-16 Issue #349 第二轮工作台与会话体验收口（Refs #349）：
   - 空白新对话在 Composer 内直接选择 Provider、模型、推理级别、权限和 AGY

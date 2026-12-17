@@ -343,7 +343,7 @@ export function useSessionStream({
     setStreamPhase('connecting');
 
     const streamCallbacks: StreamCallbacks = {
-      onPhase: (phase, attempt) => {
+      onPhase: (phase, attempt, detail) => {
         if (!active) return;
         setStreamPhase(phase);
         setStreamAttempt(attempt);
@@ -353,7 +353,18 @@ export function useSessionStream({
           );
         } else if (!openSettled && phase === 'retrying') {
           setSessionOpen((current) =>
-            advanceSessionOpen(current, 'retrying', { attempt }),
+            advanceSessionOpen(current, 'retrying', {
+              attempt,
+              detail: detail ?? '',
+            }),
+          );
+        } else if (!openSettled && phase === 'failed') {
+          setSessionLoading(false);
+          setSessionOpen((current) =>
+            advanceSessionOpen(current, 'failed', {
+              attempt,
+              detail: detail ?? t('console.error.stream'),
+            }),
           );
         }
         if (phase === 'retrying' && !agyId) setApprovals([]);
@@ -476,6 +487,42 @@ export function useSessionStream({
                   key,
                   normalizeTimestamp(turn.startedAt),
                 ),
+            );
+          }
+          if (indexedBaseline && turnStatus) {
+            const activityAt =
+              normalizeTimestamp(turn?.completedAt) ??
+              normalizeTimestamp(turn?.startedAt) ??
+              Date.now();
+            const running = isRunningStatus(turnStatus);
+            const waiting = /wait|approval|pending/i.test(turnStatus);
+            const failed = /error|fail/i.test(turnStatus);
+            const status = running
+              ? waiting
+                ? 'waiting'
+                : 'running'
+              : failed
+                ? 'error'
+                : 'idle';
+            const updatedAt = Math.max(
+              normalizeTimestamp(indexedBaseline.updatedAt) ?? 0,
+              activityAt,
+            );
+            patchSessionSummary(hostId, sessionId, {
+              ...indexedBaseline,
+              status,
+              updatedAt,
+              lastTurnStatus: turnStatus,
+            });
+            setSession((current) =>
+              current?.id === sessionId
+                ? {
+                    ...current,
+                    status,
+                    updatedAt,
+                    lastTurnStatus: turnStatus,
+                  }
+                : current,
             );
           }
           return;

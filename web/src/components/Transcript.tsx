@@ -19,6 +19,7 @@ import type {
 } from '../lib/api';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow } from './TranscriptItem';
+import { UserInputRequestPanel } from './UserInputRequestPanel';
 import { TurnSection } from './transcript/TurnSection';
 import { UnifiedHandoffSegments } from './UnifiedHandoffSegments';
 import {
@@ -63,6 +64,7 @@ export interface TranscriptProps {
   store: TranscriptStore;
   approvals: ApprovalEvent[];
   approvalBusyId: string | null;
+  focusApprovalId?: string | null;
   onApprovalDecision: (approval: ApprovalEvent, decision: ApprovalDecision) => void;
   showActivity: boolean;
   onOpenFile?: (path: string) => void;
@@ -84,6 +86,7 @@ export const Transcript = memo(function Transcript({
   store,
   approvals,
   approvalBusyId,
+  focusApprovalId = null,
   onApprovalDecision,
   showActivity,
   onOpenFile,
@@ -535,9 +538,11 @@ export const Transcript = memo(function Transcript({
               key={approval.approvalId}
               approval={approval}
               busy={approvalBusyId === approval.approvalId}
+              focused={approval.approvalId === focusApprovalId}
               onDecision={(decision) => onApprovalDecision(approval, decision)}
             />
           ))}
+          <UserInputRequestPanel hostId={hostId} sessionId={sessionId} />
           <OptimisticSendSection
             hostId={hostId}
             sessionId={sessionId}

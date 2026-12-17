@@ -58,6 +58,24 @@ export function formatClock(timestamp: number | null | undefined): string {
   return date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
+/** Full local date-time for hover titles and audit evidence. */
+export function formatAbsoluteTimestamp(
+  timestamp: number | null | undefined,
+): string {
+  const normalized = normalizeTimestamp(timestamp);
+  if (normalized === null) return '';
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(getLocale(), {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
 /** Human label for a telemetry cache window. Empty when the host never sampled. */
 export function formatTelemetryExpiry(
   expiresAt: number | null | undefined,
