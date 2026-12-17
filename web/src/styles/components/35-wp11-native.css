@@ -1,3 +1,64 @@
+.runtime-profiles {
+  container: profiles / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.runtime-profiles .canvas-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.runtime-profiles .canvas-row__main { flex: none; }
+.runtime-profiles .canvas-row__actions {
+  margin-left: 0;
+  border-top: 1px solid var(--line-subtle);
+  padding-top: 10px;
+  flex-wrap: wrap;
+}
+
+.runtime-profiles :is(.canvas-row__actions, .wp11-bind-control) select {
+  min-width: 0;
+  max-width: min(100%, 270px);
+  min-height: 32px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  text-overflow: ellipsis;
+}
+
+.runtime-profiles .wp11-tier-box {
+  background: none;
+  padding: 12px 0 0;
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.runtime-profiles :is(.wp11-field__label, .wp11-tier-box__head, .wp11-confirm) { font-size: var(--fs-xs); }
+.runtime-profiles .wp11-field :is(input, select, textarea) { min-height: 34px; font-size: var(--fs-sm); }
+.runtime-profiles .wp11-field textarea { min-height: 72px; }
+.runtime-profiles .wp11-form-grid { gap: 12px; }
+.runtime-profiles .wp11-diff-table { table-layout: fixed; }
+.runtime-profiles :is(.canvas-code, .canvas-chip, .wp11-bind-control) { max-width: 100%; white-space: normal; height: auto; }
+.runtime-profiles :is(.wp11-bindings, .wp11-kv) .canvas-chip {
+  flex-wrap: wrap;
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  gap: 6px;
+}
+
+@container profiles (max-width: 560px) {
+  .runtime-profiles .wp11-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .runtime-profiles .canvas-row__actions select { flex-basis: 100%; max-width: 100%; }
+  .runtime-profiles :is(.canvas-card__title-group, .canvas-card__head) { flex-wrap: wrap; }
+  .runtime-profiles .wp11-form { padding-inline: 8px; }
+}
+
 .wp11-native {
   display: flex;
   flex-direction: column;

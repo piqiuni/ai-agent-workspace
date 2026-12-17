@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AreaChart, BarChart3 } from 'lucide-react';
 import type { UsageDailyPoint, UsageTimeZone } from '../../lib/api';
 import { useT } from '../../i18n/store';
+import { chartColumns, useChartSize } from './usageChartLayout';
 import {
   formatTokensCompact,
   formatTokensFull,
@@ -27,14 +28,9 @@ interface SeriesEntry {
 }
 
 const MAX_NAMED_SERIES = 11;
-const SVG_W = 1120;
-const SVG_H = 300;
-const PAD_L = 60;
-const PAD_R = 18;
+const PAD_R = 22;
 const PAD_T = 18;
 const PAD_B = 30;
-const PLOT_W = SVG_W - PAD_L - PAD_R;
-const PLOT_H = SVG_H - PAD_T - PAD_B;
 
 function shortDayLabel(day: string): string {
   return day.length >= 10 ? day.slice(5) : day;
@@ -101,15 +97,15 @@ export function UsageStackedChart({
     const hasOther = ranked.length > MAX_NAMED_SERIES;
     const otherLabel = t('usage.chart.otherModels');
 
-    const built: SeriesEntry[] = topNames.map((name, idx) => ({
+    const built: SeriesEntry[] = topNames.map((name) => ({
       model: name,
-      colorIdx: name === 'all' ? 0 : (modelSeriesIndex(name) + idx) % 12 === idx ? modelSeriesIndex(name) : modelSeriesIndex(name),
+      colorIdx: name === 'all' ? 0 : modelSeriesIndex(name),
       total: modelTotals.get(name) ?? 0,
       values: perDayMaps.map((m) => m.get(name) ?? 0),
     }));
 
     // Ensure distinct palette indices across visible series when possible
-    const usedColors = new Set<number>();
+    const usedColors = new Set<number>(hasOther ? [11] : []);
     for (const item of built) {
       let c = item.colorIdx;
       let tries = 0;
@@ -159,10 +155,11 @@ export function UsageStackedChart({
 
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
   const count = daily.length;
-  const stepX = count > 0 ? PLOT_W / count : PLOT_W;
-  const barFillRatio = count <= 7 ? 0.72 : count <= 14 ? 0.7 : 0.68;
-  const barW =
-    count > 0 ? Math.max(12, Math.min(180, stepX * barFillRatio)) : 32;
+  const { plotRef, width: SVG_W, height: SVG_H } = useChartSize(count > 0);
+  const PAD_L = Math.max(52, ...yTicks.map((tick) => 12 + 7.5 * formatVal(maxTotal * tick).length));
+  const PLOT_W = Math.max(1, SVG_W - PAD_L - PAD_R);
+  const PLOT_H = Math.max(1, SVG_H - PAD_T - PAD_B);
+  const { stepX, barFillRatio, barW, ticks } = chartColumns(count, PLOT_W);
   const areaX = (idx: number): number =>
     count <= 1
       ? PAD_L + PLOT_W / 2
@@ -196,7 +193,7 @@ export function UsageStackedChart({
               .join(' L ')} Z`;
       return { model: s.model, colorIdx: s.colorIdx, areaD, lineStr, topPts };
     });
-  }, [chartMode, count, maxTotal, series]);
+  }, [chartMode, count, maxTotal, series, PLOT_W, PLOT_H, PAD_L]);
 
   const hoveredDay = hoveredIdx !== null ? days[hoveredIdx] ?? null : null;
   const hoveredBreakdown =
@@ -292,6 +289,7 @@ export function UsageStackedChart({
           onMouseLeave={() => setHoveredIdx(null)}
         >
           <svg
+            ref={plotRef}
             className="usage-stacked-svg"
             viewBox={`0 0 ${SVG_W} ${SVG_H}`}
             role="img"
@@ -426,12 +424,7 @@ export function UsageStackedChart({
               )}
 
             {days.map((day, idx) => {
-              const showTick =
-                count <= 7 ||
-                idx === 0 ||
-                idx === count - 1 ||
-                idx % Math.ceil(count / 6) === 0;
-              if (!showTick) return null;
+              if (!ticks.has(idx)) return null;
               const tx =
                 chartMode === 'area'
                   ? areaX(idx)
