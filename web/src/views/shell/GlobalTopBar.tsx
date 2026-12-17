@@ -45,28 +45,8 @@ export function GlobalTopBar({
     >
       <div className="global-top-bar__left" data-tauri-drag-region="">
         <span className="global-top-bar__brand" data-tauri-drag-region="">
-          <span className="global-top-bar__mark" aria-hidden="true">
-            <svg viewBox="0 0 18 18" width="14" height="14" focusable="false">
-              <rect
-                x="2"
-                y="2"
-                width="14"
-                height="14"
-                rx="4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-              <path
-                d="M6.2 11.4L9 5.6l2.8 5.8M7.2 9.8h3.6"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
+          <img className="global-top-bar__mark" src="/icons/icon-192.png" alt=""
+            width="23" height="23" draggable={false} />
           <span className="global-top-bar__wordmark" data-tauri-drag-region="">
             {t('common.label.footerHint')}
           </span>
@@ -112,7 +92,7 @@ export function GlobalTopBar({
           onClick={onOpenCommandPalette}
           disabled={!onOpenCommandPalette}
         >
-          <Search size={13} aria-hidden="true" className="global-top-bar__command-icon" />
+          <Search size={15} aria-hidden="true" className="global-top-bar__command-icon" />
           <span className="global-top-bar__command-label">
             {t('common.label.commandSearch')}
           </span>

@@ -371,6 +371,39 @@ test('ActivityShell keeps sessions mounted while hidden and adapts between 48px 
       true,
       '390px ActivityShell must not overflow horizontally',
     );
+    const crowded = renderToStaticMarkup(createElement(ActivityShell, {
+      activities: BUILT_IN_ACTIVITIES,
+      activeActivity: 'nodes',
+      onSelectActivity: () => {},
+      attentionCount: 112,
+      inboxLabel: 'Inbox',
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+      sessionsSurface: null,
+      canvasTitle: 'Nodes & Remote',
+      speedSlot: createElement('div', { className: 'agent-speed-root' },
+        createElement('button', { className: 'agent-speed-pill' },
+          createElement('span', { className: 'agent-speed-pill__dot' }),
+          createElement('span', { className: 'agent-speed-pill__text' }, '12 active · 12345.6 tok/s'))),
+      windowControls: createElement('div', { className: 'window-controls' },
+        [1, 2, 3].map((key) => createElement('button', { key, className: 'window-controls__button' }))),
+    }));
+    await page.setContent(`<style>${fullStyles}</style>${crowded}`);
+    for (const width of [1440, 1024, 820, 768, 640, 390, 320]) {
+      await page.setViewportSize({ width, height: 360 });
+      const result = await page.evaluate(() => {
+        const [command, speed, controls, footer, nav] = [
+          '.global-top-bar__command', '.agent-speed-pill', '.window-controls',
+          '.activity-bar__footer', '.activity-bar__nav',
+        ].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+        return {
+          clear: command.right <= speed.left && speed.right <= controls.left && controls.right <= innerWidth,
+          footer: footer.bottom <= innerHeight,
+          nav: nav.bottom <= footer.top,
+        };
+      });
+      assert.deepEqual(result, { clear: true, footer: true, nav: true }, `toolbar geometry at ${width}`);
+    }
   } finally {
     await browser.close();
   }

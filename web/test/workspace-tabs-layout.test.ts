@@ -196,12 +196,30 @@ test('workspace header, tab strip, optional split slot, and history menu hold th
       'the combined desktop header fits at 1440px',
     );
     await page.setViewportSize({ width: 1024, height: 900 });
+    for (const width of [1440, 1024, 680]) {
+      await page.setViewportSize({ width: Math.max(1024, width), height: 900 });
+      await page.locator('.workbench').evaluate((el, size) => {
+        (el as HTMLElement).style.width = `${size}px`;
+      }, width);
+      const hits = await page.locator('.workspace-tabs__actions button').evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const rect = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }),
+      );
+      assert.deepEqual(hits, [true, true, true], `history, new and terminal reachable at ${width}`);
+    }
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
       'the combined desktop header fits at 1024px',
     );
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setContent(`<style>${styles}</style>${renderTabs(false, { embedded: true, openHistory: true })}`);
+    assert.ok(await page.locator('.workspace-history__row').first().evaluate((row) => {
+      const rect = row.getBoundingClientRect();
+      return row.contains(document.elementFromPoint(rect.x + 20, rect.y + rect.height / 2));
+    }), 'embedded history remains interactive outside the 40px header');
     await page.setContent(`<style>${styles}</style>${markup}`);
 
     const strip = await page.locator('.workspace-tabs__scroll').evaluate((el) => {

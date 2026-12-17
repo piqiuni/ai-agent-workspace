@@ -158,6 +158,19 @@ export function ActivityBar({
   onSelectRef.current = onSelectActivity;
 
   useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    const revealActive = () => {
+      const item = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!item || nav.scrollHeight <= nav.clientHeight) return;
+      item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    const observer = new ResizeObserver(revealActive);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [activeActivity, activities]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return;

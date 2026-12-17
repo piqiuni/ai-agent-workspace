@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Bot,
@@ -69,6 +69,25 @@ export function WorkspaceHeader({
   contextLabel,
 }: WorkspaceHeaderProps) {
   const { t } = useT();
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const switchId = useId();
+  const switchRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!switchOpen) return;
+    const dismiss = (event: Event) => {
+      if (!switchRef.current?.contains(event.target as Node)) setSwitchOpen(false);
+    };
+    const close = () => setSwitchOpen(false);
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('focusin', dismiss);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('focusin', dismiss);
+      window.removeEventListener('resize', close);
+    };
+  }, [switchOpen]);
   const choices: Array<[InspectorMode, LucideIcon, string]> = [
     ['changes', PanelRight, t('workspace.inspector.changes')],
     ['git', GitBranch, t('workspace.inspector.git')],
@@ -115,7 +134,27 @@ export function WorkspaceHeader({
       ) : null}
       <div className="workspace-header__actions" data-tauri-drag-region="false">
         {sessionActions}
+        <div className="workspace-inspector" ref={switchRef} onKeyDown={(event) => {
+          if (switchOpen && event.key === 'Escape') {
+            event.stopPropagation();
+            setSwitchOpen(false);
+            triggerRef.current?.focus();
+          }
+        }}>
+        <button
+          ref={triggerRef}
+          className="icon-button workspace-inspector__toggle"
+          type="button"
+          aria-label={t('common.label.inspectorView')}
+          title={t('common.label.inspectorView')}
+          aria-expanded={switchOpen}
+          aria-controls={switchId}
+          onClick={() => setSwitchOpen((open) => !open)}
+        >
+          <PanelRight size={17} aria-hidden="true" />
+        </button>
         <div
+          id={switchId}
           className="inspector-switch"
           role="group"
           aria-label={t('common.label.inspectorView')}
@@ -137,12 +176,20 @@ export function WorkspaceHeader({
                 aria-pressed={active}
                 title={t('workspace.inspector.show', { name: label })}
                 disabled={!available}
-                onClick={() => onInspector(mode)}
+                onClick={() => {
+                  if (switchOpen) {
+                    setSwitchOpen(false);
+                    triggerRef.current?.focus();
+                  }
+                  onInspector(mode);
+                }}
               >
-                <Glyph size={14} aria-hidden="true" />
+                <Glyph size={16} aria-hidden="true" />
+                <span className="inspector-switch__label">{label}</span>
               </button>
             );
           })}
+        </div>
         </div>
       </div>
     </header>

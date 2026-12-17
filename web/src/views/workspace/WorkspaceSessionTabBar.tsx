@@ -30,6 +30,7 @@ import {
   resolveAgentProvider,
 } from '../../components/AgentProviderBadge';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
+import { useRevealWorkspaceTab } from '../../components/useRevealWorkspaceTab';
 import { buildWorkspaceTabBarContextMenu } from './workspaceTabMenu';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
 import { IconButton } from '../../components/ui';
@@ -158,6 +159,7 @@ export function WorkspaceSessionTabBar({
   const [pickerQuery, setPickerQuery] = useState('');
 
   const navRef = useRef<HTMLElement | null>(null);
+  useRevealWorkspaceTab(navRef, activeId, compact, items.length);
   const compactTriggerRef = useRef<HTMLButtonElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const pickerTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -239,7 +241,7 @@ export function WorkspaceSessionTabBar({
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest('.ws-mode-tabs--compact')) setCompactMenuOpen(false);
+      if (!target?.closest('.workspace-tabs__trigger, .workspace-tab-menu')) setCompactMenuOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('pointerdown', onPointerDown);
@@ -474,7 +476,9 @@ export function WorkspaceSessionTabBar({
           aria-controls="ws-mode-tab-menu"
           onClick={() => setCompactMenuOpen((open) => !open)}
         >
-          {active ? (
+          {active?.kind === 'agent' && active.session ? (
+            <AgentProviderBadge session={active.session} compact />
+          ) : active ? (
             <KindGlyph kind={active.kind} />
           ) : (
             <MessageSquare size={13} aria-hidden="true" />
@@ -482,6 +486,10 @@ export function WorkspaceSessionTabBar({
           <span className="workspace-tabs__trigger-title">
             {active?.title ?? t('workspace.mode.emptyTabs')}
           </span>
+          {active && (
+            <span role="img" aria-label={statusLabel(active, t)} title={statusLabel(active, t)}
+              className={`workspace-tab__dot workspace-tab__dot--${active.approval ? 'approval' : active.running ? 'running' : active.dormant ? 'dormant' : 'idle'}`} />
+          )}
           {items.length > 0 ? (
             <span className="workspace-tabs__trigger-count">
               {t('workspace.tabs.count', { count: items.length })}
