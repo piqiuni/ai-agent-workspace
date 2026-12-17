@@ -80,6 +80,21 @@ async function verifyWidth(browser, url, storageState, width, dir) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
     const settings = await openSettings(page);
+    const workspaces = ["north", "south", "west", "east"].map((folder) => ({
+      hostId: "fixture",
+      id: `workspace-${folder}`,
+      projectId: "print",
+      branch: "main",
+      kind: "checkout",
+      parentWorkspaceId: null,
+      cwd: `C:/Projects/${"archive-".repeat(9)}/${folder}/models/3DPrint`,
+    }));
+    await page.route("**/api/projects", (route) => route.fulfill({
+      json: { projects: [{ id: "print", name: "3DPrint", roots: [], workspaces }] },
+    }));
+    await page.route("**/api/workspaces", (route) => route.fulfill({
+      json: { workspaces: [...workspaces, workspaces[0]] },
+    }));
     assert.equal(await settings.locator(".settings-group").count(), GROUPS.length);
     const search = settings.locator(".settings-page-search input");
     await search.fill("typography");
@@ -115,6 +130,17 @@ async function verifyWidth(browser, url, storageState, width, dir) {
         true,
         `${group.id} page overflows at ${width}px`,
       );
+      if (group.id === "projects") {
+        const names = settings.locator(".project-workspace-row__name");
+        await names.nth(3).waitFor();
+        assert.equal(await names.count(), 4);
+        assert.equal(new Set(await names.allTextContents()).size, 4);
+        const rows = settings.locator(".project-workspace-row");
+        const clipped = await rows.evaluateAll((nodes) => nodes.filter(
+          (row) => row.scrollWidth > row.clientWidth + 1,
+        ).length);
+        assert.equal(clipped, 0, `project rows clipped at ${width}px`);
+      }
       await snapshot(page, dir, `settings-${group.id}-${width}`);
       const overflow = await settings.locator(".settings-page-scroll").evaluate((element) =>
         element.scrollWidth - element.clientWidth,
@@ -130,6 +156,7 @@ async function verifyWidth(browser, url, storageState, width, dir) {
     for (const group of GROUPS) {
       const tab = localized.locator(`#settings-group-${group.id}`);
       await tab.click();
+      if (group.id === "projects") await localized.locator(".project-workspace-row").nth(3).waitFor();
       await snapshot(page, dir, `settings-${group.id}-${width}-zh-dark-large`);
       const overflow = await localized.locator(".settings-page-scroll").evaluate((element) =>
         element.scrollWidth - element.clientWidth,

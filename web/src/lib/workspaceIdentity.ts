@@ -67,19 +67,41 @@ export function disambiguatedWorkspaceNames(
   const counts = new Map<string, number>();
   for (const base of bases) counts.set(base, (counts.get(base) ?? 0) + 1);
 
-  const used = new Set<string>();
+  const paths = workspaces.map(({ cwd }) => cwd.trim().replace(/\\/g, '/').split('/').filter(Boolean));
+  const candidates = new Map<string, number[]>();
+  for (const [index, base] of bases.entries()) {
+    if ((counts.get(base) ?? 0) < 2) continue;
+    const key = JSON.stringify([base, shortWorkspaceSuffix(workspaces[index]!.cwd)]);
+    const group = candidates.get(key) ?? [];
+    group.push(index);
+    candidates.set(key, group);
+  }
+  const labels = [...bases];
+  for (const group of candidates.values()) {
+    // Include just enough parent folders to distinguish matching tails, independent of row order.
+    const depth = Math.max(...group.map((index) => paths[index]!.length));
+    let length = 2;
+    while (length < depth) {
+      const tails = new Set(group.map((index) => paths[index]!.slice(-length).join('/')));
+      if (tails.size === group.length) break;
+      length++;
+    }
+    for (const index of group) {
+      const suffix = paths[index]!.slice(-length).join('/') || '/';
+      labels[index] = `${bases[index]} · ${suffix}`;
+    }
+  }
+
+  const repeated = new Set<string>();
+  const seen = new Set<string>();
+  for (const label of labels) {
+    if (seen.has(label)) repeated.add(label);
+    seen.add(label);
+  }
   const names = new Map<string, string>();
   for (const [index, workspace] of workspaces.entries()) {
-    const base = bases[index] ?? baseNameOf(workspace.cwd);
-    let label = base;
-    if ((counts.get(base) ?? 0) > 1) {
-      label = `${base} · ${shortWorkspaceSuffix(workspace.cwd)}`;
-    }
-    if (used.has(label)) {
-      label = `${label} · ${workspace.id.slice(0, 8)}`;
-    }
-    used.add(label);
-    names.set(workspace.id, label);
+    const label = labels[index]!;
+    names.set(workspace.id, repeated.has(label) ? `${label} · ${workspace.id}` : label);
   }
   return names;
 }
