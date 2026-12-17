@@ -66,6 +66,40 @@ async function snapshot(page, dir, name) {
   await page.screenshot({ path: path.join(dir, `${name}.png`) });
 }
 
+async function verifyDensity(page, settings, group, dir, suffix) {
+  if (group === "projects") {
+    const path = settings.locator(".project-path").first();
+    const summary = path.locator("summary");
+    const code = path.locator("code");
+    const collapsed = await code.evaluate((el) => el.clientHeight);
+    await summary.press("Enter");
+    assert.ok(await path.evaluate((el) => el.open));
+    assert.ok(await code.evaluate((el) => el.clientHeight > 0 && el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await code.evaluate((el) => el.clientHeight) > collapsed);
+    await snapshot(page, dir, `settings-path-expanded-${suffix}`);
+    await summary.press("Space");
+    assert.equal(await path.evaluate((el) => el.open), false);
+  }
+  if (group === "general") {
+    const grid = settings.locator(".skin-grid");
+    const cards = grid.locator("[data-skin-option]");
+    const selected = grid.locator('[aria-checked="true"]');
+    const original = await selected.getAttribute("data-skin-option");
+    const other = grid.locator('[aria-checked="false"]').first();
+    const next = await other.getAttribute("data-skin-option");
+    const before = await grid.boundingBox();
+    await other.click();
+    assert.equal(await selected.getAttribute("data-skin-option"), next);
+    const after = await grid.boundingBox();
+    assert.equal(before.height, after.height);
+    assert.ok(await cards.evaluateAll((nodes) => nodes.every((el) =>
+      el.clientHeight >= 44 && el.clientHeight <= 90 && el.scrollWidth <= el.clientWidth + 1)));
+    await grid.scrollIntoViewIfNeeded();
+    await snapshot(page, dir, `settings-palette-${suffix}`);
+    await grid.locator(`[data-skin-option="${original}"]`).click();
+  }
+}
+
 async function verifyWidth(browser, url, storageState, width, dir) {
   const context = await browser.newContext({
     storageState,
@@ -163,6 +197,7 @@ async function verifyWidth(browser, url, storageState, width, dir) {
         assert.equal(clipped, 0, `project rows clipped at ${width}px`);
       }
       await snapshot(page, dir, `settings-${group.id}-${width}`);
+      await verifyDensity(page, settings, group.id, dir, width);
       const overflow = await settings.locator(".settings-page-scroll").evaluate((element) =>
         element.scrollWidth - element.clientWidth,
       );
@@ -180,6 +215,7 @@ async function verifyWidth(browser, url, storageState, width, dir) {
       await localized.locator(`#settings-group-${group.id}[aria-selected="true"]`).waitFor({ state: "attached" });
       if (group.id === "projects") await localized.locator(".project-workspace-row").nth(3).waitFor();
       await snapshot(page, dir, `settings-${group.id}-${width}-zh-dark-large`);
+      await verifyDensity(page, localized, group.id, dir, `${width}-zh-dark-large`);
       const overflow = await localized.locator(".settings-page-scroll").evaluate((element) =>
         element.scrollWidth - element.clientWidth,
       );

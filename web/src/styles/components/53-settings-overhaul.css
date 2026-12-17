@@ -364,6 +364,12 @@
   overflow-wrap: anywhere;
 }
 
+.project-path summary { display: flex; align-items: center; gap: 4px; min-height: 28px; cursor: pointer; color: var(--muted); }
+.project-path summary::-webkit-details-marker { display: none; }
+.project-path summary svg { flex: none; }
+.project-path[open] svg { transform: rotate(90deg); }
+.project-path:not([open]) code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-path summary:is(:hover, :focus-visible) code { color: var(--accent); }
 .project-workspace-row__actions {
   display: flex;
   flex-wrap: wrap;

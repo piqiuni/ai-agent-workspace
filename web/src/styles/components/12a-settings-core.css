@@ -284,22 +284,18 @@
 .skin-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 @media (max-width: 979px) {
   .skin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 349px) {
-  .skin-grid { grid-template-columns: minmax(0, 1fr); }
-}
-
 .skin-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
+  gap: 5px;
+  padding: 8px 10px;
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -394,11 +390,7 @@
   font-weight: 600;
 }
 
-.skin-card-desc {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  line-height: 1.35;
-}
+.skin-card .skin-dot { height: 12px; }
 
 .settings-slider-row {
   display: flex;
