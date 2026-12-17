@@ -144,6 +144,24 @@ test("HostManagedProcessManager and provider-probe apply remotePathBootstrap on 
   );
   await manager.stopManagedChildren();
 
+  const resolvedBinary = "/opt/fixture cli/codex";
+  await probeProvider(sshHost.userId, sshHost, "codex", {
+    force: true,
+    runner: async (_config: unknown, [bin]: string[]) => ({
+      ok: bin !== "codex",
+      code: bin === "codex" ? 127 : 0,
+      stdout: bin === "bash" ? `__SOVREL_PROVIDER_BINARY__=${resolvedBinary}\n` : "codex 1.2.3",
+      stderr: bin === "codex" ? "codex: command not found" : "",
+      timedOut: false,
+    }),
+  });
+  spawnedCommands.length = 0;
+  (await manager.openSshManaged(sshHost.config)).close();
+  assert.ok(spawnedCommands[0].includes(`'${resolvedBinary}' 'app-server'`));
+  assert.ok(!spawnedCommands[0].includes("sovrel-provider-probe"));
+  await manager.stopManagedChildren();
+  clearProviderProbes(sshHost.userId, sshHost.id);
+
   const probeCmd = buildRemoteProbeShellCommand(sshHost.config, ["codex", "--version"]);
   assert.ok(probeCmd.includes("$HOME/.local/bin"));
   assert.ok(probeCmd.includes("CODEX_HOME='/home/ubuntu/.codex' 'codex' '--version'"));

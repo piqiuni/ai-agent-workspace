@@ -3,6 +3,7 @@ import type { spawn } from "node:child_process";
 import type { HostConfig, HostRow } from "../db.js";
 import { env } from "../env.js";
 import { resolveGatewayCodexBinary } from "../codexTerminalPrereq.js";
+import { resolveSshCodexBinary, withSshCodexLookup } from "../provider-probe.js";
 import {
   SSH_DIAGNOSTIC_MAX_CHARS,
   classifySshFailure,
@@ -139,10 +140,10 @@ export class HostManagedProcessManager {
     const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
     const runtimeId = crypto.randomBytes(16).toString("hex");
     const pidFile = `/tmp/ai-agent-workspace-codex-${runtimeId}.pid`;
-    const bin = config.codexBin || env.codexBin;
+    const bin = resolveSshCodexBinary({ ...this.host, config });
     const server = this.runtime.spawn("ssh", [
       ...sshArgs(config),
-      wrapRemoteShellCommand(remoteCommand(config, [
+      wrapRemoteShellCommand(withSshCodexLookup(bin, remoteCommand(config, [
         "sh", "-c",
         `umask 077; (set -C; printf '%s\\n' "$$" > ${quote(pidFile)}) || exit 1; exec "$@"`,
         "ai-agent-workspace-codex",
@@ -151,7 +152,7 @@ export class HostManagedProcessManager {
         "--listen", `ws://127.0.0.1:${remotePort}`,
         "--ws-auth", "capability-token",
         "--ws-token-sha256", tokenHash,
-      ])),
+      ]))),
     ], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
     this.trackManagedChild(server);
     this.retainRemoteCleanup({ pidFile, tokenHash, attempts: 0, lastAttemptAt: null });
