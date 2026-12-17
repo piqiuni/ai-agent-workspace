@@ -39,7 +39,8 @@ export function GitDiffFileCard({
   onToggle: () => void;
 }) {
   const { t } = useT();
-  const lines = file.diff ? file.diff.split(/\r?\n/) : [];
+  const lines = expanded && file.diff ? file.diff.split(/\r?\n/) : [];
+  const fileStart = Math.max(file.path.lastIndexOf('/'), file.path.lastIndexOf('\\')) + 1;
 
   return (
     <div className="git-diff-file" data-git-file={file.path}>
@@ -57,7 +58,8 @@ export function GitDiffFileCard({
           {file.status}
         </span>
         <span className="git-diff-file__path" title={file.path}>
-          {file.path}
+          <span className="git-diff-file__filename">{file.path.slice(fileStart)}</span>
+          {fileStart > 0 ? <span className="git-diff-file__directory">{file.path.slice(0, fileStart)}</span> : null}
         </span>
         <span className="git-diff-file__stats">
           {file.additions > 0 ? (

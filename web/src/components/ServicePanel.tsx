@@ -51,30 +51,28 @@ export function ServicePanel({
             );
             const url = externalTarget.url;
             return (
-              <section className="service-panel__row" key={service.id}>
+              <section className="service-panel__row" key={service.id} data-current={activeServiceId === service.id}>
                 <button
                   type="button"
                   className="service-panel__main"
+                  aria-current={activeServiceId === service.id ? 'page' : undefined}
                   onClick={() => onOpenService(service)}
                   title={t('console.service.openAsTab', { name: service.label })}
                 >
-                  <Globe size={13} aria-hidden="true" />
+                  <Globe size={16} aria-hidden="true" />
                   <span className="service-panel__label">{service.label}</span>
-                  <span className="service-panel__meta">
-                    {host?.name ?? service.hostId} · localhost:{service.port}
-                  </span>
-                  {activeServiceId === service.id ? (
-                    <span className="chip chip--ok">{t('console.service.open')}</span>
-                  ) : null}
+                  <span className="service-panel__meta" title={host?.name ?? service.hostId}>{host?.name ?? service.hostId}</span>
+                  <span className="service-panel__port">:{service.port}</span>
                 </button>
                 <button
                   type="button"
-                  className="button button--small button--ghost"
+                  className="icon-button service-panel__external"
+                  aria-label={`${t('common.contextMenu.openInBrowser')} · ${service.label}`}
+                  title={t(preview.navigable ? 'common.contextMenu.openInBrowser' : 'console.service.previewUnavailable')}
                   disabled={!preview.navigable}
                   onClick={() => desktopBridge.openExternal(url)}
                 >
-                  <ExternalLink size={12} aria-hidden="true" />
-                  {t('console.service.open')}
+                  <ExternalLink size={15} aria-hidden="true" />
                 </button>
               </section>
             );

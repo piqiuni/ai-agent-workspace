@@ -32,10 +32,21 @@
   right: calc(var(--artifact-width, 312px) - 3px);
 }
 
+.terminal-panel {
+  container: terminal-inspector / inline-size;
+  overflow: auto;
+}
+
 .terminal-actions {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 2px;
+}
+
+.terminal-provider {
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 
 .terminal-mode {
@@ -50,19 +61,20 @@
 .terminal-mode button {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 28px;
   padding: 0 7px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
 .terminal-mode button.is-active {
-  background: var(--hover);
-  color: var(--text);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+  font-weight: 600;
 }
 
 .codex-tui {
@@ -87,6 +99,7 @@
 
 .codex-tui__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -102,7 +115,8 @@
   gap: 6px;
   min-width: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 
 .codex-tui__status.is-connected {
@@ -128,7 +142,8 @@
   padding: 6px 9px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -177,9 +192,9 @@
 }
 
 .terminal-empty {
-  padding: 8px 2px;
-  color: var(--faint);
-  font-size: 11px;
+  padding: 16px 12px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 
 .terminal-entry {
@@ -284,6 +299,7 @@
 
 .shell-terminal__bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -295,9 +311,9 @@
 }
 
 .shell-terminal__select {
-  flex: 1;
+  flex: 1 1 145px;
   min-width: 0;
-  height: 24px;
+  height: 30px;
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -314,7 +330,7 @@
 }
 
 .shell-terminal__cwd {
-  flex: 1;
+  flex: 1 1 145px;
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
@@ -328,7 +344,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  margin-left: auto;
+  flex-wrap: wrap;
 }
 
 .shell-terminal__status {
@@ -354,7 +371,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: none;
+  flex: 0 1 auto;
+  max-height: 55%;
+  overflow: auto;
   padding: 10px 12px;
   border-bottom: 1px solid var(--warning);
   background: var(--rail);
@@ -398,6 +417,16 @@
 
 .shell-terminal__screen .xterm {
   height: 100%;
+}
+
+@container terminal-inspector (max-width: 360px) {
+  .terminal-panel .artifact-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px; }
+  .terminal-actions { display: contents; }
+  .terminal-actions > .icon-button:last-child { grid-column: 3; grid-row: 1; }
+  .terminal-actions > .icon-button:not(:last-child) { grid-column: 2; grid-row: 1; }
+  .terminal-mode, .terminal-provider { grid-column: 1 / -1; grid-row: 2; margin-bottom: 6px; }
+  .terminal-mode button { flex: 1; justify-content: center; min-height: 30px; }
+  .shell-terminal__recovery-actions .button { height: auto; white-space: normal; }
 }
 
 @media (max-width: 1023px) {

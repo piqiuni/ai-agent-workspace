@@ -23,7 +23,12 @@
 }
 
 .service-tab-title {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text);
   font-size: 12.5px;
   font-weight: 500;
@@ -46,6 +51,7 @@
 }
 
 .service-tab-notice {
+  overflow-wrap: anywhere;
   flex: none;
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
@@ -82,50 +88,78 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  min-height: 38px;
-  border-bottom: 1px solid var(--line);
+  min-height: 54px;
+  padding-right: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.service-panel__row:hover {
+  background: var(--surface-hover);
+}
+
+.service-panel__row[data-current="true"] {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.service-panel__row[data-current="true"] .service-panel__main svg {
+  color: var(--accent-strong);
+}
+
+.service-panel__row .service-panel__external {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+@media (pointer: coarse) {
+  .service-panel__row .service-panel__external { width: 44px; height: 44px; }
 }
 
 .service-panel__main {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
+  gap: 2px 9px;
   flex: 1;
   min-width: 0;
-  height: 36px;
-  padding: 0 7px;
+  padding: 8px 6px 8px 10px;
   border: 0;
   background: transparent;
   color: var(--text-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   text-align: left;
 }
 
 .service-panel__main:hover {
-  background: var(--hover);
   color: var(--text);
 }
 
-.service-panel__main svg {
-  flex: none;
+.service-panel__main svg,
+.service-panel__port {
+  grid-row: 1 / 3;
   color: var(--muted);
 }
 
+.service-panel__port {
+  grid-column: 3;
+  font: var(--fs-xs) var(--mono-font);
+  font-variant-numeric: tabular-nums;
+}
+
 .service-panel__label {
-  flex: none;
-  max-width: 120px;
+  font-weight: 500;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .service-panel__meta {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--faint);
-  font-size: 10px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 

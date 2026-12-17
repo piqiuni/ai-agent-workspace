@@ -153,12 +153,12 @@ export function ArtifactPanel({
 
         {session ? (
           <div className="artifact-session">
-            <div className="artifact-session-title">
+            <div className="artifact-session-title" title={session.title || undefined}>
               {session.title || t('console.title.untitledSession')}
             </div>
             <div className="artifact-session-meta">
               <AgentProviderBadge session={session} compact />
-              {session.model ? <span>{session.model}</span> : null}
+              {session.model ? <span title={session.model}>{session.model}</span> : null}
               {session.cwd ? <span title={session.cwd}>{basename(session.cwd)}</span> : null}
             </div>
           </div>
@@ -215,7 +215,7 @@ export function ArtifactPanel({
                       <summary data-local-path={file.path}>
                         <FileDiff size={13} aria-hidden="true" />
                         <ChevronRight size={12} aria-hidden="true" className="summary-chevron" />
-                        <span className="file-path">{file.path}</span>
+                        <span className="file-path" title={file.path}>{file.path}</span>
                       </summary>
                       <pre className="diff-block">
                         {file.diff.split('\n').map((line, lineIndex) => (
