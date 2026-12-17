@@ -98,6 +98,7 @@ export interface ComposerPickersState {
   suppressNativeHandoff?: (draft: string) => boolean;
   closePickers: () => void;
   resetPickers: () => void;
+  restoreCitations: (entries: CitationDraft[]) => void;
   clearFilePicker: () => void;
 }
 
@@ -440,6 +441,7 @@ export function useComposerPickers({
     suppressNativeHandoff,
     closePickers,
     resetPickers,
+    restoreCitations: setCitations,
     clearFilePicker: () => setPicker(null),
   };
 }

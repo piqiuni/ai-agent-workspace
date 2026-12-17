@@ -83,6 +83,7 @@ export async function submitDraftSession(options: {
   matchedWorkspace: Workspace | null;
   pendingCreated: PendingCreatedDraftSession | null;
   onPendingCreated: (next: PendingCreatedDraftSession | null) => void;
+  isActive?: () => boolean;
 }): Promise<SessionSummary> {
   const { host, draft, prompt, images, matchedWorkspace, pendingCreated, onPendingCreated } = options;
   const targetCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
@@ -126,6 +127,7 @@ export async function submitDraftSession(options: {
     });
   }
 
+  if (options.isActive && !options.isActive()) throw new DOMException('Draft closed', 'AbortError');
   if (created.provider === 'agy') {
     await api.agySend(host.id, created.sessionId, prompt, {
       model: draft.model || undefined,

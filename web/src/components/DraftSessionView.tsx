@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Folder, Lock, Monitor, Send, Sparkles, SquareTerminal } from 'lucide-react';
 import {
   api, ApiError, type ClaudeResumeMode, type Host, type HostProviderCapability,
@@ -8,6 +8,7 @@ import { useClaudeResumeMode } from '../lib/claudeMode';
 import { desktopBridge } from '../lib/desktop';
 import {
   clearNewSessionDraft,
+  newSessionDraftKey,
   readNewSessionDraft,
   writeNewSessionDraft,
 } from '../lib/newSessionDraft';
@@ -53,7 +54,18 @@ function errorOf(cause: unknown, fallback: string): string {
   return fallback;
 }
 
-export function DraftSessionView({
+export function DraftSessionView(props: DraftSessionViewProps) {
+  const { draft, userId, hosts } = props;
+  const hostId = hosts.find((host) => host.enabled !== false && host.id === draft.hostId)?.id
+    ?? (draft.lockWorkspace ? undefined : hosts.find((host) => host.enabled !== false)?.id);
+  const target = hostId && hostId !== draft.hostId
+    ? { ...draft, hostId, cwd: null, workspaceId: null, initialText: '', permission: 'default' as const, model: '', effort: '' }
+    : draft;
+  return <ScopedDraftSession key={JSON.stringify([draft.id, newSessionDraftKey(userId, target)])}
+    {...props} draft={target} />;
+}
+
+function ScopedDraftSession({
   userId,
   draft,
   hosts,
@@ -65,7 +77,16 @@ export function DraftSessionView({
 }: DraftSessionViewProps) {
   const { locale, t } = useT();
   const [claudeResumeMode] = useClaudeResumeMode(claudeResumeModeOverride);
-  const [text, setText] = useState(draft.initialText);
+  const [restored] = useState(() => draft.lockWorkspace || draft.initialText
+    ? null : readNewSessionDraft(desktopBridge.storage, userId, draft));
+  const [hydrated, setHydrated] = useState(!restored);
+  const [text, setText] = useState(draft.initialText || restored?.text || '');
+  const saved = useRef(restored);
+  const activeView = useRef(false);
+  useLayoutEffect(() => {
+    activeView.current = true;
+    return () => { activeView.current = false; };
+  }, []);
   const [capabilities, setCapabilities] = useState<HostProviderCapability[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [sending, setSending] = useState(false);
@@ -84,16 +105,6 @@ export function DraftSessionView({
   };
 
   useEffect(() => {
-    const restored = draft.initialText
-      ? null
-      : readNewSessionDraft(desktopBridge.storage, userId);
-    setText(draft.initialText || restored?.text || '');
-    setError('');
-    setUserPickedProvider(false);
-    worktree.reset();
-    updatePendingCreated(null);
-    extras.clearAttachments();
-    extras.closePopovers();
     if (restored) {
       onChangeDraft({
         ...draft,
@@ -103,6 +114,7 @@ export function DraftSessionView({
         agyMode: restored.agyMode,
         permission: restored.permission,
       });
+      setHydrated(true);
     }
     return scheduleDraftInputFocus(textareaRef, draft.initialText || restored?.text || '');
   }, [draft.id]);
@@ -112,7 +124,7 @@ export function DraftSessionView({
     [hosts],
   );
   const selectedHost = useMemo(
-    () => enabledHosts.find((host) => host.id === draft.hostId) ?? enabledHosts[0] ?? null,
+    () => enabledHosts.find((host) => host.id === draft.hostId) ?? null,
     [enabledHosts, draft.hostId],
   );
   const effectiveHostId = selectedHost?.id ?? '';
@@ -190,7 +202,7 @@ export function DraftSessionView({
   }, [capabilities, claudeResumeMode, draft, onChangeDraft, selectedHost, userPickedProvider]);
 
   useEffect(() => {
-    if (!effectiveHostId || draft.provider !== 'codex') {
+    if (!effectiveHostId) {
       setModels([]);
       return;
     }
@@ -206,15 +218,15 @@ export function DraftSessionView({
     return () => {
       active = false;
     };
-  }, [effectiveHostId, draft.provider]);
+  }, [effectiveHostId]);
 
   const updateDraft = (next: DraftSessionState) => {
     onChangeDraft(next);
   };
 
   useEffect(() => {
-    if (draft.lockWorkspace) return;
-    writeNewSessionDraft(
+    if (!hydrated || draft.lockWorkspace || !effectiveHostId) return;
+    saved.current = writeNewSessionDraft(
       desktopBridge.storage,
       {
         text,
@@ -226,8 +238,11 @@ export function DraftSessionView({
       },
       Date.now(),
       userId,
+      draft,
     );
   }, [
+    hydrated,
+    effectiveHostId,
     draft.agyMode,
     draft.effort,
     draft.lockWorkspace,
@@ -259,6 +274,9 @@ export function DraftSessionView({
       hostId: nextHostId,
       workspaceId: firstWorkspace?.id ?? null,
       cwd: firstWorkspace?.cwd ?? null,
+      initialText: '',
+      permission: 'default',
+      agyMode: '',
       model: '',
       effort: '',
     });
@@ -273,6 +291,11 @@ export function DraftSessionView({
       ...draft,
       workspaceId: target?.id ?? null,
       cwd: target?.cwd ?? null,
+      initialText: '',
+      permission: 'default',
+      agyMode: '',
+      model: '',
+      effort: '',
     });
   };
 
@@ -280,12 +303,17 @@ export function DraftSessionView({
     const prompt = text.trim();
     if (!prompt || !selectedHost || !canSendProvider || sending) return;
     const startedAt = Date.now();
+    const submitted = saved.current;
     setSendingStartedAt(startedAt);
     setSending(true);
     setError('');
     dispatchSendActivity(true, selectedHost.id);
     try {
       const resolved = await worktree.resolveTarget({ host: selectedHost, draft, matchedWorkspace });
+      if (!activeView.current) {
+        dispatchSendActivity(false, selectedHost.id);
+        return;
+      }
       const createdSession = await submitDraftSession({
         host: selectedHost,
         draft: resolved.draft,
@@ -294,10 +322,15 @@ export function DraftSessionView({
         matchedWorkspace: resolved.matchedWorkspace,
         pendingCreated: pendingCreatedRef.current,
         onPendingCreated: updatePendingCreated,
+        isActive: () => activeView.current,
       });
+      if (!draft.lockWorkspace && submitted) clearNewSessionDraft(desktopBridge.storage, userId, draft, submitted);
+      if (!activeView.current) {
+        dispatchSendActivity(false, selectedHost.id);
+        return;
+      }
       extras.clearAttachments();
       worktree.clearCache();
-      clearNewSessionDraft(desktopBridge.storage, userId);
       beginOptimisticSend({
         hostId: selectedHost.id,
         sessionId: createdSession.id,
@@ -362,6 +395,7 @@ export function DraftSessionView({
                     <select
                       aria-label={t('console.draft.hostLabel')}
                       value={effectiveHostId}
+                      disabled={sending}
                       onChange={(event) => handleSelectHost(event.target.value)}
                     >
                       {enabledHosts.map((host) => (
@@ -392,10 +426,11 @@ export function DraftSessionView({
                     <select
                       aria-label={t('console.draft.workspaceLabel')}
                       value={matchedWorkspace?.id ?? ''}
+                      disabled={sending}
                       onChange={(event) => handleSelectWorkspace(event.target.value)}
                     >
-                      {!matchedWorkspace && displayCwd ? (
-                        <option value="">{displayCwd}</option>
+                      {!matchedWorkspace ? (
+                        <option value="">{displayCwd || t('console.draft.workspaceUnbound')}</option>
                       ) : null}
                       {hostWorkspaces.map((ws) => (
                         <option key={ws.id} value={ws.id}>
@@ -465,6 +500,7 @@ export function DraftSessionView({
             <div className="draft-session__composer-foot">
               {selectedHost ? (
                 <DraftComposerOptions
+                  disabled={sending}
                   draft={draft}
                   host={selectedHost}
                   capabilities={capabilities}

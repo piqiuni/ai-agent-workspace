@@ -89,7 +89,9 @@ export function DraftComposerOptions({
   claudeResumeMode,
   onOpen,
   onChangeDraft,
+  disabled = false,
 }: {
+  disabled?: boolean;
   draft: DraftSessionState;
   host: Host | null;
   capabilities: readonly HostProviderCapability[];
@@ -162,7 +164,8 @@ export function DraftComposerOptions({
   );
 
   const selectProvider = (provider: ProviderId, selectable: boolean) => {
-    if (!selectable) return;
+    if (!selectable || disabled) return;
+    if (provider === draft.provider) { setOpen(null); return; }
     onChangeDraft({
       ...draft,
       provider,
@@ -189,6 +192,7 @@ export function DraftComposerOptions({
         aria-haspopup="menu"
         aria-expanded={open === 'provider'}
         aria-controls="draft-provider-menu"
+        disabled={disabled}
         onClick={() => setOpen(open === 'provider' ? null : 'provider')}
       >
         <span className="composer-chip-label">{HOST_PROVIDER_LABELS[draft.provider]}</span>
@@ -202,7 +206,7 @@ export function DraftComposerOptions({
         displayModel={displayModel}
         displayEffort={draft.effort}
         open={open === 'modelEffort'}
-        disabled={!host}
+        disabled={!host || disabled}
         onToggle={() => setOpen(open === 'modelEffort' ? null : 'modelEffort')}
       />
       {draft.provider === 'agy' ? (
@@ -214,6 +218,7 @@ export function DraftComposerOptions({
           aria-haspopup="menu"
           aria-expanded={open === 'agyMode'}
           aria-controls="draft-agy-mode-menu"
+          disabled={disabled}
           title={t('composer.aria.agyMode', { value: agyModeLabel })}
           aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
           onClick={() => setOpen(open === 'agyMode' ? null : 'agyMode')}
@@ -230,6 +235,7 @@ export function DraftComposerOptions({
           aria-haspopup="menu"
           aria-expanded={open === 'permission'}
           aria-controls="draft-permission-menu"
+          disabled={disabled}
           title={t('composer.aria.permissions', { value: permissionLabel })}
           aria-label={t('composer.aria.permissions', { value: permissionLabel })}
           onClick={() => setOpen(open === 'permission' ? null : 'permission')}
@@ -317,17 +323,18 @@ export function DraftComposerOptions({
         effortOverride={draft.effort}
         effortOptions={effortOptions}
         onSelectModel={(entry) =>
-          onChangeDraft({ ...draft, provider: draft.provider, model: entry.id })
+          onChangeDraft({ ...draft, model: entry.id, effort: entry.defaultReasoningEffort ?? '' })
         }
         onSelectProviderModel={(provider, entry) =>
           onChangeDraft({
             ...draft,
             provider,
             model: entry.id,
+            effort: entry.defaultReasoningEffort ?? '',
             agyMode: provider === 'agy' ? draft.agyMode ?? '' : '',
           })
         }
-        onResetModel={() => onChangeDraft({ ...draft, model: '' })}
+        onResetModel={() => onChangeDraft({ ...draft, model: '', effort: '' })}
         onChangeEffort={(value) => onChangeDraft({ ...draft, effort: value })}
         onResetEffort={() => onChangeDraft({ ...draft, effort: '' })}
         onClose={() => setOpen(null)}
