@@ -445,7 +445,7 @@ export function SchedulesView({
                     </span>
                   ) : null}
                   <span>
-                    {t('schedules.meta.spec')}: <code>{item.scheduleKind}:{item.scheduleExpr}</code> (
+                    {t('schedules.meta.spec')}: <code>{item.scheduleKind.toUpperCase()}: {item.scheduleExpr.replace(/^RRULE:/i, '')}</code> (
                     {item.timezone})
                   </span>
                   <span>
@@ -473,10 +473,12 @@ export function SchedulesView({
                   <button
                     type="button"
                     className="button button--ghost button--small"
+                    aria-label={t('schedules.action.history')}
+                    title={t('schedules.action.history')}
                     onClick={() => void handleToggleRuns(item)}
                   >
-                    <History size={12} aria-hidden="true" />
-                    <span>{t('schedules.action.history')}</span>
+                    <History size={15} aria-hidden="true" />
+                    <span className="schedule-card__secondary-label">{t('schedules.action.history')}</span>
                   </button>
                   {item.lastSessionId ? (
                     <button
@@ -491,19 +493,22 @@ export function SchedulesView({
                   <button
                     type="button"
                     className="button button--ghost button--small"
+                    aria-label={t('common.action.edit')}
+                    title={t('common.action.edit')}
                     onClick={() => {
                       setEditing(item);
                       setEditorError('');
                       setEditorOpen(true);
                     }}
                   >
-                    <Pencil size={12} aria-hidden="true" />
-                    <span>{t('common.action.edit')}</span>
+                    <Pencil size={15} aria-hidden="true" />
+                    <span className="schedule-card__secondary-label">{t('common.action.edit')}</span>
                   </button>
                   <button
                     type="button"
                     className="button button--ghost button--small schedule-card__delete"
                     aria-label={t('common.action.delete')}
+                    title={t('common.action.delete')}
                     onClick={() => void handleDelete(item)}
                   >
                     <Trash2 size={12} aria-hidden="true" />

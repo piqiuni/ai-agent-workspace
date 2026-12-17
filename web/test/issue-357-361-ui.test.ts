@@ -435,6 +435,16 @@ test('Issue #361: Host telemetry cards hold slots at 1440/820/390', async (conte
         `${width}px metric cards keep their fixed row height`,
       );
 
+      const clippedRates = await page.locator('.nodes-clean-net-lines').evaluateAll((groups) =>
+        groups.filter((group) => group.scrollHeight > group.clientHeight + 1 ||
+          group.scrollWidth > group.clientWidth + 1).map((group) => group.textContent),
+      );
+      assert.deepEqual(clippedRates, [], `${width}px both transfer rates must be fully visible`);
+      const collisions = await page.locator('.nodes-clean-gpu-thermals').evaluateAll((rows) =>
+        rows.filter(row => row.previousElementSibling!.getBoundingClientRect().bottom >
+          row.getBoundingClientRect().top + 0.5).length,
+      );
+      assert.equal(collisions, 0, `${width}px GPU detail and temperature must not overlap`);
       const network = await page
         .locator('.nodes-host-card')
         .first()

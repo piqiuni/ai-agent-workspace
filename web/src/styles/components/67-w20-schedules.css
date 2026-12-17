@@ -1,5 +1,8 @@
 /* Wave 20 Issue 208: Cross-agent Scheduled Tasks & Automations */
 .schedules-view {
+  container: schedules / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -113,6 +116,8 @@
 
 .schedules-import-panel__controls {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 8px;
 }
@@ -121,6 +126,9 @@
 .schedules-editor__field input,
 .schedules-editor__field select,
 .schedules-editor__field textarea {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 7px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--line);
@@ -218,25 +226,22 @@
 }
 
 .schedules-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--line);
 }
 
 .schedule-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-card);
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
 }
 
-.schedule-card--paused {
-  opacity: 0.78;
-}
+.schedule-card--paused h3 { color: var(--muted); }
+.schedule-card__identity { min-width: 0; }
+.schedule-card__top .toggle { flex: none; }
 
 .schedule-card__top {
   display: flex;
@@ -304,8 +309,8 @@
 }
 
 .schedule-card__meta {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
   gap: 8px 16px;
   color: var(--muted);
   font-size: var(--fs-xs);
@@ -321,6 +326,8 @@
   align-items: center;
   gap: 8px;
 }
+
+.schedule-card__actions .button { min-height: 30px; }
 
 .schedule-card__delete {
   margin-left: auto;
@@ -371,6 +378,8 @@
 }
 
 .schedules-editor-modal {
+  max-width: 100%;
+  box-sizing: border-box;
   width: min(680px, 94vw);
   max-height: 90vh;
   overflow-y: auto;
@@ -405,6 +414,7 @@
 }
 
 .schedules-editor__field {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -433,6 +443,22 @@
 
 .schedules-editor__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@container schedules (width < 540px) {
+  .schedules-toolbar .segmented { display: flex; flex-wrap: wrap; height: auto; max-width: 100%; }
+  .schedules-head__title { align-items: flex-start; }
+  .schedules-head__icon { flex: none; }
+  .schedules-import-panel { padding: 10px; }
+  .schedule-card__actions { gap: 5px; }
+  .schedule-card__actions .button { min-height: 36px; min-width: 36px; }
+  .schedule-card__secondary-label { display: none; }
+}
+@media (max-width: 600px) {
+  .schedules-view { padding: 12px; }
+  .schedules-editor-modal { padding: 14px; max-height: calc(100dvh - 32px); }
+  .schedules-editor__grid { grid-template-columns: minmax(0, 1fr); }
 }

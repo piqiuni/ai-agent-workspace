@@ -264,7 +264,7 @@
   font-size: var(--fs-meta);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
 }
 
 .swarm-section__meta {
@@ -276,31 +276,22 @@
 .swarm-overview-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-}
-
-.swarm-overview-card__status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-}
-
-.swarm-overview-card__seq {
-  color: var(--faint);
-  font-family: var(--mono-font);
-  font-size: var(--fs-meta);
 }
 
 .swarm-stat-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 12px;
+}
+
+.swarm-stat-pills .swarm-pill {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
 }
 
 .swarm-pill {
@@ -367,13 +358,13 @@
 
 .swarm-plan-step {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
+  grid-template-columns: calc(6.6 * var(--fs-xs)) minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   min-height: 30px;
   padding: 3px 6px;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-raised);
   font-size: var(--fs-meta);
   line-height: 1.35;
 }
@@ -383,8 +374,7 @@
   padding: 1px 5px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   text-align: center;
   white-space: nowrap;
@@ -408,13 +398,28 @@
   color: var(--danger-text);
 }
 
-.swarm-plan-step__title {
+.swarm-plan-step__title summary {
+  cursor: pointer;
+  list-style: none;
   min-width: 0;
   color: var(--text-soft);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.swarm-plan-step__title summary svg {
+  float: right;
+  margin: 2px 0 0 4px;
+  color: var(--muted);
+}
+.swarm-plan-step__title[open] summary svg { transform: rotate(180deg); }
+.swarm-plan-step__title[open] summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.swarm-plan-step__title summary:is(:hover, :focus-visible) { color: var(--accent-strong); }
 
 .swarm-plan-summary {
   margin: 4px 0 0;
@@ -717,7 +722,6 @@
   .swarm-panel { width: 100%; min-width: 0; }
   .swarm-panel__head { grid-template-columns: minmax(0, 1fr); }
   .swarm-panel__actions { grid-column: 1; }
-  .swarm-plan-step { grid-template-columns: 72px minmax(0, 1fr); }
   .swarm-banner-track { padding: 0 22px; }
   .swarm-banner { flex-direction: column; align-items: stretch; margin: 0 auto 6px; gap: 6px; }
   .swarm-banner__hint,

@@ -1,18 +1,33 @@
-.pm-time { min-width: 0; }
-.pm-time__toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.pm-time { min-width: 0; container-type: inline-size; }
+.pm-time__toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; align-items: center; }
+.pm-time__toolbar output { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.pm-time__toolbar button { display: inline-grid; place-items: center; }
 .pm-time__calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line-strong); }
 .pm-time__calendar > section { min-width: 0; border-bottom: 1px solid var(--line-strong); border-inline-end: 1px solid var(--line-strong); padding: 4px; }
-.pm-time h4 { font-size: 12px; margin: 6px 0; overflow-wrap: anywhere; }
-.pm-time__empty { font-size: 11px; opacity: .65; margin: 4px 0; }
+.pm-time h4 { font-size: var(--fs-xs); margin: 6px 0; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pm-time h4 output { color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+.pm-time__empty { font-size: var(--fs-xs); color: var(--muted); margin: 4px 0; }
 .pm-time__window { max-height: 240px; overflow: auto; min-width: 0; }
-.pm-time__row { height: 56px; display: flex; flex-direction: column; justify-content: center; min-width: 0; gap: 3px; }
-.pm-time__row button { text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; }
-.pm-time__dates, .pm-time__deps { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.pm-time__track { display: block; height: 4px; background: var(--line-strong); }
+.pm-time__row { height: 56px; box-sizing: border-box; display: flex; align-items: center; min-width: 0; gap: 16px; border-bottom: 1px solid var(--line-subtle); }
+.pm-time__window:focus .pm-time__row[data-active=true], .pm-time__row:hover { background: var(--accent-soft); }
+.pm-time__row button { text-align: start; min-width: 0; flex: 1; display: grid; gap: 2px; border: 0; background: transparent; font-size: var(--fs-sm); }
+.pm-time__row button > *, .pm-time__dates, .pm-time__deps { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pm-time__row small, .pm-time__dates, .pm-time__deps { font-size: var(--fs-xs); color: var(--muted); }
+.pm-time__dates, .pm-time__deps { width: 48%; font-variant-numeric: tabular-nums; }
+.pm-time__track { display: block; height: 4px; background: var(--line-strong); margin-top: 4px; border-radius: 3px; overflow: hidden; }
 .pm-time__track > span { display: block; height: 4px; background: var(--accent); }
 .pm-time-zones { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
 .pm-time-zones label { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; }
 .pm-time-zones input { width: 180px; max-width: 100%; }
-@media (max-width: 600px) {
+@container (width < 850px) {
+  .pm-time__calendar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (width < 520px) {
   .pm-time__calendar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pm-time__row:has(.pm-time__dates, .pm-time__deps) { flex-direction: column; gap: 0; align-items: stretch; justify-content: center; }
+  .pm-time__row:has(.pm-time__dates, .pm-time__deps) button { display: flex; align-items: center; gap: 10px; padding: 0; flex: none; }
+  .pm-time__row small { margin-left: auto; max-width: 46%; }
+  .pm-time__dates, .pm-time__deps { width: 100%; }
+  .pm-time__dates { display: flex; align-items: center; gap: 12px; }
+  .pm-time__track { flex: 1; margin: 0; }
 }

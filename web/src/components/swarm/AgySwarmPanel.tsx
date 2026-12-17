@@ -366,12 +366,6 @@ export function AgySwarmPanel({
                 <span className="swarm-section__meta">#{counts.boardHeadSeq}</span>
               </div>
               <div className="swarm-overview-card" data-swarm-lifecycle={lifecycle}>
-                <div className="swarm-overview-card__status">
-                  <span className={`swarm-lifecycle swarm-lifecycle--${lifecycle}`}>
-                    {t(LIFECYCLE_KEY[lifecycle])}
-                  </span>
-                  <span className="swarm-overview-card__seq">#{counts.boardHeadSeq}</span>
-                </div>
                 <div className="swarm-stat-pills" data-testid="swarm-overview-counts">
                   <span className="swarm-pill">
                     {t('swarm.overview.membersTotal', { count: counts.totalMembers })}
@@ -438,9 +432,12 @@ export function AgySwarmPanel({
                         <span className="swarm-plan-step__status">
                           {t(PLAN_STATUS_KEY[step.status] ?? 'swarm.plan.status.pending')}
                         </span>
-                        <span className="swarm-plan-step__title" title={step.title}>
-                          {step.title}
-                        </span>
+                        <details className="swarm-plan-step__title">
+                          <summary title={step.title}>
+                            <ChevronDown size={14} aria-hidden="true" />
+                            {step.title}
+                          </summary>
+                        </details>
                       </li>
                     ))}
                   </ul>

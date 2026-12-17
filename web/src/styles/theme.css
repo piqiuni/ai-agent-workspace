@@ -3,6 +3,7 @@
 @import './code-themes.css';
 
 :root {
+  --mobile-vh: 100dvh;
   color-scheme: dark;
   /* Layered 3-tier surfaces: deep chrome (top bar / activity bar) -> rail & recessed canvas -> elevated cards & popovers. */
   --topbar-bg: #0c0e13;

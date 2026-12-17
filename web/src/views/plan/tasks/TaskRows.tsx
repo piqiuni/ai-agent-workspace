@@ -61,7 +61,7 @@ function WindowRows({ rows, columns, selected, onToggle, onOpen }: {
         if (next >= 0 && viewport.current) {
           const node = viewport.current;
           if (next * 40 < node.scrollTop) node.scrollTop = next * 40;
-          else if ((next + 1) * 40 > node.scrollTop + node.clientHeight) node.scrollTop = (next + 1) * 40 - node.clientHeight;
+          else if ((next + 1) * 40 + 32 > node.scrollTop + node.clientHeight) node.scrollTop = (next + 1) * 40 + 32 - node.clientHeight;
         }
       } else if (event.key === ' ' && rows[active]) { event.preventDefault(); onToggle(rows[active]!.key); }
       else if (event.key === 'Enter' && rows[active]) onOpen(rows[active]!);

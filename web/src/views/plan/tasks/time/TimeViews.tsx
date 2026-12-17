@@ -38,8 +38,9 @@ export function TimeViews({ rows, mode, onOpen }: {
     {mode === 'calendar' ? <div className="pm-time__calendar">{days.map(day => {
       // Each task appears once, on its first visible day, even across month boundaries.
       const matches = planned.filter(entry => (entry.start! < first ? first : entry.start) === day);
-      return <section key={day}><h4><time dateTime={day}>{day}</time> <output>{matches.length}</output></h4>
-        <CompactRows rows={matches.map(entry => entry.row)} onOpen={open} /></section>;
+      return <section key={day}><h4><time dateTime={day} title={day}>{day.slice(5)}</time>
+        {matches.length > 0 && <output>{matches.length}</output>}</h4>
+        {matches.length > 0 && <CompactRows rows={matches.map(entry => entry.row)} onOpen={open} />}</section>;
     })}</div> : null}
     {mode === 'timeline' ? <CompactRows rows={planned.map(entry => entry.row)} onOpen={open} render={row => {
       const entry = plannedByKey.get(row.key)!;
@@ -80,9 +81,10 @@ function CompactRows({ rows, onOpen, render }: {
     }}>
     <div style={{ height: range.totalHeight, position: 'relative' }}>
       <div style={{ transform: `translateY(${range.offset}px)` }}>{rows.slice(range.start, range.end).map(row =>
-        <div role="listitem" key={row.key} className="pm-time__row" data-time-task={row.key}>
+        <div role="listitem" key={row.key} className="pm-time__row" data-active={rows[active]?.key === row.key} data-time-task={row.key}>
           <button title={`${row.projectName} / ${row.item.ref}: ${row.item.title}`} onClick={() => onOpen(row)}>
-            {row.projectName} / {row.item.ref}: {row.item.title}</button>{render?.(row)}
+            <span>{row.item.title}</span><small>{row.projectName} / {row.item.ref}</small>
+          </button>{render?.(row)}
         </div>)}</div>
     </div>
   </div>;

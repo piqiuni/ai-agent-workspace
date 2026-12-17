@@ -742,7 +742,7 @@ test('15-agy-swarm.css uses zero raw color literals and file line budgets hold',
     /\.swarm-plan-summary\s*\{[^}]*overflow:\s*auto/,
     'Plan summary must not create a nested scroll container',
   );
-  assert.match(css, /\.swarm-plan-step\s*\{[^}]*grid-template-columns:\s*78px/);
+  assert.match(css, /\.swarm-plan-step\s*\{[^}]*grid-template-columns:.*var\(--fs-xs\).*minmax\(0, 1fr\)/);
 
   const lineCount = (relPath: string) =>
     fs.readFileSync(path.join(webSrc, relPath), 'utf8').split(/\r?\n/).length;

@@ -124,8 +124,9 @@ function renderPanel(sessionStatus: SessionStatus): string {
 function pageHtml(panelHtml: string): string {
   const css = loadCss(
     'theme.css',
+    'components.css',
+    'components/31-activity-shell.css',
     'components/15-agy-swarm.css',
-    'components/55-views-polish.css',
   );
   return `<!doctype html><html><head><style>${css}</style></head>
     <body><div style="display:flex;width:100%;height:900px">
@@ -161,7 +162,7 @@ test('AgySwarmPanel keeps titles, plans, members and actions inside 390px and de
       left.y < right.y + right.height &&
       right.y < left.y + left.height;
 
-    for (const width of [390, 1440]) {
+    for (const width of [390, 820, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.setContent(pageHtml(renderPanel('running')), { waitUntil: 'load' });
       await page.screenshot({
@@ -222,6 +223,11 @@ test('AgySwarmPanel keeps titles, plans, members and actions inside 390px and de
         `${width}px member rows stay compact`,
       );
       assert.deepEqual(nestedScrolls, [], `${width}px removes nested vertical scroll containers`);
+      assert.equal(await page.locator('.swarm-lifecycle').count(), 1);
+      const step = page.locator('.swarm-plan-step__title summary').first();
+      await step.click();
+      assert.equal(await step.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+      await step.click();
 
       await page.evaluate(() => {
         document.querySelector('.swarm-panel__title')!.classList.add('is-expanded');

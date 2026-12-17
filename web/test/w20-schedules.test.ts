@@ -6,6 +6,9 @@ import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { loadCss } from './cssStyles';
+import { ScheduleEditorDialog } from '../src/views/schedules/ScheduleEditorDialog';
 import { setLocale } from '../src/i18n/store';
 import {
   BUILT_IN_ACTIVITIES,
@@ -46,9 +49,9 @@ test('ActivityRegistry registers built-in schedules domain at Alt+8', () => {
   assert.match(barHtml, /data-activity-id="schedules"[^>]*aria-current="page"/);
 });
 
-test('SchedulesView renders schedules across providers, empty state, and zh-CN labels cleanly', () => {
+function populatedView() {
   setLocale('en-US');
-  const populated = renderToStaticMarkup(
+  return renderToStaticMarkup(
     createElement(SchedulesView, {
       hosts: [
         { id: 'h-local', name: 'win-box', kind: 'local', enabled: true },
@@ -63,7 +66,7 @@ test('SchedulesView renders schedules across providers, empty state, and zh-CN l
           name: 'Daily Digest',
           hostId: 'h-local',
           provider: 'codex',
-          cwd: 'C:\\repo',
+          cwd: `C:\\repo\\${'workspace-'.repeat(7)}production`,
           prompt: 'Summarize recent commits',
           model: 'gpt-5.3-codex',
           effort: 'high',
@@ -109,11 +112,16 @@ test('SchedulesView renders schedules across providers, empty state, and zh-CN l
     }),
   );
 
+}
+
+test('SchedulesView renders schedules across providers, empty state, and zh-CN labels cleanly', () => {
+  const populated = populatedView();
   assert.match(populated, /Daily Digest/);
   assert.match(populated, /Nightly Claude Audit/);
   assert.match(populated, /Codex import/);
   assert.match(populated, /schedule-card--paused/);
   assert.match(populated, /Open session/);
+  assert.doesNotMatch(populated, /rrule:RRULE:/i);
 
   setLocale('zh-CN');
   const emptyZh = renderToStaticMarkup(
@@ -125,6 +133,43 @@ test('SchedulesView renders schedules across providers, empty state, and zh-CN l
     }),
   );
   assert.match(emptyZh, /暂无定时计划/);
+});
+
+test('schedule metadata and editor actions stay reachable at phone, tablet and desktop widths', async (t) => {
+  const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' })
+    .catch(() => null);
+  if (!browser) return t.skip('Chromium/Edge unavailable');
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const css = loadCss('theme.css', 'components.css', 'components/31-activity-shell.css');
+  const list = populatedView();
+  setLocale('zh-CN');
+  const editor = renderToStaticMarkup(createElement(ScheduleEditorDialog, {
+    open: true, saving: false, initial: null, error: '',
+    hosts: [{ id: 'local', name: 'development-host-'.repeat(5), kind: 'local', enabled: true }],
+    onClose() {}, async onSave() {},
+  }));
+  for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 820 ? 580 : 844 });
+    await page.setContent(`<!doctype html><style>${css}</style>${list}`);
+    const capture = async (name: string) => {
+      await page.screenshot({ path: `smoke-artifacts/schedules/${name}-${width}.png` });
+      const overflow = await page.locator(
+        '.schedules-view, .schedule-card, .schedule-card__meta, .schedules-editor-modal, .schedules-editor__field',
+      ).evaluateAll(nodes => nodes.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.className));
+      assert.deepEqual(overflow, [], `${name} at ${width}: ${overflow.join(', ')}`);
+    };
+    await capture('list');
+    const rows = await page.locator('.schedule-card__actions').first().locator('button')
+      .evaluateAll(buttons => new Set(buttons.map(b => {
+        const rect = b.getBoundingClientRect();
+        return Math.round(rect.top + rect.height / 2);
+      })).size);
+    assert.equal(rows, 1, `split schedule controls at ${width}`);
+    await page.locator('.schedules-view').evaluate((view, html) => view.insertAdjacentHTML('beforeend', html), editor);
+    await page.locator('.schedules-editor__actions button[type=submit]').click({ trial: true, timeout: 3000 });
+    await capture('editor');
+  }
 });
 
 test('67-w20-schedules.css obeys CSS token, zero-literal, and line-budget rules', () => {

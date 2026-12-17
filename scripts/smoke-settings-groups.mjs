@@ -61,6 +61,7 @@ async function openSettings(page) {
 }
 
 async function snapshot(page, dir, name) {
+  await page.locator(".settings-panel .spinner:visible").first().waitFor({ state: "hidden" });
   await mkdir(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, `${name}.png`) });
 }
@@ -78,6 +79,23 @@ async function verifyWidth(browser, url, storageState, width, dir) {
     page.setDefaultTimeout(15_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/api/provider-accounts", (route) => route.fulfill({
+      json: {
+        agy: { available: false, currentAccountId: null, activeDrift: false, authEmail: null, accounts: [] },
+        codex: { currentPresent: false, activeAccountId: null, accounts: [] },
+        autoSwitch: {
+          config: {
+            enabled: false, thresholdPercent: 15, watchGroups: ["gemini", "claude-gpt"],
+            normalIntervalSec: 300, lowIntervalSec: 60, criticalIntervalSec: 15,
+            restartOnlyRunning: true, webhookConfigured: false, updatedAt: 0,
+          },
+          status: {
+            running: false, currentTier: "stopped", nextIntervalSec: 0,
+            lastCheckAt: null, lastSwitchAt: null, lastError: null, logs: [],
+          },
+        },
+      },
+    }));
     await page.goto(url);
     const settings = await openSettings(page);
     const workspaces = ["north", "south", "west", "east"].map((folder) => ({
@@ -112,7 +130,10 @@ async function verifyWidth(browser, url, storageState, width, dir) {
     for (const group of GROUPS) {
       const tab = settings.getByRole("tab", { name: group.label, exact: true });
       await tab.click();
-      assert.equal(await tab.getAttribute("aria-selected"), "true");
+      await settings.locator(`#settings-group-${group.id}[aria-selected="true"]`).waitFor({ state: "attached" }).catch(async (error) => {
+        await page.screenshot({ path: path.join(dir, `failed-${group.id}-${width}.png`) });
+        throw new Error(`${group.id} at ${width}: ${errors.join(", ")}`, { cause: error });
+      });
       assert.equal(
         await settings.locator(".settings-panel").getAttribute("aria-label"),
         group.label,
@@ -156,6 +177,7 @@ async function verifyWidth(browser, url, storageState, width, dir) {
     for (const group of GROUPS) {
       const tab = localized.locator(`#settings-group-${group.id}`);
       await tab.click();
+      await localized.locator(`#settings-group-${group.id}[aria-selected="true"]`).waitFor({ state: "attached" });
       if (group.id === "projects") await localized.locator(".project-workspace-row").nth(3).waitFor();
       await snapshot(page, dir, `settings-${group.id}-${width}-zh-dark-large`);
       const overflow = await localized.locator(".settings-page-scroll").evaluate((element) =>
