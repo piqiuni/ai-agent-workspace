@@ -71,3 +71,84 @@ test('schedule editor protects drafts through host refresh, dismissal and failed
   await page.locator('.schedules-editor__actions button[type=button]').click();
   await scrim.waitFor({ state: 'hidden' });
 });
+
+test('schedule preview and concurrent runs remain scoped to the selected host and row', async t => {
+  const browser = await chromium.launch({
+    channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined),
+  }).catch(() => null);
+  if (!browser) return t.skip('Chromium/Edge unavailable');
+  t.after(() => browser.close());
+  const server = await createServer({
+    configFile: path.resolve('web/vite.config.ts'),
+    server: { host: '127.0.0.1', port: 23893, hmr: false, open: false }, logLevel: 'error',
+  });
+  t.after(() => server.close());
+  await server.listen();
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', error => t.diagnostic(error.message));
+  const schedules = ['first', 'second'].map(id => ({
+    id, hostId: id, name: id, provider: 'codex', scheduleKind: 'cron', scheduleExpr: '0 8 * * *',
+    enabled: true, prompt: 'Test', timezone: 'local',
+  }));
+  const pending = new Map<string, () => void>();
+  const hold = (key: string) => new Promise<void>(resolve => pending.set(key, resolve));
+  const imports: unknown[] = [];
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const url = new URL(route.request().url());
+    const hostId = url.searchParams.get('hostId');
+    if (url.pathname.endsWith('/codex-automations')) {
+      if (hostId === 'first') await hold('preview');
+      return route.fulfill({ json: { hostId, previewVersion: `v-${hostId}`, items: [{
+        id: `${hostId}-id`, name: `${hostId}-automation`, prompt: 'demo', cwds: [], status: 'ACTIVE',
+      }] } });
+    }
+    if (url.pathname.endsWith('/import')) {
+      imports.push(route.request().postDataJSON());
+      return route.fulfill({ json: { imported: 1, updated: 0, skipped: 0 } });
+    }
+    if (url.pathname.endsWith('/run')) {
+      const id = url.pathname.split('/').at(-2)!;
+      await hold(id);
+      return route.fulfill({ json: { schedule: schedules.find(s => s.id === id), run: { id, status: 'succeeded' } } });
+    }
+    if (url.pathname === '/api/schedules') return route.fulfill({ json: { schedules } });
+    return route.abort();
+  });
+  await page.goto(`${server.resolvedUrls!.local[0]}test/fixtures/schedule-editor.html?list`, { timeout: 30000 });
+  const panel = page.locator('.schedules-import-panel');
+  await page.locator('[data-schedule-id="first"]').waitFor();
+  await Promise.all([
+    page.waitForRequest(/hostId=first/),
+    page.locator('[data-schedules-import-toggle]').click(),
+  ]);
+  assert.ok(await panel.locator('.button--accent').isDisabled());
+  await panel.locator('select').selectOption('second');
+  await panel.getByText('second-automation').waitFor();
+  const late = page.waitForResponse(/hostId=first/);
+  pending.get('preview')!();
+  await (await late).finished();
+  await panel.locator('.button--accent').click();
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
+  assert.match(await confirm.innerText(), /second-automation/);
+  await page.screenshot({ path: 'smoke-artifacts/schedules/review-390.png' });
+  await page.keyboard.press('Escape');
+  assert.deepEqual(imports, []);
+  await panel.locator('.button--accent').click();
+  await confirm.getByRole('button', { name: 'Confirm import' }).click();
+  await panel.getByRole('status').waitFor();
+  assert.deepEqual(imports, [{ hostId: 'second', ids: ['second-id'], previewVersion: 'v-second' }]);
+  const run = (id: string) => page.locator(`[data-schedule-id="${id}"] .button--accent`);
+  for (const { id } of schedules) {
+    const requested = page.waitForRequest(`**/schedules/${id}/run`);
+    await run(id).click();
+    await requested;
+  }
+  assert.ok(await run('first').isDisabled());
+  pending.get('first')!();
+  await run('first').click({ trial: true });
+  assert.ok(await run('second').isDisabled());
+  pending.get('second')!();
+  await page.locator('[data-schedule-runs="second"]').waitFor();
+});

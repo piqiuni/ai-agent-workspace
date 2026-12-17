@@ -48,7 +48,6 @@ export async function triggerScheduleNow(
     });
   }
 
-  inFlightSchedules.add(scheduleId);
   const startedAt = Date.now();
   const nextRunAt = task.enabled
     ? computeNextRunAt(task.scheduleKind, task.scheduleExpr, startedAt, task.timezone)
@@ -69,6 +68,8 @@ export async function triggerScheduleNow(
     nextRunAt,
   });
 
+  // Initialization above is synchronous. Only claim the lock once it succeeds.
+  inFlightSchedules.add(scheduleId);
   try {
     const host = getHost(userId, task.hostId);
     if (!host) {
@@ -102,7 +103,6 @@ export async function triggerScheduleNow(
       updateScheduledTask(userId, task.id, {
         lastStatus: "succeeded",
         lastSessionId: dispatched.sessionId,
-        nextRunAt,
       }) ?? task;
 
     return { schedule: updatedSchedule, run: finishedRun };
@@ -117,7 +117,6 @@ export async function triggerScheduleNow(
     const updatedSchedule =
       updateScheduledTask(userId, task.id, {
         lastStatus: "failed",
-        nextRunAt,
       }) ?? task;
 
     return { schedule: updatedSchedule, run: finishedRun };
@@ -137,6 +136,10 @@ export async function tickScheduleEngine(
     const due = listDueScheduledTasks(nowMs, 16);
     for (const task of due) {
       if (inFlightSchedules.has(task.id)) continue;
+      // Another dispatch may have yielded long enough for a pause, edit or manual run.
+      const current = getScheduledTask(task.userId, task.id);
+      if (!current?.enabled || current.nextRunAt == null || current.nextRunAt > nowMs ||
+          current.nextRunAt !== task.nextRunAt || current.lastRunAt !== task.lastRunAt) continue;
       results.push(await triggerScheduleNow(task.userId, task.id, "cron", dispatcher));
     }
     return results;

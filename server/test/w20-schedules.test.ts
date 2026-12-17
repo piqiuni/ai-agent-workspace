@@ -216,6 +216,22 @@ test("schedule engine dispatches due tasks across providers and records success 
   assert.equal(pausedReloaded.lastRunAt, null);
 });
 
+test("a pause during a dispatch survives completion and cancels other queued work", async () => {
+  const { userId, hostId } = setupUserAndHost("pause");
+  const now = Date.now();
+  const tasks = [1, 2].map(i => dbMod.createScheduledTask({
+    userId, hostId, name: `Task ${i}`, provider: "codex", prompt: "check",
+    cwd: tmpRoot, scheduleKind: "interval", scheduleExpr: "every 15m",
+    enabled: true, nextRunAt: now - i * 1000,
+  }));
+  const results = await engineMod.tickScheduleEngine(now, async () => {
+    for (const task of tasks) dbMod.updateScheduledTask(userId, task.id, { enabled: false, nextRunAt: null });
+    return { sessionId: "isolated", turnId: "first", title: "Paused" };
+  });
+  assert.equal(results.length, 1);
+  for (const task of tasks) assert.equal(dbMod.getScheduledTask(userId, task.id)?.nextRunAt, null);
+});
+
 test("schedules HTTP routes enforce auth, validate input, CRUD, and expose run history", async () => {
   const { userId, hostId } = setupUserAndHost("routes");
   const token = authMod.createSessionToken(userId);

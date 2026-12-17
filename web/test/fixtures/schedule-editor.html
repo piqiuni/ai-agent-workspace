@@ -8,6 +8,7 @@
       import { createRoot } from 'react-dom/client';
       import { setLocale } from '/src/i18n/store';
       import { ScheduleEditorDialog } from '/src/views/schedules/ScheduleEditorDialog';
+      import { SchedulesView } from '/src/views/schedules/SchedulesView';
       import '/src/styles/theme.css';
       import '/src/styles/components.css';
       setLocale('en-US');
@@ -32,6 +33,9 @@
       window.fail = () => render({ saving: false, error: 'Request failed' });
       window.create = () => render({ open: true, initial: null, error: '' });
       render({});
+      if (location.search === '?list') {
+        root.render(React.createElement(SchedulesView, { hosts, onOpenSession() {} }));
+      }
     </script>
   </body>
 </html>

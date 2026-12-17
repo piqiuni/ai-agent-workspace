@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Download,
@@ -14,7 +14,6 @@ import {
 import {
   api,
   ApiError,
-  type CodexAutomationCandidate,
   type CreateScheduledTaskRequest,
   type Host,
   type ProviderId,
@@ -24,6 +23,7 @@ import {
 import { useT } from '../../i18n/store';
 import { Spinner } from '../../components/ui';
 import { ScheduleEditorDialog } from './ScheduleEditorDialog';
+import { ScheduleConfirmation, type ScheduleReview } from './ScheduleConfirmation';
 
 export interface SchedulesViewProps {
   hosts: Host[];
@@ -58,16 +58,22 @@ export function SchedulesView({
   const [editing, setEditing] = useState<ScheduledTaskRecord | null>(null);
   const [saving, setSaving] = useState(false);
   const [editorError, setEditorError] = useState('');
-  const [runningId, setRunningId] = useState<string | null>(null);
+  const [pending, setPending] = useState<Record<string, 'run' | 'toggle' | 'delete'>>({});
+  const listRevision = useRef(0);
+  const historyRevision = useRef(0);
+  const runFocus = useRef(0);
   const [expandedRunsId, setExpandedRunsId] = useState<string | null>(null);
   const [runsById, setRunsById] = useState<Record<string, ScheduledTaskRunRecord[]>>({});
   const [runsLoadingId, setRunsLoadingId] = useState<string | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
-  const [importHostId, setImportHostId] = useState<string>(() => {
-    return hosts.find((h) => h.kind === 'local')?.id ?? hosts[0]?.id ?? '';
-  });
-  const [candidates, setCandidates] = useState<CodexAutomationCandidate[]>([]);
+  const [review, setReview] = useState<ScheduleReview | null>(null);
+  const importHosts = hosts.filter(h => h.enabled !== false && (h.kind === 'local' || h.kind === 'ssh'));
+  const [importHostId, setImportHostId] = useState('');
+  const hostAvailable = importHosts.some(h => h.id === importHostId);
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.codexAutomations>> | null>(null);
+  const candidates = hostAvailable && preview?.hostId === importHostId ? preview.items : [];
+  const [scan, setScan] = useState(0);
   const [candidatesLoading, setCandidatesLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importSummary, setImportSummary] = useState('');
@@ -75,15 +81,16 @@ export function SchedulesView({
   const hostById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
 
   const loadSchedules = useCallback(async () => {
+    const revision = ++listRevision.current;
     setLoading(true);
     setError('');
     try {
       const res = await api.schedules();
-      setSchedules(res.schedules);
+      if (revision === listRevision.current) setSchedules(res.schedules);
     } catch (cause) {
-      setError(errorMessage(cause, t('schedules.error.load')));
+      if (revision === listRevision.current) setError(errorMessage(cause, t('schedules.error.load')));
     } finally {
-      setLoading(false);
+      if (revision === listRevision.current) setLoading(false);
     }
   }, [t]);
 
@@ -93,23 +100,33 @@ export function SchedulesView({
   }, [autoLoad, loadSchedules]);
 
   useEffect(() => {
-    if (!importHostId && hosts.length > 0) {
-      setImportHostId(hosts.find((h) => h.kind === 'local')?.id ?? hosts[0]!.id);
-    }
-  }, [hosts, importHostId]);
-
-  const loadCodexCandidates = useCallback(async (targetHostId?: string) => {
-    setCandidatesLoading(true);
-    setError('');
-    try {
-      const res = await api.codexAutomations(targetHostId || undefined);
-      setCandidates(res.items);
-    } catch (cause) {
-      setError(errorMessage(cause, t('schedules.error.importDiscover')));
-    } finally {
+    setPreview(null);
+    if (!importOpen || !hostAvailable) {
       setCandidatesLoading(false);
+      return;
     }
-  }, [t]);
+    let active = true;
+    setCandidatesLoading(true);
+    void api.codexAutomations(importHostId).then(res => {
+      if (!active) return;
+      if (res.hostId !== importHostId || !res.previewVersion) {
+        setError(t('schedules.import.stale'));
+        return;
+      }
+      setPreview(res);
+    }).catch(cause => {
+      if (active) setError(errorMessage(cause, t('schedules.error.importDiscover')));
+    }).finally(() => {
+      if (active) setCandidatesLoading(false);
+    });
+    return () => { active = false; };
+  }, [importOpen, importHostId, hostAvailable, scan, t]);
+
+  const finishAction = (id: string) => setPending(prev => {
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
 
   const visibleSchedules = useMemo(() => {
     if (providerFilter === 'all') return schedules;
@@ -117,6 +134,7 @@ export function SchedulesView({
   }, [schedules, providerFilter]);
 
   const handleSave = async (payload: CreateScheduledTaskRequest, editId?: string) => {
+    if (saving) return;
     setSaving(true);
     setEditorError('');
     try {
@@ -125,7 +143,7 @@ export function SchedulesView({
         setSchedules((prev) => prev.map((item) => (item.id === editId ? res.schedule : item)));
       } else {
         const res = await api.createSchedule(payload);
-        setSchedules((prev) => [res.schedule, ...prev]);
+        setSchedules((prev) => [res.schedule, ...prev.filter(row => row.id !== res.schedule.id)]);
       }
       setEditorOpen(false);
       setEditing(null);
@@ -137,16 +155,20 @@ export function SchedulesView({
   };
 
   const handleToggleEnabled = async (item: ScheduledTaskRecord) => {
+    setPending(prev => ({ ...prev, [item.id]: 'toggle' }));
     try {
       const res = await api.updateSchedule(item.id, { enabled: !item.enabled });
       setSchedules((prev) => prev.map((row) => (row.id === item.id ? res.schedule : row)));
     } catch (cause) {
       setError(errorMessage(cause, t('schedules.error.save')));
+    } finally {
+      finishAction(item.id);
     }
   };
 
   const handleRunNow = async (item: ScheduledTaskRecord) => {
-    setRunningId(item.id);
+    const focus = ++runFocus.current;
+    setPending(prev => ({ ...prev, [item.id]: 'run' }));
     setError('');
     try {
       const res = await api.runScheduleNow(item.id);
@@ -155,24 +177,33 @@ export function SchedulesView({
         ...prev,
         [item.id]: [res.run, ...(prev[item.id] ?? []).filter((r) => r.id !== res.run.id)],
       }));
-      setExpandedRunsId(item.id);
+      if (focus === runFocus.current) {
+        historyRevision.current++;
+        setRunsLoadingId(null);
+        setExpandedRunsId(item.id);
+      }
     } catch (cause) {
       setError(errorMessage(cause, t('schedules.error.run')));
     } finally {
-      setRunningId(null);
+      finishAction(item.id);
     }
   };
 
   const handleDelete = async (item: ScheduledTaskRecord) => {
+    setPending(prev => ({ ...prev, [item.id]: 'delete' }));
     try {
       await api.deleteSchedule(item.id);
       setSchedules((prev) => prev.filter((row) => row.id !== item.id));
     } catch (cause) {
       setError(errorMessage(cause, t('schedules.error.delete')));
+    } finally {
+      finishAction(item.id);
     }
   };
 
   const handleToggleRuns = async (item: ScheduledTaskRecord) => {
+    runFocus.current++;
+    const revision = ++historyRevision.current;
     if (expandedRunsId === item.id) {
       setExpandedRunsId(null);
       return;
@@ -181,22 +212,39 @@ export function SchedulesView({
     setRunsLoadingId(item.id);
     try {
       const res = await api.scheduleRuns(item.id);
+      if (revision !== historyRevision.current) return;
       setRunsById((prev) => ({ ...prev, [item.id]: res.runs }));
     } catch (cause) {
-      setError(errorMessage(cause, t('schedules.error.load')));
+      if (revision === historyRevision.current) setError(errorMessage(cause, t('schedules.error.load')));
     } finally {
-      setRunsLoadingId(null);
+      if (revision === historyRevision.current) setRunsLoadingId(null);
     }
   };
 
-  const handleImportAll = async (ids?: string[]) => {
+  const busy = Object.keys(pending).length > 0 || saving || importing;
+  const canImport = !busy && !loading && !candidatesLoading && candidates.length > 0;
+  const reviewImport = (id?: string) => {
+    if (!canImport || !preview || preview.hostId !== importHostId) return;
+    const selected = candidates.filter(c => id === undefined || c.id === id);
+    if (!selected.length) return;
+    setReview({ kind: 'import', host: hostById.get(importHostId)?.name ?? importHostId,
+      hostId: importHostId, items: selected, version: preview.previewVersion });
+  };
+  const confirmReview = async () => {
+    if (!review) return;
+    if (review.kind === 'delete') return handleDelete(review.task);
+    if (!canImport || review.hostId !== importHostId || review.version !== preview?.previewVersion) {
+      setError(t('schedules.import.stale'));
+      return;
+    }
     setImporting(true);
     setError('');
     setImportSummary('');
     try {
       const res = await api.importCodexAutomations({
-        hostId: importHostId || undefined,
-        ids,
+        hostId: importHostId,
+        ids: review.items.map(c => c.id),
+        previewVersion: review.version,
       });
       setImportSummary(
         t('schedules.import.summary', {
@@ -206,10 +254,12 @@ export function SchedulesView({
         }),
       );
       await loadSchedules();
-      await loadCodexCandidates(importHostId);
     } catch (cause) {
-      setError(errorMessage(cause, t('schedules.error.importRun')));
+      setError(cause instanceof ApiError && cause.status === 409
+        ? t('schedules.import.stale') : errorMessage(cause, t('schedules.error.importRun')));
     } finally {
+      setPreview(null);
+      setScan(n => n + 1);
       setImporting(false);
     }
   };
@@ -231,7 +281,7 @@ export function SchedulesView({
             type="button"
             className="button button--ghost button--small"
             onClick={() => void loadSchedules()}
-            disabled={loading}
+            disabled={loading || busy}
           >
             <RefreshCw size={13} aria-hidden="true" />
             <span>{t('common.action.refresh')}</span>
@@ -240,10 +290,15 @@ export function SchedulesView({
             type="button"
             className="button button--ghost button--small"
             data-schedules-import-toggle="true"
+            disabled={importing || (!importOpen && !importHosts.length)}
+            aria-expanded={importOpen}
             onClick={() => {
-              const next = !importOpen;
-              setImportOpen(next);
-              if (next) void loadCodexCandidates(importHostId);
+              if (!importOpen && !hostAvailable) {
+                setImportHostId((importHosts.find(h => h.kind === 'local') ?? importHosts[0])!.id);
+              }
+              setImportSummary('');
+              setError('');
+              setImportOpen(!importOpen);
             }}
           >
             <Download size={13} aria-hidden="true" />
@@ -253,7 +308,7 @@ export function SchedulesView({
             type="button"
             className="button button--accent button--small"
             data-schedules-create="true"
-            disabled={hosts.length === 0}
+            disabled={loading || importing || !hosts.some(h => h.enabled !== false)}
             onClick={() => {
               setEditing(null);
               setEditorError('');
@@ -302,14 +357,17 @@ export function SchedulesView({
               {hosts.length > 0 ? (
                 <select
                   aria-label={t('schedules.field.host')}
-                  value={importHostId}
+                  disabled={importing}
+                  value={hostAvailable ? importHostId : ''}
                   onChange={(e) => {
+                    setPreview(null);
+                    setImportSummary('');
+                    setError('');
                     setImportHostId(e.target.value);
-                    void loadCodexCandidates(e.target.value);
                   }}
                 >
-                  {hosts
-                    .filter((h) => h.kind === 'local' || h.kind === 'ssh')
+                  {!hostAvailable && <option value="" disabled>{t('schedules.field.host')}</option>}
+                  {importHosts
                     .map((h) => (
                       <option key={h.id} value={h.id}>
                         {h.name} ({h.kind})
@@ -317,11 +375,17 @@ export function SchedulesView({
                     ))}
                 </select>
               ) : null}
+              <button type="button" className="button button--ghost button--small"
+                title={t('common.action.refresh')} aria-label={t('common.action.refresh')}
+                disabled={!hostAvailable || candidatesLoading || importing}
+                onClick={() => { setError(''); setPreview(null); setScan(n => n + 1); }}>
+                <RefreshCw size={14} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 className="button button--accent button--small"
-                disabled={importing || candidates.length === 0}
-                onClick={() => void handleImportAll()}
+                disabled={!canImport}
+                onClick={() => reviewImport()}
               >
                 {importing ? <Spinner size={12} /> : <Download size={12} aria-hidden="true" />}
                 <span>{t('schedules.import.importAll')}</span>
@@ -365,8 +429,8 @@ export function SchedulesView({
                   <button
                     type="button"
                     className="button button--ghost button--small"
-                    disabled={importing}
-                    onClick={() => void handleImportAll([cand.id])}
+                    disabled={!canImport}
+                    onClick={() => reviewImport(cand.id)}
                   >
                     {cand.alreadyImported
                       ? t('schedules.import.resyncOne')
@@ -395,6 +459,7 @@ export function SchedulesView({
           {visibleSchedules.map((item) => {
             const host = hostById.get(item.hostId);
             const isExpanded = expandedRunsId === item.id;
+            const locked = importing || !!pending[item.id];
             const runs = runsById[item.id] ?? [];
             return (
               <article
@@ -426,6 +491,7 @@ export function SchedulesView({
                     type="button"
                     className={`toggle${item.enabled ? ' is-on' : ''}`}
                     aria-pressed={item.enabled}
+                    disabled={locked}
                     aria-label={t('schedules.toggleLabel', { name: item.name })}
                     onClick={() => void handleToggleEnabled(item)}
                   >
@@ -464,16 +530,17 @@ export function SchedulesView({
                   <button
                     type="button"
                     className="button button--accent button--small"
-                    disabled={runningId === item.id}
+                    disabled={locked}
                     onClick={() => void handleRunNow(item)}
                   >
-                    {runningId === item.id ? <Spinner size={12} /> : <Play size={12} aria-hidden="true" />}
+                    {pending[item.id] === 'run' ? <Spinner size={12} /> : <Play size={12} aria-hidden="true" />}
                     <span>{t('schedules.action.runNow')}</span>
                   </button>
                   <button
                     type="button"
                     className="button button--ghost button--small"
                     aria-label={t('schedules.action.history')}
+                    aria-expanded={isExpanded}
                     title={t('schedules.action.history')}
                     onClick={() => void handleToggleRuns(item)}
                   >
@@ -494,6 +561,7 @@ export function SchedulesView({
                     type="button"
                     className="button button--ghost button--small"
                     aria-label={t('common.action.edit')}
+                    disabled={locked}
                     title={t('common.action.edit')}
                     onClick={() => {
                       setEditing(item);
@@ -508,8 +576,9 @@ export function SchedulesView({
                     type="button"
                     className="button button--ghost button--small schedule-card__delete"
                     aria-label={t('common.action.delete')}
+                    disabled={locked}
                     title={t('common.action.delete')}
-                    onClick={() => void handleDelete(item)}
+                    onClick={() => setReview({ kind: 'delete', task: item })}
                   >
                     <Trash2 size={12} aria-hidden="true" />
                   </button>
@@ -560,6 +629,8 @@ export function SchedulesView({
         </div>
       )}
 
+      {review && <ScheduleConfirmation review={review} onCancel={() => setReview(null)}
+        onConfirm={() => void confirmReview()} />}
       <ScheduleEditorDialog
         open={editorOpen}
         hosts={hosts}
