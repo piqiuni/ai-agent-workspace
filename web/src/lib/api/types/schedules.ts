@@ -92,10 +92,12 @@ export interface CodexAutomationCandidate {
   updatedAt: number | null;
   alreadyImported: boolean;
   importedScheduleId: string | null;
+  importedEnabled: boolean | null;
 }
 
 export interface CodexAutomationsDiscoveryResponse {
   hostId: string;
+  previewVersion: string;
   items: CodexAutomationCandidate[];
 }
 

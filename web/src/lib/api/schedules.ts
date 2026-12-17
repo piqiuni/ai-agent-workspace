@@ -44,13 +44,14 @@ export const schedulesApi = {
       `/schedules/codex-automations${hostId ? `?hostId=${encodeURIComponent(hostId)}` : ''}`,
     ),
 
-  importCodexAutomations: (body?: {
-    hostId?: string;
-    ids?: string[];
+  importCodexAutomations: (body: {
+    hostId: string;
+    ids: string[];
+    previewVersion: string;
     enabled?: boolean;
   }): Promise<ImportCodexAutomationsResponse> =>
     request('/schedules/codex-automations/import', {
       method: 'POST',
-      body: JSON.stringify(body ?? {}),
+      body: JSON.stringify(body),
     }),
 };

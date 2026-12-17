@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
+import { inImmediateTransaction } from "../db/core.js";
 import {
   createScheduledTask,
   findScheduledTaskBySourceRef,
@@ -27,6 +29,7 @@ export interface CodexAutomationCandidate {
   updatedAt: number | null;
   alreadyImported: boolean;
   importedScheduleId: string | null;
+  importedEnabled: boolean | null;
 }
 
 export interface ImportCodexAutomationsResult {
@@ -40,6 +43,8 @@ export interface ImportCodexAutomationsResult {
     schedule: ScheduledTaskRow | null;
   }>;
 }
+
+type AutomationSource = Omit<CodexAutomationCandidate, "alreadyImported" | "importedScheduleId" | "importedEnabled">;
 
 function unescapeTomlBasicString(raw: string): string {
   let out = "";
@@ -181,7 +186,7 @@ function readTomlValue(src: string, start: number): { value: unknown; next: numb
 export function parseCodexAutomationToml(
   tomlText: string,
   folderName: string,
-): Omit<CodexAutomationCandidate, "alreadyImported" | "importedScheduleId"> | null {
+): AutomationSource | null {
   const fields: Record<string, unknown> = {};
   let cursor = 0;
   while (cursor < tomlText.length) {
@@ -307,11 +312,10 @@ async function readRemoteCodexAutomationFiles(
   }
 }
 
-export async function discoverCodexAutomations(
-  userId: string,
+async function readSources(
   host: HostRow,
   options?: { rootDir?: string },
-): Promise<CodexAutomationCandidate[]> {
+): Promise<AutomationSource[]> {
   const rawFiles =
     options?.rootDir !== undefined
       ? readLocalCodexAutomationFiles(options.rootDir)
@@ -321,19 +325,32 @@ export async function discoverCodexAutomations(
           ? await readRemoteCodexAutomationFiles(host)
           : [];
 
-  const candidates: CodexAutomationCandidate[] = [];
-  for (const file of rawFiles) {
-    const parsed = parseCodexAutomationToml(file.toml, file.folderName);
-    if (!parsed) continue;
-    const sourceRef = `${host.id}:${parsed.id}`;
-    const existing = findScheduledTaskBySourceRef(userId, "codex-import", sourceRef);
-    candidates.push({
-      ...parsed,
+  return rawFiles.map(file => parseCodexAutomationToml(file.toml, file.folderName))
+    .filter((item): item is AutomationSource => item !== null)
+    .sort((a, b) => a.folderName.localeCompare(b.folderName));
+}
+
+function snapshot(userId: string, hostId: string, sources: AutomationSource[]) {
+  const version = crypto.createHash("sha256").update(JSON.stringify([userId, hostId, sources]));
+  const items = sources.map(source => {
+    const existing = findScheduledTaskBySourceRef(userId, "codex-import", `${hostId}:${source.id}`);
+    version.update(JSON.stringify(existing));
+    return {
+      ...source,
       alreadyImported: Boolean(existing),
       importedScheduleId: existing?.id ?? null,
-    });
-  }
-  return candidates;
+      importedEnabled: existing?.enabled ?? null,
+    };
+  });
+  return { hostId, previewVersion: version.digest("hex"), items };
+}
+
+export async function previewCodexAutomations(userId: string, host: HostRow, options?: { rootDir?: string }) {
+  return snapshot(userId, host.id, await readSources(host, options));
+}
+
+export async function discoverCodexAutomations(userId: string, host: HostRow, options?: { rootDir?: string }) {
+  return (await previewCodexAutomations(userId, host, options)).items;
 }
 
 function resolveImportedCwd(cwds: string[], hostKind: string): string {
@@ -352,12 +369,30 @@ function resolveImportedCwd(cwds: string[], hostKind: string): string {
 export async function importCodexAutomations(
   userId: string,
   host: HostRow,
-  options?: { ids?: string[]; rootDir?: string; enabledOverride?: boolean },
+  options: { ids: string[]; previewVersion: string; rootDir?: string; enabledOverride?: boolean },
 ): Promise<ImportCodexAutomationsResult> {
-  const candidates = await discoverCodexAutomations(userId, host, {
-    rootDir: options?.rootDir,
+  if (!Array.isArray(options?.ids) || options.ids.length === 0 ||
+      options.ids.some(id => typeof id !== "string" || !id.trim()) ||
+      typeof options.previewVersion !== "string" || !options.previewVersion.trim()) {
+    throw Object.assign(new Error("Select automations from a current preview"), { status: 400, code: "validation_failed" });
+  }
+  const selected = new Set(options.ids);
+  const sources = await readSources(host, options);
+  // Never wait for local or remote file I/O while holding the write lock.
+  return inImmediateTransaction(() => {
+    const preview = snapshot(userId, host.id, sources);
+    const matches = preview.items.filter(item => selected.has(item.id));
+    if (preview.previewVersion !== options.previewVersion || matches.length !== selected.size ||
+        new Set(matches.map(item => item.id)).size !== selected.size) {
+      throw Object.assign(new Error("Automation preview is stale or ambiguous"), { status: 409, code: "stale_preview" });
+    }
+    return applyImport(userId, host, matches, options.enabledOverride);
   });
-  const selectedIds = options?.ids && options.ids.length > 0 ? new Set(options.ids) : null;
+}
+
+function applyImport(
+  userId: string, host: HostRow, candidates: CodexAutomationCandidate[], enabledOverride?: boolean,
+): ImportCodexAutomationsResult {
   const result: ImportCodexAutomationsResult = {
     imported: 0,
     updated: 0,
@@ -366,7 +401,6 @@ export async function importCodexAutomations(
   };
 
   for (const candidate of candidates) {
-    if (selectedIds && !selectedIds.has(candidate.id)) continue;
     try {
       parseRruleExpression(candidate.rrule);
     } catch (error) {
@@ -380,16 +414,13 @@ export async function importCodexAutomations(
       continue;
     }
 
-    const enabled =
-      options?.enabledOverride !== undefined
-        ? options.enabledOverride
-        : candidate.status === "ACTIVE";
-    const nextRunAt = enabled
-      ? computeNextRunAt("rrule", candidate.rrule, Date.now(), "local")
-      : null;
     const cwd = resolveImportedCwd(candidate.cwds, host.config.kind);
     const sourceRef = `${host.id}:${candidate.id}`;
     const existing = findScheduledTaskBySourceRef(userId, "codex-import", sourceRef);
+    const enabled = existing?.enabled ?? enabledOverride ?? (candidate.status === "ACTIVE");
+    const nextRunAt = enabled
+      ? computeNextRunAt("rrule", candidate.rrule, Date.now(), existing?.timezone ?? "local")
+      : null;
 
     if (existing) {
       const updated = updateScheduledTask(userId, existing.id, {
@@ -400,7 +431,7 @@ export async function importCodexAutomations(
         effort: candidate.effort,
         scheduleKind: "rrule",
         scheduleExpr: candidate.rrule,
-        enabled,
+        enabled: existing.enabled,
         nextRunAt,
       });
       result.updated += 1;
