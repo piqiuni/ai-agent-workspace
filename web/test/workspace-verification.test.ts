@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { setLocale } from "../src/i18n/store";
 
 import {
   describeWorkspaceLocalRoot,
@@ -7,6 +11,14 @@ import {
   workspaceLaunchGate,
 } from "../src/lib/workspaceVerification";
 import type { Host, Workspace } from "../src/lib/api";
+
+Object.assign(globalThis, { React });
+const { WorkspaceDirectoryPreview } = await import(
+  "../src/components/rail/WorkspaceDirectoryPreview"
+);
+const { ProjectWorkspaceSettings } = await import(
+  "../src/views/ProjectWorkspaceSettings"
+);
 
 function host(overrides: Partial<Host> = {}): Host {
   return {
@@ -205,4 +217,51 @@ test("disabled and unsupported Hosts block session Workspaces with the reason", 
   const ws = workspaceLaunchGate(host({ kind: "ws" }), workspace());
   assert.equal(ws.blocked, true);
   assert.match(ws.message ?? "", /do not report verified workspace paths/);
+});
+
+test("WorkspaceDirectoryPreview shows unverified explanation and Verify path button", () => {
+  setLocale("zh-CN");
+  const zhHtml = renderToStaticMarkup(
+    createElement(WorkspaceDirectoryPreview, {
+      workspaceId: "workspace-1",
+      hostId: "host-1",
+      cwd: "/srv/repo",
+      autoLoad: false,
+      verificationState: "unverified",
+      onToggleWarning: () => {},
+    }),
+  );
+  assert.match(zhHtml, /验证路径/);
+  assert.match(zhHtml, /忽略提示/);
+  assert.match(zhHtml, /data-workspace-verify="workspace-1"/);
+  assert.match(zhHtml, /网关尚未确认此目录/);
+
+  setLocale("en-US");
+  const enHtml = renderToStaticMarkup(
+    createElement(WorkspaceDirectoryPreview, {
+      workspaceId: "workspace-1",
+      hostId: "host-1",
+      cwd: "/srv/repo",
+      autoLoad: false,
+      verificationState: "unverified",
+    }),
+  );
+  assert.match(enHtml, /Verify path/);
+  assert.match(enHtml, /Ignore only hides the badge/);
+});
+
+test("ProjectWorkspaceSettings displays verification status and Verify path action", () => {
+  setLocale("zh-CN");
+  const html = renderToStaticMarkup(
+    createElement(ProjectWorkspaceSettings, {
+      hosts: [host()],
+      projects: [{ id: "project-1", name: "Repo", roots: [], workspaces: [] }],
+      onProjectsChange: () => {},
+      initialWorkspaces: [workspace(null), { ...workspace(mapping()), id: "workspace-2", cwd: "/srv/ok" }],
+    }),
+  );
+  assert.match(html, /未验证/);
+  assert.match(html, /已验证/);
+  assert.match(html, /data-workspace-verify="workspace-1"/);
+  assert.doesNotMatch(html, /data-workspace-verify="workspace-2"/);
 });

@@ -39,6 +39,11 @@ const OnboardingWizard = lazy(() =>
     default: module.OnboardingWizard,
   })),
 );
+const SpotlightTour = lazy(() =>
+  import('./views/onboarding/SpotlightTour').then((module) => ({
+    default: module.SpotlightTour,
+  })),
+);
 
 export default function App() {
   const { t } = useT();
@@ -117,13 +122,37 @@ export default function App() {
   useEffect(() => {
     if (gatewayStatus?.phase !== 'ready') return;
     let checkingStatus = false;
+    const sameShortcut = (
+      left: GatewayStatus['quickComposeShortcut'],
+      right: GatewayStatus['quickComposeShortcut'],
+    ) => {
+      if (left === right) return true;
+      if (!left || !right) return false;
+      return (
+        left.shortcut === right.shortcut &&
+        left.registered === right.registered &&
+        left.status === right.status &&
+        left.error === right.error
+      );
+    };
+    const sameStatus = (left: GatewayStatus | null, right: GatewayStatus) => {
+      if (!left) return false;
+      return (
+        left.phase === right.phase &&
+        left.message === right.message &&
+        left.baseUrl === right.baseUrl &&
+        left.version === right.version &&
+        left.managed === right.managed &&
+        sameShortcut(left.quickComposeShortcut, right.quickComposeShortcut)
+      );
+    };
     const timer = window.setInterval(() => {
       if (checkingStatus) return;
       checkingStatus = true;
       void desktopBridge.gatewayStatus?.()
         .then((status) => {
           if (!status) return;
-          setGatewayStatus(status);
+          setGatewayStatus((current) => (sameStatus(current, status) ? current : status));
           if (status.phase !== 'ready') {
             setBootError(status.message || t('auth.boot.gatewayStopped'));
           }
@@ -132,7 +161,7 @@ export default function App() {
         .finally(() => {
           checkingStatus = false;
         });
-    }, 1_000);
+    }, 5_000);
     return () => window.clearInterval(timer);
   }, [gatewayStatus?.phase]);
 
@@ -255,6 +284,7 @@ export default function App() {
       {user && !quickComposeRoute && !popoutRoute ? (
         <Suspense fallback={null}>
           <OnboardingWizard />
+          <SpotlightTour />
         </Suspense>
       ) : null}
       <PwaUpdateBanner />

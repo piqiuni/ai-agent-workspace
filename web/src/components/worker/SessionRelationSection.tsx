@@ -99,6 +99,42 @@ export function SessionRelationDetails({
       : null;
   const archiveEndpoint = source ?? projection.target;
   const archivedBy = archiveEndpoint?.archivedBy ?? [];
+  if (projection.state === 'unbound') {
+    const showArchive = Boolean(
+      projection.target?.archived || projection.target?.archivedByUnresolved,
+    );
+    const showDelegations = projection.delegationCount > 0;
+    return (
+      <div className="worker-source__body">
+        <p className="worker-source__reason">
+          {navigationReason(navigation.reason, t)}
+        </p>
+        {showArchive || showDelegations ? (
+          <dl className="worker-source__grid">
+            {showArchive ? (
+              <div>
+                <dt>{t('worker.source.archive')}</dt>
+                <dd>
+                  {projection.target?.archived
+                    ? t('worker.source.archivedTarget', { count: archivedBy.length })
+                    : t('worker.source.activeTarget')}
+                  {projection.target?.archivedByUnresolved
+                    ? ` · ${t('worker.source.archiveUnresolved')}`
+                    : ''}
+                </dd>
+              </div>
+            ) : null}
+            {showDelegations ? (
+              <div>
+                <dt>{t('worker.source.delegations')}</dt>
+                <dd>{String(projection.delegationCount)}</dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className="worker-source__body">
       <dl className="worker-source__grid">

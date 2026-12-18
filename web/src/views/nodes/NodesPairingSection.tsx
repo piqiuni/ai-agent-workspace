@@ -190,7 +190,7 @@ export function NodesPairingSection({
             className="button button--small button--ghost"
             data-testid="nodes-open-security-settings"
             onClick={() => {
-              setPendingSettingsGroup('security');
+              setPendingSettingsGroup('devices');
               onOpenSettings();
             }}
           >

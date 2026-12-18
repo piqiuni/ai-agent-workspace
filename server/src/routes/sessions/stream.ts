@@ -29,6 +29,7 @@ import {
 } from "../../sessions/localPaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
 import { startLocalAgyLiveTail } from "../../sessions/localAgyTail.js";
+import { readRemoteAgySessionTranscript } from "../../sessions/remoteAgySessions.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -331,6 +332,26 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     return;
   }
 
+  if (threadId.startsWith("agy:") && context.host.config.kind === "ssh") {
+    const cid = threadId.slice("agy:".length);
+    const hostConfig = context.host.config;
+    startReadOnlyTranscriptStream(
+      req,
+      res,
+      async () => {
+        const result = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
+        if (!result) throw new Error("AGY conversation not found");
+        return { ...result, provider: "agy" } as unknown as {
+          session: Record<string, unknown>;
+          turns: unknown[];
+        };
+      },
+      8_000,
+      (error) => (error as Error).message || "could not read remote AGY session transcript",
+    );
+    return;
+  }
+
   const connection = connectionFor(user.id, context.host);
 
   res.writeHead(200, {
@@ -446,6 +467,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   let lastTurnIds = "";
   let lastTurns = new Map<string, string>();
   let lastUsageSignature = "";
+  let lastSnapshotElapsedMs = 0;
   let failures = 0;
 
   const fullSnapshot = async (
@@ -453,6 +475,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     timelineLimit?: number,
     live = true,
   ): Promise<void> => {
+    const startedAt = Date.now();
     const result = await readSession(connection, hostId, threadId, {
       turns,
       live,
@@ -460,6 +483,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       timelineLimit,
       session: metaSession,
     });
+    lastSnapshotElapsedMs = Date.now() - startedAt;
     const enrichedSession = enrichCodexStreamSummary(user.id, context.host!, result.session);
     result.session = enrichedSession;
     metaSession = enrichedSession;
@@ -481,7 +505,6 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       enrichedSession.externalBusy ? "1" : "0",
       enrichedSession.liveOwner ?? "",
       enrichedSession.externalActivity?.source ?? "",
-      enrichedSession.externalActivity?.expiresAt ?? "",
       enrichedSession.title,
       enrichedSession.originSource ?? "",
       enrichedSession.paseoAgentId ?? "",
@@ -528,18 +551,24 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     lastSignature = signature;
 
     const ids = result.turns.map((turn) => turn.id).join("|");
+    const serializedTurns = new Map<string, string>();
+    const changed: typeof result.turns = [];
+    for (const turn of result.turns) {
+      const json = JSON.stringify(turn);
+      serializedTurns.set(turn.id, json);
+      if (ids === lastTurnIds && json !== lastTurns.get(turn.id)) {
+        changed.push(turn);
+      }
+    }
     if (ids === lastTurnIds) {
       // Same turns, new items: ship only the turns that changed. Full
       // snapshots every tick were the main payload cost on long sessions.
-      const changed = result.turns.filter(
-        (turn) => JSON.stringify(turn) !== lastTurns.get(turn.id),
-      );
       if (changed.length > 0) send("patch", { session: result.session, turns: changed });
-      lastTurns = new Map(result.turns.map((turn) => [turn.id, JSON.stringify(turn)]));
+      lastTurns = serializedTurns;
       return;
     }
     lastTurnIds = ids;
-    lastTurns = new Map(result.turns.map((turn) => [turn.id, JSON.stringify(turn)]));
+    lastTurns = serializedTurns;
     send("snapshot", result);
   };
 
@@ -565,7 +594,6 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       metaSession.externalBusy ? "1" : "0",
       metaSession.liveOwner ?? "",
       metaSession.externalActivity?.source ?? "",
-      metaSession.externalActivity?.expiresAt ?? "",
       metaSession.title,
       metaSession.originSource ?? "",
       metaSession.paseoAgentId ?? "",
@@ -596,11 +624,16 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     send("warning", { message: (error as Error).message });
   }
   const schedule = (): void => {
+    const baseDelay = lastStatus === "running" ? 2500 : 8_000;
+    const delay =
+      lastSnapshotElapsedMs >= 2_000
+        ? Math.min(30_000, Math.max(baseDelay, lastSnapshotElapsedMs * 2))
+        : baseDelay;
     timer = setTimeout(async () => {
       if (closed) return;
       await tick();
       if (!closed) schedule();
-    }, lastStatus === "running" ? 2500 : 8_000);
+    }, delay);
   };
   if (!closed) schedule();
 });

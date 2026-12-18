@@ -25,7 +25,7 @@ import type {
 
 export const PASEO_ID_PREFIX = "paseo:";
 export const PASEO_SOURCE = "paseo";
-export const PASEO_INDEX_TTL_MS = 2_000;
+export const PASEO_INDEX_TTL_MS = 12_000;
 
 const MAX_PASEO_SESSIONS = 400;
 const MAX_SCAN_DIRS = 500;

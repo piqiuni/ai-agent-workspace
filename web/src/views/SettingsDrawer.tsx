@@ -45,6 +45,7 @@ import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
 import { QuickWindowSettingsPanel } from './settings/quickWindow/QuickWindowSettingsPanel';
 import { AccountPanel } from './settings/AccountPanel';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
+import { DevicePairingPanel } from './settings/DevicePairingPanel';
 import { SecurityPanel } from './settings/SecurityPanel';
 import type {
   SettingsPanelActions,
@@ -95,7 +96,7 @@ const SEARCH_ENTRIES: readonly {
   { group: 'account', labelKey: 'account.github.heading', keywords: 'github oauth device flow login link account' },
   { group: 'account', labelKey: 'account.sessions.heading', keywords: 'session devices active sign in' },
   { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
-  { group: 'security', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke' },
+  { group: 'devices', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke phone remote' },
   { group: 'security', labelKey: 'settings.section.remoteEntry', keywords: 'remote https tunnel security' },
   { group: 'security', labelKey: 'settings.section.users', keywords: 'users password admin role' },
   { group: 'security', labelKey: 'vault.title', keywords: 'vault backup restore export import sha256' },
@@ -437,8 +438,14 @@ export function SettingsDrawer({
         onOpenShortcuts={() => setGroup('shortcuts')}
         onOpenQuickWindow={() => setGroup('quick-window')}
       />
+    ) : group === 'devices' ? (
+      <DevicePairingPanel snapshot={snapshot} actions={actions} />
     ) : (
-      <SecurityPanel snapshot={snapshot} actions={actions} />
+      <SecurityPanel
+        snapshot={snapshot}
+        actions={actions}
+        onOpenDevices={() => setGroup('devices')}
+      />
     );
 
   return (

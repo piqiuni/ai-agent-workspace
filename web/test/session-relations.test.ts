@@ -338,8 +338,35 @@ test('relation details gate the open button and the section starts collapsed', (
     }),
   );
   assert.doesNotMatch(unboundMarkup, /Open source session/);
-  assert.match(unboundMarkup, /queried session archived/);
+  assert.match(unboundMarkup, /Current session archived/);
   assert.match(unboundMarkup, /no bound source session/);
+  assert.doesNotMatch(unboundMarkup, /Not linked/);
+  assert.doesNotMatch(unboundMarkup, /Availability/);
+
+  const unboundClean = projectSessionRelation({
+    source: null,
+    target: {
+      identityKey,
+      hostId: 'host-query',
+      sessionId: 'session-query',
+      resolution: 'bound',
+      archived: false,
+      archivedBy: [],
+      archivedByUnresolved: false,
+    },
+    availability: { source: 'unknown', target: 'reachable' },
+    delegationCount: 0,
+  });
+  const unboundCleanMarkup = renderToStaticMarkup(
+    createElement(SessionRelationDetails, {
+      projection: unboundClean,
+      onOpenSession: () => {},
+    }),
+  );
+  assert.match(unboundCleanMarkup, /no bound source session/);
+  assert.doesNotMatch(unboundCleanMarkup, /worker-source__grid/);
+  assert.doesNotMatch(unboundCleanMarkup, /Not linked/);
+  assert.doesNotMatch(unboundCleanMarkup, /source unknown/);
 
   const collapsed = renderToStaticMarkup(
     createElement(SessionRelationSection, {

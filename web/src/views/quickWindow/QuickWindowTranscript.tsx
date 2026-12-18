@@ -108,28 +108,21 @@ export function QuickWindowTranscript({
     let active = true;
     let streamed = false;
     let handle: StreamHandle | null = null;
+    let fallbackTimer: number | null = null;
     setLoadingTranscript(true);
 
-    const loadInitial =
-      sessionProvider === 'agy' && agyConversationId
-        ? api.agySession(sessionHostId, agyConversationId).then((res) => res.turns)
-        : api.session(sessionHostId, sessionId, { turns: 20 }).then((res) => res.turns);
+    const clearFallback = () => {
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
 
-    void loadInitial
-      .then((turns) => {
-        if (!active) return;
-        if (streamed) {
-          store.mergeTurns(turns);
-        } else if (turns.length > 0 || store.getStructure().length === 0) {
-          store.reset(turns);
-        }
-      })
-      .catch(() => {
-        /* ignore fetch fallback when streaming handles initial snapshot */
-      })
-      .finally(() => {
-        if (active) setLoadingTranscript(false);
-      });
+    const markStreamed = () => {
+      streamed = true;
+      clearFallback();
+      setLoadingTranscript(false);
+    };
 
     const callbacks = {
       onPhase: () => {
@@ -139,9 +132,11 @@ export function QuickWindowTranscript({
         if (!active) return;
         if (eventName === 'snapshot') {
           const snapshot = readSnapshot(data);
-          if (snapshot && snapshot.turns.length > 0) {
-            streamed = true;
-            store.reset(snapshot.turns);
+          if (snapshot) {
+            markStreamed();
+            if (snapshot.turns.length > 0) {
+              store.reset(snapshot.turns);
+            }
             setStreamingStatus(snapshot.session.status);
           }
           return;
@@ -149,7 +144,7 @@ export function QuickWindowTranscript({
         if (eventName === 'turn') {
           const turn = readTurn(data);
           if (turn) {
-            streamed = true;
+            markStreamed();
             store.applyTurn(turn);
           }
           return;
@@ -157,7 +152,7 @@ export function QuickWindowTranscript({
         if (eventName === 'item') {
           const itemEvent = readItemEvent(data);
           if (itemEvent) {
-            streamed = true;
+            markStreamed();
             store.upsertItem(itemEvent.turnId, itemEvent.item);
           }
           return;
@@ -174,8 +169,36 @@ export function QuickWindowTranscript({
         ? connectAgyStream(sessionHostId, agyConversationId, callbacks)
         : connectSessionStream(sessionHostId, sessionId, callbacks);
 
+    // Rely on the SSE initial snapshot; only fall back to a REST read if the
+    // stream has not delivered anything within 8 seconds.
+    fallbackTimer = window.setTimeout(() => {
+      fallbackTimer = null;
+      if (!active || streamed) return;
+      const loadFallback =
+        sessionProvider === 'agy' && agyConversationId
+          ? api.agySession(sessionHostId, agyConversationId).then((res) => res.turns)
+          : api.session(sessionHostId, sessionId, { turns: 20 }).then((res) => res.turns);
+
+      void loadFallback
+        .then((turns) => {
+          if (!active) return;
+          if (streamed) {
+            store.mergeTurns(turns);
+          } else if (turns.length > 0 || store.getStructure().length === 0) {
+            store.reset(turns);
+          }
+        })
+        .catch(() => {
+          /* ignore fetch fallback when streaming handles initial snapshot */
+        })
+        .finally(() => {
+          if (active) setLoadingTranscript(false);
+        });
+    }, 8_000);
+
     return () => {
       active = false;
+      clearFallback();
       handle?.close();
     };
   }, [expanded, sessionHostId, sessionId, sessionProvider, agyConversationId, store]);

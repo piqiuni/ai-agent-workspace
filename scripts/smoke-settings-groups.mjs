@@ -21,6 +21,7 @@ const GROUPS = [
   { id: "quick-window", label: "Quick Window" },
   { id: "account", label: "Account & Sign-in" },
   { id: "diagnostics", label: "Diagnostics" },
+  { id: "devices", label: "Devices & Pairing" },
   { id: "security", label: "Security" },
 ];
 

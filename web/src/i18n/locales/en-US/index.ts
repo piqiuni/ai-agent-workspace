@@ -15,6 +15,7 @@ import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
 import { settingsExtras } from './settingsExtras';
 import { shell } from './shell';
+import { imageStudio } from './imageStudio';
 import { swarm } from './swarm';
 import { usage } from './usage';
 import { vault } from './vault';
@@ -39,6 +40,7 @@ export const enUS: Catalog = {
   ...rail,
   ...sessionRelations,
   ...shell,
+  ...imageStudio,
   ...swarm,
   ...usage,
   ...vault,

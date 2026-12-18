@@ -120,7 +120,7 @@ test('SettingsDrawer security group mounts VaultBackupPanel cleanly alongside ex
     }),
   );
 
-  for (const section of ['device-pairing', 'remote-entry', 'labs', 'users', 'vault-backup']) {
+  for (const section of ['remote-entry', 'labs', 'users', 'vault-backup']) {
     assert.equal(
       (html.match(new RegExp(`data-settings-section="${section}"`, 'g')) ?? []).length,
       1,

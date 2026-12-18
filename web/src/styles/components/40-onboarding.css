@@ -515,3 +515,104 @@
     display: none;
   }
 }
+
+/* Interactive Spotlight Tour */
+.spotlight-tour {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  pointer-events: none;
+}
+
+.spotlight-tour__backdrop {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.spotlight-tour__ring {
+  position: fixed;
+  border: 2px solid var(--accent-cyan);
+  border-radius: var(--radius);
+  box-shadow:
+    0 0 0 9999px var(--scrim-strong),
+    0 0 0 3px var(--accent-ring),
+    0 0 20px var(--accent-glow-soft);
+  pointer-events: none;
+  transition:
+    top var(--motion-fast),
+    left var(--motion-fast),
+    width var(--motion-fast),
+    height var(--motion-fast);
+}
+
+.spotlight-tour__card {
+  position: fixed;
+  width: min(328px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border: 1px solid var(--accent-cyan-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog), inset 0 1px 0 var(--highlight-top);
+  pointer-events: auto;
+}
+
+.spotlight-tour__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spotlight-tour__progress {
+  color: var(--accent-strong);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.spotlight-tour__title {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.spotlight-tour__desc {
+  margin: 6px 0 0;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.spotlight-tour__hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.spotlight-tour__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.spotlight-tour__nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-tour__ring {
+    transition: none;
+  }
+}

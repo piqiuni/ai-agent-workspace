@@ -42,7 +42,10 @@ import {
   type StreamPhase,
 } from '../../lib/sse';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
-import type { SessionStreamRef } from '../../lib/sessionStream';
+import {
+  resolveAgyConversationId,
+  type SessionStreamRef,
+} from '../../lib/sessionStream';
 import type { BoundCapabilityDescriptor } from '../../lib/providerCapability';
 import type {
   ClaudeSetupState,
@@ -218,7 +221,7 @@ export function useSessionStream({
     let indexedBaseline =
       tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
     const isPaseo = sessionId.startsWith('paseo:');
-    const agyId = !isPaseo && ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
+    const agyId = !isPaseo ? resolveAgyConversationId(sessionId, indexedBaseline, ref.provider) : null;
     const claude = !isPaseo && ref.provider === 'claude-code';
     const key = sessionKey(hostId, sessionId);
     let active = true;
@@ -640,43 +643,39 @@ export function useSessionStream({
       ? connectAgyStream(hostId, agyId, streamCallbacks)
       : connectSessionStream(hostId, sessionId, streamCallbacks);
 
-    // The SSE stream sends header + snapshot itself. Reading the same thread a
-    // second time here doubled the first-open latency, so only fall back when
-    // the stream produced nothing at all.
-    fallback = agyId
-      ? null
-      : window.setTimeout(() => {
+    // Fall back to REST transcript read if SSE delivers nothing within 8s.
+    fallback = window.setTimeout(() => {
+      if (!active || openSettled || delivered) return;
+      void api
+        .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
+        .then((detail) => {
           if (!active || openSettled || delivered) return;
-          void api
-            .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
-            .then((detail) => {
-              if (!active || openSettled || delivered) return;
-              setSession((current) =>
-                mergeStreamSessionSummary(
-                  current?.id === sessionId ? current : indexedBaseline,
-                  detail.session,
-                ),
-              );
-              store.reset(detail.turns);
-              setHasServerOlder(detail.hasOlder === true);
-              if (detail.usage) {
-                const parsed = readUsage(detail.usage);
-                if (parsed) setAcpUsage(parsed);
-              }
-              markIndexedSessionRead(hostId, {
-                ...detail.session,
-                provider: 'codex',
-                nativeId: sessionId,
-              });
-              settleOpen('ready');
-            })
-            .catch((cause: unknown) => {
-              if (!active || openSettled || delivered) return;
-              const message = messageOf(cause, t('console.error.openSession'));
-              settleOpen('failed', message);
-              setError(message);
-            });
-        }, 8_000);
+          setSession((current) =>
+            mergeStreamSessionSummary(
+              current?.id === sessionId ? current : indexedBaseline,
+              detail.session,
+            ),
+          );
+          store.reset(detail.turns);
+          setHasServerOlder(detail.hasOlder === true);
+          if (detail.usage) {
+            const parsed = readUsage(detail.usage);
+            if (parsed) setAcpUsage(parsed);
+          }
+          markIndexedSessionRead(hostId, {
+            ...detail.session,
+            provider: agyId ? 'agy' : 'codex',
+            nativeId: agyId ?? sessionId,
+          });
+          settleOpen('ready');
+        })
+        .catch((cause: unknown) => {
+          if (!active || openSettled || delivered) return;
+          const message = messageOf(cause, t('console.error.openSession'));
+          settleOpen('failed', message);
+          setError(message);
+        });
+    }, 8_000);
 
     return () => {
       active = false;

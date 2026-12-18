@@ -58,6 +58,35 @@ function readData(data: string): unknown {
   }
 }
 
+const PERMANENT_HTTP_STATUSES = new Set([400, 401, 403, 404, 409, 410]);
+const HEALTHY_CONNECTION_MS = 5_000;
+const REAL_DATA_EVENTS = new Set(['meta', 'snapshot', 'patch', 'item', 'turn']);
+
+function sanitizeStreamDetail(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
+}
+
+async function readStreamErrorDetail(response: Response): Promise<string> {
+  const base = `Stream HTTP ${response.status}`;
+  try {
+    const raw = (await response.text()).slice(0, 2048);
+    if (!raw.trim()) return base;
+    const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown };
+    const nested =
+      parsed.error && typeof parsed.error === 'object'
+        ? (parsed.error as { message?: unknown })
+        : null;
+    const candidate = nested?.message ?? parsed.error ?? parsed.message;
+    if (typeof candidate === 'string') {
+      const cleaned = sanitizeStreamDetail(candidate);
+      if (cleaned) return `${base}: ${cleaned}`;
+    }
+  } catch {
+    // Non-JSON or unreadable bodies fall back to HTTP status only.
+  }
+  return base;
+}
+
 export function connectEventStream(
   path: string,
   callbacks: StreamCallbacks,
@@ -126,7 +155,15 @@ export function connectEventStream(
 
       if (!current()) return;
       if (!response.ok) {
-        retry(`Stream HTTP ${response.status}`);
+        const errorDetail = await readStreamErrorDetail(response);
+        if (!current()) return;
+        if (PERMANENT_HTTP_STATUSES.has(response.status)) {
+          terminal = true;
+          cleanup();
+          callbacks.onPhase('failed', attempt, errorDetail);
+          return;
+        }
+        retry(errorDetail);
         return;
       }
       if (!response.body) {
@@ -134,6 +171,8 @@ export function connectEventStream(
         return;
       }
 
+      const connectedAt = Date.now();
+      let receivedRealData = false;
       callbacks.onPhase('live', 0);
       if (!current()) return;
 
@@ -154,13 +193,20 @@ export function connectEventStream(
           boundary = buffer.indexOf('\n\n');
           const frame = parseFrame(raw);
           if (!frame) continue;
-          // A 200 response followed by EOF is still a failed reconnect.
-          attempt = 0;
+          if (REAL_DATA_EVENTS.has(frame.event)) {
+            receivedRealData = true;
+            attempt = 0;
+          } else if (Date.now() - connectedAt >= HEALTHY_CONNECTION_MS) {
+            attempt = 0;
+          }
           if (frame.id) lastEventId = frame.id;
           callbacks.onEvent(frame.event, readData(frame.data), frame.id);
         }
       }
 
+      if (!receivedRealData && Date.now() - connectedAt >= HEALTHY_CONNECTION_MS) {
+        attempt = 0;
+      }
       if (current()) retry('Stream ended');
     } catch (error) {
       if (!current()) return;

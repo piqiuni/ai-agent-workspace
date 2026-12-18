@@ -198,6 +198,7 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
       return;
     }
     const model = typeof body.model === "string" ? body.model.trim().slice(0, 200) : undefined;
+    const effort = typeof body.effort === "string" ? body.effort.trim().slice(0, 64) : undefined;
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 140) : undefined;
     const requestedProfileId =
       typeof body.profileId === "string" && body.profileId.trim()
@@ -291,8 +292,8 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
         host,
         provider,
         cwd,
-        model: runtime?.sessionInput.model ?? model,
-        effort: runtime?.sessionInput.effort ?? undefined,
+        model: model || runtime?.sessionInput.model || undefined,
+        effort: effort || runtime?.sessionInput.effort || undefined,
         permission: runtime?.sessionInput.permission,
         mode: runtime?.sessionInput.mode ?? undefined,
         systemPrompt: runtime?.sessionInput.systemPrompt ?? undefined,
@@ -302,14 +303,14 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
         hostId: host.id,
         nativeId: created.sessionId,
       });
-      if (runtime) {
+      if (runtime || model || effort) {
         rememberSessionRuntimeDefaults(user.id, host.id, created.sessionId, {
           provider,
-          model: runtime.sessionInput.model,
-          effort: runtime.sessionInput.effort,
-          permission: runtime.sessionInput.permission,
-          mode: runtime.sessionInput.mode,
-          systemPrompt: runtime.sessionInput.systemPrompt,
+          model: model || runtime?.sessionInput.model || null,
+          effort: effort || runtime?.sessionInput.effort || null,
+          permission: runtime?.sessionInput.permission ?? "default",
+          mode: runtime?.sessionInput.mode ?? null,
+          systemPrompt: runtime?.sessionInput.systemPrompt ?? null,
         });
       }
       if (mode === "temporary") {

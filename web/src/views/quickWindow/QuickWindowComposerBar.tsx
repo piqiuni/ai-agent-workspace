@@ -1,0 +1,375 @@
+import * as React from 'react';
+import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { LoaderCircle, Send } from 'lucide-react';
+import type {
+  Host,
+  HostProviderCapability,
+  LogicalProject,
+  ModelInfo,
+  ProfileV1,
+  ProviderId,
+  QuickWindowMode,
+  QuickWindowProjectRef,
+} from '../../lib/api';
+import {
+  insertPromptTemplateIntoDraft,
+  type ContributedPromptTemplate,
+} from '../../lib/pluginContributions';
+import { useT } from '../../i18n/store';
+import '../../i18n/dialogCatalogs';
+import '../../i18n/quickWindowCatalogs';
+import { ComposerInputHandoff } from '../../components/ComposerInputHandoff';
+import {
+  ComposerModelEffortPopover,
+  ComposerModelEffortTrigger,
+} from '../../components/ComposerModelEffortPopover';
+import {
+  InputReusePopover,
+  InputReuseTrigger,
+} from '../../components/composer/InputReusePopover';
+import {
+  PromptTemplatesPopover,
+  PromptTemplatesTrigger,
+} from '../../components/composer/PromptTemplatesPopover';
+import {
+  ComposerVoiceBanner,
+  ComposerVoiceTrigger,
+  type ComposerVoicePttHandle,
+} from '../../components/composer/ComposerVoicePtt';
+import {
+  QuickWindowProjectPickerPopover,
+  QuickWindowProjectPickerTrigger,
+} from './QuickWindowProjectPicker';
+import {
+  QuickWindowAttachmentStrip,
+  QuickWindowScreenCaptureButton,
+} from './QuickWindowScreenCaptureChip';
+import {
+  QUICK_WINDOW_PROVIDER_LABELS,
+  type QuickWindowCaptureAttachment,
+} from './types';
+
+export type QuickWindowPopoverKind = 'none' | 'project' | 'model' | 'templates' | 'reuse';
+
+export interface QuickWindowComposerBarProps {
+  userId: string;
+  mode: QuickWindowMode;
+  targetHostId: string;
+  selectedProject: QuickWindowProjectRef | null;
+  selectedProvider: 'auto' | ProviderId;
+  effectiveProvider: ProviderId | undefined;
+  selectedProfileId: string;
+  selectedModel: string;
+  selectedEffort: string;
+  models: readonly ModelInfo[];
+  profiles: readonly ProfileV1[];
+  hosts: readonly Host[];
+  logicalProjects: readonly LogicalProject[];
+  activeTemplates: readonly ContributedPromptTemplate[];
+  hasSelectedSession: boolean;
+  expanded: boolean;
+  historyOpen: boolean;
+  openPopover: QuickWindowPopoverKind;
+  message: string;
+  attachments: readonly QuickWindowCaptureAttachment[];
+  capturing: boolean;
+  capability: HostProviderCapability | null;
+  capabilitySettledHost: string;
+  capabilityLoading: boolean;
+  canSend: boolean;
+  sending: boolean;
+  warning: string;
+  error: string;
+  voice: ComposerVoicePttHandle;
+  messageRef: React.RefObject<HTMLTextAreaElement | null>;
+  onOpenPopoverChange: (next: QuickWindowPopoverKind) => void;
+  onSelectTemporary: () => void;
+  onSelectProject: (ref: QuickWindowProjectRef) => void;
+  onSelectProvider: (provider: 'auto' | ProviderId) => void;
+  onSelectProfileId: (profileId: string) => void;
+  onSelectModel: (model: string, defaultEffort?: string | null) => void;
+  onResetModel: () => void;
+  onChangeEffort: (effort: string) => void;
+  onResetEffort: () => void;
+  onMessageChange: (next: string) => void;
+  onMessageKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onCaptureScreen: () => void;
+  onRemoveAttachment: (id: string) => void;
+  onSend: () => void;
+}
+
+export function QuickWindowComposerBar({
+  userId,
+  mode,
+  targetHostId,
+  selectedProject,
+  selectedProvider,
+  effectiveProvider,
+  selectedProfileId,
+  selectedModel,
+  selectedEffort,
+  models,
+  profiles,
+  hosts,
+  logicalProjects,
+  activeTemplates,
+  hasSelectedSession,
+  expanded,
+  historyOpen,
+  openPopover,
+  message,
+  attachments,
+  capturing,
+  capability,
+  capabilitySettledHost,
+  capabilityLoading,
+  canSend,
+  sending,
+  warning,
+  error,
+  voice,
+  messageRef,
+  onOpenPopoverChange,
+  onSelectTemporary,
+  onSelectProject,
+  onSelectProvider,
+  onSelectProfileId,
+  onSelectModel,
+  onResetModel,
+  onChangeEffort,
+  onResetEffort,
+  onMessageChange,
+  onMessageKeyDown,
+  onCaptureScreen,
+  onRemoveAttachment,
+  onSend,
+}: QuickWindowComposerBarProps) {
+  const { t } = useT();
+  const containerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (openPopover === 'none') return;
+    const onPointerDown = (event: Event) => {
+      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
+        onOpenPopoverChange('none');
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [openPopover, onOpenPopoverChange]);
+
+  const togglePopover = (kind: Exclude<QuickWindowPopoverKind, 'none'>) => {
+    onOpenPopoverChange(openPopover === kind ? 'none' : kind);
+  };
+
+  const matchedProjectName = selectedProject?.logicalProjectId
+    ? logicalProjects.find((p) => p.id === selectedProject.logicalProjectId)?.name
+    : undefined;
+  const hostName = hosts.find((h) => h.id === targetHostId)?.name ?? targetHostId;
+  const targetLabel =
+    mode === 'temporary'
+      ? t('quickWindow.mode.temporaryBadge')
+      : matchedProjectName ?? selectedProject?.cwd ?? hostName ?? t('quickWindow.mode.project');
+  const providerLabel =
+    selectedProvider === 'auto'
+      ? effectiveProvider
+        ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider]
+        : 'Auto'
+      : QUICK_WINDOW_PROVIDER_LABELS[selectedProvider];
+
+  const availableProfiles = profiles.filter((profile) => profile.providerId === effectiveProvider);
+
+  const selectedModelInfo = useMemo(
+    () => models.find((item) => item.id === selectedModel) ?? null,
+    [models, selectedModel],
+  );
+  const effortOptions = useMemo(
+    () => selectedModelInfo?.supportedReasoningEfforts ?? [],
+    [selectedModelInfo],
+  );
+  const displayModel = selectedModel || t('quickWindow.composer.autoModel');
+  const captureSupported = effectiveProvider === 'codex';
+
+  const placeholder =
+    mode === 'project'
+      ? t('quickWindow.composer.placeholderProject', {
+          target: matchedProjectName ?? selectedProject?.cwd ?? targetHostId,
+          provider: effectiveProvider ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider] : 'Agent',
+        })
+      : t('quickWindow.composer.placeholderTemporary');
+
+  return (
+    <section
+      ref={containerRef}
+      className="quick-compose__editor"
+      aria-label={t('dialog.quick.message')}
+      data-qw-composer="true"
+    >
+      <div className="quick-window__popover-anchor" data-qw-popover-anchor="true">
+        <QuickWindowProjectPickerPopover
+          open={openPopover === 'project'}
+          mode={mode}
+          selectedHostId={targetHostId}
+          selectedProject={selectedProject}
+          selectedProvider={selectedProvider}
+          hosts={hosts}
+          logicalProjects={logicalProjects}
+          onClose={() => onOpenPopoverChange('none')}
+          onSelectTemporary={onSelectTemporary}
+          onSelectProject={onSelectProject}
+          onSelectProvider={onSelectProvider}
+        />
+        <ComposerModelEffortPopover
+          open={openPopover === 'model'}
+          models={models}
+          activeProvider={effectiveProvider}
+          modelOverride={selectedModel}
+          effortOverride={selectedEffort}
+          effortOptions={effortOptions}
+          onSelectModel={(entry) => {
+            onSelectModel(entry.id, entry.defaultReasoningEffort);
+          }}
+          onResetModel={onResetModel}
+          onChangeEffort={onChangeEffort}
+          onResetEffort={onResetEffort}
+          onClose={() => onOpenPopoverChange('none')}
+        />
+        <InputReusePopover
+          userId={userId}
+          currentText={message}
+          open={openPopover === 'reuse'}
+          onClose={() => onOpenPopoverChange('none')}
+          onInsertDraft={(prompt) => {
+            onMessageChange(insertPromptTemplateIntoDraft(message, prompt));
+            messageRef.current?.focus();
+          }}
+        />
+        <PromptTemplatesPopover
+          templates={activeTemplates}
+          provider={effectiveProvider ?? null}
+          open={openPopover === 'templates'}
+          onClose={() => onOpenPopoverChange('none')}
+          onInsertDraft={(prompt) => {
+            onMessageChange(insertPromptTemplateIntoDraft(message, prompt));
+            messageRef.current?.focus();
+          }}
+        />
+      </div>
+
+      <QuickWindowAttachmentStrip attachments={attachments} onRemove={onRemoveAttachment} />
+
+      <textarea
+        ref={messageRef}
+        aria-label={t('dialog.quick.message')}
+        placeholder={placeholder}
+        value={message}
+        onChange={(event) => onMessageChange(event.target.value)}
+        onKeyDown={onMessageKeyDown}
+        disabled={!targetHostId || !canSend || sending}
+        rows={expanded ? 3 : 2}
+      />
+
+      {warning && !historyOpen ? <div className="quick-compose__notice">{warning}</div> : null}
+      {targetHostId && capabilitySettledHost === targetHostId && !capabilityLoading && !canSend ? (
+        <div className="quick-compose__notice">{t('dialog.quick.sendUnavailable')}</div>
+      ) : null}
+      {effectiveProvider ? (
+        <ComposerInputHandoff
+          descriptor={capability}
+          draft={message}
+          providerLabel={QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider]}
+        />
+      ) : null}
+      {error ? (
+        <div className="quick-compose__error" role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      <ComposerVoiceBanner
+        state={voice.state}
+        visible={voice.enabled}
+        onAbort={voice.abort}
+        onDismissError={voice.dismissError}
+      />
+
+      <div className="quick-compose__toolbar" data-qw-toolbar="true">
+        <div className="quick-compose__toolbar-left">
+          <QuickWindowProjectPickerTrigger
+            mode={mode}
+            targetLabel={targetLabel}
+            providerLabel={providerLabel}
+            open={openPopover === 'project'}
+            onToggle={() => togglePopover('project')}
+          />
+
+          <ComposerModelEffortTrigger
+            displayModel={displayModel}
+            displayEffort={selectedEffort}
+            open={openPopover === 'model'}
+            disabled={!effectiveProvider || sending}
+            onToggle={() => togglePopover('model')}
+          />
+
+          {!hasSelectedSession && availableProfiles.length > 0 ? (
+            <select
+              className="quick-window__profile-select"
+              aria-label={t('dialog.newSession.profile')}
+              value={selectedProfileId}
+              onChange={(event) => onSelectProfileId(event.target.value)}
+            >
+              <option value="">{t('dialog.newSession.noProfile')}</option>
+              {availableProfiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.displayName}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+
+        <div className="quick-compose__toolbar-right">
+          <PromptTemplatesTrigger
+            templates={activeTemplates}
+            provider={effectiveProvider ?? null}
+            disabled={!canSend || sending}
+            open={openPopover === 'templates'}
+            onToggle={() => togglePopover('templates')}
+          />
+          <InputReuseTrigger
+            open={openPopover === 'reuse'}
+            disabled={!canSend || sending}
+            onToggle={() => togglePopover('reuse')}
+          />
+          <QuickWindowScreenCaptureButton
+            supported={captureSupported}
+            disabled={!targetHostId || !canSend || sending}
+            capturing={capturing}
+            onCapture={onCaptureScreen}
+          />
+          <ComposerVoiceTrigger
+            state={voice.state}
+            disabled={!targetHostId || !canSend || sending}
+            visible={voice.enabled}
+            onStart={voice.start}
+            onStop={voice.stop}
+            onAbort={voice.abort}
+          />
+          <button
+            className="button button--small button--accent quick-compose__send-btn"
+            type="button"
+            disabled={!canSend || sending || (!message.trim() && attachments.length === 0)}
+            onClick={onSend}
+          >
+            {sending ? (
+              <LoaderCircle className="quick-compose__spinner" size={13} aria-hidden="true" />
+            ) : (
+              <Send size={13} aria-hidden="true" />
+            )}
+            <span>{t('dialog.quick.send')}</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

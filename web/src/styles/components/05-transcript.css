@@ -95,7 +95,7 @@
   font-size: var(--fs-xs);
   cursor: pointer;
   list-style: none;
-  user-select: none;
+  user-select: text;
 }
 
 .item-row--detail > summary::-webkit-details-marker,

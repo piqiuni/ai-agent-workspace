@@ -439,9 +439,44 @@ mediaRouter.post("/:id/files/open-default", requireUser, (req: Request, res: Res
   handleLocalFileAction("open-default", req, res),
 );
 
+class MediaReadError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function classifyMediaReadError(error: unknown): { status: number; code: string; error: string } {
+  if (error instanceof MediaReadError) {
+    return { status: error.status, code: error.code, error: error.message };
+  }
+  const errno = (error as NodeJS.ErrnoException)?.code;
+  const rawMessage = error instanceof Error ? error.message : String(error ?? "");
+  if (errno === "ENOENT" || /no such file|not found|cannot open/i.test(rawMessage)) {
+    return { status: 404, code: "media_not_found", error: "media not found" };
+  }
+  if (errno === "EACCES" || errno === "EPERM" || /permission denied/i.test(rawMessage)) {
+    return { status: 403, code: "media_permission_denied", error: "media permission denied" };
+  }
+  if (errno === "EISDIR" || /is a directory/i.test(rawMessage)) {
+    return { status: 400, code: "media_is_directory", error: "media path is a directory" };
+  }
+  if (/file is empty/i.test(rawMessage)) {
+    return { status: 422, code: "media_empty", error: "media file is empty" };
+  }
+  if (/file is larger than/i.test(rawMessage)) {
+    return { status: 413, code: "media_too_large", error: "media file exceeds size limit" };
+  }
+  return { status: 502, code: "media_unreadable", error: "media is not readable through this Host" };
+}
+
 function readLocalFile(absolutePath: string): Buffer {
   const stat = fs.statSync(absolutePath);
-  if (stat.size > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
+  if (stat.isDirectory()) throw new MediaReadError(400, "media_is_directory", "media path is a directory");
+  if (stat.size > MAX_BYTES) throw new MediaReadError(413, "media_too_large", "media file exceeds size limit");
   return fs.readFileSync(absolutePath);
 }
 
@@ -450,11 +485,16 @@ async function readRemoteFileAsync(
   absolutePath: string,
 ): Promise<Buffer> {
   const result = await runRemoteAsync(config, ["base64", absolutePath], 120_000, 10);
-  if (!result.ok) throw new Error(result.stderr.trim() || "cannot read file on host");
+  if (!result.ok) {
+    const classified = classifyMediaReadError(new Error(result.stderr.trim() || "cannot read file on host"));
+    throw new MediaReadError(classified.status, classified.code, classified.error);
+  }
   const clean = result.stdout.replace(/\s+/g, "");
   if (!clean) return Buffer.alloc(0);
   const buffer = Buffer.from(clean, "base64");
-  if (buffer.byteLength > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
+  if (buffer.byteLength > MAX_BYTES) {
+    throw new MediaReadError(413, "media_too_large", "media file exceeds size limit");
+  }
   return buffer;
 }
 
@@ -647,8 +687,12 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
   const isDownload = req.query.download === "1" || req.query.download === "true";
   try {
     const buffer = await readHostFile(user.id, host, target.absolutePath, 120_000);
-    if (!buffer.byteLength && !isDownload) throw new Error("file is empty");
-    if (buffer.byteLength > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
+    if (!buffer.byteLength && !isDownload) {
+      throw new MediaReadError(422, "media_empty", "media file is empty");
+    }
+    if (buffer.byteLength > MAX_BYTES) {
+      throw new MediaReadError(413, "media_too_large", "media file exceeds size limit");
+    }
     const range = parseRange(req.headers.range, buffer.byteLength);
     res.setHeader("Content-Type", target.mime);
     res.setHeader("Accept-Ranges", "bytes");
@@ -668,12 +712,8 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
     res.setHeader("Content-Length", String(buffer.byteLength));
     res.end(buffer);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") {
-      res.status(404).json({ error: "media not found", code: "media_not_found" });
-    } else {
-      res.status(502).json({ error: "media is not readable through this Host", code: "media_unreadable" });
-    }
+    const mapped = classifyMediaReadError(error);
+    res.status(mapped.status).json({ error: mapped.error, code: mapped.code });
   }
 });
 
@@ -709,11 +749,7 @@ mediaRouter.get("/:id/file", requireUser, async (req: Request, res: Response) =>
       mime: target.mime,
     });
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") {
-      res.status(404).json({ error: "media not found", code: "media_not_found" });
-    } else {
-      res.status(502).json({ error: "media is not readable through this Host", code: "media_unreadable" });
-    }
+    const mapped = classifyMediaReadError(error);
+    res.status(mapped.status).json({ error: mapped.error, code: mapped.code });
   }
 });

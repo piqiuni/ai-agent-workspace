@@ -17,7 +17,9 @@ export const account = {
   'account.github.heading': 'GitHub 登录与账号绑定',
   'account.github.statusConnected': '已绑定',
   'account.github.statusReady': '已就绪',
-  'account.github.statusUnconfigured': '未配置',
+  'account.github.statusUnconfigured': '未配置（可选）',
+  'account.github.purposeNote':
+    '仅用于可选的第三方登录方式与同步头像（仅申请 read:user 公开资料权限）。不用于 Git 仓库读写、Issues/PR、主机连接或模型 CLI 认证。仅使用本地账号密码即可完整使用 Sovrel，无需配置 GitHub。',
   'account.github.securityNote':
     'Device Flow 免公网回调域名，天然适配本机与局域网桌面端；设备码与临时令牌仅驻留服务端内存，绝不落盘或下发浏览器。',
   'account.github.linkedTitle': '已绑定 GitHub 账号',
@@ -43,7 +45,7 @@ export const account = {
   'account.github.startFailed': '无法启动 GitHub Device Flow',
   'account.github.pollFailed': '检查 GitHub 授权状态失败',
   'account.github.oauthStartFailed': '无法启动标准 GitHub OAuth 流程',
-  'account.github.configHeading': 'GitHub OAuth App 配置',
+  'account.github.configHeading': 'GitHub OAuth App 配置（仅启用 GitHub 登录时需要）',
   'account.github.configToggleShow': '展开配置',
   'account.github.configToggleHide': '收起配置',
   'account.github.clientIdLabel': 'GitHub Client ID',
@@ -63,7 +65,7 @@ export const account = {
   'account.sessions.activeAgents': '已配对 Agent',
   'account.sessions.workspaceUsers': '工作台用户',
   'account.sessions.devicesEmpty': '当前没有已授权的远程设备。',
-  'account.sessions.openSecurity': '在「安全」中管理设备与用户',
+  'account.sessions.openSecurity': '前往「设备与配对」或「安全」管理',
   'account.sessions.deviceRevoke': '吊销',
   'account.login.divider': '或使用第三方账号',
   'account.login.githubButton': '使用 GitHub 登录',

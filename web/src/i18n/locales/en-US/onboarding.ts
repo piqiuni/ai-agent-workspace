@@ -109,4 +109,31 @@ export const onboarding: Record<keyof typeof zhOnboarding, string> = {
   'onboarding.bundle.itemInvalid': 'Invalid',
   'onboarding.bundle.installSummary':
     'Bundle install finished: {installed} installed, {failed} skipped or failed.',
+
+  'onboarding.action.startTour': 'Start spotlight tour',
+  'onboarding.tour.dialogLabel': 'Sovrel spotlight feature tour',
+  'onboarding.tour.progress': 'Step {current} of {total}',
+  'onboarding.tour.prev': 'Previous',
+  'onboarding.tour.next': 'Next',
+  'onboarding.tour.skip': 'Skip tour',
+  'onboarding.tour.finish': 'Done',
+  'onboarding.tour.replayHint': 'You can replay this tour or the setup wizard anytime from Settings → General.',
+  'onboarding.tour.step.activityBar.title': 'Activity Bar (Alt+1..8)',
+  'onboarding.tour.step.activityBar.desc':
+    'Switch between Sessions, Workspaces, Plan, Orchestrate, Nodes, Extensions, Usage, and Schedules. Hover any icon for a full description.',
+  'onboarding.tour.step.rail.title': 'Hosts & Workspaces Sidebar',
+  'onboarding.tour.step.rail.desc':
+    'Browse projects and sessions grouped by host, search across hosts, filter statuses, or spin up new task workspaces.',
+  'onboarding.tour.step.tabs.title': 'Session Tabs & Split Stage',
+  'onboarding.tour.step.tabs.desc':
+    'Switch open conversations, terminals, and web previews in one bar. Scroll horizontally with the mouse wheel or press Ctrl+\\ to split panes.',
+  'onboarding.tour.step.commandPalette.title': 'Command Palette (Ctrl+K)',
+  'onboarding.tour.step.commandPalette.desc':
+    'Jump to sessions, switch domains, or run frequent commands straight from the keyboard.',
+  'onboarding.tour.step.inspector.title': 'Right Inspector Switch',
+  'onboarding.tour.step.inspector.desc':
+    'Toggle Changes, Git Diff, Terminal, Preview, and Worker panels side by side with your active conversation.',
+  'onboarding.tour.step.footer.title': 'Approval Inbox & Settings',
+  'onboarding.tour.step.footer.desc':
+    'Review pending approvals and open Settings here. Replay the setup wizard or this tour anytime under Settings → General.',
 };

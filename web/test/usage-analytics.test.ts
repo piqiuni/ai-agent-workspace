@@ -552,6 +552,7 @@ test('ActivityRegistry registers built-in usage domain with Alt+7 shortcut', () 
     'extensions',
     'usage',
     'schedules',
+    'image-studio',
   ]);
   assert.equal(isBuiltInActivityId('usage'), true);
 

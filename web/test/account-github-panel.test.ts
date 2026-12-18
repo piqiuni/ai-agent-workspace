@@ -160,6 +160,8 @@ test('AccountPanel renders profile, password form, GitHub Device Flow card, and 
   assert.match(enHtml, /Alice Octocat \(@alice-gh\)/);
   assert.match(enHtml, /ABCD-9876/);
   assert.match(enHtml, /Open github\.com\/login\/device/);
+  assert.match(enHtml, /data-testid="github-auth-purpose"/);
+  assert.match(enHtml, /Optional identity-only sign-in/);
   assert.match(enHtml, /ThinkPad X1/);
   assert.doesNotMatch(enHtml, /⟦/);
 
@@ -176,6 +178,8 @@ test('AccountPanel renders profile, password form, GitHub Device Flow card, and 
   assert.match(zhHtml, /账号资料/);
   assert.match(zhHtml, /修改密码/);
   assert.match(zhHtml, /GitHub 登录与账号绑定/);
+  assert.match(zhHtml, /read:user/);
+  assert.match(zhHtml, /无需配置 GitHub/);
   assert.match(zhHtml, /ABCD-9876/);
   assert.match(zhHtml, /活跃会话与设备概览/);
   assert.doesNotMatch(zhHtml, /⟦/);
@@ -265,7 +269,7 @@ test('LoginView keeps password sign-in primary and renders GitHub Device Flow en
   assert.doesNotMatch(flowHtml, /⟦/);
 });
 
-test('AccountPanel hides global GitHub OAuth configuration from non-admin members', () => {
+test('AccountPanel keeps GitHub OAuth config collapsed by default for admins and hides toggle from members', () => {
   setLocale('en-US');
   configureDesktopBridge(createBrowserDesktopBridge());
   const unconfigured = {
@@ -280,7 +284,9 @@ test('AccountPanel hides global GitHub OAuth configuration from non-admin member
       initialGitHubStatus: unconfigured,
     }),
   );
-  assert.match(adminHtml, /data-testid="github-auth-config-form"/);
+  assert.match(adminHtml, /Optional · Off/);
+  assert.match(adminHtml, />Configure</);
+  assert.doesNotMatch(adminHtml, /data-testid="github-auth-config-form"/);
 
   const memberSnapshot = {
     ...sampleSnapshot(),
@@ -293,6 +299,7 @@ test('AccountPanel hides global GitHub OAuth configuration from non-admin member
       initialGitHubStatus: unconfigured,
     }),
   );
+  assert.doesNotMatch(memberHtml, />Configure</);
   assert.doesNotMatch(memberHtml, /data-testid="github-auth-config-form"/);
 });
 

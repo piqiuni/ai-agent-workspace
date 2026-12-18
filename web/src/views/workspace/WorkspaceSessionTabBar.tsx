@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -553,6 +553,14 @@ export function WorkspaceSessionTabBar({
     );
   }
 
+  const handleStripWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    const strip = event.currentTarget;
+    if (strip.scrollWidth <= strip.clientWidth) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.deltaY === 0) return;
+    event.preventDefault();
+    strip.scrollLeft += event.deltaY;
+  };
+
   return (
     <nav
       ref={navRef}
@@ -561,7 +569,11 @@ export function WorkspaceSessionTabBar({
       data-testid="workspace-session-tabbar"
       data-workspace-key={workspaceKey ?? ''}
     >
-      <div className="workspace-tabs__scroll ws-mode-tabs__scroll" role="tablist">
+      <div
+        className="workspace-tabs__scroll ws-mode-tabs__scroll"
+        role="tablist"
+        onWheel={handleStripWheel}
+      >
         {items.length === 0 ? (
           <div className="ws-mode-tabs__empty">
             <span className="workspace-tabs__empty">{t('workspace.mode.emptyTabs')}</span>

@@ -46,9 +46,7 @@ export function GitHubAuthCard({
   const { t } = useT();
   const [status, setStatus] = useState<GitHubAuthStatusResponse | null>(initialStatus);
   const [loading, setLoading] = useState(initialStatus === null);
-  const [configOpen, setConfigOpen] = useState(() =>
-    Boolean(isAdmin && initialStatus && !initialStatus.configured),
-  );
+  const [configOpen, setConfigOpen] = useState(false);
   const [clientId, setClientId] = useState(initialStatus?.clientId ?? '');
   const [callbackUrl, setCallbackUrl] = useState(initialStatus?.callbackUrl ?? '');
   const [savingConfig, setSavingConfig] = useState(false);
@@ -74,7 +72,6 @@ export function GitHubAuthCard({
         setStatus(result);
         setClientId(result.clientId ?? '');
         setCallbackUrl(result.callbackUrl ?? '');
-        if (isAdmin && !result.configured) setConfigOpen(true);
         onLinkedChange?.(result.linkedAccount ?? null);
       })
       .catch((cause) => {
@@ -252,6 +249,10 @@ export function GitHubAuthCard({
         <h3 className="settings-section-title">{t('account.github.heading')}</h3>
         <span className={statusPillClass}>{statusLabel}</span>
       </div>
+
+      <p className="account-card-desc" data-testid="github-auth-purpose">
+        {t('account.github.purposeNote')}
+      </p>
 
       <div className="account-security-banner">
         <ShieldCheck size={14} aria-hidden="true" />

@@ -205,6 +205,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
     'extensions',
     'usage',
     'schedules',
+    'image-studio',
   ]);
   assert.equal(isChatActivityId('sessions'), true);
   assert.equal(isChatActivityId('workspaces'), true);

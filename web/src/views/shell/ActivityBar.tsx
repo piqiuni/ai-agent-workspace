@@ -1,8 +1,11 @@
 import {
+  useCallback,
   useEffect,
   useRef,
+  useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Inbox, Settings } from 'lucide-react';
 import { useT } from '../../i18n/store';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
@@ -19,6 +22,17 @@ export interface ActivityShortcutInput {
 }
 
 const MAX_SHORTCUT_SLOTS = 9;
+const TOOLTIP_ID = 'activity-bar-tooltip-popover';
+const TOOLTIP_SHOW_DELAY_MS = 180;
+
+interface ActiveTooltipState {
+  id: string;
+  label: string;
+  description: string;
+  shortcut?: string;
+  top: number;
+  left: number;
+}
 
 /** Format standard Alt+1..Alt+9 shortcut hint for top-level Activity domains. */
 export function formatActivityShortcut(index: number): string | undefined {
@@ -156,6 +170,71 @@ export function ActivityBar({
   activitiesRef.current = activities;
   const onSelectRef = useRef(onSelectActivity);
   onSelectRef.current = onSelectActivity;
+  const tooltipTimerRef = useRef<number | null>(null);
+  const [activeTooltip, setActiveTooltip] = useState<ActiveTooltipState | null>(null);
+
+  const clearTooltipTimer = useCallback(() => {
+    if (tooltipTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(tooltipTimerRef.current);
+      tooltipTimerRef.current = null;
+    }
+  }, []);
+
+  const hideTooltip = useCallback(() => {
+    clearTooltipTimer();
+    setActiveTooltip(null);
+  }, [clearTooltipTimer]);
+
+  const showTooltip = useCallback(
+    (
+      target: HTMLElement,
+      info: { id: string; label: string; description: string; shortcut?: string },
+      immediate = false,
+    ) => {
+      if (typeof window === 'undefined') return;
+      clearTooltipTimer();
+      const apply = () => {
+        const rect = target.getBoundingClientRect();
+        const centerY = rect.top + rect.height / 2;
+        const clampedTop = Math.min(Math.max(44, centerY), Math.max(44, window.innerHeight - 44));
+        setActiveTooltip({
+          id: info.id,
+          label: info.label,
+          description: info.description,
+          shortcut: info.shortcut,
+          top: Math.round(clampedTop),
+          left: Math.round(rect.right + 10),
+        });
+      };
+      if (immediate || activeTooltip !== null) {
+        apply();
+      } else {
+        tooltipTimerRef.current = window.setTimeout(() => {
+          tooltipTimerRef.current = null;
+          apply();
+        }, TOOLTIP_SHOW_DELAY_MS);
+      }
+    },
+    [activeTooltip, clearTooltipTimer],
+  );
+
+  useEffect(() => {
+    if (!activeTooltip || typeof window === 'undefined') return;
+    const onDismiss = () => hideTooltip();
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') hideTooltip();
+    };
+    window.addEventListener('scroll', onDismiss, true);
+    window.addEventListener('resize', onDismiss);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('scroll', onDismiss, true);
+      window.removeEventListener('resize', onDismiss);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [activeTooltip, hideTooltip]);
+
+  useEffect(() => () => clearTooltipTimer(), [clearTooltipTimer]);
 
   useEffect(() => {
     const nav = navRef.current;
@@ -227,8 +306,13 @@ export function ActivityBar({
           const label = item.labelKey
             ? t(item.labelKey)
             : item.label ?? String(item.id);
+          const description = item.descriptionKey
+            ? t(item.descriptionKey)
+            : item.description ?? '';
           const shortcut = formatActivityShortcut(index);
           const tooltip = formatActivityTooltip(label, shortcut);
+          const tipId = `domain:${item.id}`;
+          const tipActive = activeTooltip?.id === tipId;
           return (
             <button
               ref={(node) => {
@@ -243,8 +327,26 @@ export function ActivityBar({
               aria-label={label}
               aria-current={active ? 'page' : undefined}
               aria-keyshortcuts={shortcut}
-              title={tooltip}
-              onClick={() => onSelectActivity(item.id)}
+              aria-describedby={tipActive ? TOOLTIP_ID : undefined}
+              title={tipActive ? undefined : tooltip}
+              onMouseEnter={(event) =>
+                showTooltip(event.currentTarget, { id: tipId, label, description, shortcut })
+              }
+              onMouseLeave={hideTooltip}
+              onFocus={(event) => {
+                if (event.currentTarget.matches?.(':focus-visible')) {
+                  showTooltip(
+                    event.currentTarget,
+                    { id: tipId, label, description, shortcut },
+                    true,
+                  );
+                }
+              }}
+              onBlur={hideTooltip}
+              onClick={() => {
+                hideTooltip();
+                onSelectActivity(item.id);
+              }}
               onKeyDown={(event) => handleDomainKeyDown(index, event)}
             >
               <Glyph size={18} aria-hidden="true" />
@@ -263,8 +365,34 @@ export function ActivityBar({
           data-tauri-drag-region="false"
           aria-label={inboxLabel}
           aria-pressed={inboxOpen || undefined}
-          title={inboxLabel}
-          onClick={onOpenInbox}
+          aria-describedby={activeTooltip?.id === 'footer:inbox' ? TOOLTIP_ID : undefined}
+          title={activeTooltip?.id === 'footer:inbox' ? undefined : inboxLabel}
+          onMouseEnter={(event) =>
+            showTooltip(event.currentTarget, {
+              id: 'footer:inbox',
+              label: inboxLabel,
+              description: t('shell.activityBar.inboxDesc'),
+            })
+          }
+          onMouseLeave={hideTooltip}
+          onFocus={(event) => {
+            if (event.currentTarget.matches?.(':focus-visible')) {
+              showTooltip(
+                event.currentTarget,
+                {
+                  id: 'footer:inbox',
+                  label: inboxLabel,
+                  description: t('shell.activityBar.inboxDesc'),
+                },
+                true,
+              );
+            }
+          }}
+          onBlur={hideTooltip}
+          onClick={() => {
+            hideTooltip();
+            onOpenInbox();
+          }}
         >
           <Inbox size={18} aria-hidden="true" />
           {attentionCount > 0 ? (
@@ -281,12 +409,61 @@ export function ActivityBar({
           data-tauri-drag-region="false"
           aria-label={t('common.label.settings')}
           aria-pressed={settingsOpen || undefined}
-          title={t('common.label.settings')}
-          onClick={onOpenSettings}
+          aria-describedby={activeTooltip?.id === 'footer:settings' ? TOOLTIP_ID : undefined}
+          title={activeTooltip?.id === 'footer:settings' ? undefined : t('common.label.settings')}
+          onMouseEnter={(event) =>
+            showTooltip(event.currentTarget, {
+              id: 'footer:settings',
+              label: t('common.label.settings'),
+              description: t('shell.activityBar.settingsDesc'),
+            })
+          }
+          onMouseLeave={hideTooltip}
+          onFocus={(event) => {
+            if (event.currentTarget.matches?.(':focus-visible')) {
+              showTooltip(
+                event.currentTarget,
+                {
+                  id: 'footer:settings',
+                  label: t('common.label.settings'),
+                  description: t('shell.activityBar.settingsDesc'),
+                },
+                true,
+              );
+            }
+          }}
+          onBlur={hideTooltip}
+          onClick={() => {
+            hideTooltip();
+            onOpenSettings();
+          }}
         >
           <Settings size={18} aria-hidden="true" />
         </button>
       </div>
+
+      {activeTooltip && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              id={TOOLTIP_ID}
+              role="tooltip"
+              className="activity-bar-tooltip"
+              data-testid="activity-bar-tooltip"
+              style={{ top: `${activeTooltip.top}px`, left: `${activeTooltip.left}px` }}
+            >
+              <div className="activity-bar-tooltip__head">
+                <span className="activity-bar-tooltip__label">{activeTooltip.label}</span>
+                {activeTooltip.shortcut ? (
+                  <kbd className="activity-bar-tooltip__kbd">{activeTooltip.shortcut}</kbd>
+                ) : null}
+              </div>
+              {activeTooltip.description ? (
+                <p className="activity-bar-tooltip__desc">{activeTooltip.description}</p>
+              ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </aside>
   );
 }

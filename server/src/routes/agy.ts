@@ -465,6 +465,64 @@ agyRouter.get(
       });
       return;
     }
+    if (!hostSupportsAgy(context.host) && context.host.config.kind === "ssh") {
+      const hostConfig = context.host.config;
+      let initial: Awaited<ReturnType<typeof readRemoteAgySessionTranscript>>;
+      try {
+        initial = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
+      } catch (error) {
+        res.status(502).json({
+          error: (error as Error).message || "could not read remote AGY session transcript",
+          code: "upstream_failed",
+        });
+        return;
+      }
+      if (!initial) {
+        res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      let nextId = 0;
+      let closed = false;
+      let timer: NodeJS.Timeout | null = null;
+      let lastSig = JSON.stringify([initial.session, initial.turns.length, initial.turns.at(-1) ?? null]);
+      const send = (event: string, data: unknown): void => {
+        if (closed || res.writableEnded || res.destroyed) return;
+        nextId += 1;
+        res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      send("meta", { session: initial.session });
+      send("snapshot", { ...initial, provider: "agy" });
+      const schedule = (): void => {
+        timer = setTimeout(async () => {
+          if (closed) return;
+          try {
+            const snap = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
+            if (closed) return;
+            if (snap) {
+              const sig = JSON.stringify([snap.session, snap.turns.length, snap.turns.at(-1) ?? null]);
+              if (sig !== lastSig) {
+                lastSig = sig;
+                send("snapshot", { ...snap, provider: "agy" });
+              }
+            }
+          } catch {
+            /* transient SSH read failure; retry on next tick */
+          }
+          if (!closed) schedule();
+        }, 8_000);
+      };
+      req.on("close", () => {
+        closed = true;
+        if (timer) clearTimeout(timer);
+      });
+      schedule();
+      return;
+    }
     let state;
     try {
       if (!hostSupportsAgy(context.host)) {

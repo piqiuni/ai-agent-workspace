@@ -8,7 +8,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, RwLock},
     thread,
@@ -21,6 +21,7 @@ const DEFAULT_PORT: u16 = 8060;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 // Leave time for the Gateway's own seven-second shutdown deadline.
 const STOP_TIMEOUT: Duration = Duration::from_secs(9);
+const MAX_GATEWAY_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,6 +139,7 @@ impl GatewayManager {
         let paths = RuntimePaths::resolve(app, app_data_dir)?;
         fs::create_dir_all(&paths.data_dir)
             .map_err(|error| format!("Cannot create Gateway data directory: {error}"))?;
+        rotate_log_if_needed(&log_path, MAX_GATEWAY_LOG_BYTES);
         append_log(
             &log_path.to_string_lossy(),
             &format!(
@@ -716,6 +718,21 @@ fn parse_port(value: Option<&str>) -> Result<u16, String> {
 fn configured_port() -> Result<u16, String> {
     let raw = std::env::var_os("AI_AGENT_WORKSPACE_PORT");
     parse_port(raw.as_ref().map(|v| v.to_string_lossy()).as_deref())
+}
+
+fn rotate_log_if_needed(log_path: &Path, max_bytes: u64) {
+    let Ok(metadata) = fs::metadata(log_path) else {
+        return;
+    };
+    if metadata.len() <= max_bytes {
+        return;
+    }
+    let Some(file_name) = log_path.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    let backup_path = log_path.with_file_name(format!("{file_name}.1"));
+    let _ = fs::remove_file(&backup_path);
+    let _ = fs::rename(log_path, &backup_path);
 }
 
 fn append_log(path: &str, line: &str) {

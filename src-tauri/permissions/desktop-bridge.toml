@@ -21,4 +21,5 @@ commands.allow = [
   "resize_quick_window",
   "reset_quick_window_bounds",
   "open_in_main_window",
+  "capture_quick_window_screen",
 ]

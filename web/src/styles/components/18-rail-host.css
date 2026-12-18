@@ -17,7 +17,7 @@
   min-height: 26px;
   padding: 2px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font-size: var(--fs-xs);
@@ -45,7 +45,7 @@
 }
 .composer-chip-effort {
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: var(--accent-surface);
   color: var(--accent-text);
   font-size: var(--fs-xs);
@@ -71,7 +71,7 @@
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--rail);
 }
 .composer-menu--permission {
@@ -85,7 +85,7 @@
   width: 100%;
   padding: 7px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font-size: var(--fs-sm);
@@ -136,6 +136,7 @@
   height: 32px;
   padding: 0 6px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font-size: var(--fs-md);

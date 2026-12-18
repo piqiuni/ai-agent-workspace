@@ -23,6 +23,7 @@ import {
   ONBOARDING_CLI_ORDER,
   ONBOARDING_REOPEN_EVENT,
   ONBOARDING_TOTAL_STEPS,
+  openSpotlightTour,
   resolveLocalHost,
   shouldAutoOpenOnboarding,
   type OnboardingCliItem,
@@ -79,6 +80,15 @@ export function OnboardingWizard({
     markOnboardingCompleted();
     setOpen(false);
     onClose?.();
+  }, [onClose]);
+
+  const finishAndStartTour = useCallback(() => {
+    markOnboardingCompleted();
+    setOpen(false);
+    onClose?.();
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => openSpotlightTour(), 0);
+    }
   }, [onClose]);
 
   const runCliProbe = useCallback(
@@ -280,6 +290,16 @@ export function OnboardingWizard({
               >
                 <ArrowLeft size={13} aria-hidden="true" />
                 <span>{t('onboarding.action.back')}</span>
+              </button>
+            ) : null}
+            {step === ONBOARDING_TOTAL_STEPS ? (
+              <button
+                type="button"
+                className="button button--small"
+                data-testid="onboarding-start-tour"
+                onClick={finishAndStartTour}
+              >
+                <span>{t('onboarding.action.startTour')}</span>
               </button>
             ) : null}
             <button

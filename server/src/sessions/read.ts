@@ -146,6 +146,14 @@ export async function searchFiles(
 
 const MAX_LOCAL_ROLLOUT_WALK_DEPTH = 4;
 const MAX_LOCAL_ROLLOUT_SCAN_ENTRIES = 6000;
+const LOCAL_ROLLOUT_MISS_TTL_MS = 30_000;
+const MAX_LOCAL_ROLLOUT_MISS_ENTRIES = 512;
+const localRolloutMissCache = new Map<string, number>();
+const inFlightSessionReads = new Map<string, Promise<SessionReadResult>>();
+
+export function clearLocalRolloutMissCache(): void {
+  localRolloutMissCache.clear();
+}
 
 /** Fallback lookup for local Codex rollout JSONL when `thread/read` omits `path`. */
 export function findLocalRolloutPath(
@@ -156,8 +164,29 @@ export function findLocalRolloutPath(
   if (!cleanId || cleanId.includes("/") || cleanId.includes("\\") || cleanId.includes("..")) {
     return null;
   }
-  const sessionsRoot = path.join(resolveLocalCodexHome(codexHome), "sessions");
-  if (!fs.existsSync(sessionsRoot)) return null;
+  const resolvedHome = resolveLocalCodexHome(codexHome);
+  const missKey = `${resolvedHome}\0${cleanId}`;
+  const now = Date.now();
+  const missUntil = localRolloutMissCache.get(missKey);
+  if (missUntil !== undefined) {
+    if (now < missUntil) return null;
+    localRolloutMissCache.delete(missKey);
+  }
+  const sessionsRoot = path.join(resolvedHome, "sessions");
+  const rememberMiss = (): null => {
+    if (localRolloutMissCache.size >= MAX_LOCAL_ROLLOUT_MISS_ENTRIES) {
+      for (const [key, expiresAt] of localRolloutMissCache) {
+        if (now >= expiresAt) localRolloutMissCache.delete(key);
+      }
+      if (localRolloutMissCache.size >= MAX_LOCAL_ROLLOUT_MISS_ENTRIES) {
+        const oldestKey = localRolloutMissCache.keys().next().value;
+        if (oldestKey !== undefined) localRolloutMissCache.delete(oldestKey);
+      }
+    }
+    localRolloutMissCache.set(missKey, now + LOCAL_ROLLOUT_MISS_TTL_MS);
+    return null;
+  };
+  if (!fs.existsSync(sessionsRoot)) return rememberMiss();
   const targetSuffix = `${cleanId}.jsonl`.toLowerCase();
   let scanned = 0;
   const walk = (dir: string, depth: number): string | null => {
@@ -186,7 +215,12 @@ export function findLocalRolloutPath(
     }
     return null;
   };
-  return walk(sessionsRoot, 0);
+  const found = walk(sessionsRoot, 0);
+  if (found) {
+    localRolloutMissCache.delete(missKey);
+    return found;
+  }
+  return rememberMiss();
 }
 
 export async function readSession(
@@ -201,7 +235,6 @@ export async function readSession(
     session?: SessionSummary | null;
   } = {},
 ): Promise<SessionReadResult> {
-  const startedAt = Date.now();
   const limit = Math.min(Math.max(Number(options.turns || 80), 1), 500);
   const cacheKey = `${hostId}:${threadId}`;
   const cached = getSessionCacheEntry(cacheKey);
@@ -213,6 +246,36 @@ export async function readSession(
   ) {
     return cached.value;
   }
+  const flightKey = `${cacheKey}:${limit}:${options.timelineLimit ?? "default"}`;
+  const existingFlight = inFlightSessionReads.get(flightKey);
+  if (existingFlight) return existingFlight;
+
+  const task = readSessionUncached(connection, hostId, threadId, limit, cacheKey, options).finally(
+    () => {
+      if (inFlightSessionReads.get(flightKey) === task) {
+        inFlightSessionReads.delete(flightKey);
+      }
+    },
+  );
+  inFlightSessionReads.set(flightKey, task);
+  return task;
+}
+
+async function readSessionUncached(
+  connection: HostConnection,
+  hostId: string,
+  threadId: string,
+  limit: number,
+  cacheKey: string,
+  options: {
+    turns?: number;
+    live?: boolean;
+    timelineLimit?: number;
+    fresh?: boolean;
+    session?: SessionSummary | null;
+  },
+): Promise<SessionReadResult> {
+  const startedAt = Date.now();
   let warning: string | null = null;
   const suppliedSummary = options.session ?? null;
   const known = suppliedSummary ?? cachedSummary(hostId, threadId);
@@ -332,12 +395,13 @@ export async function readSession(
         }>;
       }>(
         "thread/timeline/list",
-        { threadId, limit: options.timelineLimit ?? Math.max(limit * 250, 1500) },
+        { threadId, limit: options.timelineLimit ?? Math.min(Math.max(limit * 50, 1000), 4000) },
         20_000,
       )
       .catch(() => null);
 
     const turnOrder: string[] = [];
+    const seenTurns = new Set<string>();
     const itemsByTurn = new Map<string, unknown[]>();
     const metaByTurn = new Map<
       string,
@@ -352,7 +416,10 @@ export async function readSession(
     for (const entry of timeline?.data ?? []) {
       const turnId = String(entry?.turnId ?? "");
       if (!turnId) continue;
-      if (!turnOrder.includes(turnId)) turnOrder.push(turnId);
+      if (!seenTurns.has(turnId)) {
+        seenTurns.add(turnId);
+        turnOrder.push(turnId);
+      }
       if (entry.type === "item" && entry.item) {
         const bucket = itemsByTurn.get(turnId) ?? [];
         bucket.push(entry.item);

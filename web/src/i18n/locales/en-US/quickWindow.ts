@@ -112,4 +112,22 @@ export const quickWindow = {
   'quickWindow.composer.error.createSession': 'Could not create Quick Window session',
   'quickWindow.composer.slashUnsupported':
     'Interactive slash commands run in the main Console window.',
+  'quickWindow.tabs.label': 'Quick Window tabs',
+  'quickWindow.tabs.newTab': 'New tab',
+  'quickWindow.tabs.closeTab': 'Close tab {title}',
+  'quickWindow.tabs.untitled': 'New chat',
+  'quickWindow.tabs.limitReached': 'Maximum {count} tabs open',
+  'quickWindow.composer.projectTrigger': 'Select project / mode',
+  'quickWindow.composer.modelTrigger': 'Select model and reasoning effort',
+  'quickWindow.composer.autoModel': 'Default model',
+  'quickWindow.composer.captureScreen': 'Capture current screen as image attachment',
+  'quickWindow.composer.capturingScreen': 'Capturing...',
+  'quickWindow.composer.captureRemove': 'Remove captured screenshot',
+  'quickWindow.composer.captureLabel': 'Screenshot {size}',
+  'quickWindow.composer.captureUnsupportedProvider':
+    'Image attachments are currently supported on Codex only',
+  'quickWindow.composer.captureFailed': 'Screen capture failed. Please try again.',
+  'quickWindow.composer.captureBrowserDenied':
+    'Screen capture was cancelled or is unsupported in this browser.',
+  'quickWindow.composer.resizeGrip': 'Drag to resize window (ratio is remembered)',
 } as const;

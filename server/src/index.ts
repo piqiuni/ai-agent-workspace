@@ -19,6 +19,7 @@ import {
   registerAgentSocket,
 } from "./agents.js";
 import { bootstrapAdmin, authRouter, usersRouter } from "./routes/auth.js";
+import { checkpointDatabase } from "./db/core.js";
 import { agentsRouter } from "./routes/agents.js";
 import { hostsRouter } from "./routes/hosts.js";
 import { paseoImportRouter } from "./routes/paseoImport.js";
@@ -29,6 +30,7 @@ import { schedulesRouter } from "./routes/schedules.js";
 import { gitWorktreeSettingsRouter, gitWorktreesRouter } from "./routes/gitWorktrees.js";
 import { deviceStorageRouter } from "./routes/deviceStorage.js";
 import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
+import { imageStudioRouter } from "./routes/imageStudio.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
@@ -246,6 +248,7 @@ app.use("/api/hosts", gitWorktreesRouter);
 app.use("/api/hosts", deviceStorageRouter);
 app.use("/api/settings", voiceSettingsRouter);
 app.use("/api/voice", voiceRouter);
+app.use("/api/image-studio", imageStudioRouter);
 app.use("/api/quick-window", quickWindowRouter);
 app.use("/api/projects/:id/pm", pmRouter);
 app.use("/api/hosts", mediaRouter);
@@ -480,6 +483,7 @@ const shutdown = (): void => {
     supervisorStopped,
   ]).then(() => {
     clearTimeout(forceClose);
+    checkpointDatabase();
     process.exit(0);
   });
 };

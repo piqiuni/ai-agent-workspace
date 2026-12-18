@@ -210,33 +210,13 @@ test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render c
   const headerHtml = renderToStaticMarkup(
     React.createElement(QuickWindowHeader, {
       mode: 'temporary',
-      selectedHostId: 'local',
-      selectedProject: null,
-      selectedProvider: 'auto',
       effectiveProvider: 'claude-code',
-      hosts: [],
-      logicalProjects: [
-        {
-          id: 'p1',
-          userId: 'u1',
-          name: 'Alpha Repo',
-          createdAt: 1,
-          updatedAt: 1,
-          workspaces: [],
-        },
-      ],
       pinned: true,
       expanded: false,
       historyOpen: false,
-      pickerOpen: true,
       hasSelectedSession: true,
       onToggleHistory: () => undefined,
       onNewChat: () => undefined,
-      onTogglePicker: () => undefined,
-      onClosePicker: () => undefined,
-      onSelectTemporary: () => undefined,
-      onSelectProject: () => undefined,
-      onSelectProvider: () => undefined,
       onToggleExpand: () => undefined,
       onTogglePin: () => undefined,
       onOpenInMain: () => undefined,
@@ -244,7 +224,7 @@ test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render c
     }),
   );
   assert.match(headerHtml, /Ephemeral/);
-  assert.match(headerHtml, /Alpha Repo/);
+  assert.match(headerHtml, /data-qw-drag-spacer="true"/);
   assert.match(headerHtml, /data-qw-pin-btn="true"/);
   assert.match(headerHtml, /aria-pressed="true"/);
 
@@ -289,6 +269,11 @@ test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render c
   );
   assert.match(viewHtml, /quick-compose--compact/);
   assert.match(viewHtml, /data-qw-mode="temporary"/);
+  assert.match(viewHtml, /data-qw-tabbar="true"/);
+  assert.match(viewHtml, /data-qw-popover-anchor="true"/);
+  assert.match(viewHtml, /data-qw-project-trigger="true"/);
+  assert.match(viewHtml, /composer-model-effort-trigger/);
+  assert.match(viewHtml, /data-qw-capture-btn="true"/);
   assert.match(viewHtml, /composer-input-reuse-trigger/);
   assert.doesNotMatch(viewHtml, /data-testid="composer-input-reuse-popover"/);
 });
@@ -303,4 +288,8 @@ test('Quick Window CSS files use only theme tokens with zero color literals or s
     assert.equal(/\b(?:rgb|hsl)a?\s*\(/i.test(css), false, `${rel} contains rgb/hsl literal`);
     assert.equal(/\btransition\s*:/i.test(css), false, `${rel} contains static transition`);
   }
+  const quickCss = readFileSync(join(ROOT, 'src/styles/components/02-quick-compose.css'), 'utf8');
+  assert.equal(/user-select\s*:\s*none/i.test(quickCss), false, 'quick-compose header must remain selectable');
+  assert.match(quickCss, /\.quick-compose__result-main strong\s*\{[^}]*font-size:\s*var\(--fs-sm\)/);
+  assert.match(quickCss, /\.quick-window__popover-anchor\s*\{[^}]*bottom:\s*calc\(100% \+ 6px\)/);
 });

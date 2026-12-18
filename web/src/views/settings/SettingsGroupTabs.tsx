@@ -9,6 +9,7 @@ import {
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   UserRound,
   Users,
   Wrench,
@@ -32,6 +33,7 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   'quick-window': AppWindow,
   account: UserRound,
   diagnostics: Wrench,
+  devices: Smartphone,
   security: ShieldCheck,
 };
 

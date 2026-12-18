@@ -16,6 +16,84 @@ export interface TurnView {
 
 type ItemListener = (item: Item) => void;
 
+function sameMediaRefs(
+  left: Item['media'],
+  right: Item['media'],
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((entry, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      entry.url === other.url &&
+      entry.name === other.name &&
+      entry.mime === other.mime
+    );
+  });
+}
+
+function sameToolInfo(left: Item['tool'], right: Item['tool']): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.type === right.type &&
+    left.name === right.name &&
+    left.callId === right.callId &&
+    left.status === right.status &&
+    left.command === right.command &&
+    left.cwd === right.cwd &&
+    left.exitCode === right.exitCode &&
+    left.durationMs === right.durationMs &&
+    left.output === right.output &&
+    left.stdout === right.stdout &&
+    left.stderr === right.stderr &&
+    left.error === right.error &&
+    left.argumentsText === right.argumentsText &&
+    left.truncated === right.truncated
+  );
+}
+
+function sameRaw(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (
+    !left ||
+    !right ||
+    typeof left !== 'object' ||
+    typeof right !== 'object' ||
+    Array.isArray(left) !== Array.isArray(right)
+  ) {
+    return false;
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) return false;
+    return left.every((entry, index) => entry === right[index]);
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(
+    (key) => Object.prototype.hasOwnProperty.call(rightObj, key) && leftObj[key] === rightObj[key],
+  );
+}
+
+function sameItem(left: Item | undefined, right: Item): boolean {
+  if (!left) return false;
+  if (left === right) return true;
+  return (
+    left.id === right.id &&
+    left.type === right.type &&
+    left.text === right.text &&
+    sameMediaRefs(left.media, right.media) &&
+    sameMediaRefs(left.images, right.images) &&
+    sameMediaRefs(left.videos, right.videos) &&
+    sameToolInfo(left.tool, right.tool) &&
+    sameRaw(left.raw, right.raw)
+  );
+}
+
 /**
  * Keeps streaming item text outside the transcript list state. A token update
  * notifies only the mounted item component; the turn/item ordering changes
@@ -23,6 +101,7 @@ type ItemListener = (item: Item) => void;
  */
 export class TranscriptStore {
   private items = new Map<string, Item>();
+  private lastNotified = new Map<string, Item>();
   private listeners = new Map<string, Set<ItemListener>>();
   private structure: TurnView[] = [];
   private onStructure: ((structure: TurnView[]) => void) | null = null;
@@ -43,9 +122,16 @@ export class TranscriptStore {
     const set = this.listeners.get(id) ?? new Set<ItemListener>();
     set.add(listener);
     this.listeners.set(id, set);
+    const current = this.items.get(id);
+    if (current && !this.lastNotified.has(id)) {
+      this.lastNotified.set(id, current);
+    }
     return () => {
       set.delete(listener);
-      if (set.size === 0) this.listeners.delete(id);
+      if (set.size === 0) {
+        this.listeners.delete(id);
+        this.lastNotified.delete(id);
+      }
     };
   }
 
@@ -275,13 +361,19 @@ export class TranscriptStore {
   private notifyExisting(): void {
     for (const [id, set] of this.listeners) {
       const item = this.items.get(id);
-      if (!item) continue;
+      if (!item) {
+        this.lastNotified.delete(id);
+        continue;
+      }
+      if (sameItem(this.lastNotified.get(id), item)) continue;
+      this.lastNotified.set(id, item);
       for (const listener of set) listener(item);
     }
   }
 
   private notify(id: string, item: Item | undefined): void {
     if (!item) return;
+    this.lastNotified.set(id, item);
     const set = this.listeners.get(id);
     if (!set) return;
     for (const listener of set) listener(item);

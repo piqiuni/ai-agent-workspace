@@ -6,7 +6,18 @@ ensureDataDir();
 
 /** The single SQLite connection shared by every db module. */
 export const db = new DatabaseSync(path.join(env.dataDir, "hub.db"));
-db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+db.exec(
+  "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000;",
+);
+
+/** Best-effort WAL checkpoint for clean shutdown; never throws if locked or closed. */
+export function checkpointDatabase(): void {
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } catch (error) {
+    logDbDiagnostic("wal_checkpoint", dbDiagnosticCode(error));
+  }
+}
 
 /** Structured stderr only; never echo a data path or row content. */
 export function logDbDiagnostic(

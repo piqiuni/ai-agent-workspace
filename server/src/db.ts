@@ -45,3 +45,4 @@ export * from "./db/loginAttempts.js";
 export * from "./db/agents.js";
 export * from "./db/services.js";
 export * from "./db/schedules.js";
+export * from "./db/imageStudio.js";

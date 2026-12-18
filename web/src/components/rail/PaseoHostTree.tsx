@@ -378,6 +378,9 @@ export function PaseoHostTree({
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
+  const [verifiedWorkspaceIds, setVerifiedWorkspaceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const isWorkspaceExpanded = (wsKey: string): boolean => {
     if (expandedWorkspaces) return expandedWorkspaces.has(wsKey);
@@ -404,9 +407,16 @@ export function PaseoHostTree({
     const unverified =
       !unmanaged &&
       Boolean(ws.workspaceId) &&
+      !verifiedWorkspaceIds.has(ws.workspaceId!) &&
       (ws.verification === null ||
         ws.verification === undefined ||
         ws.verification.state !== 'verified');
+    const verifyReason = ws.verification?.errorCode
+      ? `${ws.verification.errorCode}${ws.verification.error ? `: ${ws.verification.error}` : ''}`
+      : ws.verification?.error ?? '';
+    const unverifiedTooltip = verifyReason
+      ? t('common.workspacePreview.unverifiedTooltipError', { reason: verifyReason })
+      : t('common.workspacePreview.unverifiedTooltip');
 
     return (
       <div
@@ -467,8 +477,8 @@ export function PaseoHostTree({
             {unverified && !warningIgnored ? (
               <span
                 className="paseo-workspace__warning"
-                title={t('common.workspacePreview.unverified')}
-                aria-label={t('common.workspacePreview.unverified')}
+                title={unverifiedTooltip}
+                aria-label={unverifiedTooltip}
               >
                 <AlertTriangle size={11} aria-hidden="true" />
               </span>
@@ -507,6 +517,13 @@ export function PaseoHostTree({
             warningIgnored={warningIgnored}
             onToggleWarning={(ignored) =>
               onToggleWorkspaceWarning?.(ws, ignored)
+            }
+            onVerified={(id) =>
+              setVerifiedWorkspaceIds((current) => {
+                const next = new Set(current);
+                next.add(id);
+                return next;
+              })
             }
           />
         ) : null}

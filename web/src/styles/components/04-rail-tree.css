@@ -172,9 +172,21 @@
 }
 
 .rail :is(.paseo-session-row, .paseo-search-row).is-selected {
-  box-shadow: inset 3px 0 var(--accent);
+  position: relative;
+  box-shadow: none;
   border-color: transparent;
   background: var(--surface-selected);
+}
+
+.rail :is(.paseo-session-row, .paseo-search-row).is-selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent-gradient-v);
 }
 
 .rail .paseo-session-row__headline,
@@ -240,7 +252,6 @@
 .rail .ws-rail-card {
   background: transparent;
   border-color: transparent;
-  border-radius: var(--radius-sm);
 }
 
 .rail .ws-rail-card__top,

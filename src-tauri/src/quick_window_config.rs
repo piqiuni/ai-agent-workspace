@@ -20,6 +20,10 @@ pub struct QuickWindowBounds {
     pub compact_height: f64,
     pub expanded_width: f64,
     pub expanded_height: f64,
+    #[serde(default)]
+    pub compact_aspect_ratio: Option<f64>,
+    #[serde(default)]
+    pub expanded_aspect_ratio: Option<f64>,
 }
 
 impl Default for QuickWindowBounds {
@@ -31,8 +35,24 @@ impl Default for QuickWindowBounds {
             compact_height: DEFAULT_COMPACT_HEIGHT,
             expanded_width: DEFAULT_EXPANDED_WIDTH,
             expanded_height: DEFAULT_EXPANDED_HEIGHT,
+            compact_aspect_ratio: compute_aspect_ratio(DEFAULT_COMPACT_WIDTH, DEFAULT_COMPACT_HEIGHT),
+            expanded_aspect_ratio: compute_aspect_ratio(
+                DEFAULT_EXPANDED_WIDTH,
+                DEFAULT_EXPANDED_HEIGHT,
+            ),
         }
     }
+}
+
+pub fn compute_aspect_ratio(width: f64, height: f64) -> Option<f64> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let ratio = width / height;
+    if !(0.25..=6.0).contains(&ratio) {
+        return None;
+    }
+    Some((ratio * 1000.0).round() / 1000.0)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -248,6 +268,9 @@ pub fn compute_resized_position(
     new_h: f64,
     anchor: &str,
 ) -> (i32, i32) {
+    if anchor == "top-left" {
+        return (old_x, old_y);
+    }
     let nx = old_x + ((old_w - new_w) / 2.0).round() as i32;
     let ny = if anchor == "center" {
         old_y + ((old_h - new_h) / 2.0).round() as i32
@@ -353,6 +376,17 @@ mod tests {
         let (cx, cy) = compute_resized_position(100, 180, 640.0, 200.0, 640.0, 500.0, "center");
         assert_eq!(cx, 100);
         assert_eq!(cy, 30);
+        let (lx, ly) = compute_resized_position(100, 180, 640.0, 200.0, 720.0, 480.0, "top-left");
+        assert_eq!(lx, 100);
+        assert_eq!(ly, 180);
+    }
+
+    #[test]
+    fn aspect_ratio_helper_guards_invalid_and_extreme_values() {
+        assert_eq!(compute_aspect_ratio(640.0, 320.0), Some(2.0));
+        assert_eq!(compute_aspect_ratio(0.0, 320.0), None);
+        assert_eq!(compute_aspect_ratio(f64::NAN, 320.0), None);
+        assert_eq!(compute_aspect_ratio(1000.0, 50.0), None);
     }
 
     #[test]

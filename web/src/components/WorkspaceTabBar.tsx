@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -330,9 +330,17 @@ export function WorkspaceTabBar({
     );
   }
 
+  const handleStripWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    const strip = event.currentTarget;
+    if (strip.scrollWidth <= strip.clientWidth) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.deltaY === 0) return;
+    event.preventDefault();
+    strip.scrollLeft += event.deltaY;
+  };
+
   return (
     <nav ref={navRef} className="workspace-tabs" aria-label={t('common.label.workspaceTabs')}>
-      <div className="workspace-tabs__scroll" role="tablist">
+      <div className="workspace-tabs__scroll" role="tablist" onWheel={handleStripWheel}>
         {items.length === 0 ? (
           <span className="workspace-tabs__empty">{t('workspace.tabs.empty')}</span>
         ) : (

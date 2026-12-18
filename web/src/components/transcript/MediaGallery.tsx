@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   Image as ImageIcon,
@@ -14,6 +14,11 @@ import {
   readNumber,
   readString,
 } from '../../lib/format';
+import {
+  diagnoseImageFailure,
+  formatMediaError,
+  type MediaErrorDiagnosis,
+} from '../../lib/mediaError';
 import { useT } from '../../i18n/store';
 import { MediaLightbox } from '../MediaLightbox';
 
@@ -61,13 +66,39 @@ export function MediaGallery({
   eager?: boolean;
 }) {
   const { t } = useT();
-  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const [failed, setFailed] = useState<Map<string, MediaErrorDiagnosis | null>>(
+    () => new Map(),
+  );
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   if (media.length === 0) return null;
   const viewable = media.filter(
     (entry) => entry.kind === 'image' || entry.kind === 'video',
   );
+
+  const handleImageError = (url: string) => {
+    setFailed((current) => {
+      if (current.has(url)) return current;
+      const next = new Map(current);
+      next.set(url, null);
+      return next;
+    });
+    void diagnoseImageFailure(url).then((diagnosis) => {
+      if (!mountedRef.current) return;
+      setFailed((current) => {
+        const next = new Map(current);
+        next.set(url, diagnosis);
+        return next;
+      });
+    });
+  };
 
   const closeViewer = () => {
     setViewerIndex(null);
@@ -97,6 +128,9 @@ export function MediaGallery({
                 ? t('console.item.audio')
                 : t('console.artifact.file');
         const unavailable = entry.kind === 'image' && failed.has(entry.url);
+        const failureReason = unavailable
+          ? formatMediaError(failed.get(entry.url) ?? undefined, t)
+          : null;
         const visual = (
           <span className={`media-card__visual media-card__visual--${entry.kind}`}>
             {entry.kind === 'image' && !unavailable ? (
@@ -106,9 +140,7 @@ export function MediaGallery({
                 alt={label || t('console.item.attachedImage')}
                 loading={eager ? 'eager' : 'lazy'}
                 decoding="async"
-                onError={() =>
-                  setFailed((current) => new Set(current).add(entry.url))
-                }
+                onError={() => handleImageError(entry.url)}
               />
             ) : entry.kind === 'video' ? (
               <video
@@ -124,7 +156,14 @@ export function MediaGallery({
               </span>
             )}
             {unavailable ? (
-              <span className="media-missing">{t('console.item.imageUnavailable')}</span>
+              <span
+                className="media-missing"
+                title={failureReason ?? t('console.item.imageUnavailable')}
+              >
+                {failureReason
+                  ? `${t('console.item.imageUnavailable')}: ${failureReason}`
+                  : t('console.item.imageUnavailable')}
+              </span>
             ) : null}
           </span>
         );

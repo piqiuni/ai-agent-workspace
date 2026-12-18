@@ -12,6 +12,7 @@ export type SettingsGroupId =
   | 'quick-window'
   | 'account'
   | 'diagnostics'
+  | 'devices'
   | 'security';
 
 export interface SettingsGroupDefinition {
@@ -102,11 +103,18 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     sections: ['diagnostics'],
   },
   {
+    id: 'devices',
+    labelKey: 'settings.group.devices',
+    descKey: 'settings.groupDesc.devices',
+    meta: '1',
+    sections: ['device-pairing'],
+  },
+  {
     id: 'security',
     labelKey: 'settings.group.security',
     descKey: 'settings.groupDesc.security',
-    meta: '4',
-    sections: ['device-pairing', 'remote-entry', 'labs', 'users'],
+    meta: '3',
+    sections: ['remote-entry', 'labs', 'users'],
   },
 ];
 

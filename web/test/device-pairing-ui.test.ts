@@ -16,7 +16,7 @@ import type {
 
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
-const { SecurityPanel } = await import('../src/views/settings/SecurityPanel');
+const { DevicePairingPanel } = await import('../src/views/settings/DevicePairingPanel');
 
 const host: Host = {
   id: 'studio-host',
@@ -113,7 +113,7 @@ function markup(
     createPairingIntent: () => {},
     copyPairingCode: () => {},
   } as unknown as SettingsPanelActions;
-  return renderToStaticMarkup(createElement(SecurityPanel, { snapshot, actions }));
+  return renderToStaticMarkup(createElement(DevicePairingPanel, { snapshot, actions }));
 }
 
 test('scope selection is required and an empty Host list stays explicit', () => {

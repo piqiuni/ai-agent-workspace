@@ -2,13 +2,16 @@ use crate::desktop_diagnostics::{QUICK_COMPOSE_SHORTCUT_SPEC, QuickComposeShortc
 use crate::gateway::GatewayState;
 use crate::quick_window_config::{
     MIN_HEIGHT, MIN_WIDTH, QuickWindowBounds, QuickWindowOpenSessionPayload,
-    QuickWindowRuntimeConfig, QuickWindowState, clamp_bounds_to_work_area,
+    QuickWindowRuntimeConfig, QuickWindowState, clamp_bounds_to_work_area, compute_aspect_ratio,
     compute_resized_position, load_persisted_config, normalize_and_validate_hotkey,
     persist_config, should_hide_on_blur,
 };
 use crate::window_chrome::{self, MAIN_WINDOW_LABEL, QUICK_COMPOSE_WINDOW_LABEL};
 use std::{
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +31,7 @@ struct QuickWindowInner {
     registered_spec: Option<String>,
     expanded: bool,
     suppress_blur_until: Option<Instant>,
+    suppress_geometry_until: Option<Instant>,
     last_hotkey_error: Option<String>,
     last_hotkey_at: Option<i64>,
 }
@@ -35,6 +39,7 @@ struct QuickWindowInner {
 pub struct QuickWindowManager {
     inner: Mutex<QuickWindowInner>,
     window_op_lock: Mutex<()>,
+    persist_seq: AtomicU64,
 }
 
 impl Default for QuickWindowManager {
@@ -42,6 +47,7 @@ impl Default for QuickWindowManager {
         Self {
             inner: Mutex::new(QuickWindowInner::default()),
             window_op_lock: Mutex::new(()),
+            persist_seq: AtomicU64::new(0),
         }
     }
 }
@@ -56,9 +62,36 @@ impl QuickWindowManager {
         guard.config.clone()
     }
 
-    fn suppress_blur(&self, ms: u64) {
+    pub(crate) fn suppress_blur(&self, ms: u64) {
         let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         guard.suppress_blur_until = Some(Instant::now() + Duration::from_millis(ms));
+    }
+
+    pub(crate) fn suppress_geometry(&self, ms: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.suppress_geometry_until = Some(Instant::now() + Duration::from_millis(ms));
+    }
+
+    fn is_geometry_suppressed(&self) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .suppress_geometry_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false)
+    }
+
+    fn schedule_persist(&self, app: &AppHandle) {
+        let seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let app = app.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(250));
+            let mgr = app.state::<QuickWindowManager>();
+            if mgr.persist_seq.load(Ordering::SeqCst) != seq {
+                return;
+            }
+            let snapshot = mgr.config_snapshot();
+            persist_config(&app, &snapshot);
+        });
     }
 
     fn is_blur_suppressed(&self) -> bool {
@@ -358,6 +391,9 @@ pub fn handle_quick_window_blur(app: &AppHandle, mgr: &QuickWindowManager) {
 }
 
 pub fn record_quick_window_geometry(app: &AppHandle, mgr: &QuickWindowManager) {
+    if mgr.is_geometry_suppressed() {
+        return;
+    }
     let cfg = mgr.config_snapshot();
     if !cfg.remember_bounds {
         return;
@@ -374,26 +410,32 @@ pub fn record_quick_window_geometry(app: &AppHandle, mgr: &QuickWindowManager) {
     if pos.is_none() && size.is_none() {
         return;
     }
-    let snapshot = {
+    let changed = {
         let mut guard = mgr.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let before = guard.config.bounds.clone();
         if let Some(p) = pos {
             guard.config.bounds.x = Some(p.x);
             guard.config.bounds.y = Some(p.y);
         }
         if let Some(s) = size {
             if s.width >= MIN_WIDTH && s.height >= MIN_HEIGHT {
+                let ratio = compute_aspect_ratio(s.width, s.height);
                 if guard.expanded {
                     guard.config.bounds.expanded_width = s.width;
                     guard.config.bounds.expanded_height = s.height;
+                    guard.config.bounds.expanded_aspect_ratio = ratio;
                 } else {
                     guard.config.bounds.compact_width = s.width;
                     guard.config.bounds.compact_height = s.height;
+                    guard.config.bounds.compact_aspect_ratio = ratio;
                 }
             }
         }
-        guard.config.clone()
+        guard.config.bounds != before
     };
-    persist_config(app, &snapshot);
+    if changed {
+        mgr.schedule_persist(app);
+    }
 }
 
 #[tauri::command]
@@ -469,6 +511,12 @@ pub fn resize_quick_window(
     expanded: bool,
 ) -> Result<(), String> {
     let cfg = mgr.ensure_loaded(&app);
+    let anchor_ref = anchor.as_deref().unwrap_or("top");
+    let is_user_corner_resize = anchor_ref == "top-left" && width.is_some() && height.is_some();
+
+    // Suppress synchronous Moved/Resized echoes BEFORE flipping `expanded`
+    // so old dimensions are never recorded under the new mode.
+    mgr.suppress_geometry(300);
     {
         mgr.inner
             .lock()
@@ -504,15 +552,35 @@ pub fn resize_quick_window(
         old_size.height,
         target_w,
         target_h,
-        anchor.as_deref().unwrap_or("top"),
+        anchor_ref,
     );
     let (wx, wy, ww, wh) = work_area_logical(&app, Some(&win));
     let (px, py, pw, ph) =
         clamp_bounds_to_work_area(Some(cand_x), Some(cand_y), target_w, target_h, wx, wy, ww, wh);
     mgr.suppress_blur(350);
-    let _ = win.set_position(Position::Logical(LogicalPosition::new(px as f64, py as f64)));
-    win.set_size(Size::Logical(LogicalSize::new(pw, ph)))
-        .map_err(|e| e.to_string())
+    if !is_user_corner_resize {
+        let _ = win.set_position(Position::Logical(LogicalPosition::new(px as f64, py as f64)));
+    }
+    let res = win
+        .set_size(Size::Logical(LogicalSize::new(pw, ph)))
+        .map_err(|e| e.to_string());
+    if res.is_ok() && is_user_corner_resize && cfg.remember_bounds {
+        let ratio = compute_aspect_ratio(pw, ph);
+        {
+            let mut guard = mgr.inner.lock().unwrap_or_else(|p| p.into_inner());
+            if expanded {
+                guard.config.bounds.expanded_width = pw;
+                guard.config.bounds.expanded_height = ph;
+                guard.config.bounds.expanded_aspect_ratio = ratio;
+            } else {
+                guard.config.bounds.compact_width = pw;
+                guard.config.bounds.compact_height = ph;
+                guard.config.bounds.compact_aspect_ratio = ratio;
+            }
+        }
+        mgr.schedule_persist(&app);
+    }
+    res
 }
 
 #[tauri::command]
@@ -541,6 +609,7 @@ pub fn reset_quick_window_bounds(
             wh,
         );
         mgr.suppress_blur(350);
+        mgr.suppress_geometry(350);
         let _ = win.set_position(Position::Logical(LogicalPosition::new(px as f64, py as f64)));
         let _ = win.set_size(Size::Logical(LogicalSize::new(pw, ph)));
     }
@@ -599,5 +668,13 @@ mod tests {
         manager.record_hotkey_result(None);
         let guard = manager.inner.lock().unwrap_or_else(|p| p.into_inner());
         assert_eq!(guard.last_hotkey_error, None);
+    }
+
+    #[test]
+    fn geometry_suppression_prevents_programmatic_resize_echo() {
+        let manager = QuickWindowManager::default();
+        assert!(!manager.is_geometry_suppressed());
+        manager.suppress_geometry(500);
+        assert!(manager.is_geometry_suppressed());
     }
 }

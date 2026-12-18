@@ -201,5 +201,20 @@ export function ActivityCanvasHost({
     );
   }
 
+  if (activeActivity === 'image-studio') {
+    return (
+      <LazyPanel
+        cacheKey="canvas:image-studio"
+        label={t('imageStudio.title')}
+        load={() =>
+          import('../imageStudio/ImageStudioView').then((module) => ({
+            default: module.ImageStudioView,
+          }))
+        }
+        render={(ImageStudioView) => <ImageStudioView />}
+      />
+    );
+  }
+
   return activeRegistration?.render ? activeRegistration.render() : null;
 }

@@ -8,6 +8,11 @@ import {
 } from 'lucide-react';
 import type { MediaRef } from '../lib/api';
 import { basename } from '../lib/format';
+import {
+  diagnoseImageFailure,
+  formatMediaError,
+  type MediaErrorDiagnosis,
+} from '../lib/mediaError';
 import { useT } from '../i18n/store';
 
 /**
@@ -30,7 +35,9 @@ export function MediaLightbox({
   );
   const [actualSize, setActualSize] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<MediaErrorDiagnosis | null>(null);
   const entry = media[index] ?? media[0];
+  const entryUrl = entry?.url ?? '';
 
   useEffect(() => {
     dialogRef.current?.focus();
@@ -38,10 +45,23 @@ export function MediaLightbox({
 
   useEffect(() => {
     setFailed(false);
+    setDiagnosis(null);
     setActualSize(false);
   }, [index]);
 
+  useEffect(() => {
+    if (!failed || !entryUrl) return;
+    let active = true;
+    void diagnoseImageFailure(entryUrl).then((result) => {
+      if (active) setDiagnosis(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [failed, entryUrl]);
+
   if (!entry) return null;
+  const failureReason = failed ? formatMediaError(diagnosis ?? undefined, t) : null;
   const label = entry.name ?? entry.path ? basename(entry.name ?? entry.path ?? '') : '';
   const fallback = entry.kind === 'video' ? t('console.item.video') : t('console.item.attachedImage');
   const title = label || fallback;
@@ -116,6 +136,11 @@ export function MediaLightbox({
           {failed ? (
             <div className="media-lightbox__error" role="status">
               <span>{t('console.item.imageUnavailable')}</span>
+              {failureReason ? (
+                <span className="media-lightbox__reason" title={failureReason}>
+                  {failureReason}
+                </span>
+              ) : null}
               <code>{title}</code>
             </div>
           ) : null}

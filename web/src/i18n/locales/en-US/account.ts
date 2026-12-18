@@ -17,7 +17,9 @@ export const account = {
   'account.github.heading': 'GitHub Sign-in & Account Link',
   'account.github.statusConnected': 'Linked',
   'account.github.statusReady': 'Ready',
-  'account.github.statusUnconfigured': 'Not configured',
+  'account.github.statusUnconfigured': 'Optional · Off',
+  'account.github.purposeNote':
+    'Optional identity-only sign-in & avatar sync (requests read:user only). NOT used for Git repos, Issues/PRs, Host connections, or CLI auth. You do not need to configure GitHub to use Sovrel with your local password.',
   'account.github.securityNote':
     'Device Flow needs no public callback domain and works on localhost/LAN desktops. Device codes and temporary tokens stay strictly in server memory and are never persisted or exposed to the browser.',
   'account.github.linkedTitle': 'Linked GitHub account',
@@ -43,7 +45,7 @@ export const account = {
   'account.github.startFailed': 'Could not start GitHub Device Flow',
   'account.github.pollFailed': 'Could not check GitHub authorization status',
   'account.github.oauthStartFailed': 'Could not start standard GitHub OAuth flow',
-  'account.github.configHeading': 'GitHub OAuth App Configuration',
+  'account.github.configHeading': 'GitHub OAuth App Configuration (only needed for GitHub sign-in)',
   'account.github.configToggleShow': 'Configure',
   'account.github.configToggleHide': 'Hide configuration',
   'account.github.clientIdLabel': 'GitHub Client ID',
@@ -63,7 +65,7 @@ export const account = {
   'account.sessions.activeAgents': 'Paired agents',
   'account.sessions.workspaceUsers': 'Workspace users',
   'account.sessions.devicesEmpty': 'No authorized remote devices yet.',
-  'account.sessions.openSecurity': 'Manage devices & users in Security',
+  'account.sessions.openSecurity': 'Manage devices & users',
   'account.sessions.deviceRevoke': 'Revoke',
   'account.login.divider': 'Or continue with',
   'account.login.githubButton': 'Sign in with GitHub',

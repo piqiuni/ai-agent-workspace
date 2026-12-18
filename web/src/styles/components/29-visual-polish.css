@@ -35,7 +35,7 @@
 }
 
 .workspace-tabs__scroll::-webkit-scrollbar {
-  height: 4px;
+  display: none;
 }
 
 /* 2. Unified 120ms micro-transitions scoped exclusively to pointer/focus states
@@ -355,7 +355,7 @@
 }
 
 .workspace-tab {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .workspace-tab.is-active {
@@ -370,7 +370,7 @@
   left: 8px;
   right: 8px;
   height: 2px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent-gradient);
   box-shadow: 0 1px 6px var(--accent-glow-soft);
 }
@@ -480,6 +480,12 @@
   box-shadow:
     var(--shadow-card),
     inset 0 1px 0 var(--highlight-top);
+}
+
+.console-error,
+.field-error,
+.error-banner {
+  user-select: text;
 }
 
 .empty-state {

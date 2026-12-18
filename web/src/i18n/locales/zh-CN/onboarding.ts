@@ -107,4 +107,31 @@ export const onboarding = {
   'onboarding.bundle.itemInvalid': '校验失败',
   'onboarding.bundle.installSummary':
     'Bundle 安装完成：成功 {installed} 个，跳过或失败 {failed} 个。',
+
+  'onboarding.action.startTour': '开始功能导览',
+  'onboarding.tour.dialogLabel': 'Sovrel 重点功能导览',
+  'onboarding.tour.progress': '第 {current} / {total} 步',
+  'onboarding.tour.prev': '上一步',
+  'onboarding.tour.next': '下一步',
+  'onboarding.tour.skip': '跳过导览',
+  'onboarding.tour.finish': '完成导览',
+  'onboarding.tour.replayHint': '之后可随时在“设置 → 通用”中重新打开导览或向导。',
+  'onboarding.tour.step.activityBar.title': '功能导航栏（Alt+1..8）',
+  'onboarding.tour.step.activityBar.desc':
+    '快速切换原生会话、工作区对话、项目排期、规划编排、远程监控、扩展、用量与定时计划；鼠标悬停图标可查看详细说明。',
+  'onboarding.tour.step.rail.title': '主机与工作区侧边栏',
+  'onboarding.tour.step.rail.desc':
+    '按主机与项目目录组织所有会话，支持跨主机搜索、筛选、新建会话与任务工作区管理。',
+  'onboarding.tour.step.tabs.title': '多标签与分屏工作台',
+  'onboarding.tour.step.tabs.desc':
+    '在同一行快速切换已打开的会话、终端或 Web 服务标签，支持鼠标滚轮横向滚动与 Ctrl+\\ 双栏分屏对照。',
+  'onboarding.tour.step.commandPalette.title': '全局命令面板（Ctrl+K）',
+  'onboarding.tour.step.commandPalette.desc':
+    '一键检索会话、切换功能域或触发常用操作，减少鼠标往返。',
+  'onboarding.tour.step.inspector.title': '右侧检查器切换',
+  'onboarding.tour.step.inspector.desc':
+    '在文件变更、Git Diff、交互终端、Web 预览与并行 Worker 面板之间即时切换，与主对话并行查看。',
+  'onboarding.tour.step.footer.title': '审批收件箱与设置',
+  'onboarding.tour.step.footer.desc':
+    '底部集中处理待审批请求并打开设置中心；你也可以随时在“设置 → 通用”重放新手向导与本导览。',
 } as const;

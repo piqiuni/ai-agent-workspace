@@ -1,0 +1,129 @@
+import fs from "node:fs";
+import express, { type Request, type Response } from "express";
+import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import {
+  deleteImageStudioItem,
+  generateStudioImages,
+  getImageStudioSettingsPublic,
+  listImageStudioItems,
+  resolveImageStudioFile,
+  updateImageStudioSettings,
+  type ImageStudioGenerateDeps,
+} from "../imageStudio/service.js";
+import { ImageStudioError } from "../imageStudio/types.js";
+
+function userIdOf(req: Request): string {
+  return (req as AuthenticatedRequest).user!.id;
+}
+
+function sendError(res: Response, error: unknown): void {
+  if (error instanceof ImageStudioError) {
+    res.status(error.status).json({ error: error.message, code: error.code });
+    return;
+  }
+  res.status(500).json({
+    error: "Image Studio request failed",
+    code: "image_studio_error",
+  });
+}
+
+function safeDownloadFilename(name: string): string {
+  const cleaned = name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(-80);
+  return cleaned || "generated-image.png";
+}
+
+export function createImageStudioRouter(deps: ImageStudioGenerateDeps = {}): express.Router {
+  const router = express.Router();
+  router.use(requireUser);
+
+  router.get("/settings", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json({ settings: getImageStudioSettingsPublic(userIdOf(req)) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.put("/settings", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const settings = updateImageStudioSettings(userIdOf(req), req.body, deps.masterSecret);
+      res.json({ settings });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/generate", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const result = await generateStudioImages(userIdOf(req), req.body, deps);
+      res.status(201).json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.get("/items", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const result = listImageStudioItems(userIdOf(req), {
+        limit: Number(req.query.limit),
+        offset: Number(req.query.offset),
+        search: typeof req.query.search === "string" ? req.query.search : "",
+      });
+      res.json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.get("/items/:id/file", (req: Request, res: Response) => {
+    try {
+      const found = resolveImageStudioFile(userIdOf(req), String(req.params.id), deps.dataDir);
+      if (!found) {
+        res.status(404).json({ error: "image not found", code: "image_not_found" });
+        return;
+      }
+      const download = String(req.query.download ?? "") === "1";
+      const safeName = safeDownloadFilename(found.filename);
+      res.setHeader("Content-Type", found.row.mime);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.setHeader(
+        "Content-Disposition",
+        `${download ? "attachment" : "inline"}; filename="${safeName}"`,
+      );
+      const stream = fs.createReadStream(found.absolutePath);
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.status(404).json({ error: "image not found", code: "image_not_found" });
+        } else {
+          res.end();
+        }
+      });
+      stream.pipe(res);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.delete("/items/:id", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const ok = deleteImageStudioItem(userIdOf(req), String(req.params.id), deps.dataDir);
+      if (!ok) {
+        res.status(404).json({ error: "image not found", code: "image_not_found" });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  return router;
+}
+
+export const imageStudioRouter = createImageStudioRouter();

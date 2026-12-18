@@ -413,3 +413,28 @@ fn gateway_state_observe_exit_publishes_failure_while_preserving_shortcut_status
     assert_eq!(status.quick_compose_shortcut, Some(shortcut));
     cleanup_temp_log(&log_path);
 }
+
+#[test]
+fn rotate_log_if_needed_rotates_only_when_above_threshold() {
+    let log_path = temp_log_path("rotate-log");
+    let dir = log_path.parent().expect("temp log must have parent");
+    fs::create_dir_all(dir).expect("create temp log dir");
+    let backup_path = log_path.with_file_name("rotate-log.log.1");
+
+    // Below threshold: keep original file untouched.
+    fs::write(&log_path, vec![b'a'; 16]).expect("write small log");
+    rotate_log_if_needed(&log_path, 32);
+    assert!(log_path.exists());
+    assert!(!backup_path.exists());
+
+    // Above threshold: rotate to .1 and replace any older .1 backup.
+    fs::write(&backup_path, b"stale").expect("write stale backup");
+    fs::write(&log_path, vec![b'b'; 64]).expect("write large log");
+    rotate_log_if_needed(&log_path, 32);
+    assert!(!log_path.exists());
+    assert_eq!(fs::read(&backup_path).expect("read backup").len(), 64);
+
+    // Missing file: no-op without panic.
+    rotate_log_if_needed(&log_path, 32);
+    cleanup_temp_log(&log_path);
+}

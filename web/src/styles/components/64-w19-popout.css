@@ -21,7 +21,6 @@
   padding: 0 0 0 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
-  user-select: none;
 }
 
 .popout-shell__identity {

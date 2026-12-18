@@ -159,6 +159,7 @@ import { devicesApi } from '../src/lib/api/devices';
 import { delegationsApi } from '../src/lib/api/delegations';
 import { handoffApi } from '../src/lib/api/handoff';
 import { hostsApi } from '../src/lib/api/hosts';
+import { imageStudioApi } from '../src/lib/api/imageStudio';
 import { mcpSkillsApi } from '../src/lib/api/mcpSkills';
 import { mediaApi } from '../src/lib/api/media';
 import { memoryApi } from '../src/lib/api/memory';
@@ -208,6 +209,7 @@ const EXPECTED_METHODS = [
   'deleteHost', 'probeHost', 'hostTelemetry', 'hostConfigInventory',
   'hostProviderAuth', 'refreshHostProviderAuth', 'importPaseoHost',
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'claudeModeSettings', 'updateClaudeModeSettings', 'slashCommands', 'sshConfigHosts',
+  'imageStudioSettings', 'updateImageStudioSettings', 'generateImages', 'listGeneratedImages', 'deleteGeneratedImage',
   'mcpServers', 'upsertMcpServer', 'deleteMcpServer',
   'skills', 'skill', 'upsertSkill', 'deleteSkill',
   'services', 'serviceStatus', 'createService', 'deleteService',
@@ -268,6 +270,7 @@ const MODULES = {
   delegations: delegationsApi,
   handoff: handoffApi,
   hosts: hostsApi,
+  imageStudio: imageStudioApi,
   mcpSkills: mcpSkillsApi,
   media: mediaApi,
   memory: memoryApi,

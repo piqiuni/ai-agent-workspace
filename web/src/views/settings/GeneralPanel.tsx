@@ -6,6 +6,7 @@ import type { SettingsPanelProps } from './view';
 import { AppearanceControls } from './AppearanceControls';
 import { NotificationSettingsPanel } from './NotificationSettingsPanel';
 import { VoiceSettingsPanel } from './VoiceSettingsPanel';
+import { openSpotlightTour, reopenOnboardingWizard } from '../onboarding/onboardingState';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
@@ -102,6 +103,34 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
 
       <NotificationSettingsPanel />
       <VoiceSettingsPanel />
+
+      <section className="settings-section" data-settings-section="onboarding-guide">
+        <div className="settings-section-head">
+          <Type size={14} aria-hidden="true" />
+          <h3 className="settings-section-title">{t('onboarding.dialogLabel')}</h3>
+        </div>
+        <div className="appearance-card appearance-card--compact">
+          <div className="settings-pref-row">
+            <span className="settings-pref-label">{t('onboarding.dialogLabel')}</span>
+            <div className="segmented">
+              <button
+                type="button"
+                className="button button--small"
+                onClick={() => reopenOnboardingWizard()}
+              >
+                {t('onboarding.dialogLabel')}
+              </button>
+              <button
+                type="button"
+                className="button button--small button--accent"
+                onClick={() => openSpotlightTour()}
+              >
+                {t('onboarding.action.startTour')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="settings-section" data-settings-section="account">
         <div className="settings-section-head">

@@ -273,13 +273,13 @@ test('#4 ProjectImportDialog bulk selection and search filter skip locked candid
   assert.match(noMatchHtml, /当前可见 0 \/ 0/);
 });
 
-test('#5 pending settings group navigates SettingsDrawer directly to Security and consumes once', () => {
+test('#5 pending settings group navigates SettingsDrawer directly to Devices & Pairing and consumes once', () => {
   configureDesktopBridge(createBrowserDesktopBridge());
   assert.equal(consumePendingSettingsGroup(), null);
 
-  setPendingSettingsGroup('security');
+  setPendingSettingsGroup('devices');
   setLocale('zh-CN');
-  const securityHtml = renderToStaticMarkup(
+  const devicesHtml = renderToStaticMarkup(
     createElement(SettingsDrawer, {
       user: ADMIN_USER,
       hosts: [],
@@ -296,8 +296,8 @@ test('#5 pending settings group navigates SettingsDrawer directly to Security an
       onDelegateTask: () => {},
     }),
   );
-  assert.match(securityHtml, /data-settings-section="device-pairing"/);
-  assert.doesNotMatch(securityHtml, /data-settings-section="hosts"/);
+  assert.match(devicesHtml, /data-settings-section="device-pairing"/);
+  assert.doesNotMatch(devicesHtml, /data-settings-section="hosts"/);
 
   // Consumed once: subsequent mount returns to default group (hosts)
   assert.equal(consumePendingSettingsGroup(), null);

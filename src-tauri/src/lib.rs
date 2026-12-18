@@ -10,6 +10,7 @@ mod job;
 mod notifications;
 mod popout_window;
 mod quick_window;
+mod quick_window_capture;
 mod quick_window_config;
 mod secret_bundle_crypto;
 mod secret_bundle_ipc;
@@ -252,6 +253,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_chrome::window_state_flags())
+                .with_denylist(&[window_chrome::QUICK_COMPOSE_WINDOW_LABEL])
                 .build(),
         )
         .manage(GatewayState::default())
@@ -277,6 +279,7 @@ pub fn run() {
             quick_window::resize_quick_window,
             quick_window::reset_quick_window_bounds,
             quick_window::open_in_main_window,
+            quick_window_capture::capture_quick_window_screen,
             attention::attention_snapshot,
             attention::set_attention_muted,
             attention::acknowledge_attention_completions,
@@ -454,6 +457,7 @@ mod tests {
             "resize_quick_window",
             "reset_quick_window_bounds",
             "open_in_main_window",
+            "capture_quick_window_screen",
         ] {
             assert!(
                 toml.contains(cmd),

@@ -22,7 +22,7 @@ import type { SettingsPanelSnapshot } from '../src/views/settings/types';
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
 const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
-const { SecurityPanel } = await import('../src/views/settings/SecurityPanel');
+const { DevicePairingPanel } = await import('../src/views/settings/DevicePairingPanel');
 
 function settingsMarkup(initialGroup?: string): string {
   configureDesktopBridge(createBrowserDesktopBridge());
@@ -48,7 +48,7 @@ function settingsMarkup(initialGroup?: string): string {
 }
 
 test('settings groups cover every section exactly once', () => {
-  assert.equal(SETTINGS_GROUPS.length, 12);
+  assert.equal(SETTINGS_GROUPS.length, 13);
   assert.equal(SETTINGS_SECTION_IDS.length, 27);
   assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
   assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
@@ -56,12 +56,13 @@ test('settings groups cover every section exactly once', () => {
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'git-worktrees'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'storage'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'shortcuts'));
+  assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'devices'));
   assert.ok(SETTINGS_SECTION_IDS.includes('notifications'));
 });
 
 test('settings groups render one active tab and one panel', () => {
   const markup = settingsMarkup();
-  assert.equal((markup.match(/role="tab"/g) ?? []).length, 12);
+  assert.equal((markup.match(/role="tab"/g) ?? []).length, 13);
   assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 1);
   assert.match(markup, /aria-label="Hosts &amp; CLIs"/);
   assert.match(markup, /aria-label="Shortcuts"/);
@@ -83,15 +84,24 @@ test('default Hosts group keeps Hosts, Agents, CLI access and Web services', () 
 
 test('initialGroup selects Security and keeps section headings singular', () => {
   const markup = settingsMarkup('security');
-  for (const section of ['device-pairing', 'remote-entry', 'labs', 'users']) {
+  for (const section of ['remote-entry', 'labs', 'users']) {
     assert.equal(
       (markup.match(new RegExp(`data-settings-section="${section}"`, 'g')) ?? []).length,
       1,
     );
   }
-  assert.match(markup, /Device pairing/);
+  assert.doesNotMatch(markup, /data-settings-section="device-pairing"/);
+  assert.match(markup, /data-testid="security-devices-link"/);
   assert.match(markup, /aria-label="Security"/);
   assert.doesNotMatch(markup, /data-settings-section="hosts"/);
+
+  const devicesMarkup = settingsMarkup('devices');
+  assert.equal(
+    (devicesMarkup.match(/data-settings-section="device-pairing"/g) ?? []).length,
+    1,
+  );
+  assert.match(devicesMarkup, /Device pairing/);
+  assert.match(devicesMarkup, /aria-label="Devices &amp; Pairing"/);
 });
 
 test('general group renders the independent system notification controls', () => {
@@ -182,7 +192,7 @@ test('device pairing note is rendered once even when a warning repeats it', () =
   } as unknown as SettingsPanelSnapshot;
 
   const markup = renderToStaticMarkup(
-    createElement(SecurityPanel, {
+    createElement(DevicePairingPanel, {
       snapshot,
       actions: {},
     }),

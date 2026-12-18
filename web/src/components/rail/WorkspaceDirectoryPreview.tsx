@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { File, Folder, Link2, RefreshCw } from 'lucide-react';
+import { File, Folder, Link2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, ApiError, type WorkspaceReadOnlyPreview } from '../../lib/api';
 import { Spinner } from '../ui';
 import { useT } from '../../i18n/store';
@@ -13,6 +13,7 @@ export function WorkspaceDirectoryPreview({
   verificationState,
   warningIgnored = false,
   onToggleWarning,
+  onVerified,
 }: {
   workspaceId: string;
   hostId: string;
@@ -22,11 +23,16 @@ export function WorkspaceDirectoryPreview({
   verificationState?: string | null;
   warningIgnored?: boolean;
   onToggleWarning?: (ignored: boolean) => void;
+  onVerified?: (workspaceId: string) => void;
 }) {
   const { t } = useT();
   const [preview, setPreview] = useState<WorkspaceReadOnlyPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState('');
+  const [verifyError, setVerifyError] = useState('');
+  const [localVerified, setLocalVerified] = useState(false);
 
   const load = async () => {
     if (!workspaceId) return;
@@ -46,13 +52,40 @@ export function WorkspaceDirectoryPreview({
     }
   };
 
+  const verifyPath = async () => {
+    if (!workspaceId || verifying) return;
+    setVerifying(true);
+    setVerifyError('');
+    setVerifyNotice('');
+    try {
+      await api.verifyWorkspace(workspaceId);
+      setLocalVerified(true);
+      setVerifyNotice(t('common.workspacePreview.verifySucceeded'));
+      onVerified?.(workspaceId);
+    } catch (cause) {
+      const reason =
+        cause instanceof ApiError && cause.message
+          ? cause.message
+          : cause instanceof Error && cause.message
+            ? cause.message
+            : t('common.workspacePreview.error');
+      setVerifyError(t('common.workspacePreview.verifyFailed', { reason }));
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   useEffect(() => {
+    setLocalVerified(false);
+    setVerifyNotice('');
+    setVerifyError('');
     if (autoLoad) void load();
   }, [workspaceId, autoLoad]);
 
   const limit = compact ? 6 : 24;
   const entries = preview?.entries.slice(0, limit) ?? [];
   const unverified =
+    !localVerified &&
     (verificationState ?? preview?.verification.state) !== 'verified';
 
   return (
@@ -90,25 +123,53 @@ export function WorkspaceDirectoryPreview({
       <div className="workspace-directory-preview__note">
         {t('common.workspacePreview.readOnly')}
       </div>
-      {unverified && onToggleWarning ? (
+      {unverified ? (
         <div className="workspace-directory-preview__warning">
           <span>
             {warningIgnored
               ? t('common.workspacePreview.warningHidden')
               : preview?.verification.errorCode
                 ? `${preview.verification.errorCode}: ${preview.verification.error ?? ''}`
-                : t('common.workspacePreview.unverified')}
+                : t('common.workspacePreview.unverifiedHint')}
           </span>
           <button
             type="button"
-            className="button button--small button--ghost"
-            aria-pressed={warningIgnored}
-            onClick={() => onToggleWarning(!warningIgnored)}
+            className="button button--small button--accent"
+            data-workspace-verify={workspaceId}
+            disabled={verifying}
+            onClick={() => void verifyPath()}
           >
-            {warningIgnored
-              ? t('common.workspacePreview.restoreWarning')
-              : t('common.workspacePreview.ignoreWarning')}
+            {verifying ? (
+              <Spinner size={12} />
+            ) : (
+              <ShieldCheck size={12} aria-hidden="true" />
+            )}
+            {verifying
+              ? t('common.workspacePreview.verifying')
+              : t('common.workspacePreview.verifyAction')}
           </button>
+          {onToggleWarning ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              aria-pressed={warningIgnored}
+              onClick={() => onToggleWarning(!warningIgnored)}
+            >
+              {warningIgnored
+                ? t('common.workspacePreview.restoreWarning')
+                : t('common.workspacePreview.ignoreWarning')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {verifyNotice ? (
+        <div className="workspace-directory-preview__summary" role="status">
+          {verifyNotice}
+        </div>
+      ) : null}
+      {verifyError ? (
+        <div className="workspace-directory-preview__error" role="alert">
+          <span>{verifyError}</span>
         </div>
       ) : null}
       {loading && !preview ? (

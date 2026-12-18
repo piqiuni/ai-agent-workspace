@@ -8,6 +8,7 @@ import {
   FolderPlus,
   FolderSearch,
   Plus,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -70,6 +71,7 @@ export function ProjectWorkspaceSettings({
   const [loading, setLoading] = useState(!initialWorkspaces);
   const [busy, setBusy] = useState(false);
   const [busyWorkspaceId, setBusyWorkspaceId] = useState<string | null>(null);
+  const [verifyingWorkspaceId, setVerifyingWorkspaceId] = useState<string | null>(null);
   const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [statusNote, setStatusNote] = useState('');
@@ -150,6 +152,28 @@ export function ProjectWorkspaceSettings({
       setStatusNote(t('settings.projects.pathCopied', { path: workspace.cwd }));
     } catch {
       setStatusNote(workspace.cwd);
+    }
+  };
+
+  const handleVerifyWorkspace = async (workspace: Workspace) => {
+    setVerifyingWorkspaceId(workspace.id);
+    setError('');
+    setStatusNote('');
+    try {
+      await api.verifyWorkspace(workspace.id);
+      setStatusNote(t('settings.projects.verifySucceeded', { path: workspace.cwd }));
+      await refresh();
+      onProjectsImported?.();
+    } catch (cause) {
+      setError(messageOf(cause, t('settings.projects.error.verifyPath')));
+      try {
+        const refreshed = await api.workspaces();
+        setWorkspaces(dedupeWorkspaces(refreshed.workspaces));
+      } catch {
+        // Keep the primary verification error visible.
+      }
+    } finally {
+      setVerifyingWorkspaceId(null);
     }
   };
 
@@ -315,6 +339,31 @@ export function ProjectWorkspaceSettings({
               const displayName =
                 workspaceNames.get(workspace.id) || workspace.cwd;
               const confirming = removeConfirmId === workspace.id;
+              const verification = workspace.verification ?? null;
+              const vState = verification?.state ?? 'unverified';
+              const canVerify =
+                Boolean(host) &&
+                host?.kind !== 'ws' &&
+                host?.kind !== 'agent' &&
+                host?.enabled !== false &&
+                host?.status !== 'offline' &&
+                host?.status !== 'auth-required';
+              const vBadgeClass =
+                vState === 'verified'
+                  ? 'chip chip--ok'
+                  : vState === 'failed'
+                    ? 'chip chip--bad'
+                    : 'chip chip--warn';
+              const vBadgeLabel =
+                vState === 'verified'
+                  ? t('settings.projects.statusVerified')
+                  : vState === 'failed'
+                    ? t('settings.projects.statusFailed')
+                    : t('settings.projects.statusUnverified');
+              const vErrorText =
+                vState === 'failed' && (verification?.errorCode || verification?.error)
+                  ? `${verification?.errorCode ? `${verification.errorCode}: ` : ''}${verification?.error ?? ''}`
+                  : '';
               return (
                 <div
                   className="project-workspace-row"
@@ -332,6 +381,16 @@ export function ProjectWorkspaceSettings({
                           ? `${host.name} · ${hostKindName(host.kind)}`
                           : t('settings.projects.hostUnknown')}
                       </span>
+                      <span
+                        className={vBadgeClass}
+                        title={
+                          vState === 'verified'
+                            ? undefined
+                            : vErrorText || t('settings.projects.verifyHint')
+                        }
+                      >
+                        {vBadgeLabel}
+                      </span>
                     </div>
                     {workspace.cwd.length > 30 ? (
                       <details className="project-path" title={workspace.cwd}>
@@ -343,6 +402,13 @@ export function ProjectWorkspaceSettings({
                     ) : (
                       <code className="project-workspace-row__path">{workspace.cwd}</code>
                     )}
+                    {vState !== 'verified' ? (
+                      <div className="muted" style={{ fontSize: 'var(--fs-xs)' }}>
+                        {vErrorText
+                          ? `${vErrorText} · ${t('settings.projects.verifyHint')}`
+                          : t('settings.projects.verifyHint')}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="project-workspace-row__actions">
                     {confirming ? (
@@ -367,6 +433,26 @@ export function ProjectWorkspaceSettings({
                       </div>
                     ) : (
                       <>
+                        {vState !== 'verified' ? (
+                          <button
+                            type="button"
+                            className="button button--small"
+                            data-workspace-verify={workspace.id}
+                            disabled={!canVerify || verifyingWorkspaceId === workspace.id}
+                            onClick={() => void handleVerifyWorkspace(workspace)}
+                          >
+                            {verifyingWorkspaceId === workspace.id ? (
+                              <Spinner size={12} />
+                            ) : (
+                              <ShieldCheck size={13} aria-hidden="true" />
+                            )}
+                            <span>
+                              {verifyingWorkspaceId === workspace.id
+                                ? t('settings.projects.verifying')
+                                : t('settings.projects.verifyPath')}
+                            </span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="button button--small button--ghost"

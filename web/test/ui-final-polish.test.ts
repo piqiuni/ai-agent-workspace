@@ -286,6 +286,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
         'Quick Window',
         'Account & Sign-in',
         'Diagnostics',
+        'Devices & Pairing',
         'Security',
       ],
     );

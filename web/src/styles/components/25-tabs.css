@@ -62,19 +62,24 @@
 .workspace-header--with-tabs .workspace-header__title {
   flex: 0 1 auto;
   max-width: min(300px, 29%);
+  height: 24px;
+  padding-right: 10px;
+  border-right: 1px solid var(--line-strong);
 }
 
 .workspace-header__tabs {
   display: flex;
   align-items: center;
   flex: 1 1 0;
+  height: 100%;
   min-width: 0;
   /* Only the tab list scrolls. History and workspace pickers escape this row. */
   overflow: visible;
 }
 
 .workspace-header__tabs .workspace-tabs {
-  height: 40px;
+  align-items: center;
+  height: 100%;
   min-height: 40px;
   padding: 0;
   border-bottom: 0;
@@ -85,7 +90,9 @@
 }
 
 .workspace-header__tabs .workspace-tabs__scroll {
-  padding: 0 3px;
+  height: 100%;
+  align-items: center;
+  padding: 0 6px;
 }
 
 @media (max-width: 639px) {
@@ -190,14 +197,18 @@
   align-items: center;
   gap: 3px;
   flex: 1;
+  height: 100%;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   padding: 0 4px;
   white-space: nowrap;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: none;
+}
+
+.workspace-tabs__scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .workspace-tabs__empty {
@@ -229,11 +240,11 @@
 .workspace-tab.is-active::after {
   content: "";
   position: absolute;
-  top: -1px;
+  bottom: -1px;
   left: 6px;
   right: 6px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
 }
 
@@ -345,8 +356,9 @@
   align-items: center;
   gap: 2px;
   flex: none;
-  padding: 0 2px 0 5px;
-  border-left: 1px solid var(--line);
+  height: 24px;
+  padding: 0 2px 0 8px;
+  border-left: 1px solid var(--line-strong);
 }
 
 .workspace-tabs__actions .icon-button {

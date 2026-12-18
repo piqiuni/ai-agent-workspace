@@ -4,6 +4,7 @@ import {
   CalendarClock,
   ClipboardList,
   FolderKanban,
+  ImagePlus,
   MessageSquare,
   Puzzle,
   Server,
@@ -27,7 +28,8 @@ export type BuiltInActivityId =
   | 'nodes'
   | 'extensions'
   | 'usage'
-  | 'schedules';
+  | 'schedules'
+  | 'image-studio';
 
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
@@ -38,6 +40,7 @@ export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze
   'extensions',
   'usage',
   'schedules',
+  'image-studio',
 ]);
 
 export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
@@ -145,6 +148,16 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     labelKey: 'shell.activity.schedules',
     shortLabelKey: 'shell.activity.schedulesShort',
     descriptionKey: 'shell.activity.schedulesDesc',
+    builtIn: true,
+  },
+  {
+    id: 'image-studio',
+    icon: ImagePlus,
+    order: 70,
+    // Keys registered in shell.ts.
+    labelKey: 'shell.activity.imageStudio',
+    shortLabelKey: 'shell.activity.imageStudioShort',
+    descriptionKey: 'shell.activity.imageStudioDesc',
     builtIn: true,
   },
 ]);

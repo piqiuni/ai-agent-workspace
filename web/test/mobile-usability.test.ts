@@ -259,6 +259,7 @@ test('MobileMoreSheet renders Extensions and Settings and automatically surfaces
       ['workspaces', false],
       ['plan', false],
       ['schedules', false],
+      ['image-studio', false],
       ['settings', true],
     ],
   );
@@ -461,7 +462,7 @@ test('MobileMoreSheet, touch targets, keyboard inset, and zero overflow hold at 
           `${viewport.width}px touch target must be >= 44x44, got ${JSON.stringify(box)}`,
         );
       }
-      assert.equal(metrics.sheetItems.length, 6);
+      assert.equal(metrics.sheetItems.length, 7);
       for (const item of metrics.sheetItems) {
         assert.ok(
           item.h >= 48,
