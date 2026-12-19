@@ -9,6 +9,8 @@ import { ensureConversationQuickWindowColumns } from "./conversations.js";
 import { ensurePmTables } from "./pmBindings.js";
 import { ensurePluginProjectGrantsSchema } from "./pluginProjectGrants.js";
 import { ensureImageStudioSchema } from "./imageStudio.js";
+import { ensureModelGatewaySchema } from "./modelGatewaySchema.js";
+import { ensureModelGatewayChatSchema } from "../modelGateway/chat/schema.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -788,4 +790,6 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensurePmTables(database);
   ensurePluginProjectGrantsSchema(database);
   ensureImageStudioSchema(database);
+  ensureModelGatewaySchema(database);
+  ensureModelGatewayChatSchema(database);
 }

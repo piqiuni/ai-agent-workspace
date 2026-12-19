@@ -31,6 +31,7 @@ import { gitWorktreeSettingsRouter, gitWorktreesRouter } from "./routes/gitWorkt
 import { deviceStorageRouter } from "./routes/deviceStorage.js";
 import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { imageStudioRouter } from "./routes/imageStudio.js";
+import { createModelGatewayRouter } from "./routes/modelGateway.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
@@ -105,6 +106,7 @@ import { csrfProtection } from "./csrf.js";
 import { securityHeaders } from "./securityHeaders.js";
 import { productVersion } from "./productVersion.js";
 import {
+  db,
   recoverAbandonedDelegationReviewControllers,
   recoverAbandonedDelegationRuntimeRuns,
   recoverAbandonedTurnActivity,
@@ -249,6 +251,7 @@ app.use("/api/hosts", deviceStorageRouter);
 app.use("/api/settings", voiceSettingsRouter);
 app.use("/api/voice", voiceRouter);
 app.use("/api/image-studio", imageStudioRouter);
+app.use("/api/model-gateway", createModelGatewayRouter({ database: db }));
 app.use("/api/quick-window", quickWindowRouter);
 app.use("/api/projects/:id/pm", pmRouter);
 app.use("/api/hosts", mediaRouter);

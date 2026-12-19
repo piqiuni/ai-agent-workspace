@@ -216,5 +216,20 @@ export function ActivityCanvasHost({
     );
   }
 
+  if (activeActivity === 'models') {
+    return (
+      <LazyPanel
+        cacheKey="canvas:models"
+        label={t('shell.activity.models')}
+        load={() =>
+          import('../models/ModelGatewayView').then((module) => ({
+            default: module.ModelGatewayView,
+          }))
+        }
+        render={(ModelGatewayView) => <ModelGatewayView />}
+      />
+    );
+  }
+
   return activeRegistration?.render ? activeRegistration.render() : null;
 }

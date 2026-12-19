@@ -8,6 +8,7 @@ import { git } from './git';
 import { onboarding } from './onboarding';
 import { rail } from './rail';
 import { shell } from './shell';
+import { models } from './models';
 import { swarm } from './swarm';
 import { workspace } from './workspace';
 
@@ -21,6 +22,7 @@ export const enUSBase: Partial<Catalog> = {
   ...auth,
   ...rail,
   ...shell,
+  ...models,
   ...swarm,
   ...workspace,
 };
