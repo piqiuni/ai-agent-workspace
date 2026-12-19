@@ -4,10 +4,30 @@ import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 import {
   modelGatewayApi,
+  type ModelAuthMode,
   type ModelEndpoint,
   type ModelNetworkClass,
+  type ModelProtocol,
 } from './modelGatewayApi';
-import { networkKey, type EndpointFormState } from './modelGatewayViewState';
+import {
+  networkKey,
+  requiredAuthForProtocol,
+  type EndpointFormState,
+} from './modelGatewayViewState';
+
+function protocolKey(protocol: ModelProtocol): MessageKey {
+  if (protocol === 'openai-responses') return 'models.endpoint.protocolResponses';
+  if (protocol === 'anthropic-messages') return 'models.endpoint.protocolAnthropic';
+  if (protocol === 'gemini-generate-content') return 'models.endpoint.protocolGemini';
+  return 'models.endpoint.protocolOpenAI';
+}
+
+function authKey(mode: ModelAuthMode): MessageKey {
+  if (mode === 'anthropic-api-key') return 'models.endpoint.authAnthropicKey';
+  if (mode === 'gemini-api-key') return 'models.endpoint.authGeminiKey';
+  if (mode === 'bearer') return 'models.endpoint.authBearer';
+  return 'models.endpoint.authNone';
+}
 
 interface ModelEndpointSectionProps {
   endpoints: ModelEndpoint[];
@@ -61,6 +81,37 @@ export function ModelEndpointSection({
             />
           </label>
           <label>
+            <span>{t('models.endpoint.protocol')}</span>
+            <select
+              value={form.protocol}
+              onChange={(event) => {
+                const protocol = event.target.value as ModelProtocol;
+                const required = requiredAuthForProtocol(protocol);
+                onFormChange({
+                  ...form,
+                  protocol,
+                  authMode:
+                    form.authMode === 'none' && form.networkClass !== 'public-https'
+                      ? 'none'
+                      : required,
+                });
+              }}
+            >
+              <option value="openai-compatible-chat">
+                {t('models.endpoint.protocolOpenAI')}
+              </option>
+              <option value="openai-responses">
+                {t('models.endpoint.protocolResponses')}
+              </option>
+              <option value="anthropic-messages">
+                {t('models.endpoint.protocolAnthropic')}
+              </option>
+              <option value="gemini-generate-content">
+                {t('models.endpoint.protocolGemini')}
+              </option>
+            </select>
+          </label>
+          <label>
             <span>{t('models.endpoint.network')}</span>
             <select
               value={form.networkClass}
@@ -69,7 +120,10 @@ export function ModelEndpointSection({
                 onFormChange({
                   ...form,
                   networkClass,
-                  authMode: networkClass === 'public-https' ? 'bearer' : form.authMode,
+                  authMode:
+                    networkClass === 'public-https' && form.authMode === 'none'
+                      ? requiredAuthForProtocol(form.protocol)
+                      : form.authMode,
                 });
               }}
             >
@@ -85,12 +139,16 @@ export function ModelEndpointSection({
               onChange={(event) =>
                 onFormChange({
                   ...form,
-                  authMode: event.target.value as 'none' | 'bearer',
+                  authMode: event.target.value as ModelAuthMode,
                 })
               }
             >
-              <option value="none">{t('models.endpoint.authNone')}</option>
-              <option value="bearer">{t('models.endpoint.authBearer')}</option>
+              <option value="none" disabled={form.networkClass === 'public-https'}>
+                {t('models.endpoint.authNone')}
+              </option>
+              <option value={requiredAuthForProtocol(form.protocol)}>
+                {t(authKey(requiredAuthForProtocol(form.protocol)))}
+              </option>
             </select>
           </label>
           <label>
@@ -103,7 +161,7 @@ export function ModelEndpointSection({
               onChange={(event) => onFormChange({ ...form, modelId: event.target.value })}
             />
           </label>
-          {form.authMode === 'bearer' ? (
+          {form.authMode !== 'none' ? (
             <label>
               <span>{t('models.endpoint.apiKey')}</span>
               <input
@@ -139,14 +197,9 @@ export function ModelEndpointSection({
                 </span>
               </div>
               <div className="mg-tags">
+                <span>{t(protocolKey(endpoint.protocol))}</span>
                 <span>{t(networkKey(endpoint.networkClass))}</span>
-                <span>
-                  {t(
-                    endpoint.authMode === 'none'
-                      ? 'models.endpoint.authNone'
-                      : 'models.endpoint.authBearer',
-                  )}
-                </span>
+                <span>{t(authKey(endpoint.authMode))}</span>
                 <span>
                   {t(
                     endpoint.credentialConfigured

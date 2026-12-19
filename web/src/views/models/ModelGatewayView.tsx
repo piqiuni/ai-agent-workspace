@@ -192,7 +192,7 @@ export function ModelGatewayView() {
     try {
       const endpoint = await modelGatewayApi.createEndpoint({
         displayName: endpointForm.displayName,
-        protocol: 'openai-compatible-chat',
+        protocol: endpointForm.protocol,
         baseUrl: endpointForm.baseUrl,
         networkClass: endpointForm.networkClass,
         authMode: endpointForm.authMode,
