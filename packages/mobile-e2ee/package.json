@@ -1,0 +1,10 @@
+{
+  "name": "@sovrel/mobile-e2ee-prototype",
+  "private": true,
+  "version": "0.1.0-preview.1",
+  "description": "Bounded Rust Noise IK prototype for Sovrel Mobile",
+  "scripts": {
+    "test": "cargo test --locked",
+    "check": "cargo test --locked && cargo fmt --check"
+  }
+}
