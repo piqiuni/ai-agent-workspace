@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+
+import {
+  SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
+  SshDirectPolicyError,
+  assertFixedSshForwardTarget,
+  createSshDirectPolicy,
+  normalizeSshHostKeyFingerprint,
+  verifyPinnedSshHostKey,
+  type SshDirectPolicyInput,
+} from "../src/mobile/ssh/index.js";
+
+const FINGERPRINT_BYTES = Buffer.from(
+  "0123456789abcdef0123456789abcdef",
+  "utf8",
+);
+const FINGERPRINT = `SHA256:${FINGERPRINT_BYTES.toString("base64").replace(/=+$/, "")}`;
+const EVIDENCE_DIGEST = crypto
+  .createHash("sha256")
+  .update("isolated-windows-openssh-9.5-s1")
+  .digest("hex");
+
+function checks(value = true): Record<string, boolean> {
+  return Object.fromEntries(
+    SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS.map((name) => [name, value]),
+  );
+}
+
+function evidence(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    version: "windows-openssh-restrictions-v1",
+    status: "verified",
+    opensshVersion: "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2",
+    accountKind: "dedicated-non-admin",
+    checks: checks(),
+    evidenceDigest: EVIDENCE_DIGEST,
+    verifiedAt: 1_800_000_000_000,
+    ...overrides,
+  };
+}
+
+function input(overrides: Partial<SshDirectPolicyInput> = {}): SshDirectPolicyInput {
+  return {
+    route: {
+      kind: "ssh",
+      host: "win-gw.example.test",
+      port: 22222,
+      username: "sovrel-mobile",
+      hostKeyFingerprint: FINGERPRINT,
+    },
+    hostKeyAlgorithm: "ssh-ed25519",
+    evidence: evidence(),
+    maxConnections: 2,
+    ...overrides,
+  };
+}
+
+function code(error: unknown): string | null {
+  return error instanceof SshDirectPolicyError ? error.code : null;
+}
+
+test("creates a ready policy only with complete verified restrictions and fixed target", () => {
+  const policy = createSshDirectPolicy(input(), { now: 1_800_000_001_000 });
+  assert.equal(policy.version, "ssh-direct-policy-v1");
+  assert.equal(policy.descriptor.version, "ssh-direct-route-v1");
+  assert.equal(policy.descriptor.host, "win-gw.example.test");
+  assert.equal(policy.descriptor.forward.mode, "direct-tcpip-fixed");
+  assert.equal(policy.descriptor.forward.destinationHost, "127.0.0.1");
+  assert.equal(policy.descriptor.forward.destinationPort, 8060);
+  assert.equal(policy.descriptor.forward.maxConnections, 2);
+  assert.equal(policy.evidence.restrictionsVerified, true);
+  assert.equal(JSON.stringify(policy).includes("PRIVATE KEY"), false);
+});
+
+test("canonicalizes SHA-256 fingerprints and compares pin and observation together", () => {
+  assert.equal(normalizeSshHostKeyFingerprint(FINGERPRINT), FINGERPRINT);
+  assert.equal(normalizeSshHostKeyFingerprint(FINGERPRINT.slice(7)), FINGERPRINT);
+  assert.equal(
+    normalizeSshHostKeyFingerprint(FINGERPRINT_BYTES.toString("hex")),
+    FINGERPRINT,
+  );
+  assert.equal(
+    normalizeSshHostKeyFingerprint(
+      `${FINGERPRINT_BYTES.toString("base64url")}`,
+    ),
+    FINGERPRINT,
+  );
+  assert.equal(
+    verifyPinnedSshHostKey(
+      { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+      { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+    ),
+    true,
+  );
+  assert.equal(
+    verifyPinnedSshHostKey(
+      { algorithm: "ecdsa-sha2-nistp256", fingerprint: FINGERPRINT },
+      { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+    ),
+    false,
+  );
+  assert.equal(
+    verifyPinnedSshHostKey(
+      {
+        algorithm: "ssh-ed25519",
+        fingerprint: normalizeSshHostKeyFingerprint(
+          crypto.createHash("sha256").update("other-key").digest("hex"),
+        ),
+      },
+      { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+    ),
+    false,
+  );
+});
+
+test("unverified, incomplete or stale-evidence-like policies fail closed", () => {
+  assert.equal(
+    code(
+      (() => {
+        try {
+          createSshDirectPolicy(input({ evidence: evidence({ status: "unverified" }) }));
+        } catch (error) {
+          return error;
+        }
+        return null;
+      })(),
+    ),
+    "ssh_direct_unverified",
+  );
+
+  const incomplete = checks();
+  incomplete.fixedGatewayTargetAllowed = false;
+  assert.equal(
+    code(
+      (() => {
+        try {
+          createSshDirectPolicy(input({ evidence: evidence({ checks: incomplete }) }));
+        } catch (error) {
+          return error;
+        }
+        return null;
+      })(),
+    ),
+    "ssh_restriction_checks_incomplete",
+  );
+
+  assert.throws(
+    () =>
+      createSshDirectPolicy(
+        input({ evidence: evidence({ opensshVersion: "OpenSSH_for_Windows_9.4p2" }) }),
+      ),
+    (error) => code(error) === "ssh_restriction_evidence_invalid",
+  );
+  assert.throws(
+    () =>
+      createSshDirectPolicy(input(), {
+        now: 1_800_000_000_000 - 10 * 60_000,
+      }),
+    (error) => code(error) === "ssh_restriction_evidence_invalid",
+  );
+  assert.throws(
+    () =>
+      createSshDirectPolicy(
+        input({
+          evidence: { ...evidence(), evidenceDigest: "not-a-digest" },
+        }),
+      ),
+    (error) => code(error) === "ssh_restriction_evidence_invalid",
+  );
+});
+
+test("rejects privileged principals and injection-shaped route descriptors", () => {
+  for (const username of ["Administrator", "admin", "root", "bad user", "a"]) {
+    assert.throws(
+      () =>
+        createSshDirectPolicy(
+          input({
+            route: { ...input().route, username },
+          }),
+        ),
+      (error) => code(error) === "ssh_account_not_restricted",
+    );
+  }
+  for (const host of [
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "http://win.example",
+    "user@win.example",
+    "win.example bad",
+    "*.example.test",
+  ]) {
+    assert.throws(
+      () =>
+        createSshDirectPolicy(
+          input({ route: { ...input().route, host } }),
+        ),
+      (error) => code(error) === "ssh_route_descriptor_invalid",
+    );
+  }
+  assert.throws(
+    () =>
+      createSshDirectPolicy(
+        input({ route: { ...input().route, port: 8060 } }),
+      ),
+    (error) => code(error) === "ssh_route_descriptor_invalid",
+  );
+  assert.throws(
+    () =>
+      createSshDirectPolicy({
+        ...input(),
+        destinationHost: "0.0.0.0",
+      } as unknown as SshDirectPolicyInput),
+    (error) => code(error) === "ssh_route_descriptor_invalid",
+  );
+});
+
+test("rejects unsupported/weak algorithms, MD5 fingerprints and out-of-range limits", () => {
+  assert.throws(
+    () => createSshDirectPolicy(input({ hostKeyAlgorithm: "ssh-rsa" })),
+    (error) => code(error) === "ssh_host_key_algorithm_unsupported",
+  );
+  assert.throws(
+    () => normalizeSshHostKeyFingerprint("MD5:aa:bb:cc"),
+    (error) => code(error) === "ssh_host_key_fingerprint_invalid",
+  );
+  assert.throws(
+    () =>
+      createSshDirectPolicy(
+        input({
+          route: {
+            ...input().route,
+            hostKeyFingerprint: "SHA256:short",
+          },
+        }),
+      ),
+    (error) => code(error) === "ssh_host_key_fingerprint_invalid",
+  );
+  for (const maxConnections of [0, 5, 1.5]) {
+    assert.throws(
+      () => createSshDirectPolicy(input({ maxConnections })),
+      (error) => code(error) === "ssh_route_descriptor_invalid",
+    );
+  }
+});
+
+test("only the exact canonical loopback Gateway target is authorized", () => {
+  assert.deepEqual(
+    assertFixedSshForwardTarget({ host: "127.0.0.1", port: 8060 }),
+    { host: "127.0.0.1", port: 8060 },
+  );
+  for (const target of [
+    { host: "localhost", port: 8060 },
+    { host: "127.0.0.1", port: 8061 },
+    { host: "0.0.0.0", port: 8060 },
+    { host: "::1", port: 8060 },
+    { host: "192.168.1.2", port: 8060 },
+  ]) {
+    assert.throws(
+      () => assertFixedSshForwardTarget(target),
+      (error) => code(error) === "ssh_forward_target_rejected",
+    );
+  }
+});

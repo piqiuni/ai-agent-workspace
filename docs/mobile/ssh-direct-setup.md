@@ -1,0 +1,204 @@
+# SSH Direct to Windows Gateway
+
+Status: implementation policy, not a production S1 acceptance result. The M13
+feature remains disabled until the isolation matrix below passes on the target
+Windows OpenSSH version and both mobile platforms complete their native signer
+tests.
+
+## Target topology
+
+```text
+Phone
+  └─ pinned Host Key + dedicated hardware/protected SSH key
+       └─ direct-tcpip only: 127.0.0.1:8060
+            └─ Windows Gateway mobile listener
+                 └─ mobile-protocol-v1 + mutual E2EE + device Grant
+```
+
+The phone does not SSH to ordinary development machines. Development hosts
+remain behind the Windows Gateway. SSH protects only the phone-to-Windows
+transport; the loopback listener must still authenticate the mobile device,
+check its active Grant and run the E2EE/protocol handshake.
+
+## Non-negotiable boundaries
+
+- Use a newly created, temporary, non-admin local account whose name starts
+  with `sovrel-mobile-`. Never use the desktop owner, Administrator, admin,
+  root, SYSTEM, Guest or a domain administrator account.
+- Use public-key authentication only. The mobile private key stays in the
+  platform Keychain/Keystore or native signer and is never placed in JavaScript,
+  QR data, logs, this repository or Gateway responses.
+- Pin both the SSH Host Key algorithm and full SHA-256 fingerprint obtained
+  from pairing. Unknown, changed or missing Host Keys fail before forwarding.
+- The native adapter may only expose `connectFixedForward`. It must not expose
+  generic exec, PTY, SFTP, SCP, local/remote/dynamic forwarding APIs, SOCKS,
+  agent forwarding or X11.
+- The only destination allowed by Windows OpenSSH and checked by the Gateway
+  policy is `127.0.0.1:8060`.
+- Do not edit `%ProgramData%\ssh\sshd_config`, the current user's
+  `authorized_keys` or any existing production `sshd` service for S1.
+
+## Generate an isolated verification bundle
+
+The verifier is a **dry-run by default**. It never creates an account or key,
+starts a process, changes firewall rules or writes Windows SSH configuration.
+
+```powershell
+# Print the plan and config preview only.
+node scripts/mobile-ssh-isolated-verifier.mjs
+
+# Explicitly write a new bundle below the OS temp directory. The destination
+# is generated with mkdtemp and cannot be pointed at ProgramData by the caller.
+node scripts/mobile-ssh-isolated-verifier.mjs `
+  --account sovrel-mobile-verify `
+  --port 22222 `
+  --write-temp-config
+```
+
+The generated bundle contains:
+
+- `sshd_config`: loopback-only temporary `sshd`, key-only authentication,
+  local forwarding restricted to `PermitOpen 127.0.0.1:8060`, no PTY/tunnel/
+  agent/X11/stream-local forwarding, and a deny-only `ForceCommand`.
+- `authorized_keys`: an intentionally commented template. Replace the
+  placeholder with exactly one mobile public key line:
+
+  ```text
+  restrict,port-forwarding,permitopen="127.0.0.1:8060" <MOBILE_PUBLIC_KEY>
+  ```
+
+- `deny-command.cmd`: exits with failure and is the only session command that
+  a temporary `sshd` may try to execute.
+- `PLAN.md`: the operator checklist and negative test matrix.
+
+The bundle directory is printed by the command. Copy it into the commands
+below as `$Bundle`; never substitute `%ProgramData%\ssh`.
+
+## Prepare the isolated account and temporary keys
+
+Run the following steps manually in an elevated PowerShell 7 terminal. The
+first command asks for a random password interactively; do not put a password
+in scripts, shell history or this document.
+
+```powershell
+$Account = "sovrel-mobile-verify"
+net.exe user $Account * /add
+
+# This must return no membership rows. Do not run net localgroup /add.
+Get-LocalGroupMember -SID S-1-5-32-544 |
+  Where-Object { $_.Name -match "\\$Account$" }
+
+$Bundle = "<the freshly created temporary bundle directory>"
+ssh-keygen.exe -t ed25519 -f "$Bundle\ssh_host_ed25519_key"
+ssh-keygen.exe -lf "$Bundle\ssh_host_ed25519_key.pub"
+```
+
+Generate the temporary Host Key interactively, keep it only inside the
+temporary bundle, and record only its public fingerprint for the paired test
+route. On the test phone or isolated client, generate a separate temporary
+P-256 hardware/protected SSH key. Put only its public part into the generated
+`authorized_keys`; do not copy the private key anywhere.
+
+The generated `sshd_config` has a quoted `ForceCommand` pointing at
+`deny-command.cmd`. Whether Windows OpenSSH 9.5 accepts that path and denies
+shell/exec/legacy SCP is an S1 test item, not an assumption. If it cannot,
+SSH Direct stays disabled.
+
+## Start only the temporary instance
+
+After checking every path is inside `$Bundle`, run a temporary foreground
+`sshd` explicitly with the generated config:
+
+```powershell
+& "$env:SystemRoot\System32\OpenSSH\sshd.exe" `
+  -D `
+  -f "$Bundle\sshd_config" `
+  -E "$Bundle\sshd.log"
+```
+
+Do not install, restart or replace the normal Windows `sshd` service. Confirm
+with `Get-NetTCPConnection -LocalPort 22222` that only `127.0.0.1` is
+listening. If sshd refuses permissions on `authorized_keys`, repair ACLs only
+on the temporary bundle; never relax ACLs on `%ProgramData%\ssh`.
+
+## Mandatory S1 matrix
+
+Record `OpenSSH_for_Windows` version, account SID/group evidence, temporary
+bundle digest and each result. All positive and negative items must pass.
+
+| Check | Expected |
+| --- | --- |
+| `ssh.exe -F NUL ... -N -L 127.0.0.1:18080:127.0.0.1:8060` | Allowed while the temporary Gateway listener is on `127.0.0.1:8060` |
+| Same command to another port or hostname | Rejected by `PermitOpen` |
+| IPv6, wildcard, remote `-R` or other-system target | Rejected |
+| Shell, non-PTY exec, PTY, interactive session | No shell/command execution |
+| SFTP, SCP, stream-local sockets | Rejected |
+| Agent forwarding, X11, gateway ports | Rejected |
+| Dynamic `-D` request to any non-Gateway target | Rejected by server policy |
+| Password or keyboard-interactive login | Rejected |
+| Wrong, changed or missing Host Key | Client blocks before forwarding |
+| The same mobile key used by a generic SSH client | Server restrictions still apply |
+| Disconnect, key removal, account disable and mobile Grant revocation | No usable forward or lingering listener |
+
+One protocol fact must remain explicit: static `-L` and dynamic `-D` both use
+`direct-tcpip` on the server. Windows OpenSSH can restrict every destination
+to `127.0.0.1:8060`; it cannot distinguish a SOCKS request for that same target
+from a static forward. The mobile product adapter therefore exposes only the
+static fixed method, while S1 proves a dynamic client cannot reach any other
+target.
+
+When the positive forward is live, use an isolated HTTP/WebSocket fixture on
+Windows `127.0.0.1:8060` to verify that traffic flows through the local phone
+listener and closes when the tunnel stops. Gateway mobile auth and E2EE remain
+mandatory on that connection.
+
+## Producing policy evidence
+
+`server/src/mobile/ssh/policy.ts` enables a route only when:
+
+1. the route username is explicitly restricted and not a built-in privileged
+   name;
+2. the OpenSSH evidence says Windows OpenSSH 9.5 or newer and
+   `dedicated-non-admin`;
+3. all 14 restriction checks in the evidence are true;
+4. a real evidence digest and verification time are present;
+5. Host Key algorithm is in the explicit SHA-2/Ed25519 whitelist and its
+   fingerprint canonicalizes to a full SHA-256 value;
+6. forwarding is exactly `127.0.0.1:8060` with at most four channels.
+
+Changing any source, Host Key, account or policy revision invalidates the
+evidence. Do not edit a checked-in fixture to make S1 appear passed.
+
+## Revocation and cleanup
+
+Revoke in both places; either action alone is incomplete:
+
+1. Gateway: revoke the mobile device and its SSH/mobile Grant.
+2. Windows: remove the public key from the temporary `authorized_keys`,
+   disable or delete the dedicated temporary account and stop the temporary
+   `sshd`.
+3. Delete the temporary Host Key, bundle, test keys on the client and any test
+   tunnel profile. Record the revoke result without copying secret key bytes.
+
+## Stable mobile errors
+
+- `ssh_credential_handle_invalid`: the adapter received PEM or anything other
+  than an opaque `sshkey:v1:<uuid>` handle.
+- `ssh_policy_invalid`: policy version, algorithm, fingerprint, evidence,
+  Host Key or fixed destination failed validation.
+- `ssh_authorization_rejected` / `ssh_authorization_revoked`: the mobile Grant
+  was absent or was revoked before/after attach; the tunnel is closed.
+- `ssh_native_connect_failed`: native connect failed once; there is no
+  automatic retry or fallback to public Gateway HTTP.
+- `ssh_tunnel_url_invalid`: native result was not a plain ephemeral
+  `http://127.0.0.1:<port>` listener; it is closed immediately.
+- `ssh_tunnel_close_failed`: cleanup could not be proven, so the session is
+  marked `degraded` and cannot reconnect until resolved.
+
+## Remaining release gates
+
+This Issue's deterministic tests do not establish real Windows account
+isolation, Windows OpenSSH configuration acceptance, iOS Secure Enclave or
+Android Keystore hardware behavior, cross-compiled native module stability,
+App Store/Google Play packaging or real background behavior. Those remain
+`#391` S1–S6 and the iOS/Android Acceptance Issues.
