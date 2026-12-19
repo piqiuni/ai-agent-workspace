@@ -80,6 +80,7 @@ export interface InboxConfirmationDecision {
 export interface InboxConfirmationProvider {
   confirm(input: {
     readonly itemId: string;
+    readonly itemTitle: string;
     readonly action: InboxAction;
     readonly operationId: string;
     readonly risk: 'normal' | 'high';
@@ -107,6 +108,20 @@ export interface InboxState {
   readonly revision: number;
 }
 
+export type InboxItemGuardStatus = 'resolved' | 'expired' | 'outcome_unknown';
+
+export interface InboxItemGuard {
+  readonly itemId: string;
+  readonly operationId: string;
+  readonly revision: number;
+  readonly status: InboxItemGuardStatus;
+}
+
+export interface InboxRecoveryStore {
+  read(): readonly InboxItemGuard[];
+  write(guards: readonly InboxItemGuard[]): void;
+}
+
 export interface InboxActionResult {
   readonly ok: boolean;
   readonly itemId: string;
@@ -119,6 +134,7 @@ export interface InboxActionResult {
     | 'confirmation_denied'
     | 'confirmation_unavailable'
     | 'offline'
+    | 'recovery_unavailable'
     | 'operation_conflict'
     | 'gateway_rejected'
     | 'outcome_unknown';

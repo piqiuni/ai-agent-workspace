@@ -83,15 +83,15 @@ function FormField({
     return (
       <View style={styles.field}>
         <Text style={[styles.fieldLabel, { color: palette.text }]}>{field.label}</Text>
-        <View style={styles.optionRow}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={field.label} style={styles.optionRow}>
           {field.options.map((option) => {
             const selected = value === option;
             return (
               <Pressable
                 key={option}
                 accessibilityRole="radio"
-                accessibilityLabel={option}
-                accessibilityState={{ selected, disabled }}
+                accessibilityLabel={`${field.label}: ${option}`}
+                accessibilityState={{ checked: selected, disabled }}
                 disabled={disabled}
                 onPress={() => onChange(option)}
                 style={[
@@ -149,7 +149,7 @@ export function InboxItemCard({
   item,
   phase,
   values,
-  otherActionActive,
+  actionActive,
   onAction,
   onValueChange,
   onOpenSession,
@@ -157,14 +157,14 @@ export function InboxItemCard({
   readonly item: MobileInboxItem;
   readonly phase: InboxPhase;
   readonly values: Readonly<Record<string, InboxFormValue>>;
-  readonly otherActionActive: boolean;
+  readonly actionActive: boolean;
   readonly onAction: (action: InboxAction) => void;
   readonly onValueChange: (fieldId: string, value: InboxFormValue) => void;
   readonly onOpenSession: () => void;
 }) {
   const { palette, copy } = useAppShell();
   const Icon = KIND_ICONS[item.kind];
-  const actionable = item.status === 'open' && phase === 'ready' && !otherActionActive;
+  const actionable = item.status === 'open' && phase === 'ready' && !actionActive;
   const formValid = validateInboxForm(item.form, values);
   const allowed = item.allowedActions.map((action) => actionLabel(action, copy)).join(' · ');
   const iconColor =

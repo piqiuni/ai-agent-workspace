@@ -1,5 +1,6 @@
 import {
   isInboxGatewayClient,
+  isInboxOperationId,
   validateInboxForm,
   validateInboxItems,
   validateInboxReceipt,
@@ -11,6 +12,9 @@ import {
   type InboxConfirmationProvider,
   type InboxFormValue,
   type InboxGatewayClient,
+  type InboxItemGuard,
+  type InboxReceipt,
+  type InboxRecoveryStore,
   type InboxState,
   type MobileInboxItem,
 } from './types';
@@ -19,6 +23,14 @@ interface OperationRecord {
   readonly fingerprint: string;
   outcome: 'submitting' | 'resolved' | 'rejected' | 'expired' | 'outcome_unknown';
 }
+
+interface InFlightIntent {
+  readonly operationId: string;
+  readonly fingerprint: string;
+  readonly itemId: string;
+}
+
+const GUARD_STATUSES = new Set(['resolved', 'expired', 'outcome_unknown']);
 
 function stableValue(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -39,27 +51,107 @@ function operationFingerprint(input: {
   return stableValue(input);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function safeId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 256 &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
+}
+
+function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null {
+  if (!Array.isArray(value) || value.length > 500) return null;
+  const itemIds = new Set<string>();
+  const guards: InboxItemGuard[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      !safeId(entry.itemId) ||
+      itemIds.has(entry.itemId) ||
+      !isInboxOperationId(entry.operationId) ||
+      typeof entry.revision !== 'number' ||
+      !Number.isSafeInteger(entry.revision) ||
+      entry.revision < 1 ||
+      !GUARD_STATUSES.has(entry.status as string)
+    ) {
+      return null;
+    }
+    itemIds.add(entry.itemId);
+    guards.push(
+      Object.freeze({
+        itemId: entry.itemId,
+        operationId: entry.operationId,
+        revision: entry.revision,
+        status: entry.status as InboxItemGuard['status'],
+      }),
+    );
+  }
+  return Object.freeze(guards);
+}
+
+export function createInboxOperationId(): string {
+  const cryptoApi = (
+    globalThis as unknown as { readonly crypto?: { readonly randomUUID?: () => string } }
+  ).crypto;
+  try {
+    const generated = cryptoApi?.randomUUID?.();
+    if (isInboxOperationId(generated)) return generated.toLowerCase();
+  } catch {
+    // Fall through to a standards-shaped non-secret identifier.
+  }
+  const bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.map((value) => value.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export class MemoryInboxRecoveryStore implements InboxRecoveryStore {
+  private guards: readonly InboxItemGuard[] = Object.freeze([]);
+
+  read(): readonly InboxItemGuard[] {
+    return this.guards.map((guard) => ({ ...guard }));
+  }
+
+  write(guards: readonly InboxItemGuard[]): void {
+    this.guards = Object.freeze(guards.map((guard) => Object.freeze({ ...guard })));
+  }
+}
+
 export class InboxController {
   private readonly client: InboxGatewayClient;
   private readonly confirmation: InboxConfirmationProvider | null;
+  private readonly recovery: InboxRecoveryStore;
   private readonly now: () => number;
   private readonly listeners = new Set<(state: InboxState) => void>();
   private readonly operations = new Map<string, OperationRecord>();
-  private activeIntent: { readonly operationId: string; readonly fingerprint: string } | null = null;
+  private guards = new Map<string, InboxItemGuard>();
+  private inFlight: InFlightIntent | null = null;
   private state: InboxState = EMPTY_INBOX_STATE;
   private generation = 0;
 
   constructor(options: {
     readonly client: InboxGatewayClient;
     readonly confirmation?: InboxConfirmationProvider;
+    readonly recovery?: InboxRecoveryStore;
     readonly now?: () => number;
   }) {
     if (!options || !isInboxGatewayClient(options.client)) {
       throw new TypeError('invalid_inbox_client');
     }
+    const recovery = options.recovery ?? new MemoryInboxRecoveryStore();
+    const saved = validRecoveredGuards(recovery.read());
+    if (!saved) throw new TypeError('invalid_inbox_recovery');
     this.client = options.client;
     this.confirmation = options.confirmation ?? null;
+    this.recovery = recovery;
     this.now = options.now ?? Date.now;
+    for (const guard of saved) this.guards.set(guard.itemId, guard);
   }
 
   getState(): InboxState {
@@ -72,39 +164,8 @@ export class InboxController {
   }
 
   async load(): Promise<void> {
-    if (this.isDisposed()) return;
-    const generation = ++this.generation;
-    this.setState({
-      ...this.state,
-      phase: this.state.items.length ? this.state.phase : 'loading',
-      errorCode: null,
-    });
-    try {
-      const items = validateInboxItems(await this.client.list({ now: this.now() }));
-      if (!items) {
-        if (generation === this.generation && !this.isDisposed()) {
-          this.setState({ ...this.state, phase: 'error', errorCode: 'inbox_invalid' });
-        }
-        return;
-      }
-      if (generation !== this.generation || this.isDisposed()) return;
-      this.setState({
-        ...this.state,
-        phase: 'ready',
-        items: this.expireItems(items),
-        actingItemId: null,
-        errorCode: null,
-        revision: this.state.revision + 1,
-      });
-    } catch {
-      if (generation === this.generation && !this.isDisposed()) {
-        this.setState({
-          ...this.state,
-          phase: this.state.items.length ? 'offline' : 'error',
-          errorCode: 'inbox_unavailable',
-        });
-      }
-    }
+    if (this.isDisposed() || this.inFlight) return;
+    await this.fetchSnapshot();
   }
 
   async refresh(): Promise<void> {
@@ -124,38 +185,21 @@ export class InboxController {
     readonly values: Readonly<Record<string, InboxFormValue>>;
   }): Promise<InboxActionResult> {
     if (this.isDisposed()) return this.result(false, input.itemId, 'item_not_open');
-    if (
-      typeof input.operationId !== 'string' ||
-      input.operationId.length < 1 ||
-      input.operationId.length > 160 ||
-      /[\u0000-\u001f\u007f]/.test(input.operationId)
-    ) {
+    if (!isInboxOperationId(input.operationId)) {
       return this.result(false, input.itemId, 'operation_conflict');
     }
     const fingerprint = operationFingerprint(input);
     const previous = this.operations.get(input.operationId);
-    if (previous) {
-      if (previous.fingerprint !== fingerprint) {
-        return this.result(false, input.itemId, 'operation_conflict');
-      }
-      if (previous.outcome === 'resolved') return this.result(true, input.itemId);
-      if (previous.outcome === 'rejected') {
-        return this.result(false, input.itemId, 'gateway_rejected');
-      }
-      if (previous.outcome === 'expired') return this.result(false, input.itemId, 'expired');
-      if (previous.outcome === 'outcome_unknown') {
-        return this.result(false, input.itemId, 'outcome_unknown');
-      }
-      return this.result(false, input.itemId, 'item_not_open');
-    }
+    if (previous) return this.previousResult(previous, fingerprint, input.itemId);
     if (this.state.phase !== 'ready') return this.result(false, input.itemId, 'offline');
-    if (this.activeIntent || this.state.actingItemId) {
+    if (this.inFlight || this.state.actingItemId) {
       return this.result(false, input.itemId, 'item_not_open');
     }
-    const item = this.state.items.find((entry) => entry.id === input.itemId);
-    if (!item) return this.result(false, input.itemId, 'item_missing');
+    const found = this.state.items.find((entry) => entry.id === input.itemId);
+    if (!found) return this.result(false, input.itemId, 'item_missing');
+    let item: MobileInboxItem = found;
     if (item.expiresAt !== null && item.expiresAt <= this.now()) {
-      this.replaceItem(item.id, { ...item, status: 'expired' });
+      this.completeItem(item.id, { ...item, status: 'expired' }, null);
       return this.result(false, item.id, 'expired');
     }
     if (item.status !== 'open' || item.revision !== input.expectedRevision) {
@@ -164,138 +208,420 @@ export class InboxController {
     if (!item.allowedActions.includes(input.action)) {
       return this.result(false, item.id, 'action_not_allowed');
     }
+    if (!isRecord(input.values)) return this.result(false, item.id, 'form_invalid');
     const values = Object.freeze({ ...input.values });
-    const validValues =
-      input.action === 'respond'
-        ? validateInboxForm(item.form, values)
-        : Object.keys(values).length === 0;
-    if (!validValues) return this.result(false, item.id, 'form_invalid');
+    if (!this.valuesAllowed(item, input.action, values)) {
+      return this.result(false, item.id, 'form_invalid');
+    }
 
-    let confirmationEvidence: string | null = null;
-    if (item.requiresConfirmation) {
-      if (!this.confirmation) {
-        return this.result(false, item.id, 'confirmation_unavailable');
-      }
-      this.activeIntent = { operationId: input.operationId, fingerprint };
-      try {
-        const confirmation = await this.confirmation.confirm({
-          itemId: item.id,
-          action: input.action,
-          operationId: input.operationId,
-          risk: 'high',
-        });
+    this.beginIntent(item, input.operationId, fingerprint);
+    try {
+      let confirmationEvidence: string | null = null;
+      if (item.requiresConfirmation) {
+        if (!this.confirmation) {
+          this.endIntent(true);
+          return this.result(false, item.id, 'confirmation_unavailable');
+        }
+        let confirmation;
+        try {
+          confirmation = await this.confirmation.confirm({
+            itemId: item.id,
+            itemTitle: item.title,
+            action: input.action,
+            operationId: input.operationId,
+            risk: 'high',
+          });
+        } catch {
+          this.endIntent(true);
+          return this.result(false, item.id, 'confirmation_unavailable');
+        }
+        if (this.isDisposed()) {
+          this.inFlight = null;
+          return this.result(false, item.id, 'item_not_open');
+        }
         if (!confirmation?.approved) {
+          this.endIntent(true);
           return this.result(false, item.id, 'confirmation_denied');
         }
+        const refreshed = await this.fetchSnapshot();
+        if (!refreshed || this.state.phase !== 'ready') {
+          this.endIntent(true);
+          return this.result(false, item.id, 'offline');
+        }
+        const checked = this.recheck(item.id, input);
+        if (!checked.ok) {
+          this.endIntent(false);
+          return this.result(false, item.id, checked.reason);
+        }
+        item = checked.item;
         if (
           typeof confirmation.evidence !== 'string' ||
           confirmation.evidence.length < 1 ||
           confirmation.evidence.length > 4_096 ||
           /[\u0000-\u001f\u007f]/.test(confirmation.evidence)
         ) {
+          this.endIntent(false);
           return this.result(false, item.id, 'confirmation_unavailable');
         }
         confirmationEvidence = confirmation.evidence;
-      } catch {
-        return this.result(false, item.id, 'confirmation_unavailable');
-      } finally {
-        this.activeIntent = null;
-      }
-      if (this.state.phase !== 'ready' || this.isDisposed()) {
+        this.markActing(item);
+      } else if (this.state.phase !== 'ready' || this.isDisposed()) {
+        this.endIntent(true);
         return this.result(false, item.id, 'offline');
       }
-    } else if (this.state.phase !== 'ready' || this.isDisposed()) {
-      return this.result(false, item.id, 'offline');
-    }
 
-    const operation: OperationRecord = { fingerprint, outcome: 'submitting' };
-    this.operations.set(input.operationId, operation);
-    this.replaceItem(item.id, { ...item, status: 'acting' });
-    this.setState({ ...this.state, actingItemId: item.id, errorCode: null });
-    try {
-      const receipt = validateInboxReceipt(
-        await this.client.submit({
-          operationId: input.operationId,
+      try {
+        this.replaceGuard({
           itemId: item.id,
-          expectedRevision: input.expectedRevision,
-          action: input.action,
-          values,
-          confirmationEvidence,
-        }),
-        { operationId: input.operationId, itemId: item.id },
-      );
-      if (!receipt) {
+          operationId: input.operationId,
+          revision: item.revision,
+          status: 'outcome_unknown',
+        });
+      } catch {
+        this.endIntent(true);
+        return this.result(false, item.id, 'recovery_unavailable');
+      }
+
+      const operation: OperationRecord = { fingerprint, outcome: 'submitting' };
+      this.operations.set(input.operationId, operation);
+      let receipt: InboxReceipt | null;
+      try {
+        receipt = validateInboxReceipt(
+          await this.client.submit({
+            operationId: input.operationId,
+            itemId: item.id,
+            expectedRevision: input.expectedRevision,
+            action: input.action,
+            values,
+            confirmationEvidence,
+          }),
+          {
+            operationId: input.operationId,
+            itemId: item.id,
+            minimumRevision: input.expectedRevision,
+          },
+        );
+      } catch {
+        receipt = null;
+      }
+      if (!receipt || receipt.status === 'outcome_unknown') {
         operation.outcome = 'outcome_unknown';
         return this.finishUnknown(item.id);
       }
       if (receipt.status === 'resolved') {
         operation.outcome = 'resolved';
-        this.replaceItem(item.id, {
-          ...item,
+        const errorCode = this.replaceGuardOrReport({
+          itemId: item.id,
+          operationId: input.operationId,
           revision: receipt.revision,
           status: 'resolved',
         });
-        this.setState({ ...this.state, actingItemId: null, errorCode: null });
+        const current = this.currentItem(item.id) ?? item;
+        this.completeItem(
+          item.id,
+          { ...current, revision: receipt.revision, status: 'resolved' },
+          errorCode,
+        );
         return this.result(true, item.id);
       }
       if (receipt.status === 'expired') {
         operation.outcome = 'expired';
-        this.replaceItem(item.id, { ...item, status: 'expired' });
-        this.setState({ ...this.state, actingItemId: null, errorCode: 'item_expired' });
+        const errorCode = this.replaceGuardOrReport({
+          itemId: item.id,
+          operationId: input.operationId,
+          revision: receipt.revision,
+          status: 'expired',
+        });
+        const current = this.currentItem(item.id) ?? item;
+        this.completeItem(
+          item.id,
+          { ...current, revision: receipt.revision, status: 'expired' },
+          errorCode ?? 'item_expired',
+        );
         return this.result(false, item.id, 'expired');
       }
-      if (receipt.status === 'rejected') {
-        operation.outcome = 'rejected';
-        this.replaceItem(item.id, { ...item, status: 'open', revision: receipt.revision });
-        this.setState({ ...this.state, actingItemId: null, errorCode: 'gateway_rejected' });
-        return this.result(false, item.id, 'gateway_rejected');
+
+      operation.outcome = 'rejected';
+      try {
+        this.removeGuard(item.id);
+      } catch {
+        // Keeping the pre-dispatch guard is the safe outcome if persistence failed.
       }
-      operation.outcome = 'outcome_unknown';
-      return this.finishUnknown(item.id);
-    } catch {
-      operation.outcome = 'outcome_unknown';
-      return this.finishUnknown(item.id);
+      const refreshed = await this.fetchSnapshot();
+      this.endIntent(!refreshed);
+      if (!this.isDisposed()) {
+        this.setState({ ...this.state, actingItemId: null, errorCode: 'gateway_rejected' });
+      }
+      return this.result(false, item.id, 'gateway_rejected');
+    } finally {
+      if (this.clearInFlight(input.operationId)) {
+        if (!this.isDisposed()) {
+          this.setState({ ...this.state, actingItemId: null });
+        }
+      }
     }
   }
 
   async dispose(): Promise<void> {
     if (this.isDisposed()) return;
     this.generation += 1;
-    this.activeIntent = null;
+    this.inFlight = null;
     this.setState({ ...this.state, phase: 'disposed', actingItemId: null });
     this.listeners.clear();
   }
 
-  private finishUnknown(itemId: string): InboxActionResult {
-    const current = this.state.items.find((entry) => entry.id === itemId);
-    if (current) this.replaceItem(itemId, { ...current, status: 'outcome_unknown' });
+  private async fetchSnapshot(): Promise<boolean> {
+    if (this.isDisposed()) return false;
+    const generation = ++this.generation;
     this.setState({
       ...this.state,
-      actingItemId: null,
-      errorCode: 'outcome_unknown',
+      phase: this.state.items.length ? this.state.phase : 'loading',
+      errorCode: null,
     });
-    return this.result(false, itemId, 'outcome_unknown');
+    try {
+      const items = validateInboxItems(await this.client.list({ now: this.now() }));
+      if (generation !== this.generation || this.isDisposed()) return false;
+      if (!items) {
+        this.setState({
+          ...this.state,
+          phase: 'error',
+          actingItemId: this.inFlight?.itemId ?? this.state.actingItemId,
+          errorCode: 'inbox_invalid',
+        });
+        return false;
+      }
+      this.setState({
+        ...this.state,
+        phase: 'ready',
+        items: this.applyGuards(items),
+        actingItemId: this.inFlight?.itemId ?? null,
+        errorCode: null,
+        revision: this.state.revision + 1,
+      });
+      return true;
+    } catch {
+      if (generation !== this.generation || this.isDisposed()) return false;
+      this.setState({
+        ...this.state,
+        phase: this.state.items.length ? 'offline' : 'error',
+        actingItemId: this.inFlight?.itemId ?? this.state.actingItemId,
+        errorCode: 'inbox_unavailable',
+      });
+      return false;
+    }
   }
 
-  private expireItems(items: readonly MobileInboxItem[]): readonly MobileInboxItem[] {
+  private recheck(
+    itemId: string,
+    input: {
+      readonly operationId: string;
+      readonly expectedRevision: number;
+      readonly action: InboxAction;
+      readonly values: Readonly<Record<string, InboxFormValue>>;
+    },
+  ):
+    | { readonly ok: true; readonly item: MobileInboxItem }
+    | { readonly ok: false; readonly reason: NonNullable<InboxActionResult['reason']> } {
+    const current = this.currentItem(itemId);
+    if (!current) return { ok: false, reason: 'item_missing' };
+    if (current.expiresAt !== null && current.expiresAt <= this.now()) {
+      this.completeItem(itemId, { ...current, status: 'expired' }, 'item_expired');
+      return { ok: false, reason: 'expired' };
+    }
+    if (current.status !== 'open' || current.revision !== input.expectedRevision) {
+      return { ok: false, reason: 'item_not_open' };
+    }
+    if (!current.allowedActions.includes(input.action)) {
+      return { ok: false, reason: 'action_not_allowed' };
+    }
+    if (!this.valuesAllowed(current, input.action, input.values)) {
+      return { ok: false, reason: 'form_invalid' };
+    }
+    return { ok: true, item: current };
+  }
+
+  private valuesAllowed(
+    item: MobileInboxItem,
+    action: InboxAction,
+    values: Readonly<Record<string, InboxFormValue>>,
+  ): boolean {
+    return action === 'respond'
+      ? validateInboxForm(item.form, values)
+      : Object.keys(values).length === 0;
+  }
+
+  private applyGuards(items: readonly MobileInboxItem[]): readonly MobileInboxItem[] {
+    const nextGuards = new Map(this.guards);
     const now = this.now();
-    return Object.freeze(
-      items.map((item) =>
+    const output = items.map((item) => {
+      const expired =
         item.expiresAt !== null && item.expiresAt <= now && item.status === 'open'
           ? Object.freeze({ ...item, status: 'expired' as const })
-          : item,
-      ),
-    );
+          : item;
+      const guard = this.guards.get(item.id);
+      if (!guard) return expired;
+      const snapshotTerminal =
+        (item.status === 'resolved' || item.status === 'expired') &&
+        item.revision >= guard.revision;
+      if (snapshotTerminal) {
+        nextGuards.delete(item.id);
+        return expired;
+      }
+      return Object.freeze({
+        ...expired,
+        status: guard.status,
+        revision: Math.max(expired.revision, guard.revision),
+      });
+    });
+    if (nextGuards.size !== this.guards.size) {
+      try {
+        this.commitGuards(nextGuards);
+      } catch {
+        return Object.freeze(
+          items.map((item) => {
+            const guard = this.guards.get(item.id);
+            const expired =
+              item.expiresAt !== null && item.expiresAt <= now && item.status === 'open'
+                ? Object.freeze({ ...item, status: 'expired' as const })
+                : item;
+            return guard
+              ? Object.freeze({
+                  ...expired,
+                  status: guard.status,
+                  revision: Math.max(expired.revision, guard.revision),
+                })
+              : expired;
+          }),
+        );
+      }
+    }
+    return Object.freeze(output);
   }
 
-  private replaceItem(itemId: string, replacement: MobileInboxItem): void {
+  private replaceGuard(guard: InboxItemGuard): void {
+    const next = new Map(this.guards);
+    next.set(guard.itemId, Object.freeze({ ...guard }));
+    this.commitGuards(next);
+  }
+
+  private replaceGuardOrReport(guard: InboxItemGuard): string | null {
+    try {
+      this.replaceGuard(guard);
+      return null;
+    } catch {
+      return 'inbox_recovery_unavailable';
+    }
+  }
+
+  private removeGuard(itemId: string): void {
+    if (!this.guards.has(itemId)) return;
+    const next = new Map(this.guards);
+    next.delete(itemId);
+    this.commitGuards(next);
+  }
+
+  private commitGuards(next: ReadonlyMap<string, InboxItemGuard>): void {
+    this.recovery.write([...next.values()]);
+    this.guards = new Map(next);
+  }
+
+  private previousResult(
+    previous: OperationRecord,
+    fingerprint: string,
+    itemId: string,
+  ): InboxActionResult {
+    if (previous.fingerprint !== fingerprint) {
+      return this.result(false, itemId, 'operation_conflict');
+    }
+    if (previous.outcome === 'resolved') return this.result(true, itemId);
+    if (previous.outcome === 'rejected') {
+      return this.result(false, itemId, 'gateway_rejected');
+    }
+    if (previous.outcome === 'expired') return this.result(false, itemId, 'expired');
+    if (previous.outcome === 'outcome_unknown') {
+      return this.result(false, itemId, 'outcome_unknown');
+    }
+    return this.result(false, itemId, 'item_not_open');
+  }
+
+  private beginIntent(item: MobileInboxItem, operationId: string, fingerprint: string): void {
+    this.inFlight = { operationId, fingerprint, itemId: item.id };
+    this.markActing(item);
+  }
+
+  private markActing(item: MobileInboxItem): void {
+    if (this.isDisposed()) return;
     this.setState({
       ...this.state,
       items: Object.freeze(
-        this.state.items.map((item) => (item.id === itemId ? Object.freeze(replacement) : item)),
+        this.state.items.map((entry) =>
+          entry.id === item.id ? Object.freeze({ ...entry, status: 'acting' as const }) : entry,
+        ),
       ),
+      actingItemId: item.id,
+      errorCode: null,
       revision: this.state.revision + 1,
     });
+  }
+
+  private endIntent(restoreOpen: boolean): void {
+    const itemId = this.inFlight?.itemId ?? null;
+    this.inFlight = null;
+    if (this.isDisposed()) return;
+    let changed = false;
+    const items = restoreOpen
+      ? Object.freeze(
+          this.state.items.map((item) => {
+            if (item.id !== itemId || item.status !== 'acting') return item;
+            changed = true;
+            return Object.freeze({ ...item, status: 'open' as const });
+          }),
+        )
+      : this.state.items;
+    this.setState({
+      ...this.state,
+      items,
+      actingItemId: null,
+      revision: this.state.revision + (changed ? 1 : 0),
+    });
+  }
+
+  private completeItem(
+    itemId: string,
+    replacement: MobileInboxItem,
+    errorCode: string | null,
+  ): void {
+    this.inFlight = null;
+    if (this.isDisposed()) return;
+    this.setState({
+      ...this.state,
+      items: Object.freeze(
+        this.state.items.map((item) =>
+          item.id === itemId ? Object.freeze({ ...replacement }) : item,
+        ),
+      ),
+      actingItemId: null,
+      errorCode,
+      revision: this.state.revision + 1,
+    });
+  }
+
+  private finishUnknown(itemId: string): InboxActionResult {
+    const current = this.currentItem(itemId);
+    if (current) this.completeItem(itemId, { ...current, status: 'outcome_unknown' }, 'outcome_unknown');
+    else this.endIntent(false);
+    return this.result(false, itemId, 'outcome_unknown');
+  }
+
+  private currentItem(itemId: string): MobileInboxItem | undefined {
+    return this.state.items.find((entry) => entry.id === itemId);
+  }
+
+  private clearInFlight(operationId: string): boolean {
+    const pending: InFlightIntent | null = this.inFlight;
+    if (!pending || pending.operationId !== operationId) return false;
+    this.inFlight = null;
+    return true;
   }
 
   private result(

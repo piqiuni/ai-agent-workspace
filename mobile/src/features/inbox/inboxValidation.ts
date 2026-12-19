@@ -9,6 +9,8 @@ import type {
 const ACTIONS = new Set(['approve', 'deny', 'respond']);
 const KINDS = new Set(['approval', 'user-input', 'failure', 'completion', 'unknown']);
 const STATUSES = new Set(['open', 'acting', 'resolved', 'expired', 'outcome_unknown']);
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -164,6 +166,7 @@ export function validateInboxItems(value: unknown): readonly MobileInboxItem[] |
 export function validateInboxReceipt(value: unknown, expected: {
   readonly operationId: string;
   readonly itemId: string;
+  readonly minimumRevision: number;
 }): InboxReceipt | null {
   if (
     !isRecord(value) ||
@@ -172,7 +175,7 @@ export function validateInboxReceipt(value: unknown, expected: {
     value.itemId !== expected.itemId ||
     typeof value.revision !== 'number' ||
     !Number.isSafeInteger(value.revision) ||
-    value.revision < 1 ||
+    value.revision < expected.minimumRevision ||
     !['resolved', 'rejected', 'expired', 'outcome_unknown'].includes(value.status as string)
   ) {
     return null;
@@ -210,8 +213,18 @@ export function validateInboxForm(
     if (value.length > field.maxLength) return false;
     if (field.required && value.trim().length === 0) return false;
     if (field.type === 'text' && /[\u0000-\u001f\u007f]/.test(value)) return false;
+    if (
+      field.type === 'textarea' &&
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
+    ) {
+      return false;
+    }
   }
   return true;
+}
+
+export function isInboxOperationId(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
 }
 
 export function isInboxGatewayClient(value: unknown): value is InboxGatewayClient {

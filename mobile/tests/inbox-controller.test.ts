@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InboxController } from '../src/features/inbox/inboxController';
+import {
+  createInboxOperationId,
+  InboxController,
+  MemoryInboxRecoveryStore,
+} from '../src/features/inbox/inboxController';
 import type {
   InboxConfirmationProvider,
   InboxGatewayClient,
@@ -10,6 +14,25 @@ import type {
 } from '../src/features/inbox/types';
 
 const NOW = 1_800_000_000_000;
+const OP = {
+  operation1: '00000000-0000-4000-8000-000000000001',
+  duplicate: '00000000-0000-4000-8000-000000000002',
+  inputInvalid1: '00000000-0000-4000-8000-000000000003',
+  inputInvalid2: '00000000-0000-4000-8000-000000000004',
+  inputInvalid3: '00000000-0000-4000-8000-000000000005',
+  wrongAction: '00000000-0000-4000-8000-000000000006',
+  staleRevision: '00000000-0000-4000-8000-000000000007',
+  confirmDenied: '00000000-0000-4000-8000-000000000008',
+  offline: '00000000-0000-4000-8000-000000000009',
+  rejected: '00000000-0000-4000-8000-000000000010',
+  expired: '00000000-0000-4000-8000-000000000011',
+  unknown: '00000000-0000-4000-8000-000000000012',
+  concurrent: '00000000-0000-4000-8000-000000000013',
+  rejectedDuplicate: '00000000-0000-4000-8000-000000000014',
+  expiredDuplicate: '00000000-0000-4000-8000-000000000015',
+  sensitive: '00000000-0000-4000-8000-000000000016',
+  controlChar: '00000000-0000-4000-8000-000000000017',
+} as const;
 
 function approvalItem(overrides: Partial<MobileInboxItem> = {}): MobileInboxItem {
   return {
@@ -85,6 +108,7 @@ class FakeInboxClient implements InboxGatewayClient {
 
 class FakeConfirmation implements InboxConfirmationProvider {
   calls: Array<Parameters<InboxConfirmationProvider['confirm']>[0]> = [];
+  beforeResolve: (() => void) | null = null;
   decision: { approved: boolean; evidence: string | null } = {
     approved: true,
     evidence: 'biometric-proof-1',
@@ -92,6 +116,7 @@ class FakeConfirmation implements InboxConfirmationProvider {
 
   async confirm(input: Parameters<InboxConfirmationProvider['confirm']>[0]) {
     this.calls.push(input);
+    this.beforeResolve?.();
     return this.decision;
   }
 }
@@ -117,7 +142,7 @@ test('InboxController loads authoritative items and marks expired approvals read
 test('high-risk approval requires native confirmation evidence and follows the Gateway receipt', async () => {
   const client = new FakeInboxClient();
   client.receipts.push({
-    operationId: 'operation-1',
+    operationId: OP.operation1,
     itemId: 'approval-1',
     revision: 4,
     status: 'resolved',
@@ -130,7 +155,7 @@ test('high-risk approval requires native confirmation evidence and follows the G
   });
   await controller.load();
   const result = await controller.submit({
-    operationId: 'operation-1',
+    operationId: OP.operation1,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'approve',
@@ -140,8 +165,9 @@ test('high-risk approval requires native confirmation evidence and follows the G
   assert.equal(confirmation.calls.length, 1);
   assert.deepEqual(confirmation.calls[0], {
     itemId: 'approval-1',
+    itemTitle: 'Run workspace tests',
     action: 'approve',
-    operationId: 'operation-1',
+    operationId: OP.operation1,
     risk: 'high',
   });
   assert.deepEqual(client.submissions[0]?.confirmationEvidence, 'biometric-proof-1');
@@ -154,7 +180,7 @@ test('high-risk approval requires native confirmation evidence and follows the G
 test('duplicate approvals are idempotent by operation ID and conflicting reuse is blocked', async () => {
   const client = new FakeInboxClient();
   client.receipts.push({
-    operationId: 'operation-duplicate',
+    operationId: OP.duplicate,
     itemId: 'approval-1',
     revision: 4,
     status: 'resolved',
@@ -163,21 +189,21 @@ test('duplicate approvals are idempotent by operation ID and conflicting reuse i
   const controller = new InboxController({ client, confirmation, now: () => NOW });
   await controller.load();
   const first = await controller.submit({
-    operationId: 'operation-duplicate',
+    operationId: OP.duplicate,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'approve',
     values: {},
   });
   const second = await controller.submit({
-    operationId: 'operation-duplicate',
+    operationId: OP.duplicate,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'approve',
     values: {},
   });
   const conflict = await controller.submit({
-    operationId: 'operation-duplicate',
+    operationId: OP.duplicate,
     itemId: 'approval-1',
     expectedRevision: 4,
     action: 'deny',
@@ -201,7 +227,7 @@ test('InboxController validates form values, allowed actions, stale revisions an
   assert.equal(
     (
       await controller.submit({
-        operationId: 'input-invalid-1',
+        operationId: OP.inputInvalid1,
         itemId: 'input-1',
         expectedRevision: 3,
         action: 'respond',
@@ -217,7 +243,7 @@ test('InboxController validates form values, allowed actions, stale revisions an
   assert.equal(
     (
       await controller.submit({
-        operationId: 'input-invalid-2',
+        operationId: OP.inputInvalid2,
         itemId: 'input-1',
         expectedRevision: 3,
         action: 'respond',
@@ -233,7 +259,7 @@ test('InboxController validates form values, allowed actions, stale revisions an
   assert.equal(
     (
       await controller.submit({
-        operationId: 'input-invalid-3',
+        operationId: OP.inputInvalid3,
         itemId: 'input-1',
         expectedRevision: 3,
         action: 'respond',
@@ -250,7 +276,23 @@ test('InboxController validates form values, allowed actions, stale revisions an
   assert.equal(
     (
       await controller.submit({
-        operationId: 'wrong-action',
+        operationId: OP.controlChar,
+        itemId: 'input-1',
+        expectedRevision: 3,
+        action: 'respond',
+        values: {
+          environment: 'staging',
+          note: 'ready\u0000value',
+          confirm: true,
+        },
+      })
+    ).reason,
+    'form_invalid',
+  );
+  assert.equal(
+    (
+      await controller.submit({
+        operationId: OP.wrongAction,
         itemId: 'input-1',
         expectedRevision: 3,
         action: 'approve',
@@ -262,7 +304,7 @@ test('InboxController validates form values, allowed actions, stale revisions an
   assert.equal(
     (
       await controller.submit({
-        operationId: 'stale-revision',
+        operationId: OP.staleRevision,
         itemId: 'approval-1',
         expectedRevision: 2,
         action: 'approve',
@@ -276,7 +318,7 @@ test('InboxController validates form values, allowed actions, stale revisions an
   assert.equal(
     (
       await controller.submit({
-        operationId: 'confirm-denied',
+        operationId: OP.confirmDenied,
         itemId: 'approval-1',
         expectedRevision: 3,
         action: 'deny',
@@ -299,7 +341,7 @@ test('offline or unconfirmed Inbox writes stop before Gateway and never enter a 
   assert.equal(
     (
       await controller.submit({
-        operationId: 'offline-operation',
+        operationId: OP.offline,
         itemId: 'approval-1',
         expectedRevision: 3,
         action: 'approve',
@@ -319,13 +361,13 @@ test('Gateway rejection, expiry and unknown outcomes are authoritative and unkno
   client.items = [approvalItem(), inputItem()];
   client.receipts.push(
     {
-      operationId: 'rejected-operation',
+      operationId: OP.rejected,
       itemId: 'approval-1',
       revision: 4,
       status: 'rejected',
     },
     {
-      operationId: 'expired-operation',
+      operationId: OP.expired,
       itemId: 'input-1',
       revision: 4,
       status: 'expired',
@@ -335,7 +377,7 @@ test('Gateway rejection, expiry and unknown outcomes are authoritative and unkno
   const controller = new InboxController({ client, confirmation, now: () => NOW });
   await controller.load();
   const rejected = await controller.submit({
-    operationId: 'rejected-operation',
+    operationId: OP.rejected,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'deny',
@@ -344,7 +386,7 @@ test('Gateway rejection, expiry and unknown outcomes are authoritative and unkno
   assert.equal(rejected.reason, 'gateway_rejected');
   assert.equal(controller.getState().items.find((item) => item.id === 'approval-1')?.status, 'open');
   const expired = await controller.submit({
-    operationId: 'expired-operation',
+    operationId: OP.expired,
     itemId: 'input-1',
     expectedRevision: 3,
     action: 'respond',
@@ -368,7 +410,7 @@ test('Gateway rejection, expiry and unknown outcomes are authoritative and unkno
   });
   await unknown.load();
   const first = await unknown.submit({
-    operationId: 'unknown-operation',
+    operationId: OP.unknown,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'approve',
@@ -378,7 +420,7 @@ test('Gateway rejection, expiry and unknown outcomes are authoritative and unkno
   assert.equal(unknown.getState().items[0]?.status, 'outcome_unknown');
   assert.equal(unknown.getState().errorCode, 'outcome_unknown');
   const duplicate = await unknown.submit({
-    operationId: 'unknown-operation',
+    operationId: OP.unknown,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'approve',
@@ -393,7 +435,7 @@ test('Gateway rejection, expiry and unknown outcomes are authoritative and unkno
 test('a pending high-risk confirmation reserves the intent before another submission can dispatch', async () => {
   const client = new FakeInboxClient();
   client.receipts.push({
-    operationId: 'concurrent-operation',
+    operationId: OP.concurrent,
     itemId: 'approval-1',
     revision: 4,
     status: 'resolved',
@@ -411,7 +453,7 @@ test('a pending high-risk confirmation reserves the intent before another submis
   const controller = new InboxController({ client, confirmation, now: () => NOW });
   await controller.load();
   const input = {
-    operationId: 'concurrent-operation',
+    operationId: OP.concurrent,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'approve' as const,
@@ -434,13 +476,13 @@ test('duplicate deterministic rejections and expiries return the recorded outcom
   client.items = [approvalItem(), inputItem()];
   client.receipts.push(
     {
-      operationId: 'rejected-duplicate',
+      operationId: OP.rejectedDuplicate,
       itemId: 'approval-1',
       revision: 4,
       status: 'rejected',
     },
     {
-      operationId: 'expired-duplicate',
+      operationId: OP.expiredDuplicate,
       itemId: 'input-1',
       revision: 4,
       status: 'expired',
@@ -450,7 +492,7 @@ test('duplicate deterministic rejections and expiries return the recorded outcom
   const controller = new InboxController({ client, confirmation, now: () => NOW });
   await controller.load();
   const rejectedInput = {
-    operationId: 'rejected-duplicate',
+    operationId: OP.rejectedDuplicate,
     itemId: 'approval-1',
     expectedRevision: 3,
     action: 'deny' as const,
@@ -459,7 +501,7 @@ test('duplicate deterministic rejections and expiries return the recorded outcom
   assert.equal((await controller.submit(rejectedInput)).reason, 'gateway_rejected');
   assert.equal((await controller.submit(rejectedInput)).reason, 'gateway_rejected');
   const expiredInput = {
-    operationId: 'expired-duplicate',
+    operationId: OP.expiredDuplicate,
     itemId: 'input-1',
     expectedRevision: 3,
     action: 'respond' as const,
@@ -486,7 +528,7 @@ test('action results expose stable codes without echoing sensitive inbox details
   });
   await controller.load();
   const result = await controller.submit({
-    operationId: 'sensitive-result',
+    operationId: OP.sensitive,
     itemId: 'approval-1',
     expectedRevision: 1,
     action: 'approve',
@@ -497,4 +539,340 @@ test('action results expose stable codes without echoing sensitive inbox details
   assert.equal(JSON.stringify(result).includes('sensitive-marker'), false);
   assert.equal(JSON.stringify(result).includes('not-for-logs'), false);
   await controller.dispose();
+});
+
+test('refresh cannot unlock an in-flight Gateway write or cause duplicate dispatch', async () => {
+  let submissions = 0;
+  let markDispatched!: () => void;
+  const dispatched = new Promise<void>((resolve) => {
+    markDispatched = resolve;
+  });
+  let releaseReceipt!: (receipt: InboxReceipt) => void;
+  const client: InboxGatewayClient = {
+    async list() {
+      return [approvalItem({ requiresConfirmation: false })];
+    },
+    async submit() {
+      submissions += 1;
+      markDispatched();
+      return new Promise<InboxReceipt>((resolve) => {
+        releaseReceipt = resolve;
+      });
+    },
+  };
+  const controller = new InboxController({ client, now: () => NOW });
+  await controller.load();
+  const input = {
+    operationId: OP.concurrent,
+    itemId: 'approval-1',
+    expectedRevision: 3,
+    action: 'approve' as const,
+    values: {},
+  };
+  const first = controller.submit(input);
+  await dispatched;
+  await controller.refresh();
+  assert.equal(controller.getState().actingItemId, 'approval-1');
+  assert.equal(controller.getState().items[0]?.status, 'acting');
+  const duplicate = await controller.submit(input);
+  assert.equal(duplicate.reason, 'item_not_open');
+  assert.equal(submissions, 1);
+  releaseReceipt({
+    operationId: OP.concurrent,
+    itemId: 'approval-1',
+    revision: 4,
+    status: 'resolved',
+  });
+  assert.equal((await first).ok, true);
+  assert.equal(submissions, 1);
+  await controller.dispose();
+});
+
+test('outcome unknown remains locked across refresh and controller recreation', async () => {
+  const recovery = new MemoryInboxRecoveryStore();
+  const firstClient = new FakeInboxClient();
+  firstClient.items = [approvalItem({ requiresConfirmation: false })];
+  firstClient.receipts.push(new Error('connection lost after dispatch'));
+  const first = new InboxController({
+    client: firstClient,
+    recovery,
+    now: () => NOW,
+  });
+  await first.load();
+  assert.equal(
+    (
+      await first.submit({
+        operationId: OP.unknown,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'outcome_unknown',
+  );
+  await first.refresh();
+  assert.equal(first.getState().items[0]?.status, 'outcome_unknown');
+  await first.dispose();
+
+  const restartedClient = new FakeInboxClient();
+  restartedClient.items = [approvalItem({ requiresConfirmation: false })];
+  const restarted = new InboxController({
+    client: restartedClient,
+    recovery,
+    now: () => NOW,
+  });
+  await restarted.load();
+  assert.equal(restarted.getState().items[0]?.status, 'outcome_unknown');
+  assert.equal(
+    (
+      await restarted.submit({
+        operationId: OP.concurrent,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'item_not_open',
+  );
+  assert.equal(restartedClient.submissions.length, 0);
+  await restarted.dispose();
+});
+
+test('confirmation re-reads expiry, revision and permissions before dispatch', async () => {
+  let nowValue = NOW;
+  const expiringClient = new FakeInboxClient();
+  const expiringConfirmation = new FakeConfirmation();
+  expiringConfirmation.beforeResolve = () => {
+    nowValue = NOW + 60_001;
+  };
+  const expiring = new InboxController({
+    client: expiringClient,
+    confirmation: expiringConfirmation,
+    now: () => nowValue,
+  });
+  await expiring.load();
+  assert.equal(
+    (
+      await expiring.submit({
+        operationId: OP.operation1,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'expired',
+  );
+  assert.equal(expiringClient.submissions.length, 0);
+  await expiring.dispose();
+
+  const revisedClient = new FakeInboxClient();
+  const revisedConfirmation = new FakeConfirmation();
+  revisedConfirmation.beforeResolve = () => {
+    revisedClient.items = [
+      approvalItem({
+        revision: 4,
+        allowedActions: ['deny'],
+        requiresConfirmation: false,
+      }),
+    ];
+  };
+  const revised = new InboxController({
+    client: revisedClient,
+    confirmation: revisedConfirmation,
+    now: () => NOW,
+  });
+  await revised.load();
+  assert.equal(
+    (
+      await revised.submit({
+        operationId: OP.duplicate,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'item_not_open',
+  );
+  assert.equal(revisedClient.submissions.length, 0);
+  await revised.dispose();
+});
+
+test('Gateway rejection reloads authoritative actions instead of retaining stale permissions', async () => {
+  class RejectingClient extends FakeInboxClient {
+    override async submit(input: InboxSubmission): Promise<InboxReceipt> {
+      const receipt = await super.submit(input);
+      this.items = this.items.map((item) =>
+        item.id === input.itemId
+          ? {
+              ...item,
+              revision: 4,
+              allowedActions: ['deny'],
+              requiresConfirmation: false,
+            }
+          : item,
+      );
+      return receipt;
+    }
+  }
+  const client = new RejectingClient();
+  client.items = [approvalItem({ requiresConfirmation: false })];
+  client.receipts.push({
+    operationId: OP.rejected,
+    itemId: 'approval-1',
+    revision: 4,
+    status: 'rejected',
+  });
+  const controller = new InboxController({
+    client,
+    confirmation: new FakeConfirmation(),
+    now: () => NOW,
+  });
+  await controller.load();
+  assert.equal(
+    (
+      await controller.submit({
+        operationId: OP.rejected,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'deny',
+        values: {},
+      })
+    ).reason,
+    'gateway_rejected',
+  );
+  const projected = controller.getState().items[0];
+  assert.equal(projected?.revision, 4);
+  assert.deepEqual(projected?.allowedActions, ['deny']);
+  assert.equal(
+    (
+      await controller.submit({
+        operationId: OP.concurrent,
+        itemId: 'approval-1',
+        expectedRevision: 4,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'action_not_allowed',
+  );
+  assert.equal(client.submissions.length, 1);
+  await controller.dispose();
+});
+
+test('malformed snapshots keep cached items locked and non-UUID operations fail closed', async () => {
+  const client = new FakeInboxClient();
+  client.items = [approvalItem({ requiresConfirmation: false })];
+  const controller = new InboxController({ client, now: () => NOW });
+  await controller.load();
+  assert.equal(
+    (
+      await controller.submit({
+        operationId: 'not-a-uuid',
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'operation_conflict',
+  );
+  assert.equal(client.submissions.length, 0);
+  client.items = [{ id: 'broken' }] as unknown as MobileInboxItem[];
+  await controller.refresh();
+  assert.equal(controller.getState().phase, 'error');
+  assert.equal(controller.getState().errorCode, 'inbox_invalid');
+  assert.equal(controller.getState().items.length, 1);
+  assert.equal(
+    (
+      await controller.submit({
+        operationId: createInboxOperationId(),
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'offline',
+  );
+  assert.match(
+    createInboxOperationId(),
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  );
+  await controller.dispose();
+});
+
+test('failed recovery persistence blocks dispatch and invalid revision receipts stay unknown', async () => {
+  const blockedClient = new FakeInboxClient();
+  blockedClient.items = [approvalItem({ requiresConfirmation: false })];
+  const blocked = new InboxController({
+    client: blockedClient,
+    recovery: {
+      read: () => [],
+      write: () => {
+        throw new Error('disk unavailable');
+      },
+    },
+    now: () => NOW,
+  });
+  await blocked.load();
+  assert.equal(
+    (
+      await blocked.submit({
+        operationId: OP.operation1,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'recovery_unavailable',
+  );
+  assert.equal(blockedClient.submissions.length, 0);
+  assert.equal(blocked.getState().items[0]?.status, 'open');
+  await blocked.dispose();
+
+  const invalidClient = new FakeInboxClient();
+  invalidClient.items = [approvalItem({ requiresConfirmation: false })];
+  invalidClient.receipts.push({
+    operationId: OP.duplicate,
+    itemId: 'approval-1',
+    revision: 2,
+    status: 'resolved',
+  });
+  const invalid = new InboxController({
+    client: invalidClient,
+    now: () => NOW,
+  });
+  await invalid.load();
+  assert.equal(
+    (
+      await invalid.submit({
+        operationId: OP.duplicate,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'outcome_unknown',
+  );
+  assert.equal(invalid.getState().items[0]?.status, 'outcome_unknown');
+  assert.equal(
+    (
+      await invalid.submit({
+        operationId: OP.duplicate,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'outcome_unknown',
+  );
+  assert.equal(invalidClient.submissions.length, 1);
+  await invalid.dispose();
 });

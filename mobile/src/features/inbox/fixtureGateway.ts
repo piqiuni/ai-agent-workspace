@@ -136,6 +136,7 @@ function fixtureItems(now: number): MobileInboxItem[] {
 
 export function createFixtureInboxGateway(scenarioId: ScenarioId): InboxGatewayClient {
   let items: Map<string, MobileInboxItem> | null = null;
+  let listCalls = 0;
   const receipts = new Map<string, InboxReceipt>();
 
   const currentItems = (now: number) => {
@@ -154,6 +155,10 @@ export function createFixtureInboxGateway(scenarioId: ScenarioId): InboxGatewayC
         return Promise.reject(Object.assign(new Error('inbox unavailable'), { code: 'inbox_unavailable' }));
       }
       if (scenarioId === 'empty') return Promise.resolve([]);
+      listCalls += 1;
+      if (scenarioId === 'offline' && listCalls > 1) {
+        return Promise.reject(Object.assign(new Error('transport offline'), { code: 'transport_offline' }));
+      }
       return Promise.resolve([...currentItems(now).values()]);
     },
     submit(input: InboxSubmission) {

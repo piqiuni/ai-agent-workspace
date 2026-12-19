@@ -15,7 +15,16 @@ export function createInboxConfirmationProvider(copy: AppCopy): InboxConfirmatio
             evidence: approved ? `local-confirmation:${input.operationId}` : null,
           });
         };
-        Alert.alert(copy.inbox.confirmTitle, copy.inbox.highRisk, [
+        const action =
+          input.action === 'approve'
+            ? copy.inbox.approve
+            : input.action === 'deny'
+              ? copy.inbox.deny
+              : copy.inbox.respond;
+        Alert.alert(
+          copy.inbox.confirmTitle,
+          `${input.itemTitle}\n\n${action} · ${copy.inbox.highRisk}`,
+          [
           {
             text: copy.inbox.confirmCancel,
             style: 'cancel',
@@ -26,10 +35,12 @@ export function createInboxConfirmationProvider(copy: AppCopy): InboxConfirmatio
             style: 'default',
             onPress: () => finish(true),
           },
-        ], {
-          cancelable: true,
-          onDismiss: () => finish(false),
-        });
+          ],
+          {
+            cancelable: true,
+            onDismiss: () => finish(false),
+          },
+        );
       });
     },
   };

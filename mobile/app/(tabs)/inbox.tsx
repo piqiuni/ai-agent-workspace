@@ -21,6 +21,7 @@ import { sessionRoute } from '../../src/domain/navigation';
 import { useAppShell } from '../../src/state/AppShellContext';
 import { InboxItemCard } from '../../src/features/inbox/InboxItemCard';
 import { createInboxConfirmationProvider } from '../../src/features/inbox/confirmation';
+import { createInboxOperationId } from '../../src/features/inbox/inboxController';
 import { filterAndSortInboxItems, type InboxFilter } from '../../src/features/inbox/inboxView';
 import type {
   InboxAction,
@@ -34,10 +35,6 @@ type Message = {
   readonly text: string;
   readonly tone: 'info' | 'warning' | 'danger' | 'success';
 };
-
-function operationId(): string {
-  return `mobile-inbox-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
 
 export default function InboxScreen() {
   const router = useRouter();
@@ -75,7 +72,7 @@ export default function InboxScreen() {
     if (!controller) return;
     setMessage(null);
     const result = await controller.submit({
-      operationId: operationId(),
+      operationId: createInboxOperationId(),
       itemId: item.id,
       expectedRevision: item.revision,
       action,
@@ -96,6 +93,12 @@ export default function InboxScreen() {
       setMessage({ text: copy.inbox.expired, tone: 'warning' });
     } else if (result.reason === 'outcome_unknown') {
       setMessage({ text: copy.inbox.outcomeUnknown, tone: 'danger' });
+    } else if (result.reason === 'confirmation_denied') {
+      setMessage({ text: copy.inbox.confirmationDenied, tone: 'info' });
+    } else if (result.reason === 'confirmation_unavailable') {
+      setMessage({ text: copy.inbox.confirmationUnavailable, tone: 'warning' });
+    } else if (result.reason === 'recovery_unavailable') {
+      setMessage({ text: copy.inbox.recoveryUnavailable, tone: 'danger' });
     } else {
       setMessage({ text: copy.inbox.actionFailed, tone: 'danger' });
     }
@@ -119,7 +122,7 @@ export default function InboxScreen() {
             icon={RefreshCw}
             variant="secondary"
             compact
-            disabled={state.phase === 'loading'}
+            disabled={state.phase === 'loading' || state.actingItemId !== null}
             onPress={() => void reconnect()}
             testID="refresh-inbox"
           />
@@ -183,6 +186,12 @@ export default function InboxScreen() {
                 tone="warning"
                 style={styles.inlineNotice}
               />
+            ) : state.phase === 'error' && state.items.length > 0 ? (
+              <InlineNotice
+                text={copy.inbox.staleSnapshot}
+                tone="warning"
+                style={styles.inlineNotice}
+              />
             ) : null}
 
             <ScrollView
@@ -225,11 +234,17 @@ export default function InboxScreen() {
               })}
             </ScrollView>
 
-            {items.length === 0 ? (
+            {state.items.length === 0 ? (
               <StateView
                 kind="empty"
                 title={copy.inbox.emptyTitle}
                 body={copy.inbox.emptyBody}
+              />
+            ) : items.length === 0 ? (
+              <StateView
+                kind="empty"
+                title={copy.inbox.noMatchTitle}
+                body={copy.inbox.noMatchBody}
               />
             ) : (
               <View style={styles.list}>
@@ -239,7 +254,7 @@ export default function InboxScreen() {
                     item={item}
                     phase={state.phase}
                     values={drafts[item.id] ?? {}}
-                    otherActionActive={state.actingItemId !== null && state.actingItemId !== item.id}
+                    actionActive={state.actingItemId !== null}
                     onAction={(action) => void submit(item, action)}
                     onValueChange={(fieldId, value) => updateValue(item.id, fieldId, value)}
                     onOpenSession={() => {

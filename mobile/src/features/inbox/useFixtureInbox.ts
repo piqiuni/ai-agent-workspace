@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ScenarioId } from '../../domain/types';
 import { createFixtureInboxGateway } from './fixtureGateway';
-import { InboxController } from './inboxController';
+import { InboxController, MemoryInboxRecoveryStore } from './inboxController';
 import {
   EMPTY_INBOX_STATE,
   type InboxConfirmationProvider,
   type InboxState,
 } from './types';
+
+const fixtureRecovery = new Map<ScenarioId, MemoryInboxRecoveryStore>();
+
+function recoveryFor(scenarioId: ScenarioId): MemoryInboxRecoveryStore {
+  const existing = fixtureRecovery.get(scenarioId);
+  if (existing) return existing;
+  const created = new MemoryInboxRecoveryStore();
+  fixtureRecovery.set(scenarioId, created);
+  return created;
+}
 
 export function useFixtureInbox(
   scenarioId: ScenarioId,
@@ -23,6 +33,7 @@ export function useFixtureInbox(
     const controller = new InboxController({
       client: createFixtureInboxGateway(scenarioId),
       confirmation,
+      recovery: recoveryFor(scenarioId),
     });
     controllerRef.current = controller;
     setState(controller.getState());
