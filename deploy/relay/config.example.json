@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "listen": {
+    "host": "0.0.0.0",
+    "port": 8787,
+    "tls": {
+      "certFile": "/run/secrets/sovrel-relay/tls/fullchain.pem",
+      "keyFile": "/run/secrets/sovrel-relay/tls/privkey.pem"
+    },
+    "allowInsecureLoopback": false
+  },
+  "limits": {
+    "maxFrameBytes": 1048576,
+    "maxQueuedBytes": 8388608,
+    "maxQueuedFrames": 64,
+    "maxRoutes": 10000,
+    "maxConnections": 20000,
+    "handshakeTimeoutMs": 5000,
+    "heartbeatIntervalMs": 30000
+  },
+  "routes": [
+    {
+      "routeId": "replace_with_random_route_id",
+      "gatewayCredentialSha256": "REPLACE_WITH_OUTPUT_FROM_RELAY_ROUTE_SCRIPT",
+      "mobileCredentialSha256": "REPLACE_WITH_OUTPUT_FROM_RELAY_ROUTE_SCRIPT",
+      "credentialMode": "reusable",
+      "expiresAt": 1893456000000
+    }
+  ],
+  "push": {
+    "mode": "disabled"
+  },
+  "logging": {
+    "level": "info"
+  }
+}

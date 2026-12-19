@@ -1,0 +1,35 @@
+[Unit]
+Description=Sovrel Relay self-host instance
+Documentation=file:/opt/sovrel-relay/docs/relay/self-hosting.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=relay
+Group=relay
+WorkingDirectory=/opt/sovrel-relay/relay
+Environment=NODE_ENV=production
+Environment=RELAY_CONFIG_FILE=/etc/sovrel-relay/config.json
+ExecStart=/usr/bin/node dist/src/main.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sovrel-relay
+
+[Install]
+WantedBy=multi-user.target

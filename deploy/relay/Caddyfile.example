@@ -1,0 +1,11 @@
+# Example for the native/systemd loopback mode. Replace the hostname and paths.
+# Relay itself binds 127.0.0.1:8787 with TLS disabled only for this loopback hop.
+relay.example.com {
+	encode zstd gzip
+
+	# Caddy preserves WebSocket upgrades without an HTTP forward-proxy feature
+	# being added to Relay; Relay still accepts only its explicit endpoints.
+	reverse_proxy 127.0.0.1:8787 {
+		flush_interval -1
+	}
+}

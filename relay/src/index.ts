@@ -52,3 +52,23 @@ export {
   type RelayServerStats,
   type RelayTlsOptions,
 } from "./server.js";
+export {
+  HashedJoinTokenAuthorizer,
+  createSelfHostJoinAuthorizer,
+  type HashedJoinGrant,
+} from "./hashedJoinAuthorizer.js";
+export {
+  SELF_HOST_CONFIG_VERSION,
+  SELF_HOST_MAX_CONFIG_BYTES,
+  SelfHostConfigError,
+  loadSelfHostConfig,
+  parseSelfHostConfig,
+  summarizeSelfHostConfig,
+  type SelfHostConfig,
+  type SelfHostConfigSummary,
+  type SelfHostCredentialMode,
+  type SelfHostListenConfig,
+  type SelfHostLogLevel,
+  type SelfHostRouteConfig,
+  type SelfHostTlsFiles,
+} from "./selfHostConfig.js";
