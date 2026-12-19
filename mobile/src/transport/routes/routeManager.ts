@@ -1,0 +1,496 @@
+import type { MobileRouteDescriptor } from '../../security/contracts';
+import {
+  initialRouteHealth,
+  mobileRouteKey,
+  normalizeConfiguredRoutes,
+  orderRouteCandidates,
+  validateRoutePolicy,
+} from './routeSelection';
+import {
+  DEFAULT_ROUTE_POLICY,
+  type RouteBlockReason,
+  type RouteConnectionResult,
+  type RouteDiagnostic,
+  type RouteFrame,
+  type RouteFrameResult,
+  type RouteHealth,
+  type RouteManagerOptions,
+  type RouteManagerPhase,
+  type RouteManagerState,
+  type RoutePolicy,
+  type RouteResyncSnapshot,
+  type RouteSession,
+  type RouteSwitchResult,
+  type RouteWriteState,
+} from './types';
+
+const DEFAULT_MAX_DIAGNOSTICS = 100;
+
+function blockedReasonForWrites(
+  writes: RouteWriteState,
+): 'write_in_flight' | 'write_outcome_unknown' | null {
+  if (writes.unknownOperationIds.length > 0) return 'write_outcome_unknown';
+  if (writes.inFlightOperationIds.length > 0) return 'write_in_flight';
+  return null;
+}
+
+function isOperationId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 160 &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
+}
+
+function validateSession(session: RouteSession): void {
+  if (
+    !session ||
+    session.authenticated !== true ||
+    session.protocolVersion !== 1 ||
+    typeof session.capabilityDigest !== 'string' ||
+    session.capabilityDigest.length < 16 ||
+    session.capabilityDigest.length > 256
+  ) {
+    throw new TypeError('route_session_invalid');
+  }
+}
+
+function validateSnapshot(
+  snapshot: RouteResyncSnapshot,
+  expectedGeneration: number,
+): RouteResyncSnapshot {
+  if (
+    !snapshot ||
+    snapshot.authenticated !== true ||
+    typeof snapshot.cursor !== 'string' ||
+    snapshot.cursor.length === 0 ||
+    snapshot.cursor.length > 512 ||
+    /[\u0000-\u001f\u007f]/.test(snapshot.cursor) ||
+    typeof snapshot.capabilityDigest !== 'string' ||
+    snapshot.capabilityDigest.length < 16 ||
+    snapshot.capabilityDigest.length > 256 ||
+    !Number.isSafeInteger(expectedGeneration) ||
+    expectedGeneration < 1
+  ) {
+    throw new TypeError('route_resync_invalid');
+  }
+  return snapshot;
+}
+
+function failureCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { readonly code?: unknown }).code;
+    if (typeof code === 'string' && /^[a-z0-9_]{1,80}$/.test(code)) return code;
+  }
+  return 'route_connect_failed';
+}
+
+/**
+ * Coordinates configured SSH and Relay routes without owning any gateway
+ * protocol state. Every dial receives a new generation and must authenticate
+ * again; a successful route change always establishes a fresh cursor snapshot.
+ */
+export class GatewayRouteManager {
+  private readonly routes: readonly {
+    readonly routeKey: string;
+    readonly route: MobileRouteDescriptor;
+  }[];
+  private readonly policy: RoutePolicy;
+  private readonly connector: RouteManagerOptions['connector'];
+  private readonly now: () => number;
+  private readonly maxDiagnostics: number;
+  private readonly health = new Map<string, RouteHealth>();
+  private readonly diagnostics: RouteDiagnostic[] = [];
+  private readonly inFlightWrites = new Set<string>();
+  private readonly unknownWrites = new Set<string>();
+  private phase: RouteManagerPhase = 'idle';
+  private activeRouteKey: string | null = null;
+  private activeGeneration: number | null = null;
+  private generationCounter = 0;
+  private activeSession: RouteSession | null = null;
+  private cursor: string | null;
+  private resyncRequired = false;
+  private manualPreference: RouteManagerState['manualPreference'] = null;
+  private blockedReason: RouteBlockReason | null = null;
+  private lastSequence: number | null = null;
+
+  constructor(options: RouteManagerOptions) {
+    if (!options?.connector || typeof options.connector.connect !== 'function') {
+      throw new TypeError('invalid_route_connector');
+    }
+    this.routes = normalizeConfiguredRoutes(options.routes);
+    this.policy = options.policy ? validateRoutePolicy(options.policy) : DEFAULT_ROUTE_POLICY;
+    this.connector = options.connector;
+    this.now = options.now ?? Date.now;
+    this.cursor = typeof options.initialCursor === 'string' && options.initialCursor
+      ? options.initialCursor
+      : null;
+    this.maxDiagnostics = Number.isSafeInteger(options.maxDiagnostics)
+      ? Math.max(10, Math.min(500, options.maxDiagnostics!))
+      : DEFAULT_MAX_DIAGNOSTICS;
+    for (const entry of initialRouteHealth(this.routes)) {
+      this.health.set(entry.routeKey, entry);
+    }
+  }
+
+  getState(): RouteManagerState {
+    const writes = this.writes();
+    return Object.freeze({
+      phase: this.phase,
+      activeRouteKey: this.activeRouteKey,
+      activeGeneration: this.activeGeneration,
+      authenticated: this.phase === 'ready' && this.activeSession !== null,
+      resyncRequired: this.resyncRequired,
+      cursor: this.cursor,
+      manualPreference: this.manualPreference,
+      blockedReason: this.blockedReason,
+      writes,
+      health: Object.freeze(
+        [...this.health.values()]
+          .sort((left, right) => {
+            const order = new Map(this.routes.map((entry, index) => [entry.routeKey, index]));
+            return (order.get(left.routeKey) ?? 0) - (order.get(right.routeKey) ?? 0);
+          })
+          .map((entry) => Object.freeze({ ...entry })),
+      ),
+      diagnostics: Object.freeze(this.diagnostics.map((entry) => Object.freeze({ ...entry }))),
+    });
+  }
+
+  async connect(reason: 'initial' | 'transport_reconnect' = 'initial'): Promise<RouteConnectionResult> {
+    if (this.phase === 'disposed') return this.failure('all_routes_failed');
+    if (this.phase === 'ready') {
+      return Object.freeze({ ok: true, routeKey: this.activeRouteKey });
+    }
+    const writeBlock = blockedReasonForWrites(this.writes());
+    if (writeBlock) {
+      this.block(writeBlock);
+      return this.failure('all_routes_failed');
+    }
+    return this.#connectCandidates({
+      manualRouteKey: this.manualPreference?.routeKey ?? null,
+      strictManual: this.manualPreference?.strict ?? false,
+      reason: reason === 'transport_reconnect' ? 'transport_reconnect' : 'initial',
+    });
+  }
+
+  async switchTo(routeKey: string, options: { readonly strict?: boolean } = {}): Promise<RouteSwitchResult> {
+    if (!this.routes.some((entry) => entry.routeKey === routeKey)) {
+      return Object.freeze({ ok: false, routeKey: null, reason: 'manual_route_unknown' });
+    }
+    const writeBlock = blockedReasonForWrites(this.writes());
+    if (writeBlock) {
+      return Object.freeze({ ok: false, routeKey: this.activeRouteKey, reason: writeBlock });
+    }
+    if (routeKey === this.activeRouteKey && this.phase === 'ready') {
+      this.manualPreference = Object.freeze({ routeKey, strict: options.strict === true });
+      return Object.freeze({ ok: true, routeKey });
+    }
+
+    this.manualPreference = Object.freeze({ routeKey, strict: options.strict === true });
+    if (!(await this.#closeActive('route_switch'))) {
+      return Object.freeze({ ok: false, routeKey: null, reason: 'all_routes_failed' });
+    }
+    return this.#connectCandidates({
+      manualRouteKey: routeKey,
+      strictManual: options.strict === true,
+      reason: 'route_switch',
+    });
+  }
+
+  clearManualPreference(): void {
+    this.manualPreference = null;
+  }
+
+  async reportTransportFailure(input: {
+    readonly routeKey: string;
+    readonly generation: number;
+    readonly code?: string;
+    readonly retryable?: boolean;
+  }): Promise<RouteConnectionResult> {
+    if (
+      this.phase !== 'ready' ||
+      input.routeKey !== this.activeRouteKey ||
+      input.generation !== this.activeGeneration
+    ) {
+      return this.failure('no_matching_route');
+    }
+    this.markFailure(input.routeKey, input.code ?? 'transport_lost', input.retryable !== false);
+    if (this.inFlightWrites.size > 0) {
+      for (const operationId of this.inFlightWrites) this.unknownWrites.add(operationId);
+      this.inFlightWrites.clear();
+      this.block('write_outcome_unknown');
+      await this.#closeActive('write_outcome_unknown');
+      return this.failure('all_routes_failed');
+    }
+    const writeBlock = blockedReasonForWrites(this.writes());
+    if (writeBlock) {
+      this.block(writeBlock);
+      await this.#closeActive(writeBlock);
+      return this.failure('all_routes_failed');
+    }
+    if (!(await this.#closeActive('transport_lost'))) {
+      return this.failure('all_routes_failed');
+    }
+    return this.#connectCandidates({
+      manualRouteKey: this.manualPreference?.routeKey ?? null,
+      strictManual: this.manualPreference?.strict ?? false,
+      reason: 'transport_reconnect',
+    });
+  }
+
+  beginWrite(operationId: string): void {
+    if (!isOperationId(operationId)) throw new TypeError('invalid_operation_id');
+    if (this.phase !== 'ready') throw new Error('route_not_ready');
+    if (this.unknownWrites.size > 0 || this.inFlightWrites.has(operationId)) {
+      throw new Error('write_outcome_unknown');
+    }
+    this.inFlightWrites.add(operationId);
+  }
+
+  settleWrite(operationId: string, outcome: 'succeeded' | 'not_dispatched' | 'unknown'): void {
+    if (!this.inFlightWrites.has(operationId)) throw new Error('write_not_in_flight');
+    this.inFlightWrites.delete(operationId);
+    if (outcome === 'unknown') {
+      this.unknownWrites.add(operationId);
+      this.block('write_outcome_unknown');
+    }
+  }
+
+  reconcileUnknown(operationId: string, outcome: 'applied' | 'not_applied'): void {
+    if (!this.unknownWrites.has(operationId)) throw new Error('write_not_unknown');
+    this.unknownWrites.delete(operationId);
+    this.addDiagnostic(
+      outcome === 'applied' ? 'write_confirmed_applied' : 'write_confirmed_not_applied',
+      false,
+    );
+    if (this.unknownWrites.size === 0 && this.phase === 'blocked') {
+      this.blockedReason = null;
+      this.phase = this.activeSession ? 'ready' : 'idle';
+    }
+  }
+
+  acceptFrame(frame: RouteFrame): RouteFrameResult {
+    if (!frame || !Number.isSafeInteger(frame.sequence) || frame.sequence < 1) {
+      return Object.freeze({ status: 'rejected', reason: 'invalid_sequence' });
+    }
+    if (
+      this.phase !== 'ready' ||
+      frame.routeKey !== this.activeRouteKey ||
+      frame.generation !== this.activeGeneration
+    ) {
+      return Object.freeze({ status: 'rejected', reason: 'stale_generation' });
+    }
+    if (this.lastSequence !== null && frame.sequence <= this.lastSequence) {
+      return Object.freeze({ status: 'duplicate', sequence: frame.sequence });
+    }
+    if (this.lastSequence !== null && frame.sequence !== this.lastSequence + 1) {
+      this.resyncRequired = true;
+      this.addDiagnostic('route_sequence_gap', false, this.activeRouteKey);
+      return Object.freeze({ status: 'resync_required' });
+    }
+    if (this.lastSequence === null && frame.sequence !== 1) {
+      this.resyncRequired = true;
+      this.addDiagnostic('route_sequence_gap', false, this.activeRouteKey);
+      return Object.freeze({ status: 'resync_required' });
+    }
+    this.lastSequence = frame.sequence;
+    return Object.freeze({ status: 'accepted', sequence: frame.sequence });
+  }
+
+  async resyncActive(): Promise<boolean> {
+    if (this.phase !== 'ready' || !this.activeSession || this.activeGeneration === null) return false;
+    try {
+      const snapshot = validateSnapshot(
+        await this.activeSession.resync({
+          cursor: this.cursor,
+          generation: this.activeGeneration,
+          reason: 'gap',
+        }),
+        this.activeGeneration,
+      );
+      this.cursor = snapshot.cursor;
+      this.lastSequence = null;
+      this.resyncRequired = false;
+      this.addDiagnostic('route_resynced', false, this.activeRouteKey ?? undefined);
+      return true;
+    } catch (error) {
+      await this.reportTransportFailure({
+        routeKey: this.activeRouteKey!,
+        generation: this.activeGeneration,
+        code: failureCode(error),
+        retryable: true,
+      });
+      return false;
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.phase === 'disposed') return;
+    await this.#closeActive('dispose');
+    this.phase = 'disposed';
+    this.activeRouteKey = null;
+    this.activeGeneration = null;
+    this.blockedReason = null;
+  }
+
+  async #connectCandidates(input: {
+    readonly manualRouteKey: string | null;
+    readonly strictManual: boolean;
+    readonly reason: 'initial' | 'route_switch' | 'transport_reconnect';
+  }): Promise<RouteConnectionResult> {
+    const candidates = orderRouteCandidates({
+      routes: this.routes,
+      health: [...this.health.values()],
+      policy: this.policy,
+      manualRouteKey: input.manualRouteKey,
+      now: this.now(),
+    });
+    const selected = input.strictManual
+      ? candidates.filter((entry) => entry.routeKey === input.manualRouteKey)
+      : this.policy.allowAutomaticFallback
+        ? candidates
+        : candidates.slice(0, 1);
+    if (selected.length === 0) return this.failure('no_matching_route');
+
+    this.phase = input.reason === 'transport_reconnect' ? 'reconnecting' : 'connecting';
+    this.blockedReason = null;
+    for (const candidate of selected) {
+      const generation = ++this.generationCounter;
+      this.addDiagnostic('route_connect_started', true, candidate.routeKey);
+      let session: RouteSession | null = null;
+      try {
+        session = await this.connector.connect({
+          route: candidate.route,
+          routeKey: candidate.routeKey,
+          generation,
+          freshAuthentication: true,
+        });
+        validateSession(session);
+        const snapshot = validateSnapshot(
+          await session.resync({
+            cursor: this.cursor,
+            generation,
+            reason: input.reason,
+          }),
+          generation,
+        );
+        if ((this.phase as RouteManagerPhase) === 'disposed') {
+          await session.close().catch(() => undefined);
+          return this.failure('all_routes_failed');
+        }
+        this.activeSession = session;
+        this.activeRouteKey = candidate.routeKey;
+        this.activeGeneration = generation;
+        this.cursor = snapshot.cursor;
+        this.lastSequence = null;
+        this.resyncRequired = false;
+        this.phase = 'ready';
+        this.markHealthy(candidate.routeKey);
+        this.addDiagnostic(
+          input.reason === 'route_switch' ? 'route_switched' : 'route_connected',
+          false,
+          candidate.routeKey,
+        );
+        return Object.freeze({ ok: true, routeKey: candidate.routeKey });
+      } catch (error) {
+        if (session) await session.close().catch(() => undefined);
+        this.markFailure(candidate.routeKey, failureCode(error), true);
+      }
+    }
+    this.phase = 'blocked';
+    this.blockedReason = 'route_switch_failed';
+    return this.failure('all_routes_failed');
+  }
+
+  private writes(): RouteWriteState {
+    return Object.freeze({
+      inFlightOperationIds: Object.freeze([...this.inFlightWrites].sort()),
+      unknownOperationIds: Object.freeze([...this.unknownWrites].sort()),
+    });
+  }
+
+  private block(reason: RouteBlockReason): void {
+    this.phase = 'blocked';
+    this.blockedReason = reason;
+    this.addDiagnostic(reason, false, this.activeRouteKey ?? undefined);
+  }
+
+  private markHealthy(routeKey: string): void {
+    const current = this.health.get(routeKey);
+    if (!current) return;
+    this.health.set(
+      routeKey,
+      Object.freeze({
+        ...current,
+        status: 'healthy',
+        consecutiveFailures: 0,
+        lastFailureCode: null,
+        lastCheckedAt: this.now(),
+        retryAt: null,
+      }),
+    );
+  }
+
+  private markFailure(routeKey: string, code: string, retryable: boolean): void {
+    const current = this.health.get(routeKey);
+    if (!current) return;
+    const at = this.now();
+    this.health.set(
+      routeKey,
+      Object.freeze({
+        ...current,
+        status: 'unhealthy',
+        consecutiveFailures: current.consecutiveFailures + 1,
+        lastFailureCode: code,
+        lastCheckedAt: at,
+        retryAt: retryable ? at + this.policy.failureCooldownMs : null,
+      }),
+    );
+    this.addDiagnostic(code, retryable, routeKey);
+  }
+
+  async #closeActive(reason: string): Promise<boolean> {
+    const session = this.activeSession;
+    this.activeSession = null;
+    this.activeRouteKey = null;
+    this.activeGeneration = null;
+    this.lastSequence = null;
+    this.resyncRequired = false;
+    if (!session) return true;
+    try {
+      await session.close();
+    } catch {
+      this.addDiagnostic('route_close_failed', false);
+      this.phase = 'blocked';
+      this.blockedReason = 'route_switch_failed';
+      return false;
+    }
+    if (this.phase !== 'blocked') this.phase = 'idle';
+    this.addDiagnostic(reason, false);
+    return true;
+  }
+
+  private failure(reason: RouteConnectionResult['reason']): RouteConnectionResult {
+    return Object.freeze({ ok: false, routeKey: null, reason });
+  }
+
+  private addDiagnostic(code: string, retryable: boolean, routeKey?: string): void {
+    this.diagnostics.push(
+      Object.freeze({
+        at: this.now(),
+        code,
+        ...(routeKey ? { routeKey } : {}),
+        retryable,
+      }),
+    );
+    if (this.diagnostics.length > this.maxDiagnostics) {
+      this.diagnostics.splice(0, this.diagnostics.length - this.maxDiagnostics);
+    }
+  }
+}
+
+export function routeKeyFor(route: MobileRouteDescriptor): string {
+  return mobileRouteKey(route);
+}

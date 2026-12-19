@@ -1,0 +1,400 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { MobileRouteDescriptor } from '../src/security/contracts';
+import { GatewayRouteManager } from '../src/transport/routes/routeManager';
+import {
+  mobileRouteKey,
+  orderRouteCandidates,
+} from '../src/transport/routes/routeSelection';
+import type {
+  RouteConnector,
+  RouteConnectInput,
+  RouteResyncRequest,
+  RouteResyncSnapshot,
+  RouteSession,
+} from '../src/transport/routes/types';
+
+const NOW = 1_800_000_000_000;
+
+const SSH_ROUTE: MobileRouteDescriptor = {
+  kind: 'ssh',
+  host: 'windows.example.com',
+  port: 2222,
+  username: 'sovrel-mobile',
+  hostKeyFingerprint: 'SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG',
+};
+
+const RELAY_ROUTE: MobileRouteDescriptor = {
+  kind: 'relay',
+  origin: 'wss://relay.example.com',
+  routeId: 'route_0123456789abcd',
+};
+
+class FakeSession implements RouteSession {
+  readonly authenticated = true as const;
+  readonly protocolVersion = 1 as const;
+  readonly capabilityDigest = 'd'.repeat(64);
+  readonly resyncCalls: RouteResyncRequest[] = [];
+  closeCalls = 0;
+  closeFailure: Error | null = null;
+
+  constructor(
+    readonly routeKey: string,
+    readonly generation: number,
+    private readonly events: string[],
+  ) {}
+
+  async resync(request: RouteResyncRequest): Promise<RouteResyncSnapshot> {
+    this.resyncCalls.push(request);
+    return {
+      authenticated: true,
+      cursor: `${this.routeKey}|g${request.generation}|${request.reason}`,
+      capabilityDigest: this.capabilityDigest,
+    };
+  }
+
+  async close(): Promise<void> {
+    this.events.push(`close:${this.routeKey}:${this.generation}`);
+    this.closeCalls += 1;
+    if (this.closeFailure) throw this.closeFailure;
+  }
+}
+
+class FakeConnector implements RouteConnector {
+  readonly dials: RouteConnectInput[] = [];
+  readonly sessions: FakeSession[] = [];
+  readonly events: string[] = [];
+  readonly failures = new Map<MobileRouteDescriptor['kind'], string[]>();
+  closeFailureForNextSession = false;
+  invalidSession = false;
+
+  async connect(input: RouteConnectInput): Promise<RouteSession> {
+    this.dials.push(input);
+    this.events.push(`connect:${input.routeKey}:${input.generation}`);
+    const failure = this.failures.get(input.route.kind)?.shift();
+    if (failure) {
+      throw Object.assign(new Error('connect failed'), { code: failure });
+    }
+    if (this.invalidSession) {
+      return {
+        authenticated: false,
+        protocolVersion: 1,
+        capabilityDigest: 'd'.repeat(64),
+        resync: async () => ({
+          authenticated: true,
+          cursor: 'invalid',
+          capabilityDigest: 'd'.repeat(64),
+        }),
+        close: async () => undefined,
+      } as unknown as RouteSession;
+    }
+    const session = new FakeSession(input.routeKey, input.generation, this.events);
+    if (this.closeFailureForNextSession) {
+      session.closeFailure = new Error('close failed');
+      this.closeFailureForNextSession = false;
+    }
+    this.sessions.push(session);
+    return session;
+  }
+}
+
+function managerFor(
+  connector: FakeConnector,
+  options: {
+    readonly routes?: readonly MobileRouteDescriptor[];
+    readonly allowAutomaticFallback?: boolean;
+    readonly cooldownMs?: number;
+  } = {},
+) {
+  let now = NOW;
+  const manager = new GatewayRouteManager({
+    routes: options.routes ?? [RELAY_ROUTE, SSH_ROUTE],
+    policy: {
+      preferredKinds: ['ssh', 'relay'],
+      allowAutomaticFallback: options.allowAutomaticFallback ?? true,
+      failureCooldownMs: options.cooldownMs ?? 10_000,
+    },
+    connector,
+    now: () => now,
+  });
+  return {
+    manager,
+    now: () => now,
+    advanceNow: (ms: number) => {
+      now += ms;
+    },
+  };
+}
+
+test('route selection prefers the configured kind order and keeps manual and cooling routes visible', () => {
+  const sshKey = mobileRouteKey(SSH_ROUTE);
+  const relayKey = mobileRouteKey(RELAY_ROUTE);
+  const routes = [
+    { routeKey: relayKey, route: RELAY_ROUTE },
+    { routeKey: sshKey, route: SSH_ROUTE },
+  ];
+  const health = [
+    {
+      routeKey: sshKey,
+      kind: 'ssh' as const,
+      status: 'healthy' as const,
+      consecutiveFailures: 0,
+      lastFailureCode: null,
+      lastCheckedAt: NOW,
+      retryAt: null,
+    },
+    {
+      routeKey: relayKey,
+      kind: 'relay' as const,
+      status: 'unhealthy' as const,
+      consecutiveFailures: 2,
+      lastFailureCode: 'transport_offline',
+      lastCheckedAt: NOW,
+      retryAt: NOW + 1_000,
+    },
+  ];
+  const normal = orderRouteCandidates({
+    routes,
+    health,
+    policy: {
+      preferredKinds: ['ssh', 'relay'],
+      allowAutomaticFallback: true,
+      failureCooldownMs: 10_000,
+    },
+    manualRouteKey: null,
+    now: NOW,
+  });
+  assert.deepEqual(normal.map((entry) => entry.routeKey), [sshKey, relayKey]);
+
+  const manual = orderRouteCandidates({
+    routes,
+    health,
+    policy: {
+      preferredKinds: ['ssh', 'relay'],
+      allowAutomaticFallback: true,
+      failureCooldownMs: 10_000,
+    },
+    manualRouteKey: relayKey,
+    now: NOW,
+  });
+  assert.deepEqual(manual.map((entry) => entry.routeKey), [relayKey, sshKey]);
+});
+
+test('connect uses SSH first, authenticates again and establishes an initial cursor snapshot', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  const result = await manager.connect();
+  assert.equal(result.ok, true);
+  assert.equal(result.routeKey, mobileRouteKey(SSH_ROUTE));
+  assert.equal(connector.dials.length, 1);
+  assert.equal(connector.dials[0]?.freshAuthentication, true);
+  assert.equal(connector.dials[0]?.generation, 1);
+  assert.equal(connector.sessions[0]?.resyncCalls[0]?.reason, 'initial');
+  assert.equal(connector.sessions[0]?.resyncCalls[0]?.cursor, null);
+  const state = manager.getState();
+  assert.equal(state.phase, 'ready');
+  assert.equal(state.authenticated, true);
+  assert.equal(state.activeGeneration, 1);
+  assert.equal(state.cursor, `${mobileRouteKey(SSH_ROUTE)}|g1|initial`);
+  assert.equal(state.health.find((entry) => entry.routeKey === mobileRouteKey(SSH_ROUTE))?.status, 'healthy');
+  await manager.dispose();
+});
+
+test('failed preferred route falls back to Relay after a fresh authentication and resync', async () => {
+  const connector = new FakeConnector();
+  connector.failures.set('ssh', ['ssh_native_connect_failed']);
+  const { manager } = managerFor(connector);
+  const result = await manager.connect();
+  assert.equal(result.ok, true);
+  assert.equal(result.routeKey, mobileRouteKey(RELAY_ROUTE));
+  assert.deepEqual(
+    connector.dials.map((entry) => [entry.route.kind, entry.generation, entry.freshAuthentication]),
+    [
+      ['ssh', 1, true],
+      ['relay', 2, true],
+    ],
+  );
+  const state = manager.getState();
+  assert.equal(state.phase, 'ready');
+  assert.equal(state.activeGeneration, 2);
+  assert.equal(state.health.find((entry) => entry.kind === 'ssh')?.status, 'unhealthy');
+  assert.equal(state.health.find((entry) => entry.kind === 'ssh')?.lastFailureCode, 'ssh_native_connect_failed');
+  assert.ok(state.diagnostics.some((entry) => entry.code === 'ssh_native_connect_failed'));
+  assert.ok(state.diagnostics.some((entry) => entry.code === 'route_connected' && entry.routeKey?.startsWith('relay:')));
+  await manager.dispose();
+});
+
+test('automatic fallback disabled fails closed after the preferred route rejects authentication', async () => {
+  const connector = new FakeConnector();
+  connector.failures.set('ssh', ['ssh_authorization_rejected']);
+  const { manager } = managerFor(connector, { allowAutomaticFallback: false });
+  const result = await manager.connect();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'all_routes_failed');
+  assert.equal(connector.dials.length, 1);
+  const state = manager.getState();
+  assert.equal(state.phase, 'blocked');
+  assert.equal(state.blockedReason, 'route_switch_failed');
+  assert.equal(state.authenticated, false);
+});
+
+test('manual route switch closes the old session before one fresh handshake and resync', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const oldKey = mobileRouteKey(SSH_ROUTE);
+  const relayKey = mobileRouteKey(RELAY_ROUTE);
+  const switched = await manager.switchTo(relayKey, { strict: true });
+  assert.equal(switched.ok, true);
+  assert.equal(switched.routeKey, relayKey);
+  assert.deepEqual(connector.events, [
+    `connect:${oldKey}:1`,
+    `close:${oldKey}:1`,
+    `connect:${relayKey}:2`,
+  ]);
+  assert.equal(connector.sessions[1]?.resyncCalls[0]?.reason, 'route_switch');
+  assert.equal(connector.sessions[1]?.resyncCalls[0]?.generation, 2);
+  assert.equal(manager.getState().activeGeneration, 2);
+  await manager.dispose();
+});
+
+test('generation fencing rejects stale or duplicate frames and a sequence gap resyncs without redialing', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const firstGeneration = manager.getState().activeGeneration!;
+  const firstRoute = manager.getState().activeRouteKey!;
+  await manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  const routeKey = manager.getState().activeRouteKey!;
+  const generation = manager.getState().activeGeneration!;
+  assert.notEqual(generation, firstGeneration);
+  assert.deepEqual(manager.acceptFrame({ routeKey: firstRoute, generation: firstGeneration, sequence: 1 }), {
+    status: 'rejected',
+    reason: 'stale_generation',
+  });
+  assert.deepEqual(manager.acceptFrame({ routeKey, generation, sequence: 1 }), {
+    status: 'accepted',
+    sequence: 1,
+  });
+  assert.deepEqual(manager.acceptFrame({ routeKey, generation, sequence: 1 }), {
+    status: 'duplicate',
+    sequence: 1,
+  });
+  assert.deepEqual(manager.acceptFrame({ routeKey, generation, sequence: 3 }), {
+    status: 'resync_required',
+  });
+  assert.equal(manager.getState().resyncRequired, true);
+  const dialsBeforeResync = connector.dials.length;
+  assert.equal(await manager.resyncActive(), true);
+  assert.equal(connector.dials.length, dialsBeforeResync);
+  assert.equal(connector.sessions.at(-1)?.resyncCalls.at(-1)?.reason, 'gap');
+  assert.equal(manager.getState().resyncRequired, false);
+  assert.deepEqual(manager.acceptFrame({ routeKey, generation, sequence: 1 }), {
+    status: 'accepted',
+    sequence: 1,
+  });
+  await manager.dispose();
+});
+
+test('in-flight or unknown writes block switching and transport recovery without automatic write replay', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const activeRoute = manager.getState().activeRouteKey!;
+  const activeGeneration = manager.getState().activeGeneration!;
+  manager.beginWrite('op-42');
+  assert.equal(manager.getState().writes.inFlightOperationIds[0], 'op-42');
+
+  const blockedSwitch = await manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  assert.equal(blockedSwitch.ok, false);
+  assert.equal(blockedSwitch.reason, 'write_in_flight');
+  assert.equal(connector.dials.length, 1);
+  assert.equal(connector.sessions[0]?.closeCalls, 0);
+
+  const lost = await manager.reportTransportFailure({
+    routeKey: activeRoute,
+    generation: activeGeneration,
+    code: 'transport_offline',
+    retryable: true,
+  });
+  assert.equal(lost.ok, false);
+  assert.equal(manager.getState().phase, 'blocked');
+  assert.equal(manager.getState().blockedReason, 'write_outcome_unknown');
+  assert.deepEqual(manager.getState().writes.unknownOperationIds, ['op-42']);
+  assert.equal(connector.dials.length, 1);
+  assert.equal((await manager.connect()).ok, false);
+  assert.equal(connector.dials.length, 1);
+
+  manager.reconcileUnknown('op-42', 'applied');
+  assert.equal(manager.getState().phase, 'idle');
+  assert.equal((await manager.connect()).ok, true);
+  assert.equal(manager.getState().writes.inFlightOperationIds.length, 0);
+
+  manager.beginWrite('op-43');
+  manager.settleWrite('op-43', 'unknown');
+  assert.equal(manager.getState().phase, 'blocked');
+  assert.equal(
+    (await manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true })).reason,
+    'write_outcome_unknown',
+  );
+  manager.reconcileUnknown('op-43', 'not_applied');
+  assert.equal(manager.getState().phase, 'ready');
+  await manager.dispose();
+});
+
+test('transport reconnect uses a new generation and snapshot but never skips closing the failed session', async () => {
+  const connector = new FakeConnector();
+  const relayKey = mobileRouteKey(RELAY_ROUTE);
+  const { manager } = managerFor(connector, { routes: [RELAY_ROUTE] });
+  await manager.connect();
+  const result = await manager.reportTransportFailure({
+    routeKey: relayKey,
+    generation: 1,
+    code: 'relay_counterpart_offline',
+    retryable: true,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(manager.getState().activeGeneration, 2);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.deepEqual(
+    connector.sessions[1]?.resyncCalls.map((entry) => [entry.reason, entry.cursor]),
+    [['transport_reconnect', `${relayKey}|g1|initial`]],
+  );
+  assert.equal(connector.dials[1]?.freshAuthentication, true);
+  await manager.dispose();
+});
+
+test('a failed close blocks switching so two data routes are never active at once', async () => {
+  const connector = new FakeConnector();
+  connector.closeFailureForNextSession = true;
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const result = await manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  assert.equal(result.ok, false);
+  assert.equal(connector.dials.length, 1);
+  assert.equal(manager.getState().phase, 'blocked');
+  assert.equal(manager.getState().blockedReason, 'route_switch_failed');
+  assert.ok(manager.getState().diagnostics.some((entry) => entry.code === 'route_close_failed'));
+});
+
+test('invalid assumptions fail closed before routing', async () => {
+  assert.throws(
+    () =>
+      new GatewayRouteManager({
+        routes: [SSH_ROUTE, SSH_ROUTE],
+        policy: {
+          preferredKinds: ['ssh', 'relay'],
+          allowAutomaticFallback: true,
+          failureCooldownMs: 1_000,
+        },
+        connector: new FakeConnector(),
+      }),
+    /duplicate_route/,
+  );
+  const connector = new FakeConnector();
+  connector.invalidSession = true;
+  const { manager } = managerFor(connector, { routes: [RELAY_ROUTE] });
+  assert.equal((await manager.connect()).ok, false);
+  assert.equal(manager.getState().authenticated, false);
+  assert.equal(manager.getState().phase, 'blocked');
+});
