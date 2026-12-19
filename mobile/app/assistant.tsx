@@ -1,0 +1,529 @@
+import { useMemo, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Bot, RefreshCw, Send, Square } from 'lucide-react-native';
+import {
+  ActionButton,
+  InlineNotice,
+  ScreenContainer,
+  ScreenHeader,
+  SectionHeader,
+  StateView,
+  StatusPill,
+} from '../src/components/common';
+import { useFixtureAssistant } from '../src/features/models/useFixtureAssistant';
+import type {
+  MobileModelAttemptState,
+  MobileModelMessage,
+} from '../src/features/models/types';
+import { useAppShell } from '../src/state/AppShellContext';
+import { layout, radius, spacing, touchTarget, typeScale } from '../src/theme/tokens';
+
+function activeState(state: MobileModelAttemptState): boolean {
+  return state === 'queued' || state === 'in_flight';
+}
+
+function operationId(): string {
+  return `mobile-chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export default function DirectAssistantScreen() {
+  const router = useRouter();
+  const { palette, copy } = useAppShell();
+  const { state, controller } = useFixtureAssistant();
+  const [draft, setDraft] = useState('');
+  const models = useMemo(
+    () =>
+      state.catalog.models.filter(
+        (model) => model.available && model.streaming === 'supported',
+      ),
+    [state.catalog.models],
+  );
+  const selectedModel =
+    state.catalog.models.find((model) => model.key === state.selectedModelKey) ?? null;
+  const attempt = state.attempt;
+  const busy = Boolean(attempt && activeState(attempt.state));
+  const canSend = state.phase === 'ready' && !busy && Boolean(selectedModel) && Boolean(draft.trim());
+
+  const submit = async () => {
+    if (!controller || !canSend) return;
+    const sent = await controller.send({ operationId: operationId(), content: draft });
+    if (sent) setDraft('');
+  };
+
+  const statusLabel = attempt
+    ? attempt.state === 'completed'
+      ? copy.models.completed
+      : attempt.state === 'canceled'
+        ? copy.models.canceled
+        : activeState(attempt.state)
+          ? copy.models.generating
+          : attempt.state === 'outcome_unknown'
+            ? copy.models.outcomeUnknown
+            : copy.models.failed
+    : null;
+
+  return (
+    <ScreenContainer edges={['top', 'bottom']}>
+      <ScreenHeader
+        title={copy.models.title}
+        subtitle={copy.models.subtitle}
+        backAction={{ label: copy.common.back, onPress: () => router.back() }}
+      />
+
+      {state.phase === 'idle' || state.phase === 'loading' ? (
+        <StateView kind="loading" title={copy.models.title} body={copy.models.subtitle} />
+      ) : (
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={10}
+        >
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.selectorBlock}>
+              <SectionHeader title={copy.models.assistant} />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.choiceRow}
+              >
+                <ChoiceChip
+                  label={copy.models.noAssistant}
+                  selected={state.selectedAssistantId === null}
+                  onPress={() => controller?.selectAssistant(null)}
+                />
+                {state.catalog.assistants.map((assistant) => (
+                  <ChoiceChip
+                    key={assistant.id}
+                    label={assistant.displayName}
+                    selected={state.selectedAssistantId === assistant.id}
+                    onPress={() => controller?.selectAssistant(assistant.id)}
+                  />
+                ))}
+              </ScrollView>
+            </View>
+
+            <View style={styles.selectorBlock}>
+              <SectionHeader title={copy.models.model} />
+              {models.length ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.choiceRow}
+                >
+                  {models.map((model) => (
+                    <ChoiceChip
+                      key={model.key}
+                      label={model.displayName}
+                      selected={state.selectedModelKey === model.key}
+                      onPress={() => controller?.selectModel(model.key)}
+                    />
+                  ))}
+                </ScrollView>
+              ) : (
+                <InlineNotice text={copy.models.noModel} tone="warning" style={styles.notice} />
+              )}
+            </View>
+
+            {selectedModel ? (
+              <View style={styles.capabilityRow}>
+                <StatusPill label={copy.models.chatOnly} tone="accent" />
+                {selectedModel.toolCalling === 'supported' ? (
+                  <StatusPill label={copy.models.toolsAvailable} tone="neutral" />
+                ) : null}
+                {selectedModel.imageInput === 'supported' ? (
+                  <StatusPill label={copy.models.visionSupported} tone="success" />
+                ) : null}
+              </View>
+            ) : null}
+
+            <Text style={[styles.privacy, { color: palette.muted }]} maxFontSizeMultiplier={1.8}>
+              {copy.models.privacy}
+            </Text>
+
+            {state.phase === 'offline' ? (
+              <View style={[styles.recovery, { borderColor: palette.warning }]}>
+                <InlineNotice text={copy.models.offline} tone="warning" />
+                <ActionButton
+                  label={copy.models.resume}
+                  icon={RefreshCw}
+                  compact
+                  onPress={() => void controller?.resume()}
+                  testID="resume-model-attempt"
+                />
+              </View>
+            ) : null}
+
+            {state.phase === 'recovering' ? (
+              <StateView
+                kind="loading"
+                title={copy.models.resume}
+                body={copy.models.offline}
+              />
+            ) : null}
+
+            {state.phase === 'error' ? (
+              <InlineNotice
+                text={
+                  state.errorCode === 'model_send_outcome_unknown'
+                    ? copy.models.outcomeUnknown
+                    : copy.models.invalid
+                }
+                tone="danger"
+                style={styles.notice}
+              />
+            ) : null}
+
+            {state.messages.length === 0 ? (
+              <StateView
+                kind="empty"
+                title={copy.models.empty}
+                body={copy.models.placeholder}
+              />
+            ) : (
+              <View style={styles.transcript}>
+                {state.messages.map((message) => (
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    attemptState={attempt?.state ?? null}
+                    statusLabel={
+                      message.attemptId === attempt?.attemptId ? statusLabel : null
+                    }
+                    usageLabel={
+                      message.attemptId === attempt?.attemptId && attempt?.usage
+                        ? copy.models.usage
+                            .replace(
+                              '{input}',
+                              attempt.usage.inputTokens === null
+                                ? '—'
+                                : String(attempt.usage.inputTokens),
+                            )
+                            .replace(
+                              '{output}',
+                              attempt.usage.outputTokens === null
+                                ? '—'
+                                : String(attempt.usage.outputTokens),
+                            )
+                        : null
+                    }
+                  />
+                ))}
+              </View>
+            )}
+          </ScrollView>
+
+          <SafeAreaView
+            edges={['bottom']}
+            style={[styles.composerSafe, { backgroundColor: palette.canvas }]}
+          >
+            <View
+              style={[
+                styles.composer,
+                { backgroundColor: palette.surface, borderColor: palette.borderStrong },
+              ]}
+            >
+              <TextInput
+                accessibilityLabel={copy.models.placeholder}
+                value={draft}
+                onChangeText={setDraft}
+                editable={state.phase === 'ready' && !busy}
+                multiline
+                maxLength={64_000}
+                placeholder={copy.models.placeholder}
+                placeholderTextColor={palette.faint}
+                selectionColor={palette.accent}
+                style={[styles.input, { color: palette.text }]}
+              />
+              {busy && state.phase !== 'offline' && state.phase !== 'recovering' ? (
+                <ActionButton
+                  label={state.cancelRequested ? copy.models.stopping : copy.models.stop}
+                  icon={Square}
+                  compact
+                  disabled={state.cancelRequested}
+                  onPress={() => void controller?.cancel()}
+                  testID="stop-direct-assistant"
+                />
+              ) : (
+                <ActionButton
+                  label={copy.models.send}
+                  icon={Send}
+                  compact
+                  disabled={!canSend}
+                  onPress={() => void submit()}
+                  testID="send-direct-assistant"
+                />
+              )}
+            </View>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+      )}
+    </ScreenContainer>
+  );
+}
+
+function ChoiceChip({
+  label,
+  selected,
+  onPress,
+}: {
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onPress: () => void;
+}) {
+  const { palette } = useAppShell();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.choice,
+        {
+          backgroundColor: selected
+            ? palette.accentSoft
+            : pressed
+              ? palette.surfacePressed
+              : palette.surface,
+          borderColor: selected ? palette.accent : palette.border,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.choiceLabel,
+          { color: selected ? palette.accentText : palette.textSecondary },
+        ]}
+        maxFontSizeMultiplier={1.8}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function MessageBubble({
+  message,
+  attemptState,
+  statusLabel,
+  usageLabel,
+}: {
+  readonly message: MobileModelMessage;
+  readonly attemptState: MobileModelAttemptState | null;
+  readonly statusLabel: string | null;
+  readonly usageLabel: string | null;
+}) {
+  const { palette, copy } = useAppShell();
+  const user = message.role === 'user';
+  return (
+    <View
+      style={[
+        styles.message,
+        {
+          backgroundColor: user ? palette.userBubble : palette.surface,
+          borderColor: user ? palette.borderStrong : palette.border,
+        },
+      ]}
+    >
+      <View style={styles.messageHeader}>
+        <View style={styles.messageIdentity}>
+          {user ? null : <Bot color={palette.accentText} size={17} strokeWidth={2} />}
+          <Text
+            style={[styles.author, { color: user ? palette.accentText : palette.text }]}
+            maxFontSizeMultiplier={1.8}
+          >
+            {user ? copy.models.you : copy.models.assistant}
+          </Text>
+        </View>
+        {statusLabel ? (
+          <StatusPill
+            label={statusLabel}
+            tone={
+              attemptState === 'completed'
+                ? 'success'
+                : attemptState === 'outcome_unknown' ||
+                    attemptState === 'failed_upstream' ||
+                    attemptState === 'failed_before_dispatch'
+                  ? 'danger'
+                  : attemptState === 'canceled'
+                    ? 'neutral'
+                    : 'accent'
+            }
+          />
+        ) : null}
+      </View>
+      {message.reasoning ? (
+        <View style={[styles.reasoning, { borderColor: palette.border }]}>
+          <Text
+            style={[styles.reasoningLabel, { color: palette.muted }]}
+            maxFontSizeMultiplier={1.7}
+          >
+            {copy.models.thinking}
+          </Text>
+          <Text
+            style={[styles.reasoningText, { color: palette.textSecondary }]}
+            maxFontSizeMultiplier={1.9}
+          >
+            {message.reasoning}
+          </Text>
+        </View>
+      ) : null}
+      {message.content ? (
+        <Text
+          selectable
+          style={[styles.messageText, { color: palette.textSecondary }]}
+          maxFontSizeMultiplier={2}
+        >
+          {message.content}
+        </Text>
+      ) : message.role === 'assistant' && statusLabel === copy.models.generating ? (
+        <Text style={[styles.messageText, { color: palette.muted }]}>{copy.models.generating}…</Text>
+      ) : null}
+      {usageLabel ? (
+        <Text style={[styles.usage, { color: palette.faint }]} maxFontSizeMultiplier={1.7}>
+          {usageLabel}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  content: { paddingBottom: spacing.xxl },
+  selectorBlock: { marginTop: spacing.sm },
+  choiceRow: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
+    gap: spacing.sm,
+  },
+  choice: {
+    minHeight: touchTarget,
+    maxWidth: 220,
+    paddingHorizontal: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.control,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  choiceLabel: {
+    fontSize: typeScale.label,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  capabilityRow: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  privacy: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  notice: { marginHorizontal: spacing.lg, marginTop: spacing.sm },
+  recovery: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    paddingBottom: spacing.sm,
+    borderBottomWidth: layout.hairline,
+    gap: spacing.sm,
+  },
+  transcript: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    gap: spacing.md,
+  },
+  message: {
+    padding: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    gap: spacing.sm,
+  },
+  messageHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  messageIdentity: {
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  author: {
+    fontSize: typeScale.label,
+    lineHeight: 19,
+    fontWeight: '700',
+  },
+  reasoning: {
+    paddingLeft: spacing.sm,
+    borderLeftWidth: 2,
+    gap: 2,
+  },
+  reasoningLabel: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  reasoningText: {
+    fontSize: typeScale.caption,
+    lineHeight: 19,
+  },
+  messageText: {
+    fontSize: typeScale.body,
+    lineHeight: 24,
+  },
+  usage: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  composerSafe: {
+    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderTopWidth: layout.hairline,
+    borderTopColor: 'transparent',
+  },
+  composer: {
+    minHeight: 58,
+    maxHeight: 168,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+    paddingVertical: spacing.xs,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+  },
+  input: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: touchTarget,
+    maxHeight: 136,
+    paddingVertical: spacing.sm,
+    fontSize: typeScale.body,
+    lineHeight: 22,
+  },
+});

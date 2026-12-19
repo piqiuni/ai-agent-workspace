@@ -31,6 +31,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="session/[sessionId]" />
         <Stack.Screen name="connect" />
+        <Stack.Screen name="assistant" />
         <Stack.Screen name="compose" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
       </Stack>
     </>
