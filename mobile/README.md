@@ -1,0 +1,69 @@
+# Sovrel Mobile
+
+Native iOS/Android companion shell for the Windows Sovrel Gateway. This issue
+(`#400`) intentionally stops at a buildable Expo/React Native shell: every
+Gateway, Provider, model, approval, and transcript shown here is deterministic
+fixture data. It does not connect to SSH, Relay, Windows APIs, or a model
+provider.
+
+## Product Boundary
+
+- **Work**: Paseo-style host → workspace/worktree → session hierarchy with a
+  prominent New action.
+- **Inbox**: approvals, user input, unknown outcomes, and completions. Rows
+  navigate to the authoritative session instead of approving locally.
+- **Runs**: task state and host reachability are displayed as separate facts.
+  There is no generic Retry.
+- **More**: theme, low-risk future entries, and a fixture-state selector.
+- **Session**: single-focus transcript, simulated Composer, and one-at-a-time
+  Inspector sheet for Changes, Terminal, Preview, and Orchestration.
+- **Compose**: CLI Session and Direct Assistant choices, workspace selection,
+  offline draft wording, and a preview-only submit action.
+
+Ready, Loading, Offline, Empty, and Error fixtures can be selected under More.
+Offline keeps a cached read-only view and disables writes. Error is never
+presented as an authoritative empty result.
+
+## Stack
+
+Versions were checked against the official Expo SDK 58 template packages before
+installation:
+
+- Expo 58.1.4, Expo Router 58.1.1, React Native 0.88.2, React 19.3.0
+- TypeScript 6.0.3
+- `lucide-react-native` icons and `react-native-svg`
+- Expo Development Build workflow; the production security/SSH plugins will
+  require a custom native build rather than Expo Go
+
+The app contains no WebView and does not import the existing desktop React DOM
+or CSS.
+
+## Commands
+
+```powershell
+cd mobile
+npm install
+npm run typecheck
+npm test
+
+# Native development; requires local Android/iOS toolchains.
+npm run prebuild
+npm run android
+npm run ios
+```
+
+`npm run start` starts Metro for an installed Development Build. `npm run
+start:go` is useful only for JS-only shell review.
+
+## Verification Scope
+
+The deterministic tests cover:
+
+- four durable root destinations and session route validation;
+- Ready/Loading/Offline/Empty/Error scenario semantics and write lockout;
+- Paseo workspace filtering, attention ordering, and run summaries;
+- dark/light contrast gates and absence of unsafe local retry semantics.
+
+This issue does not verify real iOS/Android rendering, device storage, APNs/FCM,
+SSH, E2EE, accessibility readers, or store packaging. Those belong to the
+dedicated acceptance Issues after the transport and protocol foundations land.

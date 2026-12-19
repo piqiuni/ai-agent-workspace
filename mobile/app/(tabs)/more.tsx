@@ -1,0 +1,242 @@
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable } from 'react-native';
+import {
+  BarChart3,
+  BookOpenText,
+  Braces,
+  CircleCheck,
+  Palette,
+  Server,
+  SlidersHorizontal,
+} from 'lucide-react-native';
+import { ScreenContainer, ScreenHeader, SectionHeader } from '../../src/components/common';
+import { scenarioDescriptors } from '../../src/domain/scenarios';
+import type { ThemePreference } from '../../src/domain/types';
+import { useAppShell } from '../../src/state/AppShellContext';
+import { layout, radius, spacing, touchTarget, typeScale } from '../../src/theme/tokens';
+
+export default function MoreScreen() {
+  const {
+    palette,
+    copy,
+    scenarioId,
+    setScenarioId,
+    themePreference,
+    setThemePreference,
+  } = useAppShell();
+  const themes: Array<{ id: ThemePreference; label: string }> = [
+    { id: 'system', label: copy.more.system },
+    { id: 'dark', label: copy.more.dark },
+    { id: 'light', label: copy.more.light },
+  ];
+  return (
+    <ScreenContainer>
+      <ScreenHeader title={copy.more.title} subtitle={copy.more.subtitle} />
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <SectionHeader title={copy.more.appearance} />
+        <ChoiceRow
+          options={themes}
+          value={themePreference}
+          onChange={setThemePreference}
+          groupLabel={copy.more.appearance}
+        />
+
+        <SectionHeader
+          title={copy.more.previewState}
+          detail={scenarioDescriptors.find((entry) => entry.id === scenarioId)?.description}
+        />
+        <ChoiceRow
+          options={scenarioDescriptors.map((entry) => ({ id: entry.id, label: entry.label }))}
+          value={scenarioId}
+          onChange={setScenarioId}
+          groupLabel={copy.more.previewState}
+        />
+
+        <SectionHeader title={copy.more.connection} />
+        <View style={[styles.infoList, { borderColor: palette.border, backgroundColor: palette.surface }]}>
+          <InfoRow
+            icon={Server}
+            title="Studio PC"
+            detail="Relay · encrypted · Sovrel 0.1.73"
+          />
+          <InfoRow
+            icon={CircleCheck}
+            title="Device authorization"
+            detail={copy.more.pendingShell}
+            last
+          />
+        </View>
+
+        <SectionHeader title={copy.more.subtitle} />
+        <View style={[styles.infoList, { borderColor: palette.border, backgroundColor: palette.surface }]}>
+          <InfoRow icon={BarChart3} title={copy.more.usage} detail={copy.more.pendingShell} />
+          <InfoRow icon={BookOpenText} title={copy.more.templates} detail={copy.more.pendingShell} />
+          <InfoRow icon={Braces} title={copy.more.services} detail={copy.more.pendingShell} />
+          <InfoRow icon={SlidersHorizontal} title={copy.more.diagnostics} detail={copy.more.pendingShell} last />
+        </View>
+
+        <View style={styles.footer}>
+          <Palette color={palette.faint} size={15} strokeWidth={2} />
+          <Text style={[styles.footerText, { color: palette.faint }]} maxFontSizeMultiplier={1.7}>
+            Sovrel Mobile · native shell preview
+          </Text>
+        </View>
+      </ScrollView>
+    </ScreenContainer>
+  );
+}
+
+function ChoiceRow<T extends string>({
+  options,
+  value,
+  onChange,
+  groupLabel,
+}: {
+  options: ReadonlyArray<{ id: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+  groupLabel: string;
+}) {
+  const { palette } = useAppShell();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={groupLabel} style={styles.choiceRow}>
+      {options.map((option) => {
+        const selected = option.id === value;
+        return (
+          <Pressable
+            key={option.id}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            accessibilityLabel={option.label}
+            onPress={() => onChange(option.id)}
+            style={({ pressed }) => [
+              styles.choice,
+              {
+                backgroundColor: selected
+                  ? palette.accentSoft
+                  : pressed
+                    ? palette.surfacePressed
+                    : palette.surface,
+                borderColor: selected ? palette.accent : palette.border,
+              },
+            ]}
+          >
+            <Text
+              style={[styles.choiceLabel, { color: selected ? palette.accentText : palette.textSecondary }]}
+              maxFontSizeMultiplier={1.6}
+            >
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function InfoRow({
+  icon: Icon,
+  title,
+  detail,
+  last = false,
+}: {
+  icon: typeof Server;
+  title: string;
+  detail: string;
+  last?: boolean;
+}) {
+  const { palette } = useAppShell();
+  return (
+    <View
+      style={[
+        styles.infoRow,
+        !last && { borderBottomColor: palette.border, borderBottomWidth: layout.hairline },
+      ]}
+    >
+      <View style={[styles.infoIcon, { backgroundColor: palette.canvasMuted }]}>
+        <Icon color={palette.muted} size={18} strokeWidth={1.9} />
+      </View>
+      <View style={styles.infoCopy}>
+        <Text style={[styles.infoTitle, { color: palette.text }]} maxFontSizeMultiplier={1.7}>
+          {title}
+        </Text>
+        <Text style={[styles.infoDetail, { color: palette.muted }]} maxFontSizeMultiplier={1.8}>
+          {detail}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    paddingBottom: spacing.xxxl,
+  },
+  choiceRow: {
+    paddingHorizontal: spacing.lg,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  choice: {
+    minHeight: 44,
+    minWidth: 64,
+    paddingHorizontal: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.control,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  choiceLabel: {
+    fontSize: typeScale.label,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  infoList: {
+    marginHorizontal: spacing.lg,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    overflow: 'hidden',
+  },
+  infoRow: {
+    minHeight: 63,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  infoIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  infoTitle: {
+    fontSize: typeScale.bodySmall,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  infoDetail: {
+    marginTop: 2,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  footer: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xxl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  footerText: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+});
