@@ -1,0 +1,135 @@
+# Mobile Usage, Templates, and Light Settings
+
+Issue #414 adds the mobile feature layer for read-only usage and quota
+summaries, sanitized prompt templates, and lightweight device preferences. The
+implementation follows ADR 0028, ADR 0037, and ADR 0040: Windows remains the
+authority for usage synchronization, pricing, budgets, credentials, plugin
+installation, and machine configuration.
+
+## Feature Boundaries
+
+### Usage and quotas
+
+`mobile/src/features/usage/` exposes a public, read-only mobile projection:
+
+- `MobileUsageGatewayClient` has only `readOverview(range)`. There is no mobile
+  sync, pricing override, budget editor, or settings write method.
+- `validateMobileUsageOverview` strictly validates the public projection,
+  including cost-source consistency, quota window percentages, budget status
+  thresholds, opaque IDs, bounded arrays, and text safe for display. Raw owner
+  response fields, absolute paths, URLs, and secret-shaped labels are rejected.
+- `projectMobileUsage` keeps cost sources separate: native reported USD,
+  estimated API USD, subscription API-equivalent estimate, and unpriced usage.
+  Unpriced rows carry `amountUsd: null`; mobile UI renders them as unknown, not
+  `$0`.
+- `MobileUsageController` distinguishes `loading`, `ready`, `empty`, `stale`,
+  `offline`, `error`, `permission-denied`, `unsupported`, and `disposed`.
+  Malformed or unknown responses are never converted into empty or zero usage,
+  and a failed refresh keeps the last confirmed snapshot only as explicit
+  `stale` state.
+- `UsageSummaryView` shows token totals, cache-hit unknown state, honest cost
+  rows, unpriced session/token warnings, provider native quota windows, monthly
+  budgets, sync freshness, and an explicit read-only footer.
+
+The mobile public projection intentionally omits daily series, session titles,
+workspace paths, synchronization controls, pricing overrides, remote pricing
+URLs, speed-panel settings, and Relay quota administration. The Gateway adapter
+must map owner responses into this allowlist before crossing the mobile
+protocol boundary.
+
+### Sanitized templates
+
+`mobile/src/features/templates/` treats prompt templates as untrusted public
+content:
+
+- The public template shape is limited to `id`, `title`, `description`,
+  `category`, `prompt`, and `targetProvider`.
+- `sanitizeTemplateText` removes private-key blocks, bearer/API/token-shaped
+  values, cookie headers and session-cookie values, `file://` URLs, Windows,
+  UNC, home, and POSIX absolute paths before validation/display. Sanitization is
+  idempotent and applied to every text field.
+- `validateMobilePromptTemplates` rejects extra fields, malformed or duplicate
+  IDs, oversized lists/content, and control characters while enforcing bounded
+  lengths and deterministic ordering.
+- `MobileTemplateController` exposes `load`, `refresh`, and
+  `selectForDraft`. Selecting a template only returns sanitized text for a
+  local Composer draft; there is no send, install, apply, or automatic submission
+  API.
+- `TemplateCatalogView` provides provider/category filters, search, offline and
+  permission states, and an explicit draft-only action. Raw plugin manifests,
+  source directories, and installation permissions never reach the view.
+
+### Light settings
+
+`mobile/src/features/settings/` defines the complete mobile-safe preference
+surface:
+
+- Allowed top-level preferences are only `theme` (`system`, `light`, `dark`),
+  `language` (`system`, `en`, `zh`), and opaque connection preferences
+  (`gatewayId` plus `preferredRoute`: `auto`, `relay`, `ssh`).
+- The selected Gateway is an opaque identifier. Hostnames, ports, usernames,
+  Host Keys, Relay origins, route IDs, endpoint URLs, and filesystem paths are
+  not accepted.
+- `validatePreferencePatch` and `MobileSettingsController.update(patch)` are
+  runtime gates. They explicitly reject model/provider API keys, cookies,
+  tokens, passwords, SSH private keys, arbitrary/key paths, raw connection
+  details, endpoint URLs, plugin/system configuration, and unknown fields.
+  Rejections return stable codes without echoing submitted values.
+- `validateMobilePreferences` and `serializeMobilePreferences` allowlist the
+  stored JSON shape. Corrupt or legacy stored data fails closed to safe
+  defaults while reporting `preferences_invalid` and leaving stored bytes
+  untouched until the user explicitly saves or resets.
+- Writes are serialized. A failed or in-flight write never becomes an optimistic
+  success, and local preferences contain no secrets or absolute paths.
+- `LightSettingsView` renders only radio choices and approved Gateway options.
+  It contains no free-form inputs and includes a persistent Windows-only
+  boundary notice.
+
+These constraints match desktop/mobile ownership in ADR 0037 and ADR 0040.
+Model endpoint URLs and API Keys, cookies, Provider login credentials, SSH
+Host/private key material, SecretBundles, plugin permissions, and arbitrary
+paths remain Windows-only.
+
+## Integration Contract
+
+The three feature directories export controllers, validators, projections,
+fixtures, hooks, and mobile views. The host shell supplies navigation and
+passes approved Gateway options to `LightSettingsView`; it also wires
+`onInsertDraft` to the local Composer draft state. No feature layer performs an
+automatic send or remote write after selection.
+
+The optional fixture gateways use the existing deterministic Ready, Loading,
+Offline, Empty, and Error preview states. They are test and shell-preview data
+only, not live Gateway evidence.
+
+## Deterministic Verification
+
+The test suites are:
+
+- `mobile/tests/usage-summary.test.ts`: read-only client shape, honest cost
+  projection, unpriced/unknown sentinels, phase matrix, stale refresh,
+  malformed projection negatives, range mismatch, and deterministic formatting.
+- `mobile/tests/template-catalog.test.ts`: draft-only selection, sorting and
+  filtering, credential/path sanitization, extra-field/duplicate/size negatives,
+  and failure state mapping.
+- `mobile/tests/mobile-settings.test.ts`: allowlisted persistence, locale and
+  route preferences, explicit secret/cookie/key/path/desktop-only rejections,
+  corrupt storage fail-closed behavior, failed writes, and concurrent-write
+  fencing.
+
+Run from the repository root:
+
+```powershell
+Push-Location mobile
+npm run typecheck
+npm test
+Pop-Location
+npm run check:lines
+npm run check:i18n
+npm run build
+node scripts/check-source-lines.mjs --roots mobile/src
+```
+
+Live Gateway transport, device secure storage adapters, real native rendering,
+and real iOS/Android acceptance remain separate M13 integration/acceptance
+scope.

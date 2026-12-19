@@ -94,6 +94,13 @@ The deterministic tests cover:
 - Paseo workspace filtering, attention ordering, and run summaries;
 - dark/light contrast gates and absence of unsafe local retry semantics.
 
+Read-only usage/quota projection, sanitized template selection, and allowlisted
+light settings are documented in
+[`../docs/mobile/usage-templates-settings.md`](../docs/mobile/usage-templates-settings.md).
+Their deterministic tests cover honest native/estimated/unpriced states,
+secret/path rejection, draft-only template selection, and persisted preference
+boundaries.
+
 This issue does not verify real iOS/Android rendering, device storage, APNs/FCM,
 SSH, E2EE, accessibility readers, or store packaging. Those belong to the
 dedicated acceptance Issues after the transport and protocol foundations land.
