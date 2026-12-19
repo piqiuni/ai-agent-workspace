@@ -12,8 +12,9 @@ provider.
   prominent New action.
 - **Inbox**: approvals, user input, unknown outcomes, and completions. Rows
   navigate to the authoritative session instead of approving locally.
-- **Runs**: task state and host reachability are displayed as separate facts.
-  There is no generic Retry.
+- **Runs**: desktop-aligned task states, Host reachability, and evidence
+  freshness are projected as separate facts. Delegation and AGY Swarm summaries
+  are read-only. There is no generic Retry.
 - **More**: theme, low-risk future entries, and a fixture-state selector.
 - **Session**: single-focus transcript, guarded Composer with compact
   Provider/model/permission selectors, attachments, share adapters, voice
@@ -51,6 +52,35 @@ dispose/switch cancel and observe active resync before closing the session, and
 a gap that arrives during a snapshot invalidates that snapshot.
 Writes marked in-flight or `outcome_unknown` continue to block automatic route
 migration and never trigger replay.
+
+## Runs Projection
+
+`src/features/runs/` is a deterministic read-only projection over a resumable
+`core.runs` read model. It validates public fields strictly, rejects secret-like
+or absolute-path content, and preserves cursor ordering with one controlled
+resync on a gap, epoch change, or malformed event.
+
+- Task states match the desktop Task Center vocabulary: `queued`, `running`,
+  `waiting_approval`, `cancel_requested`, `succeeded`, `failed`, `stopped`, and
+  `outcome_unknown`. Unknown wire states fail closed as readable
+  `outcome_unknown` rows and are never treated as complete.
+- Host availability (`reachable`, `offline`, `unknown`) and source freshness
+  (`live`, `recent`, `stale`, `unknown`) remain independent of task state.
+- Task actions only survive projection for a reachable running delegation when
+  the Gateway explicitly supports cancellation, the action appears in
+  `allowedActions`, and evidence is fresh. The mobile projection drops HTTP
+  paths, marks the action as requiring confirmation, and never renders it in the
+  read-only fixture UI. Failed, stopped, offline, stale, and unknown rows expose
+  no retry or cancel action.
+- Delegation summaries derive the same task semantics from plan, queue, and
+  runtime evidence. They contain no prompt, filesystem root, diff, or mutation
+  action.
+- Swarm summaries derive `live`, `ended`, or `unknown` from the owning session
+  status. Inactive or unknown sessions cannot report live workers, and a full
+  plan count is never promoted into task completion.
+- Snapshots distinguish `unsupported`, `unknown`, non-authoritative empty, and
+  authoritative empty capability results. Offline or failed refreshes keep only
+  a clearly labeled cached read-only snapshot; authorization loss clears it.
 
 ## Stack
 
@@ -104,6 +134,9 @@ The deterministic tests cover:
   draft-only voice transcription;
 - keyboard avoidance, bottom safe-area, `keyboardShouldPersistTaps`, and
   phone-viewport geometry contracts;
+- Runs snapshot validation, task/delegation/Swarm projection semantics, safe
+  action gating, unknown-state handling, cursor resync, cached offline recovery,
+  and capability/error states;
 - dark/light contrast gates and absence of unsafe local retry semantics.
 
 Read-only usage/quota projection, sanitized template selection, and allowlisted
