@@ -1,6 +1,6 @@
 # ADR 0039: 移动设备信任、SSH 直连、端到端 Relay 与推送隐私
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-19
 - Work package: M13 · 原生移动伴侣、Relay 与 Direct Models
 - Issue: #389

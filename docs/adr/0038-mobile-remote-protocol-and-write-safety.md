@@ -1,6 +1,6 @@
 # ADR 0038: 移动远程协议、能力协商与写安全
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-19
 - Work package: M13.2 / Issue #388
 - Related ADRs: [ADR 0017](0017-acp-adapter-and-gateway-worker-dispatch.md),
@@ -484,4 +484,3 @@ in_progress + process/connection loss before proof of non-dispatch
 - [ADR 0022](0022-task-retry-boundary.md): Task retry boundary
 - [server/src/idempotency.ts](../../server/src/idempotency.ts)
 - [server/src/routes/sessions/stream.ts](../../server/src/routes/sessions/stream.ts)
-
