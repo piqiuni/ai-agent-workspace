@@ -11,6 +11,7 @@
   [0020](0020-remote-deployment-entry-and-tls-boundary.md)、
   [0022](0022-task-retry-boundary.md)、
   [0024](0024-profile-v1-and-secret-bundle-v1-crypto.md)
+- Transport evidence: [移动原生传输、E2EE 与安全存储 Spike](../research/mobile-native-transport-spike.md)
 
 ## Context
 
@@ -72,6 +73,15 @@ Agent 的节点，也不直接连接每一台开发机。
 8. 密钥轮换是显式动作。Gateway 或设备更换身份密钥、改变关键能力或扩大授权时
    必须重新经过 owner 确认。旧 key epoch 的会话、Route 凭证和离线访问立即失效，
    审计历史只追加。
+9. #391 已确认 Apple Secure Enclave 只支持 P-256，不能导入现有
+   Ed25519/X25519 seed。v1 保持与现有设备身份兼容的 Ed25519/X25519 软件身份，
+   由原生安全核心从 Keychain/Keystore（可用时再以硬件包装钥保护）读取并执行
+   签名/派生，seed 不进入 JavaScript；该模式只承诺静止保护和生物门禁，不冒称
+   硬件不可导出签名。平台 P-256 硬件身份作为显式能力升级，必须新协议版本并
+   重新配对。
+10. SSH Route 使用与设备身份分离的专用密钥。实现优先提供平台 P-256 硬件
+    signer；无法提供时只能使用原生模块保护、可由用户明确选择并能诚实报告
+    `hardwareBacked=false` 的 fallback，不得把产品密钥明文字符串传给页面。
 
 ### 2. 角色分离与信任根
 
@@ -197,7 +207,15 @@ SSH 与 Relay 只负责承载字节，业务握手使用同一套端到端通道
 
 #### 4.2 密码学库门禁
 
-ADR 不指定未经 Spike 验证的具体库。最终实现的库必须满足：
+#391 选择 Noise Protocol Framework 作为候选，并以
+`snow 0.10.3` 实现 `Noise_IK_25519_ChaChaPoly_BLAKE2s` 的隔离原型。握手
+prologue 必须绑定 ADR 0038 协议、Gateway/device ID、双方 key epoch、Route
+类型与 Relay route ID。`snow` 官方明确尚未经过正式审计，因此只能进入原型；
+公共 Relay 发布前必须完成独立密码学审查、固定测试向量、模糊测试和依赖
+供应链审查。若审查拒绝，只能换用完整协议实现或发布新协议版本，不能静默
+退回自研组合或仅 TLS。
+
+最终实现的库还必须满足：
 
 - 是持续维护、被广泛使用且有公开安全评审或成熟审计记录的协议实现；
 - 提供双方认证密钥交换、前向保密、AEAD 记录层和测试向量，而不是只提供零散
@@ -243,6 +261,11 @@ Gateway 管理。
    SSH 授权公钥和移动设备 grant；只撤销其中一项都视为未完成撤销。
 7. 如果目标 Windows OpenSSH 无法证明上述限制，SSH Direct 功能必须保持禁用并
    显示 `ssh_restricted_forward_unverified`，不能因为“能连上”就开放生产入口。
+8. #391 仅允许固定版本 `@osuki-dev/react-native-ssh@0.3.1` 进入隔离原型。
+   当前发布包会把 PEM 私钥字符串暴露给 JavaScript，并包含尚未完成来源重建
+   审计的预编译二进制，不能直接成为生产依赖。生产实现必须扩展/替换为窄
+   Nitro/Rust 接口，由原生 signer 使用密钥；原型结论不视为 S1–S6 真机门禁已
+   通过。
 
 Windows 部署说明必须给出隔离账号、`authorized_keys` 限制、OpenSSH 配置、Windows
 防火墙、Gateway 回环端口验证和撤销步骤；不得在文档中暗示普通管理员账号可直接
