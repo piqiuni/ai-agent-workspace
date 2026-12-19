@@ -15,8 +15,11 @@ provider.
 - **Runs**: task state and host reachability are displayed as separate facts.
   There is no generic Retry.
 - **More**: theme, low-risk future entries, and a fixture-state selector.
-- **Session**: single-focus transcript, simulated Composer, and one-at-a-time
-  Inspector sheet for Changes, Terminal, Preview, and Orchestration.
+- **Session**: single-focus transcript, guarded Composer with compact
+  Provider/model/permission selectors, attachments, share adapters, voice
+  draft-only transcription, send/cancel/interrupt state handling, and
+  one-at-a-time Inspector sheet for Changes, Terminal, Preview, and
+  Orchestration.
 - **Compose**: CLI Session and Direct Assistant choices, workspace selection,
   offline draft wording, and a preview-only submit action.
 
@@ -70,6 +73,8 @@ cd mobile
 npm install
 npm run typecheck
 npm test
+npm run check:lines
+npm run check:i18n
 
 # Native development; requires local Android/iOS toolchains.
 npm run prebuild
@@ -92,6 +97,13 @@ The deterministic tests cover:
   `codex`, `claude-code`, and `agy`, normalized explicitly for the UI;
 - Ready/Loading/Offline/Empty/Error scenario semantics and write lockout;
 - Paseo workspace filtering, attention ordering, and run summaries;
+- guarded Composer send/cancel/interrupt/rejected/unknown states with no
+  automatic write replay and no offline send queue;
+- attachment and voice fixture adapters with path/secret rejection, opaque
+  upload and transcription handles, limits, sharing, cancellation, and
+  draft-only voice transcription;
+- keyboard avoidance, bottom safe-area, `keyboardShouldPersistTaps`, and
+  phone-viewport geometry contracts;
 - dark/light contrast gates and absence of unsafe local retry semantics.
 
 Read-only usage/quota projection, sanitized template selection, and allowlisted
@@ -102,8 +114,12 @@ secret/path rejection, draft-only template selection, and persisted preference
 boundaries.
 
 This issue does not verify real iOS/Android rendering, device storage, APNs/FCM,
-SSH, E2EE, accessibility readers, or store packaging. Those belong to the
-dedicated acceptance Issues after the transport and protocol foundations land.
+SSH, E2EE, native picker/microphone/share permissions, accessibility readers,
+or store packaging. Those belong to the dedicated acceptance Issues after the
+transport and protocol foundations land.
+
+The mobile Composer contract, protocol seam, and remaining device boundaries
+are documented in [`docs/composer.md`](docs/composer.md).
 
 ## Release Engineering
 

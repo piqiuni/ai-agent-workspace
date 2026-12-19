@@ -1,31 +1,24 @@
 import { useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  ArrowLeft,
   FileCode2,
   PanelRight,
-  Paperclip,
   Play,
-  Send,
-  Square,
   SquareTerminal,
   Workflow,
   X,
 } from 'lucide-react-native';
 import {
-  ActionButton,
   IconButton,
   InlineNotice,
   ProviderBadge,
@@ -45,7 +38,14 @@ import { contentStateFor, scenarioById, sessionStatusLabels } from '../../src/do
 import { findSession } from '../../src/domain/viewModels';
 import type { TranscriptItem } from '../../src/domain/types';
 import { useAppShell } from '../../src/state/AppShellContext';
-import { layout, radius, spacing, touchTarget, typeScale } from '../../src/theme/tokens';
+import { ComposerKeyboardFrame } from '../../src/features/composer/ComposerKeyboardFrame';
+import { ComposerPanel } from '../../src/features/composer/ComposerPanel';
+import {
+  COMPOSER_KEYBOARD_CONTRACT,
+  keyboardDismissModeFor,
+} from '../../src/features/composer/keyboardContract';
+import { useFixtureComposer } from '../../src/features/composer/useFixtureComposer';
+import { layout, radius, spacing, typeScale } from '../../src/theme/tokens';
 
 type InspectorTab = 'changes' | 'terminal' | 'preview' | 'orchestration';
 
@@ -58,13 +58,14 @@ export default function SessionScreen() {
     () => (sessionId ? findSession(demoData.hosts, sessionId) : null),
     [sessionId],
   );
-  const [draft, setDraft] = useState('');
+  const { state: composerState, controller: composerController } = useFixtureComposer(
+    session,
+    scenarioId,
+  );
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const scenario = scenarioById(scenarioId);
   const contentState = contentStateFor(scenarioId);
   const transcript = (sessionId && demoTranscripts[sessionId]) || demoTranscripts['session-mobile'] || [];
-  const writable = scenario.writable && contentState === 'ready';
 
   if (!session || contentState === 'empty') {
     return (
@@ -134,65 +135,28 @@ export default function SessionScreen() {
       {session.status === 'waiting' ? (
         <InlineNotice text={copy.session.approvalHint} tone="warning" style={styles.banner} />
       ) : null}
-      {notice ? <InlineNotice text={notice} tone="info" style={styles.banner} /> : null}
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={12}
+      <ComposerKeyboardFrame
+        composer={
+          <ComposerPanel
+            controller={composerController}
+            state={composerState}
+            onOpenNewTask={() => router.push('/compose')}
+          />
+        }
       >
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.transcript}
           showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps={COMPOSER_KEYBOARD_CONTRACT.keyboardShouldPersistTaps}
+          keyboardDismissMode={keyboardDismissModeFor(Platform.OS)}
         >
           {transcript.map((item) => (
             <TranscriptRow key={item.id} item={item} />
           ))}
         </ScrollView>
-
-        <SafeAreaView edges={['bottom']} style={[styles.composerSafe, { backgroundColor: palette.canvas }]}>
-          {!writable ? (
-            <Text style={[styles.disabledHint, { color: palette.warning }]} maxFontSizeMultiplier={1.8}>
-              {copy.session.writableDisabled}
-            </Text>
-          ) : null}
-          <View
-            style={[
-              styles.composer,
-              { backgroundColor: palette.surface, borderColor: palette.borderStrong },
-            ]}
-          >
-            <IconButton
-              icon={Paperclip}
-              label={copy.session.attach}
-              variant="plain"
-              disabled={!writable}
-              onPress={() => setNotice(copy.compose.previewBody)}
-            />
-            <TextInput
-              accessibilityLabel={copy.session.composerPlaceholder}
-              value={draft}
-              onChangeText={setDraft}
-              editable={writable}
-              multiline
-              placeholder={copy.session.composerPlaceholder}
-              placeholderTextColor={palette.faint}
-              selectionColor={palette.accent}
-              style={[styles.input, { color: palette.text }]}
-            />
-            <ActionButton
-              label={copy.session.send}
-              icon={Send}
-              compact
-              disabled={!writable || draft.trim().length === 0}
-              onPress={() => setNotice(copy.session.previewNotice)}
-              testID="send-message"
-            />
-          </View>
-        </SafeAreaView>
-      </KeyboardAvoidingView>
+      </ComposerKeyboardFrame>
 
       <InspectorSheet
         visible={inspectorOpen}
@@ -454,35 +418,6 @@ const styles = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: typeScale.mono,
     lineHeight: 20,
-  },
-  composerSafe: {
-    paddingHorizontal: spacing.sm,
-    paddingTop: spacing.sm,
-  },
-  disabledHint: {
-    paddingHorizontal: spacing.sm,
-    paddingBottom: spacing.sm,
-    fontSize: typeScale.caption,
-    lineHeight: 18,
-  },
-  composer: {
-    minHeight: 62,
-    padding: 6,
-    borderWidth: layout.hairline,
-    borderRadius: radius.card,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.xs,
-  },
-  input: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: touchTarget,
-    maxHeight: 120,
-    paddingHorizontal: spacing.xs,
-    paddingVertical: spacing.sm,
-    fontSize: typeScale.body,
-    lineHeight: 22,
   },
   modalRoot: {
     flex: 1,
