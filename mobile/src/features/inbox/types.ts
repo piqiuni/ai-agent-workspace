@@ -125,6 +125,7 @@ export interface InboxRecoveryStore {
 export interface InboxActionResult {
   readonly ok: boolean;
   readonly itemId: string;
+  readonly warning?: 'inbox_recovery_unavailable';
   readonly reason?:
     | 'item_missing'
     | 'item_not_open'
@@ -135,6 +136,7 @@ export interface InboxActionResult {
     | 'confirmation_unavailable'
     | 'offline'
     | 'recovery_unavailable'
+    | 'snapshot_invalid'
     | 'operation_conflict'
     | 'gateway_rejected'
     | 'outcome_unknown';

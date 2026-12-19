@@ -876,3 +876,153 @@ test('failed recovery persistence blocks dispatch and invalid revision receipts 
   assert.equal(invalidClient.submissions.length, 1);
   await invalid.dispose();
 });
+
+test('a refresh started before submission cannot apply the new unknown guard to the acting item', async () => {
+  let listCalls = 0;
+  let markOldRefreshStarted!: () => void;
+  const oldRefreshStarted = new Promise<void>((resolve) => {
+    markOldRefreshStarted = resolve;
+  });
+  let releaseOldRefresh!: (items: MobileInboxItem[]) => void;
+  let releaseReceipt!: (receipt: InboxReceipt) => void;
+  const client: InboxGatewayClient = {
+    async list() {
+      listCalls += 1;
+      if (listCalls === 1) return [approvalItem({ requiresConfirmation: false })];
+      markOldRefreshStarted();
+      return new Promise<readonly MobileInboxItem[]>((resolve) => {
+        releaseOldRefresh = (items) => resolve(items);
+      });
+    },
+    submit() {
+      return new Promise<InboxReceipt>((resolve) => {
+        releaseReceipt = resolve;
+      });
+    },
+  };
+  const controller = new InboxController({ client, now: () => NOW });
+  await controller.load();
+  const oldRefresh = controller.refresh();
+  await oldRefreshStarted;
+  const submission = controller.submit({
+    operationId: OP.concurrent,
+    itemId: 'approval-1',
+    expectedRevision: 3,
+    action: 'approve',
+    values: {},
+  });
+  releaseOldRefresh([approvalItem({ requiresConfirmation: false })]);
+  await oldRefresh;
+  assert.equal(controller.getState().items[0]?.status, 'acting');
+  assert.equal(controller.getState().actingItemId, 'approval-1');
+  releaseReceipt({
+    operationId: OP.concurrent,
+    itemId: 'approval-1',
+    revision: 4,
+    status: 'resolved',
+  });
+  assert.equal((await submission).ok, true);
+  assert.equal(controller.getState().items[0]?.status, 'resolved');
+  await controller.dispose();
+});
+
+test('confirmation snapshot corruption is distinct from offline and never dispatches', async () => {
+  const client = new FakeInboxClient();
+  const confirmation = new FakeConfirmation();
+  confirmation.beforeResolve = () => {
+    client.items = [{ id: 'corrupt' }] as unknown as MobileInboxItem[];
+  };
+  const controller = new InboxController({
+    client,
+    confirmation,
+    now: () => NOW,
+  });
+  await controller.load();
+  assert.equal(
+    (
+      await controller.submit({
+        operationId: OP.operation1,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'snapshot_invalid',
+  );
+  assert.equal(controller.getState().phase, 'error');
+  assert.equal(controller.getState().errorCode, 'inbox_invalid');
+  assert.equal(client.submissions.length, 0);
+  await controller.dispose();
+});
+
+test('corrupt recovery storage loads read-only and terminal guard write failure is surfaced', async () => {
+  const brokenClient = new FakeInboxClient();
+  brokenClient.items = [approvalItem({ requiresConfirmation: false })];
+  const broken = new InboxController({
+    client: brokenClient,
+    recovery: {
+      read: () => {
+        throw new Error('vault locked');
+      },
+      write: () => undefined,
+    },
+    now: () => NOW,
+  });
+  assert.equal(broken.getState().errorCode, 'inbox_recovery_unavailable');
+  await broken.load();
+  assert.equal(broken.getState().phase, 'ready');
+  assert.equal(broken.getState().errorCode, 'inbox_recovery_unavailable');
+  assert.equal(
+    (
+      await broken.submit({
+        operationId: OP.operation1,
+        itemId: 'approval-1',
+        expectedRevision: 3,
+        action: 'approve',
+        values: {},
+      })
+    ).reason,
+    'recovery_unavailable',
+  );
+  assert.equal(brokenClient.submissions.length, 0);
+  await broken.dispose();
+
+  const client = new FakeInboxClient();
+  client.items = [approvalItem({ requiresConfirmation: false })];
+  client.receipts.push({
+    operationId: OP.duplicate,
+    itemId: 'approval-1',
+    revision: 4,
+    status: 'resolved',
+  });
+  const backing = new MemoryInboxRecoveryStore();
+  let writes = 0;
+  const warning = new InboxController({
+    client,
+    recovery: {
+      read: () => backing.read(),
+      write: (guards) => {
+        writes += 1;
+        if (writes > 1) throw new Error('storage unavailable');
+        backing.write(guards);
+      },
+    },
+    now: () => NOW,
+  });
+  await warning.load();
+  const result = await warning.submit({
+    operationId: OP.duplicate,
+    itemId: 'approval-1',
+    expectedRevision: 3,
+    action: 'approve',
+    values: {},
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.warning, 'inbox_recovery_unavailable');
+  assert.equal(warning.getState().errorCode, 'inbox_recovery_unavailable');
+  assert.equal(warning.getState().items[0]?.status, 'resolved');
+  await warning.refresh();
+  assert.equal(warning.getState().items[0]?.status, 'outcome_unknown');
+  await warning.dispose();
+});

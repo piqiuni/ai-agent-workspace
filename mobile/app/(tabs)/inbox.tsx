@@ -79,7 +79,11 @@ export default function InboxScreen() {
       values: action === 'respond' ? drafts[item.id] ?? {} : {},
     });
     if (result.ok) {
-      setMessage(null);
+      setMessage(
+        result.warning
+          ? { text: copy.inbox.recoveryUnavailable, tone: 'danger' }
+          : null,
+      );
       setDrafts((current) => {
         const next = { ...current };
         delete next[item.id];
@@ -87,7 +91,9 @@ export default function InboxScreen() {
       });
       return;
     }
-    if (result.reason === 'offline') {
+    if (result.warning) {
+      setMessage({ text: copy.inbox.recoveryUnavailable, tone: 'danger' });
+    } else if (result.reason === 'offline') {
       setMessage({ text: copy.inbox.offline, tone: 'warning' });
     } else if (result.reason === 'expired') {
       setMessage({ text: copy.inbox.expired, tone: 'warning' });
@@ -99,6 +105,18 @@ export default function InboxScreen() {
       setMessage({ text: copy.inbox.confirmationUnavailable, tone: 'warning' });
     } else if (result.reason === 'recovery_unavailable') {
       setMessage({ text: copy.inbox.recoveryUnavailable, tone: 'danger' });
+    } else if (result.reason === 'snapshot_invalid') {
+      setMessage({ text: copy.inbox.snapshotInvalid, tone: 'warning' });
+    } else if (result.reason === 'item_not_open') {
+      setMessage({ text: copy.inbox.itemChanged, tone: 'warning' });
+    } else if (result.reason === 'action_not_allowed') {
+      setMessage({ text: copy.inbox.actionNotAllowed, tone: 'warning' });
+    } else if (result.reason === 'item_missing') {
+      setMessage({ text: copy.inbox.itemMissing, tone: 'warning' });
+    } else if (result.reason === 'form_invalid') {
+      setMessage({ text: copy.inbox.formInvalid, tone: 'warning' });
+    } else if (result.reason === 'operation_conflict') {
+      setMessage({ text: copy.inbox.operationConflict, tone: 'danger' });
     } else {
       setMessage({ text: copy.inbox.actionFailed, tone: 'danger' });
     }
@@ -174,6 +192,12 @@ export default function InboxScreen() {
             ) : null}
             {message ? (
               <InlineNotice text={message.text} tone={message.tone} style={styles.inlineNotice} />
+            ) : state.errorCode === 'inbox_recovery_unavailable' ? (
+              <InlineNotice
+                text={copy.inbox.recoveryUnavailable}
+                tone="danger"
+                style={styles.inlineNotice}
+              />
             ) : state.errorCode === 'outcome_unknown' ? (
               <InlineNotice
                 text={copy.inbox.outcomeUnknown}

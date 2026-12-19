@@ -30,6 +30,8 @@ interface InFlightIntent {
   readonly itemId: string;
 }
 
+type SnapshotReadResult = 'ready' | 'offline' | 'invalid' | 'stale';
+
 const GUARD_STATUSES = new Set(['resolved', 'expired', 'outcome_unknown']);
 
 function stableValue(value: unknown): string {
@@ -127,6 +129,7 @@ export class InboxController {
   private readonly client: InboxGatewayClient;
   private readonly confirmation: InboxConfirmationProvider | null;
   private readonly recovery: InboxRecoveryStore;
+  private readonly recoveryFailed: boolean;
   private readonly now: () => number;
   private readonly listeners = new Set<(state: InboxState) => void>();
   private readonly operations = new Map<string, OperationRecord>();
@@ -145,13 +148,25 @@ export class InboxController {
       throw new TypeError('invalid_inbox_client');
     }
     const recovery = options.recovery ?? new MemoryInboxRecoveryStore();
-    const saved = validRecoveredGuards(recovery.read());
-    if (!saved) throw new TypeError('invalid_inbox_recovery');
+    let saved: readonly InboxItemGuard[] | null = null;
+    try {
+      saved = validRecoveredGuards(recovery.read());
+    } catch {
+      saved = null;
+    }
     this.client = options.client;
     this.confirmation = options.confirmation ?? null;
     this.recovery = recovery;
+    this.recoveryFailed = saved === null;
     this.now = options.now ?? Date.now;
-    for (const guard of saved) this.guards.set(guard.itemId, guard);
+    if (saved) {
+      for (const guard of saved) this.guards.set(guard.itemId, guard);
+    } else {
+      this.state = Object.freeze({
+        ...EMPTY_INBOX_STATE,
+        errorCode: 'inbox_recovery_unavailable',
+      });
+    }
   }
 
   getState(): InboxState {
@@ -191,6 +206,7 @@ export class InboxController {
     const fingerprint = operationFingerprint(input);
     const previous = this.operations.get(input.operationId);
     if (previous) return this.previousResult(previous, fingerprint, input.itemId);
+    if (this.recoveryFailed) return this.result(false, input.itemId, 'recovery_unavailable');
     if (this.state.phase !== 'ready') return this.result(false, input.itemId, 'offline');
     if (this.inFlight || this.state.actingItemId) {
       return this.result(false, input.itemId, 'item_not_open');
@@ -244,7 +260,11 @@ export class InboxController {
           return this.result(false, item.id, 'confirmation_denied');
         }
         const refreshed = await this.fetchSnapshot();
-        if (!refreshed || this.state.phase !== 'ready') {
+        if (refreshed === 'invalid') {
+          this.endIntent(true);
+          return this.result(false, item.id, 'snapshot_invalid');
+        }
+        if (refreshed !== 'ready' || this.state.phase !== 'ready') {
           this.endIntent(true);
           return this.result(false, item.id, 'offline');
         }
@@ -322,7 +342,12 @@ export class InboxController {
           { ...current, revision: receipt.revision, status: 'resolved' },
           errorCode,
         );
-        return this.result(true, item.id);
+        return this.result(
+          true,
+          item.id,
+          undefined,
+          errorCode ? 'inbox_recovery_unavailable' : undefined,
+        );
       }
       if (receipt.status === 'expired') {
         operation.outcome = 'expired';
@@ -338,7 +363,12 @@ export class InboxController {
           { ...current, revision: receipt.revision, status: 'expired' },
           errorCode ?? 'item_expired',
         );
-        return this.result(false, item.id, 'expired');
+        return this.result(
+          false,
+          item.id,
+          'expired',
+          errorCode ? 'inbox_recovery_unavailable' : undefined,
+        );
       }
 
       operation.outcome = 'rejected';
@@ -348,7 +378,7 @@ export class InboxController {
         // Keeping the pre-dispatch guard is the safe outcome if persistence failed.
       }
       const refreshed = await this.fetchSnapshot();
-      this.endIntent(!refreshed);
+      this.endIntent(refreshed !== 'ready');
       if (!this.isDisposed()) {
         this.setState({ ...this.state, actingItemId: null, errorCode: 'gateway_rejected' });
       }
@@ -370,17 +400,17 @@ export class InboxController {
     this.listeners.clear();
   }
 
-  private async fetchSnapshot(): Promise<boolean> {
-    if (this.isDisposed()) return false;
+  private async fetchSnapshot(): Promise<SnapshotReadResult> {
+    if (this.isDisposed()) return 'stale';
     const generation = ++this.generation;
     this.setState({
       ...this.state,
       phase: this.state.items.length ? this.state.phase : 'loading',
-      errorCode: null,
+      errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : null,
     });
     try {
       const items = validateInboxItems(await this.client.list({ now: this.now() }));
-      if (generation !== this.generation || this.isDisposed()) return false;
+      if (generation !== this.generation || this.isDisposed()) return 'stale';
       if (!items) {
         this.setState({
           ...this.state,
@@ -388,26 +418,26 @@ export class InboxController {
           actingItemId: this.inFlight?.itemId ?? this.state.actingItemId,
           errorCode: 'inbox_invalid',
         });
-        return false;
+        return 'invalid';
       }
       this.setState({
         ...this.state,
         phase: 'ready',
         items: this.applyGuards(items),
         actingItemId: this.inFlight?.itemId ?? null,
-        errorCode: null,
+        errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : null,
         revision: this.state.revision + 1,
       });
-      return true;
+      return 'ready';
     } catch {
-      if (generation !== this.generation || this.isDisposed()) return false;
+      if (generation !== this.generation || this.isDisposed()) return 'stale';
       this.setState({
         ...this.state,
         phase: this.state.items.length ? 'offline' : 'error',
         actingItemId: this.inFlight?.itemId ?? this.state.actingItemId,
-        errorCode: 'inbox_unavailable',
+        errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : 'inbox_unavailable',
       });
-      return false;
+      return 'offline';
     }
   }
 
@@ -505,12 +535,15 @@ export class InboxController {
   }
 
   private replaceGuardOrReport(guard: InboxItemGuard): string | null {
-    try {
-      this.replaceGuard(guard);
-      return null;
-    } catch {
-      return 'inbox_recovery_unavailable';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        this.replaceGuard(guard);
+        return null;
+      } catch {
+        // Retry once; an unresolved failure is surfaced with the authoritative receipt.
+      }
     }
+    return 'inbox_recovery_unavailable';
   }
 
   private removeGuard(itemId: string): void {
@@ -521,6 +554,7 @@ export class InboxController {
   }
 
   private commitGuards(next: ReadonlyMap<string, InboxItemGuard>): void {
+    if (this.recoveryFailed) throw new Error('inbox_recovery_unavailable');
     this.recovery.write([...next.values()]);
     this.guards = new Map(next);
   }
@@ -545,6 +579,7 @@ export class InboxController {
   }
 
   private beginIntent(item: MobileInboxItem, operationId: string, fingerprint: string): void {
+    this.generation += 1;
     this.inFlight = { operationId, fingerprint, itemId: item.id };
     this.markActing(item);
   }
@@ -628,8 +663,14 @@ export class InboxController {
     ok: boolean,
     itemId: string,
     reason?: InboxActionResult['reason'],
+    warning?: InboxActionResult['warning'],
   ): InboxActionResult {
-    return Object.freeze({ ok, itemId, ...(reason ? { reason } : {}) });
+    return Object.freeze({
+      ok,
+      itemId,
+      ...(reason ? { reason } : {}),
+      ...(warning ? { warning } : {}),
+    });
   }
 
   private setState(next: InboxState): void {

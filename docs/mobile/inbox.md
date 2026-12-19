@@ -26,6 +26,10 @@ from local UI state.
   Refreshing cannot reopen the item; only an authoritative terminal snapshot can
   clear that guard. The Expo fixture uses an in-memory store, while a production
   client must inject encrypted durable storage scoped by Gateway and user.
+- Terminal guard persistence is retried once. If it still fails, the accepted
+  Gateway receipt is shown with an explicit local recovery warning and the older
+  conservative guard remains fail closed. Unreadable or corrupt recovery storage
+  opens the Inbox read-only instead of crashing the screen.
 - A rejected receipt triggers an authoritative reload before actions are exposed
   again, so stale permission and form projections are not reused.
 - Offline items are read-only. Dispatch failures and malformed receipts enter
