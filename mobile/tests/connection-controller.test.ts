@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { NativeSecurityError } from '../src/security/contracts';
+import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
+import {
+  initialConnectionState,
+  reduceConnectionState,
+} from '../src/features/connect/connectionState';
+import { ProtocolAdapterError } from '../src/transport/e2eeContracts';
+import { RelayTransportError } from '../src/transport/relay/relayTransport';
+import {
+  FakeClock,
+  FakeE2eeFactory,
+  FakeNativeSecurityAdapter,
+  FakeProtocolFactory,
+  FakeRelayDialer,
+  FakeScheduler,
+  NOW,
+  approvedRecord,
+  controllerFor,
+  validBootstrap,
+} from './connect-test-helpers';
+
+async function settle(): Promise<void> {
+  for (let index = 0; index < 8; index += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+async function readyStack() {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const store = new InMemoryConnectionMetadataStore();
+  const record = await approvedRecord(security, store, clock.now);
+  const relay = new FakeRelayDialer();
+  const e2ee = new FakeE2eeFactory();
+  const protocol = new FakeProtocolFactory();
+  const scheduler = new FakeScheduler(clock);
+  const controller = controllerFor(
+    record,
+    security,
+    relay,
+    e2ee,
+    protocol,
+    scheduler,
+    clock,
+    store,
+  );
+  return { clock, security, store, record, relay, e2ee, protocol, scheduler, controller };
+}
+
+test('controller connects Relay -> Noise -> mobile protocol and exposes grants/capabilities', async () => {
+  const stack = await readyStack();
+  assert.equal(stack.controller.getState().phase, 'offline');
+  const state = await stack.controller.connect();
+  assert.equal(state.phase, 'ready');
+  assert.equal(state.authenticated, true);
+  assert.equal(state.deviceStatus, 'active');
+  assert.equal(state.gatewayVersion, '0.1.73');
+  assert.equal(state.protocolVersion, 1);
+  assert.equal(state.capabilities[0]?.id, 'core.sessions');
+  assert.ok(state.grants.every((grant) => grant.constraints?.readOnly === true));
+  assert.equal(stack.relay.dialCalls, 1);
+  assert.equal(stack.e2ee.starts, 1);
+  assert.equal(stack.protocol.creates, 1);
+  assert.ok(stack.relay.credentialsAtDial[0]?.some((byte) => byte !== 0));
+  assert.deepEqual(
+    stack.controller.getState().diagnostics.map((entry) => entry.code),
+    [
+      'gateway_selected',
+      'connect_started',
+      'gateway_verified',
+      'relay_joined',
+      'e2ee_established',
+      'protocol_ready',
+    ],
+  );
+  assert.equal(
+    JSON.stringify(await stack.store.list()).includes('BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'),
+    false,
+  );
+  await stack.controller.dispose();
+});
+
+test('wrong Windows fingerprint blocks before any Relay connection', async () => {
+  const stack = await readyStack();
+  stack.security.verifyFailure = new NativeSecurityError('gateway_verification_failed');
+  const state = await stack.controller.connect();
+  assert.equal(state.phase, 'auth-rejected');
+  assert.equal(state.failure?.code, 'gateway_fingerprint_mismatch');
+  assert.equal(stack.relay.dialCalls, 0);
+  assert.equal(stack.e2ee.starts, 0);
+  await stack.controller.dispose();
+});
+
+test('Relay rejection and incompatible protocol are terminal without insecure fallback', async () => {
+  const rejected = await readyStack();
+  rejected.relay.failuresRemaining = 1;
+  rejected.relay.failure = new RelayTransportError('join_rejected');
+  const rejectedState = await rejected.controller.connect();
+  assert.equal(rejectedState.phase, 'auth-rejected');
+  assert.equal(rejectedState.failure?.code, 'relay_join_rejected');
+  assert.equal(rejected.e2ee.starts, 0);
+
+  const incompatible = await readyStack();
+  incompatible.protocol.error = new ProtocolAdapterError('protocol_incompatible');
+  const incompatibleState = await incompatible.controller.connect();
+  assert.equal(incompatibleState.phase, 'incompatible');
+  assert.equal(incompatibleState.failure?.code, 'protocol_incompatible');
+  await rejected.controller.dispose();
+  await incompatible.controller.dispose();
+});
+
+test('transport loss after ready reconnects through a fresh handshake and preserves no write queue', async () => {
+  const stack = await readyStack();
+  await stack.controller.connect();
+  stack.relay.channels[0]?.serverClose({ code: 4005, reason: 'counterpart_offline' });
+  await settle();
+  assert.equal(stack.controller.getState().phase, 'reconnecting');
+  assert.equal(stack.controller.getState().nextReconnectAt, NOW + 700);
+  assert.equal(stack.relay.dialCalls, 1);
+  assert.equal(stack.scheduler.runNext(), true);
+  await settle();
+  assert.equal(stack.controller.getState().phase, 'ready');
+  assert.equal(stack.relay.dialCalls, 2);
+  assert.equal(stack.e2ee.starts, 2);
+  assert.equal(stack.protocol.creates, 2);
+  assert.equal(stack.controller.getState().nextReconnectAt, undefined);
+  await stack.controller.dispose();
+});
+
+test('bounded reconnect stops offline after the configured attempts', async () => {
+  const stack = await readyStack();
+  stack.relay.failuresRemaining = 20;
+  stack.relay.failure = new RelayTransportError('counterpart_offline');
+  let state = await stack.controller.connect();
+  assert.equal(state.phase, 'reconnecting');
+  assert.equal(state.reconnectAttempt, 1);
+  for (const expectedAttempt of [2, 3]) {
+    assert.equal(stack.scheduler.runNext(), true);
+    await settle();
+    state = stack.controller.getState();
+    if (expectedAttempt === 2) {
+      assert.equal(state.phase, 'reconnecting');
+      assert.equal(state.reconnectAttempt, 2);
+    }
+  }
+  assert.equal(state.phase, 'offline');
+  assert.equal(state.failure?.code, 'relay_counterpart_offline');
+  assert.equal(state.failure?.retryable, false);
+  assert.equal(stack.relay.dialCalls, 3);
+  assert.equal(stack.scheduler.runNext(), false);
+  await stack.controller.dispose();
+});
+
+test('manual disconnect cancels a pending reconnect and suspension never auto-connects', async () => {
+  const stack = await readyStack();
+  await stack.controller.connect();
+  await stack.controller.disconnect();
+  assert.equal(stack.controller.getState().phase, 'offline');
+  assert.equal(stack.controller.getState().authenticated, false);
+  await stack.controller.connect();
+  await stack.controller.suspend();
+  assert.equal(stack.controller.getState().phase, 'suspended');
+  assert.equal(stack.scheduler.pending.some((entry) => !entry.cancelled), false);
+  await stack.controller.dispose();
+});
+
+test('revocation is terminal in the pure state machine', () => {
+  const bootstrap = validBootstrap();
+  let state = reduceConnectionState(initialConnectionState, {
+    type: 'gateway_selected',
+    gateway: bootstrap.gateway,
+    grants: [],
+    route: { kind: 'relay', origin: 'wss://relay.example.com', routeId: 'route_0123456789abcd' },
+    at: NOW,
+  });
+  state = reduceConnectionState(state, { type: 'revoked', at: NOW + 1 });
+  assert.equal(state.phase, 'revoked');
+  assert.equal(state.deviceStatus, 'revoked');
+  const afterRetry = reduceConnectionState(state, {
+    type: 'connect_started',
+    route: { kind: 'relay', origin: 'wss://relay.example.com', routeId: 'route_0123456789abcd' },
+    attempt: 1,
+    at: NOW + 2,
+  });
+  assert.equal(afterRetry, state);
+});

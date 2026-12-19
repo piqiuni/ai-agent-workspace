@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { NativeSecurityError } from '../src/security/contracts';
+import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
+import {
+  PairingCoordinator,
+  PairingFlowError,
+} from '../src/features/connect/pairingCoordinator';
+import { publicPairingView } from '../src/features/connect/types';
+import {
+  FakeClock,
+  FakeNativeSecurityAdapter,
+  NOW,
+  REQUEST_ID,
+  validBootstrapJson,
+} from './connect-test-helpers';
+
+async function assertFlowError(
+  action: Promise<unknown>,
+  code: string,
+): Promise<void> {
+  await assert.rejects(
+    action,
+    (error: unknown) => error instanceof PairingFlowError && error.code === code,
+  );
+}
+
+test('pairing start verifies Windows identity before native enrollment', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const store = new InMemoryConnectionMetadataStore();
+  const coordinator = new PairingCoordinator({
+    security,
+    store,
+    platform: 'android',
+    now: clock.now,
+  });
+  const session = await coordinator.start(validBootstrapJson(NOW));
+  assert.equal(security.verifyCalls, 1);
+  assert.equal(security.enrollmentCalls, 1);
+  const view = publicPairingView(session);
+  assert.equal(view.gatewayName, 'Studio PC');
+  assert.equal(view.requestId, REQUEST_ID);
+  assert.equal('pairingCode' in view, false);
+  assert.equal(JSON.stringify(view).includes(session.bootstrap.pairingCode), false);
+});
+
+test('wrong gateway fingerprint blocks before identity enrollment', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  security.verifyFailure = new NativeSecurityError('gateway_verification_failed');
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    now: clock.now,
+  });
+  await assertFlowError(
+    coordinator.start(validBootstrapJson(NOW)),
+    'gateway_fingerprint_mismatch',
+  );
+  assert.equal(security.enrollmentCalls, 0);
+  assert.equal(security.identityCalls, 0);
+});
+
+test('approved pairing stores safe metadata without pairing code or JOIN secret', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const store = new InMemoryConnectionMetadataStore();
+  const coordinator = new PairingCoordinator({
+    security,
+    store,
+    platform: 'android',
+    now: clock.now,
+  });
+  const session = await coordinator.start(validBootstrapJson(NOW));
+  security.probeResult = {
+    requestId: REQUEST_ID,
+    status: 'pending_owner_confirmation',
+  };
+  assert.equal((await coordinator.probe(session)).status, 'pending');
+
+  security.probeResult = {
+    requestId: REQUEST_ID,
+    status: 'approved',
+    approvedGrants: session.requestedGrants,
+    approvedRoutes: session.bootstrap.routes,
+    grantRevision: 1,
+    capabilitySetDigest: 'd'.repeat(64),
+    decidedAt: NOW + 100,
+  };
+  const outcome = await coordinator.probe(session);
+  assert.equal(outcome.status, 'approved');
+  const stored = await store.list();
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0]?.recordId, outcome.record.recordId);
+  assert.equal(JSON.stringify(stored).includes(session.bootstrap.pairingCode), false);
+  assert.equal('keyHandle' in stored[0]!, false);
+});
+
+test('approval cannot broaden constraints or remove the sole Relay route', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const store = new InMemoryConnectionMetadataStore();
+  const coordinator = new PairingCoordinator({
+    security,
+    store,
+    platform: 'android',
+    now: clock.now,
+  });
+  const session = await coordinator.start(validBootstrapJson(NOW));
+  security.probeResult = {
+    requestId: REQUEST_ID,
+    status: 'approved',
+    approvedGrants: session.requestedGrants.map(
+      (grant) => ({ capability: grant.capability, resource: grant.resource }),
+    ),
+    approvedRoutes: session.bootstrap.routes,
+    grantRevision: 1,
+    capabilitySetDigest: 'd'.repeat(64),
+  };
+  await assertFlowError(coordinator.probe(session), 'pairing_invalid_response');
+  assert.equal((await store.list()).length, 0);
+
+  security.probeResult = {
+    requestId: REQUEST_ID,
+    status: 'approved',
+    approvedGrants: session.requestedGrants,
+    approvedRoutes: [],
+    grantRevision: 1,
+    capabilitySetDigest: 'd'.repeat(64),
+  };
+  await assertFlowError(coordinator.probe(session), 'relay_route_unavailable');
+  assert.equal((await store.list()).length, 0);
+});
+
+test('denied and expired approval states never create a connection record', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const store = new InMemoryConnectionMetadataStore();
+  const coordinator = new PairingCoordinator({
+    security,
+    store,
+    platform: 'android',
+    now: clock.now,
+  });
+  const session = await coordinator.start(validBootstrapJson(NOW));
+  security.probeResult = { requestId: REQUEST_ID, status: 'denied' };
+  await assertFlowError(coordinator.probe(session), 'pairing_denied');
+  security.probeResult = { requestId: REQUEST_ID, status: 'expired' };
+  await assertFlowError(coordinator.probe(session), 'pairing_expired');
+  assert.equal((await store.list()).length, 0);
+});

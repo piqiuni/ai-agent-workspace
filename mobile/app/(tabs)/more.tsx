@@ -1,21 +1,23 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Pressable } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
   BarChart3,
   BookOpenText,
   Braces,
-  CircleCheck,
   Palette,
   Server,
   SlidersHorizontal,
 } from 'lucide-react-native';
 import { ScreenContainer, ScreenHeader, SectionHeader } from '../../src/components/common';
 import { scenarioDescriptors } from '../../src/domain/scenarios';
+import { ConnectionSummaryCard } from '../../src/features/connect/ConnectionSummaryCard';
 import type { ThemePreference } from '../../src/domain/types';
 import { useAppShell } from '../../src/state/AppShellContext';
 import { layout, radius, spacing, touchTarget, typeScale } from '../../src/theme/tokens';
 
 export default function MoreScreen() {
+  const router = useRouter();
   const {
     palette,
     copy,
@@ -53,18 +55,8 @@ export default function MoreScreen() {
         />
 
         <SectionHeader title={copy.more.connection} />
-        <View style={[styles.infoList, { borderColor: palette.border, backgroundColor: palette.surface }]}>
-          <InfoRow
-            icon={Server}
-            title="Studio PC"
-            detail="Relay · encrypted · Sovrel 0.1.73"
-          />
-          <InfoRow
-            icon={CircleCheck}
-            title="Device authorization"
-            detail={copy.more.pendingShell}
-            last
-          />
+        <View style={styles.connectionCard}>
+          <ConnectionSummaryCard onPress={() => router.push('/connect')} />
         </View>
 
         <SectionHeader title={copy.more.subtitle} />
@@ -197,6 +189,9 @@ const styles = StyleSheet.create({
     borderWidth: layout.hairline,
     borderRadius: radius.card,
     overflow: 'hidden',
+  },
+  connectionCard: {
+    marginHorizontal: spacing.lg,
   },
   infoRow: {
     minHeight: 63,
