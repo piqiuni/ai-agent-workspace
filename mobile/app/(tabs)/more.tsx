@@ -3,6 +3,7 @@ import { Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   BarChart3,
+  Bot,
   BookOpenText,
   Braces,
   Palette,
@@ -57,6 +58,32 @@ export default function MoreScreen() {
         <SectionHeader title={copy.more.connection} />
         <View style={styles.connectionCard}>
           <ConnectionSummaryCard onPress={() => router.push('/connect')} />
+        </View>
+
+        <SectionHeader title={copy.models.title} />
+        <View style={[styles.infoList, { borderColor: palette.border, backgroundColor: palette.surface }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${copy.models.title}. ${copy.models.subtitle}`}
+            onPress={() => router.push('/assistant')}
+            style={({ pressed }) => [
+              styles.infoRow,
+              { backgroundColor: pressed ? palette.surfacePressed : 'transparent' },
+            ]}
+            testID="open-direct-assistant"
+          >
+            <View style={[styles.infoIcon, { backgroundColor: palette.accentSoft }]}>
+              <Bot color={palette.accentText} size={18} strokeWidth={1.9} />
+            </View>
+            <View style={styles.infoCopy}>
+              <Text style={[styles.infoTitle, { color: palette.text }]} maxFontSizeMultiplier={1.7}>
+                {copy.models.title}
+              </Text>
+              <Text style={[styles.infoDetail, { color: palette.muted }]} maxFontSizeMultiplier={1.8}>
+                {copy.models.subtitle}
+              </Text>
+            </View>
+          </Pressable>
         </View>
 
         <SectionHeader title={copy.more.subtitle} />
