@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import './registerCatalogs';
@@ -11,12 +11,14 @@ import type {
   ImageStudioResponseFormat,
   ImageStudioSettingsPublic,
 } from '../../lib/api';
+import type { ImageStudioTemplate } from './imageStudioTemplates';
 
 export interface ImageStudioComposerDraft {
   provider: ImageStudioProviderId;
   model: string;
   prompt: string;
   negativePrompt: string;
+  category: string;
   size: string;
   aspectRatio: string;
   quality: ImageStudioQuality;
@@ -54,6 +56,7 @@ export const DEFAULT_COMPOSER_DRAFT: ImageStudioComposerDraft = {
   model: 'gpt-image-1',
   prompt: '',
   negativePrompt: '',
+  category: '',
   size: '1024x1024',
   aspectRatio: '1:1',
   quality: 'auto',
@@ -76,6 +79,7 @@ export function draftFromSettings(
     model: providerCfg?.model || settings.defaults.model || 'gpt-image-1',
     prompt: '',
     negativePrompt: '',
+    category: '',
     size: settings.defaults.size || '1024x1024',
     aspectRatio: settings.defaults.aspectRatio || '1:1',
     quality: settings.defaults.quality || 'auto',
@@ -97,6 +101,7 @@ export function draftFromHistoryItem(item: ImageStudioItemPublic): ImageStudioCo
     model: item.model,
     prompt: item.prompt,
     negativePrompt: item.negativePrompt ?? '',
+    category: item.params.category ?? '',
     size: item.params.size || '1024x1024',
     aspectRatio: item.params.aspectRatio || '1:1',
     quality: item.params.quality || 'auto',
@@ -176,6 +181,7 @@ export function buildGeneratePayload(
       model: draft.model.trim() || undefined,
       prompt,
       negativePrompt: draft.negativePrompt.trim() || undefined,
+      category: draft.category.trim() || undefined,
       size: draft.size.trim() || undefined,
       aspectRatio: draft.aspectRatio.trim() || undefined,
       quality: draft.quality,
@@ -195,8 +201,12 @@ export interface ImageStudioComposerProps {
   settings: ImageStudioSettingsPublic | null;
   generating: boolean;
   error: string;
+  template?: ImageStudioTemplate | null;
   onChange: (next: ImageStudioComposerDraft) => void;
   onGenerate: () => void;
+  onRetryGenerate?: () => void;
+  onClearTemplate?: () => void;
+  onOpenSettings?: () => void;
 }
 
 function isLoopbackBaseUrl(raw?: string): boolean {
@@ -214,8 +224,12 @@ export function ImageStudioComposer({
   settings,
   generating,
   error,
+  template = null,
   onChange,
   onGenerate,
+  onRetryGenerate,
+  onClearTemplate,
+  onOpenSettings,
 }: ImageStudioComposerProps) {
   const { t } = useT();
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
@@ -245,7 +259,45 @@ export function ImageStudioComposer({
 
   return (
     <form className="image-studio-composer" onSubmit={handleSubmit}>
-      <h3 className="image-studio-panel-title">{t('imageStudio.composer.heading')}</h3>
+      <div className="image-studio-composer-head">
+        <div>
+          <h3 className="image-studio-panel-title">{t('imageStudio.composer.heading')}</h3>
+          <p className="image-studio-panel-subtitle">
+            {t('imageStudio.composer.headingHint')}
+          </p>
+        </div>
+        <span className="image-studio-provider-pill">
+          {settings?.providers[draft.provider]?.model || draft.model}
+        </span>
+      </div>
+
+      {template ? (
+        <section
+          className="image-studio-template-detail"
+          data-image-studio-template-detail={template.id}
+          aria-label={t(template.titleKey)}
+        >
+          <div className="image-studio-template-detail-head">
+            <LayoutTemplate size={14} aria-hidden="true" />
+            <div>
+              <strong>{t(template.titleKey)}</strong>
+              <span>{t(template.descriptionKey)}</span>
+            </div>
+            {onClearTemplate ? (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={t('imageStudio.templates.clear')}
+                title={t('imageStudio.templates.clear')}
+                onClick={onClearTemplate}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+          <p>{t(template.promptKey)}</p>
+        </section>
+      ) : null}
 
       <div className="image-studio-row">
         <label className="image-studio-field">
@@ -255,10 +307,12 @@ export function ImageStudioComposer({
             onChange={(e) => handleProviderChange(e.target.value as ImageStudioProviderId)}
           >
             <option value="openai-compatible">
-              {t('imageStudio.provider.openaiCompatible')}
+              {t('imageStudio.provider.openaiCompatibleShort')}
             </option>
-            <option value="gemini-imagen">{t('imageStudio.provider.geminiImagen')}</option>
-            <option value="gemini-generate">{t('imageStudio.provider.geminiGenerate')}</option>
+            <option value="gemini-imagen">{t('imageStudio.provider.geminiImagenShort')}</option>
+            <option value="gemini-generate">
+              {t('imageStudio.provider.geminiGenerateShort')}
+            </option>
           </select>
         </label>
 
@@ -275,13 +329,23 @@ export function ImageStudioComposer({
 
       {needsKeyWarning ? (
         <div className="image-studio-hint" role="note">
-          {t('imageStudio.composer.keyMissingHint')}
+          <span>{t('imageStudio.composer.keyMissingHint')}</span>
+          {onOpenSettings ? (
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={onOpenSettings}
+            >
+              {t('imageStudio.settings.open')}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
       <label className="image-studio-field">
         <span>{t('imageStudio.composer.prompt')}</span>
         <textarea
+          data-image-studio-prompt="true"
           rows={5}
           value={draft.prompt}
           placeholder={t('imageStudio.composer.promptPlaceholder')}
@@ -485,8 +549,25 @@ export function ImageStudioComposer({
       ) : null}
 
       {error ? (
-        <div className="image-studio-error" role="alert">
-          {error}
+        <div className="image-studio-error image-studio-error--action" role="alert">
+          <span>{error}</span>
+          {onRetryGenerate && !generating ? (
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={onRetryGenerate}
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              <span>{t('imageStudio.composer.retry')}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {generating ? (
+        <div className="image-studio-generating" role="status" aria-live="polite">
+          <Spinner size={14} />
+          <span>{t('imageStudio.composer.generatingHint')}</span>
         </div>
       ) : null}
 
@@ -494,6 +575,7 @@ export function ImageStudioComposer({
         type="submit"
         className="button button--accent image-studio-submit"
         disabled={generating}
+        aria-busy={generating}
         data-image-studio-generate="true"
       >
         {generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />}

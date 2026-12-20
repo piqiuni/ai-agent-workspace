@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   deleteImageStudioItemRow,
+  getImageStudioCategoryCounts,
   getImageStudioItemRow,
   getImageStudioSettingsRow,
   insertImageStudioItem,
@@ -18,8 +19,11 @@ import {
   redactSecret,
 } from "./crypto.js";
 import { invokeImageProvider, isLoopbackHostname } from "./providers.js";
+import { readImageDimensions, readImageDimensionsFromFile } from "./imageMetadata.js";
+import { buildStoredZip } from "./zip.js";
 import {
   IMAGE_STUDIO_ALLOWED_EXTRA_KEYS,
+  IMAGE_STUDIO_MAX_CATEGORY_CHARS,
   IMAGE_STUDIO_DEFAULT_BASE_URLS,
   IMAGE_STUDIO_DEFAULT_MODELS,
   IMAGE_STUDIO_DEFAULT_PARAMS,
@@ -53,6 +57,9 @@ const VALID_QUALITIES = new Set<ImageStudioQuality>([
   "medium",
   "high",
 ]);
+
+const IMAGE_STUDIO_ARCHIVE_MAX_ITEMS = 24;
+const IMAGE_STUDIO_ARCHIVE_MAX_BYTES = 200 * 1024 * 1024;
 
 function safeUserSegment(userId: string): string {
   const cleaned = userId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
@@ -123,6 +130,12 @@ function sanitizeStyle(raw: unknown, fallback: string): string {
   if (raw === undefined) return fallback;
   if (typeof raw !== "string") return fallback;
   return cleanSingleLine(raw, 64, "style", fallback);
+}
+
+function sanitizeCategory(raw: unknown, fallback: string): string {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string") return fallback;
+  return cleanSingleLine(raw, IMAGE_STUDIO_MAX_CATEGORY_CHARS, "category", fallback);
 }
 
 function sanitizeResponseFormat(
@@ -263,8 +276,9 @@ function toPublicSettings(stored: ImageStudioSettingsStored): ImageStudioSetting
   };
 }
 
-function toPublicItem(row: ImageStudioItemRow): ImageStudioItemPublic {
+function toPublicItem(row: ImageStudioItemRow, dataDir = env.dataDir): ImageStudioItemPublic {
   let params: ImageStudioItemPublic["params"] = {
+    category: row.category,
     size: IMAGE_STUDIO_DEFAULT_PARAMS.size,
     aspectRatio: IMAGE_STUDIO_DEFAULT_PARAMS.aspectRatio,
     quality: IMAGE_STUDIO_DEFAULT_PARAMS.quality,
@@ -282,6 +296,21 @@ function toPublicItem(row: ImageStudioItemRow): ImageStudioItemPublic {
   } catch {
     /* keep defaults */
   }
+  params.category = row.category || params.category || "";
+
+  let dimensions =
+    row.width && row.height ? { width: row.width, height: row.height } : null;
+  if (!dimensions) {
+    try {
+      const root = path.resolve(dataDir, "image-studio");
+      const candidate = path.resolve(root, row.relPath);
+      const checked = assertPathWithinDir(path.join(root, safeUserSegment(row.userId)), candidate);
+      if (fs.existsSync(checked)) dimensions = readImageDimensionsFromFile(checked);
+    } catch {
+      /* metadata is optional for legacy rows */
+    }
+  }
+
   const encodedId = encodeURIComponent(row.id);
   return {
     id: row.id,
@@ -295,6 +324,8 @@ function toPublicItem(row: ImageStudioItemRow): ImageStudioItemPublic {
     filename: path.basename(row.relPath),
     mime: row.mime,
     bytes: row.bytes,
+    width: dimensions?.width ?? null,
+    height: dimensions?.height ?? null,
     url: `/api/image-studio/items/${encodedId}/file`,
     downloadUrl: `/api/image-studio/items/${encodedId}/file?download=1`,
     createdAt: row.createdAt,
@@ -469,6 +500,7 @@ export function normalizeGenerateParams(
     model,
     prompt,
     negativePrompt,
+    category: sanitizeCategory(obj.category, ""),
     size: sanitizeSize(obj.size, stored.defaults.size),
     aspectRatio: sanitizeAspectRatio(obj.aspectRatio, stored.defaults.aspectRatio),
     quality: sanitizeQuality(obj.quality, stored.defaults.quality),
@@ -519,6 +551,7 @@ export async function generateStudioImages(
   const batchId = crypto.randomUUID();
   const dir = userImagesDir(userId, deps.dataDir);
   const paramsJson = JSON.stringify({
+    category: params.category,
     size: params.size,
     aspectRatio: params.aspectRatio,
     quality: params.quality,
@@ -540,6 +573,7 @@ export async function generateStudioImages(
     const tmpPath = `${targetPath}.tmp`;
     fs.writeFileSync(tmpPath, img.data, { mode: 0o600 });
     fs.renameSync(tmpPath, targetPath);
+    const dimensions = readImageDimensions(img.data);
 
     const row: ImageStudioItemRow = {
       id,
@@ -549,15 +583,18 @@ export async function generateStudioImages(
       model: params.model,
       prompt: params.prompt,
       negativePrompt: params.negativePrompt,
+      category: params.category,
       revisedPrompt: img.revisedPrompt,
       paramsJson,
       relPath: path.join(safeUserSegment(userId), filename),
       mime: img.mime,
       bytes: img.data.byteLength,
+      width: dimensions?.width ?? null,
+      height: dimensions?.height ?? null,
       createdAt: baseTime + index,
     };
     insertImageStudioItem(row);
-    created.push(toPublicItem(row));
+    created.push(toPublicItem(row, deps.dataDir));
   });
 
   return { batchId, items: created };
@@ -565,17 +602,22 @@ export async function generateStudioImages(
 
 export function listImageStudioItems(
   userId: string,
-  options: { limit?: number; offset?: number; search?: string } = {},
+  options: { limit?: number; offset?: number; search?: string; category?: string } = {},
 ): ImageStudioListResponse {
   const limit = Math.min(100, Math.max(1, Math.trunc(Number(options.limit) || 24)));
   const offset = Math.max(0, Math.trunc(Number(options.offset) || 0));
   const search = typeof options.search === "string" ? options.search.trim().slice(0, 200) : "";
-  const { rows, total } = listImageStudioItemRows(userId, { limit, offset, search });
+  const category =
+    typeof options.category === "string"
+      ? options.category.trim().slice(0, IMAGE_STUDIO_MAX_CATEGORY_CHARS)
+      : "";
+  const { rows, total } = listImageStudioItemRows(userId, { limit, offset, search, category });
   return {
-    items: rows.map(toPublicItem),
+    items: rows.map((row) => toPublicItem(row)),
     total,
     limit,
     offset,
+    categories: getImageStudioCategoryCounts(userId, { search }),
   };
 }
 
@@ -613,4 +655,122 @@ export function deleteImageStudioItem(
     /* file may already be gone */
   }
   return true;
+}
+
+export interface ImageStudioArchiveResult {
+  filename: string;
+  buffer: Buffer;
+  itemCount: number;
+}
+
+export function buildImageStudioArchive(
+  userId: string,
+  rawIds: unknown,
+  dataDir = env.dataDir,
+): ImageStudioArchiveResult {
+  if (!Array.isArray(rawIds) || rawIds.length === 0) {
+    throw new ImageStudioError(
+      400,
+      "archive_empty",
+      "Select at least one generated image before downloading a ZIP archive",
+    );
+  }
+  if (rawIds.length > IMAGE_STUDIO_ARCHIVE_MAX_ITEMS) {
+    throw new ImageStudioError(
+      400,
+      "archive_too_many",
+      `A ZIP archive can contain at most ${IMAGE_STUDIO_ARCHIVE_MAX_ITEMS} images`,
+    );
+  }
+  if (rawIds.some((id) => typeof id !== "string" || !id.trim())) {
+    throw new ImageStudioError(400, "archive_invalid_ids", "Image IDs must be non-empty strings");
+  }
+
+  const ids = Array.from(new Set((rawIds as string[]).map((id) => id.trim())));
+  if (ids.length !== rawIds.length) {
+    throw new ImageStudioError(400, "archive_invalid_ids", "Image IDs must be unique");
+  }
+
+  const missingIds: string[] = [];
+  const resolved: Array<{
+    row: ImageStudioItemRow;
+    absolutePath: string;
+    filename: string;
+  }> = [];
+  for (const id of ids) {
+    const row = getImageStudioItemRow(userId, id);
+    if (!row) {
+      missingIds.push(id);
+      continue;
+    }
+    const found = resolveImageStudioFile(userId, id, dataDir);
+    if (!found) {
+      missingIds.push(id);
+      continue;
+    }
+    resolved.push(found);
+  }
+
+  if (missingIds.length > 0) {
+    throw new ImageStudioError(
+      404,
+      "archive_files_missing",
+      `${missingIds.length} of ${ids.length} image file(s) could not be found`,
+      {
+        requestedCount: ids.length,
+        missingIds,
+        missingCount: missingIds.length,
+      },
+    );
+  }
+
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  let totalBytes = 0;
+  const batchIds = new Set<string>();
+  for (let index = 0; index < resolved.length; index += 1) {
+    const item = resolved[index]!;
+    let data: Buffer;
+    try {
+      data = fs.readFileSync(item.absolutePath);
+    } catch {
+      missingIds.push(item.row.id);
+      continue;
+    }
+    totalBytes += data.byteLength;
+    if (totalBytes > IMAGE_STUDIO_ARCHIVE_MAX_BYTES) {
+      throw new ImageStudioError(
+        413,
+        "archive_too_large",
+        "The selected images exceed the 200 MiB ZIP download limit",
+      );
+    }
+    batchIds.add(item.row.batchId);
+    entries.push({
+      name: `${String(index + 1).padStart(2, "0")}-${path.basename(item.filename)}`,
+      data,
+    });
+  }
+
+  if (missingIds.length > 0) {
+    throw new ImageStudioError(
+      404,
+      "archive_files_missing",
+      `${missingIds.length} of ${ids.length} image file(s) could not be read`,
+      {
+        requestedCount: ids.length,
+        missingIds,
+        missingCount: missingIds.length,
+      },
+    );
+  }
+
+  const batchId = batchIds.size === 1 ? resolved[0]?.row.batchId : null;
+  const filename = batchId
+    ? `image-studio-${batchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || "batch"}.zip`
+    : `image-studio-${entries.length}-images.zip`;
+  return {
+    filename,
+    buffer: buildStoredZip(entries),
+    itemCount: entries.length,
+  };
 }

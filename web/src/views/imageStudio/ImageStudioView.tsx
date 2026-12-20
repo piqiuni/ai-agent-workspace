@@ -1,12 +1,13 @@
 import * as React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { MediaLightbox } from '../../components/MediaLightbox';
-import { useT } from '../../i18n/store';
+import { useT, type Translator } from '../../i18n/store';
 import './registerCatalogs';
 import {
   api,
   ApiError,
+  type ImageStudioCategorySummary,
   type ImageStudioItemPublic,
   type ImageStudioSettingsPublic,
 } from '../../lib/api';
@@ -18,14 +19,33 @@ import {
   ImageStudioComposer,
   type ImageStudioComposerDraft,
 } from './ImageStudioComposer';
-import { ImageStudioGallery, toLightboxMediaRefs } from './ImageStudioGallery';
+import {
+  ImageStudioGallery,
+  toLightboxMediaRefs,
+  type ImageStudioArchiveState,
+} from './ImageStudioGallery';
 import { ImageStudioSettingsDrawer } from './ImageStudioSettingsDrawer';
+import {
+  applyTemplateToDraft,
+  templateForCategory,
+  templateForId,
+  type ImageStudioTemplate,
+} from './imageStudioTemplates';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
-  void import('../../styles/components/76-image-studio.css');
+  void import('../../styles/components/76-image-studio.css')
+    .then(() => import('../../styles/components/77-image-studio-gallery.css'))
+    .then(() => import('../../styles/components/78-image-studio-responsive.css'));
 }
 
 const PAGE_SIZE = 24;
+const ARCHIVE_TIMEOUT_MS = 60_000;
+const EMPTY_ARCHIVE: ImageStudioArchiveState = {
+  status: 'idle',
+  loadedBytes: 0,
+  totalBytes: 0,
+  message: '',
+};
 
 function errorText(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError && cause.message) return cause.message;
@@ -33,51 +53,101 @@ function errorText(cause: unknown, fallback: string): string {
   return fallback;
 }
 
+function byteLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function archiveFailureMessage(cause: unknown, t: Translator['t']): string {
+  if (cause instanceof ApiError) {
+    const code = typeof cause.payload?.code === 'string' ? cause.payload.code : '';
+    if (cause.status === 504 || code === 'timeout') return t('imageStudio.archive.errorTimeout');
+    if (code === 'archive_empty') return t('imageStudio.archive.errorEmpty');
+    if (code === 'archive_files_missing') {
+      const missingCount = Number(cause.payload?.missingCount ?? 0);
+      const requestedCount = Number(cause.payload?.requestedCount ?? 0);
+      return t('imageStudio.archive.errorPartial', {
+        missing: String(missingCount || 1),
+        total: String(requestedCount || 1),
+      });
+    }
+    if (cause.status === 413 || code === 'archive_too_large') {
+      return t('imageStudio.archive.errorTooLarge');
+    }
+    return cause.message || t('imageStudio.archive.error');
+  }
+  if (cause instanceof DOMException && cause.name === 'AbortError') {
+    return t('imageStudio.archive.errorTimeout');
+  }
+  return errorText(cause, t('imageStudio.archive.error'));
+}
+
 export function ImageStudioView() {
   const { t } = useT();
   const [settings, setSettings] = useState<ImageStudioSettingsPublic | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
   const [draft, setDraft] = useState<ImageStudioComposerDraft>(DEFAULT_COMPOSER_DRAFT);
 
   const [items, setItems] = useState<ImageStudioItemPublic[]>([]);
   const [total, setTotal] = useState(0);
+  const [categories, setCategories] = useState<ImageStudioCategorySummary[]>([]);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState('');
+  const [generateError, setGenerateError] = useState('');
   const [notice, setNotice] = useState('');
+  const [archive, setArchive] = useState<ImageStudioArchiveState>(EMPTY_ARCHIVE);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const loadSequence = useRef(0);
 
   const loadSettings = useCallback(async () => {
+    setSettingsError('');
     try {
       const res = await api.imageStudioSettings();
       setSettings(res.settings);
       setDraft((prev) =>
         prev.prompt.trim().length > 0 ? prev : draftFromSettings(res.settings),
       );
-    } catch {
-      /* gallery can still render */
+    } catch (cause) {
+      setSettingsError(errorText(cause, t('imageStudio.settings.errorLoad')));
     }
-  }, []);
+  }, [t]);
 
   const loadItems = useCallback(
-    async (offset = 0, query = search, append = false) => {
+    async (
+      offset = 0,
+      query = search,
+      category = categoryFilter,
+      append = false,
+    ) => {
+      const sequence = ++loadSequence.current;
       setLoading(true);
+      setLoadError('');
       try {
         const res = await api.listGeneratedImages({
           limit: PAGE_SIZE,
           offset,
           search: query,
+          category,
         });
+        if (sequence !== loadSequence.current) return;
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setTotal(res.total);
+        setCategories(res.categories ?? []);
       } catch (cause) {
-        setError(errorText(cause, t('imageStudio.gallery.errorLoad')));
+        if (sequence !== loadSequence.current) return;
+        setLoadError(errorText(cause, t('imageStudio.gallery.errorLoad')));
       } finally {
-        setLoading(false);
+        if (sequence === loadSequence.current) setLoading(false);
       }
     },
-    [search, t],
+    [categoryFilter, search, t],
   );
 
   useEffect(() => {
@@ -86,69 +156,229 @@ export function ImageStudioView() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadItems(0, search, false);
+      void loadItems(0, search, categoryFilter, false);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [search, loadItems]);
+  }, [search, categoryFilter, loadItems]);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [search, categoryFilter]);
+
+  const selectedTemplate = useMemo(
+    () => (selectedTemplateId ? templateForId(selectedTemplateId) : null),
+    [selectedTemplateId],
+  );
+
+  const handleSelectTemplate = (template: ImageStudioTemplate) => {
+    setDraft((prev) => applyTemplateToDraft(prev, template, t));
+    setSelectedTemplateId(template.id);
+    setCategoryFilter(template.category);
+    setGenerateError('');
+    setNotice(t('imageStudio.templates.applied', { title: t(template.titleKey) }));
+  };
+
+  const handleCategoryChange = (category: string) => {
+    setCategoryFilter(category);
+    setSelectedTemplateId((current) => {
+      if (!current) return null;
+      const applied = templateForId(current);
+      return applied?.category === category ? current : null;
+    });
+  };
+
+  const handleClearTemplate = () => {
+    setSelectedTemplateId(null);
+    setCategoryFilter('');
+  };
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setCategoryFilter('');
+    setSelectedTemplateId(null);
+  };
 
   const handleGenerate = async () => {
-    setError('');
+    setGenerateError('');
     setNotice('');
+    setArchive(EMPTY_ARCHIVE);
     const built = buildGeneratePayload(draft);
     if (!built.ok) {
-      setError(t(built.errorKey));
+      setGenerateError(t(built.errorKey));
       return;
     }
 
     setGenerating(true);
     try {
       const res = await api.generateImages(built.payload);
-      setItems((prev) => [...res.items.reverse(), ...prev]);
-      setTotal((prev) => prev + res.items.length);
+      if (res.items.length > 1) {
+        setSelectedIds(res.items.map((item) => item.id));
+        const batch = res.items[0]?.batchId;
+        if (batch && batch === res.items[1]?.batchId) {
+          setNotice(t('imageStudio.gallery.generatedBatch', { count: String(res.items.length) }));
+        }
+      } else {
+        setNotice(t('imageStudio.gallery.generated', { count: String(res.items.length) }));
+      }
+      await loadItems(0, search, categoryFilter, false);
     } catch (cause) {
-      setError(errorText(cause, t('imageStudio.error.generate')));
+      setGenerateError(errorText(cause, t('imageStudio.error.generate')));
     } finally {
       setGenerating(false);
     }
   };
 
   const handleCopyPrompt = async (item: ImageStudioItemPublic) => {
-    setError('');
+    setGenerateError('');
     try {
       await navigator.clipboard.writeText(item.prompt);
       setNotice(t('imageStudio.gallery.promptCopied'));
     } catch {
-      setError(t('imageStudio.gallery.errorCopy'));
+      setNotice('');
+      setGenerateError(t('imageStudio.gallery.errorCopy'));
     }
   };
 
   const handleReuseParams = (item: ImageStudioItemPublic) => {
     setDraft(draftFromHistoryItem(item));
+    setSelectedTemplateId(templateForCategory(item.params.category)?.id ?? null);
+    setGenerateError('');
     setNotice(t('imageStudio.gallery.paramsReused'));
   };
 
   const handleDelete = async (item: ImageStudioItemPublic) => {
-    if (typeof window !== 'undefined' && !window.confirm(t('imageStudio.gallery.deleteConfirm'))) {
+    const confirmMessage = t('imageStudio.gallery.deleteConfirm');
+    if (typeof window !== 'undefined' && !window.confirm(confirmMessage)) {
       return;
     }
-    setError('');
+    setGenerateError('');
     try {
       await api.deleteGeneratedImage(item.id);
       setItems((prev) => prev.filter((entry) => entry.id !== item.id));
       setTotal((prev) => Math.max(0, prev - 1));
+      setSelectedIds((prev) => prev.filter((id) => id !== item.id));
+      setCategories((prev) =>
+        prev
+          .map((entry) =>
+            entry.category === item.params.category
+              ? { ...entry, count: Math.max(0, entry.count - 1) }
+              : entry,
+          )
+          .filter((entry) => entry.count > 0),
+      );
       setNotice(t('imageStudio.gallery.deleted'));
     } catch (cause) {
-      setError(errorText(cause, t('imageStudio.gallery.errorDelete')));
+      setNotice('');
+      setGenerateError(errorText(cause, t('imageStudio.gallery.errorDelete')));
+    }
+  };
+
+  const toggleSelection = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((entry) => entry !== id) : [...prev, id],
+    );
+  };
+
+  const selectAllVisible = () => {
+    const visibleIds = items.map((item) => item.id);
+    setSelectedIds((prev) =>
+      visibleIds.length > 0 && visibleIds.every((id) => prev.includes(id))
+        ? prev.filter((id) => !visibleIds.includes(id))
+        : Array.from(new Set([...prev, ...visibleIds])),
+    );
+  };
+
+  const toggleBatch = (itemIds: readonly string[]) => {
+    setSelectedIds((prev) => {
+      const allSelected = itemIds.length > 0 && itemIds.every((id) => prev.includes(id));
+      if (allSelected) return prev.filter((id) => !itemIds.includes(id));
+      return Array.from(new Set([...prev, ...itemIds]));
+    });
+  };
+
+  const handleDownloadSelected = async () => {
+    if (archive.status === 'preparing' || archive.status === 'downloading') return;
+    const selected = new Set(selectedIds);
+    const ids = items.filter((item) => selected.has(item.id)).map((item) => item.id);
+    if (ids.length === 0) {
+      setArchive({
+        status: 'error',
+        loadedBytes: 0,
+        totalBytes: 0,
+        message: t('imageStudio.archive.errorEmpty'),
+      });
+      return;
+    }
+
+    setNotice('');
+    setArchive({
+      status: 'preparing',
+      loadedBytes: 0,
+      totalBytes: 0,
+      message: t('imageStudio.archive.preparing', { count: String(ids.length) }),
+    });
+    try {
+      const download = await api.downloadGeneratedImagesArchive(ids, {
+        timeoutMs: ARCHIVE_TIMEOUT_MS,
+        onProgress: (loadedBytes, totalBytes) => {
+          setArchive({
+            status: 'downloading',
+            loadedBytes,
+            totalBytes,
+            message:
+              totalBytes > 0
+                ? t('imageStudio.archive.progress', {
+                    loaded: byteLabel(loadedBytes),
+                    total: byteLabel(totalBytes),
+                    percent: String(Math.min(100, Math.round((loadedBytes / totalBytes) * 100))),
+                  })
+                : t('imageStudio.archive.downloading', { count: String(ids.length) }),
+          });
+        },
+      });
+      const url = URL.createObjectURL(download.blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = download.filename;
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const message = t('imageStudio.archive.success', {
+        count: String(ids.length),
+        filename: download.filename,
+      });
+      setArchive({
+        status: 'success',
+        loadedBytes: download.bytes,
+        totalBytes: download.bytes,
+        message,
+      });
+      setNotice(message);
+    } catch (cause) {
+      const message = archiveFailureMessage(cause, t);
+      setArchive({
+        status: 'error',
+        loadedBytes: 0,
+        totalBytes: 0,
+        message,
+      });
     }
   };
 
   const lightboxMedia = useMemo(() => toLightboxMediaRefs(items), [items]);
+  const activeModel =
+    settings?.providers[settings.activeProvider]?.model ?? draft.model ?? 'gpt-image-1';
 
   return (
     <div className="image-studio" data-view="image-studio">
       <header className="image-studio-head">
-        <div>
-          <h2 className="image-studio-title">{t('imageStudio.title')}</h2>
+        <div className="image-studio-heading">
+          <div className="image-studio-title-row">
+            <h2 className="image-studio-title">{t('imageStudio.title')}</h2>
+            <span className="image-studio-model-pill">{activeModel}</span>
+          </div>
           <p className="image-studio-subtitle">{t('imageStudio.subtitle')}</p>
         </div>
         <button
@@ -162,9 +392,33 @@ export function ImageStudioView() {
         </button>
       </header>
 
+      {settingsError ? (
+        <div className="image-studio-error image-studio-banner image-studio-error--action" role="alert">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <span>{settingsError}</span>
+          <button
+            type="button"
+            className="button button--ghost button--small"
+            onClick={() => void loadSettings()}
+          >
+            <RotateCcw size={12} aria-hidden="true" />
+            <span>{t('imageStudio.settings.retry')}</span>
+          </button>
+        </div>
+      ) : null}
+
       {notice ? (
-        <div className="image-studio-notice image-studio-banner" role="status">
-          {notice}
+        <div className="image-studio-notice image-studio-banner" role="status" aria-live="polite">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t('imageStudio.noticeDismiss')}
+            title={t('imageStudio.noticeDismiss')}
+            onClick={() => setNotice('')}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
         </div>
       ) : null}
 
@@ -173,23 +427,41 @@ export function ImageStudioView() {
           draft={draft}
           settings={settings}
           generating={generating}
-          error={error}
+          error={generateError}
+          template={selectedTemplate}
           onChange={setDraft}
           onGenerate={() => void handleGenerate()}
+          onRetryGenerate={() => void handleGenerate()}
+          onClearTemplate={handleClearTemplate}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
 
         <ImageStudioGallery
           items={items}
           total={total}
           loading={loading}
+          loadError={loadError}
           search={search}
+          categoryFilter={categoryFilter}
+          categories={categories}
+          selectedIds={selectedIds}
+          selectedTemplateId={selectedTemplateId}
+          archive={archive}
           onSearchChange={setSearch}
-          onRefresh={() => void loadItems(0, search, false)}
-          onLoadMore={() => void loadItems(items.length, search, true)}
+          onCategoryChange={handleCategoryChange}
+          onSelectTemplate={handleSelectTemplate}
+          onRefresh={() => void loadItems(0, search, categoryFilter, false)}
+          onLoadMore={() => void loadItems(items.length, search, categoryFilter, true)}
           onPreview={(idx) => setLightboxIndex(idx)}
           onCopyPrompt={(item) => void handleCopyPrompt(item)}
           onReuseParams={handleReuseParams}
           onDelete={(item) => void handleDelete(item)}
+          onToggleSelect={toggleSelection}
+          onSelectAll={selectAllVisible}
+          onToggleBatch={toggleBatch}
+          onClearSelection={() => setSelectedIds([])}
+          onDownloadSelected={() => void handleDownloadSelected()}
+          onClearFilters={handleClearFilters}
         />
       </div>
 
@@ -199,6 +471,7 @@ export function ImageStudioView() {
         onClose={() => setSettingsOpen(false)}
         onSaved={(next) => {
           setSettings(next);
+          setSettingsError('');
           setDraft((prev) => ({
             ...prev,
             provider: next.activeProvider,

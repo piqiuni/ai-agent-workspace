@@ -93,6 +93,7 @@ export interface ImageStudioGenerateInput {
   model?: string;
   prompt: string;
   negativePrompt?: string;
+  category?: string;
   size?: string;
   aspectRatio?: string;
   quality?: ImageStudioQuality;
@@ -111,6 +112,7 @@ export interface ImageStudioNormalizedParams {
   model: string;
   prompt: string;
   negativePrompt: string;
+  category: string;
   size: string;
   aspectRatio: string;
   quality: ImageStudioQuality;
@@ -132,6 +134,7 @@ export interface ImageStudioItemPublic {
   negativePrompt: string;
   revisedPrompt: string | null;
   params: {
+    category: string;
     size: string;
     aspectRatio: string;
     quality: ImageStudioQuality;
@@ -146,6 +149,8 @@ export interface ImageStudioItemPublic {
   filename: string;
   mime: string;
   bytes: number;
+  width: number | null;
+  height: number | null;
   url: string;
   downloadUrl: string;
   createdAt: number;
@@ -156,6 +161,12 @@ export interface ImageStudioListResponse {
   total: number;
   limit: number;
   offset: number;
+  categories: ImageStudioCategorySummary[];
+}
+
+export interface ImageStudioCategorySummary {
+  category: string;
+  count: number;
 }
 
 export const IMAGE_STUDIO_DEFAULT_BASE_URLS: Readonly<Record<ImageStudioProviderId, string>> =
@@ -186,6 +197,7 @@ export const IMAGE_STUDIO_DEFAULT_PARAMS: Readonly<ImageStudioDefaults> = Object
 
 export const IMAGE_STUDIO_MAX_PROMPT_CHARS = 4000;
 export const IMAGE_STUDIO_MAX_NEGATIVE_PROMPT_CHARS = 2000;
+export const IMAGE_STUDIO_MAX_CATEGORY_CHARS = 64;
 export const IMAGE_STUDIO_MAX_COUNT = 4;
 export const IMAGE_STUDIO_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 export const IMAGE_STUDIO_REQUEST_TIMEOUT_MS = 60_000;
@@ -212,6 +224,7 @@ export class ImageStudioError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ImageStudioError";
