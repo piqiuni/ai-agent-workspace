@@ -1,18 +1,26 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Pressable } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   BarChart3,
   Bot,
   BookOpenText,
   Braces,
+  HardDrive,
   Palette,
   Server,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react-native';
-import { ScreenContainer, ScreenHeader, SectionHeader } from '../../src/components/common';
+import {
+  ActionButton,
+  InlineNotice,
+  ScreenContainer,
+  ScreenHeader,
+  SectionHeader,
+} from '../../src/components/common';
 import { scenarioDescriptors } from '../../src/domain/scenarios';
 import { ConnectionSummaryCard } from '../../src/features/connect/ConnectionSummaryCard';
+import { useOfflineData } from '../../src/features/drafts/OfflineDataProvider';
 import type { ThemePreference } from '../../src/domain/types';
 import { useAppShell } from '../../src/state/AppShellContext';
 import { layout, radius, spacing, touchTarget, typeScale } from '../../src/theme/tokens';
@@ -27,6 +35,41 @@ export default function MoreScreen() {
     themePreference,
     setThemePreference,
   } = useAppShell();
+  const {
+    busy: offlineBusy,
+    clearOfflineData,
+    draftCount,
+    errorCode: offlineError,
+    manualRecoveryCount,
+  } = useOfflineData();
+  const offlineDetail = copy.more.offlineDataDetail
+    .replace('{drafts}', String(draftCount))
+    .replace('{unknown}', String(manualRecoveryCount));
+  const requestClearOfflineData = () => {
+    if (offlineBusy) return;
+    Alert.alert(copy.more.clearOfflineTitle, copy.more.clearOfflineBody, [
+      { text: copy.common.cancel, style: 'cancel' },
+      {
+        text: copy.more.clearOfflineData,
+        style: 'destructive',
+        onPress: () => {
+          void clearOfflineData()
+            .then(() =>
+              Alert.alert(
+                copy.more.offlineDataClearedTitle,
+                copy.more.offlineDataClearedBody,
+              ),
+            )
+            .catch(() =>
+              Alert.alert(
+                copy.more.offlineDataFailedTitle,
+                copy.more.offlineDataFailed,
+              ),
+            );
+        },
+      },
+    ]);
+  };
   const themes: Array<{ id: ThemePreference; label: string }> = [
     { id: 'system', label: copy.more.system },
     { id: 'dark', label: copy.more.dark },
@@ -59,6 +102,42 @@ export default function MoreScreen() {
         <View style={styles.connectionCard}>
           <ConnectionSummaryCard onPress={() => router.push('/connect')} />
         </View>
+
+        <SectionHeader title={copy.more.offlineData} detail={offlineDetail} />
+        <View
+          style={[
+            styles.infoList,
+            { borderColor: palette.border, backgroundColor: palette.surface },
+          ]}
+        >
+          <InfoRow
+            icon={HardDrive}
+            title={copy.more.offlineData}
+            detail={copy.more.offlineStorageMemoryOnly}
+            last
+          />
+        </View>
+        <View style={styles.offlineActions}>
+          <ActionButton
+            label={copy.more.clearOfflineData}
+            icon={Trash2}
+            variant="secondary"
+            compact
+            disabled={offlineBusy}
+            onPress={requestClearOfflineData}
+            testID="clear-offline-data"
+          />
+        </View>
+        {manualRecoveryCount > 0 ? (
+          <View style={styles.offlineNotice}>
+            <InlineNotice text={copy.more.manualRecoveryHint} tone="warning" />
+          </View>
+        ) : null}
+        {offlineError ? (
+          <View style={styles.offlineNotice}>
+            <InlineNotice text={copy.more.offlineDataFailed} tone="danger" />
+          </View>
+        ) : null}
 
         <SectionHeader title={copy.models.title} />
         <View style={[styles.infoList, { borderColor: palette.border, backgroundColor: palette.surface }]}>
@@ -219,6 +298,15 @@ const styles = StyleSheet.create({
   },
   connectionCard: {
     marginHorizontal: spacing.lg,
+  },
+  offlineActions: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    alignItems: 'flex-start',
+  },
+  offlineNotice: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
   },
   infoRow: {
     minHeight: 63,

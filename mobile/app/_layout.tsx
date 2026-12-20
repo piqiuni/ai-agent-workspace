@@ -5,6 +5,7 @@ import { AppShellProvider, useAppShell } from '../src/state/AppShellContext';
 import { GatewayConnectionProvider } from '../src/features/connect/ConnectionProvider';
 import { MOBILE_RUNTIME_CONFIG } from '../src/config/runtime';
 import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
+import { OfflineDataProvider } from '../src/features/drafts/OfflineDataProvider';
 
 installExpoCryptoRuntime();
 
@@ -13,7 +14,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AppShellProvider>
         <GatewayConnectionProvider gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}>
-          <RootNavigator />
+          <OfflineDataProvider>
+            <RootNavigator />
+          </OfflineDataProvider>
         </GatewayConnectionProvider>
       </AppShellProvider>
     </SafeAreaProvider>

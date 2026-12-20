@@ -1,10 +1,9 @@
 # Sovrel Mobile
 
-Native iOS/Android companion shell for the Windows Sovrel Gateway. This issue
-(`#400`) intentionally stops at a buildable Expo/React Native shell: every
-Gateway, Provider, model, approval, and transcript shown here is deterministic
-fixture data. It does not connect to SSH, Relay, Windows APIs, or a model
-provider.
+Native iOS/Android companion shell for the Windows Sovrel Gateway. The base
+shell (`#400`) starts from deterministic fixture data; transport, model, work,
+and offline slices are added behind explicit adapters without introducing a
+WebView or sharing the desktop React DOM.
 
 ## Product Boundary
 
@@ -82,6 +81,27 @@ resync on a gap, epoch change, or malformed event.
   authoritative empty capability results. Offline or failed refreshes keep only
   a clearly labeled cached read-only snapshot; authorization loss clears it.
 
+## Offline Data And Reconnect
+
+Issue `#407` adds scoped offline foundations under `src/features/cache/` and
+`src/features/drafts/`:
+
+- Gateway/user partitions with explicit `do-not-persist` or native
+  `encrypted-at-rest` policy; the JS-only shell defaults to memory-only and
+  never claims encrypted persistence without a native keystore adapter.
+- Bounded read-model cache and drafts with deterministic eviction, strict JSON
+  validation, secret/cookie/SSH-key/absolute-path rejection, and stable errors.
+- Authenticated resync that replaces a read-only snapshot only after validation
+  and never sends or replays writes.
+- Manual local drafts with no queued-write fields, plus durable
+  `manual_recovery_required` records for unknown writes.
+- Unified `OfflineDataController` with `clearScope` / `clearAll`. Compose can
+  save a local draft while offline, and **More → Offline data → Clear offline
+  data** clears cache, drafts, and recovery records for the active scope.
+
+See [`docs/offline.md`](docs/offline.md) for schemas, limits, error codes, UI
+boundaries, and verification details.
+
 ## Stack
 
 Versions were checked against the official Expo SDK 58 template packages before
@@ -137,7 +157,9 @@ The deterministic tests cover:
 - Runs snapshot validation, task/delegation/Swarm projection semantics, safe
   action gating, unknown-state handling, cursor resync, cached offline recovery,
   and capability/error states;
-- dark/light contrast gates and absence of unsafe local retry semantics.
+- dark/light contrast gates and absence of unsafe local retry semantics;
+- offline partitions, restart persistence, encryption boundary, resync,
+  cache/draft limits, scoped clearing, manual recovery, and no-auto-send flows.
 
 Read-only usage/quota projection, sanitized template selection, and allowlisted
 light settings are documented in
