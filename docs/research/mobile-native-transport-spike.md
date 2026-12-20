@@ -11,7 +11,7 @@
 
 | 领域 | 决策 | 可以立即做 | 发布前仍须证明 |
 | --- | --- | --- | --- |
-| SSH 直连 | **Conditional Go** | 使用固定版本 `@osuki-dev/react-native-ssh` 做隔离原型，目标只允许 `forwardLocal("127.0.0.1", 8060)` | 在真实 iOS/Android + Windows OpenSSH 上完成转发限制测试；解决 PEM 进入 JS 的密钥边界；评估年轻封装库的供应链风险 |
+| SSH 直连 | **Conditional Go** | 使用固定版本 `@osuki-dev/react-native-ssh` 做隔离原型，目标只允许 `forwardLocal("127.0.0.1", <mobileProtocolPort>)` | 在真实 iOS/Android + Windows OpenSSH 上完成转发限制测试；解决 PEM 进入 JS 的密钥边界；评估年轻封装库的供应链风险 |
 | E2EE 信道 | **Conditional Go** | 在共享 Rust 安全核心中评估 `snow` 的 Noise 实现，并先冻结 protocol name、身份绑定和测试向量 | `snow` 未正式审计；公共 Relay 前必须独立密码学审查、负向测试、fuzzing 和依赖锁定 |
 | 安全存储 | **Go，但必须区分硬件能力** | 使用 Keychain/Keystore 保护种子或包装密钥，并由原生模块执行签名与解包 | iOS Secure Enclave 只支持 P-256，不能直接承载现有 Ed25519/X25519 种子；ADR 0039 必须明确硬件身份与软件身份策略 |
 | 原生桥接 | **优先 Nitro + 单一 Rust 安全核心** | 与现有候选 SSH 包共用 Nitro/C++/Rust 模式，避免 Swift/Kotlin 各实现一套协议 | 自行编写的桥接层和密钥入口需安全审查，特别是内存、生命周期与错误处理 |
@@ -24,7 +24,7 @@
 1. 原型阶段可固定使用 `@osuki-dev/react-native-ssh@0.3.1`。它基于 Rust `russh` 与 Nitro Modules，已提供 Expo Development Build 可用的 `direct-tcpip` 本地固定转发和 Host Key 回调。
 2. 生产阶段不应依赖把 PEM 私钥传入 JavaScript 的接口。需要 fork/扩展该模块或自建窄 Nitro 模块，使 OS Keychain/Keystore 或原生 Rust 核心持有密钥，向传输层提供受限签名器。
 3. E2EE 使用经过评审的完整 Noise 实现 `snow`，不使用现有 SecretBundle 的 X25519/HKDF/AES-GCM 组合直接手写长期会话协议。`snow` 明确没有正式审计，审计是公共 Relay 的发布门禁。
-4. 手机、Gateway 与 Relay 之间只暴露高层命令，例如 `forward_gateway_8000`、`seal_frame`、`open_frame`、`sign_pairing_challenge`。不把“任意 SSH 命令”“任意 ECDH”“原始私钥”暴露给 JS。
+4. 手机、Gateway 与 Relay 之间只暴露高层命令，例如 `forward_to_mobile_protocol`、`seal_frame`、`open_frame`、`sign_pairing_challenge`。不把“任意 SSH 命令”“任意 ECDH”“原始私钥”暴露给 JS。
 5. SSH隧道天然只保护手机到 Windows 的链路，不证明连接者拥有移动设备 grant。Gateway 仍必须验证设备身份、配对授权和操作 scope；本机其他 App 也可能访问 loopback 监听端口，因此不能把“连接到了 127.0.0.1”当作已认证。
 
 ## 2. 证据等级与本机环境
@@ -114,7 +114,11 @@ ADR 0016 的桌面约束是私钥、seed 和签名字节不得返回给 JavaScri
 - Host Key 首次信任必须来自扫码配对得到的指纹或用户核对，不得 TOFU 默认接受。`check_server_key` 返回 false 时必须保持阻断并可取消。
 - Host Key 指纹应存于受保护存储或不可静默修改的记录；公钥虽非秘密，但被篡改会导致中间人攻击。
 - `forwardLocal` 只绑定 loopback，但同一手机上的其他 App 仍可能访问该端口。它不认证调用者，不等于 Gateway 登录。
-- 应用只可使用 `forwardLocal(127.0.0.1, 8060)`，不得把库的 `exec`、交互 Shell、SFTP 接到产品 UI。更关键的是，失窃的 SSH 凭据即使绕过 App，也应被 Windows 服务端限制，不能只靠客户端自律。
+- 应用只可使用配对 Route descriptor 中的
+  `forwardLocal(127.0.0.1, <mobileProtocolPort>)`，不得把库的 `exec`、交互
+  Shell、SFTP 接到产品 UI。`<mobileProtocolPort>` 是 Gateway 独立的
+  `mobile-protocol-v1` loopback 监听器，不是默认 `8060` HTTP UI/API 端口。更关键
+  的是，失窃的 SSH 凭据即使绕过 App，也应被 Windows 服务端限制，不能只靠客户端自律。
 
 ### 4.5 Windows OpenSSH 限制方案与待实测项
 
@@ -129,12 +133,12 @@ ADR 0016 的桌面约束是私钥、seed 和签名字节不得返回给 JavaScri
 
 ```text
 客户端只运行 SSH direct-tcpip:
-127.0.0.1:<ephemeral> -> 127.0.0.1:8060
+127.0.0.1:<ephemeral> -> 127.0.0.1:<mobileProtocolPort>
 
 服务端同时限制:
 - 专用非管理员账号，不能复用管理员账号的 administrators_authorized_keys
 - AllowTcpForwarding local
-- PermitOpen 127.0.0.1:8060
+- PermitOpen 127.0.0.1:<mobileProtocolPort>
 - PermitTTY no
 - AllowAgentForwarding no
 - X11Forwarding no
@@ -142,10 +146,18 @@ ADR 0016 的桌面约束是私钥、seed 和签名字节不得返回给 JavaScri
 - 授权 key 使用 restrict + permitopen，并在配置层再次限制
 ```
 
+其中 `mobileProtocolPort` 由部署配置生成，必须与本机有效 HTTP UI/API 端口不同；
+默认 HTTP 端口是 `8060`，不能作为占位目标或回退值。该端口由 Gateway 启动独立
+loopback 监听器（可以同进程，但不能复用 HTTP server/upgrade），监听器只接受
+`mobile-protocol-v1` 与 mutual E2EE 握手；错误协议或普通 HTTP 请求必须关闭且不
+返回 UI/API 内容。`PermitOpen` 与配对 descriptor 使用同一个已确认端口。
+
 **Go 条件**：以下负向测试全部通过前，SSH Direct 只能是 feature-gated 原型。
 
-1. 允许的 `127.0.0.1:8060` 转发能建立并关闭。
-2. `127.0.0.1:其他端口`、远端主机名、IPv6/通配地址和动态转发全部拒绝。
+1. 允许的 `127.0.0.1:<mobileProtocolPort>` 转发能建立并关闭，且只收到移动协议
+   stub 的握手响应。
+2. `127.0.0.1:8060`、`127.0.0.1:其他端口`、远端主机名、IPv6/通配地址和动态转发
+   全部拒绝；向允许监听器发送普通 HTTP 请求不会返回 Gateway UI/API。
 3. shell、exec、PTY、SFTP、agent forwarding、X11、remote forwarding 全部拒绝。
 4. 错误 Host Key、变更算法/指纹、撤销公钥、禁用账号、断网和退出后无悬挂转发。
 5. 应用无法把服务端限制放宽；即使直接使用通用 OpenSSH 客户端持有同一 key 也受到同等限制。
@@ -288,8 +300,8 @@ Thin platform adapter
 
 | 编号 | 环境 | 必须产生的证据 | 阻断级别 |
 | --- | --- | --- | --- |
-| S1 | 隔离 Windows OpenSSH 9.5.6.5 + 临时非管理员账号 | S1 配置语法生效；允许/拒绝转发矩阵；shell/SFTP/remote/agent/X11 均被拒绝；撤销/断网清理 | SSH Direct 发布硬门禁 |
-| S2 | Expo SDK 58 Development Build，iOS 真机 | 安装 Nitro/SSH 模块；固定 Host Key；`forwardLocal` 打开替身 HTTP/WS；键盘/后台/本地网络/ATS；记录 IPA 增量与内存 | SSH Direct + iOS 硬门禁 |
+| S1 | 隔离 Windows OpenSSH 9.5.6.5 + 临时非管理员账号 | S1 配置语法生效；仅 `mobileProtocolPort` 允许、`8060`/其他端口拒绝；独立监听器不提供 HTTP/UI；shell/SFTP/remote/agent/X11 均被拒绝；撤销/断网清理 | SSH Direct 发布硬门禁 |
+| S2 | Expo SDK 58 Development Build，iOS 真机 | 安装 Nitro/SSH 模块；固定 Host Key；`forwardLocal` 打开移动协议 stub 并关闭；键盘/后台/本地网络/ATS；记录 IPA 增量与内存 | SSH Direct + iOS 硬门禁 |
 | S3 | Expo SDK 58 Development Build，Android 真机 | API 24+ arm64；x86_64 模拟器；14/15 KB 引擎；16 KB page；loopback cleartext 最小配置；FCM/Doze；APK/AAB 增量 | SSH Direct + Android 硬门禁 |
 | S4 | Rust 安全核心 + 替身 Relay | Noise 握手向量、乱序/重放/篡改/降级/重连/背压/fuzzing；内存清零；错误不泄密 | 公共 Relay 硬门禁 |
 | S5 | iOS/Android 密钥存储 | Secure Enclave P-256 能力；Android TEE/StrongBox/软件降级探测；生物识别变更/锁定/备份恢复；不向 JS 返回 seed | 身份发布硬门禁 |
