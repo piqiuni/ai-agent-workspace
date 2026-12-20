@@ -66,6 +66,7 @@ export default function SessionScreen() {
     scenarioId,
   );
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const scenario = scenarioById(scenarioId);
   const contentState = contentStateFor(scenarioId);
   const transcript = (sessionId && demoTranscripts[sessionId]) || demoTranscripts['session-mobile'] || [];
@@ -138,6 +139,7 @@ export default function SessionScreen() {
       {session.status === 'waiting' ? (
         <InlineNotice text={copy.session.approvalHint} tone="warning" style={styles.banner} />
       ) : null}
+      {notice ? <InlineNotice text={notice} tone="info" style={styles.banner} /> : null}
 
       <ComposerKeyboardFrame
         composer={
