@@ -65,8 +65,7 @@ app.use((_error: unknown, _req: Request, res: Response) => {
   res.status(500).json({ error: "internal error", code: "internal_error" });
 });
 
-const server = createServer(app);
-const { url: base } = await listenOnEphemeralPort(() => server);
+const { server, url: base } = await listenOnEphemeralPort(() => createServer(app));
 
 async function call(
   pathname: string,
