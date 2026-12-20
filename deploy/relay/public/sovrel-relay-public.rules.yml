@@ -1,0 +1,92 @@
+groups:
+  - name: sovrel-relay-public
+    rules:
+      - alert: SovrelRelayPublicTargetDown
+        expr: up{job="sovrel-relay-public-control"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Public Relay metrics target is down
+          description: Prometheus has failed to scrape the control listener for two minutes.
+
+      - alert: SovrelRelayPublicUnavailable
+        expr: sovrel_relay_public_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Public Relay reports unavailable
+          description: The metrics endpoint is reachable but the process reports that it is unavailable.
+
+      - alert: SovrelRelayPublicNotReady
+        expr: sovrel_relay_public_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Public Relay is not ready
+          description: The process is up but has failed its readiness contract for two minutes.
+
+      - alert: SovrelRelayPublicPersistenceUnhealthy
+        expr: sovrel_relay_public_persistence_healthy == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Public Relay persistence health is failing
+          description: The process reports that durable state cannot be written safely.
+
+      - alert: SovrelRelayPublicPersistenceFailures
+        expr: increase(sovrel_relay_public_persistence_failures_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Public Relay state persistence failed
+          description: At least one state mutation was rolled back because persistence failed.
+
+      - alert: SovrelRelayPublicJoinRateLimited
+        expr: sum(rate(sovrel_relay_public_join_denials_total{reason="rate_limited"}[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sustained public Relay join rate limiting
+          description: Join denials for rate limiting stayed above five per second for five minutes; inspect abuse, proxy IP collapse, or capacity.
+
+      - alert: SovrelRelayPublicSlowConsumerDisconnects
+        expr: sum(increase(sovrel_relay_public_dataplane_slow_consumer_disconnects_total[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Public Relay is disconnecting slow consumers
+          description: Bounded queues are protecting the process, but clients or links need investigation.
+
+      - alert: SovrelRelayPublicConnectionsNearCeiling
+        expr: sum(sovrel_relay_public_dataplane_peers) > 18000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Public Relay attached data-plane peers are near the sample limit
+          description: The default sample ceiling is 20000 connections; adjust this threshold whenever limits.maxConnections changes.
+
+      - alert: SovrelRelayPublicRetentionFailures
+        expr: increase(sovrel_relay_public_retention_failures_total[2h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Public Relay retention pass failed
+          description: At least one retention pass reported a failure; inspect the control logs and state volume.
+
+      - alert: SovrelRelayPublicRetentionStalled
+        expr: increase(sovrel_relay_public_retention_runs_total[2h]) < 1
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: Public Relay retention pass has not advanced
+          description: The expected hourly retention pass produced no counter increase during two hours.

@@ -1,0 +1,23 @@
+# Example for the systemd loopback listener mode. Replace relay.example.com.
+# Only the opaque data-plane path is public; the control plane stays local.
+# Relay must bind 127.0.0.1:8787 with allowInsecureLoopback=true for this mode.
+relay.example.com {
+	@local_health {
+		path /healthz /readyz
+		remote_ip 127.0.0.1 ::1
+	}
+	handle @local_health {
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	@relay path /relay/v1
+	handle @relay {
+		reverse_proxy 127.0.0.1:8787 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

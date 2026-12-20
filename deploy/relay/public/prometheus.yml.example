@@ -1,0 +1,24 @@
+# Example scrape fragment for a Prometheus instance with loopback access to the
+# control listener. Replace certificate, token-file, and target placeholders.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/sovrel-relay-public.rules.yml
+
+scrape_configs:
+  - job_name: sovrel-relay-public-control
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      credentials_file: /etc/prometheus/secrets/sovrel-relay-public-ops-token
+    tls_config:
+      ca_file: /etc/prometheus/tls/sovrel-relay-public-ca.pem
+      server_name: relay.example.com
+    static_configs:
+      - targets:
+          - 127.0.0.1:8788
+
+# For systemd loopback mode with controlPlane.tls=null, use scheme: http only
+# when Prometheus runs on the same host. Never scrape plaintext across a network.
