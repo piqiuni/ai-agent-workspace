@@ -177,9 +177,9 @@ test("compose uses least privilege, read-only root, and only state is writable",
   assert.doesNotMatch(compose, /^\s*(?:TOKEN|SECRET|PASSWORD):/im);
 
   assert.equal((compose.match(/read_only: true/g) ?? []).length, 4);
-  const volumeBlock = compose.match(/^    volumes:\n([\s\S]*?)^    healthcheck:/m)?.[1];
+  const volumeBlock = compose.match(/^    volumes:\r?\n([\s\S]*?)^    healthcheck:/m)?.[1];
   assert.ok(volumeBlock, "compose volumes block was not found");
-  const entries = volumeBlock.split(/^      - type: bind\n/m).slice(1);
+  const entries = volumeBlock.split(/^      - type: bind\r?\n/m).slice(1);
   const byTarget = new Map();
   for (const entry of entries) {
     const target = entry.match(/^\s*target:\s*(\S+)/m)?.[1];
