@@ -386,7 +386,7 @@ export function ComposerPanel({
             onAccessibilityEscape={() => setConfirmInterrupt(false)}
             style={[
               styles.confirmBox,
-              { backgroundColor: palette.warningSoft, borderColor: palette.warning },
+              { backgroundColor: palette.surfaceRaised, borderColor: palette.warning },
             ]}
           >
             <Text

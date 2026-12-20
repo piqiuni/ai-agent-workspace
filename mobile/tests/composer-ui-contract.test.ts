@@ -217,6 +217,8 @@ test('composer UI wiring enforces keyboard avoidance, safe area, and composer co
   assert.match(panel, /<Modal/);
   assert.match(panel, /accessibilityViewIsModal/);
   assert.match(panel, /AccessibilityInfo\.setAccessibilityFocus/);
+  assert.match(panel, /styles\.confirmBox[\s\S]*?backgroundColor:\s*palette\.surfaceRaised/);
+  assert.doesNotMatch(panel, /backgroundColor:\s*palette\.warningSoft/);
   assert.match(common, /accessibilityRole="alert"/);
   assert.match(common, /accessibilityLiveRegion=/);
 
