@@ -29,14 +29,17 @@ import {
 } from '../../src/components/common';
 import { demoData, demoTranscripts } from '../../src/fixtures/demoData';
 import {
-  fixtureChanges,
   fixtureOrchestration,
   fixtureTerminalLines,
 } from '../../src/fixtures/inspectors';
+import { ArtifactChangesPanel } from '../../src/features/artifacts/ArtifactChangesPanel';
+import { ArtifactPreviewPanel } from '../../src/features/artifacts/ArtifactPreviewPanel';
+import { fixtureDownloadReceipts } from '../../src/features/artifacts/fixtureGateway';
+import { useFixtureArtifacts } from '../../src/features/artifacts/useFixtureArtifacts';
 import { decodeSessionId } from '../../src/domain/navigation';
 import { contentStateFor, scenarioById, sessionStatusLabels } from '../../src/domain/scenarios';
 import { findSession } from '../../src/domain/viewModels';
-import type { TranscriptItem } from '../../src/domain/types';
+import type { ScenarioId, TranscriptItem } from '../../src/domain/types';
 import { useAppShell } from '../../src/state/AppShellContext';
 import { ComposerKeyboardFrame } from '../../src/features/composer/ComposerKeyboardFrame';
 import { ComposerPanel } from '../../src/features/composer/ComposerPanel';
@@ -160,6 +163,9 @@ export default function SessionScreen() {
 
       <InspectorSheet
         visible={inspectorOpen}
+        sessionId={sessionId ?? session.id}
+        scenarioId={scenarioId}
+        onNotice={setNotice}
         onClose={() => setInspectorOpen(false)}
       />
     </ScreenContainer>
@@ -232,9 +238,25 @@ function TranscriptRow({ item }: { item: TranscriptItem }) {
   );
 }
 
-function InspectorSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+function InspectorSheet({
+  visible,
+  sessionId,
+  scenarioId,
+  onNotice,
+  onClose,
+}: {
+  visible: boolean;
+  sessionId: string;
+  scenarioId: ScenarioId;
+  onNotice: (message: string | null) => void;
+  onClose: () => void;
+}) {
   const { palette, copy } = useAppShell();
   const [tab, setTab] = useState<InspectorTab>('changes');
+  const { state: artifactState, controller: artifactController } = useFixtureArtifacts(
+    scenarioId,
+    sessionId,
+  );
   const tabs: Array<{ id: InspectorTab; label: string; icon: typeof FileCode2 }> = [
     { id: 'changes', label: copy.session.changes, icon: FileCode2 },
     { id: 'terminal', label: copy.session.terminal, icon: SquareTerminal },
@@ -289,18 +311,19 @@ function InspectorSheet({ visible, onClose }: { visible: boolean; onClose: () =>
               );
             })}
           </ScrollView>
-          <View style={styles.sheetBody}>
+          <ScrollView
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={false}
+            style={styles.sheetScroll}
+            contentContainerStyle={styles.sheetBody}
+          >
             {tab === 'changes'
-              ? fixtureChanges.map((file) => (
-                  <View key={file.path} style={[styles.changeRow, { borderColor: palette.border }]}>
-                    <Text style={[styles.filePath, { color: palette.text }]} maxFontSizeMultiplier={1.7}>
-                      {file.path}
-                    </Text>
-                    <Text style={[styles.changeStat, { color: palette.success }]}>
-                      +{file.additions} / -{file.deletions}
-                    </Text>
-                  </View>
-                ))
+              ? (
+                  <ArtifactChangesPanel
+                    state={artifactState}
+                    controller={artifactController}
+                  />
+                )
               : null}
             {tab === 'terminal' ? (
               <View style={[styles.terminal, { backgroundColor: palette.codeSurface }]}>
@@ -311,7 +334,12 @@ function InspectorSheet({ visible, onClose }: { visible: boolean; onClose: () =>
               </View>
             ) : null}
             {tab === 'preview' ? (
-              <StateView kind="empty" title={copy.session.preview} body={copy.session.noPreview} />
+              <ArtifactPreviewPanel
+                state={artifactState}
+                controller={artifactController}
+                receipts={fixtureDownloadReceipts}
+                onNotice={onNotice}
+              />
             ) : null}
             {tab === 'orchestration' ? (
               <View style={[styles.noteBox, { borderColor: palette.border, backgroundColor: palette.surface }]}>
@@ -322,7 +350,7 @@ function InspectorSheet({ visible, onClose }: { visible: boolean; onClose: () =>
                 </View>
               </View>
             ) : null}
-          </View>
+          </ScrollView>
         </SafeAreaView>
       </View>
     </Modal>
@@ -465,20 +493,8 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xl,
     gap: spacing.sm,
   },
-  changeRow: {
-    padding: spacing.md,
-    borderWidth: layout.hairline,
-    borderRadius: radius.card,
-    gap: spacing.xs,
-  },
-  filePath: {
-    fontSize: typeScale.label,
-    lineHeight: 18,
-    fontWeight: '600',
-  },
-  changeStat: {
-    fontSize: 11,
-    lineHeight: 16,
+  sheetScroll: {
+    flexShrink: 1,
   },
   terminal: {
     padding: spacing.md,
