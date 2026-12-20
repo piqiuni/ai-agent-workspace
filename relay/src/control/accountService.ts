@@ -46,6 +46,7 @@ export interface AccountServiceDependencies {
   readonly transaction: <T>(operation: () => T) => T;
   readonly appendAudit: (input: AuditAppendInput) => void;
   readonly reference: (domain: "account", value: string) => string;
+  readonly onRevoke?: (accountId: string, now: number) => void;
 }
 
 export class AccountService {
@@ -231,6 +232,7 @@ export class AccountService {
         resourceRef: this.#deps.reference("account", accountId),
         reason: "ops_revoke",
       });
+      this.#deps.onRevoke?.(accountId, now);
       return accountView(updated);
     });
   }

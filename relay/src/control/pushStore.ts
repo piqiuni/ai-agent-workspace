@@ -112,7 +112,11 @@ export class PushCredentialStore {
         throw new PublicRelayError("token_already_bound", "push token is already bound");
       }
     }
-    if (existing?.status === "active" && existing.tokenFingerprint === fingerprint) {
+    if (
+      existing?.status === "active" &&
+      existing.tokenFingerprint === fingerprint &&
+      existing.routeId === route.routeId
+    ) {
       return pushCredentialView(existing);
     }
     const credentialId =
@@ -176,7 +180,7 @@ export class PushCredentialStore {
     if (existing.status !== "active") return pushCredentialView(existing);
     const now = this.#deps.now();
     return this.#deps.transaction(() => {
-      this.invalidate(existing, "invalid_token", now);
+      this.invalidate(existing, "account_action", now);
       const updated = this.#deps.pushCredentials().get(key) ?? existing;
       return pushCredentialView(updated);
     });
@@ -295,7 +299,7 @@ export class PushCredentialStore {
     }
     for (const push of map.values()) {
       try {
-        this.#deps.secretBox.decrypt(
+        const token = this.#deps.secretBox.decrypt(
           push.tokenCiphertext,
           pushCredentialAad(
             push.accountId,
@@ -304,6 +308,7 @@ export class PushCredentialStore {
             push.credentialId,
           ),
         );
+        if (hashPushToken(token) !== push.tokenFingerprint) throw new SecretBoxError();
       } catch {
         throw new PublicRelayError("state_invalid", "push credential key does not match snapshot");
       }

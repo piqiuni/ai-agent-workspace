@@ -42,6 +42,7 @@ export type CredentialRevokedReason =
   | "rotated";
 
 export type PushCredentialInvalidationReason =
+  | "account_action"
   | "device_revoked"
   | "invalid_token"
   | "key_rotated"

@@ -70,6 +70,11 @@ function readBodyBuffer(request: IncomingMessage, maxBodyBytes: number): Promise
   });
 }
 
+function isJsonContentType(value: string | null): boolean {
+  if (!value) return false;
+  return value.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
+}
+
 export async function readJsonObjectBody(
   request: IncomingMessage,
   maxBodyBytes: number,
@@ -85,7 +90,7 @@ export async function readJsonObjectBody(
     if (declared > maxBodyBytes) {
       throw new PublicRelayError("payload_too_large", "request body exceeds the size limit");
     }
-    if (declared > 0 && (!contentType || !contentType.toLowerCase().startsWith("application/json"))) {
+    if (declared > 0 && !isJsonContentType(contentType)) {
       throw new PublicRelayError(
         "unsupported_media_type",
         "request body must use application/json",
@@ -97,7 +102,7 @@ export async function readJsonObjectBody(
     if (required) throw new PublicRelayError("invalid_request", "JSON body is required");
     return {};
   }
-  if (!contentType || !contentType.toLowerCase().startsWith("application/json")) {
+  if (!isJsonContentType(contentType)) {
     throw new PublicRelayError("unsupported_media_type", "request body must use application/json");
   }
   let value: unknown;

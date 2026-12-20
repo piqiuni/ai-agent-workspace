@@ -73,6 +73,7 @@ const CREDENTIAL_REVOKED_REASONS: ReadonlySet<string> = new Set([
   "rotated",
 ]);
 const PUSH_INVALIDATION_REASONS: ReadonlySet<string> = new Set([
+  "account_action",
   "device_revoked",
   "invalid_token",
   "key_rotated",

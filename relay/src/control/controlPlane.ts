@@ -1,7 +1,14 @@
 import type { RelayJoinAuthRequest } from "../authorizer.js";
 import type { RelayPeerRole } from "../protocol.js";
+import { cascadeAccountRevocation } from "./accountRevocation.js";
 import { AccountService } from "./accountService.js";
+import {
+  countActiveRoutesForDevice,
+  requireOwnedDevice,
+  requireOwnedRoute,
+} from "./controlSelectors.js";
 import { createControlReferences, uniqueControlId } from "./controlReferences.js";
+import { deviceView, routeView } from "./controlViews.js";
 import {
   AccessMetadataTrail,
   AuditTrail,
@@ -71,14 +78,6 @@ import {
   PublicRelayError,
 } from "./validation.js";
 
-function deviceView(device: StoredDevice): PublicDeviceView {
-  return Object.freeze({ ...device });
-}
-
-function routeView(route: StoredRoute): PublicRouteView {
-  return Object.freeze({ ...route });
-}
-
 export class PublicRelayControlPlane {
   readonly #now: () => number;
   readonly #policy: PublicPolicyConfig;
@@ -127,16 +126,11 @@ export class PublicRelayControlPlane {
       options.pushEncryptionKey === undefined
         ? null
         : new SecretBox(options.pushEncryptionKey);
-    this.#accountService = new AccountService({
-      now: this.#now,
-      maxAccounts: this.#policy.maxAccounts,
-      accounts: () => this.#accounts,
-      deviceIdsByAccount: () => this.#deviceIdsByAccount,
-      routeIdsByAccount: () => this.#routeIdsByAccount,
-      transaction: (operation) => this.#transaction(operation),
-      appendAudit: (input) => this.#appendAudit(input),
-      reference: (domain, value) => this.#references.ref(domain, value),
-    });
+    this.#audit = new AuditTrail(
+      this.#retention.auditRetentionMs,
+      this.#retention.maxAuditEntries,
+    );
+    this.#access = new AccessMetadataTrail(this.#retention.maxAccessMetadataEntries);
     this.#pushStore = new PushCredentialStore({
       now: this.#now,
       accounts: () => this.#accounts,
@@ -172,11 +166,31 @@ export class PublicRelayControlPlane {
       reference: (domain, value) => this.#references.ref(domain, value),
       clientRef: (remoteAddress) => this.#references.ip(remoteAddress),
     });
-    this.#audit = new AuditTrail(
-      this.#retention.auditRetentionMs,
-      this.#retention.maxAuditEntries,
-    );
-    this.#access = new AccessMetadataTrail(this.#retention.maxAccessMetadataEntries);
+    this.#accountService = new AccountService({
+      now: this.#now,
+      maxAccounts: this.#policy.maxAccounts,
+      accounts: () => this.#accounts,
+      deviceIdsByAccount: () => this.#deviceIdsByAccount,
+      routeIdsByAccount: () => this.#routeIdsByAccount,
+      transaction: (operation) => this.#transaction(operation),
+      appendAudit: (input) => this.#appendAudit(input),
+      reference: (domain, value) => this.#references.ref(domain, value),
+      onRevoke: (accountId, now) =>
+        cascadeAccountRevocation(
+          {
+            devices: this.#devices,
+            routes: this.#routes,
+            deviceIdsByAccount: this.#deviceIdsByAccount,
+            routeIdsByAccount: this.#routeIdsByAccount,
+            credentialService: this.#credentialService,
+            pushStore: this.#pushStore,
+            appendAudit: (input) => this.#appendAudit(input),
+            reference: (domain, value) => this.#references.ref(domain, value),
+          },
+          accountId,
+          now,
+        ),
+    });
 
     if (options.state !== undefined) {
       let validated: PublicRelayStateSnapshot;
@@ -291,6 +305,7 @@ export class PublicRelayControlPlane {
     return this.#transaction(() => {
       this.#devices.set(deviceId, stored);
       this.#deviceIdsByAccount.get(accountId)?.add(deviceId);
+      this.#routeIdsByDevice.set(deviceId, new Set());
       this.#appendAudit({
         timestamp: now,
         accountId,
@@ -316,7 +331,7 @@ export class PublicRelayControlPlane {
   }
 
   revokeDevice(accountId: string, deviceId: string): PublicDeviceView {
-    const device = this.#requireOwnedDevice(accountId, deviceId);
+    const device = requireOwnedDevice(this.#devices, accountId, deviceId);
     if (device.status === "revoked") return deviceView(device);
     const now = this.#now();
     return this.#transaction(() => {
@@ -352,7 +367,7 @@ export class PublicRelayControlPlane {
     deviceId: string,
     keyEpochInput: number,
   ): PublicDeviceView {
-    const device = this.#requireOwnedDevice(accountId, deviceId);
+    const device = requireOwnedDevice(this.#devices, accountId, deviceId);
     if (device.status !== "active") {
       throw new PublicRelayError("device_inactive", "device is revoked");
     }
@@ -394,8 +409,8 @@ export class PublicRelayControlPlane {
     );
     const gatewayDeviceId = validateDeviceId(input.gatewayDeviceId, "gateway");
     const mobileDeviceId = validateDeviceId(input.mobileDeviceId, "mobile");
-    const gateway = this.#requireOwnedDevice(accountId, gatewayDeviceId);
-    const mobile = this.#requireOwnedDevice(accountId, mobileDeviceId);
+    const gateway = requireOwnedDevice(this.#devices, accountId, gatewayDeviceId);
+    const mobile = requireOwnedDevice(this.#devices, accountId, mobileDeviceId);
     if (gateway.status !== "active" || mobile.status !== "active") {
       throw new PublicRelayError("device_inactive", "route devices must be active");
     }
@@ -420,8 +435,18 @@ export class PublicRelayControlPlane {
       throw new PublicRelayError("quota_exceeded", "route quota has been reached");
     }
     if (
-      this.#activeRoutesForDevice(gatewayDeviceId, now) >= account.quotas.maxRoutesPerDevice ||
-      this.#activeRoutesForDevice(mobileDeviceId, now) >= account.quotas.maxRoutesPerDevice
+      countActiveRoutesForDevice(
+        this.#routes,
+        this.#routeIdsByDevice,
+        gatewayDeviceId,
+        now,
+      ) >= account.quotas.maxRoutesPerDevice ||
+      countActiveRoutesForDevice(
+        this.#routes,
+        this.#routeIdsByDevice,
+        mobileDeviceId,
+        now,
+      ) >= account.quotas.maxRoutesPerDevice
     ) {
       throw new PublicRelayError("quota_exceeded", "per-device route quota has been reached");
     }
@@ -468,11 +493,11 @@ export class PublicRelayControlPlane {
   }
 
   getRouteView(accountId: string, routeId: string): PublicRouteView {
-    return routeView(this.#requireOwnedRoute(accountId, routeId));
+    return routeView(requireOwnedRoute(this.#routes, accountId, routeId));
   }
 
   revokeRoute(accountId: string, routeId: string): PublicRouteView {
-    const route = this.#requireOwnedRoute(accountId, routeId);
+    const route = requireOwnedRoute(this.#routes, accountId, routeId);
     if (route.status === "revoked") return routeView(route);
     const now = this.#now();
     return this.#transaction(() => {
@@ -655,48 +680,6 @@ export class PublicRelayControlPlane {
       throw new PublicRelayError("account_inactive", "account is not active");
     }
     return account;
-  }
-
-  #requireOwnedDevice(accountId: string, deviceId: string): StoredDevice {
-    const device = this.#devices.get(deviceId);
-    if (!device || device.accountId !== accountId) {
-      throw new PublicRelayError("not_found", "device was not found");
-    }
-    return device;
-  }
-
-  #requireOwnedRoute(accountId: string, routeId: unknown): StoredRoute {
-    if (typeof routeId !== "string") {
-      throw new PublicRelayError("not_found", "route was not found");
-    }
-    const route = this.#routes.get(routeId);
-    if (!route || route.accountId !== accountId) {
-      throw new PublicRelayError("not_found", "route was not found");
-    }
-    return route;
-  }
-
-  #requireUsableRoute(accountId: string, routeId: unknown, now: number): StoredRoute {
-    const route = this.#requireOwnedRoute(accountId, routeId);
-    if (route.status !== "active" || (route.expiresAt !== null && route.expiresAt <= now)) {
-      throw new PublicRelayError("route_inactive", "route is not active");
-    }
-    return route;
-  }
-
-  #activeRoutesForDevice(deviceId: string, now: number): number {
-    let count = 0;
-    for (const routeId of this.#routeIdsByDevice.get(deviceId) ?? []) {
-      const route = this.#routes.get(routeId);
-      if (
-        route &&
-        route.status === "active" &&
-        (route.expiresAt === null || route.expiresAt > now)
-      ) {
-        count += 1;
-      }
-    }
-    return count;
   }
 
   #revokeRouteInternal(

@@ -178,8 +178,8 @@ export class ControlHttpServer {
     const requestsPerIp =
       options.controlRequestsPerIp ?? options.controlPlane.policy.controlRequestsPerIp;
     const maxKeys = options.maxRateLimiterKeys ?? options.controlPlane.policy.maxRateLimiterKeys;
-    if (!Number.isSafeInteger(this.#port) || this.#port < 1 || this.#port > 65_535) {
-      throw new ControlHttpConfigurationError("port must be an integer from 1 to 65535");
+    if (!Number.isSafeInteger(this.#port) || this.#port < 0 || this.#port > 65_535) {
+      throw new ControlHttpConfigurationError("port must be an integer from 0 to 65535");
     }
     if (!this.#tls && (!options.allowInsecureLoopback || !isLoopbackHost(this.#host))) {
       throw new ControlHttpConfigurationError(
@@ -296,12 +296,18 @@ export class ControlHttpServer {
     }
     const path = parsed.pathname;
     if (method === "GET" && path === "/healthz") {
+      if (parsed.search) {
+        throw new PublicRelayError("invalid_request", "query parameters are not accepted");
+      }
       this.#sendJson(request, response, this.#started ? 200 : 503, {
         status: this.#started ? "ok" : "stopping",
       });
       return;
     }
     if (method === "GET" && path === "/readyz") {
+      if (parsed.search) {
+        throw new PublicRelayError("invalid_request", "query parameters are not accepted");
+      }
       let ready = this.#started;
       if (ready && this.#readyCheck) {
         try {
@@ -330,7 +336,6 @@ export class ControlHttpServer {
     if (parsed.search && !queryAllowed) {
       throw new PublicRelayError("invalid_request", "query parameters are not accepted");
     }
-
     if (path.startsWith("/ops/v1/") || path === "/metrics") {
       const action = opsActionLabel(method, path);
       try {
