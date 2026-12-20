@@ -25,10 +25,22 @@
 - 真实手机/PWA 远程会话：真机网络、屏幕尺寸、后台/唤醒与移动端交互验收。
 - HTTPS 隧道/TLS 实际部署：域名、证书、反向代理 `X-Forwarded-Proto` 与 Secure Cookie/CSP 边界。
 - 真实 Tier-2 `zgca_pro6000`：专用非 root 账号、独立 `CODEX_HOME`、workspace/branch、SSH key 与临时 app-server；不得使用默认用户会话、真实项目或真实凭据。SSH WebSocket/HMR 与 UI capability gate 只在该验收后开放。
-- 注册式 MSI/NSIS 安装、升级、卸载，以及全新 Windows 用户/VM 首启。
+- 注册式 MSI/NSIS 安装、升级、卸载（含 Issue #429 的简体中文/English 双语界面与进度详情），以及全新 Windows 用户/VM 首启。
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-21 Issue #429 Windows NSIS 双语界面一致性（Refs #429）：
+  - 显式发布 English + SimpChinese，关闭语言选择器并跟随 Windows 默认 UI 语言，
+    未匹配时回退首项完整语言 English；模板仅在启用选择器时执行语言选择、保存和
+    卸载读取宏，避免系统语言模式下卸载器仍弹选择器或读取旧语言值。
+  - hooks 的 10 条 `DetailPrint` 全部完成中英本地化；`taskkill` 改用
+    `nsExec::Exec`，避免系统本地化命令输出混入 Details。
+  - 验证：`npm test` 377 个文件、1950 项全部通过；typecheck、行数、i18n、build、
+    `cargo test --lib`（112 passed / 1 ignored）与本地 NSIS 构建均通过；产物
+    `Sovrel_0.1.73_x64-setup.exe` 36,794,360 B，SHA-256
+    `9a90babbdd71c4e5dd8c5da19d693640b3a39928422b144f81f18bf0490ea70d`
+    （未签名）。真实中英文 GUI 安装/覆盖升级/卸载截图与日志仍待外部验收。
 
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、
