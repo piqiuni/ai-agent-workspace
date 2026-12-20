@@ -62,12 +62,36 @@ test('keyboard contract avoids overlap across phone viewports and safe area inse
       `${phone.name} composition sits above the keyboard`,
     );
   }
+  const landscape = resolveComposerGeometry({
+    viewportHeight: 375,
+    keyboardHeight: 216,
+    composerHeight: 196,
+  });
+  assert.equal(landscape.occluded, false);
+  assert.equal(landscape.clearsKeyboard, true);
+  assert.equal(landscape.compact, true);
+  assert.equal(landscape.scrollable, true);
+  assert.ok(landscape.transcriptHeight >= COMPOSER_KEYBOARD_CONTRACT.compactTranscriptMinHeight);
+  assert.ok(landscape.composerTop >= 0);
+  assert.ok(landscape.composerBottom <= landscape.keyboardTop);
+
   const extreme = resolveComposerGeometry({
     viewportHeight: 300,
     keyboardHeight: 220,
     composerHeight: 240,
   });
   assert.equal(extreme.occluded, true);
+  assert.equal(extreme.clearsKeyboard, false);
+  assert.equal(extreme.occluded && extreme.clearsKeyboard, false);
+  assert.equal(extreme.compact, false);
+
+  const impossible = resolveComposerGeometry({
+    viewportHeight: 180,
+    keyboardHeight: 160,
+    composerHeight: 196,
+  });
+  assert.equal(impossible.occluded, true);
+  assert.equal(impossible.clearsKeyboard, false);
 });
 
 test('English and Chinese composer copy catalogs have identical complete keys', () => {
@@ -88,6 +112,14 @@ test('English and Chinese composer copy catalogs have identical complete keys', 
   assert.equal(english.sessionComposer.operationOutcomeUnknown.includes('not be retried automatically'), true);
   assert.equal(chinese.sessionComposer.operationOutcomeUnknown.includes('不会自动重试'), true);
   assert.equal(/\bretry\b/i.test(english.sessionComposer.operationOutcomeUnknown), false);
+  assert.match(english.sessionComposer.offlineDraft, /memory only/i);
+  assert.equal(/\bdevice\b|\bpersistent\b/i.test(english.sessionComposer.offlineDraft), false);
+  assert.match(chinese.sessionComposer.offlineDraft, /内存/);
+  assert.equal(/设备|持久/.test(chinese.sessionComposer.offlineDraft), false);
+  assert.match(english.sessionComposer.voiceCancelTranscription, /transcription/i);
+  assert.match(chinese.sessionComposer.voiceCancelTranscription, /转写/);
+  assert.equal(/interrupt/i.test(english.sessionComposer.cancelNotAllowed), false);
+  assert.equal(/打断/.test(chinese.sessionComposer.cancelNotAllowed), false);
 });
 
 test('composer notices keep failure and unknown states visible without offering automatic retry', () => {
@@ -146,12 +178,22 @@ test('composer notices keep failure and unknown states visible without offering 
     true,
   );
   assert.equal(offline.length, 1);
+
+  const invalidDraft = composerNotices(copy, {
+    ...base,
+    errorCode: 'draft_invalid',
+  });
+  assert.equal(
+    invalidDraft.some((notice) => notice.text === copy.sessionComposer.draftInvalid),
+    true,
+  );
 });
 
 test('composer UI wiring enforces keyboard avoidance, safe area, and composer controller usage', () => {
   const frame = source('src/features/composer/ComposerKeyboardFrame.tsx');
   const panel = source('src/features/composer/ComposerPanel.tsx');
   const session = source('app/session/[sessionId].tsx');
+  const common = source('src/components/common.tsx');
 
   assert.match(frame, /<KeyboardAvoidingView/);
   assert.match(frame, /behavior=\{keyboardBehaviorFor\(Platform\.OS\)\}/);
@@ -165,7 +207,18 @@ test('composer UI wiring enforces keyboard avoidance, safe area, and composer co
   assert.match(panel, /<ComposerOptionsSheet/);
   assert.match(panel, /<ComposerAttachmentSheet/);
   assert.match(panel, /onOpenNewTask/);
-  assert.equal(/\bRetry\b/.test(panel), false);
+  assert.match(panel, /<ScrollView/);
+  assert.match(panel, /COMPOSER_KEYBOARD_CONTRACT\.compactViewportHeight/);
+  assert.match(panel, /disabled=\{state\.phase !== 'ready' \|\| state\.refreshing\}/);
+  assert.match(panel, /controller\?\.requestRefresh\(\)/);
+  assert.match(panel, /copy\.sessionComposer\.reconnect/);
+  assert.match(panel, /copy\.sessionComposer\.retry/);
+  assert.match(panel, /copy\.sessionComposer\.voiceCancelTranscription/);
+  assert.match(panel, /<Modal/);
+  assert.match(panel, /accessibilityViewIsModal/);
+  assert.match(panel, /AccessibilityInfo\.setAccessibilityFocus/);
+  assert.match(common, /accessibilityRole="alert"/);
+  assert.match(common, /accessibilityLiveRegion=/);
 
   assert.match(session, /<ComposerKeyboardFrame/);
   assert.match(session, /<ComposerPanel/);

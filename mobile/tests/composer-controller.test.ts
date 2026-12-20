@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ComposerController } from '../src/features/composer/composerController';
+import { ComposerOperationIdAllocator } from '../src/features/composer/composerOperationIds';
 import {
   validateComposerSnapshot,
   validateOperationReceipt,
@@ -508,5 +509,304 @@ test('fixture composer adapter completes snapshot, attachment, voice, send, inte
   assert.equal(await controller.refreshSession(), true);
   assert.equal(controller.getState().snapshot?.sessionState, 'idle');
   assert.equal(controller.getState().operation.state, 'idle');
+  await controller.dispose();
+});
+
+test('refresh generations fence stale idle loads and preserve a pending send acceptance', async () => {
+  const { client, controller } = setup();
+  await controller.start();
+  assert.equal(controller.setDraft('race draft'), true);
+  const staleLoad = deferred<ReturnType<typeof makeSnapshot>>();
+  client.loadHandler = () => staleLoad.promise;
+  const refresh = controller.refreshSession();
+  assert.equal(controller.getState().refreshing, true);
+  assert.equal(await controller.requestRefresh(), false);
+  assert.equal(client.loadCalls.length, 2);
+
+  client.sendHandler = async (input) => acceptedReceipt(input.operationId);
+  assert.equal(await controller.send(), true);
+  assert.equal(controller.getState().snapshot?.sessionState, 'running');
+  staleLoad.resolve(makeSnapshot({ sessionState: 'idle' }));
+  assert.equal(await refresh, false);
+  assert.equal(controller.getState().snapshot?.sessionState, 'running');
+  assert.equal(controller.getState().operation.state, 'accepted');
+  assert.equal(controller.getState().draft, '');
+  assert.equal(controller.getState().refreshing, false);
+  await controller.dispose();
+
+  const pending = setup();
+  await pending.controller.start();
+  assert.equal(pending.controller.setDraft('keep on accepted'), true);
+  const send = deferred<ReturnType<typeof acceptedReceipt>>();
+  pending.client.sendHandler = () => send.promise;
+  const sending = pending.controller.send();
+  await settle();
+  pending.client.loadHandler = async () => {
+    throw new Error('refresh failed while send is in flight');
+  };
+  assert.equal(await pending.controller.refreshSession(), false);
+  assert.notEqual(pending.controller.getState().snapshot, null);
+  assert.equal(pending.controller.getState().phase, 'ready');
+  assert.equal(pending.controller.getState().errorCode, 'snapshot_invalid');
+  assert.equal(pending.controller.getState().operation.state, 'awaiting_receipt');
+  send.resolve(acceptedReceipt('op-1'));
+  assert.equal(await sending, true);
+  assert.equal(pending.controller.getState().operation.state, 'accepted');
+  assert.equal(pending.controller.getState().draft, '');
+  assert.deepEqual(pending.controller.getState().unknownOperationIds, []);
+  await pending.controller.dispose();
+});
+
+test('refresh button requests coalesce and the latest interrupt refresh wins out-of-order', async () => {
+  const dedupe = setup();
+  await dedupe.controller.start();
+  const pendingRefresh = deferred<ReturnType<typeof makeSnapshot>>();
+  dedupe.client.loadHandler = () => pendingRefresh.promise;
+  const first = dedupe.controller.requestRefresh();
+  const second = dedupe.controller.requestRefresh();
+  assert.equal(await second, false);
+  assert.equal(dedupe.client.loadCalls.length, 2);
+  pendingRefresh.resolve(makeSnapshot());
+  assert.equal(await first, true);
+  assert.equal(dedupe.controller.getState().refreshing, false);
+  await dedupe.controller.dispose();
+
+  const interruptRace = setup(makeSnapshot({ sessionState: 'running' }));
+  await interruptRace.controller.start();
+  assert.equal(await interruptRace.controller.interrupt(), true);
+  const slow = deferred<ReturnType<typeof makeSnapshot>>();
+  const fast = deferred<ReturnType<typeof makeSnapshot>>();
+  let loadCount = 0;
+  interruptRace.client.loadHandler = () =>
+    ++loadCount === 1 ? slow.promise : fast.promise;
+  const olderRefresh = interruptRace.controller.refreshSession();
+  const newerRefresh = interruptRace.controller.refreshSession();
+  fast.resolve(makeSnapshot({ sessionState: 'idle' }));
+  assert.equal(await newerRefresh, true);
+  assert.equal(interruptRace.controller.getState().snapshot?.sessionState, 'idle');
+  assert.equal(interruptRace.controller.getState().operation.state, 'idle');
+  slow.resolve(makeSnapshot({ sessionState: 'running' }));
+  assert.equal(await olderRefresh, false);
+  assert.equal(interruptRace.controller.getState().snapshot?.sessionState, 'idle');
+  assert.equal(interruptRace.controller.getState().operation.state, 'idle');
+  assert.equal(interruptRace.controller.getState().refreshing, false);
+  await interruptRace.controller.dispose();
+});
+
+test('a ready connection auto-loads an empty snapshot and failed loads expose retry instead of a spinner', async () => {
+  const snapshot = makeSnapshot();
+  const offline = setup(snapshot, 'offline');
+  offline.client.loadHandler = async () => {
+    throw new Error('snapshot unavailable');
+  };
+  await offline.controller.start();
+  assert.equal(offline.controller.getState().snapshot, null);
+  assert.equal(offline.controller.getState().phase, 'offline');
+  offline.client.loadHandler = async () => snapshot;
+  offline.controller.setConnectionState('ready');
+  assert.equal(offline.controller.getState().phase, 'loading');
+  await settle();
+  assert.equal(offline.controller.getState().phase, 'ready');
+  assert.equal(offline.controller.getState().snapshot?.sessionId, snapshot.sessionId);
+  assert.equal(offline.client.loadCalls.length, 2);
+  await offline.controller.dispose();
+
+  const failed = setup(snapshot, 'offline');
+  failed.client.loadHandler = async () => {
+    throw new Error('still unavailable');
+  };
+  await failed.controller.start();
+  failed.controller.setConnectionState('ready');
+  assert.equal(failed.controller.getState().phase, 'loading');
+  await settle();
+  assert.equal(failed.controller.getState().phase, 'error');
+  assert.equal(failed.controller.getState().snapshot, null);
+  assert.equal(failed.client.loadCalls.length, 2);
+  failed.client.loadHandler = async () => snapshot;
+  assert.equal(await failed.controller.retryConnection(), true);
+  assert.equal(failed.controller.getState().phase, 'ready');
+  assert.equal(failed.controller.getState().snapshot?.sessionId, snapshot.sessionId);
+  await failed.controller.dispose();
+});
+
+test('non-ready transport states isolate in-flight sends and reject late accepted receipts', async () => {
+  for (const transport of ['loading', 'offline', 'error'] as const) {
+    const { client, controller } = setup();
+    await controller.start();
+    assert.equal(controller.setDraft(`isolate ${transport}`), true);
+    const pending = deferred<ReturnType<typeof acceptedReceipt>>();
+    client.sendHandler = () => pending.promise;
+    const sending = controller.send();
+    await settle();
+    controller.setConnectionState(transport);
+    assert.equal(controller.getState().phase, transport);
+    assert.equal(controller.getState().operation.state, 'outcome_unknown');
+    assert.deepEqual(controller.getState().unknownOperationIds, ['op-1']);
+    assert.equal(controller.getState().draft, `isolate ${transport}`);
+    if (transport === 'offline') controller.setConnectionState('ready');
+    pending.resolve(acceptedReceipt('op-1'));
+    assert.equal(await sending, false);
+    assert.equal(controller.getState().operation.state, 'outcome_unknown');
+    assert.equal(controller.getState().draft, `isolate ${transport}`);
+    assert.equal(controller.getState().snapshot?.sessionState, 'idle');
+    await controller.dispose();
+  }
+});
+
+test('operation IDs never reuse issued values and injected or default generators fall back safely', async () => {
+  const snapshot = makeSnapshot();
+  const duplicateClient = new FakeComposerClient();
+  duplicateClient.snapshot = snapshot;
+  const duplicateController = new ComposerController(
+    duplicateClient,
+    new FakeComposerPlatform(),
+    snapshot.sessionId,
+    { createOperationId: () => 'op-reused' },
+  );
+  await duplicateController.start();
+  duplicateController.setDraft('first');
+  duplicateClient.sendHandler = async (input) => ({
+    operationId: input.operationId,
+    state: 'rejected',
+    errorCode: 'session_busy',
+    safeToResendSameOperationId: false,
+  });
+  assert.equal(await duplicateController.send(), false);
+  assert.equal(duplicateClient.sendCalls[0]?.operationId, 'op-reused');
+  assert.equal(await duplicateController.send(), false);
+  const fallbackId = duplicateClient.sendCalls[1]!.operationId;
+  assert.notEqual(fallbackId, 'op-reused');
+  assert.match(fallbackId, /^mobile-op-[a-z0-9]+-\d+$/);
+  assert.deepEqual(duplicateController.getState().unknownOperationIds, []);
+  await duplicateController.dispose();
+
+  const throwingClient = new FakeComposerClient();
+  throwingClient.snapshot = snapshot;
+  const throwingController = new ComposerController(
+    throwingClient,
+    new FakeComposerPlatform(),
+    snapshot.sessionId,
+    {
+      createOperationId: () => {
+        throw new Error('collision');
+      },
+    },
+  );
+  await throwingController.start();
+  throwingController.setDraft('after generator errors');
+  throwingClient.sendHandler = async (input) => acceptedReceipt(input.operationId);
+  assert.equal(await throwingController.send(), true);
+  assert.match(throwingClient.sendCalls[0]!.operationId, /^mobile-op-[a-z0-9]+-\d+$/);
+  await throwingController.dispose();
+
+  const defaultClient = new FakeComposerClient();
+  defaultClient.snapshot = snapshot;
+  const defaultController = new ComposerController(
+    defaultClient,
+    new FakeComposerPlatform(),
+    snapshot.sessionId,
+  );
+  await defaultController.start();
+  defaultController.setDraft('default ids');
+  defaultClient.sendHandler = async (input) => ({
+    operationId: input.operationId,
+    state: 'rejected',
+    errorCode: 'session_busy',
+    safeToResendSameOperationId: false,
+  });
+  assert.equal(await defaultController.send(), false);
+  assert.equal(await defaultController.send(), false);
+  assert.notEqual(
+    defaultClient.sendCalls[0]?.operationId,
+    defaultClient.sendCalls[1]?.operationId,
+  );
+  await defaultController.dispose();
+
+  const allocator = new ComposerOperationIdAllocator(() => 'op-unknown');
+  assert.equal(allocator.next(), 'op-unknown');
+  assert.notEqual(allocator.next(), 'op-unknown');
+});
+
+test('labels reject expanded path and URL forms while normal labels and URL/path drafts remain valid', async () => {
+  const valid = makeSnapshot();
+  const blocked = [
+    '/mnt/data/project',
+    '/home/alice/secret',
+    '/tmp/output.log',
+    '../outside',
+    '~/notes.txt',
+    'data:text/plain,hello',
+    'mailto:alice@example.com',
+    'https://example.com/session',
+    'endpoint=https://example.com/session',
+    'path=/mnt/data/project',
+    'C:\\Users\\alice\\project',
+    'Bearer synthetic-token',
+  ];
+  for (const label of blocked) {
+    assert.equal(validateComposerSnapshot({ ...valid, providerLabel: label }), null, label);
+    assert.equal(validateComposerSnapshot({ ...valid, modelLabel: label }), null, label);
+    assert.equal(validateComposerSnapshot({ ...valid, permissionLabel: label }), null, label);
+    assert.equal(
+      validateComposerSnapshot({
+        ...valid,
+        models: [{ ...valid.models[0]!, label }],
+      }),
+      null,
+      label,
+    );
+    assert.equal(
+      validateComposerSnapshot({
+        ...valid,
+        permissions: [{ ...valid.permissions[0]!, label }],
+      }),
+      null,
+      label,
+    );
+    assert.equal(
+      validateComposerSnapshot({
+        ...valid,
+        permissions: [{ ...valid.permissions[0]!, detail: label }],
+      }),
+      null,
+      label,
+    );
+  }
+  for (const label of [
+    'Codex',
+    'GPT-5.4 mini',
+    'Read only',
+    'Workspace tools',
+    'CI/CD',
+    'A/B testing',
+    'Time: 10:00',
+    'Model: GPT-5',
+    'Data: ready',
+    'Mailto: disabled',
+  ]) {
+    assert.notEqual(validateComposerSnapshot({ ...valid, providerLabel: label }), null, label);
+    assert.notEqual(validateComposerSnapshot({ ...valid, modelLabel: label }), null, label);
+    assert.notEqual(validateComposerSnapshot({ ...valid, permissionLabel: label }), null, label);
+  }
+
+  const { controller } = setup();
+  await controller.start();
+  const drafts = [
+    'See https://example.com/docs',
+    'Inspect /mnt/data/report.txt',
+    '/home/alice/project/file.ts',
+    '/tmp/output.log',
+    '../draft.txt',
+    '~/draft.txt',
+    'data:text/plain,hello',
+    'mailto:alice@example.com',
+  ];
+  for (const draft of drafts) {
+    assert.equal(controller.setDraft(draft), true, draft);
+    assert.equal(controller.getState().draft, draft);
+  }
+  assert.equal(controller.setDraft('api_key=secret-value'), false);
+  assert.equal(controller.getState().errorCode, 'draft_invalid');
+  assert.equal(controller.getState().draft, drafts[drafts.length - 1]);
   await controller.dispose();
 });

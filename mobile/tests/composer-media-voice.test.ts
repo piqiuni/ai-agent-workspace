@@ -383,3 +383,127 @@ test('voice boundaries surface unsupported, permission, duration, receipt, and l
   assert.equal(unknown.client.transcribeCalls.length, 1);
   await unknown.controller.dispose();
 });
+
+test('connection loss aborts an in-flight upload and a late response never becomes ready', async () => {
+  const { client, controller } = setup();
+  await controller.start();
+  const pending = deferred<ComposerAttachmentReceipt>();
+  let observedSignal: AbortSignal | undefined;
+  client.uploadHandler = (_input, options) => {
+    observedSignal = options?.signal;
+    return pending.promise;
+  };
+  const uploading = controller.attachPickedAttachments([pickedImage()]);
+  await settle();
+  assert.equal(controller.getState().attachments[0]?.uploadState, 'uploading');
+  assert.equal(observedSignal?.aborted, false);
+
+  controller.setConnectionState('offline');
+  assert.equal(observedSignal?.aborted, true);
+  assert.equal(controller.getState().attachments[0]?.uploadState, 'failed');
+  assert.equal(controller.getState().attachments[0]?.errorCode, 'attachment_canceled');
+  controller.setConnectionState('ready');
+  pending.resolve({
+    attachmentId: 'late-attachment',
+    name: 'photo.png',
+    kind: 'image',
+    mimeType: 'image/png',
+    sizeBytes: 1_024,
+  });
+  assert.equal(await uploading, false);
+  assert.equal(controller.getState().attachments[0]?.uploadState, 'failed');
+  assert.equal(controller.getState().attachments[0]?.attachmentId, null);
+  assert.equal(client.uploadCalls.length, 1);
+  assert.equal(await controller.send(), false);
+  assert.equal(controller.getState().errorCode, 'attachment_not_ready');
+  await controller.dispose();
+});
+
+test('synchronous voice handle cancel failures do not interrupt cleanup paths', async () => {
+  const throwingHandle = async () => ({
+    async stop() {
+      return { audioToken: 'audio-token-1', durationMs: 1_200, sizeBytes: 2_048 };
+    },
+    cancel(): void {
+      throw new Error('cancel failed synchronously');
+    },
+  });
+
+  const canceled = setup();
+  await canceled.controller.start();
+  canceled.platform.startRecordingHandler = throwingHandle;
+  assert.equal(await canceled.controller.startVoice(), true);
+  assert.doesNotThrow(() => canceled.controller.cancelVoice());
+  assert.equal(canceled.controller.getState().voice.status, 'canceled');
+  assert.equal(canceled.platform.recordingCancelCalls, 1);
+  await canceled.controller.dispose();
+
+  const disposed = setup();
+  await disposed.controller.start();
+  disposed.platform.startRecordingHandler = throwingHandle;
+  assert.equal(await disposed.controller.startVoice(), true);
+  await assert.doesNotReject(() => disposed.controller.dispose());
+  assert.equal(disposed.controller.getState().phase, 'disposed');
+  assert.equal(disposed.platform.recordingCancelCalls, 1);
+
+  const disconnected = setup();
+  await disconnected.controller.start();
+  disconnected.platform.startRecordingHandler = throwingHandle;
+  assert.equal(await disconnected.controller.startVoice(), true);
+  assert.doesNotThrow(() => disconnected.controller.setConnectionState('offline'));
+  assert.equal(disconnected.controller.getState().voice.status, 'rejected');
+  assert.equal(disconnected.controller.getState().voice.errorCode, 'offline_no_queue');
+  assert.equal(disconnected.platform.recordingCancelCalls, 1);
+  await disconnected.controller.dispose();
+});
+
+test('URL and path drafts follow the same rules for manual input and voice transcription', async () => {
+  const { client, controller } = setup();
+  await controller.start();
+  const allowed = [
+    'Check https://example.com/docs',
+    'Inspect /mnt/data/report.txt',
+    'Open /home/alice/file.txt',
+    'Read /tmp/output.log',
+    'See ../notes.md',
+    'Open ~/notes.md',
+    'data:text/plain,hello',
+    'mailto:alice@example.com',
+  ];
+  for (const text of allowed) {
+    assert.equal(controller.setDraft(text), true, text);
+    assert.equal(controller.getState().draft, text);
+  }
+  assert.equal(controller.setDraft('api_key=secret-value'), false);
+  assert.equal(controller.getState().errorCode, 'draft_invalid');
+  assert.equal(controller.setDraft(''), true);
+
+  client.transcribeHandler = async (input) => ({
+    operationId: input.operationId,
+    state: 'completed',
+    text: 'Inspect /mnt/data/report.txt or mailto:alice@example.com',
+    errorCode: null,
+    safeToResendSameOperationId: false,
+  });
+  assert.equal(await controller.startVoice(), true);
+  assert.equal(await controller.stopVoice(), true);
+  assert.equal(
+    controller.getState().draft,
+    'Inspect /mnt/data/report.txt or mailto:alice@example.com',
+  );
+  assert.equal(controller.setDraft(''), true);
+
+  client.transcribeHandler = async (input) => ({
+    operationId: input.operationId,
+    state: 'completed',
+    text: 'Use sk-proj-0123456789abcdef for the request',
+    errorCode: null,
+    safeToResendSameOperationId: false,
+  });
+  assert.equal(await controller.startVoice(), true);
+  assert.equal(await controller.stopVoice(), false);
+  assert.equal(controller.getState().voice.errorCode, 'voice_transcript_invalid');
+  assert.equal(controller.getState().draft, '');
+  assert.equal(client.transcribeCalls.length, 2);
+  await controller.dispose();
+});

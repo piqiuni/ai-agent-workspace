@@ -11,7 +11,9 @@ protocol binding remain explicit adapter boundaries.
 `ComposerController` validates the Gateway snapshot and every receipt before
 updating UI state. Snapshot and receipt objects use exact key checks, bounded
 IDs, safe display text, and reject path-like labels or unexpected fields such
-as secrets, URLs, or credentials.
+as secrets, URLs, or credentials. Display labels reject expanded path and URI
+forms such as `/mnt`, `/home`, `/tmp`, `../`, `~/`, `data:`, and `mailto:`
+without rejecting ordinary labels such as model names or permission names.
 
 ### Write states
 
@@ -45,6 +47,23 @@ Rules enforced by the controller:
 6. Offline mode has no queue. Local draft edits stay in memory and are disabled
    for send/attachment/voice transport until the connection is ready; reconnect
    never auto-sends.
+7. Operation IDs are allocated once and never reused, including after
+   rejection, cancellation, or an unknown outcome. Injected generators are
+   validated and capped with a collision-safe fallback; the default generator
+   uses the same guard.
+8. Snapshot loads carry monotonic generations and a mutation fence. A stale
+   response cannot overwrite a newer refresh or an accepted send/interrupt
+   receipt. A failed refresh while a write is pending preserves the last valid
+   snapshot so its authoritative receipt still settles normally. The Refresh
+   button is disabled and coalesced while a request is in flight.
+9. When the connection becomes ready with no snapshot, the controller loads one
+   automatically. Failed loads settle into `error` rather than leaving a
+   spinner, and the UI exposes explicit Retry/Reconnect actions for error and
+   offline states.
+10. Losing ready transport while a write is in flight converts it to
+    `outcome_unknown`; a late accepted receipt from a non-ready connection is
+    never treated as success. Offline/loading/error transitions also abort
+    active uploads so late responses cannot mark an attachment ready.
 
 ### Selectors
 
@@ -65,7 +84,8 @@ separators, opaque tokens, MIME types, and exact upload receipt keys. Uploads
 carry an opaque `uploadId`; only accepted `attachmentId` values are included
 in `send`. Failed uploads stay visible as failed items, block send, keep the
 draft, and are not retried automatically. Canceling an upload aborts its
-signal and ignores any late response. Sharing passes only
+signal and ignores any late response. Leaving the ready connection aborts
+active uploads and marks them canceled/failed without retry. Sharing passes only
 `attachmentId`, display name, and MIME type to the system share adapter.
 
 ### Voice
@@ -75,9 +95,14 @@ permission and records into an opaque `audioToken`. Stopping creates an
 explicit transcription operation ID; the Gateway returns a strict
 `completed | rejected | outcome_unknown` result. A completed transcript is
 merged into the draft only and never auto-sends. Recording or transcription can
-be canceled; late async results are ignored by a run counter. Duration and
-draft-length limits, permission denial, malformed audio/transcript metadata,
-and transport failures are surfaced with fixed local error codes. No TTS,
+be canceled; the transcribing state labels its action as canceling
+transcription, and late async results are ignored by a run counter. A platform
+handle whose `cancel()` throws synchronously is caught so `cancelVoice`,
+connection-loss cleanup, and `dispose` still complete. Duration and draft-length
+limits, permission denial, malformed audio/transcript metadata, and transport
+failures are surfaced with fixed local error codes. Manual drafts and voice
+transcripts share one text rule: ordinary URLs and paths are allowed, while
+secret-shaped material and unsupported control characters are rejected. No TTS,
 streaming ASR, or always-on microphone behavior is included.
 
 ## Protocol Boundary
@@ -109,10 +134,19 @@ per ADR 0038.
 - iOS `interactive` / Android `on-drag` keyboard dismissal
 - input min height 44, max height 132, and 44+ touch targets
 - geometry assertions for 568-915 pt portrait viewports with keyboards open
+- compact, scrollable Composer layout for low-height/landscape viewports, with
+  `resolveComposerGeometry` covering 667x375 and extreme-height cases
 
 `ComposerPanel` uses the shared semantic theme tokens, supports dynamic font
 scale, wraps context and notice rows instead of creating root horizontal
-overflow, and exposes accessible labels for icon-only actions.
+overflow, and exposes accessible labels for icon-only actions. Its root scroll
+container and compact styles keep controls reachable when height is tight.
+`clearsKeyboard` and `occluded` are mutually exclusive: a physically impossible
+height reports `occluded: true` and `clearsKeyboard: false`, while feasible low
+heights compact the Composer so it clears the keyboard safely. Inline notices
+use `accessibilityRole="alert"` with a live region, and the interrupt
+confirmation is a modal with `accessibilityViewIsModal` plus initial
+accessibility focus on its heading.
 
 ## Verification
 
@@ -129,10 +163,12 @@ npx expo export --platform ios --output-dir "$env:TEMP\sovrel-mobile-ios"
 ```
 
 The Composer tests cover send, cancel, not-cancelable, interrupt, rejection,
-outcome-unknown, connection loss, offline no-queue behavior, attachment
-limits/upload/share/cancel, voice boundaries and draft-only transcription,
-i18n parity, keyboard/safe-area geometry, static UI wiring, and the 800-line
-redline.
+outcome-unknown, refresh/load generations and coalescing, ready auto-recovery,
+non-ready send isolation, offline no-queue behavior, attachment
+limits/upload/share/cancel and connection-loss abort, operation-ID no-reuse
+fallbacks, voice boundaries and draft-only transcription, shared URL/path/secret
+draft rules, expanded label filtering, i18n parity, keyboard/safe-area geometry,
+accessibility/static UI wiring, and the 800-line redline.
 
 ## Remaining Device Boundaries
 
@@ -144,7 +180,8 @@ redline.
   protocol integration. This change keeps the strict client seam and receipts
   ready for it.
 - Persistent offline drafts/cache recovery belong to M13.21 (`#407`); this
-  controller keeps local draft input without creating a send queue.
+  controller keeps draft input in memory only without creating a send queue or
+  claiming device persistence.
 - Real keyboard behavior, dynamic type layouts, screen readers, and Android
   IME edge-to-edge behavior require device acceptance under the mobile
   acceptance issues.

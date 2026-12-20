@@ -39,8 +39,38 @@ const OPAQUE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,511}$/;
 const ERROR_CODE = /^[a-z][a-z0-9_]{0,79}$/;
 const MIME_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$/;
 const PATH_LIKE =
-  /(?:[A-Za-z]:[\\/]|\\\\[^\\\s]+\\|(?:^|[\s(:])\/(?:Users|home|root|var|tmp|etc|opt|private)\/)/;
-const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
+  /(?:[A-Za-z]:[\\/]|\\\\[^\\\s]+(?:\\|$)|(?:^|[\s(:'"`=,;{}\[\]])~[\\/]|(?:^|[\\/\s(:'"`=,;{}\[\]])\.\.[\\/]|(?:^|[\s(:'"`=,;{}\[\]])\/(?:Users|home|root|var|tmp|etc|opt|private|mnt|Volumes|srv|run|proc|sys)(?:[\\/]|$))/i;
+const URL_LIKE =
+  /(?:^|[\s(:'"`=,;{}\[\]])(?:[a-z][a-z0-9+.-]*:\/\/|(?:data|mailto|file|javascript|vbscript):[^\s])/i;
+const SECRET_TEXT_PATTERNS: readonly RegExp[] = [
+  /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----/i,
+  /\bPuTTY-User-Key-File-[23]:/i,
+  /\b(?:set-cookie|cookie)\s*:/i,
+  /\bBearer\s+\S+/i,
+  /\bBasic\s+[A-Za-z0-9+/]{12,}={0,2}/i,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
+  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|passphrase|secret|cookie|authorization|token)\s*[:=]\s*\S+/i,
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/i,
+  /\bgh[pousr]_[A-Za-z0-9]{8,}/i,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{8,}/i,
+];
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+export type ComposerTextError = 'draft_invalid' | 'draft_too_long';
+
+export function composerTextError(
+  value: unknown,
+  maxLength: number,
+  options: { readonly allowEmpty?: boolean } = {},
+): ComposerTextError | null {
+  if (typeof value !== 'string') return 'draft_invalid';
+  if (value.length > maxLength) return 'draft_too_long';
+  if (options.allowEmpty === false && value.trim().length === 0) return 'draft_invalid';
+  if (CONTROL_CHARACTERS.test(value)) return 'draft_invalid';
+  if (SECRET_TEXT_PATTERNS.some((pattern) => pattern.test(value))) return 'draft_invalid';
+  return null;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -78,6 +108,7 @@ function safeDisplay(value: unknown, maxLength = 160): value is string {
     value.trim().length > 0 &&
     value.length <= maxLength &&
     !/[\u0000-\u001f\u007f]/.test(value) &&
+    !SECRET_TEXT_PATTERNS.some((pattern) => pattern.test(value)) &&
     !PATH_LIKE.test(value) &&
     !URL_LIKE.test(value)
   );
@@ -104,10 +135,7 @@ function safeMimeType(value: unknown): value is string {
 function safeTranscript(value: unknown, maxLength = 65536): value is string {
   return (
     typeof value === 'string' &&
-    value.trim().length > 0 &&
-    value.length <= maxLength &&
-    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) &&
-    !PATH_LIKE.test(value)
+    composerTextError(value, maxLength, { allowEmpty: false }) === null
   );
 }
 
@@ -412,10 +440,14 @@ export function validateRecordedAudio(value: unknown): ComposerRecordedAudio | n
   });
 }
 
-export function validateTranscriptionResult(
+export type ComposerTranscriptionCheck =
+  | { readonly result: ComposerTranscriptionResult; readonly reason: null }
+  | { readonly result: null; readonly reason: 'invalid_text' | 'malformed' };
+
+export function checkTranscriptionResult(
   value: unknown,
   expected: { readonly operationId: string },
-): ComposerTranscriptionResult | null {
+): ComposerTranscriptionCheck {
   if (
     !isRecord(value) ||
     !exactKeys(value, [
@@ -429,24 +461,40 @@ export function validateTranscriptionResult(
     !TRANSCRIPTION_STATES.includes(value.state as ComposerTranscriptionResult['state']) ||
     value.safeToResendSameOperationId !== false
   ) {
-    return null;
+    return { result: null, reason: 'malformed' };
   }
   if (value.state === 'completed') {
-    if (!safeTranscript(value.text) || value.errorCode !== null) return null;
-    return Object.freeze({
-      operationId: expected.operationId,
-      state: 'completed',
-      text: value.text,
-      errorCode: null,
-      safeToResendSameOperationId: false,
-    });
+    if (value.errorCode !== null) return { result: null, reason: 'malformed' };
+    if (!safeTranscript(value.text)) return { result: null, reason: 'invalid_text' };
+    return {
+      result: Object.freeze({
+        operationId: expected.operationId,
+        state: 'completed',
+        text: value.text,
+        errorCode: null,
+        safeToResendSameOperationId: false,
+      }),
+      reason: null,
+    };
   }
-  if (value.text !== null || !isSafeErrorCode(value.errorCode)) return null;
-  return Object.freeze({
-    operationId: expected.operationId,
-    state: value.state as 'rejected' | 'outcome_unknown',
-    text: null,
-    errorCode: value.errorCode,
-    safeToResendSameOperationId: false,
-  });
+  if (value.text !== null || !isSafeErrorCode(value.errorCode)) {
+    return { result: null, reason: 'malformed' };
+  }
+  return {
+    result: Object.freeze({
+      operationId: expected.operationId,
+      state: value.state as 'rejected' | 'outcome_unknown',
+      text: null,
+      errorCode: value.errorCode,
+      safeToResendSameOperationId: false,
+    }),
+    reason: null,
+  };
+}
+
+export function validateTranscriptionResult(
+  value: unknown,
+  expected: { readonly operationId: string },
+): ComposerTranscriptionResult | null {
+  return checkTranscriptionResult(value, expected).result;
 }

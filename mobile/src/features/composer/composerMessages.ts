@@ -25,6 +25,7 @@ const ERROR_KEYS: Readonly<Record<ComposerErrorCode, keyof AppCopy['sessionCompo
   session_waiting: 'sessionWaiting',
   session_unavailable: 'sessionUnavailable',
   empty_draft: 'emptyDraft',
+  draft_invalid: 'draftInvalid',
   draft_too_long: 'draftTooLong',
   attachment_limit: 'attachmentLimit',
   attachment_too_large: 'attachmentTooLarge',

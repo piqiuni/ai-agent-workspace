@@ -89,6 +89,7 @@ export type ComposerErrorCode =
   | 'session_waiting'
   | 'session_unavailable'
   | 'empty_draft'
+  | 'draft_invalid'
   | 'draft_too_long'
   | 'attachment_limit'
   | 'attachment_too_large'
@@ -282,6 +283,7 @@ export interface ComposerVoiceView {
 
 export interface ComposerState {
   readonly phase: ComposerPhase;
+  readonly refreshing: boolean;
   readonly snapshot: ComposerSnapshot | null;
   readonly draft: string;
   readonly selectedModelId: string | null;
@@ -314,6 +316,7 @@ export const INITIAL_COMPOSER_VOICE: ComposerVoiceView = Object.freeze({
 
 export const INITIAL_COMPOSER_STATE: ComposerState = Object.freeze({
   phase: 'idle',
+  refreshing: false,
   snapshot: null,
   draft: '',
   selectedModelId: null,

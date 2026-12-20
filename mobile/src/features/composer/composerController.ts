@@ -15,12 +15,14 @@ import {
   ComposerVoiceRuntime,
 } from './composerInputActions';
 import {
+  composerTextError,
   isSafeErrorCode,
   isSafeOpaqueId,
   validateCancelReceipt,
-  validateComposerSnapshot,
   validateOperationReceipt,
 } from './composerValidation';
+import { ComposerOperationIdAllocator } from './composerOperationIds';
+import { ComposerSnapshotRuntime } from './composerSnapshotRuntime';
 import {
   INITIAL_COMPOSER_STATE,
   type ComposerAttachmentKind,
@@ -44,17 +46,17 @@ export class ComposerController {
   private readonly client: ComposerGatewayClient;
   private readonly platform: ComposerPlatformAdapter;
   private readonly sessionId: string;
-  private readonly operationIdFactory: () => string;
   private readonly localIdFactory: () => string;
   private readonly listeners = new Set<(state: ComposerState) => void>();
   private readonly unknownOperationIds = new Set<string>();
+  private readonly operationIds: ComposerOperationIdAllocator;
+  private readonly snapshots: ComposerSnapshotRuntime;
   private readonly attachmentRuntime: ComposerAttachmentRuntime;
   private readonly voiceRuntime: ComposerVoiceRuntime;
   private state: ComposerState = INITIAL_COMPOSER_STATE;
   private connection: ComposerConnectionState;
   private operationRun = 0;
   private localCounter = 0;
-  private operationCounter = 0;
   private disposed = false;
 
   constructor(
@@ -68,12 +70,20 @@ export class ComposerController {
     this.platform = platform;
     this.sessionId = sessionId;
     this.connection = options.connection ?? 'ready';
-    this.operationIdFactory =
-      options.createOperationId ??
-      (() => `mobile-op-${Date.now().toString(36)}-${++this.operationCounter}`);
+    this.operationIds = new ComposerOperationIdAllocator(options.createOperationId);
     this.localIdFactory =
       options.createLocalId ??
       (() => `local-${Date.now().toString(36)}-${++this.localCounter}`);
+    this.snapshots = new ComposerSnapshotRuntime({
+      client: this.client,
+      sessionId: this.sessionId,
+      getState: () => this.state,
+      setState: (next) => this.setState(next),
+      getConnection: () => this.connection,
+      isDisposed: () => this.disposed,
+      hasPendingOperation: () => isPendingOperationPhase(this.state.operation.state),
+      phaseForConnection: () => this.phaseForConnection(),
+    });
 
     this.attachmentRuntime = new ComposerAttachmentRuntime({
       client: this.client,
@@ -85,6 +95,7 @@ export class ComposerController {
       block: (kind) => this.attachmentBlockCode(kind),
       localMutationBlock: () => this.localMutationBlock(),
       nextLocalId: () => this.nextLocalId(),
+      isReady: () => this.connection === 'ready',
       isDisposed: () => this.disposed,
     });
     this.voiceRuntime = new ComposerVoiceRuntime({
@@ -94,7 +105,7 @@ export class ComposerController {
       getState: () => this.state,
       setState: (next) => this.setState(next),
       block: () => this.voiceBlockCode(),
-      nextOperationId: () => this.nextOperationId(),
+      nextOperationId: () => this.operationIds.next(),
       isDisposed: () => this.disposed,
     });
   }
@@ -115,54 +126,84 @@ export class ComposerController {
       phase: this.connection === 'offline' ? 'offline' : 'loading',
       errorCode: null,
     });
-    const loaded = await this.loadSnapshot();
+    const outcome = await this.snapshots.load();
     if (this.disposed) return;
-    if (!loaded) {
+    if (outcome === 'stale') return;
+    if (outcome === 'failed') {
       this.setState({
         ...this.state,
         phase: this.connection === 'offline' ? 'offline' : 'error',
       });
       return;
     }
-    this.setState({ ...this.state, phase: this.phaseForConnection(), errorCode: null });
-  }
-
-  async refreshSession(): Promise<boolean> {
-    if (this.disposed) return false;
-    const loaded = await this.loadSnapshot();
-    if (!loaded || this.disposed) return false;
-    const resetInterrupt =
-      this.state.operation.kind === 'interrupt' &&
-      this.state.operation.state === 'accepted' &&
-      this.state.snapshot?.sessionState !== 'running';
     this.setState({
       ...this.state,
       phase: this.phaseForConnection(),
-      operation: resetInterrupt
-        ? { kind: null, operationId: null, state: 'idle', errorCode: null }
-        : this.state.operation,
-      errorCode:
-        this.state.errorCode === 'offline_no_queue' || this.state.errorCode === 'snapshot_invalid'
-          ? null
-          : this.state.errorCode,
+      errorCode: this.state.unknownOperationIds.length > 0 ? this.state.errorCode : null,
     });
-    return true;
+  }
+
+  async refreshSession(): Promise<boolean> {
+    return this.snapshots.refresh();
+  }
+
+  requestRefresh(): Promise<boolean> {
+    return this.snapshots.requestRefresh();
+  }
+
+  async retryConnection(): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.connection !== 'ready') this.setConnectionState('ready');
+    if (!this.state.snapshot) return this.snapshots.recover();
+    return this.snapshots.requestRefresh();
+  }
+
+  reconnect(): Promise<boolean> {
+    return this.retryConnection();
   }
 
   setConnectionState(connection: ComposerConnectionState): void {
-    if (this.disposed || connection === this.connection) return;
+    if (this.disposed) return;
+    if (connection === this.connection) {
+      if (connection === 'ready' && !this.state.snapshot && this.state.phase === 'error') {
+        this.setState({
+          ...this.state,
+          phase: 'loading',
+          errorCode:
+            this.state.unknownOperationIds.length > 0 ? this.state.errorCode : null,
+        });
+        void this.snapshots.recover();
+      }
+      return;
+    }
     this.connection = connection;
-    const losingTransport = connection === 'offline' || connection === 'error';
+    this.snapshots.connectionChanged();
+    const losingTransport = connection !== 'ready';
     const pending = isPendingOperationPhase(this.state.operation.state);
     const run = this.operationRun;
     let voice: ComposerVoiceView = this.state.voice;
     if (losingTransport) {
       const lostVoice = this.voiceRuntime.onConnectionLost();
       if (lostVoice) voice = lostVoice;
+      this.attachmentRuntime.onConnectionLost();
     }
     const phase = this.phaseForConnection();
     if (losingTransport && pending) {
       this.markUnknown(run, 'operation_outcome_unknown', { phase, voice });
+      return;
+    }
+    if (connection === 'ready' && !this.state.snapshot) {
+      this.setState({
+        ...this.state,
+        phase: 'loading',
+        voice,
+        errorCode:
+          this.state.errorCode === 'offline_no_queue' ||
+          this.state.errorCode === 'snapshot_invalid'
+            ? null
+            : this.state.errorCode,
+      });
+      void this.snapshots.recover();
       return;
     }
     this.setState({
@@ -170,7 +211,9 @@ export class ComposerController {
       phase,
       voice,
       errorCode:
-        connection === 'ready' && this.state.errorCode === 'offline_no_queue'
+        connection === 'ready' &&
+        (this.state.errorCode === 'offline_no_queue' ||
+          this.state.errorCode === 'snapshot_invalid')
           ? null
           : this.state.errorCode,
     });
@@ -200,14 +243,18 @@ export class ComposerController {
       return false;
     }
     const maxLength = this.state.snapshot?.limits.maxTextLength ?? 32_000;
-    if (text.length > maxLength) {
-      this.setError('draft_too_long');
+    const textError = composerTextError(text, maxLength, { allowEmpty: true });
+    if (textError) {
+      this.setError(textError);
       return false;
     }
     this.setState({
       ...this.state,
       draft: text,
-      errorCode: this.state.errorCode === 'draft_too_long' ? null : this.state.errorCode,
+      errorCode:
+        this.state.errorCode === 'draft_too_long' || this.state.errorCode === 'draft_invalid'
+          ? null
+          : this.state.errorCode,
     });
     return true;
   }
@@ -269,11 +316,7 @@ export class ComposerController {
       }
       attachmentIds.push(entry.attachmentId);
     }
-    const operationId = this.nextOperationId();
-    if (!operationId) {
-      this.setError('operation_receipt_invalid');
-      return false;
-    }
+    const operationId = this.operationIds.next();
     const run = ++this.operationRun;
     const input = {
       operationId,
@@ -309,11 +352,7 @@ export class ComposerController {
       this.setError(block);
       return false;
     }
-    const operationId = this.nextOperationId();
-    if (!operationId) {
-      this.setError('operation_receipt_invalid');
-      return false;
-    }
+    const operationId = this.operationIds.next();
     const run = ++this.operationRun;
     this.beginOperation('interrupt', operationId);
     let raw: ComposerOperationReceipt;
@@ -454,60 +493,6 @@ export class ComposerController {
     return true;
   }
 
-  private async loadSnapshot(): Promise<boolean> {
-    let raw: unknown;
-    try {
-      raw = await this.client.loadSnapshot(this.sessionId);
-    } catch {
-      if (!this.disposed) this.invalidateSnapshot();
-      return false;
-    }
-    if (this.disposed) return false;
-    const snapshot = validateComposerSnapshot(raw);
-    if (!snapshot || snapshot.sessionId !== this.sessionId) {
-      this.invalidateSnapshot();
-      return false;
-    }
-    const models = snapshot.models;
-    const permissions = snapshot.permissions;
-    const currentModel =
-      this.state.selectedModelId &&
-      models.some((model) => model.id === this.state.selectedModelId && model.available)
-        ? this.state.selectedModelId
-        : snapshot.capabilities.modelSelection === 'supported' &&
-            models.some((model) => model.id === snapshot.modelId && model.available)
-          ? snapshot.modelId
-          : null;
-    const currentPermission =
-      this.state.selectedPermissionId &&
-      permissions.some((entry) => entry.id === this.state.selectedPermissionId)
-        ? this.state.selectedPermissionId
-        : snapshot.capabilities.permissionSelection === 'supported' &&
-            permissions.some((entry) => entry.id === snapshot.permissionId)
-          ? snapshot.permissionId
-          : null;
-    this.setState({
-      ...this.state,
-      snapshot,
-      selectedModelId: currentModel,
-      selectedPermissionId: currentPermission,
-      errorCode: this.unknownOperationIds.size > 0 ? this.state.errorCode : null,
-    });
-    return true;
-  }
-
-  private invalidateSnapshot(): void {
-    if (this.disposed) return;
-    this.setState({
-      ...this.state,
-      snapshot: null,
-      selectedModelId: null,
-      selectedPermissionId: null,
-      phase: this.connection === 'offline' ? 'offline' : 'error',
-      errorCode: 'snapshot_invalid',
-    });
-  }
-
   private applySendReceipt(
     run: number,
     operationId: string,
@@ -518,7 +503,12 @@ export class ComposerController {
       this.markUnknown(run, 'operation_outcome_unknown');
       return false;
     }
+    if (this.connection !== 'ready') {
+      this.markUnknown(run, 'operation_outcome_unknown');
+      return false;
+    }
     if (receipt.state === 'rejected') {
+      this.snapshots.fence();
       const errorCode = this.rejectedErrorCode('send', receipt.errorCode);
       this.setState({
         ...this.state,
@@ -533,6 +523,7 @@ export class ComposerController {
       this.markUnknown(run, 'operation_receipt_invalid');
       return false;
     }
+    this.snapshots.fence();
     this.setState({
       ...this.state,
       snapshot: Object.freeze({
@@ -558,7 +549,12 @@ export class ComposerController {
       this.markUnknown(run, 'operation_outcome_unknown');
       return false;
     }
+    if (this.connection !== 'ready') {
+      this.markUnknown(run, 'operation_outcome_unknown');
+      return false;
+    }
     if (receipt.state === 'rejected') {
+      this.snapshots.fence();
       const errorCode = this.rejectedErrorCode('interrupt', receipt.errorCode);
       this.setState({
         ...this.state,
@@ -568,6 +564,7 @@ export class ComposerController {
       });
       return false;
     }
+    this.snapshots.fence();
     const snapshot = this.state.snapshot;
     const nextSnapshot =
       receipt.state === 'completed' && snapshot
@@ -589,6 +586,7 @@ export class ComposerController {
     overrides: { readonly phase?: ComposerPhase; readonly voice?: ComposerVoiceView } = {},
   ): void {
     if (this.disposed || run !== this.operationRun) return;
+    this.snapshots.fence();
     const operationId = this.state.operation.operationId;
     if (operationId) this.unknownOperationIds.add(operationId);
     this.operationRun += 1;
@@ -677,14 +675,6 @@ export class ComposerController {
 
   private permissionOverride(snapshot: ComposerSnapshot): string | null {
     return permissionOverrideGuard(this.state, snapshot);
-  }
-
-  private nextOperationId(): string | null {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const candidate = this.operationIdFactory();
-      if (isSafeOpaqueId(candidate)) return candidate;
-    }
-    return null;
   }
 
   private nextLocalId(): string {

@@ -1,11 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  findNodeHandle,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -42,9 +47,12 @@ export function ComposerPanel({
   readonly onOpenNewTask?: () => void;
 }) {
   const { palette, copy } = useAppShell();
+  const { height: viewportHeight } = useWindowDimensions();
+  const compact = viewportHeight <= COMPOSER_KEYBOARD_CONTRACT.compactViewportHeight;
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
+  const confirmTitleRef = useRef<ComponentRef<typeof Text>>(null);
   const snapshot = state.snapshot;
   const operation = state.operation;
   const pending = operation.state === 'submitting' || operation.state === 'awaiting_receipt';
@@ -117,6 +125,23 @@ export function ComposerPanel({
     snapshot?.permissionLabel ??
     copy.sessionComposer.unavailable;
   const notices = composerNotices(copy, state);
+  const recoveryPhase =
+    state.phase === 'offline' ? 'offline' : state.phase === 'error' ? 'error' : null;
+  const recoveryNoticeVisible =
+    recoveryPhase === 'offline'
+      ? notices.some((notice) => notice.id === 'offline')
+      : notices.some((notice) => notice.id === 'error');
+  const recoveryLabel =
+    recoveryPhase === 'offline'
+      ? copy.sessionComposer.reconnect
+      : copy.sessionComposer.retry;
+  const recoveryTestID =
+    recoveryPhase === 'offline' ? 'reconnect-composer' : 'retry-composer';
+  const recover = (): void => {
+    if (!controller || state.refreshing) return;
+    if (recoveryPhase === 'offline') void controller.reconnect();
+    else void controller.retryConnection();
+  };
 
   useEffect(() => {
     if (!canInterrupt) setConfirmInterrupt(false);
@@ -136,9 +161,17 @@ export function ComposerPanel({
   return (
     <SafeAreaView
       edges={COMPOSER_KEYBOARD_CONTRACT.safeAreaEdges}
-      style={[styles.safe, { backgroundColor: palette.canvas }]}
+      style={[styles.safe, compact && styles.safeCompact, { backgroundColor: palette.canvas }]}
       testID="composer-panel"
     >
+      <ScrollView
+        style={styles.panelScroll}
+        contentContainerStyle={styles.panelContent}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+        keyboardShouldPersistTaps={COMPOSER_KEYBOARD_CONTRACT.keyboardShouldPersistTaps}
+        testID="composer-scroll"
+      >
       {notices.map((notice) => (
         <ComposerNoticeRow
           key={notice.id}
@@ -146,7 +179,11 @@ export function ComposerPanel({
           action={
             notice.id === 'voice' && voiceActive ? (
               <ActionButton
-                label={copy.sessionComposer.voiceCancel}
+                label={
+                  state.voice.status === 'transcribing'
+                    ? copy.sessionComposer.voiceCancelTranscription
+                    : copy.sessionComposer.voiceCancel
+                }
                 icon={X}
                 variant="secondary"
                 compact
@@ -164,6 +201,27 @@ export function ComposerPanel({
           }
         />
       ))}
+
+      {recoveryPhase ? (
+        <View style={styles.recoveryRow}>
+          {!recoveryNoticeVisible ? (
+            <InlineNotice
+              text={copy.sessionComposer.writesDisabled}
+              tone={recoveryPhase === 'offline' ? 'warning' : 'danger'}
+              style={styles.noticeFlex}
+            />
+          ) : null}
+          <ActionButton
+            label={recoveryLabel}
+            icon={RefreshCw}
+            variant="secondary"
+            compact
+            disabled={!controller || state.refreshing}
+            onPress={recover}
+            testID={recoveryTestID}
+          />
+        </View>
+      ) : null}
 
       {unknown && onOpenNewTask ? (
         <View style={styles.unknownActions}>
@@ -219,47 +277,6 @@ export function ComposerPanel({
         onShare={(uploadId) => void controller?.shareAttachment(uploadId)}
       />
 
-      {confirmInterrupt && canInterrupt ? (
-        <View
-          style={[
-            styles.confirmBox,
-            { backgroundColor: palette.warningSoft, borderColor: palette.warning },
-          ]}
-        >
-          <Text
-            style={[styles.confirmTitle, { color: palette.text }]}
-            maxFontSizeMultiplier={1.8}
-          >
-            {copy.sessionComposer.interruptConfirmTitle}
-          </Text>
-          <Text
-            style={[styles.confirmBody, { color: palette.textSecondary }]}
-            maxFontSizeMultiplier={1.8}
-          >
-            {copy.sessionComposer.interruptConfirmBody}
-          </Text>
-          <View style={styles.confirmActions}>
-            <ActionButton
-              label={copy.sessionComposer.keepRunning}
-              variant="secondary"
-              compact
-              onPress={() => setConfirmInterrupt(false)}
-              testID="keep-running"
-            />
-            <ActionButton
-              label={copy.sessionComposer.confirmInterrupt}
-              icon={Square}
-              compact
-              onPress={() => {
-                setConfirmInterrupt(false);
-                void controller?.interrupt();
-              }}
-              testID="confirm-interrupt"
-            />
-          </View>
-        </View>
-      ) : null}
-
       {loading ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={palette.accentText} size="small" />
@@ -274,6 +291,7 @@ export function ComposerPanel({
         <View
           style={[
             styles.composer,
+            compact && styles.composerCompact,
             { backgroundColor: palette.surface, borderColor: palette.borderStrong },
           ]}
         >
@@ -294,7 +312,7 @@ export function ComposerPanel({
             placeholder={copy.sessionComposer.placeholder}
             placeholderTextColor={palette.faint}
             selectionColor={palette.accent}
-            style={[styles.input, { color: palette.text }]}
+            style={[styles.input, compact && styles.inputCompact, { color: palette.text }]}
           />
           <IconButton
             icon={state.voice.status === 'recording' ? Square : Mic}
@@ -324,6 +342,7 @@ export function ComposerPanel({
           />
         </View>
       )}
+      </ScrollView>
 
       <ComposerOptionsSheet
         visible={optionsOpen}
@@ -343,6 +362,69 @@ export function ComposerPanel({
         onPickShared={() => void controller?.importSharedAttachments()}
         onClose={() => setAttachmentsOpen(false)}
       />
+      <Modal
+        visible={confirmInterrupt && canInterrupt}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setConfirmInterrupt(false)}
+        onShow={() => {
+          const title = confirmTitleRef.current;
+          const handle = title ? findNodeHandle(title) : null;
+          if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+        }}
+      >
+        <View style={[styles.confirmModalRoot, { backgroundColor: palette.scrim }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setConfirmInterrupt(false)}
+            accessibilityLabel={copy.common.close}
+          />
+          <View
+            accessibilityViewIsModal
+            importantForAccessibility="yes"
+            onAccessibilityEscape={() => setConfirmInterrupt(false)}
+            style={[
+              styles.confirmBox,
+              { backgroundColor: palette.warningSoft, borderColor: palette.warning },
+            ]}
+          >
+            <Text
+              ref={confirmTitleRef}
+              accessibilityRole="header"
+              style={[styles.confirmTitle, { color: palette.text }]}
+              maxFontSizeMultiplier={1.8}
+            >
+              {copy.sessionComposer.interruptConfirmTitle}
+            </Text>
+            <Text
+              style={[styles.confirmBody, { color: palette.textSecondary }]}
+              maxFontSizeMultiplier={1.8}
+            >
+              {copy.sessionComposer.interruptConfirmBody}
+            </Text>
+            <View style={styles.confirmActions}>
+              <ActionButton
+                label={copy.sessionComposer.keepRunning}
+                variant="secondary"
+                compact
+                onPress={() => setConfirmInterrupt(false)}
+                testID="keep-running"
+              />
+              <ActionButton
+                label={copy.sessionComposer.confirmInterrupt}
+                icon={Square}
+                compact
+                onPress={() => {
+                  setConfirmInterrupt(false);
+                  void controller?.interrupt();
+                }}
+                testID="confirm-interrupt"
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -404,8 +486,10 @@ function ComposerPrimaryAction({
         icon={RefreshCw}
         variant="secondary"
         compact
-        disabled={state.phase !== 'ready'}
-        onPress={() => void controller?.refreshSession()}
+        disabled={state.phase !== 'ready' || state.refreshing}
+        onPress={() => {
+          if (!state.refreshing) void controller?.requestRefresh();
+        }}
         testID="refresh-session"
       />
     );
@@ -491,9 +575,20 @@ function ComposerNoticeRow({
 
 const styles = StyleSheet.create({
   safe: {
+    flexShrink: 1,
     paddingTop: spacing.xs,
     borderTopWidth: layout.hairline,
     borderTopColor: 'transparent',
+  },
+  safeCompact: {
+    paddingTop: 0,
+  },
+  panelScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  panelContent: {
+    paddingBottom: spacing.xxs,
   },
   noticeRow: {
     paddingHorizontal: spacing.sm,
@@ -513,6 +608,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingBottom: spacing.xs,
     alignItems: 'flex-start',
+  },
+  recoveryRow: {
+    paddingHorizontal: spacing.sm,
+    paddingBottom: spacing.xs,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: spacing.xs,
   },
   contextRow: {
     paddingHorizontal: spacing.sm,
@@ -540,9 +644,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flexShrink: 1,
   },
+  confirmModalRoot: {
+    flex: 1,
+    padding: spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   confirmBox: {
-    marginHorizontal: spacing.sm,
-    marginBottom: spacing.xs,
+    width: '100%',
+    maxWidth: 480,
     padding: spacing.md,
     borderWidth: layout.hairline,
     borderRadius: radius.card,
@@ -587,6 +697,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: spacing.xxs,
   },
+  composerCompact: {
+    minHeight: COMPOSER_KEYBOARD_CONTRACT.composerMinHeight,
+    marginBottom: 0,
+  },
   input: {
     flex: 1,
     minWidth: 0,
@@ -596,5 +710,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     fontSize: typeScale.body,
     lineHeight: 22,
+  },
+  inputCompact: {
+    maxHeight: 72,
+    paddingVertical: spacing.xs,
   },
 });

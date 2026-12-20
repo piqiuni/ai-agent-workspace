@@ -6,6 +6,8 @@ export const COMPOSER_KEYBOARD_CONTRACT = Object.freeze({
   safeAreaEdges: Object.freeze(['bottom'] as const),
   keyboardShouldPersistTaps: 'handled' as const,
   minTouchTarget: 44,
+  compactViewportHeight: 420,
+  compactTranscriptMinHeight: 48,
   composerMinHeight: 56,
   inputMinHeight: 44,
   inputMaxHeight: 132,
@@ -38,6 +40,8 @@ export interface ComposerGeometry {
   readonly transcriptHeight: number;
   readonly clearsKeyboard: boolean;
   readonly occluded: boolean;
+  readonly compact: boolean;
+  readonly scrollable: boolean;
 }
 
 function nonNegative(value: number): number {
@@ -54,14 +58,28 @@ export function resolveComposerGeometry(input: ComposerGeometryInput): ComposerG
       : 0;
   const keyboardTop = viewportHeight - keyboardHeight;
   const availableHeight = Math.max(0, viewportHeight - keyboardHeight - offset);
-  const composerTop = Math.max(0, availableHeight - composerHeight);
+  const fitsDirectly = composerHeight <= availableHeight;
+  const compactBudget = Math.max(
+    0,
+    availableHeight - COMPOSER_KEYBOARD_CONTRACT.compactTranscriptMinHeight,
+  );
+  const compact =
+    !fitsDirectly && compactBudget >= COMPOSER_KEYBOARD_CONTRACT.composerMinHeight;
+  const effectiveComposerHeight = compact ? compactBudget : composerHeight;
+  const composerTop = fitsDirectly || compact
+    ? Math.max(0, availableHeight - effectiveComposerHeight)
+    : 0;
+  const occluded = !fitsDirectly && !compact;
+  const composerBottom = availableHeight;
   return Object.freeze({
     keyboardTop,
     availableHeight,
-    composerBottom: availableHeight,
+    composerBottom,
     composerTop,
     transcriptHeight: composerTop,
-    clearsKeyboard: availableHeight <= keyboardTop,
-    occluded: composerHeight > availableHeight,
+    clearsKeyboard: !occluded && composerBottom <= keyboardTop,
+    occluded,
+    compact,
+    scrollable: compact,
   });
 }

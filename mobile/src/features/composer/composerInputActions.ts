@@ -1,8 +1,9 @@
 import {
+  checkTranscriptionResult,
+  composerTextError,
   validateAttachmentReceipt,
   validatePickedAttachment,
   validateRecordedAudio,
-  validateTranscriptionResult,
 } from './composerValidation';
 import {
   isActiveVoicePhase,
@@ -22,6 +23,17 @@ import type {
   PickedComposerAttachment,
 } from './types';
 
+function cancelVoiceHandle(
+  handle: Pick<ComposerVoiceRecordingHandle, 'cancel'> | null | undefined,
+): void {
+  if (!handle || typeof handle.cancel !== 'function') return;
+  try {
+    void Promise.resolve(handle.cancel()).catch(() => undefined);
+  } catch {
+    // Cancellation is best effort even when a platform handle throws synchronously.
+  }
+}
+
 export interface ComposerAttachmentHost {
   readonly client: ComposerGatewayClient;
   readonly platform: ComposerPlatformAdapter;
@@ -32,6 +44,7 @@ export interface ComposerAttachmentHost {
   block(kind?: ComposerAttachmentKind): ComposerErrorCode | null;
   localMutationBlock(): ComposerErrorCode | null;
   nextLocalId(): string;
+  isReady(): boolean;
   isDisposed(): boolean;
 }
 
@@ -253,8 +266,40 @@ export class ComposerAttachmentRuntime {
   }
 
   dispose(): void {
-    for (const controller of this.uploads.values()) controller.abort();
+    for (const controller of this.uploads.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // Abort is best effort during teardown.
+      }
+    }
     this.uploads.clear();
+  }
+
+  onConnectionLost(): boolean {
+    if (this.uploads.size === 0) return false;
+    for (const controller of this.uploads.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // A transport adapter may already have torn down its abort listeners.
+      }
+    }
+    this.uploads.clear();
+    if (this.host.isDisposed()) return true;
+    const state = this.host.getState();
+    let changed = false;
+    const attachments = state.attachments.map((item) => {
+      if (item.uploadState !== 'uploading') return item;
+      changed = true;
+      return Object.freeze({
+        ...item,
+        uploadState: 'failed' as const,
+        errorCode: 'attachment_canceled' as const,
+      });
+    });
+    if (changed) this.host.setState({ ...state, attachments });
+    return true;
   }
 
   private async uploadOne(
@@ -271,7 +316,7 @@ export class ComposerAttachmentRuntime {
         },
         { signal },
       );
-      if (this.host.isDisposed() || signal.aborted) return false;
+      if (this.host.isDisposed() || signal.aborted || !this.host.isReady()) return false;
       const state = this.host.getState();
       const entry = state.attachments.find((item) => item.uploadId === uploadId);
       if (!entry || entry.uploadState !== 'uploading') return false;
@@ -301,7 +346,7 @@ export class ComposerAttachmentRuntime {
       });
       return true;
     } catch {
-      if (!signal.aborted && !this.host.isDisposed()) {
+      if (!signal.aborted && !this.host.isDisposed() && this.host.isReady()) {
         this.failAttachment(uploadId, 'attachment_upload_failed');
       }
       return false;
@@ -383,13 +428,13 @@ export class ComposerVoiceRuntime {
       typeof handle.cancel !== 'function'
     ) {
       if (handle && typeof handle.cancel === 'function') {
-        void Promise.resolve(handle.cancel()).catch(() => undefined);
+        cancelVoiceHandle(handle);
       }
       if (this.isCurrentRun(run)) this.setFailure('rejected', 'voice_start_failed');
       return false;
     }
     if (!this.isCurrentRun(run)) {
-      void Promise.resolve(handle.cancel()).catch(() => undefined);
+      cancelVoiceHandle(handle);
       return false;
     }
     this.recording = handle;
@@ -454,7 +499,12 @@ export class ComposerVoiceRuntime {
       return false;
     }
     if (!this.isCurrentRun(run)) return false;
-    const result = validateTranscriptionResult(rawResult, { operationId });
+    const checked = checkTranscriptionResult(rawResult, { operationId });
+    if (checked.reason === 'invalid_text') {
+      this.setFailure('rejected', 'voice_transcript_invalid');
+      return false;
+    }
+    const result = checked.result;
     if (!result || result.state === 'outcome_unknown') {
       this.setFailure('outcome_unknown', 'voice_transcribe_outcome_unknown');
       return false;
@@ -475,6 +525,10 @@ export class ComposerVoiceRuntime {
       this.setFailure('rejected', 'voice_transcript_too_long');
       return false;
     }
+    if (composerTextError(merged, snapshot.limits.maxTextLength, { allowEmpty: false })) {
+      this.setFailure('rejected', 'voice_transcript_invalid');
+      return false;
+    }
     this.host.setState({
       ...this.host.getState(),
       draft: merged,
@@ -492,7 +546,7 @@ export class ComposerVoiceRuntime {
     this.run += 1;
     const handle = this.recording;
     this.recording = null;
-    if (handle) void Promise.resolve(handle.cancel()).catch(() => undefined);
+    cancelVoiceHandle(handle);
     this.host.setState({
       ...this.host.getState(),
       voice: { status: 'canceled', errorCode: null },
@@ -517,7 +571,7 @@ export class ComposerVoiceRuntime {
     this.run += 1;
     const handle = this.recording;
     this.recording = null;
-    if (handle) void Promise.resolve(handle.cancel()).catch(() => undefined);
+    cancelVoiceHandle(handle);
     return Object.freeze({ status: 'rejected', errorCode: 'offline_no_queue' });
   }
 
@@ -525,7 +579,7 @@ export class ComposerVoiceRuntime {
     this.run += 1;
     const handle = this.recording;
     this.recording = null;
-    if (handle) void Promise.resolve(handle.cancel()).catch(() => undefined);
+    cancelVoiceHandle(handle);
   }
 
   private isCurrentRun(run: number): boolean {
