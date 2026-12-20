@@ -1,6 +1,14 @@
-import { lstatSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+} from "node:fs";
+import { X509Certificate, createPrivateKey, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
+import { createSecureContext } from "node:tls";
 import {
   RELAY_ACCEPTED_FRAME_BYTES,
   RELAY_MAX_CONTROL_BYTES,
@@ -25,6 +33,7 @@ export const PUBLIC_RELAY_CONFIG_VERSION = 1 as const;
 export const PUBLIC_RELAY_MAX_CONFIG_BYTES = 1024 * 1024;
 export const PUBLIC_RELAY_MIN_SECRET_BYTES = 32;
 export const DEFAULT_PUBLIC_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+const MAX_RETENTION_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
@@ -125,6 +134,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function fail(code: string, pathValue: string, message: string): never {
   throw new PublicConfigError(code, pathValue, message);
+}
+
+function readRegularBoundedFile(
+  filePath: string,
+  field: string,
+  maxBytes: number,
+  options: {
+    readonly description: string;
+    readonly invalidCode: string;
+    readonly sizeCode: string;
+    readonly unreadableCode: string;
+  },
+): Buffer {
+  let before;
+  try {
+    before = lstatSync(filePath);
+  } catch {
+    fail(options.unreadableCode, field, `${options.description} could not be read`);
+  }
+  if (before.isSymbolicLink() || !before.isFile()) {
+    fail(options.invalidCode, field, `${options.description} must be a regular non-symlink file`);
+  }
+  if (before.size < 1 || before.size > maxBytes) {
+    fail(options.sizeCode, field, `${options.description} size is invalid`);
+  }
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, "r");
+    const after = fstatSync(fd);
+    if (
+      !after.isFile() ||
+      after.size < 1 ||
+      after.size > maxBytes ||
+      (before.ino !== 0 && after.ino !== 0 && (before.ino !== after.ino || before.dev !== after.dev))
+    ) {
+      fail(options.invalidCode, field, `${options.description} changed while being opened`);
+    }
+    const buffer = readFileSync(fd);
+    if (buffer.byteLength < 1 || buffer.byteLength > maxBytes) {
+      fail(options.sizeCode, field, `${options.description} size is invalid`);
+    }
+    return buffer;
+  } catch (error) {
+    if (error instanceof PublicConfigError) throw error;
+    return fail(options.unreadableCode, field, `${options.description} could not be read`);
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 function assertObject(value: unknown, pathValue: string): Record<string, unknown> {
@@ -290,7 +347,7 @@ function parseRetention(value: unknown): PublicRetentionPolicy {
   const merged: Record<keyof PublicRetentionPolicy, number> = { ...DEFAULT_PUBLIC_RETENTION };
   for (const key of RETENTION_KEYS) {
     if (Object.hasOwn(record, key)) {
-      merged[key] = integerField(record[key], `retention.${key}`, 1, 1_000_000_000);
+      merged[key] = integerField(record[key], `retention.${key}`, 1, MAX_RETENTION_MS);
     }
   }
   try {
@@ -416,19 +473,12 @@ export function parsePublicRelayConfig(value: unknown): PublicRelayConfig {
 }
 
 export function loadPublicRelayConfig(filePath: string): PublicRelayConfig {
-  let buffer: Buffer;
-  try {
-    if (lstatSync(filePath).isSymbolicLink()) {
-      fail("config_symlink_rejected", "$", "configuration file must not be a symbolic link");
-    }
-    buffer = readFileSync(filePath);
-  } catch (error) {
-    if (error instanceof PublicConfigError) throw error;
-    fail("config_unreadable", "$", "configuration file could not be read");
-  }
-  if (buffer.byteLength === 0 || buffer.byteLength > PUBLIC_RELAY_MAX_CONFIG_BYTES) {
-    fail("config_size_invalid", "$", "configuration file size is invalid");
-  }
+  const buffer = readRegularBoundedFile(filePath, "$", PUBLIC_RELAY_MAX_CONFIG_BYTES, {
+    description: "configuration file",
+    invalidCode: "config_symlink_rejected",
+    sizeCode: "config_size_invalid",
+    unreadableCode: "config_unreadable",
+  });
   if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
     fail("invalid_json", "$", "configuration file must not contain a UTF-8 BOM");
   }
@@ -499,21 +549,12 @@ function parseSecretText(text: string): Buffer | null {
 }
 
 export function readPublicSecretKeyFile(filePath: string, field: string): Buffer {
-  let stat;
-  let buffer: Buffer;
-  try {
-    stat = lstatSync(filePath);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      fail("secret_file_invalid", field, "secret key file must be a regular non-symlink file");
-    }
-    if (stat.size < 1 || stat.size > 4096) {
-      fail("secret_file_invalid", field, "secret key file size is invalid");
-    }
-    buffer = readFileSync(filePath);
-  } catch (error) {
-    if (error instanceof PublicConfigError) throw error;
-    fail("secret_file_unreadable", field, "secret key file could not be read");
-  }
+  const buffer = readRegularBoundedFile(filePath, field, 4096, {
+    description: "secret key file",
+    invalidCode: "secret_file_invalid",
+    sizeCode: "secret_file_invalid",
+    unreadableCode: "secret_file_unreadable",
+  });
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
@@ -532,33 +573,73 @@ function readTlsFiles(
   field: string,
 ): RelayTlsOptions | undefined {
   if (!files) return undefined;
-  try {
-    return Object.freeze({
-      cert: readFileSync(files.certFile),
-      key: readFileSync(files.keyFile),
+  const maxBytes = 4 * 1024 * 1024;
+  const read = (filePath: string, fileField: string): Buffer =>
+    readRegularBoundedFile(filePath, fileField, maxBytes, {
+      description: "TLS file",
+      invalidCode: "tls_file_invalid",
+      sizeCode: "tls_file_invalid",
+      unreadableCode: "tls_file_unreadable",
     });
+  const cert = read(files.certFile, `${field}.certFile`);
+  const key = read(files.keyFile, `${field}.keyFile`);
+  try {
+    const certificate = new X509Certificate(cert);
+    const privateKey = createPrivateKey(key);
+    const validFrom = Date.parse(certificate.validFrom);
+    const validTo = Date.parse(certificate.validTo);
+    const now = Date.now();
+    if (
+      !Number.isFinite(validFrom) ||
+      !Number.isFinite(validTo) ||
+      now < validFrom ||
+      now > validTo
+    ) {
+      throw new Error("tls_certificate_not_current");
+    }
+    if (!certificate.checkPrivateKey(privateKey)) {
+      throw new Error("tls_key_mismatch");
+    }
+    createSecureContext({ cert, key, minVersion: "TLSv1.2" });
   } catch {
-    fail("tls_file_unreadable", field, "configured TLS certificate or key file could not be read");
+    fail(
+      "tls_material_invalid",
+      field,
+      "configured TLS certificate and key are invalid, expired or do not match",
+    );
   }
+  return Object.freeze({ cert, key });
 }
 
 export function loadPublicRelayRuntimeMaterial(
   config: PublicRelayConfig,
 ): PublicRelayRuntimeMaterial {
-  const dataPlaneTls = readTlsFiles(config.dataPlane.tls, "dataPlane.tls");
-  const controlPlaneTls = readTlsFiles(config.controlPlane.tls, "controlPlane.tls");
+  const validated = parsePublicRelayConfig(config);
+  const dataPlaneTls = readTlsFiles(validated.dataPlane.tls, "dataPlane.tls");
+  const controlPlaneTls = readTlsFiles(validated.controlPlane.tls, "controlPlane.tls");
   const metadataHmacKey = readPublicSecretKeyFile(
-    config.security.metadataHmacKeyFile,
+    validated.security.metadataHmacKeyFile,
     "security.metadataHmacKeyFile",
   );
   const pushEncryptionKey =
-    config.push.mode === "management-only" &&
-    config.security.pushEncryptionKeyFile !== null
+    validated.push.mode === "management-only" &&
+    validated.security.pushEncryptionKeyFile !== null
       ? readPublicSecretKeyFile(
-          config.security.pushEncryptionKeyFile,
+          validated.security.pushEncryptionKeyFile,
           "security.pushEncryptionKeyFile",
         )
       : undefined;
+  if (
+    pushEncryptionKey &&
+    metadataHmacKey.byteLength === pushEncryptionKey.byteLength &&
+    timingSafeEqual(metadataHmacKey, pushEncryptionKey)
+  ) {
+    fail(
+      "shared_secret_key",
+      "security.pushEncryptionKeyFile",
+      "metadata HMAC and push encryption keys must differ",
+    );
+  }
   return Object.freeze({
     ...(dataPlaneTls ? { dataPlaneTls } : {}),
     ...(controlPlaneTls ? { controlPlaneTls } : {}),

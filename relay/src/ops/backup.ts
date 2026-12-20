@@ -182,6 +182,20 @@ function assertAbsolutePath(filePath: string): string {
   return filePath;
 }
 
+export function assertDistinctPublicRelayPaths(
+  stateFile: string,
+  backupFile: string,
+  field = "backup path",
+): void {
+  const state = assertAbsolutePath(stateFile);
+  const backup = assertAbsolutePath(backupFile);
+  const left = process.platform === "win32" ? state.toLowerCase() : state;
+  const right = process.platform === "win32" ? backup.toLowerCase() : backup;
+  if (path.resolve(left) === path.resolve(right)) {
+    throw new BackupError("invalid_path", `${field} must differ from the state path`);
+  }
+}
+
 export function publicRelayBackupFileExists(filePath: string): boolean {
   const absolute = assertAbsolutePath(filePath);
   try {
@@ -235,6 +249,18 @@ export function writePublicRelayBackupFile(
     }
     renameSync(tempPath, absolute);
     tempPath = null;
+    if (process.platform !== "win32") {
+      try {
+        const dirFd = openSync(parent, "r");
+        try {
+          fsyncSync(dirFd);
+        } finally {
+          closeSync(dirFd);
+        }
+      } catch {
+        /* directory fsync is best effort */
+      }
+    }
     try {
       chmodSync(absolute, 0o600);
     } catch {
@@ -310,6 +336,7 @@ export function createPublicRelayBackupFromStateFile(
     readonly overwrite?: boolean;
   },
 ): PublicRelayBackupEnvelope {
+  assertDistinctPublicRelayPaths(stateFile, backupFile);
   let snapshot: PublicRelayStateSnapshot;
   try {
     snapshot = readPublicRelayStateFile(stateFile);
@@ -335,6 +362,7 @@ export function restorePublicRelayBackupToStateFile(
     readonly maxBytes?: number;
   },
 ): PublicRelayBackupEnvelope {
+  assertDistinctPublicRelayPaths(stateFile, backupFile);
   const envelope = readPublicRelayBackupFile(backupFile, {
     rootKey: options.rootKey,
     ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
