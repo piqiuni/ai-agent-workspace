@@ -2,6 +2,10 @@ export type { AgentHostInfo, AgentSession } from "./agents/types.js";
 
 export {
   clearAgentRequestHistory,
+  clearAgentQuarantineForTests,
+  acceptAgentInstance,
+  agentQuarantineFor,
+  quarantineAgentSession,
   onAgentServiceSocket,
   onAgentSocketClosed,
   agentTokenHash,

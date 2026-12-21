@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -29,7 +30,12 @@ const { clearProviderProbes, probeProvider } = await import("../src/provider-pro
 const { agentExec } = await import("../src/agents/operations.js");
 const { snapshotCurrentCodexAccount } = await import("../src/accounts/codexAccounts.js");
 const { createProviderAccountsRouter } = await import("../src/routes/providerAccounts.js");
-const { runLocalCommand } = await import("../../agent/codex-hub-agent.mjs");
+const agentsMod = await import("../src/agents.js");
+const {
+  runLocalCommand,
+  runTaskkillTree,
+  terminateChildTree,
+} = await import("../../agent/codex-hub-agent.mjs");
 const { runRemoteInputAsync } = await import("../src/usage/collectorRemote.js");
 const { collectLocalUsageInWorker } = await import("../src/usage/localUsageCollector.js");
 const { syncUsageForUser } = await import("../src/usage/sync.js");
@@ -80,6 +86,38 @@ function processAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+function registerAgentFixture(
+  userId: string,
+  instanceId: string,
+): {
+  session: AgentSession;
+  token: string;
+  agentId: string;
+  hostId: string;
+} {
+  const agentId = `issue-443-${userId}`;
+  const token = `issue-443-agent-token-${userId}`;
+  dbMod.createUser({
+    id: userId,
+    username: userId,
+    passwordHash: "unused-test-hash",
+    role: "member",
+  });
+  dbMod.insertAgent(userId, agentId, "Issue 443 agent", agentsMod.agentTokenHash(token));
+  const session = agentsMod.pollAgentFrames(token)!.session;
+  agentsMod.handleAgentFrame(session, {
+    t: "hello",
+    instanceId,
+    hosts: [{ alias: "fixture", label: "Fixture", state: "online", platform: "posix" }],
+  });
+  return {
+    session,
+    token,
+    agentId,
+    hostId: agentsMod.hostIdForAlias(agentId, "fixture"),
+  };
 }
 
 async function listen(app: express.Express): Promise<{ server: http.Server; base: string }> {
@@ -457,12 +495,15 @@ test("#443 Agent telemetry receives cancellation and aborted exec work releases 
   const acknowledge = (
     session: AgentSession,
     frame: Record<string, unknown>,
+    terminated = true,
+    reason: string | null = null,
   ): void => {
     const id = Number(frame.id);
     const pending = session.execPending.get(id);
     assert.ok(pending);
     session.execPending.delete(id);
-    pending.resolve({ ok: false, exitCode: -1, stdout: "", stderr: "cancelled" });
+    assert.ok(pending.cancelAck);
+    pending.cancelAck(terminated, reason);
   };
   acknowledge(first.session, firstCancel);
   acknowledge(second.session, secondCancel);
@@ -552,6 +593,163 @@ test("#443 Agent cancellation kills a non-cooperative child and descendant befor
         /* best-effort test cleanup */
       }
     }
+  }
+});
+
+test("#443 explicit failed-termination acknowledgement quarantines the session until a fresh Agent instance reconnects", async () => {
+  const userId = "issue443-quarantine-failed";
+  const fixture = registerAgentFixture(userId, "fixture-instance-a");
+  const controller = new AbortController();
+  const exec = agentExec(
+    fixture.session,
+    fixture.hostId,
+    "sleep 10",
+    "",
+    10_000,
+    controller.signal,
+    1_000,
+  );
+  const sent = agentsMod.pollAgentFrames(fixture.token)?.frames ?? [];
+  const execFrame = sent.find((frame) => frame.t === "exec");
+  assert.ok(execFrame);
+  controller.abort();
+  const cancelFrames = agentsMod.pollAgentFrames(fixture.token)?.frames ?? [];
+  const cancelFrame = cancelFrames.find((frame) => frame.t === "execCancel");
+  assert.ok(cancelFrame);
+  agentsMod.handleAgentFrame(fixture.session, {
+    t: "execCancelAck",
+    hostId: fixture.hostId,
+    id: cancelFrame.id,
+    terminated: false,
+    reason: "tree kill failed",
+  });
+  await assert.rejects(
+    exec,
+    (error: Error & { code?: string }) =>
+      error.code === "agent_exec_termination_unconfirmed" &&
+      /tree kill failed/.test(error.message),
+  );
+  assert.match(agentsMod.agentQuarantineFor(fixture.agentId) ?? "", /tree kill failed/);
+  assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), null);
+
+  const sameInstance = agentsMod.pollAgentFrames(fixture.token)!.session;
+  agentsMod.handleAgentFrame(sameInstance, {
+    t: "hello",
+    instanceId: "fixture-instance-a",
+    hosts: [{ alias: "fixture", label: "Fixture", state: "online", platform: "posix" }],
+  });
+  assert.equal(
+    agentsMod.agentSessionFor(userId, fixture.hostId),
+    null,
+    "the old Agent instance must not clear quarantine",
+  );
+
+  const restarted = agentsMod.pollAgentFrames(fixture.token)!.session;
+  agentsMod.handleAgentFrame(restarted, {
+    t: "hello",
+    instanceId: "fixture-instance-b",
+    hosts: [{ alias: "fixture", label: "Fixture", state: "online", platform: "posix" }],
+  });
+  assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), restarted);
+  assert.equal(
+    agentsMod.agentHostState(userId, fixture.hostId).state,
+    "online",
+    "a fresh Agent instance restores ownership",
+  );
+  agentsMod.dropAgentSocket(fixture.agentId, restarted);
+  agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+});
+
+test("#443 lost cancel acknowledgement holds the lane until quarantine drops the old session", async () => {
+  const userId = "issue443-lost-ack";
+  const fixture = registerAgentFixture(userId, "lost-ack-instance");
+  const controller = new AbortController();
+  const laneTask = runHostProbeTask(
+    "provider-cli",
+    (signal) =>
+      agentExec(
+        fixture.session,
+        fixture.hostId,
+        "sleep 10",
+        "",
+        10_000,
+        signal,
+        45,
+      ),
+    { timeoutMs: 10_000, signal: controller.signal },
+  );
+  let execFrame: Record<string, unknown> | undefined;
+  const execDeadline = Date.now() + 1_000;
+  while (!execFrame && Date.now() < execDeadline) {
+    const frames = agentsMod.pollAgentFrames(fixture.token)?.frames ?? [];
+    execFrame = frames.find((frame) => frame.t === "exec");
+    if (!execFrame) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(execFrame);
+  controller.abort();
+  await assert.rejects(laneTask, (error: Error) => error.name === "AbortError");
+  const cancelFrames = agentsMod.pollAgentFrames(fixture.token)?.frames ?? [];
+  assert.ok(cancelFrames.some((frame) => frame.t === "execCancel"));
+  assert.equal(
+    hostProbeSchedulerSnapshotForTests()["provider-cli"].active,
+    1,
+    "the lane remains fenced while cancellation acknowledgement is outstanding",
+  );
+  const deadline = Date.now() + 1_500;
+  while (
+    hostProbeSchedulerSnapshotForTests()["provider-cli"].active > 0 &&
+    Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
+  assert.match(
+    agentsMod.agentQuarantineFor(fixture.agentId) ?? "",
+    /acknowledgement timed out/,
+  );
+  assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), null);
+  agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+});
+
+test("#443 taskkill has a bounded timeout instead of hanging cancellation forever", async () => {
+  let killed = false;
+  const fakeSpawn = () => ({
+    once: () => undefined,
+    kill: () => {
+      killed = true;
+    },
+  });
+  const started = performance.now();
+  const result = await runTaskkillTree(424242, 40, fakeSpawn);
+  assert.deepEqual(result, { ok: false, timedOut: true });
+  assert.ok(performance.now() - started < 500);
+  assert.equal(killed, true);
+});
+
+test("#443 failed Windows taskkill is rejected instead of being reported as termination", async () => {
+  if (process.platform !== "win32") return;
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  try {
+    await assert.rejects(
+      terminateChildTree(child, {
+        taskkillImpl: async () => ({
+          ok: false,
+          timedOut: false,
+          reason: "forced taskkill failure",
+        }),
+      }),
+      /forced taskkill failure/,
+    );
+  } finally {
+    if (child.pid) await runTaskkillTree(child.pid, 5_000);
+    await Promise.race([
+      closed,
+      new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+    ]);
   }
 });
 

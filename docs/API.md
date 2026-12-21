@@ -416,7 +416,13 @@ responses use the same bounded asynchronous rollout refresh as the account GET.
 Agent telemetry uses a 5-second inner command timeout inside the 8-second outer
 telemetry budget. Abort and timeout send an `execCancel` frame; the caller can
 settle immediately, while the telemetry lane remains occupied until the Agent
-confirms that the command and its process tree have terminated.
+returns an explicit `execCancelAck` with `terminated: true` or
+`terminated: false` plus a reason. Only `terminated: true` completes the
+cancellation. Failure, a missing acknowledgement after the bounded watchdog, or
+a lost connection quarantines the Agent session, closes its transport, rejects
+other pending work conservatively, and then releases the lane. The old Agent
+instance cannot clear quarantine; reconnect recovery requires the `instanceId`
+in the new `hello` to differ from the quarantined instance.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024

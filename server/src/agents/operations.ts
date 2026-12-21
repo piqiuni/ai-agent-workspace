@@ -6,9 +6,24 @@ import {
   assertPendingCapacity,
   getAgentSession,
   hostIdForAlias,
+  quarantineAgentSession,
   sendAgentFrame,
 } from "./registry.js";
 import type { AgentSession } from "./types.js";
+
+export const AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS = 6_500;
+
+function terminationUnconfirmedError(reason: string): Error {
+  const error = new Error(`agent exec termination unconfirmed: ${reason}`) as Error & {
+    code?: string;
+  };
+  error.code = "agent_exec_termination_unconfirmed";
+  return error;
+}
+
+function assertSessionUsable(session: AgentSession): void {
+  if (session.quarantined) throw new Error("agent session is quarantined");
+}
 
 export function agentRespond(
   session: AgentSession,
@@ -16,6 +31,7 @@ export function agentRespond(
   requestId: number | string,
   result: unknown,
 ): void {
+  assertSessionUsable(session);
   if (getAgentSession(session.agentId) !== session || !agentHasRecentHeartbeat(session)) {
     throw new Error("agent link is no longer available");
   }
@@ -36,6 +52,7 @@ export async function agentTail(
   bytes: number,
   timeoutMs = 15_000,
 ): Promise<string> {
+  assertSessionUsable(session);
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.tailPending, "tail");
   return new Promise<string>((resolve, reject) => {
@@ -63,6 +80,7 @@ export async function agentWindow(
   turns: number,
   timeoutMs = 30_000,
 ): Promise<string> {
+  assertSessionUsable(session);
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.tailPending, "window");
   return new Promise<string>((resolve, reject) => {
@@ -90,7 +108,9 @@ export async function agentExec(
   cwd: string,
   timeoutMs = 125_000,
   signal?: AbortSignal,
+  cancelAckTimeoutMs = AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS,
 ): Promise<unknown> {
+  assertSessionUsable(session);
   if (signal?.aborted) {
     const error = new Error("agent exec cancelled");
     error.name = "AbortError";
@@ -100,6 +120,7 @@ export async function agentExec(
   assertPendingCapacity(session.execPending, "exec");
   return new Promise((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelWatchdog: ReturnType<typeof setTimeout> | undefined;
     let cancelling: "abort" | "timeout" | null = null;
     const cancellationError = () => {
       const error = new Error(
@@ -110,7 +131,9 @@ export async function agentExec(
     };
     const cleanup = () => {
       if (timer) clearTimeout(timer);
+      if (cancelWatchdog) clearTimeout(cancelWatchdog);
       timer = undefined;
+      cancelWatchdog = undefined;
       signal?.removeEventListener("abort", onAbort);
     };
     const requestCancel = (reason: "abort" | "timeout") => {
@@ -121,8 +144,18 @@ export async function agentExec(
         sendAgentFrame(session, { t: "execCancel", hostId, id });
       } catch (error) {
         session.execPending.delete(id);
-        reject(error);
+        reject(terminationUnconfirmedError("failed to send execCancel"));
+        quarantineAgentSession(session, "failed to send execCancel");
+        return;
       }
+      cancelWatchdog = setTimeout(() => {
+        if (!session.execPending.has(id)) return;
+        quarantineAgentSession(
+          session,
+          `exec cancel acknowledgement timed out after ${Math.max(1, cancelAckTimeoutMs)}ms`,
+        );
+      }, Math.max(1, cancelAckTimeoutMs));
+      cancelWatchdog.unref?.();
     };
     const onAbort = () => requestCancel("abort");
     timer = setTimeout(() => {
@@ -131,13 +164,41 @@ export async function agentExec(
     session.execPending.set(id, {
       resolve: (value) => {
         cleanup();
-        if (cancelling) reject(cancellationError());
-        else resolve(value);
+        if (!cancelling) {
+          resolve(value);
+          return;
+        }
+        const reason = "agent returned a generic result without a cancel acknowledgement";
+        reject(terminationUnconfirmedError(reason));
+        quarantineAgentSession(session, reason);
       },
       reject: (error) => {
         cleanup();
-        if (cancelling) reject(cancellationError());
-        else reject(error);
+        if (!cancelling) {
+          reject(error);
+          return;
+        }
+        const reason = session.quarantineReason ?? "agent session ended before cancel acknowledgement";
+        reject(
+          session.quarantined
+            ? terminationUnconfirmedError(reason)
+            : terminationUnconfirmedError("agent disconnected before cancel acknowledgement"),
+        );
+        if (!session.quarantined) {
+          queueMicrotask(() =>
+            quarantineAgentSession(session, "agent disconnected before cancel acknowledgement"),
+          );
+        }
+      },
+      cancelAck: (terminated, reason) => {
+        cleanup();
+        if (terminated) {
+          reject(cancellationError());
+          return;
+        }
+        const detail = reason || "termination not confirmed";
+        reject(terminationUnconfirmedError(detail));
+        quarantineAgentSession(session, detail);
       },
     });
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -158,6 +219,7 @@ export async function agentAgy(
   params: Record<string, unknown> = {},
   timeoutMs = 60_000,
 ): Promise<unknown> {
+  assertSessionUsable(session);
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.agyPending, "agy");
   return new Promise((resolve, reject) => {
@@ -184,6 +246,7 @@ export async function agentService(
   spec: unknown,
   timeoutMs = 60_000,
 ): Promise<unknown> {
+  assertSessionUsable(session);
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.servicePending, "service");
   return new Promise((resolve, reject) => {
@@ -260,7 +323,7 @@ export function agentServiceSocketForHost(
   frame: Record<string, unknown>,
 ): boolean {
   const session = getAgentSession(agentId);
-  if (!session) return false;
+  if (!session || session.quarantined) return false;
   sendAgentFrame(session, { ...frame, hostId });
   return true;
 }
@@ -275,6 +338,7 @@ export async function agentQueueForConfig(
   ensureHostEnabled(config);
   const session = getAgentSession(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
+  assertSessionUsable(session);
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.queuePending, "queue");

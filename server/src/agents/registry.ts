@@ -19,6 +19,10 @@ import {
 } from "./types.js";
 
 const sessions = new Map<string, AgentSession>();
+const quarantinedAgents = new Map<
+  string,
+  { reason: string; instanceId: string | null; at: number }
+>();
 const agentRequestHistory = new Map<string, Set<string>>();
 let nextAgentRequestId = 1;
 let serviceSocketHandler: ((frame: Record<string, unknown>) => void) | null = null;
@@ -30,6 +34,54 @@ export function allocateAgentRequestId(): number {
 
 export function getAgentSession(agentId: string): AgentSession | undefined {
   return sessions.get(agentId);
+}
+
+export function agentQuarantineFor(agentId: string): string | null {
+  return quarantinedAgents.get(agentId)?.reason ?? null;
+}
+
+export function acceptAgentInstance(
+  session: AgentSession,
+  instanceId: string | null,
+): boolean {
+  const quarantine = quarantinedAgents.get(session.agentId);
+  if (!quarantine) {
+    session.agentInstanceId = instanceId;
+    return true;
+  }
+  if (!instanceId || instanceId === quarantine.instanceId) return false;
+  quarantinedAgents.delete(session.agentId);
+  session.agentInstanceId = instanceId;
+  session.quarantined = false;
+  session.quarantineReason = null;
+  return true;
+}
+
+export function quarantineAgentSession(session: AgentSession, reason: string): void {
+  const safeReason = String(reason || "agent cancellation could not be confirmed").slice(0, 200);
+  quarantinedAgents.set(session.agentId, {
+    reason: safeReason,
+    instanceId: session.agentInstanceId,
+    at: Date.now(),
+  });
+  session.quarantined = true;
+  session.quarantineReason = safeReason;
+  if (sessions.get(session.agentId) !== session) return;
+  const socket = session.socket;
+  dropAgentSocket(session.agentId, session);
+  try {
+    if (socket && "terminate" in socket && typeof socket.terminate === "function") {
+      socket.terminate();
+    } else {
+      socket?.close(1012, "agent session quarantined");
+    }
+  } catch {
+    /* the transport is already gone */
+  }
+}
+
+export function clearAgentQuarantineForTests(agentId: string): void {
+  quarantinedAgents.delete(agentId);
 }
 
 export function getServiceSocketHandler(): ((frame: Record<string, unknown>) => void) | null {
@@ -100,6 +152,7 @@ export function hostIdForAlias(agentId: string, alias: string): string {
 
 export function agentSessionFor(userId: string, hostId: string): AgentSession | null {
   for (const session of sessions.values()) {
+    if (session.quarantined) continue;
     if (session.userId !== userId) continue;
     for (const alias of session.hosts.keys()) {
       if (hostIdForAlias(session.agentId, alias) === hostId) return session;
@@ -114,11 +167,15 @@ export function agentHasRecentHeartbeat(session: AgentSession): boolean {
 
 export function liveAgentsFor(userId: string): AgentSession[] {
   return [...sessions.values()].filter(
-    (session) => session.userId === userId && agentHasRecentHeartbeat(session),
+    (session) =>
+      session.userId === userId &&
+      !session.quarantined &&
+      agentHasRecentHeartbeat(session),
   );
 }
 
 export function sendAgentFrame(session: AgentSession, frame: Record<string, unknown>): void {
+  if (session.quarantined) throw new Error("agent session is quarantined");
   if (!session.socket) {
     if (session.outbox.length < 500) session.outbox.push(frame);
     return;
@@ -179,6 +236,7 @@ function createAgentSession(
   socket: WebSocket | null,
 ): AgentSession {
   const now = Date.now();
+  const quarantine = quarantinedAgents.get(agentId);
   return {
     agentId,
     userId,
@@ -197,6 +255,9 @@ function createAgentSession(
     seenServerRequests: requestHistoryFor(agentId),
     connectedAt: now,
     lastFrameAt: now,
+    agentInstanceId: null,
+    quarantined: Boolean(quarantine),
+    quarantineReason: quarantine?.reason ?? null,
   };
 }
 
