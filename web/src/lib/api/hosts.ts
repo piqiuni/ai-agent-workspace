@@ -51,25 +51,32 @@ export const hostsApi = {
     return request<{ ok: boolean }>(`/hosts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  async probeHost(id: string): Promise<ProbeResult> {
+  async probeHost(id: string, options: { signal?: AbortSignal } = {}): Promise<ProbeResult> {
     return request<ProbeResult>(
       `/hosts/${encodeURIComponent(id)}/probe`,
-      { method: 'POST' },
+      { method: 'POST', signal: options.signal },
     );
   },
 
   async hostTelemetry(
     id: string,
-    opts?: { fresh?: boolean; ttlMs?: number },
+    opts?: {
+      fresh?: boolean;
+      ttlMs?: number;
+      staleWhileRevalidate?: boolean;
+      signal?: AbortSignal;
+    },
   ): Promise<HostTelemetryResponse> {
     const params = new URLSearchParams();
     if (opts?.fresh) params.set('fresh', '1');
+    if (opts?.staleWhileRevalidate) params.set('swr', '1');
     if (opts?.ttlMs !== undefined && Number.isFinite(opts.ttlMs)) {
       params.set('ttlMs', String(Math.round(opts.ttlMs)));
     }
     const qs = params.toString();
     return request<HostTelemetryResponse>(
       `/hosts/${encodeURIComponent(id)}/telemetry${qs ? `?${qs}` : ''}`,
+      { signal: opts?.signal },
     );
   },
 

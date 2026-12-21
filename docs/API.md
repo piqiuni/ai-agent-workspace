@@ -716,8 +716,12 @@ Project.
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
 | GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
-`cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
-must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
+`cwd` must be an absolute path on the selected Host. A Workspace is unique by
+its Host plus lexically canonical root (separator, `.`/trailing slash, and
+Host-reported case rules). Project import, Paseo/SSH scans, and startup legacy
+reconciliation reuse one canonical row instead of creating a second entry;
+`POST /api/workspaces` still returns `409 conflict` for a duplicate. `kind` is
+`checkout` or `worktree`; checkout Workspaces cannot
 have a parent. A Worktree parent must exist on the same Host, and parent
 relationships cannot contain cycles. Changing `branch` or Project association
 does not change the Workspace ID; Host and `cwd` are immutable identity
@@ -748,6 +752,14 @@ code (for example `502 host_offline`), so callers must re-read
 `GET /api/workspaces` to observe the preserved `state: "verified"` mapping. If
 no verified mapping existed, the failed attempt may still be recorded as
 `failed`. A successful check stores `state: "verified"` and `hostRoot`.
+
+Workspace projections add a read-only `verificationContext` alongside the
+persisted `verification` mapping. It distinguishes `verified`, `unverified`,
+`missing_path`, `verified_on_other_host`, `host_offline`, `mapping_conflict`,
+`failed`, `disabled`, `unsupported`, and `missing_host` without upgrading or
+downgrading `PathMapping.state`. The directory preview carries the same
+context inside `verification.context`; `verification.state` remains the
+three-state persisted adapter value for API compatibility.
 
 A late verification response cannot overwrite a newer result or a Host edit.
 Both success and failure commits compare the Host `updatedAt`, the Workspace
@@ -784,6 +796,16 @@ type Workspace = {
   kind: 'checkout' | 'worktree';
   parentWorkspaceId: string | null;
   verification: PathMapping | null;
+  verificationContext?: {
+    state:
+      | 'verified' | 'unverified' | 'missing_path' | 'verified_on_other_host'
+      | 'host_offline' | 'mapping_conflict' | 'failed' | 'disabled'
+      | 'unsupported' | 'missing_host';
+    reasonCode: string | null;
+    verifiedHostId: string | null;
+    verifiedHostName: string | null;
+    conflictingWorkspaceId: string | null;
+  } | null;
 };
 
 type PathMapping = {

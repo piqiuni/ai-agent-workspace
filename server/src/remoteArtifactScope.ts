@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import type { HostPathSemantics } from "./contracts.js";
 import {
+  findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
   insertWorkspace,
   listWorkspaces,
@@ -130,7 +131,7 @@ export async function ensureSshWorkspaceForCwd(
       parentWorkspaceId: null,
     });
   } catch {
-    const raced = listWorkspaces(userId).find((entry) => entry.hostId === host.id && entry.cwd === realRoot);
+    const raced = findWorkspaceByCanonicalPath(userId, host, realRoot);
     if (!raced) throw new WorkspaceScopeError("path_unverified", "could not register SSH workspace directory");
     workspace = raced;
   }

@@ -30,6 +30,17 @@
 
 ## 最近进度
 
+- 2026-12-21 Issue #431 Host 状态卡片与内容/额度嗅探性能（Closes #431）：
+  - `HostResourceCard` / `NodesRemoteView` 拆分连接探测、资源遥测与逐 Provider CLI 状态，
+    固定指标栅格与卡片头部层级；每个任务独立显示检测内容、已耗时、上次成功时间与重试/跳过入口。
+  - 将 Codex rollout 内容/额度扫描拆为异步有界遍历与缓存快照，支持取消、超时和
+    stale-while-revalidate；遥测与 CLI 探测增加 SWR/总超时/AbortSignal，usage sync 按 Host 并行，
+    慢 Host 不再串行阻塞其他 Host 或页面首屏。
+  - 验证：`npm run typecheck`、`npm run check:lines`、`npm run check:i18n`、`npm run build`
+    通过；rebase 后完整回归 378 个测试文件、1958 项中 1957 项通过，唯一失败为已知
+    `pm-automation-http` 的 `ECONNRESET` 环境抖动，单独复跑通过（此前本分支完整回归
+    1955/1955 全绿）；新增大型 fake rollout 目录、缓存/超时与慢 Host/CLI 浏览器回归覆盖。
+
 - 2026-12-21 Issue #429 Windows NSIS 双语界面一致性（Refs #429）：
   - 显式发布 English + SimpChinese，关闭语言选择器并跟随 Windows 默认 UI 语言，
     未匹配时回退首项完整语言 English；模板仅在启用选择器时执行语言选择、保存和
@@ -63,6 +74,11 @@
     `check:i18n`、`build` 通过。全量 `npm test` 1952/1953，唯一失败为无关
     `project-context-browser` 的 Vite HMR 端口 `24678` 占用，隔离重跑 `1/1` 通过。
     手动用 `tar` 验证 ZIP 可解压且内容/顺序正确。
+
+- 2026-12-21 Issue #430 多 Host 工作区身份与路径验证闭环（Refs #430）：
+  - Workspace 按 Host + 规范根路径去重；导入、扫描、旧数据启动迁移统一复用记录，手动重复添加稳定返回 409。
+  - 侧栏逐工作区显示 Host 徽标；验证上下文新增 `missing_path`、`verified_on_other_host`、`host_offline`、`mapping_conflict` 与 `verifying` 等稳定状态，原始 Host 路径错误不再进入 UI。
+  - 目录预览、侧栏、设置、新建会话、草稿编辑与委派选择器共享服务端验证/刷新事件；忽略提示只隐藏徽标，不改变只读权限。新增前后端 #430 回归覆盖。
 
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、

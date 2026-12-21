@@ -97,6 +97,7 @@ export async function runRemoteAsync(
   command: string[],
   timeoutMs = 30_000,
   connectTimeoutSeconds = 10,
+  signal?: AbortSignal,
   limits: RemoteAsyncLimits = {},
 ): Promise<RemoteAsyncResult> {
   ensureHostEnabled(config);
@@ -105,6 +106,9 @@ export async function runRemoteAsync(
     throw new RangeError("stdoutLimitBytes must be a positive safe integer");
   }
   const failOnStdoutOverflow = limits.failOnStdoutOverflow === true;
+  if (signal?.aborted) {
+    return { ok: false, stdout: "", stderr: "remote command cancelled", code: null, timedOut: true };
+  }
   const spec =
     config.kind === "ssh"
       ? {
@@ -133,6 +137,7 @@ export async function runRemoteAsync(
       settled = true;
       if (timer) clearTimeout(timer);
       const stdout = Buffer.concat(stdoutChunks, stdoutBytes).toString("utf8");
+      signal?.removeEventListener("abort", onAbort);
       resolve({
         ok:
           !error &&
@@ -145,6 +150,22 @@ export async function runRemoteAsync(
         timedOut,
         ...(stdoutOverflow ? { stdoutOverflow: true } : {}),
       });
+    };
+    const onAbort = (): void => {
+      timedOut = true;
+      try {
+        child?.kill("SIGTERM");
+      } catch {
+        /* best-effort cancellation */
+      }
+      finish(null);
+      setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          /* the probe was already abandoned */
+        }
+      }, 1_000);
     };
 
     const terminateChild = (): void => {
@@ -182,6 +203,7 @@ export async function runRemoteAsync(
       });
       return;
     }
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     timer = setTimeout(() => {
       timedOut = true;

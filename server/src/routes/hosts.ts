@@ -599,8 +599,8 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
   try {
     res.json({
       telemetry: await sampleHostTelemetry(user.id, host, Date.now(), undefined, {
-        fresh,
-        ttlMs,
+        fresh, ttlMs,
+        staleWhileRevalidate: !fresh && (req.query.swr === "1" || req.query.swr === "true"),
       }),
     });
   } catch (error) {

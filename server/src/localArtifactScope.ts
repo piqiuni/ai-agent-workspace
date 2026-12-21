@@ -9,6 +9,7 @@ import type {
   HostPlatform,
 } from "./contracts.js";
 import {
+  findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
   insertWorkspace,
   listWorkspaces,
@@ -297,9 +298,7 @@ function findOrVerifyWorkspaceContaining(
             parentWorkspaceId: null,
           });
         } catch {
-          const existing = listWorkspaces(userId).find(
-            (w) => w.hostId === host.id && realExistingDirectory(w.cwd)?.toLowerCase() === twRoot.toLowerCase(),
-          );
+          const existing = findWorkspaceByCanonicalPath(userId, host, twRoot);
           if (!existing) continue;
           created = existing;
         }
