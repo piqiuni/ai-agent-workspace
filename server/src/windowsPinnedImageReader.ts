@@ -7,7 +7,9 @@ import { env } from "./env.js";
 import {
   MAX_WINDOWS_PINNED_IMAGE_QUEUE,
   WindowsPinnedImageReaderCancelledError,
+  WindowsPinnedImageReaderTimedOutError,
   WindowsPinnedImageReaderUnavailableError,
+  validBase64,
   type HostRuntime,
   type PendingRequest,
   type QueuedWork,
@@ -132,6 +134,10 @@ function cancelledError(): WindowsPinnedImageReaderCancelledError {
   return new WindowsPinnedImageReaderCancelledError();
 }
 
+function timedOutError(): WindowsPinnedImageReaderTimedOutError {
+  return new WindowsPinnedImageReaderTimedOutError();
+}
+
 function cancelledResult(message = "image read cancelled"): WindowsPinnedImageReaderResult {
   return {
     ok: false,
@@ -179,38 +185,6 @@ function verifiedSystemPowerShell(): string | null {
 
 function responseLimitBytes(maxBytes: number): number {
   return 4 * Math.ceil(maxBytes / 3) + RESPONSE_OVERHEAD_BYTES;
-}
-
-function validBase64(value: unknown, maxLength: number): value is string {
-  if (
-    typeof value !== "string" ||
-    value.length > maxLength ||
-    value.length % 4 !== 0
-  ) {
-    return false;
-  }
-  let padding = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code === 61) {
-      padding += 1;
-      if (padding > 2) return false;
-      continue;
-    }
-    if (
-      padding > 0 ||
-      !(
-        (code >= 65 && code <= 90) ||
-        (code >= 97 && code <= 122) ||
-        (code >= 48 && code <= 57) ||
-        code === 43 ||
-        code === 47
-      )
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function resultForError(code: number): WindowsPinnedImageReaderResult {
@@ -467,6 +441,7 @@ async function ensureHost(
 function settleWork(entry: QueuedWork, error?: Error, value?: unknown): void {
   if (entry.state === "settled") return;
   entry.state = "settled";
+  if (entry.timeoutTimer) clearTimeout(entry.timeoutTimer);
   entry.detachAbort();
   if (error) entry.reject(error);
   else entry.resolve(value);
@@ -487,6 +462,7 @@ function drainWorkQueue(): void {
       if (closing || entry.generation !== lifecycleGeneration) {
         throw unavailable();
       }
+      if (Date.now() >= entry.deadlineAt) throw timedOutError();
       const value = await entry.task();
       settleWork(entry, undefined, value);
     } catch (error) {
@@ -502,8 +478,9 @@ function drainWorkQueue(): void {
 }
 
 function enqueueFenced<T>(
-  task: (generation: number) => Promise<T>,
+  task: (generation: number, deadlineAt: number) => Promise<T>,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<T> {
   if (closing) return Promise.reject(unavailable());
   if (signal?.aborted) return Promise.reject(cancelledError());
@@ -511,12 +488,14 @@ function enqueueFenced<T>(
     return Promise.reject(busy());
   }
   const generation = lifecycleGeneration;
+  const deadlineAt = timeoutMs === undefined ? Number.MAX_SAFE_INTEGER : Date.now() + timeoutMs;
   return new Promise<T>((resolve, reject) => {
     const entry: QueuedWork = {
       generation,
+      deadlineAt,
       ...(signal ? { signal } : {}),
       state: "queued",
-      task: () => task(generation),
+      task: () => task(generation, deadlineAt),
       resolve: (value) => resolve(value as T),
       reject,
       detachAbort: () => undefined,
@@ -536,6 +515,18 @@ function enqueueFenced<T>(
       signal.addEventListener("abort", onAbort, { once: true });
       entry.detachAbort = () => signal.removeEventListener("abort", onAbort);
     }
+    if (timeoutMs !== undefined) {
+      entry.timeoutTimer = setTimeout(() => {
+        if (entry.state === "settled") return;
+        const wasRunning = entry.state === "running";
+        if (!wasRunning) {
+          const index = workQueue.indexOf(entry);
+          if (index >= 0) workQueue.splice(index, 1);
+        }
+        settleWork(entry, timedOutError());
+        if (wasRunning) invalidateHostGeneration(entry.generation);
+      }, timeoutMs);
+    }
     workQueue.push(entry);
     drainWorkQueue();
   });
@@ -546,6 +537,7 @@ async function requestHost(
   root: string,
   target: string,
   maxBytes: number,
+  deadlineAt: number,
   options: WindowsPinnedImageReaderOptions,
 ): Promise<WindowsPinnedImageReaderResult> {
   if (options.signal?.aborted) {
@@ -557,8 +549,8 @@ async function requestHost(
       timedOut: true,
     };
   }
-  const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
+  const remainingMs = deadlineAt - Date.now();
+  if (remainingMs <= 0) throw timedOutError();
   const id = nextRequestId;
   nextRequestId = nextRequestId >= Number.MAX_SAFE_INTEGER ? 1 : nextRequestId + 1;
   const line = `${JSON.stringify({ id, root, target, maxBytes })}\n`;
@@ -577,7 +569,7 @@ async function requestHost(
         timedOut: true,
       });
       failHost(runtime);
-    }, timeoutMs);
+    }, remainingMs);
     const pending: PendingRequest = {
       id,
       maxBytes,
@@ -664,24 +656,43 @@ export async function runWindowsPinnedImageReader(
   if (options.signal?.aborted) {
     return cancelledResult();
   }
+  const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
   try {
-    return await enqueueFenced(async (generation) => {
+    return await enqueueFenced(async (generation, deadlineAt) => {
       if (closing || generation !== lifecycleGeneration) throw unavailable();
       if (options.signal?.aborted) return cancelledResult();
+      if (Date.now() >= deadlineAt) throw timedOutError();
       await removeLegacyWindowsPinnedImageCache(options);
       if (closing || generation !== lifecycleGeneration) throw unavailable();
       if (options.signal?.aborted) return cancelledResult();
+      if (Date.now() >= deadlineAt) throw timedOutError();
       const runtime = await ensureHost(options, generation);
       if (closing || generation !== lifecycleGeneration) throw unavailable();
       if (options.signal?.aborted) return cancelledResult();
-      return requestHost(runtime, root, target, maxBytes, options);
-    }, options.signal);
+      if (Date.now() >= deadlineAt) throw timedOutError();
+      return requestHost(
+        runtime,
+        root,
+        target,
+        maxBytes,
+        deadlineAt,
+        options,
+      );
+    }, options.signal, timeoutMs);
   } catch (error) {
     if (error instanceof WindowsPinnedImageReaderCancelledError) {
       return cancelledResult();
     }
+    if (error instanceof WindowsPinnedImageReaderTimedOutError) {
+      return cancelledResult("image read timed out");
+    }
     throw error;
   }
+}
+
+export function windowsPinnedImageReaderQueueLength(): number {
+  return workQueue.length;
 }
 
 async function terminateHostRuntime(runtime: HostRuntime): Promise<void> {
@@ -746,9 +757,7 @@ export async function closeWindowsPinnedImageReaderHost(): Promise<void> {
     settleWork(entry, unavailable());
   }
   if (activeWork) {
-    activeWork.state = "settled";
-    activeWork.detachAbort();
-    activeWork.reject(unavailable());
+    settleWork(activeWork, unavailable());
   }
 
   const hosts = [...liveHosts];

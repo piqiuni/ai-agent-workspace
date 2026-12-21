@@ -43,6 +43,7 @@ const scope = await import("../src/hostPathScope.js");
 const { resolveSessionAttachments } = await import("../src/sessions/inputAttachments.js");
 const {
   ImageAttachmentError,
+  MAX_AGY_IMAGE_BYTES,
   MAX_CLAUDE_IMAGE_BYTES,
   hasReliableLocalFileIdentity,
   pinnedRemoteImageReadCommand,
@@ -75,6 +76,7 @@ const {
   prewarmWindowsPinnedImageReader,
   runWindowsPinnedImageReader,
   WindowsPinnedImageReaderUnavailableError,
+  windowsPinnedImageReaderQueueLength,
 } = await import("../src/windowsPinnedImageReader.js");
 const { requestAbortSignal } = await import("../src/requestAbortSignal.js");
 
@@ -1047,6 +1049,60 @@ test(
 
     const completed = await Promise.all([first, ...queued]);
     assert.equal(completed.every((result) => result.ok), true);
+    fs.rmSync(root, { recursive: true, force: true });
+  },
+);
+
+test(
+  "Windows queued request timeout includes queue wait and removes the entry",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = path.join(tempRoot, "native-queue-deadline-root");
+    const largeTarget = path.join(root, "large.png");
+    const smallTarget = path.join(root, "small.png");
+    const largeBytes = Buffer.alloc(MAX_AGY_IMAGE_BYTES);
+    pngBytes.copy(largeBytes);
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(largeTarget, largeBytes);
+    fs.writeFileSync(smallTarget, pngBytes);
+    await prewarmWindowsPinnedImageReader();
+
+    let firstSettled = false;
+    const first = runWindowsPinnedImageReader(
+      root,
+      largeTarget,
+      MAX_AGY_IMAGE_BYTES,
+    );
+    void first.then(
+      () => {
+        firstSettled = true;
+      },
+      () => {
+        firstSettled = true;
+      },
+    );
+    const timeoutStartedAt = Date.now();
+    const timedOut = await runWindowsPinnedImageReader(
+      root,
+      smallTarget,
+      1024,
+      { requestTimeoutMs: 50 },
+    );
+    assert.ok(Date.now() - timeoutStartedAt < 1_000);
+    assert.equal(timedOut.ok, false);
+    assert.equal(timedOut.timedOut, true);
+    assert.equal(firstSettled, false);
+    assert.equal(windowsPinnedImageReaderQueueLength(), 0);
+
+    const firstResult = await first;
+    assert.equal(firstResult.ok, true);
+    assert.equal(
+      Buffer.from(firstResult.stdout.split(/\r?\n/).slice(3).join(""), "base64")
+        .byteLength,
+      MAX_AGY_IMAGE_BYTES,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(windowsPinnedImageReaderQueueLength(), 0);
     fs.rmSync(root, { recursive: true, force: true });
   },
 );

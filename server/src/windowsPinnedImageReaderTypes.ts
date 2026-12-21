@@ -23,6 +23,13 @@ export class WindowsPinnedImageReaderCancelledError extends Error {
   }
 }
 
+export class WindowsPinnedImageReaderTimedOutError extends Error {
+  constructor() {
+    super("Windows pinned image read timed out");
+    this.name = "TimeoutError";
+  }
+}
+
 export interface WindowsPinnedImageReaderOptions {
   dataDir?: string;
   /** Test-only observation hook; never serialized or logged. */
@@ -68,10 +75,44 @@ export interface HostRuntime {
 
 export interface QueuedWork {
   generation: number;
+  deadlineAt: number;
   signal?: AbortSignal;
   state: "queued" | "running" | "settled";
   task: () => Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   detachAbort: () => void;
+  timeoutTimer?: ReturnType<typeof setTimeout>;
+}
+
+export function validBase64(value: unknown, maxLength: number): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length > maxLength ||
+    value.length % 4 !== 0
+  ) {
+    return false;
+  }
+  let padding = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code === 61) {
+      padding += 1;
+      if (padding > 2) return false;
+      continue;
+    }
+    if (
+      padding > 0 ||
+      !(
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        (code >= 48 && code <= 57) ||
+        code === 43 ||
+        code === 47
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
