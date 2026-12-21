@@ -2,9 +2,8 @@ import crypto from "node:crypto";
 import path from "node:path";
 import type { HostPathSemantics } from "./contracts.js";
 import {
-  findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listWorkspaces,
   savePathMapping,
   type HostConfig,
@@ -118,23 +117,16 @@ export async function ensureSshWorkspaceForCwd(
     return { workspace: matched, scope: verifiedWorkspaceScope(userId, host, matched.id) };
   }
 
-  let workspace: WorkspaceRow;
-  try {
-    workspace = insertWorkspace({
-      id: crypto.randomUUID(),
-      userId,
-      projectId: null,
-      hostId: host.id,
-      cwd: realRoot,
-      branch: null,
-      kind: "checkout",
-      parentWorkspaceId: null,
-    });
-  } catch {
-    const raced = findWorkspaceByCanonicalPath(userId, host, realRoot);
-    if (!raced) throw new WorkspaceScopeError("path_unverified", "could not register SSH workspace directory");
-    workspace = raced;
-  }
+  const workspace = insertWorkspaceIfMissing({
+    id: crypto.randomUUID(),
+    userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: realRoot,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  }).workspace;
 
   savePathMapping({
     userId,

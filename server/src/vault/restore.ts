@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import { inImmediateTransaction } from "../db/core.js";
 import {
+  findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
   insertHost,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listHosts,
   listWorkspaces,
   updateHost,
@@ -271,7 +272,10 @@ export function restoreVaultBundle(
           continue;
         }
         const key = workspacePathIdentityKey(host.id, ws.cwd, host.config);
-        if (existingKeys.has(key)) {
+        if (
+          existingKeys.has(key) ||
+          findWorkspaceByCanonicalPath(userId, host, ws.cwd)
+        ) {
           skipped.workspaces += 1;
           continue;
         }
@@ -281,7 +285,7 @@ export function restoreVaultBundle(
           project = insertProject(userId, crypto.randomUUID(), ws.name.trim());
           projectByName.set(projectKey, project);
         }
-        insertWorkspace({
+        const inserted = insertWorkspaceIfMissing({
           id: crypto.randomUUID(),
           userId,
           projectId: project.id,
@@ -291,6 +295,10 @@ export function restoreVaultBundle(
           kind: ws.kind,
           parentWorkspaceId: null,
         });
+        if (!inserted.created) {
+          skipped.workspaces += 1;
+          continue;
+        }
         existingKeys.add(key);
         restored.workspaces += 1;
       }

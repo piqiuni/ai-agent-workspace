@@ -5,7 +5,7 @@ import type { HostPathSemantics } from "./contracts.js";
 import {
   findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listWorkspaces,
   type HostRow,
   type PathMappingRow,
@@ -359,22 +359,16 @@ export async function registerAndVerifyTerminalWorkspace(
   let workspace = findWorkspaceByCanonicalPath(userId, host, realDir);
 
   if (!workspace) {
-    try {
-      workspace = insertWorkspace({
-        id: crypto.randomUUID(),
-        userId,
-        projectId: null,
-        hostId: host.id,
-        cwd: realDir,
-        branch: null,
-        kind: "checkout",
-        parentWorkspaceId: null,
-      });
-    } catch (error) {
-      const raced = findWorkspaceByCanonicalPath(userId, host, realDir);
-      if (!raced) throw error;
-      workspace = raced;
-    }
+    workspace = insertWorkspaceIfMissing({
+      id: crypto.randomUUID(),
+      userId,
+      projectId: null,
+      hostId: host.id,
+      cwd: realDir,
+      branch: null,
+      kind: "checkout",
+      parentWorkspaceId: null,
+    }).workspace;
   }
 
   const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);

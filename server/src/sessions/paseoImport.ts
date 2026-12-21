@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HostRow } from "../db.js";
 import {
+  findWorkspaceByCanonicalPath,
   getConversationState,
   getPathMappingForWorkspace,
   insertProject,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listProjects,
   listWorkspaces,
   saveConversationState,
@@ -21,7 +22,7 @@ import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
 import { ensureLocalWorkspaceMappingVerified } from "../hostPathScope.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
 import { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
-import { canonicalWorkspacePathIdentity } from "../workspacePathIdentity.js";
+import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
 
 export { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
 
@@ -157,7 +158,7 @@ export function importLocalPaseoForHost(
         return;
       }
     }
-    const key = canonicalWorkspacePathIdentity(cwd, host.config);
+    const key = workspacePathIdentityKey(host.id, cwd, host.config);
     const cleanName = preferredProjectName?.trim().slice(0, 100) || folderBasename(cwd);
     const cleanBranch = branch?.trim().slice(0, 120) || null;
     if (!candidateCwds.has(key)) {
@@ -243,15 +244,22 @@ export function importLocalPaseoForHost(
     }
     const existingByPath = new Set<string>();
     for (const existingWorkspace of existingWorkspaces) {
-      existingByPath.add(canonicalWorkspacePathIdentity(existingWorkspace.cwd, host.config));
+      existingByPath.add(
+        workspacePathIdentityKey(host.id, existingWorkspace.cwd, host.config),
+      );
       const mapping = getPathMappingForWorkspace(userId, existingWorkspace.id);
       if (mapping?.state === "verified" && mapping.hostRoot) {
-        existingByPath.add(canonicalWorkspacePathIdentity(mapping.hostRoot, host.config));
+        existingByPath.add(
+          workspacePathIdentityKey(host.id, mapping.hostRoot, host.config),
+        );
       }
     }
 
     for (const [normKey, candidate] of candidateCwds.entries()) {
-      if (existingByPath.has(normKey)) {
+      if (
+        existingByPath.has(normKey) ||
+        findWorkspaceByCanonicalPath(userId, host, candidate.cwd)
+      ) {
         skippedWorkspaces += 1;
         continue;
       }
@@ -262,7 +270,7 @@ export function importLocalPaseoForHost(
         project = insertProject(userId, crypto.randomUUID(), projectName);
         projectByNameLower.set(nameKey, project);
       }
-      const workspace = insertWorkspace({
+      const inserted = insertWorkspaceIfMissing({
         id: crypto.randomUUID(),
         userId,
         projectId: project.id,
@@ -272,6 +280,12 @@ export function importLocalPaseoForHost(
         kind: "checkout",
         parentWorkspaceId: null,
       });
+      if (!inserted.created) {
+        skippedWorkspaces += 1;
+        existingByPath.add(normKey);
+        continue;
+      }
+      const workspace = inserted.workspace;
       if (host.config.kind === "local") {
         ensureLocalWorkspaceMappingVerified(userId, host, workspace);
       }

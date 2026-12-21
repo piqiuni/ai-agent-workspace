@@ -20,10 +20,15 @@ import {
   parseJsonSafe,
 } from "./core.js";
 import {
-  sameCanonicalWorkspacePath,
+  workspacePathIdentity,
+  workspacePathIdentityForMapping,
   workspacePathIdentityKey,
 } from "../workspacePathIdentity.js";
 import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
+import {
+  workspaceReferenceSnapshot,
+  WorkspaceReferenceError,
+} from "./workspaceReferences.js";
 
 export interface HostConfig {
   name: string;
@@ -77,6 +82,17 @@ export interface PathMappingRow extends PathMapping {
   updatedAt: number;
 }
 
+export interface InsertWorkspaceInput {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: "checkout" | "worktree";
+  parentWorkspaceId: string | null;
+}
+
 export class WorkspacePathConflictError extends Error {
   readonly code = "workspace_path_conflict";
 
@@ -104,34 +120,31 @@ function rowToWorkspace(row: Record<string, unknown>): WorkspaceRow {
   };
 }
 
-function canonicalRootsForWorkspace(workspace: WorkspaceRow): string[] {
-  const mapping = getPathMappingForWorkspace(workspace.userId, workspace.id);
-  return mapping?.state === "verified" && mapping.hostRoot
-    ? [workspace.cwd, mapping.hostRoot]
-    : [workspace.cwd];
-}
-
 export function listWorkspaces(userId: string, projectId?: string): WorkspaceRow[] {
   const rows = (
-    db
-      .prepare("SELECT * FROM workspaces WHERE user_id = ? ORDER BY host_id, cwd, created_at, id")
-      .all(userId) as Record<string, unknown>[]
+    projectId
+      ? db
+          .prepare(
+            "SELECT * FROM workspaces WHERE user_id = ? AND project_id = ? ORDER BY host_id, cwd, created_at, id",
+          )
+          .all(userId, projectId)
+      : db
+          .prepare("SELECT * FROM workspaces WHERE user_id = ? ORDER BY host_id, cwd, created_at, id")
+          .all(userId)
   ).map(rowToWorkspace);
-  const hosts = new Map(
-    listHosts(userId).map((host) => [host.id, host.config] as const),
+  return rows as WorkspaceRow[];
+}
+
+export function workspacePathIdentityKeyForStoredWorkspace(
+  userId: string,
+  workspace: WorkspaceRow,
+): string {
+  const host = getHost(userId, workspace.hostId);
+  const mapping = getPathMappingForWorkspace(userId, workspace.id);
+  return workspacePathIdentityKey(
+    workspace.hostId,
+    workspacePathIdentityForMapping(workspace.cwd, host?.config, mapping),
   );
-  const seen = new Set<string>();
-  const unique: WorkspaceRow[] = [];
-  for (const workspace of rows) {
-    if (projectId && workspace.projectId !== projectId) continue;
-    const identities = canonicalRootsForWorkspace(workspace).map((root) =>
-      workspacePathIdentityKey(workspace.hostId, root, hosts.get(workspace.hostId)),
-    );
-    if (identities.some((identity) => seen.has(identity))) continue;
-    for (const identity of identities) seen.add(identity);
-    unique.push(workspace);
-  }
-  return unique;
 }
 
 export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
@@ -141,27 +154,7 @@ export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
   return row ? rowToWorkspace(row) : null;
 }
 
-export function insertWorkspace(input: {
-  id: string;
-  userId: string;
-  projectId: string | null;
-  hostId: string;
-  cwd: string;
-  branch: string | null;
-  kind: "checkout" | "worktree";
-  parentWorkspaceId: string | null;
-}): WorkspaceRow {
-  const host = getHost(input.userId, input.hostId);
-  const existing = listWorkspaces(input.userId).find(
-    (workspace) =>
-      workspace.hostId === input.hostId &&
-      canonicalRootsForWorkspace(workspace).some((root) =>
-        sameCanonicalWorkspacePath(root, input.cwd, host?.config),
-      ),
-  );
-  if (existing) {
-    throw new WorkspacePathConflictError(existing.id);
-  }
+function insertWorkspaceRow(input: InsertWorkspaceInput): WorkspaceRow {
   const now = Date.now();
   db.prepare(
     `INSERT INTO workspaces
@@ -182,21 +175,55 @@ export function insertWorkspace(input: {
   return { ...input, createdAt: now, updatedAt: now };
 }
 
+export function insertWorkspaceIfMissing(input: InsertWorkspaceInput): {
+  workspace: WorkspaceRow;
+  created: boolean;
+} {
+  const insert = () => {
+    const host = getHost(input.userId, input.hostId);
+    if (!host) throw new Error("workspace Host does not exist for this user");
+    const existing = findWorkspaceByCanonicalPath(input.userId, host, input.cwd);
+    if (existing) return { workspace: existing, created: false };
+    return { workspace: insertWorkspaceRow(input), created: true };
+  };
+  return db.isTransaction ? insert() : inImmediateTransaction(insert);
+}
+
+export function insertWorkspace(input: InsertWorkspaceInput): WorkspaceRow {
+  const inserted = insertWorkspaceIfMissing(input);
+  if (!inserted.created) {
+    throw new WorkspacePathConflictError(inserted.workspace.id);
+  }
+  return inserted.workspace;
+}
+
 /** Look up the single canonical Workspace row for a Host root. */
 export function findWorkspaceByCanonicalPath(
   userId: string,
   host: Pick<HostRow, "id" | "config">,
   cwd: string,
 ): WorkspaceRow | null {
-  return (
-    listWorkspaces(userId).find(
-      (workspace) =>
-        workspace.hostId === host.id &&
-        canonicalRootsForWorkspace(workspace).some((root) =>
-          sameCanonicalWorkspacePath(root, cwd, host.config),
-        ),
-    ) ?? null
+  const configuredTarget = workspacePathIdentityKey(
+    host.id,
+    workspacePathIdentity(cwd, host.config),
   );
+  for (const workspace of listWorkspaces(userId)) {
+    if (workspace.hostId !== host.id) continue;
+    const mapping = getPathMappingForWorkspace(userId, workspace.id);
+    const existing = workspacePathIdentityKey(
+      workspace.hostId,
+      workspacePathIdentityForMapping(workspace.cwd, host.config, mapping),
+    );
+    if (existing === configuredTarget) return workspace;
+    if (mapping?.state === "verified") {
+      const verifiedTarget = workspacePathIdentityKey(
+        host.id,
+        workspacePathIdentity(cwd, host.config, mapping),
+      );
+      if (existing === verifiedTarget) return workspace;
+    }
+  }
+  return null;
 }
 
 export function updateWorkspace(
@@ -226,8 +253,19 @@ export function updateWorkspace(
 }
 
 export function deleteWorkspace(userId: string, id: string): boolean {
-  const result = db.prepare("DELETE FROM workspaces WHERE user_id = ? AND id = ?").run(userId, id);
-  return Number(result.changes) === 1;
+  const remove = () => {
+    const snapshot = workspaceReferenceSnapshot(db, userId, id);
+    if (!snapshot) return false;
+    if (snapshot.totalReferences > 0) {
+      throw new WorkspaceReferenceError(
+        "reparent_integrity",
+        "durable Workspace references must be reparented before deletion",
+      );
+    }
+    const result = db.prepare("DELETE FROM workspaces WHERE user_id = ? AND id = ?").run(userId, id);
+    return Number(result.changes) === 1;
+  };
+  return db.isTransaction ? remove() : inImmediateTransaction(remove);
 }
 
 function rowToPathMapping(row: Record<string, unknown>): PathMappingRow {
@@ -566,7 +604,7 @@ export function ensureDefaultLocalHost(
 }
 
 export function updateHost(userId: string, id: string, config: HostConfig): HostRow | null {
-  return inImmediateTransaction(() => {
+  const update = () => {
     const current = db.prepare(
       "SELECT updated_at FROM hosts WHERE user_id = ? AND id = ?",
     ).get(userId, id) as { updated_at: number } | undefined;
@@ -583,7 +621,8 @@ export function updateHost(userId: string, id: string, config: HostConfig): Host
     ).run(userId, id);
     reconcileWorkspaceIdentities(db, { userId, hostId: id });
     return getHost(userId, id);
-  });
+  };
+  return db.isTransaction ? update() : inImmediateTransaction(update);
 }
 
 export function deleteHost(userId: string, id: string): void {

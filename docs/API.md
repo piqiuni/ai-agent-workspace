@@ -710,9 +710,11 @@ Project.
 | PATCH | `/api/projects/:id` | `{ name }` | `{ project: { id, name } }` |
 | DELETE | `/api/projects/:id` | - | `{ ok: true }`; associated Workspaces remain and become unassigned |
 | GET | `/api/workspaces` | - | `{ workspaces: [Workspace] }` |
+| GET | `/api/workspaces/identity-audit` | - | Read-only same-Host conflict and cross-Host match diagnostics |
 | POST | `/api/workspaces` | `{ hostId, cwd, projectId?, branch?, kind?, parentWorkspaceId? }` | 201 `{ workspace: Workspace }` |
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
-| DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
+| GET | `/api/workspaces/:id/delete-impact` | - | Durable-reference snapshot, fingerprint, and verified-alias reparent targets |
+| DELETE | `/api/workspaces/:id` | For referenced rows: `{ confirm: true, expectedFingerprint, reparentToWorkspaceId }` | `{ ok: true, deletion }`, or a transactional `409` reference snapshot |
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
 | GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
@@ -726,6 +728,46 @@ have a parent. A Worktree parent must exist on the same Host, and parent
 relationships cannot contain cycles. Changing `branch` or Project association
 does not change the Workspace ID; Host and `cwd` are immutable identity
 locators, so moving a checkout requires creating a new Workspace mapping.
+
+All runtime creators use one transactional create-if-missing operation,
+including local/SSH Git worktrees, local and remote artifact scopes, terminal
+registration, Paseo/vault import, and project import. The strict insert variant
+uses the same canonical check instead of relying only on the exact-text unique
+index. Reconciliation considers both registered `cwd` and a verified
+`PathMapping.hostRoot` alias. Different Project owners, branches, parents, or
+conflicting verified Host semantics remain conflicts; an old checkout/worktree
+label difference may merge onto the verified Worktree row.
+
+Identity used by creation, conflict detection, reconciliation, and destructive
+operations is conservative. A Host with unknown platform uses the raw trimmed
+path, so separator and case variants remain distinct. Known platform with
+unknown case semantics normalizes platform separators but never folds case.
+Only read-only verification-context diagnostics may use an explicitly named
+path-shape fallback for legacy display.
+
+Startup and Host-semantics updates move durable references in a savepoint
+before removing a duplicate. Side chats, forks, media, delegation/runtime
+records, project configuration, and child Workspaces are retained. A failed
+reference update rolls back that group and is recorded in the reconciliation
+journal; `GET /api/workspaces/identity-audit` reports `autoMergeAllowed: false`
+and `previous_reference_conflict` for the exact unresolved Workspace set.
+`cross_host_match` groups are diagnostic only and never merge.
+
+Workspace cleanup is checked and applied in one immediate transaction. A
+reference-free binding may be deleted directly. Otherwise an unconfirmed
+`DELETE` returns `409 workspace_references_require_resolution` with the current
+snapshot and fingerprint. The snapshot includes durable reference counts, child
+IDs, same-Host reparent candidates, the Workspace revision, Host
+platform/case/revision, and the current `PathMapping` revision, so changing
+either verification or the reference set invalidates an older audit. Explicit
+cleanup requires `confirm: true`, the exact fingerprint, and a
+`reparentToWorkspaceId` that is a verified canonical alias of the source root
+on the same Host. Compatible Project ownership is preserved or explicitly
+rejected. Reparenting moves every durable reference, updates denormalized
+`delegations.target_workspace_root` and `conversation_state.promoted_project_id`,
+proves the source has no remaining references, and only then removes the source
+row and its derived path verification. A constraint conflict rolls back the
+whole operation; cascade deletion of execution history is never a fallback.
 
 ADR 0009 reserves `workspace:<workspaceId>/<relative>` for clients that need a
 Workspace-relative reference. `server/src/hostPath.ts` resolves that form
@@ -768,8 +810,12 @@ probe with fresh reads. If any of them changed, the stale write is discarded:
 a stale failure is not persisted, and a stale success returns
 `409 { error, code: "conflict" }` without saving a mapping, updating Host path
 semantics, or deleting media refs. A successful commit responds with the
-Workspace and PathMapping re-read after the write. The route still only records
-authorization evidence and never grants file, execution, media, or
+surviving canonical Workspace and its current PathMapping after reconciliation
+re-reads; it never returns the ID of a duplicate removed during the commit.
+Freshness checking, mapping persistence, changed-root media invalidation, Host
+semantics update, and duplicate reconciliation share one immediate transaction.
+Any failure rolls the complete verification commit back. The route still only
+records authorization evidence and never grants file, execution, media, or
 cross-machine access by itself.
 
 This route only records authorization evidence. It does not by itself grant
@@ -791,6 +837,8 @@ type Workspace = {
   id: string;
   projectId: string | null;
   hostId: string;
+  hostName: string | null;
+  hostKind: 'local' | 'ssh' | 'ws' | 'agent' | null;
   cwd: string;
   branch: string | null;
   kind: 'checkout' | 'worktree';
