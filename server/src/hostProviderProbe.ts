@@ -14,13 +14,17 @@ export async function probeHostWithoutCodex(
     startedAt: number;
     connectionStatus: string;
     lastErrorAt: number | null;
+    signal?: AbortSignal;
   },
 ): Promise<Record<string, unknown> | null> {
   const enabled = enabledHostProviders(host.config);
   if (enabled.includes("codex")) return null;
 
   if (host.config.kind === "local" || host.config.kind === "ssh") {
-    const probes = await probeHostProviders(userId, host, { force: true });
+    const probes = await probeHostProviders(userId, host, {
+      force: true,
+      signal: options.signal,
+    });
     const available = probes.filter((entry) => entry.availability === "available");
     if (available.length > 0) {
       return {

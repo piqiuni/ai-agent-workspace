@@ -19,8 +19,11 @@ export interface AgyAccountsOptions {
   homeDir?: string;
   agyBin?: string;
   now?: number;
+  signal?: AbortSignal;
   probeQuota?: typeof probeAgyCliSubscriptionQuota;
-  restartRunningClient?: () => Promise<{ restarted: boolean; resumedCount: number }>;
+  restartRunningClient?: (
+    signal?: AbortSignal,
+  ) => Promise<{ restarted: boolean; resumedCount: number }>;
 }
 
 interface RawAgyIndexEntry {
@@ -477,10 +480,15 @@ export async function switchAgyAccount(
   let restarted = false;
   let resumedCount = 0;
   if (opts.restartRunning && opts.restartRunningClient) {
-    const hookResult = await opts.restartRunningClient().catch(() => ({
-      restarted: false,
-      resumedCount: 0,
-    }));
+    if (opts.signal?.aborted) {
+      const error = new Error("AGY account switch cancelled");
+      error.name = "AbortError";
+      throw error;
+    }
+    const hookResult = await opts.restartRunningClient(opts.signal).catch((error) => {
+      if (opts.signal?.aborted) throw error;
+      return { restarted: false, resumedCount: 0 };
+    });
     restarted = Boolean(hookResult.restarted);
     resumedCount = hookResult.resumedCount ?? 0;
   }
@@ -574,6 +582,11 @@ export async function refreshAgyAccountQuotas(
   const warnings: string[] = [];
 
   for (const account of overview.accounts) {
+    if (opts.signal?.aborted) {
+      const error = new Error("AGY quota refresh cancelled");
+      error.name = "AbortError";
+      throw error;
+    }
     const accountPath = path.join(paths.accountsDir, `${account.id}.json`);
     const record = readJsonSafe(accountPath) as RawAgyAccountRecord | null;
     if (!record || typeof record !== "object") continue;
@@ -600,7 +613,13 @@ export async function refreshAgyAccountQuotas(
         bypassCache: true,
         accountId: account.id,
         homeOverride: isolatedHome ?? undefined,
+        signal: opts.signal,
       });
+      if (opts.signal?.aborted) {
+        const error = new Error("AGY quota refresh cancelled");
+        error.name = "AbortError";
+        throw error;
+      }
       if (!groups || groups.length === 0) {
         warnings.push(`${account.email}: agy_usage_unavailable`);
         continue;
@@ -612,6 +631,7 @@ export async function refreshAgyAccountQuotas(
       atomicWritePrivateFile(accountPath, JSON.stringify(nextRecord, null, 2), 0o600);
       refreshedCount += 1;
     } catch (error) {
+      if (opts.signal?.aborted) throw error;
       warnings.push(`${account.email}: ${(error as Error).message || "quota_probe_failed"}`);
     } finally {
       if (isolatedHome) removeIsolatedAgyHome(isolatedHome);

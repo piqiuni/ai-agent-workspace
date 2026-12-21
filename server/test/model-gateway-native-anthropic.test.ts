@@ -18,12 +18,14 @@ test("Anthropic Messages maps requests, SSE events, tools and usage without leak
   let capturedUrl = "";
   let capturedHeaders: Headers | null = null;
   let capturedBody: Record<string, unknown> | null = null;
+  let capturedLease: unknown = null;
   const adapter = new NativeProtocolModelAdapter({
     resolver: resolverFor(lease),
-    fetch: async (input, init) => {
+    transport: async ({ url: input, init, lease: leased }) => {
       capturedUrl = String(input);
       capturedHeaders = new Headers(init?.headers);
       capturedBody = JSON.parse(String(init?.body));
+      capturedLease = leased;
       return sseResponse([
         sse("message_start", {
           type: "message_start",
@@ -112,6 +114,7 @@ test("Anthropic Messages maps requests, SSE events, tools and usage without leak
   }
 
   assert.equal(capturedUrl, "https://api.anthropic.com/v1/messages");
+  assert.equal(capturedLease, lease);
   assert.equal(capturedHeaders?.get("x-api-key"), "anthropic-secret-key");
   assert.equal(capturedHeaders?.get("authorization"), null);
   assert.equal(capturedHeaders?.get("anthropic-version"), "2023-06-01");
@@ -174,7 +177,7 @@ test("native adapter maps pre-abort, rate limits and manual model fallback fail 
   let calls = 0;
   const adapter = new NativeProtocolModelAdapter({
     resolver: resolverFor(lease),
-    fetch: async () => {
+    transport: async () => {
       calls += 1;
       return jsonResponse({ error: "ignored" }, 429);
     },
@@ -200,7 +203,7 @@ test("native adapter maps pre-abort, rate limits and manual model fallback fail 
     resolver: resolverFor(
       nativeLease("anthropic-messages", "https://api.anthropic.com/v1", "secret").lease,
     ),
-    fetch: async () => jsonResponse({ error: "ignored" }, 429),
+    transport: async () => jsonResponse({ error: "ignored" }, 429),
   });
   const rateLimited = [];
   for await (const event of rateLimitedAdapter.streamChat({
@@ -224,7 +227,7 @@ test("native adapter maps pre-abort, rate limits and manual model fallback fail 
     resolver: resolverFor(
       nativeLease("anthropic-messages", "https://api.anthropic.com/v1", "secret").lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       jsonResponse({
         data: [
           { id: "claude-a", type: "model" },
@@ -247,7 +250,7 @@ test("native adapter maps pre-abort, rate limits and manual model fallback fail 
     resolver: resolverFor(
       nativeLease("anthropic-messages", "https://api.anthropic.com/v1", "secret").lease,
     ),
-    fetch: async () => jsonResponse({ error: "missing" }, 404),
+    transport: async () => jsonResponse({ error: "missing" }, 404),
   });
   const fallback = await fallbackAdapter.listModels({
     userId: "owner",

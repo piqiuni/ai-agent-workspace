@@ -29,6 +29,7 @@ const HOST_FINGERPRINT_PATTERN = /^(?:SHA256:)?[A-Za-z0-9+/=_-]{32,128}$/;
 const SSH_USER_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const HOST_PATTERN =
   /^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)$/;
+const GATEWAY_DEFAULT_HTTP_PORT = 8060;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -143,11 +144,57 @@ function parseRelayOrigin(value: unknown): string | null {
   }
 }
 
-function parseMobileRoute(input: unknown): MobileRoute | null {
-  if (!isRecord(input) || typeof input.kind !== "string") return null;
+export type MobileRouteValidationErrorCode =
+  | "invalid_route"
+  | "legacy_ssh_route_upgrade_required"
+  | "mobile_protocol_port_conflict";
+
+export type MobileRouteValidationResult =
+  | { readonly ok: true; readonly routes: MobileRoute[] }
+  | { readonly ok: false; readonly code: MobileRouteValidationErrorCode };
+
+export class MobileRouteCompatibilityError extends Error {
+  constructor(readonly code: Exclude<MobileRouteValidationErrorCode, "invalid_route">) {
+    super(code);
+    this.name = "MobileRouteCompatibilityError";
+  }
+}
+
+function routeFailure(
+  code: MobileRouteValidationErrorCode,
+): Extract<MobileRouteValidationResult, { ok: false }> {
+  return { ok: false, code };
+}
+
+type MobileRouteParseResult =
+  | { readonly ok: true; readonly route: MobileRoute }
+  | Extract<MobileRouteValidationResult, { ok: false }>;
+
+function parseMobileRoute(
+  input: unknown,
+  gatewayHttpPort: number,
+): MobileRouteParseResult {
+  if (!isRecord(input) || typeof input.kind !== "string") {
+    return routeFailure("invalid_route");
+  }
   if (input.kind === "ssh") {
-    if (!exactKeys(input, ["kind", "host", "port", "username", "hostKeyFingerprint"])) {
-      return null;
+    if (
+      !("mobileProtocolPort" in input) &&
+      exactKeys(input, ["kind", "host", "port", "username", "hostKeyFingerprint"])
+    ) {
+      return routeFailure("legacy_ssh_route_upgrade_required");
+    }
+    if (
+      !exactKeys(input, [
+        "kind",
+        "host",
+        "port",
+        "username",
+        "hostKeyFingerprint",
+        "mobileProtocolPort",
+      ])
+    ) {
+      return routeFailure("invalid_route");
     }
     if (
       typeof input.host !== "string" ||
@@ -157,54 +204,95 @@ function parseMobileRoute(input: unknown): MobileRoute | null {
       typeof input.username !== "string" ||
       !SSH_USER_PATTERN.test(input.username) ||
       typeof input.hostKeyFingerprint !== "string" ||
-      !HOST_FINGERPRINT_PATTERN.test(input.hostKeyFingerprint)
+      !HOST_FINGERPRINT_PATTERN.test(input.hostKeyFingerprint) ||
+      !safePositiveInteger(input.mobileProtocolPort)
     ) {
-      return null;
+      return routeFailure("invalid_route");
+    }
+    if (
+      input.mobileProtocolPort === GATEWAY_DEFAULT_HTTP_PORT ||
+      input.mobileProtocolPort === gatewayHttpPort
+    ) {
+      return routeFailure("mobile_protocol_port_conflict");
+    }
+    if (
+      input.mobileProtocolPort < 1024 ||
+      input.mobileProtocolPort > 65_535 ||
+      input.mobileProtocolPort === input.port
+    ) {
+      return routeFailure("invalid_route");
     }
     return {
-      kind: "ssh",
-      host: input.host,
-      port: input.port,
-      username: input.username,
-      hostKeyFingerprint: input.hostKeyFingerprint,
+      ok: true,
+      route: {
+        kind: "ssh",
+        host: input.host,
+        port: input.port,
+        username: input.username,
+        hostKeyFingerprint: input.hostKeyFingerprint,
+        mobileProtocolPort: input.mobileProtocolPort,
+      },
     };
   }
   if (input.kind === "relay") {
-    if (!exactKeys(input, ["kind", "origin", "routeId"])) return null;
+    if (!exactKeys(input, ["kind", "origin", "routeId"])) {
+      return routeFailure("invalid_route");
+    }
     const origin = parseRelayOrigin(input.origin);
     if (
       !origin ||
       typeof input.routeId !== "string" ||
       !ROUTE_ID_PATTERN.test(input.routeId)
     ) {
-      return null;
+      return routeFailure("invalid_route");
     }
-    return { kind: "relay", origin, routeId: input.routeId };
+    return { ok: true, route: { kind: "relay", origin, routeId: input.routeId } };
   }
-  return null;
+  return routeFailure("invalid_route");
 }
 
-export function normalizeMobileRoutes(input: unknown): MobileRoute[] | null {
-  if (!Array.isArray(input) || input.length > MAX_ROUTE_DESCRIPTORS) return null;
+export function normalizeMobileRoutesResult(
+  input: unknown,
+  gatewayHttpPort = GATEWAY_DEFAULT_HTTP_PORT,
+): MobileRouteValidationResult {
+  if (
+    !Array.isArray(input) ||
+    input.length > MAX_ROUTE_DESCRIPTORS ||
+    !safePositiveInteger(gatewayHttpPort) ||
+    gatewayHttpPort > 65_535
+  ) {
+    return routeFailure("invalid_route");
+  }
   const seen = new Set<string>();
   const routes: MobileRoute[] = [];
   for (const raw of input) {
-    const route = parseMobileRoute(raw);
-    if (!route) return null;
+    const parsed = parseMobileRoute(raw, gatewayHttpPort);
+    if (!parsed.ok) return parsed;
+    const route = parsed.route;
     const key = route.kind === "ssh"
-      ? `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}`
+      ? `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}:${route.mobileProtocolPort}`
       : `relay:${route.origin}:${route.routeId}`;
     if (seen.has(key)) continue;
     seen.add(key);
     routes.push(route);
   }
-  routes.sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right)));
-  return routes;
+  routes.sort((left, right) => {
+    const leftKey = canonicalJson(left);
+    const rightKey = canonicalJson(right);
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
+  return { ok: true, routes };
+}
+
+export function normalizeMobileRoutes(input: unknown): MobileRoute[] | null {
+  const result = normalizeMobileRoutesResult(input);
+  return result.ok ? result.routes : null;
 }
 
 export function validateMobilePairingBootstrap(
   input: unknown,
   now?: number,
+  gatewayHttpPort = GATEWAY_DEFAULT_HTTP_PORT,
 ): MobilePairingBootstrap | null {
   if (!isRecord(input)) return null;
   if (
@@ -245,8 +333,9 @@ export function validateMobilePairingBootstrap(
   ) {
     return null;
   }
-  const routes = normalizeMobileRoutes(input.routes);
-  if (!routes) return null;
+  const routeValidation = normalizeMobileRoutesResult(input.routes, gatewayHttpPort);
+  if (!routeValidation.ok) return null;
+  const routes = routeValidation.routes;
   return {
     v: MOBILE_PAIRING_BOOTSTRAP_VERSION,
     intentId: input.intentId,
@@ -260,6 +349,15 @@ export function validateMobilePairingBootstrap(
     },
     routes,
   };
+}
+
+export function mobilePairingRouteValidationError(
+  input: unknown,
+  gatewayHttpPort = GATEWAY_DEFAULT_HTTP_PORT,
+): MobileRouteValidationErrorCode | null {
+  if (!isRecord(input) || !Array.isArray(input.routes)) return null;
+  const result = normalizeMobileRoutesResult(input.routes, gatewayHttpPort);
+  return result.ok ? null : result.code;
 }
 
 export function validateSignedRequestTime(

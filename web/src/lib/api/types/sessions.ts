@@ -216,6 +216,7 @@ export interface AgySendOptions {
   model?: string;
   effort?: string;
   mode?: AgyMode;
+  images?: MediaRef[];
 }
 
 export interface NewSessionInput {

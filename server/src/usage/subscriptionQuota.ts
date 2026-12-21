@@ -1,11 +1,14 @@
 import { execFile, spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { HostConfig, HostRow } from "../db/hosts.js";
 import { resolveProviderBinary } from "../providerBinaries.js";
-import { parseCodexRateLimits } from "../rollout.js";
 import type { CodexRateLimitWindow, CodexRateLimitsSnapshot } from "../sessions.js";
+import {
+  clearLocalQuotaSniffCache,
+  readCachedSniff,
+  readCachedSniffAsync,
+  type SniffCacheEntry,
+  type SubscriptionSniffOptions,
+} from "./localQuotaSniff.js";
 import { sanitizeUsageText } from "./pricing.js";
 import type {
   UsageLedgerRecord,
@@ -17,19 +20,24 @@ import type {
   UsageSubscriptionWindowSummary,
 } from "./types.js";
 
+export { extractLatestRateLimitsFromLines, sniffCodexRolloutRateLimits } from "./codexRolloutSniff.js";
+export type { CodexRolloutSniffDetails, CodexRolloutSniffOptions } from "./codexRolloutSniff.js";
+export {
+  sniffAgyLocalQuotaMeta,
+  sniffClaudeLocalQuotaMeta,
+} from "./localQuotaSniff.js";
+export type {
+  LocalQuotaMetaResult,
+  SubscriptionSniffOptions,
+} from "./localQuotaSniff.js";
+
 const FIVE_HOURS_MS = 5 * 60 * 60_000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60_000;
-const DEFAULT_MAX_FILES = 25;
-const DEFAULT_MAX_TAIL_BYTES = 256 * 1024;
-const MAX_JSON_FILE_BYTES = 512 * 1024;
-const MAX_WALK_DEPTH = 4;
-const SNIFF_CACHE_TTL_MS = 30_000;
 const AGY_CLI_TIMEOUT_MS = 8_000;
 const AGY_CLI_CACHE_TTL_MS = 60_000;
 const AGY_CLI_MAX_BUFFER_BYTES = 1024 * 1024;
+const AGY_CLI_SWR_WAIT_MS = 300;
 
-export interface SubscriptionSniffOptions { codexHome?: string; agyHome?: string; claudeHome?: string; maxFiles?: number; maxTailBytes?: number; now?: number; }
-export interface LocalQuotaMetaResult { snapshot: CodexRateLimitsSnapshot; sampledAt: number; hasWindows: boolean; }
 export interface AgyCliQuotaGroup {
   limitId: string;
   groupName: string;
@@ -44,6 +52,9 @@ export interface ProbeAgyCliOptions {
   binaryOverride?: string | null;
   now?: number;
   bypassCache?: boolean;
+  staleWhileRevalidate?: boolean;
+  waitMs?: number;
+  signal?: AbortSignal;
   /** Test/diagnostic identity; the CLI itself always reads the current profile. */
   accountId?: string;
   /** Isolated home used to verify a saved account without switching the live one. */
@@ -53,30 +64,18 @@ export interface ProbeAgyCliOptions {
     args: string[],
     timeoutMs: number,
     env?: NodeJS.ProcessEnv,
+    signal?: AbortSignal,
   ) => Promise<string>;
-}
-interface SniffCacheEntry {
-  at: number;
-  codex: CodexRateLimitsSnapshot | null;
-  codexSawNullLimits: boolean;
-  agy: LocalQuotaMetaResult | null;
-  claude: LocalQuotaMetaResult | null;
 }
 interface AgyCliCacheEntry { at: number; stdout: string; }
 
-const sniffCache = new Map<string, SniffCacheEntry>();
 const agyCliCache = new Map<string, AgyCliCacheEntry>();
 const agyCliInFlight = new Map<string, Promise<string | null>>();
 
 export function clearSubscriptionQuotaCache(): void {
-  sniffCache.clear();
+  clearLocalQuotaSniffCache();
   agyCliCache.clear();
   agyCliInFlight.clear();
-}
-
-function expandHome(rawPath: string): string {
-  if (rawPath === "~") return os.homedir();
-  return rawPath.startsWith("~/") || rawPath.startsWith("~\\") ? path.join(os.homedir(), rawPath.slice(2)) : rawPath;
 }
 
 function recordOf(v: unknown): Record<string, unknown> | null {
@@ -96,129 +95,8 @@ function parseTsMs(v: unknown): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
 }
 
-function normalizeWin(win: CodexRateLimitWindow | null, defaultMins: number): CodexRateLimitWindow | null {
-  if (!win || (win.usedPercent === null && win.windowMinutes === null && win.resetsAt === null)) return null;
-  return {
-    usedPercent: win.usedPercent,
-    windowMinutes: win.windowMinutes ?? (win.usedPercent !== null ? defaultMins : null),
-    resetsAt: win.resetsAt,
-  };
-}
-
-function normalizeSnap(s: CodexRateLimitsSnapshot): CodexRateLimitsSnapshot {
-  return { ...s, primary: normalizeWin(s.primary, 300), secondary: normalizeWin(s.secondary, 10080) };
-}
-
 function hasQuotaWindows(s: CodexRateLimitsSnapshot | null): boolean {
   return Boolean(s && (s.primary?.usedPercent != null || s.secondary?.usedPercent != null));
-}
-
-function walkCodexRollouts(rootDir: string): Array<{ filePath: string; mtimeMs: number }> {
-  const results: Array<{ filePath: string; mtimeMs: number }> = [];
-  const walk = (dir: string, depth: number): void => {
-    if (depth > MAX_WALK_DEPTH || results.length >= 2000) return;
-    let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(fullPath, depth + 1);
-      else if (entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) {
-        try { results.push({ filePath: fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs }); } catch { /* skip */ }
-      }
-    }
-  };
-  walk(rootDir, 0);
-  results.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return results;
-}
-
-function readTailLines(filePath: string, maxTailBytes: number): string[] {
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(filePath, "r");
-    const size = fs.fstatSync(fd).size;
-    if (size <= 0) return [];
-    const bytesToRead = Math.min(size, maxTailBytes);
-    const startOffset = Math.max(0, size - bytesToRead);
-    const buf = Buffer.allocUnsafe(bytesToRead);
-    const read = fs.readSync(fd, buf, 0, bytesToRead, startOffset);
-    const lines = buf.subarray(0, read).toString("utf8").split(/\r?\n/);
-    if (startOffset > 0 && lines.length > 0) lines.shift();
-    return lines;
-  } catch { return []; } finally {
-    if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } }
-  }
-}
-
-function linesHaveNullRateLimits(lines: readonly string[]): boolean {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i]?.trim();
-    if (!line || line[0] !== "{" || !line.includes("rate_limits")) continue;
-    let record: Record<string, unknown> | null = null;
-    try { record = recordOf(JSON.parse(line)); } catch { continue; }
-    if (!record) continue;
-    const payload = recordOf(record.payload);
-    if (payload && Object.prototype.hasOwnProperty.call(payload, "rate_limits") && payload.rate_limits === null) {
-      return true;
-    }
-    if (Object.prototype.hasOwnProperty.call(record, "rate_limits") && record.rate_limits === null) {
-      return true;
-    }
-    const rawLimits = recordOf(payload?.rate_limits ?? record.rate_limits);
-    if (rawLimits && rawLimits.primary === null && rawLimits.secondary === null) return true;
-  }
-  return false;
-}
-
-export function extractLatestRateLimitsFromLines(
-  lines: readonly string[],
-  fallbackSampledAt: number,
-): CodexRateLimitsSnapshot | null {
-  let fallbackMeta: CodexRateLimitsSnapshot | null = null;
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i]?.trim();
-    if (!line || line[0] !== "{" || !line.includes("rate_limits")) continue;
-    let record: Record<string, unknown> | null = null;
-    try { record = recordOf(JSON.parse(line)); } catch { continue; }
-    if (!record) continue;
-    const payload = recordOf(record.payload);
-    const rawLimits = payload?.rate_limits ?? record.rate_limits;
-    if (!rawLimits) continue;
-    const sampledAt = parseTsMs(record.timestamp) ?? parseTsMs(payload?.timestamp) ?? fallbackSampledAt;
-    const parsedLimits = parseCodexRateLimits(rawLimits, sampledAt);
-    if (!parsedLimits) continue;
-    const normalized = normalizeSnap(parsedLimits);
-    if (hasQuotaWindows(normalized)) return normalized;
-    if (!fallbackMeta) fallbackMeta = normalized;
-  }
-  return fallbackMeta;
-}
-
-function sniffCodexRolloutDetails(
-  options: { codexHome?: string; maxFiles?: number; maxTailBytes?: number; now?: number } = {},
-): { snapshot: CodexRateLimitsSnapshot | null; sawNullLimits: boolean } {
-  const codexHome = expandHome(options.codexHome?.trim() || process.env.CODEX_HOME?.trim() || "~/.codex");
-  const files = walkCodexRollouts(path.join(codexHome, "sessions"));
-  if (files.length === 0) return { snapshot: null, sawNullLimits: false };
-  const limit = Math.max(1, options.maxFiles ?? DEFAULT_MAX_FILES);
-  const tailBytes = Math.max(4096, options.maxTailBytes ?? DEFAULT_MAX_TAIL_BYTES);
-  let fallbackMeta: CodexRateLimitsSnapshot | null = null;
-  let sawNullLimits = false;
-  for (const file of files.slice(0, limit)) {
-    const lines = readTailLines(file.filePath, tailBytes);
-    const found = extractLatestRateLimitsFromLines(lines, Math.round(file.mtimeMs));
-    if (found && hasQuotaWindows(found)) return { snapshot: found, sawNullLimits: false };
-    if (linesHaveNullRateLimits(lines)) sawNullLimits = true;
-    if (found && !fallbackMeta) fallbackMeta = found;
-  }
-  return { snapshot: fallbackMeta, sawNullLimits };
-}
-
-/** Zero-token, zero-network read-only sniff of Codex `rate_limits` from local rollouts. */
-export function sniffCodexRolloutRateLimits(
-  options: { codexHome?: string; maxFiles?: number; maxTailBytes?: number; now?: number } = {},
-): CodexRateLimitsSnapshot | null {
-  return sniffCodexRolloutDetails(options).snapshot;
 }
 
 export function computeQuotaProjection(params: {
@@ -404,6 +282,7 @@ function defaultAgyCliRunner(
   args: string[],
   timeoutMs: number,
   env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
@@ -419,8 +298,15 @@ function defaultAgyCliRunner(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       if (err) reject(err);
       else resolve(out);
+    };
+    const onAbort = () => {
+      try { child.kill(); } catch { /* ignore */ }
+      const err = new Error("agy usage cancelled");
+      err.name = "AbortError";
+      finish(err);
     };
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* ignore */ }
@@ -445,6 +331,39 @@ function defaultAgyCliRunner(
       }
       finish(null, Buffer.concat(chunks).toString("utf8"));
     });
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function settleAgyPending(
+  pending: Promise<string | null>,
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<{ settled: boolean; value: string | null }> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (settled: boolean, value: string | null) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve({ settled, value });
+    };
+    const onAbort = () => finish(false, null);
+    const timer =
+      Number.isFinite(waitMs)
+        ? setTimeout(() => finish(false, null), Math.max(0, waitMs))
+        : null;
+    if (signal?.aborted) {
+      finish(false, null);
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    pending.then(
+      (value) => finish(true, value),
+      () => finish(true, null),
+    );
   });
 }
 
@@ -458,9 +377,9 @@ export async function probeAgyCliSubscriptionQuota(
     : resolveProviderBinary(hostConfig, "agy");
   if (!binary) return [];
   const cacheKey = options.homeOverride ? `${binary}\0${options.homeOverride}` : binary;
+  const cached = agyCliCache.get(cacheKey);
 
   if (!options.bypassCache) {
-    const cached = agyCliCache.get(cacheKey);
     if (cached && now >= cached.at && now - cached.at < AGY_CLI_CACHE_TTL_MS) {
       return cached.stdout ? parseAgyCliUsageJson(cached.stdout, now) : [];
     }
@@ -472,7 +391,7 @@ export async function probeAgyCliSubscriptionQuota(
       ? { ...process.env, HOME: options.homeOverride, USERPROFILE: options.homeOverride }
       : process.env;
     const runner = options.runner ?? defaultAgyCliRunner;
-    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS, cliEnv)
+    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS, cliEnv, options.signal)
       .then((stdout) => {
         const trimmed = stdout.trim();
         const groups = trimmed ? parseAgyCliUsageJson(trimmed, Date.now()) : [];
@@ -487,7 +406,11 @@ export async function probeAgyCliSubscriptionQuota(
         const baseAt = options.now ?? Date.now();
         // Avoid repeated 8s hangs within a short window on missing binaries or transient timeouts.
         const penaltyAt = code === "ENOENT" ? baseAt : baseAt - (AGY_CLI_CACHE_TTL_MS - 15_000);
-        agyCliCache.set(cacheKey, { at: penaltyAt, stdout: "" });
+        const previous = agyCliCache.get(cacheKey);
+        agyCliCache.set(cacheKey, {
+          at: penaltyAt,
+          stdout: previous?.stdout ?? "",
+        });
         return null;
       })
       .finally(() => {
@@ -496,6 +419,24 @@ export async function probeAgyCliSubscriptionQuota(
     if (!options.bypassCache) agyCliInFlight.set(cacheKey, pending);
   }
 
+  if (!options.bypassCache && cached && options.staleWhileRevalidate) {
+    void pending.catch(() => undefined);
+    return cached.stdout ? parseAgyCliUsageJson(cached.stdout, now) : [];
+  }
+  if (options.staleWhileRevalidate || options.signal) {
+    const result = await settleAgyPending(
+      pending,
+      options.staleWhileRevalidate
+        ? options.waitMs ?? AGY_CLI_SWR_WAIT_MS
+        : Number.POSITIVE_INFINITY,
+      options.signal,
+    );
+    if (!result.settled) {
+      void pending.catch(() => undefined);
+      return cached?.stdout ? parseAgyCliUsageJson(cached.stdout, now) : [];
+    }
+    return result.value ? parseAgyCliUsageJson(result.value, now) : [];
+  }
   const stdout = await pending;
   return stdout ? parseAgyCliUsageJson(stdout, now) : [];
 }
@@ -524,61 +465,6 @@ export function agyGroupsToQuotaUpserts(
       sampledAt: group.sampledAt,
     },
   }));
-}
-
-function readSafeJsonFile(filePath: string): { data: Record<string, unknown>; mtimeMs: number } | null {
-  try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_JSON_FILE_BYTES) return null;
-    const obj = recordOf(JSON.parse(fs.readFileSync(filePath, "utf8")));
-    return obj ? { data: obj, mtimeMs: Math.round(stat.mtimeMs) } : null;
-  } catch { return null; }
-}
-
-function extractLocalQuotaFromFiles(
-  baseDir: string,
-  relPaths: readonly string[],
-  defaultLimitId: string,
-  now: number,
-): LocalQuotaMetaResult | null {
-  let detectedPlan: string | null = null;
-  let detectedAt = now;
-  for (const rel of relPaths) {
-    const file = readSafeJsonFile(path.join(baseDir, rel));
-    if (!file) continue;
-    const obj = file.data;
-    const nested = recordOf(obj.rate_limits) ?? recordOf(obj.rateLimits) ?? recordOf(obj.quota)
-      ?? (obj.primary || obj.secondary ? obj : null);
-    const plan =
-      nonEmptyStr(obj.plan_type ?? obj.planType ?? obj.subscriptionType ?? obj.plan ?? obj.tier) ??
-      nonEmptyStr(nested?.plan_type ?? nested?.planType ?? nested?.plan);
-    if (plan && !detectedPlan) { detectedPlan = sanitizeUsageText(plan, 48); detectedAt = file.mtimeMs; }
-    if (nested) {
-      const parsed = parseCodexRateLimits(
-        { ...nested, limit_id: nonEmptyStr(nested.limit_id ?? nested.limitId) ?? defaultLimitId, plan_type: plan ?? detectedPlan ?? undefined },
-        file.mtimeMs,
-      );
-      if (parsed && hasQuotaWindows(parsed)) {
-        return { snapshot: normalizeSnap(parsed), sampledAt: file.mtimeMs, hasWindows: true };
-      }
-    }
-  }
-  if (!detectedPlan) return null;
-  return {
-    snapshot: { limitId: defaultLimitId, limitName: null, planType: detectedPlan, primary: null, secondary: null, credits: null, spendControlReached: null, sampledAt: detectedAt },
-    sampledAt: detectedAt,
-    hasWindows: false,
-  };
-}
-
-export function sniffAgyLocalQuotaMeta(options: { agyHome?: string; now?: number } = {}): LocalQuotaMetaResult | null {
-  const agyHome = expandHome(options.agyHome?.trim() || process.env.AGY_HOME?.trim() || "~/.gemini/antigravity-cli");
-  return extractLocalQuotaFromFiles(agyHome, ["cache/quota.json", "cache/rate_limits.json", "quota.json", "settings.json"], "agy", options.now ?? Date.now());
-}
-
-export function sniffClaudeLocalQuotaMeta(options: { claudeHome?: string; now?: number } = {}): LocalQuotaMetaResult | null {
-  const claudeHome = expandHome(options.claudeHome?.trim() || process.env.CLAUDE_HOME?.trim() || "~/.claude");
-  return extractLocalQuotaFromFiles(claudeHome, ["cache/quota.json", "cache/rate_limits.json", "quota.json", "stats-cache.json", "settings.json"], "claude-code", options.now ?? Date.now());
 }
 
 export function computeProviderWindowUsage(
@@ -653,30 +539,49 @@ export function collectLocalSubscriptionQuotaUpserts(
   options: SubscriptionSniffOptions = {},
 ): UsageQuotaUpsert[] {
   const now = options.now ?? Date.now();
-  const out: UsageQuotaUpsert[] = [];
-  const codex = sniffCodexRolloutRateLimits({ codexHome: options.codexHome ?? host.config.codexHome, maxFiles: options.maxFiles, maxTailBytes: options.maxTailBytes, now });
-  if (codex) out.push({ hostId: host.id, provider: "codex", snapshot: codex, sampledAt: codex.sampledAt ?? now });
-  const agy = sniffAgyLocalQuotaMeta({ agyHome: options.agyHome, now });
-  if (agy?.hasWindows) out.push({ hostId: host.id, provider: "agy", snapshot: agy.snapshot, sampledAt: agy.sampledAt });
-  const claude = sniffClaudeLocalQuotaMeta({ claudeHome: options.claudeHome, now });
-  if (claude?.hasWindows) out.push({ hostId: host.id, provider: "claude-code", snapshot: claude.snapshot, sampledAt: claude.sampledAt });
-  return out;
+  return quotaUpsertsFromSniff(host, readCachedSniff(host, now, options), now);
 }
 
-function readCachedSniff(host: HostRow, now: number, options: SubscriptionSniffOptions = {}, bypassCache = false): SniffCacheEntry {
-  const key = `${host.id}:${options.codexHome ?? host.config.codexHome ?? ""}:${options.agyHome ?? ""}:${options.claudeHome ?? ""}`;
-  const cached = sniffCache.get(key);
-  if (!bypassCache && cached && now - cached.at < SNIFF_CACHE_TTL_MS) return cached;
-  const codexDetails = sniffCodexRolloutDetails({ codexHome: options.codexHome ?? host.config.codexHome, maxFiles: options.maxFiles, maxTailBytes: options.maxTailBytes, now });
-  const entry: SniffCacheEntry = {
-    at: now,
-    codex: codexDetails.snapshot,
-    codexSawNullLimits: codexDetails.sawNullLimits,
-    agy: sniffAgyLocalQuotaMeta({ agyHome: options.agyHome, now }),
-    claude: sniffClaudeLocalQuotaMeta({ claudeHome: options.claudeHome, now }),
-  };
-  sniffCache.set(key, entry);
-  return entry;
+export async function collectLocalSubscriptionQuotaUpsertsAsync(
+  host: HostRow,
+  options: SubscriptionSniffOptions = {},
+): Promise<UsageQuotaUpsert[]> {
+  const now = options.now ?? Date.now();
+  const sniffed = await readCachedSniffAsync(host, now, options);
+  return quotaUpsertsFromSniff(host, sniffed, now);
+}
+
+function quotaUpsertsFromSniff(
+  host: HostRow,
+  sniffed: SniffCacheEntry,
+  now: number,
+): UsageQuotaUpsert[] {
+  const out: UsageQuotaUpsert[] = [];
+  if (sniffed.codex) {
+    out.push({
+      hostId: host.id,
+      provider: "codex",
+      snapshot: sniffed.codex,
+      sampledAt: sniffed.codex.sampledAt ?? now,
+    });
+  }
+  if (sniffed.agy?.hasWindows) {
+    out.push({
+      hostId: host.id,
+      provider: "agy",
+      snapshot: sniffed.agy.snapshot,
+      sampledAt: sniffed.agy.sampledAt,
+    });
+  }
+  if (sniffed.claude?.hasWindows) {
+    out.push({
+      hostId: host.id,
+      provider: "claude-code",
+      snapshot: sniffed.claude.snapshot,
+      sampledAt: sniffed.claude.sampledAt,
+    });
+  }
+  return out;
 }
 
 function hydrateQuotaItem(
@@ -704,7 +609,7 @@ function hydrateQuotaItem(
 
 const PROVIDER_ORDER: Record<UsageQuotaProviderId, number> = { codex: 0, "claude-code": 1, agy: 2 };
 
-export function enrichQuotasWithLocalSubscriptions(params: {
+export interface EnrichQuotasParams {
   localHost: HostRow | null;
   existingQuotas: UsageQuotaItem[];
   ledgerRows: readonly UsageLedgerRecord[];
@@ -713,8 +618,36 @@ export function enrichQuotasWithLocalSubscriptions(params: {
   options?: SubscriptionSniffOptions;
   bypassCache?: boolean;
   agyCliGroups?: readonly AgyCliQuotaGroup[];
-}): { quotas: UsageQuotaItem[]; subscriptionWindows: UsageSubscriptionWindowSummary[] } {
-  const { localHost, existingQuotas, ledgerRows, providerFilter, now, options, bypassCache, agyCliGroups } = params;
+}
+
+export function enrichQuotasWithLocalSubscriptions(
+  params: EnrichQuotasParams,
+): { quotas: UsageQuotaItem[]; subscriptionWindows: UsageSubscriptionWindowSummary[] } {
+  const { localHost, now, options, bypassCache } = params;
+  const sniffed = localHost
+    ? readCachedSniff(localHost, now, options, bypassCache ?? options?.bypassCache)
+    : null;
+  return buildEnrichedQuotas(params, sniffed);
+}
+
+export async function enrichQuotasWithLocalSubscriptionsAsync(
+  params: EnrichQuotasParams,
+): Promise<{ quotas: UsageQuotaItem[]; subscriptionWindows: UsageSubscriptionWindowSummary[] }> {
+  const { localHost, now, options, bypassCache } = params;
+  const sniffed = localHost
+    ? await readCachedSniffAsync(localHost, now, {
+        ...options,
+        bypassCache: bypassCache ?? options?.bypassCache,
+      })
+    : null;
+  return buildEnrichedQuotas(params, sniffed);
+}
+
+function buildEnrichedQuotas(
+  params: EnrichQuotasParams,
+  sniffed: SniffCacheEntry | null,
+): { quotas: UsageQuotaItem[]; subscriptionWindows: UsageSubscriptionWindowSummary[] } {
+  const { localHost, existingQuotas, ledgerRows, providerFilter, now, agyCliGroups } = params;
   const usageByProvider = {
     codex: computeProviderWindowUsage(ledgerRows, "codex", now),
     agy: computeProviderWindowUsage(ledgerRows, "agy", now),
@@ -726,7 +659,6 @@ export function enrichQuotasWithLocalSubscriptions(params: {
     ? (providerFilter === "delegation" ? [] : [providerFilter])
     : ["codex", "claude-code", "agy"];
 
-  const sniffed = localHost ? readCachedSniff(localHost, now, options, bypassCache) : null;
   if (localHost && agyCliGroups && agyCliGroups.length > 0 && (!providerFilter || providerFilter === "agy")) {
     for (const group of agyCliGroups) {
       const nextItem = agyGroupToQuotaItem(localHost, group, usageByProvider.agy);

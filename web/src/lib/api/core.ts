@@ -1,16 +1,19 @@
-import type { ApiErrorCode } from '../../../../server/src/contracts.js';
+import type {
+  ApiErrorCode,
+  HostPathErrorCode,
+} from '../../../../server/src/contracts.js';
 import { supportsIdempotency } from '../../../../server/src/contracts.js';
 
 export class ApiError extends Error {
   readonly status: number;
-  readonly code: ApiErrorCode | null;
+  readonly code: ApiErrorCode | HostPathErrorCode | null;
   readonly operationId: string | null;
   readonly payload: Record<string, unknown> | null;
 
   constructor(
     status: number,
     message: string,
-    code: ApiErrorCode | null = null,
+    code: ApiErrorCode | HostPathErrorCode | null = null,
     operationId: string | null = null,
     payload: Record<string, unknown> | null = null,
   ) {
@@ -140,12 +143,12 @@ export async function requestWithTimeout<T>(
 
 export async function parseApiError(response: Response): Promise<ApiError> {
   let detail = response.statusText || `HTTP ${response.status}`;
-  let code: ApiErrorCode | null = null;
+  let code: ApiErrorCode | HostPathErrorCode | null = null;
   let operationId: string | null = null;
   let payload: Record<string, unknown> | null = null;
   try {
     const body = await response.json() as {
-      code?: ApiErrorCode;
+      code?: ApiErrorCode | HostPathErrorCode;
       error?: unknown;
       message?: unknown;
       operationId?: unknown;
@@ -154,7 +157,7 @@ export async function parseApiError(response: Response): Promise<ApiError> {
     const nested =
       body.error && typeof body.error === 'object'
         ? body.error as {
-            code?: ApiErrorCode;
+            code?: ApiErrorCode | HostPathErrorCode;
             message?: unknown;
           }
         : null;

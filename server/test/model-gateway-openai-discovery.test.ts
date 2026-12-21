@@ -34,6 +34,7 @@ function fixture(overrides: Partial<OpenAICompatibleEndpointLease> = {}) {
     timeouts: TIMEOUTS,
     revision: 7,
     networkVerified: true,
+    verifiedAddresses: ["8.8.8.8"],
     release() {
       state.released += 1;
       credential?.fill(0);
@@ -76,7 +77,7 @@ test("discovers models with explicit capabilities and never guesses from model n
   const adapter = createOpenAICompatibleAdapter({
     resolver: f.resolver,
     now: () => 1_234,
-    fetch: async (input, init) => {
+    transport: async ({ url: input, init }) => {
       capturedUrl = String(input);
       capturedInit = init;
       return jsonResponse({
@@ -151,7 +152,7 @@ test("falls back to explicit manual models only when the models endpoint is unsu
   const adapter = createOpenAICompatibleAdapter({
     resolver: f.resolver,
     now: () => 4_000,
-    fetch: async () => new Response("not found", { status: 404 }),
+    transport: async () => new Response("not found", { status: 404 }),
   });
   const result = await adapter.listModels({
     userId: "user-1",
@@ -177,7 +178,7 @@ test("does not hide malformed discovery, oversized responses or missing manual f
   const f = fixture();
   const missing = createOpenAICompatibleAdapter({
     resolver: f.resolver,
-    fetch: async () => new Response("no route", { status: 405 }),
+    transport: async () => new Response("no route", { status: 405 }),
   });
   assert.equal(
     await errorCode(
@@ -188,7 +189,7 @@ test("does not hide malformed discovery, oversized responses or missing manual f
 
   const invalidJson = createOpenAICompatibleAdapter({
     resolver: fixture().resolver,
-    fetch: async () =>
+    transport: async () =>
       new Response("{bad", { headers: { "content-type": "application/json" } }),
   });
   assert.equal(
@@ -198,7 +199,7 @@ test("does not hide malformed discovery, oversized responses or missing manual f
 
   const invalidShape = createOpenAICompatibleAdapter({
     resolver: fixture().resolver,
-    fetch: async () => jsonResponse({ data: "not-an-array" }),
+    transport: async () => jsonResponse({ data: "not-an-array" }),
   });
   assert.equal(
     await errorCode(invalidShape.listModels({ userId: "user-1", endpointId: f.lease.endpointId })),
@@ -208,7 +209,7 @@ test("does not hide malformed discovery, oversized responses or missing manual f
   const oversized = createOpenAICompatibleAdapter({
     resolver: fixture().resolver,
     limits: { maxDiscoveryBytes: 16 },
-    fetch: async () => jsonResponse({ data: [{ id: "a-very-long-model" }] }),
+    transport: async () => jsonResponse({ data: [{ id: "a-very-long-model" }] }),
   });
   assert.equal(
     await errorCode(oversized.listModels({ userId: "user-1", endpointId: f.lease.endpointId })),
@@ -220,7 +221,7 @@ test("blocks discovery redirects, honors pre-abort and releases every acquired l
   let calls = 0;
   const redirect = createOpenAICompatibleAdapter({
     resolver: fixture().resolver,
-    fetch: async () => {
+    transport: async () => {
       calls += 1;
       return new Response(null, {
         status: 307,
@@ -238,7 +239,7 @@ test("blocks discovery redirects, honors pre-abort and releases every acquired l
   let fetchCalls = 0;
   const adapter = createOpenAICompatibleAdapter({
     resolver: f.resolver,
-    fetch: async () => {
+    transport: async () => {
       fetchCalls += 1;
       return jsonResponse({ data: [] });
     },
@@ -264,11 +265,12 @@ test("accepts an empty discovered model list and supports unauthenticated loopba
     authMode: "none",
     networkClass: "loopback",
     baseUrl: "http://localhost:11434/v1",
+    verifiedAddresses: ["127.0.0.1"],
   });
   let headers: Headers | null = null;
   const adapter = createOpenAICompatibleAdapter({
     resolver: f.resolver,
-    fetch: async (_input, init) => {
+    transport: async ({ init }) => {
       headers = new Headers(init?.headers);
       return jsonResponse({ data: [] });
     },

@@ -1,11 +1,21 @@
 name: ci
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - "docs/m13-*"
+      - "feat/m13-*"
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -13,6 +23,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -37,6 +49,20 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install Relay dependencies
+        run: npm ci --prefix relay
+
+      - name: Relay tests
+        run: npm test --prefix relay
+
+      - name: Build and validate mobile Noise sidecar
+        run: |
+          npm run build:mobile-noise
+          npm run validate:mobile-noise-bundle
+
+      - name: Gateway + Relay + Noise sidecar E2E
+        run: npm run test:mobile-gateway-e2e
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -58,6 +84,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -71,6 +99,20 @@ jobs:
       # does not exist; only the web bundle is needed for the Rust tests.
       - name: Build web assets
         run: npm run build:web
+
+      - name: Install Relay dependencies
+        run: npm ci --prefix relay
+
+      - name: Relay tests
+        run: npm test --prefix relay
+
+      - name: Build and validate mobile Noise sidecar
+        run: |
+          npm run build:mobile-noise
+          npm run validate:mobile-noise-bundle
+
+      - name: Gateway + Relay + Noise sidecar E2E
+        run: npm run test:mobile-gateway-e2e
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

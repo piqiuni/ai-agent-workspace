@@ -1780,7 +1780,9 @@ test("api", async (t) => {
     method: "POST",
     body: { projectId, hostId, cwd: "c:/projects/WORKSPACE-TEST/" },
   });
-  assert.equal(caseInsensitiveDuplicate.status, 409);
+  // Platform/case semantics have not been reported for this Host, so raw
+  // identity must remain distinct instead of guessing a Windows equivalence.
+  assert.equal(caseInsensitiveDuplicate.status, 201);
 
   const relativeWorkspace = await call("/api/workspaces", {
     method: "POST",
@@ -2294,7 +2296,6 @@ test("api", async (t) => {
     1,
   );
   preservedDb.close();
-  assert.equal((await call(`/api/workspaces/${preserveWorkspaceId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${preserveHostId}`, { method: "DELETE" })).status, 200);
 
   const unsupportedWsHost = await call("/api/hosts", {
@@ -5602,8 +5603,10 @@ test("api", async (t) => {
   });
   assert.equal(agyAgentResponse.status, 200);
   const agyAgentToken = (agyAgentResponse.body as { token: string }).token;
+  const agyAgentInstanceId = "api-test-agy-agent";
   const agentHeaders = {
     authorization: `Bearer ${agyAgentToken}`,
+    "x-sovrel-agent-instance": agyAgentInstanceId,
     "content-type": "application/json",
   };
   const initialAgentPoll = await fetch(`${BASE}/api/agent/poll`, {
@@ -5629,6 +5632,7 @@ test("api", async (t) => {
     body: JSON.stringify({
       frames: [{
         t: "hello",
+        instanceId: agyAgentInstanceId,
         hosts: [{
           alias: "local",
           label: "AGY fork fixture",
@@ -5896,9 +5900,16 @@ test("api", async (t) => {
   assert.equal(agyContextFork.session.forkOrigin.sourceProviderId, "agy");
   assert.equal(agyContextFork.session.forkOrigin.sourceHostId, agyHost.id);
 
+  const rpcDeleteImpact = await call(`/api/workspaces/${rpcWorkspaceId}/delete-impact`);
+  assert.equal(rpcDeleteImpact.status, 200);
+  assert.equal(
+    (rpcDeleteImpact.body as { impact: { requiresResolution: boolean } }).impact
+      .requiresResolution,
+    true,
+  );
   assert.equal(
     (await call(`/api/workspaces/${rpcWorkspaceId}`, { method: "DELETE" })).status,
-    200,
+    409,
   );
 
   const crossHostParent = await call("/api/workspaces", {
@@ -5930,8 +5941,8 @@ test("api", async (t) => {
     projects: Array<{ id: string; name: string; workspaces: Array<{ hostId: string }> }>;
   }).projects.find((entry) => entry.id === projectId);
   assert.equal(listedProject?.name, "Workspace test renamed");
-  assert.equal(listedProject?.workspaces.length, 3);
-  assert.equal(new Set(listedProject?.workspaces.map((entry) => entry.hostId)).size, 2);
+  assert.equal(listedProject?.workspaces.length, 5);
+  assert.equal(new Set(listedProject?.workspaces.map((entry) => entry.hostId)).size, 3);
 
   const detachedWorkspace = await call(`/api/workspaces/${worktreeId}`, {
     method: "PATCH",
@@ -5949,25 +5960,29 @@ test("api", async (t) => {
   );
 
   const allWorkspaces = await call("/api/workspaces");
-  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 4);
+  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 6);
   const deletedProject = await call(`/api/projects/${projectId}`, { method: "DELETE" });
   assert.equal(deletedProject.status, 200);
   const retainedWorkspaces = await call("/api/workspaces");
   assert.equal((retainedWorkspaces.body as {
     workspaces: Array<{ projectId: string | null }>;
-  }).workspaces.length, 4);
+  }).workspaces.length, 6);
   assert.ok(
     (retainedWorkspaces.body as {
       workspaces: Array<{ projectId: string | null }>;
     }).workspaces.every((workspace) => workspace.projectId === null),
   );
   const removedParent = await call(`/api/workspaces/${rootWorkspaceId}`, { method: "DELETE" });
-  assert.equal(removedParent.status, 200);
+  assert.equal(removedParent.status, 409);
+  assert.equal(
+    (removedParent.body as { code?: string }).code,
+    "workspace_references_require_resolution",
+  );
   const afterParentRemoval = await call("/api/workspaces");
   const retainedWorktree = (afterParentRemoval.body as {
     workspaces: Array<{ id: string; parentWorkspaceId: string | null }>;
   }).workspaces.find((workspace) => workspace.id === worktreeId);
-  assert.equal(retainedWorktree?.parentWorkspaceId, null);
+  assert.equal(retainedWorktree?.parentWorkspaceId, rootWorkspaceId);
 
   const invalidOperation = await call("/api/hosts", {
     method: "POST",
@@ -6371,16 +6386,15 @@ test("api", async (t) => {
   assert.equal((bareAttachment.body as { code?: string }).code, "path_mapping_missing");
   assert.equal(rpcCalls.length, attachmentsBefore);
 
-  // Deleting the Workspace revokes tokens minted under its verified scope.
+  // Durable media references block destructive Workspace deletion.
   assert.equal(
     (await call(`/api/workspaces/${scopeWorkspaceId}`, { method: "DELETE" })).status,
-    200,
+    409,
   );
   const revokedScopedMedia = await call(
     `/api/hosts/${scopeHostId}/media?media=${scopedMedia}`,
   );
-  assert.equal(revokedScopedMedia.status, 404);
-  assert.equal((revokedScopedMedia.body as { code?: string }).code, "media_not_found");
+  assert.equal(revokedScopedMedia.status, 200);
   assert.equal(
     (await call(`/api/workspaces/${unverifiedWorkspaceId}`, { method: "DELETE" })).status,
     200,
@@ -6868,6 +6882,7 @@ test("api", async (t) => {
       ...process.env,
       CODEX_HUB_AGENT_DIR: agentDir,
       CODEX_HUB_AGENT_CODEX: path.join(agentDir, "no-real-codex"),
+      CODEX_HUB_AGENT_INSTANCE_ID: "api-fixture-agent-instance",
     },
     stdio: "ignore",
     windowsHide: true,
@@ -6926,10 +6941,12 @@ test("api", async (t) => {
 
   // A graceful bye removes the live session. A fresh poll proves the token
   // still authenticates while the same delayed approval frames remain deduped.
+  const manualAgentInstance = "api-fixture-agent-instance";
   const reconnectedPoll = await fetch(`${BASE}/api/agent/poll`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${(registeredAgent.body as { token: string }).token}`,
+      "x-sovrel-agent-instance": manualAgentInstance,
     },
   });
   assert.equal(reconnectedPoll.status, 200);
@@ -6937,6 +6954,7 @@ test("api", async (t) => {
     method: "POST",
     headers: {
       authorization: `Bearer ${(registeredAgent.body as { token: string }).token}`,
+      "x-sovrel-agent-instance": manualAgentInstance,
       "content-type": "application/json",
     },
     body: JSON.stringify({ frames }),
@@ -6955,7 +6973,7 @@ test("api", async (t) => {
   assert.deepEqual(await readConnectorRequests(), []);
 
   const legacyAgentCapability = await postAgentFrames([{
-    t: "hello", hosts: [{
+    t: "hello", instanceId: manualAgentInstance, hosts: [{
       alias: "local", label: "Approval fixture Agent", state: "online", providers: ["codex"], requestScope: null,
     }],
   }]);

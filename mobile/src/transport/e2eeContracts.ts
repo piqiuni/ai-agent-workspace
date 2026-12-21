@@ -7,7 +7,11 @@ export const MOBILE_E2EE_MAX_APPLICATION_PAYLOAD = 65_507;
 
 export type E2eeRouteBinding =
   | { readonly kind: 'relay'; readonly routeId: string }
-  | { readonly kind: 'ssh'; readonly hostKeyFingerprint: string };
+  | {
+      readonly kind: 'ssh';
+      readonly hostKeyFingerprint: string;
+      readonly mobileProtocolPort: number;
+    };
 
 export interface E2eeChannelBinding {
   readonly protocol: typeof MOBILE_E2EE_PROTOCOL;
@@ -92,6 +96,8 @@ export interface MobileProtocolClientFactory {
     readonly deviceId: string;
     readonly transport: PlaintextFrameTransport;
     readonly approvedGrants: readonly string[];
+    readonly platform?: 'ios' | 'android';
+    readonly appVersion?: string;
   }): MobileProtocolClient;
 }
 
@@ -107,6 +113,11 @@ export interface MobileProtocolClient {
       readonly methods: readonly string[];
     }[];
   }>;
+  request(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown>;
   close(reason: string): Promise<void>;
 }
 
@@ -114,19 +125,6 @@ export function createUnavailableE2eeFactory(): MobileE2eeFactory {
   return {
     async startInitiator() {
       throw new E2eeAdapterError('native_e2ee_unavailable');
-    },
-  };
-}
-
-export function createUnavailableProtocolClientFactory(): MobileProtocolClientFactory {
-  return {
-    create() {
-      return {
-        async handshake() {
-          throw new E2eeAdapterError('native_e2ee_unavailable');
-        },
-        async close() {},
-      };
     },
   };
 }

@@ -1,24 +1,32 @@
 import net from "node:net";
 
 import { sshDirectPolicyError } from "./errors.js";
+import { sshDirectRestrictionEvidenceDigest } from "./evidence.js";
 import {
   isSupportedSshHostKeyAlgorithm,
   normalizeSshHostKeyFingerprint,
 } from "./fingerprint.js";
 import {
   SSH_DIRECT_DEFAULT_MAX_CONNECTIONS,
-  SSH_DIRECT_GATEWAY_DESTINATION,
+  SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
+  SSH_DIRECT_LOOPBACK_HOST,
   SSH_DIRECT_MAX_CONNECTIONS,
+  SSH_DIRECT_MIN_LOOPBACK_PORT,
   SSH_DIRECT_POLICY_VERSION,
   SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
+  SSH_DIRECT_RESTRICTION_BINDING_VERSION,
   SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION,
   SSH_DIRECT_ROUTE_VERSION,
   type SshDirectPolicy,
   type SshDirectPolicyEvidence,
   type SshDirectPolicyInput,
+  type SshDirectPolicyOptions,
+  type SshDirectRestrictionBinding,
+  type SshDirectRestrictionChecks,
   type SshDirectRestrictionEvidence,
   type SshFixedForwardTarget,
 } from "./types.js";
+import { isDeniedSshGatewayIp } from "./ipAddress.js";
 
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{2,63}$/;
 const DENIED_ACCOUNT_NAMES = new Set([
@@ -70,29 +78,13 @@ export function normalizeSshGatewayHost(value: unknown): string {
   }
   const family = net.isIP(lowered);
   if (family === 4) {
-    const octets = lowered.split(".").map((part) => Number(part));
-    const first = octets[0]!;
-    const second = octets[1]!;
-    if (
-      first === 0 ||
-      first === 127 ||
-      first >= 224 ||
-      (first === 169 && second === 254)
-    ) {
+    if (isDeniedSshGatewayIp(lowered)) {
       throw sshDirectPolicyError("ssh_route_descriptor_invalid");
     }
     return lowered;
   }
   if (family === 6) {
-    if (
-      lowered === "::" ||
-      lowered === "::1" ||
-      lowered.startsWith("fe8") ||
-      lowered.startsWith("fe9") ||
-      lowered.startsWith("fea") ||
-      lowered.startsWith("feb") ||
-      lowered.startsWith("ff")
-    ) {
+    if (isDeniedSshGatewayIp(lowered)) {
       throw sshDirectPolicyError("ssh_route_descriptor_invalid");
     }
     return lowered;
@@ -113,7 +105,38 @@ function normalizeSshPort(value: unknown): number {
     !Number.isSafeInteger(value) ||
     value < 1 ||
     value > 65_535 ||
-    value === SSH_DIRECT_GATEWAY_DESTINATION.port
+    value === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT
+  ) {
+    throw sshDirectPolicyError("ssh_route_descriptor_invalid");
+  }
+  return value;
+}
+
+function normalizeGatewayHttpPort(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > 65_535
+  ) {
+    throw sshDirectPolicyError("ssh_route_descriptor_invalid");
+  }
+  return value;
+}
+
+function normalizeMobileProtocolPort(
+  value: unknown,
+  sshPort: number,
+  gatewayHttpPort: number,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < SSH_DIRECT_MIN_LOOPBACK_PORT ||
+    value > 65_535 ||
+    value === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+    value === gatewayHttpPort ||
+    value === sshPort
   ) {
     throw sshDirectPolicyError("ssh_route_descriptor_invalid");
   }
@@ -142,7 +165,7 @@ function parseWindowsOpenSshVersion(value: unknown): string | null {
   return major > 9 || (major === 9 && minor >= 5) ? value : null;
 }
 
-function validateRestrictionChecks(value: unknown): void {
+function validateRestrictionChecks(value: unknown): SshDirectRestrictionChecks {
   if (!isRecord(value)) {
     throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
   }
@@ -158,11 +181,13 @@ function validateRestrictionChecks(value: unknown): void {
       throw sshDirectPolicyError("ssh_restriction_checks_incomplete");
     }
   }
+  return value as unknown as SshDirectRestrictionChecks;
 }
 
 function validateRestrictionEvidence(
   input: unknown,
   now: number,
+  expectedBinding: SshDirectRestrictionBinding,
 ): SshDirectPolicyEvidence {
   if (
     !isRecord(input) ||
@@ -171,6 +196,7 @@ function validateRestrictionEvidence(
       "status",
       "opensshVersion",
       "accountKind",
+      "binding",
       "checks",
       "evidenceDigest",
       "verifiedAt",
@@ -189,7 +215,25 @@ function validateRestrictionEvidence(
   if (!opensshVersion || evidence.accountKind !== "dedicated-non-admin") {
     throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
   }
-  validateRestrictionChecks(evidence.checks);
+  const checks = validateRestrictionChecks(evidence.checks);
+  const binding = evidence.binding;
+  if (
+    !isRecord(binding) ||
+    !exactKeys(binding, [
+      "version",
+      "sshEndpointHost",
+      "sshEndpointPort",
+      "sshUsername",
+      "mobileProtocolPort",
+    ]) ||
+    binding.version !== SSH_DIRECT_RESTRICTION_BINDING_VERSION ||
+    binding.sshEndpointHost !== expectedBinding.sshEndpointHost ||
+    binding.sshEndpointPort !== expectedBinding.sshEndpointPort ||
+    binding.sshUsername !== expectedBinding.sshUsername ||
+    binding.mobileProtocolPort !== expectedBinding.mobileProtocolPort
+  ) {
+    throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
+  }
   if (
     typeof evidence.evidenceDigest !== "string" ||
     !SHA256_HEX.test(evidence.evidenceDigest) ||
@@ -200,10 +244,25 @@ function validateRestrictionEvidence(
   ) {
     throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
   }
+  const verifiedEvidence = {
+    version: SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION,
+    status: "verified" as const,
+    opensshVersion,
+    accountKind: "dedicated-non-admin" as const,
+    binding: expectedBinding,
+    checks,
+    verifiedAt: evidence.verifiedAt,
+  };
+  if (
+    sshDirectRestrictionEvidenceDigest(verifiedEvidence) !== evidence.evidenceDigest
+  ) {
+    throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
+  }
   return {
     version: SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION,
     opensshVersion,
     accountKind: "dedicated-non-admin",
+    binding: Object.freeze({ ...expectedBinding }),
     evidenceDigest: evidence.evidenceDigest,
     verifiedAt: evidence.verifiedAt,
     restrictionsVerified: true,
@@ -230,8 +289,11 @@ function normalizeConnectionLimit(value: unknown): number {
  */
 export function createSshDirectPolicy(
   input: SshDirectPolicyInput,
-  options: { now?: number } = {},
+  options: SshDirectPolicyOptions,
 ): SshDirectPolicy {
+  if (!isRecord(options) || !("gatewayHttpPort" in options)) {
+    throw sshDirectPolicyError("ssh_route_descriptor_invalid");
+  }
   if (!isRecord(input) || !isRecord(input.route)) {
     throw sshDirectPolicyError("ssh_route_descriptor_invalid");
   }
@@ -243,13 +305,26 @@ export function createSshDirectPolicy(
   }
   const route = input.route;
   if (
-    !exactKeys(route, ["kind", "host", "port", "username", "hostKeyFingerprint"]) ||
+    !exactKeys(route, [
+      "kind",
+      "host",
+      "port",
+      "username",
+      "hostKeyFingerprint",
+      "mobileProtocolPort",
+    ]) ||
     route.kind !== "ssh"
   ) {
     throw sshDirectPolicyError("ssh_route_descriptor_invalid");
   }
   const host = normalizeSshGatewayHost(route.host);
   const port = normalizeSshPort(route.port);
+  const gatewayHttpPort = normalizeGatewayHttpPort(options.gatewayHttpPort);
+  const mobileProtocolPort = normalizeMobileProtocolPort(
+    route.mobileProtocolPort,
+    port,
+    gatewayHttpPort,
+  );
   const username = normalizeRestrictedPrincipal(route.username);
   if (!isSupportedSshHostKeyAlgorithm(input.hostKeyAlgorithm)) {
     throw sshDirectPolicyError("ssh_host_key_algorithm_unsupported");
@@ -259,7 +334,13 @@ export function createSshDirectPolicy(
   );
   const maxConnections = normalizeConnectionLimit(input.maxConnections);
   const now = Number.isFinite(options.now) ? Number(options.now) : Date.now();
-  const evidence = validateRestrictionEvidence(input.evidence, now);
+  const evidence = validateRestrictionEvidence(input.evidence, now, Object.freeze({
+    version: SSH_DIRECT_RESTRICTION_BINDING_VERSION,
+    sshEndpointHost: host,
+    sshEndpointPort: port,
+    sshUsername: username,
+    mobileProtocolPort,
+  }));
   return Object.freeze({
     version: SSH_DIRECT_POLICY_VERSION,
     descriptor: Object.freeze({
@@ -269,10 +350,11 @@ export function createSshDirectPolicy(
       username,
       hostKeyAlgorithm: input.hostKeyAlgorithm,
       hostKeyFingerprint,
+      mobileProtocolPort,
       forward: Object.freeze({
         mode: "direct-tcpip-fixed",
-        destinationHost: SSH_DIRECT_GATEWAY_DESTINATION.host,
-        destinationPort: SSH_DIRECT_GATEWAY_DESTINATION.port,
+        destinationHost: SSH_DIRECT_LOOPBACK_HOST,
+        destinationPort: mobileProtocolPort,
         maxConnections,
       }),
     }),
@@ -282,14 +364,18 @@ export function createSshDirectPolicy(
 
 export function assertFixedSshForwardTarget(
   target: SshFixedForwardTarget,
+  expectedDestinationPort: number,
 ): SshFixedForwardTarget {
+  const port = normalizeGatewayHttpPort(expectedDestinationPort);
   if (
     !isRecord(target) ||
     !exactKeys(target, ["host", "port"]) ||
-    target.host !== SSH_DIRECT_GATEWAY_DESTINATION.host ||
-    target.port !== SSH_DIRECT_GATEWAY_DESTINATION.port
+    port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+    port < SSH_DIRECT_MIN_LOOPBACK_PORT ||
+    target.host !== SSH_DIRECT_LOOPBACK_HOST ||
+    target.port !== port
   ) {
     throw sshDirectPolicyError("ssh_forward_target_rejected");
   }
-  return SSH_DIRECT_GATEWAY_DESTINATION;
+  return Object.freeze({ host: SSH_DIRECT_LOOPBACK_HOST, port });
 }

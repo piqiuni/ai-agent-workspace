@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import test from "node:test";
 import {
   createOpenAICompatibleAdapter,
@@ -14,6 +16,7 @@ import {
   DEFAULT_MODEL_ENDPOINT_TIMEOUTS,
   type ModelEndpointTimeouts,
 } from "../src/modelGateway/types.js";
+import { ModelGatewayError } from "../src/modelGateway/errors.js";
 
 const encoder = new TextEncoder();
 const TEST_TIMEOUTS: ModelEndpointTimeouts = Object.freeze({
@@ -89,6 +92,12 @@ function fixtureLease(
     timeouts: TEST_TIMEOUTS,
     revision: 3,
     networkVerified: true,
+    verifiedAddresses:
+      overrides.networkClass === "loopback"
+        ? ["127.0.0.1"]
+        : overrides.networkClass === "owner-private"
+          ? ["10.0.0.1"]
+          : ["8.8.8.8"],
     release() {
       state.released += 1;
       credential?.fill(0);
@@ -134,11 +143,13 @@ test("streams canonical events and injects the bearer only into the declared end
   const fixture = fixtureResolver();
   let capturedUrl = "";
   let capturedInit: RequestInit | undefined;
+  let capturedAddresses: readonly string[] = [];
   const adapter = createOpenAICompatibleAdapter({
     resolver: fixture.resolver,
-    fetch: async (input, init) => {
+    transport: async ({ url: input, init, lease }) => {
       capturedUrl = String(input);
       capturedInit = init;
+      capturedAddresses = lease.verifiedAddresses;
       return responseFromStream(
         sse([
           "data: {\"id\":\"resp-1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"plan \",\"content\":\"Hel\"}}]}\n\n",
@@ -174,6 +185,7 @@ test("streams canonical events and injects the bearer only into the declared end
   assert.equal(capturedUrl, "https://api.example.com/v1/chat/completions");
   assert.equal(capturedInit?.method, "POST");
   assert.equal(capturedInit?.redirect, "manual");
+  assert.deepEqual(capturedAddresses, ["8.8.8.8"]);
   const headers = new Headers(capturedInit?.headers);
   assert.equal(headers.get("authorization"), "Bearer sk-test-secret-never-log");
   assert.equal(headers.get("accept"), "text/event-stream");
@@ -227,7 +239,7 @@ test("supports unauthenticated loopback endpoints without an Authorization heade
   let headers: Headers | null = null;
   const adapter = createOpenAICompatibleAdapter({
     resolver: fixture.resolver,
-    fetch: async (_input, init) => {
+    transport: async ({ init }) => {
       headers = new Headers(init?.headers);
       return responseFromStream(
         sse([
@@ -245,6 +257,9 @@ test("supports unauthenticated loopback endpoints without an Authorization heade
 test("rejects unverified or malformed endpoint policy before any fetch", async () => {
   for (const [overrides, code] of [
     [{ networkVerified: false }, "endpoint_network_unverified"],
+    [{ verifiedAddresses: [] }, "endpoint_network_unverified"],
+    [{ verifiedAddresses: ["169.254.169.254"] }, "endpoint_network_unverified"],
+    [{ verifiedAddresses: ["::ffff:127.0.0.1"] }, "endpoint_network_unverified"],
     [{ baseUrl: "https://api.example.com/v1?secret=x" }, "endpoint_policy_invalid"],
     [{ protocol: "openai-responses" }, "endpoint_protocol_mismatch"],
   ] as const) {
@@ -252,7 +267,7 @@ test("rejects unverified or malformed endpoint policy before any fetch", async (
     let calls = 0;
     const adapter = createOpenAICompatibleAdapter({
       resolver: fixture.resolver,
-      fetch: async () => {
+      transport: async () => {
         calls += 1;
         throw new Error("must not run");
       },
@@ -270,7 +285,7 @@ test("never follows redirects and never leaks upstream body or credential", asyn
   let calls = 0;
   const adapter = createOpenAICompatibleAdapter({
     resolver: fixture.resolver,
-    fetch: async () => {
+    transport: async () => {
       calls += 1;
       return new Response("UPSTREAM_SECRET_BODY", {
         status: 302,
@@ -305,7 +320,7 @@ test("classifies non-2xx responses without exposing their bodies", async () => {
     const fixture = fixtureResolver();
     const adapter = createOpenAICompatibleAdapter({
       resolver: fixture.resolver,
-      fetch: async () => new Response("sensitive upstream explanation sk-test-secret-never-log", { status }),
+      transport: async () => new Response("sensitive upstream explanation sk-test-secret-never-log", { status }),
     });
     const events = await collect(adapter.streamChat(BASE_REQUEST));
     assert.deepEqual(events, [
@@ -332,7 +347,7 @@ test("maps malformed, deep, oversized and incomplete streams to stable errors", 
     const adapter = createOpenAICompatibleAdapter({
       resolver: fixture.resolver,
       limits: item.limits,
-      fetch: async () => responseFromStream(sse(item.frames)),
+      transport: async () => responseFromStream(sse(item.frames)),
     });
     const events = await collect(adapter.streamChat(BASE_REQUEST));
     const errors = events.filter((event) => event.type === "error");
@@ -345,7 +360,7 @@ test("ignores unknown named events and maps provider stream errors without raw m
   const fixture = fixtureResolver();
   const adapter = createOpenAICompatibleAdapter({
     resolver: fixture.resolver,
-    fetch: async () =>
+    transport: async () =>
       responseFromStream(
         sse([
           "event: heartbeat\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"must-not-be-text\"}}]}\n\n",
@@ -372,7 +387,7 @@ test("connect timeout, first-event timeout, idle timeout and total timeout are t
   });
   const connectAdapter = createOpenAICompatibleAdapter({
     resolver: connect.resolver,
-    fetch: async () => await new Promise<Response>(() => {}),
+    transport: async () => await new Promise<Response>(() => {}),
   });
   assert.deepEqual(await collect(connectAdapter.streamChat(BASE_REQUEST)), [
     { type: "error", code: "connect_timeout", phase: "connect", retryable: false },
@@ -384,7 +399,7 @@ test("connect timeout, first-event timeout, idle timeout and total timeout are t
   const openStream = new ReadableStream<Uint8Array>({ start() {} });
   const firstAdapter = createOpenAICompatibleAdapter({
     resolver: first.resolver,
-    fetch: async () => responseFromStream(openStream),
+    transport: async () => responseFromStream(openStream),
   });
   assert.deepEqual(await collect(firstAdapter.streamChat(BASE_REQUEST)), [
     {
@@ -421,7 +436,7 @@ test("connect timeout, first-event timeout, idle timeout and total timeout are t
   });
   const idleAdapter = createOpenAICompatibleAdapter({
     resolver: idle.resolver,
-    fetch: async () => responseFromStream(idleStream),
+    transport: async () => responseFromStream(idleStream),
   });
   const idleEvents = await collect(idleAdapter.streamChat(BASE_REQUEST));
   assert.equal(idleEvents[0]?.type, "response_started");
@@ -443,7 +458,7 @@ test("connect timeout, first-event timeout, idle timeout and total timeout are t
   });
   const slowAdapter = createOpenAICompatibleAdapter({
     resolver: total.resolver,
-    fetch: async () =>
+    transport: async () =>
       responseFromStream(
         sse(
           [
@@ -470,7 +485,7 @@ test("external cancellation stops the stream and never starts a second request",
   let calls = 0;
   const adapter = createOpenAICompatibleAdapter({
     resolver: fixture.resolver,
-    fetch: async () => {
+    transport: async () => {
       calls += 1;
       return responseFromStream(
         new ReadableStream<Uint8Array>({
@@ -507,6 +522,71 @@ test("external cancellation stops the stream and never starts a second request",
   assert.equal(calls, 1);
 });
 
+test("maps a bounded DNS verification timeout to connect_timeout before transport", async () => {
+  let transportCalls = 0;
+  const adapter = createOpenAICompatibleAdapter({
+    resolver: {
+      async acquire() {
+        throw new ModelGatewayError(
+          504,
+          "network_verification_timeout",
+          "Model endpoint network verification timed out",
+        );
+      },
+    },
+    transport: async () => {
+      transportCalls += 1;
+      throw new Error("must not run");
+    },
+  });
+  assert.deepEqual(await collect(adapter.streamChat(BASE_REQUEST)), [
+    {
+      type: "error",
+      code: "connect_timeout",
+      phase: "connect",
+      retryable: false,
+    },
+  ]);
+  assert.equal(transportCalls, 0);
+});
+
+test("propagates cancellation into resolver acquisition and releases no unverified lease", async () => {
+  const controller = new AbortController();
+  let receivedSignal: AbortSignal | undefined;
+  let signalResolverStarted: (() => void) | undefined;
+  const resolverStarted = new Promise<void>((resolve) => {
+    signalResolverStarted = resolve;
+  });
+  const adapter = createOpenAICompatibleAdapter({
+    resolver: {
+      async acquire(request) {
+        receivedSignal = request.signal;
+        signalResolverStarted?.();
+        return await new Promise((_resolve, reject) => {
+          request.signal?.addEventListener(
+            "abort",
+            () => reject(new ModelGatewayError(499, "request_canceled", "canceled")),
+            { once: true },
+          );
+        });
+      },
+    },
+  });
+  const iterator = adapter
+    .streamChat({ ...BASE_REQUEST, signal: controller.signal })
+    [Symbol.asyncIterator]();
+  const next = iterator.next();
+  await resolverStarted;
+  controller.abort();
+  assert.deepEqual((await next).value, {
+    type: "error",
+    code: "canceled",
+    phase: "connect",
+    retryable: false,
+  });
+  assert.equal(receivedSignal, controller.signal);
+});
+
 test("resolver and credential failures are safely surfaced", async () => {
   const unavailable = createOpenAICompatibleAdapter({
     resolver: {
@@ -514,7 +594,7 @@ test("resolver and credential failures are safely surfaced", async () => {
         throw new Error("database path sk-test-secret-never-log");
       },
     },
-    fetch: async () => {
+    transport: async () => {
       throw new Error("must not run");
     },
   });
@@ -526,7 +606,7 @@ test("resolver and credential failures are safely surfaced", async () => {
   let calls = 0;
   const invalidCredential = createOpenAICompatibleAdapter({
     resolver: credential.resolver,
-    fetch: async () => {
+    transport: async () => {
       calls += 1;
       throw new Error("must not run");
     },
@@ -554,4 +634,44 @@ test("default timeouts remain bounded constants", () => {
       }
     })(),
   );
+});
+
+test("pinned native transport preserves Host and blocks an upstream redirect without a second request", async () => {
+  let requests = 0;
+  let host = "";
+  const upstream = createServer((request, response) => {
+    requests += 1;
+    host = String(request.headers.host ?? "");
+    response.writeHead(302, { location: "http://127.0.0.1:1/steal" });
+    response.end();
+  });
+  upstream.listen(0, "127.0.0.2");
+  await once(upstream, "listening");
+  const address = upstream.address();
+  assert.ok(address && typeof address === "object");
+  const fixture = fixtureResolver({
+    authMode: "none",
+    networkClass: "loopback",
+    baseUrl: `http://localhost:${address.port}/v1`,
+    verifiedAddresses: ["127.0.0.2"],
+  });
+  const adapter = createOpenAICompatibleAdapter({
+    resolver: fixture.resolver,
+  });
+
+  try {
+    assert.deepEqual(await collect(adapter.streamChat(BASE_REQUEST)), [
+      {
+        type: "error",
+        code: "upstream_redirect_blocked",
+        phase: "connect",
+        retryable: false,
+      },
+    ]);
+    assert.equal(requests, 1);
+    assert.equal(host, `localhost:${address.port}`);
+  } finally {
+    upstream.close();
+    await once(upstream, "close").catch(() => undefined);
+  }
 });

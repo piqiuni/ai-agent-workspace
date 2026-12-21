@@ -1182,3 +1182,54 @@ test("provider probe results persist in SQLite across memory resets and refresh 
   probe.resetInMemoryProviderProbeCacheForTests();
   assert.equal(probe.latestProviderProbe("probe-user", host.id, "claude-code"), null);
 });
+
+test("a slow Host CLI fixture times out without blocking another Host's probe", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const slowHost = localHost("probe-slow-overall", "probe-user");
+  const fastHost = localHost("probe-fast-overall", "probe-user");
+  let aborted = false;
+  const neverRunner = (
+    _config: unknown,
+    _command: string[],
+    _timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; stdout: string; stderr: string; code: number | null; timedOut: boolean }> =>
+    new Promise(() => {
+      signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+    });
+  const finished: string[] = [];
+  const slowTask = probe
+    .probeProvider("probe-user", slowHost, "codex", {
+      now: 10_000,
+      overallTimeoutMs: 40,
+      runner: neverRunner,
+    })
+    .then((value) => {
+      finished.push("slow");
+      return value;
+    });
+  const fastTask = probe
+    .probeProvider("probe-user", fastHost, "codex", {
+      now: 10_000,
+      runner: fakeCli("found"),
+    })
+    .then((value) => {
+      finished.push("fast");
+      return value;
+    });
+
+  const [slow, fast] = await Promise.all([slowTask, fastTask]);
+  assert.deepEqual(finished, ["fast", "slow"]);
+  assert.equal(fast.availability, "available");
+  assert.equal(fast.loginStatus, "authenticated");
+  assert.equal(slow.availability, "unknown");
+  assert.equal(slow.errorKind, "timeout");
+  assert.equal(slow.error, "provider probe timed out");
+  assert.ok(slow.expiresAt > 10_000, "timed-out probes should retry after a short cache window");
+  assert.equal(aborted, true, "the overall timeout should abort the underlying probe signal");
+
+  probe.clearProviderProbes("probe-user", slowHost.id);
+  probe.clearProviderProbes("probe-user", fastHost.id);
+});

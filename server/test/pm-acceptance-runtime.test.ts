@@ -98,12 +98,14 @@ test("ten concurrent session writes route by host and disconnected uncertain wri
   const connectors = Array.from({ length: 2 }, (_, index) => {
     const agentId = crypto.randomUUID();
     const token = crypto.randomBytes(20).toString("base64url");
+    const instanceId = `pm-acceptance-${index}`;
     db.insertAgent(userId, agentId, `Connector ${index}`, agents.agentTokenHash(token));
-    const registered = agents.pollAgentFrames(token)!;
+    const registered = agents.pollAgentFrames(token, instanceId)!;
     agents.handleAgentFrame(registered.session, { t: "hello",
+      instanceId,
       hosts: [{ alias: "host", label: `Host ${index}`, state: "online" }] });
     const hostId = agents.hostIdForAlias(agentId, "host");
-    return { agentId, token, session: registered.session, hostId,
+    return { agentId, token, instanceId, session: registered.session, hostId,
       transport: agents.agentTransportFor(userId, hostId)! };
   });
   try {
@@ -112,7 +114,7 @@ test("ten concurrent session writes route by host and disconnected uncertain wri
         { threadId: `session-${index}`, input: [{ type: "text", text: `write-${index}` }] }, 60_000)
         .then(value => ({ value, error: null }), error => ({ value: null, error: error as Error })));
     const batches = connectors.map(connector =>
-      agents.pollAgentFrames(connector.token)!.frames.filter(frame => frame.t === "rpc"));
+      agents.pollAgentFrames(connector.token, connector.instanceId)!.frames.filter(frame => frame.t === "rpc"));
     assert.deepEqual(batches.map(batch => batch.length), [5, 5]);
     const sessions = batches.flat().map(frame =>
       (frame.params as { threadId: string }).threadId);
@@ -130,17 +132,18 @@ test("ten concurrent session writes route by host and disconnected uncertain wri
       if (index % 2 === 0) assert.deepEqual(outcome.value, { threadId: `session-${index}` });
       else assert.match(outcome.error!.message, /agent disconnected/);
     });
-    const reconnect = agents.pollAgentFrames(connectors[1].token)!;
+    const reconnect = agents.pollAgentFrames(connectors[1].token, connectors[1].instanceId)!;
     agents.handleAgentFrame(reconnect.session, { t: "hello",
+      instanceId: connectors[1].instanceId,
       hosts: [{ alias: "host", label: "Reconnected", state: "online" }] });
-    assert.equal(agents.pollAgentFrames(connectors[1].token)!.frames
+    assert.equal(agents.pollAgentFrames(connectors[1].token, connectors[1].instanceId)!.frames
       .filter(frame => frame.t === "rpc").length, 0);
-    assert.equal(agents.pollAgentFrames(connectors[0].token)!.frames
+    assert.equal(agents.pollAgentFrames(connectors[0].token, connectors[0].instanceId)!.frames
       .filter(frame => frame.t === "rpc").length, 0);
     // A late acknowledgement from the dead connection cannot confirm a new request.
     const fresh = agents.agentTransportFor(userId, connectors[1].hostId)!;
     const next = fresh.request("thread/read", { threadId: "fresh-session" }, 60_000);
-    const [frame] = agents.pollAgentFrames(connectors[1].token)!.frames.filter(row => row.t === "rpc");
+    const [frame] = agents.pollAgentFrames(connectors[1].token, connectors[1].instanceId)!.frames.filter(row => row.t === "rpc");
     agents.handleAgentFrame(connectors[1].session, { t: "rpcResult",
       hostId: connectors[1].hostId, id: frame.id, result: { stale: true } });
     agents.handleAgentFrame(reconnect.session, { t: "rpcResult",

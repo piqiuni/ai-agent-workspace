@@ -19,8 +19,11 @@ export function mobileRouteKey(route: MobileRouteDescriptor): string {
     canonicalRoutePart(route.host),
     canonicalRoutePart(route.port),
     canonicalRoutePart(route.hostKeyFingerprint),
+    canonicalRoutePart(route.mobileProtocolPort),
   ].join(':');
 }
+
+export const routeKeyFor = mobileRouteKey;
 
 export function validateRoutePolicy(policy: RoutePolicy): RoutePolicy {
   const preferredKinds = policy?.preferredKinds;
