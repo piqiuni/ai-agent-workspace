@@ -175,7 +175,7 @@ test("OpenAI Responses final-only arguments emit once after item/call mapping", 
     resolver: resolverFor(
       nativeLease("openai-responses", "https://api.openai.com/v1", "secret").lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       sseResponse([
         sse("response.created", { type: "response.created", response: { id: "resp_final" } }),
         sse("response.output_item.added", {
@@ -246,7 +246,7 @@ test("OpenAI Responses keeps interleaved function calls on their added call_id",
     resolver: resolverFor(
       nativeLease("openai-responses", "https://api.openai.com/v1", "secret").lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       sseResponse([
         sse("response.created", { type: "response.created", response: { id: "resp_multi" } }),
         sse("response.output_item.added", {
@@ -349,7 +349,7 @@ test("OpenAI Responses accepts vendor call_id deltas and rejects mismatched fina
     resolver: resolverFor(
       nativeLease("openai-responses", "https://api.openai.com/v1", "secret").lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       sseResponse([
         sse("response.created", { type: "response.created", response: { id: "resp_vendor" } }),
         sse("response.output_item.added", {
@@ -393,7 +393,7 @@ test("OpenAI Responses accepts vendor call_id deltas and rejects mismatched fina
     resolver: resolverFor(
       nativeLease("openai-responses", "https://api.openai.com/v1", "secret").lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       sseResponse([
         sse("response.created", { type: "response.created", response: { id: "resp_bad" } }),
         sse("response.output_item.added", {
@@ -441,7 +441,7 @@ test("OpenAI Responses fails closed for orphan and conflicting item mappings", a
       resolver: resolverFor(
         nativeLease("openai-responses", "https://api.openai.com/v1", "secret").lease,
       ),
-      fetch: async () => sseResponse(events),
+      transport: async () => sseResponse(events),
     });
     const decoded = [];
     for await (const event of adapter.streamChat({
