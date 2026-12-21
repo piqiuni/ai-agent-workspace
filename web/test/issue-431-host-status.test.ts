@@ -738,6 +738,10 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     );
     assert.ok(await slowPage.locator('[data-nodes-retry-telemetry="remote"]').isVisible());
     assert.ok(await slowPage.locator('[data-nodes-skip-telemetry="remote"]').isVisible());
+    await slowPage.screenshot({
+      path: 'artifacts/issue-431-host-status/timeout-390.png',
+      fullPage: true,
+    });
     await slowPage.locator('[data-nodes-retry-telemetry="remote"]').click();
     await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="error"]').waitFor();
     assert.match(
