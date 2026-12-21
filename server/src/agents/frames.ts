@@ -1,9 +1,11 @@
 import type { HostEvent } from "../rpc/host-connection.js";
 import {
+  acceptAgentInstance,
   dropAgentSocket,
-  getAgentSession,
   getServiceSocketHandler,
   hostIdForAlias,
+  isAgentSessionBound,
+  isAgentTransportCurrent,
   sendAgentFrame,
   syncAgentHosts,
   trackRequestHistory,
@@ -11,7 +13,8 @@ import {
 import type { AgentHostInfo, AgentSession } from "./types.js";
 
 export function handleAgentFrame(session: AgentSession, frame: Record<string, unknown>): void {
-  if (getAgentSession(session.agentId) !== session) return;
+  if (!isAgentTransportCurrent(session)) return;
+  if (frame.t !== "hello" && !isAgentSessionBound(session)) return;
   session.lastFrameAt = Date.now();
   const type = String(frame.t ?? "");
   if (type === "bye") {
@@ -28,6 +31,24 @@ export function handleAgentFrame(session: AgentSession, frame: Record<string, un
     return;
   }
   if (type === "hello") {
+    const instanceId =
+      typeof frame.instanceId === "string" && frame.instanceId.trim()
+        ? frame.instanceId.trim().slice(0, 200)
+        : null;
+    if (!acceptAgentInstance(session, instanceId)) {
+      const socket = session.socket;
+      dropAgentSocket(session.agentId, session);
+      try {
+        if (socket && "terminate" in socket && typeof socket.terminate === "function") {
+          socket.terminate();
+        } else {
+          socket?.close(1012, "agent session quarantined");
+        }
+      } catch {
+        /* transport already closed */
+      }
+      return;
+    }
     const hosts = Array.isArray(frame.hosts) ? (frame.hosts as AgentHostInfo[]) : [];
     syncAgentHosts(session, hosts);
     sendAgentFrame(session, {
@@ -65,6 +86,33 @@ export function handleAgentFrame(session: AgentSession, frame: Record<string, un
     if (!entry) return;
     session.tailPending.delete(id);
     entry.resolve(String(frame.text ?? ""));
+    return;
+  }
+  if (type === "execCancelAck") {
+    const id = Number(frame.id ?? 0);
+    const entry = session.execPending.get(id);
+    if (!entry) return;
+    session.execPending.delete(id);
+    const reason =
+      typeof frame.reason === "string" && frame.reason.trim()
+        ? frame.reason.trim().slice(0, 200)
+        : null;
+    const processHandle =
+      typeof frame.processHandle === "string" || typeof frame.processHandle === "number"
+        ? String(frame.processHandle).slice(0, 100)
+        : null;
+    if (entry.cancelAck) {
+      entry.cancelAck(frame.terminated === true, reason, processHandle);
+    }
+    else {
+      entry.reject(
+        new Error(
+          frame.terminated === true
+            ? "agent exec cancelled"
+            : `agent exec termination unconfirmed${reason ? `: ${reason}` : ""}`,
+        ),
+      );
+    }
     return;
   }
   if (type === "execResult") {

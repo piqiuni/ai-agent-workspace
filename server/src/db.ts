@@ -7,18 +7,22 @@ export { db } from "./db/core.js";
 export {
   type HostConfig,
   type HostRow,
+  type InsertWorkspaceInput,
   type PathMappingRow,
   type WorkspaceRow,
+  WorkspacePathConflictError,
   deleteHost,
   deletePathMappingsForHost,
   deleteWorkspace,
   ensureDefaultLocalHost,
+  findWorkspaceByCanonicalPath,
   getHost,
   getHostRuntimeCapabilityEvidence,
   getPathMappingForWorkspace,
   getWorkspace,
   insertHost,
   insertWorkspace,
+  insertWorkspaceIfMissing,
   listHosts,
   listWorkspaces,
   revokeHostRuntimeCapabilityEvidence,
@@ -26,6 +30,7 @@ export {
   savePathMapping,
   updateHost,
   updateWorkspace,
+  workspacePathIdentityKeyForStoredWorkspace,
 } from "./db/hosts.js";
 export * from "./db/delegations.js";
 export * from "./db/delegationWorkerReviews.js";

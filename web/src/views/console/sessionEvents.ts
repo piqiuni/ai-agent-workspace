@@ -14,6 +14,8 @@ import { readUsage } from '../../lib/sessionUsage';
 import { unarchiveBlockedReason } from '../../lib/sessionArchive';
 import type { TurnView } from '../../lib/transcriptStore';
 import type { SessionExternalActivityEvidence } from '../../../../server/src/sessions/ownershipEvidence.js';
+import { tNow } from '../../i18n/store';
+import { localizedWorkspaceError } from '../../lib/workspaceVerification';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -255,6 +257,18 @@ export function lastRunningTurnView(turns: TurnView[]): TurnView | null {
 }
 
 export function messageOf(cause: unknown, fallback: string): string {
+  if (
+    cause instanceof ApiError &&
+    (cause.code === 'path_unverified' ||
+      cause.code === 'path_mapping_missing' ||
+      cause.code === 'path_outside_scope' ||
+      cause.code === 'host_offline' ||
+      cause.code === 'invalid_path' ||
+      cause.code === 'platform_unknown' ||
+      cause.code === 'platform_unsupported')
+  ) {
+    return localizedWorkspaceError(cause, tNow);
+  }
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;

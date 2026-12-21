@@ -163,6 +163,12 @@ test("project import is transactional, reuses ungrouped workspaces, and rejects 
   });
   assert.equal(ungrouped.status, 201);
   const ungroupedId = (ungrouped.body as { workspace: { id: string } }).workspace.id;
+  const duplicateVariant = await call(admin, "/api/workspaces", {
+    method: "POST",
+    body: JSON.stringify({ hostId: hostA, cwd: "/work/shared" }),
+  });
+  assert.equal(duplicateVariant.status, 409);
+  assert.equal((duplicateVariant.body as { code: string }).code, "conflict");
 
   const imported = await call(admin, "/api/projects/import", {
     method: "POST",
@@ -171,6 +177,7 @@ test("project import is transactional, reuses ungrouped workspaces, and rejects 
       name: "Imported suite",
       workspaces: [
         { hostId: hostA, cwd: "/work/shared", nativeProjectId: "native-shared" },
+        { hostId: hostA, cwd: "/work/shared", nativeProjectId: "native-shared-variant" },
         { hostId: hostA, cwd: "/work/new", nativeProjectId: "native-new" },
       ],
     }),

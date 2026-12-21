@@ -6,6 +6,7 @@ import {
 import { TranscriptStore } from '../lib/transcriptStore';
 import { resolveSessionStream } from '../lib/sessionStream';
 import { resolveWorkspaceKeyForSession } from '../lib/workspaceTabs';
+import { mergeWorkspaceState, refreshWorkspaceState, subscribeWorkspaceState } from '../lib/workspaceState';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
 import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
@@ -131,6 +132,7 @@ export function ConsoleView({
       enableCtrlKSearch: false,
     });
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  useEffect(() => subscribeWorkspaceState((detail) => setWorkspaces((current) => mergeWorkspaceState(current, detail))), []);
   useEffect(() => {
     const onOpen = () => setCommandPaletteOpen(true);
     window.addEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, onOpen);
@@ -316,10 +318,10 @@ export function ConsoleView({
   useEffect(() => scheduleIdleDialogPreload(), []);
 
   const refreshAfterProjectImport = () => {
-    void Promise.all([api.logicalProjects(), api.workspaces()])
+    void Promise.all([api.logicalProjects(), refreshWorkspaceState()])
       .then(([projectResult, workspaceResult]) => {
         setLogicalProjects(projectResult.projects);
-        setWorkspaces(workspaceResult.workspaces);
+        setWorkspaces(workspaceResult);
       })
       .catch((cause: unknown) => setError(messageOf(cause, t('console.error.refreshProjects'))))
       .finally(() => retrySessions());

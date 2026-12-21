@@ -361,7 +361,7 @@ export function useHostProviderCapabilities(
     }
     let active = true;
     void api
-      .providerCapabilities(hostId)
+      .providerCapabilities(hostId, sessionId)
       .then((result) => {
         if (!active) return;
         const next: Record<string, HostProviderCapability> = {};

@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import { recordTurnFailure, type HostConfig, type HostRow } from "../../db.js";
 import { resolveProviderBinary } from "../../providerBinaries.js";
+import type { SessionImageAttachment } from "../../sessions/imagePayload.js";
 import {
   emitLocalAgyTurnError,
   inspectLocalAgyBusyState,
@@ -35,7 +36,8 @@ export type LocalAgyResumeErrorCode =
   | "not_found"
   | "session_busy_external"
   | "conflict"
-  | "upstream_failed";
+  | "upstream_failed"
+  | "image_input_unsupported";
 
 export class LocalAgyResumeError extends Error {
   constructor(
@@ -214,6 +216,7 @@ export interface SendLocalAgyResumeOptions {
   host: HostRow;
   conversationId: string;
   text: string;
+  images?: readonly SessionImageAttachment[];
   model?: string | null;
   effort?: string | null;
   mode?: string | null;
@@ -332,6 +335,13 @@ export async function sendLocalAgyResumeMessage(
   const cid = normalizeConversationId(options.conversationId);
   if (!cid) {
     throw new LocalAgyResumeError("invalid AGY conversation id", 400, "validation_failed");
+  }
+  if ((options.images?.length ?? 0) > 0) {
+    throw new LocalAgyResumeError(
+      "Native AGY resume does not accept image attachments; use an ACP session",
+      409,
+      "image_input_unsupported",
+    );
   }
   const trimmed = options.text.trim();
   if (!trimmed) {
