@@ -12,7 +12,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { buildAndStamp, validateBuildStamp } from "./build-stamp.mjs";
 import { sanitizeText, sanitizedWrite } from "./evidence.mjs";
-import { classifyCleanupOwnership, LAUNCH_FLAG, listeningPids } from "./ownership.mjs";
+import {
+  classifyCleanupOwnership,
+  LAUNCH_FLAG,
+  listeningPids,
+  stopOwnedProcess,
+} from "./ownership.mjs";
 import { createExclusiveEvidenceDirectory, validateRunId } from "./run-files.mjs";
 import {
   freePort,
@@ -259,61 +264,22 @@ async function ownershipCheck(state) {
 }
 
 async function stopOwnedInstance(state) {
-  const first = await ownershipCheck(state);
-  if (first.action !== "kill") return { ...first, processWasAlive: processAlive(state.pid) };
-  const second = await ownershipCheck(state);
-  if (second.action !== "kill") {
-    return {
-      ...second,
-      refusedReason: `ownership changed before stop: ${second.refusedReason || "process state changed"}`,
-    };
-  }
-  try {
-    process.kill(state.pid);
-  } catch (error) {
-    const current = await ownershipCheck(state);
-    if (current.action === "none") return current;
-    return {
-      ...current,
-      refusedReason: `stop signal was not delivered safely: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  for (let attempt = 0; attempt < 50 && processAlive(state.pid); attempt += 1) {
-    await delay(100);
-  }
-  if (processAlive(state.pid) && process.platform !== "win32") {
-    process.kill(state.pid, "SIGKILL");
-    for (let attempt = 0; attempt < 20 && processAlive(state.pid); attempt += 1) await delay(100);
-  }
-  if (processAlive(state.pid)) {
-    return {
-      ...second,
-      action: "refuse",
-      portReleased: false,
-      refusedReason: "verified Gateway PID did not exit after a bounded stop attempt",
-    };
-  }
-  let after;
-  try {
-    after = await listeningPids(state.port);
-  } catch (error) {
-    return {
-      ...second,
-      action: "killed",
-      portReleased: false,
-      refusedReason: `could not verify port release: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  if (after.length > 0) {
-    return {
-      ...second,
-      action: "killed",
-      portReleased: false,
-      portOwners: after,
-      refusedReason: "isolated port was rebound by another process during cleanup",
-    };
-  }
-  return { ...second, action: "killed", portReleased: true, portOwners: [] };
+  return stopOwnedProcess({
+    pid: state.pid,
+    checkOwnership: () => ownershipCheck(state),
+    signal: (pid, signal) => process.kill(pid, signal),
+    isAlive: () => processAlive(state.pid),
+    waitForExit: async (polls) => {
+      for (let attempt = 0; attempt < polls && processAlive(state.pid); attempt += 1) {
+        await delay(100);
+      }
+      return !processAlive(state.pid);
+    },
+    listPortOwners: () => listeningPids(state.port),
+    allowEscalation: process.platform !== "win32",
+    gracePolls: 50,
+    escalationPolls: 20,
+  });
 }
 
 async function doctorState(state, label = "manual") {

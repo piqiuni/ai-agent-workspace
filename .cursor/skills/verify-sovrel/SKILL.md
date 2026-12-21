@@ -157,6 +157,9 @@ to be the sole owner of the recorded loopback port. Missing ownership evidence,
 `lsof`/PowerShell query failure, PID reuse, a mixed owner set, or a rebound port
 causes cleanup to refuse, write `cleanup.json` with `portReleased: false`, and
 leave scratch/state intact for investigation.
+If graceful termination does not finish within the bound, cleanup repeats the
+full ownership check before any SIGKILL escalation and refuses if PID identity,
+launch marker, sentinel, or port ownership changed.
 It removes only the three `sovrel-verify-*` temporary directories created for
 this run, verifies the port is released, removes `.state.json`, and writes
 `cleanup.json`. It never removes screenshots, snapshots, receipts, or evidence

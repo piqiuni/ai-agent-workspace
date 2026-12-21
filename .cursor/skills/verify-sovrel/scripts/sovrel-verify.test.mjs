@@ -17,6 +17,10 @@ import {
   LAUNCH_FLAG,
   listeningPids,
   parsePidOutput,
+  parseWindowsPortOwners,
+  stopOwnedProcess,
+  WINDOWS_PORT_BEGIN,
+  WINDOWS_PORT_END,
 } from "./ownership.mjs";
 import { createExclusiveEvidenceDirectory, validateRunId } from "./run-files.mjs";
 
@@ -97,6 +101,107 @@ test("port owner parsers and POSIX lsof failures fail closed", async () => {
     }),
     /Could not inspect loopback port/,
   );
+});
+
+test("Windows port ownership requires complete sentinels and fails closed on query errors", async () => {
+  const calls = [];
+  const complete = await listeningPids(5432, {
+    platform: "win32",
+    execFileAsync: async (command, args) => {
+      calls.push([command, args]);
+      return {
+        stdout: `${WINDOWS_PORT_BEGIN}\n42\n7\n${WINDOWS_PORT_END}\n`,
+        stderr: "",
+      };
+    },
+  });
+  assert.deepEqual(complete, [7, 42]);
+  assert.equal(calls[0][0], "pwsh");
+  assert.match(calls[0][1].join(" "), /ErrorActionPreference = 'Stop'/);
+  assert.deepEqual(parseWindowsPortOwners(`${WINDOWS_PORT_BEGIN}\n${WINDOWS_PORT_END}`), []);
+
+  await assert.rejects(
+    listeningPids(5432, {
+      platform: "win32",
+      execFileAsync: async () => ({ stdout: "", stderr: "" }),
+    }),
+    /complete sentinels/,
+  );
+  await assert.rejects(
+    listeningPids(5432, {
+      platform: "win32",
+      execFileAsync: async () => ({ stdout: "unexpected owners output\n", stderr: "" }),
+    }),
+    /complete sentinels/,
+  );
+  await assert.rejects(
+    listeningPids(5432, {
+      platform: "win32",
+      execFileAsync: async () => {
+        throw Object.assign(new Error("Get-NetTCPConnection failed"), {
+          code: 42,
+          stdout: `${WINDOWS_PORT_BEGIN}\n`,
+          stderr: "cmdlet failed",
+        });
+      },
+    }),
+    /Could not inspect loopback port/,
+  );
+});
+
+test("stop escalation rechecks full ownership and refuses on PID reuse or port rebind", async () => {
+  const verified = classifyCleanupOwnership(owned);
+  const reusedPid = classifyCleanupOwnership({
+    ...owned,
+    commandLine: "node different-run.js",
+  });
+  const reboundPort = classifyCleanupOwnership({ ...owned, portOwners: [5000] });
+
+  for (const [stageDecision, pattern] of [
+    [reusedPid, /launch identity/],
+    [reboundPort, /foreign process/],
+  ]) {
+    const decisions = [verified, verified, stageDecision];
+    const signals = [];
+    const result = await stopOwnedProcess({
+      pid: owned.pid,
+      checkOwnership: async () => decisions.shift() ?? stageDecision,
+      signal: async (_pid, signal) => signals.push(signal),
+      isAlive: () => true,
+      waitForExit: async () => false,
+      listPortOwners: async () => {
+        throw new Error("post-exit port query must not run after refused escalation");
+      },
+      allowEscalation: true,
+      gracePolls: 1,
+      escalationPolls: 1,
+    });
+    assert.equal(result.action, "refuse");
+    assert.equal(result.portReleased, false);
+    assert.match(result.refusedReason, /ownership changed before escalation/);
+    assert.match(result.refusedReason, pattern);
+    assert.deepEqual(signals, ["SIGTERM"], "unsafe SIGKILL escalation was sent");
+  }
+
+  let alive = true;
+  const signals = [];
+  const escalated = await stopOwnedProcess({
+    pid: owned.pid,
+    checkOwnership: async () => verified,
+    signal: async (_pid, signal) => {
+      signals.push(signal);
+      if (signal === "SIGKILL") alive = false;
+    },
+    isAlive: () => alive,
+    waitForExit: async () => !alive,
+    listPortOwners: async () => [],
+    allowEscalation: true,
+    gracePolls: 1,
+    escalationPolls: 1,
+  });
+  assert.equal(escalated.action, "killed");
+  assert.equal(escalated.portReleased, true);
+  assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
 });
 
 test("evidence sanitization redacts JSON-escaped paths, cookies, keys, and launch identity", () => {
