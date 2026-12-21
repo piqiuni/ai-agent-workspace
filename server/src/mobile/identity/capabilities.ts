@@ -145,6 +145,10 @@ function grantSortKey(grant: MobileGrant): string {
   return canonicalJson(grant);
 }
 
+function compareCanonicalKeys(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function normalizeMobileGrants(
   input: unknown,
   options: { allowEmpty?: boolean } = {},
@@ -158,12 +162,12 @@ export function normalizeMobileGrants(
     byKey.set(grantSortKey(grant), grant);
   }
   return [...byKey.values()].sort((left, right) =>
-    grantSortKey(left).localeCompare(grantSortKey(right)));
+    compareCanonicalKeys(grantSortKey(left), grantSortKey(right)));
 }
 
 export function canonicalMobileGrantsJson(grants: readonly MobileGrant[]): string {
   const sorted = [...grants].sort((left, right) =>
-    grantSortKey(left).localeCompare(grantSortKey(right)));
+    compareCanonicalKeys(grantSortKey(left), grantSortKey(right)));
   return canonicalJson(sorted);
 }
 

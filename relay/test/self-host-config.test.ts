@@ -17,6 +17,7 @@ import {
   HashedJoinTokenAuthorizer,
 } from "../src/hashedJoinAuthorizer.js";
 import { checkRelayHealth } from "../src/healthcheck.js";
+import { createSelfHostRuntimeAuthorizer } from "../src/selfHostAuthorizer.js";
 
 const GATEWAY_TOKEN = "gateway-token-for-self-host-test-0123456789";
 const MOBILE_TOKEN = "mobile-token-for-self-host-test-abcdef012345";
@@ -71,6 +72,56 @@ test("accepts an explicit direct-TLS self-host configuration", () => {
   assert.equal(config.listen.tls?.certFile, "/run/secrets/sovrel-relay/fullchain.pem");
   assert.equal(config.routes[0]?.credentialMode, "reusable");
   assert.equal(config.push.mode, "disabled");
+  assert.equal(config.gatewayControl, null);
+});
+
+test("accepts gateway-control authorization without static route hashes", () => {
+  const raw = validConfig();
+  raw.routes = [];
+  raw.gatewayControl = {
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    sharedSecretFile: "/run/secrets/sovrel-relay/gateway-control.key",
+    timeoutMs: 2500,
+  };
+  const config = parseSelfHostConfig(raw);
+  assert.equal(config.gatewayControl?.timeoutMs, 2500);
+  assert.equal(config.gatewayControl?.keyId, "primary");
+  assert.equal(config.routes.length, 0);
+  const summary = summarizeSelfHostConfig(config, 1000);
+  assert.deepEqual(summary.authorization, { mode: "gateway-control" });
+  const runtimeAuthorizer = createSelfHostRuntimeAuthorizer(config, {
+    loadSecret: () => Buffer.alloc(32, 9),
+  });
+  assert.equal(runtimeAuthorizer.mode, "gateway-control");
+  assert.equal(runtimeAuthorizer.ready(), true);
+  assert.throws(
+    () =>
+      createSelfHostRuntimeAuthorizer(config, {
+        loadSecret: () => {
+          throw new Error("missing");
+        },
+      }),
+    (error: unknown) =>
+      error instanceof SelfHostConfigError &&
+      error.code === "control_secret_unreadable" &&
+      error.path === "gatewayControl.sharedSecretFile",
+  );
+
+  raw.routes = (validConfig().routes as Record<string, unknown>[]);
+  expectConfigError(() => parseSelfHostConfig(raw), "authorizer_conflict", "gatewayControl");
+
+  raw.routes = [];
+  raw.listen = { host: "127.0.0.1", port: 8787, tls: null, allowInsecureLoopback: true };
+  (raw.gatewayControl as Record<string, unknown>).url =
+    "http://gateway.example.test/internal/mobile-relay/authorize";
+  expectConfigError(() => parseSelfHostConfig(raw), "invalid_url", "gatewayControl.url");
+
+  raw.gatewayControl = {
+    ...(raw.gatewayControl as Record<string, unknown>),
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    keyId: "invalid key id",
+  };
+  expectConfigError(() => parseSelfHostConfig(raw), "invalid_key_id", "gatewayControl.keyId");
 });
 
 test("allows plaintext only on explicit loopback reverse-proxy mode", () => {
@@ -183,7 +234,7 @@ test("hashed authorizer supports reusable credentials without storing plaintext"
   );
   assert.deepEqual(
     authorizer.authorize({ ...gatewayRequest, credential: Buffer.from(MOBILE_TOKEN) }),
-    { allowed: false },
+    { allowed: false, outcome: "invalid_credential" },
   );
 });
 
@@ -209,7 +260,10 @@ test("single-use and expiry modes fail closed", () => {
     remoteAddress: null,
   };
   assert.deepEqual(authorizer.authorize(request), { allowed: true });
-  assert.deepEqual(authorizer.authorize(request), { allowed: false });
+  assert.deepEqual(authorizer.authorize(request), {
+    allowed: false,
+    outcome: "invalid_credential",
+  });
   assert.equal(authorizer.hasActiveGrant(), false);
 
   now = 2000;
@@ -228,7 +282,7 @@ test("single-use and expiry modes fail closed", () => {
       ...request,
       routeId: "route_expired_0123456789",
     }),
-    { allowed: false },
+    { allowed: false, outcome: "invalid_credential" },
   );
 });
 

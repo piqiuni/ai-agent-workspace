@@ -1,5 +1,6 @@
 use crate::desktop_diagnostics::QuickComposeShortcutStatus;
 pub use crate::desktop_diagnostics::{LogsDirOutcome, open_logs_dir};
+use crate::gateway_resources::{mobile_noise_platform_key, packaged_sidecar_valid};
 use crate::job::ManagedProcessJob;
 use serde::Serialize;
 #[cfg(target_os = "windows")]
@@ -143,9 +144,10 @@ impl GatewayManager {
         append_log(
             &log_path.to_string_lossy(),
             &format!(
-                "Gateway runtime: node={} entry={} args={:?} cwd={}",
+                "Gateway runtime: node={} entry={} noise={:?} args={:?} cwd={}",
                 paths.node.display(),
                 paths.entry.display(),
+                paths.mobile_e2ee,
                 paths.args,
                 paths.working_dir.display()
             ),
@@ -179,6 +181,9 @@ impl GatewayManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::from(log_file))
             .stderr(Stdio::from(stderr));
+        if let Some(mobile_e2ee) = &paths.mobile_e2ee {
+            command.env("SOVREL_MOBILE_E2EE_BIN", mobile_e2ee);
+        }
 
         #[cfg(target_os = "windows")]
         command.creation_flags(0x08000000);
@@ -539,6 +544,7 @@ impl BoundedBackoff {
 struct RuntimePaths {
     node: PathBuf,
     entry: PathBuf,
+    mobile_e2ee: Option<PathBuf>,
     args: Vec<PathBuf>,
     working_dir: PathBuf,
     web_dir: PathBuf,
@@ -568,6 +574,7 @@ impl RuntimePaths {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from("node")),
                 entry,
+                mobile_e2ee: None,
                 args: vec![repo_root.join("server").join("src").join("index.ts")],
                 working_dir: repo_root.clone(),
                 web_dir: repo_root.join("web").join("dist"),
@@ -586,10 +593,23 @@ impl RuntimePaths {
         } else {
             "node"
         };
+        let mobile_noise_name = if cfg!(target_os = "windows") {
+            "noise_gateway.exe"
+        } else {
+            "noise_gateway"
+        };
         let node = resource_root.join("runtime").join(runtime_name);
         let entry = resource_root.join("server").join("dist").join("index.js");
         let web_dir = resource_root.join("web");
-        if !node.is_file() || !entry.is_file() || !web_dir.join("index.html").is_file() {
+        let mobile_e2ee = resource_root
+            .join("bin")
+            .join(mobile_noise_platform_key())
+            .join(mobile_noise_name);
+        if !node.is_file()
+            || !entry.is_file()
+            || !web_dir.join("index.html").is_file()
+            || !packaged_sidecar_valid(&mobile_e2ee)
+        {
             return Err(format!(
                 "Packaged Gateway resources are incomplete at {}",
                 resource_root.display()
@@ -598,6 +618,7 @@ impl RuntimePaths {
         Ok(Self {
             node,
             entry,
+            mobile_e2ee: Some(normal_process_path(mobile_e2ee)),
             args: Vec::new(),
             working_dir: normal_process_path(resource_root),
             web_dir,

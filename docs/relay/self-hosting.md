@@ -140,6 +140,63 @@ node scripts/relay-config.mjs summary --config C:\secure\relay.json
 环境中执行。`summary` 仅返回监听类别、限额、活跃路由计数、凭据模式和
 `push.availability=unavailable`。
 
+## Gateway 控制面授权（动态撤销与轮换）
+
+静态哈希路由不会感知手机撤销或短时凭据轮换。生产 Relay 应使用
+`gatewayControl` 模式，让独立 Relay 进程在每次 JOIN 前通过认证控制面询问
+Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作长期授权。
+
+`deploy/relay/config.gateway-control.example.json` 给出完整示例。`gatewayControl`
+与静态 `routes` 互斥，因此此模式使用空的 `routes` 数组：
+
+```json
+{
+  "gatewayControl": {
+    "url": "https://gateway.example.com/internal/mobile-relay/authorize",
+    "sharedSecretFile": "/run/secrets/sovrel-relay/gateway-control.key",
+    "keyId": "relay-primary-1",
+    "timeoutMs": 3000
+  },
+  "routes": []
+}
+```
+
+- `url` 必须使用 HTTPS，且路径必须为 `/internal/mobile-relay/authorize`；
+  只有显式 `allowInsecureLoopback=true` 的 loopback Relay 才允许 HTTP。
+- `sharedSecretFile` 必须是绝对路径、非符号链接、仅所有者可读的普通文件，
+  内容为 32–4096 字节共享密钥。Unix 上必须归当前用户所有且权限精确为
+  `0600`（组和其他用户零权限）。仓库与配置 JSON 均不得写入密钥本身。
+- Windows 上 Gateway 与 Relay 都要求关闭继承的受保护 ACL，仅允许当前用户、
+  SYSTEM 和 Administrators；例如在仅管理员可写的目录执行：
+  `icacls C:\secure\gateway-control.key /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(R)"`。
+  Gateway 通过 `pwsh` 的 `Get-Acl` SDDL 校验；无法证明 ACL 时 fail closed。
+- Gateway 运行进程通过 `SOVREL_RELAY_CONTROL_SECRET_FILE`（推荐）或
+  `SOVREL_RELAY_CONTROL_SECRET` 读取同一密钥；两者不能同时设置。
+- `keyId` 是 Relay 的唯一控制面身份（1–64 个安全 ASCII 字符）；生产环境应为
+  每个 Relay 设置独立值。Gateway 接受经 HMAC 验证的 `keyId` 并按它做认证后
+  配额隔离，同一代理 IP 后不同 Relay 不共享配额。
+- Relay 的请求只包含 `keyId`、角色、route、连接 ID、远端地址和 JOIN credential
+  的 SHA-256 摘要，不发送原始凭据。签名覆盖固定域
+  `sovrel-relay-join-auth/v1`、Unix 毫秒时间戳、随机 nonce 和规范化 JSON；
+  Gateway 校验 HMAC、30 秒时钟窗口及 nonce 重放缓存后才查询实时 SQLite 状态。
+- 确定性拒绝（错误凭据、撤销、非法签名）返回 `invalid_credential`，Relay 以
+  `4001 join_rejected` 关闭。超时、网络错误、`429`、`503` 与其他控制面故障返回
+  `unavailable`，Relay 以 `4011 control_unavailable` 关闭，手机按可重试退避处理，
+  不把它当成终结性认证拒绝；恢复后下一次 JOIN 可正常重连。
+- Gateway 将本端点挂载在通用 8 MiB JSON 解析器和会话认证之前，使用独立
+  1 KiB JSON 解析器、HMAC/`keyId` 认证后配额和专用错误响应。无效或未认证请求
+  使用单独的源地址滥用预算，不会消耗或阻塞合法 Relay 的认证配额。
+- nonce 重放缓存是有界进程内状态：Gateway 重启会清空，多副本之间不共享。
+  30 秒时间窗限制了重放窗口；生产应让同一 Relay `keyId` 固定访问单一 Gateway
+  控制面实例，或在横向扩容前增加共享/持久化 nonce 存储。
+- `/internal/mobile-relay` 必须只暴露在私有/受信网络或经过受信反向代理，代理
+  必须阻断公网直访且不得信任任意 `X-Forwarded-For` 作为配额身份；不要直接公开
+  此路由。
+
+使用 `scripts/relay-config.mjs summary --check-files` 可确认 TLS 文件可读性
+以及控制面密钥文件的普通文件/符号链接/属主/权限（或 Windows ACL）校验；
+输出不会包含密钥路径、内容或任何 JOIN credential。
+
 ## Compose 直接 TLS
 
 Compose 使用 `relay/` 作为小构建上下文，不会把仓库根目录发送给构建器。

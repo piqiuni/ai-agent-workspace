@@ -5,5 +5,12 @@ dist/
 coverage/
 android/
 ios/
+!modules/sovrel-mobile-security/android/
+!modules/sovrel-mobile-security/android/**
+!modules/sovrel-mobile-security/ios/
+!modules/sovrel-mobile-security/ios/**
+modules/sovrel-mobile-security/android/.cxx/
+modules/sovrel-mobile-security/android/build/
+modules/sovrel-mobile-security/ios/build/
 *.tsbuildinfo
 npm-debug.log*

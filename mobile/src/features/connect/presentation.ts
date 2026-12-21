@@ -67,6 +67,7 @@ export function failureCopyKey(code: ConnectionFailureCode): ConnectCopyKey {
     case 'relay_slow_consumer':
     case 'relay_heartbeat_timeout':
     case 'relay_capacity_exceeded':
+    case 'relay_control_unavailable':
     case 'route_unavailable':
     case 'transport_offline':
       return 'errorRelayUnavailable';
@@ -98,6 +99,10 @@ export function pairingErrorCopyKey(code: PairingFlowErrorCode): ConnectCopyKey 
     case 'native_security_unavailable':
     case 'identity_unavailable':
       return 'errorNative';
+    case 'enrollment_transport_unavailable':
+      return 'errorEnrollmentTransport';
+    case 'enrollment_transport_failed':
+      return 'errorEnrollmentTransportFailed';
     case 'relay_route_unavailable':
     case 'relay_credential_unavailable':
       return 'errorRelayUnavailable';

@@ -1,0 +1,502 @@
+import {
+  LengthPrefixedMessageDecoder,
+  encodeLengthPrefixedMessage,
+  parseStrictJson,
+  stringifyJson,
+  type JsonValue,
+  type ProtocolMessage,
+} from "@sovrel/mobile-contracts";
+
+import type { DevicePublicBundle } from "../../deviceTranscript.js";
+import type { MobileAuthContext } from "../protocol/types.js";
+import type { MobileProtocolConnection } from "../protocol/connection.js";
+import {
+  decodeGatewayNoisePreamble,
+  type DecodedGatewayNoisePreamble,
+} from "./noisePreamble.js";
+import type {
+  GatewayNoiseHandshake,
+  GatewayNoiseSession,
+  GatewayNoiseTransport,
+} from "./noiseTransport.js";
+import type {
+  GatewayRelaySocketConnection,
+  GatewayRelaySocketFactory,
+} from "./relaySocketFactory.js";
+
+export interface GatewayRelayProtocolRuntime {
+  authorizeNoiseConnection(input: {
+    readonly binding: import("./noiseTransport.js").GatewayNoiseBinding;
+    readonly devicePublicBundle: DevicePublicBundle;
+  }): {
+    readonly auth: MobileAuthContext;
+    readonly expectedDeviceX25519PublicKey: Uint8Array;
+  } | null;
+  createProtocolConnection(input: {
+    readonly auth: MobileAuthContext;
+    readonly send: (message: ProtocolMessage) => Promise<void>;
+  }): MobileProtocolConnection;
+  gatewayRelayCredential(routeId: string): {
+    readonly origin: string;
+    readonly credential: Uint8Array;
+    readonly expiresAt: number;
+  };
+  gatewayRelayPrivateKey(): Uint8Array;
+  readonly noiseTransport: GatewayNoiseTransport;
+}
+
+type RouteStage = "await-preamble" | "await-initiator" | "session";
+
+interface RouteState {
+  readonly routeId: string;
+  readonly socket: GatewayRelaySocketConnection;
+  stage: RouteStage;
+  readonly decoder: LengthPrefixedMessageDecoder;
+  chain: Promise<void>;
+  sendChain: Promise<void>;
+  handshake: GatewayNoiseHandshake | null;
+  expectedDeviceKey: Uint8Array | null;
+  auth: MobileAuthContext | null;
+  candidate: DecodedGatewayNoisePreamble | null;
+  candidateDeviceId: string | null;
+  generation: number;
+  session: GatewayNoiseSession | null;
+  connection: MobileProtocolConnection | null;
+  closed: boolean;
+}
+
+interface DesiredRoute {
+  attempts: number;
+  timer: unknown | null;
+}
+
+export interface GatewayRelayRetryPolicy {
+  readonly initialDelayMs: number;
+  readonly maxDelayMs: number;
+}
+
+export interface GatewayRelayTimer {
+  schedule(handler: () => void, delayMs: number): unknown;
+  cancel(handle: unknown): void;
+}
+
+const DEFAULT_RETRY_POLICY: GatewayRelayRetryPolicy = Object.freeze({
+  initialDelayMs: 250,
+  maxDelayMs: 15_000,
+});
+
+const systemRelayTimer: GatewayRelayTimer = {
+  schedule(handler, delayMs) {
+    const timer = setTimeout(handler, delayMs);
+    timer.unref?.();
+    return timer;
+  },
+  cancel(handle) {
+    clearTimeout(handle as ReturnType<typeof setTimeout>);
+  },
+};
+
+export class GatewayRelayConnectionManager {
+  readonly #runtime: GatewayRelayProtocolRuntime;
+  readonly #socketFactory: GatewayRelaySocketFactory;
+  readonly #routes = new Map<string, RouteState>();
+  readonly #ensuring = new Map<string, Promise<void>>();
+  readonly #desired = new Map<string, DesiredRoute>();
+  readonly #retryPolicy: GatewayRelayRetryPolicy;
+  readonly #timer: GatewayRelayTimer;
+  #closed = false;
+
+  constructor(options: {
+    readonly runtime: GatewayRelayProtocolRuntime;
+    readonly socketFactory: GatewayRelaySocketFactory;
+    readonly retryPolicy?: GatewayRelayRetryPolicy;
+    readonly timer?: GatewayRelayTimer;
+  }) {
+    this.#runtime = options.runtime;
+    this.#socketFactory = options.socketFactory;
+    const policy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
+    if (
+      !Number.isSafeInteger(policy.initialDelayMs) ||
+      policy.initialDelayMs <= 0 ||
+      !Number.isSafeInteger(policy.maxDelayMs) ||
+      policy.maxDelayMs < policy.initialDelayMs
+    ) {
+      throw new RangeError("Relay retry policy is invalid");
+    }
+    this.#retryPolicy = policy;
+    this.#timer = options.timer ?? systemRelayTimer;
+  }
+
+  ensureRoute(routeId: string): Promise<void> {
+    if (this.#closed) return Promise.reject(new Error("gateway_relay_manager_closed"));
+    let desired = this.#desired.get(routeId);
+    if (!desired) {
+      desired = { attempts: 0, timer: null };
+      this.#desired.set(routeId, desired);
+    }
+    if (this.#routes.has(routeId)) return Promise.resolve();
+    if (desired.timer !== null) {
+      this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
+    const existing = this.#ensuring.get(routeId);
+    if (existing) return existing;
+    const pending = this.#openRoute(routeId).finally(() => {
+      this.#ensuring.delete(routeId);
+    });
+    this.#ensuring.set(routeId, pending);
+    return pending;
+  }
+
+  restoreRoutes(routeIds: readonly string[]): void {
+    for (const routeId of routeIds) {
+      void this.ensureRoute(routeId).catch(() => {});
+    }
+  }
+
+  async revokeDevice(deviceId: string): Promise<void> {
+    const targets = [...this.#routes.values()].filter(
+      (state) =>
+        state.auth?.deviceId === deviceId || state.candidateDeviceId === deviceId,
+    );
+    for (const state of targets) {
+      await this.#disconnectRoute(state, 1000, "device_revoked", true);
+    }
+  }
+
+  async closeRoute(routeId: string, code = 1000, reason = "route_closed"): Promise<void> {
+    const desired = this.#desired.get(routeId);
+    if (desired?.timer !== null && desired !== undefined) {
+      this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
+    this.#desired.delete(routeId);
+    const state = this.#routes.get(routeId);
+    if (!state) return;
+    state.closed = true;
+    this.#routes.delete(routeId);
+    await this.#resetSession(state);
+    await state.socket.close(code, reason).catch(() => {});
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    for (const desired of this.#desired.values()) {
+      if (desired.timer !== null) this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
+    this.#desired.clear();
+    for (const routeId of [...this.#routes.keys()]) {
+      await this.closeRoute(routeId, 1001, "gateway_shutdown");
+    }
+  }
+
+  async #openRoute(routeId: string): Promise<void> {
+    let credential: ReturnType<GatewayRelayProtocolRuntime["gatewayRelayCredential"]>;
+    try {
+      credential = this.#runtime.gatewayRelayCredential(routeId);
+    } catch (error) {
+      this.#scheduleRetry(routeId);
+      throw error;
+    }
+    let socket: GatewayRelaySocketConnection;
+    try {
+      socket = await this.#socketFactory.open({
+        origin: credential.origin,
+        routeId,
+        credential: credential.credential,
+      });
+    } catch (error) {
+      this.#scheduleRetry(routeId);
+      throw error;
+    } finally {
+      credential.credential.fill(0);
+    }
+    if (this.#closed || !this.#desired.has(routeId) || this.#routes.has(routeId)) {
+      await socket.close(1000, "duplicate_route");
+      return;
+    }
+    const desired = this.#desired.get(routeId)!;
+    desired.attempts = 0;
+    if (desired.timer !== null) {
+      this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
+    const state: RouteState = {
+      routeId,
+      socket,
+      stage: "await-preamble",
+      decoder: new LengthPrefixedMessageDecoder(),
+      chain: Promise.resolve(),
+      sendChain: Promise.resolve(),
+      handshake: null,
+      expectedDeviceKey: null,
+      auth: null,
+      candidate: null,
+      candidateDeviceId: null,
+      generation: 0,
+      session: null,
+      connection: null,
+      closed: false,
+    };
+    this.#routes.set(routeId, state);
+    socket.onMessage((frame) => {
+      state.chain = state.chain
+        .then(() => this.#handleFrame(state, frame))
+        .catch(async () => {
+          await this.#disconnectRoute(state, 1002, "gateway_protocol_error", true);
+        });
+    });
+    socket.onClose(() => {
+      if (state.closed) return;
+      state.closed = true;
+      this.#routes.delete(routeId);
+      void this.#resetSession(state).finally(() => this.#scheduleRetry(routeId));
+    });
+  }
+
+  async #handleFrame(state: RouteState, frame: Uint8Array): Promise<void> {
+    if (state.closed) return;
+    if (state.stage === "await-preamble") {
+      await this.#beginNoiseHandshake(state, frame);
+      return;
+    }
+    const replacement = decodeGatewayNoisePreamble(frame);
+    if (replacement) {
+      await this.#resetSession(state);
+      await this.#beginNoiseHandshake(state, frame);
+      return;
+    }
+    if (state.stage === "await-initiator") {
+      if (!state.handshake || !state.expectedDeviceKey || !state.auth) {
+        throw new Error("noise_handshake_missing");
+      }
+      const handshake = state.handshake;
+      const generation = state.generation;
+      const payload = await handshake.readInitiatorMessage(frame);
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await handshake.abort().catch(() => {});
+        return;
+      }
+      if (payload.byteLength !== 0) throw new Error("noise_handshake_payload_invalid");
+      let current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await handshake.abort().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
+      const response = await handshake.createResponderMessage();
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await handshake.abort().catch(() => {});
+        return;
+      }
+      current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await handshake.abort().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
+      await this.#sendRaw(state, response);
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await handshake.abort().catch(() => {});
+        return;
+      }
+      current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await handshake.abort().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
+      const finished = await handshake.finish(current.expectedDeviceX25519PublicKey);
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await finished.session.close().catch(() => {});
+        return;
+      }
+      current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await finished.session.close().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
+      state.handshake = null;
+      state.expectedDeviceKey = null;
+      state.session = finished.session;
+      state.auth = current.auth;
+      state.connection = this.#runtime.createProtocolConnection({
+        auth: state.auth,
+        send: (message) => this.#sendProtocol(state, message),
+      });
+      state.stage = "session";
+      return;
+    }
+    if (!state.session || !state.connection) throw new Error("noise_session_missing");
+    if (!this.#currentSessionAuthorization(state)) {
+      throw new Error("noise_identity_revoked");
+    }
+    const generation = state.generation;
+    const plaintext = await state.session.open(frame);
+    if (!this.#stillCurrent(state, generation)) return;
+    for (const payload of state.decoder.push(plaintext)) {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+      const message = parseStrictJson(text);
+      if (typeof message !== "object" || message === null || Array.isArray(message)) {
+        throw new Error("protocol_message_invalid");
+      }
+      if (!this.#currentSessionAuthorization(state)) {
+        throw new Error("noise_identity_revoked");
+      }
+      await state.connection.receive(message);
+    }
+  }
+
+  async #beginNoiseHandshake(state: RouteState, frame: Uint8Array): Promise<void> {
+    const preamble = decodeGatewayNoisePreamble(frame);
+    if (!preamble) throw new Error("noise_preamble_invalid");
+    const authorized = this.#runtime.authorizeNoiseConnection(preamble);
+    if (!authorized) throw new Error("noise_identity_rejected");
+    const generation = state.generation;
+    state.candidate = preamble;
+    state.candidateDeviceId = preamble.binding.deviceId;
+    const gatewayPrivateKey = this.#gatewayPrivateKey();
+    let handshake: GatewayNoiseHandshake;
+    try {
+      handshake = await this.#runtime.noiseTransport.startResponder({
+        binding: preamble.binding,
+        gatewayX25519PrivateKey: gatewayPrivateKey,
+      });
+    } finally {
+      gatewayPrivateKey.fill(0);
+    }
+    if (!this.#stillCurrent(state, generation)) {
+      await handshake.abort().catch(() => {});
+      return;
+    }
+    const current = this.#currentCandidateAuthorization(state);
+    if (!current) {
+      await handshake.abort().catch(() => {});
+      throw new Error("noise_identity_revoked");
+    }
+    state.handshake = handshake;
+    state.expectedDeviceKey = current.expectedDeviceX25519PublicKey;
+    state.auth = current.auth;
+    state.stage = "await-initiator";
+  }
+
+  async #sendProtocol(state: RouteState, message: ProtocolMessage): Promise<void> {
+    if (!state.session || state.stage !== "session") {
+      throw new Error("noise_session_missing");
+    }
+    if (!this.#currentSessionAuthorization(state)) {
+      throw new Error("noise_identity_revoked");
+    }
+    const generation = state.generation;
+    const json = stringifyJson(JSON.parse(JSON.stringify(message)) as JsonValue);
+    const frame = encodeLengthPrefixedMessage(new TextEncoder().encode(json));
+    const sealed = await state.session.seal(frame);
+    if (!this.#stillCurrent(state, generation) || !this.#currentSessionAuthorization(state)) {
+      throw new Error("noise_identity_revoked");
+    }
+    await this.#sendRaw(state, sealed);
+  }
+
+  async #sendRaw(state: RouteState, frame: Uint8Array): Promise<void> {
+    state.sendChain = state.sendChain.then(() => state.socket.send(frame));
+    await state.sendChain;
+  }
+
+  async #resetSession(state: RouteState): Promise<void> {
+    state.generation += 1;
+    state.candidate = null;
+    state.candidateDeviceId = null;
+    state.auth = null;
+    const connection = state.connection;
+    state.connection = null;
+    if (connection) {
+      await connection.close("gateway_session_reset").catch(() => {});
+    }
+    const session = state.session;
+    state.session = null;
+    if (session) await session.close().catch(() => {});
+    const handshake = state.handshake;
+    state.handshake = null;
+    if (handshake) await handshake.abort().catch(() => {});
+    state.expectedDeviceKey = null;
+    state.stage = "await-preamble";
+  }
+
+  #stillCurrent(state: RouteState, generation: number): boolean {
+    return !state.closed && state.generation === generation && state.candidate !== null;
+  }
+
+  #activeHandshake(
+    state: RouteState,
+    generation: number,
+    handshake: GatewayNoiseHandshake,
+  ): boolean {
+    return this.#stillCurrent(state, generation) && state.handshake === handshake;
+  }
+
+  #currentCandidateAuthorization(state: RouteState) {
+    return state.candidate ? this.#runtime.authorizeNoiseConnection(state.candidate) : null;
+  }
+
+  #currentSessionAuthorization(state: RouteState) {
+    const current = this.#currentCandidateAuthorization(state);
+    if (!current || !sameAuthContext(state.auth, current.auth)) return null;
+    return current;
+  }
+
+  async #disconnectRoute(
+    state: RouteState,
+    code: number,
+    reason: string,
+    reconnect: boolean,
+  ): Promise<void> {
+    if (state.closed) return;
+    state.closed = true;
+    this.#routes.delete(state.routeId);
+    state.generation += 1;
+    state.candidate = null;
+    state.candidateDeviceId = null;
+    state.auth = null;
+    await state.socket.close(code, reason).catch(() => {});
+    if (reconnect) this.#scheduleRetry(state.routeId);
+    void this.#resetSession(state).catch(() => {});
+  }
+
+  #scheduleRetry(routeId: string): void {
+    const desired = this.#desired.get(routeId);
+    if (this.#closed || !desired || desired.timer !== null || this.#routes.has(routeId)) {
+      return;
+    }
+    desired.attempts = Math.min(desired.attempts + 1, 30);
+    const exponent = Math.min(desired.attempts - 1, 10);
+    const delayMs = Math.min(
+      this.#retryPolicy.maxDelayMs,
+      this.#retryPolicy.initialDelayMs * 2 ** exponent,
+    );
+    desired.timer = this.#timer.schedule(() => {
+      desired.timer = null;
+      if (this.#closed || this.#desired.get(routeId) !== desired) return;
+      void this.ensureRoute(routeId).catch(() => {});
+    }, delayMs);
+  }
+
+  #gatewayPrivateKey(): Uint8Array {
+    return this.#runtime.gatewayRelayPrivateKey();
+  }
+}
+
+function sameAuthContext(
+  left: MobileAuthContext | null,
+  right: MobileAuthContext,
+): boolean {
+  if (
+    !left ||
+    left.userId !== right.userId ||
+    left.deviceId !== right.deviceId ||
+    left.grantRevision !== right.grantRevision ||
+    left.grants.length !== right.grants.length
+  ) {
+    return false;
+  }
+  const leftGrants = [...left.grants].sort();
+  const rightGrants = [...right.grants].sort();
+  return leftGrants.every((grant, index) => grant === rightGrants[index]);
+}
