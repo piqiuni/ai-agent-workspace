@@ -18,12 +18,14 @@ test("Gemini Generate Content keeps its key in a header and maps visual, thought
   let capturedUrl = "";
   let capturedHeaders: Headers | null = null;
   let capturedBody: Record<string, unknown> | null = null;
+  let capturedLease: unknown = null;
   const adapter = new NativeProtocolModelAdapter({
     resolver: resolverFor(lease),
-    fetch: async (input, init) => {
+    transport: async ({ url: input, init, lease: leased }) => {
       capturedUrl = String(input);
       capturedHeaders = new Headers(init?.headers);
       capturedBody = JSON.parse(String(init?.body));
+      capturedLease = leased;
       return sseResponse([
         sse(null, {
           responseId: "gem-01",
@@ -113,6 +115,7 @@ test("Gemini Generate Content keeps its key in a header and maps visual, thought
     capturedUrl,
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
   );
+  assert.equal(capturedLease, lease);
   assert.equal(capturedHeaders?.get("x-goog-api-key"), "gemini-secret");
   assert.equal(capturedHeaders?.get("authorization"), null);
   assert.equal(capturedUrl.includes("gemini-secret"), false);
@@ -192,7 +195,7 @@ test("Gemini discovery reports only explicitly advertised streaming support and 
         "secret",
       ).lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       jsonResponse({
         models: [
           { name: "models/gemini-stream", supportedGenerationMethods: ["generateContent", "streamGenerateContent"] },
@@ -220,7 +223,7 @@ test("Gemini discovery reports only explicitly advertised streaming support and 
         "secret",
       ).lease,
     ),
-    fetch: async () => {
+    transport: async () => {
       calls += 1;
       return sseResponse([]);
     },

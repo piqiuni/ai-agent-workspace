@@ -17,12 +17,14 @@ test("OpenAI Responses maps structured input, streamed text, tool deltas and usa
   let capturedUrl = "";
   let capturedHeaders: Headers | null = null;
   let capturedBody: Record<string, unknown> | null = null;
+  let capturedLease: unknown = null;
   const adapter = new NativeProtocolModelAdapter({
     resolver: resolverFor(lease),
-    fetch: async (input, init) => {
+    transport: async ({ url: input, init, lease: leased }) => {
       capturedUrl = String(input);
       capturedHeaders = new Headers(init?.headers);
       capturedBody = JSON.parse(String(init?.body));
+      capturedLease = leased;
       return sseResponse([
         sse("response.created", { type: "response.created", response: { id: "resp_01" } }),
         sse("response.reasoning_summary_text.delta", {
@@ -120,6 +122,7 @@ test("OpenAI Responses maps structured input, streamed text, tool deltas and usa
   }
 
   assert.equal(capturedUrl, "https://api.openai.com/v1/responses");
+  assert.equal(capturedLease, lease);
   assert.equal(capturedHeaders?.get("authorization"), "Bearer responses-secret");
   assert.equal(capturedBody?.stream, true);
   assert.equal(capturedBody?.max_output_tokens, 300);
@@ -532,7 +535,7 @@ test("OpenAI Responses discovery never invents tool or vision capabilities", asy
     resolver: resolverFor(
       nativeLease("openai-responses", "https://api.openai.com/v1", "secret").lease,
     ),
-    fetch: async () =>
+    transport: async () =>
       new Response(JSON.stringify({ data: [{ id: "resp-model" }] }), {
         status: 200,
         headers: { "content-type": "application/json" },
