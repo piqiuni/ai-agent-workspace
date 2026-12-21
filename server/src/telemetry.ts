@@ -1,5 +1,6 @@
 import os from "node:os";
 import { statfsSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import type { HostConfig, HostRow } from "./db.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 import { agentExecForConfig } from "./agents.js";
@@ -22,6 +23,7 @@ import {
   type HostNetworkTelemetry,
   type HostSwapTelemetry,
 } from "./telemetryNet.js";
+import { HostProbeTimeoutError, runHostProbeTask } from "./hostProbeScheduler.js";
 
 export type {
   HostGpuTelemetry,
@@ -32,6 +34,7 @@ export type {
 };
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
+export type TelemetryRefreshState = "fresh" | "refreshing" | "timeout" | "error" | "skipped";
 
 /**
  * Agent telemetry uses the connector's local command path. A non-local SSH
@@ -75,6 +78,9 @@ export interface HostTelemetry {
   network?: HostNetworkTelemetry | null;
   swap?: HostSwapTelemetry | null;
   uptimeSec?: number | null;
+  lastAttemptAt?: number | null;
+  durationMs?: number | null;
+  refreshState?: TelemetryRefreshState;
   error: string | null;
 }
 
@@ -85,6 +91,7 @@ export interface HostTelemetry {
 export type HostTelemetrySampler = (
   config: HostConfig,
   now: number,
+  signal?: AbortSignal,
 ) => HostTelemetry | Promise<HostTelemetry>;
 
 interface CachedTelemetry {
@@ -96,12 +103,16 @@ interface CachedTelemetry {
 const CACHE_TTL_MS = 15_000;
 const MIN_TELEMETRY_TTL_MS = 5_000;
 const MAX_TELEMETRY_TTL_MS = 120_000;
+const DEFAULT_TELEMETRY_TIMEOUT_MS = 8_000;
 const cache = new Map<string, CachedTelemetry>();
 
 export interface TelemetrySampleOptions {
   fresh?: boolean;
   ttlMs?: number;
   staleWhileRevalidate?: boolean;
+  waitMs?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export function normalizeTelemetryTtlMs(raw?: number): number {
@@ -464,12 +475,14 @@ async function remoteTelemetry(
   config: HostConfig,
   now: number,
   netCacheKey?: string,
+  signal?: AbortSignal,
 ): Promise<HostTelemetry> {
   const result = await runRemoteAsync(
     config,
     ["sh", "-c", REMOTE_TELEMETRY_SCRIPT],
     20_000,
     5,
+    signal,
   );
   if (!result.ok) throw new Error(classifyRemoteFailure(result));
   return parseRemoteTelemetry(result.stdout, now, netCacheKey);
@@ -527,6 +540,55 @@ export function peekHostTelemetry(userId: string, hostId: string): HostTelemetry
 
 const inFlight = new Map<string, Promise<HostTelemetry>>();
 
+function waitWithin(
+  task: Promise<HostTelemetry>,
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<HostTelemetry | null> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (value: HostTelemetry | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(signal?.reason ?? Object.assign(new Error("telemetry request cancelled"), { name: "AbortError" }));
+    };
+    const timer = setTimeout(() => finish(null), Math.max(0, waitMs));
+    timer.unref?.();
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (value) => finish(value),
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function pendingTelemetry(now: number): HostTelemetry {
+  return {
+    ...empty("stale", "telemetry refresh is still running"),
+    lastAttemptAt: now,
+    durationMs: null,
+    refreshState: "refreshing",
+  };
+}
+
 async function sampleUncached(
   key: string,
   host: HostRow,
@@ -542,28 +604,64 @@ async function sampleUncached(
     return unsupported;
   }
 
+  const startedAt = performance.now();
   try {
-    const rawValue = sampler
-      ? await sampler(host.config, now)
-      : host.config.kind === "local"
-        ? localTelemetry(now)
-        : host.config.kind === "ssh"
-          ? await remoteTelemetry(host.config, now, key)
-          : await agentTelemetry(host.config, now, key);
+    const rawValue = await runHostProbeTask(
+      "telemetry",
+      (signal) =>
+        sampler
+          ? sampler(host.config, now, signal)
+          : host.config.kind === "local"
+            ? localTelemetry(now)
+            : host.config.kind === "ssh"
+              ? remoteTelemetry(host.config, now, key, signal)
+              : agentTelemetry(host.config, now, key),
+      {
+        timeoutMs: options?.timeoutMs ?? DEFAULT_TELEMETRY_TIMEOUT_MS,
+        signal: options?.signal,
+      },
+    );
     const value =
       options?.ttlMs !== undefined && rawValue.status === "fresh"
         ? { ...rawValue, expiresAt: (rawValue.sampledAt ?? now) + ttlMs }
         : rawValue;
     cache.set(key, {
-      value,
+      value: {
+        ...value,
+        lastAttemptAt: now,
+        durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+        refreshState: value.status === "unsupported" ? "skipped" : "fresh",
+      },
       expiresAt: value.expiresAt ?? now + ttlMs,
       kind: host.config.kind,
     });
-    return value;
+    return cache.get(key)!.value;
   } catch (error) {
+    if (
+      options?.signal?.aborted ||
+      (error instanceof Error && error.name === "AbortError")
+    ) {
+      throw error;
+    }
+    const timedOut =
+      error instanceof HostProbeTimeoutError ||
+      /timed out/i.test(error instanceof Error ? error.message : "");
     const failed: HostTelemetry = previous?.sampledAt
-      ? { ...previous, status: "stale", expiresAt: now, error: (error as Error).message }
-      : empty("offline", (error as Error).message);
+      ? {
+          ...previous,
+          status: "stale",
+          expiresAt: now,
+          lastAttemptAt: now,
+          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          refreshState: timedOut ? "timeout" : "error",
+          error: timedOut ? "telemetry probe timed out" : (error as Error).message,
+        }
+      : {
+          ...empty("offline", timedOut ? "telemetry probe timed out" : (error as Error).message),
+          lastAttemptAt: now,
+          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          refreshState: timedOut ? "timeout" : "error",
+        };
     cache.set(key, { value: failed, expiresAt: now + ttlMs, kind: host.config.kind });
     return failed;
   }
@@ -578,6 +676,11 @@ export async function sampleHostTelemetry(
 ): Promise<HostTelemetry> {
   const key = hostTelemetryCacheKey(userId, host.id);
   const cached = cache.get(key);
+  if (options?.signal?.aborted) {
+    const error = new Error("telemetry request cancelled");
+    error.name = "AbortError";
+    throw error;
+  }
   if (!options?.fresh && cached && cached.expiresAt > now) {
     if (host.config.kind === "local" && !sampler) {
       const latestGpu = peekLocalGpuSnapshot();
@@ -619,11 +722,38 @@ export async function sampleHostTelemetry(
   // Concurrent readers of the same Host share one probe instead of each
   // launching its own SSH session.
   const pending = inFlight.get(key);
-  if (pending) return pending;
+  if (pending) {
+    if (options?.waitMs !== undefined) {
+      return (await waitWithin(pending, options.waitMs, options.signal)) ?? cached?.value ?? pendingTelemetry(now);
+    }
+    return options?.signal
+      ? new Promise<HostTelemetry>((resolve, reject) => {
+          const onAbort = () => reject(options.signal?.reason ?? new Error("telemetry request cancelled"));
+          if (options.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          options.signal?.addEventListener("abort", onAbort, { once: true });
+          pending.then(
+            (value) => {
+              options.signal?.removeEventListener("abort", onAbort);
+              resolve(value);
+            },
+            (error) => {
+              options.signal?.removeEventListener("abort", onAbort);
+              reject(error);
+            },
+          );
+        })
+      : pending;
+  }
 
   const task = sampleUncached(key, host, now, cached?.value ?? null, sampler, options).finally(() => {
     if (inFlight.get(key) === task) inFlight.delete(key);
   });
   inFlight.set(key, task);
+  if (options?.waitMs !== undefined) {
+    return (await waitWithin(task, options.waitMs, options.signal)) ?? cached?.value ?? pendingTelemetry(now);
+  }
   return task;
 }

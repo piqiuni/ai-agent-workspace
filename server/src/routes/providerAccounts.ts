@@ -12,6 +12,7 @@ import {
   addCodexApiKeyAccount,
   deleteCodexAccount,
   listCodexAccounts,
+  listCodexAccountsAsync,
   renameCodexAccount,
   snapshotCurrentCodexAccount,
   switchCodexAccount,
@@ -24,6 +25,7 @@ import {
   type AutoSwitchOptions,
 } from "../accounts/autoSwitchDaemon.js";
 import { ProviderAccountError, type ProviderAccountsSnapshot } from "../accounts/types.js";
+import { responseAbortSignal } from "../httpAbort.js";
 
 export interface ProviderAccountsRouterDeps {
   agyOptions?: AgyAccountsOptions;
@@ -66,9 +68,16 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     next();
   });
 
-  router.get("/", (_req: Request, res: Response) => {
+  router.get("/", async (_req: Request, res: Response) => {
     try {
-      res.json(buildSnapshot(deps));
+      res.json({
+        agy: listAgyAccounts(deps.agyOptions),
+        codex: await listCodexAccountsAsync({
+          ...deps.codexOptions,
+          signal: responseAbortSignal(res),
+        }),
+        autoSwitch: getAutoSwitchView(autoOpts),
+      });
     } catch (error) {
       sendError(res, error);
     }

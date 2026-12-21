@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { env } from "../env.js";
 import { sniffCodexRolloutRateLimits } from "../usage/subscriptionQuota.js";
+import { sniffCodexRolloutDetailsAsync } from "../usage/codexRolloutSniff.js";
 import { atomicWritePrivateFile } from "./agyAccounts.js";
 import {
   ProviderAccountError,
@@ -16,6 +17,9 @@ export interface CodexAccountsOptions {
   vaultDir?: string;
   dataDir?: string;
   now?: number;
+  signal?: AbortSignal;
+  /** Internal option used by the async list path to avoid a second sync scan. */
+  skipRateLimitSniff?: boolean;
 }
 
 interface CodexVaultIndexEntry {
@@ -213,7 +217,7 @@ export function listCodexAccounts(opts: CodexAccountsOptions = {}): CodexAccount
     if (!win || win.usedPercent === null || !Number.isFinite(win.usedPercent)) return null;
     return Math.max(0, Math.min(100, Math.round((100 - win.usedPercent) * 10) / 10));
   };
-  const rateLimitMeta = currentPresent
+  const rateLimitMeta = currentPresent && !opts.skipRateLimitSniff
     ? sniffCodexRolloutRateLimits({ codexHome: paths.codexHome, now: opts.now })
     : null;
   const activeLimits =
@@ -247,6 +251,40 @@ export function listCodexAccounts(opts: CodexAccountsOptions = {}): CodexAccount
   });
 
   return { currentPresent, activeAccountId: activeId, accounts };
+}
+
+export async function listCodexAccountsAsync(
+  opts: CodexAccountsOptions = {},
+): Promise<CodexAccountsOverview> {
+  const base = listCodexAccounts({ ...opts, skipRateLimitSniff: true });
+  if (!base.currentPresent) return base;
+  const paths = resolveCodexPaths(opts);
+  const details = await sniffCodexRolloutDetailsAsync({
+    codexHome: paths.codexHome,
+    now: opts.now,
+    signal: opts.signal,
+  });
+  const rateLimitMeta = details.snapshot;
+  const remaining = (usedPercent: number | null | undefined): number | null =>
+    typeof usedPercent === "number" && Number.isFinite(usedPercent)
+      ? Math.max(0, Math.min(100, Math.round((100 - usedPercent) * 10) / 10))
+      : null;
+  const activeLimits =
+    rateLimitMeta && (rateLimitMeta.primary || rateLimitMeta.secondary)
+      ? {
+          primaryRemainingPercent: remaining(rateLimitMeta.primary?.usedPercent),
+          primaryResetsAt: rateLimitMeta.primary?.resetsAt ?? null,
+          secondaryRemainingPercent: remaining(rateLimitMeta.secondary?.usedPercent),
+          secondaryResetsAt: rateLimitMeta.secondary?.resetsAt ?? null,
+          sampledAt: rateLimitMeta.sampledAt,
+        }
+      : null;
+  return {
+    ...base,
+    accounts: base.accounts.map((account) =>
+      account.isActive ? { ...account, rateLimits: activeLimits } : account,
+    ),
+  };
 }
 
 export function snapshotCurrentCodexAccount(

@@ -395,9 +395,23 @@ type HostTelemetry = {
   memory: { usedBytes: number; totalBytes: number; percent: number } | null;
   disk: { mount: string; usedBytes: number; totalBytes: number; percent: number } | null;
   gpu: null; // reserved for vendor-specific adapters
+  lastAttemptAt?: number | null;
+  durationMs?: number | null;
+  refreshState?: 'fresh' | 'refreshing' | 'timeout' | 'error' | 'skipped';
   error: string | null;
 };
 ```
+
+Read-only Host collection uses three independent Gateway-wide lanes: telemetry,
+Provider CLI probes and usage/quota work, each with at most two active tasks by
+default. A response disconnect aborts the request's task; shared callers retain
+their own result, and cancellation is propagated into remote child processes and
+local scan workers. Expired telemetry can return its timestamped cache while one
+background refresh runs; a timed-out refresh preserves the last successful
+sample and records `refreshState: 'timeout'`. Recommendation sampling waits at
+most 250ms before returning the cached/pending state. Local Codex, Claude and AGY
+usage scans run off the Gateway event loop; their timeouts produce honest
+warnings rather than blocking unrelated Hosts.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024
@@ -491,8 +505,8 @@ routes a task, migrates a session, changes a Host, or opens a Provider. The
 client remains responsible for the explicit Host choice.
 
 Only enabled `local`, `ssh`, and `agent` Hosts are candidates. Their existing
-telemetry is sampled through the normal 15-second cache and 20-second command
-bound; a Host whose last sample is outside `expiresAt` is stale even if its
+telemetry is sampled through the normal 15-second cache and bounded 8-second
+collection; a Host whose last sample is outside `expiresAt` is stale even if its
 status field still says `fresh`. Agent Hosts use the outbound connector, so a
 non-Linux or unavailable Agent sample is excluded as `unsupported`/`offline`.
 Disabled, WS, stale, offline and error Hosts are returned under `excluded` with

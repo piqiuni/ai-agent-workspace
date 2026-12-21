@@ -1,0 +1,234 @@
+export type HostProbeLane = "telemetry" | "provider-cli" | "usage-quota";
+
+export const HOST_PROBE_LIMITS: Record<HostProbeLane, number> = {
+  telemetry: 2,
+  "provider-cli": 2,
+  "usage-quota": 2,
+};
+
+export class HostProbeTimeoutError extends Error {
+  readonly code = "host_probe_timeout";
+  readonly lane: HostProbeLane;
+  readonly timeoutMs: number;
+
+  constructor(lane: HostProbeLane, timeoutMs: number) {
+    super(`${lane} exceeded its ${timeoutMs}ms time budget`);
+    this.name = "HostProbeTimeoutError";
+    this.lane = lane;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+function cancellationError(lane: HostProbeLane): Error {
+  const error = new Error(`${lane} cancelled`);
+  error.name = "AbortError";
+  return error;
+}
+
+interface Waiter {
+  resolve: () => void;
+  reject: (error: Error) => void;
+  cleanup: () => void;
+}
+
+interface LaneState {
+  active: number;
+  peak: number;
+  queue: Waiter[];
+}
+
+const lanes: Record<HostProbeLane, LaneState> = {
+  telemetry: { active: 0, peak: 0, queue: [] },
+  "provider-cli": { active: 0, peak: 0, queue: [] },
+  "usage-quota": { active: 0, peak: 0, queue: [] },
+};
+
+function drainLane(lane: HostProbeLane): void {
+  const state = lanes[lane];
+  while (state.active < HOST_PROBE_LIMITS[lane] && state.queue.length > 0) {
+    const waiter = state.queue.shift()!;
+    waiter.cleanup();
+    state.active += 1;
+    state.peak = Math.max(state.peak, state.active);
+    waiter.resolve();
+  }
+}
+
+function acquireLane(lane: HostProbeLane, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? cancellationError(lane));
+  const state = lanes[lane];
+  if (state.active < HOST_PROBE_LIMITS[lane] && state.queue.length === 0) {
+    state.active += 1;
+    state.peak = Math.max(state.peak, state.active);
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      const index = state.queue.findIndex((item) => item.resolve === waiter.resolve);
+      if (index >= 0) state.queue.splice(index, 1);
+      waiter.cleanup();
+      reject(signal.reason ?? cancellationError(lane));
+    };
+    const waiter: Waiter = {
+      resolve,
+      reject,
+      cleanup: () => signal.removeEventListener("abort", onAbort),
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    state.queue.push(waiter);
+  });
+}
+
+function releaseLane(lane: HostProbeLane): void {
+  const state = lanes[lane];
+  state.active = Math.max(0, state.active - 1);
+  drainLane(lane);
+}
+
+export interface HostProbeTaskOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export function waitForSharedTask<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return task;
+  if (signal.aborted) {
+    const error = new Error("shared probe request cancelled");
+    error.name = "AbortError";
+    return Promise.reject(error);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      const error = new Error("shared probe request cancelled");
+      error.name = "AbortError";
+      reject(error);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Runs one read-only Host probe in a bounded lane. Caller cancellation and the
+ * overall deadline are forwarded to the work; a timed-out task retains its slot
+ * until it actually settles so an uncooperative subprocess cannot escape the
+ * global concurrency bound.
+ */
+export async function runHostProbeTask<T>(
+  lane: HostProbeLane,
+  task: (signal: AbortSignal) => Promise<T> | T,
+  options: HostProbeTaskOptions,
+): Promise<T> {
+  const timeoutMs = Math.max(1, Math.round(options.timeoutMs));
+  const controller = new AbortController();
+  let timeoutError: HostProbeTimeoutError | null = null;
+  const timer = setTimeout(() => {
+    timeoutError = new HostProbeTimeoutError(lane, timeoutMs);
+    controller.abort(timeoutError);
+  }, timeoutMs);
+  timer.unref?.();
+
+  const onCallerAbort = () => controller.abort(options.signal?.reason ?? cancellationError(lane));
+  if (options.signal?.aborted) onCallerAbort();
+  else options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  try {
+    await acquireLane(lane, controller.signal);
+  } catch (error) {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
+    throw timeoutError ?? error;
+  }
+  if (controller.signal.aborted) {
+    releaseLane(lane);
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
+    throw timeoutError ?? controller.signal.reason;
+  }
+
+  let taskPromise: Promise<T>;
+  try {
+    taskPromise = Promise.resolve(task(controller.signal));
+  } catch (error) {
+    taskPromise = Promise.reject(error);
+  }
+  void taskPromise.then(
+    () => undefined,
+    () => undefined,
+  );
+  let settled = false;
+  const release = () => {
+    if (settled) return;
+    settled = true;
+    releaseLane(lane);
+  };
+
+  try {
+    const value = await new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(timeoutError ?? controller.signal.reason ?? cancellationError(lane));
+      if (controller.signal.aborted) {
+        onAbort();
+        return;
+      }
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      taskPromise.then(
+        (result) => {
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve(result);
+        },
+        (error) => {
+          controller.signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+    release();
+    return value;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      void taskPromise.then(release, release);
+    } else {
+      release();
+    }
+    throw timeoutError ?? error;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+export function hostProbeSchedulerSnapshotForTests(): Record<
+  HostProbeLane,
+  { active: number; queued: number; peak: number }
+> {
+  return {
+    telemetry: {
+      active: lanes.telemetry.active,
+      queued: lanes.telemetry.queue.length,
+      peak: lanes.telemetry.peak,
+    },
+    "provider-cli": {
+      active: lanes["provider-cli"].active,
+      queued: lanes["provider-cli"].queue.length,
+      peak: lanes["provider-cli"].peak,
+    },
+    "usage-quota": {
+      active: lanes["usage-quota"].active,
+      queued: lanes["usage-quota"].queue.length,
+      peak: lanes["usage-quota"].peak,
+    },
+  };
+}
+
+export function resetHostProbeSchedulerPeaksForTests(): void {
+  for (const state of Object.values(lanes)) state.peak = state.active;
+}

@@ -42,6 +42,7 @@ import {
 import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { MAX_OBSERVED_REPLAY_EVENTS, runRemoteAsync } from "../rpc/host-connection.js";
 import { enabledHostProviders } from "../hostProviderEnablement.js";
+import { responseAbortSignal } from "../httpAbort.js";
 
 export const hostsRouter = express.Router();
 
@@ -370,14 +371,10 @@ hostsRouter.get("/events", requireUser, (req: Request, res: Response) => {
   res.json({ events, generatedAt: Date.now() });
 });
 
-/**
- * Read-only scheduling advice. It samples enabled local/SSH/Agent Hosts through
- * the existing 15s telemetry cache and never routes work, migrates tasks, or
- * opens a provider session. Disabled, WS, stale, offline and error Hosts are
- * reported under `excluded` instead of being treated as healthy.
- */
+/** Read-only scheduling advice from timestamped telemetry; never migrates or executes work. */
 hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
+  const signal = responseAbortSignal(res);
   const hosts = listHosts(user.id);
   const eligible = hosts.filter(
     (host) =>
@@ -387,7 +384,14 @@ hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Respon
         host.config.kind === "agent"),
   );
   const samples = await Promise.all(
-    eligible.map(async (host) => [host.id, await sampleHostTelemetry(user.id, host)] as const),
+    eligible.map(async (host) => [
+      host.id,
+      await sampleHostTelemetry(user.id, host, Date.now(), undefined, {
+        staleWhileRevalidate: true,
+        waitMs: 250,
+        signal,
+      }),
+    ] as const),
   );
   const telemetryByHostId = new Map(samples);
   const candidates = hosts.map((host) => {
@@ -580,6 +584,7 @@ hostsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
 
 hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
+  const signal = responseAbortSignal(res);
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
@@ -601,6 +606,8 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
       telemetry: await sampleHostTelemetry(user.id, host, Date.now(), undefined, {
         fresh, ttlMs,
         staleWhileRevalidate: !fresh && (req.query.swr === "1" || req.query.swr === "true"),
+        waitMs: fresh ? undefined : 250,
+        signal,
       }),
     });
   } catch (error) {
@@ -608,12 +615,7 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
   }
 });
 
-/**
- * Read-only configuration inventory. The default request is fully passive: it
- * classifies stored fields, reports the cached Provider probe summary, and does
- * not stat paths, open sockets, or spawn SSH. `validate=1` explicitly asks for a
- * bounded metadata-only path check; nothing is written to the Host or database.
- */
+/** Passive inventory; `validate=1` performs only a bounded metadata path check. */
 hostsRouter.get("/:id/config/inventory", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
@@ -634,6 +636,7 @@ hostsRouter.get("/:id/config/inventory", requireUser, async (req: Request, res: 
 
 hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
+  const signal = responseAbortSignal(res);
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
@@ -658,6 +661,7 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       startedAt: started,
       connectionStatus: connection.state.status,
       lastErrorAt: connection.state.lastErrorAt,
+      signal,
     });
     if (withoutCodex) {
       res.json(withoutCodex);
@@ -706,7 +710,7 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       if (knownReachable) {
         sshReachable = true;
         if (cachedCodex?.availability === "missing") {
-          const refreshed = await probeProvider(user.id, host, "codex", { force: true }).catch(
+          const refreshed = await probeProvider(user.id, host, "codex", { force: true, signal }).catch(
             () => null,
           );
           if (!refreshed || refreshed.availability === "missing") {
@@ -714,10 +718,10 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
           }
         }
       } else {
-        const sshCheck = await runRemoteAsync(host.config, ["true"], 4_000, 4).catch(() => null);
+        const sshCheck = await runRemoteAsync(host.config, ["true"], 4_000, 4, signal).catch(() => null);
         if (sshCheck?.ok) {
           sshReachable = true;
-          const refreshed = await probeProvider(user.id, host, "codex", { force: true }).catch(
+          const refreshed = await probeProvider(user.id, host, "codex", { force: true, signal }).catch(
             () => null,
           );
           if (!refreshed || refreshed.availability === "missing") {
@@ -738,18 +742,10 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
   }
 });
 
-/**
- * Explicit, bounded, read-only `<cli> --version` probe for one Provider on one
- * local or SSH Host. Nothing is written on the target. GET descriptor routes
- * stay passive and only surface the cached result.
- *
- * `force` defaults to true so existing explicit probes keep refreshing. An
- * automatic readiness check may send `{ "force": false }` to reuse the one
- * minute cache instead of launching another SSH CLI probe on every dialog
- * open; an empty cache still probes once.
- */
+/** Explicit bounded CLI probe; `force:false` may reuse cache but a cold cache still probes. */
 hostsRouter.post("/:id/providers/:provider/probe", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
+  const signal = responseAbortSignal(res);
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found", code: "not_found" });
@@ -789,7 +785,7 @@ hostsRouter.post("/:id/providers/:provider/probe", requireUser, async (req: Requ
   try {
     res.json({
       hostId: host.id,
-      ...await probeProvider(user.id, host, provider, { force }),
+      ...await probeProvider(user.id, host, provider, { force, signal }),
     });
   } catch (error) {
     res.status(502).json({
