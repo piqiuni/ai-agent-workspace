@@ -101,6 +101,7 @@ const cache = new Map<string, CachedTelemetry>();
 export interface TelemetrySampleOptions {
   fresh?: boolean;
   ttlMs?: number;
+  staleWhileRevalidate?: boolean;
 }
 
 export function normalizeTelemetryTtlMs(raw?: number): number {
@@ -592,6 +593,25 @@ export async function sampleHostTelemetry(
         cache.set(key, { ...cached, value: updated });
         return updated;
       }
+    }
+    return cached.value;
+  }
+
+  if (!options?.fresh && cached && options?.staleWhileRevalidate) {
+    const pending = inFlight.get(key);
+    if (!pending) {
+      const refresh = sampleUncached(
+        key,
+        host,
+        now,
+        cached.value,
+        sampler,
+        options,
+      ).finally(() => {
+        if (inFlight.get(key) === refresh) inFlight.delete(key);
+      });
+      inFlight.set(key, refresh);
+      void refresh.catch(() => undefined);
     }
     return cached.value;
   }

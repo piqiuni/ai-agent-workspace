@@ -1,50 +1,162 @@
 import * as React from 'react';
 import {
+  AlertTriangle,
+  CircleCheck,
+  CircleSlash,
+  Clock,
   Pencil,
   Power,
   RefreshCw,
   Sparkles,
   Terminal,
+  X,
 } from 'lucide-react';
 import type {
   Host,
   HostProviderAuthGroup,
+  HostProviderAuthProvider,
   HostTelemetry,
   ProbeResult,
+  ProviderId,
 } from '../../lib/api';
 import {
   effectiveHostStatus,
   effectiveTelemetryStatus,
-  formatLinkBandwidth,
-  formatNetworkRate,
-  formatTelemetryCpuSummary,
-  formatTelemetryGpuCards,
-  formatTelemetryGpuSummary,
-  formatUptimeDuration,
   hostStatusLabel,
   hostTrouble,
+  probeSummary,
   telemetryStatusLabel,
 } from '../../lib/environmentsSummary';
 import {
   TELEMETRY_DEFAULT_METRICS,
   type TelemetryVisibleMetrics,
 } from '../../lib/telemetryPrefs';
-import { formatBytes, formatRelative } from '../../lib/format';
+import { formatRelative } from '../../lib/format';
 import { detectHostAssistIssue, dispatchLaunchAssistSession } from '../../lib/agentAssistPrompts';
 import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
+import type { HostJobState } from '../../lib/hostStatusJobs';
 import { IconButton, Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import { HostCardMetrics } from './HostCardMetrics';
 
-function clampPercent(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(100, Math.max(0, Math.round(value)));
+function useElapsedSeconds(startedAt: number | null | undefined): number | null {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (!startedAt) return undefined;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  if (!startedAt) return null;
+  return Math.max(0, Math.floor((now - startedAt) / 1_000));
 }
 
-function meterToneClass(percent: number): string {
-  if (percent >= 88) return 'nodes-metric__fill nodes-metric__fill--danger';
-  if (percent >= 72) return 'nodes-metric__fill nodes-metric__fill--warn';
-  return 'nodes-metric__fill';
+function providerChipTone(row: HostProviderAuthProvider): string {
+  const badge = providerAuthBadge(row);
+  if (badge.tone === 'ok') return ' canvas-chip--ok';
+  if (badge.tone === 'error') return ' canvas-chip--danger';
+  if (badge.tone === 'warn') return ' canvas-chip--warn';
+  return '';
+}
+
+interface CliProviderRowProps {
+  host: Host;
+  row: HostProviderAuthProvider;
+  job?: HostJobState;
+  legacyBusy: boolean;
+  onRetry?: (host: Host, provider: ProviderId) => void;
+  onSkip?: (host: Host, provider: ProviderId) => void;
+}
+
+function CliProviderRow({
+  host,
+  row,
+  job,
+  legacyBusy,
+  onRetry,
+  onSkip,
+}: CliProviderRowProps) {
+  const { t } = useT();
+  const busy = job?.phase === 'loading' || legacyBusy;
+  const startedAt = job?.phase === 'loading' ? job.startedAt : null;
+  const elapsedSeconds = useElapsedSeconds(startedAt);
+  const elapsed = t('shell.nodes.hosts.elapsed', { seconds: elapsedSeconds ?? 0 });
+  const badge = providerAuthBadge(row);
+  const providerLabel = PROVIDER_AUTH_LABELS[row.provider];
+  const phase = job?.phase ?? (busy ? 'loading' : 'idle');
+  const failed = phase === 'timeout' || phase === 'error' || phase === 'skipped';
+  const lastSuccessAt = job?.lastSuccessAt ?? row.cachedAt;
+  let meta = row.cachedAt
+    ? t('shell.nodes.hosts.cliUpdated', { time: formatRelative(row.cachedAt) })
+    : t('settings.providerAuth.notChecked');
+  if (phase === 'loading') {
+    meta = t('shell.nodes.hosts.cliProbeChecking', { provider: providerLabel, elapsed });
+  } else if (phase === 'timeout') {
+    meta = job?.error || t('shell.nodes.hosts.cliProbeTimedOut', { provider: providerLabel });
+  } else if (phase === 'error') {
+    meta = job?.error || t('shell.nodes.hosts.cliProbeFailed', { provider: providerLabel });
+  } else if (phase === 'skipped') {
+    meta = t('shell.nodes.hosts.cliProbeSkipped', { provider: providerLabel });
+  }
+  if ((phase === 'loading' || failed) && lastSuccessAt) {
+    meta += ` · ${t('shell.nodes.hosts.lastSuccess', { time: formatRelative(lastSuccessAt) })}`;
+  }
+  const title = `${meta} · ${t(badge.detailKey)}`;
+  return (
+    <div
+      className={`nodes-cli-row nodes-cli-row--${phase}`}
+      data-nodes-cli-row={`${host.id}:${row.provider}`}
+      data-cli-phase={phase}
+    >
+      <div className="nodes-cli-row__body">
+        <div className="nodes-cli-row__main">
+          <span className="nodes-cli-row__provider">{providerLabel}</span>
+          <span
+            className={`canvas-chip nodes-clean-cli-pill${providerChipTone(row)}`}
+            data-nodes-cli={row.availability === 'available' ? `${host.id}:${row.provider}` : undefined}
+          >
+            {t(badge.labelKey)}
+          </span>
+          {row.version ? <span className="nodes-cli-row__version">{row.version}</span> : null}
+        </div>
+        <div className="nodes-cli-row__meta" title={title}>
+          {busy ? <Spinner size={10} /> : null}
+          {failed && !busy ? <AlertTriangle size={11} aria-hidden="true" /> : null}
+          <span>{meta}</span>
+        </div>
+      </div>
+      <div className="nodes-cli-row__actions">
+        {busy && onSkip ? (
+          <IconButton
+            icon={X}
+            label={t('shell.nodes.hosts.skipProvider', { provider: providerLabel })}
+            title={t('shell.nodes.hosts.skipProvider', { provider: providerLabel })}
+            data-cli-skip={`${host.id}:${row.provider}`}
+            onClick={() => onSkip(host, row.provider)}
+          />
+        ) : null}
+        {!busy && failed && onRetry ? (
+          <IconButton
+            icon={RefreshCw}
+            label={t('shell.nodes.hosts.retryProvider', { provider: providerLabel })}
+            title={t('shell.nodes.hosts.retryProvider', { provider: providerLabel })}
+            data-cli-retry={`${host.id}:${row.provider}`}
+            onClick={() => onRetry(host, row.provider)}
+          />
+        ) : null}
+        {!busy && failed && onSkip ? (
+          <IconButton
+            icon={X}
+            label={t('shell.nodes.hosts.skipProvider', { provider: providerLabel })}
+            title={t('shell.nodes.hosts.skipProvider', { provider: providerLabel })}
+            data-cli-skip={`${host.id}:${row.provider}`}
+            onClick={() => onSkip(host, row.provider)}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export interface HostResourceCardProps {
@@ -52,19 +164,32 @@ export interface HostResourceCardProps {
   sample: HostTelemetry | null;
   probe: ProbeResult | null;
   cliGroup: HostProviderAuthGroup | null;
-  sampling: boolean;
+  sampling?: boolean;
   telemetryGraceMs: number;
   paused: boolean;
   metrics?: TelemetryVisibleMetrics;
-  probeBusy: boolean;
-  cliBusy: boolean;
-  anyCliBusy: boolean;
+  probeBusy?: boolean;
+  cliBusy?: boolean;
+  anyCliBusy?: boolean;
   toggleBusy: boolean;
+  telemetryState?: HostJobState;
+  probeState?: HostJobState;
+  cliState?: HostJobState;
+  cliProviderStates?: Partial<Record<ProviderId, HostJobState>>;
+  cliFeedback?: string | null;
+  toggleError?: string | null;
   onProbe: (host: Host) => void;
+  onRetryProbe?: (host: Host) => void;
+  onSkipProbe?: (host: Host) => void;
   onRefreshCli: (host: Host) => void;
+  onRetryCliProvider?: (host: Host, provider: ProviderId) => void;
+  onSkipCliProvider?: (host: Host, provider: ProviderId) => void;
+  onRetryCliLoad?: () => void;
   onToggleHost: (host: Host) => void;
   onEditHost: (host: Host) => void;
   onOpenHostTerminal?: (host: Host) => void;
+  onRetryTelemetry?: (host: Host) => void;
+  onSkipTelemetry?: (host: Host) => void;
 }
 
 export function HostResourceCard({
@@ -72,19 +197,31 @@ export function HostResourceCard({
   sample,
   probe,
   cliGroup,
-  sampling,
+  sampling = false,
   telemetryGraceMs,
   paused,
   metrics = TELEMETRY_DEFAULT_METRICS,
-  probeBusy,
-  cliBusy,
-  anyCliBusy,
+  probeBusy = false,
+  cliBusy = false,
   toggleBusy,
+  telemetryState,
+  probeState,
+  cliState,
+  cliProviderStates,
+  cliFeedback,
+  toggleError,
   onProbe,
+  onRetryProbe,
+  onSkipProbe,
   onRefreshCli,
+  onRetryCliProvider,
+  onSkipCliProvider,
+  onRetryCliLoad,
   onToggleHost,
   onEditHost,
   onOpenHostTerminal,
+  onRetryTelemetry,
+  onSkipTelemetry,
 }: HostResourceCardProps) {
   const { t } = useT();
   const enabled = host.enabled !== false;
@@ -92,41 +229,19 @@ export function HostResourceCard({
   const telemetryStatus = effectiveTelemetryStatus(sample, Date.now(), telemetryGraceMs);
   const trouble = hostTrouble(host, t, sample);
   const assistIssue = detectHostAssistIssue({ host, hostStatus, probe, cliGroup });
+  const telemetryPhase = telemetryState?.phase ?? (sampling ? 'loading' : sample ? 'success' : 'idle');
+  const probePhase = probeState?.phase ?? (probeBusy ? 'loading' : probe ? 'success' : 'idle');
+  const probeInfo = probeSummary(probe, t);
+  const telemetryStartedAt = telemetryPhase === 'loading' ? telemetryState?.startedAt : null;
+  const probeStartedAt = probePhase === 'loading' ? probeState?.startedAt : null;
+  const telemetryElapsedSeconds = useElapsedSeconds(telemetryStartedAt);
+  const probeElapsedSeconds = useElapsedSeconds(probeStartedAt);
+  const telemetryElapsed = t('shell.nodes.hosts.elapsed', { seconds: telemetryElapsedSeconds ?? 0 });
+  const probeElapsed = t('shell.nodes.hosts.elapsed', { seconds: probeElapsedSeconds ?? 0 });
+  const telemetryLastSuccess = telemetryState?.lastSuccessAt ?? sample?.sampledAt ?? null;
+  const probeLastSuccess = probeState?.lastSuccessAt ?? null;
 
-  const cpuSummary = formatTelemetryCpuSummary(sample, t);
-  const cpuPercent = cpuSummary?.percent ?? null;
-  const cpuDetail = cpuSummary?.detail ?? t('shell.nodes.hosts.noMetric');
-  const gpuSummary = formatTelemetryGpuSummary(sample, t);
-  const gpuCards = metrics.gpuPerCard
-    ? formatTelemetryGpuCards(sample, t, { includeThermals: metrics.gpuTempPower })
-    : [];
-  const gpuNone = gpuSummary.state === 'none';
-  const memPercent = sample?.memory ? clampPercent(sample.memory.percent) : null;
-  const diskPercent = sample?.disk ? clampPercent(sample.disk.percent) : null;
-  const showNetwork = metrics.networkTraffic || metrics.networkBandwidth;
-  const net = sample?.network ?? null;
-  const bandwidthLabel = metrics.networkBandwidth
-    ? formatLinkBandwidth(net?.linkSpeedMbps)
-    : null;
-  const netValueLabel = metrics.networkTraffic
-    ? net && (net.rxBytesPerSec !== null || net.txBytesPerSec !== null)
-      ? t('shell.nodes.hosts.netRxTx', {
-          rx: formatNetworkRate(net.rxBytesPerSec),
-          tx: formatNetworkRate(net.txBytesPerSec),
-        })
-      : t('shell.nodes.hosts.noMetric')
-    : bandwidthLabel ?? t('shell.nodes.hosts.noMetric');
-  const netDetailParts = [
-    net?.interfaceName ?? null,
-    metrics.networkTraffic ? bandwidthLabel : null,
-  ].filter(Boolean);
-  const netDetailLabel = netDetailParts.length > 0
-    ? netDetailParts.join(' · ')
-    : t('shell.nodes.hosts.noMetric');
-  const netValueLines = netValueLabel.split(' · ').filter(Boolean);
-  const swapPercent = sample?.swap ? clampPercent(sample.swap.percent) : null;
-
-  const freshnessLabel = paused
+  let freshnessLabel = paused
     ? t('shell.nodes.telemetry.paused')
     : telemetryStatus
       ? sample?.sampledAt
@@ -138,8 +253,7 @@ export function HostResourceCard({
       : sampling
         ? t('shell.nodes.hosts.telemetrySampling')
         : t('shell.nodes.hosts.telemetryNotSampled');
-
-  const freshnessTone = paused
+  let telemetryTone = paused
     ? ''
     : telemetryStatus === 'fresh'
       ? ' canvas-chip--ok'
@@ -148,6 +262,87 @@ export function HostResourceCard({
         : telemetryStatus
           ? ' canvas-chip--warn'
           : '';
+  if (!paused) {
+    if (telemetryPhase === 'loading') {
+      freshnessLabel = t('shell.nodes.hosts.telemetryLoading', { elapsed: telemetryElapsed });
+      telemetryTone = ' canvas-chip--warn';
+    } else if (telemetryPhase === 'timeout') {
+      freshnessLabel = telemetryState?.error || t('shell.nodes.hosts.telemetryTimedOut');
+      telemetryTone = ' canvas-chip--danger';
+    } else if (telemetryPhase === 'error') {
+      freshnessLabel =
+        telemetryState?.error || telemetryStatusLabel(telemetryStatus ?? 'error', t);
+      telemetryTone = ' canvas-chip--danger';
+    } else if (telemetryPhase === 'skipped') {
+      freshnessLabel = t('shell.nodes.hosts.telemetrySkipped');
+      telemetryTone = '';
+    }
+  }
+
+  const telemetryLastSuccessLabel =
+    telemetryLastSuccess && telemetryPhase !== 'success'
+      ? t('shell.nodes.hosts.lastSuccess', { time: formatRelative(telemetryLastSuccess) })
+      : null;
+  const telemetryFailure =
+    telemetryPhase === 'timeout' ||
+    telemetryPhase === 'error' ||
+    telemetryPhase === 'skipped' ||
+    telemetryPhase === 'idle';
+  const telemetryBusy = telemetryPhase === 'loading';
+  const probeLastSuccessLabel =
+    probeLastSuccess && probePhase !== 'success'
+      ? t('shell.nodes.hosts.lastSuccess', { time: formatRelative(probeLastSuccess) })
+      : null;
+  const probeFailure =
+    probePhase === 'timeout' || probePhase === 'error' || probePhase === 'skipped';
+
+  let probeText = t('shell.nodes.hosts.probeNotRun');
+  let probeTextTitle = probeText;
+  let probeTone = 'muted';
+  if (probePhase === 'loading') {
+    probeText = t('shell.nodes.hosts.probingDetail', { elapsed: probeElapsed });
+    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
+    probeTone = 'warn';
+  } else if (probePhase === 'timeout') {
+    probeText = probeState?.error || t('shell.nodes.hosts.probeTimedOut');
+    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
+    probeTone = 'danger';
+  } else if (probePhase === 'error') {
+    probeText = probeState?.error || t('shell.nodes.hosts.probeFailed');
+    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
+    probeTone = 'danger';
+  } else if (probePhase === 'skipped') {
+    probeText = t('shell.nodes.hosts.probeSkipped');
+    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
+    probeTone = 'muted';
+  } else if (toggleError) {
+    probeText = toggleError;
+    probeTextTitle = toggleError;
+    probeTone = 'danger';
+  } else if (probeInfo) {
+    probeText = [probeInfo.label, probeInfo.detail].filter(Boolean).join(' · ');
+    probeTextTitle = probeText;
+    probeTone = probeInfo.tone === 'ok' ? 'ok' : probeInfo.tone === 'warn' ? 'warn' : 'danger';
+  }
+
+  const cliMatrixPhase =
+    cliState?.phase === 'idle' && !cliGroup
+      ? 'loading'
+      : cliState?.phase ?? (cliGroup ? 'success' : 'loading');
+  const cliProviders = cliGroup?.providers ?? [];
+  const unavailableProviders = cliProviders.filter((row) => row.availability !== 'available');
+  const unavailableLabel =
+    unavailableProviders.length > 0
+      ? t('settings.providerAuth.unavailableSummary', {
+          providers: unavailableProviders
+            .map((row) => PROVIDER_AUTH_LABELS[row.provider])
+            .join(' · '),
+        })
+      : null;
+  const cliHeaderNote = cliFeedback || unavailableLabel;
+  const anyProviderBusy =
+    cliBusy ||
+    cliProviders.some((row) => cliProviderStates?.[row.provider]?.phase === 'loading');
 
   return (
     <article
@@ -159,10 +354,12 @@ export function HostResourceCard({
       <header className="nodes-host-card__header">
         <div className="nodes-host-card__head">
           <StatusDot status={hostStatus} label="" ariaLabel={hostStatusLabel(hostStatus, t)} />
-          <span className="nodes-host-card__name" data-nodes-host-name={host.id} title={host.name}>
-            {host.name}
-          </span>
-          <span className="canvas-chip nodes-host-card__kind">{host.kind}</span>
+          <div className="nodes-host-card__identity">
+            <span className="nodes-host-card__name" data-nodes-host-name={host.id} title={host.name}>
+              {host.name}
+            </span>
+            <span className="canvas-chip nodes-host-card__kind">{host.kind}</span>
+          </div>
         </div>
 
         <div className="nodes-host-card__status-row">
@@ -193,15 +390,15 @@ export function HostResourceCard({
             ) : null}
             <IconButton
               icon={RefreshCw}
-              label={probeBusy ? t('shell.nodes.hosts.probing') : t('shell.nodes.hosts.probe')}
-              disabled={!enabled || probeBusy}
+              label={probePhase === 'loading' ? t('shell.nodes.hosts.probing') : t('shell.nodes.hosts.probe')}
+              title={probePhase === 'loading' ? t('shell.nodes.hosts.probing') : t('shell.nodes.hosts.probe')}
+              disabled={!enabled || probePhase === 'loading'}
+              data-node-probe={host.id}
               onClick={() => onProbe(host)}
             />
             <IconButton
               icon={Power}
-              label={
-                enabled ? t('common.action.disableHost') : t('common.action.enableHost')
-              }
+              label={enabled ? t('common.action.disableHost') : t('common.action.enableHost')}
               disabled={toggleBusy}
               onClick={() => onToggleHost(host)}
             />
@@ -214,258 +411,221 @@ export function HostResourceCard({
         </div>
       </header>
 
-      <div className="nodes-metrics-grid nodes-clean-metrics">
-        {metrics.cpu ? (
-          <div className="nodes-metric nodes-clean-metric" data-metric-tile="cpu">
-            <div className="nodes-metric__head">
-              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricCpu')}</span>
-              <span className="nodes-metric__value">
-                {cpuPercent === null ? t('shell.nodes.hosts.noMetric') : `${cpuPercent}%`}
-              </span>
-            </div>
-            <div className="nodes-metric__bar">
-              {cpuPercent !== null ? (
-                <div className={meterToneClass(cpuPercent)} style={{ width: `${cpuPercent}%` }} />
-              ) : null}
-            </div>
-            <span className="nodes-metric__detail nodes-metric__detail--wrap" title={cpuDetail}>
-              {cpuDetail}
-            </span>
-          </div>
+      <div
+        className={`nodes-host-probe-line nodes-host-probe-line--${probeTone}`}
+        data-nodes-probe-state={host.id}
+        data-probe-phase={probePhase}
+        role={probePhase === 'loading' ? 'status' : undefined}
+      >
+        <span className="nodes-host-job-icon" aria-hidden="true">
+          {probePhase === 'loading' ? (
+            <Spinner size={11} />
+          ) : probeTone === 'ok' ? (
+            <CircleCheck size={13} />
+          ) : probeTone === 'danger' ? (
+            <AlertTriangle size={13} />
+          ) : probeTone === 'warn' ? (
+            <Clock size={13} />
+          ) : (
+            <CircleSlash size={13} />
+          )}
+        </span>
+        <span className="nodes-host-probe-line__text" title={probeTextTitle}>
+          {probeText}
+        </span>
+        {probeLastSuccessLabel ? (
+          <span className="nodes-host-job__meta" title={probeLastSuccessLabel}>
+            {probeLastSuccessLabel}
+          </span>
         ) : null}
-
-        {metrics.gpuPerCard && gpuCards.length > 0 ? (
-          gpuCards.map((card) => (
-            <div
-              key={card.key}
-              className="nodes-metric nodes-clean-metric nodes-clean-metric--gpu-card"
-              data-metric-tile={card.key}
-            >
-              <div className="nodes-metric__head">
-                <span className="nodes-metric__label">{card.title}</span>
-                <span className="nodes-metric__value">{card.valueLabel}</span>
-              </div>
-              <div className="nodes-metric__bar">
-                {card.barPercent !== null ? (
-                  <div
-                    className={meterToneClass(card.barPercent)}
-                    style={{ width: `${card.barPercent}%` }}
-                  />
-                ) : null}
-              </div>
-              <span className="nodes-metric__detail nodes-metric__detail--wrap" title={card.detailLabel}>
-                {card.detailLabel}
-              </span>
-              {card.thermalsLabel ? (
-                <span className="nodes-clean-gpu-thermals" title={card.thermalsLabel}>{card.thermalsLabel}</span>
-              ) : null}
-            </div>
-          ))
-        ) : (
-          <div className="nodes-metric nodes-clean-metric" data-metric-tile="gpu">
-            <div className="nodes-metric__head">
-              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricGpu')}</span>
-              <span className={`nodes-metric__value${gpuNone ? ' nodes-metric__value--muted' : ''}`}>
-                {gpuSummary.valueLabel}
-              </span>
-            </div>
-            <div className="nodes-metric__bar">
-              {gpuSummary.barPercent !== null ? (
-                <div
-                  className={meterToneClass(gpuSummary.barPercent)}
-                  style={{ width: `${gpuSummary.barPercent}%` }}
-                />
-              ) : null}
-            </div>
-            <span
-              className="nodes-metric__detail nodes-metric__detail--wrap"
-              title={gpuSummary.detailLabel}
-            >
-              {gpuSummary.detailLabel}
-            </span>
-          </div>
-        )}
-
-        {metrics.memory ? (
-          <div className="nodes-metric nodes-clean-metric" data-metric-tile="memory">
-            <div className="nodes-metric__head">
-              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricMemory')}</span>
-              <span className="nodes-metric__value">
-                {memPercent === null ? t('shell.nodes.hosts.noMetric') : `${memPercent}%`}
-              </span>
-            </div>
-            <div className="nodes-metric__bar">
-              {memPercent !== null ? (
-                <div className={meterToneClass(memPercent)} style={{ width: `${memPercent}%` }} />
-              ) : null}
-            </div>
-            <span className="nodes-metric__detail">
-              {sample?.memory
-                ? `${formatBytes(sample.memory.usedBytes)} / ${formatBytes(sample.memory.totalBytes)}`
-                : t('shell.nodes.hosts.noMetric')}
-            </span>
-          </div>
-        ) : null}
-
-        {metrics.disk ? (
-          <div className="nodes-metric nodes-clean-metric" data-metric-tile="disk">
-            <div className="nodes-metric__head">
-              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricDisk')}</span>
-              <span className="nodes-metric__value">
-                {diskPercent === null ? t('shell.nodes.hosts.noMetric') : `${diskPercent}%`}
-              </span>
-            </div>
-            <div className="nodes-metric__bar">
-              {diskPercent !== null ? (
-                <div className={meterToneClass(diskPercent)} style={{ width: `${diskPercent}%` }} />
-              ) : null}
-            </div>
-            <span className="nodes-metric__detail">
-              {sample?.disk
-                ? `${formatBytes(sample.disk.usedBytes)} / ${formatBytes(sample.disk.totalBytes)}`
-                : t('shell.nodes.hosts.noMetric')}
-            </span>
-          </div>
-        ) : null}
-
-        {showNetwork ? (
-          <div
-            className="nodes-metric nodes-clean-metric nodes-clean-metric--network"
-            data-metric-tile="network"
-          >
-            <div className="nodes-metric__head">
-              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricNetwork')}</span>
-            </div>
-            <div className="nodes-clean-net-lines" title={netValueLabel}>
-              {netValueLines.map((line, index) => (
-                <span className="nodes-clean-net-value" key={`${line}-${index}`}>
-                  {line}
-                </span>
-              ))}
-            </div>
-            <span className="nodes-metric__detail nodes-metric__detail--wrap" title={netDetailLabel}>
-              {netDetailLabel}
-            </span>
-          </div>
-        ) : null}
-
-        {metrics.swapUptime ? (
-          <div className="nodes-metric nodes-clean-metric" data-metric-tile="swap-uptime">
-            <div className="nodes-metric__head">
-              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricSwap')}</span>
-              <span className="nodes-metric__value">
-                {swapPercent === null ? t('shell.nodes.hosts.noMetric') : `${swapPercent}%`}
-              </span>
-            </div>
-            <div className="nodes-metric__bar">
-              {swapPercent !== null ? (
-                <div className={meterToneClass(swapPercent)} style={{ width: `${swapPercent}%` }} />
-              ) : null}
-            </div>
-            <span className="nodes-metric__detail">
-              {sample?.uptimeSec != null
-                ? t('shell.nodes.hosts.uptimeLabel', { value: formatUptimeDuration(sample.uptimeSec, t) })
-                : sample?.swap
-                  ? `${formatBytes(sample.swap.usedBytes)} / ${formatBytes(sample.swap.totalBytes)}`
-                  : t('shell.nodes.hosts.noMetric')}
-            </span>
-          </div>
-        ) : null}
+        <div className="nodes-host-job-actions">
+          {probePhase === 'loading' && onSkipProbe ? (
+            <IconButton
+              icon={X}
+              label={t('shell.nodes.hosts.skipProbe')}
+              title={t('shell.nodes.hosts.skipProbe')}
+              data-node-skip-probe={host.id}
+              onClick={() => onSkipProbe(host)}
+            />
+          ) : null}
+          {probePhase !== 'loading' && probeFailure && onRetryProbe ? (
+            <IconButton
+              icon={RefreshCw}
+              label={t('shell.nodes.hosts.retryProbe')}
+              title={t('shell.nodes.hosts.retryProbe')}
+              data-node-retry-probe={host.id}
+              onClick={() => onRetryProbe(host)}
+            />
+          ) : null}
+          {probePhase !== 'loading' && probeFailure && onSkipProbe ? (
+            <IconButton
+              icon={X}
+              label={t('shell.nodes.hosts.skipProbe')}
+              title={t('shell.nodes.hosts.skipProbe')}
+              data-node-skip-probe={host.id}
+              onClick={() => onSkipProbe(host)}
+            />
+          ) : null}
+        </div>
       </div>
 
-      <footer className="nodes-clean-foot">
-        <div className="nodes-clean-telemetry-footer" data-nodes-telemetry-footer={host.id}>
-          {sample?.sampledAt ? (
-            <time
-              className={`canvas-chip nodes-clean-freshness${freshnessTone}`}
-              dateTime={new Date(sample.sampledAt).toISOString()}
-            >
-              {freshnessLabel}
-            </time>
-          ) : (
-            <span className={`canvas-chip nodes-clean-freshness${freshnessTone}`}>
-              {freshnessLabel}
-            </span>
-          )}
-        </div>
-        <div className="nodes-clean-clis">
-          {cliGroup ? (
-            <>
-            {cliGroup.providers
-              .filter((row) => row.availability === 'available')
-              .map((row) => {
-              const badge = providerAuthBadge(row);
-              const chipTone =
-                badge.tone === 'ok'
-                  ? ' canvas-chip--ok'
-                  : badge.tone === 'error'
-                    ? ' canvas-chip--danger'
-                    : badge.tone === 'warn'
-                      ? ' canvas-chip--warn'
-                      : '';
-              return (
-                <span
-                  key={`${host.id}:${row.provider}`}
-                  className={`canvas-chip nodes-clean-cli-pill${chipTone}`}
-                  data-nodes-cli={`${host.id}:${row.provider}`}
-                  title={
-                    row.cachedAt
-                      ? `${t(badge.detailKey)} (${t('settings.providerAuth.checkedAt', { value: formatRelative(row.cachedAt) })})`
-                      : t(badge.detailKey)
-                  }
-                >
-                  {PROVIDER_AUTH_LABELS[row.provider]}: {t(badge.labelKey)}
-                  {row.version ? ` ${row.version}` : ''}
-                </span>
-              );
-              })}
-            {cliGroup.providers.some((row) => row.availability !== 'available') ? (
-              <span
-                className="canvas-note nodes-clean-cli-unavailable"
-                data-nodes-cli-unavailable={host.id}
-                title={cliGroup.providers
-                  .filter((row) => row.availability !== 'available')
-                  .map((row) => {
-                    const badge = providerAuthBadge(row);
-                    return `${PROVIDER_AUTH_LABELS[row.provider]}: ${t(badge.labelKey)}`;
-                  })
-                  .join(' · ')}
-              >
-                {t('settings.providerAuth.unavailableSummary', {
-                  providers: cliGroup.providers
-                    .filter((row) => row.availability !== 'available')
-                    .map((row) => PROVIDER_AUTH_LABELS[row.provider])
-                    .join(' · '),
-                })}
+      <div className="nodes-host-card__metrics" aria-label={t('shell.nodes.hosts.resourceSection')}>
+        <HostCardMetrics sample={sample} metrics={metrics} />
+      </div>
+
+      <section
+        className={`nodes-host-telemetry nodes-host-telemetry--${telemetryPhase}`}
+        data-nodes-telemetry-footer={host.id}
+        data-nodes-telemetry-state={telemetryPhase}
+      >
+        <div className="nodes-host-section__head">
+          <span className="nodes-host-section__title">{t('shell.nodes.hosts.resourceSection')}</span>
+          <div className="nodes-host-telemetry__status">
+            {telemetryLastSuccessLabel ? (
+              <span className="nodes-host-job__meta" title={telemetryLastSuccessLabel}>
+                {telemetryLastSuccessLabel}
               </span>
             ) : null}
-            </>
-          ) : (
-            <span className="canvas-note">{t('shell.nodes.hosts.cliSection')}</span>
-          )}
+            {telemetryPhase === 'success' && sample?.sampledAt ? (
+              <time
+                className={`canvas-chip nodes-clean-freshness${telemetryTone}`}
+                dateTime={new Date(sample.sampledAt).toISOString()}
+              >
+                {freshnessLabel}
+              </time>
+            ) : (
+              <span
+                className={`canvas-chip nodes-clean-freshness${telemetryTone}`}
+                title={freshnessLabel}
+              >
+                {freshnessLabel}
+              </span>
+            )}
+          </div>
+          <div className="nodes-host-job-actions">
+            {telemetryBusy && onSkipTelemetry ? (
+              <IconButton
+                icon={X}
+                label={t('shell.nodes.hosts.skipTelemetry')}
+                title={t('shell.nodes.hosts.skipTelemetry')}
+                data-nodes-skip-telemetry={host.id}
+                onClick={() => onSkipTelemetry(host)}
+              />
+            ) : null}
+            {!telemetryBusy && telemetryFailure && onRetryTelemetry ? (
+              <IconButton
+                icon={RefreshCw}
+                label={t('shell.nodes.hosts.retryTelemetry')}
+                title={t('shell.nodes.hosts.retryTelemetry')}
+                data-nodes-retry-telemetry={host.id}
+                onClick={() => onRetryTelemetry(host)}
+              />
+            ) : null}
+            {!telemetryBusy &&
+            (telemetryPhase === 'timeout' ||
+              telemetryPhase === 'error' ||
+              telemetryPhase === 'skipped') &&
+            onSkipTelemetry ? (
+              <IconButton
+                icon={X}
+                label={t('shell.nodes.hosts.skipTelemetry')}
+                title={t('shell.nodes.hosts.skipTelemetry')}
+                data-nodes-skip-telemetry={host.id}
+                onClick={() => onSkipTelemetry(host)}
+              />
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      <section className="nodes-host-clis" data-nodes-cli-section={host.id}>
+        <div className="nodes-host-section__head">
+          <span className="nodes-host-section__title">{t('shell.nodes.hosts.cliSection')}</span>
+          <span
+            className="nodes-host-clis__note canvas-note"
+            title={cliHeaderNote ?? undefined}
+            data-nodes-cli-unavailable={unavailableProviders.length > 0 ? host.id : undefined}
+          >
+            {cliHeaderNote}
+          </span>
+          {enabled && cliGroup ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={anyProviderBusy}
+              data-nodes-refresh-cli={host.id}
+              onClick={() => onRefreshCli(host)}
+            >
+              {anyProviderBusy ? <Spinner size={11} /> : <RefreshCw size={11} aria-hidden="true" />}
+              <span>
+                {anyProviderBusy
+                  ? t('shell.nodes.hosts.refreshingCli')
+                  : t('shell.nodes.hosts.refreshCli')}
+              </span>
+            </button>
+          ) : null}
         </div>
 
+        <div className="nodes-cli-list" data-nodes-cli-state={cliMatrixPhase}>
+          {cliProviders.length > 0 ? (
+            cliProviders.map((row) => (
+              <CliProviderRow
+                key={`${host.id}:${row.provider}`}
+                host={host}
+                row={row}
+                job={cliProviderStates?.[row.provider]}
+                legacyBusy={cliBusy}
+                onRetry={onRetryCliProvider}
+                onSkip={onSkipCliProvider}
+              />
+            ))
+          ) : cliMatrixPhase === 'loading' ? (
+            <div className="nodes-cli-row nodes-cli-row--loading">
+              <div className="nodes-cli-row__body">
+                <div className="nodes-cli-row__meta">
+                  <Spinner size={11} />
+                  <span>{t('shell.nodes.hosts.cliLoading')}</span>
+                </div>
+              </div>
+            </div>
+          ) : cliMatrixPhase === 'error' ? (
+            <div className="nodes-cli-row nodes-cli-row--error">
+              <div className="nodes-cli-row__body">
+                <div className="nodes-cli-row__meta" title={cliState?.error ?? undefined}>
+                  <AlertTriangle size={12} aria-hidden="true" />
+                  <span>{cliState?.error || t('shell.nodes.hosts.cliLoadError')}</span>
+                </div>
+              </div>
+              {onRetryCliLoad ? (
+                <div className="nodes-cli-row__actions">
+                  <IconButton
+                    icon={RefreshCw}
+                    label={t('shell.nodes.hosts.retry')}
+                    title={t('shell.nodes.hosts.retry')}
+                    onClick={onRetryCliLoad}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="nodes-cli-row nodes-cli-row--empty">
+              <div className="nodes-cli-row__body">
+                <div className="nodes-cli-row__meta">
+                  <CircleSlash size={12} aria-hidden="true" />
+                  <span>{t('shell.nodes.hosts.cliNoProviders')}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <footer className="nodes-clean-foot">
         <div className="nodes-clean-foot__actions">
           {trouble ? (
             <span className="canvas-chip canvas-chip--warn nodes-clean-trouble" title={trouble.detail}>
               {trouble.label}
             </span>
-          ) : null}
-          {enabled && cliGroup ? (
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              disabled={anyCliBusy}
-              data-nodes-refresh-cli={host.id}
-              onClick={() => onRefreshCli(host)}
-            >
-              {cliBusy ? <Spinner size={11} /> : <RefreshCw size={11} aria-hidden="true" />}
-              <span>
-                {cliBusy
-                  ? t('shell.nodes.hosts.refreshingCli')
-                  : t('shell.nodes.hosts.refreshCli')}
-              </span>
-            </button>
           ) : null}
           {assistIssue ? (
             <button

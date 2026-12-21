@@ -30,6 +30,17 @@
 
 ## 最近进度
 
+- 2026-12-21 Issue #431 Host 状态卡片与内容/额度嗅探性能（Closes #431）：
+  - `HostResourceCard` / `NodesRemoteView` 拆分连接探测、资源遥测与逐 Provider CLI 状态，
+    固定指标栅格与卡片头部层级；每个任务独立显示检测内容、已耗时、上次成功时间与重试/跳过入口。
+  - 将 Codex rollout 内容/额度扫描拆为异步有界遍历与缓存快照，支持取消、超时和
+    stale-while-revalidate；遥测与 CLI 探测增加 SWR/总超时/AbortSignal，usage sync 按 Host 并行，
+    慢 Host 不再串行阻塞其他 Host 或页面首屏。
+  - 验证：`npm run typecheck`、`npm run check:lines`、`npm run check:i18n`、`npm run build`
+    通过；rebase 后完整回归 378 个测试文件、1958 项中 1957 项通过，唯一失败为已知
+    `pm-automation-http` 的 `ECONNRESET` 环境抖动，单独复跑通过（此前本分支完整回归
+    1955/1955 全绿）；新增大型 fake rollout 目录、缓存/超时与慢 Host/CLI 浏览器回归覆盖。
+
 - 2026-12-21 Issue #429 Windows NSIS 双语界面一致性（Refs #429）：
   - 显式发布 English + SimpChinese，关闭语言选择器并跟随 Windows 默认 UI 语言，
     未匹配时回退首项完整语言 English；模板仅在启用选择器时执行语言选择、保存和

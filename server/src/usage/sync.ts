@@ -23,7 +23,7 @@ import {
 } from "./store.js";
 import {
   agyGroupsToQuotaUpserts,
-  collectLocalSubscriptionQuotaUpserts,
+  collectLocalSubscriptionQuotaUpsertsAsync,
   probeAgyCliSubscriptionQuota,
   type AgyCliQuotaGroup,
 } from "./subscriptionQuota.js";
@@ -142,16 +142,21 @@ async function runUserUsageSync(
   let syncedHosts = 0;
   let skippedUnchanged = 0;
 
-  for (const host of targetHosts) {
+  const syncHost = async (host: HostRow) => {
+    const sessions: UsageLedgerUpsert[] = [];
+    const quotas: UsageQuotaUpsert[] = [];
+    const hostWarnings: UsageSyncWarning[] = [];
+    let hostSynced = 0;
+    let hostSkippedUnchanged = 0;
     const hostName = sanitizeUsageText(host.config.name, 80) || host.id;
     if (host.config.enabled === false) {
-      warnings.push({
+      hostWarnings.push({
         hostId: host.id,
         hostName,
         code: "host_disabled",
         message: "Host is disabled and was skipped during usage sync",
       });
-      continue;
+      return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
     }
 
     const acpUpserts = collectAcpUsageForHost(
@@ -159,7 +164,7 @@ async function runUserUsageSync(
       host,
       deps.listAcpSessions ? deps.listAcpSessions(userId, host.id) : undefined,
     );
-    allSessions.push(...acpUpserts);
+    sessions.push(...acpUpserts);
 
     if (host.config.kind === "local") {
       const emptyCursors: UsageCursorMap = {};
@@ -179,28 +184,40 @@ async function runUserUsageSync(
         const nativeCost = acpNativeById.get(item.sessionId);
         return nativeCost !== undefined ? { ...item, nativeCostUsd: nativeCost } : item;
       });
-      const sniffedQuotas = collectLocalSubscriptionQuotaUpserts(host, { now });
-      const agyGroups = deps.probeAgyQuota
-        ? await deps.probeAgyQuota(host, now)
-        : await probeAgyCliSubscriptionQuota({ hostConfig: host.config, now });
+      const [sniffedQuotas, agyGroups] = await Promise.all([
+        collectLocalSubscriptionQuotaUpsertsAsync(host, {
+          now,
+          allowStale: !forceLocalRescan,
+          bypassCache: forceLocalRescan,
+          waitMs: 1_000,
+        }),
+        deps.probeAgyQuota
+          ? deps.probeAgyQuota(host, now)
+          : probeAgyCliSubscriptionQuota({
+              hostConfig: host.config,
+              now,
+              staleWhileRevalidate: true,
+              waitMs: 1_000,
+            }),
+      ]);
       const agyCliQuotas = agyGroupsToQuotaUpserts(host.id, agyGroups);
       const filteredSniffed =
         agyCliQuotas.length > 0
           ? sniffedQuotas.filter((q) => q.provider !== "agy")
           : sniffedQuotas;
-      allSessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
-      allQuotas.push(
+      sessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
+      quotas.push(
         ...codexRes.quotas,
         ...claudeRes.quotas,
         ...agyRes.quotas,
         ...filteredSniffed,
         ...agyCliQuotas,
       );
-      skippedUnchanged +=
+      hostSkippedUnchanged +=
         codexRes.skippedUnchanged + claudeRes.skippedUnchanged + agyRes.skippedUnchanged;
-      warnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);
-      syncedHosts += 1;
-      continue;
+      hostWarnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);
+      hostSynced += 1;
+      return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
     }
 
     if (host.config.kind === "ssh") {
@@ -213,25 +230,35 @@ async function runUserUsageSync(
         remoteRunner,
         remoteTimeoutMs,
       );
-      allSessions.push(...remoteRes.sessions);
-      allQuotas.push(...remoteRes.quotas);
-      skippedUnchanged += remoteRes.skippedUnchanged;
-      warnings.push(...remoteRes.warnings);
+      sessions.push(...remoteRes.sessions);
+      quotas.push(...remoteRes.quotas);
+      hostSkippedUnchanged += remoteRes.skippedUnchanged;
+      hostWarnings.push(...remoteRes.warnings);
       const failedHard = remoteRes.warnings.some(
         (w) => w.code === "host_unreachable" || w.code === "timeout",
       );
-      if (!failedHard) syncedHosts += 1;
-      continue;
+      if (!failedHard) hostSynced += 1;
+      return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
     }
 
     // ws / agent hosts do not expose direct filesystem scans yet
-    warnings.push({
+    hostWarnings.push({
       hostId: host.id,
       hostName,
       code: "unsupported_host",
       message: "Direct session file usage scan is not supported for this host type",
     });
-    if (acpUpserts.length > 0) syncedHosts += 1;
+    if (acpUpserts.length > 0) hostSynced += 1;
+    return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
+  };
+
+  const hostParts = await Promise.all(targetHosts.map((host) => syncHost(host)));
+  for (const part of hostParts) {
+    allSessions.push(...part.sessions);
+    allQuotas.push(...part.quotas);
+    warnings.push(...part.warnings);
+    syncedHosts += part.syncedHosts;
+    skippedUnchanged += part.skippedUnchanged;
   }
 
   // Persist provider sessions first so delegation dedup sees freshly discovered IDs

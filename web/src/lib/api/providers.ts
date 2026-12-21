@@ -60,7 +60,7 @@ export const providersApi = {
   async probeProvider(
     hostId: string,
     provider: ProviderId,
-    options: { force?: boolean } = {},
+    options: { force?: boolean; signal?: AbortSignal } = {},
   ): Promise<ProviderProbe> {
     return request<ProviderProbe>(
       `/hosts/${encodeURIComponent(hostId)}/providers/${encodeURIComponent(provider)}/probe`,
@@ -68,6 +68,7 @@ export const providersApi = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ force: options.force ?? true }),
+        signal: options.signal,
       },
     );
   },
