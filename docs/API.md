@@ -395,9 +395,65 @@ type HostTelemetry = {
   memory: { usedBytes: number; totalBytes: number; percent: number } | null;
   disk: { mount: string; usedBytes: number; totalBytes: number; percent: number } | null;
   gpu: null; // reserved for vendor-specific adapters
+  lastAttemptAt?: number | null;
+  durationMs?: number | null;
+  refreshState?: 'fresh' | 'refreshing' | 'timeout' | 'error' | 'skipped';
   error: string | null;
 };
 ```
+
+Read-only Host collection uses three independent Gateway-wide lanes: telemetry,
+Provider CLI probes and usage/quota work, each with at most two active tasks by
+default. A response disconnect aborts the request's task; shared callers retain
+their own result, and cancellation is propagated into remote child processes and
+local scan workers. Expired telemetry can return its timestamped cache while one
+background refresh runs; a timed-out refresh preserves the last successful
+sample and records `refreshState: 'timeout'`. Recommendation sampling waits at
+most 250ms before returning the cached/pending state. Local Codex, Claude and AGY
+usage scans run off the Gateway event loop; their timeouts produce honest
+warnings rather than blocking unrelated Hosts. Provider-account mutation
+responses use the same bounded asynchronous rollout refresh as the account GET.
+Agent telemetry uses a 5-second inner command timeout inside the 8-second outer
+telemetry budget. Abort and timeout send an `execCancel` frame; the caller can
+settle immediately, while the telemetry lane remains occupied until the Agent
+returns an explicit `execCancelAck` with `terminated: true` or
+`terminated: false` plus a reason. Only `terminated: true` completes the
+cancellation. Failure, a missing acknowledgement after the bounded watchdog, or
+a lost connection quarantines the failed process-tree handle, closes that
+transport, rejects other pending work conservatively, and keeps the lane slot
+reserved. A fresh Agent `instanceId` may establish normal ownership, but it
+cannot clear capacity quarantine or release the reserved slot. Capacity returns
+only after confirmed termination or an explicit operator recovery that records
+the actor, reason and ownership/proof evidence. Every superseded or quarantined
+`instanceId` remains retired; old instances cannot reclaim ownership after a
+fresh instance connects.
+
+Agent HTTP `poll` and `events` requests must carry
+`x-sovrel-agent-instance`. WebSocket and HTTP transports are staged until an
+authenticated `hello` binds their `instanceId`. Staged transports cannot evict a
+healthy owner or consume its outbox; token-only and retired-instance polling are
+rejected. At most eight staged transports are retained per Agent, with a
+30-second inactivity TTL and oldest-transport eviction.
+`x-sovrel-agent-instance` is a wire upgrade: Agents must be upgraded to send the
+header on every poll, event-flush and disconnect request before Gateways begin
+requiring it. Older Gateways ignore the extra header, whereas an enforcing
+Gateway rejects headerless requests with `400 agent instance header is
+required`, so upgrading the Gateway first would disconnect older Agents.
+
+Ownership retirement, capacity quarantine, process handles, reserved holds and
+recovery audit are stored in SQLite. Gateway restart hydrates this state and
+rebuilds reserved lane capacity before accepting a new Agent transport; retired
+IDs and unknown process handles are not reclaimed. The owner-only recovery
+surface is `GET /api/agents/:id/capacity-quarantine` and
+`POST /api/agents/:id/capacity-recovery`. Recovery requires owner session
+authentication, `confirm: true`, a reason and ownership/proof evidence; Agent
+Bearer tokens are rejected, and every accepted recovery appends an immutable
+audit row before capacity is released.
+
+Capacity fences are journaled before their ownership, quarantine, hold and lane
+commit. If the atomic commit fails, all Host-probe lanes fail closed across
+retries and restarts until the complete fence commits; memory-only reservations
+and zero-row updates are never accepted.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024
@@ -491,8 +547,8 @@ routes a task, migrates a session, changes a Host, or opens a Provider. The
 client remains responsible for the explicit Host choice.
 
 Only enabled `local`, `ssh`, and `agent` Hosts are candidates. Their existing
-telemetry is sampled through the normal 15-second cache and 20-second command
-bound; a Host whose last sample is outside `expiresAt` is stale even if its
+telemetry is sampled through the normal 15-second cache and bounded 8-second
+collection; a Host whose last sample is outside `expiresAt` is stale even if its
 status field still says `fresh`. Agent Hosts use the outbound connector, so a
 non-Linux or unavailable Agent sample is excluded as `unsupported`/`offline`.
 Disabled, WS, stale, offline and error Hosts are returned under `excluded` with

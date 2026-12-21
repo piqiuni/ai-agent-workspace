@@ -15,6 +15,7 @@ import {
   agentSessionByToken,
   dropAgentSocket,
   handleAgentFrame,
+  isAgentSessionBound,
   pollAgentFrames,
   registerAgentSocket,
 } from "./agents.js";
@@ -201,7 +202,12 @@ function bearer(req: Request): string {
 // WebSockets under load; small authenticated POSTs are boringly reliable.
 app.post("/api/agent/poll", (req: Request, res: Response) => {
   const token = bearer(req);
-  const result = pollAgentFrames(token);
+  const instanceId = String(req.headers["x-sovrel-agent-instance"] ?? "").trim();
+  if (!instanceId) {
+    res.status(400).json({ error: "agent instance header is required" });
+    return;
+  }
+  const result = pollAgentFrames(token, instanceId);
   if (!result) {
     res.status(401).json({ error: "invalid agent token" });
     return;
@@ -215,7 +221,12 @@ app.post("/api/agent/poll", (req: Request, res: Response) => {
 
 app.post("/api/agent/events", (req: Request, res: Response) => {
   const token = bearer(req);
-  const session = agentSessionByToken(token);
+  const instanceId = String(req.headers["x-sovrel-agent-instance"] ?? "").trim();
+  if (!instanceId) {
+    res.status(400).json({ error: "agent instance header is required" });
+    return;
+  }
+  const session = agentSessionByToken(token, instanceId);
   if (!session) {
     res.status(401).json({ error: "invalid agent token" });
     return;
@@ -223,6 +234,18 @@ app.post("/api/agent/events", (req: Request, res: Response) => {
   const frames = Array.isArray(req.body?.frames) ? req.body.frames : [];
   for (const frame of frames) {
     if (frame && typeof frame === "object") handleAgentFrame(session, frame as Record<string, unknown>);
+  }
+  if (
+    frames.some(
+      (frame: unknown) =>
+        frame &&
+        typeof frame === "object" &&
+        (frame as Record<string, unknown>).t === "hello",
+    ) &&
+    !isAgentSessionBound(session)
+  ) {
+    res.status(409).json({ error: "agent instance was not accepted" });
+    return;
   }
   res.json({ ok: true });
 });

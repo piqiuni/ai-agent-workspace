@@ -64,6 +64,7 @@ export interface ProbeAgyCliOptions {
     args: string[],
     timeoutMs: number,
     env?: NodeJS.ProcessEnv,
+    signal?: AbortSignal,
   ) => Promise<string>;
 }
 interface AgyCliCacheEntry { at: number; stdout: string; }
@@ -281,6 +282,7 @@ function defaultAgyCliRunner(
   args: string[],
   timeoutMs: number,
   env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
@@ -296,8 +298,15 @@ function defaultAgyCliRunner(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       if (err) reject(err);
       else resolve(out);
+    };
+    const onAbort = () => {
+      try { child.kill(); } catch { /* ignore */ }
+      const err = new Error("agy usage cancelled");
+      err.name = "AbortError";
+      finish(err);
     };
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* ignore */ }
@@ -322,6 +331,8 @@ function defaultAgyCliRunner(
       }
       finish(null, Buffer.concat(chunks).toString("utf8"));
     });
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -380,7 +391,7 @@ export async function probeAgyCliSubscriptionQuota(
       ? { ...process.env, HOME: options.homeOverride, USERPROFILE: options.homeOverride }
       : process.env;
     const runner = options.runner ?? defaultAgyCliRunner;
-    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS, cliEnv)
+    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS, cliEnv, options.signal)
       .then((stdout) => {
         const trimmed = stdout.trim();
         const groups = trimmed ? parseAgyCliUsageJson(trimmed, Date.now()) : [];

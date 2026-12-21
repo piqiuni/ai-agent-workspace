@@ -21,6 +21,11 @@ import { quote, remoteCommand } from "./rpc/ssh.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
+import { HostProbeTimeoutError, runHostProbeTask } from "./hostProbeScheduler.js";
+import {
+  observeSharedAbortableTask,
+  type SharedAbortableTask,
+} from "./sharedAbortableTask.js";
 
 export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
@@ -32,10 +37,7 @@ const PROBE_CONNECT_TIMEOUT_SECONDS = 5;
 const REMOTE_LOGIN_SHELLS: readonly string[] = ["bash", "sh"];
 const REMOTE_LOGIN_SHELL_PATH_MARKER = "__SOVREL_PROVIDER_BINARY__=";
 
-/**
- * Test hook: replaces the bounded CLI runner. The product path uses
- * `runRemoteAsync` so local and SSH Hosts share one non-blocking probe.
- */
+/** Test hook; product probes use the shared non-blocking `runRemoteAsync` path. */
 export type ProviderProbeRunner = (
   config: HostConfig,
   command: string[],
@@ -75,7 +77,7 @@ type BoundProbeRunner = (
 ) => Promise<RemoteAsyncResult>;
 
 const cache = new Map<string, CachedProbe>();
-const inFlight = new Map<string, Promise<ProviderProbe>>();
+const inFlight = new Map<string, SharedAbortableTask<ProviderProbe>>();
 /**
  * Bumped whenever a Host's configuration changes. Cache and in-flight keys
  * carry the epoch so a probe started against an old binary or SSH target can
@@ -653,25 +655,6 @@ export function latestProviderProbe(
   return cached.value;
 }
 
-function waitForCaller<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return task;
-  if (signal.aborted) return Promise.reject(new Error("provider probe cancelled"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(new Error("provider probe cancelled"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    task.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
-}
-
 function startProbeTask(
   userId: string,
   host: HostRow,
@@ -680,47 +663,70 @@ function startProbeTask(
   runner: ProviderProbeRunner,
   envMap: NodeJS.ProcessEnv,
   overallTimeoutMs = PROBE_OVERALL_TIMEOUT_MS,
-): Promise<ProviderProbe> {
+): SharedAbortableTask<ProviderProbe> {
   const key = providerProbeCacheKey(userId, host.id, provider);
   const pending = inFlight.get(key);
   if (pending) return pending;
 
   const epoch = currentEpoch(userId, host.id);
   const controller = new AbortController();
-  const timeoutMs = Math.max(1, overallTimeoutMs);
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let sshCodex: CachedProbe["sshCodex"];
-  const work = probeUncached(
-    host.config, provider, now, runner, envMap,
-    (binary, configured) => { sshCodex = { binary, configured, target: host.config.sshTarget, port: host.config.sshPort }; },
-    controller.signal, Date.now() + timeoutMs,
-  );
-  const timedOut = new Promise<ProviderProbe>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve({
+  const work = runHostProbeTask(
+    "provider-cli",
+    (laneSignal) =>
+      probeUncached(
+        host.config,
+        provider,
+        now,
+        runner,
+        envMap,
+        (binary, configured) => {
+          sshCodex = {
+            binary,
+            configured,
+            target: host.config.sshTarget,
+            port: host.config.sshPort,
+          };
+        },
+        laneSignal,
+        Date.now() + Math.max(1, overallTimeoutMs),
+      ),
+    { timeoutMs: overallTimeoutMs, signal: controller.signal },
+  ).catch((error: unknown) => {
+    if (!(error instanceof HostProbeTimeoutError)) throw error;
+    return {
         provider, availability: "unknown", version: null, loginStatus: null,
         probedAt: now, expiresAt: now + PROBE_TIMEOUT_CACHE_MS,
         error: "provider probe timed out", errorKind: "timeout",
-      });
-    }, timeoutMs);
+      } satisfies ProviderProbe;
   });
-  const task = Promise.race([work, timedOut])
+  const task = work
     .then((value) => {
       // A configuration change during the probe makes this result stale; do not
       // overwrite the fresh cache entry a later request may already have filled.
       if (currentEpoch(userId, host.id) === epoch) {
-        cache.set(key, { value, expiresAt: value.expiresAt, epoch, sshCodex });
+        cache.set(key, {
+          value,
+          expiresAt: value.expiresAt,
+          epoch,
+          sshCodex: value.errorKind === "timeout" ? undefined : sshCodex,
+        });
         persistProbeSafely(userId, host.id, value);
       }
       return value;
     })
     .finally(() => {
-      if (timer) clearTimeout(timer);
-      if (inFlight.get(key) === task) inFlight.delete(key);
+      shared.settled = true;
+      if (inFlight.get(key) === shared) inFlight.delete(key);
     });
-  inFlight.set(key, task);
-  return task;
+  const shared: SharedAbortableTask<ProviderProbe> = {
+    promise: task,
+    controller,
+    consumers: 0,
+    settled: false,
+  };
+  inFlight.set(key, shared);
+  return shared;
 }
 
 /**
@@ -762,15 +768,22 @@ export async function probeProvider(
       if (cached.expiresAt > now) return cached.value;
       // Stale-while-revalidate: surface last persisted probe immediately and
       // refresh in the background without blocking the caller.
-      void startProbeTask(userId, host, provider, now, runner, envMap, overallTimeoutMs).catch(
-        () => undefined,
-      );
+      const shared = startProbeTask(userId, host, provider, now, runner, envMap, overallTimeoutMs);
+      void observeSharedAbortableTask(shared, "provider probe").catch(() => undefined);
       return cached.value;
     }
   }
 
-  const task = startProbeTask(userId, host, provider, now, runner, envMap, overallTimeoutMs);
-  return waitForCaller(task, options.signal);
+  const shared = startProbeTask(
+    userId,
+    host,
+    provider,
+    now,
+    runner,
+    envMap,
+    overallTimeoutMs,
+  );
+  return observeSharedAbortableTask(shared, "provider probe", options.signal);
 }
 
 export async function probeHostProviders(

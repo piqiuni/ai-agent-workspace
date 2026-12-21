@@ -5603,8 +5603,10 @@ test("api", async (t) => {
   });
   assert.equal(agyAgentResponse.status, 200);
   const agyAgentToken = (agyAgentResponse.body as { token: string }).token;
+  const agyAgentInstanceId = "api-test-agy-agent";
   const agentHeaders = {
     authorization: `Bearer ${agyAgentToken}`,
+    "x-sovrel-agent-instance": agyAgentInstanceId,
     "content-type": "application/json",
   };
   const initialAgentPoll = await fetch(`${BASE}/api/agent/poll`, {
@@ -5630,6 +5632,7 @@ test("api", async (t) => {
     body: JSON.stringify({
       frames: [{
         t: "hello",
+        instanceId: agyAgentInstanceId,
         hosts: [{
           alias: "local",
           label: "AGY fork fixture",
@@ -6879,6 +6882,7 @@ test("api", async (t) => {
       ...process.env,
       CODEX_HUB_AGENT_DIR: agentDir,
       CODEX_HUB_AGENT_CODEX: path.join(agentDir, "no-real-codex"),
+      CODEX_HUB_AGENT_INSTANCE_ID: "api-fixture-agent-instance",
     },
     stdio: "ignore",
     windowsHide: true,
@@ -6937,10 +6941,12 @@ test("api", async (t) => {
 
   // A graceful bye removes the live session. A fresh poll proves the token
   // still authenticates while the same delayed approval frames remain deduped.
+  const manualAgentInstance = "api-fixture-agent-instance";
   const reconnectedPoll = await fetch(`${BASE}/api/agent/poll`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${(registeredAgent.body as { token: string }).token}`,
+      "x-sovrel-agent-instance": manualAgentInstance,
     },
   });
   assert.equal(reconnectedPoll.status, 200);
@@ -6948,6 +6954,7 @@ test("api", async (t) => {
     method: "POST",
     headers: {
       authorization: `Bearer ${(registeredAgent.body as { token: string }).token}`,
+      "x-sovrel-agent-instance": manualAgentInstance,
       "content-type": "application/json",
     },
     body: JSON.stringify({ frames }),
@@ -6966,7 +6973,7 @@ test("api", async (t) => {
   assert.deepEqual(await readConnectorRequests(), []);
 
   const legacyAgentCapability = await postAgentFrames([{
-    t: "hello", hosts: [{
+    t: "hello", instanceId: manualAgentInstance, hosts: [{
       alias: "local", label: "Approval fixture Agent", state: "online", providers: ["codex"], requestScope: null,
     }],
   }]);

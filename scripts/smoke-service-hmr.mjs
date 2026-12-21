@@ -148,6 +148,7 @@ async function connectFakeAgent(url, token) {
   socket.send(
     JSON.stringify({
       t: "hello",
+      instanceId: "smoke-service-hmr-agent",
       hosts: [{ alias: "fixture", state: "online", label: "Agent preview" }],
     }),
   );
