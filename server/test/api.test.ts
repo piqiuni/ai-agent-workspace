@@ -97,6 +97,30 @@ async function call(pathname, init = {}) {
   return { status: response.status, body, headers: response.headers };
 }
 
+async function deleteWorkspaceThroughImpact(workspaceId, reparentToWorkspaceId) {
+  const impactResponse = await call(`/api/workspaces/${workspaceId}/delete-impact`);
+  if (impactResponse.status !== 200) return impactResponse;
+  const impact = (
+    impactResponse.body as {
+      impact: { requiresResolution: boolean; fingerprint: string };
+    }
+  ).impact;
+  if (!impact.requiresResolution) {
+    return call(`/api/workspaces/${workspaceId}`, { method: "DELETE" });
+  }
+  if (!reparentToWorkspaceId) {
+    return call(`/api/workspaces/${workspaceId}`, { method: "DELETE" });
+  }
+  return call(`/api/workspaces/${workspaceId}`, {
+    method: "DELETE",
+    body: {
+      confirm: true,
+      expectedFingerprint: impact.fingerprint,
+      reparentToWorkspaceId,
+    },
+  });
+}
+
 async function waitForHealth() {
   // Windows may spend 10-20s loading the ESM tree and the native PTY module
   // before the Gateway binds. CI is much faster, but the bound stays generous.
@@ -1780,7 +1804,9 @@ test("api", async (t) => {
     method: "POST",
     body: { projectId, hostId, cwd: "c:/projects/WORKSPACE-TEST/" },
   });
-  assert.equal(caseInsensitiveDuplicate.status, 409);
+  // This Host has not reported path semantics yet, so the Gateway must not
+  // guess that the case/separator variant is the same root.
+  assert.equal(caseInsensitiveDuplicate.status, 201);
 
   const relativeWorkspace = await call("/api/workspaces", {
     method: "POST",
@@ -2294,7 +2320,6 @@ test("api", async (t) => {
     1,
   );
   preservedDb.close();
-  assert.equal((await call(`/api/workspaces/${preserveWorkspaceId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${preserveHostId}`, { method: "DELETE" })).status, 200);
 
   const unsupportedWsHost = await call("/api/hosts", {
@@ -2361,7 +2386,20 @@ test("api", async (t) => {
   );
   mappingDb.close();
 
-  assert.equal((await call(`/api/workspaces/${verifiableWorkspaceId}`, { method: "DELETE" })).status, 200);
+  const deleteTarget = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId: verifyHostId,
+      cwd: path.join(dataDir, "verified-delete-target"),
+    },
+  });
+  assert.equal(deleteTarget.status, 201);
+  const deleteTargetId = (deleteTarget.body as { workspace: { id: string } }).workspace.id;
+  assert.equal(
+    (await deleteWorkspaceThroughImpact(verifiableWorkspaceId, deleteTargetId)).status,
+    200,
+  );
   const deletedMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
   assert.equal(
     Number(
@@ -5896,8 +5934,25 @@ test("api", async (t) => {
   assert.equal(agyContextFork.session.forkOrigin.sourceProviderId, "agy");
   assert.equal(agyContextFork.session.forkOrigin.sourceHostId, agyHost.id);
 
+  const rpcDeleteTarget = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId: rpcHostId,
+      cwd: "/workspace/rpc-delete-target",
+    },
+  });
+  assert.equal(rpcDeleteTarget.status, 201);
+  const rpcDeleteTargetId = (
+    rpcDeleteTarget.body as { workspace: { id: string } }
+  ).workspace.id;
   assert.equal(
-    (await call(`/api/workspaces/${rpcWorkspaceId}`, { method: "DELETE" })).status,
+    (
+      await deleteWorkspaceThroughImpact(
+        rpcWorkspaceId,
+        rpcDeleteTargetId,
+      )
+    ).status,
     200,
   );
 
@@ -5930,7 +5985,7 @@ test("api", async (t) => {
     projects: Array<{ id: string; name: string; workspaces: Array<{ hostId: string }> }>;
   }).projects.find((entry) => entry.id === projectId);
   assert.equal(listedProject?.name, "Workspace test renamed");
-  assert.equal(listedProject?.workspaces.length, 3);
+  assert.equal(listedProject?.workspaces.length, 4);
   assert.equal(new Set(listedProject?.workspaces.map((entry) => entry.hostId)).size, 2);
 
   const detachedWorkspace = await call(`/api/workspaces/${worktreeId}`, {
@@ -5949,25 +6004,47 @@ test("api", async (t) => {
   );
 
   const allWorkspaces = await call("/api/workspaces");
-  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 4);
+  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 5);
   const deletedProject = await call(`/api/projects/${projectId}`, { method: "DELETE" });
   assert.equal(deletedProject.status, 200);
   const retainedWorkspaces = await call("/api/workspaces");
   assert.equal((retainedWorkspaces.body as {
     workspaces: Array<{ projectId: string | null }>;
-  }).workspaces.length, 4);
+  }).workspaces.length, 5);
   assert.ok(
     (retainedWorkspaces.body as {
       workspaces: Array<{ projectId: string | null }>;
     }).workspaces.every((workspace) => workspace.projectId === null),
   );
-  const removedParent = await call(`/api/workspaces/${rootWorkspaceId}`, { method: "DELETE" });
+  const rejectedParentRemoval = await call(`/api/workspaces/${rootWorkspaceId}`, {
+    method: "DELETE",
+  });
+  assert.equal(rejectedParentRemoval.status, 409);
+  assert.equal(
+    (rejectedParentRemoval.body as { code?: string }).code,
+    "workspace_references_require_resolution",
+  );
+  const parentDeleteTarget = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      hostId,
+      cwd: "C:\\Projects\\workspace-delete-reparent-target",
+    },
+  });
+  assert.equal(parentDeleteTarget.status, 201);
+  const parentDeleteTargetId = (
+    parentDeleteTarget.body as { workspace: { id: string } }
+  ).workspace.id;
+  const removedParent = await deleteWorkspaceThroughImpact(
+    rootWorkspaceId,
+    parentDeleteTargetId,
+  );
   assert.equal(removedParent.status, 200);
   const afterParentRemoval = await call("/api/workspaces");
   const retainedWorktree = (afterParentRemoval.body as {
     workspaces: Array<{ id: string; parentWorkspaceId: string | null }>;
   }).workspaces.find((workspace) => workspace.id === worktreeId);
-  assert.equal(retainedWorktree?.parentWorkspaceId, null);
+  assert.equal(retainedWorktree?.parentWorkspaceId, parentDeleteTargetId);
 
   const invalidOperation = await call("/api/hosts", {
     method: "POST",
@@ -6371,20 +6448,22 @@ test("api", async (t) => {
   assert.equal((bareAttachment.body as { code?: string }).code, "path_mapping_missing");
   assert.equal(rpcCalls.length, attachmentsBefore);
 
-  // Deleting the Workspace revokes tokens minted under its verified scope.
+  // Moving the durable media references to an unverified Workspace revokes
+  // their path authority without deleting history.
   assert.equal(
-    (await call(`/api/workspaces/${scopeWorkspaceId}`, { method: "DELETE" })).status,
+    (
+      await deleteWorkspaceThroughImpact(
+        scopeWorkspaceId,
+        unverifiedWorkspaceId,
+      )
+    ).status,
     200,
   );
   const revokedScopedMedia = await call(
     `/api/hosts/${scopeHostId}/media?media=${scopedMedia}`,
   );
-  assert.equal(revokedScopedMedia.status, 404);
-  assert.equal((revokedScopedMedia.body as { code?: string }).code, "media_not_found");
-  assert.equal(
-    (await call(`/api/workspaces/${unverifiedWorkspaceId}`, { method: "DELETE" })).status,
-    200,
-  );
+  assert.equal(revokedScopedMedia.status, 409);
+  assert.equal((revokedScopedMedia.body as { code?: string }).code, "path_unverified");
   assert.equal(
     (await call(`/api/workspaces/${otherHostWorkspaceId}`, { method: "DELETE" })).status,
     200,

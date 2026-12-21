@@ -1,10 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { HostConfig } from "./hosts.js";
 import {
+  workspacePathIdentity,
   workspacePathIdentityForMapping,
   workspacePathIdentityKey,
   type WorkspacePathIdentity,
+  type WorkspacePathIdentityHostConfig,
 } from "../workspacePathIdentity.js";
+import {
+  reparentWorkspaceReferences,
+  workspaceReferenceCounts,
+} from "./workspaceReferences.js";
 
 export interface WorkspaceIdentityReconcileOptions {
   userId?: string;
@@ -65,28 +71,33 @@ interface MappingIdentityRow {
   updated_at: number;
 }
 
-interface WorkspaceReferenceColumn {
-  table: string;
-  column: string;
-  hasUserId: boolean;
-}
-
 interface IdentityCandidate {
   workspace: WorkspaceIdentityRow;
   mapping: MappingIdentityRow | undefined;
+  hostConfig: HostConfig | null;
   identity: WorkspacePathIdentity;
-  key: string;
+  aliases: WorkspacePathIdentity[];
 }
 
-const LOOSE_WORKSPACE_COLUMNS: Record<string, string[]> = {
-  conversation_forks: ["target_workspace_id"],
-  conversation_side_chats: ["workspace_id"],
-  conversation_state: ["promoted_workspace_id"],
-  project_pm_configs: ["definition_workspace_id"],
-};
+interface WorkspaceIdentityFailureRow {
+  host_id: string;
+  scope_key: string;
+  workspace_ids_json: string;
+  reason: string;
+}
 
-function quoteIdentifier(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
+function ensureReconciliationJournal(database: DatabaseSync): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_identity_reconcile_failures (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+      scope_key TEXT NOT NULL,
+      workspace_ids_json TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      observed_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, host_id, scope_key)
+    )
+  `);
 }
 
 function parseHostConfig(raw: string): HostConfig | null {
@@ -98,45 +109,82 @@ function parseHostConfig(raw: string): HostConfig | null {
   }
 }
 
-function tableColumns(database: DatabaseSync, table: string): string[] {
-  return (
-    database.prepare(`PRAGMA table_info(${quoteIdentifier(table)})`).all() as Array<{
-      name: string;
-    }>
-  ).map((column) => column.name);
+function sortedGroupIds(group: IdentityCandidate[]): string[] {
+  return group.map((candidate) => candidate.workspace.id).sort();
 }
 
-function workspaceReferenceColumns(database: DatabaseSync): WorkspaceReferenceColumn[] {
-  const tables = database
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-    .all() as Array<{ name: string }>;
-  const result: WorkspaceReferenceColumn[] = [];
-  for (const { name } of tables) {
-    if (name === "workspaces" || name === "path_mappings") continue;
-    const columns = tableColumns(database, name);
-    const foreignKeys = database
-      .prepare(`PRAGMA foreign_key_list(${quoteIdentifier(name)})`)
-      .all() as Array<{ from: string; table: string }>;
-    const referenced = new Set(
-      foreignKeys
-        .filter((foreignKey) => foreignKey.table === "workspaces")
-        .map((foreignKey) => foreignKey.from),
+function groupFailureKey(group: IdentityCandidate[]): string {
+  return `group:${sortedGroupIds(group).join(",")}`;
+}
+
+function recordIdentityFailure(
+  database: DatabaseSync,
+  group: IdentityCandidate[],
+  reason: string,
+): void {
+  const first = group[0]!;
+  database
+    .prepare(
+      `INSERT INTO workspace_identity_reconcile_failures
+        (user_id, host_id, scope_key, workspace_ids_json, reason, observed_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, host_id, scope_key)
+       DO UPDATE SET
+         workspace_ids_json = excluded.workspace_ids_json,
+         reason = excluded.reason,
+         observed_at = excluded.observed_at`,
+    )
+    .run(
+      first.workspace.user_id,
+      first.workspace.host_id,
+      groupFailureKey(group),
+      JSON.stringify(sortedGroupIds(group)),
+      reason,
+      Date.now(),
     );
-    for (const column of LOOSE_WORKSPACE_COLUMNS[name] ?? []) {
-      if (columns.includes(column)) referenced.add(column);
+}
+
+function clearIdentityFailure(
+  database: DatabaseSync,
+  group: IdentityCandidate[],
+): void {
+  const first = group[0]!;
+  database
+    .prepare(
+      `DELETE FROM workspace_identity_reconcile_failures
+       WHERE user_id = ? AND host_id = ? AND scope_key = ?`,
+    )
+    .run(first.workspace.user_id, first.workspace.host_id, groupFailureKey(group));
+}
+
+function loadIdentityFailures(
+  database: DatabaseSync,
+  userId: string,
+): Map<string, { workspaceIds: string[]; reason: string }> {
+  const rows = database
+    .prepare(
+      `SELECT host_id, scope_key, workspace_ids_json, reason
+       FROM workspace_identity_reconcile_failures
+       WHERE user_id = ?`,
+    )
+    .all(userId) as unknown as WorkspaceIdentityFailureRow[];
+  const failures = new Map<string, { workspaceIds: string[]; reason: string }>();
+  for (const row of rows) {
+    let workspaceIds: string[] = [];
+    try {
+      const parsed = JSON.parse(row.workspace_ids_json) as unknown;
+      if (Array.isArray(parsed)) {
+        workspaceIds = parsed.filter((value): value is string => typeof value === "string").sort();
+      }
+    } catch {
+      workspaceIds = [];
     }
-    for (const column of referenced) {
-      result.push({
-        table: name,
-        column,
-        hasUserId: columns.includes("user_id"),
-      });
-    }
+    failures.set(`${row.host_id}\0${row.scope_key}`, {
+      workspaceIds,
+      reason: row.reason,
+    });
   }
-  return result.sort(
-    (left, right) =>
-      left.table.localeCompare(right.table) || left.column.localeCompare(right.column),
-  );
+  return failures;
 }
 
 function mappingRank(mapping: MappingIdentityRow | undefined): number {
@@ -155,6 +203,24 @@ function identityFor(
     platform: mapping?.platform as HostConfig["platform"],
     caseSensitivity: mapping?.case_sensitivity as HostConfig["caseSensitivity"],
   });
+}
+
+function addSemantics(
+  target: WorkspacePathIdentityHostConfig[],
+  value: WorkspacePathIdentityHostConfig,
+): void {
+  const platform = value.platform ?? "unknown";
+  const caseSensitivity = value.caseSensitivity ?? "unknown";
+  if (
+    target.some(
+      (entry) =>
+        (entry.platform ?? "unknown") === platform &&
+        (entry.caseSensitivity ?? "unknown") === caseSensitivity,
+    )
+  ) {
+    return;
+  }
+  target.push({ platform, caseSensitivity });
 }
 
 function loadCandidates(
@@ -190,6 +256,28 @@ function loadCandidates(
       mapping,
     ]),
   );
+  const semanticsByHost = new Map<string, WorkspacePathIdentityHostConfig[]>();
+  for (const host of hosts) {
+    const key = `${host.user_id}\0${host.id}`;
+    const target = semanticsByHost.get(key) ?? [];
+    addSemantics(target, parseHostConfig(host.config) ?? {});
+    semanticsByHost.set(key, target);
+  }
+  for (const mapping of mappings) {
+    if (mapping.state !== "verified" || !mapping.workspace_id) continue;
+    const workspace = workspaces.find(
+      (entry) =>
+        entry.user_id === mapping.user_id && entry.id === mapping.workspace_id,
+    );
+    if (!workspace) continue;
+    const key = `${workspace.user_id}\0${workspace.host_id}`;
+    const target = semanticsByHost.get(key) ?? [];
+    addSemantics(target, {
+      platform: mapping.platform as HostConfig["platform"],
+      caseSensitivity: mapping.case_sensitivity as HostConfig["caseSensitivity"],
+    });
+    semanticsByHost.set(key, target);
+  }
   const candidates: IdentityCandidate[] = [];
   for (const workspace of workspaces) {
     if (options.userId && workspace.user_id !== options.userId) continue;
@@ -197,14 +285,73 @@ function loadCandidates(
     const mapping = mappingByWorkspace.get(`${workspace.user_id}\0${workspace.id}`);
     const hostConfig = hostConfigs.get(`${workspace.user_id}\0${workspace.host_id}`) ?? null;
     const identity = identityFor(workspace, hostConfig, mapping);
+    const roots = new Set([workspace.cwd]);
+    if (mapping?.state === "verified" && mapping.host_root) {
+      roots.add(mapping.host_root);
+    }
+    const aliases = new Map<string, WorkspacePathIdentity>();
+    aliases.set(identity.scopeKey, identity);
+    const semantics = semanticsByHost.get(
+      `${workspace.user_id}\0${workspace.host_id}`,
+    ) ?? [hostConfig ?? {}];
+    for (const config of semantics) {
+      for (const root of roots) {
+        const alias = workspacePathIdentity(root, config);
+        aliases.set(alias.scopeKey, alias);
+      }
+    }
     candidates.push({
       workspace,
       mapping,
+      hostConfig,
       identity,
-      key: `${workspace.user_id}\0${workspacePathIdentityKey(workspace.host_id, identity)}`,
+      aliases: [...aliases.values()],
     });
   }
   return candidates;
+}
+
+function groupCandidatesByAlias(
+  candidates: IdentityCandidate[],
+  includeHost: boolean,
+): IdentityCandidate[][] {
+  const parent = candidates.map((_, index) => index);
+  const find = (index: number): number => {
+    let current = index;
+    while (parent[current] !== current) {
+      parent[current] = parent[parent[current]!]!;
+      current = parent[current]!;
+    }
+    return current;
+  };
+  const union = (left: number, right: number) => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot !== rightRoot) parent[rightRoot] = leftRoot;
+  };
+  const firstByAlias = new Map<string, number>();
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index]!;
+    for (const alias of candidate.aliases) {
+      const key = includeHost
+        ? `${candidate.workspace.user_id}\0${workspacePathIdentityKey(
+            candidate.workspace.host_id,
+            alias,
+          )}`
+        : alias.scopeKey;
+      const existing = firstByAlias.get(key);
+      if (existing === undefined) firstByAlias.set(key, index);
+      else union(existing, index);
+    }
+  }
+  const groups = new Map<number, IdentityCandidate[]>();
+  for (let index = 0; index < candidates.length; index += 1) {
+    const root = find(index);
+    const group = groups.get(root) ?? [];
+    group.push(candidates[index]!);
+    groups.set(root, group);
+  }
+  return [...groups.values()];
 }
 
 function groupConflicts(group: IdentityCandidate[]): string[] {
@@ -233,6 +380,41 @@ function groupConflicts(group: IdentityCandidate[]): string[] {
   if ([...parents].some((parentId) => memberIds.has(parentId))) {
     conflicts.push("cyclic_duplicate_parent");
   }
+  const verified = group.filter(
+    (candidate): candidate is IdentityCandidate & { mapping: MappingIdentityRow } =>
+      candidate.mapping?.state === "verified",
+  );
+  const mappingPlatforms = new Set(
+    verified
+      .map((candidate) => candidate.mapping.platform)
+      .filter((value) => value !== "unknown"),
+  );
+  const mappingCases = new Set(
+    verified
+      .map((candidate) => candidate.mapping.case_sensitivity)
+      .filter((value) => value !== "unknown"),
+  );
+  const configuredPlatforms = new Set<string>(
+    group
+      .map((candidate) => candidate.hostConfig?.platform)
+      .filter((value): value is "win32" | "posix" => value === "win32" || value === "posix"),
+  );
+  const configuredCases = new Set<string>(
+    group
+      .map((candidate) => candidate.hostConfig?.caseSensitivity)
+      .filter(
+        (value): value is "sensitive" | "insensitive" =>
+          value === "sensitive" || value === "insensitive",
+      ),
+  );
+  const semanticsConflict =
+    mappingPlatforms.size > 1 ||
+    mappingCases.size > 1 ||
+    (configuredPlatforms.size > 0 &&
+      [...mappingPlatforms].some((platform) => !configuredPlatforms.has(platform))) ||
+    (configuredCases.size > 0 &&
+      [...mappingCases].some((sensitivity) => !configuredCases.has(sensitivity)));
+  if (semanticsConflict) conflicts.push("mapping_semantics_conflict");
   return conflicts;
 }
 
@@ -302,30 +484,9 @@ function mergeReferences(
     .map((candidate) => candidate.workspace.id)
     .filter((id) => id !== keeperId);
   if (loserIds.length === 0) return;
-
-  for (const loserId of loserIds) {
-    database
-      .prepare(
-        `UPDATE workspaces
-         SET parent_workspace_id = ?
-         WHERE parent_workspace_id = ? AND id <> ? AND user_id = ?`,
-      )
-      .run(keeperId, loserId, keeperId, userId);
-  }
-
   mergePathMapping(database, group, keeperId);
-
-  for (const reference of workspaceReferenceColumns(database)) {
-    const table = quoteIdentifier(reference.table);
-    const column = quoteIdentifier(reference.column);
-    for (const loserId of loserIds) {
-      database
-        .prepare(
-          `UPDATE ${table} SET ${column} = ?
-           WHERE ${column} = ?${reference.hasUserId ? " AND user_id = ?" : ""}`,
-        )
-        .run(...(reference.hasUserId ? [keeperId, loserId, userId] : [keeperId, loserId]));
-    }
+  for (const loserId of loserIds) {
+    reparentWorkspaceReferences(database, userId, loserId, keeperId);
   }
 }
 
@@ -387,6 +548,7 @@ export function reconcileWorkspaceIdentities(
   database: DatabaseSync,
   options: WorkspaceIdentityReconcileOptions = {},
 ): WorkspaceIdentityReconcileResult {
+  ensureReconciliationJournal(database);
   return runTransaction(database, () => {
     const result: WorkspaceIdentityReconcileResult = {
       reconciledGroups: 0,
@@ -394,18 +556,13 @@ export function reconcileWorkspaceIdentities(
       conflicts: [],
     };
     const candidates = loadCandidates(database, options);
-    const groups = new Map<string, IdentityCandidate[]>();
-    for (const candidate of candidates) {
-      const group = groups.get(candidate.key) ?? [];
-      group.push(candidate);
-      groups.set(candidate.key, group);
-    }
     let savepointCounter = 0;
-    for (const group of groups.values()) {
+    for (const group of groupCandidatesByAlias(candidates, true)) {
       if (group.length < 2) continue;
       const first = group[0]!;
       const conflicts = groupConflicts(group);
       if (conflicts.length > 0) {
+        recordIdentityFailure(database, group, conflicts[0]!);
         result.conflicts.push({
           hostId: first.workspace.host_id,
           canonicalPath: first.identity.comparablePath,
@@ -420,6 +577,7 @@ export function reconcileWorkspaceIdentities(
       database.exec(`SAVEPOINT ${savepoint}`);
       try {
         mergeGroup(database, ordered, keeper.workspace.id, keeper.workspace.user_id);
+        clearIdentityFailure(database, ordered);
         database.exec(`RELEASE SAVEPOINT ${savepoint}`);
         result.reconciledGroups += 1;
         for (const candidate of ordered.slice(1)) {
@@ -428,6 +586,7 @@ export function reconcileWorkspaceIdentities(
       } catch {
         database.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
         database.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        recordIdentityFailure(database, ordered, "reference_conflict");
         result.conflicts.push({
           hostId: first.workspace.host_id,
           canonicalPath: first.identity.comparablePath,
@@ -440,66 +599,38 @@ export function reconcileWorkspaceIdentities(
   });
 }
 
-export function workspaceReferenceCounts(
-  database: DatabaseSync,
-  userId: string,
-  workspaceId: string,
-): Record<string, number> {
-  const counts: Record<string, number> = {};
-  const references = workspaceReferenceColumns(database);
-  for (const reference of references) {
-    const label = `${reference.table}.${reference.column}`;
-    const row = database
-      .prepare(
-        `SELECT COUNT(*) AS count FROM ${quoteIdentifier(reference.table)}
-         WHERE ${quoteIdentifier(reference.column)} = ?${reference.hasUserId ? " AND user_id = ?" : ""}`,
-      )
-      .get(...(reference.hasUserId ? [workspaceId, userId] : [workspaceId])) as
-      | { count?: number }
-      | undefined;
-    if (Number(row?.count ?? 0) > 0) counts[label] = Number(row?.count ?? 0);
-  }
-  const children = database
-    .prepare(
-      `SELECT COUNT(*) AS count FROM workspaces
-       WHERE parent_workspace_id = ? AND user_id = ?`,
-    )
-    .get(workspaceId, userId) as { count?: number } | undefined;
-  if (Number(children?.count ?? 0) > 0) {
-    counts["workspaces.parent_workspace_id"] = Number(children?.count ?? 0);
-  }
-  return counts;
-}
-
 export function auditWorkspaceIdentities(
   database: DatabaseSync,
   userId: string,
 ): WorkspaceIdentityAuditGroup[] {
+  ensureReconciliationJournal(database);
   const candidates = loadCandidates(database, { userId });
-  const sameHost = new Map<string, IdentityCandidate[]>();
-  const crossHost = new Map<string, IdentityCandidate[]>();
-  for (const candidate of candidates) {
-    const sameHostGroup = sameHost.get(candidate.key) ?? [];
-    sameHostGroup.push(candidate);
-    sameHost.set(candidate.key, sameHostGroup);
-    const crossHostKey = candidate.identity.scopeKey;
-    const crossHostGroup = crossHost.get(crossHostKey) ?? [];
-    crossHostGroup.push(candidate);
-    crossHost.set(crossHostKey, crossHostGroup);
-  }
+  const failures = loadIdentityFailures(database, userId);
   const audit: WorkspaceIdentityAuditGroup[] = [];
-  for (const group of sameHost.values()) {
+  for (const group of groupCandidatesByAlias(candidates, true)) {
     if (group.length < 2) continue;
     const ordered = group.slice().sort(compareCandidates);
+    const conflictReasons = groupConflicts(group);
+    const first = group[0]!;
+    const failure = failures.get(
+      `${first.workspace.host_id}\0${groupFailureKey(group)}`,
+    );
+    if (
+      failure &&
+      JSON.stringify(sortedGroupIds(group)) === JSON.stringify(failure.workspaceIds) &&
+      !conflictReasons.includes(failure.reason)
+    ) {
+      conflictReasons.push(`previous_${failure.reason}`);
+    }
     audit.push({
       kind: "same_host_duplicate",
-      identityScope: group[0]!.identity.scopeKey,
-      canonicalPath: group[0]!.identity.comparablePath,
+      identityScope: first.identity.scopeKey,
+      canonicalPath: first.identity.comparablePath,
       hostIds: [...new Set(group.map((candidate) => candidate.workspace.host_id))],
       workspaceIds: ordered.map((candidate) => candidate.workspace.id),
       keeperWorkspaceId: ordered[0]!.workspace.id,
-      conflictReasons: groupConflicts(group),
-      autoMergeAllowed: groupConflicts(group).length === 0,
+      conflictReasons,
+      autoMergeAllowed: conflictReasons.length === 0,
       referenceCounts: Object.fromEntries(
         ordered.map((candidate) => [
           candidate.workspace.id,
@@ -508,7 +639,7 @@ export function auditWorkspaceIdentities(
       ),
     });
   }
-  for (const group of crossHost.values()) {
+  for (const group of groupCandidatesByAlias(candidates, false)) {
     if (group.length < 2 || new Set(group.map((candidate) => candidate.workspace.host_id)).size < 2) {
       continue;
     }

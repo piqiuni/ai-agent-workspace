@@ -3,7 +3,7 @@ import { inImmediateTransaction } from "../db/core.js";
 import {
   findWorkspaceByCanonicalPath,
   insertHost,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listHosts,
   listWorkspaces,
   updateHost,
@@ -284,7 +284,7 @@ export function restoreVaultBundle(
           project = insertProject(userId, crypto.randomUUID(), ws.name.trim());
           projectByName.set(projectKey, project);
         }
-        insertWorkspace({
+        const inserted = insertWorkspaceIfMissing({
           id: crypto.randomUUID(),
           userId,
           projectId: project.id,
@@ -294,6 +294,10 @@ export function restoreVaultBundle(
           kind: ws.kind,
           parentWorkspaceId: null,
         });
+        if (!inserted.created) {
+          skipped.workspaces += 1;
+          continue;
+        }
         existingKeys.add(key);
         restored.workspaces += 1;
       }

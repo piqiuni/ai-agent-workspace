@@ -4,7 +4,7 @@ import os from "node:os";
 import type { HostPathSemantics } from "./contracts.js";
 import {
   getPathMappingForWorkspace,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listWorkspaces,
   type HostRow,
   type PathMappingRow,
@@ -366,7 +366,7 @@ export async function registerAndVerifyTerminalWorkspace(
   });
 
   if (!workspace) {
-    workspace = insertWorkspace({
+    workspace = insertWorkspaceIfMissing({
       id: crypto.randomUUID(),
       userId,
       projectId: null,
@@ -375,7 +375,7 @@ export async function registerAndVerifyTerminalWorkspace(
       branch: null,
       kind: "checkout",
       parentWorkspaceId: null,
-    });
+    }).workspace;
   }
 
   const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);

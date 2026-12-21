@@ -708,9 +708,10 @@ Project.
 | DELETE | `/api/projects/:id` | - | `{ ok: true }`; associated Workspaces remain and become unassigned |
 | GET | `/api/workspaces` | - | `{ workspaces: [Workspace] }` |
 | GET | `/api/workspaces/identity-audit` | - | Read-only same-Host conflict and cross-Host match diagnostics |
+| GET | `/api/workspaces/:id/delete-impact` | - | Server-issued durable-reference snapshot, fingerprint, and same-Host reparent targets |
 | POST | `/api/workspaces` | `{ hostId, cwd, projectId?, branch?, kind?, parentWorkspaceId? }` | 201 `{ workspace: Workspace }` |
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
-| DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
+| DELETE | `/api/workspaces/:id` | For referenced rows: `{ confirm: true, expectedFingerprint, reparentToWorkspaceId }` | `{ ok: true, deletion }`, or a transactional `409` reference snapshot |
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
 | GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
@@ -733,8 +734,14 @@ semantics updates reconcile legacy same-Host duplicates only when project,
 branch, kind, and parent metadata are unambiguous. References held by side
 chats, forks, media, delegation records, project configuration, and child
 Workspaces move to the retained Workspace before a duplicate row is removed.
+Grouping considers both the registered `cwd` under reported Host semantics and
+aliases proven by a verified `PathMapping.hostRoot`; differing verified
+semantics or project owners remain conflicts rather than choosing a winner.
 Ambiguous rows are retained. A failed reference update rolls back that group,
-so a partially merged row is never exposed.
+so a partially merged row is never exposed. The failure reason and exact
+Workspace set are retained in the reconciliation journal; `identity-audit`
+reports the group with `autoMergeAllowed: false` and a
+`previous_reference_conflict` reason until a later reconciliation succeeds.
 
 `GET /api/workspaces/identity-audit` is a read-only, owner-scoped diagnostic for
 rows that need attention. `same_host_duplicate` groups list a deterministic
@@ -745,6 +752,29 @@ keeper, conflict reasons, and per-Workspace reference counts.
 display name or path suffix. Cleanup remains an explicit user action; startup
 migration never merges across Hosts or selects between conflicting project
 bindings.
+
+The storage layer exposes one transactional create-if-missing operation used by
+every runtime creator, including local and SSH Git worktrees, local/remote
+artifact scopes, terminal registration, Paseo/vault import, and project import. The
+strict insert variant performs the same canonical check and raises
+`workspace_path_conflict` instead of relying on the exact-text SQLite unique
+index.
+
+Deletion treats every foreign-key or known loose reference, media reference,
+and child Workspace as durable history. It is checked and applied in one
+immediate SQLite transaction. A reference-free binding can be deleted
+directly. Otherwise an unconfirmed `DELETE` rejects with
+`409 workspace_references_require_resolution` and the current impact snapshot;
+the snapshot contains the server-computed SHA-256 `fingerprint`, per-reference
+counts, child IDs, and same-Host `reparentTargets`. The caller must fetch or
+refresh `GET /api/workspaces/:id/delete-impact`, then retry with
+`confirm: true`, the exact fingerprint, and an existing same-Host
+`reparentToWorkspaceId`. A changed reference set or Workspace revision returns
+`409 workspace_references_changed`, never applying a stale audit. Successful
+reparenting moves every durable reference atomically before the source row and
+its derived path verification are removed. A reparent constraint conflict rolls
+back the whole operation; cascade deletion of execution history is never a
+fallback.
 
 ADR 0009 reserves `workspace:<workspaceId>/<relative>` for clients that need a
 Workspace-relative reference. `server/src/hostPath.ts` resolves that form
@@ -778,10 +808,16 @@ identity and `cwd`, and the `PathMapping` fields captured before the bounded
 probe with fresh reads. If any of them changed, the stale write is discarded:
 a stale failure is not persisted, and a stale success returns
 `409 { error, code: "conflict" }` without saving a mapping, updating Host path
-semantics, or deleting media refs. A successful commit responds with the
-Workspace and PathMapping re-read after the write. The route still only records
-authorization evidence and never grants file, execution, media, or
-cross-machine access by itself.
+semantics, or deleting media refs. The freshness check, mapping write,
+changed-root media invalidation, Host semantics update, and same-Host duplicate
+reconciliation execute in one immediate SQLite transaction for a successful
+commit; a failed verification records its mapping state and media invalidation
+transactionally only when the same guard is still current. Any failure inside
+either commit rolls back the whole group, so a newer Host semantics change
+cannot be committed without its reconciled Workspace state. A successful commit
+responds with the Workspace and PathMapping re-read after the write. The route
+still only records authorization evidence and never grants file, execution,
+media, or cross-machine access by itself.
 
 This route only records authorization evidence. It does not by itself grant
 media reads, session execution, file writes, or cross-machine `@` authority.

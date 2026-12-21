@@ -6,7 +6,7 @@ import {
   getConversationState,
   findWorkspaceByCanonicalPath,
   insertProject,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listProjects,
   listWorkspaces,
   saveConversationState,
@@ -269,7 +269,7 @@ export function importLocalPaseoForHost(
         project = insertProject(userId, crypto.randomUUID(), projectName);
         projectByNameLower.set(nameKey, project);
       }
-      const workspace = insertWorkspace({
+      const inserted = insertWorkspaceIfMissing({
         id: crypto.randomUUID(),
         userId,
         projectId: project.id,
@@ -279,6 +279,12 @@ export function importLocalPaseoForHost(
         kind: "checkout",
         parentWorkspaceId: null,
       });
+      if (!inserted.created) {
+        skippedWorkspaces += 1;
+        existingByPath.add(normKey);
+        continue;
+      }
+      const workspace = inserted.workspace;
       if (host.config.kind === "local") {
         ensureLocalWorkspaceMappingVerified(userId, host, workspace);
       }
