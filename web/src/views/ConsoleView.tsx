@@ -321,7 +321,7 @@ export function ConsoleView({
     void Promise.all([api.logicalProjects(), refreshWorkspaceState()])
       .then(([projectResult, workspaceResult]) => {
         setLogicalProjects(projectResult.projects);
-        setWorkspaces(workspaceResult);
+        if (workspaceResult.published) setWorkspaces(workspaceResult.workspaces);
       })
       .catch((cause: unknown) => setError(messageOf(cause, t('console.error.refreshProjects'))))
       .finally(() => retrySessions());

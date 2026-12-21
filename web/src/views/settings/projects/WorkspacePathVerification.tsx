@@ -78,6 +78,7 @@ export function WorkspacePathVerification({
         <button
           type="button"
           className="button button--small"
+          data-settings-workspace-verify={workspace.id}
           disabled={!verificationState.canVerify || verifyingWorkspaceId === workspace.id}
           title={
             verificationState.canVerify
