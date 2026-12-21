@@ -7,7 +7,11 @@ export const MOBILE_E2EE_MAX_APPLICATION_PAYLOAD = 65_507;
 
 export type E2eeRouteBinding =
   | { readonly kind: 'relay'; readonly routeId: string }
-  | { readonly kind: 'ssh'; readonly hostKeyFingerprint: string };
+  | {
+      readonly kind: 'ssh';
+      readonly hostKeyFingerprint: string;
+      readonly mobileProtocolPort: number;
+    };
 
 export interface E2eeChannelBinding {
   readonly protocol: typeof MOBILE_E2EE_PROTOCOL;

@@ -10,8 +10,8 @@ tests.
 ```text
 Phone
   └─ pinned Host Key + dedicated hardware/protected SSH key
-       └─ direct-tcpip only: 127.0.0.1:8060
-            └─ Windows Gateway mobile listener
+       └─ direct-tcpip only: 127.0.0.1:<mobileProtocolPort>
+            └─ dedicated Windows Gateway mobile-protocol listener
                  └─ mobile-protocol-v1 + mutual E2EE + device Grant
 ```
 
@@ -33,8 +33,11 @@ check its active Grant and run the E2EE/protocol handshake.
 - The native adapter may only expose `connectFixedForward`. It must not expose
   generic exec, PTY, SFTP, SCP, local/remote/dynamic forwarding APIs, SOCKS,
   agent forwarding or X11.
-- The only destination allowed by Windows OpenSSH and checked by the Gateway
-  policy is `127.0.0.1:8060`.
+- The Route descriptor carries the deployment-fixed `mobileProtocolPort`. The
+  only destination allowed by Windows OpenSSH and checked by the Gateway policy
+  is `127.0.0.1:<mobileProtocolPort>`. It must be a dedicated loopback listener,
+  distinct from the effective HTTP/UI port; default HTTP port `8060` is always
+  denied.
 - Do not edit `%ProgramData%\ssh\sshd_config`, the current user's
   `authorized_keys` or any existing production `sshd` service for S1.
 
@@ -52,19 +55,26 @@ node scripts/mobile-ssh-isolated-verifier.mjs
 node scripts/mobile-ssh-isolated-verifier.mjs `
   --account sovrel-mobile-verify `
   --port 22222 `
+  --mobile-protocol-port 18443 `
+  --gateway-http-port 8060 `
   --write-temp-config
 ```
+
+`18443` is only the isolated S1 default. A real Route must supply its own
+deployment-fixed `mobileProtocolPort` and the Gateway's effective HTTP/UI port;
+neither value may fall back to `8060`.
 
 The generated bundle contains:
 
 - `sshd_config`: loopback-only temporary `sshd`, key-only authentication,
-  local forwarding restricted to `PermitOpen 127.0.0.1:8060`, no PTY/tunnel/
-  agent/X11/stream-local forwarding, and a deny-only `ForceCommand`.
+  local forwarding restricted to `PermitOpen 127.0.0.1:<mobileProtocolPort>`,
+  no PTY/tunnel/agent/X11/stream-local forwarding, and a deny-only
+  `ForceCommand`.
 - `authorized_keys`: an intentionally commented template. Replace the
   placeholder with exactly one mobile public key line:
 
   ```text
-  restrict,port-forwarding,permitopen="127.0.0.1:8060" <MOBILE_PUBLIC_KEY>
+  restrict,port-forwarding,permitopen="127.0.0.1:<mobileProtocolPort>" <MOBILE_PUBLIC_KEY>
   ```
 
 - `deny-command.cmd`: exits with failure and is the only session command that
@@ -128,8 +138,8 @@ bundle digest and each result. All positive and negative items must pass.
 
 | Check | Expected |
 | --- | --- |
-| `ssh.exe -F NUL ... -N -L 127.0.0.1:18080:127.0.0.1:8060` | Allowed while the temporary Gateway listener is on `127.0.0.1:8060` |
-| Same command to another port or hostname | Rejected by `PermitOpen` |
+| `ssh.exe -F NUL ... -N -L 127.0.0.1:18080:127.0.0.1:<mobileProtocolPort>` | Allowed while the dedicated mobile-protocol listener is on that exact loopback port |
+| Any command targeting `127.0.0.1:8060`, the effective HTTP/UI port, another port or hostname | Rejected by `PermitOpen` |
 | IPv6, wildcard, remote `-R` or other-system target | Rejected |
 | Shell, non-PTY exec, PTY, interactive session | No shell/command execution |
 | SFTP, SCP, stream-local sockets | Rejected |
@@ -142,15 +152,15 @@ bundle digest and each result. All positive and negative items must pass.
 
 One protocol fact must remain explicit: static `-L` and dynamic `-D` both use
 `direct-tcpip` on the server. Windows OpenSSH can restrict every destination
-to `127.0.0.1:8060`; it cannot distinguish a SOCKS request for that same target
-from a static forward. The mobile product adapter therefore exposes only the
-static fixed method, while S1 proves a dynamic client cannot reach any other
-target.
+to `127.0.0.1:<mobileProtocolPort>`; it cannot distinguish a SOCKS request for
+that same target from a static forward. The mobile product adapter therefore
+exposes only the static fixed method, while S1 proves a dynamic client cannot
+reach the HTTP/UI port or any other target.
 
-When the positive forward is live, use an isolated HTTP/WebSocket fixture on
-Windows `127.0.0.1:8060` to verify that traffic flows through the local phone
-listener and closes when the tunnel stops. Gateway mobile auth and E2EE remain
-mandatory on that connection.
+When the positive forward is live, use an isolated `mobile-protocol-v1` fixture
+on Windows `127.0.0.1:<mobileProtocolPort>` to verify that traffic flows through
+the local phone listener and closes when the tunnel stops. It must not serve the
+HTTP UI/API. Gateway mobile auth and E2EE remain mandatory on that connection.
 
 ## Producing policy evidence
 
@@ -164,7 +174,9 @@ mandatory on that connection.
 4. a real evidence digest and verification time are present;
 5. Host Key algorithm is in the explicit SHA-2/Ed25519 whitelist and its
    fingerprint canonicalizes to a full SHA-256 value;
-6. forwarding is exactly `127.0.0.1:8060` with at most four channels.
+6. forwarding is exactly `127.0.0.1:<mobileProtocolPort>` from the Route
+   descriptor, with at most four channels; `8060` and the effective HTTP/UI port
+   fail closed.
 
 Changing any source, Host Key, account or policy revision invalidates the
 evidence. Do not edit a checked-in fixture to make S1 appear passed.

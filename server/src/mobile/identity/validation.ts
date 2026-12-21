@@ -29,6 +29,7 @@ const HOST_FINGERPRINT_PATTERN = /^(?:SHA256:)?[A-Za-z0-9+/=_-]{32,128}$/;
 const SSH_USER_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const HOST_PATTERN =
   /^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)$/;
+const GATEWAY_DEFAULT_HTTP_PORT = 8060;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -146,7 +147,16 @@ function parseRelayOrigin(value: unknown): string | null {
 function parseMobileRoute(input: unknown): MobileRoute | null {
   if (!isRecord(input) || typeof input.kind !== "string") return null;
   if (input.kind === "ssh") {
-    if (!exactKeys(input, ["kind", "host", "port", "username", "hostKeyFingerprint"])) {
+    if (
+      !exactKeys(input, [
+        "kind",
+        "host",
+        "port",
+        "username",
+        "hostKeyFingerprint",
+        "mobileProtocolPort",
+      ])
+    ) {
       return null;
     }
     if (
@@ -157,7 +167,12 @@ function parseMobileRoute(input: unknown): MobileRoute | null {
       typeof input.username !== "string" ||
       !SSH_USER_PATTERN.test(input.username) ||
       typeof input.hostKeyFingerprint !== "string" ||
-      !HOST_FINGERPRINT_PATTERN.test(input.hostKeyFingerprint)
+      !HOST_FINGERPRINT_PATTERN.test(input.hostKeyFingerprint) ||
+      !safePositiveInteger(input.mobileProtocolPort) ||
+      input.mobileProtocolPort < 1024 ||
+      input.mobileProtocolPort > 65_535 ||
+      input.mobileProtocolPort === GATEWAY_DEFAULT_HTTP_PORT ||
+      input.mobileProtocolPort === input.port
     ) {
       return null;
     }
@@ -167,6 +182,7 @@ function parseMobileRoute(input: unknown): MobileRoute | null {
       port: input.port,
       username: input.username,
       hostKeyFingerprint: input.hostKeyFingerprint,
+      mobileProtocolPort: input.mobileProtocolPort,
     };
   }
   if (input.kind === "relay") {
@@ -192,7 +208,7 @@ export function normalizeMobileRoutes(input: unknown): MobileRoute[] | null {
     const route = parseMobileRoute(raw);
     if (!route) return null;
     const key = route.kind === "ssh"
-      ? `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}`
+      ? `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}:${route.mobileProtocolPort}`
       : `relay:${route.origin}:${route.routeId}`;
     if (seen.has(key)) continue;
     seen.add(key);

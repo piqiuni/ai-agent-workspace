@@ -170,7 +170,14 @@ function parseRoute(value: unknown): MobileRouteDescriptor | null {
   }
   if (value.kind === 'ssh') {
     if (
-      !exactKeys(value, ['kind', 'host', 'port', 'username', 'hostKeyFingerprint'])
+      !exactKeys(value, [
+        'kind',
+        'host',
+        'port',
+        'username',
+        'hostKeyFingerprint',
+        'mobileProtocolPort',
+      ])
     ) {
       return null;
     }
@@ -182,7 +189,12 @@ function parseRoute(value: unknown): MobileRouteDescriptor | null {
       typeof value.username !== 'string' ||
       !SSH_USER_PATTERN.test(value.username) ||
       typeof value.hostKeyFingerprint !== 'string' ||
-      !HOST_FINGERPRINT_PATTERN.test(value.hostKeyFingerprint)
+      !HOST_FINGERPRINT_PATTERN.test(value.hostKeyFingerprint) ||
+      !isPositiveInteger(value.mobileProtocolPort) ||
+      value.mobileProtocolPort < 1024 ||
+      value.mobileProtocolPort > 65_535 ||
+      value.mobileProtocolPort === 8060 ||
+      value.mobileProtocolPort === value.port
     ) {
       return null;
     }
@@ -192,6 +204,7 @@ function parseRoute(value: unknown): MobileRouteDescriptor | null {
       port: value.port,
       username: value.username,
       hostKeyFingerprint: value.hostKeyFingerprint,
+      mobileProtocolPort: value.mobileProtocolPort,
     });
   }
   return null;
@@ -221,7 +234,7 @@ function normalizeRoutes(value: unknown): MobileRouteDescriptor[] | null {
     if (!route) return null;
     const key = route.kind === 'relay'
       ? `relay:${route.origin}:${route.routeId}`
-      : `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}`;
+      : `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}:${route.mobileProtocolPort}`;
     byKey.set(key, route);
   }
   return [...byKey.values()].sort((left, right) =>

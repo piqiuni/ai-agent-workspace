@@ -88,6 +88,7 @@ export type MobileRoute =
       port: number;
       username: string;
       hostKeyFingerprint: string;
+      mobileProtocolPort: number;
     }
   | {
       kind: "relay";

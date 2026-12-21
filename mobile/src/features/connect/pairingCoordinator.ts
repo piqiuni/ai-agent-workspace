@@ -86,7 +86,7 @@ function grantResourceKey(grant: MobileGrant): string {
 function routeKey(route: MobileRouteDescriptor): string {
   return route.kind === 'relay'
     ? `relay\u0000${route.origin}\u0000${route.routeId}`
-    : `ssh\u0000${route.username}\u0000${route.host}\u0000${route.port}\u0000${route.hostKeyFingerprint}`;
+    : `ssh\u0000${route.username}\u0000${route.host}\u0000${route.port}\u0000${route.hostKeyFingerprint}\u0000${route.mobileProtocolPort}`;
 }
 
 function constraintsWithinRequest(

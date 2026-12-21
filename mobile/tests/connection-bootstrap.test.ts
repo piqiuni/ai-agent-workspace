@@ -70,6 +70,42 @@ test('pairing parser rejects altered identities, SSH downgrade and non-WSS relay
   assert.equal(parsePairingBootstrapValue(plaintextRelay, NOW).ok, false);
 });
 
+test('SSH pairing routes carry a dedicated mobile protocol listener port', () => {
+  const bootstrap = validBootstrap();
+  const route = {
+    kind: 'ssh' as const,
+    host: 'studio.example.com',
+    port: 22222,
+    username: 'sovrel-mobile',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 18443,
+  };
+  const accepted = parsePairingBootstrapValue(
+    { ...bootstrap, routes: [route] },
+    NOW,
+  );
+  assert.equal(accepted.ok, true);
+  if (accepted.ok) {
+    assert.equal(accepted.value.routes[0]?.kind, 'ssh');
+    if (accepted.value.routes[0]?.kind === 'ssh') {
+      assert.equal(accepted.value.routes[0].mobileProtocolPort, 18443);
+    }
+  }
+
+  for (const mobileProtocolPort of [1023, 8060, 22222, 65_536]) {
+    assert.equal(
+      parsePairingBootstrapValue(
+        {
+          ...bootstrap,
+          routes: [{ ...route, mobileProtocolPort }],
+        },
+        NOW,
+      ).ok,
+      false,
+    );
+  }
+});
+
 test('read-only grants are explicit, scoped and contain no wildcard', () => {
   const grants = minimalReadOnlyGrants(GATEWAY_ID);
   assert.ok(grants.length > 0);

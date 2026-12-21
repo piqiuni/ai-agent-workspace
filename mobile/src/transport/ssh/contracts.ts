@@ -1,7 +1,8 @@
 export const SSH_DIRECT_ROUTE_VERSION = 'ssh-direct-route-v1' as const;
 export const SSH_DIRECT_POLICY_VERSION = 'ssh-direct-policy-v1' as const;
-export const SSH_DIRECT_GATEWAY_HOST = '127.0.0.1' as const;
-export const SSH_DIRECT_GATEWAY_PORT = 8060 as const;
+export const SSH_DIRECT_LOOPBACK_HOST = '127.0.0.1' as const;
+export const SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT = 8060 as const;
+export const SSH_DIRECT_MIN_LOOPBACK_PORT = 1024 as const;
 export const SSH_DIRECT_MAX_CONNECTIONS = 4 as const;
 export const SSH_DIRECT_CONNECT_TIMEOUT_MS = 15_000 as const;
 
@@ -34,10 +35,11 @@ export interface SshDirectPolicy {
     readonly username: string;
     readonly hostKeyAlgorithm: SshDirectHostKeyAlgorithm;
     readonly hostKeyFingerprint: string;
+    readonly mobileProtocolPort: number;
     readonly forward: {
       readonly mode: 'direct-tcpip-fixed';
-      readonly destinationHost: typeof SSH_DIRECT_GATEWAY_HOST;
-      readonly destinationPort: typeof SSH_DIRECT_GATEWAY_PORT;
+      readonly destinationHost: typeof SSH_DIRECT_LOOPBACK_HOST;
+      readonly destinationPort: number;
       readonly maxConnections: number;
     };
   };
@@ -63,8 +65,8 @@ export interface SshDirectNativeRequest {
   };
   readonly forward: {
     readonly mode: 'direct-tcpip-fixed';
-    readonly destinationHost: typeof SSH_DIRECT_GATEWAY_HOST;
-    readonly destinationPort: typeof SSH_DIRECT_GATEWAY_PORT;
+    readonly destinationHost: typeof SSH_DIRECT_LOOPBACK_HOST;
+    readonly destinationPort: number;
     readonly maxConnections: number;
   };
   readonly connectTimeoutMs: typeof SSH_DIRECT_CONNECT_TIMEOUT_MS;

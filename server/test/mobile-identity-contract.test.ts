@@ -117,6 +117,7 @@ test("mobile pairing bootstrap needs matching fingerprint and WSS relay", () => 
         port: 22,
         username: "sovrel-mobile",
         hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+        mobileProtocolPort: 18443,
       },
       {
         kind: "relay",
@@ -141,6 +142,18 @@ test("mobile pairing bootstrap needs matching fingerprint and WSS relay", () => 
     }),
     null,
   );
+  for (const mobileProtocolPort of [22, 80, 1023, 8060, 65_536]) {
+    assert.equal(
+      validateMobilePairingBootstrap({
+        ...bootstrap,
+        routes: [{
+          ...bootstrap.routes[0],
+          mobileProtocolPort,
+        }],
+      }),
+      null,
+    );
+  }
   assert.equal(
     validateMobilePairingBootstrap({
       ...bootstrap,

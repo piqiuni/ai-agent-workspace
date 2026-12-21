@@ -5,10 +5,9 @@ export const SSH_DIRECT_POLICY_VERSION = "ssh-direct-policy-v1" as const;
 export const SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION =
   "windows-openssh-restrictions-v1" as const;
 
-export const SSH_DIRECT_GATEWAY_DESTINATION = Object.freeze({
-  host: "127.0.0.1",
-  port: 8060,
-} as const);
+export const SSH_DIRECT_LOOPBACK_HOST = "127.0.0.1" as const;
+export const SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT = 8060 as const;
+export const SSH_DIRECT_MIN_LOOPBACK_PORT = 1024 as const;
 
 export const SSH_DIRECT_HOST_KEY_ALGORITHMS = Object.freeze([
   "ssh-ed25519",
@@ -74,10 +73,11 @@ export interface SshDirectRouteDescriptor {
   username: string;
   hostKeyAlgorithm: SshDirectHostKeyAlgorithm;
   hostKeyFingerprint: string;
+  mobileProtocolPort: number;
   forward: {
     mode: "direct-tcpip-fixed";
-    destinationHost: typeof SSH_DIRECT_GATEWAY_DESTINATION.host;
-    destinationPort: typeof SSH_DIRECT_GATEWAY_DESTINATION.port;
+    destinationHost: typeof SSH_DIRECT_LOOPBACK_HOST;
+    destinationPort: number;
     maxConnections: number;
   };
 }

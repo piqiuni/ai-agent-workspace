@@ -46,6 +46,7 @@ export interface SshRouteDescriptor {
   readonly port: number;
   readonly username: string;
   readonly hostKeyFingerprint: string;
+  readonly mobileProtocolPort: number;
 }
 
 export type MobileRouteDescriptor = RelayRouteDescriptor | SshRouteDescriptor;

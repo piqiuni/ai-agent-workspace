@@ -49,6 +49,7 @@ function input(overrides: Partial<SshDirectPolicyInput> = {}): SshDirectPolicyIn
       port: 22222,
       username: "sovrel-mobile",
       hostKeyFingerprint: FINGERPRINT,
+      mobileProtocolPort: 18443,
     },
     hostKeyAlgorithm: "ssh-ed25519",
     evidence: evidence(),
@@ -68,7 +69,8 @@ test("creates a ready policy only with complete verified restrictions and fixed 
   assert.equal(policy.descriptor.host, "win-gw.example.test");
   assert.equal(policy.descriptor.forward.mode, "direct-tcpip-fixed");
   assert.equal(policy.descriptor.forward.destinationHost, "127.0.0.1");
-  assert.equal(policy.descriptor.forward.destinationPort, 8060);
+  assert.equal(policy.descriptor.mobileProtocolPort, 18443);
+  assert.equal(policy.descriptor.forward.destinationPort, 18443);
   assert.equal(policy.descriptor.forward.maxConnections, 2);
   assert.equal(policy.evidence.restrictionsVerified, true);
   assert.equal(JSON.stringify(policy).includes("PRIVATE KEY"), false);
@@ -246,21 +248,93 @@ test("rejects unsupported/weak algorithms, MD5 fingerprints and out-of-range lim
   }
 });
 
+test("requires a dedicated mobile listener port distinct from HTTP and SSH ports", () => {
+  for (const mobileProtocolPort of [1023, 8060, 65_536, 22_222]) {
+    assert.throws(
+      () =>
+        createSshDirectPolicy(
+          input({
+            route: { ...input().route, mobileProtocolPort },
+          }),
+        ),
+      (error) => code(error) === "ssh_route_descriptor_invalid",
+    );
+  }
+  assert.throws(
+    () =>
+      createSshDirectPolicy(input(), {
+        gatewayHttpPort: 18_443,
+        now: 1_800_000_001_000,
+      }),
+    (error) => code(error) === "ssh_route_descriptor_invalid",
+  );
+  assert.equal(
+    createSshDirectPolicy(input(), {
+      gatewayHttpPort: 19_000,
+      now: 1_800_000_001_000,
+    }).descriptor.forward.destinationPort,
+    18_443,
+  );
+});
+
+test("rejects decoded loopback, link-local and mapped IPv6 gateway targets", () => {
+  const denied = [
+    "::",
+    "::1",
+    "fe80::1",
+    "febf::1",
+    "ff02::1",
+    "::ffff:127.0.0.1",
+    "0:0:0:0:0:ffff:7f00:1",
+    "::ffff:169.254.169.254",
+    "0:0:0:0:0:ffff:a9fe:a9fe",
+    "::ffff:224.0.0.1",
+    "::ffff:255.255.255.255",
+    "::127.0.0.1",
+    "::169.254.169.254",
+  ];
+  for (const host of denied) {
+    assert.throws(
+      () => createSshDirectPolicy(input({ route: { ...input().route, host } })),
+      (error) => code(error) === "ssh_route_descriptor_invalid",
+      host,
+    );
+  }
+  for (const host of [
+    "2001:4860:4860::8888",
+    "2606:4700:4700::1111",
+    "::ffff:8.8.8.8",
+    "8.8.8.8",
+  ]) {
+    assert.equal(
+      createSshDirectPolicy(input({ route: { ...input().route, host } }), {
+        now: 1_800_000_001_000,
+      }).descriptor.host,
+      host,
+    );
+  }
+});
+
 test("only the exact canonical loopback Gateway target is authorized", () => {
   assert.deepEqual(
-    assertFixedSshForwardTarget({ host: "127.0.0.1", port: 8060 }),
-    { host: "127.0.0.1", port: 8060 },
+    assertFixedSshForwardTarget({ host: "127.0.0.1", port: 18443 }, 18_443),
+    { host: "127.0.0.1", port: 18443 },
   );
   for (const target of [
-    { host: "localhost", port: 8060 },
-    { host: "127.0.0.1", port: 8061 },
-    { host: "0.0.0.0", port: 8060 },
-    { host: "::1", port: 8060 },
-    { host: "192.168.1.2", port: 8060 },
+    { host: "localhost", port: 18443 },
+    { host: "127.0.0.1", port: 18_444 },
+    { host: "0.0.0.0", port: 18443 },
+    { host: "::1", port: 18443 },
+    { host: "192.168.1.2", port: 18443 },
+    { host: "127.0.0.1", port: 8060 },
   ]) {
     assert.throws(
-      () => assertFixedSshForwardTarget(target),
+      () => assertFixedSshForwardTarget(target, 18_443),
       (error) => code(error) === "ssh_forward_target_rejected",
     );
   }
+  assert.throws(
+    () => assertFixedSshForwardTarget({ host: "127.0.0.1", port: 8060 }, 8060),
+    (error) => code(error) === "ssh_forward_target_rejected",
+  );
 });
