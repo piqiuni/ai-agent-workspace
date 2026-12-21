@@ -16,6 +16,7 @@ import {
   type ModelStreamSubscription,
   type PublicModelOption,
 } from './types';
+import { isMobileOperationId } from '../../shared/mobileOperationIds';
 
 function activeAttempt(state: MobileModelAttemptState): boolean {
   return state === 'queued' || state === 'in_flight';
@@ -115,8 +116,7 @@ export class MobileModelController {
     if (
       this.state.phase !== 'ready' ||
       this.hasActiveAttempt() ||
-      !input.operationId ||
-      input.operationId.length > 160 ||
+      !isMobileOperationId(input.operationId) ||
       !input.content.trim() ||
       input.content.length > 64_000
     ) {

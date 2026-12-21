@@ -27,14 +27,11 @@ import type {
   MobileModelMessage,
 } from '../src/features/models/types';
 import { useAppShell } from '../src/state/AppShellContext';
+import { createMobileOperationId } from '../src/shared/mobileOperationIds';
 import { layout, radius, spacing, touchTarget, typeScale } from '../src/theme/tokens';
 
 function activeState(state: MobileModelAttemptState): boolean {
   return state === 'queued' || state === 'in_flight';
-}
-
-function operationId(): string {
-  return `mobile-chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 export default function DirectAssistantScreen() {
@@ -57,7 +54,10 @@ export default function DirectAssistantScreen() {
 
   const submit = async () => {
     if (!controller || !canSend) return;
-    const sent = await controller.send({ operationId: operationId(), content: draft });
+    const sent = await controller.send({
+      operationId: createMobileOperationId(),
+      content: draft,
+    });
     if (sent) setDraft('');
   };
 
