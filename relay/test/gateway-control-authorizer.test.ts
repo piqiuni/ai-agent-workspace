@@ -248,6 +248,11 @@ test("control secret file validation enforces Unix ownership/mode and Windows AC
     validateWindowsControlSecretAclSddl(`${valid}(A;;FR;;;WD)`, sid),
     false,
   );
+  const localAdminSid = "S-1-5-21-1-2-3-500";
+  const localAdminSddl =
+    "O:LAG:SYD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;LA)";
+  assert.equal(validateWindowsControlSecretAclSddl(localAdminSddl, localAdminSid), true);
+  assert.equal(validateWindowsControlSecretAclSddl(localAdminSddl, sid), false);
 });
 
 function protectFile(

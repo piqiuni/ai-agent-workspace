@@ -155,7 +155,7 @@ export function validateWindowsControlSecretAclSddl(
     "S-1-5-18",
     "S-1-5-32-544",
   ]);
-  const owner = normalizeWindowsSid(ownerMatch[1]!);
+  const owner = normalizeWindowsSid(ownerMatch[1]!, currentUserSid);
   if (!allowedSids.has(owner)) return false;
   const dacl = /D:([^()]*)((?:\([^()]*\))*)/u.exec(sddl);
   if (!dacl || !dacl[1]!.includes("P")) return false;
@@ -165,16 +165,17 @@ export function validateWindowsControlSecretAclSddl(
   for (const aceMatch of aces) {
     const fields = aceMatch[1]!.split(";");
     if (fields.length !== 6 || (fields[0] !== "A" && fields[0] !== "OA")) return false;
-    const trustee = normalizeWindowsSid(fields[5]!);
+    const trustee = normalizeWindowsSid(fields[5]!, currentUserSid);
     if (!allowedSids.has(trustee)) return false;
     if (trustee === currentUserSid) grantsCurrentUser = true;
   }
   return grantsCurrentUser;
 }
 
-function normalizeWindowsSid(value: string): string {
+function normalizeWindowsSid(value: string, currentUserSid: string): string {
   if (value === "SY") return "S-1-5-18";
   if (value === "BA") return "S-1-5-32-544";
+  if (value === "LA" && currentUserSid.endsWith("-500")) return currentUserSid;
   return value;
 }
 

@@ -84,6 +84,11 @@ test("Windows protected ACL SDDL allows only current user, SYSTEM and Administra
     validateWindowsControlSecretAclSddl(`O:${USER_SID}G:SYD:PAI(A;;FA;;;SY)`, USER_SID),
     false,
   );
+  const localAdminSid = "S-1-5-21-1-2-3-500";
+  const localAdminSddl =
+    "O:LAG:SYD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;LA)";
+  assert.equal(validateWindowsControlSecretAclSddl(localAdminSddl, localAdminSid), true);
+  assert.equal(validateWindowsControlSecretAclSddl(localAdminSddl, USER_SID), false);
 });
 
 test("control secret loader requires protected permissions and rejects symlinks", () => {
