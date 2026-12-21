@@ -36,6 +36,7 @@ import { detectHostAssistIssue, dispatchLaunchAssistSession } from '../../lib/ag
 import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
 import {
   probeResultJobPhase,
+  providerJobLastSuccessAt,
   providerProbeJobPhase,
   telemetryStatusJobPhase,
   type HostJobState,
@@ -85,7 +86,9 @@ function CliProviderRow({
   const { t } = useT();
   const explicitPhase = job?.phase && job.phase !== 'idle' ? job.phase : null;
   const phase =
-    explicitPhase ?? (legacyBusy ? 'loading' : providerProbeJobPhase(row));
+    host.enabled === false
+      ? 'disabled'
+      : explicitPhase ?? (legacyBusy ? 'loading' : providerProbeJobPhase(row));
   const busy = phase === 'loading';
   const startedAt = phase === 'loading' ? job?.startedAt : null;
   const elapsedSeconds = useElapsedSeconds(startedAt);
@@ -93,8 +96,7 @@ function CliProviderRow({
   const badge = providerAuthBadge(row);
   const providerLabel = PROVIDER_AUTH_LABELS[row.provider];
   const failed = phase === 'timeout' || phase === 'error' || phase === 'skipped';
-  const cachedSuccessAt = providerProbeJobPhase(row) === 'success' ? row.cachedAt : null;
-  const lastSuccessAt = job?.lastSuccessAt ?? cachedSuccessAt;
+  const lastSuccessAt = providerJobLastSuccessAt(row, job);
   let meta = row.cachedAt
     ? t('shell.nodes.hosts.cliUpdated', { time: formatRelative(row.cachedAt) })
     : t('settings.providerAuth.notChecked');
@@ -106,6 +108,8 @@ function CliProviderRow({
     meta = job?.error || t('shell.nodes.hosts.cliProbeFailed', { provider: providerLabel });
   } else if (phase === 'skipped') {
     meta = t('shell.nodes.hosts.cliProbeSkipped', { provider: providerLabel });
+  } else if (phase === 'disabled') {
+    meta = t('settings.hosts.disabled');
   }
   if ((phase === 'loading' || failed) && lastSuccessAt) {
     meta += ` · ${t('shell.nodes.hosts.lastSuccess', { time: formatRelative(lastSuccessAt) })}`;
@@ -238,21 +242,25 @@ export function HostResourceCard({
   const trouble = hostTrouble(host, t, sample);
   const assistIssue = detectHostAssistIssue({ host, hostStatus, probe, cliGroup });
   const telemetryPhase =
-    telemetryState && telemetryState.phase !== 'idle'
-      ? telemetryState.phase
-      : sampling
-        ? 'loading'
-        : telemetryStatus
-          ? telemetryStatusJobPhase(telemetryStatus)
-          : 'idle';
+    !enabled
+      ? 'disabled'
+      : telemetryState && telemetryState.phase !== 'idle'
+        ? telemetryState.phase
+        : sampling
+          ? 'loading'
+          : telemetryStatus
+            ? telemetryStatusJobPhase(telemetryStatus)
+            : 'idle';
   const probePhase =
-    probeState && probeState.phase !== 'idle'
-      ? probeState.phase
-      : probeBusy
-        ? 'loading'
-        : probe
-          ? probeResultJobPhase(probe)
-          : 'idle';
+    !enabled
+      ? 'disabled'
+      : probeState && probeState.phase !== 'idle'
+        ? probeState.phase
+        : probeBusy
+          ? 'loading'
+          : probe
+            ? probeResultJobPhase(probe)
+            : 'idle';
   const probeInfo = probeSummary(probe, t);
   const telemetryStartedAt = telemetryPhase === 'loading' ? telemetryState?.startedAt : null;
   const probeStartedAt = probePhase === 'loading' ? probeState?.startedAt : null;
@@ -263,28 +271,32 @@ export function HostResourceCard({
   const telemetryLastSuccess = telemetryState?.lastSuccessAt ?? sample?.sampledAt ?? null;
   const probeLastSuccess = probeState?.lastSuccessAt ?? null;
 
-  let freshnessLabel = paused
-    ? t('shell.nodes.telemetry.paused')
-    : telemetryStatus
-      ? sample?.sampledAt
-        ? t('shell.nodes.telemetry.sampledSummary', {
-            status: telemetryStatusLabel(telemetryStatus, t),
-            time: formatRelative(sample.sampledAt),
-          })
-        : telemetryStatusLabel(telemetryStatus, t)
-      : sampling
-        ? t('shell.nodes.hosts.telemetrySampling')
-        : t('shell.nodes.hosts.telemetryNotSampled');
-  let telemetryTone = paused
+  let freshnessLabel = telemetryPhase === 'disabled'
+    ? t('settings.hosts.disabled')
+    : paused
+      ? t('shell.nodes.telemetry.paused')
+      : telemetryStatus
+        ? sample?.sampledAt
+          ? t('shell.nodes.telemetry.sampledSummary', {
+              status: telemetryStatusLabel(telemetryStatus, t),
+              time: formatRelative(sample.sampledAt),
+            })
+          : telemetryStatusLabel(telemetryStatus, t)
+        : sampling
+          ? t('shell.nodes.hosts.telemetrySampling')
+          : t('shell.nodes.hosts.telemetryNotSampled');
+  let telemetryTone = telemetryPhase === 'disabled'
     ? ''
-    : telemetryStatus === 'fresh'
-      ? ' canvas-chip--ok'
-      : telemetryStatus === 'error' || telemetryStatus === 'offline'
-        ? ' canvas-chip--danger'
-        : telemetryStatus
-          ? ' canvas-chip--warn'
-          : '';
-  if (!paused) {
+    : paused
+      ? ''
+      : telemetryStatus === 'fresh'
+        ? ' canvas-chip--ok'
+        : telemetryStatus === 'error' || telemetryStatus === 'offline'
+          ? ' canvas-chip--danger'
+          : telemetryStatus
+            ? ' canvas-chip--warn'
+            : '';
+  if (!paused && telemetryPhase !== 'disabled') {
     if (telemetryPhase === 'loading') {
       freshnessLabel = t('shell.nodes.hosts.telemetryLoading', { elapsed: telemetryElapsed });
       telemetryTone = ' canvas-chip--warn';
@@ -325,6 +337,10 @@ export function HostResourceCard({
     probeText = t('shell.nodes.hosts.probingDetail', { elapsed: probeElapsed });
     probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
     probeTone = 'warn';
+  } else if (probePhase === 'disabled') {
+    probeText = t('settings.hosts.probeDisabled');
+    probeTextTitle = probeText;
+    probeTone = 'muted';
   } else if (probePhase === 'timeout') {
     probeText = probeState?.error || t('shell.nodes.hosts.probeTimedOut');
     probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');

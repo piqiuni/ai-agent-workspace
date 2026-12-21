@@ -12,6 +12,7 @@ export type HostJobPhase =
   | 'idle'
   | 'loading'
   | 'success'
+  | 'disabled'
   | 'error'
   | 'timeout'
   | 'skipped';
@@ -87,6 +88,23 @@ export function skipJob(previous: HostJobState | undefined, finishedAt = Date.no
   };
 }
 
+export function disabledJob(
+  previous: HostJobState | undefined,
+  finishedAt = Date.now(),
+): HostJobState {
+  return {
+    phase: 'disabled',
+    startedAt: previous?.startedAt ?? null,
+    finishedAt,
+    lastSuccessAt: previous?.lastSuccessAt ?? null,
+    error: null,
+  };
+}
+
+export function isHostActionable(host: Pick<Host, 'enabled'>): boolean {
+  return host.enabled !== false;
+}
+
 export function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError && cause.message) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
@@ -96,21 +114,31 @@ export function messageOf(cause: unknown, fallback: string): string {
 export function jobPhaseForFailure(
   cause: unknown,
   signal?: AbortSignal | null,
-): 'error' | 'timeout' | 'skipped' {
+): 'error' | 'timeout' | 'skipped' | 'disabled' {
   if (signal?.reason === 'skipped') return 'skipped';
   if (signal?.reason === 'timeout') return 'timeout';
+  if (
+    cause instanceof ApiError &&
+    (cause.payload?.kind === 'disabled' || cause.payload?.disabled === true)
+  ) {
+    return 'disabled';
+  }
   if (cause instanceof ApiError && cause.status === 504) return 'timeout';
   const message = cause instanceof Error ? cause.message : '';
   return /timed out|timeout|aborted/i.test(message) ? 'timeout' : 'error';
 }
 
-export function telemetryStatusJobPhase(status: string): 'success' | 'error' {
-  return status === 'fresh' ? 'success' : 'error';
+export function telemetryStatusJobPhase(
+  status: string,
+): 'success' | 'disabled' | 'error' {
+  if (status === 'fresh') return 'success';
+  return status === 'disabled' ? 'disabled' : 'error';
 }
 
 export function probeResultJobPhase(
   probe: Pick<ProbeResult, 'ok' | 'kind'> & { disabled?: boolean },
-): 'success' | 'error' | 'timeout' {
+): 'success' | 'disabled' | 'error' | 'timeout' {
+  if (probe.disabled || probe.kind === 'disabled') return 'disabled';
   if (probe.ok) return 'success';
   if (probe.kind === 'timeout') return 'timeout';
   return 'error';
@@ -189,4 +217,12 @@ export function providerProbeJobPhase(
   if (probe.availability === null) return 'idle';
   if (probe.availability !== 'available' || probe.errorKind) return 'error';
   return 'success';
+}
+
+export function providerJobLastSuccessAt(
+  row: HostProviderAuthProvider,
+  job?: HostJobState,
+): number | null {
+  if (job?.lastSuccessAt) return job.lastSuccessAt;
+  return providerProbeJobPhase(row) === 'success' ? row.cachedAt : null;
 }

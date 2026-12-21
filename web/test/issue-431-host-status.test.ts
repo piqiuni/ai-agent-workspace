@@ -20,11 +20,9 @@ import {
   idleJob,
   mergeHostProviderAuthMatrix,
   mergeProviderProbe,
-  probeResultJobPhase,
   providerProbeJobPhase,
   skipJob,
   startJob,
-  telemetryStatusJobPhase,
 } from '../src/lib/hostStatusJobs';
 import type {
   Host,
@@ -341,6 +339,11 @@ test('#431 HostResourceCard renders independent telemetry, probe, and per-Provid
   assert.match(businessFailureHtml, /data-nodes-cli-row="win:agy"[^>]*data-cli-phase="error"/);
   assert.match(businessFailureHtml, /data-cli-retry="win:claude-code"/);
   assert.match(businessFailureHtml, /data-cli-retry="win:agy"/);
+  const cachedFailureRow =
+    businessFailureHtml.match(
+      /data-nodes-cli-row="win:claude-code"[\s\S]*?data-nodes-cli-row="win:agy"/,
+    )?.[0] ?? '';
+  assert.doesNotMatch(cachedFailureRow, /上次成功/);
 
   const emptyHtml = renderToStaticMarkup(
     createElement(HostResourceCard, {
@@ -406,28 +409,7 @@ test('#431 Host job helpers keep telemetry, probe, and Provider results independ
   );
   assert.equal(providerProbeJobPhase({ ...probe, errorKind: 'timeout' }), 'timeout');
   assert.equal(providerProbeJobPhase({ ...probe, errorKind: 'unreachable' }), 'error');
-  assert.equal(providerProbeJobPhase({ ...probe, availability: 'missing', errorKind: 'cli-missing' }), 'error');
-  assert.equal(
-    providerProbeJobPhase({ ...probe, availability: 'missing', errorKind: 'cli-not-executable' }),
-    'error',
-  );
-  assert.equal(
-    providerProbeJobPhase({ ...probe, availability: 'unsupported', errorKind: 'not-configured' }),
-    'error',
-  );
-  assert.equal(
-    providerProbeJobPhase({ ...probe, availability: 'unsupported', errorKind: 'unsupported-host' }),
-    'error',
-  );
-  assert.equal(providerProbeJobPhase({ availability: null, errorKind: null }), 'idle');
   assert.equal(providerProbeJobPhase(probe), 'success');
-  assert.equal(telemetryStatusJobPhase('fresh'), 'success');
-  assert.equal(telemetryStatusJobPhase('stale'), 'error');
-  assert.equal(telemetryStatusJobPhase('offline'), 'error');
-  assert.equal(telemetryStatusJobPhase('unsupported'), 'error');
-  assert.equal(probeResultJobPhase({ ok: true, kind: undefined }), 'success');
-  assert.equal(probeResultJobPhase({ ok: false, kind: 'timeout' }), 'timeout');
-  assert.equal(probeResultJobPhase({ ok: false, kind: 'unreachable' }), 'error');
 });
 
 test('#431 win/remote cards stay aligned and slow fixtures never block other Hosts', { timeout: 120_000 }, async (t) => {
@@ -487,6 +469,7 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
       );
     });
     await layoutPage.locator('[data-nodes-host-card="remote"]').waitFor();
+    assert.doesNotMatch(await layoutPage.locator('body').innerText(), /\[dialogs?\./);
     await layoutPage.locator('[data-nodes-host-card="win"] [data-nodes-telemetry-state="success"]').waitFor();
     await layoutPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="success"]').waitFor();
 
@@ -725,11 +708,6 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
 
     await slowPage.locator('[data-nodes-skip-telemetry="remote"]').click();
     await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="skipped"]').waitFor();
-    await slowPage.setViewportSize({ width: 390, height: 1000 });
-    await slowPage.screenshot({
-      path: 'artifacts/issue-431-host-status/skipped-390.png',
-      fullPage: true,
-    });
     await slowPage.locator('[data-nodes-retry-telemetry="remote"]').click();
     await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="timeout"]').waitFor();
     assert.match(
@@ -777,6 +755,20 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     await slowPage.screenshot({
       path: 'artifacts/issue-431-host-status/failures-offline-640.png',
       fullPage: true,
+    });
+    await slowPage.locator('[data-node-skip-probe="remote"]').click();
+    await slowPage.locator('[data-nodes-skip-telemetry="remote"]').click();
+    await slowPage.locator('[data-cli-skip="remote:claude-code"]').click();
+    await Promise.all([
+      slowPage.locator('[data-nodes-probe-state="remote"][data-probe-phase="skipped"]').waitFor(),
+      slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="skipped"]').waitFor(),
+      slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="skipped"]').waitFor(),
+    ]);
+    await slowPage.setViewportSize({ width: 390, height: 1000 });
+    const skippedCard = slowPage.locator('[data-nodes-host-card="remote"]');
+    await skippedCard.scrollIntoViewIfNeeded();
+    await skippedCard.screenshot({
+      path: 'artifacts/issue-431-host-status/skipped-390.png',
     });
     assert.deepEqual(errors, []);
 

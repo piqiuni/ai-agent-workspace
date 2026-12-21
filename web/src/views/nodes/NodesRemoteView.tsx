@@ -26,9 +26,11 @@ import {
   CLI_PROBE_TIMEOUT_MS,
   HOST_PROBE_TIMEOUT_MS,
   HOST_TELEMETRY_TIMEOUT_MS,
+  disabledJob,
   failJob,
   finishJob,
   idleJob,
+  isHostActionable,
   jobPhaseForFailure,
   mergeHostProviderAuthMatrix,
   mergeProviderProbe,
@@ -157,6 +159,7 @@ export function NodesRemoteView({
       provider: ProviderId,
       existingGroup?: HostProviderAuthGroup | null,
     ): Promise<void> => {
+      if (!isHostActionable(host)) return;
       const key = `${host.id}:${provider}`;
       if (cliControllersRef.current.has(key)) return;
       const controller = new AbortController();
@@ -235,6 +238,12 @@ export function NodesRemoteView({
               [host.id]: { ...current[host.id], [provider]: skipJob(previous) },
             };
           }
+          if (phase === 'disabled') {
+            return {
+              ...current,
+              [host.id]: { ...current[host.id], [provider]: disabledJob(previous) },
+            };
+          }
           const message =
             phase === 'timeout'
               ? t('shell.nodes.hosts.cliProbeTimedOut', {
@@ -268,7 +277,7 @@ export function NodesRemoteView({
       host: Host,
       group: HostProviderAuthGroup | null = cliGroupsRef.current[host.id] ?? null,
     ): Promise<void> => {
-      if (host.enabled === false || !group || group.providers.length === 0) return;
+      if (!isHostActionable(host) || !group || group.providers.length === 0) return;
       await Promise.allSettled(
         group.providers.map((row) => probeCliProvider(host, row.provider, group)),
       );
@@ -318,7 +327,7 @@ export function NodesRemoteView({
 
   const sampleHost = useCallback(
     async (host: Host, fresh = false): Promise<void> => {
-      if (host.enabled === false || telemetryControllersRef.current.has(host.id)) return;
+      if (!isHostActionable(host) || telemetryControllersRef.current.has(host.id)) return;
       if (!fresh && skippedTelemetryRef.current.has(host.id)) return;
       if (fresh) skippedTelemetryRef.current.delete(host.id);
       const controller = new AbortController();
@@ -343,7 +352,8 @@ export function NodesRemoteView({
         const nextTelemetry = response.telemetry;
         setTelemetry((current) => ({ ...current, [host.id]: nextTelemetry }));
         const now = Date.now();
-        if (telemetryStatusJobPhase(nextTelemetry.status) === 'success') {
+        const statusPhase = telemetryStatusJobPhase(nextTelemetry.status);
+        if (statusPhase === 'success') {
           setTelemetryJobs((current) => ({
             ...current,
             [host.id]: finishJob(
@@ -351,6 +361,13 @@ export function NodesRemoteView({
               now,
               nextTelemetry.sampledAt ?? now,
             ),
+          }));
+          return;
+        }
+        if (statusPhase === 'disabled') {
+          setTelemetryJobs((current) => ({
+            ...current,
+            [host.id]: disabledJob(current[host.id], now),
           }));
           return;
         }
@@ -381,6 +398,9 @@ export function NodesRemoteView({
           const previous = current[host.id] ?? idleJob();
           if (phase === 'skipped') {
             return { ...current, [host.id]: skipJob(previous) };
+          }
+          if (phase === 'disabled') {
+            return { ...current, [host.id]: disabledJob(previous) };
           }
           const message =
             phase === 'timeout'
@@ -424,6 +444,7 @@ export function NodesRemoteView({
 
   const handleProbe = useCallback(
     async (host: Host): Promise<void> => {
+      if (!isHostActionable(host)) return;
       if (probeControllersRef.current.has(host.id)) return;
       const controller = new AbortController();
       probeControllersRef.current.set(host.id, controller);
@@ -453,6 +474,11 @@ export function NodesRemoteView({
             ...current,
             [host.id]: finishJob(current[host.id], now),
           }));
+        } else if (phase === 'disabled') {
+          setProbeJobs((current) => ({
+            ...current,
+            [host.id]: disabledJob(current[host.id], now),
+          }));
         } else {
           setProbeJobs((current) => {
             const previous = current[host.id] ?? idleJob();
@@ -477,6 +503,9 @@ export function NodesRemoteView({
           const previous = current[host.id] ?? idleJob();
           if (phase === 'skipped') {
             return { ...current, [host.id]: skipJob(previous) };
+          }
+          if (phase === 'disabled') {
+            return { ...current, [host.id]: disabledJob(previous) };
           }
           const message =
             phase === 'timeout'
