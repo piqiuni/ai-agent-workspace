@@ -34,7 +34,12 @@ import {
 import { formatRelative } from '../../lib/format';
 import { detectHostAssistIssue, dispatchLaunchAssistSession } from '../../lib/agentAssistPrompts';
 import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
-import type { HostJobState } from '../../lib/hostStatusJobs';
+import {
+  probeResultJobPhase,
+  providerProbeJobPhase,
+  telemetryStatusJobPhase,
+  type HostJobState,
+} from '../../lib/hostStatusJobs';
 import { IconButton, Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -78,15 +83,18 @@ function CliProviderRow({
   onSkip,
 }: CliProviderRowProps) {
   const { t } = useT();
-  const busy = job?.phase === 'loading' || legacyBusy;
-  const startedAt = job?.phase === 'loading' ? job.startedAt : null;
+  const explicitPhase = job?.phase && job.phase !== 'idle' ? job.phase : null;
+  const phase =
+    explicitPhase ?? (legacyBusy ? 'loading' : providerProbeJobPhase(row));
+  const busy = phase === 'loading';
+  const startedAt = phase === 'loading' ? job?.startedAt : null;
   const elapsedSeconds = useElapsedSeconds(startedAt);
   const elapsed = t('shell.nodes.hosts.elapsed', { seconds: elapsedSeconds ?? 0 });
   const badge = providerAuthBadge(row);
   const providerLabel = PROVIDER_AUTH_LABELS[row.provider];
-  const phase = job?.phase ?? (busy ? 'loading' : 'idle');
   const failed = phase === 'timeout' || phase === 'error' || phase === 'skipped';
-  const lastSuccessAt = job?.lastSuccessAt ?? row.cachedAt;
+  const cachedSuccessAt = providerProbeJobPhase(row) === 'success' ? row.cachedAt : null;
+  const lastSuccessAt = job?.lastSuccessAt ?? cachedSuccessAt;
   let meta = row.cachedAt
     ? t('shell.nodes.hosts.cliUpdated', { time: formatRelative(row.cachedAt) })
     : t('settings.providerAuth.notChecked');
@@ -229,8 +237,22 @@ export function HostResourceCard({
   const telemetryStatus = effectiveTelemetryStatus(sample, Date.now(), telemetryGraceMs);
   const trouble = hostTrouble(host, t, sample);
   const assistIssue = detectHostAssistIssue({ host, hostStatus, probe, cliGroup });
-  const telemetryPhase = telemetryState?.phase ?? (sampling ? 'loading' : sample ? 'success' : 'idle');
-  const probePhase = probeState?.phase ?? (probeBusy ? 'loading' : probe ? 'success' : 'idle');
+  const telemetryPhase =
+    telemetryState && telemetryState.phase !== 'idle'
+      ? telemetryState.phase
+      : sampling
+        ? 'loading'
+        : telemetryStatus
+          ? telemetryStatusJobPhase(telemetryStatus)
+          : 'idle';
+  const probePhase =
+    probeState && probeState.phase !== 'idle'
+      ? probeState.phase
+      : probeBusy
+        ? 'loading'
+        : probe
+          ? probeResultJobPhase(probe)
+          : 'idle';
   const probeInfo = probeSummary(probe, t);
   const telemetryStartedAt = telemetryPhase === 'loading' ? telemetryState?.startedAt : null;
   const probeStartedAt = probePhase === 'loading' ? probeState?.startedAt : null;

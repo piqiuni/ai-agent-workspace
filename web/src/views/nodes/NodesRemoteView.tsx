@@ -16,7 +16,9 @@ import {
 import {
   environmentDetailedCounts,
   environmentSummaryLabel,
+  probeSummary,
   telemetryTargets,
+  telemetryStatusLabel,
 } from '../../lib/environmentsSummary';
 import { localizeHostError } from '../../lib/hostErrorLocale';
 import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
@@ -31,10 +33,12 @@ import {
   mergeHostProviderAuthMatrix,
   mergeProviderProbe,
   messageOf,
+  probeResultJobPhase,
   providerAuthRowFromProbe,
   providerProbeJobPhase,
   skipJob,
   startJob,
+  telemetryStatusJobPhase,
   type HostJobState,
 } from '../../lib/hostStatusJobs';
 import {
@@ -336,16 +340,40 @@ export function NodesRemoteView({
           signal: controller.signal,
         });
         if (telemetryControllersRef.current.get(host.id) !== controller) return;
-        setTelemetry((current) => ({ ...current, [host.id]: response.telemetry }));
+        const nextTelemetry = response.telemetry;
+        setTelemetry((current) => ({ ...current, [host.id]: nextTelemetry }));
         const now = Date.now();
-        setTelemetryJobs((current) => ({
-          ...current,
-          [host.id]: finishJob(
-            current[host.id],
-            now,
-            response.telemetry.sampledAt ?? now,
-          ),
-        }));
+        if (telemetryStatusJobPhase(nextTelemetry.status) === 'success') {
+          setTelemetryJobs((current) => ({
+            ...current,
+            [host.id]: finishJob(
+              current[host.id],
+              now,
+              nextTelemetry.sampledAt ?? now,
+            ),
+          }));
+          return;
+        }
+        setTelemetryJobs((current) => {
+          const previous = current[host.id] ?? idleJob();
+          const sampledAt = nextTelemetry.sampledAt;
+          const lastSuccessAt =
+            previous.lastSuccessAt ??
+            (sampledAt !== null && sampledAt <= now ? sampledAt : null);
+          const statusMessage =
+            nextTelemetry.status === 'unsupported'
+              ? t('settings.hosts.err.telemetryUnsupported')
+              : telemetryStatusLabel(nextTelemetry.status, t);
+          return {
+            ...current,
+            [host.id]: failJob(
+              { ...previous, lastSuccessAt },
+              'error',
+              localizeHostError(nextTelemetry.error || statusMessage, t),
+              now,
+            ),
+          };
+        });
       } catch (cause) {
         if (telemetryControllersRef.current.get(host.id) !== controller) return;
         const phase = jobPhaseForFailure(cause, controller.signal);
@@ -418,10 +446,29 @@ export function NodesRemoteView({
         const result = await api.probeHost(host.id, { signal: controller.signal });
         if (probeControllersRef.current.get(host.id) !== controller) return;
         setProbes((current) => ({ ...current, [host.id]: result }));
-        setProbeJobs((current) => ({
-          ...current,
-          [host.id]: finishJob(current[host.id], Date.now()),
-        }));
+        const phase = probeResultJobPhase(result);
+        const now = Date.now();
+        if (phase === 'success') {
+          setProbeJobs((current) => ({
+            ...current,
+            [host.id]: finishJob(current[host.id], now),
+          }));
+        } else {
+          setProbeJobs((current) => {
+            const previous = current[host.id] ?? idleJob();
+            const summary = probeSummary(result, t);
+            const message =
+              phase === 'timeout'
+                ? t('shell.nodes.hosts.probeTimedOut')
+                : [summary?.label, summary?.detail].filter(Boolean).join(' · ') ||
+                  localizeHostError(result.detail, t) ||
+                  t('shell.nodes.hosts.probeFailed');
+            return {
+              ...current,
+              [host.id]: failJob(previous, phase, message, now),
+            };
+          });
+        }
         if (result.ok) void loadProviderAuth();
       } catch (cause) {
         if (probeControllersRef.current.get(host.id) !== controller) return;

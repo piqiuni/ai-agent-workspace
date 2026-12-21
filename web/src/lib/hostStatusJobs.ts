@@ -4,6 +4,7 @@ import {
   type HostProviderAuthGroup,
   type HostProviderAuthMatrix,
   type HostProviderAuthProvider,
+  type ProbeResult,
   type ProviderProbe,
 } from './api';
 
@@ -103,6 +104,23 @@ export function jobPhaseForFailure(
   return /timed out|timeout|aborted/i.test(message) ? 'timeout' : 'error';
 }
 
+export function telemetryStatusJobPhase(status: string): 'success' | 'error' {
+  return status === 'fresh' ? 'success' : 'error';
+}
+
+export function probeResultJobPhase(
+  probe: Pick<ProbeResult, 'ok' | 'kind'> & { disabled?: boolean },
+): 'success' | 'error' | 'timeout' {
+  if (probe.ok) return 'success';
+  if (probe.kind === 'timeout') return 'timeout';
+  return 'error';
+}
+
+type ProviderProbeBusinessStatus = {
+  availability: ProviderProbe['availability'] | null;
+  errorKind?: ProviderProbe['errorKind'] | null;
+};
+
 export function providerAuthRowFromProbe(
   probe: ProviderProbe,
   now = Date.now(),
@@ -160,17 +178,15 @@ export function mergeHostProviderAuthMatrix(
 
 export function providerProbeJobPhase(
   probe: ProviderProbe,
-): 'success' | 'error' | 'timeout' {
+): 'success' | 'error' | 'timeout';
+export function providerProbeJobPhase(
+  probe: ProviderProbeBusinessStatus,
+): HostJobPhase;
+export function providerProbeJobPhase(
+  probe: ProviderProbeBusinessStatus,
+): HostJobPhase {
   if (probe.errorKind === 'timeout') return 'timeout';
-  if (
-    probe.errorKind === 'unreachable' ||
-    probe.errorKind === 'transport' ||
-    probe.errorKind === 'internal' ||
-    probe.errorKind === 'failed' ||
-    probe.errorKind === 'host-key' ||
-    probe.errorKind === 'auth-required'
-  ) {
-    return 'error';
-  }
+  if (probe.availability === null) return 'idle';
+  if (probe.availability !== 'available' || probe.errorKind) return 'error';
   return 'success';
 }

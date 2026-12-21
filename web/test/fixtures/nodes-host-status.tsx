@@ -21,10 +21,10 @@ const hosts: Host[] = [
     serverVersion: '0.1.73',
   },
   {
-    id: 'tencent',
-    name: 'tencent',
+    id: 'remote',
+    name: 'remote',
     kind: 'ssh',
-    sshTarget: 'ubuntu@49.233.81.107',
+    sshTarget: 'ubuntu@build.example.invalid',
     enabled: true,
     status: 'online',
     hostReachable: true,
