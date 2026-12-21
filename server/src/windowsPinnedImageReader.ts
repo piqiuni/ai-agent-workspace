@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { env } from "./env.js";
 
 export class WindowsPinnedImageReaderUnavailableError extends Error {
@@ -14,6 +14,17 @@ export class WindowsPinnedImageReaderUnavailableError extends Error {
 export interface WindowsPinnedImageReaderOptions {
   dataDir?: string;
   cscPath?: string;
+  /** Test-only observation hook; never serialized or logged. */
+  onCompile?: () => void;
+  compileTimeoutMs?: number;
+}
+
+export interface WindowsPinnedImageReaderInspection {
+  sourcePath: string;
+  manifestPath: string;
+  executablePath: string;
+  sourceSha256: string;
+  artifactSha256: string;
 }
 
 const WINDOWS_PINNED_IMAGE_READER_SOURCE = String.raw`
@@ -393,7 +404,45 @@ internal static class Program
 }
 `;
 
-const cachedExecutables = new Map<string, string>();
+const SOURCE_BYTES = Buffer.from(WINDOWS_PINNED_IMAGE_READER_SOURCE, "utf8");
+const SOURCE_SHA256 = crypto.createHash("sha256").update(SOURCE_BYTES).digest("hex");
+const SOURCE_HASH_KEY = SOURCE_SHA256.slice(0, 20);
+const DEFAULT_COMPILE_TIMEOUT_MS = 30_000;
+const inflightPrewarm = new Map<string, Promise<string>>();
+
+interface WindowsPinnedImageReaderManifest {
+  schema: 1;
+  sourceSha256: string;
+  artifactSha256: string;
+  artifactFile: string;
+}
+
+function unavailable(): WindowsPinnedImageReaderUnavailableError {
+  return new WindowsPinnedImageReaderUnavailableError();
+}
+
+function sha256(data: Buffer): string {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+async function sha256File(file: string): Promise<string> {
+  const data = await fs.promises.readFile(file);
+  return sha256(data);
+}
+
+function helperPaths(dataDir: string) {
+  const cacheDir = path.join(
+    path.resolve(dataDir),
+    "native-helpers",
+    "win32-pinned-image-reader",
+    SOURCE_HASH_KEY,
+  );
+  return {
+    cacheDir,
+    sourcePath: path.join(cacheDir, "reader.cs"),
+    manifestPath: path.join(cacheDir, "manifest.json"),
+  };
+}
 
 function compilerCandidates(explicit: string | undefined): string[] {
   const windows = process.env.WINDIR || process.env.SystemRoot || "C:\\Windows";
@@ -404,89 +453,233 @@ function compilerCandidates(explicit: string | undefined): string[] {
   ].filter((value): value is string => Boolean(value));
 }
 
-export function ensureWindowsPinnedImageReader(
-  options: WindowsPinnedImageReaderOptions = {},
-): string {
-  if (process.platform !== "win32") {
-    throw new WindowsPinnedImageReaderUnavailableError();
-  }
-  const dataDir = path.resolve(options.dataDir ?? env.dataDir);
-  const cachedExecutable = cachedExecutables.get(dataDir);
-  if (cachedExecutable && fs.existsSync(cachedExecutable)) return cachedExecutable;
-
-  const sourceHash = crypto
-    .createHash("sha256")
-    .update(WINDOWS_PINNED_IMAGE_READER_SOURCE, "utf8")
-    .digest("hex")
-    .slice(0, 20);
-  const cacheDir = path.join(
-    dataDir,
-    "native-helpers",
-    "win32-pinned-image-reader",
-  );
-  const executable = path.join(cacheDir, `reader-${sourceHash}.exe`);
-  if (fs.existsSync(executable) && fs.statSync(executable).size > 0) {
-    cachedExecutables.set(dataDir, executable);
-    return executable;
-  }
-
-  const source = path.join(cacheDir, `reader-${sourceHash}.cs`);
-  const temporaryOutput = path.join(
-    cacheDir,
-    `reader-${sourceHash}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.exe`,
-  );
-  try {
-    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(source, WINDOWS_PINNED_IMAGE_READER_SOURCE, "utf8");
-    const compiler = compilerCandidates(options.cscPath).find((candidate) =>
-      fs.existsSync(candidate),
-    );
-    if (!compiler) throw new WindowsPinnedImageReaderUnavailableError();
-    const result = spawnSync(
-      compiler,
-      ["/nologo", "/optimize+", "/target:exe", `/out:${temporaryOutput}`, source],
-      {
-        windowsHide: true,
-        encoding: "utf8",
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-      },
-    );
-    if (result.status !== 0 || !fs.existsSync(temporaryOutput)) {
-      throw new WindowsPinnedImageReaderUnavailableError();
-    }
+async function findCompiler(explicit: string | undefined): Promise<string | null> {
+  for (const candidate of compilerCandidates(explicit)) {
     try {
-      fs.renameSync(temporaryOutput, executable);
+      await fs.promises.access(candidate, fs.constants.X_OK);
+      return candidate;
     } catch {
-      if (!fs.existsSync(executable) || fs.statSync(executable).size <= 0) {
-        throw new WindowsPinnedImageReaderUnavailableError();
-      }
+      // Try the next known Windows compiler location.
+    }
+  }
+  return null;
+}
+
+async function atomicWrite(destination: string, data: Buffer | string): Promise<void> {
+  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+  const temporary = `${destination}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await fs.promises.writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
-        fs.rmSync(temporaryOutput, { force: true });
+        await fs.promises.rename(temporary, destination);
+        return;
       } catch {
-        // Best-effort cleanup of the losing compiler output.
+        try {
+          if ((await fs.promises.readFile(destination)).equals(bytes)) {
+            await fs.promises.rm(temporary, { force: true });
+            return;
+          }
+        } catch {
+          // Another process may be replacing the complete file.
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
       }
     }
-    cachedExecutables.set(dataDir, executable);
-    return executable;
+    throw unavailable();
   } catch {
     try {
-      fs.rmSync(temporaryOutput, { force: true });
+      await fs.promises.rm(temporary, { force: true });
     } catch {
-      // Never surface helper paths or compiler diagnostics.
+      // Never expose temporary cache paths.
     }
-    throw new WindowsPinnedImageReaderUnavailableError();
+    throw unavailable();
   }
 }
 
-export function windowsPinnedImageReaderCommand(
+async function publishSource(sourcePath: string): Promise<void> {
+  try {
+    if ((await sha256File(sourcePath)) === SOURCE_SHA256) return;
+  } catch {
+    // A missing or unreadable source is rebuilt from the embedded constant.
+  }
+  await atomicWrite(sourcePath, SOURCE_BYTES);
+  if ((await sha256File(sourcePath)) !== SOURCE_SHA256) throw unavailable();
+}
+
+function parseManifest(raw: string): WindowsPinnedImageReaderManifest | null {
+  try {
+    const value = JSON.parse(raw) as Partial<WindowsPinnedImageReaderManifest>;
+    if (
+      value.schema !== 1 ||
+      value.sourceSha256 !== SOURCE_SHA256 ||
+      typeof value.artifactSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(value.artifactSha256) ||
+      typeof value.artifactFile !== "string" ||
+      !/^reader-[0-9a-f]{64}-[0-9a-f]{16}\.exe$/.test(value.artifactFile)
+    ) {
+      return null;
+    }
+    return value as WindowsPinnedImageReaderManifest;
+  } catch {
+    return null;
+  }
+}
+
+export async function inspectWindowsPinnedImageReader(
+  options: WindowsPinnedImageReaderOptions = {},
+): Promise<WindowsPinnedImageReaderInspection | null> {
+  if (process.platform !== "win32") return null;
+  const paths = helperPaths(options.dataDir ?? env.dataDir);
+  try {
+    const manifest = parseManifest(
+      await fs.promises.readFile(paths.manifestPath, "utf8"),
+    );
+    if (!manifest) return null;
+    const executablePath = path.resolve(paths.cacheDir, manifest.artifactFile);
+    if (path.dirname(executablePath) !== paths.cacheDir) return null;
+    if ((await sha256File(executablePath)) !== manifest.artifactSha256) return null;
+    return {
+      sourcePath: paths.sourcePath,
+      manifestPath: paths.manifestPath,
+      executablePath,
+      sourceSha256: manifest.sourceSha256,
+      artifactSha256: manifest.artifactSha256,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function runCompilerBounded(
+  compiler: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<void> {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const child = spawn(compiler, args, {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (ok) resolve();
+      else reject(unavailable());
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // The close/error event still terminates the promise.
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Best-effort termination of the bounded compiler process.
+        }
+      }, 1_000);
+      killTimer.unref?.();
+    }, timeoutMs);
+    child.once("error", () => finish(false));
+    child.once("close", (code) => finish(code === 0 && !timedOut));
+  });
+}
+
+async function verifyOrBuildWindowsPinnedImageReader(
+  options: WindowsPinnedImageReaderOptions,
+): Promise<string> {
+  if (process.platform !== "win32") throw unavailable();
+  const timeoutMs = options.compileTimeoutMs ?? DEFAULT_COMPILE_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
+  const verified = await inspectWindowsPinnedImageReader(options);
+  if (verified) return verified.executablePath;
+
+  const paths = helperPaths(options.dataDir ?? env.dataDir);
+  const temporaryOutput = path.join(
+    paths.cacheDir,
+    `reader-${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp.exe`,
+  );
+  try {
+    await fs.promises.mkdir(paths.cacheDir, { recursive: true, mode: 0o700 });
+    await publishSource(paths.sourcePath);
+    const compiler = await findCompiler(options.cscPath);
+    if (!compiler) throw unavailable();
+    options.onCompile?.();
+    await runCompilerBounded(
+      compiler,
+      [
+        "/nologo",
+        "/optimize+",
+        "/target:exe",
+        `/out:${temporaryOutput}`,
+        paths.sourcePath,
+      ],
+      timeoutMs,
+    );
+    const artifactSha256 = await sha256File(temporaryOutput);
+    const artifactFile = `reader-${artifactSha256}-${crypto.randomBytes(8).toString("hex")}.exe`;
+    const artifactPath = path.join(paths.cacheDir, artifactFile);
+    await fs.promises.rename(temporaryOutput, artifactPath);
+    if ((await sha256File(artifactPath)) !== artifactSha256) throw unavailable();
+
+    const manifest: WindowsPinnedImageReaderManifest = {
+      schema: 1,
+      sourceSha256: SOURCE_SHA256,
+      artifactSha256,
+      artifactFile,
+    };
+    await atomicWrite(paths.manifestPath, `${JSON.stringify(manifest)}\n`);
+    const installed = await inspectWindowsPinnedImageReader(options);
+    if (!installed) throw unavailable();
+    return installed.executablePath;
+  } catch (error) {
+    try {
+      await fs.promises.rm(temporaryOutput, { force: true });
+    } catch {
+      // Never surface helper paths or compiler diagnostics.
+    }
+    if (error instanceof WindowsPinnedImageReaderUnavailableError) throw error;
+    throw unavailable();
+  }
+}
+
+export function prewarmWindowsPinnedImageReader(
+  options: WindowsPinnedImageReaderOptions = {},
+): Promise<string> {
+  if (process.platform !== "win32") {
+    return Promise.reject(unavailable());
+  }
+  const dataDir = path.resolve(options.dataDir ?? env.dataDir);
+  const key = dataDir;
+  const running = inflightPrewarm.get(key);
+  if (running) return running;
+  const task = verifyOrBuildWindowsPinnedImageReader(options).finally(() => {
+    inflightPrewarm.delete(key);
+  });
+  inflightPrewarm.set(key, task);
+  return task;
+}
+
+export async function windowsPinnedImageReaderCommand(
   root: string,
   target: string,
   maxBytes: number,
   options: WindowsPinnedImageReaderOptions = {},
-): string[] {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
-    throw new WindowsPinnedImageReaderUnavailableError();
-  }
-  return [ensureWindowsPinnedImageReader(options), root, target, String(maxBytes)];
+): Promise<string[]> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw unavailable();
+  return [
+    await prewarmWindowsPinnedImageReader(options),
+    root,
+    target,
+    String(maxBytes),
+  ];
 }

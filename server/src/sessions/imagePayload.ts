@@ -446,14 +446,19 @@ async function readRemoteImageBytes(
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
   let command: string[];
   try {
-    command =
-      host.config.kind === "local" && process.platform === "win32"
-        ? windowsPinnedImageReaderCommand(
-            readScope?.root ?? "",
-            absolutePath,
-            maxBytes,
-          )
-        : pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes);
+    if (host.config.kind === "local" && process.platform === "win32") {
+      command = await windowsPinnedImageReaderCommand(
+        readScope?.root ?? "",
+        absolutePath,
+        maxBytes,
+      );
+    } else {
+      command = pinnedRemoteImageReadCommand(
+        readScope?.root ?? "",
+        absolutePath,
+        maxBytes,
+      );
+    }
   } catch (error) {
     if (error instanceof WindowsPinnedImageReaderUnavailableError) {
       throw new ImageAttachmentError(

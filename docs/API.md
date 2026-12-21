@@ -1585,9 +1585,12 @@ as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
 Verified workspace and trusted local-artifact reads always traverse from a
 pinned root handle with component-relative no-follow opens and read only the
 verified final descriptor; swapping a parent or target reparse point fails
-closed. Windows local Hosts bundle a native helper source that Gateway compiles
-once with the Windows .NET Framework C# compiler, then opens the root with
-`CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
+closed. Windows local Hosts bundle a native helper source. Gateway prewarms it
+asynchronously with the Windows .NET Framework C# compiler, publishes source,
+artifact and SHA-256 manifest through temporary files plus atomic rename, and
+verifies the artifact hash before every use. The warm request path does not run
+the compiler; tampered artifacts invalidate and rebuild. The helper opens the
+root with `CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
 `NtCreateFile.RootDirectory`. POSIX local and SSH Hosts require `python3` with
 `dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY` and `O_CLOEXEC`; missing runtimes or
 primitives fail closed. Both paths use a byte-bounded stdout budget sized for

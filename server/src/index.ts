@@ -33,6 +33,7 @@ import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { imageStudioRouter } from "./routes/imageStudio.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
+import { prewarmWindowsPinnedImageReader } from "./windowsPinnedImageReader.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
 import { startProjectAutomation, stopProjectAutomation } from "./pm/automation/runtime.js";
 import { mediaRouter } from "./routes/media.js";
@@ -363,6 +364,14 @@ bootstrapAdmin();
 
 const server = app.listen(env.port, env.host, () => {
   process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);
+  if (
+    process.platform === "win32" &&
+    process.env.SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM !== "1" &&
+    (process.env.CODEX_HUB_MANAGED === "1" ||
+      process.env.SOVREL_PREWARM_WINDOWS_IMAGE_READER === "1")
+  ) {
+    void prewarmWindowsPinnedImageReader().catch(() => undefined);
+  }
   startAutoSwitchDaemon();
   startScheduleEngine();
   startProjectAutomation();
