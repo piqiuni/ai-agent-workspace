@@ -69,12 +69,14 @@ export interface RouteConnectInput {
   readonly routeKey: string;
   readonly generation: number;
   readonly freshAuthentication: true;
+  readonly signal?: AbortSignal;
 }
 
 export interface RouteResyncRequest {
   readonly cursor: string | null;
   readonly generation: number;
   readonly reason: 'initial' | 'route_switch' | 'transport_reconnect' | 'gap';
+  readonly signal?: AbortSignal;
 }
 
 export interface RouteResyncSnapshot {
@@ -136,6 +138,7 @@ export interface RouteManagerOptions {
   readonly now?: () => number;
   readonly initialCursor?: string | null;
   readonly maxDiagnostics?: number;
+  readonly disposeTimeoutMs?: number;
 }
 
 export const DEFAULT_ROUTE_POLICY: RoutePolicy = Object.freeze({

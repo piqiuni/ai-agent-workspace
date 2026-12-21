@@ -43,10 +43,13 @@ class FakeSession implements RouteSession {
   readonly protocolVersion = 1 as const;
   capabilityDigest = 'd'.repeat(64);
   snapshotCapabilityDigest: string | null = null;
+  snapshotCursor: string | null = null;
   resyncFailure: Error | null = null;
+  resyncGate: Promise<void> | null = null;
   readonly resyncCalls: RouteResyncRequest[] = [];
   closeCalls = 0;
   closeFailure: Error | null = null;
+  closeGate: Promise<void> | null = null;
 
   constructor(
     readonly routeKey: string,
@@ -56,10 +59,15 @@ class FakeSession implements RouteSession {
 
   async resync(request: RouteResyncRequest): Promise<RouteResyncSnapshot> {
     this.resyncCalls.push(request);
+    const gate = this.resyncGate;
+    this.resyncGate = null;
+    if (gate) await gate;
     if (this.resyncFailure) throw this.resyncFailure;
     return {
       authenticated: true,
-      cursor: `${this.routeKey}|g${request.generation}|${request.reason}`,
+      cursor:
+        this.snapshotCursor ??
+        `${this.routeKey}|g${request.generation}|${request.reason}`,
       capabilityDigest: this.snapshotCapabilityDigest ?? this.capabilityDigest,
     };
   }
@@ -67,6 +75,9 @@ class FakeSession implements RouteSession {
   async close(): Promise<void> {
     this.events.push(`close:${this.routeKey}:${this.generation}`);
     this.closeCalls += 1;
+    const gate = this.closeGate;
+    this.closeGate = null;
+    if (gate) await gate;
     if (this.closeFailure) throw this.closeFailure;
   }
 }
@@ -122,6 +133,7 @@ function managerFor(
     readonly routes?: readonly MobileRouteDescriptor[];
     readonly allowAutomaticFallback?: boolean;
     readonly cooldownMs?: number;
+    readonly disposeTimeoutMs?: number;
   } = {},
 ) {
   let now = NOW;
@@ -134,6 +146,9 @@ function managerFor(
     },
     connector,
     now: () => now,
+    ...(options.disposeTimeoutMs === undefined
+      ? {}
+      : { disposeTimeoutMs: options.disposeTimeoutMs }),
   });
   return {
     manager,
@@ -345,16 +360,124 @@ test('dispose invalidates an in-flight candidate so it cannot commit after shutd
   while (connector.dials.length < 2) await new Promise<void>((resolve) => setImmediate(resolve));
 
   const disposing = manager.dispose();
+  const concurrentDispose = manager.dispose();
+  assert.strictEqual(concurrentDispose, disposing);
+  let concurrentSettled = false;
+  void concurrentDispose.then(
+    () => {
+      concurrentSettled = true;
+    },
+    () => {
+      concurrentSettled = true;
+    },
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(concurrentSettled, false);
   assert.equal(manager.getState().phase, 'disposed');
   assert.equal(manager.getState().capabilitiesReady, false);
+  assert.equal(connector.dials[1]?.signal?.aborted, true);
   gate.resolve();
 
   const switched = await switching;
   assert.equal(switched.ok, false);
   await disposing;
   assert.equal(connector.sessions[1]?.closeCalls, 1);
+  assert.equal(connector.sessions[1]?.resyncCalls.length, 0);
   assert.equal(manager.getState().phase, 'disposed');
   assert.equal(manager.getState().activeRouteKey, null);
+});
+
+test('dispose aborts a candidate resync and discards its late snapshot', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const gate = deferred();
+  connector.configureNextSession = (session) => {
+    session.resyncGate = gate.promise;
+    session.snapshotCursor = 'late-candidate-cursor';
+  };
+  const switching = manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  while (connector.sessions[1]?.resyncCalls.length !== 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  const resyncRequest = connector.sessions[1]!.resyncCalls[0]!;
+
+  const disposing = manager.dispose();
+  assert.equal(resyncRequest.signal?.aborted, true);
+  gate.resolve();
+  assert.equal((await switching).ok, false);
+  await disposing;
+  assert.equal(connector.sessions[1]?.closeCalls, 1);
+  assert.equal(manager.getState().phase, 'disposed');
+  assert.equal(manager.getState().activeRouteKey, null);
+  assert.notEqual(manager.getState().cursor, 'late-candidate-cursor');
+});
+
+test('an invalidated candidate with a failed close is retained without becoming the active route', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const gate = deferred();
+  connector.connectGate = gate.promise;
+  connector.configureNextSession = (session) => {
+    session.closeFailure = new Error('candidate close failed');
+  };
+  const switching = manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  while (connector.dials.length < 2) await new Promise<void>((resolve) => setImmediate(resolve));
+
+  const disposing = manager.dispose();
+  gate.resolve();
+  assert.equal((await switching).ok, false);
+  await assert.rejects(disposing, /route_close_failed/);
+  const state = manager.getState();
+  assert.equal(state.phase, 'disposed');
+  assert.equal(state.activeRouteKey, null);
+  assert.equal(state.capabilitiesReady, false);
+  assert.equal(connector.sessions[1]?.closeCalls, 2);
+  assert.equal(connector.sessions[1]?.resyncCalls.length, 0);
+  assert.equal((await manager.connect()).ok, false);
+  assert.equal(connector.dials.length, 2);
+});
+
+test('dispose is bounded, aborts the dial signal, and can retry cleanup after timeout', async () => {
+  const connector = new FakeConnector();
+  const gate = deferred();
+  connector.connectGate = gate.promise;
+  const { manager } = managerFor(connector, { disposeTimeoutMs: 20 });
+
+  const connecting = manager.connect();
+  while (connector.dials.length === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+  await assert.rejects(manager.dispose(), /route_dispose_timeout/);
+  assert.equal(connector.dials[0]?.signal?.aborted, true);
+  assert.equal(manager.getState().phase, 'disposed');
+
+  gate.resolve();
+  assert.equal((await connecting).ok, false);
+  await manager.dispose();
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.equal(connector.sessions[0]?.resyncCalls.length, 0);
+  assert.equal(manager.getState().phase, 'disposed');
+});
+
+test('a hanging session close times out without leaving the disposed fence and can be retried', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector, { disposeTimeoutMs: 20 });
+  await manager.connect();
+  const originalRoute = manager.getState().activeRouteKey;
+  const gate = deferred();
+  connector.sessions[0]!.closeGate = gate.promise;
+
+  await assert.rejects(manager.dispose(), /route_close_failed/);
+  assert.equal(manager.getState().phase, 'disposed');
+  assert.equal(manager.getState().activeRouteKey, originalRoute);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.ok(manager.getState().diagnostics.some((entry) => entry.code === 'route_close_timeout'));
+  assert.equal((await manager.connect()).ok, false);
+
+  await manager.dispose();
+  assert.equal(connector.sessions[0]?.closeCalls, 2);
+  assert.equal(manager.getState().activeRouteKey, null);
+  gate.resolve();
 });
 
 test('generation fencing rejects stale or duplicate frames and a sequence gap resyncs without redialing', async () => {
@@ -392,6 +515,58 @@ test('generation fencing rejects stale or duplicate frames and a sequence gap re
     status: 'accepted',
     sequence: 1,
   });
+  await manager.dispose();
+});
+
+test('concurrent active resync calls share one in-flight snapshot request', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const session = connector.sessions[0]!;
+  assert.equal(session.resyncCalls.length, 1);
+  const gate = deferred();
+  session.resyncGate = gate.promise;
+  session.snapshotCursor = 'cursor-after-resync';
+
+  const first = manager.resyncActive();
+  const second = manager.resyncActive();
+  assert.strictEqual(second, first);
+  assert.equal(session.resyncCalls.length, 2);
+  gate.resolve();
+  assert.equal(await first, true);
+  assert.equal(await second, true);
+  assert.equal(manager.getState().cursor, 'cursor-after-resync');
+  assert.equal(connector.dials.length, 1);
+  await manager.dispose();
+});
+
+test('a stale resync response cannot regress the cursor or clear a new route resync flag', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const staleSession = connector.sessions[0]!;
+  const gate = deferred();
+  staleSession.resyncGate = gate.promise;
+  staleSession.snapshotCursor = 'stale-cursor';
+  const staleResync = manager.resyncActive();
+
+  assert.equal(
+    (await manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true })).ok,
+    true,
+  );
+  const routeKey = manager.getState().activeRouteKey!;
+  const generation = manager.getState().activeGeneration!;
+  assert.deepEqual(manager.acceptFrame({ routeKey, generation, sequence: 2 }), {
+    status: 'resync_required',
+  });
+  assert.equal(manager.getState().resyncRequired, true);
+  const newRouteCursor = manager.getState().cursor;
+
+  gate.resolve();
+  assert.equal(await staleResync, false);
+  assert.equal(manager.getState().cursor, newRouteCursor);
+  assert.equal(manager.getState().resyncRequired, true);
+  assert.equal(manager.getState().activeGeneration, generation);
   await manager.dispose();
 });
 
@@ -505,6 +680,30 @@ test('in-flight or unknown writes block switching and transport recovery without
   manager.reconcileUnknown('op-43', 'not_applied');
   assert.equal(manager.getState().phase, 'ready');
   await manager.dispose();
+});
+
+test('a close failure cannot replace the write_outcome_unknown block reason', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const activeRoute = manager.getState().activeRouteKey!;
+  const activeGeneration = manager.getState().activeGeneration!;
+  connector.sessions[0]!.closeFailure = new Error('close failed');
+  manager.beginWrite('op-unknown');
+
+  const lost = await manager.reportTransportFailure({
+    routeKey: activeRoute,
+    generation: activeGeneration,
+  });
+  assert.equal(lost.ok, false);
+  const state = manager.getState();
+  assert.equal(state.phase, 'blocked');
+  assert.equal(state.blockedReason, 'write_outcome_unknown');
+  assert.deepEqual(state.writes.unknownOperationIds, ['op-unknown']);
+  assert.equal(state.activeRouteKey, activeRoute);
+  assert.equal(state.capabilitiesReady, false);
+  assert.ok(state.diagnostics.some((entry) => entry.code === 'route_close_failed'));
+  assert.equal((await manager.connect()).ok, false);
 });
 
 test('transport reconnect uses a new generation and snapshot but never skips closing the failed session', async () => {

@@ -30,10 +30,15 @@ presented as an authoritative empty result.
 time. Overlapping connect, switch, or transport-recovery calls return
 `transition_in_progress`; only one data session may hold an unconfirmed close
 handle. A candidate is committed only while its transition token is current.
+Disposal is a permanent fence shared by concurrent callers: it aborts the
+pending dial signal, bounds waits and closes with `disposeTimeoutMs`, and keeps
+failed close handles for an explicit retry instead of promoting a candidate.
 
 An active route switch invalidates capability-dependent UI immediately.
 `capabilityDigest`, `capabilitiesReady`, and `capabilityRevision` are published
 in manager state after the session and resync snapshots agree on the digest.
+Concurrent active resyncs share one request per session generation, so a late
+response cannot overwrite a newer route cursor or clear its resync flag.
 Writes marked in-flight or `outcome_unknown` continue to block automatic route
 migration and never trigger replay.
 
