@@ -21,7 +21,7 @@ import {
   loadPersistedAgentOwnership,
   loadPersistedCapacityQuarantines,
   loadReservedHostProbeCapacity,
-  persistAgentCapacityFenceAtomic,
+  persistAgentCapacityFenceJournaled, isCapacityFencePersistenceError, reconcilePendingAgentCapacityFences,
   persistAgentCapacityRecovery,
   persistAgentOwnership,
   persistCapacityHold,
@@ -59,8 +59,10 @@ let persistedStateHydrationError: Error | null = null;
 
 function ensurePersistedStateHydrated(): void {
   if (persistedStateHydrated) return;
-  if (persistedStateHydrationError) throw persistedStateHydrationError;
+  if (persistedStateHydrationError && !isCapacityFencePersistenceError(persistedStateHydrationError)) throw persistedStateHydrationError;
+  persistedStateHydrationError = null;
   try {
+    reconcilePendingAgentCapacityFences();
     const ownership = loadPersistedAgentOwnership();
     const quarantines = loadPersistedCapacityQuarantines();
     const reservations = loadReservedHostProbeCapacity();
@@ -222,7 +224,7 @@ export function persistAgentCapacityFence(
   if (!record || !record.holdIds.has(holdId)) {
     throw new Error("cannot persist an incomplete Agent capacity fence");
   }
-  persistAgentCapacityFenceAtomic({
+  persistAgentCapacityFenceJournaled({
     ownership: {
       agentId,
       currentInstanceId: ownership.currentInstanceId,

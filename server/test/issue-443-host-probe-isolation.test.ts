@@ -1084,6 +1084,102 @@ test("#443 capacity recovery is owner-authenticated, explicitly confirmed, and d
   }
 });
 
+test("#443 DELETE aborts with 409 when socket teardown creates a capacity quarantine", async () => {
+  const ownerId = "issue443-delete-race-owner";
+  const instanceId = "delete-race-instance";
+  const fixture = registerAgentFixture(ownerId, instanceId);
+  const ownerToken = authMod.createSessionToken(ownerId);
+  const controller = new AbortController();
+  const laneTask = runHostProbeTask(
+    "provider-cli",
+    () =>
+      agentExec(
+        fixture.session,
+        fixture.hostId,
+        "sleep 10",
+        "",
+        10_000,
+        controller.signal,
+        10_000,
+      ),
+    { timeoutMs: 20_000 },
+  );
+  const laneRejection = assert.rejects(
+    laneTask,
+    (error: Error & { capacityHoldId?: string }) =>
+      typeof error.capacityHoldId === "string",
+  );
+  let execFrame: Record<string, unknown> | undefined;
+  const deadline = Date.now() + 1_000;
+  while (!execFrame && Date.now() < deadline) {
+    const frames =
+      agentsMod.pollAgentFrames(fixture.token, instanceId)?.frames ?? [];
+    execFrame = frames.find((frame) => frame.t === "exec");
+    if (!execFrame) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(execFrame);
+  controller.abort();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const app = express();
+  app.use((req, _res, next) => {
+    const cookies: Record<string, string> = {};
+    for (const part of String(req.headers.cookie ?? "").split(";")) {
+      const [rawKey, ...rest] = part.trim().split("=");
+      if (rawKey) cookies[rawKey] = rest.join("=");
+    }
+    (req as express.Request & { cookies: Record<string, string> }).cookies = cookies;
+    next();
+  });
+  app.use(express.json());
+  app.use("/api/agents", agentsRouter);
+  const { server, base } = await listen(app);
+  try {
+    const blocked = await fetch(`${base}/api/agents/${fixture.agentId}`, {
+      method: "DELETE",
+      headers: { Cookie: `ch_session=${ownerToken}` },
+    });
+    await laneRejection;
+    assert.equal(blocked.status, 409);
+    const body = (await blocked.json()) as {
+      code?: string;
+      recoveryRequired?: boolean;
+      handles?: string[];
+    };
+    assert.equal(body.code, "capacity_quarantine_active");
+    assert.equal(body.recoveryRequired, true);
+    assert.ok(body.handles?.includes("unknown"));
+    assert.equal(
+      dbMod.listAgents(ownerId).some((agent) => agent.id === fixture.agentId),
+      true,
+      "teardown quarantine must prevent destructive Agent revoke",
+    );
+    assert.equal(
+      dbMod.listHosts(ownerId).some((host) => host.config.agentId === fixture.agentId),
+      true,
+      "teardown quarantine must retain Agent hosts for recovery",
+    );
+    assert.ok(agentsMod.agentCapacityQuarantineFor(fixture.agentId));
+    const durable = dbMod.db
+      .prepare(
+        `SELECT reserved, lane FROM agent_capacity_holds
+         WHERE agent_id = ? AND released_at IS NULL`,
+      )
+      .get(fixture.agentId) as { reserved: number; lane: string } | undefined;
+    assert.equal(durable?.reserved, 1);
+    assert.equal(durable?.lane, "provider-cli");
+    assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].reserved, 1);
+  } finally {
+    await closeServer(server);
+    agentsMod.recoverAgentCapacity(fixture.agentId, {
+      actor: "operator:delete-race",
+      reason: "verified socket teardown process tree termination",
+      evidence: "test confirmed no child process remains",
+    });
+    agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+  }
+});
+
 test("#443 lost cancel acknowledgement holds the lane until quarantine drops the old session", async () => {
   const userId = "issue443-lost-ack";
   const fixture = registerAgentFixture(userId, "lost-ack-instance");
@@ -1461,6 +1557,217 @@ test("#443 ownership, quarantine, hold and lane capture roll back as one SQLite 
   agentsMod.clearAgentQuarantineForTests(fixture.agentId);
 });
 
+test("#443 real agentExec fence-write failure blocks every lane across retries and restart until durable", async () => {
+  const userId = "issue443-fence-journal";
+  const instanceId = "fence-journal-instance";
+  const fixture = registerAgentFixture(userId, instanceId);
+  const controller = new AbortController();
+  const laneTask = runHostProbeTask(
+    "provider-cli",
+    () =>
+      agentExec(
+        fixture.session,
+        fixture.hostId,
+        "sleep 10",
+        "",
+        10_000,
+        controller.signal,
+        45,
+      ),
+    { timeoutMs: 10_000 },
+  );
+  let fenceFailure: (Error & {
+    code?: string;
+    capacityHoldId?: string;
+    capacityFencePersisted?: boolean;
+  }) | undefined;
+  const laneRejection = assert.rejects(laneTask, (error: Error) => {
+    fenceFailure = error as Error & {
+      code?: string;
+      capacityHoldId?: string;
+      capacityFencePersisted?: boolean;
+    };
+    return (
+      fenceFailure.code === "agent_exec_termination_unconfirmed" &&
+      fenceFailure.capacityFencePersisted === false &&
+      typeof fenceFailure.capacityHoldId === "string"
+    );
+  });
+  let execFrame: Record<string, unknown> | undefined;
+  const deadline = Date.now() + 1_000;
+  while (!execFrame && Date.now() < deadline) {
+    const frames =
+      agentsMod.pollAgentFrames(fixture.token, instanceId)?.frames ?? [];
+    execFrame = frames.find((frame) => frame.t === "exec");
+    if (!execFrame) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(execFrame);
+
+  dbMod.db.exec(
+    `CREATE TRIGGER force_live_capacity_fence_failure
+     BEFORE INSERT ON agent_capacity_holds
+     WHEN NEW.agent_id = '${fixture.agentId}'
+     BEGIN SELECT RAISE(ABORT, 'forced live fence failure'); END;`,
+  );
+  try {
+    controller.abort();
+    await laneRejection;
+    const holdId = fenceFailure?.capacityHoldId;
+    assert.ok(holdId);
+    assert.match(fenceFailure?.message ?? "", /durable capacity fence write failed/);
+    const pending = dbMod.db
+      .prepare(
+        `SELECT hold_id FROM agent_capacity_fence_pending
+         WHERE agent_id = ?`,
+      )
+      .all(fixture.agentId) as Array<{ hold_id: string }>;
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0]?.hold_id, holdId);
+    assert.equal(
+      (
+        dbMod.db
+          .prepare("SELECT COUNT(*) AS count FROM agent_capacity_quarantine WHERE agent_id = ?")
+          .get(fixture.agentId) as { count: number }
+      ).count,
+      0,
+      "the atomic fence rows roll back when the hold insert fails",
+    );
+    assert.equal(
+      (
+        dbMod.db
+          .prepare("SELECT COUNT(*) AS count FROM agent_capacity_holds WHERE agent_id = ?")
+          .get(fixture.agentId) as { count: number }
+      ).count,
+      0,
+    );
+    assert.equal(
+      hostProbeSchedulerSnapshotForTests()["provider-cli"].active,
+      0,
+    );
+    assert.equal(
+      hostProbeSchedulerSnapshotForTests()["provider-cli"].reserved,
+      0,
+      "a failed durable fence must never degrade to a memory-only reservation",
+    );
+
+    let crossLaneRan = false;
+    await assert.rejects(
+      runHostProbeTask(
+        "usage-quota",
+        () => {
+          crossLaneRan = true;
+          return "unsafe";
+        },
+        { timeoutMs: 100 },
+      ),
+      (error: Error & { capacityFencePersisted?: boolean }) =>
+        error.capacityFencePersisted === false,
+    );
+    assert.equal(crossLaneRan, false, "one failed fence blocks every probe lane");
+
+    const fresh = agentsMod.pollAgentFrames(
+      fixture.token,
+      "fresh-owner-during-fence",
+    )!.session;
+    agentsMod.handleAgentFrame(fresh, {
+      t: "hello",
+      instanceId: "fresh-owner-during-fence",
+      hosts: [{ alias: "fixture", label: "Fixture", state: "online", platform: "posix" }],
+    });
+    assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), fresh);
+
+    resetHostProbeSchedulerRuntimeForTests();
+    agentsMod.resetAgentRegistryRuntimeForTests();
+    let restartRan = false;
+    await assert.rejects(
+      runHostProbeTask(
+        "telemetry",
+        () => {
+          restartRan = true;
+          return "unsafe";
+        },
+        { timeoutMs: 100 },
+      ),
+      (error: Error & { capacityHoldId?: string }) =>
+        error.capacityHoldId === holdId &&
+        /pending durable capacity fence commit failed/.test(error.message),
+    );
+    assert.equal(restartRan, false, "restart hydration must remain blocked by pending fence");
+    assert.equal(
+      (
+        dbMod.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM agent_capacity_fence_pending WHERE agent_id = ?",
+          )
+          .get(fixture.agentId) as { count: number }
+      ).count,
+      1,
+    );
+
+    dbMod.db.exec("DROP TRIGGER IF EXISTS force_live_capacity_fence_failure");
+    assert.equal(
+      await runHostProbeTask("provider-cli", () => "fence-committed", {
+        timeoutMs: 1_000,
+      }),
+      "fence-committed",
+    );
+    const committed = dbMod.db
+      .prepare(
+        `SELECT o.current_instance_id, o.retired_instance_ids_json,
+                q.quarantine_id, h.lane, h.reserved
+         FROM agent_ownership_state o
+         JOIN agent_capacity_quarantine q ON q.agent_id = o.agent_id
+         JOIN agent_capacity_holds h ON h.agent_id = o.agent_id
+         WHERE o.agent_id = ? AND h.hold_id = ?`,
+      )
+      .get(fixture.agentId, holdId) as {
+      current_instance_id: string | null;
+      retired_instance_ids_json: string;
+      quarantine_id: string;
+      lane: string;
+      reserved: number;
+    };
+    assert.equal(
+      committed.current_instance_id,
+      "fresh-owner-during-fence",
+      "pending fence replay preserves ownership accepted after the failed write",
+    );
+    assert.deepEqual(JSON.parse(committed.retired_instance_ids_json), [instanceId]);
+    assert.ok(committed.quarantine_id);
+    assert.equal(committed.lane, "provider-cli");
+    assert.equal(committed.reserved, 1);
+    assert.equal(
+      (
+        dbMod.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM agent_capacity_fence_pending WHERE agent_id = ?",
+          )
+          .get(fixture.agentId) as { count: number }
+      ).count,
+      0,
+    );
+    assert.equal(
+      hostProbeSchedulerSnapshotForTests()["provider-cli"].reserved,
+      1,
+    );
+
+    agentsMod.recoverAgentCapacity(fixture.agentId, {
+      actor: "operator:fence-journal",
+      reason: "verified process tree termination",
+      evidence: "test confirmed the pending fence is durable",
+    });
+    assert.equal(
+      hostProbeSchedulerSnapshotForTests()["provider-cli"].reserved,
+      0,
+    );
+  } finally {
+    dbMod.db.exec("DROP TRIGGER IF EXISTS force_live_capacity_fence_failure");
+    resetHostProbeSchedulerRuntimeForTests();
+    agentsMod.resetAgentRegistryRuntimeForTests();
+    agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+  }
+});
+
 test("#443 malformed persisted security JSON fails closed and never forgets retired ownership", async () => {
   const userId = "issue443-malformed-state";
   const fixture = registerAgentFixture(userId, "malformed-retired-instance");
@@ -1586,6 +1893,42 @@ test("#443 malformed quarantine JSON, hold invariants and audit JSON fail closed
       "UPDATE agent_capacity_recovery_audit SET handles_json = ? WHERE agent_id = ?",
     )
     .run(JSON.stringify(["9191"]), fixture.agentId);
+  resetHostProbeSchedulerRuntimeForTests();
+  agentsMod.resetAgentRegistryRuntimeForTests();
+  agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+});
+
+test("#443 malformed pending fence payload fails closed before any lane work", async () => {
+  const userId = "issue443-malformed-pending";
+  const fixture = registerAgentFixture(userId, "malformed-pending-instance");
+  dbMod.db
+    .prepare(
+      `INSERT INTO agent_capacity_fence_pending(agent_id, hold_id, payload_json, created_at)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .run(fixture.agentId, "malformed-hold", "{not-json", Date.now());
+  resetHostProbeSchedulerRuntimeForTests();
+  agentsMod.resetAgentRegistryRuntimeForTests();
+  let ran = false;
+  await assert.rejects(
+    runHostProbeTask(
+      "provider-cli",
+      () => {
+        ran = true;
+        return "unsafe";
+      },
+      { timeoutMs: 100 },
+    ),
+    /pending_fence_payload_json/,
+  );
+  assert.equal(ran, false);
+  assert.throws(
+    () => agentsMod.pollAgentFrames(fixture.token, "malformed-pending-instance"),
+    /pending_fence_payload_json/,
+  );
+  dbMod.db
+    .prepare("DELETE FROM agent_capacity_fence_pending WHERE agent_id = ?")
+    .run(fixture.agentId);
   resetHostProbeSchedulerRuntimeForTests();
   agentsMod.resetAgentRegistryRuntimeForTests();
   agentsMod.clearAgentQuarantineForTests(fixture.agentId);

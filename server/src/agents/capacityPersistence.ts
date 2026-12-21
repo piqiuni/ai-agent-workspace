@@ -29,6 +29,52 @@ export interface PersistedAgentCapacityRecoveryAudit {
   at: number;
 }
 
+export interface AgentCapacityFenceInput {
+  ownership: {
+    agentId: string;
+    currentInstanceId: string | null;
+    retiredInstanceIds: string[];
+  };
+  quarantine: {
+    agentId: string;
+    id: string;
+    instanceId: string | null;
+    reason: string;
+    handles: string[];
+    at: number;
+  };
+  holdId: string;
+  processHandle: string | null;
+  lane: HostProbeLane | null;
+}
+
+export class CapacityFencePersistenceError extends Error {
+  readonly code = "agent_capacity_fence_persistence_failed";
+  readonly capacityHoldId?: string;
+
+  constructor(
+    message: string,
+    readonly detail?: unknown,
+    capacityHoldId?: string,
+  ) {
+    const suffix = detail instanceof Error && detail.message ? `: ${detail.message}` : "";
+    super(`${message}${suffix}`);
+    this.name = "CapacityFencePersistenceError";
+    this.capacityHoldId = capacityHoldId;
+  }
+}
+
+export function isCapacityFencePersistenceError(
+  error: unknown,
+): error is CapacityFencePersistenceError {
+  return (
+    error instanceof CapacityFencePersistenceError ||
+    (Boolean(error) &&
+      typeof error === "object" &&
+      (error as { code?: unknown }).code === "agent_capacity_fence_persistence_failed")
+  );
+}
+
 function parseJsonStringArray(raw: unknown, field: string): string[] {
   let parsed: unknown;
   try {
@@ -40,6 +86,77 @@ function parseJsonStringArray(raw: unknown, field: string): string[] {
     throw new Error(`malformed persisted Agent security state: ${field}`);
   }
   return parsed as string[];
+}
+
+function parseAgentCapacityFenceInput(raw: unknown): AgentCapacityFenceInput {
+  const malformed = () =>
+    new Error("malformed persisted Agent security state: pending_fence_payload_json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(raw));
+  } catch {
+    throw malformed();
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw malformed();
+  const value = parsed as Record<string, unknown>;
+  const ownership = value.ownership as Record<string, unknown> | undefined;
+  const quarantine = value.quarantine as Record<string, unknown> | undefined;
+  if (
+    !ownership ||
+    typeof ownership !== "object" ||
+    Array.isArray(ownership) ||
+    !quarantine ||
+    typeof quarantine !== "object" ||
+    Array.isArray(quarantine)
+  ) {
+    throw malformed();
+  }
+  const stringArray = (item: unknown): item is string[] =>
+    Array.isArray(item) && item.every((entry) => typeof entry === "string");
+  const nullableString = (item: unknown): item is string | null =>
+    item === null || typeof item === "string";
+  if (
+    typeof ownership.agentId !== "string" ||
+    !ownership.agentId ||
+    !nullableString(ownership.currentInstanceId) ||
+    !stringArray(ownership.retiredInstanceIds) ||
+    typeof quarantine.agentId !== "string" ||
+    quarantine.agentId !== ownership.agentId ||
+    typeof quarantine.id !== "string" ||
+    !quarantine.id ||
+    !nullableString(quarantine.instanceId) ||
+    typeof quarantine.reason !== "string" ||
+    !stringArray(quarantine.handles) ||
+    typeof quarantine.at !== "number" ||
+    !Number.isFinite(quarantine.at) ||
+    typeof value.holdId !== "string" ||
+    !value.holdId.startsWith(`${quarantine.id}:`) ||
+    !nullableString(value.processHandle) ||
+    (value.lane !== null &&
+      value.lane !== "telemetry" &&
+      value.lane !== "provider-cli" &&
+      value.lane !== "usage-quota")
+  ) {
+    throw malformed();
+  }
+  return {
+    ownership: {
+      agentId: ownership.agentId,
+      currentInstanceId: ownership.currentInstanceId,
+      retiredInstanceIds: ownership.retiredInstanceIds,
+    },
+    quarantine: {
+      agentId: quarantine.agentId,
+      id: quarantine.id,
+      instanceId: quarantine.instanceId,
+      reason: quarantine.reason,
+      handles: quarantine.handles,
+      at: quarantine.at,
+    },
+    holdId: value.holdId,
+    processHandle: value.processHandle,
+    lane: value.lane,
+  };
 }
 
 interface ParsedPersistedCapacityHold {
@@ -226,27 +343,102 @@ export function persistCapacityHold(
   ).run(holdId, agentId, quarantineId, processHandle, now, now);
 }
 
-export function persistAgentCapacityFenceAtomic(input: {
-  ownership: {
-    agentId: string;
-    currentInstanceId: string | null;
-    retiredInstanceIds: string[];
-  };
-  quarantine: {
-    agentId: string;
-    id: string;
-    instanceId: string | null;
-    reason: string;
-    handles: string[];
-    at: number;
-  };
-  holdId: string;
-  processHandle: string | null;
-  lane: HostProbeLane | null;
-}): void {
+export function persistAgentCapacityFenceJournaled(input: AgentCapacityFenceInput): void {
+  try {
+    db.prepare(
+      `INSERT INTO agent_capacity_fence_pending(agent_id, hold_id, payload_json, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(hold_id) DO UPDATE SET
+         agent_id = excluded.agent_id,
+         payload_json = excluded.payload_json,
+         created_at = excluded.created_at`,
+    ).run(
+      input.ownership.agentId,
+      input.holdId,
+      JSON.stringify(input),
+      Date.now(),
+    );
+    persistAgentCapacityFenceAtomic(input);
+  } catch (error) {
+    throw new CapacityFencePersistenceError(
+      "durable capacity fence persist failed",
+      error,
+      input.holdId,
+    );
+  }
+}
+
+export function loadPendingAgentCapacityFences(): AgentCapacityFenceInput[] {
+  const rows = db
+    .prepare(
+      `SELECT agent_id, hold_id, payload_json
+       FROM agent_capacity_fence_pending
+       ORDER BY created_at ASC, hold_id ASC`,
+    )
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((row) => {
+    const input = parseAgentCapacityFenceInput(row.payload_json);
+    if (
+      String(row.agent_id) !== input.ownership.agentId ||
+      String(row.hold_id) !== input.holdId
+    ) {
+      throw new Error("malformed persisted Agent security state: pending_fence_index");
+    }
+    return input;
+  });
+}
+
+export function reconcilePendingAgentCapacityFences(): number {
+  const pending = loadPendingAgentCapacityFences();
+  let reconciled = 0;
+  for (const input of pending) {
+    try {
+      persistAgentCapacityFenceAtomic(input);
+      reconciled += 1;
+    } catch (error) {
+      throw new CapacityFencePersistenceError(
+        "pending durable capacity fence commit failed",
+        error,
+        input.holdId,
+      );
+    }
+  }
+  return reconciled;
+}
+
+export function persistAgentCapacityFenceAtomic(input: AgentCapacityFenceInput): void {
   const now = Date.now();
   db.exec("BEGIN IMMEDIATE");
   try {
+    const existingOwnership = db
+      .prepare(
+        `SELECT current_instance_id, retired_instance_ids_json
+         FROM agent_ownership_state
+         WHERE agent_id = ?`,
+      )
+      .get(input.ownership.agentId) as
+      | { current_instance_id: string | null; retired_instance_ids_json: string }
+      | undefined;
+    const retiredInstanceIds = new Set(input.ownership.retiredInstanceIds);
+    let currentInstanceId = input.ownership.currentInstanceId;
+    if (existingOwnership) {
+      for (const instanceId of parseJsonStringArray(
+        existingOwnership.retired_instance_ids_json,
+        "retired_instance_ids_json",
+      )) {
+        retiredInstanceIds.add(instanceId);
+      }
+      const existingCurrent =
+        existingOwnership.current_instance_id == null
+          ? null
+          : String(existingOwnership.current_instance_id);
+      if (existingCurrent && !retiredInstanceIds.has(existingCurrent)) {
+        currentInstanceId = existingCurrent;
+      }
+    }
+    if (currentInstanceId && retiredInstanceIds.has(currentInstanceId)) {
+      currentInstanceId = null;
+    }
     db.prepare(
       `INSERT INTO agent_ownership_state(
          agent_id, current_instance_id, retired_instance_ids_json, updated_at
@@ -257,8 +449,8 @@ export function persistAgentCapacityFenceAtomic(input: {
          updated_at = excluded.updated_at`,
     ).run(
       input.ownership.agentId,
-      input.ownership.currentInstanceId,
-      JSON.stringify(input.ownership.retiredInstanceIds),
+      currentInstanceId,
+      JSON.stringify([...retiredInstanceIds]),
       now,
     );
     db.prepare(
@@ -303,6 +495,7 @@ export function persistAgentCapacityFenceAtomic(input: {
       now,
       now,
     );
+    db.prepare("DELETE FROM agent_capacity_fence_pending WHERE hold_id = ?").run(input.holdId);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -314,6 +507,7 @@ export function validatePersistedAgentSecurityState(): void {
   loadPersistedAgentOwnership();
   loadPersistedCapacityQuarantines();
   loadReservedHostProbeCapacity();
+  loadPendingAgentCapacityFences();
   listPersistedAgentCapacityRecoveryAudit();
 }
 
@@ -321,11 +515,20 @@ export function persistHostProbeCapacityReservation(
   holdId: string,
   lane: HostProbeLane,
 ): void {
-  db.prepare(
-    `UPDATE agent_capacity_holds
-     SET lane = ?, reserved = 1, updated_at = ?
-     WHERE hold_id = ?`,
-  ).run(lane, Date.now(), holdId);
+  const result = db
+    .prepare(
+      `UPDATE agent_capacity_holds
+       SET lane = ?, reserved = 1, updated_at = ?
+       WHERE hold_id = ?`,
+    )
+    .run(lane, Date.now(), holdId);
+  if (Number(result.changes) !== 1) {
+    throw new CapacityFencePersistenceError(
+      "cannot reserve a missing persisted Agent capacity hold",
+      undefined,
+      holdId,
+    );
+  }
 }
 
 export function markPersistedCapacityHoldReleased(holdId: string): void {
@@ -382,6 +585,9 @@ export function persistAgentCapacityRecovery(
          WHERE hold_id = ?`,
       ).run(now, now, holdId);
     }
+    db.prepare("DELETE FROM agent_capacity_fence_pending WHERE agent_id = ?").run(
+      recovery.agentId,
+    );
     db.prepare("DELETE FROM agent_capacity_quarantine WHERE agent_id = ?").run(
       recovery.agentId,
     );
@@ -427,6 +633,7 @@ export function listPersistedAgentCapacityRecoveryAudit(
 }
 
 export function deletePersistedAgentStateForTests(agentId: string): void {
+  db.prepare("DELETE FROM agent_capacity_fence_pending WHERE agent_id = ?").run(agentId);
   db.prepare("DELETE FROM agent_capacity_holds WHERE agent_id = ?").run(agentId);
   db.prepare("DELETE FROM agent_capacity_quarantine WHERE agent_id = ?").run(agentId);
   db.prepare("DELETE FROM agent_ownership_state WHERE agent_id = ?").run(agentId);

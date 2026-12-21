@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS agent_capacity_holds (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_capacity_holds_active
   ON agent_capacity_holds(reserved, lane);
+CREATE TABLE IF NOT EXISTS agent_capacity_fence_pending (
+  agent_id TEXT NOT NULL,
+  hold_id TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_capacity_fence_pending_agent
+  ON agent_capacity_fence_pending(agent_id, created_at);
 CREATE TABLE IF NOT EXISTS agent_capacity_recovery_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   agent_id TEXT NOT NULL,

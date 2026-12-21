@@ -434,6 +434,11 @@ authenticated `hello` binds their `instanceId`. Staged transports cannot evict a
 healthy owner or consume its outbox; token-only and retired-instance polling are
 rejected. At most eight staged transports are retained per Agent, with a
 30-second inactivity TTL and oldest-transport eviction.
+`x-sovrel-agent-instance` is a wire upgrade: Agents must be upgraded to send the
+header on every poll, event-flush and disconnect request before Gateways begin
+requiring it. Older Gateways ignore the extra header, whereas an enforcing
+Gateway rejects headerless requests with `400 agent instance header is
+required`, so upgrading the Gateway first would disconnect older Agents.
 
 Ownership retirement, capacity quarantine, process handles, reserved holds and
 recovery audit are stored in SQLite. Gateway restart hydrates this state and
@@ -444,6 +449,11 @@ surface is `GET /api/agents/:id/capacity-quarantine` and
 authentication, `confirm: true`, a reason and ownership/proof evidence; Agent
 Bearer tokens are rejected, and every accepted recovery appends an immutable
 audit row before capacity is released.
+
+Capacity fences are journaled before their ownership, quarantine, hold and lane
+commit. If the atomic commit fails, all Host-probe lanes fail closed across
+retries and restarts until the complete fence commits; memory-only reservations
+and zero-row updates are never accepted.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024

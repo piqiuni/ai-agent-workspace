@@ -21,6 +21,18 @@ import {
 
 export const agentsRouter = express.Router();
 
+function rejectQuarantinedAgentDelete(
+  res: Response,
+  quarantine: NonNullable<ReturnType<typeof agentCapacityQuarantineFor>>,
+): void {
+  res.status(409).json({
+    error: "Agent has unconfirmed terminated process-tree capacity; recover it before revoking",
+    code: "capacity_quarantine_active",
+    recoveryRequired: true,
+    handles: quarantine.handles,
+  });
+}
+
 agentsRouter.get("/", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const live = new Set(liveAgentsFor(user.id).map((session) => session.agentId));
@@ -109,15 +121,16 @@ agentsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
   }
   const quarantine = agentCapacityQuarantineFor(id);
   if (quarantine) {
-    res.status(409).json({
-      error: "Agent has unconfirmed terminated process-tree capacity; recover it before revoking",
-      code: "capacity_quarantine_active",
-      recoveryRequired: true,
-      handles: quarantine.handles,
-    });
+    rejectQuarantinedAgentDelete(res, quarantine);
     return;
   }
   dropAgentSocket(id);
+  // Socket teardown can synchronously reject an in-flight cancellation.
+  const teardownQuarantine = agentCapacityQuarantineFor(id);
+  if (teardownQuarantine) {
+    rejectQuarantinedAgentDelete(res, teardownQuarantine);
+    return;
+  }
   clearAgentRequestHistory(id);
   for (const host of listHosts(user.id)) {
     if (host.config.kind === "agent" && host.config.agentId === id) deleteHost(user.id, host.id);

@@ -1,5 +1,6 @@
 import type { HostConfig } from "../db.js";
 import { currentHostProbeLane } from "../hostProbeContext.js";
+import { markHostProbeCapacityFenceFailure } from "../hostProbeScheduler.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import {
   agentHasRecentHeartbeat,
@@ -17,11 +18,18 @@ import type { AgentSession } from "./types.js";
 
 export const AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS = 6_500;
 
-function terminationUnconfirmedError(reason: string, capacityHoldId: string): Error {
-  const error = new Error(`agent exec termination unconfirmed: ${reason}`) as Error & {
-    code?: string;
-    capacityHoldId?: string;
-  };
+type UnconfirmedCapacityError = Error & {
+  code?: string;
+  capacityHoldId?: string;
+  capacityFencePersisted?: boolean;
+  retryCapacityFence?: () => void;
+};
+
+function terminationUnconfirmedError(
+  reason: string,
+  capacityHoldId: string,
+): UnconfirmedCapacityError {
+  const error = new Error(`agent exec termination unconfirmed: ${reason}`) as UnconfirmedCapacityError;
   error.code = "agent_exec_termination_unconfirmed";
   error.capacityHoldId = capacityHoldId;
   return error;
@@ -170,14 +178,19 @@ export async function agentExec(
         processHandle,
         true,
       );
-      try {
+      const retryCapacityFence = () => {
         persistAgentCapacityFence(session.agentId, holdId, lane);
+      };
+      try {
+        retryCapacityFence();
       } catch {
         const error = terminationUnconfirmedError(
           `${reason}; durable capacity fence write failed`,
           holdId,
-        ) as Error & { capacityFencePersisted?: boolean };
+        );
         error.capacityFencePersisted = false;
+        error.retryCapacityFence = retryCapacityFence;
+        markHostProbeCapacityFenceFailure(error, retryCapacityFence);
         return error;
       }
       return terminationUnconfirmedError(reason, holdId);

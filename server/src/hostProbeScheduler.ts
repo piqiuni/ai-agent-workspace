@@ -1,7 +1,10 @@
 import {
+  isCapacityFencePersistenceError,
+  loadPendingAgentCapacityFences,
   loadReservedHostProbeCapacity,
   markPersistedCapacityHoldReleased,
   persistHostProbeCapacityReservation,
+  reconcilePendingAgentCapacityFences,
   validatePersistedAgentSecurityState,
 } from "./agents/capacityPersistence.js";
 import { runWithHostProbeLane } from "./hostProbeContext.js";
@@ -57,6 +60,12 @@ const lanes: Record<HostProbeLane, LaneState> = {
 
 let persistedCapacityHydrated = false;
 let persistedCapacityHydrationError: Error | null = null;
+interface CapacityFenceFailure {
+  error: Error;
+  retry?: () => void;
+}
+const capacityFenceFailures = new Map<string, CapacityFenceFailure>();
+let nextCapacityFenceFailureKey = 1;
 
 function occupied(state: LaneState): number {
   return state.active + state.reserved;
@@ -67,6 +76,7 @@ function updatePeak(state: LaneState): void {
 }
 
 function drainLane(lane: HostProbeLane): void {
+  if (capacityFenceFailures.size > 0) return;
   const state = lanes[lane];
   while (occupied(state) < HOST_PROBE_LIMITS[lane] && state.queue.length > 0) {
     const waiter = state.queue.shift()!;
@@ -110,19 +120,16 @@ function releaseLane(lane: HostProbeLane): void {
 
 function reserveLaneFromActive(lane: HostProbeLane, holdId: string): void {
   const state = lanes[lane];
-  state.active = Math.max(0, state.active - 1);
   if (capacityReservations.has(holdId)) {
+    state.active = Math.max(0, state.active - 1);
     drainLane(lane);
     return;
   }
+  persistHostProbeCapacityReservation(holdId, lane);
+  state.active = Math.max(0, state.active - 1);
   capacityReservations.set(holdId, lane);
   state.reserved += 1;
   updatePeak(state);
-  try {
-    persistHostProbeCapacityReservation(holdId, lane);
-  } catch {
-    /* preserve the in-memory fence even if the DB is unavailable */
-  }
 }
 
 export function releaseHostProbeCapacity(holdId: string): boolean {
@@ -132,6 +139,16 @@ export function releaseHostProbeCapacity(holdId: string): boolean {
     if (releasedBeforeReservation.size > 1_000) {
       const oldest = releasedBeforeReservation.values().next().value;
       if (oldest) releasedBeforeReservation.delete(oldest);
+    }
+    const clearedFailure = capacityFenceFailures.delete(holdId);
+    if (clearedFailure && capacityFenceFailures.size === 0) {
+      try {
+        if (loadPendingAgentCapacityFences().length === 0) {
+          persistedCapacityHydrated = false;
+        }
+      } catch {
+        /* keep the hydrated fence state fail-closed */
+      }
     }
     return false;
   }
@@ -165,14 +182,106 @@ function capacityHoldId(error: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
+interface CapacityFenceFailureShape {
+  error: Error;
+  retry?: () => void;
+}
+
+function capacityFenceFailureFromError(error: unknown): CapacityFenceFailureShape | null {
+  if (!error || typeof error !== "object") return null;
+  const value = error as {
+    capacityFencePersisted?: unknown;
+    retryCapacityFence?: unknown;
+    code?: unknown;
+  };
+  if (
+    value.capacityFencePersisted !== false &&
+    value.code !== "agent_capacity_fence_persistence_failed" &&
+    typeof value.retryCapacityFence !== "function"
+  ) {
+    return null;
+  }
+  return {
+    error:
+      error instanceof Error
+        ? error
+        : new Error("durable Agent capacity fence persistence failed"),
+    retry:
+      typeof value.retryCapacityFence === "function"
+        ? (value.retryCapacityFence as () => void)
+        : undefined,
+  };
+}
+
+export function markHostProbeCapacityFenceFailure(
+  error: Error,
+  retry?: () => void,
+): void {
+  const failure = capacityFenceFailureFromError(error) ?? { error, retry };
+  const holdId = capacityHoldId(error);
+  const key = holdId ?? `capacity-fence:${nextCapacityFenceFailureKey++}`;
+  capacityFenceFailures.set(key, {
+    error: failure.error,
+    retry: failure.retry ?? retry,
+  });
+  for (const state of Object.values(lanes)) {
+    for (const waiter of state.queue.splice(0)) {
+      waiter.cleanup();
+      waiter.reject(failure.error);
+    }
+  }
+}
+
+function retryCapacityFenceFailures(): void {
+  if (capacityFenceFailures.size === 0) return;
+  const failures = [...capacityFenceFailures.entries()];
+  try {
+    reconcilePendingAgentCapacityFences();
+    for (const [key, failure] of failures) {
+      failure.retry?.();
+      capacityFenceFailures.delete(key);
+    }
+    reconstructHostProbeCapacityReservations(loadReservedHostProbeCapacity());
+    persistedCapacityHydrated = true;
+    persistedCapacityHydrationError = null;
+  } catch (error) {
+    const failure = failures[0]?.[1].error;
+    if (failure) {
+      if (capacityFenceFailures.size === 0) {
+        markHostProbeCapacityFenceFailure(failure);
+      }
+      throw failure;
+    }
+    if (isCapacityFencePersistenceError(error)) {
+      markHostProbeCapacityFenceFailure(error);
+      throw error;
+    }
+    const unexpected = error instanceof Error ? error : new Error(String(error));
+    persistedCapacityHydrationError = unexpected;
+    throw unexpected;
+  }
+}
+
 function ensurePersistedCapacityHydrated(): void {
-  if (persistedCapacityHydrated) return;
+  if (persistedCapacityHydrated) {
+    if (capacityFenceFailures.size > 0) retryCapacityFenceFailures();
+    return;
+  }
+  if (capacityFenceFailures.size > 0) {
+    retryCapacityFenceFailures();
+    if (persistedCapacityHydrated) return;
+  }
   if (persistedCapacityHydrationError) throw persistedCapacityHydrationError;
   try {
     validatePersistedAgentSecurityState();
+    reconcilePendingAgentCapacityFences();
     reconstructHostProbeCapacityReservations(loadReservedHostProbeCapacity());
     persistedCapacityHydrated = true;
   } catch (error) {
+    if (isCapacityFencePersistenceError(error)) {
+      markHostProbeCapacityFenceFailure(error);
+      throw error;
+    }
     persistedCapacityHydrationError =
       error instanceof Error
         ? error
@@ -268,12 +377,31 @@ export async function runHostProbeTask<T>(
   const release = (error?: unknown) => {
     if (settled) return;
     settled = true;
+    const fenceFailure = capacityFenceFailureFromError(error);
+    if (fenceFailure) {
+      lanes[lane].active = Math.max(0, lanes[lane].active - 1);
+      markHostProbeCapacityFenceFailure(fenceFailure.error, fenceFailure.retry);
+      return;
+    }
     const holdId = capacityHoldId(error);
     if (holdId) {
       if (releasedBeforeReservation.delete(holdId)) {
         releaseLane(lane);
       } else {
-        reserveLaneFromActive(lane, holdId);
+        try {
+          reserveLaneFromActive(lane, holdId);
+        } catch (cause) {
+          lanes[lane].active = Math.max(0, lanes[lane].active - 1);
+          const failure =
+            cause instanceof Error
+              ? cause
+              : new Error("durable Agent capacity fence persistence failed");
+          markHostProbeCapacityFenceFailure(
+            failure,
+            (error as { retryCapacityFence?: () => void } | undefined)
+              ?.retryCapacityFence,
+          );
+        }
       }
       return;
     }
@@ -350,6 +478,8 @@ export function resetHostProbeSchedulerPeaksForTests(): void {
 export function resetHostProbeSchedulerRuntimeForTests(): void {
   capacityReservations.clear();
   releasedBeforeReservation.clear();
+  capacityFenceFailures.clear();
+  nextCapacityFenceFailureKey = 1;
   persistedCapacityHydrated = false;
   persistedCapacityHydrationError = null;
   for (const state of Object.values(lanes)) {
