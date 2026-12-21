@@ -89,6 +89,13 @@
   - 侧栏逐工作区显示 Host 徽标；验证上下文新增 `missing_path`、`verified_on_other_host`、`host_offline`、`mapping_conflict` 与 `verifying` 等稳定状态，原始 Host 路径错误不再进入 UI。
   - 目录预览、侧栏、设置、新建会话、草稿编辑与委派选择器共享服务端验证/刷新事件；忽略提示只隐藏徽标，不改变只读权限。新增前后端 #430 回归覆盖。
 
+- 2026-12-21 Issue #440 Workspace 状态竞态与只读保护（Refs #440）：
+  - 每次刷新/验证在发起时绑定当前认证用户、auth epoch 与单调 generation；登录、登出或换用户立即清空旧快照，迟到响应既不能跨用户广播，也不能回退同一用户的新快照。
+  - 设置、Console、New Session、Delegation Preset、Fork 与 Delegation Review 等生产入口全部迁到共享 loader 或 auth-scoped snapshot；真实 Edge 浏览器挂载实际 New Session、Draft、Delegation、Preset Editor、Fork 与 Review hook，覆盖同路径跨 Host、验证成功重开、失败本地化只读、隐藏提示持久化及 user-A 延迟响应跨登出/user-B 登录隔离。
+  - 移除存在持久引用的 Workspace 时先读取 delete-impact 与 fingerprint，显示引用数量/来源和同 Host 已验证别名；必须显式选择并确认后才发送 `{confirm, expectedFingerprint, reparentToWorkspaceId}`。过期或目标冲突的 409 只刷新影响并清空确认，不自动重放；无合格别名时禁止删除。删除成功后走认证/generation 作用域的刷新。
+  - Project Import 分别保存被动读取 generation、订阅到的完整 `{generation, workspaces}` 快照与 workspace-only partial 事件；扫描结束时以完整快照为基线叠加更高 generation 的局部更新，初始尚无订阅完整快照时也会回到底层完整列表，不会把单条验证事件误当作全集。预览展示已注册 Workspace 的验证状态，并覆盖被动读取先返回、局部事件后到、Host 扫描仍挂起的竞态。
+  - 验证：Workspace/workspace-tree 定向测试 29/29、8 个真实浏览器场景、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace、凭据或 SSH Host。
+
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、
     任务中心/审批、项目与工作区、设置中心、Host 遥测、定时任务、Swarm 编排，

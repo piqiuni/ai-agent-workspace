@@ -133,4 +133,22 @@ export const settingsExtras = {
   'settings.voice.disabledNotice': 'Voice input disabled; microphone controls hidden.',
   'settings.voice.error.save': 'Could not save voice settings.',
   'settings.voice.error.probe': 'Could not probe local Whisper CLI.',
+  'settings.projects.deletePreviewTitle': 'Remove workspace',
+  'settings.projects.deleteChecking': 'Checking durable workspace references…',
+  'settings.projects.deleteLoadFailed': 'Could not check Workspace references',
+  'settings.projects.deleteImpactSummary':
+    '{count} durable references will be moved before this binding is removed.',
+  'settings.projects.deleteReferenceRow': '{table}.{column}: {count}',
+  'settings.projects.deleteChildren': 'Child workspaces: {count}',
+  'settings.projects.deleteNoTarget':
+    'This Workspace is referenced, but no verified same-Host alias is available. It cannot be removed here.',
+  'settings.projects.deleteTargetLabel': 'Verified same-Host alias',
+  'settings.projects.deleteTargetPlaceholder': 'Select a verified Workspace alias',
+  'settings.projects.deleteConfirmReparent':
+    'I understand these references will be reparented to the selected alias before removal.',
+  'settings.projects.deleteSubmitReparent': 'Reparent and remove',
+  'settings.projects.deleteStale':
+    'The Workspace changed after preview. Review the refreshed impact and confirm again.',
+  'settings.projects.deleteConflict':
+    'The selected cleanup action is no longer valid. Review the refreshed impact and choose again.',
 } as const;
