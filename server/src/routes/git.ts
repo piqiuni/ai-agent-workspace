@@ -2,9 +2,10 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  findWorkspaceByCanonicalPath,
   getHost,
   getPathMappingForWorkspace,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listWorkspaces,
   type HostRow,
   type PathMappingRow,
@@ -40,6 +41,8 @@ import {
   localHostSemantics,
 } from "../terminalShellScope.js";
 import { commitVerifiedPathReport } from "../workspaceVerification.js";
+import { sameCanonicalWorkspacePath } from "../workspacePathIdentity.js";
+import { publicWorkspaceWithMapping } from "../workspacePayload.js";
 
 export const gitRouter = express.Router();
 
@@ -171,34 +174,6 @@ export async function resolveAuthorizedGitCwd(
   return { cwd: realTarget, sourceWorkspace: matchedWorkspace };
 }
 
-function publicWorkspacePayload(workspace: WorkspaceRow, verification: PathMappingRow | null) {
-  return {
-    id: workspace.id,
-    projectId: workspace.projectId,
-    hostId: workspace.hostId,
-    cwd: workspace.cwd,
-    branch: workspace.branch,
-    kind: workspace.kind,
-    parentWorkspaceId: workspace.parentWorkspaceId,
-    verification: verification
-      ? {
-          id: verification.id,
-          hostId: verification.hostId,
-          workspaceId: verification.workspaceId,
-          localRoot: verification.localRoot,
-          hostRoot: verification.hostRoot,
-          state: verification.state,
-          platform: verification.platform,
-          caseSensitivity: verification.caseSensitivity,
-          homePath: verification.homePath,
-          verifiedAt: verification.verifiedAt,
-          errorCode: verification.errorCode,
-          error: verification.error,
-        }
-      : null,
-  };
-}
-
 async function registerAndVerifyWorktreeWorkspace(
   userId: string,
   host: HostRow,
@@ -206,19 +181,10 @@ async function registerAndVerifyWorktreeWorkspace(
   branch: string,
   sourceWorkspace: WorkspaceRow | null,
 ): Promise<{ workspace: WorkspaceRow; verification: PathMappingRow | null }> {
-  const semantics = localHostSemantics(host);
-  const targetComparable = comparableShellPath(worktreePath, semantics);
-  let workspace = listWorkspaces(userId).find((entry) => {
-    if (entry.hostId !== host.id) return false;
-    try {
-      return comparableShellPath(entry.cwd, semantics) === targetComparable;
-    } catch {
-      return false;
-    }
-  });
+  let workspace = findWorkspaceByCanonicalPath(userId, host, worktreePath);
 
   if (!workspace) {
-    workspace = insertWorkspace({
+    workspace = insertWorkspaceIfMissing({
       id: crypto.randomUUID(),
       userId,
       projectId: sourceWorkspace?.projectId ?? null,
@@ -227,7 +193,7 @@ async function registerAndVerifyWorktreeWorkspace(
       branch,
       kind: "worktree",
       parentWorkspaceId: sourceWorkspace?.id ?? null,
-    });
+    }).workspace;
   }
 
   const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);
@@ -361,9 +327,15 @@ gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Respo
         branchName: requestedBranch,
         baseBranch: requestedBase,
       });
-      let workspace = hostWorkspaces.find((w) => w.hostId === ctx.host.id && w.cwd === created.worktreePath);
+      let workspace: WorkspaceRow | undefined =
+        findWorkspaceByCanonicalPath(ctx.userId, ctx.host, created.worktreePath) ??
+        hostWorkspaces.find(
+          (w) =>
+            w.hostId === ctx.host.id &&
+            sameCanonicalWorkspacePath(w.cwd, created.worktreePath, ctx.host.config),
+        );
       if (!workspace) {
-        workspace = insertWorkspace({
+        workspace = insertWorkspaceIfMissing({
           id: crypto.randomUUID(),
           userId: ctx.userId,
           projectId: sourceWorkspace?.projectId ?? null,
@@ -372,14 +344,17 @@ gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Respo
           branch: created.branch,
           kind: "worktree",
           parentWorkspaceId: sourceWorkspace?.id ?? null,
-        });
+        }).workspace;
       }
       const hookResult = settings.postCreateHook
         ? await runPostCreateHook(ctx.host, created.worktreePath, settings.postCreateHook)
         : undefined;
       res.status(201).json({
         ...created,
-        workspace: publicWorkspacePayload(workspace, getPathMappingForWorkspace(ctx.userId, workspace.id)),
+        workspace: publicWorkspaceWithMapping(
+          workspace,
+          getPathMappingForWorkspace(ctx.userId, workspace.id),
+        ),
         ...(hookResult ? { hookResult } : {}),
       });
       return;
@@ -407,7 +382,10 @@ gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Respo
       : undefined;
     res.status(201).json({
       ...created,
-      workspace: publicWorkspacePayload(registered.workspace, registered.verification),
+      workspace: publicWorkspaceWithMapping(
+        registered.workspace,
+        registered.verification,
+      ),
       ...(hookResult ? { hookResult } : {}),
     });
   } catch (error) {

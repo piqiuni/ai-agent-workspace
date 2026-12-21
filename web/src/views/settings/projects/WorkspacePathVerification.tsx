@@ -28,7 +28,10 @@ export function WorkspacePathVerification({
   onVerify: (workspace: Workspace) => void;
 }) {
   const { t } = useT();
-  const verificationState = describeWorkspaceVerification(host, workspace);
+  const verificationState = describeWorkspaceVerification(host, workspace, {
+    t,
+    verifying: verifyingWorkspaceId === workspace.id,
+  });
   const localRootView = describeWorkspaceLocalRoot(host, workspace);
   const mapping = workspace.verification;
   const verifiedAt = mapping?.verifiedAt ?? null;
@@ -39,10 +42,12 @@ export function WorkspacePathVerification({
       : localRootView.value ?? t('settings.projects.localRootUnmapped');
   const verifiedLabel =
     verifiedAt === null
-      ? 'Never'
+      ? t('settings.projects.verifiedNever')
       : relativeVerifiedAt === 'now'
-        ? 'Just now'
-        : relativeVerifiedAt ? `${relativeVerifiedAt} ago` : 'Unknown';
+        ? t('settings.projects.verifiedJustNow')
+        : relativeVerifiedAt
+          ? t('settings.projects.verifiedAgo', { time: relativeVerifiedAt })
+          : t('settings.projects.verifiedUnknownTime');
   const stateTone =
     verificationState.tone === 'ok'
       ? 'chip--ok'
@@ -73,11 +78,12 @@ export function WorkspacePathVerification({
         <button
           type="button"
           className="button button--small"
+          data-settings-workspace-verify={workspace.id}
           disabled={!verificationState.canVerify || verifyingWorkspaceId === workspace.id}
           title={
             verificationState.canVerify
-              ? 'Ask the Host to verify this Workspace path'
-              : verificationState.detail ?? 'Path verification is unavailable'
+              ? t('settings.projects.verifyActionTitle')
+              : verificationState.detail ?? verificationState.label
           }
           onClick={() => onVerify(workspace)}
         >
@@ -86,7 +92,7 @@ export function WorkspacePathVerification({
           ) : (
             <ShieldCheck size={12} aria-hidden="true" />
           )}
-          Verify path
+          {t('common.workspacePreview.verifyAction')}
         </button>
       </div>
       <div className="workspace-verification-grid">
@@ -105,9 +111,9 @@ export function WorkspacePathVerification({
           <span className="workspace-verification-label">{t('settings.projects.hostRoot')}</span>
           <code
             className={mapping?.hostRoot ? undefined : 'muted'}
-            title={mapping?.hostRoot ?? 'No canonical Host root recorded'}
+            title={mapping?.hostRoot ?? t('settings.projects.hostRootNotRecorded')}
           >
-            {mapping?.hostRoot ?? 'Not recorded'}
+            {mapping?.hostRoot ?? t('settings.projects.hostRootNotRecorded')}
           </code>
         </div>
         <div>
@@ -120,10 +126,8 @@ export function WorkspacePathVerification({
           <span className="workspace-verification-label">
             {t('settings.projects.errorLabel')}
           </span>
-          <code className={mapping?.error ? 'workspace-verification-error' : 'muted'}>
-            {mapping?.error
-              ? `${mapping.errorCode ? `${mapping.errorCode}: ` : ''}${mapping.error}`
-              : 'None'}
+          <code className={verificationState.detail ? 'workspace-verification-error' : 'muted'}>
+            {verificationState.detail ?? t('settings.projects.errorNone')}
           </code>
         </div>
       </div>
@@ -142,9 +146,11 @@ export function WorkspacePathVerification({
         <WorkspaceDirectoryPreview
           workspaceId={workspace.id}
           hostId={workspace.hostId}
+          hostName={host?.name}
           cwd={workspace.cwd}
           autoLoad={false}
           verificationState={verificationState.state}
+          verificationContext={workspace.verificationContext ?? null}
           warningIgnored={warningIgnored}
           onToggleWarning={(ignored) => {
             setWorkspaceWarningIgnored(workspace.hostId, workspace.id, ignored);

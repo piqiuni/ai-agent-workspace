@@ -2,6 +2,21 @@ export type { AgentHostInfo, AgentSession } from "./agents/types.js";
 
 export {
   clearAgentRequestHistory,
+  clearAgentQuarantineForTests,
+  acceptAgentInstance,
+  agentCapacityQuarantineFor,
+  agentQuarantineFor,
+  listAgentCapacityRecoveryAudit,
+  listAgentCapacityRecoveryAuditForTests,
+  persistAgentCapacityFence,
+  quarantineAgentSession,
+  pruneStagedAgentTransportsForTests,
+  recoverAgentCapacity,
+  registerAgentCapacityHold,
+  resetAgentRegistryRuntimeForTests,
+  stagedAgentTransportCountForTests,
+  isAgentSessionBound,
+  isAgentTransportCurrent,
   onAgentServiceSocket,
   onAgentSocketClosed,
   agentTokenHash,
@@ -25,14 +40,19 @@ export {
 export { handleAgentFrame } from "./agents/frames.js";
 
 export {
+  AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS,
+  agentExec,
+  agentExecForConfig,
+  isAgentCapacityHoldError,
+} from "./agents/operations.js";
+
+export {
   agentTail,
   agentWindow,
-  agentExec,
   agentAgy,
   agentService,
   agentTailForConfig,
   agentWindowForConfig,
-  agentExecForConfig,
   agentServiceForConfig,
   agentServiceSocketForHost,
   agentQueueForConfig,

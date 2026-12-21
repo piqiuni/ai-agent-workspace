@@ -8,6 +8,7 @@ import {
   type ModelProtocol,
 } from "../types.js";
 import {
+  assertResolvedAddressesForNetworkClass,
   canonicalizeModelBaseUrl,
   assertProtocolAuthCompatibility,
   type CanonicalModelBaseUrl,
@@ -161,6 +162,19 @@ export function validateEndpointLeaseForProtocols(
     throw new OpenAICompatibleAdapterError("endpoint_protocol_mismatch", "resolve");
   }
   if (lease.networkVerified !== true) {
+    throw new OpenAICompatibleAdapterError("endpoint_network_unverified", "resolve");
+  }
+  if (
+    !Array.isArray(lease.verifiedAddresses) ||
+    lease.verifiedAddresses.length === 0 ||
+    lease.verifiedAddresses.length > 64 ||
+    lease.verifiedAddresses.some((address) => typeof address !== "string" || !address.trim())
+  ) {
+    throw new OpenAICompatibleAdapterError("endpoint_network_unverified", "resolve");
+  }
+  try {
+    assertResolvedAddressesForNetworkClass(lease.networkClass, lease.verifiedAddresses);
+  } catch {
     throw new OpenAICompatibleAdapterError("endpoint_network_unverified", "resolve");
   }
   if (

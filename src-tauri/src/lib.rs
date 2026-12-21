@@ -6,6 +6,7 @@ mod device_identity;
 mod device_pairing;
 mod device_types;
 mod gateway;
+mod gateway_resources;
 mod job;
 mod notifications;
 mod popout_window;

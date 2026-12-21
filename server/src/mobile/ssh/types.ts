@@ -4,11 +4,12 @@ export const SSH_DIRECT_ROUTE_VERSION = "ssh-direct-route-v1" as const;
 export const SSH_DIRECT_POLICY_VERSION = "ssh-direct-policy-v1" as const;
 export const SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION =
   "windows-openssh-restrictions-v1" as const;
+export const SSH_DIRECT_RESTRICTION_BINDING_VERSION =
+  "ssh-direct-restriction-binding-v1" as const;
 
-export const SSH_DIRECT_GATEWAY_DESTINATION = Object.freeze({
-  host: "127.0.0.1",
-  port: 8060,
-} as const);
+export const SSH_DIRECT_LOOPBACK_HOST = "127.0.0.1" as const;
+export const SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT = 8060 as const;
+export const SSH_DIRECT_MIN_LOOPBACK_PORT = 1024 as const;
 
 export const SSH_DIRECT_HOST_KEY_ALGORITHMS = Object.freeze([
   "ssh-ed25519",
@@ -53,15 +54,25 @@ export interface SshDirectRestrictionEvidence {
   status: "verified" | "unverified" | "failed";
   opensshVersion: string;
   accountKind: "dedicated-non-admin";
+  binding: SshDirectRestrictionBinding;
   checks: SshDirectRestrictionChecks;
   evidenceDigest: string;
   verifiedAt: number;
+}
+
+export interface SshDirectRestrictionBinding {
+  version: typeof SSH_DIRECT_RESTRICTION_BINDING_VERSION;
+  sshEndpointHost: string;
+  sshEndpointPort: number;
+  sshUsername: string;
+  mobileProtocolPort: number;
 }
 
 export interface SshDirectPolicyEvidence {
   version: typeof SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION;
   opensshVersion: string;
   accountKind: "dedicated-non-admin";
+  binding: SshDirectRestrictionBinding;
   evidenceDigest: string;
   verifiedAt: number;
   restrictionsVerified: true;
@@ -74,10 +85,11 @@ export interface SshDirectRouteDescriptor {
   username: string;
   hostKeyAlgorithm: SshDirectHostKeyAlgorithm;
   hostKeyFingerprint: string;
+  mobileProtocolPort: number;
   forward: {
     mode: "direct-tcpip-fixed";
-    destinationHost: typeof SSH_DIRECT_GATEWAY_DESTINATION.host;
-    destinationPort: typeof SSH_DIRECT_GATEWAY_DESTINATION.port;
+    destinationHost: typeof SSH_DIRECT_LOOPBACK_HOST;
+    destinationPort: number;
     maxConnections: number;
   };
 }
@@ -93,6 +105,11 @@ export interface SshDirectPolicyInput {
   hostKeyAlgorithm: string;
   evidence: unknown;
   maxConnections?: number;
+}
+
+export interface SshDirectPolicyOptions {
+  gatewayHttpPort: number;
+  now?: number;
 }
 
 export interface SshFixedForwardTarget {

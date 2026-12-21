@@ -67,6 +67,7 @@ export function failureCopyKey(code: ConnectionFailureCode): ConnectCopyKey {
     case 'relay_slow_consumer':
     case 'relay_heartbeat_timeout':
     case 'relay_capacity_exceeded':
+    case 'relay_control_unavailable':
     case 'route_unavailable':
     case 'transport_offline':
       return 'errorRelayUnavailable';
@@ -88,6 +89,10 @@ export function pairingErrorCopyKey(code: PairingFlowErrorCode): ConnectCopyKey 
   switch (code) {
     case 'duplicate_key':
       return 'errorDuplicateKey';
+    case 'legacy_ssh_route_upgrade_required':
+      return 'errorLegacyRouteUpgrade';
+    case 'mobile_protocol_port_conflict':
+      return 'errorMobilePortConflict';
     case 'bootstrap_expired':
     case 'pairing_expired':
     case 'pairing_denied':
@@ -98,6 +103,10 @@ export function pairingErrorCopyKey(code: PairingFlowErrorCode): ConnectCopyKey 
     case 'native_security_unavailable':
     case 'identity_unavailable':
       return 'errorNative';
+    case 'enrollment_transport_unavailable':
+      return 'errorEnrollmentTransport';
+    case 'enrollment_transport_failed':
+      return 'errorEnrollmentTransportFailed';
     case 'relay_route_unavailable':
     case 'relay_credential_unavailable':
       return 'errorRelayUnavailable';

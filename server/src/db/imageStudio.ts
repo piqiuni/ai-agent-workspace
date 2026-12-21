@@ -20,11 +20,14 @@ export interface ImageStudioItemRow {
   model: string;
   prompt: string;
   negativePrompt: string;
+  category: string;
   revisedPrompt: string | null;
   paramsJson: string;
   relPath: string;
   mime: string;
   bytes: number;
+  width: number | null;
+  height: number | null;
   createdAt: number;
 }
 
@@ -45,15 +48,38 @@ CREATE TABLE IF NOT EXISTS image_studio_items (
   model TEXT NOT NULL,
   prompt TEXT NOT NULL,
   negative_prompt TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
   revised_prompt TEXT,
   params_json TEXT NOT NULL DEFAULT '{}',
   rel_path TEXT NOT NULL,
   mime TEXT NOT NULL,
   bytes INTEGER NOT NULL,
+  width INTEGER,
+  height INTEGER,
   created_at INTEGER NOT NULL
 );
+`);
+
+  const columns = database
+    .prepare("PRAGMA table_info(image_studio_items)")
+    .all() as Array<{ name?: unknown }>;
+  const names = new Set(columns.map((column) => String(column.name ?? "")));
+  if (!names.has("category")) {
+    database.exec(
+      "ALTER TABLE image_studio_items ADD COLUMN category TEXT NOT NULL DEFAULT ''",
+    );
+  }
+  if (!names.has("width")) {
+    database.exec("ALTER TABLE image_studio_items ADD COLUMN width INTEGER");
+  }
+  if (!names.has("height")) {
+    database.exec("ALTER TABLE image_studio_items ADD COLUMN height INTEGER");
+  }
+  database.exec(`
 CREATE INDEX IF NOT EXISTS idx_image_studio_items_user_time
   ON image_studio_items(user_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_image_studio_items_user_category
+  ON image_studio_items(user_id, category, created_at DESC, id DESC);
 `);
 }
 
@@ -188,11 +214,14 @@ function mapItemRow(row: Record<string, unknown>): ImageStudioItemRow {
     model: String(row.model ?? ""),
     prompt: String(row.prompt ?? ""),
     negativePrompt: String(row.negative_prompt ?? ""),
+    category: String(row.category ?? ""),
     revisedPrompt: typeof row.revised_prompt === "string" ? row.revised_prompt : null,
     paramsJson: String(row.params_json ?? "{}"),
     relPath: String(row.rel_path ?? ""),
     mime: String(row.mime ?? "image/png"),
     bytes: Number(row.bytes ?? 0),
+    width: Number.isFinite(Number(row.width)) && Number(row.width) > 0 ? Number(row.width) : null,
+    height: Number.isFinite(Number(row.height)) && Number(row.height) > 0 ? Number(row.height) : null,
     createdAt: Number(row.created_at ?? 0),
   };
 }
@@ -201,8 +230,8 @@ export function insertImageStudioItem(item: ImageStudioItemRow): void {
   db.prepare(
     `INSERT INTO image_studio_items
        (id, user_id, batch_id, provider, model, prompt, negative_prompt,
-        revised_prompt, params_json, rel_path, mime, bytes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        category, revised_prompt, params_json, rel_path, mime, bytes, width, height, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     item.id,
     item.userId,
@@ -211,11 +240,14 @@ export function insertImageStudioItem(item: ImageStudioItemRow): void {
     item.model,
     item.prompt,
     item.negativePrompt,
+    item.category,
     item.revisedPrompt,
     item.paramsJson,
     item.relPath,
     item.mime,
     item.bytes,
+    item.width,
+    item.height,
     item.createdAt,
   );
 }
@@ -227,7 +259,7 @@ export function getImageStudioItemRow(
   const row = db
     .prepare(
       `SELECT id, user_id, batch_id, provider, model, prompt, negative_prompt,
-              revised_prompt, params_json, rel_path, mime, bytes, created_at
+              category, revised_prompt, params_json, rel_path, mime, bytes, width, height, created_at
        FROM image_studio_items
        WHERE user_id = ? AND id = ?`,
     )
@@ -237,53 +269,73 @@ export function getImageStudioItemRow(
 
 export function listImageStudioItemRows(
   userId: string,
-  options: { limit: number; offset: number; search?: string },
+  options: { limit: number; offset: number; search?: string; category?: string },
 ): { rows: ImageStudioItemRow[]; total: number } {
   const search = (options.search ?? "").trim();
-  const hasSearch = search.length > 0;
-  const like = `%${search.replace(/[%_\\]/g, "\\$&")}%`;
+  const category = (options.category ?? "").trim();
+  const clauses = ["user_id = ?"];
+  const params: Array<string | number | null> = [userId];
+  if (search.length > 0) {
+    const like = `%${search.replace(/[%_\\]/g, "\\$&")}%`;
+    clauses.push(
+      `(prompt LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR negative_prompt LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')`,
+    );
+    params.push(like, like, like, like);
+  }
+  if (category.length > 0) {
+    clauses.push("category = ?");
+    params.push(category);
+  }
+  const where = clauses.join(" AND ");
 
-  const countRow = (
-    hasSearch
-      ? db
-          .prepare(
-            `SELECT COUNT(*) AS count FROM image_studio_items
-             WHERE user_id = ? AND (prompt LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR negative_prompt LIKE ? ESCAPE '\\')`,
-          )
-          .get(userId, like, like, like)
-      : db
-          .prepare(`SELECT COUNT(*) AS count FROM image_studio_items WHERE user_id = ?`)
-          .get(userId)
-  ) as { count?: number } | undefined;
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS count FROM image_studio_items WHERE ${where}`)
+    .get(...params) as { count?: number } | undefined;
 
-  const rows = (
-    hasSearch
-      ? db
-          .prepare(
-            `SELECT id, user_id, batch_id, provider, model, prompt, negative_prompt,
-                    revised_prompt, params_json, rel_path, mime, bytes, created_at
-             FROM image_studio_items
-             WHERE user_id = ? AND (prompt LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR negative_prompt LIKE ? ESCAPE '\\')
-             ORDER BY created_at DESC, id DESC
-             LIMIT ? OFFSET ?`,
-          )
-          .all(userId, like, like, like, options.limit, options.offset)
-      : db
-          .prepare(
-            `SELECT id, user_id, batch_id, provider, model, prompt, negative_prompt,
-                    revised_prompt, params_json, rel_path, mime, bytes, created_at
-             FROM image_studio_items
-             WHERE user_id = ?
-             ORDER BY created_at DESC, id DESC
-             LIMIT ? OFFSET ?`,
-          )
-          .all(userId, options.limit, options.offset)
-  ) as Array<Record<string, unknown>>;
+  const rows = db
+    .prepare(
+      `SELECT id, user_id, batch_id, provider, model, prompt, negative_prompt,
+              category, revised_prompt, params_json, rel_path, mime, bytes, width, height, created_at
+       FROM image_studio_items
+       WHERE ${where}
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...params, options.limit, options.offset) as Array<Record<string, unknown>>;
 
   return {
     rows: rows.map(mapItemRow),
     total: Number(countRow?.count ?? 0),
   };
+}
+
+export function getImageStudioCategoryCounts(
+  userId: string,
+  options: { search?: string } = {},
+): Array<{ category: string; count: number }> {
+  const search = (options.search ?? "").trim();
+  const clauses = ["user_id = ?", "category <> ''"];
+  const params: Array<string | number | null> = [userId];
+  if (search.length > 0) {
+    const like = `%${search.replace(/[%_\\]/g, "\\$&")}%`;
+    clauses.push(
+      `(prompt LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR negative_prompt LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')`,
+    );
+    params.push(like, like, like, like);
+  }
+  const rows = db
+    .prepare(
+      `SELECT category, COUNT(*) AS count
+       FROM image_studio_items
+       WHERE ${clauses.join(" AND ")}
+       GROUP BY category
+       ORDER BY count DESC, category ASC`,
+    )
+    .all(...params) as Array<{ category?: unknown; count?: unknown }>;
+  return rows.map((row) => ({
+    category: String(row.category ?? ""),
+    count: Number(row.count ?? 0),
+  }));
 }
 
 export function deleteImageStudioItemRow(

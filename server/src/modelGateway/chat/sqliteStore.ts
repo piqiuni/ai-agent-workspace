@@ -1,5 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ModelAttemptEvent, ModelAttemptEventData, ModelAttemptEventType } from "./events.js";
+import {
+  MAX_MODEL_ATTEMPT_EVENTS,
+  MAX_MODEL_ATTEMPT_STREAM_EVENTS,
+  type ModelAttemptAppendableEventType,
+  type ModelAttemptEvent,
+  type ModelAttemptEventData,
+  type ModelAttemptEventType,
+} from "./events.js";
 import {
   ASSISTANT_SCHEMA_VERSION,
   type AssistantProfileRecord,
@@ -521,12 +528,17 @@ export class SqliteModelChatStore {
   ): ModelAttemptEvent {
     const maxRow = this.database
       .prepare(
-        `SELECT COALESCE(MAX(seq), 0) AS max_seq, COUNT(*) AS count
+        `SELECT COALESCE(MAX(seq), 0) AS max_seq
          FROM model_gateway_attempt_events WHERE user_id = ? AND attempt_id = ?`,
       )
       .get(userId, attemptId) as Row;
     const seq = int(maxRow.max_seq) + 1;
-    if (seq > 20_000) throw new Error("Attempt event limit exceeded");
+    // The terminal receipt is durable state, not another delta. Reserve its
+    // final slot so recovery can still settle attempts that already reached
+    // the stream cap before this invariant existed.
+    const limit =
+      type === "attempt_end" ? MAX_MODEL_ATTEMPT_EVENTS : MAX_MODEL_ATTEMPT_STREAM_EVENTS;
+    if (seq > limit) throw new Error("Attempt event limit exceeded");
     const dataJson = JSON.stringify(data);
     if (Buffer.byteLength(dataJson, "utf8") > 64 * 1024) {
       throw new Error("Attempt event data too large");
@@ -575,13 +587,16 @@ export class SqliteModelChatStore {
   appendEvent(
     userId: string,
     attemptId: string,
-    type: Exclude<ModelAttemptEventType, "text_delta">,
+    type: ModelAttemptAppendableEventType,
     data: ModelAttemptEventData,
     now: number,
   ): ModelAttemptEvent {
-    return this.transaction(() =>
-      this.appendEventInTransaction(userId, attemptId, type, data, now),
-    );
+    return this.transaction(() => {
+      if ((type as ModelAttemptEventType) === "attempt_end") {
+        throw new Error("Terminal attempt events must use settleAttempt");
+      }
+      return this.appendEventInTransaction(userId, attemptId, type, data, now);
+    });
   }
 
   settleAttempt(

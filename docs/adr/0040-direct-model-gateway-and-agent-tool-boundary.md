@@ -305,11 +305,14 @@ Windows owner 管理面固定使用 `/api/model-gateway` 前缀：
 | 写入/清除/轮换 API Key | 允许；永远 write-only | 禁止，也不接收掩码以外的信息 |
 | 模型发现与显式测试 | 允许 | 只读已缓存能力；不能触发付费测试 |
 | 管理 AssistantProfile | 允许 | 只读名称/模型/能力，不读取系统提示词 |
-| Direct Chat 发送/查看/取消 | 允许 | 需移动 grant `model.chat.use`，经 ADR 0038 |
+| Direct Chat 发送/查看/取消 | 允许 | 需移动 grant `models.chat`，经 ADR 0038 |
 | Agent Run 提议/审批/取消 | 按工具策略允许 | 需单独 grant；审批绑定原 run，不能扩大权限 |
 | 查看用量 | 允许 | 只读、诚实计费标识，不含密钥或私有 URL |
 
 移动端只能订阅 **public projection**：`endpointDisplayName`、公开 `modelId`、协议类别、能力、可用状态和助手展示信息。`baseUrl`、私网地址、自定义头部、Key、密文、完整系统提示词和原始上游错误默认不投影。手机不得作为模型调用代理直接请求模型服务。
+
+`models.chat` 是 ADR 0039、移动合同、server capability 枚举与权限测试共同使用的
+唯一规范 grant ID；不得增加 `model.chat.use` 等别名。
 
 所有写路由使用 `requireUser`/移动设备授权、CSRF 或设备签名门禁并设置 `Cache-Control: no-store`。幂等提交使用独立 `operationId`；未知回执通过查询该 operation/attempt 收敛，不能盲重发。
 
