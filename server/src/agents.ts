@@ -8,6 +8,7 @@ export {
   agentQuarantineFor,
   listAgentCapacityRecoveryAudit,
   listAgentCapacityRecoveryAuditForTests,
+  persistAgentCapacityFence,
   quarantineAgentSession,
   pruneStagedAgentTransportsForTests,
   recoverAgentCapacity,

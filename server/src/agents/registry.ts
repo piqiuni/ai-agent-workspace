@@ -13,6 +13,7 @@ import type { HostEvent } from "../rpc/host-connection.js";
 import {
   reconstructHostProbeCapacityReservations,
   releaseHostProbeCapacity,
+  type HostProbeLane,
 } from "../hostProbeScheduler.js";
 import {
   deletePersistedAgentStateForTests,
@@ -20,6 +21,7 @@ import {
   loadPersistedAgentOwnership,
   loadPersistedCapacityQuarantines,
   loadReservedHostProbeCapacity,
+  persistAgentCapacityFenceAtomic,
   persistAgentCapacityRecovery,
   persistAgentOwnership,
   persistCapacityHold,
@@ -32,54 +34,63 @@ import {
   type AgentHostInfo,
   type AgentSession,
 } from "./types.js";
+import { stagedTransportExpiry } from "./stagedTransportExpiry.js";
 
 const sessions = new Map<string, AgentSession>();
 const stagedSessions = new Map<string, Map<string, AgentSession>>();
-const AGENT_STAGED_TTL_MS = 30_000;
 const AGENT_STAGED_MAX_PER_AGENT = 8;
-const ownershipStates = new Map<
-  string,
-  { currentInstanceId: string | null; retiredInstanceIds: Set<string> }
->();
-const capacityQuarantines = new Map<
-  string,
-  {
-    id: string;
-    reason: string;
-    instanceId: string | null;
-    handles: Set<string>;
-    holdIds: Set<string>;
-    at: number;
-  }
->();
+const ownershipStates = new Map<string, { currentInstanceId: string | null; retiredInstanceIds: Set<string> }>();
+type CapacityQuarantine = {
+  id: string;
+  reason: string;
+  instanceId: string | null;
+  handles: Set<string>;
+  holdIds: Set<string>;
+  holdHandles: Map<string, string>;
+  at: number;
+};
+const capacityQuarantines = new Map<string, CapacityQuarantine>();
 const agentRequestHistory = new Map<string, Set<string>>();
 let nextAgentRequestId = 1;
 let serviceSocketHandler: ((frame: Record<string, unknown>) => void) | null = null;
 let agentClosedHandler: ((agentId: string) => void) | null = null;
 let persistedStateHydrated = false;
+let persistedStateHydrationError: Error | null = null;
 
 function ensurePersistedStateHydrated(): void {
   if (persistedStateHydrated) return;
-  const ownership = loadPersistedAgentOwnership();
-  for (const state of ownership) {
-    ownershipStates.set(state.agentId, {
-      currentInstanceId: state.currentInstanceId,
-      retiredInstanceIds: new Set(state.retiredInstanceIds),
-    });
+  if (persistedStateHydrationError) throw persistedStateHydrationError;
+  try {
+    const ownership = loadPersistedAgentOwnership();
+    const quarantines = loadPersistedCapacityQuarantines();
+    const reservations = loadReservedHostProbeCapacity();
+    listPersistedAgentCapacityRecoveryAudit();
+    for (const state of ownership) {
+      ownershipStates.set(state.agentId, {
+        currentInstanceId: state.currentInstanceId,
+        retiredInstanceIds: new Set(state.retiredInstanceIds),
+      });
+    }
+    for (const record of quarantines) {
+      capacityQuarantines.set(record.agentId, {
+        id: record.id,
+        reason: record.reason,
+        instanceId: record.instanceId,
+        handles: new Set(record.handles),
+        holdIds: new Set(record.holdIds),
+        holdHandles: new Map(Object.entries(record.holdHandles)),
+        at: record.at,
+      });
+    }
+    reconstructHostProbeCapacityReservations(reservations);
+    persistedStateHydrated = true;
+  } catch (error) {
+    persistedStateHydrationError =
+      error instanceof Error
+        ? error
+        : new Error("persisted Agent security state is malformed");
+    throw persistedStateHydrationError;
   }
-  const quarantines = loadPersistedCapacityQuarantines();
-  for (const record of quarantines) {
-    capacityQuarantines.set(record.agentId, {
-      id: record.id,
-      reason: record.reason,
-      instanceId: record.instanceId,
-      handles: new Set(record.handles),
-      holdIds: new Set(record.holdIds),
-      at: record.at,
-    });
-  }
-  reconstructHostProbeCapacityReservations(loadReservedHostProbeCapacity());
-  persistedStateHydrated = true;
 }
 
 export function allocateAgentRequestId(): number {
@@ -105,10 +116,7 @@ export function agentQuarantineFor(agentId: string): string | null {
   return capacityQuarantines.get(agentId)?.reason ?? null;
 }
 
-function ownershipFor(agentId: string): {
-  currentInstanceId: string | null;
-  retiredInstanceIds: Set<string>;
-} {
+function ownershipFor(agentId: string): { currentInstanceId: string | null; retiredInstanceIds: Set<string> } {
   ensurePersistedStateHydrated();
   let state = ownershipStates.get(agentId);
   if (!state) {
@@ -154,14 +162,7 @@ function retireActiveSession(agentId: string, session: AgentSession): void {
   closeSessionTransport(session);
 }
 
-export function agentCapacityQuarantineFor(agentId: string): {
-  id: string;
-  reason: string;
-  instanceId: string | null;
-  handles: string[];
-  holdIds: string[];
-  at: number;
-} | null {
+export function agentCapacityQuarantineFor(agentId: string): (Omit<CapacityQuarantine, "handles" | "holdIds" | "holdHandles"> & { handles: string[]; holdIds: string[] }) | null {
   ensurePersistedStateHydrated();
   const record = capacityQuarantines.get(agentId);
   if (!record) return null;
@@ -180,6 +181,7 @@ export function registerAgentCapacityHold(
   requestKey: string,
   reason: string,
   processHandle?: string | number | null,
+  deferPersistence = false,
 ): string {
   let record = capacityQuarantines.get(agentId);
   if (!record) {
@@ -189,6 +191,7 @@ export function registerAgentCapacityHold(
       instanceId: null,
       handles: new Set(),
       holdIds: new Set(),
+      holdHandles: new Map(),
       at: Date.now(),
     };
     capacityQuarantines.set(agentId, record);
@@ -200,9 +203,43 @@ export function registerAgentCapacityHold(
   record.handles.add(retainedHandle);
   const holdId = `${record.id}:${String(requestKey).slice(0, 80)}`;
   record.holdIds.add(holdId);
-  persistCapacityQuarantine(agentId, record);
-  persistCapacityHold(agentId, record.id, holdId, retainedHandle);
+  record.holdHandles.set(holdId, retainedHandle);
+  if (!deferPersistence) {
+    persistCapacityQuarantine(agentId, record);
+    persistCapacityHold(agentId, record.id, holdId, retainedHandle);
+  }
   return holdId;
+}
+
+export function persistAgentCapacityFence(
+  agentId: string,
+  holdId: string,
+  lane: HostProbeLane | null,
+): void {
+  ensurePersistedStateHydrated();
+  const ownership = ownershipFor(agentId);
+  const record = capacityQuarantines.get(agentId);
+  if (!record || !record.holdIds.has(holdId)) {
+    throw new Error("cannot persist an incomplete Agent capacity fence");
+  }
+  persistAgentCapacityFenceAtomic({
+    ownership: {
+      agentId,
+      currentInstanceId: ownership.currentInstanceId,
+      retiredInstanceIds: [...ownership.retiredInstanceIds],
+    },
+    quarantine: {
+      agentId,
+      id: record.id,
+      instanceId: record.instanceId,
+      reason: record.reason,
+      handles: [...record.handles],
+      at: record.at,
+    },
+    holdId,
+    processHandle: record.holdHandles.get(holdId) ?? "unknown",
+    lane,
+  });
 }
 
 export function acceptAgentInstance(
@@ -255,6 +292,7 @@ export function quarantineAgentSession(
   session: AgentSession,
   reason: string,
   processHandle?: string | number | null,
+  deferPersistence = false,
 ): string {
   const safeReason = String(reason || "agent cancellation could not be confirmed").slice(0, 200);
   const ownership = ownershipFor(session.agentId);
@@ -262,11 +300,6 @@ export function quarantineAgentSession(
   if (ownership.currentInstanceId === session.agentInstanceId) {
     ownership.currentInstanceId = null;
   }
-  persistAgentOwnership(
-    session.agentId,
-    ownership.currentInstanceId,
-    ownership.retiredInstanceIds,
-  );
   let record = capacityQuarantines.get(session.agentId);
   if (!record) {
     record = {
@@ -275,6 +308,7 @@ export function quarantineAgentSession(
       instanceId: session.agentInstanceId,
       handles: new Set(),
       holdIds: new Set(),
+      holdHandles: new Map(),
       at: Date.now(),
     };
     capacityQuarantines.set(session.agentId, record);
@@ -282,7 +316,14 @@ export function quarantineAgentSession(
   if (processHandle !== undefined && processHandle !== null) {
     record.handles.add(String(processHandle).slice(0, 100));
   }
-  persistCapacityQuarantine(session.agentId, record);
+  if (!deferPersistence) {
+    persistAgentOwnership(
+      session.agentId,
+      ownership.currentInstanceId,
+      ownership.retiredInstanceIds,
+    );
+    persistCapacityQuarantine(session.agentId, record);
+  }
   session.quarantined = true;
   session.quarantineReason = safeReason;
   session.capacityQuarantineId = record.id;
@@ -308,22 +349,21 @@ export function clearAgentQuarantineForTests(agentId: string): void {
 
 export function resetAgentRegistryRuntimeForTests(): void {
   sessions.clear();
+  for (const staged of stagedSessions.values()) {
+    for (const session of staged.values()) stagedTransportExpiry.clear(session);
+  }
   stagedSessions.clear();
   ownershipStates.clear();
   capacityQuarantines.clear();
   agentRequestHistory.clear();
   persistedStateHydrated = false;
+  persistedStateHydrationError = null;
 }
 
 export function recoverAgentCapacity(
   agentId: string,
   recovery: { actor: string; reason: string; evidence: string },
-): {
-  agentId: string;
-  releasedHolds: string[];
-  handles: string[];
-  at: number;
-} {
+): { agentId: string; releasedHolds: string[]; handles: string[]; at: number } {
   ensurePersistedStateHydrated();
   const actor = String(recovery.actor || "").trim();
   const reason = String(recovery.reason || "").trim();
@@ -356,28 +396,12 @@ export function recoverAgentCapacity(
   return { agentId, releasedHolds, handles, at };
 }
 
-export function listAgentCapacityRecoveryAudit(agentId?: string): Array<{
-  agentId: string;
-  actor: string;
-  reason: string;
-  evidence: string;
-  handles: string[];
-  releasedHolds: string[];
-  at: number;
-}> {
+export function listAgentCapacityRecoveryAudit(agentId?: string): Array<{ agentId: string; actor: string; reason: string; evidence: string; handles: string[]; releasedHolds: string[]; at: number }> {
   ensurePersistedStateHydrated();
   return listPersistedAgentCapacityRecoveryAudit(agentId);
 }
 
-export function listAgentCapacityRecoveryAuditForTests(): Array<{
-  agentId: string;
-  actor: string;
-  reason: string;
-  evidence: string;
-  handles: string[];
-  releasedHolds: string[];
-  at: number;
-}> {
+export function listAgentCapacityRecoveryAuditForTests(): Array<{ agentId: string; actor: string; reason: string; evidence: string; handles: string[]; releasedHolds: string[]; at: number }> {
   return listAgentCapacityRecoveryAudit();
 }
 
@@ -542,8 +566,9 @@ function pruneStagedSessions(agentId: string, now = Date.now()): void {
   const staged = stagedSessions.get(agentId);
   if (!staged) return;
   for (const [key, session] of staged) {
-    if (now - session.lastFrameAt <= AGENT_STAGED_TTL_MS) continue;
+    if (!stagedTransportExpiry.isExpired(session, now)) continue;
     staged.delete(key);
+    stagedTransportExpiry.clear(session);
     closeSessionTransport(session);
   }
   if (staged.size === 0) stagedSessions.delete(agentId);
@@ -558,15 +583,18 @@ function stageSession(session: AgentSession, transportKey: string): void {
     )[0];
     if (oldest) {
       staged.delete(oldest[0]);
+      stagedTransportExpiry.clear(oldest[1]);
       closeSessionTransport(oldest[1]);
     }
   }
   staged.set(transportKey, session);
+  stagedTransportExpiry.arm(session, () => pruneStagedSessions(session.agentId));
 }
 
 function removeStagedSession(session: AgentSession): void {
   const staged = stagedSessions.get(session.agentId);
   if (!staged) return;
+  stagedTransportExpiry.clear(session);
   for (const [key, candidate] of staged) {
     if (candidate === session) staged.delete(key);
   }

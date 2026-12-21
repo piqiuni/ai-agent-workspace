@@ -1,7 +1,10 @@
 import {
+  loadReservedHostProbeCapacity,
   markPersistedCapacityHoldReleased,
   persistHostProbeCapacityReservation,
+  validatePersistedAgentSecurityState,
 } from "./agents/capacityPersistence.js";
+import { runWithHostProbeLane } from "./hostProbeContext.js";
 
 export type HostProbeLane = "telemetry" | "provider-cli" | "usage-quota";
 
@@ -38,6 +41,7 @@ interface Waiter {
 
 interface LaneState {
   active: number;
+  reserved: number;
   peak: number;
   queue: Waiter[];
 }
@@ -46,18 +50,29 @@ const capacityReservations = new Map<string, HostProbeLane>();
 const releasedBeforeReservation = new Set<string>();
 
 const lanes: Record<HostProbeLane, LaneState> = {
-  telemetry: { active: 0, peak: 0, queue: [] },
-  "provider-cli": { active: 0, peak: 0, queue: [] },
-  "usage-quota": { active: 0, peak: 0, queue: [] },
+  telemetry: { active: 0, reserved: 0, peak: 0, queue: [] },
+  "provider-cli": { active: 0, reserved: 0, peak: 0, queue: [] },
+  "usage-quota": { active: 0, reserved: 0, peak: 0, queue: [] },
 };
+
+let persistedCapacityHydrated = false;
+let persistedCapacityHydrationError: Error | null = null;
+
+function occupied(state: LaneState): number {
+  return state.active + state.reserved;
+}
+
+function updatePeak(state: LaneState): void {
+  state.peak = Math.max(state.peak, occupied(state));
+}
 
 function drainLane(lane: HostProbeLane): void {
   const state = lanes[lane];
-  while (state.active < HOST_PROBE_LIMITS[lane] && state.queue.length > 0) {
+  while (occupied(state) < HOST_PROBE_LIMITS[lane] && state.queue.length > 0) {
     const waiter = state.queue.shift()!;
     waiter.cleanup();
     state.active += 1;
-    state.peak = Math.max(state.peak, state.active);
+    updatePeak(state);
     waiter.resolve();
   }
 }
@@ -65,9 +80,9 @@ function drainLane(lane: HostProbeLane): void {
 function acquireLane(lane: HostProbeLane, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(signal.reason ?? cancellationError(lane));
   const state = lanes[lane];
-  if (state.active < HOST_PROBE_LIMITS[lane] && state.queue.length === 0) {
+  if (occupied(state) < HOST_PROBE_LIMITS[lane] && state.queue.length === 0) {
     state.active += 1;
-    state.peak = Math.max(state.peak, state.active);
+    updatePeak(state);
     return Promise.resolve();
   }
   return new Promise<void>((resolve, reject) => {
@@ -93,6 +108,23 @@ function releaseLane(lane: HostProbeLane): void {
   drainLane(lane);
 }
 
+function reserveLaneFromActive(lane: HostProbeLane, holdId: string): void {
+  const state = lanes[lane];
+  state.active = Math.max(0, state.active - 1);
+  if (capacityReservations.has(holdId)) {
+    drainLane(lane);
+    return;
+  }
+  capacityReservations.set(holdId, lane);
+  state.reserved += 1;
+  updatePeak(state);
+  try {
+    persistHostProbeCapacityReservation(holdId, lane);
+  } catch {
+    /* preserve the in-memory fence even if the DB is unavailable */
+  }
+}
+
 export function releaseHostProbeCapacity(holdId: string): boolean {
   const lane = capacityReservations.get(holdId);
   if (!lane) {
@@ -104,12 +136,14 @@ export function releaseHostProbeCapacity(holdId: string): boolean {
     return false;
   }
   capacityReservations.delete(holdId);
+  const state = lanes[lane];
+  state.reserved = Math.max(0, state.reserved - 1);
   try {
     markPersistedCapacityHoldReleased(holdId);
   } catch {
     /* the slot is still released in memory; durable recovery can retry */
   }
-  releaseLane(lane);
+  drainLane(lane);
   return true;
 }
 
@@ -120,10 +154,8 @@ export function reconstructHostProbeCapacityReservations(
     if (capacityReservations.has(entry.holdId)) continue;
     capacityReservations.set(entry.holdId, entry.lane);
     const state = lanes[entry.lane];
-    if (state.active < HOST_PROBE_LIMITS[entry.lane]) {
-      state.active += 1;
-      state.peak = Math.max(state.peak, state.active);
-    }
+    state.reserved += 1;
+    updatePeak(state);
   }
 }
 
@@ -131,6 +163,22 @@ function capacityHoldId(error: unknown): string | null {
   if (!error || typeof error !== "object") return null;
   const value = (error as { capacityHoldId?: unknown }).capacityHoldId;
   return typeof value === "string" && value ? value : null;
+}
+
+function ensurePersistedCapacityHydrated(): void {
+  if (persistedCapacityHydrated) return;
+  if (persistedCapacityHydrationError) throw persistedCapacityHydrationError;
+  try {
+    validatePersistedAgentSecurityState();
+    reconstructHostProbeCapacityReservations(loadReservedHostProbeCapacity());
+    persistedCapacityHydrated = true;
+  } catch (error) {
+    persistedCapacityHydrationError =
+      error instanceof Error
+        ? error
+        : new Error("persisted Agent capacity state is malformed");
+    throw persistedCapacityHydrationError;
+  }
 }
 
 export interface HostProbeTaskOptions {
@@ -176,6 +224,7 @@ export async function runHostProbeTask<T>(
   task: (signal: AbortSignal) => Promise<T> | T,
   options: HostProbeTaskOptions,
 ): Promise<T> {
+  ensurePersistedCapacityHydrated();
   const timeoutMs = Math.max(1, Math.round(options.timeoutMs));
   const controller = new AbortController();
   let timeoutError: HostProbeTimeoutError | null = null;
@@ -205,7 +254,9 @@ export async function runHostProbeTask<T>(
 
   let taskPromise: Promise<T>;
   try {
-    taskPromise = Promise.resolve(task(controller.signal));
+    taskPromise = Promise.resolve(
+      runWithHostProbeLane(lane, () => task(controller.signal)),
+    );
   } catch (error) {
     taskPromise = Promise.reject(error);
   }
@@ -222,17 +273,7 @@ export async function runHostProbeTask<T>(
       if (releasedBeforeReservation.delete(holdId)) {
         releaseLane(lane);
       } else {
-        const existing = capacityReservations.get(holdId);
-        if (existing) {
-          releaseLane(lane);
-        } else {
-          capacityReservations.set(holdId, lane);
-          try {
-            persistHostProbeCapacityReservation(holdId, lane);
-          } catch {
-            /* preserve the in-memory fence even if the DB is unavailable */
-          }
-        }
+        reserveLaneFromActive(lane, holdId);
       }
       return;
     }
@@ -278,21 +319,24 @@ export async function runHostProbeTask<T>(
 
 export function hostProbeSchedulerSnapshotForTests(): Record<
   HostProbeLane,
-  { active: number; queued: number; peak: number }
+  { active: number; reserved: number; queued: number; peak: number }
 > {
   return {
     telemetry: {
       active: lanes.telemetry.active,
+      reserved: lanes.telemetry.reserved,
       queued: lanes.telemetry.queue.length,
       peak: lanes.telemetry.peak,
     },
     "provider-cli": {
       active: lanes["provider-cli"].active,
+      reserved: lanes["provider-cli"].reserved,
       queued: lanes["provider-cli"].queue.length,
       peak: lanes["provider-cli"].peak,
     },
     "usage-quota": {
       active: lanes["usage-quota"].active,
+      reserved: lanes["usage-quota"].reserved,
       queued: lanes["usage-quota"].queue.length,
       peak: lanes["usage-quota"].peak,
     },
@@ -300,14 +344,17 @@ export function hostProbeSchedulerSnapshotForTests(): Record<
 }
 
 export function resetHostProbeSchedulerPeaksForTests(): void {
-  for (const state of Object.values(lanes)) state.peak = state.active;
+  for (const state of Object.values(lanes)) state.peak = occupied(state);
 }
 
 export function resetHostProbeSchedulerRuntimeForTests(): void {
   capacityReservations.clear();
   releasedBeforeReservation.clear();
+  persistedCapacityHydrated = false;
+  persistedCapacityHydrationError = null;
   for (const state of Object.values(lanes)) {
     state.active = 0;
+    state.reserved = 0;
     state.peak = 0;
     state.queue.splice(0, state.queue.length);
   }

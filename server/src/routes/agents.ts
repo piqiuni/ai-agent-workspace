@@ -107,6 +107,16 @@ agentsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
     res.status(404).json({ error: "agent not found" });
     return;
   }
+  const quarantine = agentCapacityQuarantineFor(id);
+  if (quarantine) {
+    res.status(409).json({
+      error: "Agent has unconfirmed terminated process-tree capacity; recover it before revoking",
+      code: "capacity_quarantine_active",
+      recoveryRequired: true,
+      handles: quarantine.handles,
+    });
+    return;
+  }
   dropAgentSocket(id);
   clearAgentRequestHistory(id);
   for (const host of listHosts(user.id)) {

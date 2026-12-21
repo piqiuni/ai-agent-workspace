@@ -1,4 +1,5 @@
 import type { HostConfig } from "../db.js";
+import { currentHostProbeLane } from "../hostProbeContext.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import {
   agentHasRecentHeartbeat,
@@ -7,6 +8,7 @@ import {
   assertPendingCapacity,
   getAgentSession,
   hostIdForAlias,
+  persistAgentCapacityFence,
   quarantineAgentSession,
   registerAgentCapacityHold,
   sendAgentFrame,
@@ -135,6 +137,7 @@ export async function agentExec(
   cancelAckTimeoutMs = AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS,
 ): Promise<unknown> {
   assertSessionUsable(session);
+  const lane = currentHostProbeLane();
   if (signal?.aborted) {
     const error = new Error("agent exec cancelled");
     error.name = "AbortError";
@@ -158,14 +161,25 @@ export async function agentExec(
       processHandle?: string | null,
     ): Error => {
       if (!session.capacityQuarantineId) {
-        quarantineAgentSession(session, reason, processHandle);
+        quarantineAgentSession(session, reason, processHandle, true);
       }
       const holdId = registerAgentCapacityHold(
         session.agentId,
         String(id),
         reason,
         processHandle,
+        true,
       );
+      try {
+        persistAgentCapacityFence(session.agentId, holdId, lane);
+      } catch {
+        const error = terminationUnconfirmedError(
+          `${reason}; durable capacity fence write failed`,
+          holdId,
+        ) as Error & { capacityFencePersisted?: boolean };
+        error.capacityFencePersisted = false;
+        return error;
+      }
       return terminationUnconfirmedError(reason, holdId);
     };
     const cleanup = () => {
@@ -191,6 +205,8 @@ export async function agentExec(
         quarantineAgentSession(
           session,
           `exec cancel acknowledgement timed out after ${Math.max(1, cancelAckTimeoutMs)}ms`,
+          undefined,
+          true,
         );
       }, Math.max(1, cancelAckTimeoutMs));
       cancelWatchdog.unref?.();
