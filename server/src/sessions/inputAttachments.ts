@@ -11,6 +11,7 @@ import {
   imageExtensionForMime,
   parseDataImageUrl,
   type SessionImageAttachment,
+  type VerifiedAttachmentReadScope,
 } from "./imagePayload.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "./media.js";
 import type { MediaRef } from "./types.js";
@@ -146,14 +147,13 @@ export async function resolveSessionAttachments(
         }
         try {
           const lexicalPath = authorizeMediaRefPath(userId, host, ref);
-          const absolutePath =
-            ref.scope === "workspace" && ref.workspaceId
-              ? await verifyScopedHostRealPath(
-                  host.config,
-                  verifiedWorkspaceScope(userId, host, ref.workspaceId),
-                  lexicalPath,
-                )
-              : lexicalPath;
+          let absolutePath = lexicalPath;
+          let readScope: VerifiedAttachmentReadScope | undefined;
+          if (ref.scope === "workspace" && ref.workspaceId) {
+            const scope = verifiedWorkspaceScope(userId, host, ref.workspaceId);
+            absolutePath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+            readScope = { root: scope.root, semantics: scope.semantics };
+          }
           const media = tokenMediaRef(host, ref);
           items.push({ type: "localImage", path: absolutePath });
           images.push({
@@ -161,6 +161,7 @@ export async function resolveSessionAttachments(
             mimeHint: media.mime ?? null,
             bytesHint: media.bytes ?? null,
             path: absolutePath,
+            ...(readScope ? { readScope } : {}),
             media,
           });
         } catch (error) {
@@ -194,6 +195,7 @@ export async function resolveSessionAttachments(
             mimeHint: media.mime ?? null,
             bytesHint: null,
             path: absolutePath,
+            readScope: { root: scope.root, semantics: scope.semantics },
             media,
           });
         } catch (error) {

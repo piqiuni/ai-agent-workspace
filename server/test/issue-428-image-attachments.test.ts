@@ -40,6 +40,12 @@ const db = await import("../src/db.js");
 const auth = await import("../src/auth.js");
 const scope = await import("../src/hostPathScope.js");
 const { resolveSessionAttachments } = await import("../src/sessions/inputAttachments.js");
+const {
+  ImageAttachmentError,
+  MAX_CLAUDE_IMAGE_BYTES,
+  pinnedRemoteImageReadCommand,
+  prepareImagePayloads,
+} = await import("../src/sessions/imagePayload.js");
 const { parseClaudeTranscript } = await import("../src/claude/transcript.js");
 const {
   applyLocalAgyTranscriptLine,
@@ -169,6 +175,24 @@ async function postRoute(pathname: string, body: unknown) {
     body: JSON.stringify(body),
   });
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+function pinnedRemoteReadResult(root: string, target: string, data: Buffer) {
+  const encodePath = (value: string) =>
+    value ? Buffer.from(value, "utf8").toString("base64") : "-";
+  return {
+    ok: true,
+    stdout: [
+      "SOVREL_IMAGE_READ_V1",
+      encodePath(root),
+      encodePath(target),
+      data.toString("base64"),
+      "",
+    ].join("\n"),
+    stderr: "",
+    code: 0,
+    timedOut: false,
+  };
 }
 
 class FakeChild extends EventEmitter {
@@ -507,6 +531,122 @@ test("attachment resolution preserves token ownership and verified workspace sco
   );
   assert.equal(unknown.error?.status, 400);
   assert.equal(unknown.error?.code, "unsupported_attachment");
+});
+
+test("verified workspace image reads reject a directory-link swap after resolution", async () => {
+  const assetsDir = path.join(workspaceDir, "swap-assets");
+  const outsideDir = path.join(tempRoot, "swap-outside");
+  const insideFile = path.join(assetsDir, "pixel.png");
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.writeFileSync(insideFile, pngBytes);
+  fs.writeFileSync(path.join(outsideDir, "pixel.png"), pngBytes);
+
+  const resolved = await resolveSessionAttachments(
+    { attachments: [{ type: "localImage", path: insideFile, workspaceId: workspace.id }] },
+    user.id,
+    host,
+  );
+  assert.equal(resolved.error, null);
+  assert.equal(resolved.images.length, 1);
+  assert.ok(resolved.images[0]?.readScope);
+
+  fs.rmSync(assetsDir, { recursive: true, force: true });
+  fs.symlinkSync(
+    outsideDir,
+    assetsDir,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  try {
+    await assert.rejects(
+      () => prepareImagePayloads(host, resolved.images, "claude"),
+      (error: unknown) =>
+        error instanceof ImageAttachmentError &&
+        error.status === 409 &&
+        error.code === "media_unreadable",
+    );
+  } finally {
+    fs.rmSync(assetsDir, { recursive: true, force: true });
+  }
+});
+
+test("SSH image reads validate the opened pinned path against the captured scope", async () => {
+  const sshHost = db.insertHost(user.id, "host-428-ssh", {
+    name: "SSH 428",
+    kind: "ssh",
+    sshTarget: "fixture",
+    enabled: true,
+  });
+  const attachment = {
+    ...imageAttachment("/srv/repo/pixel.png"),
+    readScope: {
+      root: "/srv/repo",
+      semantics: {
+        platform: "posix" as const,
+        caseSensitivity: "sensitive" as const,
+        homePath: null,
+      },
+    },
+  };
+
+  let command: readonly string[] = [];
+  const valid = await prepareImagePayloads(sshHost, [attachment], "claude", {
+    runRemoteAsync: async (_config, args) => {
+      command = args;
+      return pinnedRemoteReadResult("/srv/repo", "/srv/repo/pixel.png", pngBytes);
+    },
+  });
+  assert.equal(valid[0]?.base64, pngBase64);
+  assert.deepEqual(
+    command.slice(0, 2),
+    pinnedRemoteImageReadCommand("/srv/repo", "/srv/repo/pixel.png", MAX_CLAUDE_IMAGE_BYTES)
+      .slice(0, 2),
+  );
+  assert.equal(command[3], "/srv/repo");
+  assert.equal(command[4], "/srv/repo/pixel.png");
+
+  await assert.rejects(
+    () =>
+      prepareImagePayloads(sshHost, [attachment], "claude", {
+        runRemoteAsync: async () =>
+          pinnedRemoteReadResult("/srv/repo", "/srv/outside/pixel.png", pngBytes),
+      }),
+    (error: unknown) =>
+      error instanceof ImageAttachmentError &&
+      error.status === 409 &&
+      error.code === "media_unreadable" &&
+      !error.message.includes("/srv/"),
+  );
+  await assert.rejects(
+    () =>
+      prepareImagePayloads(sshHost, [attachment], "claude", {
+        runRemoteAsync: async () =>
+          pinnedRemoteReadResult("/srv/replaced", "/srv/replaced/pixel.png", pngBytes),
+      }),
+    (error: unknown) =>
+      error instanceof ImageAttachmentError &&
+      error.status === 409 &&
+      error.code === "media_unreadable",
+  );
+});
+
+test("Claude image preparation enforces the aggregate 25 MiB budget", async () => {
+  const largeFile = path.join(workspaceDir, "five-mib.png");
+  const largeImage = Buffer.alloc(MAX_CLAUDE_IMAGE_BYTES);
+  pngBytes.copy(largeImage);
+  fs.writeFileSync(largeFile, largeImage);
+  const attachment = {
+    ...imageAttachment(largeFile, "large-token"),
+    bytesHint: largeImage.length,
+  };
+
+  await assert.rejects(
+    () => prepareImagePayloads(host, Array.from({ length: 6 }, () => attachment), "claude"),
+    (error: unknown) =>
+      error instanceof ImageAttachmentError &&
+      error.status === 413 &&
+      error.code === "media_too_large",
+  );
 });
 
 test("Claude stream input builder keeps text before images and preserves MIME", () => {

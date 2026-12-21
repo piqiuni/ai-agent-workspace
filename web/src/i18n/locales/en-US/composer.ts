@@ -78,6 +78,8 @@ export const composer = {
   'composer.error.attachmentUnavailable': 'Attachment upload is unavailable',
   'composer.error.fileTooLarge': '{name} is larger than 5 MB',
   'composer.error.imageTooLarge': '{name} is larger than {limit} MB',
+  'composer.error.imageTooMany': 'At most {limit} images can be attached',
+  'composer.error.imageTotalTooLarge': 'Selected images exceed the {limit} MB total limit',
   'composer.error.imageTypeUnsupported': '{name} is not a supported image format (PNG, JPEG, GIF, or WebP)',
   'composer.error.imagesUnsupported': 'This session does not support image attachments. Remove the images before sending.',
   'composer.error.readFile': 'Could not read {name}',

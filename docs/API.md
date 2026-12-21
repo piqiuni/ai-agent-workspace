@@ -1554,12 +1554,16 @@ accepted for clients that hold an explicit Host path, but it now requires
 | Path | Image transport | Unsupported behavior |
 | --- | --- | --- |
 | Codex local/remote | Existing app-server `localImage` / `image` items | Unchanged |
-| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each | `415 unsupported_media_type` / `413 media_too_large` before spawn |
+| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each and 25 MiB total | `415 unsupported_media_type` / `413 media_too_large` before spawn |
 | AGY ACP (local/SSH) | ACP `session/prompt` image blocks only when `agentCapabilities.promptCapabilities.image === true` | `409 image_input_unsupported` before creating a turn; capability reports `unsupported`/`unknown` |
 | AGY native `stream-json` resume and agent-host transport | Not supported by the installed AGY CLI (text content blocks only) | `409 image_input_unsupported` before spawn/message; `imageInput` disables the Composer attachment entry with a localized reason |
 
 Verified attachments are projected into Claude and AGY transcript user items
 as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
+Verified workspace reads pin an opened file identity and re-check containment
+before accepting bytes; a path swapped after resolution fails closed. SSH uses
+the same bounded payload contract and refuses platforms without pinned-descriptor
+verification.
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and

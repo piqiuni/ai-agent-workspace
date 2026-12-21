@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { HostPathSemantics } from "../contracts.js";
 import type { HostRow } from "../db.js";
+import { isHostPathWithinScope } from "../hostPath.js";
+import { sameHostPath } from "../hostPathRealPath.js";
 import { runRemoteAsync } from "../rpc/host-connection.js";
 import type { MediaRef } from "./types.js";
 
@@ -14,9 +17,89 @@ export type SupportedImageMime = (typeof SUPPORTED_IMAGE_MIMES)[number];
 
 export const MAX_CLAUDE_IMAGES = 20;
 export const MAX_CLAUDE_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_CLAUDE_TOTAL_IMAGE_BYTES = 25 * 1024 * 1024;
 export const MAX_AGY_IMAGES = 20;
 export const MAX_AGY_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_AGY_TOTAL_IMAGE_BYTES = 24 * 1024 * 1024;
+
+const PINNED_REMOTE_READ_HEADER = "SOVREL_IMAGE_READ_V1";
+const PINNED_REMOTE_READ_SCRIPT = String.raw`
+import base64
+import errno
+import os
+import stat
+import sys
+
+root_arg, target_arg, max_arg = sys.argv[1:4]
+max_bytes = int(max_arg)
+real_root = ""
+if root_arg:
+    if not os.path.isdir(root_arg):
+        sys.exit(6)
+    real_root = os.path.realpath(root_arg)
+
+flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+try:
+    fd = os.open(target_arg, flags)
+except FileNotFoundError:
+    sys.exit(4)
+except OSError as exc:
+    sys.exit(7 if exc.errno == errno.ELOOP else 11)
+
+try:
+    details = os.fstat(fd)
+    if not stat.S_ISREG(details.st_mode):
+        sys.exit(8)
+    if details.st_size <= 0:
+        sys.exit(9)
+    if details.st_size > max_bytes:
+        sys.exit(10)
+    try:
+        opened = os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        sys.exit(11)
+    if opened.endswith(" (deleted)"):
+        opened = opened[:-10]
+    opened = os.path.realpath(os.path.abspath(opened))
+    if real_root:
+        try:
+            if os.path.commonpath([real_root, opened]) != real_root:
+                sys.exit(7)
+        except ValueError:
+            sys.exit(7)
+
+    out = sys.stdout.buffer
+    out.write(b"SOVREL_IMAGE_READ_V1\n")
+    root_value = base64.b64encode(os.fsencode(real_root)) or b"-"
+    target_value = base64.b64encode(os.fsencode(opened)) or b"-"
+    out.write(root_value + b"\n")
+    out.write(target_value + b"\n")
+    remaining = details.st_size
+    while remaining:
+        chunk = os.read(fd, min(65535, remaining))
+        if not chunk:
+            sys.exit(11)
+        out.write(base64.b64encode(chunk))
+        remaining -= len(chunk)
+    out.write(b"\n")
+finally:
+    os.close(fd)
+`;
+
+export function pinnedRemoteImageReadCommand(
+  root: string,
+  absolutePath: string,
+  maxBytes: number,
+): string[] {
+  return [
+    "python3",
+    "-c",
+    PINNED_REMOTE_READ_SCRIPT,
+    root,
+    absolutePath,
+    String(maxBytes),
+  ];
+}
 
 const MIME_EXTENSION: Record<SupportedImageMime, string> = {
   "image/png": "png",
@@ -42,10 +125,22 @@ export interface SessionImageAttachment {
   bytesHint: number | null;
   /** Canonical Host path after token/workspace verification. Never serialized to the browser. */
   path?: string;
+  /** Host-side containment authority captured with the verified path. */
+  readScope?: VerifiedAttachmentReadScope;
   /** Only for bounded browser fallbacks that already carry a data URL. */
   dataUrl?: string;
   /** Browser-safe media reference for transcript visibility. */
   media: MediaRef;
+}
+
+export interface VerifiedAttachmentReadScope {
+  root: string;
+  semantics: HostPathSemantics;
+}
+
+export interface ImagePayloadRuntime {
+  /** Test seam for deterministic SSH read results. */
+  runRemoteAsync?: typeof runRemoteAsync;
 }
 
 export interface PreparedImagePayload {
@@ -139,13 +234,35 @@ export function imageMediaRefFromBase64(
   };
 }
 
-function readLocalImageBytes(absolutePath: string, maxBytes: number): Buffer {
-  let stat: fs.Stats;
+function changedImageError(): ImageAttachmentError {
+  return new ImageAttachmentError(
+    "image attachment changed after path verification",
+    409,
+    "media_unreadable",
+  );
+}
+
+function localRealPath(absolutePath: string): string {
   try {
-    stat = fs.statSync(absolutePath);
+    return typeof fs.realpathSync.native === "function"
+      ? fs.realpathSync.native(absolutePath)
+      : fs.realpathSync(absolutePath);
   } catch {
-    throw new ImageAttachmentError("image attachment is not readable", 404, "media_not_found");
+    throw changedImageError();
   }
+}
+
+function checkIdentity(handle: fs.BigIntStats, current: fs.BigIntStats): void {
+  if (handle.dev !== current.dev || handle.ino !== current.ino) {
+    throw changedImageError();
+  }
+}
+
+function readPinnedLocalBytes(
+  fd: number,
+  stat: fs.BigIntStats,
+  maxBytes: number,
+): Buffer {
   if (!stat.isFile()) {
     throw new ImageAttachmentError("image attachment is not a file", 400, "invalid_image");
   }
@@ -159,20 +276,134 @@ function readLocalImageBytes(absolutePath: string, maxBytes: number): Buffer {
       "media_too_large",
     );
   }
-  return fs.readFileSync(absolutePath);
+  const length = Number(stat.size);
+  const buffer = Buffer.allocUnsafe(length);
+  let offset = 0;
+  while (offset < length) {
+    const read = fs.readSync(fd, buffer, offset, length - offset, offset);
+    if (read === 0) {
+      throw changedImageError();
+    }
+    offset += read;
+  }
+  return buffer;
+}
+
+function readLocalImageBytes(
+  absolutePath: string,
+  maxBytes: number,
+  readScope?: VerifiedAttachmentReadScope,
+): Buffer {
+  const noFollow =
+    typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+  let fd: number;
+  try {
+    fd = fs.openSync(absolutePath, fs.constants.O_RDONLY | noFollow);
+  } catch {
+    throw new ImageAttachmentError("image attachment is not readable", 404, "media_not_found");
+  }
+  try {
+    const handleStat = fs.fstatSync(fd, { bigint: true });
+    const realTarget = localRealPath(absolutePath);
+    if (readScope) {
+      if (handleStat.dev === 0n && handleStat.ino === 0n) {
+        throw changedImageError();
+      }
+      const realRoot = localRealPath(readScope.root);
+      if (!sameHostPath(readScope.root, realRoot, readScope.semantics)) {
+        throw changedImageError();
+      }
+      if (!isHostPathWithinScope(realRoot, realTarget, readScope.semantics)) {
+        throw changedImageError();
+      }
+    }
+    let current: fs.BigIntStats;
+    try {
+      current = fs.statSync(realTarget, { bigint: true });
+    } catch {
+      throw changedImageError();
+    }
+    checkIdentity(handleStat, current);
+    return readPinnedLocalBytes(fd, handleStat, maxBytes);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function remoteReadError(code: number | null, maxBytes: number): ImageAttachmentError {
+  if (code === 4) {
+    return new ImageAttachmentError("image attachment is not readable", 404, "media_not_found");
+  }
+  if (code === 8) {
+    return new ImageAttachmentError("image attachment is not a file", 400, "invalid_image");
+  }
+  if (code === 9) {
+    return new ImageAttachmentError("image attachment is empty", 422, "media_empty");
+  }
+  if (code === 10) {
+    return new ImageAttachmentError(
+      `image attachment exceeds ${maxBytes} bytes`,
+      413,
+      "media_too_large",
+    );
+  }
+  if (code === 6 || code === 7) {
+    return changedImageError();
+  }
+  if (code === 5 || code === 11 || code === 127) {
+    return new ImageAttachmentError(
+      "Host cannot read a pinned image file safely",
+      409,
+      "media_unreadable",
+    );
+  }
+  return new ImageAttachmentError("image attachment is not readable", 502, "media_unreadable");
+}
+
+function decodeRemotePath(value: string): string | null {
+  if (value === "-") return "";
+  const decoded = decodeBase64Strict(value);
+  return decoded ? decoded.toString("utf8") : null;
 }
 
 async function readRemoteImageBytes(
   host: HostRow,
   absolutePath: string,
   maxBytes: number,
+  readScope: VerifiedAttachmentReadScope | undefined,
+  runtime: ImagePayloadRuntime,
 ): Promise<Buffer> {
-  const result = await runRemoteAsync(host.config, ["base64", absolutePath], 120_000, 10);
+  const run = runtime.runRemoteAsync ?? runRemoteAsync;
+  const result = await run(
+    host.config,
+    pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes),
+    120_000,
+    10,
+  );
   if (!result.ok) {
-    throw new ImageAttachmentError("image attachment is not readable", 404, "media_not_found");
+    throw remoteReadError(result.code, maxBytes);
   }
-  const clean = result.stdout.replace(/\s+/g, "");
-  const buffer = decodeBase64Strict(clean);
+  const lines = result.stdout.split(/\r?\n/);
+  if (lines[0] !== PINNED_REMOTE_READ_HEADER) {
+    throw remoteReadError(11, maxBytes);
+  }
+  const reportedRoot = decodeRemotePath(lines[1] ?? "");
+  const reportedTarget = decodeRemotePath(lines[2] ?? "");
+  if (reportedRoot === null || reportedTarget === null || !reportedTarget) {
+    throw remoteReadError(11, maxBytes);
+  }
+  if (readScope) {
+    if (!sameHostPath(readScope.root, reportedRoot, readScope.semantics)) {
+      throw changedImageError();
+    }
+    if (!isHostPathWithinScope(reportedRoot, reportedTarget, readScope.semantics)) {
+      throw changedImageError();
+    }
+  } else {
+    if (reportedRoot !== "") throw remoteReadError(11, maxBytes);
+    if (!path.isAbsolute(reportedTarget)) throw remoteReadError(11, maxBytes);
+  }
+  const buffer = decodeBase64Strict(lines.slice(3).join(""));
   if (!buffer) {
     throw new ImageAttachmentError("image attachment is not readable", 502, "media_unreadable");
   }
@@ -193,6 +424,7 @@ async function readAttachmentBytes(
   host: HostRow,
   attachment: SessionImageAttachment,
   maxBytes: number,
+  runtime: ImagePayloadRuntime,
 ): Promise<{ buffer: Buffer; name: string }> {
   if (attachment.dataUrl) {
     const parsed = parseDataImageUrl(attachment.dataUrl);
@@ -220,9 +452,15 @@ async function readAttachmentBytes(
   }
   const buffer =
     host.config.kind === "local"
-      ? readLocalImageBytes(attachment.path, maxBytes)
+      ? readLocalImageBytes(attachment.path, maxBytes, attachment.readScope)
       : host.config.kind === "ssh"
-        ? await readRemoteImageBytes(host, attachment.path, maxBytes)
+        ? await readRemoteImageBytes(
+            host,
+            attachment.path,
+            maxBytes,
+            attachment.readScope,
+            runtime,
+          )
         : (() => {
             throw new ImageAttachmentError(
               "image attachments are unavailable for this Host kind",
@@ -237,9 +475,12 @@ export async function prepareImagePayloads(
   host: HostRow,
   attachments: readonly SessionImageAttachment[],
   provider: "claude" | "agy",
+  runtime: ImagePayloadRuntime = {},
 ): Promise<PreparedImagePayload[]> {
   const maxCount = provider === "claude" ? MAX_CLAUDE_IMAGES : MAX_AGY_IMAGES;
   const maxPerImage = provider === "claude" ? MAX_CLAUDE_IMAGE_BYTES : MAX_AGY_IMAGE_BYTES;
+  const maxTotal =
+    provider === "claude" ? MAX_CLAUDE_TOTAL_IMAGE_BYTES : MAX_AGY_TOTAL_IMAGE_BYTES;
   if (attachments.length > maxCount) {
     throw new ImageAttachmentError(
       `at most ${maxCount} images can be attached`,
@@ -250,7 +491,12 @@ export async function prepareImagePayloads(
   const prepared: PreparedImagePayload[] = [];
   let totalBytes = 0;
   for (const attachment of attachments) {
-    const { buffer, name } = await readAttachmentBytes(host, attachment, maxPerImage);
+    const { buffer, name } = await readAttachmentBytes(
+      host,
+      attachment,
+      maxPerImage,
+      runtime,
+    );
     const mime = sniffImageMime(buffer);
     if (!mime) {
       throw new ImageAttachmentError(
@@ -260,9 +506,9 @@ export async function prepareImagePayloads(
       );
     }
     totalBytes += buffer.byteLength;
-    if (provider === "agy" && totalBytes > MAX_AGY_TOTAL_IMAGE_BYTES) {
+    if (totalBytes > maxTotal) {
       throw new ImageAttachmentError(
-        `total image payload exceeds ${MAX_AGY_TOTAL_IMAGE_BYTES} bytes`,
+        `total image payload exceeds ${maxTotal} bytes`,
         413,
         "media_too_large",
       );

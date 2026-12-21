@@ -8,6 +8,10 @@ import {
   composerImageInputAllowed,
   composerImageInputBlockReason,
 } from "../src/lib/providerCapability";
+import {
+  COMPOSER_IMAGE_LIMITS,
+  composerImageFileError,
+} from "../src/components/composer/composerAttachments";
 import { setLocale, tNow } from "../src/i18n/store";
 
 function descriptor(
@@ -59,6 +63,49 @@ test("Composer gates image input by explicit Provider capability", () => {
     /当前 Provider 或会话模式不支持图片输入/,
   );
   setLocale("en-US");
+});
+
+test("Composer applies count, per-file, and aggregate image limits before upload", () => {
+  const translate = (key: string, vars?: Record<string, string | number>) =>
+    `${key}:${JSON.stringify(vars ?? {})}`;
+  const file = (name: string, size: number) =>
+    ({ name, size, type: "image/png" }) as File;
+
+  assert.equal(COMPOSER_IMAGE_LIMITS.claude.maxTotalBytes, 25 * 1024 * 1024);
+  assert.equal(COMPOSER_IMAGE_LIMITS.agy.maxTotalBytes, 24 * 1024 * 1024);
+  assert.match(
+    composerImageFileError(
+      Array.from({ length: 21 }, (_, index) => file(`${index}.png`, 1)),
+      "claude-code",
+      translate,
+    ) ?? "",
+    /imageTooMany/,
+  );
+  assert.match(
+    composerImageFileError(
+      Array.from({ length: 6 }, (_, index) => file(`${index}.png`, 5 * 1024 * 1024)),
+      "claude-code",
+      translate,
+    ) ?? "",
+    /imageTotalTooLarge.*25/,
+  );
+  assert.match(
+    composerImageFileError(
+      [file("two-mib.png", 2 * 1024 * 1024)],
+      "claude-code",
+      translate,
+      Array.from({ length: 3 }, () => ({ bytes: 8 * 1024 * 1024 })),
+    ) ?? "",
+    /imageTotalTooLarge.*25/,
+  );
+  assert.match(
+    composerImageFileError(
+      Array.from({ length: 4 }, (_, index) => file(`${index}.png`, 8 * 1024 * 1024)),
+      "agy",
+      translate,
+    ) ?? "",
+    /imageTotalTooLarge.*24/,
+  );
 });
 
 test("Web attachment serialization keeps opaque tokens and safe data URLs", () => {

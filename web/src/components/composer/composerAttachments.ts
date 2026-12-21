@@ -10,6 +10,18 @@ const SUPPORTED_IMAGE_TYPES = new Set([
   'image/webp',
 ]);
 
+export const COMPOSER_IMAGE_LIMITS = {
+  maxCount: 20,
+  claude: {
+    maxBytes: 5 * 1024 * 1024,
+    maxTotalBytes: 25 * 1024 * 1024,
+  },
+  agy: {
+    maxBytes: 8 * 1024 * 1024,
+    maxTotalBytes: 24 * 1024 * 1024,
+  },
+} as const;
+
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 export function composerImageAccept(provider: ProviderId): string {
@@ -22,17 +34,32 @@ export function composerImageFileError(
   files: readonly File[],
   provider: ProviderId,
   t: Translate,
+  existing: readonly Pick<MediaRef, 'bytes'>[] = [],
 ): string | null {
   if (provider === 'codex') return null;
-  const maxMb = provider === 'claude-code' ? 5 : 8;
-  const maxBytes = maxMb * 1024 * 1024;
+  const limits =
+    provider === 'claude-code' ? COMPOSER_IMAGE_LIMITS.claude : COMPOSER_IMAGE_LIMITS.agy;
+  const maxMb = limits.maxBytes / (1024 * 1024);
+  if (existing.length + files.length > COMPOSER_IMAGE_LIMITS.maxCount) {
+    return t('composer.error.imageTooMany', { limit: COMPOSER_IMAGE_LIMITS.maxCount });
+  }
   for (const file of files) {
     if (!SUPPORTED_IMAGE_TYPES.has(file.type.toLowerCase())) {
       return t('composer.error.imageTypeUnsupported', { name: file.name });
     }
-    if (file.size > maxBytes) {
+    if (file.size > limits.maxBytes) {
       return t('composer.error.imageTooLarge', { name: file.name, limit: maxMb });
     }
+  }
+  const existingBytes = existing.reduce(
+    (total, attachment) => total + Math.max(0, attachment.bytes ?? 0),
+    0,
+  );
+  const addedBytes = files.reduce((total, file) => total + file.size, 0);
+  if (existingBytes + addedBytes > limits.maxTotalBytes) {
+    return t('composer.error.imageTotalTooLarge', {
+      limit: limits.maxTotalBytes / (1024 * 1024),
+    });
   }
   return null;
 }
@@ -88,7 +115,7 @@ export function useComposerImageAttachments(options: {
       return;
     }
     const list = Array.from(files);
-    const fileError = composerImageFileError(list, provider, t);
+    const fileError = composerImageFileError(list, provider, t, attachments);
     if (fileError) {
       setError(fileError);
       return;
