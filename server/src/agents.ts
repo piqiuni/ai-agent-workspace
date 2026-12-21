@@ -6,10 +6,14 @@ export {
   acceptAgentInstance,
   agentCapacityQuarantineFor,
   agentQuarantineFor,
+  listAgentCapacityRecoveryAudit,
   listAgentCapacityRecoveryAuditForTests,
   quarantineAgentSession,
+  pruneStagedAgentTransportsForTests,
   recoverAgentCapacity,
   registerAgentCapacityHold,
+  resetAgentRegistryRuntimeForTests,
+  stagedAgentTransportCountForTests,
   isAgentSessionBound,
   isAgentTransportCurrent,
   onAgentServiceSocket,
@@ -35,14 +39,19 @@ export {
 export { handleAgentFrame } from "./agents/frames.js";
 
 export {
+  AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS,
+  agentExec,
+  agentExecForConfig,
+  isAgentCapacityHoldError,
+} from "./agents/operations.js";
+
+export {
   agentTail,
   agentWindow,
-  agentExec,
   agentAgy,
   agentService,
   agentTailForConfig,
   agentWindowForConfig,
-  agentExecForConfig,
   agentServiceForConfig,
   agentServiceSocketForHost,
   agentQueueForConfig,

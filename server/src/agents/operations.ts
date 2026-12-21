@@ -25,6 +25,18 @@ function terminationUnconfirmedError(reason: string, capacityHoldId: string): Er
   return error;
 }
 
+export function isAgentCapacityHoldError(
+  error: unknown,
+): error is Error & { capacityHoldId?: string; code?: string } {
+  if (!error || typeof error !== "object") return false;
+  const value = error as { capacityHoldId?: unknown; code?: unknown };
+  return (
+    typeof value.capacityHoldId === "string" ||
+    value.code === "agent_exec_termination_unconfirmed" ||
+    value.code === "agent_capacity_quarantined"
+  );
+}
+
 function assertSessionUsable(session: AgentSession): void {
   if (session.quarantined) throw new Error("agent session is quarantined");
   const capacity = agentCapacityQuarantineFor(session.agentId);

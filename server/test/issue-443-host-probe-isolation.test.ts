@@ -23,6 +23,7 @@ const {
   HOST_PROBE_LIMITS,
   hostProbeSchedulerSnapshotForTests,
   resetHostProbeSchedulerPeaksForTests,
+  resetHostProbeSchedulerRuntimeForTests,
   runHostProbeTask,
 } = await import("../src/hostProbeScheduler.js");
 const { clearHostTelemetry, sampleHostTelemetry } = await import("../src/telemetry.js");
@@ -30,6 +31,7 @@ const { clearProviderProbes, probeProvider } = await import("../src/provider-pro
 const { agentExec } = await import("../src/agents/operations.js");
 const { snapshotCurrentCodexAccount } = await import("../src/accounts/codexAccounts.js");
 const { createProviderAccountsRouter } = await import("../src/routes/providerAccounts.js");
+const { agentsRouter } = await import("../src/routes/agents.js");
 const agentsMod = await import("../src/agents.js");
 const {
   Agent,
@@ -92,6 +94,7 @@ function processAlive(pid: number): boolean {
 function registerAgentFixture(
   userId: string,
   instanceId: string,
+  alias = "fixture",
 ): {
   session: AgentSession;
   token: string;
@@ -111,13 +114,13 @@ function registerAgentFixture(
   agentsMod.handleAgentFrame(session, {
     t: "hello",
     instanceId,
-    hosts: [{ alias: "fixture", label: "Fixture", state: "online", platform: "posix" }],
+    hosts: [{ alias, label: "Fixture", state: "online", platform: "posix" }],
   });
   return {
     session,
     token,
     agentId,
-    hostId: agentsMod.hostIdForAlias(agentId, "fixture"),
+    hostId: agentsMod.hostIdForAlias(agentId, alias),
   };
 }
 
@@ -535,6 +538,78 @@ test("#443 Agent telemetry receives cancellation and aborted exec work releases 
   await assert.rejects(timedExec, /agent exec timed out/);
 });
 
+test("#443 capacity-hold errors survive the real platform-probe telemetry path and reserve its lane", async () => {
+  const userId = "issue443-telemetry-capacity-path";
+  const fixture = registerAgentFixture(userId, "telemetry-capacity-instance", "local");
+  const host = {
+    id: fixture.hostId,
+    userId,
+    config: {
+      id: fixture.hostId,
+      name: "Agent telemetry capacity fixture",
+      kind: "agent",
+      agentId: fixture.agentId,
+      agentAlias: "local",
+      enabled: true,
+    },
+    createdAt: 1,
+    updatedAt: 1,
+  } as HostRow;
+  clearHostTelemetry(userId, host.id);
+  const pending = sampleHostTelemetry(
+    userId,
+    host,
+    1_800_000_000_000,
+    undefined,
+    { fresh: true, timeoutMs: 8_000 },
+  );
+  let execFrame: Record<string, unknown> | undefined;
+  let cancelFrame: Record<string, unknown> | undefined;
+  const deadline = Date.now() + 6_500;
+  while ((!execFrame || !cancelFrame) && Date.now() < deadline) {
+    const frames = agentsMod.pollAgentFrames(
+      fixture.token,
+      "telemetry-capacity-instance",
+    )?.frames ?? [];
+    execFrame ??= frames.find((frame) => frame.t === "exec");
+    cancelFrame ??= frames.find((frame) => frame.t === "execCancel");
+    if (!cancelFrame) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.ok(execFrame);
+  assert.ok(cancelFrame, "the 5-second Agent command timeout must emit execCancel");
+  agentsMod.handleAgentFrame(fixture.session, {
+    t: "execCancelAck",
+    hostId: fixture.hostId,
+    id: cancelFrame.id,
+    terminated: false,
+    reason: "platform probe process tree still alive",
+    processHandle: 6161,
+  });
+  await assert.rejects(
+    pending,
+    (error: Error & { capacityHoldId?: string; code?: string }) =>
+      error.code === "agent_exec_termination_unconfirmed" &&
+      typeof error.capacityHoldId === "string",
+  );
+  assert.deepEqual(
+    agentsMod.agentCapacityQuarantineFor(fixture.agentId)?.handles,
+    ["6161"],
+  );
+  assert.equal(
+    hostProbeSchedulerSnapshotForTests().telemetry.active,
+    1,
+    "the telemetry slot is reserved before the capacity error is surfaced",
+  );
+  agentsMod.recoverAgentCapacity(fixture.agentId, {
+    actor: "operator:telemetry-test",
+    reason: "verified platform probe tree terminated",
+    evidence: "pid 6161 absent",
+  });
+  assert.equal(hostProbeSchedulerSnapshotForTests().telemetry.active, 0);
+  clearHostTelemetry(userId, host.id);
+  agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+});
+
 test("#443 Agent cancellation kills a non-cooperative child and descendant before resolving", async () => {
   const script = path.join(tempRoot, "non-cooperative-tree.cjs");
   const pidFile = path.join(tempRoot, "descendant.pid");
@@ -693,6 +768,61 @@ test("#443 Agent HTTP polling and event flush bind every request to its instance
   assert.equal(seen[1]?.["x-sovrel-agent-instance"], agent.instanceId);
 });
 
+test("#443 staged transports are TTL- and count-bounded per Agent without affecting another Agent", async () => {
+  const userId = "issue443-staged-bounds";
+  const fixture = registerAgentFixture(userId, "bounds-owner");
+  const other = registerAgentFixture("issue443-staged-bounds-other", "other-owner");
+  const sockets: Array<{ closed: boolean; terminated: boolean }> = [];
+  const staged: AgentSession[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const state = { closed: false, terminated: false };
+    sockets.push(state);
+    const session = agentsMod.registerAgentSocket(
+      {
+        readyState: 1,
+        send: () => undefined,
+        close: () => {
+          state.closed = true;
+        },
+        terminate: () => {
+          state.terminated = true;
+        },
+      } as never,
+      fixture.token,
+    )!;
+    staged.push(session);
+  }
+  assert.equal(
+    agentsMod.stagedAgentTransportCountForTests(fixture.agentId),
+    8,
+    "staged transports must be capped per Agent",
+  );
+  assert.equal(
+    sockets.slice(0, 2).every((state) => state.closed || state.terminated),
+    true,
+    "the oldest staged transports must be closed as replacements arrive",
+  );
+  assert.equal(
+    agentsMod.stagedAgentTransportCountForTests(other.agentId),
+    0,
+    "one Agent's staged transports do not consume another Agent's budget",
+  );
+  assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), fixture.session);
+
+  const oldStaged = agentsMod.pollAgentFrames(fixture.token, "ttl-stage")!.session;
+  oldStaged.lastFrameAt = Date.now() - 31_000;
+  agentsMod.pruneStagedAgentTransportsForTests(fixture.agentId);
+  assert.equal(agentsMod.isAgentTransportCurrent(oldStaged), false);
+  const replacement = agentsMod.pollAgentFrames(fixture.token, "ttl-stage")!.session;
+  assert.notEqual(replacement, oldStaged);
+  for (const session of staged) agentsMod.dropAgentSocket(fixture.agentId, session);
+  agentsMod.dropAgentSocket(fixture.agentId, replacement);
+  agentsMod.dropAgentSocket(fixture.agentId, fixture.session);
+  agentsMod.dropAgentSocket(other.agentId, other.session);
+  agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+  agentsMod.clearAgentQuarantineForTests(other.agentId);
+});
+
 test("#443 failed termination retains process handles and capacity across fresh-instance recovery until audited recovery", async () => {
   const userId = "issue443-quarantine-failed";
   const fixture = registerAgentFixture(userId, "fixture-instance-a");
@@ -767,6 +897,14 @@ test("#443 failed termination retains process handles and capacity across fresh-
     null,
     "fresh recovery must not reclaim the retired instance ID",
   );
+  const recoveryStage = agentsMod.pollAgentFrames(
+    fixture.token,
+    "recovery-staged-instance",
+  )!.session;
+  assert.equal(
+    recoveryStage.capacityQuarantineId,
+    agentsMod.agentCapacityQuarantineFor(fixture.agentId)?.id,
+  );
   assert.throws(
     () =>
       agentsMod.recoverAgentCapacity(fixture.agentId, {
@@ -788,12 +926,111 @@ test("#443 failed termination retains process handles and capacity across fresh-
   assert.match(audit.at(-1)?.evidence ?? "", /pid 4242 absent/);
   assert.equal(agentsMod.agentCapacityQuarantineFor(fixture.agentId), null);
   assert.equal(
+    recoveryStage.capacityQuarantineId,
+    null,
+    "operator recovery clears stale staged-session quarantine IDs",
+  );
+  assert.equal(
     agentsMod.pollAgentFrames(fixture.token, "fixture-instance-a"),
     null,
     "operator recovery restores capacity but never clears retired ownership",
   );
   agentsMod.dropAgentSocket(fixture.agentId, restarted);
+  agentsMod.dropAgentSocket(fixture.agentId, recoveryStage);
   agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+});
+
+test("#443 capacity recovery is owner-authenticated, explicitly confirmed, and durably audited", async () => {
+  const ownerId = "issue443-recovery-owner";
+  const fixture = registerAgentFixture(ownerId, "recovery-instance");
+  agentsMod.quarantineAgentSession(fixture.session, "forced recovery test", 9911);
+  agentsMod.registerAgentCapacityHold(
+    fixture.agentId,
+    "recovery-test-hold",
+    "forced recovery test",
+    9911,
+  );
+  dbMod.createUser({
+    id: "issue443-recovery-other",
+    username: "issue443-recovery-other",
+    passwordHash: "unused-test-hash",
+    role: "member",
+  });
+  const ownerToken = authMod.createSessionToken(ownerId);
+  const otherToken = authMod.createSessionToken("issue443-recovery-other");
+  const app = express();
+  app.use((req, _res, next) => {
+    const cookies: Record<string, string> = {};
+    for (const part of String(req.headers.cookie ?? "").split(";")) {
+      const [rawKey, ...rest] = part.trim().split("=");
+      if (rawKey) cookies[rawKey] = rest.join("=");
+    }
+    (req as express.Request & { cookies: Record<string, string> }).cookies = cookies;
+    next();
+  });
+  app.use(express.json());
+  app.use("/api/agents", agentsRouter);
+  const { server, base } = await listen(app);
+  const recoveryUrl = `${base}/api/agents/${fixture.agentId}/capacity-recovery`;
+  try {
+    const agentOnly = await fetch(recoveryUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${fixture.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ confirm: true, reason: "worker", evidence: "agent token" }),
+    });
+    assert.equal(agentOnly.status, 401, "Agent token must not authorize owner recovery");
+
+    const otherOwner = await fetch(recoveryUrl, {
+      method: "POST",
+      headers: { Cookie: `ch_session=${otherToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true, reason: "worker", evidence: "other user" }),
+    });
+    assert.equal(otherOwner.status, 404);
+
+    const unconfirmed = await fetch(recoveryUrl, {
+      method: "POST",
+      headers: { Cookie: `ch_session=${ownerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "operator", evidence: "pid checked" }),
+    });
+    assert.equal(unconfirmed.status, 400);
+    assert.equal((await unconfirmed.json()).code, "confirmation_required");
+    assert.match(agentsMod.agentQuarantineFor(fixture.agentId) ?? "", /forced recovery test/);
+
+    const accepted = await fetch(recoveryUrl, {
+      method: "POST",
+      headers: { Cookie: `ch_session=${ownerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        confirm: true,
+        reason: "verified tree termination",
+        evidence: "owner checked pid 9911 and descendants are absent",
+      }),
+    });
+    assert.equal(accepted.status, 200);
+    const acceptedBody = (await accepted.json()) as {
+      ok: boolean;
+      recovery: { handles: string[]; releasedHolds: string[] };
+    };
+    assert.equal(acceptedBody.ok, true);
+    assert.deepEqual(acceptedBody.recovery.handles, ["9911"]);
+    assert.ok(acceptedBody.recovery.releasedHolds.length >= 1);
+
+    const second = await fetch(recoveryUrl, {
+      method: "POST",
+      headers: { Cookie: `ch_session=${ownerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true, reason: "duplicate", evidence: "duplicate" }),
+    });
+    assert.equal(second.status, 409);
+    const audit = agentsMod.listAgentCapacityRecoveryAudit(fixture.agentId);
+    assert.equal(audit.length, 1, "recovery audit is append-only and not duplicated");
+    assert.equal(audit[0]?.actor, `${ownerId}:${ownerId}`);
+    assert.deepEqual(audit[0]?.handles, ["9911"]);
+  } finally {
+    await closeServer(server);
+    agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+  }
 });
 
 test("#443 lost cancel acknowledgement holds the lane until quarantine drops the old session", async () => {
@@ -883,6 +1120,106 @@ test("#443 lost cancel acknowledgement holds the lane until quarantine drops the
   assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
   assert.equal(agentsMod.agentCapacityQuarantineFor(fixture.agentId), null);
   agentsMod.dropAgentSocket(fixture.agentId, fresh);
+  agentsMod.clearAgentQuarantineForTests(fixture.agentId);
+});
+
+test("#443 durable ownership and reserved lane capacity survive a simulated Gateway restart", async () => {
+  const userId = "issue443-restart";
+  const fixture = registerAgentFixture(userId, "restart-instance-a");
+  const controller = new AbortController();
+  const laneTask = runHostProbeTask(
+    "provider-cli",
+    (signal) =>
+      agentExec(
+        fixture.session,
+        fixture.hostId,
+        "sleep 10",
+        "",
+        10_000,
+        signal,
+        45,
+      ),
+    { timeoutMs: 10_000, signal: controller.signal },
+  );
+  let execFrame: Record<string, unknown> | undefined;
+  const execDeadline = Date.now() + 1_000;
+  while (!execFrame && Date.now() < execDeadline) {
+    const frames =
+      agentsMod.pollAgentFrames(fixture.token, "restart-instance-a")?.frames ?? [];
+    execFrame = frames.find((frame) => frame.t === "exec");
+    if (!execFrame) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(execFrame);
+  controller.abort();
+  await assert.rejects(laneTask, (error: Error) => error.name === "AbortError");
+  const cancelFrames =
+    agentsMod.pollAgentFrames(fixture.token, "restart-instance-a")?.frames ?? [];
+  assert.ok(cancelFrames.some((frame) => frame.t === "execCancel"));
+  const quarantineDeadline = Date.now() + 1_500;
+  while (
+    !agentsMod.agentCapacityQuarantineFor(fixture.agentId) &&
+    Date.now() < quarantineDeadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(agentsMod.agentCapacityQuarantineFor(fixture.agentId));
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 1);
+
+  resetHostProbeSchedulerRuntimeForTests();
+  agentsMod.resetAgentRegistryRuntimeForTests();
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
+
+  assert.equal(
+    agentsMod.pollAgentFrames(fixture.token, "restart-instance-a"),
+    null,
+    "persisted retired instance remains rejected after restart",
+  );
+  assert.equal(
+    hostProbeSchedulerSnapshotForTests()["provider-cli"].active,
+    1,
+    "reserved capacity is reconstructed before a new Agent instance is accepted",
+  );
+  assert.deepEqual(
+    agentsMod.agentCapacityQuarantineFor(fixture.agentId)?.handles,
+    ["unknown"],
+    "an unknown process handle remains quarantined after restart",
+  );
+  const fresh = agentsMod.pollAgentFrames(
+    fixture.token,
+    "restart-instance-b",
+  )!.session;
+  agentsMod.handleAgentFrame(fresh, {
+    t: "hello",
+    instanceId: "restart-instance-b",
+    hosts: [{ alias: "fixture", label: "Fixture", state: "online", platform: "posix" }],
+  });
+  assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), fresh);
+  assert.ok(agentsMod.agentCapacityQuarantineFor(fixture.agentId));
+  await assert.rejects(
+    agentExec(fresh, fixture.hostId, "echo blocked", "", 1_000),
+    (error: Error & { code?: string }) =>
+      error.code === "agent_capacity_quarantined",
+  );
+
+  agentsMod.recoverAgentCapacity(fixture.agentId, {
+    actor: "operator:restart-test",
+    reason: "verified process tree absent after restart",
+    evidence: "operator checked retained handle and host process table",
+  });
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
+
+  resetHostProbeSchedulerRuntimeForTests();
+  agentsMod.resetAgentRegistryRuntimeForTests();
+  assert.equal(agentsMod.agentCapacityQuarantineFor(fixture.agentId), null);
+  assert.equal(
+    hostProbeSchedulerSnapshotForTests()["provider-cli"].active,
+    0,
+    "recovered holds are not reconstructed after the next restart",
+  );
+  assert.equal(agentsMod.pollAgentFrames(fixture.token, "restart-instance-a"), null);
+  const persistedAudit = agentsMod.listAgentCapacityRecoveryAudit(fixture.agentId);
+  assert.equal(persistedAudit.at(-1)?.actor, "operator:restart-test");
+  assert.match(persistedAudit.at(-1)?.evidence ?? "", /process table/);
   agentsMod.clearAgentQuarantineForTests(fixture.agentId);
 });
 

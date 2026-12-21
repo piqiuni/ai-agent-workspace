@@ -3,7 +3,7 @@ import { statfsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { HostConfig, HostRow } from "./db.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
-import { agentExecForConfig } from "./agents.js";
+import { agentExecForConfig, isAgentCapacityHoldError } from "./agents.js";
 import {
   parseRemoteGpuLines,
   parseRemoteGpuList,
@@ -445,7 +445,13 @@ async function probeAgentPlatform(
     if ((result.exitCode ?? 0) !== 0) return null;
     const platform = String(result.stdout ?? "").trim().toLowerCase();
     return AGENT_RUNTIME_PLATFORMS.has(platform) ? platform : null;
-  } catch {
+  } catch (error) {
+    if (
+      isAgentCapacityHoldError(error) ||
+      (error instanceof Error && error.name === "AbortError")
+    ) {
+      throw error;
+    }
     return null;
   }
 }
@@ -656,6 +662,9 @@ async function sampleUncached(
     });
     return cache.get(key)!.value;
   } catch (error) {
+    if (isAgentCapacityHoldError(error)) {
+      throw error;
+    }
     if (
       options?.signal?.aborted ||
       (error instanceof Error && error.name === "AbortError")

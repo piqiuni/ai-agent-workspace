@@ -432,7 +432,18 @@ Agent HTTP `poll` and `events` requests must carry
 `x-sovrel-agent-instance`. WebSocket and HTTP transports are staged until an
 authenticated `hello` binds their `instanceId`. Staged transports cannot evict a
 healthy owner or consume its outbox; token-only and retired-instance polling are
-rejected.
+rejected. At most eight staged transports are retained per Agent, with a
+30-second inactivity TTL and oldest-transport eviction.
+
+Ownership retirement, capacity quarantine, process handles, reserved holds and
+recovery audit are stored in SQLite. Gateway restart hydrates this state and
+rebuilds reserved lane capacity before accepting a new Agent transport; retired
+IDs and unknown process handles are not reclaimed. The owner-only recovery
+surface is `GET /api/agents/:id/capacity-quarantine` and
+`POST /api/agents/:id/capacity-recovery`. Recovery requires owner session
+authentication, `confirm: true`, a reason and ownership/proof evidence; Agent
+Bearer tokens are rejected, and every accepted recovery appends an immutable
+audit row before capacity is released.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024

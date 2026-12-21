@@ -1,3 +1,8 @@
+import {
+  markPersistedCapacityHoldReleased,
+  persistHostProbeCapacityReservation,
+} from "./agents/capacityPersistence.js";
+
 export type HostProbeLane = "telemetry" | "provider-cli" | "usage-quota";
 
 export const HOST_PROBE_LIMITS: Record<HostProbeLane, number> = {
@@ -99,8 +104,27 @@ export function releaseHostProbeCapacity(holdId: string): boolean {
     return false;
   }
   capacityReservations.delete(holdId);
+  try {
+    markPersistedCapacityHoldReleased(holdId);
+  } catch {
+    /* the slot is still released in memory; durable recovery can retry */
+  }
   releaseLane(lane);
   return true;
+}
+
+export function reconstructHostProbeCapacityReservations(
+  entries: ReadonlyArray<{ holdId: string; lane: HostProbeLane }>,
+): void {
+  for (const entry of entries) {
+    if (capacityReservations.has(entry.holdId)) continue;
+    capacityReservations.set(entry.holdId, entry.lane);
+    const state = lanes[entry.lane];
+    if (state.active < HOST_PROBE_LIMITS[entry.lane]) {
+      state.active += 1;
+      state.peak = Math.max(state.peak, state.active);
+    }
+  }
 }
 
 function capacityHoldId(error: unknown): string | null {
@@ -203,6 +227,11 @@ export async function runHostProbeTask<T>(
           releaseLane(lane);
         } else {
           capacityReservations.set(holdId, lane);
+          try {
+            persistHostProbeCapacityReservation(holdId, lane);
+          } catch {
+            /* preserve the in-memory fence even if the DB is unavailable */
+          }
         }
       }
       return;
@@ -272,4 +301,14 @@ export function hostProbeSchedulerSnapshotForTests(): Record<
 
 export function resetHostProbeSchedulerPeaksForTests(): void {
   for (const state of Object.values(lanes)) state.peak = state.active;
+}
+
+export function resetHostProbeSchedulerRuntimeForTests(): void {
+  capacityReservations.clear();
+  releasedBeforeReservation.clear();
+  for (const state of Object.values(lanes)) {
+    state.active = 0;
+    state.peak = 0;
+    state.queue.splice(0, state.queue.length);
+  }
 }
