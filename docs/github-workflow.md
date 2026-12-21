@@ -115,6 +115,16 @@ npm run check:i18n
 npm run typecheck && npm test
 ```
 
+### M13 堆叠 PR 的 CI 刷新
+
+`ci.yml` 继续在 `main` 上执行 push 门禁，并覆盖目标为 `main`、`docs/m13-*` 或 `feat/m13-*` 的 PR。Workflow 变更不会回溯为旧 head 生成检查；合入 `main` 后仍需按 PR 依赖顺序刷新堆叠分支：
+
+```powershell
+node scripts/plan-m13-ci-refresh.mjs
+```
+
+脚本先以只读 `gh pr view` 校验 #421–#427 都是 OPEN、非 Draft，且 `baseRefName`、`headRefName` 与记录的旧 head SHA 全部匹配；任何漂移都会在输出更新计划前中止。计划再按顺序对 #421–#427 执行 `gh pr update-branch`，每一步会重复预检、只把已刷新的父分支合入当前 PR head，并强制新 head 与旧 head 不同；不 force-push、关闭或改目标分支，遇到冲突即停止。随后只在通过 postflight 的新 exact SHA 上查询 `test` 与 `test-windows`；旧 head 的成功检查或“没有检查记录”都不算通过。把新 SHA、两条检查链接及失败项写回对应 Issue/PR。
+
 ---
 
 ## 6. 常用 `gh` CLI 操作速查

@@ -43,6 +43,7 @@ function descriptor(
       stream: "supported",
       send: "supported",
       interrupt: "supported",
+      imageInput: capabilities.imageInput ?? "unsupported",
       approval: "supported",
       fork: "unsupported",
       slash: capabilities.slash ?? "unsupported",

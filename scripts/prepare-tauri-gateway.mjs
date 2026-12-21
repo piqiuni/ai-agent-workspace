@@ -132,6 +132,10 @@ function prepareTauriGateway() {
   removeDirectory(path.join(resourceRoot, "web"));
   removeDirectory(path.join(resourceRoot, "bin"));
   copyDirectory(path.join(repoRoot, "server", "dist"), path.join(resourceRoot, "server", "dist"));
+  fs.copyFileSync(
+    path.join(repoRoot, "server", "src", "windowsPinnedImageReader.cs"),
+    path.join(resourceRoot, "server", "dist", "windowsPinnedImageReader.cs"),
+  );
   copyDirectory(path.join(repoRoot, "web", "dist"), path.join(resourceRoot, "web"));
   copyProductionDependencies();
   const noiseRoot = path.join(resourceRoot, "bin");

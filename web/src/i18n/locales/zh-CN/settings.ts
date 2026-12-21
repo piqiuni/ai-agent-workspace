@@ -794,5 +794,5 @@ export const settings = {
   'settings.projects.browseHome': '主目录',
   'settings.projects.browseSelectCurrent': '选择此目录',
   'settings.projects.browseEmpty': '当前目录下没有子文件夹。', 'settings.projects.browseClose': '收起',
-  'settings.projects.verifyPath': '验证路径', 'settings.projects.verifying': '验证中…', 'settings.projects.statusVerified': '已验证', 'settings.projects.statusUnverified': '未验证', 'settings.projects.statusFailed': '验证失败', 'settings.projects.verifySucceeded': '路径已验证：{path}', 'settings.projects.verifyHint': '创建会话、打开终端和写入前需先通过路径验证；若路径已移动请重新添加。',
+  'settings.projects.verifyPath': '验证路径', 'settings.projects.verifying': '验证中…', 'settings.projects.statusVerified': '已验证', 'settings.projects.statusUnverified': '未验证', 'settings.projects.statusFailed': '验证失败', 'settings.projects.verifySucceeded': '路径已验证：{path}', 'settings.projects.verifyHint': '创建会话、打开终端和写入前需先通过路径验证；若路径已移动请重新添加。', 'settings.projects.addOnVerifiedHost': '在已验证的 Host 上添加', 'settings.projects.verifyActionTitle': '请 Host 验证此工作区路径', 'settings.projects.verifiedNever': '从未验证', 'settings.projects.verifiedJustNow': '刚刚', 'settings.projects.verifiedAgo': '{time}前', 'settings.projects.verifiedUnknownTime': '未知时间', 'settings.projects.hostRootNotRecorded': '未记录', 'settings.projects.errorNone': '无',
 } as const;

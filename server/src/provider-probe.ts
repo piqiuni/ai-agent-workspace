@@ -21,27 +21,32 @@ import { quote, remoteCommand } from "./rpc/ssh.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
+import { HostProbeTimeoutError, runHostProbeTask } from "./hostProbeScheduler.js";
+import {
+  observeSharedAbortableTask,
+  type SharedAbortableTask,
+} from "./sharedAbortableTask.js";
 
 export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
 const AUTH_PROBE_TIMEOUT_MS = 5_000;
 const LOGIN_SHELL_PROBE_TIMEOUT_MS = 4_000;
+const PROBE_OVERALL_TIMEOUT_MS = 15_000;
+const PROBE_TIMEOUT_CACHE_MS = 60_000;
 const PROBE_CONNECT_TIMEOUT_SECONDS = 5;
 const REMOTE_LOGIN_SHELLS: readonly string[] = ["bash", "sh"];
 const REMOTE_LOGIN_SHELL_PATH_MARKER = "__SOVREL_PROVIDER_BINARY__=";
 
-/**
- * Test hook: replaces the bounded CLI runner. The product path uses
- * `runRemoteAsync` so local and SSH Hosts share one non-blocking probe.
- */
+/** Test hook; product probes use the shared non-blocking `runRemoteAsync` path. */
 export type ProviderProbeRunner = (
   config: HostConfig,
   command: string[],
   timeoutMs: number,
+  signal?: AbortSignal,
 ) => Promise<RemoteAsyncResult>;
 
-const defaultRunner: ProviderProbeRunner = (config, command, timeoutMs) =>
-  runRemoteAsync(config, command, timeoutMs, PROBE_CONNECT_TIMEOUT_SECONDS);
+const defaultRunner: ProviderProbeRunner = (config, command, timeoutMs, signal) =>
+  runRemoteAsync(config, command, timeoutMs, PROBE_CONNECT_TIMEOUT_SECONDS, signal);
 
 /** Format the exact POSIX-bootstrapped SSH command used to probe a remote CLI. */
 export function buildRemoteProbeShellCommand(config: HostConfig, command: string[]): string {
@@ -60,12 +65,19 @@ export interface ProviderProbeOptions {
   now?: number;
   runner?: ProviderProbeRunner;
   force?: boolean;
+  overallTimeoutMs?: number;
+  signal?: AbortSignal;
   /** Test seam: override environment used for local boolean auth marker checks. */
   envMap?: NodeJS.ProcessEnv;
 }
 
+type BoundProbeRunner = (
+  command: string[],
+  timeoutMs: number,
+) => Promise<RemoteAsyncResult>;
+
 const cache = new Map<string, CachedProbe>();
-const inFlight = new Map<string, Promise<ProviderProbe>>();
+const inFlight = new Map<string, SharedAbortableTask<ProviderProbe>>();
 /**
  * Bumped whenever a Host's configuration changes. Cache and in-flight keys
  * carry the epoch so a probe started against an old binary or SSH target can
@@ -175,12 +187,11 @@ function remoteExecutablePath(stdout: string): string | null {
 async function resolveSshBinaryFromLoginShell(
   config: HostConfig,
   binary: string,
-  runner: ProviderProbeRunner,
+  runCommand: BoundProbeRunner,
 ): Promise<string | null> {
   if (config.kind !== "ssh") return null;
   for (const shell of REMOTE_LOGIN_SHELLS) {
-    const resolved = await runner(
-      config,
+    const resolved = await runCommand(
       [
         shell,
         "-lc",
@@ -451,10 +462,10 @@ function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLoginStatu
 async function probeClaudeLoginStatus(
   config: HostConfig,
   binary: string,
-  runner: ProviderProbeRunner,
+  runCommand: BoundProbeRunner,
   envMap: NodeJS.ProcessEnv,
 ): Promise<ProviderLoginStatus> {
-  const result = await runner(config, [binary, "auth", "status", "--json"], AUTH_PROBE_TIMEOUT_MS);
+  const result = await runCommand([binary, "auth", "status", "--json"], AUTH_PROBE_TIMEOUT_MS);
   if (!result.timedOut && result.code !== null) {
     const fromJson = classifyJsonAuthStatus(result.stdout);
     if (fromJson) return fromJson;
@@ -470,10 +481,10 @@ async function probeClaudeLoginStatus(
 async function probeAgyLoginStatus(
   config: HostConfig,
   binary: string,
-  runner: ProviderProbeRunner,
+  runCommand: BoundProbeRunner,
   envMap: NodeJS.ProcessEnv,
 ): Promise<ProviderLoginStatus> {
-  const authResult = await runner(config, [binary, "auth", "status"], AUTH_PROBE_TIMEOUT_MS);
+  const authResult = await runCommand([binary, "auth", "status"], AUTH_PROBE_TIMEOUT_MS);
   if (!authResult.timedOut && authResult.code !== null) {
     const fromJson = classifyJsonAuthStatus(authResult.stdout);
     if (fromJson) return fromJson;
@@ -481,7 +492,7 @@ async function probeAgyLoginStatus(
     if (fromText !== "unknown") return fromText;
   }
 
-  const whoamiResult = await runner(config, [binary, "whoami"], AUTH_PROBE_TIMEOUT_MS);
+  const whoamiResult = await runCommand([binary, "whoami"], AUTH_PROBE_TIMEOUT_MS);
   const fromWhoami = classifyWhoamiStatus(whoamiResult);
   if (fromWhoami !== "unknown") return fromWhoami;
 
@@ -498,6 +509,8 @@ async function probeUncached(
   runner: ProviderProbeRunner,
   envMap: NodeJS.ProcessEnv,
   onSshCodex: (binary: string, configured: string) => void,
+  signal: AbortSignal,
+  deadlineAt: number,
 ): Promise<ProviderProbe> {
   const expiresAt = now + PROVIDER_PROBE_TTL_MS;
   if (config.kind !== "local" && config.kind !== "ssh") {
@@ -528,17 +541,31 @@ async function probeUncached(
   }
 
   let probeBinary = binary;
-  let result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
+  const runCommand: BoundProbeRunner = async (command, timeoutMs) => {
+    const remainingMs = deadlineAt - Date.now();
+    if (signal.aborted || remainingMs <= 0) {
+      return {
+        ok: false,
+        stdout: "",
+        stderr: "provider probe timed out",
+        code: null,
+        timedOut: true,
+      };
+    }
+    return runner(config, command, Math.max(1, Math.min(timeoutMs, remainingMs)), signal);
+  };
+
+  let result = await runCommand([binary, "--version"], PROBE_TIMEOUT_MS);
   let classified = classifyProbe(result, config);
   if (classified.availability === "missing" && config.kind === "ssh") {
     const loginShellBinary = await resolveSshBinaryFromLoginShell(
       config,
       binary,
-      runner,
+      runCommand,
     );
     if (loginShellBinary && loginShellBinary !== binary) {
       probeBinary = loginShellBinary;
-      result = await runner(config, [probeBinary, "--version"], PROBE_TIMEOUT_MS);
+      result = await runCommand([probeBinary, "--version"], PROBE_TIMEOUT_MS);
       classified = classifyProbe(result, config);
     }
   }
@@ -547,16 +574,15 @@ async function probeUncached(
   if (availability === "available") {
     if (provider === "codex") {
       if (config.kind === "ssh" && probeBinary !== binary) onSshCodex(probeBinary, binary);
-      const loginResult = await runner(
-        config,
+      const loginResult = await runCommand(
         [probeBinary, "login", "status"],
         PROBE_TIMEOUT_MS,
       );
       loginStatus = classifyLoginStatus(loginResult);
     } else if (provider === "claude-code") {
-      loginStatus = await probeClaudeLoginStatus(config, probeBinary, runner, envMap);
+      loginStatus = await probeClaudeLoginStatus(config, probeBinary, runCommand, envMap);
     } else if (provider === "agy") {
-      loginStatus = await probeAgyLoginStatus(config, probeBinary, runner, envMap);
+      loginStatus = await probeAgyLoginStatus(config, probeBinary, runCommand, envMap);
     }
   }
   return {
@@ -636,30 +662,71 @@ function startProbeTask(
   now: number,
   runner: ProviderProbeRunner,
   envMap: NodeJS.ProcessEnv,
-): Promise<ProviderProbe> {
+  overallTimeoutMs = PROBE_OVERALL_TIMEOUT_MS,
+): SharedAbortableTask<ProviderProbe> {
   const key = providerProbeCacheKey(userId, host.id, provider);
   const pending = inFlight.get(key);
   if (pending) return pending;
 
   const epoch = currentEpoch(userId, host.id);
+  const controller = new AbortController();
   let sshCodex: CachedProbe["sshCodex"];
-  const task = probeUncached(host.config, provider, now, runner, envMap, (binary, configured) => {
-    sshCodex = { binary, configured, target: host.config.sshTarget, port: host.config.sshPort };
-  })
+  const work = runHostProbeTask(
+    "provider-cli",
+    (laneSignal) =>
+      probeUncached(
+        host.config,
+        provider,
+        now,
+        runner,
+        envMap,
+        (binary, configured) => {
+          sshCodex = {
+            binary,
+            configured,
+            target: host.config.sshTarget,
+            port: host.config.sshPort,
+          };
+        },
+        laneSignal,
+        Date.now() + Math.max(1, overallTimeoutMs),
+      ),
+    { timeoutMs: overallTimeoutMs, signal: controller.signal },
+  ).catch((error: unknown) => {
+    if (!(error instanceof HostProbeTimeoutError)) throw error;
+    return {
+        provider, availability: "unknown", version: null, loginStatus: null,
+        probedAt: now, expiresAt: now + PROBE_TIMEOUT_CACHE_MS,
+        error: "provider probe timed out", errorKind: "timeout",
+      } satisfies ProviderProbe;
+  });
+  const task = work
     .then((value) => {
       // A configuration change during the probe makes this result stale; do not
       // overwrite the fresh cache entry a later request may already have filled.
       if (currentEpoch(userId, host.id) === epoch) {
-        cache.set(key, { value, expiresAt: value.expiresAt, epoch, sshCodex });
+        cache.set(key, {
+          value,
+          expiresAt: value.expiresAt,
+          epoch,
+          sshCodex: value.errorKind === "timeout" ? undefined : sshCodex,
+        });
         persistProbeSafely(userId, host.id, value);
       }
       return value;
     })
     .finally(() => {
-      if (inFlight.get(key) === task) inFlight.delete(key);
+      shared.settled = true;
+      if (inFlight.get(key) === shared) inFlight.delete(key);
     });
-  inFlight.set(key, task);
-  return task;
+  const shared: SharedAbortableTask<ProviderProbe> = {
+    promise: task,
+    controller,
+    consumers: 0,
+    settled: false,
+  };
+  inFlight.set(key, shared);
+  return shared;
 }
 
 /**
@@ -690,6 +757,7 @@ export async function probeProvider(
   const now = options.now ?? Date.now();
   const runner = options.runner ?? defaultRunner;
   const envMap = options.envMap ?? process.env;
+  const overallTimeoutMs = options.overallTimeoutMs ?? PROBE_OVERALL_TIMEOUT_MS;
 
   if (!options.force) {
     const cached = hydrateProbeFromDb(userId, host.id, provider);
@@ -700,12 +768,22 @@ export async function probeProvider(
       if (cached.expiresAt > now) return cached.value;
       // Stale-while-revalidate: surface last persisted probe immediately and
       // refresh in the background without blocking the caller.
-      void startProbeTask(userId, host, provider, now, runner, envMap).catch(() => undefined);
+      const shared = startProbeTask(userId, host, provider, now, runner, envMap, overallTimeoutMs);
+      void observeSharedAbortableTask(shared, "provider probe").catch(() => undefined);
       return cached.value;
     }
   }
 
-  return startProbeTask(userId, host, provider, now, runner, envMap);
+  const shared = startProbeTask(
+    userId,
+    host,
+    provider,
+    now,
+    runner,
+    envMap,
+    overallTimeoutMs,
+  );
+  return observeSharedAbortableTask(shared, "provider probe", options.signal);
 }
 
 export async function probeHostProviders(

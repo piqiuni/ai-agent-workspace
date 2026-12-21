@@ -214,7 +214,11 @@ type OperationLookup =
 
 约束：
 
-1. `operationId` 由客户端在用户明确发起一次新意图时生成 UUID；重连恢复、同一请求重试必须复用它。新用户意图必须生成新 ID。
+1. `operationId` 由客户端在用户明确发起一次新意图时生成 UUID。形成
+   `outcome_unknown` 前，重连恢复和只读结果查询引用同一个 ID，只有规则 5 的
+   `not_seen` 可按原 ID 派发一次。形成 `outcome_unknown` 后，旧 ID 仅保留为只读
+   `operation.status` 核对键，永远不得再次派发；任何新的用户写意图，包括会写入
+   证据或改变领域状态的显式 reconcile，必须生成新 ID。
 2. Gateway 在调用任何领域服务之前，以 SQLite 事务或等价耐久存储写入 user、device、operationId、方法、目标引用、请求指纹和 `in_progress`。仅内存登记不合格。
    协议版本、认证、能力、schema、长度和明显参数错误在登记前拒绝，不派发领域调用，也不是可恢复的“已提交操作”；用户修改参数后重新发起时必须生成新 `operationId`。
 3. 请求指纹覆盖协议版本、能力/方法 revision、规范化目标和参数。相同 ID 但指纹不同返回 `operation_id_reused`，既不覆盖旧记录，也不派发新请求。
@@ -245,6 +249,11 @@ idle
 ```
 
 `disconnected_uncertain` 不能被 UI 显示成失败、草稿已发送或成功。
+
+客户端查询原 `operationId` 只用于读取旧账本，不创建新操作；因此“允许旧 ID 做
+只读核对”和“所有新写操作使用新 ID”不是例外关系。客户端不得把
+`safeToResendSameOperationId`、历史 UI 状态或人工核对入口解释为未知写操作的
+自动或手动重放许可。
 
 ### 7. Snapshot、增量订阅与恢复
 

@@ -102,6 +102,9 @@ its Codex handshake cannot establish an AGY version or reachability. Claude
 metadata discovery does not establish a running Claude CLI.
 `discover` covers indexed session metadata; `read` means full session
 transcript access. Claude Code currently supports `discover` but not `read`.
+`imageInput` reports whether the structured Composer can send image
+attachments for the selected Provider; callers pass `sessionId` to scope it to
+an active ACP mode (`GET /api/providers?hostId=...&sessionId=...`).
 Both list forms include `hostId` on every descriptor so clients can bind it
 to the selected host. A host outside the current user's scope returns 404.
 
@@ -392,9 +395,65 @@ type HostTelemetry = {
   memory: { usedBytes: number; totalBytes: number; percent: number } | null;
   disk: { mount: string; usedBytes: number; totalBytes: number; percent: number } | null;
   gpu: null; // reserved for vendor-specific adapters
+  lastAttemptAt?: number | null;
+  durationMs?: number | null;
+  refreshState?: 'fresh' | 'refreshing' | 'timeout' | 'error' | 'skipped';
   error: string | null;
 };
 ```
+
+Read-only Host collection uses three independent Gateway-wide lanes: telemetry,
+Provider CLI probes and usage/quota work, each with at most two active tasks by
+default. A response disconnect aborts the request's task; shared callers retain
+their own result, and cancellation is propagated into remote child processes and
+local scan workers. Expired telemetry can return its timestamped cache while one
+background refresh runs; a timed-out refresh preserves the last successful
+sample and records `refreshState: 'timeout'`. Recommendation sampling waits at
+most 250ms before returning the cached/pending state. Local Codex, Claude and AGY
+usage scans run off the Gateway event loop; their timeouts produce honest
+warnings rather than blocking unrelated Hosts. Provider-account mutation
+responses use the same bounded asynchronous rollout refresh as the account GET.
+Agent telemetry uses a 5-second inner command timeout inside the 8-second outer
+telemetry budget. Abort and timeout send an `execCancel` frame; the caller can
+settle immediately, while the telemetry lane remains occupied until the Agent
+returns an explicit `execCancelAck` with `terminated: true` or
+`terminated: false` plus a reason. Only `terminated: true` completes the
+cancellation. Failure, a missing acknowledgement after the bounded watchdog, or
+a lost connection quarantines the failed process-tree handle, closes that
+transport, rejects other pending work conservatively, and keeps the lane slot
+reserved. A fresh Agent `instanceId` may establish normal ownership, but it
+cannot clear capacity quarantine or release the reserved slot. Capacity returns
+only after confirmed termination or an explicit operator recovery that records
+the actor, reason and ownership/proof evidence. Every superseded or quarantined
+`instanceId` remains retired; old instances cannot reclaim ownership after a
+fresh instance connects.
+
+Agent HTTP `poll` and `events` requests must carry
+`x-sovrel-agent-instance`. WebSocket and HTTP transports are staged until an
+authenticated `hello` binds their `instanceId`. Staged transports cannot evict a
+healthy owner or consume its outbox; token-only and retired-instance polling are
+rejected. At most eight staged transports are retained per Agent, with a
+30-second inactivity TTL and oldest-transport eviction.
+`x-sovrel-agent-instance` is a wire upgrade: Agents must be upgraded to send the
+header on every poll, event-flush and disconnect request before Gateways begin
+requiring it. Older Gateways ignore the extra header, whereas an enforcing
+Gateway rejects headerless requests with `400 agent instance header is
+required`, so upgrading the Gateway first would disconnect older Agents.
+
+Ownership retirement, capacity quarantine, process handles, reserved holds and
+recovery audit are stored in SQLite. Gateway restart hydrates this state and
+rebuilds reserved lane capacity before accepting a new Agent transport; retired
+IDs and unknown process handles are not reclaimed. The owner-only recovery
+surface is `GET /api/agents/:id/capacity-quarantine` and
+`POST /api/agents/:id/capacity-recovery`. Recovery requires owner session
+authentication, `confirm: true`, a reason and ownership/proof evidence; Agent
+Bearer tokens are rejected, and every accepted recovery appends an immutable
+audit row before capacity is released.
+
+Capacity fences are journaled before their ownership, quarantine, hold and lane
+commit. If the atomic commit fails, all Host-probe lanes fail closed across
+retries and restarts until the complete fence commits; memory-only reservations
+and zero-row updates are never accepted.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024
@@ -488,8 +547,8 @@ routes a task, migrates a session, changes a Host, or opens a Provider. The
 client remains responsible for the explicit Host choice.
 
 Only enabled `local`, `ssh`, and `agent` Hosts are candidates. Their existing
-telemetry is sampled through the normal 15-second cache and 20-second command
-bound; a Host whose last sample is outside `expiresAt` is stale even if its
+telemetry is sampled through the normal 15-second cache and bounded 8-second
+collection; a Host whose last sample is outside `expiresAt` is stale even if its
 status field still says `fresh`. Agent Hosts use the outbound connector, so a
 non-Linux or unavailable Agent sample is excluded as `unsupported`/`offline`.
 Disabled, WS, stale, offline and error Hosts are returned under `excluded` with
@@ -707,18 +766,64 @@ Project.
 | PATCH | `/api/projects/:id` | `{ name }` | `{ project: { id, name } }` |
 | DELETE | `/api/projects/:id` | - | `{ ok: true }`; associated Workspaces remain and become unassigned |
 | GET | `/api/workspaces` | - | `{ workspaces: [Workspace] }` |
+| GET | `/api/workspaces/identity-audit` | - | Read-only same-Host conflict and cross-Host match diagnostics |
 | POST | `/api/workspaces` | `{ hostId, cwd, projectId?, branch?, kind?, parentWorkspaceId? }` | 201 `{ workspace: Workspace }` |
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
-| DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
+| GET | `/api/workspaces/:id/delete-impact` | - | Durable-reference snapshot, fingerprint, and verified-alias reparent targets |
+| DELETE | `/api/workspaces/:id` | For referenced rows: `{ confirm: true, expectedFingerprint, reparentToWorkspaceId }` | `{ ok: true, deletion }`, or a transactional `409` reference snapshot |
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
 | GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
-`cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
-must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
+`cwd` must be an absolute path on the selected Host. A Workspace is unique by
+its Host plus lexically canonical root (separator, `.`/trailing slash, and
+Host-reported case rules). Project import, Paseo/SSH scans, and startup legacy
+reconciliation reuse one canonical row instead of creating a second entry;
+`POST /api/workspaces` still returns `409 conflict` for a duplicate. `kind` is
+`checkout` or `worktree`; checkout Workspaces cannot
 have a parent. A Worktree parent must exist on the same Host, and parent
 relationships cannot contain cycles. Changing `branch` or Project association
 does not change the Workspace ID; Host and `cwd` are immutable identity
 locators, so moving a checkout requires creating a new Workspace mapping.
+
+All runtime creators use one transactional create-if-missing operation,
+including local/SSH Git worktrees, local and remote artifact scopes, terminal
+registration, Paseo/vault import, and project import. The strict insert variant
+uses the same canonical check instead of relying only on the exact-text unique
+index. Reconciliation considers both registered `cwd` and a verified
+`PathMapping.hostRoot` alias. Different Project owners, branches, parents, or
+conflicting verified Host semantics remain conflicts; an old checkout/worktree
+label difference may merge onto the verified Worktree row.
+
+Identity used by creation, conflict detection, reconciliation, and destructive
+operations is conservative. A Host with unknown platform uses the raw trimmed
+path, so separator and case variants remain distinct. Known platform with
+unknown case semantics normalizes platform separators but never folds case.
+Only read-only verification-context diagnostics may use an explicitly named
+path-shape fallback for legacy display.
+
+Startup and Host-semantics updates move durable references in a savepoint
+before removing a duplicate. Side chats, forks, media, delegation/runtime
+records, project configuration, and child Workspaces are retained. A failed
+reference update rolls back that group and is recorded in the reconciliation
+journal; `GET /api/workspaces/identity-audit` reports `autoMergeAllowed: false`
+and `previous_reference_conflict` for the exact unresolved Workspace set.
+`cross_host_match` groups are diagnostic only and never merge.
+
+Workspace cleanup is checked and applied in one immediate transaction. A
+reference-free binding may be deleted directly. Otherwise an unconfirmed
+`DELETE` returns `409 workspace_references_require_resolution` with the current
+snapshot and fingerprint. The snapshot includes durable reference counts, child
+IDs, same-Host reparent candidates, the Workspace revision, Host
+platform/case/revision, and the current `PathMapping` revision, so changing
+either verification or the reference set invalidates an older audit. Explicit
+cleanup requires `confirm: true`, the exact fingerprint, and a
+`reparentToWorkspaceId` that is a verified canonical alias of the source root
+on the same Host. Compatible Project ownership is preserved or explicitly
+rejected. Reparenting moves every durable reference, updates denormalized
+`delegations.target_workspace_root` and `conversation_state.promoted_project_id`,
+proves the source has no remaining references, and only then removes the source
+row and its derived path verification. A constraint conflict rolls back the
+whole operation; cascade deletion of execution history is never a fallback.
 
 ADR 0009 reserves `workspace:<workspaceId>/<relative>` for clients that need a
 Workspace-relative reference. `server/src/hostPath.ts` resolves that form
@@ -746,6 +851,14 @@ code (for example `502 host_offline`), so callers must re-read
 no verified mapping existed, the failed attempt may still be recorded as
 `failed`. A successful check stores `state: "verified"` and `hostRoot`.
 
+Workspace projections add a read-only `verificationContext` alongside the
+persisted `verification` mapping. It distinguishes `verified`, `unverified`,
+`missing_path`, `verified_on_other_host`, `host_offline`, `mapping_conflict`,
+`failed`, `disabled`, `unsupported`, and `missing_host` without upgrading or
+downgrading `PathMapping.state`. The directory preview carries the same
+context inside `verification.context`; `verification.state` remains the
+three-state persisted adapter value for API compatibility.
+
 A late verification response cannot overwrite a newer result or a Host edit.
 Both success and failure commits compare the Host `updatedAt`, the Workspace
 identity and `cwd`, and the `PathMapping` fields captured before the bounded
@@ -753,8 +866,12 @@ probe with fresh reads. If any of them changed, the stale write is discarded:
 a stale failure is not persisted, and a stale success returns
 `409 { error, code: "conflict" }` without saving a mapping, updating Host path
 semantics, or deleting media refs. A successful commit responds with the
-Workspace and PathMapping re-read after the write. The route still only records
-authorization evidence and never grants file, execution, media, or
+surviving canonical Workspace and its current PathMapping after reconciliation
+re-reads; it never returns the ID of a duplicate removed during the commit.
+Freshness checking, mapping persistence, changed-root media invalidation, Host
+semantics update, and duplicate reconciliation share one immediate transaction.
+Any failure rolls the complete verification commit back. The route still only
+records authorization evidence and never grants file, execution, media, or
 cross-machine access by itself.
 
 This route only records authorization evidence. It does not by itself grant
@@ -776,11 +893,23 @@ type Workspace = {
   id: string;
   projectId: string | null;
   hostId: string;
+  hostName: string | null;
+  hostKind: 'local' | 'ssh' | 'ws' | 'agent' | null;
   cwd: string;
   branch: string | null;
   kind: 'checkout' | 'worktree';
   parentWorkspaceId: string | null;
   verification: PathMapping | null;
+  verificationContext?: {
+    state:
+      | 'verified' | 'unverified' | 'missing_path' | 'verified_on_other_host'
+      | 'host_offline' | 'mapping_conflict' | 'failed' | 'disabled'
+      | 'unsupported' | 'missing_host';
+    reasonCode: string | null;
+    verifiedHostId: string | null;
+    verifiedHostName: string | null;
+    conflictingWorkspaceId: string | null;
+  } | null;
 };
 
 type PathMapping = {
@@ -1546,6 +1675,45 @@ Host path only after ownership and scope checks. `localImage.path` is still
 accepted for clients that hold an explicit Host path, but it now requires
 `workspaceId` on the attachment (`400 path_mapping_missing` otherwise).
 
+### Image attachment capability matrix (`#428`)
+
+| Path | Image transport | Unsupported behavior |
+| --- | --- | --- |
+| Codex local/remote | Existing app-server `localImage` / `image` items | Unchanged |
+| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each and 25 MiB total | `415 unsupported_media_type` / `413 media_too_large` before spawn |
+| AGY ACP (local/SSH) | ACP `session/prompt` image blocks only when `agentCapabilities.promptCapabilities.image === true` | `409 image_input_unsupported` before creating a turn; capability reports `unsupported`/`unknown` |
+| AGY native `stream-json` resume and agent-host transport | Not supported by the installed AGY CLI (text content blocks only) | `409 image_input_unsupported` before spawn/message; `imageInput` disables the Composer attachment entry with a localized reason |
+
+Verified attachments are projected into Claude and AGY transcript user items
+as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
+Verified workspace and trusted local-artifact reads always traverse from a
+pinned root handle with component-relative no-follow opens and read only the
+verified final descriptor; swapping a parent or target reparse point fails
+closed. Windows local Hosts never execute helper artifacts from writable data
+directories. A bundled C# source is compiled in memory by the ACL-protected
+system `powershell.exe`, whose canonical `System32` path is verified before
+spawn. The bundled source is verified against a SHA-256 digest compiled into
+server code before compilation. One long-lived process receives bounded JSON
+requests over stdin and returns bounded JSON over stdout. Startup is
+asynchronously prewarmed and the warm request path does not run the compiler.
+Shutdown advances a lifecycle fence, rejects queued/current work, and
+terminates every starting or active helper; upstream response-close abort
+signals are installed at image-route entry, detect already-closed responses,
+remove queued work promptly and cancel active or startup reads. At most 32
+reads may wait behind the active request; overflow returns a structured `busy`
+result with the observed queue count without launching more work.
+The helper opens the root with
+`CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
+`NtCreateFile.RootDirectory`. Legacy runtime-compiled cache directories are
+removed without being trusted. POSIX local and SSH Hosts require `python3` with
+`dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY` and `O_CLOEXEC`; missing runtimes or
+primitives fail closed. Both paths use a byte-bounded stdout budget sized for
+the 5/8 MiB limits and never accept truncated output. Unscoped upload tokens
+retain only their own opened-file identity guard.
+The Composer rejects overlapping paste/upload batches until the active batch
+finishes, then includes those committed attachments in the next count and
+aggregate-size check.
+
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and
 never falls back to the Gateway filesystem; only `local` (the Gateway itself)
@@ -1569,7 +1737,7 @@ form. Every route is authenticated and scoped to the host owner.
 | GET | `/api/hosts/:id/agy/conversations/:cid` | - | `{ session, turns }` |
 | GET | `/api/hosts/:id/agy/conversations/:cid/swarm` | `sinceSeq` (`>=0`, default `0`), `limit` (`1..100`, default `50`), `includePlan` (`0\|1`, default `1`), `refresh` (`0\|1`, default `0`) | `{ swarm: AgySwarmSnapshot \| null, warning: string \| null }` |
 | GET | `/api/hosts/:id/agy/conversations/:cid/stream` | SSE | `meta / snapshot / item / turn / status / warning / swarm_update` |
-| POST | `/api/hosts/:id/agy/conversations/:cid/messages` | `{ text }` | `{ ok, mode: "start" }` |
+| POST | `/api/hosts/:id/agy/conversations/:cid/messages` | `{ text, attachments? }` | `{ ok, mode: "start" }` |
 | POST | `/api/hosts/:id/agy/conversations/:cid/interrupt` | - | `{ ok }` |
 
 ### AGY Swarm read-only visibility (`#35`)
@@ -2033,7 +2201,6 @@ Preview never writes. Install rejects a missing or changed digest with
 `confirmation_required`, and never replays an unknown write. Project grants
 remain owned by `POST /api/projects/:id/pm/extensions/grants`; the control
 snapshot is read-only for authorization.
-
 ## Internal mobile Relay authorization
 
 `POST /internal/mobile-relay/authorize` is a machine-to-machine control-plane
@@ -2081,3 +2248,30 @@ The file form of the shared secret must be a regular non-symlink file owned by
 the current user with exact `0600` permissions on Unix. On Windows it must have
 a protected ACL containing only the current user, SYSTEM, and Administrators;
 unreadable ACL information or broader trustees fail closed.
+## Image Studio archive and metadata (#432)
+
+All routes require the authenticated user. Image files remain user-scoped under
+the Gateway data directory; no route accepts a filesystem path, and archive
+entries never contain directory traversal names.
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| `GET /api/image-studio/items` | optional `limit`, `offset`, `search`, `category` | category-filtered items and `total`, independent `searchTotal` before category filtering, and `categories: [{ category, count }]` summaries across the current search |
+| `POST /api/image-studio/items/archive` | `{ "ids": string[] }` | ordered `application/zip` download with `Content-Disposition`, `Content-Length`, and `X-Content-Type-Options: nosniff` |
+
+Each generated item persists an optional `category` plus real decoded image
+`width` and `height` metadata. Legacy rows derive dimensions from their stored
+image header when available and return `null` when the format cannot be decoded;
+the UI never substitutes example dimensions. Archive requests preserve the
+requested ID order, prefix entries `01-`, `02-`, and so on, and reject duplicate
+or empty IDs. Limits are 24 images and 200 MiB per archive. The response is
+streamed from pinned file handles in bounded chunks with native CRC32
+calculation, so preparation never loads the selected images into one Buffer.
+The browser UI applies a lower 64 MiB selected-payload limit because browser
+download handoff retains an in-memory response Blob; direct non-browser API
+clients retain the 200 MiB server limit.
+
+Archive failures are explicit: `400 archive_empty`, `archive_too_many`, or
+`archive_invalid_ids`; `404 archive_files_missing` includes `requestedCount`,
+`missingCount`, and `missingIds` without returning a partial ZIP; and
+`413 archive_too_large` asks the client to reduce its selection.
