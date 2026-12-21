@@ -1,24 +1,35 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { promises as fsp } from "node:fs";
-import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { chromium } from "playwright-core";
+import { buildAndStamp, validateBuildStamp } from "./build-stamp.mjs";
 import { sanitizeText, sanitizedWrite } from "./evidence.mjs";
+import { classifyCleanupOwnership, LAUNCH_FLAG, listeningPids } from "./ownership.mjs";
+import { createExclusiveEvidenceDirectory, validateRunId } from "./run-files.mjs";
+import {
+  freePort,
+  gitHead,
+  http,
+  loginApi,
+  loopbackHost,
+  packageVersion,
+  processAlive,
+  processCommandLine,
+  removeOwnedScratch,
+  waitForHealth,
+} from "./runtime.mjs";
 
-const execFileAsync = promisify(execFile);
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../../../..");
 const stateSchema = 1;
-const loopbackHost = "127.0.0.1";
 
 function parseArgs(argv) {
   const positional = [];
@@ -42,15 +53,14 @@ function parseArgs(argv) {
 }
 
 function defaultRunId() {
-  return `run-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`;
+  return `run-${Date.now()}-${randomBytes(4).toString("hex")}`;
 }
 
 function runIdOf(flags, required = true) {
   const value = flags["run-id"];
   if (!required && value === undefined) return defaultRunId();
   assert.equal(typeof value, "string", "Pass --run-id <id>.");
-  assert.match(value, /^[A-Za-z0-9._-]{1,80}$/, "run-id contains unsupported characters");
-  return value;
+  return validateRunId(value);
 }
 
 function evidenceDirOf(runId) {
@@ -78,197 +88,17 @@ async function loadState(runId) {
   return state;
 }
 
-function processAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function freePort() {
-  const server = createServer();
-  server.listen(0, loopbackHost);
-  await new Promise((resolve, reject) => {
-    server.once("listening", resolve);
-    server.once("error", reject);
-  });
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  await new Promise((resolve) => server.close(resolve));
-  assert.ok(port > 0, "could not reserve a loopback port");
-  return port;
-}
-
-async function http(url, options = {}, timeoutMs = 8_000) {
-  const response = await fetch(url, {
-    ...options,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const text = await response.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    // Non-JSON bodies are retained for the caller to diagnose.
-  }
-  return { response, status: response.status, text, json };
-}
-
-async function gitHead() {
-  const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], {
-    cwd: repoRoot,
-    windowsHide: true,
-  });
-  return stdout.trim();
-}
-
-async function packageVersion() {
-  const pkg = JSON.parse(await fsp.readFile(path.join(repoRoot, "package.json"), "utf8"));
-  return String(pkg.version);
-}
-
-async function listeningPids(port) {
-  if (process.platform === "win32") {
-    const script = [
-      `$owners = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |`,
-      `  Where-Object { $_.LocalPort -eq ${port} -and $_.LocalAddress -eq '${loopbackHost}' } |`,
-      "  Select-Object -ExpandProperty OwningProcess -Unique;",
-      "$owners",
-    ].join(" ");
-    const { stdout } = await execFileAsync(
-      "pwsh",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { windowsHide: true },
-    );
-    return stdout
-      .split(/\r?\n/)
-      .map((line) => Number.parseInt(line.trim(), 10))
-      .filter(Number.isInteger);
-  }
-  try {
-    const { stdout } = await execFileAsync(
-      "lsof",
-      ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"],
-      { windowsHide: true },
-    );
-    return stdout
-      .split(/\s+/)
-      .map((line) => Number.parseInt(line, 10))
-      .filter(Number.isInteger);
-  } catch {
-    return [];
-  }
-}
-
-async function processCommandLine(pid) {
-  if (process.platform === "win32") {
-    const script = [
-      `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"`,
-      "| Select-Object -ExpandProperty CommandLine",
-    ].join(" ");
-    const { stdout } = await execFileAsync(
-      "pwsh",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { windowsHide: true },
-    );
-    return stdout.trim();
-  }
-  const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "command="], {
-    windowsHide: true,
-  });
-  return stdout.trim();
-}
-
-async function fileTail(filePath, maxBytes = 8_192) {
-  try {
-    const stat = await fsp.stat(filePath);
-    const length = Math.min(stat.size, maxBytes);
-    const handle = await fsp.open(filePath, "r");
-    try {
-      const buffer = Buffer.alloc(length);
-      await handle.read(buffer, 0, length, stat.size - length);
-      return buffer.toString("utf8");
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return "";
-  }
-}
-
-async function waitForHealth(state) {
-  let lastError = "";
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    if (state.pid && !processAlive(state.pid)) {
-      lastError = "Gateway process exited before becoming ready";
-      break;
-    }
-    try {
-      const result = await http(`${state.url}/api/health`, {}, 1_500);
-      if (
-        result.status === 200 &&
-        result.json?.ok === true &&
-        result.json?.product === "ai-agent-workspace"
-      ) {
-        return result.json;
-      }
-      lastError = `health returned ${result.status}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await delay(200);
-  }
-  const tail = await fileTail(path.join(state.dataDir, "gateway.log"));
-  throw new Error(`Gateway did not become ready: ${lastError}\n${tail}`);
-}
-
-async function loginApi(state, password = state.adminPassword) {
-  const result = await http(`${state.url}/api/auth/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: state.adminUser, password }),
-  });
-  assert.equal(result.status, 200, `isolated API login returned ${result.status}`);
-  const setCookie = result.response.headers.get("set-cookie") ?? "";
-  const cookie = setCookie.split(";", 1)[0];
-  assert.ok(cookie.startsWith("ch_session="), "Gateway did not issue an isolated session");
-  return cookie;
-}
-
-function assertBuildPresent() {
-  const gateway = path.join(repoRoot, "server", "dist", "index.js");
-  const web = path.join(repoRoot, "web", "dist", "index.html");
-  assert.ok(fs.existsSync(gateway), "server/dist is missing; run npm run build first");
-  assert.ok(fs.existsSync(web), "web/dist is missing; run npm run build first");
-}
-
-async function removeOwnedScratch(state) {
-  const tempRoot = await fsp.realpath(os.tmpdir());
-  for (const [dir, expected] of [
-    [state.dataDir, "sovrel-verify-data-"],
-    [state.workspaceRoot, "sovrel-verify-workspace-"],
-    [state.homeDir, "sovrel-verify-home-"],
-  ]) {
-    const target = await fsp.realpath(dir);
-    assert.equal(path.dirname(target), tempRoot, "temporary directory escaped the OS temp root");
-    assert.ok(
-      path.basename(target).startsWith(expected),
-      "temporary directory prefix does not match the verification helper",
-    );
-    await fsp.rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }
-}
-
 async function startInstance(flags) {
-  assertBuildPresent();
+  const build = await validateBuildStamp(repoRoot);
   const runId = runIdOf(flags, false);
   const evidenceDir = evidenceDirOf(runId);
   const statePath = statePathOf(runId);
-  await fsp.mkdir(evidenceDir, { recursive: true });
-  assert.equal(fs.existsSync(statePath), false, `run-id already exists: ${runId}`);
+  try {
+    await createExclusiveEvidenceDirectory(repoRoot, runId);
+  } catch (error) {
+    if (error?.code === "EEXIST") throw new Error(`run-id was already used: ${runId}`);
+    throw error;
+  }
 
   const tempRoot = await fsp.realpath(os.tmpdir());
   const dataDir = await fsp.mkdtemp(path.join(tempRoot, "sovrel-verify-data-"));
@@ -277,6 +107,7 @@ async function startInstance(flags) {
   const workspaceDir = path.join(workspaceRoot, "alpha");
   await fsp.mkdir(workspaceDir);
   const instanceToken = randomUUID();
+  const launchId = randomUUID();
   await fsp.writeFile(path.join(dataDir, ".verify-sovrel-instance"), `${instanceToken}\n`, {
     mode: 0o600,
   });
@@ -285,7 +116,8 @@ async function startInstance(flags) {
   const adminPassword = randomBytes(24).toString("base64url");
   const logFd = fs.openSync(path.join(dataDir, "gateway.log"), "a");
   const missingProviders = path.join(homeDir, "missing-provider");
-  const child = spawn(process.execPath, [path.join(repoRoot, "server", "dist", "index.js")], {
+  const gatewayEntry = path.join(repoRoot, "server", "dist", "index.js");
+  const child = spawn(process.execPath, [gatewayEntry, `${LAUNCH_FLAG}=${launchId}`], {
     cwd: repoRoot,
     env: {
       ...process.env,
@@ -329,11 +161,16 @@ async function startInstance(flags) {
     homeDir,
     repoRoot,
     gitSha: await gitHead(),
+    sourceFingerprint: build.source.sha256,
+    artifactTreeSha256: build.artifacts.treeSha256,
+    buildStampBuiltAt: build.stamp.builtAt,
     expectedVersion: await packageVersion(),
     adminUser,
     adminPassword,
     sessionCookie: "",
     instanceToken,
+    launchId,
+    initialDoctorEvidence: "",
     browserRunIds: [],
     createdAt: new Date().toISOString(),
   };
@@ -343,6 +180,8 @@ async function startInstance(flags) {
     const health = await waitForHealth(state);
     assert.equal(health.version, state.expectedVersion, "Gateway version differs from package.json");
     state.sessionCookie = await loginApi(state);
+    const initialDoctor = await doctorState(state, "initial-start");
+    state.initialDoctorEvidence = initialDoctor.evidenceFile;
     await writeJson(statePath, state, 0o600);
     console.log(
       sanitizeText(
@@ -351,17 +190,11 @@ async function startInstance(flags) {
       ).trim(),
     );
   } catch (error) {
-    if (processAlive(state.pid)) {
-      try {
-        process.kill(state.pid);
-      } catch {
-        // Best-effort cleanup is restated by the failure report.
-      }
-      for (let attempt = 0; attempt < 30 && processAlive(state.pid); attempt += 1) {
-        await delay(100);
-      }
+    const stopped = await stopOwnedInstance(state);
+    if (stopped.portReleased) {
+      await removeOwnedScratch(state);
+      await fsp.rm(statePath, { force: true });
     }
-    await removeOwnedScratch(state);
     await sanitizedWrite(
       path.join(evidenceDir, "start-failure.json"),
       {
@@ -371,29 +204,133 @@ async function startInstance(flags) {
         commitSha: state.gitSha,
         exitCode: 1,
         error: sanitizeText(error instanceof Error ? error.message : String(error), state),
+        cleanup: stopped,
       },
       state,
     );
-    await fsp.rm(statePath, { force: true });
     throw new Error(sanitizeText(error instanceof Error ? error.message : String(error), state));
   }
 }
 
-async function doctorState(state) {
-  assert.ok(processAlive(state.pid), "recorded Gateway PID is not alive");
-  const sentinel = await fsp.readFile(path.join(state.dataDir, ".verify-sovrel-instance"), "utf8");
-  assert.equal(sentinel.trim(), state.instanceToken, "verification data sentinel does not match");
+async function sentinelMatchesRun(state) {
+  try {
+    const sentinel = await fsp.readFile(path.join(state.dataDir, ".verify-sovrel-instance"), "utf8");
+    return sentinel.trim() === state.instanceToken;
+  } catch {
+    return false;
+  }
+}
+
+async function ownershipCheck(state) {
+  const processWasAlive = processAlive(state.pid);
+  let portOwners = [];
+  let portQueryError = "";
+  try {
+    portOwners = await listeningPids(state.port);
+  } catch (error) {
+    portQueryError = error instanceof Error ? error.message : String(error);
+  }
+  let commandLine = "";
+  if (processWasAlive) {
+    try {
+      commandLine = await processCommandLine(state.pid);
+    } catch {
+      commandLine = "";
+    }
+  }
+  const decision = classifyCleanupOwnership({
+    pid: state.pid,
+    processWasAlive,
+    portOwners,
+    commandLine,
+    launchId: state.launchId,
+    sentinelMatches: processWasAlive && (await sentinelMatchesRun(state)),
+  });
+  if (portQueryError) {
+    return {
+      ...decision,
+      action: "refuse",
+      processOwnedByVerification: false,
+      portReleased: false,
+      refusedReason: `cannot prove Port ownership: ${portQueryError}`,
+    };
+  }
+  return { ...decision, processWasAlive };
+}
+
+async function stopOwnedInstance(state) {
+  const first = await ownershipCheck(state);
+  if (first.action !== "kill") return { ...first, processWasAlive: processAlive(state.pid) };
+  const second = await ownershipCheck(state);
+  if (second.action !== "kill") {
+    return {
+      ...second,
+      refusedReason: `ownership changed before stop: ${second.refusedReason || "process state changed"}`,
+    };
+  }
+  try {
+    process.kill(state.pid);
+  } catch (error) {
+    const current = await ownershipCheck(state);
+    if (current.action === "none") return current;
+    return {
+      ...current,
+      refusedReason: `stop signal was not delivered safely: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  for (let attempt = 0; attempt < 50 && processAlive(state.pid); attempt += 1) {
+    await delay(100);
+  }
+  if (processAlive(state.pid) && process.platform !== "win32") {
+    process.kill(state.pid, "SIGKILL");
+    for (let attempt = 0; attempt < 20 && processAlive(state.pid); attempt += 1) await delay(100);
+  }
+  if (processAlive(state.pid)) {
+    return {
+      ...second,
+      action: "refuse",
+      portReleased: false,
+      refusedReason: "verified Gateway PID did not exit after a bounded stop attempt",
+    };
+  }
+  let after;
+  try {
+    after = await listeningPids(state.port);
+  } catch (error) {
+    return {
+      ...second,
+      action: "killed",
+      portReleased: false,
+      refusedReason: `could not verify port release: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (after.length > 0) {
+    return {
+      ...second,
+      action: "killed",
+      portReleased: false,
+      portOwners: after,
+      refusedReason: "isolated port was rebound by another process during cleanup",
+    };
+  }
+  return { ...second, action: "killed", portReleased: true, portOwners: [] };
+}
+
+async function doctorState(state, label = "manual") {
+  const build = await validateBuildStamp(repoRoot);
+  assert.equal(build.stamp.commitSha, state.gitSha, "build stamp commit differs from the run source");
+  assert.equal(build.source.sha256, state.sourceFingerprint, "build source fingerprint changed since launch");
+  assert.equal(
+    build.artifacts.treeSha256,
+    state.artifactTreeSha256,
+    "build artifacts changed since launch",
+  );
+  const identity = await ownershipCheck(state);
+  assert.equal(identity.action, "kill", identity.refusedReason || "Gateway ownership is not verified");
   assert.equal(await gitHead(), state.gitSha, "checkout HEAD changed since launch; rebuild and relaunch");
   assert.equal(await packageVersion(), state.expectedVersion, "package version changed since launch");
   const health = await waitForHealth(state);
   assert.equal(health.version, state.expectedVersion, "Gateway health version does not match package.json");
-  const owners = await listeningPids(state.port);
-  assert.ok(owners.includes(state.pid), `port ${state.port} is not owned by recorded PID ${state.pid}`);
-  const commandLine = await processCommandLine(state.pid);
-  assert.ok(
-    commandLine.toLowerCase().includes(path.join("server", "dist", "index.js").toLowerCase()),
-    "recorded PID command line is not this Gateway entrypoint",
-  );
   const me = await http(`${state.url}/api/me`, {
     headers: { cookie: state.sessionCookie },
   });
@@ -407,8 +344,11 @@ async function doctorState(state) {
     headers: { cookie: state.sessionCookie },
   });
   assert.equal(projects.status, 200, "Project read model is unavailable");
+  const safeLabel = /^[a-z0-9-]+$/.test(label) ? label : "manual";
+  const evidenceFile = `doctor-${safeLabel}-${Date.now()}-${randomBytes(3).toString("hex")}.json`;
   const summary = {
     schemaVersion: 1,
+    evidenceFile,
     runId: state.runId,
     checkedAt: new Date().toISOString(),
     commitSha: state.gitSha,
@@ -416,6 +356,12 @@ async function doctorState(state) {
     url: state.url,
     pid: state.pid,
     portOwnerVerified: true,
+    launchIdentityVerified: true,
+    build: {
+      sourceFingerprint: state.sourceFingerprint,
+      artifactTreeSha256: state.artifactTreeSha256,
+      builtAt: state.buildStampBuiltAt,
+    },
     product: health.product,
     version: health.version,
     authenticated: true,
@@ -423,17 +369,17 @@ async function doctorState(state) {
     projectCount: Array.isArray(projects.json?.projects) ? projects.json.projects.length : null,
     dataIsolation: { sentinelVerified: true, dataDir: "$VERIFY_DATA" },
   };
-  await sanitizedWrite(path.join(evidenceDirOf(state.runId), "doctor.json"), summary, state);
+  await sanitizedWrite(path.join(evidenceDirOf(state.runId), evidenceFile), summary, state);
   return summary;
 }
 
 async function doctorCommand(flags) {
   const runId = runIdOf(flags);
   const state = await loadState(runId);
-  const summary = await doctorState(state);
+  const summary = await doctorState(state, "manual");
   console.log(
     sanitizeText(
-      `Doctor passed for ${runId}: ${summary.product} ${summary.version}, pid ${summary.pid}, authenticated, ${summary.workspaceCount} workspaces / ${summary.projectCount} projects.`,
+      `Doctor passed for ${runId}: ${summary.product} ${summary.version}, pid ${summary.pid}, authenticated, ${summary.workspaceCount} workspaces / ${summary.projectCount} projects. Snapshot: ${summary.evidenceFile}`,
       state,
     ),
   );
@@ -491,6 +437,11 @@ async function driveWorkspace(flags) {
     ],
     observed: {},
     sideEffects: {},
+    doctorSnapshots: {
+      initialStart: state.initialDoctorEvidence || null,
+      preDrive: null,
+      postDrive: null,
+    },
     mockBoundaries: "None for browser, Gateway, SQLite, authentication, Host path report, or Workspace UI. No external provider was called.",
     evidenceFiles: {},
     unverified: [
@@ -505,7 +456,8 @@ async function driveWorkspace(flags) {
   let browser;
   let browserChannel = "";
   try {
-    const doctor = await doctorState(state);
+    const doctor = await doctorState(state, "pre-drive");
+    evidence.doctorSnapshots.preDrive = doctor.evidenceFile;
     evidence.environment.gatewayVersion = doctor.version;
     const hostSeed = await http(`${state.url}/api/hosts`, {
       method: "POST",
@@ -623,6 +575,10 @@ async function driveWorkspace(flags) {
     assert.equal(hosts.status, 200, "independent Host read-back failed");
     assert.equal(hosts.json?.hosts?.length, 1, "isolated verification contains unexpected Host rows");
     assert.deepEqual(pageErrors, [], `browser emitted page errors: ${pageErrors.join("; ")}`);
+    const postDoctor = await doctorState(state, "post-drive");
+    assert.equal(postDoctor.workspaceCount, 1, "post-drive Doctor observed unexpected Workspace rows");
+    assert.equal(postDoctor.projectCount, 1, "post-drive Doctor observed unexpected Project rows");
+    evidence.doctorSnapshots.postDrive = postDoctor.evidenceFile;
 
     evidence.observed = {
       loginRendered: true,
@@ -651,7 +607,7 @@ async function driveWorkspace(flags) {
       screenshotBefore: "workspace-before.png",
       screenshotVerified: "workspace-verified.png",
       ariaSnapshot: "workspace-verified.aria.txt",
-      doctor: "doctor.json",
+      doctorSnapshots: evidence.doctorSnapshots,
     };
     evidence.exitCode = 0;
     await sanitizedWrite(evidenceFile, evidence, state);
@@ -685,7 +641,7 @@ async function inspectGet(flags, positional) {
   assert.equal(parsed.origin, "http://localhost", "path must be relative to the isolated Gateway");
   assert.equal(parsed.pathname.startsWith("/api/"), true, "inspect only accepts /api/ paths");
   const state = await loadState(runId);
-  await doctorState(state);
+  await doctorState(state, "pre-inspect");
   const result = await http(`${state.url}${parsed.pathname}${parsed.search}`, {
     headers: { cookie: state.sessionCookie },
   });
@@ -707,57 +663,35 @@ async function cleanupRun(flags) {
   const runId = runIdOf(flags);
   const state = await loadState(runId);
   const evidenceDir = evidenceDirOf(runId);
+  const initiallyAlive = processAlive(state.pid);
   const result = {
     schemaVersion: 1,
     runId,
     cleanedAt: new Date().toISOString(),
-    processWasAlive: processAlive(state.pid),
+    processWasAlive: initiallyAlive,
     processOwnedByVerification: false,
     portReleased: false,
+    portOwners: [],
     scratchRemoved: false,
     stateRemoved: false,
     evidencePreserved: [],
+    refusedReason: null,
   };
 
-  if (result.processWasAlive) {
-    const sentinel = await fsp.readFile(path.join(state.dataDir, ".verify-sovrel-instance"), "utf8");
-    assert.equal(sentinel.trim(), state.instanceToken, "refusing to stop an instance without its sentinel");
-    const commandLine = await processCommandLine(state.pid);
-    assert.ok(
-      commandLine.toLowerCase().includes(path.join("server", "dist", "index.js").toLowerCase()),
-      "refusing to stop a PID whose command line is not the Gateway entrypoint",
-    );
-    const owners = await listeningPids(state.port);
-    assert.ok(
-      owners.length === 0 || owners.includes(state.pid),
-      "refusing to stop a process that does not own the recorded loopback port",
-    );
-    result.processOwnedByVerification = true;
-    process.kill(state.pid);
-    for (let attempt = 0; attempt < 50 && processAlive(state.pid); attempt += 1) {
-      await delay(100);
-    }
-    if (processAlive(state.pid) && process.platform !== "win32") {
-      process.kill(state.pid, "SIGKILL");
-    }
-    assert.equal(processAlive(state.pid), false, "owned Gateway PID did not exit");
+  const stopped = await stopOwnedInstance(state);
+  result.processWasAlive = stopped.processWasAlive ?? initiallyAlive;
+  result.processOwnedByVerification = stopped.processOwnedByVerification === true;
+  result.portReleased = stopped.portReleased === true;
+  result.portOwners = stopped.portOwners ?? [];
+  result.evidencePreserved = (await fsp.readdir(evidenceDir)).filter((name) => name !== ".state.json");
+  if (stopped.action === "refuse" || !result.portReleased) {
+    result.refusedReason = stopped.refusedReason || "cleanup ownership could not be proven";
+    await sanitizedWrite(path.join(evidenceDir, "cleanup.json"), result, state);
+    throw new Error(`Cleanup refused: ${result.refusedReason}`);
   }
-
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const owners = await listeningPids(state.port);
-    if (!owners.includes(state.pid)) {
-      result.portReleased = true;
-      break;
-    }
-    await delay(100);
-  }
-  assert.equal(result.portReleased, true, "recorded Gateway port is still owned by the verification PID");
 
   await removeOwnedScratch(state);
   result.scratchRemoved = true;
-  for (const name of await fsp.readdir(evidenceDir)) {
-    if (name !== ".state.json") result.evidencePreserved.push(name);
-  }
   await fsp.rm(statePathOf(runId), { force: true });
   result.stateRemoved = !fs.existsSync(statePathOf(runId));
   await sanitizedWrite(path.join(evidenceDir, "cleanup.json"), result, state);
@@ -772,6 +706,13 @@ async function cleanupRun(flags) {
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const command = positional.shift();
+  if (command === "build") {
+    const stamp = await buildAndStamp(repoRoot);
+    console.log(
+      `Build stamped: source ${stamp.sourceFingerprint.sha256}, artifacts ${stamp.artifactTreeSha256} (${stamp.artifactFileCount} files).`,
+    );
+    return;
+  }
   if (command === "start") return startInstance(flags);
   if (command === "doctor") return doctorCommand(flags);
   if (command === "drive") {
@@ -781,12 +722,21 @@ async function main() {
   if (command === "inspect") return inspectGet(flags, positional);
   if (command === "cleanup") return cleanupRun(flags);
   throw new Error(
-    "Usage: sovrel-verify.mjs <start|doctor|drive workspace|inspect get <path>|cleanup> --run-id <id>",
+    "Usage: sovrel-verify.mjs <build|start|doctor|drive workspace|inspect get <path>|cleanup> --run-id <id>",
   );
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
+  const { flags } = parseArgs(process.argv.slice(2));
+  let state = null;
+  if (typeof flags["run-id"] === "string") {
+    try {
+      state = await loadState(flags["run-id"]);
+    } catch {
+      state = null;
+    }
+  }
+  console.error(sanitizeText(message, state));
   process.exitCode = 1;
 });

@@ -16,10 +16,17 @@ Prerequisites:
 - Run from the repository root in PowerShell 7 on Windows or a POSIX shell
   elsewhere.
 - Install dependencies once with `npm ci`.
-- Build the web UI and Gateway once with `npm run build`. Rebuild whenever
-  `git rev-parse HEAD`, server sources, or web sources changed.
+- Build and stamp the web UI and Gateway with
+  `node .cursor/skills/verify-sovrel/scripts/sovrel-verify.mjs build`. The
+  helper runs `npm run build`, fingerprints all server/web source inputs, records
+  every `server/dist` and `web/dist` hash, and refuses if sources changed during
+  the build. Repeat whenever the checkout or source inputs change.
 
-Start one isolated instance:
+Run `build` before any new source baseline. `start` and every Doctor snapshot
+recompute the source and artifact fingerprints, so stale or modified `dist`
+output cannot produce current-SHA V4 evidence.
+
+Start one isolated instance with a fresh run ID:
 
 ```powershell
 $runId = "workspace-" + (Get-Date -Format "yyyyMMdd-HHmmss")
@@ -34,6 +41,10 @@ random ephemeral credentials, and waits for `/api/health`. Ready means the
 helper exits `0`, prints the loopback URL and evidence directory, and the data
 directory contains only fresh verification state. The helper never changes the
 repository data directory or the installed app.
+
+Evidence directories are exclusive: an explicit run ID cannot be reused after a
+successful run, a failed launch, or cleanup. Omit `--run-id` to receive a
+timestamp-and-random run ID.
 
 The ignored evidence directory is
 `artifacts/verify-sovrel/<run-id>/`. Its `.state.json` contains short-lived
@@ -52,15 +63,20 @@ node .cursor/skills/verify-sovrel/scripts/sovrel-verify.mjs doctor --run-id $run
 Doctor is read-only against the running app. It requires all of the following:
 
 - the recorded PID is alive and owns the exact loopback listening port;
+- the exact per-run launch marker and data sentinel match the recorded PID;
 - the evidence-bound sentinel exists in the isolated data directory;
 - `/api/health` returns product `ai-agent-workspace` and the package version;
 - the current Git commit still matches the commit recorded at launch;
+- the current source fingerprint and every build artifact still match the
+  stamped `npm run build` output;
 - the stored authenticated session can read `/api/me`;
 - `/api/workspaces` and `/api/projects` are readable empty SQLite-backed views.
 
-It writes `artifacts/verify-sovrel/<run-id>/doctor.json`. A failed doctor is a
-failed verification run. Stop and run cleanup; do not point the helpers at
-another port or database.
+Each check writes a new snapshot named
+`artifacts/verify-sovrel/<run-id>/doctor-<phase>-<timestamp>-<nonce>.json`; it
+never overwrites the initial-start, pre-drive, pre-inspect, or post-drive
+snapshot. A failed doctor is a failed verification run. Stop and run cleanup;
+do not point the helpers at another port or database.
 
 ## Drive
 
@@ -136,6 +152,11 @@ node .cursor/skills/verify-sovrel/scripts/sovrel-verify.mjs cleanup --run-id $ru
 
 Cleanup kills only the recorded PID, and only after checking the instance
 sentinel, port owner, and Gateway command line. It never kills by process name.
+It also requires the exact per-run launch marker and requires the recorded PID
+to be the sole owner of the recorded loopback port. Missing ownership evidence,
+`lsof`/PowerShell query failure, PID reuse, a mixed owner set, or a rebound port
+causes cleanup to refuse, write `cleanup.json` with `portReleased: false`, and
+leave scratch/state intact for investigation.
 It removes only the three `sovrel-verify-*` temporary directories created for
 this run, verifies the port is released, removes `.state.json`, and writes
 `cleanup.json`. It never removes screenshots, snapshots, receipts, or evidence
@@ -147,6 +168,7 @@ All helpers live in `scripts/sovrel-verify.mjs` and are invoked through Node:
 
 | Command | Purpose |
 | --- | --- |
+| `build` | Run `npm run build` and write the exact source/artifact stamp |
 | `start --run-id <id>` | Create isolated runtime and launch Gateway |
 | `doctor --run-id <id>` | Read-only identity, version, port, auth, and data check |
 | `drive workspace --run-id <id>` | Execute the built-in real workspace journey |

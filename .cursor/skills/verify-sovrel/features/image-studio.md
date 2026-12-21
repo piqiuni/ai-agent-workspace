@@ -60,7 +60,7 @@ Preconditions:
   require visible partial-failure reporting rather than a false complete archive.
 - **Capture proof.** Save screenshots at 1920x1080, 1280x720, and a narrow
   viewport, the ARIA snapshot, receiver request, download hashes, and
-  read-only `/api/image-studio/history` response under the evidence directory.
+  read-only `/api/image-studio/items` response under the evidence directory.
 - **Report gaps separately.** A controlled provider is valid V4 evidence for
   Gateway and UI behavior, not proof of a real commercial provider. Installed-app
   and real-provider checks are V5.

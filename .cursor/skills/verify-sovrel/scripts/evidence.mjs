@@ -8,9 +8,11 @@ const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export function sanitizeText(value, state) {
   let result = String(value);
   const replacements = [
+    [state?.adminUser, "$VERIFY_USER"],
     [state?.adminPassword, "$VERIFY_PASSWORD"],
     [state?.sessionCookie, "$VERIFY_SESSION"],
     [state?.instanceToken, "$VERIFY_INSTANCE"],
+    [state?.launchId, "$VERIFY_LAUNCH_ID"],
     [state?.workspaceRoot, "$VERIFY_WORKSPACE"],
     [state?.dataDir, "$VERIFY_DATA"],
     [state?.homeDir, "$VERIFY_HOME"],
@@ -30,6 +32,9 @@ export function sanitizeText(value, state) {
     }
   }
   return result
+    .replace(/[A-Za-z]:\\{2,}Users\\{2,}[^\s"',;}]+/gi, "%USERPROFILE%")
+    .replace(/[A-Za-z]:\/Users\/[^\s"',;}]+/gi, "%USERPROFILE%")
+    .replace(/\/(?:home|Users)\/[^\s"',;}]+/g, "%USERPROFILE%")
     .replace(/((?:ch_session|ch_csrf)=)[^;\s"',}]+/gi, "$1[redacted]")
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, "[redacted private key]");
 }

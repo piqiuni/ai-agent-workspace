@@ -60,8 +60,8 @@ Preconditions:
   missing folder.
 - A successful toast is not the end state. Wait for the persisted **Verified**
   badge and the independent GET.
-- The absolute temporary path is transient evidence input. Publish only its
-  `$VERIFY_TMP/...` alias from the JSON evidence.
+- The absolute temporary path is transient evidence input. Publish only the
+  `$VERIFY_WORKSPACE/...` alias from the JSON evidence.
 - Removing a Workspace registration never proves or authorizes deletion of the
   underlying folder.
 - The verification state is authoritative only for the Host identity that

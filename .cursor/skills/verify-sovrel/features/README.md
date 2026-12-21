@@ -7,8 +7,8 @@ as the recipe.
 ## Baseline preconditions
 
 - Work from the repository root on the exact commit being verified.
-- Build with `npm run build`, then run `start --run-id <id>` from the main
-  skill.
+- Run the main skill's `build` helper to create the source/artifact stamp,
+  then run `start --run-id <id>`.
 - Require a successful `doctor --run-id <id>` before any drive.
 - Use only the helper-created loopback URL, data directory, Home, port, and
   temporary workspace. Never point the helper at an existing Gateway.
