@@ -5,6 +5,10 @@ import type { HostRow } from "../db.js";
 import { isHostPathWithinScope } from "../hostPath.js";
 import { sameHostPath } from "../hostPathRealPath.js";
 import { runRemoteAsync } from "../rpc/host-connection.js";
+import {
+  windowsPinnedImageReaderCommand,
+  WindowsPinnedImageReaderUnavailableError,
+} from "../windowsPinnedImageReader.js";
 import type { MediaRef } from "./types.js";
 
 export const SUPPORTED_IMAGE_MIMES = [
@@ -440,10 +444,30 @@ async function readRemoteImageBytes(
   runtime: ImagePayloadRuntime,
 ): Promise<Buffer> {
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
+  let command: string[];
+  try {
+    command =
+      host.config.kind === "local" && process.platform === "win32"
+        ? windowsPinnedImageReaderCommand(
+            readScope?.root ?? "",
+            absolutePath,
+            maxBytes,
+          )
+        : pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes);
+  } catch (error) {
+    if (error instanceof WindowsPinnedImageReaderUnavailableError) {
+      throw new ImageAttachmentError(
+        "verified root-relative image reads are unavailable on this Host",
+        409,
+        "media_unreadable",
+      );
+    }
+    throw error;
+  }
   const stdoutLimitBytes = 4 * Math.ceil(maxBytes / 3) + 64 * 1024;
   const result = await run(
     host.config,
-    pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes),
+    command,
     120_000,
     10,
     undefined,
@@ -532,13 +556,6 @@ async function readAttachmentBytes(
   let buffer: Buffer;
   if (host.config.kind === "local") {
     if (attachment.readScope) {
-      if (process.platform === "win32") {
-        throw new ImageAttachmentError(
-          "verified root-relative image reads are unavailable on Windows",
-          409,
-          "media_unreadable",
-        );
-      }
       buffer = await readRemoteImageBytes(
         host,
         attachment.path,

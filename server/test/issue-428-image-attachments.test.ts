@@ -68,6 +68,9 @@ const { providerCapabilityDescriptor } = await import("../src/providers.js");
 const { claudeResumeRouter } = await import("../src/routes/claudeResume.js");
 const { agyRouter } = await import("../src/routes/agy.js");
 const { runRemoteAsync } = await import("../src/rpc/host-remote-exec.js");
+const { ensureWindowsPinnedImageReader, windowsPinnedImageReaderCommand } = await import(
+  "../src/windowsPinnedImageReader.js"
+);
 
 const user = db.createUser({
   id: "user-428",
@@ -605,6 +608,8 @@ test("local-artifact image reads reject a directory-link swap after resolution",
   );
   assert.equal(resolved.error, null);
   assert.ok(resolved.images[0]?.readScope);
+  const safe = await prepareImagePayloads(host, resolved.images, "claude");
+  assert.equal(safe[0]?.base64, pngBase64);
 
   fs.rmSync(artifactAssets, { recursive: true, force: true });
   fs.symlinkSync(
@@ -624,6 +629,145 @@ test("local-artifact image reads reject a directory-link swap after resolution",
     fs.rmSync(artifactAssets, { recursive: true, force: true });
   }
 });
+
+test(
+  "Windows native pinned reader compiles, receives strict arguments, and rejects reparse links",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = path.join(tempRoot, "native-reader-root");
+    const nested = path.join(root, "资源-目录");
+    const target = path.join(nested, "图像.png");
+    const outsideDir = path.join(tempRoot, "native-reader-outside");
+    fs.mkdirSync(nested, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(target, pngBytes);
+    fs.writeFileSync(path.join(outsideDir, "pixel.png"), Buffer.concat([pngBytes, Buffer.from("outside")]));
+
+    const helperOptions = {
+      dataDir: path.join(tempRoot, "native helper cache with spaces"),
+    };
+    const executable = ensureWindowsPinnedImageReader(helperOptions);
+    assert.equal(fs.existsSync(executable), true);
+    const command = windowsPinnedImageReaderCommand(root, target, 1024, helperOptions);
+    assert.equal(fs.existsSync(command[0] ?? ""), true);
+    assert.deepEqual(command.slice(1), [root, target, "1024"]);
+    const valid = await runRemoteAsync(
+      { name: "Windows native reader fixture", kind: "local" },
+      command,
+      15_000,
+      10,
+      undefined,
+      { stdoutLimitBytes: 8192, failOnStdoutOverflow: true },
+    );
+    assert.equal(valid.ok, true);
+    const validLines = valid.stdout.split(/\r?\n/);
+    assert.equal(validLines[0], "SOVREL_IMAGE_READ_V1");
+    assert.equal(
+      Buffer.from(validLines.slice(3).join(""), "base64").equals(pngBytes),
+      true,
+    );
+    const largeTarget = path.join(nested, "大图.png");
+    const largeBytes = Buffer.alloc(MAX_CLAUDE_IMAGE_BYTES);
+    pngBytes.copy(largeBytes);
+    fs.writeFileSync(largeTarget, largeBytes);
+    const largeCommand = windowsPinnedImageReaderCommand(
+      root,
+      largeTarget,
+      MAX_CLAUDE_IMAGE_BYTES,
+      helperOptions,
+    );
+    const large = await runRemoteAsync(
+      { name: "Windows native reader fixture", kind: "local" },
+      largeCommand,
+      15_000,
+      10,
+      undefined,
+      {
+        stdoutLimitBytes: 4 * Math.ceil(MAX_CLAUDE_IMAGE_BYTES / 3) + 64 * 1024,
+        failOnStdoutOverflow: true,
+      },
+    );
+    assert.equal(large.ok, true);
+    assert.equal(large.stdoutOverflow, undefined);
+    assert.equal(
+      Buffer.from(large.stdout.split(/\r?\n/).slice(3).join(""), "base64").byteLength,
+      MAX_CLAUDE_IMAGE_BYTES,
+    );
+
+    const escapeLink = path.join(root, "escape");
+    fs.symlinkSync(outsideDir, escapeLink, "junction");
+    const escapedCommand = windowsPinnedImageReaderCommand(
+      root,
+      path.join(escapeLink, "pixel.png"),
+      1024,
+      helperOptions,
+    );
+    try {
+      const escaped = await runRemoteAsync(
+        { name: "Windows native reader fixture", kind: "local" },
+        escapedCommand,
+        15_000,
+        10,
+        undefined,
+        { stdoutLimitBytes: 8192, failOnStdoutOverflow: true },
+      );
+      assert.equal(escaped.ok, false);
+      assert.equal(escaped.code, 7);
+      assert.equal(escaped.stdout, "");
+      assert.equal(escaped.stderr, "");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "Windows native pinned reader rejects a reparse point in the verified root ancestry",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const anchor = path.join(tempRoot, "native-root-anchor");
+    const linkedParent = path.join(anchor, "parent");
+    const parkedParent = path.join(anchor, "parked-parent");
+    const outsideParent = path.join(tempRoot, "native-root-outside");
+    const realRoot = path.join(linkedParent, "repo");
+    const escapedRoot = path.join(outsideParent, "repo");
+    fs.mkdirSync(realRoot, { recursive: true });
+    fs.mkdirSync(escapedRoot, { recursive: true });
+    fs.writeFileSync(path.join(realRoot, "pixel.png"), pngBytes);
+    fs.writeFileSync(
+      path.join(escapedRoot, "pixel.png"),
+      Buffer.concat([pngBytes, Buffer.from("outside")]),
+    );
+    const command = windowsPinnedImageReaderCommand(
+      realRoot,
+      path.join(realRoot, "pixel.png"),
+      1024,
+    );
+
+    fs.renameSync(linkedParent, parkedParent);
+    fs.symlinkSync(outsideParent, linkedParent, "junction");
+    try {
+      const result = await runRemoteAsync(
+        { name: "Windows native ancestor fixture", kind: "local" },
+        command,
+        15_000,
+        10,
+        undefined,
+        { stdoutLimitBytes: 8192, failOnStdoutOverflow: true },
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 7);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "");
+    } finally {
+      fs.unlinkSync(linkedParent);
+      fs.renameSync(parkedParent, linkedParent);
+      fs.rmSync(anchor, { recursive: true, force: true });
+      fs.rmSync(outsideParent, { recursive: true, force: true });
+    }
+  },
+);
 
 test("local scoped reads never accept outside bytes while parent links alternate", async () => {
   const root = path.join(tempRoot, "alternating-root");
@@ -650,15 +794,24 @@ test("local scoped reads never accept outside bytes while parent links alternate
   };
 
   if (process.platform === "win32") {
-    await assert.rejects(
-      () => prepareImagePayloads(host, [attachment], "claude"),
-      (error: unknown) =>
-        error instanceof ImageAttachmentError &&
-        error.status === 409 &&
-        error.code === "media_unreadable",
-    );
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(outsideDir, { recursive: true, force: true });
+    const safe = await prepareImagePayloads(host, [attachment], "claude");
+    assert.equal(Buffer.from(safe[0]?.base64 ?? "", "base64").equals(insideBytes), true);
+    fs.renameSync(activeDir, parkedDir);
+    fs.symlinkSync(outsideDir, activeDir, "junction");
+    try {
+      await assert.rejects(
+        () => prepareImagePayloads(host, [attachment], "claude"),
+        (error: unknown) =>
+          error instanceof ImageAttachmentError &&
+          error.status === 409 &&
+          error.code === "media_unreadable",
+      );
+    } finally {
+      fs.unlinkSync(activeDir);
+      fs.renameSync(parkedDir, activeDir);
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
     return;
   }
 
@@ -676,7 +829,11 @@ test("local scoped reads never accept outside bytes while parent links alternate
         restoreSafe();
       } else {
         fs.renameSync(activeDir, parkedDir);
-        fs.symlinkSync(outsideDir, activeDir, "dir");
+        fs.symlinkSync(
+          outsideDir,
+          activeDir,
+          process.platform === "win32" ? "junction" : "dir",
+        );
         linked = true;
       }
       await new Promise((resolve) => setTimeout(resolve, 1));
