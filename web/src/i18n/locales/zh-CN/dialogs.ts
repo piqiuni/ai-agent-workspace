@@ -499,6 +499,7 @@ export const dialogs = {
   'dialog.fork.close': '关闭分支对话框',
   'dialog.projectImport.title': '导入项目',
   'dialog.projectImport.close': '关闭项目导入',
+  'dialog.projectImport.refreshPreview': '刷新导入预览',
   'dialog.projectImport.target': '导入目标',
   'dialog.projectImport.projectName': '项目名称',
   'dialog.projectImport.existing': '已有项目',

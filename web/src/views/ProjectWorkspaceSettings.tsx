@@ -49,6 +49,7 @@ import {
 } from '../lib/workspaceState';
 import { MemoryIndexSection } from './settings/projects/MemoryIndexSection';
 import { ProjectListSection } from './settings/projects/ProjectListSection';
+import { WorkspaceDeletionDialog } from './settings/projects/WorkspaceDeletionDialog';
 import { hostKindName } from './settings/projects/types';
 import { UserMemoryIndexSection } from './settings/projects/UserMemoryIndexSection';
 import { useUserMemoryIndex } from './settings/projects/useUserMemoryIndex';
@@ -85,7 +86,7 @@ export function ProjectWorkspaceSettings({
   const [busy, setBusy] = useState(false);
   const [busyWorkspaceId, setBusyWorkspaceId] = useState<string | null>(null);
   const [verifyingWorkspaceId, setVerifyingWorkspaceId] = useState<string | null>(null);
-  const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null);
+  const [removeWorkspace, setRemoveWorkspace] = useState<Workspace | null>(null);
   const [error, setError] = useState('');
   const [statusNote, setStatusNote] = useState('');
 
@@ -184,15 +185,14 @@ export function ProjectWorkspaceSettings({
     }
   };
 
-  const handleRemoveWorkspace = async (id: string) => {
-    setBusyWorkspaceId(id);
+  const handleWorkspaceDeleted = async (workspaceId: string) => {
+    setRemoveWorkspace(null);
+    setBusyWorkspaceId(workspaceId);
     setError('');
     try {
-      await api.deleteWorkspace(id);
-      setRemoveConfirmId(null);
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, t('settings.projects.error.removeWorkspace')));
+      setError(messageOf(cause, t('settings.projects.error.load')));
     } finally {
       setBusyWorkspaceId(null);
     }
@@ -359,7 +359,6 @@ export function ProjectWorkspaceSettings({
               const host = hostById.get(workspace.hostId);
               const displayName =
                 workspaceNames.get(workspace.id) || workspace.cwd;
-              const confirming = removeConfirmId === workspace.id;
               const verificationView = describeWorkspaceVerification(host, workspace, {
                 t,
                 verifying: verifyingWorkspaceId === workspace.id,
@@ -429,86 +428,67 @@ export function ProjectWorkspaceSettings({
                     ) : null}
                   </div>
                   <div className="project-workspace-row__actions">
-                    {confirming ? (
-                      <div className="project-workspace-row__confirm">
-                        <span className="muted">{t('settings.projects.removeConfirm')}</span>
-                        <button
-                          type="button"
-                          className="button button--small button--ghost"
-                          onClick={() => setRemoveConfirmId(null)}
-                        >
-                          {t('common.action.cancel')}
-                        </button>
-                        <button
-                          type="button"
-                          className="button button--small button--danger"
-                          disabled={busyWorkspaceId === workspace.id}
-                          onClick={() => void handleRemoveWorkspace(workspace.id)}
-                        >
-                          {busyWorkspaceId === workspace.id ? <Spinner size={12} /> : null}
-                          {t('settings.projects.removeAction')}
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        {vState !== 'verified' ? (
-                          <button
-                            type="button"
-                            className="button button--small"
-                            data-workspace-verify={workspace.id}
-                            disabled={
-                              !verificationView.canVerify ||
-                              verifyingWorkspaceId === workspace.id
-                            }
-                            onClick={() => void handleVerifyWorkspace(workspace)}
-                          >
-                            {verifyingWorkspaceId === workspace.id ? (
-                              <Spinner size={12} />
-                            ) : (
-                              <ShieldCheck size={13} aria-hidden="true" />
-                            )}
-                            <span>
-                              {verifyingWorkspaceId === workspace.id
-                                ? t('settings.projects.verifying')
-                                : t('settings.projects.verifyPath')}
-                            </span>
-                          </button>
-                        ) : null}
-                        {otherHostId && hostById.has(otherHostId) ? (
-                          <button
-                            type="button"
-                            className="button button--small button--ghost"
-                            data-workspace-add-other-host={otherHostId}
-                            onClick={() => {
-                              setManualHostId(otherHostId);
-                              setManualPath(workspace.cwd);
-                              setManualName(
-                                projects.find((project) => project.id === workspace.projectId)?.name ?? '',
-                              );
-                              setManualOpen(true);
-                            }}
-                          >
-                            {t('settings.projects.addOnVerifiedHost')}
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          className="button button--small button--ghost"
-                          onClick={() => void handleCopyPath(workspace)}
-                        >
-                          <Copy size={13} aria-hidden="true" />
-                          <span>{t('common.contextMenu.copyPath')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="button button--small button--ghost project-workspace-row__remove"
-                          onClick={() => setRemoveConfirmId(workspace.id)}
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                          <span>{t('settings.projects.removeAction')}</span>
-                        </button>
-                      </>
-                    )}
+                    {vState !== 'verified' ? (
+                      <button
+                        type="button"
+                        className="button button--small"
+                        data-workspace-verify={workspace.id}
+                        disabled={
+                          !verificationView.canVerify ||
+                          verifyingWorkspaceId === workspace.id
+                        }
+                        onClick={() => void handleVerifyWorkspace(workspace)}
+                      >
+                        {verifyingWorkspaceId === workspace.id ? (
+                          <Spinner size={12} />
+                        ) : (
+                          <ShieldCheck size={13} aria-hidden="true" />
+                        )}
+                        <span>
+                          {verifyingWorkspaceId === workspace.id
+                            ? t('settings.projects.verifying')
+                            : t('settings.projects.verifyPath')}
+                        </span>
+                      </button>
+                    ) : null}
+                    {otherHostId && hostById.has(otherHostId) ? (
+                      <button
+                        type="button"
+                        className="button button--small button--ghost"
+                        data-workspace-add-other-host={otherHostId}
+                        onClick={() => {
+                          setManualHostId(otherHostId);
+                          setManualPath(workspace.cwd);
+                          setManualName(
+                            projects.find((project) => project.id === workspace.projectId)?.name ?? '',
+                          );
+                          setManualOpen(true);
+                        }}
+                      >
+                        {t('settings.projects.addOnVerifiedHost')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      onClick={() => void handleCopyPath(workspace)}
+                    >
+                      <Copy size={13} aria-hidden="true" />
+                      <span>{t('common.contextMenu.copyPath')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--small button--ghost project-workspace-row__remove"
+                      disabled={busyWorkspaceId === workspace.id}
+                      onClick={() => setRemoveWorkspace(workspace)}
+                    >
+                      {busyWorkspaceId === workspace.id ? (
+                        <Spinner size={12} />
+                      ) : (
+                        <Trash2 size={13} aria-hidden="true" />
+                      )}
+                      <span>{t('settings.projects.removeAction')}</span>
+                    </button>
                   </div>
                 </div>
               );
@@ -778,6 +758,13 @@ export function ProjectWorkspaceSettings({
         </div>
       </details>
 
+      {removeWorkspace ? (
+        <WorkspaceDeletionDialog
+          workspace={removeWorkspace}
+          onClose={() => setRemoveWorkspace(null)}
+          onDeleted={handleWorkspaceDeleted}
+        />
+      ) : null}
       <FieldError>{error}</FieldError>
     </div>
   );

@@ -83,7 +83,9 @@
 - 2026-12-21 Issue #440 Workspace 状态竞态与只读保护（Refs #440）：
   - 每次刷新/验证在发起时绑定当前认证用户、auth epoch 与单调 generation；登录、登出或换用户立即清空旧快照，迟到响应既不能跨用户广播，也不能回退同一用户的新快照。
   - 设置、Console、New Session、Delegation Preset、Fork 与 Delegation Review 等生产入口全部迁到共享 loader 或 auth-scoped snapshot；真实 Edge 浏览器挂载实际 New Session、Draft、Delegation、Preset Editor、Fork 与 Review hook，覆盖同路径跨 Host、验证成功重开、失败本地化只读、隐藏提示持久化及 user-A 延迟响应跨登出/user-B 登录隔离。
-  - 验证：Workspace/workspace-tree 定向测试 29/29（含 4 个真实浏览器场景）、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace、凭据或 SSH Host。
+  - 移除存在持久引用的 Workspace 时先读取 delete-impact 与 fingerprint，显示引用数量/来源和同 Host 已验证别名；必须显式选择并确认后才发送 `{confirm, expectedFingerprint, reparentToWorkspaceId}`。过期或目标冲突的 409 只刷新影响并清空确认，不自动重放；无合格别名时禁止删除。删除成功后走认证/generation 作用域的刷新。
+  - Project Import 的被动快照若被更新的 Workspace 事件取代，会保留订阅到的最新快照并重算候选，不再以空结果退出；导入预览增加可刷新入口并覆盖重复刷新竞态。
+  - 验证：Workspace/workspace-tree 定向测试 29/29、8 个真实浏览器场景、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace、凭据或 SSH Host。
 
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import '../i18n/dialogCatalogs';
-import { Download, FolderInput, Search, X } from 'lucide-react';
+import { Download, FolderInput, RefreshCw, Search, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -10,6 +10,7 @@ import {
   type ProjectInfo,
   type ProjectImportResult,
   type SessionSummary,
+  type Workspace,
 } from '../lib/api';
 import {
   defaultImportSelection,
@@ -20,7 +21,12 @@ import {
   type ProjectImportCandidate,
   type ProjectImportHostGroup,
 } from '../lib/projectImport';
-import { loadWorkspaceSnapshot } from '../lib/workspaceState';
+import {
+  loadWorkspaceSnapshot,
+  mergeWorkspaceState,
+  refreshWorkspaceState,
+  subscribeWorkspaceState,
+} from '../lib/workspaceState';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
 
@@ -114,10 +120,21 @@ export function ProjectImportDialog({
   const [targetMode, setTargetMode] = useState<'new' | 'existing'>('new');
   const [targetProjectId, setTargetProjectId] = useState(logicalProjects[0]?.id ?? '');
   const [name, setName] = useState('');
+  const latestWorkspaceSnapshot = useRef<Workspace[] | null>(null);
 
   const localHost = useMemo(
     () => hosts.find((host) => host.kind === 'local' && host.enabled !== false) ?? null,
     [hosts],
+  );
+
+  useEffect(
+    () =>
+      subscribeWorkspaceState((detail) => {
+        latestWorkspaceSnapshot.current =
+          detail.workspaces ??
+          mergeWorkspaceState(latestWorkspaceSnapshot.current ?? [], detail);
+      }),
+    [],
   );
 
   const runPaseoImport = async () => {
@@ -190,9 +207,31 @@ export function ProjectImportDialog({
           }),
       ),
     ])
-      .then(([workspaceResult, hostResults]) => {
+      .then(async ([workspaceResult, hostResults]) => {
         if (!active) return;
-        if (!workspaceResult.current) return;
+        if (!workspaceResult.authCurrent) return;
+        let workspaces: Workspace[];
+        if (workspaceResult.current) {
+          workspaces = workspaceResult.workspaces;
+        } else if (latestWorkspaceSnapshot.current !== null) {
+          workspaces = latestWorkspaceSnapshot.current;
+        } else {
+          try {
+            const retried = await refreshWorkspaceState();
+            const latest = latestWorkspaceSnapshot.current;
+            if (retried.published) {
+              workspaces = retried.workspaces;
+            } else if (latest !== null) {
+              workspaces = latest;
+            } else {
+              return;
+            }
+          } catch (refreshError) {
+            if (latestWorkspaceSnapshot.current === null) throw refreshError;
+            workspaces = latestWorkspaceSnapshot.current;
+          }
+        }
+        if (!active) return;
         const projectsByHost = new Map<string, ProjectInfo[]>();
         const sessionsByHost = new Map<string, SessionSummary[]>();
         const errorsByHost = new Map<string, string>();
@@ -207,7 +246,7 @@ export function ProjectImportDialog({
             projectsByHost,
             sessionsByHost,
             logicalProjects,
-            workspaces: workspaceResult.workspaces,
+            workspaces,
             errorsByHost,
           },
           t,
@@ -312,7 +351,16 @@ export function ProjectImportDialog({
             <FolderInput size={13} aria-hidden="true" />
             <span>{t('dialog.projectImport.selected', { count: summary.total })}</span>
           </div>
-          <IconButton icon={X} label={t('dialog.projectImport.close')} onClick={onClose} />
+          <div className="dialog-head-actions">
+            <IconButton
+              icon={RefreshCw}
+              label={t('dialog.projectImport.refreshPreview')}
+              data-testid="project-import-refresh"
+              disabled={loading || busy}
+              onClick={() => setReloadTick((tick) => tick + 1)}
+            />
+            <IconButton icon={X} label={t('dialog.projectImport.close')} onClick={onClose} />
+          </div>
         </header>
 
         <div className="dialog-body project-import-body">
