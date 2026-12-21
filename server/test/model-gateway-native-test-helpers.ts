@@ -36,6 +36,7 @@ export function nativeLease(
     },
     revision: 3,
     networkVerified: true,
+    verifiedAddresses: ["8.8.8.8"],
     release() {
       releases += 1;
       credential?.fill(0);
