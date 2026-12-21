@@ -102,6 +102,12 @@ its Codex handshake cannot establish an AGY version or reachability. Claude
 metadata discovery does not establish a running Claude CLI.
 `discover` covers indexed session metadata; `read` means full session
 transcript access. Claude Code currently supports `discover` but not `read`.
+`imageInput` reports whether the structured Composer may attach images for the
+selected Provider and session mode. Claude Code reports it as supported only
+for local `turn-resume`; SSH and `pty-only` Claude code stay unsupported, and
+the Composer submits a `sessionId` with capability reads as the shared hook for
+session-scoped adapters. Current Claude and Codex results remain Host/mode
+scoped; AGY transport refinement lands separately.
 Both list forms include `hostId` on every descriptor so clients can bind it
 to the selected host. A host outside the current user's scope returns 404.
 
@@ -1545,6 +1551,26 @@ Session input prefers `localImage.media`: the Hub resolves the token back to a
 Host path only after ownership and scope checks. `localImage.path` is still
 accepted for clients that hold an explicit Host path, but it now requires
 `workspaceId` on the attachment (`400 path_mapping_missing` otherwise).
+
+### Claude Code image input (`#441`)
+
+The Composer accepts selected or pasted images only when the selected
+session's `imageInput` capability is `supported`. Claude Code local
+`turn-resume` sends text and validated PNG/JPEG/GIF/WebP image blocks through
+Claude's `stream-json` input; the Gateway caps a message at 20 images, 5 MiB
+each, and 25 MiB total. Upload tokens remain opaque in browser requests.
+The Hub rechecks the token owner, Host, verified Workspace scope, real path,
+content signature, and size before it starts Claude. Remote image URLs, SVG,
+invalid bytes, unsupported modes, and oversized batches fail before spawn.
+Embedded base64 image blocks in Claude history are revalidated and projected
+as bounded browser-safe media. Claude transcript reads keep a 36 MiB tail so a
+gateway-capped image batch can survive reopen while remaining bounded.
+
+Claude Code on SSH or in `pty-only` remains text/terminal-only and reports
+`imageInput: unsupported`. AGY reports `unknown` until its transport-specific
+path proves native and ACP image support. The route-level Claude fixture is
+receiver-side evidence for byte and block delivery; it is not a real model or
+paid-provider acceptance.
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and

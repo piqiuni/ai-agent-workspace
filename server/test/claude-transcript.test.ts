@@ -164,8 +164,9 @@ test("Claude transcript reads only the bounded tail of a large session", async (
       message: { role: "assistant", content: [{ type: "text", text: "new answer" }] },
     }),
   ];
-  fs.writeFileSync(session, [...oldRecords, ...newest].join("\n"));
-  assert.ok(fs.statSync(session).size > 2 * 1024 * 1024);
+  fs.writeFileSync(session, `${[...oldRecords, ...newest].join("\n")}\n`);
+  fs.truncateSync(session, 37 * 1024 * 1024);
+  assert.ok(fs.statSync(session).size > 36 * 1024 * 1024);
 
   const result = await readClaudeTranscript(
     { name: "claude fixture", kind: "local", claudeHome: home },
@@ -175,5 +176,5 @@ test("Claude transcript reads only the bounded tail of a large session", async (
   assert.equal(result.turns.length, 1);
   assert.equal(result.turns[0]?.items[0]?.text, "new prompt");
   assert.equal(result.turns[0]?.items[1]?.text, "new answer");
-  assert.equal(result.warning, "transcript is bounded to the most recent 2 MiB");
+  assert.equal(result.warning, "transcript is bounded to the most recent 36 MiB");
 });

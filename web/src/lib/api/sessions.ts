@@ -36,7 +36,7 @@ import type {
 } from './types';
 import { request, requestWithTimeout, jsonBody } from './core';
 
-function messageAttachments(images: MediaRef[] | undefined): unknown[] {
+export function messageAttachments(images: MediaRef[] | undefined): unknown[] {
   if (!images) return [];
   return images.map((image) =>
     image.media

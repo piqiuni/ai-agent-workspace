@@ -47,6 +47,7 @@ export function runRemote(
   config: HostConfig,
   command: string[],
   timeoutMs = 30_000,
+  maxBufferBytes = 1024 * 1024,
 ): { ok: boolean; stdout: string; stderr: string; code: number | null } {
   ensureHostEnabled(config);
   if (config.kind !== "ssh") {
@@ -56,6 +57,7 @@ export function runRemote(
       encoding: "utf8",
       shell: spec.shell,
       windowsHide: true,
+      maxBuffer: maxBufferBytes,
       env: { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
     });
     return {
@@ -68,7 +70,7 @@ export function runRemote(
   const result = spawnSync(
     "ssh",
     [...sshArgs(config), wrapRemoteShellCommand(remoteCommand(config, command))],
-    { timeout: timeoutMs, encoding: "utf8", windowsHide: true },
+    { timeout: timeoutMs, encoding: "utf8", windowsHide: true, maxBuffer: maxBufferBytes },
   );
   return {
     ok: result.status === 0,
@@ -89,6 +91,7 @@ export async function runRemoteAsync(
   command: string[],
   timeoutMs = 30_000,
   connectTimeoutSeconds = 10,
+  maxStdoutBytes = MAX_REMOTE_STDOUT,
 ): Promise<RemoteAsyncResult> {
   ensureHostEnabled(config);
   const spec =
@@ -108,6 +111,7 @@ export async function runRemoteAsync(
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let stdoutTruncated = false;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof spawn> | null = null;
@@ -117,7 +121,7 @@ export async function runRemoteAsync(
       settled = true;
       if (timer) clearTimeout(timer);
       resolve({
-        ok: !error && !timedOut && code === 0,
+        ok: !error && !timedOut && !stdoutTruncated && code === 0,
         stdout,
         stderr: error ? error.message : stderr,
         code,
@@ -165,7 +169,14 @@ export async function runRemoteAsync(
     }, timeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < MAX_REMOTE_STDOUT) stdout += chunk.toString("utf8");
+      if (stdout.length < maxStdoutBytes) {
+        const text = chunk.toString("utf8");
+        const remaining = maxStdoutBytes - stdout.length;
+        stdout += text.slice(0, remaining);
+        if (text.length > remaining) stdoutTruncated = true;
+      } else if (chunk.length > 0) {
+        stdoutTruncated = true;
+      }
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < MAX_REMOTE_STDERR) stderr += chunk.toString("utf8");

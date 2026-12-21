@@ -1,7 +1,6 @@
 import express, { type Request, type Response } from "express";
 import { requireUser } from "../../auth.js";
 import {
-  getMediaRef,
   recordQueuedMessageIntent,
   type HostRow,
 } from "../../db.js";
@@ -18,17 +17,13 @@ import {
 } from "../../codexInput.js";
 import { buildHandoffDiagnosis } from "../../requestInventory.js";
 import { RpcError } from "../../rpc/transport.js";
-import {
-  authorizeMediaRefPath,
-  resolveScopedHostPath,
-  verifiedWorkspaceScope,
-  WorkspaceScopeError,
-} from "../../hostPathScope.js";
-import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
+import { WorkspaceScopeError } from "../../hostPathScope.js";
 import { buildCitationContext, MentionRequestError } from "../../mentions.js";
 import { contextForDelivery, projectForContextSession } from "../../pm/context/delivery.js";
 import { ContextError } from "../../pm/context/types.js";
 import { cachedSession } from "../../sessions.js";
+import { resolveSessionAttachments } from "../../sessions/inputAttachments.js";
+import type { SessionImageAttachment } from "../../sessions/imagePayload.js";
 import { isPaseoSessionId } from "../../sessions/localPaseoSessions.js";
 import { TurnLeaseBusyError } from "../../sessions/turnLease.js";
 import { acpSessionFor, cancelAcpPrompt, startAcpPrompt } from "../../providers/acp.js";
@@ -62,6 +57,7 @@ export interface ClaudeSessionInputContext {
   sessionId: string;
   nativeId: string;
   body: Record<string, unknown>;
+  images?: SessionImageAttachment[];
 }
 
 export interface ClaudeSessionInputHandler {
@@ -92,86 +88,14 @@ async function inputItems(
   userId: string,
   host: HostRow,
 ): Promise<{ items: unknown[]; error: InputError | null }> {
-  const items: unknown[] = [];
   const text = String(body.text ?? "");
+  const resolved = await resolveSessionAttachments(body, userId, host, {
+    allowRemoteImageUrl: true,
+  });
+  if (resolved.error) return { items: [], error: resolved.error };
+  const items: unknown[] = [];
   if (text.trim()) items.push({ type: "text", text });
-  for (const attachment of (body.attachments as unknown[]) ?? []) {
-    if (typeof attachment !== "object" || attachment === null) continue;
-    const record = attachment as Record<string, unknown>;
-    if (record.type === "localImage" && record.media && record.path) {
-      return {
-        items,
-        error: {
-          status: 400,
-          error: "media and path are mutually exclusive",
-          code: "media_path_ambiguous",
-        },
-      };
-    }
-    if (record.type === "localImage" && record.media) {
-      // The browser only ever sees the opaque token. Resolve it back to the
-      // Host path here, after checking ownership and the token's scope.
-      const ref = getMediaRef(String(record.media));
-      if (!ref || ref.userId !== userId || ref.hostId !== host.id) {
-        return {
-          items,
-          error: { status: 404, error: "media not found", code: "media_not_found" },
-        };
-      }
-      try {
-        const lexicalPath = authorizeMediaRefPath(userId, host, ref);
-        const absolutePath =
-          ref.scope === "workspace" && ref.workspaceId
-            ? await verifyScopedHostRealPath(
-                host.config,
-                verifiedWorkspaceScope(userId, host, ref.workspaceId),
-                lexicalPath,
-              )
-            : lexicalPath;
-        items.push({ type: "localImage", path: absolutePath });
-      } catch (error) {
-        if (error instanceof WorkspaceScopeError) {
-          return {
-            items,
-            error: { status: error.status, error: error.message, code: error.code },
-          };
-        }
-        throw error;
-      }
-      continue;
-    }
-    if (record.type === "localImage" && record.path) {
-      // app-server still speaks localImage.path, but a bare Host path is no
-      // longer accepted. The caller must name the verified Workspace scope.
-      const workspaceId = String(record.workspaceId ?? "").trim();
-      if (!workspaceId) {
-        return {
-          items,
-          error: {
-            status: 400,
-            error: "localImage.path requires workspaceId",
-            code: "path_mapping_missing",
-          },
-        };
-      }
-      try {
-        const scope = verifiedWorkspaceScope(userId, host, workspaceId);
-        const lexicalPath = resolveScopedHostPath(String(record.path), scope);
-        const absolutePath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
-        items.push({ type: "localImage", path: absolutePath });
-      } catch (error) {
-        if (error instanceof WorkspaceScopeError) {
-          return {
-            items,
-            error: { status: error.status, error: error.message, code: error.code },
-          };
-        }
-        throw error;
-      }
-    } else if (record.type === "image" && record.url) {
-      items.push({ type: "image", url: String(record.url) });
-    }
-  }
+  items.push(...resolved.items);
   return { items, error: null };
 }
 
@@ -331,6 +255,16 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
     return;
   }
   if (threadId.startsWith("claude:")) {
+    const resolved = await resolveSessionAttachments(body, context.userId, host, {
+      allowRemoteImageUrl: false,
+    });
+    if (resolved.error) {
+      res.status(resolved.error.status).json({
+        error: resolved.error.error,
+        code: resolved.error.code,
+      });
+      return;
+    }
     if (!claudeInputHandler) {
       res.status(409).json({
         error: "Claude Code sessions only support transcript reads and the native terminal",
@@ -349,6 +283,7 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
           model: body.model ?? runtimeDefaults?.model ?? undefined,
           effort: body.effort ?? runtimeDefaults?.effort ?? undefined,
         },
+        images: resolved.images,
       });
       res.json(payload);
     } catch (error) {

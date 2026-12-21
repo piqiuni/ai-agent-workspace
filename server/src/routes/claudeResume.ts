@@ -10,6 +10,7 @@ import {
 } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
+import { resolveSessionAttachments } from "../sessions/inputAttachments.js";
 import {
   activeLocalClaudeTurns,
   buildPendingClaudeSummary,
@@ -119,6 +120,23 @@ claudeResumeRouter.post(
     if (!ensureTurnResumeEnabled(ctx.userId, res)) return;
 
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const resolvedAttachments = await resolveSessionAttachments(body, ctx.userId, ctx.host, {
+      allowRemoteImageUrl: false,
+    });
+    if (resolvedAttachments.error) {
+      res.status(resolvedAttachments.error.status).json({
+        error: resolvedAttachments.error.error,
+        code: resolvedAttachments.error.code,
+      });
+      return;
+    }
+    if (resolvedAttachments.images.length > 0 && ctx.host.config.kind !== "local") {
+      res.status(409).json({
+        error: "Claude Code image input is only available for local turn-resume sessions",
+        code: "image_input_unsupported",
+      });
+      return;
+    }
     const text = String(body.text ?? body.prompt ?? "");
     const rawPermissionMode =
       typeof body.permissionMode === "string"
@@ -138,6 +156,7 @@ claudeResumeRouter.post(
         host: ctx.host,
         sessionId: sid,
         text,
+        images: resolvedAttachments.images,
         cwd: typeof body.cwd === "string" ? body.cwd : null,
         model: typeof body.model === "string" ? body.model : null,
         effort:

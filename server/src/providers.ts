@@ -78,6 +78,7 @@ function adapterDescriptor(
         stream: "supported",
         send: "supported",
         interrupt: "supported",
+        imageInput: "supported",
         approval: "supported",
         fork: "supported",
         slash: "unsupported",
@@ -109,6 +110,7 @@ function adapterDescriptor(
         stream: "supported",
         send: "supported",
         interrupt: "supported",
+        imageInput: "unknown",
         approval: acp ? "supported" : "unknown",
         fork: "unsupported",
         slash: acp ? "supported" : "unknown",
@@ -143,6 +145,7 @@ function adapterDescriptor(
       read: "supported",
       send: claudeStructured ? "supported" : "unsupported",
       interrupt: claudeStructured ? "supported" : "unsupported",
+      imageInput: claudeStructured ? "supported" : "unsupported",
       terminal:
         // Match the PTY launch precondition: a whitespace-only env value is
         // not a configured executable.
@@ -194,7 +197,16 @@ function observeRuntime(
   return { runtimeStatus: "unknown", version: null };
 }
 
-export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId): ProviderCapabilityDescriptor {
+export interface ProviderCapabilityOptions {
+  /** Allows the selected session's runtime adapter to refine host defaults. */
+  sessionId?: string | null;
+}
+
+export function providerCapabilityDescriptor(
+  host: HostRow,
+  provider: ProviderId,
+  _options: ProviderCapabilityOptions = {},
+): ProviderCapabilityDescriptor {
   const descriptor = adapterDescriptor(
     host.config,
     provider,
@@ -218,8 +230,11 @@ export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId
   };
 }
 
-export function providerCapabilityDescriptors(host: HostRow): ProviderCapabilityDescriptor[] {
+export function providerCapabilityDescriptors(
+  host: HostRow,
+  options: ProviderCapabilityOptions = {},
+): ProviderCapabilityDescriptor[] {
   return enabledHostProviders(host.config).map((provider) =>
-    providerCapabilityDescriptor(host, provider),
+    providerCapabilityDescriptor(host, provider, options),
   );
 }

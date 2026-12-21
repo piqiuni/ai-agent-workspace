@@ -517,7 +517,7 @@ export function ComposerAttachmentsList({
 
 export async function uploadComposerAttachments(
   hostId: string,
-  files: FileList,
+  files: FileList | readonly File[],
   t: (key: MessageKey, vars?: Record<string, string | number>) => string,
 ): Promise<MediaRef[]> {
   const next: MediaRef[] = [];

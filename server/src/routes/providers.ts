@@ -10,8 +10,8 @@ import { hostProviderEnabled } from "../hostProviderEnablement.js";
 
 export const providersRouter = express.Router();
 
-function describeHost(host: HostRow) {
-  return providerCapabilityDescriptors(host).map((descriptor) => ({
+function describeHost(host: HostRow, sessionId: string | null = null) {
+  return providerCapabilityDescriptors(host, { sessionId }).map((descriptor) => ({
     hostId: host.id,
     ...descriptor,
   }));
@@ -20,6 +20,8 @@ function describeHost(host: HostRow) {
 providersRouter.get("/", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const hostId = typeof req.query.hostId === "string" ? req.query.hostId.trim() : "";
+  const sessionId =
+    typeof req.query.sessionId === "string" ? req.query.sessionId.trim() || null : null;
   if (hostId) {
     const host = getHost(user.id, hostId);
     if (!host) {
@@ -28,7 +30,7 @@ providersRouter.get("/", requireUser, (req: Request, res: Response) => {
     }
     res.json({
       hostId,
-      providers: describeHost(host),
+      providers: describeHost(host, sessionId),
     });
     return;
   }
@@ -45,6 +47,8 @@ providersRouter.get("/:provider", requireUser, (req: Request, res: Response) => 
     return;
   }
   const hostId = typeof req.query.hostId === "string" ? req.query.hostId.trim() : "";
+  const sessionId =
+    typeof req.query.sessionId === "string" ? req.query.sessionId.trim() || null : null;
   if (!hostId) {
     res.status(400).json({ error: "hostId is required", code: "validation_failed" });
     return;
@@ -64,6 +68,6 @@ providersRouter.get("/:provider", requireUser, (req: Request, res: Response) => 
   }
   res.json({
     hostId,
-    ...providerCapabilityDescriptor(host, provider),
+    ...providerCapabilityDescriptor(host, provider, { sessionId }),
   });
 });

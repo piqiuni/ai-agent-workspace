@@ -82,6 +82,7 @@ test("Claude PTY owns slash and mention while its structured send stays closed",
   );
   assert.equal(claude?.adapterMode, "pty-opaque");
   assert.equal(claude?.capabilities.send, "unsupported");
+  assert.equal(claude?.capabilities.imageInput, "unsupported");
   assert.equal(claude?.capabilities.terminal, "supported");
   assert.deepEqual(claude?.nativeInput, {
     slash: "native-pty",
@@ -147,6 +148,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     stream: "supported",
     send: "supported",
     interrupt: "supported",
+    imageInput: "supported",
     approval: "supported",
     fork: "supported",
     slash: "unsupported",
@@ -165,6 +167,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     stream: "supported",
     send: "supported",
     interrupt: "supported",
+    imageInput: "unknown",
     approval: "supported",
     fork: "unsupported",
     slash: "supported",
@@ -186,6 +189,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     stream: "unsupported",
     send: "supported",
     interrupt: "supported",
+    imageInput: "supported",
     approval: "unsupported",
     fork: "unsupported",
     slash: "unsupported",
