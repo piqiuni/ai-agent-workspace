@@ -29,6 +29,10 @@ const {
   groupStudioItemsByBatch,
   imageResolutionLabel,
 } = await import('../src/views/imageStudio/imageStudioTemplates');
+const {
+  IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES,
+  visibleImageStudioArchiveSelection,
+} = await import('../src/views/imageStudio/imageStudioArchivePolicy');
 
 const sampleItem: ImageStudioItemPublic = {
   id: 'img-1',
@@ -191,6 +195,28 @@ test('built-in templates are general, clickable data, and helpers use real item 
   assert.equal(groups.length, 2);
   assert.equal(groups[0]!.multi, true);
   assert.equal(groups[0]!.items.length, 2);
+});
+
+test('browser archive selection enforces a conservative aggregate client limit', () => {
+  const large = {
+    ...sampleItem,
+    id: 'img-large',
+    filename: 'img-large.png',
+    bytes: IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES + 1,
+  };
+  assert.deepEqual(visibleImageStudioArchiveSelection([sampleItem, large], ['img-large']), {
+    ids: ['img-large'],
+    bytes: IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES + 1,
+    exceedsBrowserLimit: true,
+  });
+  assert.deepEqual(
+    visibleImageStudioArchiveSelection([sampleItem, large], ['img-1', 'filtered-out']),
+    {
+      ids: ['img-1'],
+      bytes: sampleItem.bytes,
+      exceedsBrowserLimit: false,
+    },
+  );
 });
 
 test('archive download client streams progress and turns a stalled request into a 504', async () => {

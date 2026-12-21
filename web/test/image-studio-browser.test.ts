@@ -5,6 +5,7 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import type { ImageStudioItemPublic } from '../src/lib/api';
+import { IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES } from '../src/views/imageStudio/imageStudioArchivePolicy';
 
 const TINY_PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a5f645400000000049454e44ae426082',
@@ -109,6 +110,7 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
   let failFirstArchive = true;
   let archiveHold: HoldGate | null = null;
   let generateHold: HoldGate | null = null;
+  let listHold: HoldGate | null = null;
   const listQueries: Array<{ search: string | null; category: string | null }> = [];
   const archiveBodies: string[][] = [];
   const generateBodies: Array<Record<string, unknown>> = [];
@@ -170,6 +172,12 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       const search = url.searchParams.get('search');
       const category = url.searchParams.get('category');
       listQueries.push({ search, category });
+      const activeHold = listHold;
+      listHold = null;
+      if (activeHold) {
+        activeHold.entered();
+        await activeHold.releasePromise;
+      }
       if (failListOnce) {
         failListOnce = false;
         return route.fulfill({
@@ -313,6 +321,53 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
     ]);
     await page.locator('[data-image-studio-item="img-1"]').waitFor();
 
+    const search = page.getByLabel('Search generation history');
+    const downloadButton = page.locator('[data-image-studio-download-selected="true"]');
+    listHold = makeGate();
+    const heldList = listHold;
+    await search.fill('reading room');
+    await heldList.enteredPromise;
+    const oldFilterResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/image-studio/items' &&
+        new URL(response.url()).searchParams.get('search') === 'reading room',
+    );
+    await search.fill('oak');
+    await page.waitForTimeout(10);
+    assert.equal(await page.locator('[data-image-studio-item]').count(), 0);
+    assert.equal(await downloadButton.count(), 0);
+    heldList.release();
+    await oldFilterResponse;
+    await page.waitForTimeout(20);
+    assert.equal(await page.locator('[data-image-studio-item]').count(), 0);
+    await Promise.all([
+      listResponse((url) => !url.searchParams.has('search') && !url.searchParams.has('category')),
+      page.getByRole('button', { name: 'Clear search' }).click(),
+    ]);
+    await page.locator('[data-image-studio-item="img-1"]').waitFor();
+
+    const originalBytes = items[0]!.bytes;
+    items[0]!.bytes = IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES + 1;
+    await Promise.all([
+      listResponse((url) => !url.searchParams.has('search') && !url.searchParams.has('category')),
+      page.getByRole('button', { name: 'Refresh' }).click(),
+    ]);
+    await page.locator('[data-image-studio-item="img-1"]').waitFor();
+    await page.locator('[data-image-studio-item="img-1"] input[type="checkbox"]').check();
+    assert.equal(await downloadButton.isEnabled(), true);
+    await downloadButton.click();
+    const clientLimitError = page.locator('[data-image-studio-archive-state="error"]');
+    await clientLimitError.waitFor();
+    assert.match(await clientLimitError.innerText(), /browser download limit of 64 MiB/);
+    assert.equal(archiveBodies.length, 0);
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+    items[0]!.bytes = originalBytes;
+    await Promise.all([
+      listResponse((url) => !url.searchParams.has('search') && !url.searchParams.has('category')),
+      page.getByRole('button', { name: 'Refresh' }).click(),
+    ]);
+    await page.locator('[data-image-studio-item="img-1"]').waitFor();
+
     const templateCards = page.locator('[data-image-studio-template]');
     assert.equal(await templateCards.count(), 5);
     for (let index = 0; index < 5; index += 1) {
@@ -320,7 +375,6 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       assert.equal(await templateCards.nth(index).getAttribute('tabindex'), null);
     }
 
-    const downloadButton = page.locator('[data-image-studio-download-selected="true"]');
     assert.equal(await downloadButton.isDisabled(), true);
     const reasonId = await downloadButton.getAttribute('aria-describedby');
     assert.equal(reasonId, 'image-studio-download-reason');
@@ -372,7 +426,6 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
     );
     assert.equal(await downloadButton.isDisabled(), true);
 
-    const search = page.getByLabel('Search generation history');
     await Promise.all([
       listResponse(
         (url) =>
@@ -515,6 +568,13 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
           '[data-image-studio-item][data-image-studio-category="product"]',
         ).length === 5,
     );
+    assert.equal(
+      await page
+        .locator('[data-image-studio-item][data-image-studio-selected="true"]')
+        .count(),
+      4,
+    );
+    assert.equal(await downloadButton.isEnabled(), true);
 
     await page.getByLabel('Count (n)').selectOption('1');
     generateHold = makeGate();

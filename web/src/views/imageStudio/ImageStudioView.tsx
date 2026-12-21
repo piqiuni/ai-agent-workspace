@@ -31,6 +31,10 @@ import {
   templateForId,
   type ImageStudioTemplate,
 } from './imageStudioTemplates';
+import {
+  IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES,
+  visibleImageStudioArchiveSelection,
+} from './imageStudioArchivePolicy';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/76-image-studio.css')
@@ -109,6 +113,21 @@ export function ImageStudioView() {
   const currentFilters = useRef({ search, categoryFilter });
   currentFilters.current = { search, categoryFilter };
 
+  const changeFilters = (next: Partial<{ search: string; categoryFilter: string }>) => {
+    const filters = { ...currentFilters.current, ...next };
+    currentFilters.current = filters;
+    loadSequence.current += 1;
+    setLoading(true);
+    setLoadError('');
+    setItems([]);
+    setTotal(0);
+    setSearchTotal(0);
+    setCategories([]);
+    setSelectedIds([]);
+    setSearch(filters.search);
+    setCategoryFilter(filters.categoryFilter);
+  };
+
   const loadSettings = useCallback(async () => {
     setSettingsError('');
     try {
@@ -128,6 +147,7 @@ export function ImageStudioView() {
       query = search,
       category = categoryFilter,
       append = false,
+      selectAfterLoad: readonly string[] = [],
     ) => {
       const sequence = ++loadSequence.current;
       setLoading(true);
@@ -151,6 +171,10 @@ export function ImageStudioView() {
         setTotal(res.total);
         setSearchTotal(res.searchTotal);
         setCategories(res.categories ?? []);
+        if (!append && selectAfterLoad.length > 0) {
+          const wanted = new Set(selectAfterLoad);
+          setSelectedIds(res.items.filter((item) => wanted.has(item.id)).map((item) => item.id));
+        }
       } catch (cause) {
         if (sequence !== loadSequence.current) return;
         setLoadError(errorText(cause, t('imageStudio.gallery.errorLoad')));
@@ -186,13 +210,13 @@ export function ImageStudioView() {
   const handleSelectTemplate = (template: ImageStudioTemplate) => {
     setDraft((prev) => applyTemplateToDraft(prev, template, t));
     setSelectedTemplateId(template.id);
-    setCategoryFilter(template.category);
+    changeFilters({ categoryFilter: template.category });
     setGenerateError('');
     setNotice(t('imageStudio.templates.applied', { title: t(template.titleKey) }));
   };
 
   const handleCategoryChange = (category: string) => {
-    setCategoryFilter(category);
+    changeFilters({ categoryFilter: category });
     setSelectedTemplateId((current) => {
       if (!current) return null;
       const applied = templateForId(current);
@@ -202,12 +226,11 @@ export function ImageStudioView() {
 
   const handleClearTemplate = () => {
     setSelectedTemplateId(null);
-    setCategoryFilter('');
+    changeFilters({ categoryFilter: '' });
   };
 
   const handleClearFilters = () => {
-    setSearch('');
-    setCategoryFilter('');
+    changeFilters({ search: '', categoryFilter: '' });
     setSelectedTemplateId(null);
   };
 
@@ -224,8 +247,8 @@ export function ImageStudioView() {
     setGenerating(true);
     try {
       const res = await api.generateImages(built.payload);
+      const generatedIds = res.items.length > 1 ? res.items.map((item) => item.id) : [];
       if (res.items.length > 1) {
-        setSelectedIds(res.items.map((item) => item.id));
         const batch = res.items[0]?.batchId;
         if (batch && batch === res.items[1]?.batchId) {
           setNotice(t('imageStudio.gallery.generatedBatch', { count: String(res.items.length) }));
@@ -234,7 +257,13 @@ export function ImageStudioView() {
         setNotice(t('imageStudio.gallery.generated', { count: String(res.items.length) }));
       }
       const latest = currentFilters.current;
-      await loadItemsRef.current(0, latest.search, latest.categoryFilter, false);
+      await loadItemsRef.current(
+        0,
+        latest.search,
+        latest.categoryFilter,
+        false,
+        generatedIds,
+      );
     } catch (cause) {
       setGenerateError(errorText(cause, t('imageStudio.error.generate')));
     } finally {
@@ -313,14 +342,25 @@ export function ImageStudioView() {
 
   const handleDownloadSelected = async () => {
     if (archive.status === 'preparing' || archive.status === 'downloading') return;
-    const selected = new Set(selectedIds);
-    const ids = items.filter((item) => selected.has(item.id)).map((item) => item.id);
+    const selection = visibleImageStudioArchiveSelection(items, selectedIds);
+    const ids = selection.ids;
     if (ids.length === 0) {
       setArchive({
         status: 'error',
         loadedBytes: 0,
         totalBytes: 0,
         message: t('imageStudio.archive.errorEmpty'),
+      });
+      return;
+    }
+    if (selection.exceedsBrowserLimit) {
+      setArchive({
+        status: 'error',
+        loadedBytes: 0,
+        totalBytes: 0,
+        message: t('imageStudio.archive.errorClientTooLarge', {
+          limit: `${IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES / (1024 * 1024)} MiB`,
+        }),
       });
       return;
     }
@@ -463,7 +503,7 @@ export function ImageStudioView() {
           selectedIds={selectedIds}
           selectedTemplateId={selectedTemplateId}
           archive={archive}
-          onSearchChange={setSearch}
+          onSearchChange={(value) => changeFilters({ search: value })}
           onCategoryChange={handleCategoryChange}
           onSelectTemplate={handleSelectTemplate}
           onRefresh={() => void loadItems(0, search, categoryFilter, false)}

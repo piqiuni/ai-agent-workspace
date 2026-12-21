@@ -2090,6 +2090,9 @@ requested ID order, prefix entries `01-`, `02-`, and so on, and reject duplicate
 or empty IDs. Limits are 24 images and 200 MiB per archive. The response is
 streamed from pinned file handles in bounded chunks with native CRC32
 calculation, so preparation never loads the selected images into one Buffer.
+The browser UI applies a lower 64 MiB selected-payload limit because browser
+download handoff retains an in-memory response Blob; direct non-browser API
+clients retain the 200 MiB server limit.
 
 Archive failures are explicit: `400 archive_empty`, `archive_too_many`, or
 `archive_invalid_ids`; `404 archive_files_missing` includes `requestedCount`,
