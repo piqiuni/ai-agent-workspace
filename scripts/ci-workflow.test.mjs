@@ -131,6 +131,7 @@ test("CI triggers main gates and every current M13 stack target without duplicat
 
 test("CI retains the main quality gates and prevents redundant or credential-bearing runs", () => {
   const raw = readWorkflow(ciWorkflowPath);
+  const mobileRaw = readWorkflow(path.join(workflowDir, "mobile-ci.yml"));
   const releaseRaw = readWorkflow(releaseWorkflowPath);
 
   for (const pattern of [
@@ -175,6 +176,22 @@ test("CI retains the main quality gates and prevents redundant or credential-bea
   assert.equal(renderCancel(pullRequest), true);
   assert.match(renderGroup(pullRequest), /pull_request.*437$/);
 
+  assert.equal(/\bpull_request_target\s*:/.test(mobileRaw), false);
+  assert.match(mobileRaw, /^permissions:\s*\n  contents: read\s*$/m);
+  assert.equal((mobileRaw.match(/persist-credentials: false/g) ?? []).length, 1);
+  assert.equal(/\bwrite-all\b|:\s*write\b/.test(mobileRaw), false);
+  assert.equal(/\bsecrets\s*:\s*inherit\b|\$\{\{\s*secrets\./.test(mobileRaw), false);
+  const mobileConcurrency = concurrencyContract(mobileRaw);
+  const renderMobileGroup = (context) =>
+    renderTemplate(mobileConcurrency.group, { workflow: "mobile-ci", ...context });
+  const renderMobileCancel = (context) =>
+    renderTemplate(mobileConcurrency.cancel, { workflow: "mobile-ci", ...context }) === "true";
+  assert.notEqual(renderMobileGroup(pushMain), renderMobileGroup(dispatchMain));
+  assert.equal(renderMobileCancel(pushMain), false);
+  assert.equal(renderMobileCancel(dispatchMain), false);
+  assert.equal(renderMobileCancel(pullRequest), true);
+  assert.match(renderMobileGroup(pullRequest), /pull_request.*437$/);
+
   assertNoPullRequestTriggers("release.yml", releaseRaw);
   const workflowsWithPullRequest = fs
     .readdirSync(workflowDir)
@@ -185,7 +202,7 @@ test("CI retains the main quality gates and prevents redundant or credential-bea
         ["pull_request", "pull_request_target"].includes(name),
       );
     });
-  assert.deepEqual(workflowsWithPullRequest, ["ci.yml"]);
+  assert.deepEqual(workflowsWithPullRequest.sort(), ["ci.yml", "mobile-ci.yml"]);
 });
 
 test("pull-request trigger guard rejects both untrusted trigger forms", () => {
