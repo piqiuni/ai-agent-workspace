@@ -24,6 +24,19 @@ Ready, Loading, Offline, Empty, and Error fixtures can be selected under More.
 Offline keeps a cached read-only view and disables writes. Error is never
 presented as an authoritative empty result.
 
+## Route Manager Contract
+
+`src/transport/routes/routeManager.ts` admits one lifecycle transition at a
+time. Overlapping connect, switch, or transport-recovery calls return
+`transition_in_progress`; only one data session may hold an unconfirmed close
+handle. A candidate is committed only while its transition token is current.
+
+An active route switch invalidates capability-dependent UI immediately.
+`capabilityDigest`, `capabilitiesReady`, and `capabilityRevision` are published
+in manager state after the session and resync snapshots agree on the digest.
+Writes marked in-flight or `outcome_unknown` continue to block automatic route
+migration and never trigger replay.
+
 ## Stack
 
 Versions were checked against the official Expo SDK 58 template packages before
