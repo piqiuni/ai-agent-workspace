@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A desktop-first workspace for multiple coding agents and development hosts",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.2"
   },
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",

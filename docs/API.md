@@ -2079,7 +2079,7 @@ entries never contain directory traversal names.
 
 | Endpoint | Request | Result |
 | --- | --- | --- |
-| `GET /api/image-studio/items` | optional `limit`, `offset`, `search`, `category` | filtered items, total, and `categories: [{ category, count }]` summaries across the current search |
+| `GET /api/image-studio/items` | optional `limit`, `offset`, `search`, `category` | category-filtered items and `total`, independent `searchTotal` before category filtering, and `categories: [{ category, count }]` summaries across the current search |
 | `POST /api/image-studio/items/archive` | `{ "ids": string[] }` | ordered `application/zip` download with `Content-Disposition`, `Content-Length`, and `X-Content-Type-Options: nosniff` |
 
 Each generated item persists an optional `category` plus real decoded image
@@ -2087,7 +2087,12 @@ Each generated item persists an optional `category` plus real decoded image
 image header when available and return `null` when the format cannot be decoded;
 the UI never substitutes example dimensions. Archive requests preserve the
 requested ID order, prefix entries `01-`, `02-`, and so on, and reject duplicate
-or empty IDs. Limits are 24 images and 200 MiB per archive.
+or empty IDs. Limits are 24 images and 200 MiB per archive. The response is
+streamed from pinned file handles in bounded chunks with native CRC32
+calculation, so preparation never loads the selected images into one Buffer.
+The browser UI applies a lower 64 MiB selected-payload limit because browser
+download handoff retains an in-memory response Blob; direct non-browser API
+clients retain the 200 MiB server limit.
 
 Archive failures are explicit: `400 archive_empty`, `archive_too_many`, or
 `archive_invalid_ids`; `404 archive_files_missing` includes `requestedCount`,

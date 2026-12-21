@@ -164,5 +164,6 @@ export const imageStudio = {
   'imageStudio.archive.errorEmpty': '没有可打包的图片；请先选择结果。',
   'imageStudio.archive.errorPartial': '有 {missing} / {total} 张图片文件缺失或不可读，未生成不完整的 ZIP。',
   'imageStudio.archive.errorTooLarge': '所选图片总大小超过 200 MiB，请减少选择数量。',
+  'imageStudio.archive.errorClientTooLarge': '所选图片总大小超过浏览器 {limit} 的打包下载上限，请减少选择数量。',
   'imageStudio.error.generate': '生成图片失败。',
 } as const;

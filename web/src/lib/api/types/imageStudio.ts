@@ -120,6 +120,7 @@ export interface ImageStudioItemPublic {
 export interface ImageStudioListResponse {
   items: ImageStudioItemPublic[];
   total: number;
+  searchTotal: number;
   limit: number;
   offset: number;
   categories: ImageStudioCategorySummary[];

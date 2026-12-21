@@ -29,6 +29,10 @@ const {
   groupStudioItemsByBatch,
   imageResolutionLabel,
 } = await import('../src/views/imageStudio/imageStudioTemplates');
+const {
+  IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES,
+  visibleImageStudioArchiveSelection,
+} = await import('../src/views/imageStudio/imageStudioArchivePolicy');
 
 const sampleItem: ImageStudioItemPublic = {
   id: 'img-1',
@@ -193,6 +197,28 @@ test('built-in templates are general, clickable data, and helpers use real item 
   assert.equal(groups[0]!.items.length, 2);
 });
 
+test('browser archive selection enforces a conservative aggregate client limit', () => {
+  const large = {
+    ...sampleItem,
+    id: 'img-large',
+    filename: 'img-large.png',
+    bytes: IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES + 1,
+  };
+  assert.deepEqual(visibleImageStudioArchiveSelection([sampleItem, large], ['img-large']), {
+    ids: ['img-large'],
+    bytes: IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES + 1,
+    exceedsBrowserLimit: true,
+  });
+  assert.deepEqual(
+    visibleImageStudioArchiveSelection([sampleItem, large], ['img-1', 'filtered-out']),
+    {
+      ids: ['img-1'],
+      bytes: sampleItem.bytes,
+      exceedsBrowserLimit: false,
+    },
+  );
+});
+
 test('archive download client streams progress and turns a stalled request into a 504', async () => {
   let mode: 'success' | 'timeout' = 'success';
   const seenBodies: string[] = [];
@@ -272,6 +298,7 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
     createElement(ImageStudioGallery, {
       items: [],
       total: 0,
+      searchTotal: 0,
       loading: false,
       loadError: '',
       search: '',
@@ -293,6 +320,7 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
     createElement(ImageStudioGallery, {
       items: [sampleItem],
       total: 1,
+      searchTotal: 1,
       loading: false,
       loadError: '',
       search: '',
@@ -315,6 +343,7 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
     createElement(ImageStudioGallery, {
       items: [],
       total: 0,
+      searchTotal: 0,
       loading: false,
       loadError: 'Network down',
       search: '',

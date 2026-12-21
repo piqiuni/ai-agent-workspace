@@ -164,5 +164,6 @@ export const imageStudio = {
   'imageStudio.archive.errorEmpty': 'There are no images to package; select results first.',
   'imageStudio.archive.errorPartial': '{missing} of {total} image files are missing or unreadable, so no incomplete ZIP was created.',
   'imageStudio.archive.errorTooLarge': 'The selected images exceed the 200 MiB ZIP limit. Select fewer images.',
+  'imageStudio.archive.errorClientTooLarge': 'The selected images exceed the browser download limit of {limit}. Select fewer images.',
   'imageStudio.error.generate': 'Image generation failed.',
 } as const;
