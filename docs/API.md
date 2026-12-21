@@ -1594,7 +1594,10 @@ requests over stdin and returns bounded JSON over stdout. Startup is
 asynchronously prewarmed and the warm request path does not run the compiler.
 Shutdown advances a lifecycle fence, rejects queued/current work, and
 terminates every starting or active helper; upstream response-close abort
-signals remove queued work promptly and cancel the active read.
+signals are installed at image-route entry, detect already-closed responses,
+remove queued work promptly and cancel active or startup reads. At most 32
+reads may wait behind the active request; overflow returns a structured `busy`
+result with the observed queue count without launching more work.
 The helper opens the root with
 `CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
 `NtCreateFile.RootDirectory`. Legacy runtime-compiled cache directories are

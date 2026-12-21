@@ -71,6 +71,7 @@ const { agyRouter } = await import("../src/routes/agy.js");
 const { runRemoteAsync } = await import("../src/rpc/host-remote-exec.js");
 const {
   closeWindowsPinnedImageReaderHost,
+  MAX_WINDOWS_PINNED_IMAGE_QUEUE,
   prewarmWindowsPinnedImageReader,
   runWindowsPinnedImageReader,
   WindowsPinnedImageReaderUnavailableError,
@@ -285,6 +286,16 @@ test("HTTP response close creates an upstream abort without aborting finished re
   finished.emit("finish");
   finished.emit("close");
   assert.equal(finishedSignal.aborted, false);
+
+  const alreadyDestroyed = Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    destroyed: true,
+    closed: true,
+  });
+  const destroyedSignal = requestAbortSignal(
+    alreadyDestroyed as unknown as import("express").Response,
+  );
+  assert.equal(destroyedSignal.aborted, true);
 });
 
 test("Claude local resume sends verified image blocks through stream-json and records media", async () => {
@@ -840,6 +851,50 @@ test(
 );
 
 test(
+  "AbortSignal during Windows helper startup rejects promptly and terminates the starting host",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await closeWindowsPinnedImageReaderHost();
+    const root = path.join(tempRoot, "native-startup-abort-root");
+    const target = path.join(root, "pixel.png");
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(target, pngBytes);
+    let compiles = 0;
+    let compileStarted!: () => void;
+    const compiling = new Promise<void>((resolve) => {
+      compileStarted = resolve;
+    });
+    const controller = new AbortController();
+    const pending = runWindowsPinnedImageReader(root, target, 1024, {
+      signal: controller.signal,
+      onCompile: () => {
+        compiles += 1;
+        compileStarted();
+      },
+    });
+    await compiling;
+    const abortedAt = Date.now();
+    controller.abort();
+    const aborted = await pending;
+    assert.ok(Date.now() - abortedAt < 1_000);
+    assert.equal(aborted.ok, false);
+    assert.equal(aborted.timedOut, true);
+    assert.equal(compiles, 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(compiles, 1);
+
+    const restarted = await runWindowsPinnedImageReader(root, target, 1024, {
+      onCompile: () => {
+        compiles += 1;
+      },
+    });
+    assert.equal(restarted.ok, true);
+    assert.equal(compiles, 2);
+    fs.rmSync(root, { recursive: true, force: true });
+  },
+);
+
+test(
   "queued Windows image work observes upstream AbortSignal immediately",
   { skip: process.platform !== "win32" },
   async () => {
@@ -933,6 +988,65 @@ test(
         .byteLength,
       MAX_CLAUDE_IMAGE_BYTES,
     );
+    fs.rmSync(root, { recursive: true, force: true });
+  },
+);
+
+test(
+  "Windows reader queue rejects overflow with an accurate busy count",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = path.join(tempRoot, "native-queue-limit-root");
+    const largeTarget = path.join(root, "large.png");
+    const smallTarget = path.join(root, "small.png");
+    const largeBytes = Buffer.alloc(MAX_CLAUDE_IMAGE_BYTES);
+    pngBytes.copy(largeBytes);
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(largeTarget, largeBytes);
+    fs.writeFileSync(smallTarget, pngBytes);
+    await prewarmWindowsPinnedImageReader();
+
+    const first = runWindowsPinnedImageReader(
+      root,
+      largeTarget,
+      MAX_CLAUDE_IMAGE_BYTES,
+    );
+    const queued = Array.from(
+      { length: MAX_WINDOWS_PINNED_IMAGE_QUEUE },
+      () => runWindowsPinnedImageReader(root, smallTarget, 1024),
+    );
+    const overflow = runWindowsPinnedImageReader(root, smallTarget, 1024).catch(
+      (error: unknown) => error,
+    );
+    const overflowError = await overflow;
+    assert.ok(
+      overflowError instanceof WindowsPinnedImageReaderUnavailableError,
+    );
+    assert.equal(overflowError.code, "busy");
+    assert.equal(overflowError.queueLength, MAX_WINDOWS_PINNED_IMAGE_QUEUE);
+    const mappedOverflow = await prepareImagePayloads(
+      host,
+      [
+        {
+          ...imageAttachment(smallTarget, "busy-token"),
+          readScope: {
+            root,
+            semantics: {
+              platform: "win32" as const,
+              caseSensitivity: "insensitive" as const,
+              homePath: null,
+            },
+          },
+        },
+      ],
+      "claude",
+    ).catch((error: unknown) => error);
+    assert.ok(mappedOverflow instanceof ImageAttachmentError);
+    assert.equal(mappedOverflow.status, 503);
+    assert.equal(mappedOverflow.code, "image_reader_busy");
+
+    const completed = await Promise.all([first, ...queued]);
+    assert.equal(completed.every((result) => result.ok), true);
     fs.rmSync(root, { recursive: true, force: true });
   },
 );

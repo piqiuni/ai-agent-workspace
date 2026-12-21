@@ -587,6 +587,7 @@ agyRouter.post(
   async (req: Request, res: Response) => {
     const context = contextOf(req, res);
     if (!context?.host) return;
+    const signal = requestAbortSignal(res);
     if ((req.body ?? {}).context !== undefined) {
       res.status(409).json({
         error: "citation context is not supported for AGY",
@@ -608,7 +609,6 @@ agyRouter.post(
       return;
     }
     const text = String(body.text ?? "");
-    const signal = requestAbortSignal(res);
     try {
       const cid = String(req.params.cid);
       const acp = acpSessionFor(context.userId, context.host.id, cid);

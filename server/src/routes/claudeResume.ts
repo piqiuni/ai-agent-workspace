@@ -119,6 +119,7 @@ claudeResumeRouter.post(
     const ctx = resolveLocalClaudeHost(req, res);
     if (!ctx) return;
     if (!ensureTurnResumeEnabled(ctx.userId, res)) return;
+    const signal = requestAbortSignal(res);
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const resolvedAttachments = await resolveSessionAttachments(body, ctx.userId, ctx.host, {
@@ -132,7 +133,6 @@ claudeResumeRouter.post(
       return;
     }
     const text = String(body.text ?? body.prompt ?? "");
-    const signal = requestAbortSignal(res);
     const rawPermissionMode =
       typeof body.permissionMode === "string"
         ? body.permissionMode

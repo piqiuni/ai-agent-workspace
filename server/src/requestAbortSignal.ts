@@ -10,5 +10,8 @@ export function requestAbortSignal(res: Response): AbortSignal {
   };
   res.once("close", onClose);
   res.once("finish", onFinish);
+  if (!res.writableEnded && (res.destroyed || res.closed)) {
+    controller.abort();
+  }
   return controller.signal;
 }

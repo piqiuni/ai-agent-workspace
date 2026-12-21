@@ -4,31 +4,25 @@ import path from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import zlib from "node:zlib";
 import { env } from "./env.js";
+import {
+  MAX_WINDOWS_PINNED_IMAGE_QUEUE,
+  WindowsPinnedImageReaderCancelledError,
+  WindowsPinnedImageReaderUnavailableError,
+  type HostRuntime,
+  type PendingRequest,
+  type QueuedWork,
+  type WindowsPinnedImageReaderOptions,
+  type WindowsPinnedImageReaderResult,
+} from "./windowsPinnedImageReaderTypes.js";
 
-export class WindowsPinnedImageReaderUnavailableError extends Error {
-  constructor() {
-    super("Windows pinned image reader is unavailable");
-    this.name = "WindowsPinnedImageReaderUnavailableError";
-  }
-}
-
-export interface WindowsPinnedImageReaderOptions {
-  dataDir?: string;
-  /** Test-only observation hook; never serialized or logged. */
-  onCompile?: () => void;
-  startupTimeoutMs?: number;
-  requestTimeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-export interface WindowsPinnedImageReaderResult {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-  code: number | null;
-  timedOut: boolean;
-  stdoutOverflow?: boolean;
-}
+export {
+  MAX_WINDOWS_PINNED_IMAGE_QUEUE,
+  WindowsPinnedImageReaderUnavailableError,
+} from "./windowsPinnedImageReaderTypes.js";
+export type {
+  WindowsPinnedImageReaderOptions,
+  WindowsPinnedImageReaderResult,
+} from "./windowsPinnedImageReaderTypes.js";
 
 const WINDOWS_PINNED_IMAGE_READER_SOURCE = (() => {
   const trustedSha256 =
@@ -111,48 +105,6 @@ function encodedHostCommand(): string {
 
 const ENCODED_HOST_COMMAND = encodedHostCommand();
 
-interface PendingRequest {
-  id: number;
-  maxBytes: number;
-  resolve: (result: WindowsPinnedImageReaderResult) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-  signal?: AbortSignal;
-  onAbort?: () => void;
-}
-
-interface HostRuntime {
-  child: ChildProcessWithoutNullStreams;
-  executable: string;
-  generation: number;
-  dead: boolean;
-  ready: boolean;
-  lineChunks: Buffer[];
-  lineBytes: number;
-  stderrBytes: number;
-  startupTimer?: ReturnType<typeof setTimeout>;
-  readyResolve?: (runtime: HostRuntime) => void;
-  readyReject?: (error: Error) => void;
-  pending?: PendingRequest;
-}
-
-interface QueuedWork {
-  generation: number;
-  signal?: AbortSignal;
-  state: "queued" | "running" | "settled";
-  task: () => Promise<unknown>;
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-  detachAbort: () => void;
-}
-
-class WindowsPinnedImageReaderCancelledError extends Error {
-  constructor() {
-    super("Windows pinned image read cancelled");
-    this.name = "AbortError";
-  }
-}
-
 let activeHost: HostRuntime | null = null;
 let startingHost: Promise<HostRuntime> | null = null;
 let startingHostGeneration = 0;
@@ -167,6 +119,13 @@ let exitHookInstalled = false;
 
 function unavailable(): WindowsPinnedImageReaderUnavailableError {
   return new WindowsPinnedImageReaderUnavailableError();
+}
+
+function busy(): WindowsPinnedImageReaderUnavailableError {
+  return new WindowsPinnedImageReaderUnavailableError(
+    "busy",
+    workQueue.length,
+  );
 }
 
 function cancelledError(): WindowsPinnedImageReaderCancelledError {
@@ -548,6 +507,9 @@ function enqueueFenced<T>(
 ): Promise<T> {
   if (closing) return Promise.reject(unavailable());
   if (signal?.aborted) return Promise.reject(cancelledError());
+  if (workQueue.length >= MAX_WINDOWS_PINNED_IMAGE_QUEUE) {
+    return Promise.reject(busy());
+  }
   const generation = lifecycleGeneration;
   return new Promise<T>((resolve, reject) => {
     const entry: QueuedWork = {
@@ -566,6 +528,9 @@ function enqueueFenced<T>(
           const index = workQueue.indexOf(entry);
           if (index >= 0) workQueue.splice(index, 1);
           settleWork(entry, cancelledError());
+        } else if (entry.state === "running") {
+          settleWork(entry, cancelledError());
+          invalidateHostGeneration(entry.generation);
         }
       };
       signal.addEventListener("abort", onAbort, { once: true });
@@ -746,6 +711,30 @@ async function terminateHostRuntime(runtime: HostRuntime): Promise<void> {
       finish();
     }
   });
+}
+
+function invalidateHostGeneration(generation: number): void {
+  const hosts = [...liveHosts].filter(
+    (runtime) => runtime.generation === generation,
+  );
+  if (activeHost?.generation === generation) activeHost = null;
+  if (startingHost && startingHostGeneration === generation) {
+    startingHost = null;
+  }
+  for (const runtime of hosts) {
+    runtime.dead = true;
+    if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
+    const readyReject = runtime.readyReject;
+    runtime.readyReject = undefined;
+    runtime.readyResolve = undefined;
+    readyReject?.(unavailable());
+    const pending = runtime.pending;
+    clearPending(runtime);
+    pending?.reject(unavailable());
+  }
+  if (hosts.length > 0) {
+    void Promise.all(hosts.map(terminateHostRuntime));
+  }
 }
 
 export async function closeWindowsPinnedImageReaderHost(): Promise<void> {

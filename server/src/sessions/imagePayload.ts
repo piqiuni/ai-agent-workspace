@@ -463,6 +463,13 @@ async function readRemoteImageBytes(
       );
     } catch (error) {
       if (error instanceof WindowsPinnedImageReaderUnavailableError) {
+        if (error.code === "busy") {
+          throw new ImageAttachmentError(
+            "image reader is busy; retry after active images finish",
+            503,
+            "image_reader_busy",
+          );
+        }
         throw new ImageAttachmentError(
           "verified root-relative image reads are unavailable on this Host",
           409,

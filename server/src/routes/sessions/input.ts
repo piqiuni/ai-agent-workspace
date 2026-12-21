@@ -263,6 +263,7 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   const context = hostOr404(req, res);
   if (!context?.host) return;
   const host = context.host;
+  const signal = requestAbortSignal(res);
   const threadId = String(req.params.sid);
   const runtimeDefaults = sessionRuntimeDefaults(context.userId, host.id, threadId);
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -307,7 +308,7 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
           effort: body.effort ?? runtimeDefaults?.effort ?? undefined,
         },
         images: resolved.images,
-        signal: requestAbortSignal(res),
+        signal,
       });
       res.json(payload);
     } catch (error) {
@@ -329,7 +330,7 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
         preparedImages = await agyAcpImages(
           host,
           resolved.images,
-          requestAbortSignal(res),
+          signal,
         );
       } catch (error) {
         if (error instanceof ImageAttachmentError) {
