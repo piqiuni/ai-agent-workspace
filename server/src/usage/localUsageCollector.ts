@@ -58,6 +58,7 @@ function runWorker(
         void worker.terminate().catch(() => undefined);
         finish(() => resolve(message.result!));
       } else {
+        void worker.terminate().catch(() => undefined);
         finish(() => reject(new Error(message.error || "local usage scan failed")));
       }
     });
