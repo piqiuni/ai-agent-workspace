@@ -148,12 +148,14 @@ export class PairingCoordinator {
   readonly #store: ConnectionMetadataStore;
   readonly #now: () => number;
   readonly #platform: MobilePlatform;
+  readonly #gatewayHttpPort: number;
   readonly #requestedGrants?: readonly MobileGrant[];
 
   constructor(input: {
     readonly security: NativeSecurityAdapter;
     readonly store: ConnectionMetadataStore;
     readonly platform: MobilePlatform;
+    readonly gatewayHttpPort?: number;
     readonly now?: () => number;
     readonly requestedGrants?: readonly MobileGrant[];
   }) {
@@ -161,6 +163,15 @@ export class PairingCoordinator {
     this.#store = input.store;
     this.#platform = input.platform;
     this.#now = input.now ?? Date.now;
+    const gatewayHttpPort = input.gatewayHttpPort ?? 8060;
+    if (
+      !Number.isSafeInteger(gatewayHttpPort) ||
+      gatewayHttpPort < 1 ||
+      gatewayHttpPort > 65_535
+    ) {
+      throw new PairingFlowError('pairing_request_rejected');
+    }
+    this.#gatewayHttpPort = gatewayHttpPort;
     if (input.requestedGrants && !validGrants(input.requestedGrants)) {
       throw new PairingFlowError('pairing_request_rejected');
     }
@@ -169,7 +180,9 @@ export class PairingCoordinator {
 
   async start(rawPayload: string): Promise<PairingSession> {
     const now = this.#now();
-    const parsed = parsePairingPayload(rawPayload, now);
+    const parsed = parsePairingPayload(rawPayload, now, {
+      gatewayHttpPort: this.#gatewayHttpPort,
+    });
     if (!parsed.ok) throw new PairingFlowError(parsed.error);
     const bootstrap = parsed.value;
     if (!selectRelayRoute(bootstrap.routes)) {

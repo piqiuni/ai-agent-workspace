@@ -1,6 +1,7 @@
 import net from "node:net";
 
 import { sshDirectPolicyError } from "./errors.js";
+import { sshDirectRestrictionEvidenceDigest } from "./evidence.js";
 import {
   isSupportedSshHostKeyAlgorithm,
   normalizeSshHostKeyFingerprint,
@@ -13,11 +14,14 @@ import {
   SSH_DIRECT_MIN_LOOPBACK_PORT,
   SSH_DIRECT_POLICY_VERSION,
   SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
+  SSH_DIRECT_RESTRICTION_BINDING_VERSION,
   SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION,
   SSH_DIRECT_ROUTE_VERSION,
   type SshDirectPolicy,
   type SshDirectPolicyEvidence,
   type SshDirectPolicyInput,
+  type SshDirectRestrictionBinding,
+  type SshDirectRestrictionChecks,
   type SshDirectRestrictionEvidence,
   type SshFixedForwardTarget,
 } from "./types.js";
@@ -160,7 +164,7 @@ function parseWindowsOpenSshVersion(value: unknown): string | null {
   return major > 9 || (major === 9 && minor >= 5) ? value : null;
 }
 
-function validateRestrictionChecks(value: unknown): void {
+function validateRestrictionChecks(value: unknown): SshDirectRestrictionChecks {
   if (!isRecord(value)) {
     throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
   }
@@ -176,11 +180,13 @@ function validateRestrictionChecks(value: unknown): void {
       throw sshDirectPolicyError("ssh_restriction_checks_incomplete");
     }
   }
+  return value as unknown as SshDirectRestrictionChecks;
 }
 
 function validateRestrictionEvidence(
   input: unknown,
   now: number,
+  expectedBinding: SshDirectRestrictionBinding,
 ): SshDirectPolicyEvidence {
   if (
     !isRecord(input) ||
@@ -189,6 +195,7 @@ function validateRestrictionEvidence(
       "status",
       "opensshVersion",
       "accountKind",
+      "binding",
       "checks",
       "evidenceDigest",
       "verifiedAt",
@@ -207,7 +214,25 @@ function validateRestrictionEvidence(
   if (!opensshVersion || evidence.accountKind !== "dedicated-non-admin") {
     throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
   }
-  validateRestrictionChecks(evidence.checks);
+  const checks = validateRestrictionChecks(evidence.checks);
+  const binding = evidence.binding;
+  if (
+    !isRecord(binding) ||
+    !exactKeys(binding, [
+      "version",
+      "sshEndpointHost",
+      "sshEndpointPort",
+      "sshUsername",
+      "mobileProtocolPort",
+    ]) ||
+    binding.version !== SSH_DIRECT_RESTRICTION_BINDING_VERSION ||
+    binding.sshEndpointHost !== expectedBinding.sshEndpointHost ||
+    binding.sshEndpointPort !== expectedBinding.sshEndpointPort ||
+    binding.sshUsername !== expectedBinding.sshUsername ||
+    binding.mobileProtocolPort !== expectedBinding.mobileProtocolPort
+  ) {
+    throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
+  }
   if (
     typeof evidence.evidenceDigest !== "string" ||
     !SHA256_HEX.test(evidence.evidenceDigest) ||
@@ -218,10 +243,25 @@ function validateRestrictionEvidence(
   ) {
     throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
   }
+  const verifiedEvidence = {
+    version: SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION,
+    status: "verified" as const,
+    opensshVersion,
+    accountKind: "dedicated-non-admin" as const,
+    binding: expectedBinding,
+    checks,
+    verifiedAt: evidence.verifiedAt,
+  };
+  if (
+    sshDirectRestrictionEvidenceDigest(verifiedEvidence) !== evidence.evidenceDigest
+  ) {
+    throw sshDirectPolicyError("ssh_restriction_evidence_invalid");
+  }
   return {
     version: SSH_DIRECT_RESTRICTION_EVIDENCE_VERSION,
     opensshVersion,
     accountKind: "dedicated-non-admin",
+    binding: Object.freeze({ ...expectedBinding }),
     evidenceDigest: evidence.evidenceDigest,
     verifiedAt: evidence.verifiedAt,
     restrictionsVerified: true,
@@ -292,7 +332,13 @@ export function createSshDirectPolicy(
   );
   const maxConnections = normalizeConnectionLimit(input.maxConnections);
   const now = Number.isFinite(options.now) ? Number(options.now) : Date.now();
-  const evidence = validateRestrictionEvidence(input.evidence, now);
+  const evidence = validateRestrictionEvidence(input.evidence, now, Object.freeze({
+    version: SSH_DIRECT_RESTRICTION_BINDING_VERSION,
+    sshEndpointHost: host,
+    sshEndpointPort: port,
+    sshUsername: username,
+    mobileProtocolPort,
+  }));
   return Object.freeze({
     version: SSH_DIRECT_POLICY_VERSION,
     descriptor: Object.freeze({

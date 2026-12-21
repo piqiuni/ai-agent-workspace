@@ -8,6 +8,7 @@ import {
   assertFixedSshForwardTarget,
   createSshDirectPolicy,
   normalizeSshHostKeyFingerprint,
+  sshDirectRestrictionEvidenceDigest,
   verifyPinnedSshHostKey,
   type SshDirectPolicyInput,
 } from "../src/mobile/ssh/index.js";
@@ -17,27 +18,41 @@ const FINGERPRINT_BYTES = Buffer.from(
   "utf8",
 );
 const FINGERPRINT = `SHA256:${FINGERPRINT_BYTES.toString("base64").replace(/=+$/, "")}`;
-const EVIDENCE_DIGEST = crypto
-  .createHash("sha256")
-  .update("isolated-windows-openssh-9.5-s1")
-  .digest("hex");
-
 function checks(value = true): Record<string, boolean> {
   return Object.fromEntries(
     SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS.map((name) => [name, value]),
   );
 }
 
+const EVIDENCE_BINDING = {
+  version: "ssh-direct-restriction-binding-v1",
+  sshEndpointHost: "win-gw.example.test",
+  sshEndpointPort: 22222,
+  sshUsername: "sovrel-mobile",
+  mobileProtocolPort: 18443,
+} as const;
+
 function evidence(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+  const base = {
     version: "windows-openssh-restrictions-v1",
     status: "verified",
     opensshVersion: "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2",
     accountKind: "dedicated-non-admin",
+    binding: EVIDENCE_BINDING,
     checks: checks(),
-    evidenceDigest: EVIDENCE_DIGEST,
     verifiedAt: 1_800_000_000_000,
     ...overrides,
+  };
+  const evidenceDigest =
+    base.status === "verified"
+      ? sshDirectRestrictionEvidenceDigest(
+          base as Parameters<typeof sshDirectRestrictionEvidenceDigest>[0],
+        )
+      : "0".repeat(64);
+  return {
+    ...base,
+    evidenceDigest:
+      typeof overrides.evidenceDigest === "string" ? overrides.evidenceDigest : evidenceDigest,
   };
 }
 
@@ -73,6 +88,7 @@ test("creates a ready policy only with complete verified restrictions and fixed 
   assert.equal(policy.descriptor.forward.destinationPort, 18443);
   assert.equal(policy.descriptor.forward.maxConnections, 2);
   assert.equal(policy.evidence.restrictionsVerified, true);
+  assert.deepEqual(policy.evidence.binding, EVIDENCE_BINDING);
   assert.equal(JSON.stringify(policy).includes("PRIVATE KEY"), false);
 });
 
@@ -168,6 +184,33 @@ test("unverified, incomplete or stale-evidence-like policies fail closed", () =>
         input({
           evidence: { ...evidence(), evidenceDigest: "not-a-digest" },
         }),
+      ),
+    (error) => code(error) === "ssh_restriction_evidence_invalid",
+  );
+});
+
+test("restriction evidence is bound to the exact SSH route and listener port", () => {
+  const cases = [
+    input({ route: { ...input().route, mobileProtocolPort: 20_000 } }),
+    input({ route: { ...input().route, host: "other-gw.example.test" } }),
+    input({ route: { ...input().route, port: 22_223 } }),
+    input({ route: { ...input().route, username: "sovrel-other" } }),
+  ];
+  for (const candidate of cases) {
+    assert.throws(
+      () => createSshDirectPolicy(candidate, { now: 1_800_000_001_000 }),
+      (error) => code(error) === "ssh_restriction_evidence_invalid",
+    );
+  }
+  assert.throws(
+    () =>
+      createSshDirectPolicy(
+        input({
+          evidence: evidence({
+            binding: { ...EVIDENCE_BINDING, mobileProtocolPort: 20_000 },
+          }),
+        }),
+        { now: 1_800_000_001_000 },
       ),
     (error) => code(error) === "ssh_restriction_evidence_invalid",
   );
@@ -307,9 +350,15 @@ test("rejects decoded loopback, link-local and mapped IPv6 gateway targets", () 
     "8.8.8.8",
   ]) {
     assert.equal(
-      createSshDirectPolicy(input({ route: { ...input().route, host } }), {
-        now: 1_800_000_001_000,
-      }).descriptor.host,
+      createSshDirectPolicy(
+        input({
+          route: { ...input().route, host },
+          evidence: evidence({
+            binding: { ...EVIDENCE_BINDING, sshEndpointHost: host },
+          }),
+        }),
+        { now: 1_800_000_001_000 },
+      ).descriptor.host,
       host,
     );
   }

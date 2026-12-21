@@ -49,6 +49,13 @@ function validPolicy(): SshDirectPolicy {
       version: 'windows-openssh-restrictions-v1',
       opensshVersion: 'OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2',
       accountKind: 'dedicated-non-admin',
+      binding: {
+        version: 'ssh-direct-restriction-binding-v1',
+        sshEndpointHost: 'win-gw.example.test',
+        sshEndpointPort: 22222,
+        sshUsername: 'sovrel-mobile',
+        mobileProtocolPort: 18443,
+      },
       evidenceDigest: EVIDENCE_DIGEST,
       verifiedAt: 1_800_000_000_000,
       restrictionsVerified: true,
@@ -124,6 +131,30 @@ test('requires a dynamic dedicated port and rejects the HTTP/UI port', () => {
   }
 });
 
+test('policy evidence must bind the exact SSH endpoint and mobile protocol port', () => {
+  const replayed = validPolicy() as unknown as {
+    descriptor: {
+      mobileProtocolPort: number;
+      forward: { destinationPort: number };
+    };
+  };
+  replayed.descriptor.mobileProtocolPort = 20_000;
+  replayed.descriptor.forward.destinationPort = 20_000;
+  assert.throws(
+    () => buildSshDirectNativeRequest(replayed as SshDirectPolicy, CREDENTIAL_HANDLE),
+    (error) => code(error) === 'ssh_policy_invalid',
+  );
+
+  const wrongBinding = validPolicy() as unknown as {
+    evidence: { binding: { sshEndpointHost: string } };
+  };
+  wrongBinding.evidence.binding.sshEndpointHost = 'other-gw.example.test';
+  assert.throws(
+    () => buildSshDirectNativeRequest(wrongBinding as SshDirectPolicy, CREDENTIAL_HANDLE),
+    (error) => code(error) === 'ssh_policy_invalid',
+  );
+});
+
 test('rejects decoded loopback, link-local and mapped IPv6 SSH hosts', () => {
   const denied = [
     '::',
@@ -152,8 +183,10 @@ test('rejects decoded loopback, link-local and mapped IPv6 SSH hosts', () => {
   for (const host of ['2001:4860:4860::8888', '::ffff:8.8.8.8', '8.8.8.8']) {
     const policy = validPolicy() as unknown as {
       descriptor: { host: string };
+      evidence: { binding: { sshEndpointHost: string } };
     };
     policy.descriptor.host = host;
+    policy.evidence.binding.sshEndpointHost = host;
     assert.equal(
       buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE).endpoint.host,
       host,

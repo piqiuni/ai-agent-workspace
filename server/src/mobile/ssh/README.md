@@ -10,9 +10,15 @@ SSH route.
   and revocation.
 - Host-key fingerprints are canonicalized to OpenSSH SHA-256 form and compared
   in constant time together with an explicit algorithm pin.
+- Restriction evidence is digest-bound to the normalized SSH endpoint,
+  dedicated account and `mobileProtocolPort`; replaying evidence from another
+  Route fails closed.
 - The only forward target is the Route descriptor's dedicated mobile-protocol
   loopback port. Default Gateway HTTP port `8060`, the effective HTTP/UI port
   and every other destination fail closed. The module exposes no generic
   destination or command API.
 - This is policy, not a native SSH implementation. Real Windows OpenSSH,
   iOS/Android Development Build and device tests remain acceptance gates.
+- Pre-release v1 SSH routes without `mobileProtocolPort` return
+  `legacy_ssh_route_upgrade_required`; they are not silently migrated to the
+  HTTP/UI port.

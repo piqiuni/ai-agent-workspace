@@ -104,6 +104,28 @@ test('SSH pairing routes carry a dedicated mobile protocol listener port', () =>
       false,
     );
   }
+
+  assert.deepEqual(
+    parsePairingBootstrapValue(
+      {
+        ...bootstrap,
+        routes: [{ ...route, mobileProtocolPort: 19_000 }],
+      },
+      NOW,
+      { gatewayHttpPort: 19_000 },
+    ),
+    { ok: false, error: 'mobile_protocol_port_conflict' },
+  );
+
+  const legacyRoute = { ...route } as Record<string, unknown>;
+  delete legacyRoute.mobileProtocolPort;
+  assert.deepEqual(
+    parsePairingBootstrapValue(
+      { ...bootstrap, routes: [legacyRoute] },
+      NOW,
+    ),
+    { ok: false, error: 'legacy_ssh_route_upgrade_required' },
+  );
 });
 
 test('read-only grants are explicit, scoped and contain no wildcard', () => {

@@ -109,6 +109,15 @@ test("custom mobile listener port stays distinct from a custom HTTP/UI port", ()
   });
   assert.match(config, /^PermitOpen 127\.0\.0\.1:19443$/m);
   assert.doesNotMatch(config, /^PermitOpen 127\.0\.0\.1:(?:8060|9060)$/m);
+  const built = buildVerificationPlan({
+    port: 22333,
+    mobileProtocolPort: 19443,
+    gatewayHttpPort: 9060,
+  });
+  assert.equal(built.plan.temporarySshPort, 22333);
+  assert.equal(built.plan.gatewayHttpPort, 9060);
+  assert.match(built.files["authorized_keys"], /permitopen="127\.0\.0\.1:19443"/);
+  assert.doesNotMatch(built.files["authorized_keys"], /22222|8060|9060/);
   assert.throws(() =>
     buildVerificationPlan({
       mobileProtocolPort: 9060,

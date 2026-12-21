@@ -90,10 +90,14 @@ export function renderDenyCommand() {
   ].join("\r\n");
 }
 
-export function renderAuthorizedKeysTemplate(
-  mobileProtocolPort = DEFAULT_TEMPORARY_MOBILE_PROTOCOL_PORT,
-) {
-  const targetPort = validateMobileProtocolPort(mobileProtocolPort);
+export function renderAuthorizedKeysTemplate({
+  mobileProtocolPort,
+  sshPort,
+  gatewayHttpPort,
+}) {
+  const httpPort = validateGatewayHttpPort(gatewayHttpPort);
+  const targetPort = validateMobileProtocolPort(mobileProtocolPort, sshPort, httpPort);
+  validateTemporarySshPort(sshPort, targetPort, httpPort);
   return [
     "# Paste exactly one dedicated mobile public key below, in a single line.",
     "# Remove this placeholder comment before starting the temporary sshd.",
@@ -257,7 +261,11 @@ export function buildVerificationPlan(options = {}) {
         mobileProtocolPort,
         gatewayHttpPort,
       }),
-      "authorized_keys": renderAuthorizedKeysTemplate(mobileProtocolPort),
+      "authorized_keys": renderAuthorizedKeysTemplate({
+        mobileProtocolPort,
+        sshPort: port,
+        gatewayHttpPort,
+      }),
       "deny-command.cmd": renderDenyCommand(),
     },
   };

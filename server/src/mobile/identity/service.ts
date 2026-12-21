@@ -44,7 +44,9 @@ import {
   deviceView,
   displayName,
   failure,
+  gatewayHttpPortFrom,
   grantSummary,
+  mobileRouteFailure,
   requestView,
   validNonce,
   validObjectId,
@@ -63,8 +65,9 @@ import {
   gatewayKeyFingerprint,
   hashMobilePairingCode,
   isValidMobilePairingCode,
+  mobilePairingRouteValidationError,
   mobilePairingCodeHashMatches,
-  normalizeMobileRoutes,
+  normalizeMobileRoutesResult,
   parseGatewayPublicBundle,
   validateMobilePairingBootstrap,
   validateSignedRequestTime,
@@ -88,6 +91,7 @@ export class MobileIdentityService {
   private readonly ids: MobileIdentityIdFactory;
   private readonly resourceAuthorizer: MobileResourceAuthorizer | null;
   private readonly featureEnabled: () => boolean;
+  private readonly gatewayHttpPort: number;
 
   constructor(options: MobileIdentityServiceOptions) {
     this.repository = options.repository;
@@ -95,6 +99,7 @@ export class MobileIdentityService {
     this.ids = options.ids ?? defaultIds;
     this.resourceAuthorizer = options.resourceAuthorizer ?? null;
     this.featureEnabled = options.featureEnabled ?? (() => false);
+    this.gatewayHttpPort = gatewayHttpPortFrom(options.gatewayHttpPort);
   }
 
   createPairingIntent(
@@ -114,7 +119,7 @@ export class MobileIdentityService {
     if (!gatewayDisplayName) {
       return failure("invalid_gateway_bundle", "gateway display name is invalid", 400);
     }
-    const routes = normalizeMobileRoutes(input.routes);
+    const routeValidation = normalizeMobileRoutesResult(input.routes, this.gatewayHttpPort);
     const requestedGrants = normalizeMobileGrants(input.requestedGrants);
     if (!requestedGrants) {
       return failure("invalid_grant", "requested grants are invalid", 400);
@@ -127,9 +132,8 @@ export class MobileIdentityService {
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 60_000 || ttlMs > 60 * 60_000) {
       return failure("invalid_pairing_request", "pairing ttl is invalid", 400);
     }
-    if (!routes) {
-      return failure("invalid_pairing_bootstrap", "pairing routes are invalid", 400);
-    }
+    if (!routeValidation.ok) return mobileRouteFailure(routeValidation.code);
+    const routes = routeValidation.routes;
     const now = this.clock.now();
     if (
       requestedGrants.some(
@@ -223,7 +227,16 @@ export class MobileIdentityService {
       return failure("feature_disabled", "mobile identity is disabled", 404);
     }
     const now = this.clock.now();
-    const bootstrap = validateMobilePairingBootstrap(input.bootstrap);
+    const routeError = mobilePairingRouteValidationError(
+      input.bootstrap,
+      this.gatewayHttpPort,
+    );
+    if (routeError) return mobileRouteFailure(routeError);
+    const bootstrap = validateMobilePairingBootstrap(
+      input.bootstrap,
+      undefined,
+      this.gatewayHttpPort,
+    );
     if (!bootstrap) {
       return failure("invalid_pairing_bootstrap", "pairing bootstrap is invalid or expired", 400);
     }

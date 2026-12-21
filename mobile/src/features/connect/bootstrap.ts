@@ -34,12 +34,18 @@ export type PairingBootstrapErrorCode =
   | 'duplicate_key'
   | 'unsupported_version'
   | 'invalid_bootstrap'
+  | 'legacy_ssh_route_upgrade_required'
+  | 'mobile_protocol_port_conflict'
   | 'bootstrap_expired'
   | 'bootstrap_ttl_invalid';
 
 export type PairingBootstrapParseResult =
   | { readonly ok: true; readonly value: MobilePairingBootstrap }
   | { readonly ok: false; readonly error: PairingBootstrapErrorCode };
+
+export interface PairingBootstrapParseOptions {
+  readonly gatewayHttpPort?: number;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -154,21 +160,38 @@ function parseRelayOrigin(value: unknown): string | null {
   }
 }
 
-function parseRoute(value: unknown): MobileRouteDescriptor | null {
-  if (!isRecord(value) || typeof value.kind !== 'string') return null;
+type RouteParseResult =
+  | { readonly ok: true; readonly value: MobileRouteDescriptor }
+  | {
+      readonly ok: false;
+      readonly error: 'invalid_bootstrap' | 'legacy_ssh_route_upgrade_required' | 'mobile_protocol_port_conflict';
+    };
+
+function parseRoute(value: unknown, gatewayHttpPort: number): RouteParseResult {
+  if (!isRecord(value) || typeof value.kind !== 'string') {
+    return { ok: false, error: 'invalid_bootstrap' };
+  }
   if (value.kind === 'relay') {
-    if (!exactKeys(value, ['kind', 'origin', 'routeId'])) return null;
+    if (!exactKeys(value, ['kind', 'origin', 'routeId'])) {
+      return { ok: false, error: 'invalid_bootstrap' };
+    }
     const origin = parseRelayOrigin(value.origin);
     if (
       !origin ||
       typeof value.routeId !== 'string' ||
       !ROUTE_ID_PATTERN.test(value.routeId)
     ) {
-      return null;
+      return { ok: false, error: 'invalid_bootstrap' };
     }
-    return Object.freeze({ kind: 'relay', origin, routeId: value.routeId });
+    return { ok: true, value: Object.freeze({ kind: 'relay', origin, routeId: value.routeId }) };
   }
   if (value.kind === 'ssh') {
+    if (
+      !('mobileProtocolPort' in value) &&
+      exactKeys(value, ['kind', 'host', 'port', 'username', 'hostKeyFingerprint'])
+    ) {
+      return { ok: false, error: 'legacy_ssh_route_upgrade_required' };
+    }
     if (
       !exactKeys(value, [
         'kind',
@@ -179,7 +202,7 @@ function parseRoute(value: unknown): MobileRouteDescriptor | null {
         'mobileProtocolPort',
       ])
     ) {
-      return null;
+      return { ok: false, error: 'invalid_bootstrap' };
     }
     if (
       typeof value.host !== 'string' ||
@@ -190,24 +213,33 @@ function parseRoute(value: unknown): MobileRouteDescriptor | null {
       !SSH_USER_PATTERN.test(value.username) ||
       typeof value.hostKeyFingerprint !== 'string' ||
       !HOST_FINGERPRINT_PATTERN.test(value.hostKeyFingerprint) ||
-      !isPositiveInteger(value.mobileProtocolPort) ||
+      !isPositiveInteger(value.mobileProtocolPort)
+    ) {
+      return { ok: false, error: 'invalid_bootstrap' };
+    }
+    if (value.mobileProtocolPort === 8060 || value.mobileProtocolPort === gatewayHttpPort) {
+      return { ok: false, error: 'mobile_protocol_port_conflict' };
+    }
+    if (
       value.mobileProtocolPort < 1024 ||
       value.mobileProtocolPort > 65_535 ||
-      value.mobileProtocolPort === 8060 ||
       value.mobileProtocolPort === value.port
     ) {
-      return null;
+      return { ok: false, error: 'invalid_bootstrap' };
     }
-    return Object.freeze({
-      kind: 'ssh',
-      host: value.host,
-      port: value.port,
-      username: value.username,
-      hostKeyFingerprint: value.hostKeyFingerprint,
-      mobileProtocolPort: value.mobileProtocolPort,
-    });
+    return {
+      ok: true,
+      value: Object.freeze({
+        kind: 'ssh',
+        host: value.host,
+        port: value.port,
+        username: value.username,
+        hostKeyFingerprint: value.hostKeyFingerprint,
+        mobileProtocolPort: value.mobileProtocolPort,
+      }),
+    };
   }
-  return null;
+  return { ok: false, error: 'invalid_bootstrap' };
 }
 
 function canonicalJson(value: unknown): string {
@@ -226,20 +258,30 @@ function canonicalJson(value: unknown): string {
   throw new TypeError('canonical_json_value');
 }
 
-function normalizeRoutes(value: unknown): MobileRouteDescriptor[] | null {
-  if (!Array.isArray(value) || value.length > MAX_PAIRING_ROUTES) return null;
+type RouteNormalizeResult =
+  | { readonly ok: true; readonly routes: MobileRouteDescriptor[] }
+  | Extract<RouteParseResult, { readonly ok: false }>;
+
+function normalizeRoutes(value: unknown, gatewayHttpPort: number): RouteNormalizeResult {
+  if (!Array.isArray(value) || value.length > MAX_PAIRING_ROUTES) {
+    return { ok: false, error: 'invalid_bootstrap' };
+  }
   const byKey = new Map<string, MobileRouteDescriptor>();
   for (const raw of value) {
-    const route = parseRoute(raw);
-    if (!route) return null;
+    const parsed = parseRoute(raw, gatewayHttpPort);
+    if (!parsed.ok) return parsed;
+    const route = parsed.value;
     const key = route.kind === 'relay'
       ? `relay:${route.origin}:${route.routeId}`
       : `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}:${route.mobileProtocolPort}`;
     byKey.set(key, route);
   }
-  return [...byKey.values()].sort((left, right) =>
-    canonicalJson(left).localeCompare(canonicalJson(right)),
-  );
+  return {
+    ok: true,
+    routes: [...byKey.values()].sort((left, right) =>
+      canonicalJson(left).localeCompare(canonicalJson(right)),
+    ),
+  };
 }
 
 function parseGatewayIdentity(value: unknown): GatewayIdentity | null {
@@ -279,6 +321,7 @@ function parseGatewayIdentity(value: unknown): GatewayIdentity | null {
 export function parsePairingBootstrapValue(
   input: unknown,
   now = Date.now(),
+  options: PairingBootstrapParseOptions = {},
 ): PairingBootstrapParseResult {
   if (!isRecord(input)) return { ok: false, error: 'invalid_bootstrap' };
   if (input.v !== 'mobile-pairing-v1') {
@@ -301,9 +344,14 @@ export function parsePairingBootstrapValue(
   if (input.expiresAt > now + PAIRING_BOOTSTRAP_MAX_FUTURE_MS) {
     return { ok: false, error: 'bootstrap_ttl_invalid' };
   }
+  const gatewayHttpPort = options.gatewayHttpPort ?? 8060;
+  if (!isPositiveInteger(gatewayHttpPort) || gatewayHttpPort > 65_535) {
+    return { ok: false, error: 'invalid_bootstrap' };
+  }
   const gateway = parseGatewayIdentity(input.gateway);
-  const routes = normalizeRoutes(input.routes);
-  if (!gateway || !routes) return { ok: false, error: 'invalid_bootstrap' };
+  const routeResult = normalizeRoutes(input.routes, gatewayHttpPort);
+  if (!routeResult.ok) return { ok: false, error: routeResult.error };
+  if (!gateway) return { ok: false, error: 'invalid_bootstrap' };
   return {
     ok: true,
     value: Object.freeze({
@@ -312,7 +360,7 @@ export function parsePairingBootstrapValue(
       pairingCode: input.pairingCode,
       expiresAt: input.expiresAt,
       gateway,
-      routes: Object.freeze(routes),
+      routes: Object.freeze(routeResult.routes),
     }),
   };
 }
@@ -320,6 +368,7 @@ export function parsePairingBootstrapValue(
 export function parsePairingPayload(
   rawPayload: string,
   now = Date.now(),
+  options: PairingBootstrapParseOptions = {},
 ): PairingBootstrapParseResult {
   const parsed = parseStrictPairingJson(rawPayload);
   if (!parsed.ok) {
@@ -327,7 +376,7 @@ export function parsePairingPayload(
     if (parsed.error === 'payload_too_large') return { ok: false, error: 'payload_too_large' };
     return { ok: false, error: 'invalid_json' };
   }
-  return parsePairingBootstrapValue(parsed.value, now);
+  return parsePairingBootstrapValue(parsed.value, now, options);
 }
 
 export function selectRelayRoute(

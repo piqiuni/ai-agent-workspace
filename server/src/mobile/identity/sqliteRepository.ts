@@ -30,7 +30,8 @@ import type {
   StoredMobileGrant,
 } from "./types.js";
 import {
-  normalizeMobileRoutes,
+  MobileRouteCompatibilityError,
+  normalizeMobileRoutesResult,
   parseGatewayPublicBundle,
 } from "./validation.js";
 
@@ -64,9 +65,14 @@ function storedRoutes(value: unknown): MobileRoute[] {
   } catch {
     throw new Error("stored mobile routes are invalid");
   }
-  const routes = normalizeMobileRoutes(parsed);
-  if (!routes) throw new Error("stored mobile routes are invalid");
-  return routes;
+  const result = normalizeMobileRoutesResult(parsed);
+  if (!result.ok) {
+    if (result.code !== "invalid_route") {
+      throw new MobileRouteCompatibilityError(result.code);
+    }
+    throw new Error("stored mobile routes are invalid");
+  }
+  return result.routes;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

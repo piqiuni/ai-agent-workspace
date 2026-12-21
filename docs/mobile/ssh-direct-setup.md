@@ -177,6 +177,9 @@ HTTP UI/API. Gateway mobile auth and E2EE remain mandatory on that connection.
 6. forwarding is exactly `127.0.0.1:<mobileProtocolPort>` from the Route
    descriptor, with at most four channels; `8060` and the effective HTTP/UI port
    fail closed.
+7. the evidence digest binds the normalized SSH endpoint host/port, restricted
+   account and `mobileProtocolPort`; evidence recorded for another Route or
+   listener port is rejected.
 
 Changing any source, Host Key, account or policy revision invalidates the
 evidence. Do not edit a checked-in fixture to make S1 appear passed.
@@ -206,6 +209,25 @@ Revoke in both places; either action alone is incomplete:
   `http://127.0.0.1:<port>` listener; it is closed immediately.
 - `ssh_tunnel_close_failed`: cleanup could not be proven, so the session is
   marked `degraded` and cannot reconnect until resolved.
+
+## Pre-release route compatibility
+
+The unreleased `mobile-pairing-v1` SSH route now requires
+`mobileProtocolPort`. There is intentionally no migration to `8060`: a stored
+or QR-carried SSH route without that field is rejected with
+`legacy_ssh_route_upgrade_required`, and the owner must create a new route and
+pair again. A route whose `mobileProtocolPort` equals `8060` or the effective
+Gateway HTTP/UI port is rejected with `mobile_protocol_port_conflict`.
+
+Relay routes are unchanged. This fail-closed cutover prevents old fixed-port
+routes from silently reopening the HTTP/UI boundary while the mobile contract
+has not yet shipped.
+
+Pairing-intent creation and redeem validation use the Gateway's trusted
+effective HTTP/UI port rather than a request field. Mobile code that parses a
+bootstrap must pass the same configured deployment port into the parser and
+`PairingCoordinator`; `8060` is only the default deployment value, not an
+override for a custom-port Gateway.
 
 ## Remaining release gates
 

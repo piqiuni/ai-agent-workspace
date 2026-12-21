@@ -17,10 +17,19 @@ export const SSH_DIRECT_HOST_KEY_ALGORITHMS = Object.freeze([
 export type SshDirectHostKeyAlgorithm =
   (typeof SSH_DIRECT_HOST_KEY_ALGORITHMS)[number];
 
+export interface SshDirectRestrictionBinding {
+  readonly version: 'ssh-direct-restriction-binding-v1';
+  readonly sshEndpointHost: string;
+  readonly sshEndpointPort: number;
+  readonly sshUsername: string;
+  readonly mobileProtocolPort: number;
+}
+
 export interface SshDirectPolicyEvidence {
   readonly version: 'windows-openssh-restrictions-v1';
   readonly opensshVersion: string;
   readonly accountKind: 'dedicated-non-admin';
+  readonly binding: SshDirectRestrictionBinding;
   readonly evidenceDigest: string;
   readonly verifiedAt: number;
   readonly restrictionsVerified: true;

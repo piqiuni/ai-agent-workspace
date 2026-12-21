@@ -23,6 +23,7 @@ import type {
 import {
   gatewayKeyFingerprint,
   hashMobilePairingCode,
+  normalizeMobileRoutesResult,
   parseGatewayPublicBundle,
   validateMobilePairingBootstrap,
 } from "../src/mobile/identity/validation.js";
@@ -171,6 +172,29 @@ test("mobile pairing bootstrap needs matching fingerprint and WSS relay", () => 
     }),
     null,
   );
+});
+
+test("SSH route validation uses the trusted effective HTTP port and rejects legacy v1 routes", () => {
+  const route = {
+    kind: "ssh" as const,
+    host: "studio.example",
+    port: 22222,
+    username: "sovrel-mobile",
+    hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+    mobileProtocolPort: 19000,
+  };
+  assert.deepEqual(normalizeMobileRoutesResult([route], 19000), {
+    ok: false,
+    code: "mobile_protocol_port_conflict",
+  });
+  assert.equal(normalizeMobileRoutesResult([route], 22000).ok, true);
+
+  const legacyRoute = { ...route } as Record<string, unknown>;
+  delete legacyRoute.mobileProtocolPort;
+  assert.deepEqual(normalizeMobileRoutesResult([legacyRoute], 8060), {
+    ok: false,
+    code: "legacy_ssh_route_upgrade_required",
+  });
 });
 
 test("mobile pairing transcript binds device, grants and gateway identity", () => {

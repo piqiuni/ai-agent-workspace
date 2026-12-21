@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 
+import { env } from "../../env.js";
 import {
   MobileIdentityRepositoryConflict,
   type MobileIdentityClock,
@@ -25,9 +26,14 @@ import {
 import {
   mobileGrantSetDigest,
 } from "./capabilities.js";
+import {
+  MobileRouteCompatibilityError,
+  type MobileRouteValidationErrorCode,
+} from "./validation.js";
 
 export interface MobileIdentityServiceOptions {
   repository: MobileIdentityRepository;
+  gatewayHttpPort?: number;
   clock?: MobileIdentityClock;
   ids?: MobileIdentityIdFactory;
   resourceAuthorizer?: MobileResourceAuthorizer;
@@ -179,7 +185,38 @@ export function failure<T>(
   return identityError<T>(code, message, status, retryable);
 }
 
+export function gatewayHttpPortFrom(value: number | undefined): number {
+  const port = value ?? env.port;
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+    throw new RangeError("gatewayHttpPort must be an integer in 1-65535");
+  }
+  return port;
+}
+
+export function mobileRouteFailure<T>(
+  code: MobileRouteValidationErrorCode,
+): MobileIdentityResult<T> {
+  if (code === "legacy_ssh_route_upgrade_required") {
+    return failure(
+      code,
+      "legacy SSH routes must be re-paired with mobileProtocolPort",
+      400,
+    );
+  }
+  if (code === "mobile_protocol_port_conflict") {
+    return failure(
+      code,
+      "mobileProtocolPort conflicts with the effective Gateway HTTP/UI port",
+      400,
+    );
+  }
+  return failure("invalid_pairing_bootstrap", "pairing routes are invalid", 400);
+}
+
 export function conflictResult<T>(error: unknown): MobileIdentityResult<T> | null {
+  if (error instanceof MobileRouteCompatibilityError) {
+    return mobileRouteFailure(error.code);
+  }
   if (!(error instanceof MobileIdentityRepositoryConflict)) return null;
   if (error.conflictCode === "pairing_replay_detected") {
     return failure("pairing_replay_detected", "pairing request was already seen", 409);

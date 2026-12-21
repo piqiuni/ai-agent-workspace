@@ -124,6 +124,17 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
   ) {
     throw sshDirectClientError('ssh_policy_invalid');
   }
+  const binding = evidence.binding;
+  if (
+    !isRecord(binding) ||
+    binding.version !== 'ssh-direct-restriction-binding-v1' ||
+    binding.sshEndpointHost !== descriptor.host ||
+    binding.sshEndpointPort !== descriptor.port ||
+    binding.sshUsername !== descriptor.username ||
+    binding.mobileProtocolPort !== descriptor.mobileProtocolPort
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
   if (
     evidence.version !== 'windows-openssh-restrictions-v1' ||
     evidence.restrictionsVerified !== true ||

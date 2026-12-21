@@ -215,6 +215,8 @@ export type MobileIdentityErrorCode =
   | "invalid_gateway_bundle"
   | "invalid_device_bundle"
   | "invalid_pairing_bootstrap"
+  | "legacy_ssh_route_upgrade_required"
+  | "mobile_protocol_port_conflict"
   | "invalid_pairing_code"
   | "invalid_pairing_request"
   | "invalid_grant"
