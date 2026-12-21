@@ -61,6 +61,9 @@ export class VaultEndpointResolver {
         "Model endpoint network verification failed",
       );
     }
+    const verifiedAddresses = Object.freeze(
+      Array.from(new Set(addresses.map((address) => address.trim()))),
+    );
 
     let credential: Buffer | null = null;
     let masterSecret: Buffer | null = null;
@@ -111,6 +114,7 @@ export class VaultEndpointResolver {
       timeouts: { ...endpoint.timeouts },
       revision: endpoint.revision,
       networkVerified: true,
+      verifiedAddresses,
       release: () => {
         if (released) return;
         released = true;

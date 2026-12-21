@@ -45,6 +45,7 @@ export interface OpenAICompatibleEndpointLease {
   timeouts: ModelEndpointTimeouts;
   revision: number;
   networkVerified: boolean;
+  verifiedAddresses: readonly string[];
   release(): void;
 }
 

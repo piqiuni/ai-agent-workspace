@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import test from "node:test";
 import {
   createOpenAICompatibleAdapter,
@@ -89,6 +91,12 @@ function fixtureLease(
     timeouts: TEST_TIMEOUTS,
     revision: 3,
     networkVerified: true,
+    verifiedAddresses:
+      overrides.networkClass === "loopback"
+        ? ["127.0.0.1"]
+        : overrides.networkClass === "owner-private"
+          ? ["10.0.0.1"]
+          : ["8.8.8.8"],
     release() {
       state.released += 1;
       credential?.fill(0);
@@ -245,6 +253,9 @@ test("supports unauthenticated loopback endpoints without an Authorization heade
 test("rejects unverified or malformed endpoint policy before any fetch", async () => {
   for (const [overrides, code] of [
     [{ networkVerified: false }, "endpoint_network_unverified"],
+    [{ verifiedAddresses: [] }, "endpoint_network_unverified"],
+    [{ verifiedAddresses: ["169.254.169.254"] }, "endpoint_network_unverified"],
+    [{ verifiedAddresses: ["::ffff:127.0.0.1"] }, "endpoint_network_unverified"],
     [{ baseUrl: "https://api.example.com/v1?secret=x" }, "endpoint_policy_invalid"],
     [{ protocol: "openai-responses" }, "endpoint_protocol_mismatch"],
   ] as const) {
@@ -554,4 +565,44 @@ test("default timeouts remain bounded constants", () => {
       }
     })(),
   );
+});
+
+test("pinned native transport preserves Host and blocks an upstream redirect without a second request", async () => {
+  let requests = 0;
+  let host = "";
+  const upstream = createServer((request, response) => {
+    requests += 1;
+    host = String(request.headers.host ?? "");
+    response.writeHead(302, { location: "http://127.0.0.1:1/steal" });
+    response.end();
+  });
+  upstream.listen(0, "127.0.0.2");
+  await once(upstream, "listening");
+  const address = upstream.address();
+  assert.ok(address && typeof address === "object");
+  const fixture = fixtureResolver({
+    authMode: "none",
+    networkClass: "loopback",
+    baseUrl: `http://localhost:${address.port}/v1`,
+    verifiedAddresses: ["127.0.0.2"],
+  });
+  const adapter = createOpenAICompatibleAdapter({
+    resolver: fixture.resolver,
+  });
+
+  try {
+    assert.deepEqual(await collect(adapter.streamChat(BASE_REQUEST)), [
+      {
+        type: "error",
+        code: "upstream_redirect_blocked",
+        phase: "connect",
+        retryable: false,
+      },
+    ]);
+    assert.equal(requests, 1);
+    assert.equal(host, `localhost:${address.port}`);
+  } finally {
+    upstream.close();
+    await once(upstream, "close").catch(() => undefined);
+  }
 });

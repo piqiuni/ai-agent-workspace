@@ -34,6 +34,7 @@ function fixture(overrides: Partial<OpenAICompatibleEndpointLease> = {}) {
     timeouts: TIMEOUTS,
     revision: 7,
     networkVerified: true,
+    verifiedAddresses: ["8.8.8.8"],
     release() {
       state.released += 1;
       credential?.fill(0);
@@ -264,6 +265,7 @@ test("accepts an empty discovered model list and supports unauthenticated loopba
     authMode: "none",
     networkClass: "loopback",
     baseUrl: "http://localhost:11434/v1",
+    verifiedAddresses: ["127.0.0.1"],
   });
   let headers: Headers | null = null;
   const adapter = createOpenAICompatibleAdapter({
