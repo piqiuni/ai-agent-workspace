@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A desktop-first workspace for multiple coding agents and development hosts",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.2"
   },
   "workspaces": [
     "packages/mobile-contracts"
@@ -18,6 +18,11 @@
     "build:web": "vite build --config web/vite.config.ts",
     "build:contracts": "npm run build --workspace @sovrel/mobile-contracts",
     "build:server": "npm run build:contracts && tsc -p server/tsconfig.json",
+    "build:relay": "npm --prefix relay run build",
+    "build:mobile-noise": "node scripts/build-mobile-noise.mjs",
+    "validate:mobile-noise-bundle": "node scripts/validate-mobile-noise-bundle.mjs",
+    "test:relay": "npm --prefix relay test",
+    "test:mobile-gateway-e2e": "npm run build:contracts && node scripts/build-mobile-noise.mjs && node --import tsx scripts/mobile-gateway-e2e.ts",
     "prepare:tauri-gateway": "node scripts/prepare-tauri-gateway.mjs",
     "start": "node server/dist/index.js",
     "tauri:dev": "tauri dev",

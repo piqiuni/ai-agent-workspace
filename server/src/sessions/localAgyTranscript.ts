@@ -17,7 +17,9 @@ import {
   unwrapToolArgs,
 } from "./localSessionUtils.js";
 import { TOOL_OUTPUT_LIMIT } from "./toolItems.js";
+import { imageMediaRefFromBase64, parseDataImageUrl } from "./imagePayload.js";
 import type {
+  MediaRef,
   SessionReadResult,
   SessionUsage,
   TranscriptItem,
@@ -130,6 +132,68 @@ function extractAgyMessageText(raw: unknown): string | null {
     return joined.length > 0 ? joined : null;
   }
   return null;
+}
+
+function mediaRefFromRecord(record: Record<string, unknown>, fallbackName: string): MediaRef | null {
+  const inline =
+    record.inline_data && typeof record.inline_data === "object"
+      ? (record.inline_data as Record<string, unknown>)
+      : record.inlineData && typeof record.inlineData === "object"
+        ? (record.inlineData as Record<string, unknown>)
+        : null;
+  const mimeRaw =
+    record.mimeType ?? record.mime_type ?? record.mime ?? inline?.mime_type ?? inline?.mimeType;
+  const mime = typeof mimeRaw === "string" ? mimeRaw.toLowerCase() : "";
+  const dataRaw =
+    typeof inline?.data === "string"
+      ? inline.data
+      : typeof record.inline_data === "string"
+        ? record.inline_data
+        : record.data ?? record.base64 ?? record.contentBase64;
+  const data = typeof dataRaw === "string" ? dataRaw : "";
+  const nameRaw = record.name ?? record.filename ?? record.display_name;
+  const name = typeof nameRaw === "string" && nameRaw.trim() ? nameRaw.trim() : fallbackName;
+  if (mime && data) return imageMediaRefFromBase64(mime, data, name);
+  const url = typeof record.url === "string" ? record.url.trim() : "";
+  if (url.startsWith("data:image/")) {
+    const parsed = parseDataImageUrl(url);
+    if (parsed) return imageMediaRefFromBase64(parsed.mime, parsed.base64, name);
+  }
+  return null;
+}
+
+function extractAgyMediaRefs(obj: Record<string, unknown>): MediaRef[] {
+  const refs: MediaRef[] = [];
+  const seen = new Set<string>();
+  const push = (ref: MediaRef | null): void => {
+    if (!ref || seen.has(ref.url) || refs.length >= 8) return;
+    seen.add(ref.url);
+    refs.push(ref);
+  };
+  const visit = (value: unknown, depth = 0): void => {
+    if (depth > 4 || value == null) return;
+    if (Array.isArray(value)) {
+      for (const entry of value) visit(entry, depth + 1);
+      return;
+    }
+    if (typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    const type = typeof record.type === "string" ? record.type.toLowerCase() : "";
+    const mime =
+      typeof (record.mimeType ?? record.mime_type ?? record.mime) === "string"
+        ? String(record.mimeType ?? record.mime_type ?? record.mime).toLowerCase()
+        : "";
+    if (type === "image" || mime.startsWith("image/") || record.url || record.inline_data || record.inlineData) {
+      push(mediaRefFromRecord(record, `image-${refs.length + 1}`));
+    }
+    for (const key of ["media", "attachments", "content", "parts"]) {
+      if (record[key] !== undefined) visit(record[key], depth + 1);
+    }
+  };
+  for (const key of ["media", "attachments", "content", "parts"]) {
+    if (obj[key] !== undefined) visit(obj[key]);
+  }
+  return refs;
 }
 
 const USER_REQUEST_BLOCK_RE = /<USER_REQUEST\s*>([\s\S]*?)<\/USER_REQUEST\s*>/i;
@@ -309,17 +373,26 @@ export function applyLocalAgyTranscriptLine(
     state.userTurns += 1;
     const rawUser = extractAgyMessageText(obj.content);
     const text = rawUser ? cleanAgyUserText(rawUser) : "";
+    const media = extractAgyMediaRefs(obj);
     if (rawUser) {
       if (!state.userTitle) state.userTitle = extractAgyTitleFromText(rawUser);
       if (!state.preview) state.preview = cleanAgyUserText(rawUser).slice(0, MAX_PREVIEW_CHARS);
     }
-    if (!text) return { touchedTurnId: null, parsed: true };
+    if (!text && media.length === 0) return { touchedTurnId: null, parsed: true };
     if (state.currentTurn && state.currentTurn.status === "running") state.currentTurn.status = "completed";
     state.pendingTools = [];
     state.currentTurn = {
       id: `agy-turn-${state.turns.length + 1}-${stepIndex}`,
       status: "completed", startedAt: ts, completedAt: ts, durationMs: null, error: null,
-      items: [{ id: `agy-${stepIndex}-user`, type: "userMessage", text: boundLocalText(text, MAX_AGY_MESSAGE_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-user`, type: "userMessage", text } }],
+      items: [
+        {
+          id: `agy-${stepIndex}-user`,
+          type: "userMessage",
+          text: text ? boundLocalText(text, MAX_AGY_MESSAGE_CHARS).text : null,
+          media,
+          raw: { id: `agy-${stepIndex}-user`, type: "userMessage", text },
+        },
+      ],
     };
     state.turns.push(state.currentTurn);
     return { touchedTurnId: state.currentTurn.id, parsed: true };

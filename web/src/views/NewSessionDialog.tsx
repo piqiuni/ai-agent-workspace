@@ -26,12 +26,20 @@ import { newSessionScope, projectLaunchGate } from '../lib/newSessionScope';
 import { codexCliPathLabel, codexReadinessView } from '../lib/codexReadiness';
 import {
   describeWorkspaceVerification,
+  isWorkspaceScopeError,
+  localizedWorkspaceError,
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
+import {
+  mergeWorkspaceState,
+  refreshWorkspaceState,
+  subscribeWorkspaceState,
+  verifyWorkspaceAndRefresh,
+} from '../lib/workspaceState';
 import { useDialogFocus } from '../lib/dialogFocus';
 import { useClaudeResumeMode } from '../lib/claudeMode';
 import { providerSelectable } from '../lib/providerSelection';
-import { useT, type Translator } from '../i18n/store';
+import { tNow, useT, type Translator } from '../i18n/store';
 import { NewSessionProfileControls } from './NewSessionProfileControls';
 
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
@@ -75,6 +83,7 @@ function initialProvider(
 }
 
 function messageOf(cause: unknown, fallback: string): string {
+  if (isWorkspaceScopeError(cause)) return localizedWorkspaceError(cause, tNow);
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
@@ -223,9 +232,18 @@ export function NewSessionDialog({
   const hostWorkspaces = scope.workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
   const workspaceReadiness = selectedWorkspace
-    ? describeWorkspaceVerification(selectedHost ?? undefined, selectedWorkspace)
+    ? describeWorkspaceVerification(selectedHost ?? undefined, selectedWorkspace, {
+        t,
+        verifying: workspaceVerifyBusy,
+        allWorkspaces: workspaces,
+        hosts,
+      })
     : null;
-  const workspaceGate = workspaceLaunchGate(selectedHost ?? undefined, selectedWorkspace);
+  const workspaceGate = workspaceLaunchGate(
+    selectedHost ?? undefined,
+    selectedWorkspace,
+    { t, allWorkspaces: workspaces, hosts },
+  );
   const codexProbeable =
     provider === 'codex' &&
     (selectedHost?.kind === 'local' || selectedHost?.kind === 'ssh');
@@ -372,6 +390,11 @@ export function NewSessionDialog({
     };
   }, []);
 
+  useEffect(
+    () => subscribeWorkspaceState((detail) => setWorkspaces((current) => mergeWorkspaceState(current, detail))),
+    [],
+  );
+
   useEffect(() => {
     if (!providerHosts.some((host) => host.id === hostId)) {
       const preferred =
@@ -496,23 +519,23 @@ export function NewSessionDialog({
     setWorkspaceVerifyBusy(true);
     setWorkspaceVerifyError('');
     try {
-      const result = await api.verifyWorkspace(selectedWorkspace.id);
-      setWorkspaces((current) =>
-        current.some((entry) => entry.id === result.workspace.id)
-          ? current.map((entry) => (entry.id === result.workspace.id ? result.workspace : entry))
-          : [...current, result.workspace],
-      );
+      await verifyWorkspaceAndRefresh(selectedWorkspace.id);
     } catch (cause) {
-      setWorkspaceVerifyError(messageOf(cause, t('dialog.newSession.error.verify')));
+      setWorkspaceVerifyError(
+        localizedWorkspaceError(cause, t, 'dialog.newSession.error.verify'),
+      );
       // The verify route persists the adapter's failed mapping before it
       // rejects the request, so refresh instead of keeping the pre-verify row.
       try {
-        const refreshed = await api.workspaces();
-        setWorkspaces(refreshed.workspaces);
+        setWorkspaces(await refreshWorkspaceState(selectedWorkspace.id));
         setWorkspaceWarning('');
       } catch (refreshCause) {
         setWorkspaceWarning(
-          messageOf(refreshCause, t('dialog.newSession.error.refreshAfterVerify')),
+          localizedWorkspaceError(
+            refreshCause,
+            t,
+            'dialog.newSession.error.refreshAfterVerify',
+          ),
         );
       }
     } finally {
@@ -649,7 +672,11 @@ export function NewSessionDialog({
             </label>
             <select
               id="new-session-workspace"
-              title={selectedWorkspace?.cwd}
+              title={
+                selectedWorkspace
+                  ? `${selectedHost?.name ?? hostId} · ${selectedWorkspace.cwd}`
+                  : undefined
+              }
               value={workspaceId}
               onChange={(event) => {
                 setWorkspaceId(event.target.value);
@@ -670,9 +697,20 @@ export function NewSessionDialog({
                 const projectName = projects.find((project) => project.id === workspace.projectId)?.name;
                 const branch = workspace.branch ? ` · ${workspace.branch}` : '';
                 const prefix = projectName ? `${projectName} · ` : '';
+                const optionView = describeWorkspaceVerification(
+                  selectedHost ?? undefined,
+                  workspace,
+                  { t, allWorkspaces: workspaces, hosts },
+                );
+                const stateSuffix =
+                  optionView.state === 'verified' ? '' : ` · ${optionView.label}`;
                 return (
-                  <option value={workspace.id} key={workspace.id}>
-                    {prefix}{workspace.cwd}{branch}
+                  <option
+                    value={workspace.id}
+                    key={workspace.id}
+                    data-workspace-verification-state={optionView.state}
+                  >
+                    {prefix}{workspace.cwd}{branch}{stateSuffix}
                   </option>
                 );
               })}
@@ -686,10 +724,11 @@ export function NewSessionDialog({
               }`}
               role="group"
               aria-label={t('dialog.newSession.workspaceVerification')}
+              data-workspace-verification-state={workspaceReadiness.state}
             >
               <div className="codex-readiness__head">
                 <span className="codex-readiness__label">{workspaceReadiness.label}</span>
-                {workspaceReadiness.canVerify ? (
+                {workspaceReadiness.canVerify || workspaceVerifyBusy ? (
                   <button
                     type="button"
                     className="button button--small"
@@ -697,7 +736,9 @@ export function NewSessionDialog({
                     onClick={() => void verifySelectedWorkspace()}
                   >
                     {workspaceVerifyBusy ? <Spinner /> : null}
-                    {t('dialog.newSession.verifyWorkspace')}
+                    {workspaceVerifyBusy
+                      ? t('settings.projects.verifying')
+                      : t('dialog.newSession.verifyWorkspace')}
                   </button>
                 ) : null}
               </div>

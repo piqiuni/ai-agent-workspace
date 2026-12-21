@@ -103,7 +103,7 @@ export class HashedJoinTokenAuthorizer {
       }
     }
 
-    if (!matched) return { allowed: false };
+    if (!matched) return { allowed: false, outcome: "invalid_credential" };
     if (matched.credentialMode === "single-use") matched.used = true;
     return { allowed: true };
   }

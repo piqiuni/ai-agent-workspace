@@ -17,8 +17,10 @@ import {
   PairingFlowError,
   type PairingFlowErrorCode,
 } from './pairingCoordinator';
+import { createRelayPairingEnrollmentTransport } from './pairingEnrollmentTransport';
 import {
   createDefaultMobileConnectionRuntime,
+  type MobileNativeRuntimeState,
   type MobileConnectionRuntime,
 } from './runtime';
 import {
@@ -39,12 +41,15 @@ export interface GatewayConnectionContextValue {
   readonly pairingStatus: PairingUiStatus;
   readonly pairingView: PairingSessionView | null;
   readonly pairingError: PairingFlowErrorCode | null;
+  readonly nativeRuntimeState: MobileNativeRuntimeState;
+  readonly metadataStorageState: 'ready' | 'unavailable';
   readonly busy: boolean;
   beginPairing(rawPayload: string): Promise<boolean>;
   probePairing(): Promise<void>;
   clearPairing(): void;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
+  retryMetadataStorage(): Promise<void>;
   selectRecord(recordId: string): Promise<void>;
   removeSelected(): Promise<void>;
 }
@@ -74,6 +79,12 @@ export function GatewayConnectionProvider({
         store: runtimeRef.current.store,
         platform,
         gatewayHttpPort,
+        enrollmentTransport: createRelayPairingEnrollmentTransport({
+          relay: runtimeRef.current.relay,
+          e2ee: runtimeRef.current.e2ee,
+          protocol: runtimeRef.current.protocol,
+          platform,
+        }),
       }),
     [gatewayHttpPort, platform],
   );
@@ -82,6 +93,9 @@ export function GatewayConnectionProvider({
   const [pairingSession, setPairingSession] = useState<PairingSession | null>(null);
   const [pairingStatus, setPairingStatus] = useState<PairingUiStatus>('idle');
   const [pairingError, setPairingError] = useState<PairingFlowErrorCode | null>(null);
+  const [metadataStorageState, setMetadataStorageState] = useState<'ready' | 'unavailable'>(
+    'ready',
+  );
   const [busy, setBusy] = useState(false);
   const [controller, setController] = useState<GatewayConnectionController | null>(null);
   const [state, setState] = useState<ConnectionState>(initialConnectionState);
@@ -89,13 +103,30 @@ export function GatewayConnectionProvider({
   const selectedRecord =
     records.find((record) => record.recordId === selectedRecordId) ?? records[0] ?? null;
 
-  useEffect(() => {
-    let active = true;
-    void runtimeRef.current.store.list().then((stored) => {
-      if (!active) return;
+  const loadStoredRecords = useCallback(async (): Promise<void> => {
+    try {
+      const stored = await runtimeRef.current.store.list();
+      setMetadataStorageState('ready');
       setRecords(stored);
       setSelectedRecordId((current) => current ?? stored[0]?.recordId ?? null);
-    });
+    } catch {
+      setMetadataStorageState('unavailable');
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void runtimeRef.current.store
+      .list()
+      .then((stored) => {
+        if (!active) return;
+        setMetadataStorageState('ready');
+        setRecords(stored);
+        setSelectedRecordId((current) => current ?? stored[0]?.recordId ?? null);
+      })
+      .catch(() => {
+        if (active) setMetadataStorageState('unavailable');
+      });
     return () => {
       active = false;
     };
@@ -114,6 +145,7 @@ export function GatewayConnectionProvider({
       protocol: runtimeRef.current.protocol,
       store: runtimeRef.current.store,
       platform,
+      onMetadataError: () => setMetadataStorageState('unavailable'),
     });
     setController(next);
     setState(next.getState());
@@ -162,6 +194,7 @@ export function GatewayConnectionProvider({
         ...current.filter((record) => record.recordId !== result.record.recordId),
         result.record,
       ]);
+      setMetadataStorageState('ready');
       setSelectedRecordId(result.record.recordId);
       setPairingSession(null);
       setPairingStatus('approved');
@@ -169,6 +202,7 @@ export function GatewayConnectionProvider({
       const code = error instanceof PairingFlowError ? error.code : 'unknown';
       setPairingError(code);
       setPairingStatus('error');
+      if (!(error instanceof PairingFlowError)) setMetadataStorageState('unavailable');
       if (code === 'pairing_denied' || code === 'pairing_expired' || code === 'pairing_revoked') {
         setPairingSession(null);
       }
@@ -191,6 +225,15 @@ export function GatewayConnectionProvider({
     if (controller) await controller.disconnect();
   }, [controller]);
 
+  const retryMetadataStorage = useCallback(async (): Promise<void> => {
+    try {
+      await runtimeRef.current.store.retry();
+      await loadStoredRecords();
+    } catch {
+      setMetadataStorageState('unavailable');
+    }
+  }, [loadStoredRecords]);
+
   const selectRecord = useCallback(async (recordId: string): Promise<void> => {
     setSelectedRecordId(recordId);
   }, []);
@@ -198,7 +241,13 @@ export function GatewayConnectionProvider({
   const removeSelected = useCallback(async (): Promise<void> => {
     if (!selectedRecord) return;
     if (controller) await controller.disconnect();
-    await runtimeRef.current.store.remove(selectedRecord.recordId);
+    try {
+      await runtimeRef.current.store.remove(selectedRecord.recordId);
+      setMetadataStorageState('ready');
+    } catch {
+      setMetadataStorageState('unavailable');
+      return;
+    }
     const remaining = records.filter((record) => record.recordId !== selectedRecord.recordId);
     setRecords(remaining);
     setSelectedRecordId(remaining[0]?.recordId ?? null);
@@ -218,12 +267,15 @@ export function GatewayConnectionProvider({
       pairingStatus,
       pairingView,
       pairingError,
+      nativeRuntimeState: runtimeRef.current.nativeState,
+      metadataStorageState,
       busy,
       beginPairing,
       probePairing,
       clearPairing,
       connect,
       disconnect,
+      retryMetadataStorage,
       selectRecord,
       removeSelected,
     }),
@@ -235,12 +287,15 @@ export function GatewayConnectionProvider({
       pairingStatus,
       pairingView,
       pairingError,
+      runtimeRef.current.nativeState,
+      metadataStorageState,
       busy,
       beginPairing,
       probePairing,
       clearPairing,
       connect,
       disconnect,
+      retryMetadataStorage,
       selectRecord,
       removeSelected,
     ],

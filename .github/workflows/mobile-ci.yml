@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: mobile-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   mobile-quality:
@@ -30,6 +30,8 @@ jobs:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:

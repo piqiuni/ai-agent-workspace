@@ -1,4 +1,8 @@
 export type MobilePlatform = 'ios' | 'android';
+export type MobileKeyProtection =
+  | 'hardware-backed'
+  | 'os-keychain-software'
+  | 'os-keystore-wrapped-software';
 
 export interface OpaqueKeyHandle {
   readonly kind: 'opaque-key-handle';
@@ -124,6 +128,9 @@ export interface MobileDeviceIdentityView {
   readonly displayLabel: string;
   readonly publicBundle: DevicePublicBundle;
   readonly keyFingerprint: string;
+  readonly hardwareBacked: boolean;
+  readonly biometricRequired: boolean;
+  readonly keyProtection: MobileKeyProtection;
   /**
    * JavaScript receives only this opaque reference. Key material and general
    * signing operations remain behind the native security adapter.
@@ -150,6 +157,9 @@ export interface PairingEnrollmentReceipt {
   readonly keyFingerprint: string;
   readonly displayLabel: string;
   readonly status: 'pending_owner_confirmation';
+  readonly transportState: 'submitted' | 'prepared_not_submitted';
+  readonly nonce: string;
+  readonly enrollmentSignature: string;
   readonly bootstrapDigest: string;
   readonly submittedAt: number;
 }
@@ -164,10 +174,14 @@ export interface PairingProbeResult {
   readonly decidedAt?: number;
 }
 
-export interface RelayJoinCredential {
-  readonly routeId: string;
-  readonly bytes: Uint8Array;
+export type RelayCredentialState = 'missing' | 'pending' | 'valid' | 'recovery' | 'expired';
+
+export interface RelayCredentialStatus {
+  readonly state: RelayCredentialState;
+  readonly epoch: number;
   readonly expiresAt: number;
+  readonly recoveryEpoch: number;
+  readonly recoveryExpiresAt: number;
 }
 
 export type NativeSecurityErrorCode =
@@ -175,6 +189,7 @@ export type NativeSecurityErrorCode =
   | 'biometric_required'
   | 'keystore_unavailable'
   | 'identity_unavailable'
+  | 'device_identity_mismatch'
   | 'gateway_verification_failed'
   | 'enrollment_rejected'
   | 'relay_credential_unavailable'
@@ -211,13 +226,26 @@ export interface NativeSecurityAdapter {
     readonly requestId: string;
   }): Promise<PairingProbeResult>;
 
-  issueRelayJoinCredential(input: {
+  revokeDevice(input: { readonly deviceId: string }): Promise<void>;
+  markPairingSubmitted(requestId: string): Promise<void>;
+  applyPairingDecision(input: {
+    readonly requestId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void>;
+  getRelayCredentialStatus(input: {
     readonly routeId: string;
     readonly deviceId: string;
-  }): Promise<RelayJoinCredential>;
+  }): Promise<RelayCredentialStatus>;
+  applyRelayCredentialRefresh(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -248,16 +276,13 @@ export function hexDigestToBytes(value: string): Uint8Array {
   return output;
 }
 
-export function isRecordWithoutSecrets(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value)) return false;
-  const forbidden = /private|secret|keymaterial|pairingcode|credential|password|apikey|authorization/i;
-  const visit = (entry: unknown, depth: number): boolean => {
-    if (depth > 8) return false;
-    if (Array.isArray(entry)) return entry.every((child) => visit(child, depth + 1));
-    if (!isRecord(entry)) return true;
-    return Object.entries(entry).every(
-      ([key, child]) => !forbidden.test(key) && visit(child, depth + 1),
-    );
-  };
-  return visit(value, 0);
+export function hasExactRecordSchema(
+  value: unknown,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  const allowed = new Set([...required, ...optional]);
+  return required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) &&
+    Object.keys(value).every((key) => allowed.has(key));
 }

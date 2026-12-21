@@ -182,9 +182,10 @@ function signedRedeem(
 function createIntent(
   fixture: ReturnType<typeof databaseFixture>,
   requestedGrants: MobileGrant[] = defaultGrants(),
+  userId = fixture.owner,
 ) {
   const result = fixture.service.createPairingIntent({
-    userId: fixture.owner,
+    userId,
     gatewayDisplayName: "Windows Studio",
     gatewayPublicBundle: fixture.gateway,
     routes: [{
@@ -514,9 +515,9 @@ test("intent lifecycle rejects duplicate active intent, signature tamper, replay
 
   const device = deviceFixture();
   const bad = signedRedeem(intent.bootstrap, device, defaultGrants(), fixture.clock.now());
-  const signature = String(bad.signature);
-  const last = signature.at(-1) === "A" ? "B" : "A";
-  const badSignature = `${signature.slice(0, -1)}${last}`;
+  const originalSignature = String(bad.signature);
+  const tamperedTail = originalSignature.endsWith("A") ? "B" : "A";
+  const badSignature = `${originalSignature.slice(0, -1)}${tamperedTail}`;
   const rejected = fixture.service.redeemPairingRequest({ ...bad, signature: badSignature });
   assert.equal(rejected.ok, false);
   assert.equal(!rejected.ok && rejected.error.code, "pairing_signature_invalid");
@@ -576,6 +577,41 @@ test("expired intent and pending request fail closed on both redeem and approval
     ).get(pending.request.id) as { status: string }).status,
     "expired",
   );
+});
+
+test("redeem binds bootstrap expiry to the stored intent", () => {
+  const fixture = databaseFixture();
+  const intent = createIntent(fixture);
+  const device = deviceFixture();
+  const extended = {
+    ...intent.bootstrap,
+    expiresAt: intent.bootstrap.expiresAt + 60_000,
+  };
+  const input = signedRedeem(extended, device, defaultGrants(), fixture.clock.now());
+  const result = fixture.service.redeemPairingRequest(input);
+  assert.equal(result.ok, false);
+  assert.equal(!result.ok && result.error.code, "invalid_pairing_bootstrap");
+  assert.equal(countRows(fixture.database, "mobile_pairing_requests"), 0);
+});
+
+test("a supplied request id collision does not burn the new pairing intent", () => {
+  const fixture = databaseFixture();
+  const existing = createPending(fixture);
+  const secondIntent = createIntent(fixture, defaultGrants(), "user-other-1");
+  const secondDevice = deviceFixture();
+  const colliding = fixture.service.redeemPairingRequest({
+    ...signedRedeem(secondIntent.bootstrap, secondDevice, defaultGrants(), fixture.clock.now()),
+    requestId: existing.request.id,
+  });
+  assert.equal(colliding.ok, false);
+  assert.equal(!colliding.ok && colliding.error.code, "pairing_replay_detected");
+  assert.equal(
+    (fixture.database.prepare(
+      "SELECT status FROM mobile_pairing_intents WHERE id = ?",
+    ).get(secondIntent.intentId) as { status: string }).status,
+    "pending",
+  );
+  assert.equal(countRows(fixture.database, "mobile_pairing_requests"), 1);
 });
 
 test("owner approval enforces subset, ownership, cross-user isolation and concurrent decision fence", () => {

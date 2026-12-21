@@ -36,7 +36,7 @@ import type {
 } from './types';
 import { request, requestWithTimeout, jsonBody } from './core';
 
-function messageAttachments(images: MediaRef[] | undefined): unknown[] {
+export function messageAttachments(images: MediaRef[] | undefined): unknown[] {
   if (!images) return [];
   return images.map((image) =>
     image.media
@@ -172,7 +172,10 @@ export const sessionsApi = {
     text: string,
     options?: AgySendOptions,
   ): Promise<{ ok: boolean; mode: string }> {
-    const payload: Record<string, unknown> = { text };
+    const payload: Record<string, unknown> = {
+      text,
+      attachments: messageAttachments(options?.images),
+    };
     if (options?.model) payload.model = options.model;
     if (options?.effort) payload.effort = options.effort;
     if (options?.mode) payload.mode = options.mode;

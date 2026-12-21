@@ -312,12 +312,12 @@ function normalizeRoutes(
       : `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}:${route.mobileProtocolPort}`;
     byKey.set(key, route);
   }
-  return {
-    ok: true,
-    routes: [...byKey.values()].sort((left, right) =>
-      canonicalJson(left).localeCompare(canonicalJson(right)),
-    ),
-  };
+  const routes = [...byKey.values()].sort((left, right) => {
+    const leftKey = canonicalJson(left);
+    const rightKey = canonicalJson(right);
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
+  return { ok: true, routes };
 }
 
 function parseGatewayIdentity(value: unknown): GatewayIdentity | null {

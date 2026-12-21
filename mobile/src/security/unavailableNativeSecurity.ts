@@ -4,9 +4,9 @@ import {
 } from './contracts';
 
 /**
- * Default adapter for JS-only shell builds. A Development Build installs the
- * native implementation; until then connection actions fail visibly instead
- * of falling back to a software key or an in-memory credential.
+ * Capability fence used only when native-module resolution reports a missing
+ * or incompatible module. Connection actions fail visibly instead of falling
+ * back to a software key or an in-memory credential.
  */
 export function createUnavailableNativeSecurityAdapter(): NativeSecurityAdapter {
   const unavailable = async (): Promise<never> => {
@@ -17,6 +17,10 @@ export function createUnavailableNativeSecurityAdapter(): NativeSecurityAdapter 
     verifyGatewayIdentity: unavailable,
     beginPairingEnrollment: unavailable,
     probePairing: unavailable,
-    issueRelayJoinCredential: unavailable,
+    revokeDevice: unavailable,
+    markPairingSubmitted: unavailable,
+    applyPairingDecision: unavailable,
+    getRelayCredentialStatus: unavailable,
+    applyRelayCredentialRefresh: unavailable,
   };
 }

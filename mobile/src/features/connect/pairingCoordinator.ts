@@ -17,6 +17,7 @@ import {
   type PairingBootstrapErrorCode,
 } from './bootstrap';
 import type { ConnectionMetadataStore } from './connectionStore';
+import type { PairingEnrollmentTransport } from './pairingEnrollmentTransport';
 import type {
   ApprovedGatewayRecord,
   PairingProbeOutcome,
@@ -28,6 +29,8 @@ export type PairingFlowErrorCode =
   | 'relay_route_unavailable'
   | 'native_security_unavailable'
   | 'identity_unavailable'
+  | 'enrollment_transport_unavailable'
+  | 'enrollment_transport_failed'
   | 'gateway_fingerprint_mismatch'
   | 'pairing_request_rejected'
   | 'pairing_denied'
@@ -58,6 +61,7 @@ function mapNativeSecurityError(error: unknown): PairingFlowError {
     case 'keystore_unavailable':
       return new PairingFlowError('native_security_unavailable');
     case 'identity_unavailable':
+    case 'device_identity_mismatch':
     case 'invalid_opaque_handle':
       return new PairingFlowError('identity_unavailable');
     case 'gateway_verification_failed':
@@ -150,6 +154,7 @@ export class PairingCoordinator {
   readonly #platform: MobilePlatform;
   readonly #gatewayHttpPort: number | undefined;
   readonly #requestedGrants?: readonly MobileGrant[];
+  readonly #enrollment?: PairingEnrollmentTransport;
 
   constructor(input: {
     readonly security: NativeSecurityAdapter;
@@ -158,6 +163,7 @@ export class PairingCoordinator {
     readonly gatewayHttpPort: number | undefined;
     readonly now?: () => number;
     readonly requestedGrants?: readonly MobileGrant[];
+    readonly enrollmentTransport?: PairingEnrollmentTransport;
   }) {
     this.#security = input.security;
     this.#store = input.store;
@@ -177,6 +183,7 @@ export class PairingCoordinator {
       throw new PairingFlowError('pairing_request_rejected');
     }
     this.#requestedGrants = input.requestedGrants;
+    this.#enrollment = input.enrollmentTransport;
   }
 
   async start(rawPayload: string): Promise<PairingSession> {
@@ -207,7 +214,7 @@ export class PairingCoordinator {
       if (!isCanonicalHexDigest(identity.keyFingerprint)) {
         throw new NativeSecurityError('identity_unavailable');
       }
-      const receipt = await this.#security.beginPairingEnrollment({
+      let receipt = await this.#security.beginPairingEnrollment({
         bootstrap,
         keyHandle: identity.keyHandle,
         requestedGrants,
@@ -216,6 +223,9 @@ export class PairingCoordinator {
         receipt.status !== 'pending_owner_confirmation' ||
         !REQUEST_ID_PATTERN.test(receipt.requestId) ||
         receipt.keyFingerprint !== identity.keyFingerprint ||
+        !['prepared_not_submitted', 'submitted'].includes(receipt.transportState) ||
+        !/^[A-Za-z0-9_-]{43}$/.test(receipt.nonce) ||
+        !/^[A-Za-z0-9_-]{86}$/.test(receipt.enrollmentSignature) ||
         !isCanonicalHexDigest(receipt.bootstrapDigest) ||
         !Number.isSafeInteger(receipt.submittedAt) ||
         receipt.submittedAt <= 0 ||
@@ -223,7 +233,33 @@ export class PairingCoordinator {
       ) {
         throw new PairingFlowError('pairing_invalid_response');
       }
-      return Object.freeze({ bootstrap, identity, receipt, requestedGrants });
+      let session: PairingSession = Object.freeze({
+        bootstrap,
+        identity,
+        receipt,
+        requestedGrants,
+      });
+      if (receipt.transportState === 'prepared_not_submitted') {
+        if (!this.#enrollment) {
+          throw new PairingFlowError('enrollment_transport_unavailable');
+        }
+        try {
+          await this.#enrollment.submit(session);
+        } catch {
+          throw new PairingFlowError('enrollment_transport_failed');
+        }
+        try {
+          await this.#security.markPairingSubmitted(receipt.requestId);
+        } catch (error) {
+          throw mapNativeSecurityError(error);
+        }
+        receipt = Object.freeze({
+          ...receipt,
+          transportState: 'submitted',
+        });
+        session = Object.freeze({ ...session, receipt });
+      }
+      return session;
     } catch (error) {
       if (error instanceof PairingFlowError) throw error;
       throw mapNativeSecurityError(error);
@@ -237,12 +273,32 @@ export class PairingCoordinator {
     }
     let result;
     try {
+      if (this.#enrollment) {
+        let signed;
+        try {
+          signed = await this.#enrollment.fetchDecision(session);
+        } catch {
+          throw new PairingFlowError('enrollment_transport_failed');
+        }
+        if (signed) {
+          try {
+            await this.#security.applyPairingDecision({
+              requestId: session.receipt.requestId,
+              decision: signed.decision,
+              signature: signed.signature,
+            });
+          } catch (error) {
+            throw mapNativeSecurityError(error);
+          }
+        }
+      }
       result = await this.#security.probePairing({
         bootstrap: session.bootstrap,
         keyHandle: session.identity.keyHandle,
         requestId: session.receipt.requestId,
       });
     } catch (error) {
+      if (error instanceof PairingFlowError) throw error;
       throw mapNativeSecurityError(error);
     }
     if (result.requestId !== session.receipt.requestId) {
@@ -255,7 +311,14 @@ export class PairingCoordinator {
     if (result.status === 'expired' || result.status === 'burned') {
       throw new PairingFlowError('pairing_expired');
     }
-    if (result.status === 'revoked') throw new PairingFlowError('pairing_revoked');
+    if (result.status === 'revoked') {
+      try {
+        await this.#security.revokeDevice({ deviceId: session.identity.deviceId });
+      } catch (error) {
+        throw mapNativeSecurityError(error);
+      }
+      throw new PairingFlowError('pairing_revoked');
+    }
     const approved = result.approvedGrants;
     const grantRevision = result.grantRevision;
     const capabilitySetDigest = result.capabilitySetDigest;
@@ -284,6 +347,9 @@ export class PairingCoordinator {
       deviceId: session.identity.deviceId,
       deviceKeyFingerprint: session.identity.keyFingerprint,
       deviceKeyEpoch: session.identity.publicBundle.keyEpoch,
+      hardwareBacked: session.identity.hardwareBacked,
+      biometricRequired: session.identity.biometricRequired,
+      keyProtection: session.identity.keyProtection,
       routes: Object.freeze([...routes]),
       grants: Object.freeze([...approved]),
       grantRevision: grantRevision!,

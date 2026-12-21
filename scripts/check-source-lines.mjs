@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), "..", "..");
 export const DEFAULT_ROOTS = ["server/src", "web/src", "src-tauri/src"];
-export const DEFAULT_EXTENSIONS = [".ts", ".tsx", ".rs", ".css", ".js", ".mjs"];
+export const DEFAULT_EXTENSIONS = [".ts", ".tsx", ".rs", ".css", ".js", ".mjs", ".cs"];
 export const DEFAULT_MAX_LINES = 800;
 export const IGNORED_DIRS = new Set(["node_modules", "dist", "target", ".git"]);
 

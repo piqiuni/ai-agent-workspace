@@ -9,7 +9,9 @@ import type { HostConfig, HostRow } from "../src/db.js";
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "issue-190-probe-"));
 process.env.CODEX_HUB_DATA_DIR = tmpDataDir;
 
-const { normalizeTelemetryTtlMs, sampleHostTelemetry } = await import("../src/telemetry.js");
+const { clearHostTelemetry, normalizeTelemetryTtlMs, sampleHostTelemetry } = await import(
+  "../src/telemetry.js"
+);
 const { REMOTE_BOOTSTRAP_PATH_ENTRIES } = await import("../src/rpc/remotePathBootstrap.js");
 const { env } = await import("../src/env.js");
 const { resolveProviderBinary } = await import("../src/providerBinaries.js");
@@ -132,4 +134,61 @@ test("#190 telemetry sampling respects fresh=1 and clamped ttlMs options", async
   assert.equal(samples, 2);
   assert.equal(forced.cpuPercent, 20);
   assert.equal(forced.expiresAt, t0 + 20_000 + 60_000);
+});
+
+test("#431 stale-while-revalidate telemetry serves cached data and coalesces one slow refresh", async () => {
+  const host = makeSshHost("h-telemetry-swr-431");
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const sampler = async (_cfg: HostConfig, now: number) => {
+    calls += 1;
+    if (calls > 1) await gate;
+    return {
+      status: "fresh" as const,
+      sampledAt: now,
+      expiresAt: now + 15_000,
+      cpuPercent: calls === 1 ? 10 : 50,
+      load1: 0.25,
+      cpuCount: 4,
+      cpuModel: "Xeon",
+      memory: { usedBytes: 1024, totalBytes: 4096, percent: 25 },
+      disk: { mount: "/", usedBytes: 1024, totalBytes: 4096, percent: 25 },
+      gpu: null,
+      error: null,
+    };
+  };
+  const t0 = 1_700_100_000_000;
+  try {
+    const first = await sampleHostTelemetry("user-431", host, t0, sampler, { ttlMs: 10_000 });
+    assert.equal(first.cpuPercent, 10);
+
+    const started = Date.now();
+    const stale = await sampleHostTelemetry("user-431", host, t0 + 11_000, sampler, {
+      ttlMs: 10_000,
+      staleWhileRevalidate: true,
+    });
+    assert.ok(Date.now() - started < 250, "stale telemetry should return without waiting for SSH");
+    assert.equal(stale.cpuPercent, 10);
+    assert.equal(calls, 2);
+
+    const joined = await sampleHostTelemetry("user-431", host, t0 + 11_001, sampler, {
+      ttlMs: 10_000,
+      staleWhileRevalidate: true,
+    });
+    assert.equal(joined.cpuPercent, 10);
+    assert.equal(calls, 2, "concurrent readers share one background refresh");
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const refreshed = await sampleHostTelemetry("user-431", host, t0 + 11_020, sampler, {
+      ttlMs: 10_000,
+    });
+    assert.equal(refreshed.cpuPercent, 50);
+  } finally {
+    release();
+    clearHostTelemetry("user-431", host.id);
+  }
 });

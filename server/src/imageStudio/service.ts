@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   deleteImageStudioItemRow,
+  getImageStudioCategoryCounts,
   getImageStudioItemRow,
   getImageStudioSettingsRow,
   insertImageStudioItem,
@@ -18,8 +19,11 @@ import {
   redactSecret,
 } from "./crypto.js";
 import { invokeImageProvider, isLoopbackHostname } from "./providers.js";
+import { readImageDimensions, readImageDimensionsFromFile } from "./imageMetadata.js";
+import { prepareImageStudioArchive as prepareArchivePlan } from "./archive.js";
 import {
   IMAGE_STUDIO_ALLOWED_EXTRA_KEYS,
+  IMAGE_STUDIO_MAX_CATEGORY_CHARS,
   IMAGE_STUDIO_DEFAULT_BASE_URLS,
   IMAGE_STUDIO_DEFAULT_MODELS,
   IMAGE_STUDIO_DEFAULT_PARAMS,
@@ -123,6 +127,12 @@ function sanitizeStyle(raw: unknown, fallback: string): string {
   if (raw === undefined) return fallback;
   if (typeof raw !== "string") return fallback;
   return cleanSingleLine(raw, 64, "style", fallback);
+}
+
+function sanitizeCategory(raw: unknown, fallback: string): string {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string") return fallback;
+  return cleanSingleLine(raw, IMAGE_STUDIO_MAX_CATEGORY_CHARS, "category", fallback);
 }
 
 function sanitizeResponseFormat(
@@ -263,8 +273,9 @@ function toPublicSettings(stored: ImageStudioSettingsStored): ImageStudioSetting
   };
 }
 
-function toPublicItem(row: ImageStudioItemRow): ImageStudioItemPublic {
+function toPublicItem(row: ImageStudioItemRow, dataDir = env.dataDir): ImageStudioItemPublic {
   let params: ImageStudioItemPublic["params"] = {
+    category: row.category,
     size: IMAGE_STUDIO_DEFAULT_PARAMS.size,
     aspectRatio: IMAGE_STUDIO_DEFAULT_PARAMS.aspectRatio,
     quality: IMAGE_STUDIO_DEFAULT_PARAMS.quality,
@@ -282,6 +293,21 @@ function toPublicItem(row: ImageStudioItemRow): ImageStudioItemPublic {
   } catch {
     /* keep defaults */
   }
+  params.category = row.category || params.category || "";
+
+  let dimensions =
+    row.width && row.height ? { width: row.width, height: row.height } : null;
+  if (!dimensions) {
+    try {
+      const root = path.resolve(dataDir, "image-studio");
+      const candidate = path.resolve(root, row.relPath);
+      const checked = assertPathWithinDir(path.join(root, safeUserSegment(row.userId)), candidate);
+      if (fs.existsSync(checked)) dimensions = readImageDimensionsFromFile(checked);
+    } catch {
+      /* metadata is optional for legacy rows */
+    }
+  }
+
   const encodedId = encodeURIComponent(row.id);
   return {
     id: row.id,
@@ -295,6 +321,8 @@ function toPublicItem(row: ImageStudioItemRow): ImageStudioItemPublic {
     filename: path.basename(row.relPath),
     mime: row.mime,
     bytes: row.bytes,
+    width: dimensions?.width ?? null,
+    height: dimensions?.height ?? null,
     url: `/api/image-studio/items/${encodedId}/file`,
     downloadUrl: `/api/image-studio/items/${encodedId}/file?download=1`,
     createdAt: row.createdAt,
@@ -469,6 +497,7 @@ export function normalizeGenerateParams(
     model,
     prompt,
     negativePrompt,
+    category: sanitizeCategory(obj.category, ""),
     size: sanitizeSize(obj.size, stored.defaults.size),
     aspectRatio: sanitizeAspectRatio(obj.aspectRatio, stored.defaults.aspectRatio),
     quality: sanitizeQuality(obj.quality, stored.defaults.quality),
@@ -519,6 +548,7 @@ export async function generateStudioImages(
   const batchId = crypto.randomUUID();
   const dir = userImagesDir(userId, deps.dataDir);
   const paramsJson = JSON.stringify({
+    category: params.category,
     size: params.size,
     aspectRatio: params.aspectRatio,
     quality: params.quality,
@@ -540,6 +570,7 @@ export async function generateStudioImages(
     const tmpPath = `${targetPath}.tmp`;
     fs.writeFileSync(tmpPath, img.data, { mode: 0o600 });
     fs.renameSync(tmpPath, targetPath);
+    const dimensions = readImageDimensions(img.data);
 
     const row: ImageStudioItemRow = {
       id,
@@ -549,15 +580,18 @@ export async function generateStudioImages(
       model: params.model,
       prompt: params.prompt,
       negativePrompt: params.negativePrompt,
+      category: params.category,
       revisedPrompt: img.revisedPrompt,
       paramsJson,
       relPath: path.join(safeUserSegment(userId), filename),
       mime: img.mime,
       bytes: img.data.byteLength,
+      width: dimensions?.width ?? null,
+      height: dimensions?.height ?? null,
       createdAt: baseTime + index,
     };
     insertImageStudioItem(row);
-    created.push(toPublicItem(row));
+    created.push(toPublicItem(row, deps.dataDir));
   });
 
   return { batchId, items: created };
@@ -565,17 +599,27 @@ export async function generateStudioImages(
 
 export function listImageStudioItems(
   userId: string,
-  options: { limit?: number; offset?: number; search?: string } = {},
+  options: { limit?: number; offset?: number; search?: string; category?: string } = {},
 ): ImageStudioListResponse {
   const limit = Math.min(100, Math.max(1, Math.trunc(Number(options.limit) || 24)));
   const offset = Math.max(0, Math.trunc(Number(options.offset) || 0));
   const search = typeof options.search === "string" ? options.search.trim().slice(0, 200) : "";
-  const { rows, total } = listImageStudioItemRows(userId, { limit, offset, search });
+  const category =
+    typeof options.category === "string"
+      ? options.category.trim().slice(0, IMAGE_STUDIO_MAX_CATEGORY_CHARS)
+      : "";
+  const { rows, total } = listImageStudioItemRows(userId, { limit, offset, search, category });
+  const searchTotal =
+    category.length > 0
+      ? listImageStudioItemRows(userId, { limit: 0, offset: 0, search }).total
+      : total;
   return {
-    items: rows.map(toPublicItem),
+    items: rows.map((row) => toPublicItem(row)),
     total,
+    searchTotal,
     limit,
     offset,
+    categories: getImageStudioCategoryCounts(userId, { search }),
   };
 }
 
@@ -613,4 +657,21 @@ export function deleteImageStudioItem(
     /* file may already be gone */
   }
   return true;
+}
+
+export async function prepareImageStudioArchive(
+  userId: string,
+  rawIds: unknown,
+  dataDir = env.dataDir,
+): ReturnType<typeof prepareArchivePlan> {
+  return prepareArchivePlan(rawIds, (id) => {
+    const found = resolveImageStudioFile(userId, id, dataDir);
+    if (!found) return null;
+    return {
+      id: found.row.id,
+      batchId: found.row.batchId,
+      absolutePath: found.absolutePath,
+      filename: path.basename(found.filename),
+    };
+  });
 }

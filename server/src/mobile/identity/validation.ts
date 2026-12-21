@@ -276,7 +276,11 @@ export function normalizeMobileRoutesResult(
     seen.add(key);
     routes.push(route);
   }
-  routes.sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right)));
+  routes.sort((left, right) => {
+    const leftKey = canonicalJson(left);
+    const rightKey = canonicalJson(right);
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
   return { ok: true, routes };
 }
 
