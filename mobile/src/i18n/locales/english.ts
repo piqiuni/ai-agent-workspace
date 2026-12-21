@@ -65,6 +65,7 @@ export const english = {
     itemMissing: 'This item is no longer in the Inbox.',
     formInvalid: 'Check the required fields before sending.',
     operationConflict: 'This action could not be identified safely. Start a new action after review.',
+    operationUnavailable: 'Secure operation identifiers are unavailable on this device. Nothing was sent.',
     snapshotInvalid: 'The refreshed Inbox snapshot was invalid. No action was sent.',
     responseLabel: 'Response',
     offline: 'Offline · cached items are read-only until reconnect.',
@@ -113,12 +114,10 @@ export const english = {
     permissionTitle: 'Runs access is no longer allowed',
     permissionBody: 'The Gateway rejected access. Cached run details were cleared.',
     taskCapabilityUnsupported: 'Task projections are not exposed by this Gateway.',
-    taskCapabilityUnknown:
-      'Task capability is unknown; the list is not assumed empty.',
+    taskCapabilityUnknown: 'Task capability is unknown; the list is not assumed empty.',
     delegationCapabilityUnsupported:
       'Delegation summaries are not exposed by this Gateway.',
-    delegationCapabilityUnknown:
-      'Delegation capability is unknown; no summary or action is inferred.',
+    delegationCapabilityUnknown: 'Delegation capability is unknown; no summary or action is inferred.',
     filtersTitle: 'Task filters',
     noTasksTitle: 'No tasks in this filter',
     noTasksBody: 'Choose another filter or wait for the Gateway to report task evidence.',
@@ -489,8 +488,7 @@ export const english = {
     cancelUnsupported: 'Canceling a pending request is unavailable.',
     cancelNotAllowed: 'The request is already in progress and cannot be canceled. Wait for its result.',
     operationInProgress: 'Another request is still in progress.',
-    operationIdUnavailable:
-      'Secure operation identifiers are unavailable on this device. No request was sent.',
+    operationIdUnavailable: 'Secure operation identifiers are unavailable on this device. No request was sent.',
     operationOutcomeUnknown: 'Outcome unknown. This write will not be retried automatically. Check the original session or start a new task.',
     operationReceiptInvalid: 'The Gateway receipt could not be verified. Treat the outcome as unknown.',
     snapshotInvalid: 'The session controls snapshot is invalid. Writes remain disabled.',
@@ -547,8 +545,7 @@ export const english = {
     failed: 'This model attempt ended without a response.',
     outcomeUnknown: 'Outcome unknown. It will not be retried automatically.',
     invalid: 'This request could not be sent safely.',
-    operationUnavailable:
-      'Secure operation identifiers are unavailable on this device. No request was sent.',
+    operationUnavailable: 'Secure operation identifiers are unavailable on this device. No request was sent.',
     privacy: 'Only public model names and capabilities sync to this phone.',
   },
   usage: {

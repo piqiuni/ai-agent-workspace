@@ -67,6 +67,7 @@ export const chinese: AppCopy = {
     itemMissing: '收件箱中已没有该事项。',
     formInvalid: '请检查必填字段后再提交。',
     operationConflict: '无法安全识别此操作；请核对后发起新的操作。',
+    operationUnavailable: '此设备无法安全生成操作标识，未发送任何内容。',
     snapshotInvalid: '刷新得到的收件箱快照无效，未发送任何操作。',
     responseLabel: '回复内容',
     offline: '离线：重连前，缓存事项只读。',
