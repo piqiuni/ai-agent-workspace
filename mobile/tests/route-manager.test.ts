@@ -46,10 +46,12 @@ class FakeSession implements RouteSession {
   snapshotCursor: string | null = null;
   resyncFailure: Error | null = null;
   resyncGate: Promise<void> | null = null;
+  resyncHonorsAbort = true;
   readonly resyncCalls: RouteResyncRequest[] = [];
   closeCalls = 0;
   closeFailure: Error | null = null;
   closeGate: Promise<void> | null = null;
+  throwOnClose = false;
 
   constructor(
     readonly routeKey: string,
@@ -61,7 +63,23 @@ class FakeSession implements RouteSession {
     this.resyncCalls.push(request);
     const gate = this.resyncGate;
     this.resyncGate = null;
-    if (gate) await gate;
+    if (gate && this.resyncHonorsAbort) {
+      await new Promise<void>((resolve, reject) => {
+        const abort = () =>
+          reject(Object.assign(new Error('resync aborted'), { code: 'route_resync_cancelled' }));
+        if (request.signal.aborted) {
+          abort();
+          return;
+        }
+        request.signal.addEventListener('abort', abort, { once: true });
+        void gate.then(() => {
+          request.signal.removeEventListener('abort', abort);
+          resolve();
+        });
+      });
+    } else if (gate) {
+      await gate;
+    }
     if (this.resyncFailure) throw this.resyncFailure;
     return {
       authenticated: true,
@@ -72,9 +90,14 @@ class FakeSession implements RouteSession {
     };
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
     this.events.push(`close:${this.routeKey}:${this.generation}`);
     this.closeCalls += 1;
+    if (this.throwOnClose) throw new Error('synchronous close failure');
+    return this.finishClose();
+  }
+
+  private async finishClose(): Promise<void> {
     const gate = this.closeGate;
     this.closeGate = null;
     if (gate) await gate;
@@ -433,7 +456,7 @@ test('an invalidated candidate with a failed close is retained without becoming 
   assert.equal(state.phase, 'disposed');
   assert.equal(state.activeRouteKey, null);
   assert.equal(state.capabilitiesReady, false);
-  assert.equal(connector.sessions[1]?.closeCalls, 2);
+  assert.equal(connector.sessions[1]?.closeCalls, 1);
   assert.equal(connector.sessions[1]?.resyncCalls.length, 0);
   assert.equal((await manager.connect()).ok, false);
   assert.equal(connector.dials.length, 2);
@@ -459,7 +482,7 @@ test('dispose is bounded, aborts the dial signal, and can retry cleanup after ti
   assert.equal(manager.getState().phase, 'disposed');
 });
 
-test('a hanging session close times out without leaving the disposed fence and can be retried', async () => {
+test('a hanging close is observed, not invoked twice, until the original promise settles', async () => {
   const connector = new FakeConnector();
   const { manager } = managerFor(connector, { disposeTimeoutMs: 20 });
   await manager.connect();
@@ -474,10 +497,49 @@ test('a hanging session close times out without leaving the disposed fence and c
   assert.ok(manager.getState().diagnostics.some((entry) => entry.code === 'route_close_timeout'));
   assert.equal((await manager.connect()).ok, false);
 
-  await manager.dispose();
-  assert.equal(connector.sessions[0]?.closeCalls, 2);
-  assert.equal(manager.getState().activeRouteKey, null);
+  const retrying = manager.dispose();
+  let retrySettled = false;
+  void retrying.then(
+    () => {
+      retrySettled = true;
+    },
+    () => {
+      retrySettled = true;
+    },
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(retrySettled, false);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
   gate.resolve();
+  await retrying;
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.equal(manager.getState().activeRouteKey, null);
+});
+
+test('a rejecting close promise is cached and never re-invokes or reports a later success', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  connector.sessions[0]!.closeFailure = new Error('close rejected');
+
+  await assert.rejects(manager.dispose(), /route_close_failed/);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.equal(manager.getState().phase, 'disposed');
+  await assert.rejects(manager.dispose(), /route_close_failed/);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.equal((await manager.connect()).ok, false);
+});
+
+test('a synchronous close throw is normalized to the same cached failure', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  connector.sessions[0]!.throwOnClose = true;
+
+  await assert.rejects(manager.dispose(), /route_close_failed/);
+  await assert.rejects(manager.dispose(), /route_close_failed/);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
+  assert.equal(manager.getState().phase, 'disposed');
 });
 
 test('generation fencing rejects stale or duplicate frames and a sequence gap resyncs without redialing', async () => {
@@ -568,6 +630,88 @@ test('a stale resync response cannot regress the cursor or clear a new route res
   assert.equal(manager.getState().resyncRequired, true);
   assert.equal(manager.getState().activeGeneration, generation);
   await manager.dispose();
+});
+
+test('a new sequence gap invalidates a resync snapshot that was already in flight', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const routeKey = manager.getState().activeRouteKey!;
+  const generation = manager.getState().activeGeneration!;
+  assert.equal(manager.acceptFrame({ routeKey, generation, sequence: 1 }).status, 'accepted');
+  const cursorBefore = manager.getState().cursor;
+  const session = connector.sessions[0]!;
+  const gate = deferred();
+  session.resyncGate = gate.promise;
+  session.snapshotCursor = 'stale-snapshot-cursor';
+
+  const resync = manager.resyncActive();
+  assert.equal(manager.acceptFrame({ routeKey, generation, sequence: 3 }).status, 'resync_required');
+  gate.resolve();
+  assert.equal(await resync, false);
+  assert.equal(manager.getState().cursor, cursorBefore);
+  assert.equal(manager.getState().resyncRequired, true);
+  await manager.dispose();
+});
+
+test('route switch aborts and observes an active resync before closing its session', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const session = connector.sessions[0]!;
+  const gate = deferred();
+  session.resyncGate = gate.promise;
+  const resync = manager.resyncActive();
+  const request = session.resyncCalls.at(-1)!;
+
+  const switching = manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  assert.equal(request.signal.aborted, true);
+  assert.equal(await resync, false);
+  assert.equal((await switching).ok, true);
+  assert.equal(session.closeCalls, 1);
+  assert.equal(connector.sessions[1]?.resyncCalls.length, 1);
+  assert.ok(manager.getState().diagnostics.some((entry) => entry.code === 'route_resync_cancelled_for_switch'));
+  gate.resolve();
+  await manager.dispose();
+});
+
+test('dispose aborts and observes an active resync before closing its session', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector);
+  await manager.connect();
+  const session = connector.sessions[0]!;
+  const gate = deferred();
+  session.resyncGate = gate.promise;
+  const resync = manager.resyncActive();
+  const request = session.resyncCalls.at(-1)!;
+
+  const disposing = manager.dispose();
+  assert.equal(request.signal.aborted, true);
+  assert.equal(await resync, false);
+  await disposing;
+  assert.equal(session.closeCalls, 1);
+  assert.equal(manager.getState().phase, 'disposed');
+  assert.ok(manager.getState().diagnostics.some((entry) => entry.code === 'route_resync_cancelled_for_dispose'));
+  gate.resolve();
+});
+
+test('an active resync that ignores abort remains bounded and releases before dispose closes', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector, { disposeTimeoutMs: 20 });
+  await manager.connect();
+  const session = connector.sessions[0]!;
+  session.resyncHonorsAbort = false;
+  const gate = deferred();
+  session.resyncGate = gate.promise;
+  const resync = manager.resyncActive();
+
+  const disposing = manager.dispose();
+  assert.equal(await resync, false);
+  await disposing;
+  assert.equal(session.closeCalls, 1);
+  assert.equal(manager.getState().phase, 'disposed');
+  assert.equal(manager.getState().activeRouteKey, null);
+  gate.resolve();
 });
 
 test('route switch clears capability readiness and publishes a changed digest with a new revision', async () => {
@@ -743,7 +887,7 @@ test('a failed close blocks switching so two data routes are never active at onc
   assert.equal(manager.getState().capabilitiesReady, false);
   assert.ok(manager.getState().diagnostics.some((entry) => entry.code === 'route_close_failed'));
   await assert.rejects(manager.dispose(), /route_close_failed/);
-  assert.equal(connector.sessions[0]?.closeCalls, 2);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
   assert.equal(manager.getState().activeRouteKey, originalRoute);
 });
 
@@ -767,7 +911,7 @@ test('a failed-candidate close retains the handle and prevents automatic fallbac
   assert.equal(state.capabilitiesReady, false);
   assert.ok(state.diagnostics.some((entry) => entry.code === 'route_close_failed'));
   await assert.rejects(manager.dispose(), /route_close_failed/);
-  assert.equal(connector.sessions[0]?.closeCalls, 2);
+  assert.equal(connector.sessions[0]?.closeCalls, 1);
 });
 
 test('invalid assumptions fail closed before routing', async () => {

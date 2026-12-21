@@ -81,6 +81,12 @@ export function failureCode(error: unknown): string {
   return 'route_connect_failed';
 }
 
+export function closeDiagnosticCode(error: unknown): string {
+  return failureCode(error) === 'route_close_timeout'
+    ? 'route_close_timeout'
+    : 'route_close_failed';
+}
+
 export async function withRouteTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,

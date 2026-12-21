@@ -69,14 +69,14 @@ export interface RouteConnectInput {
   readonly routeKey: string;
   readonly generation: number;
   readonly freshAuthentication: true;
-  readonly signal?: AbortSignal;
+  readonly signal: AbortSignal;
 }
 
 export interface RouteResyncRequest {
   readonly cursor: string | null;
   readonly generation: number;
   readonly reason: 'initial' | 'route_switch' | 'transport_reconnect' | 'gap';
-  readonly signal?: AbortSignal;
+  readonly signal: AbortSignal;
 }
 
 export interface RouteResyncSnapshot {
