@@ -1,8 +1,18 @@
 import { ApiError, hubUrl, jsonBody, request } from '../../lib/api/core';
 
-export type ModelProtocol = 'openai-compatible-chat';
+export const MODEL_PROTOCOLS = [
+  'openai-compatible-chat',
+  'openai-responses',
+  'anthropic-messages',
+  'gemini-generate-content',
+] as const;
+export type ModelProtocol = (typeof MODEL_PROTOCOLS)[number];
 export type ModelNetworkClass = 'public-https' | 'owner-private' | 'loopback';
-export type ModelAuthMode = 'bearer' | 'none';
+export type ModelAuthMode =
+  | 'bearer'
+  | 'anthropic-api-key'
+  | 'gemini-api-key'
+  | 'none';
 export type ModelCapabilityState = 'supported' | 'unsupported' | 'unknown';
 
 export interface ModelDescriptor {
@@ -16,7 +26,7 @@ export interface ModelDescriptor {
 export interface ModelEndpoint {
   id: string;
   displayName: string;
-  protocol: string;
+  protocol: ModelProtocol;
   baseUrl: string;
   networkClass: ModelNetworkClass;
   authMode: ModelAuthMode;
@@ -100,7 +110,7 @@ export interface ChatSnapshot {
 
 export interface CreateEndpointInput {
   displayName: string;
-  protocol: 'openai-compatible-chat';
+  protocol: ModelProtocol;
   baseUrl: string;
   networkClass: ModelNetworkClass;
   authMode: ModelAuthMode;

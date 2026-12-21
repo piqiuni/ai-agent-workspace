@@ -24,6 +24,31 @@ Ready, Loading, Offline, Empty, and Error fixtures can be selected under More.
 Offline keeps a cached read-only view and disables writes. Error is never
 presented as an authoritative empty result.
 
+## Route Manager Contract
+
+`src/transport/routes/routeManager.ts` admits one lifecycle transition at a
+time. Overlapping connect, switch, or transport-recovery calls return
+`transition_in_progress`; only one data session may hold an unconfirmed close
+handle. A candidate is committed only while its transition token is current.
+Disposal is a permanent fence shared by concurrent callers: it aborts the
+pending dial signal, bounds waits and closes with `disposeTimeoutMs`, and keeps
+failed close handles for an explicit retry instead of promoting a candidate.
+Each session handle has one cached `close()` Promise, so timeout retries observe
+the original close rather than invoking it concurrently. A connector result is
+registered in that close registry immediately, before validation or resync, so
+disposal can still reach it when a candidate adapter ignores cancellation.
+
+An active route switch invalidates capability-dependent UI immediately.
+`capabilityDigest`, `capabilitiesReady`, and `capabilityRevision` are published
+in manager state after the session and resync snapshots agree on the digest.
+Concurrent active resyncs share one request per session generation, so a late
+response cannot overwrite a newer route cursor or clear its resync flag. Route
+connectors and resync adapters must accept and honor the required AbortSignal;
+dispose/switch cancel and observe active resync before closing the session, and
+a gap that arrives during a snapshot invalidates that snapshot.
+Writes marked in-flight or `outcome_unknown` continue to block automatic route
+migration and never trigger replay.
+
 ## Stack
 
 Versions were checked against the official Expo SDK 58 template packages before

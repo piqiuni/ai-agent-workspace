@@ -1,10 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { SqliteModelEndpointRepository } from "../../db/modelGatewayRepository.js";
 import { ModelEndpointService } from "../service.js";
+import { NativeProtocolModelAdapter } from "../providers/nativeProtocolAdapter.js";
 import { OpenAICompatibleAdapter } from "../providers/openaiCompatible.js";
 import { VaultEndpointResolver, type AddressLookup } from "./endpointResolver.js";
 import { ModelChatService } from "./service.js";
 import { SqliteModelChatStore } from "./sqliteStore.js";
+import { ModelProtocolAdapterRouter } from "./modelProtocolAdapter.js";
 
 export interface DirectModelChatFactoryOptions {
   database: DatabaseSync;
@@ -32,11 +34,15 @@ export function createDirectModelChatService(
     resolver,
     now: options.now,
   });
+  const nativeAdapter = new NativeProtocolModelAdapter({
+    resolver,
+    now: options.now,
+  });
   return new ModelChatService({
     store: new SqliteModelChatStore(database),
     endpointRepository,
     endpointService,
-    adapter,
+    adapter: new ModelProtocolAdapterRouter(endpointRepository, adapter, nativeAdapter),
     now: options.now,
   });
 }

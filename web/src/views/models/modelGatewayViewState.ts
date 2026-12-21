@@ -1,8 +1,10 @@
 import type { MessageKey } from '../../i18n/types';
 import type {
   AttemptState,
+  ModelAuthMode,
   ModelEndpoint,
   ModelNetworkClass,
+  ModelProtocol,
 } from './modelGatewayApi';
 
 export type ModelGatewayTab = 'chat' | 'endpoints' | 'assistants';
@@ -10,8 +12,9 @@ export type ModelGatewayTab = 'chat' | 'endpoints' | 'assistants';
 export interface EndpointFormState {
   displayName: string;
   baseUrl: string;
+  protocol: ModelProtocol;
   networkClass: ModelNetworkClass;
-  authMode: 'none' | 'bearer';
+  authMode: ModelAuthMode;
   credential: string;
   modelId: string;
 }
@@ -34,6 +37,7 @@ export interface ModelChoice {
 export const EMPTY_ENDPOINT_FORM: EndpointFormState = {
   displayName: '',
   baseUrl: '',
+  protocol: 'openai-compatible-chat',
   networkClass: 'loopback',
   authMode: 'none',
   credential: '',
@@ -54,7 +58,7 @@ export function modelChoiceValue(endpointId: string, modelId: string): string {
 
 export function buildModelChoices(endpoints: ModelEndpoint[]): ModelChoice[] {
   return endpoints.flatMap((endpoint) => {
-    if (!endpoint.enabled || endpoint.protocol !== 'openai-compatible-chat') return [];
+    if (!endpoint.enabled) return [];
     return endpoint.models
       .filter((model) => model.capabilities.streaming === 'supported')
       .map((model) => ({
@@ -64,6 +68,12 @@ export function buildModelChoices(endpoints: ModelEndpoint[]): ModelChoice[] {
         label: `${endpoint.displayName} / ${model.modelId}`,
       }));
   });
+}
+
+export function requiredAuthForProtocol(protocol: ModelProtocol): Exclude<ModelAuthMode, 'none'> {
+  if (protocol === 'anthropic-messages') return 'anthropic-api-key';
+  if (protocol === 'gemini-generate-content') return 'gemini-api-key';
+  return 'bearer';
 }
 
 export function networkKey(value: ModelNetworkClass): MessageKey {

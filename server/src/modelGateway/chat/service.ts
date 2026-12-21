@@ -639,7 +639,12 @@ export class ModelChatService {
         "The selected model endpoint is unavailable",
       );
     }
-    if (endpoint.protocol !== "openai-compatible-chat") {
+    if (
+      endpoint.protocol !== "openai-compatible-chat" &&
+      endpoint.protocol !== "openai-responses" &&
+      endpoint.protocol !== "anthropic-messages" &&
+      endpoint.protocol !== "gemini-generate-content"
+    ) {
       throw new ModelChatError(
         409,
         "model_protocol_unsupported",

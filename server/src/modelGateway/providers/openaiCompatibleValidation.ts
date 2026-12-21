@@ -5,6 +5,7 @@ import {
   type ModelDescriptorInput,
   type ModelEndpointTimeouts,
   type ModelNetworkClass,
+  type ModelProtocol,
 } from "../types.js";
 import {
   assertResolvedAddressesForNetworkClass,
@@ -147,10 +148,17 @@ export function normalizeAdapterLimits(
 export function validateEndpointLease(
   lease: OpenAICompatibleEndpointLease,
 ): CanonicalModelBaseUrl {
+  return validateEndpointLeaseForProtocols(lease, ["openai-compatible-chat"]);
+}
+
+export function validateEndpointLeaseForProtocols(
+  lease: OpenAICompatibleEndpointLease,
+  expectedProtocols: readonly ModelProtocol[],
+): CanonicalModelBaseUrl {
   if (!lease || typeof lease !== "object") {
     throw new OpenAICompatibleAdapterError("endpoint_unavailable", "resolve");
   }
-  if (lease.protocol !== "openai-compatible-chat") {
+  if (!expectedProtocols.includes(lease.protocol)) {
     throw new OpenAICompatibleAdapterError("endpoint_protocol_mismatch", "resolve");
   }
   if (lease.networkVerified !== true) {
