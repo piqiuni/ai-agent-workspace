@@ -31,7 +31,11 @@ export interface AgentSession {
   execPending: Map<number, {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
-    cancelAck?: (terminated: boolean, reason: string | null) => void;
+    cancelAck?: (
+      terminated: boolean,
+      reason: string | null,
+      processHandle: string | null,
+    ) => void;
   }>;
   servicePending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
   queuePending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
@@ -45,4 +49,5 @@ export interface AgentSession {
   agentInstanceId: string | null;
   quarantined: boolean;
   quarantineReason: string | null;
+  capacityQuarantineId: string | null;
 }

@@ -10,6 +10,7 @@ import {
   type HostConfig,
 } from "../db.js";
 import type { HostEvent } from "../rpc/host-connection.js";
+import { releaseHostProbeCapacity } from "../hostProbeScheduler.js";
 import {
   AGENT_LINK_TIMEOUT_MS,
   AGENT_PENDING_SINGLE_LIMIT,
@@ -19,10 +20,31 @@ import {
 } from "./types.js";
 
 const sessions = new Map<string, AgentSession>();
-const quarantinedAgents = new Map<
+const stagedSessions = new Map<string, Map<string, AgentSession>>();
+const ownershipStates = new Map<
   string,
-  { reason: string; instanceId: string | null; at: number }
+  { currentInstanceId: string | null; retiredInstanceIds: Set<string> }
 >();
+const capacityQuarantines = new Map<
+  string,
+  {
+    id: string;
+    reason: string;
+    instanceId: string | null;
+    handles: Set<string>;
+    holdIds: Set<string>;
+    at: number;
+  }
+>();
+const capacityRecoveryAudit: Array<{
+  agentId: string;
+  actor: string;
+  reason: string;
+  evidence: string;
+  handles: string[];
+  releasedHolds: string[];
+  at: number;
+}> = [];
 const agentRequestHistory = new Map<string, Set<string>>();
 let nextAgentRequestId = 1;
 let serviceSocketHandler: ((frame: Record<string, unknown>) => void) | null = null;
@@ -36,52 +58,240 @@ export function getAgentSession(agentId: string): AgentSession | undefined {
   return sessions.get(agentId);
 }
 
+export function isAgentTransportCurrent(session: AgentSession): boolean {
+  if (sessions.get(session.agentId) === session) return true;
+  return [...(stagedSessions.get(session.agentId)?.values() ?? [])].includes(session);
+}
+
+export function isAgentSessionBound(session: AgentSession): boolean {
+  return sessions.get(session.agentId) === session && !session.quarantined;
+}
+
 export function agentQuarantineFor(agentId: string): string | null {
-  return quarantinedAgents.get(agentId)?.reason ?? null;
+  return capacityQuarantines.get(agentId)?.reason ?? null;
 }
 
-export function acceptAgentInstance(
-  session: AgentSession,
-  instanceId: string | null,
-): boolean {
-  const quarantine = quarantinedAgents.get(session.agentId);
-  if (!quarantine) {
-    session.agentInstanceId = instanceId;
-    return true;
+function ownershipFor(agentId: string): {
+  currentInstanceId: string | null;
+  retiredInstanceIds: Set<string>;
+} {
+  let state = ownershipStates.get(agentId);
+  if (!state) {
+    state = { currentInstanceId: null, retiredInstanceIds: new Set() };
+    ownershipStates.set(agentId, state);
   }
-  if (!instanceId || instanceId === quarantine.instanceId) return false;
-  quarantinedAgents.delete(session.agentId);
-  session.agentInstanceId = instanceId;
-  session.quarantined = false;
-  session.quarantineReason = null;
-  return true;
+  return state;
 }
 
-export function quarantineAgentSession(session: AgentSession, reason: string): void {
-  const safeReason = String(reason || "agent cancellation could not be confirmed").slice(0, 200);
-  quarantinedAgents.set(session.agentId, {
-    reason: safeReason,
-    instanceId: session.agentInstanceId,
-    at: Date.now(),
-  });
-  session.quarantined = true;
-  session.quarantineReason = safeReason;
-  if (sessions.get(session.agentId) !== session) return;
+function closeSessionTransport(session: AgentSession): void {
   const socket = session.socket;
-  dropAgentSocket(session.agentId, session);
   try {
     if (socket && "terminate" in socket && typeof socket.terminate === "function") {
       socket.terminate();
     } else {
-      socket?.close(1012, "agent session quarantined");
+      socket?.close(1012, "agent session superseded");
     }
   } catch {
     /* the transport is already gone */
   }
 }
 
+function retireActiveSession(agentId: string, session: AgentSession): void {
+  const ownership = ownershipFor(agentId);
+  if (session.agentInstanceId) ownership.retiredInstanceIds.add(session.agentInstanceId);
+  if (ownership.currentInstanceId === session.agentInstanceId) {
+    ownership.currentInstanceId = null;
+  }
+  dropAgentSocket(agentId, session);
+  closeSessionTransport(session);
+}
+
+export function agentCapacityQuarantineFor(agentId: string): {
+  id: string;
+  reason: string;
+  instanceId: string | null;
+  handles: string[];
+  holdIds: string[];
+  at: number;
+} | null {
+  const record = capacityQuarantines.get(agentId);
+  if (!record) return null;
+  return {
+    id: record.id,
+    reason: record.reason,
+    instanceId: record.instanceId,
+    handles: [...record.handles],
+    holdIds: [...record.holdIds],
+    at: record.at,
+  };
+}
+
+export function registerAgentCapacityHold(
+  agentId: string,
+  requestKey: string,
+  reason: string,
+  processHandle?: string | number | null,
+): string {
+  let record = capacityQuarantines.get(agentId);
+  if (!record) {
+    record = {
+      id: crypto.randomUUID(),
+      reason: String(reason || "agent cancellation not confirmed").slice(0, 200),
+      instanceId: null,
+      handles: new Set(),
+      holdIds: new Set(),
+      at: Date.now(),
+    };
+    capacityQuarantines.set(agentId, record);
+  }
+  if (processHandle !== undefined && processHandle !== null) {
+    record.handles.add(String(processHandle).slice(0, 100));
+  }
+  const holdId = `${record.id}:${String(requestKey).slice(0, 80)}`;
+  record.holdIds.add(holdId);
+  return holdId;
+}
+
+export function acceptAgentInstance(
+  session: AgentSession,
+  instanceId: string | null,
+): boolean {
+  const normalized = instanceId?.trim().slice(0, 200) || "";
+  if (!normalized) return false;
+  const ownership = ownershipFor(session.agentId);
+  if (ownership.retiredInstanceIds.has(normalized)) return false;
+
+  const active = sessions.get(session.agentId);
+  if (active && active !== session) {
+    if (active.agentInstanceId === normalized) {
+      dropAgentSocket(session.agentId, active);
+      closeSessionTransport(active);
+    } else if (agentHasRecentHeartbeat(active)) {
+      return false;
+    } else {
+      retireActiveSession(session.agentId, active);
+    }
+  }
+
+  if (
+    ownership.currentInstanceId &&
+    ownership.currentInstanceId !== normalized &&
+    !sessions.has(session.agentId)
+  ) {
+    ownership.retiredInstanceIds.add(ownership.currentInstanceId);
+  }
+  ownership.currentInstanceId = normalized;
+  session.agentInstanceId = normalized;
+  session.quarantined = false;
+  session.quarantineReason = null;
+  session.lastFrameAt = Date.now();
+  removeStagedSession(session);
+  sessions.set(session.agentId, session);
+  touchAgent(session.agentId);
+  return true;
+}
+
+export function quarantineAgentSession(
+  session: AgentSession,
+  reason: string,
+  processHandle?: string | number | null,
+): string {
+  const safeReason = String(reason || "agent cancellation could not be confirmed").slice(0, 200);
+  const ownership = ownershipFor(session.agentId);
+  if (session.agentInstanceId) ownership.retiredInstanceIds.add(session.agentInstanceId);
+  if (ownership.currentInstanceId === session.agentInstanceId) {
+    ownership.currentInstanceId = null;
+  }
+  let record = capacityQuarantines.get(session.agentId);
+  if (!record) {
+    record = {
+      id: crypto.randomUUID(),
+      reason: safeReason,
+      instanceId: session.agentInstanceId,
+      handles: new Set(),
+      holdIds: new Set(),
+      at: Date.now(),
+    };
+    capacityQuarantines.set(session.agentId, record);
+  }
+  if (processHandle !== undefined && processHandle !== null) {
+    record.handles.add(String(processHandle).slice(0, 100));
+  }
+  session.quarantined = true;
+  session.quarantineReason = safeReason;
+  session.capacityQuarantineId = record.id;
+  if (sessions.get(session.agentId) === session) {
+    dropAgentSocket(session.agentId, session);
+    closeSessionTransport(session);
+  } else {
+    removeStagedSession(session);
+  }
+  return record.id;
+}
+
 export function clearAgentQuarantineForTests(agentId: string): void {
-  quarantinedAgents.delete(agentId);
+  const record = capacityQuarantines.get(agentId);
+  if (record) {
+    for (const holdId of record.holdIds) releaseHostProbeCapacity(holdId);
+  }
+  capacityQuarantines.delete(agentId);
+  ownershipStates.delete(agentId);
+}
+
+export function recoverAgentCapacity(
+  agentId: string,
+  recovery: { actor: string; reason: string; evidence: string },
+): {
+  agentId: string;
+  releasedHolds: string[];
+  handles: string[];
+  at: number;
+} {
+  const actor = String(recovery.actor || "").trim();
+  const reason = String(recovery.reason || "").trim();
+  const evidence = String(recovery.evidence || "").trim();
+  if (!actor || !reason || !evidence) {
+    throw new Error("capacity recovery requires actor, reason, and ownership/proof evidence");
+  }
+  const record = capacityQuarantines.get(agentId);
+  if (!record) {
+    throw new Error("agent has no capacity quarantine to recover");
+  }
+  const releasedHolds = [...record.holdIds];
+  for (const holdId of releasedHolds) releaseHostProbeCapacity(holdId);
+  const handles = [...record.handles];
+  const at = Date.now();
+  capacityRecoveryAudit.push({
+    agentId,
+    actor: actor.slice(0, 100),
+    reason: reason.slice(0, 300),
+    evidence: evidence.slice(0, 300),
+    handles,
+    releasedHolds,
+    at,
+  });
+  if (capacityRecoveryAudit.length > 200) capacityRecoveryAudit.shift();
+  capacityQuarantines.delete(agentId);
+  for (const session of sessions.values()) {
+    if (session.agentId === agentId) session.capacityQuarantineId = null;
+  }
+  return { agentId, releasedHolds, handles, at };
+}
+
+export function listAgentCapacityRecoveryAuditForTests(): Array<{
+  agentId: string;
+  actor: string;
+  reason: string;
+  evidence: string;
+  handles: string[];
+  releasedHolds: string[];
+  at: number;
+}> {
+  return capacityRecoveryAudit.map((entry) => ({
+    ...entry,
+    handles: [...entry.handles],
+    releasedHolds: [...entry.releasedHolds],
+  }));
 }
 
 export function getServiceSocketHandler(): ((frame: Record<string, unknown>) => void) | null {
@@ -230,13 +440,35 @@ export function agentHostState(userId: string, hostId: string): { state: string;
   return { state: "offline", error: "agent does not report this host" };
 }
 
+function stagedForAgent(agentId: string): Map<string, AgentSession> {
+  let staged = stagedSessions.get(agentId);
+  if (!staged) {
+    staged = new Map();
+    stagedSessions.set(agentId, staged);
+  }
+  return staged;
+}
+
+function stageSession(session: AgentSession, transportKey: string): void {
+  stagedForAgent(session.agentId).set(transportKey, session);
+}
+
+function removeStagedSession(session: AgentSession): void {
+  const staged = stagedSessions.get(session.agentId);
+  if (!staged) return;
+  for (const [key, candidate] of staged) {
+    if (candidate === session) staged.delete(key);
+  }
+  if (staged.size === 0) stagedSessions.delete(session.agentId);
+}
+
 function createAgentSession(
   agentId: string,
   userId: string,
   socket: WebSocket | null,
 ): AgentSession {
   const now = Date.now();
-  const quarantine = quarantinedAgents.get(agentId);
+  const capacity = capacityQuarantines.get(agentId);
   return {
     agentId,
     userId,
@@ -256,32 +488,32 @@ function createAgentSession(
     connectedAt: now,
     lastFrameAt: now,
     agentInstanceId: null,
-    quarantined: Boolean(quarantine),
-    quarantineReason: quarantine?.reason ?? null,
+    quarantined: false,
+    quarantineReason: null,
+    capacityQuarantineId: capacity?.id ?? null,
   };
 }
 
 export function registerAgentSocket(socket: WebSocket, token: string): AgentSession | null {
   const agent = agentForTokenHash(agentTokenHash(token));
   if (!agent) return null;
-  const previous = sessions.get(agent.id);
-  if (previous) {
-    dropAgentSocket(agent.id, previous);
-    try {
-      previous.socket?.close();
-    } catch {
-      /* ignore */
-    }
-  }
   const session = createAgentSession(agent.id, agent.userId, socket);
-  sessions.set(agent.id, session);
+  stageSession(session, `ws:${crypto.randomUUID()}`);
   touchAgent(agent.id);
   return session;
 }
 
 export function dropAgentSocket(agentId: string, expectedSession?: AgentSession): void {
   const session = sessions.get(agentId);
-  if (!session || (expectedSession && session !== expectedSession)) return;
+  if (!session || (expectedSession && session !== expectedSession)) {
+    if (
+      expectedSession &&
+      [...(stagedSessions.get(agentId)?.values() ?? [])].includes(expectedSession)
+    ) {
+      removeStagedSession(expectedSession);
+    }
+    return;
+  }
   sessions.delete(agentId);
   for (const listener of session.closeListeners) listener();
   session.closeListeners.clear();
@@ -303,26 +535,56 @@ export function dropAgentSocket(agentId: string, expectedSession?: AgentSession)
 }
 
 /** HTTP transport: the agent polls for frames and posts its own. */
-export function pollAgentFrames(token: string): { session: AgentSession; frames: Record<string, unknown>[] } | null {
+function isRetiredInstance(agentId: string, instanceId: string): boolean {
+  return ownershipStates.get(agentId)?.retiredInstanceIds.has(instanceId) ?? false;
+}
+
+function getOrCreateHttpStage(
+  agent: { id: string; userId: string },
+  instanceId: string,
+): AgentSession {
+  const key = `http:${instanceId}`;
+  const staged = stagedForAgent(agent.id);
+  let session = staged.get(key);
+  if (!session) {
+    session = createAgentSession(agent.id, agent.userId, null);
+    staged.set(key, session);
+  }
+  session.lastFrameAt = Date.now();
+  touchAgent(agent.id);
+  return session;
+}
+
+export function pollAgentFrames(
+  token: string,
+  instanceId?: string,
+): { session: AgentSession; frames: Record<string, unknown>[] } | null {
   const agent = agentForTokenHash(agentTokenHash(token));
   if (!agent) return null;
+  const normalized = String(instanceId ?? "").trim().slice(0, 200);
+  if (!normalized || isRetiredInstance(agent.id, normalized)) return null;
   const existing = sessions.get(agent.id);
-  if (existing) {
+  if (existing && existing.agentInstanceId === normalized) {
     touchAgent(agent.id);
     existing.lastFrameAt = Date.now();
     const frames = existing.outbox.splice(0, existing.outbox.length);
     return { session: existing, frames };
   }
-  const session = createAgentSession(agent.id, agent.userId, null);
-  sessions.set(agent.id, session);
-  touchAgent(agent.id);
+  const session = getOrCreateHttpStage(agent, normalized);
   return { session, frames: [] };
 }
 
-export function agentSessionByToken(token: string): AgentSession | null {
+export function agentSessionByToken(
+  token: string,
+  instanceId?: string,
+): AgentSession | null {
   const agent = agentForTokenHash(agentTokenHash(token));
   if (!agent) return null;
-  return sessions.get(agent.id) ?? null;
+  const normalized = String(instanceId ?? "").trim().slice(0, 200);
+  if (!normalized || isRetiredInstance(agent.id, normalized)) return null;
+  const active = sessions.get(agent.id);
+  if (active?.agentInstanceId === normalized) return active;
+  return getOrCreateHttpStage(agent, normalized);
 }
 
 export function subscribeAgentHost(

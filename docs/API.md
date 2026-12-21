@@ -419,10 +419,20 @@ settle immediately, while the telemetry lane remains occupied until the Agent
 returns an explicit `execCancelAck` with `terminated: true` or
 `terminated: false` plus a reason. Only `terminated: true` completes the
 cancellation. Failure, a missing acknowledgement after the bounded watchdog, or
-a lost connection quarantines the Agent session, closes its transport, rejects
-other pending work conservatively, and then releases the lane. The old Agent
-instance cannot clear quarantine; reconnect recovery requires the `instanceId`
-in the new `hello` to differ from the quarantined instance.
+a lost connection quarantines the failed process-tree handle, closes that
+transport, rejects other pending work conservatively, and keeps the lane slot
+reserved. A fresh Agent `instanceId` may establish normal ownership, but it
+cannot clear capacity quarantine or release the reserved slot. Capacity returns
+only after confirmed termination or an explicit operator recovery that records
+the actor, reason and ownership/proof evidence. Every superseded or quarantined
+`instanceId` remains retired; old instances cannot reclaim ownership after a
+fresh instance connects.
+
+Agent HTTP `poll` and `events` requests must carry
+`x-sovrel-agent-instance`. WebSocket and HTTP transports are staged until an
+authenticated `hello` binds their `instanceId`. Staged transports cannot evict a
+healthy owner or consume its outbox; token-only and retired-instance polling are
+rejected.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024

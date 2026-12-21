@@ -545,6 +545,7 @@ async function runLocalCommand(
     cancelled: exit.cancelled === true,
     terminated: exit.terminated === true,
     reason: exit.reason ?? null,
+    processHandle: child.pid ?? null,
   };
 }
 
@@ -1880,7 +1881,8 @@ class Agent {
     this.activeExecs = new Map();
     this.stopping = false;
     this.relayStarting = false;
-    this.instanceId = randomUUID();
+    this.instanceId =
+      process.env.CODEX_HUB_AGENT_INSTANCE_ID?.trim() || randomUUID();
   }
 
   async start() {
@@ -2051,6 +2053,7 @@ class Agent {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.config.token}`,
+          "x-sovrel-agent-instance": this.instanceId,
           "content-type": "application/json",
           ...(gzipped ? { "content-encoding": "gzip" } : {}),
         },
@@ -2079,7 +2082,10 @@ class Agent {
     try {
       const response = await this.fetchWithTimeout(`${this.hubBase}/api/agent/poll`, {
         method: "POST",
-        headers: { authorization: `Bearer ${this.config.token}` },
+        headers: {
+          authorization: `Bearer ${this.config.token}`,
+          "x-sovrel-agent-instance": this.instanceId,
+        },
       }, 15_000);
       if (response.ok) {
         const body = await response.json();
@@ -2289,6 +2295,7 @@ class Agent {
           id: frame.id,
           terminated: false,
           reason: "exec_not_active",
+          processHandle: null,
         });
       }
       return;
@@ -2323,6 +2330,7 @@ class Agent {
               reason: terminated
                 ? result.reason || "terminated"
                 : result.reason || result.stderr || "termination_unconfirmed",
+              processHandle: result.processHandle ?? null,
             });
           } else {
             this.send({ t: "execResult", id: frame.id, result });
@@ -2337,6 +2345,7 @@ class Agent {
               id: frame.id,
               terminated: false,
               reason: error.message || "termination_unconfirmed",
+              processHandle: null,
             });
           } else {
             this.send({ t: "execResult", id: frame.id, error: error.message });
@@ -2472,6 +2481,7 @@ class Agent {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.config.token}`,
+          "x-sovrel-agent-instance": this.instanceId,
           "content-type": "application/json",
         },
         body: JSON.stringify({ frames: [{ t: "bye", reason, at: Date.now() }] }),

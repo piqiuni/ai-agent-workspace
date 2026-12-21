@@ -2,27 +2,39 @@ import type { HostConfig } from "../db.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import {
   agentHasRecentHeartbeat,
+  agentCapacityQuarantineFor,
   allocateAgentRequestId,
   assertPendingCapacity,
   getAgentSession,
   hostIdForAlias,
   quarantineAgentSession,
+  registerAgentCapacityHold,
   sendAgentFrame,
 } from "./registry.js";
 import type { AgentSession } from "./types.js";
 
 export const AGENT_EXEC_CANCEL_ACK_TIMEOUT_MS = 6_500;
 
-function terminationUnconfirmedError(reason: string): Error {
+function terminationUnconfirmedError(reason: string, capacityHoldId: string): Error {
   const error = new Error(`agent exec termination unconfirmed: ${reason}`) as Error & {
     code?: string;
+    capacityHoldId?: string;
   };
   error.code = "agent_exec_termination_unconfirmed";
+  error.capacityHoldId = capacityHoldId;
   return error;
 }
 
 function assertSessionUsable(session: AgentSession): void {
   if (session.quarantined) throw new Error("agent session is quarantined");
+  const capacity = agentCapacityQuarantineFor(session.agentId);
+  if (capacity) {
+    const error = new Error(
+      `agent capacity quarantined: ${capacity.reason}`,
+    ) as Error & { code?: string };
+    error.code = "agent_capacity_quarantined";
+    throw error;
+  }
 }
 
 export function agentRespond(
@@ -129,6 +141,21 @@ export async function agentExec(
       if (cancelling === "abort") error.name = "AbortError";
       return error;
     };
+    const unconfirmedError = (
+      reason: string,
+      processHandle?: string | null,
+    ): Error => {
+      if (!session.capacityQuarantineId) {
+        quarantineAgentSession(session, reason, processHandle);
+      }
+      const holdId = registerAgentCapacityHold(
+        session.agentId,
+        String(id),
+        reason,
+        processHandle,
+      );
+      return terminationUnconfirmedError(reason, holdId);
+    };
     const cleanup = () => {
       if (timer) clearTimeout(timer);
       if (cancelWatchdog) clearTimeout(cancelWatchdog);
@@ -142,10 +169,9 @@ export async function agentExec(
       cleanup();
       try {
         sendAgentFrame(session, { t: "execCancel", hostId, id });
-      } catch (error) {
+      } catch {
         session.execPending.delete(id);
-        reject(terminationUnconfirmedError("failed to send execCancel"));
-        quarantineAgentSession(session, "failed to send execCancel");
+        reject(unconfirmedError("failed to send execCancel"));
         return;
       }
       cancelWatchdog = setTimeout(() => {
@@ -169,8 +195,7 @@ export async function agentExec(
           return;
         }
         const reason = "agent returned a generic result without a cancel acknowledgement";
-        reject(terminationUnconfirmedError(reason));
-        quarantineAgentSession(session, reason);
+        reject(unconfirmedError(reason));
       },
       reject: (error) => {
         cleanup();
@@ -178,27 +203,19 @@ export async function agentExec(
           reject(error);
           return;
         }
-        const reason = session.quarantineReason ?? "agent session ended before cancel acknowledgement";
-        reject(
-          session.quarantined
-            ? terminationUnconfirmedError(reason)
-            : terminationUnconfirmedError("agent disconnected before cancel acknowledgement"),
-        );
-        if (!session.quarantined) {
-          queueMicrotask(() =>
-            quarantineAgentSession(session, "agent disconnected before cancel acknowledgement"),
-          );
-        }
+        const reason =
+          session.quarantineReason ??
+          "agent disconnected before cancel acknowledgement";
+        reject(unconfirmedError(reason));
       },
-      cancelAck: (terminated, reason) => {
+      cancelAck: (terminated, reason, processHandle) => {
         cleanup();
         if (terminated) {
           reject(cancellationError());
           return;
         }
         const detail = reason || "termination not confirmed";
-        reject(terminationUnconfirmedError(detail));
-        quarantineAgentSession(session, detail);
+        reject(unconfirmedError(detail, processHandle));
       },
     });
     signal?.addEventListener("abort", onAbort, { once: true });

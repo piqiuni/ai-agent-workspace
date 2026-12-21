@@ -37,6 +37,9 @@ interface LaneState {
   queue: Waiter[];
 }
 
+const capacityReservations = new Map<string, HostProbeLane>();
+const releasedBeforeReservation = new Set<string>();
+
 const lanes: Record<HostProbeLane, LaneState> = {
   telemetry: { active: 0, peak: 0, queue: [] },
   "provider-cli": { active: 0, peak: 0, queue: [] },
@@ -83,6 +86,27 @@ function releaseLane(lane: HostProbeLane): void {
   const state = lanes[lane];
   state.active = Math.max(0, state.active - 1);
   drainLane(lane);
+}
+
+export function releaseHostProbeCapacity(holdId: string): boolean {
+  const lane = capacityReservations.get(holdId);
+  if (!lane) {
+    releasedBeforeReservation.add(holdId);
+    if (releasedBeforeReservation.size > 1_000) {
+      const oldest = releasedBeforeReservation.values().next().value;
+      if (oldest) releasedBeforeReservation.delete(oldest);
+    }
+    return false;
+  }
+  capacityReservations.delete(holdId);
+  releaseLane(lane);
+  return true;
+}
+
+function capacityHoldId(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const value = (error as { capacityHoldId?: unknown }).capacityHoldId;
+  return typeof value === "string" && value ? value : null;
 }
 
 export interface HostProbeTaskOptions {
@@ -166,9 +190,23 @@ export async function runHostProbeTask<T>(
     () => undefined,
   );
   let settled = false;
-  const release = () => {
+  const release = (error?: unknown) => {
     if (settled) return;
     settled = true;
+    const holdId = capacityHoldId(error);
+    if (holdId) {
+      if (releasedBeforeReservation.delete(holdId)) {
+        releaseLane(lane);
+      } else {
+        const existing = capacityReservations.get(holdId);
+        if (existing) {
+          releaseLane(lane);
+        } else {
+          capacityReservations.set(holdId, lane);
+        }
+      }
+      return;
+    }
     releaseLane(lane);
   };
 
@@ -195,9 +233,12 @@ export async function runHostProbeTask<T>(
     return value;
   } catch (error) {
     if (controller.signal.aborted) {
-      void taskPromise.then(release, release);
+      void taskPromise.then(
+        () => release(),
+        (taskError) => release(taskError),
+      );
     } else {
-      release();
+      release(error);
     }
     throw timeoutError ?? error;
   } finally {

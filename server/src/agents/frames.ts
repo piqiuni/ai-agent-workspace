@@ -2,9 +2,10 @@ import type { HostEvent } from "../rpc/host-connection.js";
 import {
   acceptAgentInstance,
   dropAgentSocket,
-  getAgentSession,
   getServiceSocketHandler,
   hostIdForAlias,
+  isAgentSessionBound,
+  isAgentTransportCurrent,
   sendAgentFrame,
   syncAgentHosts,
   trackRequestHistory,
@@ -12,7 +13,8 @@ import {
 import type { AgentHostInfo, AgentSession } from "./types.js";
 
 export function handleAgentFrame(session: AgentSession, frame: Record<string, unknown>): void {
-  if (getAgentSession(session.agentId) !== session) return;
+  if (!isAgentTransportCurrent(session)) return;
+  if (frame.t !== "hello" && !isAgentSessionBound(session)) return;
   session.lastFrameAt = Date.now();
   const type = String(frame.t ?? "");
   if (type === "bye") {
@@ -95,7 +97,13 @@ export function handleAgentFrame(session: AgentSession, frame: Record<string, un
       typeof frame.reason === "string" && frame.reason.trim()
         ? frame.reason.trim().slice(0, 200)
         : null;
-    if (entry.cancelAck) entry.cancelAck(frame.terminated === true, reason);
+    const processHandle =
+      typeof frame.processHandle === "string" || typeof frame.processHandle === "number"
+        ? String(frame.processHandle).slice(0, 100)
+        : null;
+    if (entry.cancelAck) {
+      entry.cancelAck(frame.terminated === true, reason, processHandle);
+    }
     else {
       entry.reject(
         new Error(

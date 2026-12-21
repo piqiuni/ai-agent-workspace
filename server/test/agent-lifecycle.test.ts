@@ -77,14 +77,16 @@ test("Agent approvals keep bounded dedupe across reconnect and pending RPCs sett
   const userId = "agent-lifecycle-user";
   const agentId = crypto.randomUUID();
   const token = crypto.randomBytes(16).toString("base64url");
+  const instanceId = `lifecycle-${crypto.randomUUID()}`;
   createUser({ id: userId, username: userId, passwordHash: "fixture", role: "member" });
   insertAgent(userId, agentId, "lifecycle fixture", agentTokenHash(token));
 
-  const first = pollAgentFrames(token);
+  const first = pollAgentFrames(token, instanceId);
   assert.ok(first);
   const hostId = hostIdForAlias(agentId, "fixture");
   handleAgentFrame(first.session, {
     t: "hello",
+    instanceId,
     hosts: [{ alias: "fixture", label: "Lifecycle fixture", state: "online" }],
   });
   const transport = agentTransportFor(userId, hostId);
@@ -114,7 +116,7 @@ test("Agent approvals keep bounded dedupe across reconnect and pending RPCs sett
   assert.equal(requests.length, 1, "a repeated approval identity must be ignored");
 
   const pending = transport.request("thread/list", {}, 60_000);
-  const sent = pollAgentFrames(token)?.frames.filter((frame) => frame.t === "rpc") ?? [];
+  const sent = pollAgentFrames(token, instanceId)?.frames.filter((frame) => frame.t === "rpc") ?? [];
   assert.equal(sent.length, 1, "the read-only request is sent once");
   dropAgentSocket(agentId, first.session);
   await assert.rejects(pending, /agent disconnected/);
@@ -123,10 +125,11 @@ test("Agent approvals keep bounded dedupe across reconnect and pending RPCs sett
     error: "agent is not connected",
   });
 
-  const reconnected = pollAgentFrames(token);
+  const reconnected = pollAgentFrames(token, instanceId);
   assert.ok(reconnected);
   handleAgentFrame(reconnected.session, {
     t: "hello",
+    instanceId,
     hosts: [{ alias: "fixture", label: "Lifecycle fixture", state: "online" }],
   });
   const nextTransport = agentTransportFor(userId, hostId);
@@ -287,22 +290,24 @@ test("Agent RPCs are never auto-replayed on the same identity", async () => {
   const userId = "agent-lifecycle-user";
   const agentId = crypto.randomUUID();
   const token = crypto.randomBytes(16).toString("base64url");
+  const instanceId = `replay-${crypto.randomUUID()}`;
   insertAgent(userId, agentId, "replay fixture", agentTokenHash(token));
-  const registered = pollAgentFrames(token);
+  const registered = pollAgentFrames(token, instanceId);
   assert.ok(registered);
   const hostId = hostIdForAlias(agentId, "fixture");
   handleAgentFrame(registered.session, {
     t: "hello",
+    instanceId,
     hosts: [{ alias: "fixture", label: "Replay fixture", state: "online" }],
   });
   const transport = agentTransportFor(userId, hostId);
   assert.ok(transport);
 
   const pending = transport.request("turn/start", {}, 60_000).catch((error) => error as Error);
-  const first = pollAgentFrames(token)?.frames.filter((frame) => frame.t === "rpc") ?? [];
+  const first = pollAgentFrames(token, instanceId)?.frames.filter((frame) => frame.t === "rpc") ?? [];
   assert.equal(first.length, 1);
   await delay(8_500);
-  const later = pollAgentFrames(token)?.frames.filter((frame) => frame.t === "rpc") ?? [];
+  const later = pollAgentFrames(token, instanceId)?.frames.filter((frame) => frame.t === "rpc") ?? [];
   assert.equal(later.length, 0, "a write must not be replayed without an idempotency contract");
   dropAgentSocket(agentId, registered.session);
   assert.match((await pending).message, /agent disconnected/);
