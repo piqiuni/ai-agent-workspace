@@ -8,7 +8,11 @@ import {
   type MemoryIndexResponse,
 } from '../../../lib/api';
 import { FieldError, Spinner } from '../../../components/ui';
-import { useT } from '../../../i18n/store';
+import { tNow, useT } from '../../../i18n/store';
+import {
+  isWorkspaceScopeError,
+  localizedWorkspaceError,
+} from '../../../lib/workspaceVerification';
 import '../../../i18n/settingsCatalogs';
 
 export function MemoryIndexSection({
@@ -169,7 +173,11 @@ export function MemoryIndexSection({
                     <code>{source.workspaceCwd}</code>
                     <span>
                       {source.hostName} · {source.errorCode ?? 'error'} ·{' '}
-                      {source.error ?? 'memory read failed'}
+                      {source.errorCode === 'path_unverified'
+                        ? t('common.workspaceError.pathUnverified')
+                        : source.errorCode === 'host_offline'
+                          ? t('common.workspaceError.hostOffline')
+                          : t('common.workspaceStatus.failedDetail')}
                     </span>
                   </div>
                 ))}
@@ -182,6 +190,7 @@ export function MemoryIndexSection({
 }
 
 function messageOf(cause: unknown, fallback: string): string {
+  if (isWorkspaceScopeError(cause)) return localizedWorkspaceError(cause, tNow);
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;

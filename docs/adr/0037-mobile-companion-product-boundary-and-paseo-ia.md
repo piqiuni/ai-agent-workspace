@@ -384,8 +384,9 @@ permission-denied | unsupported`
 `idle | submitting | accepted | rejected | stale | outcome-unknown`
 
 `accepted` 只表示 Gateway 接受了请求，不自动等于后台任务完成。
-`rejected` 显示稳定错误原因。`stale` 重新读取对象。`outcome-unknown` 不做
-通用重试，不复用旧 operation ID，不通过刷新把状态改成成功。
+`rejected` 显示稳定错误原因。`stale` 重新读取对象。`outcome-unknown` 不提供
+通用重试，也不通过刷新把状态改成成功；原 operation ID 只可作为只读
+`operation.status` 的核对键，任何新的用户写意图都必须创建新 operation ID。
 
 #### 12.4 后台与恢复
 

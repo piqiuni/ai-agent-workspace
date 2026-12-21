@@ -11,6 +11,8 @@ import { ensurePluginProjectGrantsSchema } from "./pluginProjectGrants.js";
 import { ensureImageStudioSchema } from "./imageStudio.js";
 import { ensureModelGatewaySchema } from "./modelGatewaySchema.js";
 import { ensureModelGatewayChatSchema } from "../modelGateway/chat/schema.js";
+import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
+import { ensureAgentCapacitySchema } from "./agentCapacitySchema.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -792,4 +794,6 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensureImageStudioSchema(database);
   ensureModelGatewaySchema(database);
   ensureModelGatewayChatSchema(database);
+  ensureAgentCapacitySchema(database);
+  reconcileWorkspaceIdentities(database);
 }

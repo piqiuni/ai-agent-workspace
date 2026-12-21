@@ -1,5 +1,5 @@
 import type { HostConfig } from "../../db.js";
-import type { SessionSummary, TranscriptTurn } from "../../sessions.js";
+import type { MediaRef, SessionSummary, TranscriptTurn } from "../../sessions.js";
 
 export const ACP_PROTOCOL_VERSION = 1;
 export const ACP_PROVIDER_ID = "agy";
@@ -78,6 +78,18 @@ export interface AcpSessionSnapshot {
   usage: AcpUsage | null;
   configOptions: AcpConfigOption[];
   availableCommands: AcpAvailableCommand[];
+}
+
+export interface AcpPromptCapabilities {
+  image: boolean | null;
+  audio: boolean;
+  embeddedContext: boolean;
+}
+
+export interface AcpPromptImage {
+  mimeType: string;
+  data: string;
+  media?: MediaRef;
 }
 
 export class AcpProviderError extends Error {

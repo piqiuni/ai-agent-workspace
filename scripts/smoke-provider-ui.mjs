@@ -952,11 +952,16 @@ try {
   const { host: codex } = await post("/api/hosts", { name: "Codex fixture", kind: "ws", wsUrl });
   await post("/api/hosts", { name: "Disabled fixture", kind: "ws", wsUrl, enabled: false });
   const { token } = await post("/api/agents", { name: "AGY fixture connector" });
-  const headers = { Authorization: `Bearer ${token}` };
+  const agentInstanceId = "smoke-provider-ui-agent";
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "x-sovrel-agent-instance": agentInstanceId,
+  };
   await post("/api/agent/poll", {}, headers);
   await post("/api/agent/events", {
     frames: [{
       t: "hello",
+      instanceId: agentInstanceId,
       hosts: [{ alias: "agy-ui-fixture", label: "AGY fixture", providers: ["agy"], state: "online" }],
     }],
   }, headers);

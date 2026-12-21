@@ -9,6 +9,8 @@ export type {
   AcpAvailableCommand,
   AcpConfigOption,
   AcpPendingPermission,
+  AcpPromptCapabilities,
+  AcpPromptImage,
   AcpProviderDefinition,
   AcpSessionSnapshot,
   AcpTransportOptions,

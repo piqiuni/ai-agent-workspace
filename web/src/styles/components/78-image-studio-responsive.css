@@ -1,0 +1,135 @@
+@media (max-width: 1120px) {
+  .image-studio-body {
+    grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+  }
+
+  .image-studio-search input {
+    width: 160px;
+  }
+}
+
+@media (max-width: 860px) {
+  .image-studio-head {
+    padding: 11px 14px;
+  }
+
+  .image-studio-banner {
+    margin: 8px 14px 0;
+  }
+
+  .image-studio-body {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .image-studio-composer {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    overflow-y: visible;
+  }
+
+  .image-studio-submit {
+    position: static;
+  }
+
+  .image-studio-gallery {
+    padding: 14px;
+    overflow-y: visible;
+  }
+
+  .image-studio-selection-bar {
+    position: static;
+  }
+
+  .image-studio-search {
+    flex: 1 1 180px;
+  }
+
+  .image-studio-search input {
+    width: 100%;
+  }
+}
+
+@media (max-width: 620px) {
+  .image-studio-head {
+    align-items: flex-start;
+  }
+
+  .image-studio-composer {
+    padding: 14px;
+  }
+
+  .image-studio-gallery-tools {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .image-studio-template-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .image-studio-category-row,
+  .image-studio-batches {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .image-studio-category-chips,
+  .image-studio-batch-list {
+    width: 100%;
+  }
+
+  .image-studio-selection-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .image-studio-selection-actions {
+    justify-content: space-between;
+  }
+
+  .image-studio-action-reason {
+    max-width: none;
+    text-align: left;
+  }
+
+  .image-studio-card-tags {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 420px) {
+  .image-studio-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .image-studio-search {
+    width: 100%;
+  }
+
+  .image-studio-template-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .image-studio-template-card {
+    min-height: 118px;
+  }
+
+  .image-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .image-studio-archive {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-studio *,
+  .image-studio *::before,
+  .image-studio *::after {
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

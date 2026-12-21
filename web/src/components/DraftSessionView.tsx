@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Folder, Lock, Monitor, Send, Sparkles, SquareTerminal } from 'lucide-react';
+import { Folder, Lock, Monitor, Send, ShieldCheck, Sparkles, SquareTerminal } from 'lucide-react';
 import {
   api, ApiError, type ClaudeResumeMode, type Host, type HostProviderCapability,
   type ModelInfo, type ProviderId, type SessionSummary, type Workspace,
@@ -14,6 +14,13 @@ import {
 } from '../lib/newSessionDraft';
 import { providerSelectable } from '../lib/providerSelection';
 import {
+  describeWorkspaceVerification,
+  isWorkspaceScopeError,
+  localizedWorkspaceError,
+  workspaceLaunchGate,
+} from '../lib/workspaceVerification';
+import { verifyWorkspaceAndRefresh } from '../lib/workspaceState';
+import {
   findMatchingWorkspaceForCwd, scheduleDraftInputFocus, submitDraftSession,
   type DraftSessionState, type PendingCreatedDraftSession,
 } from '../lib/draftSession';
@@ -26,7 +33,7 @@ import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
-import { useT } from '../i18n/store';
+import { tNow, useT } from '../i18n/store';
 
 export interface DraftSessionViewProps {
   userId?: string;
@@ -49,6 +56,7 @@ export function providerCanSend(
 }
 
 function errorOf(cause: unknown, fallback: string): string {
+  if (isWorkspaceScopeError(cause)) return localizedWorkspaceError(cause, tNow);
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
@@ -92,6 +100,8 @@ function ScopedDraftSession({
   const [sending, setSending] = useState(false);
   const [sendingStartedAt, setSendingStartedAt] = useState<number>(0);
   const [error, setError] = useState('');
+  const [workspaceVerifyBusy, setWorkspaceVerifyBusy] = useState(false);
+  const [workspaceVerifyError, setWorkspaceVerifyError] = useState('');
   const [userPickedProvider, setUserPickedProvider] = useState(false);
   const [pendingCreated, setPendingCreated] =
     useState<PendingCreatedDraftSession | null>(null);
@@ -161,6 +171,19 @@ function ScopedDraftSession({
         draft.workspaceId,
       ),
     [effectiveHostId, draft.cwd, hostWorkspaces, draft.workspaceId],
+  );
+  const workspaceReadiness = matchedWorkspace
+    ? describeWorkspaceVerification(selectedHost ?? undefined, matchedWorkspace, {
+        t,
+        verifying: workspaceVerifyBusy,
+        allWorkspaces: workspaces,
+        hosts,
+      })
+    : null;
+  const workspaceGate = workspaceLaunchGate(
+    selectedHost ?? undefined,
+    matchedWorkspace,
+    { t, allWorkspaces: workspaces, hosts },
   );
 
   useEffect(() => {
@@ -262,6 +285,7 @@ function ScopedDraftSession({
     selectedHost &&
       canSendProvider &&
       text.trim().length > 0 &&
+      !workspaceGate.blocked &&
       !sending,
   );
 
@@ -302,6 +326,10 @@ function ScopedDraftSession({
   const handleSend = async () => {
     const prompt = text.trim();
     if (!prompt || !selectedHost || !canSendProvider || sending) return;
+    if (workspaceGate.blocked) {
+      setError(workspaceGate.message ?? t('dialog.newSession.error.unverified'));
+      return;
+    }
     const startedAt = Date.now();
     const submitted = saved.current;
     setSendingStartedAt(startedAt);
@@ -344,6 +372,22 @@ function ScopedDraftSession({
       setError(errorOf(cause, t('console.draft.createError')));
     } finally {
       setSending(false);
+    }
+  };
+
+  const verifyWorkspace = async () => {
+    if (!matchedWorkspace || workspaceVerifyBusy) return;
+    setWorkspaceVerifyBusy(true);
+    setWorkspaceVerifyError('');
+    try {
+      await verifyWorkspaceAndRefresh(matchedWorkspace.id);
+      setError('');
+    } catch (cause) {
+      setWorkspaceVerifyError(
+        localizedWorkspaceError(cause, t, 'dialog.newSession.error.verify'),
+      );
+    } finally {
+      setWorkspaceVerifyBusy(false);
     }
   };
 
@@ -444,6 +488,48 @@ function ScopedDraftSession({
                   ) : null}
                 </label>
               </div>
+
+              {matchedWorkspace && workspaceReadiness ? (
+                <div
+                  className={`draft-session__workspace-check draft-session__workspace-check--${workspaceReadiness.tone}`}
+                  data-workspace-verification-state={workspaceReadiness.state}
+                  role={workspaceGate.blocked ? 'alert' : 'status'}
+                >
+                  <div className="draft-session__workspace-check-head">
+                    <span className="chip">
+                      {selectedHost?.name ?? effectiveHostId}
+                    </span>
+                    <strong>{workspaceReadiness.label}</strong>
+                    {(workspaceReadiness.canVerify || workspaceVerifyBusy) &&
+                    workspaceReadiness.state !== 'verified' ? (
+                      <button
+                        type="button"
+                        className="button button--small"
+                        data-workspace-verify={matchedWorkspace.id}
+                        disabled={workspaceVerifyBusy}
+                        onClick={() => void verifyWorkspace()}
+                      >
+                        {workspaceVerifyBusy ? (
+                          <Spinner size={12} />
+                        ) : (
+                          <ShieldCheck size={12} aria-hidden="true" />
+                        )}
+                        {workspaceVerifyBusy
+                          ? t('settings.projects.verifying')
+                          : t('common.workspacePreview.verifyAction')}
+                      </button>
+                    ) : null}
+                  </div>
+                  {workspaceReadiness.detail ? (
+                    <p className="draft-session__hint">{workspaceReadiness.detail}</p>
+                  ) : null}
+                  {workspaceVerifyError ? (
+                    <div className="composer-error" role="alert">
+                      {workspaceVerifyError}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {draft.provider === 'claude-code' && claudeResumeMode === 'pty-only' ? (
                 <div className="draft-session__claude-pty" role="note" data-draft-claude-pty="true">

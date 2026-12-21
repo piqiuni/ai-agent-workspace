@@ -1,92 +1,155 @@
-import { useEffect, useState } from 'react';
-import { File, Folder, Link2, RefreshCw, ShieldCheck } from 'lucide-react';
-import { api, ApiError, type WorkspaceReadOnlyPreview } from '../../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import {
+  File,
+  Folder,
+  Link2,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  api,
+  type WorkspaceReadOnlyPreview,
+  type WorkspaceVerificationContext,
+} from '../../lib/api';
 import { Spinner } from '../ui';
 import { useT } from '../../i18n/store';
+import {
+  describeWorkspaceVerificationSnapshot,
+  localizedWorkspaceError,
+} from '../../lib/workspaceVerification';
+import {
+  refreshWorkspaceState,
+  verifyWorkspaceAndRefresh,
+} from '../../lib/workspaceState';
 
 export function WorkspaceDirectoryPreview({
   workspaceId,
   hostId,
+  hostName,
   cwd,
   compact = false,
   autoLoad = true,
   verificationState,
+  verificationContext,
   warningIgnored = false,
   onToggleWarning,
   onVerified,
+  onOpenSettings,
+  onVerifyingChange,
 }: {
   workspaceId: string;
   hostId: string;
+  hostName?: string;
   cwd: string;
   compact?: boolean;
   autoLoad?: boolean;
   verificationState?: string | null;
+  verificationContext?: WorkspaceVerificationContext | null;
   warningIgnored?: boolean;
   onToggleWarning?: (ignored: boolean) => void;
   onVerified?: (workspaceId: string) => void;
+  onOpenSettings?: () => void;
+  onVerifyingChange?: (workspaceId: string, verifying: boolean) => void;
 }) {
   const { t } = useT();
+  const requestRef = useRef(0);
   const [preview, setPreview] = useState<WorkspaceReadOnlyPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verifyNotice, setVerifyNotice] = useState('');
   const [verifyError, setVerifyError] = useState('');
-  const [localVerified, setLocalVerified] = useState(false);
 
-  const load = async () => {
+  const load = async (refreshServerState: boolean) => {
     if (!workspaceId) return;
+    const request = ++requestRef.current;
     setLoading(true);
     setError('');
+    if (refreshServerState) {
+      setVerifyError('');
+      setVerifyNotice('');
+    }
+    const workspaceRefresh = refreshServerState
+      ? refreshWorkspaceState(workspaceId).catch(() => null)
+      : Promise.resolve(null);
     try {
       const result = await api.previewWorkspace(workspaceId);
-      setPreview(result.preview);
+      if (request === requestRef.current) setPreview(result.preview);
     } catch (cause) {
-      setError(
-        cause instanceof ApiError && cause.message
-          ? cause.message
-          : t('common.workspacePreview.error'),
-      );
+      if (request === requestRef.current) {
+        setError(localizedWorkspaceError(cause, t, 'common.workspacePreview.error'));
+      }
     } finally {
-      setLoading(false);
+      await workspaceRefresh;
+      if (request === requestRef.current) setLoading(false);
     }
   };
 
   const verifyPath = async () => {
     if (!workspaceId || verifying) return;
     setVerifying(true);
+    onVerifyingChange?.(workspaceId, true);
     setVerifyError('');
     setVerifyNotice('');
     try {
-      await api.verifyWorkspace(workspaceId);
-      setLocalVerified(true);
+      await verifyWorkspaceAndRefresh(workspaceId);
       setVerifyNotice(t('common.workspacePreview.verifySucceeded'));
       onVerified?.(workspaceId);
+      await load(false);
     } catch (cause) {
-      const reason =
-        cause instanceof ApiError && cause.message
-          ? cause.message
-          : cause instanceof Error && cause.message
-            ? cause.message
-            : t('common.workspacePreview.error');
+      const reason = localizedWorkspaceError(
+        cause,
+        t,
+        'common.workspaceStatus.failedDetail',
+      );
       setVerifyError(t('common.workspacePreview.verifyFailed', { reason }));
+      await load(false);
     } finally {
       setVerifying(false);
+      onVerifyingChange?.(workspaceId, false);
     }
   };
 
   useEffect(() => {
-    setLocalVerified(false);
+    requestRef.current += 1;
+    setPreview(null);
     setVerifyNotice('');
     setVerifyError('');
-    if (autoLoad) void load();
+    setError('');
+    if (autoLoad) void load(true);
   }, [workspaceId, autoLoad]);
 
   const limit = compact ? 6 : 24;
   const entries = preview?.entries.slice(0, limit) ?? [];
-  const unverified =
-    !localVerified &&
-    (verificationState ?? preview?.verification.state) !== 'verified';
+  const effectiveContext = verificationContext ?? preview?.verification.context ?? null;
+  const effectiveState =
+    verificationState ??
+    preview?.verification.state ??
+    effectiveContext?.state ??
+    'unverified';
+  const baseView = describeWorkspaceVerificationSnapshot(
+    effectiveState,
+    effectiveContext,
+    t,
+    hostName ?? hostId,
+  );
+  const view = verifying
+    ? {
+        ...baseView,
+        state: 'verifying' as const,
+        tone: 'idle' as const,
+        label: t('common.workspacePreview.verifying'),
+        detail: t('common.workspaceStatus.verifyingDetail', {
+          host: hostName ?? hostId,
+        }),
+        canVerify: false,
+        reasonCode: baseView.reasonCode,
+      }
+    : baseView;
+  const verified = view.state === 'verified';
+  const unverified = !verified;
+  const showWarningBadge = unverified && !warningIgnored;
 
   return (
     <section
@@ -94,22 +157,44 @@ export function WorkspaceDirectoryPreview({
       data-workspace-preview={workspaceId}
       data-workspace-preview-host={hostId}
       data-workspace-preview-cwd={cwd}
+      data-workspace-verification-state={view.state}
+      data-workspace-authority={verified ? 'verified' : 'readonly'}
+      data-workspace-warning-ignored={warningIgnored ? 'true' : 'false'}
       aria-label={t('common.workspacePreview.title')}
     >
       <div className="workspace-directory-preview__head">
         <span className="workspace-directory-preview__title">
           {t('common.workspacePreview.title')}
         </span>
-        {unverified && !warningIgnored ? (
-          <span className="chip chip--warn">
-            {t('common.workspacePreview.unverified')}
+        {hostName ? (
+          <span
+            className="chip"
+            data-workspace-host-badge={hostId}
+            title={hostName}
+          >
+            {hostName}
           </span>
+        ) : null}
+        {showWarningBadge ? (
+          <span
+            className={`chip ${
+              view.tone === 'bad'
+                ? 'chip--bad'
+                : view.tone === 'warn'
+                  ? 'chip--warn'
+                  : ''
+            }`}
+          >
+            {view.label}
+          </span>
+        ) : verified ? (
+          <span className="chip chip--ok">{view.label}</span>
         ) : null}
         <button
           type="button"
           className="button button--small button--ghost"
           disabled={loading}
-          onClick={() => void load()}
+          onClick={() => void load(true)}
           title={t('common.workspacePreview.retry')}
         >
           {loading ? (
@@ -121,22 +206,22 @@ export function WorkspaceDirectoryPreview({
         </button>
       </div>
       <div className="workspace-directory-preview__note">
-        {t('common.workspacePreview.readOnly')}
+        {verified
+          ? t('common.workspaceStatus.verified')
+          : t('common.workspacePreview.readOnly')}
       </div>
       {unverified ? (
         <div className="workspace-directory-preview__warning">
           <span>
             {warningIgnored
               ? t('common.workspacePreview.warningHidden')
-              : preview?.verification.errorCode
-                ? `${preview.verification.errorCode}: ${preview.verification.error ?? ''}`
-                : t('common.workspacePreview.unverifiedHint')}
+              : view.detail ?? t('common.workspacePreview.unverifiedHint')}
           </span>
           <button
             type="button"
             className="button button--small button--accent"
             data-workspace-verify={workspaceId}
-            disabled={verifying}
+            disabled={verifying || !view.canVerify}
             onClick={() => void verifyPath()}
           >
             {verifying ? (
@@ -158,6 +243,16 @@ export function WorkspaceDirectoryPreview({
               {warningIgnored
                 ? t('common.workspacePreview.restoreWarning')
                 : t('common.workspacePreview.ignoreWarning')}
+            </button>
+          ) : null}
+          {onOpenSettings ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              onClick={onOpenSettings}
+            >
+              <Settings size={12} aria-hidden="true" />
+              {t('common.workspacePreview.openSettings')}
             </button>
           ) : null}
         </div>
@@ -184,7 +279,7 @@ export function WorkspaceDirectoryPreview({
             type="button"
             className="button button--small"
             disabled={loading}
-            onClick={() => void load()}
+            onClick={() => void load(true)}
           >
             {t('common.workspacePreview.retry')}
           </button>
@@ -241,7 +336,7 @@ export function WorkspaceDirectoryPreview({
           type="button"
           className="button button--small button--ghost"
           disabled={loading}
-          onClick={() => void load()}
+          onClick={() => void load(true)}
         >
           {t('common.workspacePreview.load')}
         </button>

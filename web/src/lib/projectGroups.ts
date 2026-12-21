@@ -53,6 +53,7 @@ export interface PaseoWorkspaceNode {
     state: string;
     errorCode: string | null;
     error: string | null;
+    context?: Workspace['verificationContext'];
   } | null;
   sessions: SessionSummary[];
   status: WorkspaceStatusSummary;
@@ -256,8 +257,16 @@ export function groupHostWorkspaces(
               state: workspace.verification.state,
               errorCode: workspace.verification.errorCode,
               error: workspace.verification.error,
+              context: workspace.verificationContext ?? null,
             }
-          : null,
+          : workspace.verificationContext
+            ? {
+                state: workspace.verificationContext.state,
+                errorCode: workspace.verificationContext.reasonCode,
+                error: null,
+                context: workspace.verificationContext,
+              }
+            : null,
         sessions: [],
         status: {
           runningCount: 0,
