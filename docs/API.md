@@ -413,9 +413,10 @@ most 250ms before returning the cached/pending state. Local Codex, Claude and AG
 usage scans run off the Gateway event loop; their timeouts produce honest
 warnings rather than blocking unrelated Hosts. Provider-account mutation
 responses use the same bounded asynchronous rollout refresh as the account GET.
-Agent telemetry cancellation is forwarded as an `execCancel` frame after the
-request's local waiter has been settled, so a disconnected caller cannot retain
-one of the two telemetry/provider CLI slots.
+Agent telemetry uses a 5-second inner command timeout inside the 8-second outer
+telemetry budget. Abort and timeout send an `execCancel` frame; the caller can
+settle immediately, while the telemetry lane remains occupied until the Agent
+confirms that the command and its process tree have terminated.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024

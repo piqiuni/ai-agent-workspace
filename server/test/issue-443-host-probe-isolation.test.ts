@@ -29,6 +29,7 @@ const { clearProviderProbes, probeProvider } = await import("../src/provider-pro
 const { agentExec } = await import("../src/agents/operations.js");
 const { snapshotCurrentCodexAccount } = await import("../src/accounts/codexAccounts.js");
 const { createProviderAccountsRouter } = await import("../src/routes/providerAccounts.js");
+const { runLocalCommand } = await import("../../agent/codex-hub-agent.mjs");
 const { runRemoteInputAsync } = await import("../src/usage/collectorRemote.js");
 const { collectLocalUsageInWorker } = await import("../src/usage/localUsageCollector.js");
 const { syncUsageForUser } = await import("../src/usage/sync.js");
@@ -70,6 +71,15 @@ function waitForPrompt<T>(promise: Promise<T>, message: string, timeoutMs = 2_00
       timer.unref?.();
     }),
   ]);
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 async function listen(app: express.Express): Promise<{ server: http.Server; base: string }> {
@@ -221,6 +231,34 @@ test("#443 an actual HTTP telemetry disconnect aborts the sampler", async () => 
   }
 });
 
+test("#443 responseAbortSignal notices a disconnect that happened before late attachment", async () => {
+  const entered = deferred();
+  const release = deferred();
+  const captured = deferred();
+  let lateSignal: AbortSignal | undefined;
+  const app = express();
+  app.get("/late", async (_req, res) => {
+    entered.resolve();
+    await release.promise;
+    lateSignal = responseAbortSignal(res);
+    captured.resolve();
+    if (!lateSignal.aborted && !res.destroyed) res.end("ok");
+  });
+  const { server, base } = await listen(app);
+  try {
+    const request = http.get(`${base}/late`);
+    request.on("error", () => undefined);
+    await waitForPrompt(entered.promise, "late route entry");
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    release.resolve();
+    await waitForPrompt(captured.promise, "late abort attachment");
+    assert.equal(lateSignal?.aborted, true);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("#443 shared telemetry protects a live observer and cancels the underlying sampler on the last", async () => {
   const host = makeHost("shared-telemetry", "ssh");
   const user = "issue-443-shared-telemetry";
@@ -341,6 +379,7 @@ test("#443 Agent telemetry receives cancellation and aborted exec work releases 
   const execStarted = deferred();
   const execAborted = deferred();
   let forwardedSignal: AbortSignal | undefined;
+  let forwardedTimeoutMs: number | undefined;
   const pendingTelemetry = sampleHostTelemetry(
     "issue-443-agent",
     agentHost,
@@ -348,10 +387,11 @@ test("#443 Agent telemetry receives cancellation and aborted exec work releases 
     undefined,
     {
       fresh: true,
-      timeoutMs: 10_000,
+      timeoutMs: 8_000,
       signal: controller.signal,
-      agentExec: async (_config, _command, _cwd, _timeoutMs, signal) => {
+      agentExec: async (_config, _command, _cwd, timeoutMs, signal) => {
         forwardedSignal = signal;
+        forwardedTimeoutMs = timeoutMs;
         execStarted.resolve();
         return new Promise((_resolve, reject) => {
           signal?.addEventListener(
@@ -367,6 +407,7 @@ test("#443 Agent telemetry receives cancellation and aborted exec work releases 
     },
   );
   await waitForPrompt(execStarted.promise, "Agent telemetry exec start");
+  assert.equal(forwardedTimeoutMs, 5_000);
   controller.abort();
   await assert.rejects(pendingTelemetry, (error: Error) => error.name === "AbortError");
   await waitForPrompt(execAborted.promise, "Agent telemetry exec abort");
@@ -405,16 +446,113 @@ test("#443 Agent telemetry receives cancellation and aborted exec work releases 
   secondController.abort();
   await assert.rejects(firstExec, (error: Error) => error.name === "AbortError");
   await assert.rejects(secondExec, (error: Error) => error.name === "AbortError");
+  assert.equal(first.session.execPending.size, 1);
+  assert.equal(second.session.execPending.size, 1);
+  const firstCancel = first.frames.find((frame) => frame.t === "execCancel");
+  const secondCancel = second.frames.find((frame) => frame.t === "execCancel");
+  assert.ok(firstCancel);
+  assert.ok(secondCancel);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 2);
+  const acknowledge = (
+    session: AgentSession,
+    frame: Record<string, unknown>,
+  ): void => {
+    const id = Number(frame.id);
+    const pending = session.execPending.get(id);
+    assert.ok(pending);
+    session.execPending.delete(id);
+    pending.resolve({ ok: false, exitCode: -1, stdout: "", stderr: "cancelled" });
+  };
+  acknowledge(first.session, firstCancel);
+  acknowledge(second.session, secondCancel);
+  await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(first.session.execPending.size, 0);
   assert.equal(second.session.execPending.size, 0);
-  assert.ok(first.frames.some((frame) => frame.t === "execCancel"));
-  assert.ok(second.frames.some((frame) => frame.t === "execCancel"));
-  await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
   assert.equal(
     await runHostProbeTask("provider-cli", () => "released", { timeoutMs: 200 }),
     "released",
   );
+
+  const timed = makeSession();
+  let timedSettled = false;
+  const timedExec = agentExec(timed.session, "host-timeout", "sleep 10", "", 25).finally(() => {
+    timedSettled = true;
+  });
+  const deadline = Date.now() + 1_000;
+  let timeoutCancel: Record<string, unknown> | undefined;
+  while (Date.now() < deadline) {
+    timeoutCancel = timed.frames.find((frame) => frame.t === "execCancel");
+    if (timeoutCancel) break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(timeoutCancel, "Agent exec timeout must send execCancel");
+  assert.equal(timedSettled, false, "timeout waits for remote termination acknowledgement");
+  acknowledge(timed.session, timeoutCancel);
+  await assert.rejects(timedExec, /agent exec timed out/);
+});
+
+test("#443 Agent cancellation kills a non-cooperative child and descendant before resolving", async () => {
+  const script = path.join(tempRoot, "non-cooperative-tree.cjs");
+  const pidFile = path.join(tempRoot, "descendant.pid");
+  fs.writeFileSync(
+    script,
+    [
+      'const fs = require("node:fs");',
+      'const { spawn } = require("node:child_process");',
+      'const child = spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+      "fs.writeFileSync(process.argv[2], String(child.pid));",
+      'process.on("SIGTERM", () => {});',
+      "setInterval(() => {}, 1000);",
+      "",
+    ].join("\n"),
+  );
+  const quote = (value: string): string =>
+    process.platform === "win32"
+      ? `'${value.replaceAll("'", "''")}'`
+      : `'${value.replaceAll("'", "'\\''")}'`;
+  const command =
+    process.platform === "win32"
+      ? `& ${quote(process.execPath)} ${quote(script)} ${quote(pidFile)}`
+      : `${quote(process.execPath)} ${quote(script)} ${quote(pidFile)}`;
+  const controller = new AbortController();
+  const running = runLocalCommand(command, tempRoot, controller.signal);
+  let descendantPid: number | null = null;
+  try {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      if (fs.existsSync(pidFile)) {
+        const parsed = Number(fs.readFileSync(pidFile, "utf8").trim());
+        if (Number.isInteger(parsed) && parsed > 0) {
+          descendantPid = parsed;
+          break;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(descendantPid, "test descendant did not start");
+    assert.equal(processAlive(descendantPid), true);
+    controller.abort();
+    const result = (await waitForPrompt(running, "process-tree cancellation", 8_000)) as {
+      exitCode: number;
+      stderr: string;
+    };
+    assert.equal(result.exitCode, -1);
+    assert.match(result.stderr, /command cancelled/);
+    const deadline = Date.now() + 2_000;
+    while (processAlive(descendantPid) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(processAlive(descendantPid), false, "descendant must be gone before resolution");
+  } finally {
+    if (descendantPid && processAlive(descendantPid)) {
+      try {
+        process.kill(descendantPid, "SIGKILL");
+      } catch {
+        /* best-effort test cleanup */
+      }
+    }
+  }
 });
 
 test("#443 an actual HTTP provider-probe disconnect reaches the runner", async () => {
@@ -872,6 +1010,12 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
     }),
   );
 
+  const restartStarted = deferred();
+  const restartAborted = deferred();
+  const refreshStarted = deferred();
+  const refreshAborted = deferred();
+  let restartSignal: AbortSignal | undefined;
+  let refreshSignal: AbortSignal | undefined;
   const app = express();
   const sessionToken = authMod.createSessionToken(user.id);
   app.use((req, _res, next) => {
@@ -890,6 +1034,34 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
         authDir: agyAuthDir,
         googleAccountsPath,
         now: Date.UTC(2026, 11, 21, 8),
+        restartRunningClient: async (signal) => {
+          restartSignal = signal;
+          restartStarted.resolve();
+          if (!signal) throw new Error("AGY switch hook missing abort signal");
+          await new Promise<void>((_resolve, reject) => {
+            const onAbort = () => {
+              restartAborted.resolve();
+              reject(signal.reason ?? new Error("AGY switch disconnected"));
+            };
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          });
+          return { restarted: false, resumedCount: 0 };
+        },
+        probeQuota: async (options) => {
+          refreshSignal = options.signal;
+          refreshStarted.resolve();
+          if (!options.signal) throw new Error("AGY refresh probe missing abort signal");
+          await new Promise<void>((_resolve, reject) => {
+            const onAbort = () => {
+              refreshAborted.resolve();
+              reject(options.signal?.reason ?? new Error("AGY refresh disconnected"));
+            };
+            if (options.signal?.aborted) onAbort();
+            else options.signal?.addEventListener("abort", onAbort, { once: true });
+          });
+          return [];
+        },
       },
       autoSwitchOptions: { configPath },
     }),
@@ -905,6 +1077,7 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
     body?: Record<string, unknown>,
   ): Promise<{
     snapshot?: { codex?: { accounts?: Array<{ id: string; isActive: boolean; rateLimits?: { primaryRemainingPercent: number | null } | null }> } };
+    agy?: { accounts?: Array<{ id: string }> };
   }> => {
     const before = ticks;
     const response = await fetch(`${base}/api/provider-accounts${route}`, {
@@ -915,6 +1088,7 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
     assert.equal(response.status, 200, `${method} ${route}`);
     const parsed = (await response.json()) as {
       snapshot?: { codex?: { accounts?: Array<{ id: string; isActive: boolean; rateLimits?: { primaryRemainingPercent: number | null } | null }> } };
+      agy?: { accounts?: Array<{ id: string }> };
     };
     assert.ok(ticks > before, `${method} ${route} must yield while refreshing account quotas`);
     const codex = parsed.snapshot?.codex;
@@ -923,6 +1097,33 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
       assert.equal(active?.rateLimits?.primaryRemainingPercent, 75);
     }
     return parsed;
+  };
+  const abortMutation = async (
+    route: string,
+    method: string,
+    body: Record<string, unknown> | undefined,
+    started: { promise: Promise<void> },
+    aborted: { promise: Promise<void> },
+    signal: () => AbortSignal | undefined,
+    label: string,
+  ): Promise<void> => {
+    const request = http.request(
+      `${base}/api/provider-accounts${route}`,
+      {
+        method,
+        headers: {
+          Cookie: `ch_session=${sessionToken}`,
+          "Content-Type": "application/json",
+        },
+      },
+      (response) => response.resume(),
+    );
+    request.on("error", () => undefined);
+    request.end(body ? JSON.stringify(body) : undefined);
+    await waitForPrompt(started.promise, `${label} start`);
+    request.destroy();
+    await waitForPrompt(aborted.promise, `${label} abort`);
+    assert.equal(signal()?.aborted, true);
   };
 
   try {
@@ -940,7 +1141,29 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
     await call("/codex/switch", "POST", { accountId: secondary.id });
     await call(`/codex/${secondary.id}`, "PATCH", { label: "Renamed" });
     await call("/auto-switch", "PUT", { enabled: false });
-    await call("/agy/snapshot-current", "POST", { label: "AGY Primary" });
+    const agySnapshot = (await call("/agy/snapshot-current", "POST", {
+      label: "AGY Primary",
+    })) as { snapshot?: { agy?: { accounts?: Array<{ id: string }> } } };
+    const agyAccountId = agySnapshot.snapshot?.agy?.accounts?.[0]?.id;
+    assert.ok(agyAccountId);
+    await abortMutation(
+      "/agy/switch",
+      "POST",
+      { accountId: agyAccountId, restartRunning: true },
+      restartStarted,
+      restartAborted,
+      () => restartSignal,
+      "AGY switch",
+    );
+    await abortMutation(
+      "/agy/refresh",
+      "POST",
+      undefined,
+      refreshStarted,
+      refreshAborted,
+      () => refreshSignal,
+      "AGY refresh",
+    );
     await call(`/codex/${primary.id}?force=1`, "DELETE");
   } finally {
     clearInterval(heartbeat);

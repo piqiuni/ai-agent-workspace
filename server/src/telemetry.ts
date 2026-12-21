@@ -414,6 +414,7 @@ const REMOTE_TELEMETRY_SCRIPT = [
 
 const AGENT_PLATFORM_PROBE = 'node -e "process.stdout.write(process.platform)"';
 const AGENT_PLATFORM_PROBE_TIMEOUT_MS = 5_000;
+const AGENT_TELEMETRY_COMMAND_TIMEOUT_MS = 5_000;
 const AGENT_RUNTIME_PLATFORMS = new Set([
   "aix",
   "android",
@@ -520,7 +521,13 @@ async function agentTelemetry(
   if (platform !== "posix" && platform !== "linux") {
     return empty("unsupported", `resource telemetry is not implemented for ${platform}`);
   }
-  const result = (await exec(config, REMOTE_TELEMETRY_SCRIPT, "", 125_000, signal)) as {
+  const result = (await exec(
+    config,
+    REMOTE_TELEMETRY_SCRIPT,
+    "",
+    AGENT_TELEMETRY_COMMAND_TIMEOUT_MS,
+    signal,
+  )) as {
     exitCode?: number;
     stdout?: string;
     stderr?: string;

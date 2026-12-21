@@ -72,14 +72,16 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
   });
 
   router.get("/", async (_req: Request, res: Response) => {
+    const signal = responseAbortSignal(res);
     try {
-      res.json(await buildSnapshot(deps, responseAbortSignal(res)));
+      res.json(await buildSnapshot(deps, signal));
     } catch (error) {
-      sendError(res, error);
+      if (!signal.aborted) sendError(res, error);
     }
   });
 
   router.post("/agy/switch", async (req: Request, res: Response) => {
+    const signal = responseAbortSignal(res);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const accountId = typeof body.accountId === "string" ? body.accountId : "";
     const restartRunning = Boolean(body.restartRunning);
@@ -87,28 +89,35 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
       const result = await switchAgyAccount(accountId, {
         ...deps.agyOptions,
         restartRunning,
+        signal,
       });
+      if (signal.aborted) return;
       res.json({
-        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
+        snapshot: await buildSnapshot(deps, signal),
         restarted: result.restarted,
         resumedCount: result.resumedCount,
         switchedToEmail: result.switchedTo.email,
       });
     } catch (error) {
-      sendError(res, error);
+      if (!signal.aborted) sendError(res, error);
     }
   });
 
   router.post("/agy/refresh", async (_req: Request, res: Response) => {
+    const signal = responseAbortSignal(res);
     try {
-      const refreshed = await refreshAgyAccountQuotas(deps.agyOptions);
+      const refreshed = await refreshAgyAccountQuotas({
+        ...deps.agyOptions,
+        signal,
+      });
+      if (signal.aborted) return;
       res.json({
         refreshed: refreshed.refreshed,
         warning: refreshed.warning ?? null,
-        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
+        snapshot: await buildSnapshot(deps, signal),
       });
     } catch (error) {
-      sendError(res, error);
+      if (!signal.aborted) sendError(res, error);
     }
   });
 
@@ -233,16 +242,22 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
   });
 
   router.post("/auto-switch/check-now", async (_req: Request, res: Response) => {
+    const signal = responseAbortSignal(res);
     try {
-      const result = await evaluateAutoSwitchOnce({ ...autoOpts, refreshBeforeCheck: true });
+      const result = await evaluateAutoSwitchOnce({
+        ...autoOpts,
+        refreshBeforeCheck: true,
+        signal,
+      });
+      if (signal.aborted) return;
       res.json({
         switched: result.switched,
         reason: result.reason,
         switchedToEmail: result.switchedToEmail,
-        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
+        snapshot: await buildSnapshot(deps, signal),
       });
     } catch (error) {
-      sendError(res, error);
+      if (!signal.aborted) sendError(res, error);
     }
   });
 

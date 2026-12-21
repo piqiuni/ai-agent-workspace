@@ -99,33 +99,45 @@ export async function agentExec(
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.execPending, "exec");
   return new Promise((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelling: "abort" | "timeout" | null = null;
+    const cancellationError = () => {
+      const error = new Error(
+        cancelling === "timeout" ? "agent exec timed out" : "agent exec cancelled",
+      );
+      if (cancelling === "abort") error.name = "AbortError";
+      return error;
+    };
     const cleanup = () => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
+      timer = undefined;
       signal?.removeEventListener("abort", onAbort);
     };
-    const onAbort = () => {
-      if (!session.execPending.delete(id)) return;
+    const requestCancel = (reason: "abort" | "timeout") => {
+      if (cancelling || !session.execPending.has(id)) return;
+      cancelling = reason;
       cleanup();
-      sendAgentFrame(session, { t: "execCancel", hostId, id });
-      const error = new Error("agent exec cancelled");
-      error.name = "AbortError";
-      reject(error);
-    };
-    timer = setTimeout(() => {
-      if (session.execPending.delete(id)) {
-        cleanup();
-        reject(new Error("agent exec timed out"));
+      try {
+        sendAgentFrame(session, { t: "execCancel", hostId, id });
+      } catch (error) {
+        session.execPending.delete(id);
+        reject(error);
       }
+    };
+    const onAbort = () => requestCancel("abort");
+    timer = setTimeout(() => {
+      requestCancel("timeout");
     }, timeoutMs);
     session.execPending.set(id, {
       resolve: (value) => {
         cleanup();
-        resolve(value);
+        if (cancelling) reject(cancellationError());
+        else resolve(value);
       },
       reject: (error) => {
         cleanup();
-        reject(error);
+        if (cancelling) reject(cancellationError());
+        else reject(error);
       },
     });
     signal?.addEventListener("abort", onAbort, { once: true });

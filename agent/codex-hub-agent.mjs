@@ -342,6 +342,87 @@ function resolvePowerShell() {
     : "powershell.exe";
 }
 
+function commandDelay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function processGroupExists(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+async function waitForCondition(predicate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await commandDelay(25);
+  }
+  return predicate();
+}
+
+function runTaskkillTree(pid) {
+  return new Promise((resolve) => {
+    const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    killer.once("error", () => resolve(false));
+    killer.once("close", (code) => resolve(code === 0));
+  });
+}
+
+async function terminateChildTree(child, graceMs = 750) {
+  const pid = child.pid;
+  if (!pid) return;
+  const closed = new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) resolve();
+    else child.once("close", resolve);
+  });
+  if (process.platform === "win32") {
+    await runTaskkillTree(pid);
+    await Promise.race([closed, commandDelay(Math.max(graceMs, 1_000))]);
+    if (processExists(pid)) {
+      throw new Error("failed to terminate Windows process tree");
+    }
+    return;
+  }
+
+  const signalGroup = (signal) => {
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        /* the process group already exited */
+      }
+    }
+  };
+  signalGroup("SIGTERM");
+  await Promise.race([closed, commandDelay(graceMs)]);
+  if (processGroupExists(pid)) {
+    signalGroup("SIGKILL");
+  }
+  const groupGone = await waitForCondition(() => !processGroupExists(pid), 3_000);
+  await Promise.race([closed, commandDelay(250)]);
+  if (!groupGone || (child.exitCode === null && child.signalCode === null)) {
+    throw new Error("failed to terminate POSIX process group");
+  }
+}
+
 async function runLocalCommand(command, cwd, signal = null) {
   const started = Date.now();
   const windows = process.platform === "win32";
@@ -353,6 +434,7 @@ async function runLocalCommand(command, cwd, signal = null) {
     {
       cwd: cwd || HOME,
       windowsHide: true,
+      detached: !windows,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -366,37 +448,36 @@ async function runLocalCommand(command, cwd, signal = null) {
   });
   const exit = await new Promise((resolve) => {
     let settled = false;
+    let cancelling = null;
+    let timer;
     const finish = (value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onCancel);
       resolve(value);
     };
-    const onAbort = () => {
+    const cancel = async (message) => {
+      if (cancelling) return;
+      cancelling = message;
+      clearTimeout(timer);
       try {
-        child.kill();
+        await terminateChildTree(child);
+        finish({ exitCode: -1, error: message });
       } catch {
-        /* ignore */
+        finish({ exitCode: -1, error: `${message}; process-tree termination failed` });
       }
-      finish({ exitCode: -1, error: "command cancelled" });
     };
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        /* ignore */
-      }
-      finish({ exitCode: -1, error: "command timed out" });
-    }, 120_000);
+    const onCancel = () => void cancel("command cancelled");
+    timer = setTimeout(() => void cancel("command timed out"), 120_000);
     child.on("close", (code) => {
-      finish({ exitCode: code ?? -1 });
+      if (!cancelling) finish({ exitCode: code ?? -1 });
     });
     child.on("error", (error) => {
-      finish({ exitCode: -1, error: error.message });
+      if (!cancelling) finish({ exitCode: -1, error: error.message });
     });
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onCancel();
+    else signal?.addEventListener("abort", onCancel, { once: true });
   });
   return {
     ok: exit.exitCode === 0,
@@ -2320,7 +2401,7 @@ async function main() {
   }
 }
 
-export { Agent, HostRuntime, LifecycleController };
+export { Agent, HostRuntime, LifecycleController, runLocalCommand };
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   await main();
