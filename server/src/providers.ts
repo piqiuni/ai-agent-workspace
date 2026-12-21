@@ -15,7 +15,7 @@ import { latestProviderProbe } from "./provider-probe.js";
 import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
 import { env } from "./env.js";
 import { parseCodexVersion, resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
-import { hostConfigSupportsAcp } from "./providers/acp.js";
+import { acpSessionFor, hostConfigSupportsAcp } from "./providers/acp.js";
 import { getUserClaudeResumeMode } from "./db.js";
 
 function capabilities(
@@ -78,6 +78,7 @@ function adapterDescriptor(
         stream: "supported",
         send: "supported",
         interrupt: "supported",
+        imageInput: "supported",
         approval: "supported",
         fork: "supported",
         slash: "unsupported",
@@ -109,6 +110,7 @@ function adapterDescriptor(
         stream: "supported",
         send: "supported",
         interrupt: "supported",
+        imageInput: acp ? "unknown" : "unsupported",
         approval: acp ? "supported" : "unknown",
         fork: "unsupported",
         slash: acp ? "supported" : "unknown",
@@ -143,6 +145,7 @@ function adapterDescriptor(
       read: "supported",
       send: claudeStructured ? "supported" : "unsupported",
       interrupt: claudeStructured ? "supported" : "unsupported",
+      imageInput: claudeStructured ? "supported" : "unsupported",
       terminal:
         // Match the PTY launch precondition: a whitespace-only env value is
         // not a configured executable.
@@ -194,7 +197,11 @@ function observeRuntime(
   return { runtimeStatus: "unknown", version: null };
 }
 
-export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId): ProviderCapabilityDescriptor {
+export function providerCapabilityDescriptor(
+  host: HostRow,
+  provider: ProviderId,
+  options: { sessionId?: string | null } = {},
+): ProviderCapabilityDescriptor {
   const descriptor = adapterDescriptor(
     host.config,
     provider,
@@ -202,6 +209,22 @@ export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId
       host.config.kind === "local" &&
       getUserClaudeResumeMode(host.userId) === "turn-resume",
   );
+  if (
+    provider === "agy" &&
+    descriptor.availability === "available" &&
+    (host.config.kind === "local" || host.config.kind === "ssh") &&
+    options.sessionId?.trim()
+  ) {
+    const acp = acpSessionFor(host.userId, host.id, options.sessionId.trim());
+    if (acp) {
+      const image = acp.promptCapabilities?.image;
+      descriptor.capabilities.imageInput =
+        image === true ? "supported" : image === false ? "unsupported" : "unknown";
+    } else {
+      // Local native resume and unloaded SSH sessions do not expose an ACP image path.
+      descriptor.capabilities.imageInput = "unsupported";
+    }
+  }
   if (descriptor.availability === "available" && provider === "codex" && host.config.kind === "agent") {
     const session = agentSessionFor(host.userId, host.id);
     const info = session && agentHasRecentHeartbeat(session) ? session.hosts.get(host.config.agentAlias ?? "") : null;
@@ -218,8 +241,11 @@ export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId
   };
 }
 
-export function providerCapabilityDescriptors(host: HostRow): ProviderCapabilityDescriptor[] {
+export function providerCapabilityDescriptors(
+  host: HostRow,
+  options: { sessionId?: string | null } = {},
+): ProviderCapabilityDescriptor[] {
   return enabledHostProviders(host.config).map((provider) =>
-    providerCapabilityDescriptor(host, provider),
+    providerCapabilityDescriptor(host, provider, options),
   );
 }

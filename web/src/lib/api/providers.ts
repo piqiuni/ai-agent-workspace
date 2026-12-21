@@ -46,15 +46,21 @@ export interface HostSlashCommandsResponse {
 }
 
 export const providersApi = {
-  async providerCapabilities(hostId?: string): Promise<ProviderCapabilitiesResponse> {
-    const query = hostId ? `?hostId=${encodeURIComponent(hostId)}` : '';
+  async providerCapabilities(
+    hostId?: string,
+    sessionId?: string | null,
+  ): Promise<ProviderCapabilitiesResponse> {
+    const params = new URLSearchParams();
+    if (hostId) params.set('hostId', hostId);
+    if (hostId && sessionId) params.set('sessionId', sessionId);
+    const query = params.size > 0 ? `?${params.toString()}` : '';
     return request<ProviderCapabilitiesResponse>(`/providers${query}`);
   },
 
   async probeProvider(
     hostId: string,
     provider: ProviderId,
-    options: { force?: boolean } = {},
+    options: { force?: boolean; signal?: AbortSignal } = {},
   ): Promise<ProviderProbe> {
     return request<ProviderProbe>(
       `/hosts/${encodeURIComponent(hostId)}/providers/${encodeURIComponent(provider)}/probe`,
@@ -62,6 +68,7 @@ export const providersApi = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ force: options.force ?? true }),
+        signal: options.signal,
       },
     );
   },

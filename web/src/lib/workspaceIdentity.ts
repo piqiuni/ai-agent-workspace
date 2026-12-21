@@ -6,20 +6,19 @@ import type { LogicalProject, Workspace } from './api';
  * basenames can point at unrelated directories.
  */
 export function canonicalWorkspacePath(cwd: string): string {
-  const normalized = (cwd ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
-  const path = normalized || '/';
+  const unified = (cwd ?? '').trim().replace(/\\/g, '/');
+  const prefix = unified.startsWith('//') ? '//' : unified.startsWith('/') ? '/' : '';
+  const rest = unified
+    .slice(prefix.length)
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '');
+  const path = `${prefix}${rest}` || '/';
   if (/^[A-Za-z]:\//.test(path) || path.startsWith('//')) return path.toLowerCase();
   return path;
 }
 
 export function workspaceEntityKey(workspace: Workspace): string {
-  return [
-    workspace.hostId,
-    canonicalWorkspacePath(workspace.cwd),
-    workspace.projectId ?? '',
-    workspace.branch ?? '',
-    workspace.kind ?? '',
-  ].join('::');
+  return `${workspace.hostId}::${canonicalWorkspacePath(workspace.cwd)}`;
 }
 
 /**
@@ -27,12 +26,21 @@ export function workspaceEntityKey(workspace: Workspace): string {
  * happen to share a name are preserved.
  */
 export function dedupeWorkspaces(workspaces: readonly Workspace[]): Workspace[] {
-  const seen = new Set<string>();
+  const indexByKey = new Map<string, number>();
   const rows: Workspace[] = [];
   for (const workspace of workspaces) {
     const key = workspaceEntityKey(workspace);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex !== undefined) {
+      if (
+        workspace.verification?.state === 'verified' &&
+        rows[existingIndex]?.verification?.state !== 'verified'
+      ) {
+        rows[existingIndex] = workspace;
+      }
+      continue;
+    }
+    indexByKey.set(key, rows.length);
     rows.push(workspace);
   }
   return rows;

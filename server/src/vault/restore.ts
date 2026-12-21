@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import { inImmediateTransaction } from "../db/core.js";
 import {
+  findWorkspaceByCanonicalPath,
+  getPathMappingForWorkspace,
   insertHost,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listHosts,
   listWorkspaces,
   updateHost,
@@ -26,7 +28,6 @@ import type { UsageBudgetLimit, UsageProviderId, UsageUserSettings } from "../us
 import {
   findMatchingHost,
   normalizeHostNameKey,
-  normalizeWorkspaceCwd,
   type VaultServiceOptions,
 } from "./exportPreview.js";
 import { canonicalJsonStringify, isPlainObject } from "./integrity.js";
@@ -39,6 +40,7 @@ import {
   type VaultRestoreRequest,
   type VaultRestoreSections,
 } from "./types.js";
+import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
 
 const ALLOWED_SECTION_KEYS = new Set<string>([
   "hosts",
@@ -236,9 +238,18 @@ export function restoreVaultBundle(
       const projectByName = new Map(
         projects.map((project) => [project.name.trim().toLowerCase(), project]),
       );
-      const existingKeys = new Set(
-        listWorkspaces(userId).map((ws) => `${ws.hostId}\0${normalizeWorkspaceCwd(ws.cwd)}`),
-      );
+      const hostById = new Map(hosts.map((host) => [host.id, host] as const));
+      const existingKeys = new Set<string>();
+      for (const workspace of listWorkspaces(userId)) {
+        const config = hostById.get(workspace.hostId)?.config;
+        existingKeys.add(workspacePathIdentityKey(workspace.hostId, workspace.cwd, config));
+        const mapping = getPathMappingForWorkspace(userId, workspace.id);
+        if (mapping?.state === "verified" && mapping.hostRoot) {
+          existingKeys.add(
+            workspacePathIdentityKey(workspace.hostId, mapping.hostRoot, config),
+          );
+        }
+      }
 
       for (const ws of bundle.payload.workspaces) {
         if (isBroadRootCwd(ws.cwd)) {
@@ -260,8 +271,11 @@ export function restoreVaultBundle(
           });
           continue;
         }
-        const key = `${host.id}\0${normalizeWorkspaceCwd(ws.cwd)}`;
-        if (existingKeys.has(key)) {
+        const key = workspacePathIdentityKey(host.id, ws.cwd, host.config);
+        if (
+          existingKeys.has(key) ||
+          findWorkspaceByCanonicalPath(userId, host, ws.cwd)
+        ) {
           skipped.workspaces += 1;
           continue;
         }
@@ -271,7 +285,7 @@ export function restoreVaultBundle(
           project = insertProject(userId, crypto.randomUUID(), ws.name.trim());
           projectByName.set(projectKey, project);
         }
-        insertWorkspace({
+        const inserted = insertWorkspaceIfMissing({
           id: crypto.randomUUID(),
           userId,
           projectId: project.id,
@@ -281,6 +295,10 @@ export function restoreVaultBundle(
           kind: ws.kind,
           parentWorkspaceId: null,
         });
+        if (!inserted.created) {
+          skipped.workspaces += 1;
+          continue;
+        }
         existingKeys.add(key);
         restored.workspaces += 1;
       }

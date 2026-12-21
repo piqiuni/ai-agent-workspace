@@ -9,6 +9,7 @@ import {
   agyGroupsToQuotaUpserts,
   clearSubscriptionQuotaCache,
   collectLocalSubscriptionQuotaUpserts,
+  collectLocalSubscriptionQuotaUpsertsAsync,
   computeProviderWindowUsage,
   computeQuotaProjection,
   enrichQuotasWithLocalSubscriptions,
@@ -18,6 +19,7 @@ import {
   sniffClaudeLocalQuotaMeta,
   sniffCodexRolloutRateLimits,
 } from "../src/usage/subscriptionQuota.js";
+import { sniffCodexRolloutDetailsAsync } from "../src/usage/codexRolloutSniff.js";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -491,6 +493,199 @@ test("Codex null rate_limits marks noQuotaReason=api-key-direct and AGY CLI grou
     assert.equal(agyQuota.buckets?.[0]?.usedPercent, 28);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    clearSubscriptionQuotaCache();
+  }
+});
+
+test("async rollout sniff keeps the event loop responsive on a large directory and surfaces timeouts", async () => {
+  const root = makeTempDir("codex-quota-large-");
+  try {
+    const sessDir = path.join(root, "sessions", "2026", "12", "21");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const old = new Date("2026-12-21T00:00:00.000Z");
+    for (let index = 0; index < 600; index += 1) {
+      const file = path.join(sessDir, `rollout-2026-12-21-${String(index).padStart(4, "0")}.jsonl`);
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          timestamp: "2026-12-21T00:00:00.000Z",
+          payload: { rate_limits: null },
+        }),
+      );
+      fs.utimesSync(file, old, old);
+    }
+    const newest = path.join(sessDir, "rollout-2026-12-21-newest.jsonl");
+    const reset = Math.floor(Date.UTC(2026, 11, 21, 12, 0, 0) / 1000);
+    fs.writeFileSync(
+      newest,
+      JSON.stringify({
+        timestamp: "2026-12-21T08:00:00.000Z",
+        payload: {
+          rate_limits: {
+            limit_id: "codex",
+            primary: { used_percent: 37, window_minutes: 300, resets_at: reset },
+          },
+        },
+      }),
+    );
+    const latest = new Date("2026-12-21T09:00:00.000Z");
+    fs.utimesSync(newest, latest, latest);
+
+    let heartbeats = 0;
+    const heartbeat = setInterval(() => {
+      heartbeats += 1;
+    }, 2);
+    const details = await sniffCodexRolloutDetailsAsync({
+      codexHome: root,
+      maxFiles: 25,
+      timeoutMs: 5_000,
+      yieldEvery: 16,
+    });
+    clearInterval(heartbeat);
+
+    assert.equal(details.timedOut, false);
+    assert.equal(details.snapshot?.primary?.usedPercent, 37);
+    assert.ok(details.entriesScanned >= 600);
+    assert.ok(heartbeats > 0, "the event loop should tick while the large directory is scanned");
+
+    const timedOut = await sniffCodexRolloutDetailsAsync({
+      codexHome: root,
+      maxFiles: 25,
+      timeoutMs: 1,
+      yieldEvery: 1,
+    });
+    assert.equal(timedOut.timedOut, true);
+    assert.equal(timedOut.snapshot, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    clearSubscriptionQuotaCache();
+  }
+});
+
+test("local quota sniff uses cache hits, cold start, and stale-while-revalidate refresh", async () => {
+  const root = makeTempDir("codex-quota-cache-");
+  const host = makeLocalHost(root);
+  clearSubscriptionQuotaCache();
+  try {
+    const sessDir = path.join(root, "sessions", "2026", "12", "21");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const file = path.join(sessDir, "rollout-2026-12-21-cache.jsonl");
+    const reset = Math.floor(Date.UTC(2026, 11, 21, 12, 0, 0) / 1000);
+    const writeSample = (usedPercent: number) =>
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          timestamp: "2026-12-21T08:00:00.000Z",
+          payload: {
+            rate_limits: {
+              limit_id: "codex",
+              primary: { used_percent: usedPercent, window_minutes: 300, resets_at: reset },
+            },
+          },
+        }),
+      );
+    writeSample(25);
+    const t0 = Date.UTC(2026, 11, 21, 9, 0, 0);
+    const first = await collectLocalSubscriptionQuotaUpsertsAsync(host, {
+      codexHome: root,
+      agyHome: path.join(root, "none-agy"),
+      claudeHome: path.join(root, "none-claude"),
+      now: t0,
+      waitMs: 2_000,
+    });
+    assert.equal(first.find((item) => item.provider === "codex")?.snapshot.primary?.usedPercent, 25);
+
+    writeSample(75);
+    const later = new Date("2026-12-21T10:00:00.000Z");
+    fs.utimesSync(file, later, later);
+    const hit = await collectLocalSubscriptionQuotaUpsertsAsync(host, {
+      codexHome: root,
+      agyHome: path.join(root, "none-agy"),
+      claudeHome: path.join(root, "none-claude"),
+      now: t0 + 1_000,
+    });
+    assert.equal(hit.find((item) => item.provider === "codex")?.snapshot.primary?.usedPercent, 25);
+
+    const stale = await collectLocalSubscriptionQuotaUpsertsAsync(host, {
+      codexHome: root,
+      agyHome: path.join(root, "none-agy"),
+      claudeHome: path.join(root, "none-claude"),
+      now: t0 + 31_000,
+      allowStale: true,
+    });
+    assert.equal(stale.find((item) => item.provider === "codex")?.snapshot.primary?.usedPercent, 25);
+
+    let refreshed = 25;
+    for (let attempt = 0; attempt < 50 && refreshed !== 75; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const current = await collectLocalSubscriptionQuotaUpsertsAsync(host, {
+        codexHome: root,
+        agyHome: path.join(root, "none-agy"),
+        claudeHome: path.join(root, "none-claude"),
+        now: t0 + 31_100,
+        allowStale: true,
+      });
+      refreshed = current.find((item) => item.provider === "codex")?.snapshot.primary?.usedPercent ?? 0;
+    }
+    assert.equal(refreshed, 75);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    clearSubscriptionQuotaCache();
+  }
+});
+
+test("AGY CLI stale-while-revalidate returns immediately even when a fixture ignores its timeout", async () => {
+  clearSubscriptionQuotaCache();
+  try {
+    const payload = JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.4,
+                  reset_time: "2026-12-21T18:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    let release!: (value: string) => void;
+    let calls = 0;
+    const runner = () => {
+      calls += 1;
+      return new Promise<string>((resolve) => {
+        release = resolve;
+      });
+    };
+    const t0 = Date.UTC(2026, 11, 21, 16, 0, 0);
+    const started = Date.now();
+    const immediate = await probeAgyCliSubscriptionQuota({
+      binaryOverride: "fake-slow-agy",
+      now: t0,
+      runner,
+      staleWhileRevalidate: true,
+      waitMs: 20,
+    });
+    assert.deepEqual(immediate, []);
+    assert.ok(Date.now() - started < 250, "a pending CLI probe must not block its caller");
+
+    release(payload);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const cached = await probeAgyCliSubscriptionQuota({
+      binaryOverride: "fake-slow-agy",
+      now: t0 + 1_000,
+      runner,
+    });
+    assert.equal(calls, 1);
+    assert.equal(cached[0]?.buckets[0]?.usedPercent, 60);
+  } finally {
     clearSubscriptionQuotaCache();
   }
 });

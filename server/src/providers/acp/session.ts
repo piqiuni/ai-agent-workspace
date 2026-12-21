@@ -9,11 +9,17 @@ import {
   PROMPT_TIMEOUT_MS,
   AcpProviderError,
   type AcpConfigOption,
+  type AcpPromptImage,
   type AcpTransportOptions,
   bounded,
   fail,
   text,
 } from "./types.js";
+import {
+  buildAcpPromptBlocks,
+  parsePromptCapabilities,
+  parseSessionCapabilities,
+} from "./prompt.js";
 import { acpLaunchForHost, hostSupportsAcp } from "./registry.js";
 import { AcpStdioClient } from "./stdio.js";
 import {
@@ -213,10 +219,8 @@ export async function createAcpSession(
       turnCounter: 0,
       toolCallIds: new Set(),
       error: null,
-      sessionCapabilities:
-        init?.sessionCapabilities && typeof init.sessionCapabilities === "object"
-          ? (init.sessionCapabilities as Record<string, unknown>)
-          : null,
+      sessionCapabilities: parseSessionCapabilities(init),
+      promptCapabilities: parsePromptCapabilities(init),
       sharedAdapter: false,
       idleReleaseMs:
         typeof options?.idleReleaseMs === "number" && Number.isFinite(options.idleReleaseMs) && options.idleReleaseMs >= 0
@@ -318,6 +322,7 @@ export async function forkAcpSession(
       toolCallIds: new Set(),
       error: null,
       sessionCapabilities: capabilities,
+      promptCapabilities: activeParent.promptCapabilities,
       sharedAdapter: true,
       idleReleaseMs:
         typeof options?.idleReleaseMs === "number" &&
@@ -362,10 +367,7 @@ export async function forkAcpSession(
         `ACP protocol version ${String(init?.protocolVersion ?? "unknown")} is not supported`,
       );
     }
-    const capabilities =
-      init?.sessionCapabilities && typeof init.sessionCapabilities === "object"
-        ? (init.sessionCapabilities as Record<string, unknown>)
-        : null;
+    const capabilities = parseSessionCapabilities(init);
     if (!capabilities || !Object.hasOwn(capabilities, "fork") || !capabilities.fork) {
       fail(
         409,
@@ -412,6 +414,7 @@ export async function forkAcpSession(
       toolCallIds: new Set(),
       error: null,
       sessionCapabilities: capabilities,
+      promptCapabilities: parsePromptCapabilities(init),
       sharedAdapter: false,
       idleReleaseMs:
         typeof options?.idleReleaseMs === "number" &&
@@ -452,10 +455,23 @@ export async function startAcpPrompt(
   hostId: string,
   canonicalId: string,
   prompt: string,
+  options: { images?: readonly AcpPromptImage[] } = {},
 ): Promise<{ ok: true; mode: string; turnId: string }> {
   const state = acpSessionFor(userId, hostId, canonicalId);
   if (!state) fail(404, "not_found", "ACP session not found");
-  if (!prompt.trim()) fail(400, "validation_failed", "message is empty");
+  const images = options.images ?? [];
+  if (!prompt.trim() && images.length === 0) fail(400, "validation_failed", "message is empty");
+  if (images.length > 0 && state.promptCapabilities?.image !== true) {
+    fail(
+      409,
+      "image_input_unsupported",
+      "This ACP agent does not advertise image prompt support",
+    );
+  }
+  const promptBlocks =
+    images.length > 0
+      ? buildAcpPromptBlocks(prompt, images)
+      : [{ type: "text", text: prompt }];
   if (state.status === "running" || state.status === "waiting") {
     fail(409, "conflict", "ACP session is still answering");
   }
@@ -479,7 +495,7 @@ export async function startAcpPrompt(
           id: userItemId,
           type: "userMessage",
           text: bounded(prompt, MAX_ITEM_TEXT),
-          media: [],
+          media: images.flatMap((image) => (image.media ? [image.media] : [])),
           raw: null,
         },
       ],
@@ -499,7 +515,7 @@ export async function startAcpPrompt(
       "session/prompt",
       {
         sessionId: state.acpSessionId,
-        prompt: [{ type: "text", text: prompt }],
+        prompt: promptBlocks,
       },
       PROMPT_TIMEOUT_MS,
     )

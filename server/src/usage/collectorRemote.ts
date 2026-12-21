@@ -34,6 +34,7 @@ export type RemoteUsageRunner = (
   command: string[],
   stdinPayload: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ) => Promise<RemoteExecInputResult>;
 
 export async function runRemoteInputAsync(
@@ -41,8 +42,18 @@ export async function runRemoteInputAsync(
   command: string[],
   stdinPayload: string,
   timeoutMs = REMOTE_USAGE_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<RemoteExecInputResult> {
   ensureHostEnabled(config);
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      stdout: "",
+      stderr: "remote usage scan cancelled",
+      code: null,
+      timedOut: true,
+    };
+  }
   const boundedTimeout = Math.min(Math.max(timeoutMs, 1_000), REMOTE_USAGE_TIMEOUT_MS);
   const spec =
     config.kind === "ssh"
@@ -64,6 +75,7 @@ export async function runRemoteInputAsync(
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve({
         ok: !error && !timedOut && code === 0,
         stdout,
@@ -71,6 +83,22 @@ export async function runRemoteInputAsync(
         code,
         timedOut,
       });
+    };
+    const onAbort = (): void => {
+      timedOut = true;
+      try {
+        child?.kill("SIGTERM");
+      } catch {
+        /* best-effort cancellation */
+      }
+      finish(null);
+      setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          /* worker already exited */
+        }
+      }, 1_000);
     };
 
     try {
@@ -99,6 +127,7 @@ export async function runRemoteInputAsync(
         }
       }, 1_000);
     }, boundedTimeout);
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout?.on("data", (chunk: Buffer) => {
       if (stdout.length < MAX_REMOTE_USAGE_STDOUT) {
@@ -138,6 +167,7 @@ export async function collectRemoteSshUsage(
   claudeCursors: UsageCursorMap,
   runner: RemoteUsageRunner = runRemoteInputAsync,
   timeoutMs = REMOTE_USAGE_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<HostCollectionResult> {
   const hostName = sanitizeUsageText(host.config.name, 80) || host.id;
   const codexHome = host.config.codexHome || "~/.codex";
@@ -148,6 +178,7 @@ export async function collectRemoteSshUsage(
     ["python3", "-c", REMOTE_USAGE_SYNC_SCRIPT, codexHome, claudeHome],
     stdinJson,
     Math.min(timeoutMs, REMOTE_USAGE_TIMEOUT_MS),
+    signal,
   );
 
   if (!result.ok) {
