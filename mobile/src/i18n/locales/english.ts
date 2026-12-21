@@ -489,6 +489,8 @@ export const english = {
     cancelUnsupported: 'Canceling a pending request is unavailable.',
     cancelNotAllowed: 'The request is already in progress and cannot be canceled. Wait for its result.',
     operationInProgress: 'Another request is still in progress.',
+    operationIdUnavailable:
+      'Secure operation identifiers are unavailable on this device. No request was sent.',
     operationOutcomeUnknown: 'Outcome unknown. This write will not be retried automatically. Check the original session or start a new task.',
     operationReceiptInvalid: 'The Gateway receipt could not be verified. Treat the outcome as unknown.',
     snapshotInvalid: 'The session controls snapshot is invalid. Writes remain disabled.',

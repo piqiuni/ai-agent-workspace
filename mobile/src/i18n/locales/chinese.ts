@@ -485,6 +485,7 @@ export const chinese: AppCopy = {
     cancelUnsupported: '当前会话不支持取消待处理请求。',
     cancelNotAllowed: '请求已在进行中，无法取消，请等待结果返回。',
     operationInProgress: '另一个请求仍在处理中。',
+    operationIdUnavailable: '此设备无法安全生成操作标识，未发送任何请求。',
     operationOutcomeUnknown: '结果未知，此写入不会自动重试。请检查原会话或新建任务。',
     operationReceiptInvalid: '无法验证网关回执，请按未知结果处理。',
     snapshotInvalid: '会话控制快照无效，写入保持关闭。',

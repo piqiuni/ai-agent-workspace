@@ -113,6 +113,7 @@ export type ComposerErrorCode =
   | 'interrupt_rejected'
   | 'cancel_not_allowed'
   | 'operation_in_progress'
+  | 'operation_id_unavailable'
   | 'operation_outcome_unknown'
   | 'operation_receipt_invalid'
   | 'unknown_write_blocked';

@@ -6,8 +6,8 @@ import {
   DEFAULT_MAX_JSON_STRING_LENGTH,
   validateRequest,
 } from '@sovrel/mobile-contracts';
-import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
 import { ComposerOperationIdAllocator } from '../src/features/composer/composerOperationIds';
+import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
 import {
   createMobileOperationId,
   createMobileOperationRequest,

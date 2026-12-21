@@ -105,7 +105,7 @@ export class ComposerController {
       getState: () => this.state,
       setState: (next) => this.setState(next),
       block: () => this.voiceBlockCode(),
-      nextOperationId: () => this.operationIds.next(),
+      nextOperationId: () => this.allocateOperationId(),
       isDisposed: () => this.disposed,
     });
   }
@@ -316,7 +316,8 @@ export class ComposerController {
       }
       attachmentIds.push(entry.attachmentId);
     }
-    const operationId = this.operationIds.next();
+    const operationId = this.allocateOperationId();
+    if (!operationId) return false;
     const run = ++this.operationRun;
     const input = {
       operationId,
@@ -352,7 +353,8 @@ export class ComposerController {
       this.setError(block);
       return false;
     }
-    const operationId = this.operationIds.next();
+    const operationId = this.allocateOperationId();
+    if (!operationId) return false;
     const run = ++this.operationRun;
     this.beginOperation('interrupt', operationId);
     let raw: ComposerOperationReceipt;
@@ -693,6 +695,15 @@ export class ComposerController {
   private setError(errorCode: ComposerErrorCode): void {
     if (this.disposed) return;
     this.setState({ ...this.state, errorCode });
+  }
+
+  private allocateOperationId(): string | null {
+    try {
+      return this.operationIds.next();
+    } catch {
+      this.setError('operation_id_unavailable');
+      return null;
+    }
   }
 
   private phaseForConnection(): ComposerPhase {

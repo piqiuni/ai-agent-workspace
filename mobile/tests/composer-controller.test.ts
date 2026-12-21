@@ -9,7 +9,10 @@ import {
 import { createFixtureComposerGateway } from '../src/features/composer/fixtureGateway';
 import { createFixtureComposerPlatform } from '../src/features/composer/fixturePlatform';
 import { demoData } from '../src/fixtures/demoData';
-import { isMobileOperationId } from '../src/shared/mobileOperationIds';
+import {
+  isMobileOperationId,
+  setMobileOperationUuidSource,
+} from '../src/shared/mobileOperationIds';
 import {
   acceptedReceipt,
   deferred,
@@ -732,6 +735,38 @@ test('operation IDs reject invalid or duplicate injected values and default to v
   const generated = allocator.next();
   assert.notEqual(generated, 'op-unknown');
   assert.equal(isMobileOperationId(generated), true);
+});
+
+test('missing secure randomness fails closed before dispatch with a visible error', async () => {
+  setMobileOperationUuidSource(null);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+    const snapshot = makeSnapshot();
+    const client = new FakeComposerClient();
+    client.snapshot = snapshot;
+    const controller = new ComposerController(
+      client,
+      new FakeComposerPlatform(),
+      snapshot.sessionId,
+      {
+        createOperationId: () => {
+          throw new Error('injected generator unavailable');
+        },
+      },
+    );
+    await controller.start();
+    assert.equal(controller.setDraft('do not dispatch without secure ID'), true);
+    assert.equal(await controller.send(), false);
+    assert.equal(client.sendCalls.length, 0);
+    assert.equal(controller.getState().errorCode, 'operation_id_unavailable');
+    assert.equal(controller.getState().draft, 'do not dispatch without secure ID');
+    await controller.dispose();
+  } finally {
+    setMobileOperationUuidSource(null);
+    if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor);
+    else Reflect.deleteProperty(globalThis, 'crypto');
+  }
 });
 
 test('labels reject expanded path and URL forms while normal labels and URL/path drafts remain valid', async () => {

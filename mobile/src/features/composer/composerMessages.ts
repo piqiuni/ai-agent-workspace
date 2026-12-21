@@ -49,6 +49,7 @@ const ERROR_KEYS: Readonly<Record<ComposerErrorCode, keyof AppCopy['sessionCompo
   interrupt_rejected: 'interruptRejected',
   cancel_not_allowed: 'cancelNotAllowed',
   operation_in_progress: 'operationInProgress',
+  operation_id_unavailable: 'operationIdUnavailable',
   operation_outcome_unknown: 'operationOutcomeUnknown',
   operation_receipt_invalid: 'operationReceiptInvalid',
   unknown_write_blocked: 'unknownWriteBlocked',
