@@ -530,6 +530,7 @@ test("Issue #440 auth epoch prevents user-A state from broadcasting after user-B
     const passive = await passiveA;
     assert.equal(staleA.published, false);
     assert.ok(userBResult.authEpoch > staleA.authEpoch);
+    assert.equal(passive.generation, staleA.generation + 1);
     assert.equal(passive.authCurrent, false);
     assert.equal(passive.current, false);
     assert.deepEqual(passive.workspaces, []);

@@ -120,7 +120,10 @@ export function ProjectImportDialog({
   const [targetMode, setTargetMode] = useState<'new' | 'existing'>('new');
   const [targetProjectId, setTargetProjectId] = useState(logicalProjects[0]?.id ?? '');
   const [name, setName] = useState('');
-  const latestWorkspaceSnapshot = useRef<Workspace[] | null>(null);
+  const latestWorkspaceSnapshot = useRef<{
+    workspaces: Workspace[];
+    generation: number;
+  } | null>(null);
 
   const localHost = useMemo(
     () => hosts.find((host) => host.kind === 'local' && host.enabled !== false) ?? null,
@@ -130,9 +133,16 @@ export function ProjectImportDialog({
   useEffect(
     () =>
       subscribeWorkspaceState((detail) => {
-        latestWorkspaceSnapshot.current =
+        const workspaces =
           detail.workspaces ??
-          mergeWorkspaceState(latestWorkspaceSnapshot.current ?? [], detail);
+          mergeWorkspaceState(
+            latestWorkspaceSnapshot.current?.workspaces ?? [],
+            detail,
+          );
+        latestWorkspaceSnapshot.current = {
+          workspaces,
+          generation: detail.generation,
+        };
       }),
     [],
   );
@@ -210,28 +220,37 @@ export function ProjectImportDialog({
       .then(async ([workspaceResult, hostResults]) => {
         if (!active) return;
         if (!workspaceResult.authCurrent) return;
-        let workspaces: Workspace[];
-        if (workspaceResult.current) {
-          workspaces = workspaceResult.workspaces;
-        } else if (latestWorkspaceSnapshot.current !== null) {
-          workspaces = latestWorkspaceSnapshot.current;
+        let snapshot: { workspaces: Workspace[]; generation: number } | null;
+        const subscribed = latestWorkspaceSnapshot.current;
+        if (subscribed && subscribed.generation > workspaceResult.generation) {
+          snapshot = subscribed;
+        } else if (workspaceResult.current) {
+          snapshot = {
+            workspaces: workspaceResult.workspaces,
+            generation: workspaceResult.generation,
+          };
+        } else if (subscribed) {
+          snapshot = subscribed;
         } else {
           try {
             const retried = await refreshWorkspaceState();
             const latest = latestWorkspaceSnapshot.current;
             if (retried.published) {
-              workspaces = retried.workspaces;
-            } else if (latest !== null) {
-              workspaces = latest;
+              snapshot = {
+                workspaces: retried.workspaces,
+                generation: retried.generation,
+              };
+            } else if (latest) {
+              snapshot = latest;
             } else {
               return;
             }
           } catch (refreshError) {
-            if (latestWorkspaceSnapshot.current === null) throw refreshError;
-            workspaces = latestWorkspaceSnapshot.current;
+            if (!latestWorkspaceSnapshot.current) throw refreshError;
+            snapshot = latestWorkspaceSnapshot.current;
           }
         }
-        if (!active) return;
+        if (!active || !snapshot) return;
         const projectsByHost = new Map<string, ProjectInfo[]>();
         const sessionsByHost = new Map<string, SessionSummary[]>();
         const errorsByHost = new Map<string, string>();
@@ -246,7 +265,7 @@ export function ProjectImportDialog({
             projectsByHost,
             sessionsByHost,
             logicalProjects,
-            workspaces,
+            workspaces: snapshot.workspaces,
             errorsByHost,
           },
           t,

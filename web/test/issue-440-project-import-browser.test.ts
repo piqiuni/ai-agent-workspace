@@ -61,7 +61,7 @@ async function launchBrowser(t: {
 }
 
 test(
-  'Issue #440 Project Import recomputes a superseded Workspace snapshot on initial preview and refresh',
+  'Issue #440 Project Import prefers a newer published generation during pending scans and preview refresh',
   { timeout: 120_000 },
   async (t) => {
     const browser = await launchBrowser(t);
@@ -79,6 +79,7 @@ test(
     const projectGate = [deferred(), deferred()];
     const sessionGate = [deferred(), deferred()];
     const passiveStarted = [deferred(), deferred()];
+    const passiveAnswered = [deferred(), deferred()];
     const projectsStarted = [deferred(), deferred()];
     const sessionsStarted = [deferred(), deferred()];
     try {
@@ -112,6 +113,7 @@ test(
             passiveStarted[batch]!.resolve();
             await passiveGate[batch]!.promise;
             await route.fulfill({ json: { workspaces: [] } });
+            passiveAnswered[batch]!.resolve();
           } else {
             const batch = workspaceGets / 2 - 1;
             await route.fulfill({
@@ -157,8 +159,9 @@ test(
       ]);
       projectGate[0]!.resolve();
       await withTimeout(sessionsStarted[0]!.promise, 'initial session scan');
-      await page.evaluate(() => window.__projectImportFixture?.refresh());
       passiveGate[0]!.resolve();
+      await withTimeout(passiveAnswered[0]!.promise, 'initial passive Workspace answer');
+      await page.evaluate(() => window.__projectImportFixture?.refresh());
       sessionGate[0]!.resolve();
       await page
         .locator('.project-import-path')

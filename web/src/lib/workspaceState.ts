@@ -37,6 +37,7 @@ export interface WorkspaceStateRefreshResult {
 
 export interface WorkspaceSnapshotReadResult {
   workspaces: Workspace[];
+  generation: number;
   authCurrent: boolean;
   current: boolean;
 }
@@ -184,6 +185,7 @@ export async function loadWorkspaceSnapshot(): Promise<WorkspaceSnapshotReadResu
     operation.generation >= publishedWorkspaceStateGeneration;
   return {
     workspaces: current ? result.workspaces : [],
+    generation: operation.generation,
     authCurrent,
     current,
   };
