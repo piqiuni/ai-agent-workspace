@@ -123,7 +123,7 @@ npm run typecheck && npm test
 node scripts/plan-m13-ci-refresh.mjs
 ```
 
-计划依次对 #421–#427 执行 `gh pr update-branch`，每一步只把已刷新的父分支合入当前 PR head，不 force-push、关闭或改目标分支；遇到冲突即停止。每次刷新会创建新的 PR head，只有该 exact SHA 上的 `test` 与 `test-windows` 均成功才可记为通过；旧 head 的成功检查或“没有检查记录”都不算通过。把新 SHA、两条检查链接及失败项写回对应 Issue/PR。
+脚本先以只读 `gh pr view` 校验 #421–#427 都是 OPEN、非 Draft，且 `baseRefName`、`headRefName` 与记录的旧 head SHA 全部匹配；任何漂移都会在输出更新计划前中止。计划再按顺序对 #421–#427 执行 `gh pr update-branch`，每一步会重复预检、只把已刷新的父分支合入当前 PR head，并强制新 head 与旧 head 不同；不 force-push、关闭或改目标分支，遇到冲突即停止。随后只在通过 postflight 的新 exact SHA 上查询 `test` 与 `test-windows`；旧 head 的成功检查或“没有检查记录”都不算通过。把新 SHA、两条检查链接及失败项写回对应 Issue/PR。
 
 ---
 

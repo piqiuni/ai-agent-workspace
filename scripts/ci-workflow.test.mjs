@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import {
   M13_STACK,
   buildM13CiRefreshPlan,
+  collectM13StackSnapshot,
   renderM13CiRefreshPlan,
   validateM13Stack,
+  validatePrPreflight,
 } from "./plan-m13-ci-refresh.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -76,6 +78,32 @@ function concurrencyContract(source) {
   assert.ok(group, "workflow must declare a concurrency group");
   assert.ok(cancel, "workflow must declare cancel-in-progress");
   return { group: group[1].trim(), cancel: cancel[1].trim() };
+}
+
+function fixtureSha(number) {
+  return number.toString(16).padStart(40, "0");
+}
+
+function goodM13Snapshots() {
+  return new Map(
+    M13_STACK.map((entry) => [
+      entry.number,
+      {
+        state: "OPEN",
+        isDraft: false,
+        baseRefName: entry.base,
+        headRefName: entry.head,
+        headRefOid: fixtureSha(entry.number),
+      },
+    ]),
+  );
+}
+
+function collectFixtureStack(snapshots, calls = []) {
+  return collectM13StackSnapshot(M13_STACK, (args) => {
+    calls.push(args);
+    return JSON.stringify(snapshots.get(Number(args[2])));
+  });
 }
 
 test("CI triggers main gates and every current M13 stack target without duplicate branch pushes", () => {
@@ -175,9 +203,64 @@ test("pull-request trigger guard rejects both untrusted trigger forms", () => {
   );
 });
 
+test("live preflight is read-only and accepts the exact open, non-draft M13 topology", () => {
+  const calls = [];
+  const liveStack = collectFixtureStack(goodM13Snapshots(), calls);
+
+  assert.equal(liveStack.length, M13_STACK.length);
+  assert.deepEqual(
+    liveStack.map((entry) => entry.oldHead),
+    M13_STACK.map((entry) => fixtureSha(entry.number)),
+  );
+  assert.equal(calls.length, M13_STACK.length);
+  for (const args of calls) {
+    assert.equal(args[0], "pr");
+    assert.equal(args[1], "view");
+    assert.ok(args.includes("state,isDraft,baseRefName,headRefName,headRefOid"));
+    assert.equal(args.some((arg) => String(arg).includes("update-branch")), false);
+  }
+});
+
+test("live preflight aborts on closed, draft, and topology drift before producing a mutation plan", () => {
+  const driftedCases = [
+    ["closed", (snapshot) => ({ ...snapshot, state: "CLOSED" }), /state=CLOSED/],
+    ["draft", (snapshot) => ({ ...snapshot, isDraft: true }), /isDraft must be false/],
+    [
+      "wrong base",
+      (snapshot) => ({ ...snapshot, baseRefName: "main" }),
+      /baseRefName=main/,
+    ],
+    [
+      "wrong head ref",
+      (snapshot) => ({ ...snapshot, headRefName: "feat/drifted" }),
+      /headRefName=feat\/drifted/,
+    ],
+  ];
+
+  for (const [label, mutate, expected] of driftedCases) {
+    const snapshots = goodM13Snapshots();
+    const step = M13_STACK[2];
+    const snapshot = mutate(snapshots.get(step.number));
+    snapshots.set(step.number, snapshot);
+    assert.throws(
+      () => collectFixtureStack(snapshots),
+      (error) => expected.test(error.message),
+      `${label} fixture must abort during read-only preflight`,
+    );
+  }
+
+  const step = M13_STACK[2];
+  const snapshot = goodM13Snapshots().get(step.number);
+  assert.throws(
+    () => validatePrPreflight(step, snapshot, fixtureSha(999)),
+    /expected recorded/,
+  );
+});
+
 test("post-merge M13 refresh plan is ordered, exact-SHA verifiable, and never implies historical success", () => {
   validateM13Stack();
-  const plan = buildM13CiRefreshPlan();
+  const liveStack = collectFixtureStack(goodM13Snapshots());
+  const plan = buildM13CiRefreshPlan(liveStack);
   const rendered = renderM13CiRefreshPlan(plan);
   const workflowDocs = fs.readFileSync(path.join(repoRoot, "docs", "github-workflow.md"), "utf8");
 
@@ -190,17 +273,28 @@ test("post-merge M13 refresh plan is ordered, exact-SHA verifiable, and never im
     assert.equal(plan[index].refreshFrom, plan[index - 1].head);
   }
   for (const step of plan) {
+    assert.equal(step.oldHead, fixtureSha(step.number));
+    assert.match(step.preflightCommand, /gh pr view .*state,isDraft,baseRefName,headRefName,headRefOid/);
     assert.match(step.refreshCommand, new RegExp(`gh pr update-branch ${step.number}`));
     assert.match(step.captureHeadCommand, /^\$newHeadSha = gh pr view .* --json headRefOid --jq \.headRefOid$/);
     assert.match(
       step.verifyRunCommand,
-      /gh run list .*ci\.yml --commit <NEW_HEAD_SHA>.*databaseId,headSha,event,status,conclusion,url/,
+      /gh run list .*ci\.yml --commit \$newHeadSha.*databaseId,headSha,event,status,conclusion,url/,
     );
     assert.deepEqual(step.expectedChecks, ["test", "test-windows"]);
     assert.ok(rendered.includes(`PR #${step.number}: ${step.head} <- ${step.refreshFrom}`));
+    assert.ok(rendered.includes(`$oldHeadSha = '${step.oldHead}'`));
   }
-  assert.match(rendered, /old-head checks do not count/);
+  assert.match(rendered, /state -ne 'OPEN'/);
+  assert.match(rendered, /isDraft -ne \$false/);
+  assert.match(rendered, /baseRefName -ne \$BaseRef/);
+  assert.match(rendered, /headRefName -ne \$HeadRef/);
+  assert.match(rendered, /headRefOid -ne \$ExpectedHead/);
+  assert.match(rendered, /\$newHeadSha -eq \$oldHeadSha/);
+  assert.match(rendered, /did not produce a distinct new head/);
+  assert.match(rendered, /old-head checks never count/);
   assert.match(rendered, /successful for that exact SHA on a pull_request run/);
+  assert.match(rendered, /gh pr view \$Number .*--json state,isDraft,baseRefName,headRefName,headRefOid/);
   assert.ok(rendered.includes(plan[0].captureHeadCommand));
   assert.match(workflowDocs, /node scripts\/plan-m13-ci-refresh\.mjs/);
   assert.match(workflowDocs, /#421–#427/);
