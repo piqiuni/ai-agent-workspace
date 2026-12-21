@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { isClaudeNativeId, localClaudeHome, type ClaudeSessionSummary } from "../../claude/shared.js";
 import type { HostConfig, HostRow } from "../../db.js";
 import { resolveProviderBinary } from "../../providerBinaries.js";
+import type { SessionImageAttachment } from "../../sessions/imagePayload.js";
 import type { SessionUsage, TranscriptTurn } from "../../sessions/types.js";
 import { prepareWindowsSpawn } from "../windowsShim.js";
 
@@ -24,7 +25,15 @@ export type LocalClaudeResumeErrorCode =
   | "not_found"
   | "session_busy_external"
   | "conflict"
-  | "upstream_failed";
+  | "upstream_failed"
+  | "image_input_unsupported"
+  | "unsupported_media_type"
+  | "media_too_large"
+  | "media_too_many"
+  | "media_empty"
+  | "media_not_found"
+  | "media_unreadable"
+  | "invalid_image";
 
 export class LocalClaudeResumeError extends Error {
   constructor(
@@ -84,6 +93,8 @@ export interface BuildLocalClaudeResumeCommandOptions {
   forkSession?: boolean;
   /** When false, pass `--no-session-persistence` for an ephemeral side chat. */
   persistSession?: boolean;
+  /** Use Claude Code's structured stream-json stdin protocol (required for images). */
+  streamJsonInput?: boolean;
   cwd?: string | null;
   model?: string | null;
   effort?: string | null;
@@ -115,6 +126,7 @@ export interface SendLocalClaudeResumeOptions {
   persistSession?: boolean;
   cwd?: string | null;
   text: string;
+  images?: readonly SessionImageAttachment[];
   model?: string | null;
   effort?: string | null;
   permissionMode?: string | null;
@@ -261,6 +273,7 @@ export function buildLocalClaudeResumeCommand(
     if (options.forkSession) args.push("--fork-session");
   }
   args.push("-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose");
+  if (options.streamJsonInput) args.push("--input-format", "stream-json");
   if (options.persistSession === false) args.push("--no-session-persistence");
   if (rawId && options.newSession) args.push("--session-id", rawId);
 

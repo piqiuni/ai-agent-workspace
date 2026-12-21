@@ -46,8 +46,14 @@ export interface HostSlashCommandsResponse {
 }
 
 export const providersApi = {
-  async providerCapabilities(hostId?: string): Promise<ProviderCapabilitiesResponse> {
-    const query = hostId ? `?hostId=${encodeURIComponent(hostId)}` : '';
+  async providerCapabilities(
+    hostId?: string,
+    sessionId?: string | null,
+  ): Promise<ProviderCapabilitiesResponse> {
+    const params = new URLSearchParams();
+    if (hostId) params.set('hostId', hostId);
+    if (hostId && sessionId) params.set('sessionId', sessionId);
+    const query = params.size > 0 ? `?${params.toString()}` : '';
     return request<ProviderCapabilitiesResponse>(`/providers${query}`);
   },
 

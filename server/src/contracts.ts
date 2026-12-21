@@ -16,6 +16,7 @@ export const PROVIDER_CAPABILITIES = [
   "stream",
   "send",
   "interrupt",
+  "imageInput",
   "approval",
   "fork",
   "slash",
@@ -719,6 +720,7 @@ export const API_ERROR_CODES = [
   "operation_outcome_unknown",
   "acceptance_execution_blocked",
   "session_busy_external",
+  "image_input_unsupported",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
@@ -785,7 +787,6 @@ export function apiErrorCodeForStatus(status: number): ApiErrorCode {
       return status >= 500 ? "internal_error" : "validation_failed";
   }
 }
-
 export type {
   AgySwarmBoardMessage,
   AgySwarmMember,

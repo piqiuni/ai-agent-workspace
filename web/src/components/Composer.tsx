@@ -1,13 +1,7 @@
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowRight, CircleStop, ImagePlus, Link2, Send, X } from 'lucide-react';
-import {
-  api,
-  ApiError,
-  type CrossAgentHandoffResponse,
-  type MediaRef,
-  type ProviderId,
-} from '../lib/api';
+import { ArrowRight, CircleStop, Link2, Send, X } from 'lucide-react';
+import { api, ApiError, type CrossAgentHandoffResponse, type ProviderId } from '../lib/api';
 import { loadShortcutPrefs, shouldSendComposerMessage, subscribeShortcutPrefs } from '../lib/shortcuts';
 import { desktopBridge } from '../lib/desktop';
 import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
@@ -16,6 +10,7 @@ import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionSendError } from '../lib/mentions';
 import { beginOptimisticSend, cancelOptimisticSend, markOptimisticSendStreaming } from '../lib/optimisticSend';
 import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../lib/sessionStream';
+import { composerImageInputAllowed, composerImageInputBlockReason } from '../lib/providerCapability';
 import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
 import { recordDeliveredInputForUser } from '../lib/inputReuse/store';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
@@ -26,15 +21,15 @@ import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/Promp
 import { InputReusePopover, InputReuseTrigger } from './composer/InputReusePopover';
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
-import {
-  ComposerAttachmentsList, ComposerCitationsList, ComposerPickers,
-  uploadComposerAttachments, useComposerPickers, } from './composer/ComposerPickers';
+import { ComposerAttachmentsList, ComposerCitationsList, ComposerPickers, useComposerPickers } from './composer/ComposerPickers';
+import { ComposerImageAttachButton, ComposerImageFileInput } from './composer/ComposerImageControls';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
-import { IconButton, Spinner } from './ui';
+import { IconButton } from './ui';
 import { ComposerProjectContext } from './composer/ComposerProjectContext';
 import type { ProjectContextSelection } from '../lib/api/projectContext';
 
 import { usePendingMessages, type PendingMessage } from './composer/usePendingMessages';
+import { composerAttachmentState, composerImageAccept, useComposerImageAttachments } from './composer/composerAttachments';
 export interface ComposerProps {
   userId?: string | null; hostId: string | null;
   sessionId: string | null;
@@ -69,12 +64,9 @@ function ScopedComposer({
   }, []);
   const textRef = useRef(text);
   textRef.current = text;
-  const [attachments, setAttachments] = useState<MediaRef[]>([]);
   const [projectContext, setProjectContext] = useState<ProjectContextSelection | null>(null);
   const [pending, storePending] = usePendingMessages(userId, hostId, sessionId);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const sendingBlocked = busy || uploading;
   const [error, setError] = useState('');
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -84,7 +76,6 @@ function ScopedComposer({
   const ecosystem = usePluginEcosystem();
   const activeTemplates = promptTemplates ?? ecosystem.contributions.promptTemplates;
   const capabilitiesByProvider = useHostProviderCapabilities(hostId, sessionId);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const currentProvider: ProviderId = resolveEffectiveSessionProvider({ sessionId, provider });
@@ -105,6 +96,36 @@ function ScopedComposer({
     sendBlockReason, slashBlockReason, slashWarning: rawSlashWarning,
   } = resolveComposerInputState({
     hostId, hasSession, currentProvider, targetProvider, capabilitiesByProvider, text, error, t,
+  });
+  const imageInputAllowed = composerImageInputAllowed(capability);
+  const imageInputBlockReason = composerImageInputBlockReason(capability, t);
+  const {
+    attachments,
+    uploading,
+    fileInputRef,
+    attach,
+    onPaste,
+    clearAttachments,
+    replaceAttachments,
+    removeAttachment,
+  } = useComposerImageAttachments({
+    hostId,
+    provider: targetProvider,
+    allowed: imageInputAllowed,
+    blockReason: imageInputBlockReason,
+    disabled,
+    setError,
+    t,
+  });
+  const sendingBlocked = busy || uploading;
+  const { attachmentsBlockReason, imageWarning } = composerAttachmentState({
+    attachmentCount: attachments.length,
+    isCrossAgentHandoff,
+    imageInputAllowed,
+    imageInputBlockReason,
+    hasSession,
+    sendBlockReason,
+    t,
   });
   const slashWarning = rawSlashWarning && isNativeSlashCommandCandidate(text) ? rawSlashWarning : '';
 
@@ -156,7 +177,7 @@ function ScopedComposer({
 
   const resetDraft = () => {
     persistText('');
-    setAttachments([]);
+    clearAttachments();
     setProjectContext(null);
     pickers.resetPickers();
   };
@@ -169,6 +190,9 @@ function ScopedComposer({
       throw new Error(t('projectContext.unsupported'));
     }
     if (targetProvider !== currentProvider) {
+      if (message.attachments.length > 0) {
+        throw new Error(t('composer.block.handoffImages'));
+      }
       const handoff = await api.handoffTurn(hostId, sessionId, {
         targetProvider,
         text: message.text,
@@ -187,6 +211,7 @@ function ScopedComposer({
         model: menus.modelOverride || undefined,
         effort: menus.effortOverride || undefined,
         mode: menus.agyMode || undefined,
+        ...(message.attachments.length > 0 ? { images: message.attachments } : {}),
       });
       return { ok: true, mode: 'start' };
     }
@@ -205,6 +230,7 @@ function ScopedComposer({
   };
 
   const queue = () => {
+    if (attachmentsBlockReason) { setError(attachmentsBlockReason); return; }
     if (!text.trim() || disabled || sendingBlocked) return;
     if (citationSendError) { setError(citationSendError); return; }
     if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock?.(text)) { setError(slashBlockReason); return; }
@@ -221,6 +247,7 @@ function ScopedComposer({
   };
 
   const send = async () => {
+    if (attachmentsBlockReason) { setError(attachmentsBlockReason); return; }
     if (disabled || !text.trim() || sendingBlocked) return;
     if (citationSendError) { setError(citationSendError); return; }
     if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock?.(text)) { setError(slashBlockReason); return; }
@@ -269,11 +296,13 @@ function ScopedComposer({
         if (!mounted.current) return;
       } else {
         persistText(text);
-        setAttachments(attachments);
+        replaceAttachments(attachments);
         setProjectContext(projectContext);
         pickers.restoreCitations(draftCitations);
       }
-      if (cause instanceof ApiError && cause.code === 'session_busy_external') {
+      if (cause instanceof ApiError && cause.code === 'image_input_unsupported') {
+        setError(t('composer.error.imagesUnsupported'));
+      } else if (cause instanceof ApiError && cause.code === 'session_busy_external') {
         const msg = t('composer.error.sessionBusyExternal');
         setError(msg);
         onExternalBusy?.(msg);
@@ -290,7 +319,13 @@ function ScopedComposer({
     try {
       const result = await deliver(message, 'steer'); if (userId) recordDeliveredInputForUser(userId, message.text, result);
       storePending((current) => current.filter((item) => item.id !== message.id));
-    } catch (cause) { setError(messageOf(cause, t('composer.error.steer'))); }
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError && cause.code === 'image_input_unsupported'
+          ? t('composer.error.imagesUnsupported')
+          : messageOf(cause, t('composer.error.steer')),
+      );
+    }
     finally { setBusy(false); }
   };
 
@@ -306,21 +341,6 @@ function ScopedComposer({
       setError(messageOf(cause, t('composer.error.interrupt')));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const attach = async (files: FileList | null) => {
-    if (!files || files.length === 0 || !hostId) return;
-    setUploading(true);
-    setError('');
-    try {
-      const next = await uploadComposerAttachments(hostId, files, t);
-      setAttachments((current) => [...current, ...next]);
-    } catch (cause) {
-      setError(messageOf(cause, t('composer.error.attachmentUnavailable')));
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -401,9 +421,7 @@ function ScopedComposer({
 
       <ComposerAttachmentsList
         attachments={attachments}
-        onRemove={(index) =>
-          setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))
-        }
+        onRemove={removeAttachment}
       />
 
       <ComposerProjectContext hostId={hostId} sessionId={sessionId}
@@ -445,6 +463,8 @@ function ScopedComposer({
         <div className="composer-capability-warning">{sendBlockReason}</div>
       ) : null}
 
+      {imageWarning ? <div className="composer-capability-warning">{imageWarning}</div> : null}
+
       {slashWarning && !hideNativeHandoff ? <div className="composer-capability-warning">{slashWarning}</div> : null}
 
       {hasSession && !hideNativeHandoff ? (
@@ -482,12 +502,10 @@ function ScopedComposer({
       ) : null}
 
       <div className="composer">
-        <input
-          ref={fileInputRef}
-          className="visually-hidden"
-          type="file"
-          accept="image/*"
-          multiple
+        <ComposerImageFileInput
+          inputRef={fileInputRef}
+          accept={composerImageAccept(targetProvider)}
+          disabled={!imageInputAllowed || disabled || sendingBlocked}
           onChange={(event) => void attach(event.target.files)}
         />
         <textarea
@@ -507,6 +525,7 @@ function ScopedComposer({
                     : t('composer.placeholder.codex')
           }
           disabled={disabled}
+          onPaste={onPaste}
           aria-label={t('composer.aria.message')}
           onFocus={() => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }}
           onChange={(event) => {
@@ -526,17 +545,12 @@ function ScopedComposer({
             <ComposerMenuChips disabled={disabled} menus={menus} />
           </div>
           <div className="composer-utilities">
-          {targetProvider === 'codex' ? (
-            <>
-              <IconButton
-                icon={ImagePlus}
-                label={t('composer.aria.attachImages')}
-                disabled={disabled || sendingBlocked}
-                onClick={() => fileInputRef.current?.click()}
-              />
-              {uploading ? <Spinner /> : null}
-            </>
-          ) : null}
+          <ComposerImageAttachButton
+            label={imageInputBlockReason ?? t('composer.aria.attachImages')}
+            disabled={!hasSession || !imageInputAllowed || disabled || sendingBlocked}
+            onClick={() => fileInputRef.current?.click()}
+            uploading={uploading}
+          />
           <IconButton
             icon={Link2}
             label={t('composer.aria.reference')}
@@ -578,7 +592,7 @@ function ScopedComposer({
                     icon={Send}
                     label={t('composer.aria.waitTurn')}
                     variant="accent"
-                    disabled={disabled || sendingBlocked || !text.trim()}
+                    disabled={disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason)}
                     onClick={() => void send()}
                   />
                 ) : (
@@ -586,7 +600,7 @@ function ScopedComposer({
                     icon={Send}
                     label={t('composer.aria.queueMessage')}
                     variant="accent"
-                    disabled={disabled || sendingBlocked || !text.trim()}
+                    disabled={disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason)}
                     onClick={queue}
                   />
                 )}
@@ -596,7 +610,7 @@ function ScopedComposer({
                 icon={Send}
                 label={t('composer.aria.sendMessage')}
                 variant="accent"
-                disabled={disabled || sendingBlocked || !text.trim()}
+                disabled={disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason)}
                 onClick={() => void send()}
               />
             )}
