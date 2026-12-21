@@ -7,7 +7,7 @@ import type {
 import {
   getPathMappingForWorkspace,
   getWorkspace,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listWorkspaces,
   savePathMapping,
   type HostRow,
@@ -216,32 +216,16 @@ export function ensureLocalWorkspaceForCwd(
     };
   }
 
-  let workspace: WorkspaceRow;
-  try {
-    workspace = insertWorkspace({
-      id: crypto.randomUUID(),
-      userId,
-      projectId: null,
-      hostId: host.id,
-      cwd: normalizedReal,
-      branch: null,
-      kind: "checkout",
-      parentWorkspaceId: null,
-    });
-  } catch {
-    const raced = listWorkspaces(userId).find((entry) => {
-      if (entry.hostId !== host.id) return false;
-      try {
-        return sameHostPath(entry.cwd, normalizedReal, semantics);
-      } catch {
-        return false;
-      }
-    });
-    if (!raced) {
-      throw new WorkspaceScopeError("path_unverified", "could not register local workspace directory");
-    }
-    workspace = raced;
-  }
+  const workspace = insertWorkspaceIfMissing({
+    id: crypto.randomUUID(),
+    userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: normalizedReal,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  }).workspace;
 
   ensureLocalWorkspaceMappingVerified(userId, host, workspace);
   return {

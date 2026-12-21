@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HostRow } from "../db.js";
 import {
+  findWorkspaceByCanonicalPath,
   getConversationState,
   getPathMappingForWorkspace,
   insertProject,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listProjects,
   listWorkspaces,
   saveConversationState,
@@ -251,7 +252,10 @@ export function importLocalPaseoForHost(
     }
 
     for (const [normKey, candidate] of candidateCwds.entries()) {
-      if (existingByPath.has(normKey)) {
+      if (
+        existingByPath.has(normKey) ||
+        findWorkspaceByCanonicalPath(userId, host, candidate.cwd)
+      ) {
         skippedWorkspaces += 1;
         continue;
       }
@@ -262,7 +266,7 @@ export function importLocalPaseoForHost(
         project = insertProject(userId, crypto.randomUUID(), projectName);
         projectByNameLower.set(nameKey, project);
       }
-      const workspace = insertWorkspace({
+      const inserted = insertWorkspaceIfMissing({
         id: crypto.randomUUID(),
         userId,
         projectId: project.id,
@@ -272,6 +276,12 @@ export function importLocalPaseoForHost(
         kind: "checkout",
         parentWorkspaceId: null,
       });
+      if (!inserted.created) {
+        skippedWorkspaces += 1;
+        existingByPath.add(normKey);
+        continue;
+      }
+      const workspace = inserted.workspace;
       if (host.config.kind === "local") {
         ensureLocalWorkspaceMappingVerified(userId, host, workspace);
       }

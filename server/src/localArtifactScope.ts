@@ -9,9 +9,8 @@ import type {
   HostPlatform,
 } from "./contracts.js";
 import {
-  findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listWorkspaces,
   savePathMapping,
   type HostRow,
@@ -285,23 +284,16 @@ function findOrVerifyWorkspaceContaining(
         const twRoot = realExistingDirectory(dir);
         if (!twRoot || isRestrictedSystemOrRootDir(twRoot, semantics)) continue;
         if (!isHostPathWithinScope(twRoot, realTarget, semantics)) continue;
-        let created: WorkspaceRow;
-        try {
-          created = insertWorkspace({
-            id: crypto.randomUUID(),
-            userId,
-            projectId: null,
-            hostId: host.id,
-            cwd: twRoot,
-            branch: tw.branchName,
-            kind: "checkout",
-            parentWorkspaceId: null,
-          });
-        } catch {
-          const existing = findWorkspaceByCanonicalPath(userId, host, twRoot);
-          if (!existing) continue;
-          created = existing;
-        }
+        const created = insertWorkspaceIfMissing({
+          id: crypto.randomUUID(),
+          userId,
+          projectId: null,
+          hostId: host.id,
+          cwd: twRoot,
+          branch: tw.branchName,
+          kind: "checkout",
+          parentWorkspaceId: null,
+        }).workspace;
         savePathMapping({
           userId,
           hostId: host.id,
