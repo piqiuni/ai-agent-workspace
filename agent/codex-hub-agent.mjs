@@ -342,7 +342,133 @@ function resolvePowerShell() {
     : "powershell.exe";
 }
 
-async function runLocalCommand(command, cwd) {
+function commandDelay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function processGroupExists(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+async function waitForCondition(predicate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await commandDelay(25);
+  }
+  return predicate();
+}
+
+const DEFAULT_TASKKILL_TIMEOUT_MS = 5_000;
+const DEFAULT_TERMINATION_GRACE_MS = 750;
+
+function runTaskkillTree(
+  pid,
+  timeoutMs = DEFAULT_TASKKILL_TIMEOUT_MS,
+  spawnImpl = spawn,
+) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const killer = spawnImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    const timer = setTimeout(() => {
+      try {
+        killer.kill();
+      } catch {
+        /* ignore */
+      }
+      finish({ ok: false, timedOut: true });
+    }, Math.max(1, timeoutMs));
+    killer.once("error", () => finish({ ok: false, timedOut: false }));
+    killer.once("close", (code) =>
+      finish({ ok: code === 0, timedOut: false }),
+    );
+  });
+}
+
+async function terminateChildTree(
+  child,
+  options = {},
+) {
+  const graceMs = options.graceMs ?? DEFAULT_TERMINATION_GRACE_MS;
+  const taskkillTimeoutMs =
+    options.taskkillTimeoutMs ?? DEFAULT_TASKKILL_TIMEOUT_MS;
+  const taskkill =
+    options.taskkillImpl ??
+    ((pid) => runTaskkillTree(pid, taskkillTimeoutMs, options.spawnImpl));
+  const pid = child.pid;
+  if (!pid) return;
+  const closed = new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) resolve();
+    else child.once("close", resolve);
+  });
+  if (process.platform === "win32") {
+    const result = await taskkill(pid);
+    if (!result?.ok) {
+      throw new Error(
+        result?.timedOut
+          ? "taskkill timed out"
+          : result?.reason || "taskkill failed",
+      );
+    }
+    await Promise.race([closed, commandDelay(Math.max(graceMs, 1_000))]);
+    if (processExists(pid)) {
+      throw new Error("failed to terminate Windows process tree");
+    }
+    return;
+  }
+
+  const signalGroup = (signal) => {
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        /* the process group already exited */
+      }
+    }
+  };
+  signalGroup("SIGTERM");
+  await Promise.race([closed, commandDelay(graceMs)]);
+  if (processGroupExists(pid)) {
+    signalGroup("SIGKILL");
+  }
+  const groupGone = await waitForCondition(() => !processGroupExists(pid), 3_000);
+  await Promise.race([closed, commandDelay(250)]);
+  if (!groupGone || (child.exitCode === null && child.signalCode === null)) {
+    throw new Error("failed to terminate POSIX process group");
+  }
+}
+
+async function runLocalCommand(
+  command,
+  cwd,
+  signal = null,
+  terminationOptions = {},
+) {
   const started = Date.now();
   const windows = process.platform === "win32";
   const wrapped =
@@ -353,6 +479,7 @@ async function runLocalCommand(command, cwd) {
     {
       cwd: cwd || HOME,
       windowsHide: true,
+      detached: !windows,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -365,22 +492,49 @@ async function runLocalCommand(command, cwd) {
     if (stderr.length < 200_000) stderr += String(chunk);
   });
   const exit = await new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        /* ignore */
-      }
-      resolve({ exitCode: -1, error: "command timed out" });
-    }, 120_000);
-    child.on("close", (code) => {
+    let settled = false;
+    let cancelling = null;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      resolve({ exitCode: code ?? -1 });
+      signal?.removeEventListener("abort", onCancel);
+      resolve(value);
+    };
+    const cancel = async (message) => {
+      if (cancelling) return;
+      cancelling = message;
+      clearTimeout(timer);
+      try {
+        await terminateChildTree(child, terminationOptions);
+        finish({
+          exitCode: -1,
+          error: message,
+          cancelled: true,
+          terminated: true,
+          reason: message,
+        });
+      } catch {
+        finish({
+          exitCode: -1,
+          error: `${message}; process-tree termination failed`,
+          cancelled: true,
+          terminated: false,
+          reason: "process-tree termination failed",
+        });
+      }
+    };
+    const onCancel = () => void cancel("command cancelled");
+    timer = setTimeout(() => void cancel("command timed out"), 120_000);
+    child.on("close", (code) => {
+      if (!cancelling) finish({ exitCode: code ?? -1 });
     });
     child.on("error", (error) => {
-      clearTimeout(timer);
-      resolve({ exitCode: -1, error: error.message });
+      if (!cancelling) finish({ exitCode: -1, error: error.message });
     });
+    if (signal?.aborted) onCancel();
+    else signal?.addEventListener("abort", onCancel, { once: true });
   });
   return {
     ok: exit.exitCode === 0,
@@ -388,6 +542,10 @@ async function runLocalCommand(command, cwd) {
     stdout,
     stderr: exit.error ? `${stderr}${stderr ? "\n" : ""}${exit.error}` : stderr,
     durationMs: Date.now() - started,
+    cancelled: exit.cancelled === true,
+    terminated: exit.terminated === true,
+    reason: exit.reason ?? null,
+    processHandle: child.pid ?? null,
   };
 }
 
@@ -1720,8 +1878,11 @@ class Agent {
     this.hostIds = new Map();
     this.lifecycle = new LifecycleController();
     this.fetchControllers = new Set();
+    this.activeExecs = new Map();
     this.stopping = false;
     this.relayStarting = false;
+    this.instanceId =
+      process.env.CODEX_HUB_AGENT_INSTANCE_ID?.trim() || randomUUID();
   }
 
   async start() {
@@ -1866,6 +2027,7 @@ class Agent {
     this.lastHelloAt = Date.now();
     this.send({
       t: "hello",
+      instanceId: this.instanceId,
       hosts: [...this.hosts.values()].map((runtime) => ({
         alias: runtime.alias,
         label: runtime.label,
@@ -1891,6 +2053,7 @@ class Agent {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.config.token}`,
+          "x-sovrel-agent-instance": this.instanceId,
           "content-type": "application/json",
           ...(gzipped ? { "content-encoding": "gzip" } : {}),
         },
@@ -1919,7 +2082,10 @@ class Agent {
     try {
       const response = await this.fetchWithTimeout(`${this.hubBase}/api/agent/poll`, {
         method: "POST",
-        headers: { authorization: `Bearer ${this.config.token}` },
+        headers: {
+          authorization: `Bearer ${this.config.token}`,
+          "x-sovrel-agent-instance": this.instanceId,
+        },
       }, 15_000);
       if (response.ok) {
         const body = await response.json();
@@ -1962,6 +2128,7 @@ class Agent {
     if (type === "welcome") {
       this.send({
         t: "hello",
+        instanceId: this.instanceId,
         hosts: [...this.hosts.values()].map((runtime) => ({
           alias: runtime.alias,
           label: runtime.label,
@@ -2114,6 +2281,25 @@ class Agent {
         );
       return;
     }
+    if (type === "execCancel") {
+      const key = String(frame.id ?? "");
+      const hostId = String(frame.hostId ?? "");
+      const active = this.activeExecs.get(key);
+      if (active && active.hostId === hostId) {
+        active.cancelRequested = true;
+        active.controller.abort();
+      } else {
+        this.send({
+          t: "execCancelAck",
+          hostId,
+          id: frame.id,
+          terminated: false,
+          reason: "exec_not_active",
+          processHandle: null,
+        });
+      }
+      return;
+    }
     if (type === "exec") {
       const hostId = String(frame.hostId ?? "");
       const alias = this.aliasFor(hostId);
@@ -2126,11 +2312,46 @@ class Agent {
         });
         return;
       }
-      runLocalCommand(String(frame.command ?? ""), String(frame.cwd ?? ""))
-        .then((result) => this.send({ t: "execResult", id: frame.id, result }))
-        .catch((error) =>
-          this.send({ t: "execResult", id: frame.id, error: error.message }),
-        );
+      const key = String(frame.id ?? "");
+      const controller = new AbortController();
+      this.activeExecs.set(key, { hostId, controller, cancelRequested: false });
+      runLocalCommand(String(frame.command ?? ""), String(frame.cwd ?? ""), controller.signal)
+        .then((result) => {
+          const active = this.activeExecs.get(key);
+          if (active?.cancelRequested) {
+            const terminated =
+              result.terminated === true ||
+              (!result.cancelled && Number(result.exitCode) >= 0);
+            this.send({
+              t: "execCancelAck",
+              hostId,
+              id: frame.id,
+              terminated,
+              reason: terminated
+                ? result.reason || "terminated"
+                : result.reason || result.stderr || "termination_unconfirmed",
+              processHandle: result.processHandle ?? null,
+            });
+          } else {
+            this.send({ t: "execResult", id: frame.id, result });
+          }
+        })
+        .catch((error) => {
+          const active = this.activeExecs.get(key);
+          if (active?.cancelRequested) {
+            this.send({
+              t: "execCancelAck",
+              hostId,
+              id: frame.id,
+              terminated: false,
+              reason: error.message || "termination_unconfirmed",
+              processHandle: null,
+            });
+          } else {
+            this.send({ t: "execResult", id: frame.id, error: error.message });
+          }
+        })
+        .finally(() => this.activeExecs.delete(key));
       return;
     }
     if (type === "service") {
@@ -2228,6 +2449,14 @@ class Agent {
       }
     }
     this.fetchControllers.clear();
+    for (const active of this.activeExecs.values()) {
+      try {
+        active.controller.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.activeExecs.clear();
     await this.notifyDisconnect(reason);
     this.stopHubRelay();
     for (const runtime of this.hosts.values()) {
@@ -2252,6 +2481,7 @@ class Agent {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.config.token}`,
+          "x-sovrel-agent-instance": this.instanceId,
           "content-type": "application/json",
         },
         body: JSON.stringify({ frames: [{ t: "bye", reason, at: Date.now() }] }),
@@ -2283,7 +2513,14 @@ async function main() {
   }
 }
 
-export { Agent, HostRuntime, LifecycleController };
+export {
+  Agent,
+  HostRuntime,
+  LifecycleController,
+  runLocalCommand,
+  runTaskkillTree,
+  terminateChildTree,
+};
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   await main();

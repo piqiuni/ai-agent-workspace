@@ -23,9 +23,6 @@ ManifestDPIAwareness PerMonitorV2
 !include "StrFunc.nsh"
 ${StrCase}
 ${StrLoc}
-{{#if installer_hooks}}
-!include "{{installer_hooks}}"
-{{/if}}
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
@@ -363,6 +360,10 @@ LangString choowHowToInstall 0 ""
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+{{#if installer_hooks}}
+; Include hooks after MUI_LANGUAGE so hook LangStrings can use ${LANG_*}.
+!include "{{installer_hooks}}"
+{{/if}}
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -378,6 +379,7 @@ Function .onInit
   ${EndIf}
   !if "${DISPLAYLANGUAGESELECTOR}" == "true"
     !insertmacro MUI_LANGDLL_DISPLAY
+    !insertmacro MUI_LANGDLL_SAVELANGUAGE
   !endif
   !insertmacro SetContext
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
@@ -592,7 +594,9 @@ Function un.onInit
   !if "${INSTALLMODE}" == "both"
     !insertmacro MULTIUSER_UNINIT
   !endif
-  !insertmacro MUI_UNGETLANGUAGE
+  !if "${DISPLAYLANGUAGESELECTOR}" == "true"
+    !insertmacro MUI_UNGETLANGUAGE
+  !endif
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
