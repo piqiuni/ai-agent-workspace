@@ -46,11 +46,24 @@ const androidAll = [
     'security',
     'SovrelCoreNative.kt',
   ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelRelayTransport.kt',
+  ),
 ].map(read).join('\n');
 const appleAll = [
   iosSource,
   path.join(moduleRoot, 'ios', 'SovrelCoreNative.swift'),
   path.join(moduleRoot, 'ios', 'SovrelKeychainStore.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelRelayTransport.swift'),
 ].map(read).join('\n');
 const expectedMethods = [
   'getCapabilities',
@@ -59,9 +72,12 @@ const expectedMethods = [
   'beginPairingEnrollment',
   'probePairing',
   'applyPairingDecision',
-  'issueRelayJoinCredential',
-  'storeRelayJoinCredential',
+  'markPairingSubmitted',
   'revokeDevice',
+  'relayOpen',
+  'relaySend',
+  'relayPoll',
+  'relayClose',
   'e2eeStartInitiator',
   'e2eeCreateInitiatorMessage',
   'e2eeAcceptResponderMessage',
@@ -118,14 +134,99 @@ assert.match(androidAll, /setIsStrongBoxBacked/u);
 assert.match(androidAll, /setUserAuthenticationRequired\(false\)/u);
 assert.match(androidAll, /AES\/GCM\/NoPadding/u);
 assert.match(androidAll, /os-keystore-wrapped-software/u);
+assert.match(androidAll, /KeyInfo\.SECURITY_LEVEL_STRONGBOX/u);
+assert.match(androidAll, /KeyInfo\.SECURITY_LEVEL_TRUSTED_ENVIRONMENT/u);
+assert.match(androidAll, /wrappingKeySecurityLevel/u);
+assert.doesNotMatch(androidAll, /securityLevel\s*!=\s*KeyInfo\.SECURITY_LEVEL_SOFTWARE/u);
 assert.match(appleAll, /kSecUseDataProtectionKeychain/u);
 assert.match(appleAll, /kSecAttrAccessibleWhenUnlockedThisDeviceOnly/u);
 assert.match(appleAll, /SecureEnclave\.isAvailable/u);
 assert.match(appleAll, /os-keychain-software/u);
 assert.doesNotMatch(androidAll + appleAll, /console\.log|Log\.[dviwe]\(|print\(/u);
+assert.doesNotMatch(androidAll + appleAll, /issueRelayJoinCredential|storeRelayJoinCredential/u);
+for (const source of [androidAll, appleAll]) {
+  assert.match(source, /verify_pairing_decision/u);
+  assert.match(source, /hash_mobile_grants/u);
+  assert.match(source, /requestedGrantsDigest/u);
+  assert.match(source, /requestedGrants/u);
+  assert.match(source, /requestedRoutes/u);
+  assert.match(source, /derive_relay_credential/u);
+  assert.match(source, /device_identity_mismatch/u);
+}
+for (const [name, source, start, end] of [
+  [
+    'Android',
+    kotlin,
+    'if (status == "approved")',
+    'record.put("approvedGrants"',
+  ],
+  [
+    'iOS',
+    swift,
+    'if status == "approved"',
+    'record["approvedGrants"]',
+  ],
+]) {
+  const approved = source.slice(source.indexOf(start), source.indexOf(end));
+  assert.ok(
+    approved.indexOf('removeRelayCredentials') >= 0 &&
+      approved.indexOf('removeRelayCredentials') < approved.indexOf('derive_relay_credential'),
+    `${name} approval must purge pre-approval credentials before issuing approved ones`,
+  );
+}
+const androidRevoke = androidAll.slice(androidAll.indexOf('private fun revokeDevice'));
+assert.ok(
+  androidRevoke.indexOf('PENDING_REVOKE_KEY') <
+    androidRevoke.indexOf('put("op", "revoke_identity")'),
+  'Android pending-revoke journal must be written before core invalidation',
+);
+assert.ok(
+  androidRevoke.lastIndexOf('PENDING_REVOKE_KEY') >
+    androidRevoke.indexOf('nativeStore.clear()'),
+  'Android must restore the pending-revoke journal when core invalidation fails',
+);
+const appleRevoke = appleAll.slice(appleAll.indexOf('private func revokeDevice'));
+assert.ok(
+  appleRevoke.indexOf('store.write(pendingRevokeKey') <
+    appleRevoke.indexOf('["op": "revoke_identity"]'),
+  'iOS pending-revoke journal must be written before core invalidation',
+);
+assert.ok(
+  appleRevoke.lastIndexOf('store.write(pendingRevokeKey') >
+    appleRevoke.indexOf('try store.clear()'),
+  'iOS must restore the pending-revoke journal when core invalidation fails',
+);
+const rustCore = [
+  path.join(moduleRoot, 'core', 'src', 'identity.rs'),
+  path.join(moduleRoot, 'core', 'src', 'runtime.rs'),
+].map(read).join('\n');
+assert.match(rustCore, /verify_pairing_decision/u);
+assert.match(rustCore, /pairing_state_transition_rejected/u);
+assert.match(rustCore, /pairing_decision_binding_invalid/u);
+assert.match(rustCore, /mobile_grant_set_digest/u);
+assert.match(rustCore, /hash_mobile_grants/u);
+assert.match(rustCore, /derive_relay_join_credential/u);
 assert.match(gradle, /build-android-core\.mjs/u);
 assert.match(podspec, /build-ios-core\.mjs/u);
 assert.match(podspec, /lsovrel_mobile_security_core/u);
+const productionJoinSources = [
+  path.join(mobileRoot, 'src', 'transport', 'relay', 'relayTransport.ts'),
+  path.join(mobileRoot, 'src', 'transport', 'relay', 'nativeRelayDialer.ts'),
+  path.join(mobileRoot, 'src', 'features', 'connect', 'pairingEnrollmentTransport.ts'),
+  path.join(mobileRoot, 'src', 'security', 'nativeRuntimeBridge.ts'),
+  path.join(mobileRoot, 'src', 'security', 'nativeSecurityAdapter.ts'),
+].map(read).join('\n');
+assert.doesNotMatch(
+  productionJoinSources,
+  /joinCredential|issueRelayJoinCredential|storeRelayJoinCredential|CredentialRelayDialer|encodeRelayJoinFrame|decodeRelayJoinFrame/u,
+  'production JavaScript must not receive or send Relay JOIN credentials',
+);
+assert.equal(
+  existsSync(path.join(mobileRoot, 'src', 'transport', 'relay', 'relayWire.ts')),
+  false,
+  'JOIN wire encoding must stay outside production JavaScript',
+);
+assert.match(productionJoinSources, /relayOpen[\s\S]*relaySend[\s\S]*relayPoll[\s\S]*relayClose/u);
 
 const autolinkCli = path.join(
   mobileRoot,

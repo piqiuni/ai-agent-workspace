@@ -157,6 +157,8 @@ export interface PairingEnrollmentReceipt {
   readonly displayLabel: string;
   readonly status: 'pending_owner_confirmation';
   readonly transportState: 'submitted' | 'prepared_not_submitted';
+  readonly nonce: string;
+  readonly enrollmentSignature: string;
   readonly bootstrapDigest: string;
   readonly submittedAt: number;
 }
@@ -171,22 +173,12 @@ export interface PairingProbeResult {
   readonly decidedAt?: number;
 }
 
-export interface RelayJoinCredential {
-  readonly routeId: string;
-  /**
-   * Short-lived Relay bearer material allowed in JS only for the v1 WebSocket
-   * JOIN write. The dialer zeroes this array and its frame copy in finally;
-   * it must never enter React state, logs, URLs, or persistent storage.
-   */
-  readonly bytes: Uint8Array;
-  readonly expiresAt: number;
-}
-
 export type NativeSecurityErrorCode =
   | 'native_security_unavailable'
   | 'biometric_required'
   | 'keystore_unavailable'
   | 'identity_unavailable'
+  | 'device_identity_mismatch'
   | 'gateway_verification_failed'
   | 'enrollment_rejected'
   | 'relay_credential_unavailable'
@@ -223,12 +215,13 @@ export interface NativeSecurityAdapter {
     readonly requestId: string;
   }): Promise<PairingProbeResult>;
 
-  issueRelayJoinCredential(input: {
-    readonly routeId: string;
-    readonly deviceId: string;
-  }): Promise<RelayJoinCredential>;
-
   revokeDevice(input: { readonly deviceId: string }): Promise<void>;
+  markPairingSubmitted(requestId: string): Promise<void>;
+  applyPairingDecision(input: {
+    readonly requestId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void>;
 }
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {

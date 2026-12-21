@@ -48,26 +48,30 @@ function fakeBridge(security: FakeNativeSecurityAdapter): SovrelMobileRuntimeNat
         secureEnrollmentStorage: true,
         secureCredentialStorage: true,
         noiseState: 'native-memory-handle',
-        enrollmentTransport: 'prepared-local-only',
-        credentialIssuance: 'stored-value-only',
+        enrollmentTransport: 'relay-mobile-protocol-v1',
+        credentialIssuance: 'native-derived',
+        wrappingKeySecurityLevel: 'trusted-environment',
       };
     },
     getOrCreateDeviceIdentity: (input) => security.getOrCreateDeviceIdentity(input),
     verifyGatewayIdentity: (input) => security.verifyGatewayIdentity(input),
     beginPairingEnrollment: (input) => security.beginPairingEnrollment(input),
     probePairing: (input) => security.probePairing(input),
-    async applyPairingDecision(input) {
-      return { requestId: input.requestId, status: input.status };
-    },
-    async issueRelayJoinCredential(input) {
-      const credential = await security.issueRelayJoinCredential(input);
+    async applyPairingDecision() {},
+    async markPairingSubmitted() {},
+    async relayOpen() {
       return {
-        routeId: credential.routeId,
-        bytes: credential.bytes,
-        expiresAt: credential.expiresAt,
+        handleId: 'relay:v1:nativerelay0001',
+        connectionId: '55555555-5555-4555-8555-555555555555',
+        maxFrameBytes: 65_536,
+        maxQueuedBytes: 131_072,
       };
     },
-    async storeRelayJoinCredential() {},
+    async relaySend() {},
+    async relayPoll() {
+      return { kind: 'timeout' };
+    },
+    async relayClose() {},
     async revokeDevice() {},
     async e2eeStartInitiator() {
       e2eeHandle += 1;
@@ -251,8 +255,8 @@ test('runtime rejects native capability flags that contradict the fallback label
         secureEnrollmentStorage: true,
         secureCredentialStorage: true,
         noiseState: 'native-memory-handle',
-        enrollmentTransport: 'prepared-local-only',
-        credentialIssuance: 'stored-value-only',
+        enrollmentTransport: 'relay-mobile-protocol-v1',
+        credentialIssuance: 'native-derived',
       };
     },
   };
@@ -298,5 +302,62 @@ test('native identity adapter rejects undeclared credential or token fields', as
     }),
     (error: unknown) =>
       error instanceof NativeSecurityError && error.code === 'identity_unavailable',
+  );
+});
+
+test('native capability gate rejects hardware-backed claims for unknown security levels', async () => {
+  const clock = new FakeClock();
+  const fake = new FakeNativeSecurityAdapter(clock.now);
+  const base = fakeBridge(fake);
+  const runtime = createMobileConnectionRuntime({
+    nativeBridge: {
+      status: 'available',
+      bridge: {
+        ...base,
+        async getCapabilities() {
+          return {
+            ...(await base.getCapabilities() as Record<string, unknown>),
+            wrappingKeySecurityLevel: 'unknown',
+            wrappingKeyHardwareBacked: true,
+          };
+        },
+      },
+    },
+    secureStorage: new MemorySecureStore(),
+  });
+  await assert.rejects(
+    runtime.security.getOrCreateDeviceIdentity({
+      platform: 'android',
+      displayLabel: 'Sovrel Mobile',
+    }),
+    (error: unknown) =>
+      error instanceof NativeSecurityError &&
+      error.code === 'native_security_unavailable',
+  );
+});
+
+test('native security adapter preserves structured wrong-device revocation errors', async () => {
+  const clock = new FakeClock();
+  const fake = new FakeNativeSecurityAdapter(clock.now);
+  const base = fakeBridge(fake);
+  const runtime = createMobileConnectionRuntime({
+    nativeBridge: {
+      status: 'available',
+      bridge: {
+        ...base,
+        async revokeDevice() {
+          throw { code: 'device_identity_mismatch' };
+        },
+      },
+    },
+    secureStorage: new MemorySecureStore(),
+  });
+  await assert.rejects(
+    runtime.security.revokeDevice({
+      deviceId: 'dev:v1:99999999-9999-4999-8999-999999999999',
+    }),
+    (error: unknown) =>
+      error instanceof NativeSecurityError &&
+      error.code === 'device_identity_mismatch',
   );
 });

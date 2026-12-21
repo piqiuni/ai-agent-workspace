@@ -22,11 +22,14 @@ export interface NativeRuntimeCapabilities {
   readonly keyProtection: MobileKeyProtection;
   readonly fallbackLabel: string;
   readonly secureEnrollmentStorage: true;
-  readonly enrollmentTransport: 'prepared-local-only';
+  readonly enrollmentTransport: 'relay-mobile-protocol-v1';
   readonly secureCredentialStorage: true;
-  readonly credentialIssuance: 'stored-value-only';
+  readonly credentialIssuance: 'native-derived';
   readonly noiseState: 'native-memory-handle';
   readonly noiseAuditStatus: string;
+  readonly secureEnclaveAvailable?: boolean;
+  readonly wrappingKeyHardwareBacked?: boolean;
+  readonly wrappingKeySecurityLevel?: 'strongbox' | 'trusted-environment' | 'software' | 'unknown';
 }
 
 export type NativeBytePayload =
@@ -81,27 +84,26 @@ export interface SovrelMobileRuntimeNativeBridge {
   }): Promise<PairingProbeResult>;
   applyPairingDecision(input: {
     readonly requestId: string;
-    readonly status: PairingRequestStatus;
-    readonly approvedGrants?: readonly MobileGrant[];
-    readonly approvedRoutes?: readonly MobileRouteDescriptor[];
-    readonly grantRevision?: number;
-    readonly capabilitySetDigest?: string;
-    readonly decidedAt?: number;
-  }): Promise<PairingProbeResult>;
-  issueRelayJoinCredential(input: {
-    readonly routeId: string;
-    readonly deviceId: string;
-  }): Promise<{
-    readonly routeId: string;
-    readonly bytes: NativeBytePayload;
-    readonly expiresAt: number;
-  }>;
-  storeRelayJoinCredential(input: {
-    readonly routeId: string;
-    readonly deviceId: string;
-    readonly bytes: NativeBytePayload;
-    readonly expiresAt: number;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
   }): Promise<void>;
+  markPairingSubmitted(requestId: string): Promise<void>;
+  relayOpen(input: {
+    readonly origin: string;
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly joinTimeoutMs?: number;
+  }): Promise<NativeRelayOpenResult>;
+  relaySend(handleId: string, frame: NativeBytePayload): Promise<void>;
+  relayPoll(
+    handleId: string,
+    timeoutMs: number,
+  ): Promise<
+    | { readonly kind: 'timeout' }
+    | { readonly kind: 'frame'; readonly bytes: NativeBytePayload }
+    | { readonly kind: 'closed'; readonly code: number; readonly reason: string }
+  >;
+  relayClose(handleId: string, code: number, reason: string): Promise<void>;
   revokeDevice(input: { readonly deviceId?: string }): Promise<void>;
   e2eeStartInitiator(input: NativeBoundE2eeStartInput): Promise<string>;
   e2eeCreateInitiatorMessage(handleId: string): Promise<NativeBytePayload>;
@@ -116,6 +118,13 @@ export interface SovrelMobileRuntimeNativeBridge {
   e2eeSeal(handleId: string, payload: NativeBytePayload): Promise<NativeBytePayload>;
   e2eeOpen(handleId: string, ciphertext: NativeBytePayload): Promise<NativeBytePayload>;
   e2eeClose(handleId: string): Promise<void>;
+}
+
+export interface NativeRelayOpenResult {
+  readonly handleId: string;
+  readonly connectionId: string;
+  readonly maxFrameBytes: number;
+  readonly maxQueuedBytes: number;
 }
 
 export type NativeBridgeResolution =
@@ -139,8 +148,11 @@ const REQUIRED_METHODS = [
   'beginPairingEnrollment',
   'probePairing',
   'applyPairingDecision',
-  'issueRelayJoinCredential',
-  'storeRelayJoinCredential',
+  'markPairingSubmitted',
+  'relayOpen',
+  'relaySend',
+  'relayPoll',
+  'relayClose',
   'revokeDevice',
   'e2eeStartInitiator',
   'e2eeCreateInitiatorMessage',
@@ -162,6 +174,7 @@ const CAPABILITY_KEYS = new Set([
   'noiseAuditStatus',
   'secureEnclaveAvailable',
   'wrappingKeyHardwareBacked',
+  'wrappingKeySecurityLevel',
   'enrollmentTransport',
   'credentialIssuance',
 ]);
@@ -211,6 +224,8 @@ export function assertNativeBridgeCompatible(value: unknown): true {
     typeof value === 'object' && value !== null && !Array.isArray(value)
       ? value as Record<string, unknown>
       : null;
+  const securityLevel = record?.wrappingKeySecurityLevel;
+  const hardwareSecurityLevels = ['strongbox', 'trusted-environment'];
   if (
     record === null ||
     Object.keys(record).some((key) => !CAPABILITY_KEYS.has(key)) ||
@@ -226,8 +241,20 @@ export function assertNativeBridgeCompatible(value: unknown): true {
     record.secureEnrollmentStorage !== true ||
     record.secureCredentialStorage !== true ||
     record.noiseState !== 'native-memory-handle' ||
-    record.enrollmentTransport !== 'prepared-local-only' ||
-    record.credentialIssuance !== 'stored-value-only'
+    record.enrollmentTransport !== 'relay-mobile-protocol-v1' ||
+    record.credentialIssuance !== 'native-derived' ||
+    (securityLevel !== undefined &&
+      !['strongbox', 'trusted-environment', 'software', 'unknown'].includes(String(securityLevel))) ||
+    (record.wrappingKeyHardwareBacked !== undefined &&
+      typeof record.wrappingKeyHardwareBacked !== 'boolean') ||
+    (record.wrappingKeyHardwareBacked === true &&
+      securityLevel !== undefined &&
+      !hardwareSecurityLevels.includes(String(securityLevel))) ||
+    (record.wrappingKeyHardwareBacked !== undefined &&
+      securityLevel !== undefined &&
+      record.wrappingKeyHardwareBacked !== hardwareSecurityLevels.includes(String(securityLevel))) ||
+    (record.secureEnclaveAvailable !== undefined &&
+      typeof record.secureEnclaveAvailable !== 'boolean')
   ) {
     throw new Error('native_module_incompatible');
   }

@@ -57,6 +57,7 @@ export interface CreatedPairingIntentView {
 }
 
 export interface RedeemPairingRequestInput {
+  requestId?: unknown;
   bootstrap: unknown;
   devicePublicBundle: unknown;
   platform?: "ios" | "android";
@@ -78,6 +79,26 @@ export interface MobilePairingRequestView {
   submittedAt: number;
   expiresAt: number;
   grantsContract: "mobile-grants-v1";
+}
+
+export interface ProbeMobilePairingRequestInput {
+  requestId: unknown;
+  deviceId: unknown;
+  bootstrap: unknown;
+}
+
+export interface MobilePairingProbeView {
+  requestId: string;
+  status: "pending" | "approved" | "denied" | "expired" | "burned" | "revoked";
+  deviceId: string;
+  keyFingerprint: string;
+  deviceKeyEpoch: number;
+  bootstrapDigest: string;
+  approvedGrants?: MobileGrant[];
+  approvedRoutes?: MobileRoute[];
+  grantRevision?: number;
+  capabilitySetDigest?: string;
+  decidedAt?: number;
 }
 
 export interface ApprovedMobileDeviceView {

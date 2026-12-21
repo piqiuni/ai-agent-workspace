@@ -173,6 +173,95 @@ test('duplicate JSON keys in a Welcome are rejected before negotiation can conti
   assert.equal(transport.sent.length, 1);
 });
 
+test('protocol client request is ready-gated and preserves operation IDs', async () => {
+  const transport = new ProtocolTestTransport();
+  transport.responder = (message) => {
+    if (message.type === 'hello') {
+      return {
+        v: 1,
+        type: 'welcome',
+        replyTo: message.clientRequestId,
+        protocolVersion: 1,
+        connectionId: '11111111-1111-4111-8111-111111111111',
+        connectionEpoch: 'epoch-1',
+        gatewayVersion: '0.1.73',
+        protocolFeatures: [],
+        capabilitySetDigest: DIGEST,
+        limits: LIMITS,
+      };
+    }
+    if (message.type === 'request' && message.method === 'capability.list') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          capabilities: [{
+            id: 'mobile.pairing',
+            revision: 1,
+            support: 'supported',
+            methods: [
+              { name: 'pairing.enroll', revision: 1, safety: 'operation' },
+              { name: 'pairing.status', revision: 1, safety: 'read' },
+            ],
+          }],
+          capabilitySetDigest: DIGEST,
+        },
+      };
+    }
+    if (message.type === 'request' && message.method === 'pairing.enroll') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          state: 'accepted',
+          resultRef: {
+            kind: 'mobile-pairing-request',
+            id: 'mpr:v1:33333333-3333-4333-8333-333333333333',
+          },
+        },
+      };
+    }
+    return null;
+  };
+  const client = createMobileProtocolClientFactory().create({
+    gatewayId: 'gw:v1:00000000-0000-4000-8000-000000000001',
+    deviceId: 'dev:v1:00000000-0000-4000-8000-000000000002',
+    transport,
+    approvedGrants: [],
+  });
+  await assert.rejects(
+    client.request('pairing.status', { requestId: 'x' }),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError && error.code === 'protocol_incompatible',
+  );
+  await client.handshake();
+  const operationId = '33333333-3333-4333-8333-333333333333';
+  const result = await client.request(
+    'pairing.enroll',
+    { requestId: `mpr:v1:${operationId}` },
+    { operationId },
+  );
+  assert.deepEqual(result, {
+    state: 'accepted',
+    resultRef: {
+      kind: 'mobile-pairing-request',
+      id: `mpr:v1:${operationId}`,
+    },
+  });
+  assert.equal(transport.sent.at(-1)?.method, 'pairing.enroll');
+  assert.equal(transport.sent.at(-1)?.operationId, operationId);
+  await assert.rejects(
+    client.request('pairing.status', { requestId: 'x' }, { operationId: 'bad' }),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError && error.code === 'protocol_failed',
+  );
+  await client.close('test_complete');
+});
+
 test('capability digest drift fails closed and transport loss settles pending requests', async () => {
   const transport = new ProtocolTestTransport();
   transport.responder = (message) => {

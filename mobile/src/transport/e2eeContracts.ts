@@ -109,6 +109,11 @@ export interface MobileProtocolClient {
       readonly methods: readonly string[];
     }[];
   }>;
+  request(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown>;
   close(reason: string): Promise<void>;
 }
 

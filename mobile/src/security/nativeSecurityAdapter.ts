@@ -9,11 +9,9 @@ import {
   type NativeSecurityErrorCode,
   type PairingEnrollmentReceipt,
   type PairingProbeResult,
-  type RelayJoinCredential,
 } from './contracts';
 import {
   assertNativeBridgeCompatible,
-  type NativeBytePayload,
   type SovrelMobileRuntimeNativeBridge,
 } from './nativeRuntimeBridge';
 import { isSafeMobileGrant, isSafeMobileRoute } from '../features/connect/connectionSchema';
@@ -26,6 +24,7 @@ const ERROR_CODES = new Set<NativeSecurityErrorCode>([
   'biometric_required',
   'keystore_unavailable',
   'identity_unavailable',
+  'device_identity_mismatch',
   'gateway_verification_failed',
   'enrollment_rejected',
   'relay_credential_unavailable',
@@ -45,35 +44,6 @@ function translateNativeError(error: unknown): NativeSecurityError {
       ? candidate as NativeSecurityErrorCode
       : 'native_security_unavailable',
   );
-}
-
-function normalizeBytes(
-  value: NativeBytePayload,
-  minimum: number,
-  maximum: number,
-  code: NativeSecurityErrorCode,
-): Uint8Array {
-  let bytes: Uint8Array;
-  if (value instanceof ArrayBuffer) {
-    bytes = new Uint8Array(value.slice(0));
-  } else if (ArrayBuffer.isView(value)) {
-    bytes = new Uint8Array(
-      value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength),
-    );
-  } else if (
-    Array.isArray(value) &&
-    value.length <= maximum &&
-    value.every((entry) => Number.isSafeInteger(entry) && entry >= 0 && entry <= 255)
-  ) {
-    bytes = Uint8Array.from(value);
-  } else {
-    throw new NativeSecurityError(code);
-  }
-  if (bytes.byteLength < minimum || bytes.byteLength > maximum) {
-    bytes.fill(0);
-    throw new NativeSecurityError(code);
-  }
-  return bytes;
 }
 
 function validatePublicBundle(value: unknown, deviceId: string): DevicePublicBundle {
@@ -178,11 +148,17 @@ function validateReceipt(value: unknown): PairingEnrollmentReceipt {
       'displayLabel',
       'status',
       'transportState',
+      'nonce',
+      'enrollmentSignature',
       'bootstrapDigest',
       'submittedAt',
     ]) ||
     value.status !== 'pending_owner_confirmation' ||
     !['submitted', 'prepared_not_submitted'].includes(String(value.transportState)) ||
+    typeof value.nonce !== 'string' ||
+    !/^[A-Za-z0-9_-]{43}$/.test(value.nonce) ||
+    typeof value.enrollmentSignature !== 'string' ||
+    !/^[A-Za-z0-9_-]{86}$/.test(value.enrollmentSignature) ||
     typeof value.requestId !== 'string' ||
     !REQUEST_ID.test(value.requestId) ||
     typeof value.keyFingerprint !== 'string' ||
@@ -203,6 +179,8 @@ function validateReceipt(value: unknown): PairingEnrollmentReceipt {
     displayLabel: value.displayLabel,
     status: 'pending_owner_confirmation',
     transportState: value.transportState as PairingEnrollmentReceipt['transportState'],
+    nonce: value.nonce,
+    enrollmentSignature: value.enrollmentSignature,
     bootstrapDigest: value.bootstrapDigest,
     submittedAt: value.submittedAt,
   });
@@ -317,29 +295,32 @@ export function createNativeSecurityAdapter(
       const raw = await call(() => bridge.probePairing(input));
       return validateProbe(raw);
     },
-    async issueRelayJoinCredential(input): Promise<RelayJoinCredential> {
-      const raw = await call(() => bridge.issueRelayJoinCredential(input));
-      if (
-        !hasExactRecordSchema(raw, ['routeId', 'bytes', 'expiresAt']) ||
-        raw.routeId !== input.routeId ||
-        typeof raw.expiresAt !== 'number' ||
-        !Number.isSafeInteger(raw.expiresAt) ||
-        raw.expiresAt <= 0
-      ) {
-        throw new NativeSecurityError('relay_credential_unavailable');
-      }
-      try {
-        return Object.freeze({
-          routeId: input.routeId,
-          bytes: normalizeBytes(raw.bytes as NativeBytePayload, 16, 2_048, 'relay_credential_unavailable'),
-          expiresAt: raw.expiresAt,
-        });
-      } catch (error) {
-        throw translateNativeError(error);
-      }
-    },
     async revokeDevice(input) {
       await call(() => bridge.revokeDevice(input));
+    },
+    async markPairingSubmitted(requestId) {
+      if (!REQUEST_ID.test(requestId)) {
+        throw new NativeSecurityError('enrollment_rejected');
+      }
+      await call(() => bridge.markPairingSubmitted(requestId));
+    },
+    async applyPairingDecision(input) {
+      if (
+        !REQUEST_ID.test(input.requestId) ||
+        !isRecord(input.decision) ||
+        input.decision.requestId !== input.requestId ||
+        typeof input.signature !== 'string' ||
+        !/^[A-Za-z0-9_-]{86}$/.test(input.signature)
+      ) {
+        throw new NativeSecurityError('enrollment_rejected');
+      }
+      await call(() =>
+        bridge.applyPairingDecision({
+          requestId: input.requestId,
+          decision: input.decision,
+          signature: input.signature,
+        }),
+      );
     },
   };
 }

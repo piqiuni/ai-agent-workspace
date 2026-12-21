@@ -10,18 +10,18 @@ Pod::Spec.new do |s|
   s.source         = { :git => 'https://github.com/piqiuni/ai-agent-workspace' }
   s.static_framework = true
   s.swift_version  = '5.9'
-  s.source_files   = 'ios/**/*.{swift,h}'
-  s.preserve_paths = ['core/**/*', 'scripts/*.mjs', 'ios/*.h']
+  s.source_files   = '**/*.{swift,h}'
+  s.preserve_paths = ['../core/**/*', '../scripts/*.mjs', '**/*.h']
   s.dependency 'ExpoModulesCore'
   s.frameworks     = 'Security', 'CryptoKit'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'LIBRARY_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/ios/build"',
+    'LIBRARY_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/build"',
     'OTHER_LDFLAGS' => '-lsovrel_mobile_security_core',
   }
   s.script_phase = {
     :name => 'Build Sovrel native core',
-    :script => 'node "${PODS_TARGET_SRCROOT}/scripts/build-ios-core.mjs" "${PLATFORM_NAME}" "${ARCHS}"',
+    :script => 'node "${PODS_TARGET_SRCROOT}/../scripts/build-ios-core.mjs" "${PLATFORM_NAME}" "${ARCHS}"',
     :execution_position => :before_compile,
   }
 end

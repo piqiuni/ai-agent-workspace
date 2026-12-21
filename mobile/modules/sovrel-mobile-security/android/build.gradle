@@ -22,6 +22,10 @@ android {
   }
 }
 
+dependencies {
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}
+
 def buildRustCore = tasks.register('buildSovrelRustCore', Exec) {
   workingDir projectDir
   commandLine(

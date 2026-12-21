@@ -26,22 +26,24 @@ The module contract is declared in
 - synchronous `contractVersion: 1` plus an async capability/version probe;
 - device identity creation;
 - Gateway public-bundle fingerprint verification;
-- persistent pairing-enrollment preparation/probing and validated decision
-  application;
-- encrypted Relay join-credential storage and expiry/device/route-bound
-  retrieval;
+- persistent pairing-enrollment preparation/probing, submission state, and
+  Gateway-signed decision verification/application;
+- native Relay dialing (`relayOpen`, `relaySend`, `relayPoll`, `relayClose`)
+  with native credential derivation, JOIN construction, and expiry/device/route
+  binding;
 - device/state revocation;
 - opaque Noise IK handle creation, initiator/responder messages, finish, seal,
   open, and close.
 
-The module must keep device seeds, static keys, and Noise state inside the
-native boundary. JavaScript receives public bundles, fingerprints, opaque
-handles, route IDs, expiries, and ciphertext/plaintext frames needed by the
-protocol transport. Short-lived Relay join credential bytes are the deliberate
-v1 exception documented in ADR 0039 section 6.4: the JavaScript WebSocket
-adapter owns them only for the JOIN write and zeroes every copy in `finally`.
-Errors are translated to stable security codes without passing native
-diagnostic text to the UI or logs.
+The module keeps device seeds, static keys, Noise state, Relay join credentials,
+and Relay sockets inside the native boundary. JavaScript receives public
+bundles, fingerprints, opaque handles, route IDs, connection limits, and the
+ciphertext/plaintext application frames needed by the protocol transport. It
+has no credential-returning or credential-storing bridge method. Native code
+derives the credential, builds and sends the JOIN frame, and zeroes temporary
+byte buffers; JS receives only a relay handle plus application frames. Errors
+are translated to stable security codes without passing native diagnostic text
+to the UI or logs.
 
 ## Native package and secure state
 
@@ -60,20 +62,42 @@ P-256 identity requires a new key epoch/protocol version under ADR 0039.
 
 Android encrypts the same data with an AES-256-GCM AndroidKeyStore wrapping
 key. Creation requests StrongBox where available, then TEE/Keystore, and only
-then records the software-fallback label. Ed25519/X25519 operations remain
-software keys wrapped by Keystore, so v1 still reports `hardwareBacked: false`
-and `keyProtection: "os-keystore-wrapped-software"` rather than overstating
+then records the software-fallback label. `wrappingKeySecurityLevel` is one of
+`strongbox`, `trusted-environment`, `software`, or `unknown`;
+`wrappingKeyHardwareBacked` is true only for the first two explicit hardware
+levels. Ed25519/X25519 operations remain software keys wrapped by Keystore, so
+v1 still reports `hardwareBacked: false` and
+`keyProtection: "os-keystore-wrapped-software"` rather than overstating
 hardware immutability.
 
-Enrollment records contain a signed preparation receipt and native transport
-state. Credential retrieval returns only a previously stored, unexpired value
-bound to the current device and route; it never manufactures a credential when
-storage is missing. The pairing/Relay transport that submits enrollment and
-delivers approval/credential records is outside this module and remains
-required before a real pairing journey is complete. The native receipt
-therefore reports `transportState: "prepared_not_submitted"`; the JS pairing
-coordinator rejects that state as `enrollment_transport_unavailable` instead of
-displaying a false "waiting for Windows approval" state.
+Enrollment records contain the signed redeem transcript inputs, a nonce, a
+device Ed25519 signature, and native transport state. The receipt starts as
+`prepared_not_submitted`; `markPairingSubmitted` advances it only after the
+relay enrollment submission is acknowledged. `pairing.enroll` and
+`pairing.status` are registered on the Gateway's `mobile-protocol-v1`
+connection. Before approval, the enrollment Noise binding carries the
+canonical empty grant-set digest rather than copying the bootstrap digest into
+the capability-set field; the bootstrap digest remains its own binding field.
+A terminal decision is signed with domain
+`ai-agent-workspace/mobile-pairing-decision/v1\0` over its canonical JSON and
+is bound to the expected gateway, request, bootstrap digest, device, key epoch,
+grant set digest, routes, and expiry. The Rust core verifies the Ed25519
+signature and one-way transitions before Kotlin/Swift mutates native state.
+Approval derives native Relay credentials and removes the pairing code;
+denied, expired, burned, and revoked states remove cached credentials.
+
+Relay JOIN credentials are derived in Rust with HKDF-SHA256 using the decoded
+pairing code as IKM, `sovrel-relay-join-v1\0` as salt, and
+`sovrel-relay-join-token-v1\0<gatewayId>\0<routeId>` as info. Pending
+enrollment can derive a bootstrap credential for the enrollment connection;
+approval replaces it with the signed `credentialExpiresAt` value. No bridge
+response returns credential bytes.
+
+Revocation writes `revocation.v1.pending` before clearing core identity and
+secure storage. If core revocation fails, the module clears secrets, restores
+the pending journal, and reports the failure so the next native operation
+retries completion. A requested device ID that differs from the active identity
+returns the structured `device_identity_mismatch` error.
 
 The Rust core in `mobile/modules/sovrel-mobile-security/core` derives separate
 Ed25519, X25519, and Noise keys with HKDF domains, verifies canonical Gateway
@@ -118,16 +142,23 @@ gateways and serializes concurrent mutations.
   connection controller;
 - settles pending work with explicit connection-lost/incompatible errors on
   transport loss.
+- `request()` submits bounded named methods such as `pairing.enroll` and
+  `pairing.status` only after handshake completion; operation IDs are passed
+  through to the Gateway's operation ledger.
 
 ## Verification boundary
 
 Node tests cover metadata restart/concurrency/corruption/cleanup retry,
-recursive exact schemas, bridge binding and missing-module behavior, credential
-zeroization, and protocol negotiation. `cargo test` executes the native core's
-identity derivation, cross-language Gateway fingerprint vector, Noise
-handshake/record test, and revocation state. The native-module check verifies
-16 matching methods, secure-store primitives, config-plugin wiring, and
-Android/iOS autolinking.
+recursive exact schemas, bridge binding and missing-module behavior, native
+Relay handle ownership, enrollment submission/decision retrieval over Relay +
+Noise + mobile protocol, wrong-device errors, hardware security-level
+validation, and protocol negotiation. `cargo test` executes the native core's
+identity derivation, cross-language Gateway fingerprint and pairing-enrollment
+transcript vectors, Relay HKDF vector, Gateway-signed decision binding/scope/
+one-way-transition checks, Noise handshake/record test, and revocation state.
+The native-module check verifies 19 matching methods, native-only JOIN
+ownership, pending-revoke journaling, secure-store primitives, config-plugin
+wiring, and Android/iOS autolinking.
 
 This Windows workspace has no iOS toolchain, Android JDK/NDK, or
 `cargo-ndk`; Swift/Kotlin compilation and physical-device execution have not

@@ -5,6 +5,7 @@ import Security
 
 public final class SovrelMobileSecurityModule: Module {
   private let keychain = SovrelKeychainStore()
+  private let relayTransport = SovrelRelayTransport()
 
   public func definition() -> ModuleDefinition {
     Name("SovrelMobileSecurity")
@@ -12,6 +13,7 @@ public final class SovrelMobileSecurityModule: Module {
 
     AsyncFunction("getCapabilities") { () -> [String: Any] in
       _ = try self.core(["op": "hash_canonical", "value": [String: Any]()])
+      _ = try self.secureStore()
       return [
         "contractVersion": 1,
         "hardwareBacked": false,
@@ -20,9 +22,9 @@ public final class SovrelMobileSecurityModule: Module {
         "secureEnclaveAvailable": SecureEnclave.isAvailable,
         "fallbackLabel": "ed25519-x25519-software-keychain",
         "secureEnrollmentStorage": true,
-        "enrollmentTransport": "prepared-local-only",
+        "enrollmentTransport": "relay-mobile-protocol-v1",
         "secureCredentialStorage": true,
-        "credentialIssuance": "stored-value-only",
+        "credentialIssuance": "native-derived",
         "noiseState": "native-memory-handle",
         "noiseAuditStatus": "prototype-unreviewed",
       ]
@@ -54,20 +56,46 @@ public final class SovrelMobileSecurityModule: Module {
       return try self.probePairing(input)
     }
 
-    AsyncFunction("issueRelayJoinCredential") { (input: [String: Any]) -> [String: Any] in
-      return try self.issueRelayJoinCredential(input)
+    AsyncFunction("markPairingSubmitted") { (requestId: String) -> Void in
+      try self.markPairingSubmitted(requestId)
     }
 
-    AsyncFunction("storeRelayJoinCredential") { (input: [String: Any]) -> Void in
-      try self.storeRelayJoinCredential(input)
-    }
-
-    AsyncFunction("applyPairingDecision") { (input: [String: Any]) -> [String: Any] in
-      return try self.applyPairingDecision(input)
+    AsyncFunction("applyPairingDecision") { (input: [String: Any]) -> Void in
+      try self.applyPairingDecision(input)
     }
 
     AsyncFunction("revokeDevice") { (input: [String: Any]) -> Void in
       try self.revokeDevice(input)
+    }
+
+    AsyncFunction("relayOpen") { (input: [String: Any]) async throws -> [String: Any] in
+      let accepted = try await self.relayOpen(input)
+      return [
+        "handleId": accepted.handleId,
+        "connectionId": accepted.connectionId,
+        "maxFrameBytes": accepted.maxFrameBytes,
+        "maxQueuedBytes": accepted.maxQueuedBytes,
+      ]
+    }
+
+    AsyncFunction("relaySend") { (handleId: String, frame: Data) async throws -> Void in
+      try await self.relayTransport.send(handleId: handleId, frame: frame)
+    }
+
+    AsyncFunction("relayPoll") { (handleId: String, timeoutMs: Int) -> [String: Any] in
+      let poll = try self.relayTransport.poll(handleId: handleId, timeoutMs: timeoutMs)
+      switch poll.kind {
+      case "frame":
+        return ["kind": "frame", "bytes": poll.bytes ?? Data()]
+      case "closed":
+        return ["kind": "closed", "code": poll.code, "reason": poll.reason]
+      default:
+        return ["kind": "timeout"]
+      }
+    }
+
+    AsyncFunction("relayClose") { (handleId: String, code: Int, reason: String) -> Void in
+      self.relayTransport.close(handleId: handleId, code: code, reason: reason)
     }
 
     AsyncFunction("e2eeStartInitiator") { (input: [String: Any]) -> String in
@@ -119,11 +147,39 @@ public final class SovrelMobileSecurityModule: Module {
 
   private var keyProtection: String { "os-keychain-software" }
 
+  private func secureStore() throws -> SovrelKeychainStore {
+    let store = keychain
+    if let marker = try store.read(pendingRevokeKey) {
+      var coreError: Error?
+      do {
+        _ = try core(["op": "revoke_identity"])
+      } catch {
+        coreError = error
+      }
+      do {
+        try store.clear()
+      } catch {
+        throw sovrelError("keystore_unavailable")
+      }
+      if let coreError {
+        do {
+          try store.write(pendingRevokeKey, value: marker)
+        } catch {
+          throw sovrelError("keystore_unavailable")
+        }
+        throw coreError
+      }
+    }
+    return store
+  }
+
   private func identityView(displayLabel: String) throws -> [String: Any] {
-    var record = try keychain.read(identityKey) ?? createIdentityRecord(displayLabel: displayLabel)
+    let store = try secureStore()
+    var record = try store.read(identityKey)
+      ?? createIdentityRecord(store: store, displayLabel: displayLabel)
     if record["displayLabel"] as? String != displayLabel {
       record["displayLabel"] = displayLabel
-      try keychain.write(identityKey, value: record)
+      try store.write(identityKey, value: record)
     }
     guard
       let handleId = record["keyHandle"] as? String,
@@ -175,7 +231,10 @@ public final class SovrelMobileSecurityModule: Module {
     ]
   }
 
-  private func createIdentityRecord(displayLabel: String) throws -> [String: Any] {
+  private func createIdentityRecord(
+    store: SovrelKeychainStore,
+    displayLabel: String
+  ) throws -> [String: Any] {
     var seed = [UInt8](repeating: 0, count: 32)
     let status = seed.withUnsafeMutableBytes {
       SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!)
@@ -193,17 +252,22 @@ public final class SovrelMobileSecurityModule: Module {
       "rootSeed": base64(seed),
     ]
     for index in seed.indices { seed[index] = 0 }
-    try keychain.write(identityKey, value: record)
+    try store.write(identityKey, value: record)
     return record
   }
 
   private func beginPairingEnrollment(_ input: [String: Any]) throws -> [String: Any] {
-    let stored = try keychain.read(identityKey)
+    let store = try secureStore()
+    let stored = try store.read(identityKey)
     let identity = try identityView(
       displayLabel: stored?["displayLabel"] as? String ?? displayLabel(input)
     )
     guard
       let bootstrap = input["bootstrap"] as? [String: Any],
+      let gateway = bootstrap["gateway"] as? [String: Any],
+      let gatewayBundle = gateway["publicBundle"] as? [String: Any],
+      let routes = bootstrap["routes"] as? [Any],
+      let requestedGrants = input["requestedGrants"] as? [Any],
       let keyHandle = input["keyHandle"] as? [String: Any],
       let suppliedHandle = keyHandle["id"] as? String,
       let identityHandle = (identity["keyHandle"] as? [String: Any])?["id"] as? String,
@@ -212,70 +276,108 @@ public final class SovrelMobileSecurityModule: Module {
       throw sovrelError("invalid_opaque_handle")
     }
     let digestResult = try core(["op": "hash_canonical", "value": bootstrap])
-    let uuidResult = try core(["op": "random_uuid"])
-    let uuid = uuidResult["uuid"] as? String
     guard
       let digest = digestResult["digest"] as? String,
-      let uuid,
       let deviceId = identity["deviceId"] as? String,
       let fingerprint = identity["keyFingerprint"] as? String,
-      let label = identity["displayLabel"] as? String
+      let label = identity["displayLabel"] as? String,
+      let gatewayId = gateway["id"] as? String,
+      let gatewayFingerprint = gateway["keyFingerprint"] as? String,
+      let gatewayPublicKey = gatewayBundle["ed25519PublicKey"] as? String,
+      let gatewayKeyEpoch = gatewayBundle["keyEpoch"] as? NSNumber,
+      let pairingCode = bootstrap["pairingCode"] as? String,
+      let intentId = bootstrap["intentId"] as? String,
+      let expiresAt = bootstrap["expiresAt"] as? NSNumber
     else {
       throw sovrelError("enrollment_rejected")
     }
+    guard gatewayBundle["gatewayId"] as? String == gatewayId else {
+      throw sovrelError("gateway_verification_failed")
+    }
+    _ = try core(["op": "verify_gateway", "publicBundle": gatewayBundle, "expectedFingerprint": gatewayFingerprint])
+    guard let grantsDigest = try core(["op": "hash_mobile_grants", "grants": requestedGrants])["digest"] as? String else {
+      throw sovrelError("enrollment_rejected")
+    }
     if
-      let current = try keychain.read(enrollmentCurrentKey),
+      let current = try store.read(enrollmentCurrentKey),
       current["bootstrapDigest"] as? String == digest,
+      current["requestedGrantsDigest"] as? String == grantsDigest,
       current["keyFingerprint"] as? String == fingerprint,
       current["status"] as? String == "pending_owner_confirmation",
-      current["transportState"] as? String == "prepared_not_submitted",
+      ["prepared_not_submitted", "submitted"].contains(current["transportState"] as? String ?? ""),
       let existingId = current["requestId"] as? String
     {
-      try keychain.write(enrollmentPrefix + existingId, value: current)
+      try store.write(enrollmentPrefix + existingId, value: current)
       return receipt(current)
+    }
+    let uuidResult = try core(["op": "random_uuid"])
+    guard let uuid = uuidResult["uuid"] as? String else {
+      throw sovrelError("enrollment_rejected")
     }
     let requestId = "mpr:v1:\(uuid)"
     let submittedAt = Int(Date().timeIntervalSince1970 * 1000)
-    let signedPayload: [String: Any] = [
-      "bootstrapDigest": digest,
-      "deviceId": deviceId,
-      "keyHandle": suppliedHandle,
-      "requestId": requestId,
-      "submittedAt": submittedAt,
-    ]
-    let payloadData = try JSONSerialization.data(withJSONObject: signedPayload, options: [])
+    var nonceBytes = [UInt8](repeating: 0, count: 32)
+    let randomStatus = nonceBytes.withUnsafeMutableBytes {
+      SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!)
+    }
+    guard randomStatus == errSecSuccess else {
+      throw sovrelError("identity_unavailable")
+    }
+    let nonce = base64(nonceBytes)
+    for index in nonceBytes.indices { nonceBytes[index] = 0 }
     let signatureResult = try core([
-      "op": "sign_payload",
+      "op": "sign_mobile_pairing_enrollment",
       "handleId": suppliedHandle,
-      "payload": base64([UInt8](payloadData)),
+      "gatewayId": gatewayId,
+      "gatewayFingerprint": gatewayFingerprint,
+      "intentId": intentId,
+      "pairingCode": pairingCode,
+      "requestedGrants": requestedGrants,
+      "nonce": nonce,
+      "issuedAt": submittedAt,
     ])
     let signature = signatureResult["signature"] as? String
     guard let signature else {
       throw sovrelError("enrollment_rejected")
     }
+    let deviceBundle = identity["publicBundle"] as? [String: Any]
     let record: [String: Any] = [
       "status": "pending_owner_confirmation",
       "requestId": requestId,
       "keyFingerprint": fingerprint,
       "displayLabel": label,
       "bootstrapDigest": digest,
+      "requestedGrantsDigest": grantsDigest,
       "submittedAt": submittedAt,
+      "nonce": nonce,
+      "enrollmentSignature": signature,
+      "pairingCode": pairingCode,
+      "gatewayId": gatewayId,
+      "gatewayFingerprint": gatewayFingerprint,
+      "gatewayEd25519PublicKey": gatewayPublicKey,
+      "gatewayKeyEpoch": gatewayKeyEpoch,
+      "gatewayExpiresAt": expiresAt,
+      "deviceId": deviceId,
+      "deviceKeyEpoch": deviceBundle?["keyEpoch"] ?? 0,
+      "requestedGrants": requestedGrants,
+      "requestedRoutes": routes,
       "signature": signature,
       "transportState": "prepared_not_submitted",
     ]
-    try keychain.write(enrollmentPrefix + requestId, value: record)
-    try keychain.write(enrollmentCurrentKey, value: record)
+    try store.write(enrollmentPrefix + requestId, value: record)
+    try store.write(enrollmentCurrentKey, value: record)
     return receipt(record)
   }
 
   private func probePairing(_ input: [String: Any]) throws -> [String: Any] {
+    let store = try secureStore()
     guard
       let requestId = input["requestId"] as? String,
       let bootstrap = input["bootstrap"] as? [String: Any]
     else {
       throw sovrelError("enrollment_rejected")
     }
-    guard let record = try keychain.read(enrollmentPrefix + requestId) else {
+    guard let record = try store.read(enrollmentPrefix + requestId) else {
       throw sovrelError("enrollment_rejected")
     }
     let digestResult = try core(["op": "hash_canonical", "value": bootstrap])
@@ -302,97 +404,297 @@ public final class SovrelMobileSecurityModule: Module {
     return output
   }
 
-  private func applyPairingDecision(_ input: [String: Any]) throws -> [String: Any] {
+  private func markPairingSubmitted(_ requestId: String) throws {
+    let store = try secureStore()
     guard
-      let requestId = input["requestId"] as? String,
-      let status = input["status"] as? String,
-      ["approved", "denied", "expired", "burned", "revoked"].contains(status)
+      var record = try store.read(enrollmentPrefix + requestId),
+      record["status"] as? String == "pending_owner_confirmation"
     else {
       throw sovrelError("enrollment_rejected")
     }
-    guard var record = try keychain.read(enrollmentPrefix + requestId) else {
+    if record["transportState"] as? String == "submitted" {
+      return
+    }
+    guard record["transportState"] as? String == "prepared_not_submitted" else {
       throw sovrelError("enrollment_rejected")
     }
-    record["status"] = status
-    for key in [
-      "approvedGrants",
-      "approvedRoutes",
-      "grantRevision",
-      "capabilitySetDigest",
-      "decidedAt",
-    ] {
-      if let value = input[key] {
-        record[key] = value
-      }
-    }
-    try keychain.write(enrollmentPrefix + requestId, value: record)
-    let current = try keychain.read(enrollmentCurrentKey)
-    if (current?["requestId"] as? String) == requestId {
-      try keychain.write(enrollmentCurrentKey, value: record)
-    }
-    return ["requestId": requestId, "status": status]
+    record["transportState"] = "submitted"
+    try persistEnrollment(store: store, requestId: requestId, record: record)
   }
 
-  private func issueRelayJoinCredential(_ input: [String: Any]) throws -> [String: Any] {
+  private func applyPairingDecision(_ input: [String: Any]) throws {
+    let store = try secureStore()
     guard
+      let requestId = input["requestId"] as? String,
+      let decision = input["decision"] as? [String: Any],
+      let signature = input["signature"] as? String,
+      var record = try store.read(enrollmentPrefix + requestId)
+    else {
+      throw sovrelError("enrollment_rejected")
+    }
+    guard
+      let gatewayPublicKey = record["gatewayEd25519PublicKey"] as? String,
+      let currentStatus = record["status"] as? String,
+      let requestedGrants = record["requestedGrants"] as? [Any],
+      let requestedRoutes = record["requestedRoutes"] as? [Any],
+      let gatewayId = record["gatewayId"] as? String,
+      let bootstrapDigest = record["bootstrapDigest"] as? String,
+      let deviceId = record["deviceId"] as? String,
+      let deviceKeyEpoch = record["deviceKeyEpoch"] as? NSNumber
+    else {
+      throw sovrelError("enrollment_rejected")
+    }
+    let verified: [String: Any]
+    do {
+      verified = try core([
+        "op": "verify_pairing_decision",
+        "gatewayEd25519PublicKey": gatewayPublicKey,
+        "decision": decision,
+        "signature": signature,
+        "currentStatus": currentStatus,
+        "requestedGrants": requestedGrants,
+        "requestedRoutes": requestedRoutes,
+        "expectedGatewayId": gatewayId,
+        "expectedRequestId": requestId,
+        "expectedBootstrapDigest": bootstrapDigest,
+        "expectedDeviceId": deviceId,
+        "expectedDeviceKeyEpoch": deviceKeyEpoch,
+        "now": Int(Date().timeIntervalSince1970 * 1000),
+      ])
+    } catch {
+      throw sovrelError("enrollment_rejected")
+    }
+    guard
+      let decisionDigest = verified["decisionDigest"] as? String,
+      let status = verified["status"] as? String
+    else {
+      throw sovrelError("enrollment_rejected")
+    }
+    if verified["idempotent"] as? Bool == true {
+      guard record["lastDecisionDigest"] as? String == decisionDigest else {
+        throw sovrelError("enrollment_rejected")
+      }
+      return
+    }
+    if status == "approved" {
+      try removeRelayCredentials(store: store, record: record)
+      guard
+        let approvedRoutes = decision["approvedRoutes"] as? [[String: Any]],
+        let approvedGrants = decision["approvedGrants"] as? [Any],
+        let grantRevision = decision["grantRevision"] as? NSNumber,
+        let capabilityDigest = decision["capabilitySetDigest"] as? String,
+        let credentialExpiry = decision["credentialExpiresAt"] as? NSNumber,
+        let pairingCode = record["pairingCode"] as? String,
+        let issuedAt = decision["issuedAt"] as? NSNumber
+      else {
+        throw sovrelError("pairing_decision_invalid")
+      }
+      for route in approvedRoutes where route["kind"] as? String == "relay" {
+        guard let routeId = route["routeId"] as? String else {
+          throw sovrelError("pairing_decision_invalid")
+        }
+        guard let derived = try? core([
+          "op": "derive_relay_credential",
+          "pairingCode": pairingCode,
+          "gatewayId": gatewayId,
+          "routeId": routeId,
+          "expiresAt": credentialExpiry,
+        ]), let credential = derived["bytes"] as? String else {
+          throw sovrelError("relay_credential_unavailable")
+        }
+        try store.write(
+          credentialPrefix + routeId + "." + deviceId,
+          value: [
+            "routeId": routeId,
+            "deviceId": deviceId,
+            "credential": credential,
+            "expiresAt": credentialExpiry,
+          ]
+        )
+      }
+      record["approvedGrants"] = approvedGrants
+      record["approvedRoutes"] = approvedRoutes
+      record["grantRevision"] = grantRevision
+      record["capabilitySetDigest"] = capabilityDigest
+      record["decidedAt"] = issuedAt
+      record["credentialExpiresAt"] = credentialExpiry
+    } else {
+      try removeRelayCredentials(store: store, record: record)
+    }
+    record["status"] = status
+    record["transportState"] = status
+    record["lastDecisionDigest"] = decisionDigest
+    record.removeValue(forKey: "pairingCode")
+    try persistEnrollment(store: store, requestId: requestId, record: record)
+  }
+
+  private func persistEnrollment(
+    store: SovrelKeychainStore,
+    requestId: String,
+    record: [String: Any]
+  ) throws {
+    try store.write(enrollmentPrefix + requestId, value: record)
+    let current = try store.read(enrollmentCurrentKey)
+    if current?["requestId"] as? String == requestId {
+      try store.write(enrollmentCurrentKey, value: record)
+    }
+  }
+
+  private func removeRelayCredentials(
+    store: SovrelKeychainStore,
+    record: [String: Any]
+  ) throws {
+    guard
+      let routes = record["requestedRoutes"] as? [[String: Any]],
+      let deviceId = record["deviceId"] as? String
+    else {
+      return
+    }
+    for route in routes where route["kind"] as? String == "relay" {
+      if let routeId = route["routeId"] as? String {
+        try store.remove(credentialPrefix + routeId + "." + deviceId)
+      }
+    }
+  }
+
+  private func relayOpen(_ input: [String: Any]) async throws -> NativeRelayAccepted {
+    guard
+      let origin = input["origin"] as? String,
       let routeId = input["routeId"] as? String,
-      let deviceId = input["deviceId"] as? String,
-      let identity = try keychain.read(identityKey),
-      identity["deviceId"] as? String == deviceId,
-      let record = try keychain.read(credentialPrefix + routeId + "." + deviceId),
-      let encoded = record["credential"] as? String,
-      let expiresAt = record["expiresAt"] as? NSNumber,
-      expiresAt.int64Value > Int64(Date().timeIntervalSince1970 * 1000),
+      let deviceId = input["deviceId"] as? String
+    else {
+      throw sovrelError("protocol_error")
+    }
+    let timeoutMs = (input["joinTimeoutMs"] as? NSNumber)?.intValue ?? 8_000
+    var credential = try resolveRelayCredential(
+      origin: origin,
+      routeId: routeId,
+      deviceId: deviceId
+    )
+    defer { for index in credential.indices { credential[index] = 0 } }
+    return try await relayTransport.open(
+      origin: origin,
+      routeId: routeId,
+      credential: Data(credential),
+      timeoutMs: timeoutMs
+    )
+  }
+
+  private func resolveRelayCredential(origin: String, routeId: String, deviceId: String) throws -> [UInt8] {
+    let store = try secureStore()
+    guard
+      let identity = try store.read(identityKey),
+      identity["deviceId"] as? String == deviceId
+    else {
+      throw sovrelError("device_identity_mismatch")
+    }
+    let now = Int(Date().timeIntervalSince1970 * 1000)
+    guard
+      let enrollment = try store.read(enrollmentCurrentKey),
+      let enrollmentStatus = enrollment["status"] as? String,
+      let routes = (enrollmentStatus == "approved" ? enrollment["approvedRoutes"] : enrollment["requestedRoutes"])
+        as? [[String: Any]],
+      enrollment["deviceId"] as? String == deviceId,
+      let gatewayExpiresAt = enrollment["gatewayExpiresAt"] as? NSNumber,
+      ((enrollmentStatus == "approved"
+        ? enrollment["credentialExpiresAt"] as? NSNumber
+        : gatewayExpiresAt)?.intValue ?? 0) > now,
+      routes.contains(where: {
+        $0["kind"] as? String == "relay" &&
+          ($0["origin"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ==
+            origin.trimmingCharacters(in: CharacterSet(charactersIn: "/")) &&
+          $0["routeId"] as? String == routeId
+      })
+    else {
+      throw sovrelError("relay_credential_unavailable")
+    }
+    let credentialKey = credentialPrefix + routeId + "." + deviceId
+    if let stored = try store.read(credentialKey) {
+      let expiresAt = (stored["expiresAt"] as? NSNumber)?.intValue ?? 0
+      if expiresAt > now, let encoded = stored["credential"] as? String,
+        let bytes = decodeBase64(encoded), (16...2048).contains(bytes.count)
+      {
+        return bytes
+      }
+      try store.remove(credentialKey)
+    }
+    guard
+      enrollmentStatus == "pending_owner_confirmation",
+      let pairingCode = enrollment["pairingCode"] as? String,
+      !pairingCode.isEmpty,
+      let gatewayId = enrollment["gatewayId"] as? String
+    else {
+      throw sovrelError("relay_credential_unavailable")
+    }
+    guard
+      let derived = try? core([
+        "op": "derive_relay_credential",
+        "pairingCode": pairingCode,
+        "gatewayId": gatewayId,
+        "routeId": routeId,
+        "expiresAt": gatewayExpiresAt,
+      ]),
+      let encoded = derived["bytes"] as? String,
       let bytes = decodeBase64(encoded),
       (16...2048).contains(bytes.count)
     else {
       throw sovrelError("relay_credential_unavailable")
     }
-    return [
-      "routeId": routeId,
-      "bytes": bytes.map { Int($0) },
-      "expiresAt": expiresAt,
-    ]
-  }
-
-  private func storeRelayJoinCredential(_ input: [String: Any]) throws {
-    guard
-      let routeId = input["routeId"] as? String,
-      !routeId.isEmpty,
-      let deviceId = input["deviceId"] as? String,
-      !deviceId.isEmpty,
-      let bytes = byteInput(input["bytes"]),
-      (16...2048).contains(bytes.count),
-      let expiresAt = input["expiresAt"] as? NSNumber,
-      expiresAt.int64Value > Int64(Date().timeIntervalSince1970 * 1000)
-    else {
-      throw sovrelError("relay_credential_unavailable")
-    }
-    try keychain.write(
-      credentialPrefix + routeId + "." + deviceId,
+    try store.write(
+      credentialKey,
       value: [
         "routeId": routeId,
         "deviceId": deviceId,
-        "credential": base64(bytes),
-        "expiresAt": expiresAt,
+        "credential": encoded,
+        "expiresAt": gatewayExpiresAt,
       ]
     )
+    return bytes
   }
 
   private func revokeDevice(_ input: [String: Any]) throws {
-    if
-      let current = try keychain.read(identityKey),
-      let requested = input["deviceId"] as? String,
-      current["deviceId"] as? String != requested
-    {
-      return
+    let store = try secureStore()
+    let current = try store.read(identityKey)
+    let requested = input["deviceId"] as? String
+    if let requested {
+      guard let current else {
+        throw sovrelError("identity_unavailable")
+      }
+      guard current["deviceId"] as? String == requested else {
+        throw sovrelError("device_identity_mismatch")
+      }
     }
-    try keychain.clear()
-    _ = try core(["op": "revoke_identity"])
+    let marker: [String: Any] = ["deviceId": current?["deviceId"] as? String ?? requested ?? ""]
+    var storeFailure: Error?
+    var coreFailure: Error?
+    do {
+      try store.write(pendingRevokeKey, value: marker)
+    } catch {
+      storeFailure = error
+    }
+    do {
+      _ = try core(["op": "revoke_identity"])
+    } catch {
+      coreFailure = error
+    }
+    do {
+      try store.clear()
+    } catch {
+      if storeFailure == nil { storeFailure = error }
+    }
+    if coreFailure != nil {
+      do {
+        try store.write(pendingRevokeKey, value: marker)
+      } catch {
+        if storeFailure == nil { storeFailure = error }
+      }
+    }
+    if storeFailure != nil { throw sovrelError("keystore_unavailable") }
+    if coreFailure != nil { throw sovrelError("native_security_unavailable") }
   }
 
   private func e2eeStartInitiator(_ input: [String: Any]) throws -> String {
-    let storedIdentity = try keychain.read(identityKey)
+    let storedIdentity = try secureStore().read(identityKey)
     let storedLabel = storedIdentity?["displayLabel"] as? String
     let identity = try identityView(displayLabel: storedLabel ?? "Sovrel Mobile")
     guard
@@ -438,89 +740,61 @@ public final class SovrelMobileSecurityModule: Module {
 
   private func e2eeHandleCall(_ operation: String, _ handleId: String) throws -> [UInt8] {
     let result = try core(["op": operation, "handleId": handleId])
-    guard let encoded = result["bytes"] as? String, let bytes = decodeBase64(encoded) else {
-      return []
-    }
+    guard let encoded = result["bytes"] as? String, let bytes = decodeBase64(encoded) else { return [] }
     return bytes
   }
 
-  private func e2eeBytesCall(
-    _ operation: String,
-    _ handleId: String,
-    _ field: String,
-    _ bytes: [UInt8]
-  ) throws -> [UInt8] {
-    let result = try core([
-      "op": operation,
-      "handleId": handleId,
-      field: base64(bytes),
-    ])
+  private func e2eeBytesCall(_ operation: String, _ handleId: String, _ field: String, _ bytes: [UInt8]) throws -> [UInt8] {
+    let result = try core(["op": operation, "handleId": handleId, field: base64(bytes)])
     guard let encoded = result["bytes"] as? String, let output = decodeBase64(encoded) else {
       throw sovrelError("record_invalid")
     }
     return output
   }
 
-  private func core(_ request: [String: Any]) throws -> [String: Any] {
-    try SovrelCoreNative.call(request)
-  }
+  private func core(_ request: [String: Any]) throws -> [String: Any] { try SovrelCoreNative.call(request) }
 
   private func receipt(_ record: [String: Any]) -> [String: Any] {
     [
-      "requestId": record["requestId"] as? String ?? "",
-      "keyFingerprint": record["keyFingerprint"] as? String ?? "",
-      "displayLabel": record["displayLabel"] as? String ?? "",
-      "status": record["status"] as? String ?? "",
-      "transportState": record["transportState"] as? String ?? "",
+      "requestId": record["requestId"] as? String ?? "", "keyFingerprint": record["keyFingerprint"] as? String ?? "",
+      "displayLabel": record["displayLabel"] as? String ?? "", "status": record["status"] as? String ?? "",
+      "transportState": record["transportState"] as? String ?? "", "nonce": record["nonce"] as? String ?? "",
+      "enrollmentSignature": record["enrollmentSignature"] as? String ?? "",
       "bootstrapDigest": record["bootstrapDigest"] as? String ?? "",
       "submittedAt": record["submittedAt"] ?? 0,
     ]
   }
 
   private func displayLabel(_ input: [String: Any]) -> String {
-    guard let raw = input["displayLabel"] as? String else { return "Sovrel Mobile" }
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = (input["displayLabel"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty && trimmed.count <= 120 ? trimmed : "Sovrel Mobile"
   }
 
   private func byteInput(_ value: Any?) -> [UInt8]? {
-    if let data = value as? Data {
-      return [UInt8](data)
+    if let data = value as? Data { return [UInt8](data) }
+    if let values = value as? [UInt8] { return values }
+    guard let values = value as? [NSNumber] else { return nil }
+    var output: [UInt8] = []
+    for entry in values {
+      let number = entry.intValue; guard (0...255).contains(number) else { return nil }
+      output.append(UInt8(number))
     }
-    if let values = value as? [NSNumber] {
-      var output: [UInt8] = []
-      output.reserveCapacity(values.count)
-      for entry in values {
-        let number = entry.intValue
-        guard (0...255).contains(number) else { return nil }
-        output.append(UInt8(number))
-      }
-      return output
-    }
-    if let values = value as? [UInt8] {
-      return values
-    }
-    return nil
+    return output
   }
 
   private func base64(_ bytes: [UInt8]) -> String {
-    Data(bytes).base64EncodedString()
-      .replacingOccurrences(of: "+", with: "-")
-      .replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: "=", with: "")
+    Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
   }
 
   private func decodeBase64(_ value: String) -> [UInt8]? {
-    var standard = value
-      .replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
+    var standard = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
     standard += String(repeating: "=", count: (4 - standard.count % 4) % 4)
-    guard let data = Data(base64Encoded: standard) else { return nil }
-    return [UInt8](data)
+    return Data(base64Encoded: standard).map { [UInt8]($0) }
   }
 
   private let identityKey = "identity.v1"
   private let enrollmentPrefix = "enrollment.v1."
   private let enrollmentCurrentKey = "enrollment.v1.current"
   private let credentialPrefix = "credential.v1."
+  private let pendingRevokeKey = "revocation.v1.pending"
 }

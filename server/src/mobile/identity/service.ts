@@ -13,6 +13,8 @@ import {
   normalizeMobileGrants,
   normalizeMobileResource,
 } from "./capabilities.js";
+import { resolveMobilePairingRequestId } from "./pairingRequestId.js";
+import { probeMobilePairingRequest } from "./pairingProbe.js";
 import {
   MobileIdentityRepositoryConflict,
   type MobileIdentityClock,
@@ -57,6 +59,8 @@ import {
   type CreatedPairingIntentView,
   type MobileIdentityServiceOptions,
   type MobilePairingRequestView,
+  type MobilePairingProbeView,
+  type ProbeMobilePairingRequestInput,
   type RedeemPairingRequestInput,
 } from "./serviceSupport.js";
 import {
@@ -295,8 +299,8 @@ export class MobileIdentityService {
           );
         }
         if (
-          intent.gatewayId !== bootstrap.gateway.id ||
-          intent.gatewayFingerprint !== bootstrap.gateway.keyFingerprint ||
+          intent.gatewayId !== bootstrap.gateway.id || intent.gatewayFingerprint !== bootstrap.gateway.keyFingerprint ||
+          intent.expiresAt !== bootstrap.expiresAt ||
           JSON.stringify(intent.gatewayPublicBundle) !== JSON.stringify(bootstrap.gateway.publicBundle) ||
           JSON.stringify(intent.routes) !== JSON.stringify(bootstrap.routes)
         ) {
@@ -334,6 +338,14 @@ export class MobileIdentityService {
             409,
           );
         }
+        const resolvedRequestId = resolveMobilePairingRequestId(
+          input.requestId,
+          () => this.ids.next("request"),
+          (requestId) => this.repository.findPairingRequestById(requestId),
+        );
+        if (!resolvedRequestId.ok) {
+          return failure<MobilePairingRequestView>(resolvedRequestId.code, resolvedRequestId.message, resolvedRequestId.status);
+        }
         if (intent.status !== "pending") {
           return failure<MobilePairingRequestView>(
             "pairing_intent_not_pending",
@@ -348,7 +360,7 @@ export class MobileIdentityService {
             409,
           );
         }
-        const requestId = this.ids.next("request");
+        const requestId = resolvedRequestId.requestId;
         const record: MobilePairingRequestRecord = {
           id: requestId,
           intentId: intent.id,
@@ -390,6 +402,9 @@ export class MobileIdentityService {
     }
   }
 
+  probePairingRequest(input: ProbeMobilePairingRequestInput): MobileIdentityResult<MobilePairingProbeView> {
+    return probeMobilePairingRequest({ repository: this.repository, clock: this.clock, featureEnabled: this.featureEnabled }, input);
+  }
   listPendingPairingRequests(
     userId: string,
     limit = 50,

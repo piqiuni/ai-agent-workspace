@@ -345,31 +345,13 @@ export class GatewayConnectionController {
         throw new NativeSecurityError('identity_unavailable');
       }
 
-      const joinCredential = await guarded(
-        this.#security.issueRelayJoinCredential({
+      const channel: RelayChannel = await guarded(
+        this.#relay.dial({
+          origin: route.origin,
           routeId: route.routeId,
           deviceId: this.#record.deviceId,
         }),
       );
-      if (
-        joinCredential.routeId !== route.routeId ||
-        joinCredential.expiresAt <= this.#now()
-      ) {
-        joinCredential.bytes.fill(0);
-        throw new RelayTransportError('join_rejected');
-      }
-      let channel: RelayChannel;
-      try {
-        channel = await guarded(
-          this.#relay.dial({
-            origin: route.origin,
-            routeId: route.routeId,
-            joinCredential: joinCredential.bytes,
-          }),
-        );
-      } finally {
-        joinCredential.bytes.fill(0);
-      }
       this.#channel = channel;
       this.#ensureGeneration(generation);
       this.#dispatch({ type: 'transport_joined', at: this.#now() });

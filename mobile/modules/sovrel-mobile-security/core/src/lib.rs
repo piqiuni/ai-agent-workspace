@@ -81,6 +81,7 @@ mod tests {
     use super::call_json;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
+    use ed25519_dalek::{Signer, SigningKey};
     use serde_json::{json, Value};
     use sovrel_mobile_e2ee::{
         ChannelBinding, ResponderHandshake, RouteBinding, StaticKeypair, StaticPublicKey,
@@ -157,6 +158,244 @@ mod tests {
         let response = call(mismatch);
         assert_eq!(response["ok"], false);
         assert_eq!(response["error"]["code"], "gateway_verification_failed");
+    }
+
+    #[test]
+    fn relay_credential_derivation_matches_gateway_hkdf_vector() {
+        let result = result(call(json!({
+            "op": "derive_relay_credential",
+            "pairingCode": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+            "gatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "routeId": "route_0123456789abcd",
+            "expiresAt": 1_800_000_300_000_u64
+        })));
+        assert_eq!(
+            result["bytes"],
+            "l99EZ2lDUuSkmI4UV69zIzDFXAyyrT1LIenmlHKpRNA"
+        );
+        assert_eq!(result["expiresAt"], 1_800_000_300_000_u64);
+    }
+
+    #[test]
+    fn pairing_enrollment_signature_matches_server_transcript_vector() {
+        let _guard = state_test_guard();
+        let identity = result(call(json!({
+            "op": "register_identity",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "rootSeed": seed(),
+            "deviceId": "dev:v1:00000000-0000-4000-8000-000000000001",
+            "keyEpoch": 1,
+            "createdAt": 1_700_000_000_000_u64
+        })));
+        let enrollment = result(call(json!({
+            "op": "sign_mobile_pairing_enrollment",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "gatewayId": "gw:v1:00000000-0000-4000-8000-000000000002",
+            "gatewayFingerprint": "2dc64d40e1d1fa6991446c5975520f366986bd552a006eec905861ff832fb6db",
+            "intentId": "mpi:v1:00000000-0000-4000-8000-000000000003",
+            "pairingCode": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+            "requestedGrants": [{
+                "capability": "sessions.read",
+                "resource": {
+                    "kind": "gateway",
+                    "id": "gw:v1:00000000-0000-4000-8000-000000000002"
+                },
+                "constraints": {}
+            }],
+            "nonce": URL_SAFE_NO_PAD.encode([7_u8; 32]),
+            "issuedAt": 1_800_000_000_000_u64
+        })));
+        assert_eq!(
+            identity["publicBundle"]["ed25519PublicKey"],
+            "kDO2eheeZeiNER9kWrm7srHwMt8z-fPyKY33TND7N3s"
+        );
+        assert_eq!(
+            identity["publicBundle"]["x25519PublicKey"],
+            "EwPU454Af7UFJ49u6jU88BKOFPwCpToth2EfVdWazz0"
+        );
+        assert_eq!(
+            identity["keyFingerprint"],
+            "87b9c739f8655f9bf4ee178df711d3a72790b49e5e64ee0b9005fd76463b7ed4"
+        );
+        assert_eq!(
+            enrollment["signature"],
+            "Hx-lTW8wuwcd7qulW2bgXhc8CQ_9kkUcHseTEpOrGLAXFNIrKDi92YnePVrHaZb5_7IPVjI_QmEy8SelRicvDA"
+        );
+        let multi_grant = result(call(json!({
+            "op": "sign_mobile_pairing_enrollment",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "gatewayId": "gw:v1:00000000-0000-4000-8000-000000000002",
+            "gatewayFingerprint": "2dc64d40e1d1fa6991446c5975520f366986bd552a006eec905861ff832fb6db",
+            "intentId": "mpi:v1:00000000-0000-4000-8000-000000000003",
+            "pairingCode": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+            "requestedGrants": [
+                {
+                    "capability": "tasks.read",
+                    "resource": {
+                        "kind": "gateway",
+                        "id": "gw:v1:00000000-0000-4000-8000-000000000002"
+                    },
+                    "constraints": {}
+                },
+                {
+                    "capability": "sessions.read",
+                    "resource": {
+                        "kind": "gateway",
+                        "id": "gw:v1:00000000-0000-4000-8000-000000000002"
+                    },
+                    "constraints": {}
+                }
+            ],
+            "nonce": URL_SAFE_NO_PAD.encode([7_u8; 32]),
+            "issuedAt": 1_800_000_000_000_u64
+        })));
+        assert_eq!(
+            multi_grant["signature"],
+            "XSM6jyvYMQUT_kbs-o6saJfKvkkXI0h0sszU7QGezF1-w6sKwOhW778NkYqAlOUv9bmR6ZZK6UEXaI6tZzygBg"
+        );
+        let grants_digest = result(call(json!({
+            "op": "hash_mobile_grants",
+            "grants": [
+                {
+                    "capability": "tasks.read",
+                    "resource": {
+                        "kind": "gateway",
+                        "id": "gw:v1:00000000-0000-4000-8000-000000000002"
+                    },
+                    "constraints": {}
+                },
+                {
+                    "capability": "sessions.read",
+                    "resource": {
+                        "kind": "gateway",
+                        "id": "gw:v1:00000000-0000-4000-8000-000000000002"
+                    },
+                    "constraints": {}
+                }
+            ]
+        })));
+        assert_eq!(
+            grants_digest["digest"],
+            "75d7426006fdc0aa18bcc31633c3cb713780f5f76764525da18358ab76a3f60f"
+        );
+    }
+
+    #[test]
+    fn gateway_signed_decision_enforces_binding_scope_and_one_way_transitions() {
+        let signing_key = SigningKey::from_bytes(&[9_u8; 32]);
+        let public_key = URL_SAFE_NO_PAD.encode(signing_key.verifying_key().to_bytes());
+        let requested_grant = json!({
+            "capability": "sessions.read",
+            "resource": { "kind": "gateway", "id": "gw:v1:11111111-1111-4111-8111-111111111111" },
+            "constraints": { "readOnly": true }
+        });
+        let requested_route = json!({
+            "kind": "relay",
+            "origin": "wss://relay.example.com",
+            "routeId": "route_0123456789abcd"
+        });
+        let capability_digest =
+            crate::identity::mobile_grant_set_digest(&json!([requested_grant.clone()])).unwrap();
+        let decision = json!({
+            "v": 1,
+            "type": "mobile-pairing-decision",
+            "decisionId": "mpd:v1:33333333-3333-4333-8333-333333333333",
+            "gatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "requestId": "mpr:v1:33333333-3333-4333-8333-333333333333",
+            "bootstrapDigest": "b".repeat(64),
+            "deviceId": "dev:v1:44444444-4444-4444-8444-444444444444",
+            "deviceKeyEpoch": 1,
+            "status": "approved",
+            "issuedAt": 1_800_000_000_000_u64,
+            "expiresAt": 1_800_000_010_000_u64,
+            "grantRevision": 1,
+            "capabilitySetDigest": capability_digest,
+            "approvedGrants": [requested_grant],
+            "approvedRoutes": [requested_route],
+            "credentialExpiresAt": 1_800_000_005_000_u64
+        });
+        let mut transcript = b"ai-agent-workspace/mobile-pairing-decision/v1\0".to_vec();
+        transcript.extend_from_slice(crate::identity::canonical_json(&decision).as_bytes());
+        let signature = URL_SAFE_NO_PAD.encode(signing_key.sign(&transcript).to_bytes());
+        let base_request = json!({
+            "op": "verify_pairing_decision",
+            "gatewayEd25519PublicKey": public_key,
+            "decision": decision,
+            "signature": signature,
+            "currentStatus": "pending_owner_confirmation",
+            "requestedGrants": [requested_grant],
+            "requestedRoutes": [requested_route],
+            "expectedGatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "expectedRequestId": "mpr:v1:33333333-3333-4333-8333-333333333333",
+            "expectedBootstrapDigest": "b".repeat(64),
+            "expectedDeviceId": "dev:v1:44444444-4444-4444-8444-444444444444",
+            "expectedDeviceKeyEpoch": 1_u64,
+            "now": 1_800_000_001_000_u64
+        });
+        let verified = result(call(base_request.clone()));
+        assert_eq!(verified["verified"], true);
+        assert_eq!(verified["idempotent"], false);
+
+        let mut bound = base_request.clone();
+        bound["expectedDeviceId"] = json!("dev:v1:55555555-5555-4555-8555-555555555555");
+        assert_eq!(
+            call(bound)["error"]["code"],
+            "pairing_decision_binding_invalid"
+        );
+
+        let mut wrong_digest = base_request.clone();
+        wrong_digest["decision"]["capabilitySetDigest"] = json!("d".repeat(64));
+        let mut wrong_digest_transcript =
+            b"ai-agent-workspace/mobile-pairing-decision/v1\0".to_vec();
+        wrong_digest_transcript.extend_from_slice(
+            crate::identity::canonical_json(&wrong_digest["decision"]).as_bytes(),
+        );
+        wrong_digest["signature"] =
+            json!(URL_SAFE_NO_PAD.encode(signing_key.sign(&wrong_digest_transcript).to_bytes()));
+        assert_eq!(call(wrong_digest)["error"]["code"], "pairing_scope_invalid");
+
+        let mut revoked = base_request.clone();
+        revoked["decision"]["status"] = json!("revoked");
+        for key in [
+            "grantRevision",
+            "capabilitySetDigest",
+            "approvedGrants",
+            "approvedRoutes",
+            "credentialExpiresAt",
+        ] {
+            revoked["decision"].as_object_mut().unwrap().remove(key);
+        }
+        let mut revoked_transcript = b"ai-agent-workspace/mobile-pairing-decision/v1\0".to_vec();
+        revoked_transcript
+            .extend_from_slice(crate::identity::canonical_json(&revoked["decision"]).as_bytes());
+        revoked["signature"] =
+            json!(URL_SAFE_NO_PAD.encode(signing_key.sign(&revoked_transcript).to_bytes()));
+        revoked["currentStatus"] = json!("approved");
+        assert_eq!(result(call(revoked.clone()))["verified"], true);
+
+        let mut forbidden = revoked;
+        forbidden["decision"]["status"] = json!("approved");
+        forbidden["decision"]["grantRevision"] = json!(1);
+        forbidden["decision"]["capabilitySetDigest"] = json!(capability_digest);
+        forbidden["decision"]["approvedGrants"] = json!([requested_grant]);
+        forbidden["decision"]["approvedRoutes"] = json!([requested_route]);
+        forbidden["decision"]["credentialExpiresAt"] = json!(1_800_000_005_000_u64);
+        let mut forbidden_transcript = b"ai-agent-workspace/mobile-pairing-decision/v1\0".to_vec();
+        forbidden_transcript
+            .extend_from_slice(crate::identity::canonical_json(&forbidden["decision"]).as_bytes());
+        forbidden["signature"] =
+            json!(URL_SAFE_NO_PAD.encode(signing_key.sign(&forbidden_transcript).to_bytes()));
+        forbidden["currentStatus"] = json!("revoked");
+        let transition_error = call(forbidden.clone());
+        assert_eq!(
+            transition_error["error"]["code"],
+            "pairing_state_transition_rejected"
+        );
+
+        forbidden["currentStatus"] = json!("pending_owner_confirmation");
+        forbidden["requestedGrants"] = json!([]);
+        let scope_error = call(forbidden);
+        assert_eq!(scope_error["error"]["code"], "pairing_scope_invalid");
     }
 
     #[test]

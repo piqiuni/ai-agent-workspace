@@ -8,3 +8,4 @@ export * from "./operationLedger.js";
 export * from "./subscriptionManager.js";
 export * from "./connection.js";
 export * from "./sessionAdapter.js";
+export * from "./pairingAdapter.js";

@@ -17,7 +17,8 @@ export function createUnavailableNativeSecurityAdapter(): NativeSecurityAdapter 
     verifyGatewayIdentity: unavailable,
     beginPairingEnrollment: unavailable,
     probePairing: unavailable,
-    issueRelayJoinCredential: unavailable,
     revokeDevice: unavailable,
+    markPairingSubmitted: unavailable,
+    applyPairingDecision: unavailable,
   };
 }

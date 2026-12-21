@@ -10,11 +10,39 @@ import java.util.UUID
 
 class SovrelMobileSecurityModule : Module() {
   private val secureRandom = SecureRandom()
+  private val relayTransport = SovrelRelayTransport()
 
   private val store: SovrelNativeStore
-    get() = SovrelNativeStore(
-      requireNotNull(appContext.reactContext) { "React context unavailable" },
-    )
+    get() {
+      val nativeStore = SovrelNativeStore(
+        requireNotNull(appContext.reactContext) { "React context unavailable" },
+      )
+      recoverPendingRevocation(nativeStore)
+      return nativeStore
+    }
+
+  private fun recoverPendingRevocation(nativeStore: SovrelNativeStore) {
+    val marker = nativeStore.read(PENDING_REVOKE_KEY) ?: return
+    var coreFailure: Throwable? = null
+    try {
+      SovrelCoreNative.call(JSONObject().put("op", "revoke_identity"))
+    } catch (error: Throwable) {
+      coreFailure = error
+    }
+    try {
+      nativeStore.clear()
+    } catch (_: Throwable) {
+      throw SovrelSecurityException("keystore_unavailable")
+    }
+    if (coreFailure != null) {
+      try {
+        nativeStore.write(PENDING_REVOKE_KEY, marker)
+      } catch (_: Throwable) {
+        throw SovrelSecurityException("keystore_unavailable")
+      }
+      throw SovrelSecurityException("native_security_unavailable")
+    }
+  }
 
   override fun definition() = ModuleDefinition {
     Name("SovrelMobileSecurity")
@@ -32,12 +60,13 @@ class SovrelMobileSecurityModule : Module() {
         "hardwareBacked" to false,
         "biometricRequired" to false,
         "keyProtection" to KEY_PROTECTION,
+        "wrappingKeySecurityLevel" to nativeStore.wrappingKeySecurityLevel,
         "wrappingKeyHardwareBacked" to nativeStore.wrappingKeyHardwareBacked,
         "fallbackLabel" to "ed25519-x25519-software-keystore-wrapped",
         "secureEnrollmentStorage" to true,
-        "enrollmentTransport" to "prepared-local-only",
+        "enrollmentTransport" to "relay-mobile-protocol-v1",
         "secureCredentialStorage" to true,
-        "credentialIssuance" to "stored-value-only",
+        "credentialIssuance" to "native-derived",
         "noiseState" to "native-memory-handle",
         "noiseAuditStatus" to "prototype-unreviewed",
       )
@@ -69,21 +98,48 @@ class SovrelMobileSecurityModule : Module() {
       probePairing(input)
     }
 
-    AsyncFunction("issueRelayJoinCredential") { input: Map<String, Any?> ->
-      issueRelayJoinCredential(input)
-    }
-
-    AsyncFunction("storeRelayJoinCredential") { input: Map<String, Any?> ->
-      storeRelayJoinCredential(input)
+    AsyncFunction("applyPairingDecision") { input: Map<String, Any?> ->
+      applyPairingDecision(input)
       null
     }
 
-    AsyncFunction("applyPairingDecision") { input: Map<String, Any?> ->
-      applyPairingDecision(input)
+    AsyncFunction("markPairingSubmitted") { requestId: String ->
+      markPairingSubmitted(requestId)
+      null
     }
 
     AsyncFunction("revokeDevice") { input: Map<String, Any?> ->
       revokeDevice(input)
+      null
+    }
+
+    AsyncFunction("relayOpen") { input: Map<String, Any?> ->
+      relayOpen(input)
+    }
+
+    AsyncFunction("relaySend") { handleId: String, frame: ByteArray ->
+      relayTransport.send(handleId, frame)
+      null
+    }
+
+    AsyncFunction("relayPoll") { handleId: String, timeoutMs: Int ->
+      val poll = relayTransport.poll(handleId, timeoutMs)
+      when (poll.kind) {
+        "frame" -> mapOf(
+          "kind" to "frame",
+          "bytes" to requireNotNull(poll.bytes).map { it.toInt() and 0xff },
+        )
+        "closed" -> mapOf(
+          "kind" to "closed",
+          "code" to poll.code,
+          "reason" to poll.reason,
+        )
+        else -> mapOf("kind" to "timeout")
+      }
+    }
+
+    AsyncFunction("relayClose") { handleId: String, code: Int, reason: String ->
+      relayTransport.close(handleId, code, reason)
       null
     }
 
@@ -206,10 +262,27 @@ class SovrelMobileSecurityModule : Module() {
     )
     val bootstrap = input["bootstrap"] as? Map<*, *>
       ?: throw SovrelSecurityException("enrollment_rejected")
+    val gateway = bootstrap["gateway"] as? Map<*, *>
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val gatewayBundle = gateway["publicBundle"] as? Map<*, *>
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val routes = bootstrap["routes"] as? List<*>
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val requestedGrants = input["requestedGrants"] as? List<*>
+      ?: throw SovrelSecurityException("enrollment_rejected")
     val keyHandle = input["keyHandle"] as? Map<*, *>
     if (keyHandle?.get("id") != (identity["keyHandle"] as Map<*, *>)["id"]) {
       throw SovrelSecurityException("invalid_opaque_handle")
     }
+    if (gatewayBundle["gatewayId"] != gateway["id"] || gateway["keyFingerprint"] !is String) {
+      throw SovrelSecurityException("gateway_verification_failed")
+    }
+    core(
+      JSONObject()
+        .put("op", "verify_gateway")
+        .put("publicBundle", jsonValue(gatewayBundle))
+        .put("expectedFingerprint", gateway["keyFingerprint"]),
+    )
     val bootstrapJson = jsonValue(bootstrap)
     val digestResult = core(
       JSONObject()
@@ -217,13 +290,19 @@ class SovrelMobileSecurityModule : Module() {
         .put("value", bootstrapJson),
     )
     val digest = digestResult.getString("digest")
+    val grantsDigest = core(
+      JSONObject()
+        .put("op", "hash_mobile_grants")
+        .put("grants", jsonValue(requestedGrants)),
+    ).getString("digest")
     val current = nativeStore.read(ENROLLMENT_CURRENT_KEY)
     if (
       current != null &&
       current.optString("bootstrapDigest") == digest &&
+      current.optString("requestedGrantsDigest") == grantsDigest &&
       current.optString("keyFingerprint") == identity["keyFingerprint"] &&
       current.optString("status") == "pending_owner_confirmation" &&
-      current.optString("transportState") == "prepared_not_submitted"
+      current.optString("transportState") in setOf("prepared_not_submitted", "submitted")
     ) {
       val existingId = current.getString("requestId")
       nativeStore.write(ENROLLMENT_PREFIX + existingId, current)
@@ -232,27 +311,43 @@ class SovrelMobileSecurityModule : Module() {
     val requestUuid = core(JSONObject().put("op", "random_uuid")).getString("uuid")
     val requestId = "mpr:v1:$requestUuid"
     val submittedAt = System.currentTimeMillis()
-    val signedPayload = JSONObject()
-      .put("bootstrapDigest", digest)
-      .put("deviceId", identity["deviceId"])
-      .put("keyHandle", (identity["keyHandle"] as Map<*, *>)["id"])
-      .put("requestId", requestId)
-      .put("submittedAt", submittedAt)
-      .toString()
-    val signature = core(
+    val nonceBytes = ByteArray(32).also(secureRandom::nextBytes)
+    val nonce = base64(nonceBytes)
+    nonceBytes.fill(0)
+    val signing = core(
       JSONObject()
-        .put("op", "sign_payload")
+        .put("op", "sign_mobile_pairing_enrollment")
         .put("handleId", (identity["keyHandle"] as Map<*, *>)["id"])
-        .put("payload", base64(signedPayload.toByteArray(Charsets.UTF_8))),
-    ).getString("signature")
+        .put("gatewayId", gateway["id"])
+        .put("gatewayFingerprint", gateway["keyFingerprint"])
+        .put("intentId", bootstrap["intentId"])
+        .put("pairingCode", bootstrap["pairingCode"])
+        .put("requestedGrants", jsonValue(requestedGrants))
+        .put("nonce", nonce)
+        .put("issuedAt", submittedAt),
+    )
+    val signature = signing.getString("signature")
     val record = JSONObject()
       .put("status", "pending_owner_confirmation")
       .put("requestId", requestId)
       .put("keyFingerprint", identity["keyFingerprint"])
       .put("displayLabel", identity["displayLabel"])
-      .put("bootstrapDigest", digestResult.getString("digest"))
+      .put("bootstrapDigest", digest)
+      .put("requestedGrantsDigest", grantsDigest)
       .put("submittedAt", submittedAt)
-      .put("signature", signature)
+      .put("nonce", nonce)
+      .put("enrollmentSignature", signature)
+      .put("pairingCode", bootstrap["pairingCode"])
+      .put("gatewayId", gateway["id"])
+      .put("gatewayFingerprint", gateway["keyFingerprint"])
+      .put("gatewayEd25519PublicKey", gatewayBundle["ed25519PublicKey"])
+      .put("gatewayKeyEpoch", gatewayBundle["keyEpoch"])
+      .put("gatewayExpiresAt", (bootstrap["expiresAt"] as Number).toLong())
+      .put("deviceId", identity["deviceId"])
+      .put("deviceKeyEpoch", (identity["publicBundle"] as Map<*, *>)["keyEpoch"])
+      .put("requestedGrants", jsonValue(requestedGrants))
+      .put("requestedRoutes", jsonValue(routes))
+      .put("signature", signing.getString("signature"))
       .put("transportState", "prepared_not_submitted")
     nativeStore.write(ENROLLMENT_PREFIX + requestId, record)
     nativeStore.write(ENROLLMENT_CURRENT_KEY, record)
@@ -287,87 +382,291 @@ class SovrelMobileSecurityModule : Module() {
     ).filterValues { it != null }
   }
 
+  private fun markPairingSubmitted(requestId: String) {
+    val nativeStore = store
+    val record = nativeStore.read(ENROLLMENT_PREFIX + requestId)
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    if (record.optString("transportState") == "submitted") return
+    if (
+      record.optString("status") != "pending_owner_confirmation" ||
+      record.optString("transportState") != "prepared_not_submitted"
+    ) {
+      throw SovrelSecurityException("enrollment_rejected")
+    }
+    record.put("transportState", "submitted")
+    persistEnrollment(nativeStore, requestId, record)
+  }
+
   private fun applyPairingDecision(input: Map<String, Any?>): Map<String, Any?> {
     val requestId = input["requestId"] as? String
       ?: throw SovrelSecurityException("enrollment_rejected")
-    val record = store.read(ENROLLMENT_PREFIX + requestId)
+    val nativeStore = store
+    val record = nativeStore.read(ENROLLMENT_PREFIX + requestId)
       ?: throw SovrelSecurityException("enrollment_rejected")
-    val status = input["status"] as? String
+    val decision = input["decision"] as? Map<*, *>
       ?: throw SovrelSecurityException("enrollment_rejected")
-    if (status !in setOf("approved", "denied", "expired", "burned", "revoked")) {
+    val signature = input["signature"] as? String
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val decisionJson = jsonValue(decision) as JSONObject
+    if (
+      decisionJson.optString("requestId") != requestId ||
+      decisionJson.optString("gatewayId") != record.optString("gatewayId") ||
+      decisionJson.optString("bootstrapDigest") != record.optString("bootstrapDigest") ||
+      decisionJson.optString("deviceId") != record.optString("deviceId") ||
+      decisionJson.optLong("deviceKeyEpoch") != record.optLong("deviceKeyEpoch")
+    ) {
       throw SovrelSecurityException("enrollment_rejected")
     }
-    record.put("status", status)
-    input["approvedGrants"]?.let { record.put("approvedGrants", jsonValue(it)) }
-    input["approvedRoutes"]?.let { record.put("approvedRoutes", jsonValue(it)) }
-    input["grantRevision"]?.let { record.put("grantRevision", it) }
-    input["capabilitySetDigest"]?.let { record.put("capabilitySetDigest", it) }
-    input["decidedAt"]?.let { record.put("decidedAt", it) }
-    store.write(ENROLLMENT_PREFIX + requestId, record)
-    val current = store.read(ENROLLMENT_CURRENT_KEY)
-    if (current?.optString("requestId") == requestId) {
-      store.write(ENROLLMENT_CURRENT_KEY, record)
+    val verified = try {
+      core(
+        JSONObject()
+          .put("op", "verify_pairing_decision")
+          .put("gatewayEd25519PublicKey", record.getString("gatewayEd25519PublicKey"))
+          .put("decision", decisionJson)
+          .put("signature", signature)
+          .put("currentStatus", record.getString("status"))
+          .put("requestedGrants", record.getJSONArray("requestedGrants"))
+          .put("requestedRoutes", record.getJSONArray("requestedRoutes"))
+          .put("expectedGatewayId", record.getString("gatewayId"))
+          .put("expectedRequestId", requestId)
+          .put("expectedBootstrapDigest", record.getString("bootstrapDigest"))
+          .put("expectedDeviceId", record.getString("deviceId"))
+          .put("expectedDeviceKeyEpoch", record.getLong("deviceKeyEpoch"))
+          .put("now", System.currentTimeMillis()),
+      )
+    } catch (_: Throwable) {
+      throw SovrelSecurityException("enrollment_rejected")
     }
+    if (verified.optBoolean("idempotent")) {
+      if (
+        record.optString("lastDecisionDigest") !=
+        verified.getString("decisionDigest")
+      ) {
+        throw SovrelSecurityException("enrollment_rejected")
+      }
+      return mapOf("requestId" to requestId, "status" to record.getString("status"))
+    }
+    val status = verified.getString("status")
+    if (status == "approved") {
+      removeRelayCredentials(nativeStore, record)
+      val approvedRoutes = decisionJson.getJSONArray("approvedRoutes")
+      val expiresAt = decisionJson.getLong("credentialExpiresAt")
+      for (index in 0 until approvedRoutes.length()) {
+        val route = approvedRoutes.getJSONObject(index)
+        if (route.optString("kind") != "relay") continue
+        val routeId = route.getString("routeId")
+        val credential = try {
+          core(
+            JSONObject()
+              .put("op", "derive_relay_credential")
+              .put("pairingCode", record.getString("pairingCode"))
+              .put("gatewayId", record.getString("gatewayId"))
+              .put("routeId", routeId)
+              .put("expiresAt", expiresAt),
+          )
+        } catch (_: Throwable) {
+          throw SovrelSecurityException("relay_credential_unavailable")
+        }
+        nativeStore.write(
+          CREDENTIAL_PREFIX + routeId + "." + record.getString("deviceId"),
+          JSONObject()
+            .put("routeId", routeId)
+            .put("deviceId", record.getString("deviceId"))
+            .put("credential", credential.getString("bytes"))
+            .put("expiresAt", expiresAt),
+        )
+      }
+      record.put("approvedGrants", decisionJson.getJSONArray("approvedGrants"))
+      record.put("approvedRoutes", approvedRoutes)
+      record.put("grantRevision", decisionJson.getLong("grantRevision"))
+      record.put("capabilitySetDigest", decisionJson.getString("capabilitySetDigest"))
+      record.put("decidedAt", decisionJson.getLong("issuedAt"))
+      record.put("credentialExpiresAt", expiresAt)
+    } else {
+      removeRelayCredentials(nativeStore, record)
+    }
+    record.put("status", status)
+    record.put("transportState", status)
+    record.put("lastDecisionDigest", verified.getString("decisionDigest"))
+    record.remove("pairingCode")
+    persistEnrollment(nativeStore, requestId, record)
     return mapOf("requestId" to requestId, "status" to status)
   }
 
-  private fun issueRelayJoinCredential(input: Map<String, Any?>): Map<String, Any?> {
+  private fun persistEnrollment(
+    nativeStore: SovrelNativeStore,
+    requestId: String,
+    record: JSONObject,
+  ) {
+    nativeStore.write(ENROLLMENT_PREFIX + requestId, record)
+    val current = nativeStore.read(ENROLLMENT_CURRENT_KEY)
+    if (current?.optString("requestId") == requestId) {
+      nativeStore.write(ENROLLMENT_CURRENT_KEY, record)
+    }
+  }
+
+  private fun removeRelayCredentials(
+    nativeStore: SovrelNativeStore,
+    record: JSONObject,
+  ) {
+    val routes = record.optJSONArray("requestedRoutes") ?: return
+    val deviceId = record.optString("deviceId")
+    for (index in 0 until routes.length()) {
+      val route = routes.optJSONObject(index) ?: continue
+      if (route.optString("kind") == "relay") {
+        nativeStore.remove(CREDENTIAL_PREFIX + route.optString("routeId") + "." + deviceId)
+      }
+    }
+  }
+
+  private fun relayOpen(input: Map<String, Any?>): Map<String, Any?> {
+    val origin = input["origin"] as? String
+      ?: throw SovrelSecurityException("protocol_error")
     val routeId = input["routeId"] as? String
-      ?: throw SovrelSecurityException("relay_credential_unavailable")
+      ?: throw SovrelSecurityException("protocol_error")
     val deviceId = input["deviceId"] as? String
-      ?: throw SovrelSecurityException("relay_credential_unavailable")
-    val identity = store.read(IDENTITY_KEY)
-    if (identity == null || identity.optString("deviceId") != deviceId) {
-      throw SovrelSecurityException("relay_credential_unavailable")
+      ?: throw SovrelSecurityException("protocol_error")
+    val timeoutMs = (input["joinTimeoutMs"] as? Number)?.toLong() ?: 8_000L
+    val nativeStore = store
+    val credential = resolveRelayCredential(
+      nativeStore,
+      origin,
+      routeId,
+      deviceId,
+    )
+    val accepted = try {
+      relayTransport.open(origin, routeId, credential, timeoutMs)
+    } finally {
+      credential.fill(0)
     }
-    val record = store.read("$CREDENTIAL_PREFIX$routeId.$deviceId")
-      ?: throw SovrelSecurityException("relay_credential_unavailable")
-    val expiresAt = record.optLong("expiresAt")
-    if (expiresAt <= System.currentTimeMillis()) {
-      store.remove("$CREDENTIAL_PREFIX$routeId.$deviceId")
-      throw SovrelSecurityException("relay_credential_unavailable")
-    }
-    val bytes = Base64.decode(record.getString("credential"), Base64.URL_SAFE or Base64.NO_WRAP)
-    if (bytes.size !in 16..2048) throw SovrelSecurityException("relay_credential_unavailable")
     return mapOf(
-      "routeId" to routeId,
-      "bytes" to bytes.map { it.toInt() and 0xff },
-      "expiresAt" to expiresAt,
+      "handleId" to accepted.handleId,
+      "connectionId" to accepted.connectionId,
+      "maxFrameBytes" to accepted.maxFrameBytes,
+      "maxQueuedBytes" to accepted.maxQueuedBytes,
     )
   }
 
-  private fun storeRelayJoinCredential(input: Map<String, Any?>) {
-    val routeId = input["routeId"] as? String
-    val deviceId = input["deviceId"] as? String
-    val bytes = byteInput(input["bytes"])
-    val expiresAt = (input["expiresAt"] as? Number)?.toLong()
+  private fun resolveRelayCredential(
+    nativeStore: SovrelNativeStore,
+    origin: String,
+    routeId: String,
+    deviceId: String,
+  ): ByteArray {
+    val identity = nativeStore.read(IDENTITY_KEY)
+    if (identity == null || identity.optString("deviceId") != deviceId) {
+      throw SovrelSecurityException("device_identity_mismatch")
+    }
+    val enrollment = nativeStore.read(ENROLLMENT_CURRENT_KEY)
+      ?: throw SovrelSecurityException("relay_credential_unavailable")
+    val enrollmentStatus = enrollment.optString("status")
+    val routes = when (enrollmentStatus) {
+      "approved" -> enrollment.optJSONArray("approvedRoutes")
+      "pending_owner_confirmation" -> enrollment.optJSONArray("requestedRoutes")
+      else -> null
+    } ?: throw SovrelSecurityException("relay_credential_unavailable")
+    var routeAllowed = false
+    for (index in 0 until routes.length()) {
+      val route = routes.optJSONObject(index) ?: continue
+      if (
+        route.optString("kind") == "relay" &&
+        route.optString("origin").trimEnd('/') == origin.trimEnd('/') &&
+        route.optString("routeId") == routeId
+      ) {
+        routeAllowed = true
+        break
+      }
+    }
+    val gatewayExpiresAt = enrollment.optLong("gatewayExpiresAt")
+    val activeExpiresAt =
+      if (enrollmentStatus == "approved") enrollment.optLong("credentialExpiresAt")
+      else gatewayExpiresAt
+    val now = System.currentTimeMillis()
     if (
-      routeId.isNullOrBlank() ||
-      deviceId.isNullOrBlank() ||
-      bytes == null ||
-      bytes.size !in 16..2048 ||
-      expiresAt == null ||
-      expiresAt <= System.currentTimeMillis()
+      !routeAllowed ||
+      enrollment.optString("deviceId") != deviceId ||
+      activeExpiresAt <= now
     ) {
       throw SovrelSecurityException("relay_credential_unavailable")
     }
-    val record = JSONObject()
+    val credentialKey = CREDENTIAL_PREFIX + routeId + "." + deviceId
+    val stored = nativeStore.read(credentialKey)
+    if (stored != null) {
+      if (stored.optLong("expiresAt") > now) {
+        val bytes = decodeBase64(stored.getString("credential"))
+        if (bytes.size in 16..2048) return bytes
+      }
+      nativeStore.remove(credentialKey)
+    }
+    if (enrollmentStatus != "pending_owner_confirmation") {
+      throw SovrelSecurityException("relay_credential_unavailable")
+    }
+    val pairingCode = enrollment.optString("pairingCode")
+    if (pairingCode.isBlank()) throw SovrelSecurityException("relay_credential_unavailable")
+    val derived = try {
+      core(
+        JSONObject()
+          .put("op", "derive_relay_credential")
+          .put("pairingCode", pairingCode)
+          .put("gatewayId", enrollment.getString("gatewayId"))
+          .put("routeId", routeId)
+          .put("expiresAt", gatewayExpiresAt),
+      )
+    } catch (_: Throwable) {
+      throw SovrelSecurityException("relay_credential_unavailable")
+    }
+    val bytes = decodeBase64(derived.getString("bytes"))
+    nativeStore.write(
+      credentialKey,
+      JSONObject()
       .put("routeId", routeId)
       .put("deviceId", deviceId)
-      .put("credential", base64(bytes))
-      .put("expiresAt", expiresAt)
-    store.write("$CREDENTIAL_PREFIX$routeId.$deviceId", record)
+      .put("credential", derived.getString("bytes"))
+      .put("expiresAt", gatewayExpiresAt),
+    )
+    return bytes
   }
 
   private fun revokeDevice(input: Map<String, Any?>) {
     val nativeStore = store
     val current = nativeStore.read(IDENTITY_KEY)
     val requested = input["deviceId"] as? String
-    if (current != null && requested != null && requested != current.optString("deviceId")) {
-      return
+    if (requested != null) {
+      if (current == null) throw SovrelSecurityException("identity_unavailable")
+      if (requested != current.optString("deviceId")) {
+        throw SovrelSecurityException("device_identity_mismatch")
+      }
     }
-    nativeStore.clear()
-    core(JSONObject().put("op", "revoke_identity"))
+    val marker = JSONObject().put(
+      "deviceId",
+      current?.optString("deviceId") ?: requested ?: "",
+    )
+    var storeFailure: Throwable? = null
+    var coreFailure: Throwable? = null
+    try {
+      nativeStore.write(PENDING_REVOKE_KEY, marker)
+    } catch (error: Throwable) {
+      storeFailure = error
+    }
+    try {
+      core(JSONObject().put("op", "revoke_identity"))
+    } catch (error: Throwable) {
+      coreFailure = error
+    }
+    try {
+      nativeStore.clear()
+    } catch (error: Throwable) {
+      if (storeFailure == null) storeFailure = error
+    }
+    if (coreFailure != null) {
+      try {
+        nativeStore.write(PENDING_REVOKE_KEY, marker)
+      } catch (error: Throwable) {
+        if (storeFailure == null) storeFailure = error
+      }
+    }
+    if (storeFailure != null) throw SovrelSecurityException("keystore_unavailable")
+    if (coreFailure != null) throw SovrelSecurityException("native_security_unavailable")
   }
 
   private fun e2eeStartInitiator(input: Map<String, Any?>): String {
@@ -450,6 +749,8 @@ class SovrelMobileSecurityModule : Module() {
     "displayLabel" to record.getString("displayLabel"),
     "status" to record.getString("status"),
     "transportState" to record.getString("transportState"),
+    "nonce" to record.getString("nonce"),
+    "enrollmentSignature" to record.getString("enrollmentSignature"),
     "bootstrapDigest" to record.getString("bootstrapDigest"),
     "submittedAt" to record.getLong("submittedAt"),
   )
@@ -491,6 +792,7 @@ class SovrelMobileSecurityModule : Module() {
     private const val IDENTITY_KEY = "identity.v1"
     private const val ENROLLMENT_PREFIX = "enrollment.v1."
     private const val ENROLLMENT_CURRENT_KEY = "enrollment.v1.current"
+    private const val PENDING_REVOKE_KEY = "revocation.v1.pending"
     private const val CREDENTIAL_PREFIX = "credential.v1."
     private const val KEY_PROTECTION = "os-keystore-wrapped-software"
   }

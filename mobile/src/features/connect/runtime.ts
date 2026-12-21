@@ -17,10 +17,12 @@ import {
 import { createNativeE2eeFactory } from '../../transport/nativeE2eeFactory';
 import { createMobileProtocolClientFactory } from '../../transport/mobileProtocolClient';
 import {
-  createRelayDialer,
   type RelayDialer,
 } from '../../transport/relay/relayTransport';
-import { createWebSocketRelaySocketFactory } from '../../transport/relay/webSocketRelaySocketFactory';
+import {
+  createNativeRelayDialer,
+  createUnavailableRelayDialer,
+} from '../../transport/relay/nativeRelayDialer';
 import {
   type ConnectionMetadataStore,
   SecureConnectionMetadataStore,
@@ -75,9 +77,13 @@ export function createMobileConnectionRuntime(
     nativeBridge.status === 'available'
       ? createNativeE2eeFactory(nativeBridge.bridge)
       : createUnavailableE2eeFactory();
+  const relay =
+    nativeBridge.status === 'available'
+      ? createNativeRelayDialer(nativeBridge.bridge)
+      : createUnavailableRelayDialer();
   return {
     security: nativeSecurity ?? createUnavailableNativeSecurityAdapter(),
-    relay: options.relay ?? createRelayDialer(createWebSocketRelaySocketFactory()),
+    relay: options.relay ?? relay,
     e2ee,
     protocol:
       options.protocol ?? createMobileProtocolClientFactory({ appVersion: resolveMobileAppVersion() }),

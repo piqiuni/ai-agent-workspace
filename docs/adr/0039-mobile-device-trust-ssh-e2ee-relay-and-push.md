@@ -309,22 +309,26 @@ Relay 可观测的最小元数据至少包括 IP、TLS 指纹、连接时长、�
 - 公网部署强制 TLS、速率限制、连接配额、审计与监控；自托管也不得提供默认明文
   “兼容模式”。
 
-#### 6.4 v1 短时 Relay join credential 的 JavaScript 内存边界
+#### 6.4 Relay JOIN credential 与数据面的原生边界
 
-当前移动数据面由 React Native JavaScript WebSocket 适配器发送 Relay JOIN 帧。
-为避免把尚未存在的原生 WebSocket 实现描述成已落地能力，v1 显式允许短时
-join credential 以有界字节数组进入 JavaScript 内存，但只限以下用途：
+移动数据面的 Relay WebSocket 连接和 JOIN 帧由原生安全模块持有：
+`relayOpen`、`relaySend`、`relayPoll`、`relayClose` 构成唯一的数据面桥接。
+React Native JavaScript 不再接收 join credential 字节，也不构造或发送 JOIN 帧。
 
-1. 该值由原生安全模块生成、读取或从加密状态中解封，只绑定 `deviceId`、
-   `routeId` 与短期 `expiresAt`，不是设备签名密钥、Noise 静态密钥或 Relay
-   管理凭据。
-2. React 状态、日志、崩溃报告、导航参数和持久化存储不得接收该值；适配器构造
-   JOIN 帧后必须在 `finally` 中零化原字节和副本。
-3. 长度、过期时间和角色必须由 Relay 校验；缺失、过期、撤销或长度非法时失败
-   关闭，不自动重试或重新签发。
-4. 这是 v1 JS WebSocket 传输的明确残余风险。原生 WebSocket/Relay 数据面落地后，
-   join credential 必须收回原生边界并更新本节；在此之前不得宣称 join secret
-   从不进入 JavaScript。
+1. 原生模块使用配对码、`gatewayId` 与 `routeId` 通过 HKDF-SHA256 派生 32 字节
+   短时 join credential，只绑定对应设备与 route；JOIN 临时缓冲必须在原生层
+   发送或失败后立即零化。该值不是设备签名密钥、Noise 静态密钥或 Relay 管理凭据。
+2. 原生安全存储只保留设备/route 绑定的加密状态。JavaScript 仅接收不透明句柄、
+   连接 ID、帧大小限额以及 Noise 保护下的密文/明文应用帧。配对码、join
+   credential 和原始 JOIN 帧不得进入 React 状态、日志、崩溃报告、导航参数或
+   `ApprovedGatewayRecord`。
+3. 配对决定必须由 Gateway Ed25519 密钥签名，并绑定 gateway、request、bootstrap
+   摘要、device、key epoch、授权范围与路由。原生层必须先验签、再校验范围与
+   单向状态迁移，最后才写入本地状态。拒绝、过期、撤销等终态必须清除配对码与
+   缓存的 Relay credential。
+4. Relay 必须校验 TLS、route、role、credential 长度与有效期，并执行配额和
+   慢消费者限制。缺失、过期、撤销或非法 credential 必须失败关闭，不得回退到
+   JavaScript WebSocket、明文或自动重新签发。
 
 ### 7. 推送与 Deep Link 隐私
 

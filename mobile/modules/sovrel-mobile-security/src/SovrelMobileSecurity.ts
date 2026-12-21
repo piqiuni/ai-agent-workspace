@@ -9,9 +9,12 @@ export interface SovrelMobileSecurityModule extends NativeModule<{}> {
   verifyGatewayIdentity(input: Record<string, unknown>): Promise<void>;
   beginPairingEnrollment(input: Record<string, unknown>): Promise<Record<string, unknown>>;
   probePairing(input: Record<string, unknown>): Promise<Record<string, unknown>>;
-  applyPairingDecision(input: Record<string, unknown>): Promise<Record<string, unknown>>;
-  issueRelayJoinCredential(input: Record<string, unknown>): Promise<Record<string, unknown>>;
-  storeRelayJoinCredential(input: Record<string, unknown>): Promise<void>;
+  markPairingSubmitted(requestId: string): Promise<void>;
+  applyPairingDecision(input: Record<string, unknown>): Promise<void>;
+  relayOpen(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  relaySend(handleId: string, frame: NativeBytePayload): Promise<void>;
+  relayPoll(handleId: string, timeoutMs: number): Promise<Record<string, unknown>>;
+  relayClose(handleId: string, code: number, reason: string): Promise<void>;
   revokeDevice(input: Record<string, unknown>): Promise<void>;
   e2eeStartInitiator(input: Record<string, unknown>): Promise<string>;
   e2eeCreateInitiatorMessage(handleId: string): Promise<NativeBytePayload>;

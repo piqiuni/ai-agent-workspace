@@ -20,8 +20,14 @@ internal class SovrelNativeStore(
   private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
   private val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
-  val wrappingKeyHardwareBacked: Boolean
+  val wrappingKeySecurityLevel: String
     get() = inspectHardwareBacking(getOrCreateWrappingKey())
+
+  val wrappingKeyHardwareBacked: Boolean
+    get() = wrappingKeySecurityLevel in setOf(
+      KeyInfo.SECURITY_LEVEL_STRONGBOX,
+      KeyInfo.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+    )
 
   @Synchronized
   fun read(name: String): JSONObject? {
@@ -134,17 +140,24 @@ internal class SovrelNativeStore(
   }
 
   @Suppress("DEPRECATION")
-  private fun inspectHardwareBacking(key: SecretKey): Boolean {
+  private fun inspectHardwareBacking(key: SecretKey): String {
     return try {
       val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
       val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        info.securityLevel != KeyInfo.SECURITY_LEVEL_SOFTWARE
+        when (info.securityLevel) {
+          KeyInfo.SECURITY_LEVEL_STRONGBOX -> "strongbox"
+          KeyInfo.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "trusted-environment"
+          KeyInfo.SECURITY_LEVEL_SOFTWARE -> "software"
+          else -> "unknown"
+        }
+      } else if (info.isInsideSecureHardware) {
+        "trusted-environment"
       } else {
-        info.isInsideSecureHardware
+        "unknown"
       }
     } catch (_: Exception) {
-      false
+      "unknown"
     }
   }
 

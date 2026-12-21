@@ -6,11 +6,11 @@ import {
   type NativeSecurityAdapter,
   type PairingEnrollmentReceipt,
   type PairingProbeResult,
-  type RelayJoinCredential,
 } from '../src/security/contracts';
 import {
   E2eeAdapterError,
   ProtocolAdapterError,
+  type E2eeChannelBinding,
   type MobileE2eeFactory,
   type MobileE2eeHandshake,
   type MobileProtocolClient,
@@ -20,11 +20,12 @@ import {
 } from '../src/transport/e2eeContracts';
 import {
   RelayTransportError,
+  type RelayAcceptedFrame,
   type RelayChannel,
   type RelayCloseEvent,
   type RelayDialer,
+  type RelayDialInput,
 } from '../src/transport/relay/relayTransport';
-import type { RelayAcceptedFrame } from '../src/transport/relay/relayWire';
 import { GatewayConnectionController } from '../src/features/connect/connectionController';
 import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
 import { PairingCoordinator } from '../src/features/connect/pairingCoordinator';
@@ -99,7 +100,8 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
   verifyCalls = 0;
   identityCalls = 0;
   enrollmentCalls = 0;
-  credentialCalls = 0;
+  submittedCalls = 0;
+  decisionCalls = 0;
   revokeCalls = 0;
   enrollmentTransportState: 'submitted' | 'prepared_not_submitted' = 'submitted';
   verifyFailure: Error | null = null;
@@ -135,6 +137,8 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
       displayLabel: identity.displayLabel,
       status: 'pending_owner_confirmation',
       transportState: this.enrollmentTransportState,
+      nonce: 'e'.repeat(43),
+      enrollmentSignature: 'f'.repeat(86),
       bootstrapDigest: 'c'.repeat(64),
       submittedAt: this.#now(),
     };
@@ -146,19 +150,43 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
     return this.probeResult ?? { requestId: REQUEST_ID, status: 'pending_owner_confirmation' };
   }
 
-  async issueRelayJoinCredential(input: {
-    readonly routeId: string;
-  }): Promise<RelayJoinCredential> {
-    this.credentialCalls += 1;
-    return {
-      routeId: input.routeId,
-      bytes: Uint8Array.from({ length: 24 }, (_, index) => index + 1),
-      expiresAt: this.#now() + 60_000,
-    };
-  }
-
   async revokeDevice(): Promise<void> {
     this.revokeCalls += 1;
+  }
+
+  async markPairingSubmitted(_requestId: string): Promise<void> {
+    this.submittedCalls += 1;
+    this.enrollmentTransportState = 'submitted';
+  }
+
+  async applyPairingDecision(input: {
+    readonly requestId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void> {
+    this.decisionCalls += 1;
+    const status = input.decision.status;
+    if (
+      status === 'approved' ||
+      status === 'denied' ||
+      status === 'expired' ||
+      status === 'burned' ||
+      status === 'revoked'
+    ) {
+      this.probeResult = {
+        requestId: input.requestId,
+        status,
+        ...(status === 'approved'
+          ? {
+              approvedGrants: input.decision.approvedGrants as PairingProbeResult['approvedGrants'],
+              approvedRoutes: input.decision.approvedRoutes as PairingProbeResult['approvedRoutes'],
+              grantRevision: input.decision.grantRevision as number,
+              capabilitySetDigest: input.decision.capabilitySetDigest as string,
+              decidedAt: input.decision.issuedAt as number,
+            }
+          : {}),
+      };
+    }
   }
 }
 
@@ -245,16 +273,14 @@ export class FakeRelayChannel implements RelayChannel {
 
 export class FakeRelayDialer implements RelayDialer {
   dialCalls = 0;
-  readonly credentialsAtDial: Uint8Array[] = [];
+  readonly dialInputs: RelayDialInput[] = [];
   readonly channels: FakeRelayChannel[] = [];
   failuresRemaining = 0;
   failure: Error = new RelayTransportError('counterpart_offline');
 
-  async dial(input: {
-    readonly joinCredential: Uint8Array;
-  }): Promise<RelayChannel> {
+  async dial(input: RelayDialInput): Promise<RelayChannel> {
     this.dialCalls += 1;
-    this.credentialsAtDial.push(Uint8Array.from(input.joinCredential));
+    this.dialInputs.push(input);
     if (this.failuresRemaining > 0) {
       this.failuresRemaining -= 1;
       throw this.failure;
@@ -292,10 +318,14 @@ class FakeSecureChannel implements SecureChannel {
 
 export class FakeE2eeFactory implements MobileE2eeFactory {
   starts = 0;
+  readonly bindings: E2eeChannelBinding[] = [];
   failFinish: Error | null = null;
 
-  async startInitiator(): Promise<MobileE2eeHandshake> {
+  async startInitiator(input: {
+    readonly binding: E2eeChannelBinding;
+  }): Promise<MobileE2eeHandshake> {
     this.starts += 1;
+    this.bindings.push(input.binding);
     const secure = new FakeSecureChannel();
     const failFinish = this.failFinish;
     return {
@@ -330,14 +360,26 @@ export const READY_PROTOCOL: GatewayProtocolReady = Object.freeze({
   ]),
 });
 
+interface FakeProtocolRequest {
+  readonly method: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly options?: { readonly operationId?: string };
+}
+
 class FakeProtocolClient implements MobileProtocolClient {
   readonly #transport: PlaintextFrameTransport;
   readonly #error: Error | null;
+  readonly #request: (request: FakeProtocolRequest) => unknown;
   #unsubscribe: (() => void) | null = null;
 
-  constructor(transport: PlaintextFrameTransport, error: Error | null) {
+  constructor(
+    transport: PlaintextFrameTransport,
+    error: Error | null,
+    request: (request: FakeProtocolRequest) => unknown,
+  ) {
     this.#transport = transport;
     this.#error = error;
+    this.#request = request;
   }
 
   async handshake(): Promise<GatewayProtocolReady> {
@@ -354,6 +396,15 @@ class FakeProtocolClient implements MobileProtocolClient {
     return READY_PROTOCOL;
   }
 
+  async request(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown> {
+    if (this.#error) throw this.#error;
+    return this.#request({ method, params, options });
+  }
+
   async close(): Promise<void> {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
@@ -363,12 +414,33 @@ class FakeProtocolClient implements MobileProtocolClient {
 export class FakeProtocolFactory implements MobileProtocolClientFactory {
   error: Error | null = null;
   creates = 0;
+  readonly createsWith: Array<{
+    readonly gatewayId: string;
+    readonly deviceId: string;
+    readonly approvedGrants: readonly string[];
+    readonly platform?: 'ios' | 'android';
+  }> = [];
+  readonly requests: FakeProtocolRequest[] = [];
+  requestHandler: ((request: FakeProtocolRequest) => unknown) | null = null;
 
   create(input: {
+    readonly gatewayId: string;
+    readonly deviceId: string;
     readonly transport: PlaintextFrameTransport;
+    readonly approvedGrants: readonly string[];
+    readonly platform?: 'ios' | 'android';
   }): MobileProtocolClient {
     this.creates += 1;
-    return new FakeProtocolClient(input.transport, this.error);
+    this.createsWith.push({
+      gatewayId: input.gatewayId,
+      deviceId: input.deviceId,
+      approvedGrants: input.approvedGrants,
+      platform: input.platform,
+    });
+    return new FakeProtocolClient(input.transport, this.error, (request) => {
+      this.requests.push(request);
+      return this.requestHandler ? this.requestHandler(request) : Object.freeze({});
+    });
   }
 }
 

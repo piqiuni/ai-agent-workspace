@@ -357,9 +357,11 @@ export function createMobileProtocolClientFactory(
       } | null = null;
       let closed = false;
       let handshakeStarted = false;
+      let ready = false;
 
       const fail = (error: Error): void => {
         closed = true;
+        ready = false;
         welcome?.reject(error);
         welcome = null;
         for (const entry of pending.values()) entry.reject(error);
@@ -399,23 +401,26 @@ export function createMobileProtocolClientFactory(
       const stopClose = input.transport.onClose(() => {
         fail(new ProtocolAdapterError('protocol_connection_lost'));
       });
-      const request = (
-        method: 'capability.list',
+      const sendRequest = (
+        method: string,
         params: Record<string, unknown>,
+        operationId?: string,
       ): Promise<unknown> => {
         if (closed) return Promise.reject(new ProtocolAdapterError('protocol_connection_lost'));
         const requestId = uuid();
         const response = new Promise<unknown>((resolve, reject) => {
           pending.set(requestId, { resolve, reject });
         });
+        const message: Record<string, unknown> = {
+          v: 1,
+          type: 'request',
+          requestId,
+          method,
+          params,
+        };
+        if (operationId !== undefined) message.operationId = operationId;
         void input.transport
-          .send(encodeFrame({
-            v: 1,
-            type: 'request',
-            requestId,
-            method,
-            params,
-          }))
+          .send(encodeFrame(message))
           .catch((error: unknown) => {
             fail(
               error instanceof ProtocolAdapterError
@@ -453,7 +458,7 @@ export function createMobileProtocolClientFactory(
           const seen = new Set<string>();
           let pageToken: string | undefined;
           for (let page = 0; page < MAX_PROTOCOL_PAGES; page += 1) {
-            const result = await request(
+            const result = await sendRequest(
               'capability.list',
               pageToken === undefined ? { pageSize: 32 } : { pageSize: 32, pageToken },
             );
@@ -461,6 +466,7 @@ export function createMobileProtocolClientFactory(
             if (pageToken === undefined) break;
             if (page === MAX_PROTOCOL_PAGES - 1) incompatible();
           }
+          ready = true;
           return Object.freeze({
             protocolVersion: PROTOCOL_VERSION,
             gatewayVersion: accepted.gatewayVersion as string,
@@ -468,9 +474,23 @@ export function createMobileProtocolClientFactory(
             capabilities: Object.freeze(capabilities.map((capability) => Object.freeze(capability))),
           });
         },
+        async request(method, params, requestOptions) {
+          if (!ready) throw new ProtocolAdapterError('protocol_incompatible');
+          if (
+            typeof method !== 'string' ||
+            !NAMESPACED_NAME.test(method) ||
+            !isRecord(params) ||
+            (requestOptions?.operationId !== undefined &&
+              !boundedString(requestOptions.operationId, 36, UUID))
+          ) {
+            throw new ProtocolAdapterError('protocol_failed');
+          }
+          return sendRequest(method, { ...params }, requestOptions?.operationId);
+        },
         async close() {
           if (closed) return;
           closed = true;
+          ready = false;
           stopFrame();
           stopClose();
           const stopped = new ProtocolAdapterError('protocol_connection_lost');

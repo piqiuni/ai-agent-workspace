@@ -1,6 +1,8 @@
 use crate::identity::{
-    derive_identity, digest_canonical, gateway_fingerprint, sign_device_payload, DerivedIdentity,
-    GatewayBundle,
+    canonical_grant_array, canonical_json, derive_identity, derive_relay_join_credential,
+    digest_canonical, gateway_fingerprint, mobile_grant_set_digest, mobile_pairing_code_hash,
+    sign_device_payload, sign_mobile_pairing_transcript, verify_pairing_decision, DerivedIdentity,
+    DeviceBundle, GatewayBundle, MobilePairingTranscriptInput,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -32,7 +34,12 @@ type Result<T> = std::result::Result<T, CoreError>;
 struct IdentityState {
     signing_seed: Zeroizing<[u8; 32]>,
     noise_secret: Zeroizing<[u8; 32]>,
+    signing_public: [u8; 32],
+    encryption_public: [u8; 32],
     device_id: String,
+    key_epoch: u64,
+    created_at: u64,
+    fingerprint: String,
 }
 
 struct HandshakeSlot {
@@ -70,14 +77,21 @@ fn execute(request: &Value) -> Result<Value> {
     let operation = text(object, "op")?;
     let mut state = runtime()
         .lock()
-        .map_err(|_| CoreError::new("core_state_failed"))?;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match operation {
         "register_identity" => register_identity(&mut state, object),
         "verify_gateway" => verify_gateway(object),
         "hash_canonical" => Ok(json!({
             "digest": digest_canonical(map_value(object, "value")?)
         })),
+        "hash_mobile_grants" => Ok(json!({
+            "digest": mobile_grant_set_digest(field(object, "grants")?)
+                .map_err(CoreError::new)?
+        })),
         "random_uuid" => Ok(json!({ "uuid": random_uuid()? })),
+        "derive_relay_credential" => derive_relay_credential_op(object),
+        "sign_mobile_pairing_enrollment" => sign_mobile_pairing_enrollment(&state, object),
+        "verify_pairing_decision" => verify_pairing_decision_op(object),
         "sign_payload" => sign_payload(&state, object),
         "revoke_identity" => revoke_identity(&mut state, object),
         "e2ee_start" => e2ee_start(&mut state, object),
@@ -89,6 +103,250 @@ fn execute(request: &Value) -> Result<Value> {
         "e2ee_close" => e2ee_close(&mut state, object),
         _ => Err(CoreError::new("unknown_operation")),
     }
+}
+
+fn sign_mobile_pairing_enrollment(
+    state: &CoreRuntime,
+    object: &Map<String, Value>,
+) -> Result<Value> {
+    let handle = text(object, "handleId")?;
+    ensure_handle(handle, "keyh:v1:")?;
+    let identity = state
+        .identities
+        .get(handle)
+        .ok_or_else(|| CoreError::new("identity_unavailable"))?;
+    let pairing_code = text(object, "pairingCode")?;
+    let pairing_bytes = URL_SAFE_NO_PAD
+        .decode(pairing_code)
+        .map_err(|_| CoreError::new("invalid_pairing_code"))?;
+    if !(24..=96).contains(&pairing_bytes.len()) {
+        return Err(CoreError::new("invalid_pairing_code"));
+    }
+    let nonce = text(object, "nonce")?;
+    let nonce_bytes = URL_SAFE_NO_PAD
+        .decode(nonce)
+        .map_err(|_| CoreError::new("invalid_parameter"))?;
+    if nonce_bytes.len() != 32 || nonce_bytes.iter().all(|byte| *byte == 0) {
+        return Err(CoreError::new("invalid_parameter"));
+    }
+    let issued_at = integer(object, "issuedAt")?;
+    let ed25519_public_key = URL_SAFE_NO_PAD.encode(identity.signing_public);
+    let x25519_public_key = URL_SAFE_NO_PAD.encode(identity.encryption_public);
+    let device_bundle = DeviceBundle {
+        device_id: &identity.device_id,
+        ed25519_public_key: &ed25519_public_key,
+        x25519_public_key: &x25519_public_key,
+        key_epoch: identity.key_epoch,
+        created_at: identity.created_at,
+    };
+    let device_bundle_json = device_bundle.canonical_json();
+    let grants_json =
+        canonical_grant_array(field(object, "requestedGrants")?).map_err(CoreError::new)?;
+    let pairing_code_hash = mobile_pairing_code_hash(pairing_code);
+    let signature = sign_mobile_pairing_transcript(&MobilePairingTranscriptInput {
+        signing_seed: &identity.signing_seed,
+        gateway_id: text(object, "gatewayId")?,
+        gateway_fingerprint: text(object, "gatewayFingerprint")?,
+        intent_id: text(object, "intentId")?,
+        pairing_code_hash: &pairing_code_hash,
+        device_bundle_json: &device_bundle_json,
+        device_id: &identity.device_id,
+        device_fingerprint: &identity.fingerprint,
+        grants_json: &grants_json,
+        nonce,
+        issued_at,
+    });
+    Ok(json!({
+        "signature": URL_SAFE_NO_PAD.encode(signature),
+        "nonce": nonce,
+        "issuedAt": issued_at,
+        "pairingCodeHash": pairing_code_hash,
+        "devicePublicBundle": {
+            "version": "device-public-bundle-v1",
+            "deviceId": identity.device_id,
+            "ed25519PublicKey": ed25519_public_key,
+            "x25519PublicKey": x25519_public_key,
+            "signingAlgorithm": "Ed25519",
+            "encryptionAlgorithm": "X25519",
+            "keyEpoch": identity.key_epoch,
+            "createdAt": identity.created_at
+        },
+    }))
+}
+
+fn derive_relay_credential_op(object: &Map<String, Value>) -> Result<Value> {
+    let credential = derive_relay_join_credential(
+        text(object, "pairingCode")?,
+        text(object, "gatewayId")?,
+        text(object, "routeId")?,
+    )
+    .map_err(CoreError::new)?;
+    Ok(json!({
+        "bytes": URL_SAFE_NO_PAD.encode(credential),
+        "expiresAt": integer(object, "expiresAt")?,
+    }))
+}
+
+fn verify_pairing_decision_op(object: &Map<String, Value>) -> Result<Value> {
+    let public_key = text(object, "gatewayEd25519PublicKey")?;
+    let decision = field(object, "decision")?;
+    let decision_object = record(decision)?;
+    let signature = text(object, "signature")?;
+    verify_pairing_decision(public_key, decision, signature).map_err(CoreError::new)?;
+    let expected_decision_id = format!(
+        "mpd:v1:{}",
+        text(decision_object, "requestId")?
+            .strip_prefix("mpr:v1:")
+            .unwrap_or("")
+    );
+    if text(decision_object, "decisionId")? != expected_decision_id
+        || text(decision_object, "gatewayId")? != text(object, "expectedGatewayId")?
+        || text(decision_object, "requestId")? != text(object, "expectedRequestId")?
+        || text(decision_object, "bootstrapDigest")? != text(object, "expectedBootstrapDigest")?
+        || text(decision_object, "deviceId")? != text(object, "expectedDeviceId")?
+        || integer(decision_object, "deviceKeyEpoch")? != integer(object, "expectedDeviceKeyEpoch")?
+    {
+        return Err(CoreError::new("pairing_decision_binding_invalid"));
+    }
+
+    const COMMON_KEYS: &[&str] = &[
+        "v",
+        "type",
+        "decisionId",
+        "gatewayId",
+        "requestId",
+        "bootstrapDigest",
+        "deviceId",
+        "deviceKeyEpoch",
+        "status",
+        "issuedAt",
+        "expiresAt",
+    ];
+    const APPROVED_KEYS: &[&str] = &[
+        "grantRevision",
+        "capabilitySetDigest",
+        "approvedGrants",
+        "approvedRoutes",
+        "credentialExpiresAt",
+    ];
+    let status = text(decision_object, "status")?;
+    let allowed = if status == "approved" {
+        COMMON_KEYS
+            .iter()
+            .chain(APPROVED_KEYS.iter())
+            .copied()
+            .collect::<Vec<_>>()
+    } else {
+        COMMON_KEYS.to_vec()
+    };
+    if decision_object
+        .keys()
+        .any(|key| !allowed.contains(&key.as_str()))
+    {
+        return Err(CoreError::new("pairing_decision_invalid"));
+    }
+    if !COMMON_KEYS
+        .iter()
+        .all(|key| decision_object.contains_key(*key))
+    {
+        return Err(CoreError::new("pairing_decision_invalid"));
+    }
+    let now = integer(object, "now")?;
+    let issued_at = integer(decision_object, "issuedAt")?;
+    let expires_at = integer(decision_object, "expiresAt")?;
+    if decision_object.get("v").and_then(Value::as_u64) != Some(1)
+        || text(decision_object, "type")? != "mobile-pairing-decision"
+        || !valid_prefixed_uuid(text(decision_object, "decisionId")?, "mpd:v1:")
+        || !valid_scoped_id(text(decision_object, "gatewayId")?, "gw:v1:")
+        || !valid_scoped_id(text(decision_object, "requestId")?, "mpr:v1:")
+        || !valid_scoped_id(text(decision_object, "deviceId")?, "dev:v1:")
+        || !valid_digest(text(decision_object, "bootstrapDigest")?)
+        || integer(decision_object, "deviceKeyEpoch")? == 0
+        || !matches!(
+            status,
+            "approved" | "denied" | "expired" | "burned" | "revoked"
+        )
+        || issued_at > now.saturating_add(300_000)
+        || expires_at <= now
+        || expires_at <= issued_at
+    {
+        return Err(CoreError::new("pairing_decision_invalid"));
+    }
+    let current_status = text(object, "currentStatus")?;
+    let idempotent = pairing_transition(current_status, status)?;
+    if status == "approved" && !idempotent {
+        if !APPROVED_KEYS
+            .iter()
+            .all(|key| decision_object.contains_key(*key))
+            || integer(decision_object, "grantRevision")? == 0
+            || !valid_digest(text(decision_object, "capabilitySetDigest")?)
+            || integer(decision_object, "credentialExpiresAt")? <= now
+            || integer(decision_object, "credentialExpiresAt")? > expires_at
+        {
+            return Err(CoreError::new("pairing_decision_invalid"));
+        }
+        validate_scope(
+            field(object, "requestedGrants")?,
+            field(decision_object, "approvedGrants")?,
+        )?;
+        if mobile_grant_set_digest(field(decision_object, "approvedGrants")?)
+            .map_err(CoreError::new)?
+            != text(decision_object, "capabilitySetDigest")?
+        {
+            return Err(CoreError::new("pairing_scope_invalid"));
+        }
+        validate_scope(
+            field(object, "requestedRoutes")?,
+            field(decision_object, "approvedRoutes")?,
+        )?;
+    }
+    Ok(json!({
+        "verified": true,
+        "idempotent": idempotent,
+        "status": status,
+        "decisionDigest": digest_canonical(decision),
+    }))
+}
+
+fn pairing_transition(current: &str, next: &str) -> Result<bool> {
+    match (current, next) {
+        (
+            "pending_owner_confirmation",
+            "approved" | "denied" | "expired" | "burned" | "revoked",
+        ) => Ok(false),
+        ("approved", "approved") => Ok(true),
+        ("approved", "revoked") => Ok(false),
+        ("denied", "denied")
+        | ("expired", "expired")
+        | ("burned", "burned")
+        | ("revoked", "revoked") => Ok(true),
+        _ => Err(CoreError::new("pairing_state_transition_rejected")),
+    }
+}
+
+fn validate_scope(requested: &Value, approved: &Value) -> Result<()> {
+    let requested = requested
+        .as_array()
+        .ok_or_else(|| CoreError::new("pairing_scope_invalid"))?;
+    let approved = approved
+        .as_array()
+        .ok_or_else(|| CoreError::new("pairing_scope_invalid"))?;
+    if approved.is_empty() || approved.len() > requested.len() {
+        return Err(CoreError::new("pairing_scope_invalid"));
+    }
+    let allowed = requested
+        .iter()
+        .map(canonical_json)
+        .collect::<std::collections::HashSet<_>>();
+    let mut seen = std::collections::HashSet::new();
+    if approved
+        .iter()
+        .map(canonical_json)
+        .any(|item| !allowed.contains(&item) || !seen.insert(item))
+    {
+        return Err(CoreError::new("pairing_scope_invalid"));
+    }
+    Ok(())
 }
 
 fn register_identity(state: &mut CoreRuntime, object: &Map<String, Value>) -> Result<Value> {
@@ -111,7 +369,12 @@ fn register_identity(state: &mut CoreRuntime, object: &Map<String, Value>) -> Re
         IdentityState {
             signing_seed: derived.signing_seed,
             noise_secret: derived.encryption_secret,
+            signing_public: derived.signing_public,
+            encryption_public: derived.encryption_public,
             device_id: device_id.to_owned(),
+            key_epoch,
+            created_at,
+            fingerprint: derived.fingerprint.clone(),
         },
     );
     Ok(output)
@@ -387,6 +650,17 @@ fn valid_scoped_id(value: &str, prefix: &str) -> bool {
             byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
         }
     })
+}
+
+fn valid_prefixed_uuid(value: &str, prefix: &str) -> bool {
+    valid_scoped_id(value, prefix)
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn decode_fixed<const N: usize>(value: &str) -> Result<[u8; N]> {

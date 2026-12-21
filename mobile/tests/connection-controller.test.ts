@@ -63,7 +63,6 @@ test('controller connects Relay -> Noise -> mobile protocol and exposes grants/c
   assert.equal(stack.relay.dialCalls, 1);
   assert.equal(stack.e2ee.starts, 1);
   assert.equal(stack.protocol.creates, 1);
-  assert.ok(stack.relay.credentialsAtDial[0]?.some((byte) => byte !== 0));
   assert.deepEqual(
     stack.controller.getState().diagnostics.map((entry) => entry.code),
     [

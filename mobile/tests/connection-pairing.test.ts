@@ -83,6 +83,79 @@ test('locally prepared enrollment never masquerades as a submitted approval requ
   assert.equal(security.enrollmentCalls, 1);
 });
 
+test('coordinator submits prepared enrollment and applies the Gateway-signed decision', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const store = new InMemoryConnectionMetadataStore();
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  let submitCalls = 0;
+  let fetchCalls = 0;
+  const coordinator = new PairingCoordinator({
+    security,
+    store,
+    platform: 'android',
+    now: clock.now,
+    enrollmentTransport: {
+      async submit(session) {
+        submitCalls += 1;
+        assert.equal(session.identity.deviceId, 'dev:v1:44444444-4444-4444-8444-444444444444');
+        assert.equal(session.receipt.transportState, 'prepared_not_submitted');
+      },
+      async fetchDecision(session) {
+        fetchCalls += 1;
+        return {
+          decision: {
+            status: 'approved',
+            requestId: session.receipt.requestId,
+            approvedGrants: session.requestedGrants,
+            approvedRoutes: session.bootstrap.routes,
+            grantRevision: 1,
+            capabilitySetDigest: 'd'.repeat(64),
+            issuedAt: NOW + 100,
+          },
+          signature: 's'.repeat(86),
+        };
+      },
+    },
+  });
+  const session = await coordinator.start(validBootstrapJson(NOW));
+  assert.equal(submitCalls, 1);
+  assert.equal(security.submittedCalls, 1);
+  assert.equal(session.receipt.transportState, 'submitted');
+
+  const outcome = await coordinator.probe(session);
+  assert.equal(fetchCalls, 1);
+  assert.equal(security.decisionCalls, 1);
+  assert.equal(outcome.status, 'approved');
+  assert.equal((await store.list()).length, 1);
+});
+
+test('coordinator keeps prepared state fail-closed when enrollment submission fails', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    now: clock.now,
+    enrollmentTransport: {
+      async submit() {
+        throw new Error('relay_offline');
+      },
+      async fetchDecision() {
+        return null;
+      },
+    },
+  });
+  await assertFlowError(
+    coordinator.start(validBootstrapJson(NOW)),
+    'enrollment_transport_failed',
+  );
+  assert.equal(security.submittedCalls, 0);
+  assert.equal(security.enrollmentTransportState, 'prepared_not_submitted');
+});
+
 test('approved pairing stores safe metadata without pairing code or JOIN secret', async () => {
   const clock = new FakeClock();
   const security = new FakeNativeSecurityAdapter(clock.now);

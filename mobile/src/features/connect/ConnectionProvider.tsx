@@ -17,6 +17,7 @@ import {
   PairingFlowError,
   type PairingFlowErrorCode,
 } from './pairingCoordinator';
+import { createRelayPairingEnrollmentTransport } from './pairingEnrollmentTransport';
 import {
   createDefaultMobileConnectionRuntime,
   type MobileNativeRuntimeState,
@@ -72,6 +73,12 @@ export function GatewayConnectionProvider({
         security: runtimeRef.current.security,
         store: runtimeRef.current.store,
         platform,
+        enrollmentTransport: createRelayPairingEnrollmentTransport({
+          relay: runtimeRef.current.relay,
+          e2ee: runtimeRef.current.e2ee,
+          protocol: runtimeRef.current.protocol,
+          platform,
+        }),
       }),
     [platform],
   );
