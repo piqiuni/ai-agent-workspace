@@ -1,6 +1,6 @@
 # Issue #444 Host status remediation evidence
 
-Tested code commit: `73e8fe80deafaebd682199d6777d43e4f1f6bb58`
+Tested code/test commit: `d9cf53c1faae32dcaac9562185b07b34badc50be`
 
 Environment:
 
@@ -59,6 +59,8 @@ Results on the tested commit:
   other Host and page actions remain usable.
 - [skipped-390.png](skipped-390.png): skipped probe/telemetry/Provider states
   retain retry actions at 390 px.
+- [timeout-390.png](timeout-390.png): a 504 telemetry timeout remains retryable
+  instead of being hidden by the earlier skipped state.
 - [failures-offline-640.png](failures-offline-640.png): offline telemetry,
   unreachable host probe, skipped Provider, and missing-CLI Provider states on
   one card at 640 px.
