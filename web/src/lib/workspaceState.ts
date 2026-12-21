@@ -13,6 +13,7 @@ export interface WorkspaceStateChangeDetail {
   workspaceId: string | null;
   workspace?: Workspace | null;
   workspaces?: Workspace[];
+  generation: number;
   at: number;
 }
 
@@ -21,23 +22,50 @@ export interface WorkspaceVerificationResult {
   verification: PathMapping;
   workspaces?: Workspace[];
   refreshError?: unknown;
+  generation: number;
+  published: boolean;
+}
+
+export interface WorkspaceStateRefreshResult {
+  workspaces: Workspace[];
+  generation: number;
+  published: boolean;
+}
+
+let issuedWorkspaceStateGeneration = 0;
+let publishedWorkspaceStateGeneration = 0;
+
+function nextWorkspaceStateGeneration(): number {
+  issuedWorkspaceStateGeneration += 1;
+  return issuedWorkspaceStateGeneration;
 }
 
 export function publishWorkspaceState(
-  detail: Omit<WorkspaceStateChangeDetail, 'at'>,
-): void {
+  detail: Omit<WorkspaceStateChangeDetail, 'at' | 'generation'> & {
+    generation?: number;
+  },
+  generation = nextWorkspaceStateGeneration(),
+): boolean {
+  if (generation < publishedWorkspaceStateGeneration) return false;
+  publishedWorkspaceStateGeneration = generation;
+  issuedWorkspaceStateGeneration = Math.max(issuedWorkspaceStateGeneration, generation);
   if (
     typeof window === 'undefined' ||
     typeof CustomEvent !== 'function'
   ) {
-    return;
+    return true;
   }
-  const snapshot: WorkspaceStateChangeDetail = { ...detail, at: Date.now() };
+  const snapshot: WorkspaceStateChangeDetail = {
+    ...detail,
+    generation,
+    at: Date.now(),
+  };
   window.dispatchEvent(
     new CustomEvent<WorkspaceStateChangeDetail>(WORKSPACE_STATE_EVENT, {
       detail: snapshot,
     }),
   );
+  return true;
 }
 
 export function subscribeWorkspaceState(
@@ -66,14 +94,18 @@ export function mergeWorkspaceState(
 
 export async function refreshWorkspaceState(
   workspaceId: string | null = null,
-): Promise<Workspace[]> {
+): Promise<WorkspaceStateRefreshResult> {
+  const generation = nextWorkspaceStateGeneration();
   const result = await api.workspaces();
-  publishWorkspaceState({
-    source: 'refresh',
-    workspaceId,
-    workspaces: result.workspaces,
-  });
-  return result.workspaces;
+  const published = publishWorkspaceState(
+    {
+      source: 'refresh',
+      workspaceId,
+      workspaces: result.workspaces,
+    },
+    generation,
+  );
+  return { workspaces: result.workspaces, generation, published };
 }
 
 /**
@@ -85,18 +117,22 @@ export async function refreshWorkspaceState(
 export async function verifyWorkspaceAndRefresh(
   workspaceId: string,
 ): Promise<WorkspaceVerificationResult> {
+  const generation = nextWorkspaceStateGeneration();
   let verified: { workspace: Workspace; verification: PathMapping };
   try {
     verified = await api.verifyWorkspace(workspaceId);
   } catch (error) {
     try {
       const refreshed = await api.workspaces();
-      publishWorkspaceState({
-        source: 'verify_failed',
-        workspaceId,
-        workspace: refreshed.workspaces.find((entry) => entry.id === workspaceId) ?? null,
-        workspaces: refreshed.workspaces,
-      });
+      publishWorkspaceState(
+        {
+          source: 'verify_failed',
+          workspaceId,
+          workspace: refreshed.workspaces.find((entry) => entry.id === workspaceId) ?? null,
+          workspaces: refreshed.workspaces,
+        },
+        generation,
+      );
     } catch {
       // Preserve the authoritative verification failure for the caller.
     }
@@ -105,21 +141,32 @@ export async function verifyWorkspaceAndRefresh(
 
   try {
     const refreshed = await api.workspaces();
-    publishWorkspaceState({
-      source: 'verify',
-      workspaceId,
-      workspace:
-        refreshed.workspaces.find((entry) => entry.id === workspaceId) ??
-        verified.workspace,
+    const published = publishWorkspaceState(
+      {
+        source: 'verify',
+        workspaceId,
+        workspace:
+          refreshed.workspaces.find((entry) => entry.id === workspaceId) ??
+          verified.workspace,
+        workspaces: refreshed.workspaces,
+      },
+      generation,
+    );
+    return {
+      ...verified,
       workspaces: refreshed.workspaces,
-    });
-    return { ...verified, workspaces: refreshed.workspaces };
+      generation,
+      published,
+    };
   } catch (refreshError) {
-    publishWorkspaceState({
-      source: 'verify',
-      workspaceId,
-      workspace: verified.workspace,
-    });
-    return { ...verified, refreshError };
+    const published = publishWorkspaceState(
+      {
+        source: 'verify',
+        workspaceId,
+        workspace: verified.workspace,
+      },
+      generation,
+    );
+    return { ...verified, refreshError, generation, published };
   }
 }

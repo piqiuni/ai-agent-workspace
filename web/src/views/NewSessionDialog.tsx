@@ -527,8 +527,11 @@ export function NewSessionDialog({
       // The verify route persists the adapter's failed mapping before it
       // rejects the request, so refresh instead of keeping the pre-verify row.
       try {
-        setWorkspaces(await refreshWorkspaceState(selectedWorkspace.id));
-        setWorkspaceWarning('');
+        const refreshed = await refreshWorkspaceState(selectedWorkspace.id);
+        if (refreshed.published) {
+          setWorkspaces(refreshed.workspaces);
+          setWorkspaceWarning('');
+        }
       } catch (refreshCause) {
         setWorkspaceWarning(
           localizedWorkspaceError(

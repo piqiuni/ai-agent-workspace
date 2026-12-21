@@ -80,6 +80,11 @@
   - 侧栏逐工作区显示 Host 徽标；验证上下文新增 `missing_path`、`verified_on_other_host`、`host_offline`、`mapping_conflict` 与 `verifying` 等稳定状态，原始 Host 路径错误不再进入 UI。
   - 目录预览、侧栏、设置、新建会话、草稿编辑与委派选择器共享服务端验证/刷新事件；忽略提示只隐藏徽标，不改变只读权限。新增前后端 #430 回归覆盖。
 
+- 2026-12-21 Issue #440 Workspace 状态竞态与只读保护（Refs #440）：
+  - 每次刷新/验证在发起时分配单调 generation；只有不早于已发布快照的响应才能广播，迟到响应仍可返回给调用方但标为未发布，直接写本地状态的消费者不会回退已验证结果。
+  - 设置页刷新统一走共享状态入口。真实 Edge 浏览器覆盖目录预览、侧栏、设置、新建会话、草稿与委派订阅者，以及同路径跨 Host 归属、验证成功后重开页面、失败本地化只读和隐藏提示跨重载仍不解锁。
+  - 验证：Workspace/workspace-tree 定向测试 24/24、Playwright 3/3、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace 或 SSH Host。
+
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、
     任务中心/审批、项目与工作区、设置中心、Host 遥测、定时任务、Swarm 编排，

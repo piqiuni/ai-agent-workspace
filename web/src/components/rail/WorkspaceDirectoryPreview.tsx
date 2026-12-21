@@ -193,6 +193,7 @@ export function WorkspaceDirectoryPreview({
         <button
           type="button"
           className="button button--small button--ghost"
+          data-workspace-preview-refresh={workspaceId}
           disabled={loading}
           onClick={() => void load(true)}
           title={t('common.workspacePreview.retry')}

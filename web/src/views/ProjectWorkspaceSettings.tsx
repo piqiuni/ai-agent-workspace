@@ -43,7 +43,7 @@ import {
 } from '../lib/workspaceVerification';
 import {
   mergeWorkspaceState,
-  publishWorkspaceState,
+  refreshWorkspaceState,
   subscribeWorkspaceState,
   verifyWorkspaceAndRefresh,
 } from '../lib/workspaceState';
@@ -134,16 +134,10 @@ export function ProjectWorkspaceSettings({
     try {
       const [projectResult, workspaceResult] = await Promise.all([
         api.logicalProjects(),
-        api.workspaces(),
+        refreshWorkspaceState(),
       ]);
       onProjectsChange(projectResult.projects);
-      const next = dedupeWorkspaces(workspaceResult.workspaces);
-      setWorkspaces(next);
-      publishWorkspaceState({
-        source: 'refresh',
-        workspaceId: null,
-        workspaces: next,
-      });
+      return dedupeWorkspaces(workspaceResult.workspaces);
     } catch (cause) {
       setError(messageOf(cause, t('settings.projects.error.load')));
     } finally {

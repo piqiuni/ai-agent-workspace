@@ -285,12 +285,14 @@ test("Issue #430 verify and refresh publish server truth for every workspace con
     source: string;
     workspaceId: string | null;
     state?: string | null;
+    generation?: number;
   }> = [];
   const unsubscribe = subscribeWorkspaceState((detail) => {
     changes.push({
       source: detail.source,
       workspaceId: detail.workspaceId,
       state: detail.workspaces?.[0]?.verification?.state ?? null,
+      generation: detail.generation,
     });
   });
   try {
@@ -316,6 +318,7 @@ test("Issue #430 verify and refresh publish server truth for every workspace con
       source: "verify",
       workspaceId: pending.id,
       state: "verified",
+      generation: 1,
     });
 
     const failed = {
@@ -342,12 +345,129 @@ test("Issue #430 verify and refresh publish server truth for every workspace con
       source: "verify_failed",
       workspaceId: pending.id,
       state: "failed",
+      generation: 2,
     });
 
     api.workspaces = async () => ({ workspaces: [verified] });
     const refreshed = await refreshWorkspaceState(pending.id);
-    assert.equal(refreshed[0]?.verification?.state, "verified");
+    assert.equal(refreshed.workspaces[0]?.verification?.state, "verified");
+    assert.equal(refreshed.published, true);
     assert.equal(changes.at(-1)?.source, "refresh");
+    assert.ok(
+      changes.every(
+        (entry, index) => index === 0 || entry.generation! > changes[index - 1]!.generation!,
+      ),
+    );
+  } finally {
+    unsubscribe();
+    api.workspaces = originalWorkspaces;
+    api.verifyWorkspace = originalVerify;
+    Object.defineProperty(globalThis, "window", {
+      value: previousWindow,
+      configurable: true,
+      writable: true,
+    });
+  }
+});
+
+test("Issue #440 a late refresh cannot overwrite a newer verification snapshot", async () => {
+  const serverWindow = new EventTarget();
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  Object.defineProperty(globalThis, "window", {
+    value: serverWindow,
+    configurable: true,
+    writable: true,
+  });
+  const originalWorkspaces = api.workspaces;
+  const originalVerify = api.verifyWorkspace;
+  const published: Array<{ source: string; cwd: string | null; generation: number }> = [];
+  const unsubscribe = subscribeWorkspaceState((detail) => {
+    published.push({
+      source: detail.source,
+      cwd: detail.workspaces?.[0]?.cwd ?? detail.workspace?.cwd ?? null,
+      generation: detail.generation,
+    });
+  });
+  try {
+    const stale = workspace("ws-race", "win", "\\\\stale\\snapshot");
+    const fresh = {
+      ...workspace("ws-race", "win", "\\\\fresh\\snapshot"),
+      verification: mapping(workspace("ws-race", "win", "\\\\fresh\\snapshot")),
+    };
+    let releaseOldRefresh!: (value: { workspaces: Workspace[] }) => void;
+    api.workspaces = () =>
+      new Promise((resolve) => {
+        releaseOldRefresh = resolve;
+      });
+    const oldRefresh = refreshWorkspaceState(stale.id);
+
+    api.verifyWorkspace = async () => ({
+      workspace: fresh,
+      verification: fresh.verification,
+    });
+    api.workspaces = async () => ({ workspaces: [fresh] });
+    const newerVerification = await verifyWorkspaceAndRefresh(fresh.id);
+    assert.equal(newerVerification.published, true);
+
+    releaseOldRefresh({ workspaces: [stale] });
+    const staleResult = await oldRefresh;
+    assert.equal(staleResult.published, false);
+    assert.equal(staleResult.workspaces[0]?.cwd, "\\\\stale\\snapshot");
+    assert.equal(published.at(-1)?.source, "verify");
+    assert.equal(published.at(-1)?.cwd, "\\\\fresh\\snapshot");
+    assert.equal(published.length, 1);
+  } finally {
+    unsubscribe();
+    api.workspaces = originalWorkspaces;
+    api.verifyWorkspace = originalVerify;
+    Object.defineProperty(globalThis, "window", {
+      value: previousWindow,
+      configurable: true,
+      writable: true,
+    });
+  }
+});
+
+test("Issue #440 a late verify cannot overwrite a newer refresh snapshot", async () => {
+  const serverWindow = new EventTarget();
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  Object.defineProperty(globalThis, "window", {
+    value: serverWindow,
+    configurable: true,
+    writable: true,
+  });
+  const originalWorkspaces = api.workspaces;
+  const originalVerify = api.verifyWorkspace;
+  const published: string[] = [];
+  const unsubscribe = subscribeWorkspaceState((detail) => {
+    if (detail.workspaces?.[0]) published.push(detail.workspaces[0].cwd);
+  });
+  try {
+    const stale = workspace("ws-race", "win", "\\\\stale\\verify");
+    const fresh = {
+      ...workspace("ws-race", "win", "\\\\fresh\\refresh"),
+      verification: mapping(workspace("ws-race", "win", "\\\\fresh\\refresh")),
+    };
+    let releaseVerify!: (value: {
+      workspace: Workspace;
+      verification: PathMapping;
+    }) => void;
+    api.verifyWorkspace = () =>
+      new Promise((resolve) => {
+        releaseVerify = resolve;
+      });
+    const oldVerification = verifyWorkspaceAndRefresh(stale.id);
+
+    api.workspaces = async () => ({ workspaces: [fresh] });
+    const newerRefresh = await refreshWorkspaceState(fresh.id);
+    assert.equal(newerRefresh.published, true);
+
+    api.workspaces = async () => ({ workspaces: [stale] });
+    releaseVerify({ workspace: stale, verification: mapping(stale, "failed") });
+    const staleVerification = await oldVerification;
+    assert.equal(staleVerification.published, false);
+    assert.equal(staleVerification.workspaces?.[0]?.cwd, "\\\\stale\\verify");
+    assert.deepEqual(published, ["\\\\fresh\\refresh"]);
   } finally {
     unsubscribe();
     api.workspaces = originalWorkspaces;
