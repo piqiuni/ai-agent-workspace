@@ -199,7 +199,14 @@ test("gateway-control secret file loader enforces the bounded shared secret", ()
   try {
     const file = path.join(dir, "secret");
     writeFileSync(file, `${SECRET.toString("utf8")}\n`);
-    protectFile(file);
+    const protectedAcl = protectFile(file);
+    if (protectedAcl) {
+      assert.equal(
+        validateWindowsControlSecretAclSddl(protectedAcl.sddl, protectedAcl.userSid),
+        true,
+        protectedAcl.sddl,
+      );
+    }
     assert.deepEqual(loadGatewayControlSecret(file), SECRET);
     writeFileSync(file, "too-short", "utf8");
     protectFile(file);
@@ -243,10 +250,12 @@ test("control secret file validation enforces Unix ownership/mode and Windows AC
   );
 });
 
-function protectFile(file: string): void {
+function protectFile(
+  file: string,
+): { readonly sddl: string; readonly userSid: string } | null {
   if (process.platform !== "win32") {
     chmodSync(file, 0o600);
-    return;
+    return null;
   }
   const script =
     "$ErrorActionPreference='Stop';" +
@@ -255,9 +264,17 @@ function protectFile(file: string): void {
     "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;" +
     "$sddl=\"O:$sid\" + 'G:SYD:PAI(A;OICI;FA;;;' + $sid + ')(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)';" +
     "$acl.SetSecurityDescriptorSddlForm($sddl);" +
-    "Set-Acl -LiteralPath $p -AclObject $acl";
-  execFileSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+    "Set-Acl -LiteralPath $p -AclObject $acl;" +
+    "$final=Get-Acl -LiteralPath $p;" +
+    "[Console]::Out.Write((@{sddl=$final.Sddl;userSid=$sid}|ConvertTo-Json -Compress))";
+  const output = execFileSync(
+    "pwsh",
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+    {
     env: { ...process.env, SOVREL_TEST_SECRET_PATH: file },
-    stdio: "ignore",
-  });
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  return JSON.parse(output) as { readonly sddl: string; readonly userSid: string };
 }
