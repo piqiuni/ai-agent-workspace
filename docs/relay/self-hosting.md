@@ -140,6 +140,43 @@ node scripts/relay-config.mjs summary --config C:\secure\relay.json
 环境中执行。`summary` 仅返回监听类别、限额、活跃路由计数、凭据模式和
 `push.availability=unavailable`。
 
+## Gateway 控制面授权（动态撤销与轮换）
+
+静态哈希路由不会感知手机撤销或短时凭据轮换。生产 Relay 应使用
+`gatewayControl` 模式，让独立 Relay 进程在每次 JOIN 前通过认证控制面询问
+Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作长期授权。
+
+`deploy/relay/config.gateway-control.example.json` 给出完整示例。`gatewayControl`
+与静态 `routes` 互斥，因此此模式使用空的 `routes` 数组：
+
+```json
+{
+  "gatewayControl": {
+    "url": "https://gateway.example.com/internal/mobile-relay/authorize",
+    "sharedSecretFile": "/run/secrets/sovrel-relay/gateway-control.key",
+    "timeoutMs": 3000
+  },
+  "routes": []
+}
+```
+
+- `url` 必须使用 HTTPS，且路径必须为 `/internal/mobile-relay/authorize`；
+  只有显式 `allowInsecureLoopback=true` 的 loopback Relay 才允许 HTTP。
+- `sharedSecretFile` 必须是绝对路径、非符号链接、仅所有者可读的普通文件，
+  内容为 32–4096 字节共享密钥。仓库与配置 JSON 均不得写入密钥本身。
+- Gateway 运行进程通过 `SOVREL_RELAY_CONTROL_SECRET_FILE`（推荐）或
+  `SOVREL_RELAY_CONTROL_SECRET` 读取同一密钥；两者不能同时设置。
+- Relay 的请求只包含角色、route、连接 ID、远端地址和 JOIN credential 的
+  SHA-256 摘要，不发送原始凭据。签名覆盖固定域
+  `sovrel-relay-join-auth/v1`、Unix 毫秒时间戳、随机 nonce 和规范化 JSON；
+  Gateway 校验 HMAC、30 秒时钟窗口及 nonce 重放缓存后才查询实时 SQLite 状态。
+- Gateway/Relay 任一认证失败、超时、离线、凭据过期、设备撤销或 route 撤销
+  都会 fail closed。恢复信任需要两边都恢复、共享密钥一致且对应设备/route
+  仍有效；不存在静态路由回退。
+
+使用 `scripts/relay-config.mjs summary --check-files` 可确认配置与密钥文件
+可读性，输出不会包含密钥路径、内容或任何 JOIN credential。
+
 ## Compose 直接 TLS
 
 Compose 使用 `relay/` 作为小构建上下文，不会把仓库根目录发送给构建器。

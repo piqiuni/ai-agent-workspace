@@ -28,6 +28,9 @@ The module contract is declared in
 - Gateway public-bundle fingerprint verification;
 - persistent pairing-enrollment preparation/probing, submission state, and
   Gateway-signed decision verification/application;
+- native-owned `getRelayCredentialStatus` and `applyRelayCredentialRefresh` for
+  short-lived Relay credential rotation without returning seed or credential
+  material to JavaScript;
 - native Relay dialing (`relayOpen`, `relaySend`, `relayPoll`, `relayClose`)
   with native credential derivation, JOIN construction, and expiry/device/route
   binding;
@@ -90,8 +93,25 @@ Relay JOIN credentials are derived in Rust with HKDF-SHA256 using the decoded
 pairing code as IKM, `sovrel-relay-join-v1\0` as salt, and
 `sovrel-relay-join-token-v1\0<gatewayId>\0<routeId>` as info. Pending
 enrollment can derive a bootstrap credential for the enrollment connection;
-approval replaces it with the signed `credentialExpiresAt` value. No bridge
-response returns credential bytes.
+approval replaces it with an epoch-1 mobile credential and a recovery
+credential derived from that root. Mobile short-lived epochs are 15 minutes;
+recovery epochs are bounded to 30 days. The Gateway-signed approval decision
+carries route/epoch descriptors and `credentialExpiresAt`; the native core
+validates the decision before persisting the encrypted root seed and only the
+derived credential metadata and values needed for reconnects.
+
+Immediately after protocol negotiation the connection controller reads native
+credential status, refreshes when less than five minutes remain, and refreshes
+immediately when only the recovery credential is still valid. Rotation uses
+`relay.credential.refresh` (idempotent operation receipt) followed by
+`relay.credential.get`. The refresh descriptor is signed with domain
+`ai-agent-workspace/mobile-relay-credential-refresh/v1\0` and bound to gateway,
+device, route, short/recovery epochs and expiry, operation ID, and the
+Gateway/client clock window. Rust verifies it before Kotlin/Swift replaces the
+native credential; a previous short epoch remains accepted only until its
+original expiry. Failed refreshes preserve a still-valid lease and retry after
+30 seconds; a missing/revoked lease fails closed. No bridge response returns
+seed or credential bytes.
 
 Revocation writes `revocation.v1.pending` before clearing core identity and
 secure storage. If core revocation fails, the module clears secrets, restores
@@ -105,6 +125,60 @@ fingerprints, runs the repository's `snow 0.10.3` Noise IK state machine, and
 keeps live handshake/session state behind native handles. Revocation drops the
 identity and every associated handshake/session handle. Noise sessions are
 deliberately process-local and never resume across a restart.
+
+## Gateway runtime and Relay control plane
+
+`createMobileGatewayRuntime()` is the production composition root used by
+`server/src/index.ts`. It owns the encrypted persistent Gateway Ed25519/X25519
+identity, Relay route/credential tables, SQLite operation ledger, pairing and
+credential protocol adapters, signer, Noise transport, and Relay ingress.
+`MobileRelayCredentialService` stores route and device seeds as AES-256-GCM
+envelopes under the Gateway master secret; plaintext seeds are zeroed after
+derivation.
+
+Relay route ownership is persistent. A route stays desired across Relay socket
+close, protocol failure, credential refresh, and Gateway restart; the manager
+reconnects with bounded exponential backoff and restores every active approved
+or pending route from SQLite at startup. A new mobile Noise preamble arriving
+on an existing Relay route resets the stale Gateway-side Noise/protocol session
+and starts a fresh authenticated handshake. Device revocation detaches the
+active session and cycles the Gateway route so Relay closes the mobile
+counterpart; subsequent JOIN attempts fail through the control plane.
+
+The independent Relay process does not read the Gateway database. Production
+authorization uses an authenticated control-plane call from Relay to
+`POST /internal/mobile-relay/authorize` on the Gateway. Relay signs
+`sovrel-relay-join-auth/v1` over timestamp, nonce, and canonical request JSON
+with a shared secret; the request contains only the SHA-256 credential digest,
+role, route, connection ID, and remote address. The Gateway verifies the HMAC,
+timestamp window, and nonce replay cache, then checks live pending/approved
+credentials, key epoch, route expiry, device status, and grant revocation.
+Any transport, signature, timeout, or Gateway error fails closed. This makes
+rotation and revocation effective on every new JOIN without exposing raw
+credentials to the Relay control plane. See `docs/relay/self-hosting.md` for
+the `gatewayControl` configuration.
+
+## Production Noise sidecar
+
+The Rust `noise_gateway` sidecar is built by
+`node scripts/build-mobile-noise.mjs` into a deterministic
+`artifacts/mobile-noise/<platform>/` bundle with `manifest.json` and SHA-256.
+`scripts/validate-mobile-noise-bundle.mjs` verifies schema, executable
+permissions, checksum, and an actual `ping`/`pong` sidecar smoke.
+
+Tauri's `prepare:tauri-gateway` copies the sidecar into
+`resources/gateway/bin/<platform>/noise_gateway[.exe]` and validates it before
+bundling. The packaged desktop launcher verifies the bundled file and passes
+`SOVREL_MOBILE_E2EE_BIN` to the Gateway. When `CODEX_HUB_MANAGED=1`, runtime
+resolution accepts only the explicit path, the packaged `bin/<platform>/`
+location, or failure; it never falls back to
+`packages/mobile-e2ee/target/`. Enabled Gateways fail startup with
+`gateway_noise_engine_unavailable` when the sidecar is missing, and startup
+logs `mobile_gateway_noise_sidecar_ready` with the resolved local path.
+
+The sidecar is a build and integration artifact only. `snow 0.10.3` remains the
+ADR 0039 unreviewed cryptographic prototype and these checks do not claim V4 or
+V5 acceptance.
 
 ## Durable connection metadata
 
@@ -142,9 +216,10 @@ gateways and serializes concurrent mutations.
   connection controller;
 - settles pending work with explicit connection-lost/incompatible errors on
   transport loss.
-- `request()` submits bounded named methods such as `pairing.enroll` and
-  `pairing.status` only after handshake completion; operation IDs are passed
-  through to the Gateway's operation ledger.
+- `request()` submits only methods advertised as `supported` by the negotiated
+  capability set, including `pairing.enroll`, `pairing.status`,
+  `relay.credential.refresh`, and `relay.credential.get`; operation IDs are
+  passed through to the Gateway's durable operation ledger.
 
 ## Verification boundary
 
@@ -152,11 +227,18 @@ Node tests cover metadata restart/concurrency/corruption/cleanup retry,
 recursive exact schemas, bridge binding and missing-module behavior, native
 Relay handle ownership, enrollment submission/decision retrieval over Relay +
 Noise + mobile protocol, wrong-device errors, hardware security-level
-validation, and protocol negotiation. `cargo test` executes the native core's
+validation, protocol negotiation, credential refresh scheduling, Relay dial
+abort/late cleanup, byte-based queue limits, redirect rejection, route manager
+reconnect/restart/refresh/revocation, and Relay control-plane signature/replay
+handling. The scripted Gateway + Relay + Noise sidecar fixture exercises
+pending pairing, approval, refresh, Gateway restart, route restoration, and
+revocation rejection over real WSS and the built Rust sidecar. `cargo test`
+executes the native core's
 identity derivation, cross-language Gateway fingerprint and pairing-enrollment
 transcript vectors, Relay HKDF vector, Gateway-signed decision binding/scope/
-one-way-transition checks, Noise handshake/record test, and revocation state.
-The native-module check verifies 19 matching methods, native-only JOIN
+one-way-transition checks, refresh-signature vectors, Noise handshake/record
+test, and revocation state. The native-module check verifies 21 matching
+methods, native-only JOIN
 ownership, pending-revoke journaling, secure-store primitives, config-plugin
 wiring, and Android/iOS autolinking.
 

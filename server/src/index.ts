@@ -117,6 +117,10 @@ import { initializeDelegationCapabilities } from "./delegationCapability.js";
 import { ensureProfilesSchema } from "./db/profiles.js";
 import { ensureSecretBundleSchema } from "./db/secretBundles.js";
 import { createMobileGatewayRuntime } from "./mobile/gateway/runtime.js";
+import {
+  createMobileRelayControlRouter,
+  loadMobileRelayControlSecret,
+} from "./mobile/relay/controlAuth.js";
 import { readMobileProtocolFeatureGate } from "./mobile/protocol/featureGate.js";
 
 const app = express();
@@ -138,6 +142,13 @@ const mobileRuntime = createMobileGatewayRuntime({
   gatewayVersion: PRODUCT_VERSION,
   enabled: readMobileProtocolFeatureGate(process.env).enabled,
 });
+if (mobileRuntime.enabled) {
+  process.stderr.write(`${JSON.stringify({
+    event: "mobile_gateway_noise_sidecar_ready",
+    executable: mobileRuntime.noiseExecutablePath,
+  })}\n`);
+}
+const mobileRelayControlSecret = loadMobileRelayControlSecret();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware. The same
@@ -175,6 +186,13 @@ app.use((req: Request, _res: Response, next) => {
 });
 
 app.use(apiErrorContract);
+app.use(
+  "/internal/mobile-relay",
+  createMobileRelayControlRouter({
+    secret: mobileRelayControlSecret,
+    authorize: (request) => mobileRuntime.authorizeRelayJoinDigest(request),
+  }),
+);
 
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, product: "ai-agent-workspace", version: PRODUCT_VERSION });

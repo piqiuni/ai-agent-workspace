@@ -329,6 +329,12 @@ React Native JavaScript 不再接收 join credential 字节，也不构造或发
 4. Relay 必须校验 TLS、route、role、credential 长度与有效期，并执行配额和
    慢消费者限制。缺失、过期、撤销或非法 credential 必须失败关闭，不得回退到
    JavaScript WebSocket、明文或自动重新签发。
+5. 独立 Relay 进程不得把静态哈希配置当作长期撤销机制。生产 `gatewayControl`
+   模式在每次 JOIN 前携带时间戳、nonce、route/role/connection 与凭据摘要的
+   SHA-256 向 Gateway 的 `/internal/mobile-relay/authorize` 发起 HMAC 认证请求；
+   Gateway 校验签名、时钟窗口与重放缓存后，再按实时数据库检查 pending/approved
+   credential、key epoch、设备状态、grant 与 route 过期。控制面失败或超时必须
+   拒绝连接，不提供静态回退；轮换或撤销因此在下一次 JOIN 立即可见。
 
 ### 7. 推送与 Deep Link 隐私
 

@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { canonicalJson } from "../identity/canonical.js";
 import type { MobileRoute } from "../identity/types.js";
 import { decryptRelaySecret, encryptRelaySecret } from "./crypto.js";
+import { listActiveRelayRouteIds } from "./credentialRouteQueries.js";
 import {
   RELAY_CREDENTIAL_TTL_MS,
   RELAY_RECOVERY_ROTATE_MARGIN_MS,
@@ -524,13 +525,32 @@ export class MobileRelayCredentialService {
     if (!ROUTE_ID.test(request.routeId) || request.credential.byteLength !== 32) {
       return { allowed: false };
     }
+    return this.authorizeJoinDigest({
+      connectionId: request.connectionId,
+      role: request.role,
+      routeId: request.routeId,
+      credentialSha256: hashRelayCredential(request.credential),
+      remoteAddress: request.remoteAddress,
+    });
+  }
+
+  authorizeJoinDigest(request: {
+    readonly connectionId: string;
+    readonly role: RelayJoinAuthRole;
+    readonly routeId: string;
+    readonly credentialSha256: Buffer;
+    readonly remoteAddress: string | null;
+  }): RelayJoinAuthorization {
+    if (!ROUTE_ID.test(request.routeId) || request.credentialSha256.byteLength !== 32) {
+      return { allowed: false };
+    }
     const now = this.#now();
     const route = this.#database.prepare(
       `SELECT * FROM mobile_relay_routes
        WHERE route_id = ? AND revoked_at IS NULL AND gateway_expires_at > ?`,
     ).get(request.routeId, now) as RouteRow | undefined;
     if (!route) return { allowed: false };
-    const supplied = hashRelayCredential(request.credential);
+    const supplied = request.credentialSha256;
     let allowed = false;
     if (request.role === "gateway") {
       const seed = decryptRelaySecret(
@@ -633,6 +653,10 @@ export class MobileRelayCredentialService {
       }
     }
     return { allowed };
+  }
+
+  activeRouteIds(): string[] {
+    return listActiveRelayRouteIds(this.#database, this.#now());
   }
 
   gatewayCredentialForRoute(routeId: string): {

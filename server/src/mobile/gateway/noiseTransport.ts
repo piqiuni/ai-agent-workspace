@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { resolveMobileNoiseBinary } from "./noiseBinary.js";
 
 export type GatewayNoiseRoute =
   | { readonly kind: "relay"; readonly routeId: string }
@@ -342,15 +343,11 @@ function resolveNoiseExecutable(
   explicit: string | undefined,
   env: NodeJS.ProcessEnv | undefined,
 ): string | null {
-  const configured = explicit?.trim() || env?.SOVREL_MOBILE_E2EE_BIN?.trim();
-  if (configured) return path.resolve(configured);
-  const executable = process.platform === "win32" ? "noise_gateway.exe" : "noise_gateway";
-  const root = process.cwd();
-  for (const profile of ["release", "debug"]) {
-    const candidate = path.resolve(root, "packages", "mobile-e2ee", "target", profile, executable);
-    if (existsSync(candidate)) return candidate;
+  if (explicit?.trim()) {
+    const resolved = path.resolve(explicit.trim());
+    return existsSync(resolved) ? resolved : null;
   }
-  return null;
+  return resolveMobileNoiseBinary({ env }).path;
 }
 
 function serializeBinding(binding: GatewayNoiseBinding): Record<string, unknown> {

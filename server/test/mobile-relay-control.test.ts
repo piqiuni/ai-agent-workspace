@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import test from "node:test";
+import express from "express";
+
+import {
+  RELAY_CONTROL_HEADERS,
+  canonicalRelayControlBody,
+  createMobileRelayControlRouter,
+  relayControlSignature,
+} from "../src/mobile/relay/controlAuth.js";
+import { gatewayControlSignature } from "../../relay/src/gatewayControlAuthorizer.js";
+
+const SECRET = Buffer.from("relay-control-shared-secret-test-0123456789", "utf8");
+const ROUTE_ID = "route_control_server_012345";
+const CREDENTIAL = Buffer.alloc(32, 0x33);
+const NOW = 1_800_000_000_000;
+
+test("Relay control-plane signature vectors match between Gateway and Relay packages", () => {
+  const body = canonicalRelayControlBody({
+    v: 1,
+    connectionId: "connection-1",
+    role: "mobile",
+    routeId: ROUTE_ID,
+    credentialSha256: createHash("sha256").update(CREDENTIAL).digest("hex"),
+    remoteAddress: null,
+  });
+  assert.equal(
+    relayControlSignature(SECRET, String(NOW), "fixed_nonce_0123456789", body),
+    gatewayControlSignature(SECRET, String(NOW), "fixed_nonce_0123456789", body),
+  );
+});
+
+test("authenticated Gateway control endpoint authorizes once and rejects replay or tamper", async () => {
+  const seen: unknown[] = [];
+  const app = express();
+  app.use(express.json({ limit: "8kb" }));
+  app.use(
+    "/internal/mobile-relay",
+    createMobileRelayControlRouter({
+      secret: SECRET,
+      now: () => NOW,
+      authorize: (request) => {
+        seen.push(request);
+        return { allowed: request.role === "mobile" && request.routeId === ROUTE_ID };
+      },
+    }),
+  );
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/internal/mobile-relay/authorize`;
+    const body = canonicalRelayControlBody({
+      v: 1,
+      connectionId: "connection-1",
+      role: "mobile",
+      routeId: ROUTE_ID,
+      credentialSha256: createHash("sha256").update(CREDENTIAL).digest("hex"),
+      remoteAddress: "127.0.0.1",
+    });
+    const signedHeaders = {
+      "content-type": "application/json",
+      [RELAY_CONTROL_HEADERS.timestamp]: String(NOW),
+      [RELAY_CONTROL_HEADERS.nonce]: "fixed_nonce_0123456789",
+      [RELAY_CONTROL_HEADERS.signature]: relayControlSignature(
+        SECRET,
+        String(NOW),
+        "fixed_nonce_0123456789",
+        body,
+      ),
+    };
+    const first = await fetch(url, { method: "POST", headers: signedHeaders, body });
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { allowed: true });
+    assert.equal(seen.length, 1);
+
+    const replay = await fetch(url, { method: "POST", headers: signedHeaders, body });
+    assert.equal(replay.status, 403);
+    assert.deepEqual(await replay.json(), {
+      allowed: false,
+      error: "relay_control_replay",
+    });
+
+    const tampered = await fetch(url, {
+      method: "POST",
+      headers: { ...signedHeaders, [RELAY_CONTROL_HEADERS.nonce]: "another_nonce_0123456" },
+      body,
+    });
+    assert.equal(tampered.status, 401);
+    assert.deepEqual(await tampered.json(), {
+      allowed: false,
+      error: "relay_control_unauthorized",
+    });
+
+    const stale = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...signedHeaders,
+        [RELAY_CONTROL_HEADERS.timestamp]: String(NOW - 31_000),
+      },
+      body,
+    });
+    assert.equal(stale.status, 401);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("Gateway control endpoint fails closed when no shared secret is configured", async () => {
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/internal/mobile-relay",
+    createMobileRelayControlRouter({
+      secret: null,
+      authorize: () => ({ allowed: true }),
+    }),
+  );
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/internal/mobile-relay/authorize`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    );
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      allowed: false,
+      error: "relay_control_unavailable",
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

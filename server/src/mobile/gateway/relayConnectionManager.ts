@@ -59,22 +59,80 @@ interface RouteState {
   closed: boolean;
 }
 
+interface DesiredRoute {
+  attempts: number;
+  timer: unknown | null;
+}
+
+export interface GatewayRelayRetryPolicy {
+  readonly initialDelayMs: number;
+  readonly maxDelayMs: number;
+}
+
+export interface GatewayRelayTimer {
+  schedule(handler: () => void, delayMs: number): unknown;
+  cancel(handle: unknown): void;
+}
+
+const DEFAULT_RETRY_POLICY: GatewayRelayRetryPolicy = Object.freeze({
+  initialDelayMs: 250,
+  maxDelayMs: 15_000,
+});
+
+const systemRelayTimer: GatewayRelayTimer = {
+  schedule(handler, delayMs) {
+    const timer = setTimeout(handler, delayMs);
+    timer.unref?.();
+    return timer;
+  },
+  cancel(handle) {
+    clearTimeout(handle as ReturnType<typeof setTimeout>);
+  },
+};
+
 export class GatewayRelayConnectionManager {
   readonly #runtime: GatewayRelayProtocolRuntime;
   readonly #socketFactory: GatewayRelaySocketFactory;
   readonly #routes = new Map<string, RouteState>();
   readonly #ensuring = new Map<string, Promise<void>>();
+  readonly #desired = new Map<string, DesiredRoute>();
+  readonly #retryPolicy: GatewayRelayRetryPolicy;
+  readonly #timer: GatewayRelayTimer;
+  #closed = false;
 
   constructor(options: {
     readonly runtime: GatewayRelayProtocolRuntime;
     readonly socketFactory: GatewayRelaySocketFactory;
+    readonly retryPolicy?: GatewayRelayRetryPolicy;
+    readonly timer?: GatewayRelayTimer;
   }) {
     this.#runtime = options.runtime;
     this.#socketFactory = options.socketFactory;
+    const policy = options.retryPolicy ?? DEFAULT_RETRY_POLICY;
+    if (
+      !Number.isSafeInteger(policy.initialDelayMs) ||
+      policy.initialDelayMs <= 0 ||
+      !Number.isSafeInteger(policy.maxDelayMs) ||
+      policy.maxDelayMs < policy.initialDelayMs
+    ) {
+      throw new RangeError("Relay retry policy is invalid");
+    }
+    this.#retryPolicy = policy;
+    this.#timer = options.timer ?? systemRelayTimer;
   }
 
-  async ensureRoute(routeId: string): Promise<void> {
-    if (this.#routes.has(routeId)) return;
+  ensureRoute(routeId: string): Promise<void> {
+    if (this.#closed) return Promise.reject(new Error("gateway_relay_manager_closed"));
+    let desired = this.#desired.get(routeId);
+    if (!desired) {
+      desired = { attempts: 0, timer: null };
+      this.#desired.set(routeId, desired);
+    }
+    if (this.#routes.has(routeId)) return Promise.resolve();
+    if (desired.timer !== null) {
+      this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
     const existing = this.#ensuring.get(routeId);
     if (existing) return existing;
     const pending = this.#openRoute(routeId).finally(() => {
@@ -84,17 +142,28 @@ export class GatewayRelayConnectionManager {
     return pending;
   }
 
+  restoreRoutes(routeIds: readonly string[]): void {
+    for (const routeId of routeIds) {
+      void this.ensureRoute(routeId).catch(() => {});
+    }
+  }
+
   async revokeDevice(deviceId: string): Promise<void> {
     const targets = [...this.#routes.values()].filter(
       (state) => state.auth?.deviceId === deviceId,
     );
     for (const state of targets) {
-      await this.#resetSession(state);
-      state.auth = null;
+      await this.#disconnectRoute(state, 1000, "device_revoked", true);
     }
   }
 
   async closeRoute(routeId: string, code = 1000, reason = "route_closed"): Promise<void> {
+    const desired = this.#desired.get(routeId);
+    if (desired?.timer !== null && desired !== undefined) {
+      this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
+    this.#desired.delete(routeId);
     const state = this.#routes.get(routeId);
     if (!state) return;
     state.closed = true;
@@ -104,13 +173,25 @@ export class GatewayRelayConnectionManager {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
+    for (const desired of this.#desired.values()) {
+      if (desired.timer !== null) this.#timer.cancel(desired.timer);
+      desired.timer = null;
+    }
+    this.#desired.clear();
     for (const routeId of [...this.#routes.keys()]) {
       await this.closeRoute(routeId, 1001, "gateway_shutdown");
     }
   }
 
   async #openRoute(routeId: string): Promise<void> {
-    const credential = this.#runtime.gatewayRelayCredential(routeId);
+    let credential: ReturnType<GatewayRelayProtocolRuntime["gatewayRelayCredential"]>;
+    try {
+      credential = this.#runtime.gatewayRelayCredential(routeId);
+    } catch (error) {
+      this.#scheduleRetry(routeId);
+      throw error;
+    }
     let socket: GatewayRelaySocketConnection;
     try {
       socket = await this.#socketFactory.open({
@@ -118,12 +199,21 @@ export class GatewayRelayConnectionManager {
         routeId,
         credential: credential.credential,
       });
+    } catch (error) {
+      this.#scheduleRetry(routeId);
+      throw error;
     } finally {
       credential.credential.fill(0);
     }
-    if (this.#routes.has(routeId)) {
+    if (this.#closed || !this.#desired.has(routeId) || this.#routes.has(routeId)) {
       await socket.close(1000, "duplicate_route");
       return;
+    }
+    const desired = this.#desired.get(routeId)!;
+    desired.attempts = 0;
+    if (desired.timer !== null) {
+      this.#timer.cancel(desired.timer);
+      desired.timer = null;
     }
     const state: RouteState = {
       routeId,
@@ -144,38 +234,27 @@ export class GatewayRelayConnectionManager {
       state.chain = state.chain
         .then(() => this.#handleFrame(state, frame))
         .catch(async () => {
-          await this.closeRoute(routeId, 1002, "gateway_protocol_error");
+          await this.#disconnectRoute(state, 1002, "gateway_protocol_error", true);
         });
     });
     socket.onClose(() => {
       if (state.closed) return;
       state.closed = true;
       this.#routes.delete(routeId);
-      void this.#resetSession(state);
+      void this.#resetSession(state).finally(() => this.#scheduleRetry(routeId));
     });
   }
 
   async #handleFrame(state: RouteState, frame: Uint8Array): Promise<void> {
     if (state.closed) return;
     if (state.stage === "await-preamble") {
-      const preamble = decodeGatewayNoisePreamble(frame);
-      if (!preamble) throw new Error("noise_preamble_invalid");
-      const authorized = this.#runtime.authorizeNoiseConnection(preamble);
-      if (!authorized) throw new Error("noise_identity_rejected");
-      const gatewayPrivateKey = this.#gatewayPrivateKey();
-      let handshake: GatewayNoiseHandshake;
-      try {
-        handshake = await this.#runtime.noiseTransport.startResponder({
-          binding: preamble.binding,
-          gatewayX25519PrivateKey: gatewayPrivateKey,
-        });
-      } finally {
-        gatewayPrivateKey.fill(0);
-      }
-      state.handshake = handshake;
-      state.expectedDeviceKey = authorized.expectedDeviceX25519PublicKey;
-      state.auth = authorized.auth;
-      state.stage = "await-initiator";
+      await this.#beginNoiseHandshake(state, frame);
+      return;
+    }
+    const replacement = decodeGatewayNoisePreamble(frame);
+    if (replacement) {
+      await this.#resetSession(state);
+      await this.#beginNoiseHandshake(state, frame);
       return;
     }
     if (state.stage === "await-initiator") {
@@ -209,6 +288,27 @@ export class GatewayRelayConnectionManager {
     }
   }
 
+  async #beginNoiseHandshake(state: RouteState, frame: Uint8Array): Promise<void> {
+    const preamble = decodeGatewayNoisePreamble(frame);
+    if (!preamble) throw new Error("noise_preamble_invalid");
+    const authorized = this.#runtime.authorizeNoiseConnection(preamble);
+    if (!authorized) throw new Error("noise_identity_rejected");
+    const gatewayPrivateKey = this.#gatewayPrivateKey();
+    let handshake: GatewayNoiseHandshake;
+    try {
+      handshake = await this.#runtime.noiseTransport.startResponder({
+        binding: preamble.binding,
+        gatewayX25519PrivateKey: gatewayPrivateKey,
+      });
+    } finally {
+      gatewayPrivateKey.fill(0);
+    }
+    state.handshake = handshake;
+    state.expectedDeviceKey = authorized.expectedDeviceX25519PublicKey;
+    state.auth = authorized.auth;
+    state.stage = "await-initiator";
+  }
+
   async #sendProtocol(state: RouteState, message: ProtocolMessage): Promise<void> {
     if (!state.session || state.stage !== "session") {
       throw new Error("noise_session_missing");
@@ -238,6 +338,38 @@ export class GatewayRelayConnectionManager {
     if (handshake) await handshake.abort().catch(() => {});
     state.expectedDeviceKey = null;
     state.stage = "await-preamble";
+  }
+
+  async #disconnectRoute(
+    state: RouteState,
+    code: number,
+    reason: string,
+    reconnect: boolean,
+  ): Promise<void> {
+    if (state.closed) return;
+    state.closed = true;
+    this.#routes.delete(state.routeId);
+    await this.#resetSession(state);
+    await state.socket.close(code, reason).catch(() => {});
+    if (reconnect) this.#scheduleRetry(state.routeId);
+  }
+
+  #scheduleRetry(routeId: string): void {
+    const desired = this.#desired.get(routeId);
+    if (this.#closed || !desired || desired.timer !== null || this.#routes.has(routeId)) {
+      return;
+    }
+    desired.attempts = Math.min(desired.attempts + 1, 30);
+    const exponent = Math.min(desired.attempts - 1, 10);
+    const delayMs = Math.min(
+      this.#retryPolicy.maxDelayMs,
+      this.#retryPolicy.initialDelayMs * 2 ** exponent,
+    );
+    desired.timer = this.#timer.schedule(() => {
+      desired.timer = null;
+      if (this.#closed || this.#desired.get(routeId) !== desired) return;
+      void this.ensureRoute(routeId).catch(() => {});
+    }, delayMs);
   }
 
   #gatewayPrivateKey(): Uint8Array {

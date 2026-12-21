@@ -30,6 +30,7 @@ export interface GatewayRelaySocketFactory {
 export interface WebSocketGatewayRelaySocketFactoryOptions {
   readonly timeoutMs?: number;
   readonly allowInsecureLoopback?: boolean;
+  readonly ca?: string | Buffer;
 }
 
 export function encodeGatewayRelayJoinFrame(
@@ -104,6 +105,7 @@ export function createWebSocketGatewayRelaySocketFactory(
         handshakeTimeout: timeoutMs,
         perMessageDeflate: false,
         maxPayload: 2 * 1024 * 1024,
+        ...(options.ca ? { ca: options.ca } : {}),
       } as ClientOptions);
       const frames: Uint8Array[] = [];
       const frameWaiters = new Set<(frame: Uint8Array) => void>();

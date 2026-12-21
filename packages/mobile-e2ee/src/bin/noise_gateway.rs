@@ -1,12 +1,18 @@
 use serde_json::{Map, Value, json};
 use sovrel_mobile_e2ee::{
-    ChannelBinding, ResponderHandshake, RouteBinding, SecureSession, StaticKeypair, StaticPublicKey,
+    ChannelBinding, InitiatorHandshake, ResponderHandshake, RouteBinding, SecureSession,
+    StaticKeypair, StaticPublicKey,
 };
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
+enum HandshakeSlot {
+    Responder(Box<ResponderHandshake>),
+    Initiator(Box<InitiatorHandshake>),
+}
+
 enum Slot {
-    Handshake(Box<ResponderHandshake>),
+    Handshake(HandshakeSlot),
     Session(SecureSession),
 }
 
@@ -55,7 +61,31 @@ fn handle(
                 ResponderHandshake::start(&binding, &keypair).map_err(|_| "e2ee_begin_failed")?;
             *next_id += 1;
             let handle = format!("noise-{next_id}");
-            slots.insert(handle.clone(), Slot::Handshake(Box::new(handshake)));
+            slots.insert(
+                handle.clone(),
+                Slot::Handshake(HandshakeSlot::Responder(Box::new(handshake))),
+            );
+            Ok(json!({ "handleId": handle }))
+        }
+        "beginInitiator" => {
+            let binding = parse_binding(field(request, "binding")?)?;
+            let mut private = decode_hex_fixed::<32>(text(request, "mobilePrivateKey")?)?;
+            let keypair =
+                StaticKeypair::from_private_bytes(private).map_err(|_| "e2ee_key_invalid")?;
+            private.fill(0);
+            let gateway = StaticPublicKey::from_bytes(decode_hex_fixed::<32>(text(
+                request,
+                "gatewayPublicKey",
+            )?)?)
+            .map_err(|_| "e2ee_public_key_invalid")?;
+            let handshake = InitiatorHandshake::start(&binding, &keypair, &gateway)
+                .map_err(|_| "e2ee_begin_failed")?;
+            *next_id += 1;
+            let handle = format!("noise-{next_id}");
+            slots.insert(
+                handle.clone(),
+                Slot::Handshake(HandshakeSlot::Initiator(Box::new(handshake))),
+            );
             Ok(json!({ "handleId": handle }))
         }
         "readHandshake" => {
@@ -65,7 +95,11 @@ fn handle(
                 .get_mut(handle)
                 .ok_or_else(|| "e2ee_handle_missing".to_owned())?;
             match slot {
-                Slot::Handshake(state) => state
+                Slot::Handshake(HandshakeSlot::Responder(state)) => state
+                    .read_frame(&frame)
+                    .map(|payload| json!({ "payload": encode_hex(&payload) }))
+                    .map_err(|_| "e2ee_handshake_failed".to_owned()),
+                Slot::Handshake(HandshakeSlot::Initiator(state)) => state
                     .read_frame(&frame)
                     .map(|payload| json!({ "payload": encode_hex(&payload) }))
                     .map_err(|_| "e2ee_handshake_failed".to_owned()),
@@ -78,7 +112,11 @@ fn handle(
                 .get_mut(handle)
                 .ok_or_else(|| "e2ee_handle_missing".to_owned())?;
             match slot {
-                Slot::Handshake(state) => state
+                Slot::Handshake(HandshakeSlot::Responder(state)) => state
+                    .write_frame(&[])
+                    .map(|frame| json!({ "frame": encode_hex(&frame) }))
+                    .map_err(|_| "e2ee_handshake_failed".to_owned()),
+                Slot::Handshake(HandshakeSlot::Initiator(state)) => state
                     .write_frame(&[])
                     .map(|frame| json!({ "frame": encode_hex(&frame) }))
                     .map_err(|_| "e2ee_handshake_failed".to_owned()),
@@ -95,12 +133,25 @@ fn handle(
             let slot = slots
                 .remove(&handle)
                 .ok_or_else(|| "e2ee_handle_missing".to_owned())?;
-            let Slot::Handshake(handshake) = slot else {
+            let Slot::Handshake(HandshakeSlot::Responder(handshake)) = slot else {
                 return Err("e2ee_handshake_finished".to_owned());
             };
             let session = (*handshake)
                 .finish(&expected)
                 .map_err(|_| "e2ee_handshake_failed")?;
+            let hash = encode_hex(session.handshake_hash());
+            slots.insert(handle.clone(), Slot::Session(session));
+            Ok(json!({ "handleId": handle, "handshakeHash": hash }))
+        }
+        "finishInitiator" => {
+            let handle = text(request, "handleId")?.to_owned();
+            let slot = slots
+                .remove(&handle)
+                .ok_or_else(|| "e2ee_handle_missing".to_owned())?;
+            let Slot::Handshake(HandshakeSlot::Initiator(handshake)) = slot else {
+                return Err("e2ee_handshake_finished".to_owned());
+            };
+            let session = (*handshake).finish().map_err(|_| "e2ee_handshake_failed")?;
             let hash = encode_hex(session.handshake_hash());
             slots.insert(handle.clone(), Slot::Session(session));
             Ok(json!({ "handleId": handle, "handshakeHash": hash }))

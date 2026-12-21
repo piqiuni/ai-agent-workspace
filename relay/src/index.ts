@@ -58,6 +58,19 @@ export {
   type HashedJoinGrant,
 } from "./hashedJoinAuthorizer.js";
 export {
+  GATEWAY_CONTROL_AUTH_DOMAIN,
+  GATEWAY_CONTROL_PATH,
+  GatewayControlJoinAuthorizer,
+  gatewayControlSignature,
+  validateGatewayControlUrl,
+  type GatewayControlAuthorizerOptions,
+} from "./gatewayControlAuthorizer.js";
+export { loadGatewayControlSecret } from "./controlSecret.js";
+export {
+  createSelfHostRuntimeAuthorizer,
+  type SelfHostRuntimeAuthorizer,
+} from "./selfHostAuthorizer.js";
+export {
   SELF_HOST_CONFIG_VERSION,
   SELF_HOST_MAX_CONFIG_BYTES,
   SelfHostConfigError,
@@ -67,6 +80,7 @@ export {
   type SelfHostConfig,
   type SelfHostConfigSummary,
   type SelfHostCredentialMode,
+  type SelfHostGatewayControlConfig,
   type SelfHostListenConfig,
   type SelfHostLogLevel,
   type SelfHostRouteConfig,

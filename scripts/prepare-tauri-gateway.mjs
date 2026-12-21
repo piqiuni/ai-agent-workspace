@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { buildMobileNoiseSidecar } from "./build-mobile-noise.mjs";
+import { validateMobileNoiseBundle } from "./validate-mobile-noise-bundle.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const resourceRoot = path.join(repoRoot, "src-tauri", "resources", "gateway");
@@ -128,9 +130,13 @@ function prepareTauriGateway() {
   // survive here and ship inside the installer.
   removeDirectory(path.join(resourceRoot, "server", "dist"));
   removeDirectory(path.join(resourceRoot, "web"));
+  removeDirectory(path.join(resourceRoot, "bin"));
   copyDirectory(path.join(repoRoot, "server", "dist"), path.join(resourceRoot, "server", "dist"));
   copyDirectory(path.join(repoRoot, "web", "dist"), path.join(resourceRoot, "web"));
   copyProductionDependencies();
+  const noiseRoot = path.join(resourceRoot, "bin");
+  buildMobileNoiseSidecar({ outputDir: noiseRoot });
+  validateMobileNoiseBundle({ root: noiseRoot });
   console.log(`Prepared Tauri Gateway resources at ${resourceRoot}`);
 }
 

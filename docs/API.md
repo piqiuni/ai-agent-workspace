@@ -2033,3 +2033,20 @@ Preview never writes. Install rejects a missing or changed digest with
 `confirmation_required`, and never replays an unknown write. Project grants
 remain owned by `POST /api/projects/:id/pm/extensions/grants`; the control
 snapshot is read-only for authorization.
+
+## Internal mobile Relay authorization
+
+`POST /internal/mobile-relay/authorize` is a machine-to-machine control-plane
+endpoint used only by the independent Relay process. It is disabled with `503`
+unless the Gateway has `SOVREL_RELAY_CONTROL_SECRET` or
+`SOVREL_RELAY_CONTROL_SECRET_FILE` configured. The Relay signs the canonical
+body with headers `x-sovrel-relay-timestamp`, `x-sovrel-relay-nonce`, and
+`x-sovrel-relay-signature`; the body contains only `role`, `routeId`,
+`connectionId`, `remoteAddress`, and the JOIN credential SHA-256 digest.
+
+The endpoint validates the HMAC, a 30-second clock window, and a bounded nonce
+replay cache before querying live pending/approved credentials, route expiry,
+device status, and revoked grants. Invalid authentication returns `401`, a
+replayed nonce `403`, and unavailable/failed authorization `503`; callers treat
+every response other than `200 {"allowed":true}` as denial. Raw credentials are
+never sent across this boundary.

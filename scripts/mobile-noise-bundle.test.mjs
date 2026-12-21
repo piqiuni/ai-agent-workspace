@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { mobileNoisePlatform } from "./build-mobile-noise.mjs";
+import { validateMobileNoiseBundle } from "./validate-mobile-noise-bundle.mjs";
+
+test("mobile Noise platform names fail closed for unsupported hosts", () => {
+  assert.equal(mobileNoisePlatform("win32", "x64"), "win32-x64");
+  assert.equal(mobileNoisePlatform("linux", "arm64"), "linux-arm64");
+  assert.throws(() => mobileNoisePlatform("freebsd", "x64"), /Unsupported/u);
+});
+
+test("mobile Noise bundle manifest rejects missing files, traversal and tamper", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "sovrel-noise-bundle-"));
+  try {
+    const platform = "linux-x64";
+    mkdirSync(path.join(root, platform), { recursive: true });
+    const binary = path.join(root, platform, "noise_gateway");
+    writeFileSync(binary, "fake-sidecar-binary", "utf8");
+    const sha256 = createHash("sha256").update("fake-sidecar-binary").digest("hex");
+    const manifestPath = path.join(root, "manifest.json");
+    writeFileSync(manifestPath, JSON.stringify({
+      schemaVersion: 1,
+      platform,
+      targetTriple: "x86_64-unknown-linux-gnu",
+      profile: "release",
+      binary: `${platform}/noise_gateway`,
+      sha256,
+    }));
+    const validated = validateMobileNoiseBundle({ root, platformKey: platform, smoke: false });
+    assert.equal(validated.binary, binary);
+
+    writeFileSync(binary, "tampered", "utf8");
+    assert.throws(
+      () => validateMobileNoiseBundle({ root, platformKey: platform, smoke: false }),
+      /checksum/u,
+    );
+
+    writeFileSync(manifestPath, JSON.stringify({
+      schemaVersion: 1,
+      platform,
+      targetTriple: "x86_64-unknown-linux-gnu",
+      profile: "release",
+      binary: `../${platform}/noise_gateway`,
+      sha256,
+    }));
+    assert.throws(
+      () => validateMobileNoiseBundle({ root, platformKey: platform, smoke: false }),
+      /manifest is invalid/u,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -59,13 +59,26 @@ try {
       tlsFilesReadable = false;
     }
   }
+  let controlSecretReadable = null;
+  if (args.includes("--check-files") && config.gatewayControl) {
+    try {
+      accessSync(config.gatewayControl.sharedSecretFile, constants.R_OK);
+      controlSecretReadable = true;
+    } catch {
+      controlSecretReadable = false;
+    }
+  }
   emit({
-    ok: command === "validate" ? true : tlsFilesReadable !== false,
+    ok:
+      command === "validate"
+        ? true
+        : tlsFilesReadable !== false && controlSecretReadable !== false,
     command,
     summary,
     ...(tlsFilesReadable === null ? {} : { tlsFilesReadable }),
+    ...(controlSecretReadable === null ? {} : { controlSecretReadable }),
   });
-  if (tlsFilesReadable === false) process.exitCode = 1;
+  if (tlsFilesReadable === false || controlSecretReadable === false) process.exitCode = 1;
 } catch (error) {
   const known = error instanceof configModule.SelfHostConfigError;
   emit(

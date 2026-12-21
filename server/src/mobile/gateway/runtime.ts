@@ -35,7 +35,11 @@ import {
   type GatewayNoiseBinding,
   type GatewayNoiseEngine,
 } from "./noiseTransport.js";
-import { GatewayRelayConnectionManager } from "./relayConnectionManager.js";
+import {
+  GatewayRelayConnectionManager,
+  type GatewayRelayRetryPolicy,
+  type GatewayRelayTimer,
+} from "./relayConnectionManager.js";
 import {
   createWebSocketGatewayRelaySocketFactory,
   type GatewayRelaySocketFactory,
@@ -55,6 +59,8 @@ export interface MobileGatewayRuntimeOptions {
   readonly operationRetentionMs?: number;
   readonly allowInsecureLoopbackRelay?: boolean;
   readonly env?: NodeJS.ProcessEnv;
+  readonly relayRetryPolicy?: GatewayRelayRetryPolicy;
+  readonly relayTimer?: GatewayRelayTimer;
 }
 
 export class MobileGatewayRuntime {
@@ -71,6 +77,7 @@ export class MobileGatewayRuntime {
   readonly relayIngress: GatewayRelayConnectionManager;
   readonly enabled: boolean;
   readonly gatewayVersion: string;
+  readonly noiseExecutablePath: string | null;
   private readonly now: () => number;
   private disposed = false;
 
@@ -138,12 +145,17 @@ export class MobileGatewayRuntime {
     this.operationLedger = new SqliteMobileOperationLedger(options.database, {
       retentionMs: options.operationRetentionMs,
     });
-    this.noiseTransport = createGatewayNoiseTransport(
+    const noiseEngine =
       options.noiseEngine ??
-        new RustNoiseResponderEngine({
-          env: options.env,
-        }),
-    );
+      new RustNoiseResponderEngine({
+        env: options.env,
+      });
+    this.noiseExecutablePath =
+      noiseEngine instanceof RustNoiseResponderEngine ? noiseEngine.executablePath : null;
+    if (this.enabled && !options.noiseEngine && this.noiseExecutablePath === null) {
+      throw new Error("gateway_noise_engine_unavailable");
+    }
+    this.noiseTransport = createGatewayNoiseTransport(noiseEngine);
     relayIngress = new GatewayRelayConnectionManager({
       runtime: {
         authorizeNoiseConnection: (input) => this.authorizeNoiseConnection(input),
@@ -158,8 +170,16 @@ export class MobileGatewayRuntime {
         createWebSocketGatewayRelaySocketFactory({
           allowInsecureLoopback: options.allowInsecureLoopbackRelay === true,
         }),
+      retryPolicy: options.relayRetryPolicy,
+      timer: options.relayTimer,
     });
     this.relayIngress = relayIngress;
+    if (this.enabled) {
+      queueMicrotask(() => {
+        if (this.disposed) return;
+        this.relayIngress.restoreRoutes(this.relayCredentials.activeRouteIds());
+      });
+    }
   }
 
   get relayAuthorizer() {
@@ -170,6 +190,16 @@ export class MobileGatewayRuntime {
       readonly credential: Buffer;
       readonly remoteAddress: string | null;
     }) => this.relayCredentials.authorizeJoin(request);
+  }
+
+  authorizeRelayJoinDigest(request: {
+    readonly connectionId: string;
+    readonly role: "gateway" | "mobile";
+    readonly routeId: string;
+    readonly credentialSha256: Buffer;
+    readonly remoteAddress: string | null;
+  }) {
+    return this.relayCredentials.authorizeJoinDigest(request);
   }
 
   authorizeNoiseConnection(input: {

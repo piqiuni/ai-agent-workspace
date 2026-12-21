@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "listen": {
+    "host": "0.0.0.0",
+    "port": 8787,
+    "tls": {
+      "certFile": "/run/secrets/sovrel-relay/tls/fullchain.pem",
+      "keyFile": "/run/secrets/sovrel-relay/tls/privkey.pem"
+    },
+    "allowInsecureLoopback": false
+  },
+  "limits": {
+    "maxFrameBytes": 1048576,
+    "maxQueuedBytes": 8388608,
+    "maxQueuedFrames": 64,
+    "maxRoutes": 10000,
+    "maxConnections": 20000,
+    "handshakeTimeoutMs": 5000,
+    "heartbeatIntervalMs": 30000
+  },
+  "routes": [],
+  "gatewayControl": {
+    "url": "https://gateway.example.com/internal/mobile-relay/authorize",
+    "sharedSecretFile": "/run/secrets/sovrel-relay/gateway-control.key",
+    "timeoutMs": 3000
+  },
+  "push": {
+    "mode": "disabled"
+  },
+  "logging": {
+    "level": "info"
+  }
+}
