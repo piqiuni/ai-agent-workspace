@@ -5,6 +5,7 @@ import {
   deleteProject,
   deleteMediaRefsForWorkspace,
   deleteWorkspace,
+  findWorkspaceByCanonicalPath,
   getHost,
   getPathMappingForWorkspace,
   getProject,
@@ -18,6 +19,7 @@ import {
   updateWorkspace,
   type PathMappingRow,
   type WorkspaceRow,
+  WorkspacePathConflictError,
 } from "../db.js";
 import { inImmediateTransaction } from "../db/core.js";
 import { listPmRuns } from "../db/pmRuns.js";
@@ -29,6 +31,7 @@ import {
   reportHostPath,
 } from "../hostPathReport.js";
 import {
+  buildWorkspaceVerificationContexts,
   commitVerifiedPathReport,
   verificationWriteStillCurrent,
 } from "../workspaceVerification.js";
@@ -36,6 +39,8 @@ import {
   buildWorkspaceReadOnlyPreview,
   WorkspacePreviewError,
 } from "../workspacePreview.js";
+import type { WorkspaceVerificationContext } from "../contracts.js";
+import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
 
 export const projectsRouter = express.Router();
 
@@ -99,7 +104,10 @@ function kindOf(value: unknown): "checkout" | "worktree" | null {
   return null;
 }
 
-function publicWorkspace(workspace: WorkspaceRow) {
+function publicWorkspace(
+  workspace: WorkspaceRow,
+  verificationContext: WorkspaceVerificationContext | null = null,
+) {
   const verification = getPathMappingForWorkspace(workspace.userId, workspace.id);
   return {
     id: workspace.id,
@@ -110,7 +118,24 @@ function publicWorkspace(workspace: WorkspaceRow) {
     kind: workspace.kind,
     parentWorkspaceId: workspace.parentWorkspaceId,
     verification: verification ? publicPathMapping(verification) : null,
+    verificationContext,
   };
+}
+
+function publicWorkspaces(
+  userId: string,
+  workspaces: readonly WorkspaceRow[],
+  contextWorkspaces: readonly WorkspaceRow[] = workspaces,
+) {
+  const contexts = buildWorkspaceVerificationContexts(userId, contextWorkspaces);
+  return workspaces.map((workspace) =>
+    publicWorkspace(workspace, contexts.get(workspace.id) ?? null),
+  );
+}
+
+function publicWorkspaceWithContext(userId: string, workspace: WorkspaceRow) {
+  const contexts = buildWorkspaceVerificationContexts(userId, listWorkspaces(userId));
+  return publicWorkspace(workspace, contexts.get(workspace.id) ?? null);
 }
 
 function publicPathMapping(mapping: PathMappingRow): Record<string, unknown> {
@@ -183,13 +208,16 @@ function validateParent(
 projectsRouter.get("/projects", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const workspaces = listWorkspaces(userId);
+  const publicById = new Map(
+    publicWorkspaces(userId, workspaces).map((workspace) => [workspace.id, workspace] as const),
+  );
   res.json({
     projects: listProjects(userId).map((project) => ({
       id: project.id,
       name: project.name,
       workspaces: workspaces
         .filter((workspace) => workspace.projectId === project.id)
-        .map(publicWorkspace),
+        .map((workspace) => publicById.get(workspace.id)!),
     })),
   });
 });
@@ -275,7 +303,7 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       validation(res, "cwd must not be a filesystem root or the Host home directory");
       return;
     }
-    const key = `${hostId}:${normalizedHostPath(cwd)}`;
+    const key = workspacePathIdentityKey(hostId, cwd, host.config);
     if (seen.has(key)) continue;
     seen.add(key);
     const nativeProjectId =
@@ -302,12 +330,18 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
   try {
     outcome = inImmediateTransaction(() => {
       const current = listWorkspaces(userId);
-      const byKey = new Map(
-        current.map((workspace) => [
-          `${workspace.hostId}:${normalizedHostPath(workspace.cwd)}`,
-          workspace,
-        ]),
-      );
+      const byKey = new Map<string, WorkspaceRow>();
+      for (const workspace of current) {
+        const config = getHost(userId, workspace.hostId)?.config;
+        byKey.set(workspacePathIdentityKey(workspace.hostId, workspace.cwd, config), workspace);
+        const mapping = getPathMappingForWorkspace(userId, workspace.id);
+        if (mapping?.state === "verified" && mapping.hostRoot) {
+          byKey.set(
+            workspacePathIdentityKey(workspace.hostId, mapping.hostRoot, config),
+            workspace,
+          );
+        }
+      }
       const conflicts: Array<Record<string, unknown>> = [];
       for (const entry of entries) {
         const existing = byKey.get(entry.key);
@@ -365,7 +399,10 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       };
     });
   } catch (error) {
-    if (/UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))) {
+    if (
+      error instanceof WorkspacePathConflictError ||
+      /UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))
+    ) {
       conflict(res, "workspace path is already registered on this host");
       return;
     }
@@ -389,7 +426,7 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
   }
   res.status(201).json({
     project: outcome.project,
-    workspaces: outcome.workspaces.map(publicWorkspace),
+    workspaces: publicWorkspaces(userId, outcome.workspaces, listWorkspaces(userId)),
     reusedWorkspaceIds: outcome.reusedWorkspaceIds,
     conflicts: [],
   });
@@ -436,7 +473,8 @@ projectsRouter.delete("/projects/:id", requireUser, (req: Request, res: Response
 });
 
 projectsRouter.get("/workspaces", requireUser, (req: Request, res: Response) => {
-  res.json({ workspaces: listWorkspaces(userIdOf(req)).map(publicWorkspace) });
+  const userId = userIdOf(req);
+  res.json({ workspaces: publicWorkspaces(userId, listWorkspaces(userId)) });
 });
 
 /**
@@ -464,6 +502,10 @@ projectsRouter.get(
       return;
     }
     const mapping = getPathMappingForWorkspace(userId, workspace.id);
+    const verificationContext = buildWorkspaceVerificationContexts(
+      userId,
+      listWorkspaces(userId),
+    ).get(workspace.id);
     try {
       const preview = await buildWorkspaceReadOnlyPreview(
         {
@@ -477,6 +519,7 @@ projectsRouter.get(
                 error: mapping.error,
               }
             : null,
+          verificationContext,
         },
         host.config,
       );
@@ -539,13 +582,7 @@ projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) =>
     return;
   }
   if (!validateParent(res, userId, null, parentWorkspaceId, hostId, projectId, kind)) return;
-  if (
-    listWorkspaces(userId).some(
-      (workspace) =>
-        workspace.hostId === hostId &&
-        normalizedHostPath(workspace.cwd) === normalizedHostPath(cwd),
-    )
-  ) {
+  if (findWorkspaceByCanonicalPath(userId, host, cwd)) {
     conflict(res, "workspace path is already registered on this host");
     return;
   }
@@ -561,9 +598,12 @@ projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) =>
       kind,
       parentWorkspaceId,
     });
-    res.status(201).json({ workspace: publicWorkspace(workspace) });
+    res.status(201).json({ workspace: publicWorkspaceWithContext(userId, workspace) });
   } catch (error) {
-    if (/UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))) {
+    if (
+      error instanceof WorkspacePathConflictError ||
+      /UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))
+    ) {
       conflict(res, "workspace path is already registered on this host");
       return;
     }
@@ -636,7 +676,7 @@ projectsRouter.patch("/workspaces/:id", requireUser, (req: Request, res: Respons
     res.status(404).json({ error: "workspace not found", code: "not_found" });
     return;
   }
-  res.json({ workspace: publicWorkspace(updated) });
+  res.json({ workspace: publicWorkspaceWithContext(userId, updated) });
 });
 
 projectsRouter.delete("/workspaces/:id", requireUser, (req: Request, res: Response) => {
@@ -692,7 +732,7 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
       return;
     }
     res.json({
-      workspace: publicWorkspace(commit.workspace),
+      workspace: publicWorkspaceWithContext(userId, commit.workspace),
       verification: publicPathMapping(commit.mapping),
     });
   } catch (error) {

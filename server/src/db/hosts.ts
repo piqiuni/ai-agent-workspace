@@ -19,6 +19,11 @@ import {
   logDbDiagnostic,
   parseJsonSafe,
 } from "./core.js";
+import {
+  sameCanonicalWorkspacePath,
+  workspacePathIdentityKey,
+} from "../workspacePathIdentity.js";
+import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
 
 export interface HostConfig {
   name: string;
@@ -72,6 +77,18 @@ export interface PathMappingRow extends PathMapping {
   updatedAt: number;
 }
 
+export class WorkspacePathConflictError extends Error {
+  readonly code = "workspace_path_conflict";
+
+  constructor(
+    readonly existingWorkspaceId: string,
+    message = "workspace path is already registered on this host",
+  ) {
+    super(message);
+    this.name = "WorkspacePathConflictError";
+  }
+}
+
 function rowToWorkspace(row: Record<string, unknown>): WorkspaceRow {
   return {
     id: String(row.id),
@@ -87,19 +104,34 @@ function rowToWorkspace(row: Record<string, unknown>): WorkspaceRow {
   };
 }
 
+function canonicalRootsForWorkspace(workspace: WorkspaceRow): string[] {
+  const mapping = getPathMappingForWorkspace(workspace.userId, workspace.id);
+  return mapping?.state === "verified" && mapping.hostRoot
+    ? [workspace.cwd, mapping.hostRoot]
+    : [workspace.cwd];
+}
+
 export function listWorkspaces(userId: string, projectId?: string): WorkspaceRow[] {
   const rows = (
-    projectId
-      ? db
-          .prepare(
-            "SELECT * FROM workspaces WHERE user_id = ? AND project_id = ? ORDER BY host_id, cwd",
-          )
-          .all(userId, projectId)
-      : db
-          .prepare("SELECT * FROM workspaces WHERE user_id = ? ORDER BY host_id, cwd")
-          .all(userId)
-  ) as Record<string, unknown>[];
-  return rows.map(rowToWorkspace);
+    db
+      .prepare("SELECT * FROM workspaces WHERE user_id = ? ORDER BY host_id, cwd, created_at, id")
+      .all(userId) as Record<string, unknown>[]
+  ).map(rowToWorkspace);
+  const hosts = new Map(
+    listHosts(userId).map((host) => [host.id, host.config] as const),
+  );
+  const seen = new Set<string>();
+  const unique: WorkspaceRow[] = [];
+  for (const workspace of rows) {
+    if (projectId && workspace.projectId !== projectId) continue;
+    const identities = canonicalRootsForWorkspace(workspace).map((root) =>
+      workspacePathIdentityKey(workspace.hostId, root, hosts.get(workspace.hostId)),
+    );
+    if (identities.some((identity) => seen.has(identity))) continue;
+    for (const identity of identities) seen.add(identity);
+    unique.push(workspace);
+  }
+  return unique;
 }
 
 export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
@@ -119,6 +151,17 @@ export function insertWorkspace(input: {
   kind: "checkout" | "worktree";
   parentWorkspaceId: string | null;
 }): WorkspaceRow {
+  const host = getHost(input.userId, input.hostId);
+  const existing = listWorkspaces(input.userId).find(
+    (workspace) =>
+      workspace.hostId === input.hostId &&
+      canonicalRootsForWorkspace(workspace).some((root) =>
+        sameCanonicalWorkspacePath(root, input.cwd, host?.config),
+      ),
+  );
+  if (existing) {
+    throw new WorkspacePathConflictError(existing.id);
+  }
   const now = Date.now();
   db.prepare(
     `INSERT INTO workspaces
@@ -137,6 +180,23 @@ export function insertWorkspace(input: {
     now,
   );
   return { ...input, createdAt: now, updatedAt: now };
+}
+
+/** Look up the single canonical Workspace row for a Host root. */
+export function findWorkspaceByCanonicalPath(
+  userId: string,
+  host: Pick<HostRow, "id" | "config">,
+  cwd: string,
+): WorkspaceRow | null {
+  return (
+    listWorkspaces(userId).find(
+      (workspace) =>
+        workspace.hostId === host.id &&
+        canonicalRootsForWorkspace(workspace).some((root) =>
+          sameCanonicalWorkspacePath(root, cwd, host.config),
+        ),
+    ) ?? null
+  );
 }
 
 export function updateWorkspace(
@@ -521,6 +581,7 @@ export function updateHost(userId: string, id: string, config: HostConfig): Host
     db.prepare(
       "DELETE FROM provider_runtime_capabilities WHERE user_id = ? AND host_id = ?",
     ).run(userId, id);
+    reconcileWorkspaceIdentities(db, { userId, hostId: id });
     return getHost(userId, id);
   });
 }

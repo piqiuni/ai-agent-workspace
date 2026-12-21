@@ -556,6 +556,11 @@
   line-height: 1.45;
 }
 
+.draft-session__workspace-check { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.draft-session__workspace-check--bad { border-color: var(--danger-border, var(--line)); }
+.draft-session__workspace-check-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.draft-session__workspace-check-head strong { flex: 1 1 auto; min-width: 0; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+
 .draft-session__composer {
   display: flex;
   flex-direction: column;

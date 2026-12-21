@@ -12,7 +12,11 @@ export type {
   AcpConfigOption,
   AcpUsage,
 } from '../../../../../server/src/providers/acp.js';
-export type { Workspace, WorkspaceKind } from '../../../../../server/src/contracts.js';
+export type {
+  Workspace,
+  WorkspaceKind,
+  WorkspaceVerificationContext,
+} from '../../../../../server/src/contracts.js';
 export type {
   WorkspacePreviewEntry,
   WorkspacePreviewSummary,
