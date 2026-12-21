@@ -1,0 +1,208 @@
+import {
+  SSH_DIRECT_CONNECT_TIMEOUT_MS,
+  SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
+  SSH_DIRECT_HOST_KEY_ALGORITHMS,
+  SSH_DIRECT_LOOPBACK_HOST,
+  SSH_DIRECT_MAX_CONNECTIONS,
+  SSH_DIRECT_MIN_LOOPBACK_PORT,
+  SSH_DIRECT_POLICY_VERSION,
+  SSH_DIRECT_ROUTE_VERSION,
+  sshDirectClientError,
+  type SshDirectHostKeyAlgorithm,
+  type SshDirectNativeRequest,
+  type SshDirectPolicy,
+} from './contracts';
+import { isDeniedSshGatewayIp } from './ipAddress';
+
+const CREDENTIAL_HANDLE_PATTERN =
+  /^sshkey:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/;
+const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{2,63}$/;
+const DENIED_ACCOUNTS = new Set([
+  'administrator',
+  'admin',
+  'root',
+  'system',
+  'guest',
+  'defaultaccount',
+  'wdagutilityaccount',
+]);
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/;
+
+interface UnknownRecord {
+  readonly [key: string]: unknown;
+}
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isHostKeyAlgorithm(value: unknown): value is SshDirectHostKeyAlgorithm {
+  return (
+    typeof value === 'string' &&
+    (SSH_DIRECT_HOST_KEY_ALGORITHMS as readonly string[]).includes(value)
+  );
+}
+
+function validPolicyHost(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 253) return false;
+  const lowered = value.toLowerCase();
+  const deniedIp = isDeniedSshGatewayIp(lowered);
+  if (deniedIp !== null) return !deniedIp;
+  if (lowered.includes(':') || /^[0-9.]+$/.test(lowered)) return false;
+  if (!HOST_PATTERN.test(value)) return false;
+  return (
+    lowered !== 'localhost' &&
+    !lowered.endsWith('.localhost') &&
+    !lowered.startsWith('127.') &&
+    lowered !== '::1' &&
+    lowered !== '::' &&
+    !value.includes('..')
+  );
+}
+
+function validMobileProtocolPort(value: unknown, sshPort: number): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= SSH_DIRECT_MIN_LOOPBACK_PORT &&
+    value <= 65_535 &&
+    value !== SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT &&
+    value !== sshPort
+  );
+}
+
+export function isOpaqueSshCredentialHandle(value: unknown): value is string {
+  return typeof value === 'string' && CREDENTIAL_HANDLE_PATTERN.test(value);
+}
+
+export function assertOpaqueSshCredentialHandle(value: unknown): string {
+  if (!isOpaqueSshCredentialHandle(value)) {
+    throw sshDirectClientError('ssh_credential_handle_invalid');
+  }
+  return value;
+}
+
+function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
+  if (!isRecord(value) || value.version !== SSH_DIRECT_POLICY_VERSION) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  const descriptor = value.descriptor;
+  const evidence = value.evidence;
+  if (!isRecord(descriptor) || !isRecord(evidence)) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  if (
+    descriptor.version !== SSH_DIRECT_ROUTE_VERSION ||
+    !validPolicyHost(descriptor.host) ||
+    typeof descriptor.port !== 'number' ||
+    !Number.isSafeInteger(descriptor.port) ||
+    descriptor.port < 1 ||
+    descriptor.port > 65_535 ||
+    descriptor.port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+    typeof descriptor.username !== 'string' ||
+    !USERNAME_PATTERN.test(descriptor.username) ||
+    DENIED_ACCOUNTS.has(descriptor.username.toLowerCase()) ||
+    !isHostKeyAlgorithm(descriptor.hostKeyAlgorithm) ||
+    typeof descriptor.hostKeyFingerprint !== 'string' ||
+    !FINGERPRINT_PATTERN.test(descriptor.hostKeyFingerprint) ||
+    !validMobileProtocolPort(descriptor.mobileProtocolPort, descriptor.port)
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  const forward = descriptor.forward;
+  if (
+    !isRecord(forward) ||
+    forward.mode !== 'direct-tcpip-fixed' ||
+    forward.destinationHost !== SSH_DIRECT_LOOPBACK_HOST ||
+    forward.destinationPort !== descriptor.mobileProtocolPort ||
+    typeof forward.maxConnections !== 'number' ||
+    !Number.isSafeInteger(forward.maxConnections) ||
+    forward.maxConnections < 1 ||
+    forward.maxConnections > SSH_DIRECT_MAX_CONNECTIONS
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  const binding = evidence.binding;
+  if (
+    !isRecord(binding) ||
+    binding.version !== 'ssh-direct-restriction-binding-v1' ||
+    binding.sshEndpointHost !== descriptor.host ||
+    binding.sshEndpointPort !== descriptor.port ||
+    binding.sshUsername !== descriptor.username ||
+    binding.mobileProtocolPort !== descriptor.mobileProtocolPort
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  if (
+    evidence.version !== 'windows-openssh-restrictions-v1' ||
+    evidence.restrictionsVerified !== true ||
+    evidence.accountKind !== 'dedicated-non-admin' ||
+    typeof evidence.opensshVersion !== 'string' ||
+    !/^OpenSSH_for_Windows_(?:9\.(?:[5-9]|\d{2,})|(?:[1-9]\d+)\.\d+)(?:p\d+)?(?:,.*)?$/.test(
+      evidence.opensshVersion,
+    ) ||
+    typeof evidence.evidenceDigest !== 'string' ||
+    !SHA256_HEX.test(evidence.evidenceDigest) ||
+    typeof evidence.verifiedAt !== 'number' ||
+    !Number.isSafeInteger(evidence.verifiedAt) ||
+    evidence.verifiedAt <= 0
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+}
+
+export function buildSshDirectNativeRequest(
+  policy: SshDirectPolicy,
+  credentialHandle: unknown,
+): SshDirectNativeRequest {
+  assertValidPolicy(policy);
+  const handle = assertOpaqueSshCredentialHandle(credentialHandle);
+  const descriptor = policy.descriptor;
+  return {
+    policyVersion: SSH_DIRECT_POLICY_VERSION,
+    endpoint: {
+      host: descriptor.host,
+      port: descriptor.port,
+      username: descriptor.username,
+    },
+    credentialHandle: handle,
+    hostKey: {
+      algorithm: descriptor.hostKeyAlgorithm,
+      fingerprint: descriptor.hostKeyFingerprint,
+    },
+    forward: {
+      mode: 'direct-tcpip-fixed',
+      destinationHost: SSH_DIRECT_LOOPBACK_HOST,
+      destinationPort: descriptor.mobileProtocolPort,
+      maxConnections: descriptor.forward.maxConnections,
+    },
+    connectTimeoutMs: SSH_DIRECT_CONNECT_TIMEOUT_MS,
+  };
+}
+
+/**
+ * Accepts only the native adapter's HTTP loopback result. The local listener
+ * must not be a public address, URL credential, arbitrary path, or the Gateway
+ * port itself.
+ */
+export function normalizeLocalSshGatewayUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 80 || value.trim() !== value) {
+    throw sshDirectClientError('ssh_tunnel_url_invalid');
+  }
+  const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/?$/.exec(value);
+  if (!match) {
+    throw sshDirectClientError('ssh_tunnel_url_invalid');
+  }
+  const port = Number(match[1]);
+  if (
+    !Number.isSafeInteger(port) ||
+    port < 1024 ||
+    port > 65_535 ||
+    port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT
+  ) {
+    throw sshDirectClientError('ssh_tunnel_url_invalid');
+  }
+  return `http://127.0.0.1:${port}`;
+}

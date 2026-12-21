@@ -1,0 +1,44 @@
+name: sovrel-relay
+
+services:
+  relay:
+    build:
+      context: ../../relay
+      dockerfile: ../deploy/relay/Dockerfile
+      args:
+        NODE_IMAGE: ${RELAY_NODE_IMAGE:-node:22-bookworm-slim}
+    image: ${RELAY_IMAGE:-sovrel-relay:selfhost}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    ports:
+      - "${RELAY_BIND_ADDRESS:-0.0.0.0}:${RELAY_PORT:-8787}:8787"
+    environment:
+      RELAY_CONFIG_FILE: /config/relay.json
+      RELAY_HEALTH_URL: https://127.0.0.1:8787/readyz
+      RELAY_HEALTH_TIMEOUT_MS: "3000"
+    volumes:
+      - type: bind
+        source: ${RELAY_CONFIG_DIR:-./config}
+        target: /config
+        read_only: true
+      - type: bind
+        source: ${RELAY_TLS_DIR:-./tls}
+        target: /run/secrets/sovrel-relay/tls
+        read_only: true
+    healthcheck:
+      test: ["CMD", "node", "dist/src/healthcheck.js"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    stop_grace_period: 20s

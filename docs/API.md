@@ -2201,7 +2201,53 @@ Preview never writes. Install rejects a missing or changed digest with
 `confirmation_required`, and never replays an unknown write. Project grants
 remain owned by `POST /api/projects/:id/pm/extensions/grants`; the control
 snapshot is read-only for authorization.
+## Internal mobile Relay authorization
 
+`POST /internal/mobile-relay/authorize` is a machine-to-machine control-plane
+endpoint used only by the independent Relay process. It is disabled with `503`
+unless the Gateway has `SOVREL_RELAY_CONTROL_SECRET` or
+`SOVREL_RELAY_CONTROL_SECRET_FILE` configured. The Relay signs the canonical
+body with headers `x-sovrel-relay-timestamp`, `x-sovrel-relay-nonce`, and
+`x-sovrel-relay-signature`; the body contains only the configured signed
+`keyId`, `role`, `routeId`, `connectionId`, `remoteAddress`, and the JOIN
+credential SHA-256 digest.
+
+The endpoint validates the HMAC, a 30-second clock window, and a bounded nonce
+replay cache before querying live pending/approved credentials, route expiry,
+device status, and revoked grants. Decisions are tri-state:
+
+- `200 {"allowed":true}` is allowed;
+- `401`/`403` or `200 {"allowed":false}` is `invalid_credential`;
+- timeout, network error, `429`, `503`, `5xx`, or malformed control response is
+  `unavailable`;
+- Relay closes unavailable authorization with code `4011` reason
+  `control_unavailable`, which mobile classifies as retryable with backoff;
+  deterministic denial remains `4001 join_rejected`.
+
+Raw credentials are never sent across this boundary.
+
+The router is mounted before the main Gateway JSON parser and cookie/auth
+middleware. It first parses at most 1 KiB of strict JSON, verifies the HMAC and
+signed `keyId`, and only then charges the authenticated per-`keyId` quota.
+Oversized bodies return `413 relay_control_payload_too_large`; invalid JSON
+returns `400 relay_control_invalid_json`. Invalid/unauthenticated attempts use
+a separate per-source-address abuse budget (`429
+relay_control_abuse_rate_limited`) and never consume or block a legitimate
+authenticated Relay's `keyId` quota. Authenticated quota exhaustion returns
+`429 relay_control_rate_limited` with `Retry-After` and maps to unavailable.
+
+The nonce replay cache is bounded and process-local: it is lost on Gateway
+restart and is not shared between Gateway replicas. The 30-second timestamp
+window bounds replay exposure; production must route one Relay `keyId` to one
+Gateway control writer (or add a shared durable nonce store before horizontal
+scaling). Expose this route only on a private/trusted network or behind a
+trusted reverse proxy that blocks public access; never derive quota identity
+from untrusted `X-Forwarded-For`, and do not publish the endpoint directly.
+
+The file form of the shared secret must be a regular non-symlink file owned by
+the current user with exact `0600` permissions on Unix. On Windows it must have
+a protected ACL containing only the current user, SYSTEM, and Administrators;
+unreadable ACL information or broader trustees fail closed.
 ## Image Studio archive and metadata (#432)
 
 All routes require the authenticated user. Image files remain user-scoped under

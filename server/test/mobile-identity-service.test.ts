@@ -26,8 +26,10 @@ import type {
   GatewayPublicBundle,
   MobileGrant,
   MobilePairingBootstrap,
+  MobileRoute,
 } from "../src/mobile/identity/types.js";
 import {
+  MobileRouteCompatibilityError,
   gatewayKeyFingerprint,
   hashMobilePairingCode,
 } from "../src/mobile/identity/validation.js";
@@ -111,7 +113,7 @@ function grants(extra: MobileGrant[] = []): MobileGrant[] {
   return [...defaultGrants(), ...extra];
 }
 
-function databaseFixture(): {
+function databaseFixture(options: { gatewayHttpPort?: number } = {}): {
   database: DatabaseSync;
   repository: SqliteMobileIdentityRepository;
   clock: TestClock;
@@ -138,6 +140,7 @@ function databaseFixture(): {
   };
   const service = new MobileIdentityService({
     repository,
+    gatewayHttpPort: options.gatewayHttpPort,
     clock,
     ids,
     resourceAuthorizer: authorizer,
@@ -179,9 +182,10 @@ function signedRedeem(
 function createIntent(
   fixture: ReturnType<typeof databaseFixture>,
   requestedGrants: MobileGrant[] = defaultGrants(),
+  userId = fixture.owner,
 ) {
   const result = fixture.service.createPairingIntent({
-    userId: fixture.owner,
+    userId,
     gatewayDisplayName: "Windows Studio",
     gatewayPublicBundle: fixture.gateway,
     routes: [{
@@ -196,6 +200,152 @@ function createIntent(
   assert.equal(result.ok, true, result.ok ? "" : result.error.code);
   return (result as Extract<typeof result, { ok: true }>).value;
 }
+
+test("pairing routes use the trusted Gateway HTTP port and surface compatibility errors", () => {
+  const fixture = databaseFixture({ gatewayHttpPort: 19_000 });
+  const baseInput = {
+    userId: fixture.owner,
+    gatewayDisplayName: "Windows Studio",
+    gatewayPublicBundle: fixture.gateway,
+    requestedGrants: defaultGrants(),
+    ttlMs: 10 * 60_000,
+    operationId: "op-route-validation",
+  };
+  const conflicting = fixture.service.createPairingIntent({
+    ...baseInput,
+    routes: [{
+      kind: "ssh",
+      host: "studio.example",
+      port: 22222,
+      username: "sovrel-mobile",
+      hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+      mobileProtocolPort: 19_000,
+    }],
+  });
+  assert.equal(conflicting.ok, false);
+  assert.equal(conflicting.ok ? "" : conflicting.error.code, "mobile_protocol_port_conflict");
+
+  const legacyRoute = {
+    kind: "ssh",
+    host: "studio.example",
+    port: 22222,
+    username: "sovrel-mobile",
+    hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+  };
+  const legacy = fixture.service.createPairingIntent({
+    ...baseInput,
+    operationId: "op-route-legacy",
+    routes: [legacyRoute as unknown as MobileRoute],
+  });
+  assert.equal(legacy.ok, false);
+  assert.equal(legacy.ok ? "" : legacy.error.code, "legacy_ssh_route_upgrade_required");
+
+  const intent = createIntent(fixture);
+  fixture.database
+    .prepare("UPDATE mobile_pairing_intents SET routes_json = ? WHERE id = ?")
+    .run(JSON.stringify([legacyRoute]), intent.intentId);
+  assert.throws(
+    () => fixture.repository.findIntentById(intent.intentId),
+    (error) =>
+      error instanceof MobileRouteCompatibilityError &&
+      error.code === "legacy_ssh_route_upgrade_required",
+  );
+});
+
+test("list reports legacy routes and deny safely cleans legacy or corrupt pending records", () => {
+  for (const storedRoutes of [
+    JSON.stringify([{
+      kind: "ssh",
+      host: "studio.example",
+      port: 22222,
+      username: "sovrel-mobile",
+      hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+    }]),
+    "{not-json",
+  ]) {
+    const fixture = databaseFixture();
+    const pending = createPending(fixture);
+    fixture.database
+      .prepare("UPDATE mobile_pairing_intents SET routes_json = ? WHERE id = ?")
+      .run(storedRoutes, pending.intent.intentId);
+
+    if (storedRoutes !== "{not-json") {
+      const listed = fixture.service.listPendingPairingRequests(fixture.owner);
+      assert.equal(listed.ok, false);
+      assert.equal(
+        listed.ok ? "" : listed.error.code,
+        "legacy_ssh_route_upgrade_required",
+      );
+    }
+
+    const denied = fixture.service.denyPairingRequest({
+      requestId: pending.request.id,
+      actorUserId: fixture.owner,
+      operationId: "op-cleanup-denied-route",
+    });
+    assert.equal(denied.ok, true);
+    assert.equal(
+      (fixture.database.prepare(
+        "SELECT status FROM mobile_pairing_requests WHERE id = ?",
+      ).get(pending.request.id) as { status: string }).status,
+      "denied",
+    );
+  }
+});
+
+test("list and approve revalidate stored routes against the current trusted HTTP port", () => {
+  const fixture = databaseFixture();
+  const pending = createPending(fixture);
+  fixture.database
+    .prepare("UPDATE mobile_pairing_intents SET routes_json = ? WHERE id = ?")
+    .run(
+      JSON.stringify([{
+        kind: "ssh",
+        host: "studio.example",
+        port: 22222,
+        username: "sovrel-mobile",
+        hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+        mobileProtocolPort: 19_000,
+      }]),
+      pending.intent.intentId,
+    );
+  const currentService = new MobileIdentityService({
+    repository: fixture.repository,
+    clock: fixture.clock,
+    ids: fixture.ids,
+    resourceAuthorizer: {
+      isOwnedByUser: (userId, resource) =>
+        fixture.owns.has(`${userId}:${resource.kind}:${resource.id}`),
+    },
+    featureEnabled: () => true,
+    gatewayHttpPort: 19_000,
+  });
+
+  const listed = currentService.listPendingPairingRequests(fixture.owner);
+  assert.equal(listed.ok, false);
+  assert.equal(
+    listed.ok ? "" : listed.error.code,
+    "mobile_protocol_port_conflict",
+  );
+  const approved = currentService.approvePairingRequest({
+    requestId: pending.request.id,
+    actorUserId: fixture.owner,
+    approvedGrants: defaultGrants(),
+    operationId: "op-approve-conflicting-route",
+  });
+  assert.equal(approved.ok, false);
+  assert.equal(
+    approved.ok ? "" : approved.error.code,
+    "mobile_protocol_port_conflict",
+  );
+  assert.equal(countRows(fixture.database, "mobile_devices"), 0);
+  assert.equal(
+    (fixture.database.prepare(
+      "SELECT status FROM mobile_pairing_requests WHERE id = ?",
+    ).get(pending.request.id) as { status: string }).status,
+    "pending_owner_confirmation",
+  );
+});
 
 function createPending(
   fixture: ReturnType<typeof databaseFixture>,
@@ -428,6 +578,41 @@ test("expired intent and pending request fail closed on both redeem and approval
     ).get(pending.request.id) as { status: string }).status,
     "expired",
   );
+});
+
+test("redeem binds bootstrap expiry to the stored intent", () => {
+  const fixture = databaseFixture();
+  const intent = createIntent(fixture);
+  const device = deviceFixture();
+  const extended = {
+    ...intent.bootstrap,
+    expiresAt: intent.bootstrap.expiresAt + 60_000,
+  };
+  const input = signedRedeem(extended, device, defaultGrants(), fixture.clock.now());
+  const result = fixture.service.redeemPairingRequest(input);
+  assert.equal(result.ok, false);
+  assert.equal(!result.ok && result.error.code, "invalid_pairing_bootstrap");
+  assert.equal(countRows(fixture.database, "mobile_pairing_requests"), 0);
+});
+
+test("a supplied request id collision does not burn the new pairing intent", () => {
+  const fixture = databaseFixture();
+  const existing = createPending(fixture);
+  const secondIntent = createIntent(fixture, defaultGrants(), "user-other-1");
+  const secondDevice = deviceFixture();
+  const colliding = fixture.service.redeemPairingRequest({
+    ...signedRedeem(secondIntent.bootstrap, secondDevice, defaultGrants(), fixture.clock.now()),
+    requestId: existing.request.id,
+  });
+  assert.equal(colliding.ok, false);
+  assert.equal(!colliding.ok && colliding.error.code, "pairing_replay_detected");
+  assert.equal(
+    (fixture.database.prepare(
+      "SELECT status FROM mobile_pairing_intents WHERE id = ?",
+    ).get(secondIntent.intentId) as { status: string }).status,
+    "pending",
+  );
+  assert.equal(countRows(fixture.database, "mobile_pairing_requests"), 1);
 });
 
 test("owner approval enforces subset, ownership, cross-user isolation and concurrent decision fence", () => {

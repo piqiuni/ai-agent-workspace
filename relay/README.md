@@ -129,6 +129,33 @@ npm start
 For TLS set `RELAY_TLS_CERT_FILE` and `RELAY_TLS_KEY_FILE` and omit
 `RELAY_ALLOW_INSECURE_LOOPBACK`. Do not commit real route tokens or key files.
 
+## Self-Host Deployment
+
+Production-oriented self-host packaging lives outside the package so the core
+remains transport-only:
+
+- `deploy/relay/Dockerfile` and `deploy/relay/compose.yaml`: non-root,
+  read-only container with direct TLS mounts and a loopback health check.
+- `deploy/relay/config.example.json`: strict schema with pre-hashed route
+  credentials, explicit TLS/loopback mode, limits and `push.mode=disabled`.
+- `deploy/relay/Caddyfile.example` / `nginx.conf.example`: native-systemd
+  reverse-proxy examples for a loopback-only Relay listener.
+- `scripts/relay-route.mjs`: generates distinct Gateway/mobile tokens and the
+  hashed config entry without writing secrets to disk.
+- `scripts/relay-config.mjs`: validates a config and prints only redacted
+  operational summary data.
+
+Set `RELAY_CONFIG_FILE` to run the strict JSON configuration path. It accepts
+pre-hashed reusable or single-use route credentials through
+`HashedJoinTokenAuthorizer`, logs only redacted structured fields, and refuses
+plaintext on non-loopback hosts. Self-host v1 does not configure APNs/FCM and
+reports push as unavailable.
+
+See [`docs/relay/self-hosting.md`](../docs/relay/self-hosting.md) for the TLS
+boundary, token/certificate rotation, upgrade/rollback and acceptance gates.
+The inner E2EE audit and real TLS/deployment checks remain mandatory before
+public use.
+
 ## Current Limits
 
 - Single-process in-memory routing; horizontal sharding/control-plane

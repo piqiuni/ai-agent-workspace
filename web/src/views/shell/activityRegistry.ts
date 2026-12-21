@@ -1,6 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import {
   BarChart3,
+  Bot,
   CalendarClock,
   ClipboardList,
   FolderKanban,
@@ -29,7 +30,8 @@ export type BuiltInActivityId =
   | 'extensions'
   | 'usage'
   | 'schedules'
-  | 'image-studio';
+  | 'image-studio'
+  | 'models';
 
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
@@ -41,6 +43,7 @@ export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze
   'usage',
   'schedules',
   'image-studio',
+  'models',
 ]);
 
 export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
@@ -158,6 +161,15 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     labelKey: 'shell.activity.imageStudio',
     shortLabelKey: 'shell.activity.imageStudioShort',
     descriptionKey: 'shell.activity.imageStudioDesc',
+    builtIn: true,
+  },
+  {
+    id: 'models',
+    icon: Bot,
+    order: 80,
+    labelKey: 'shell.activity.models',
+    shortLabelKey: 'shell.activity.modelsShort',
+    descriptionKey: 'shell.activity.modelsDesc',
     builtIn: true,
   },
 ]);

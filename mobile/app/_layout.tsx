@@ -2,12 +2,16 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppShellProvider, useAppShell } from '../src/state/AppShellContext';
+import { GatewayConnectionProvider } from '../src/features/connect/ConnectionProvider';
+import { MOBILE_RUNTIME_CONFIG } from '../src/config/runtime';
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AppShellProvider>
-        <RootNavigator />
+        <GatewayConnectionProvider gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}>
+          <RootNavigator />
+        </GatewayConnectionProvider>
       </AppShellProvider>
     </SafeAreaProvider>
   );
@@ -27,6 +31,7 @@ function RootNavigator() {
       >
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="session/[sessionId]" />
+        <Stack.Screen name="connect" />
         <Stack.Screen name="compose" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
       </Stack>
     </>

@@ -1,0 +1,109 @@
+import type { NativeSecurityAdapter } from '../../security/contracts';
+import { createNativeSecurityAdapter } from '../../security/nativeSecurityAdapter';
+import {
+  resolveNativeRuntimeBridge,
+  type NativeBridgeResolution,
+} from '../../security/nativeRuntimeBridge';
+import {
+  createExpoSecureKeyValueStore,
+  type SecureKeyValueStore,
+} from '../../security/secureKeyValueStore';
+import { createUnavailableNativeSecurityAdapter } from '../../security/unavailableNativeSecurity';
+import {
+  createUnavailableE2eeFactory,
+  type MobileE2eeFactory,
+  type MobileProtocolClientFactory,
+} from '../../transport/e2eeContracts';
+import { createNativeE2eeFactory } from '../../transport/nativeE2eeFactory';
+import { createMobileProtocolClientFactory } from '../../transport/mobileProtocolClient';
+import {
+  type RelayDialer,
+} from '../../transport/relay/relayTransport';
+import {
+  createNativeRelayDialer,
+  createUnavailableRelayDialer,
+} from '../../transport/relay/nativeRelayDialer';
+import {
+  type ConnectionMetadataStore,
+  SecureConnectionMetadataStore,
+} from './connectionStore';
+
+export type MobileNativeRuntimeState =
+  | 'native_bridge_available'
+  | 'native_module_missing'
+  | 'native_module_incompatible';
+
+export interface MobileConnectionRuntime {
+  readonly security: NativeSecurityAdapter;
+  readonly relay: RelayDialer;
+  readonly e2ee: MobileE2eeFactory;
+  readonly protocol: MobileProtocolClientFactory;
+  readonly store: ConnectionMetadataStore;
+  readonly nativeState: MobileNativeRuntimeState;
+  readonly metadataPersistence: 'expo-secure-store';
+}
+
+export interface MobileConnectionRuntimeOptions {
+  readonly nativeBridge?: NativeBridgeResolution;
+  readonly secureStorage?: SecureKeyValueStore;
+  readonly relay?: RelayDialer;
+  readonly protocol?: MobileProtocolClientFactory;
+}
+
+function resolveMobileAppVersion(): string {
+  try {
+    const constants = require('expo-constants') as {
+      default?: { expoConfig?: { version?: unknown } };
+      expoConfig?: { version?: unknown };
+    };
+    const version = constants.default?.expoConfig?.version ?? constants.expoConfig?.version;
+    return typeof version === 'string' && /^[0-9A-Za-z.+-]{1,64}$/.test(version)
+      ? version
+      : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+export function createMobileConnectionRuntime(
+  options: MobileConnectionRuntimeOptions = {},
+): MobileConnectionRuntime {
+  const nativeBridge = options.nativeBridge ?? resolveNativeRuntimeBridge();
+  const nativeSecurity =
+    nativeBridge.status === 'available'
+      ? createNativeSecurityAdapter(nativeBridge.bridge)
+      : null;
+  const e2ee =
+    nativeBridge.status === 'available'
+      ? createNativeE2eeFactory(nativeBridge.bridge)
+      : createUnavailableE2eeFactory();
+  const relay =
+    nativeBridge.status === 'available'
+      ? createNativeRelayDialer(nativeBridge.bridge)
+      : createUnavailableRelayDialer();
+  return {
+    security: nativeSecurity ?? createUnavailableNativeSecurityAdapter(),
+    relay: options.relay ?? relay,
+    e2ee,
+    protocol:
+      options.protocol ?? createMobileProtocolClientFactory({ appVersion: resolveMobileAppVersion() }),
+    store: new SecureConnectionMetadataStore(
+      options.secureStorage ?? createExpoSecureKeyValueStore(),
+    ),
+    nativeState:
+      nativeBridge.status === 'available'
+        ? 'native_bridge_available'
+        : nativeBridge.reason,
+    metadataPersistence: 'expo-secure-store',
+  };
+}
+
+/**
+ * Production entrypoint. In a native Development Build it binds the opaque
+ * SovrelMobileSecurity module; Expo Go receives an explicit missing-module
+ * state and connection actions fail closed. Metadata is always persistent and
+ * the protocol-v1 client is always the concrete implementation.
+ */
+export function createDefaultMobileConnectionRuntime(): MobileConnectionRuntime {
+  return createMobileConnectionRuntime();
+}
