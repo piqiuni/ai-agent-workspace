@@ -251,12 +251,10 @@ function protectFile(file: string): void {
   const script =
     "$ErrorActionPreference='Stop';" +
     "$p=$env:SOVREL_TEST_SECRET_PATH;" +
-    "$acl=New-Object System.Security.AccessControl.FileSecurity;" +
-    "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User;" +
-    "$acl.SetOwner($sid);" +
-    "$acl.SetAccessRuleProtection($true,$false);" +
-    "$rule=New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','Allow');" +
-    "$acl.AddAccessRule($rule);" +
+    "$acl=Get-Acl -LiteralPath $p;" +
+    "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;" +
+    "$sddl=\"O:$sid\" + 'G:SYD:PAI(A;OICI;FA;;;' + $sid + ')(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)';" +
+    "$acl.SetSecurityDescriptorSddlForm($sddl);" +
     "Set-Acl -LiteralPath $p -AclObject $acl";
   execFileSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
     env: { ...process.env, SOVREL_TEST_SECRET_PATH: file },
