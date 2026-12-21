@@ -15,6 +15,7 @@ import {
   agentSessionByToken,
   dropAgentSocket,
   handleAgentFrame,
+  isAgentSessionBound,
   pollAgentFrames,
   registerAgentSocket,
 } from "./agents.js";
@@ -34,6 +35,10 @@ import { imageStudioRouter } from "./routes/imageStudio.js";
 import { createModelGatewayRouter } from "./routes/modelGateway.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
+import {
+  closeWindowsPinnedImageReaderHost,
+  prewarmWindowsPinnedImageReader,
+} from "./windowsPinnedImageReader.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
 import { startProjectAutomation, stopProjectAutomation } from "./pm/automation/runtime.js";
 import { mediaRouter } from "./routes/media.js";
@@ -199,7 +204,12 @@ function bearer(req: Request): string {
 // WebSockets under load; small authenticated POSTs are boringly reliable.
 app.post("/api/agent/poll", (req: Request, res: Response) => {
   const token = bearer(req);
-  const result = pollAgentFrames(token);
+  const instanceId = String(req.headers["x-sovrel-agent-instance"] ?? "").trim();
+  if (!instanceId) {
+    res.status(400).json({ error: "agent instance header is required" });
+    return;
+  }
+  const result = pollAgentFrames(token, instanceId);
   if (!result) {
     res.status(401).json({ error: "invalid agent token" });
     return;
@@ -213,7 +223,12 @@ app.post("/api/agent/poll", (req: Request, res: Response) => {
 
 app.post("/api/agent/events", (req: Request, res: Response) => {
   const token = bearer(req);
-  const session = agentSessionByToken(token);
+  const instanceId = String(req.headers["x-sovrel-agent-instance"] ?? "").trim();
+  if (!instanceId) {
+    res.status(400).json({ error: "agent instance header is required" });
+    return;
+  }
+  const session = agentSessionByToken(token, instanceId);
   if (!session) {
     res.status(401).json({ error: "invalid agent token" });
     return;
@@ -221,6 +236,18 @@ app.post("/api/agent/events", (req: Request, res: Response) => {
   const frames = Array.isArray(req.body?.frames) ? req.body.frames : [];
   for (const frame of frames) {
     if (frame && typeof frame === "object") handleAgentFrame(session, frame as Record<string, unknown>);
+  }
+  if (
+    frames.some(
+      (frame: unknown) =>
+        frame &&
+        typeof frame === "object" &&
+        (frame as Record<string, unknown>).t === "hello",
+    ) &&
+    !isAgentSessionBound(session)
+  ) {
+    res.status(409).json({ error: "agent instance was not accepted" });
+    return;
   }
   res.json({ ok: true });
 });
@@ -366,6 +393,14 @@ bootstrapAdmin();
 
 const server = app.listen(env.port, env.host, () => {
   process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);
+  if (
+    process.platform === "win32" &&
+    process.env.SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM !== "1" &&
+    (process.env.CODEX_HUB_MANAGED === "1" ||
+      process.env.SOVREL_PREWARM_WINDOWS_IMAGE_READER === "1")
+  ) {
+    void prewarmWindowsPinnedImageReader().catch(() => undefined);
+  }
   startAutoSwitchDaemon();
   startScheduleEngine();
   startProjectAutomation();
@@ -484,6 +519,7 @@ const shutdown = (): void => {
     claudeTerminalsClosed,
     serverClosed,
     supervisorStopped,
+    closeWindowsPinnedImageReaderHost(),
   ]).then(() => {
     clearTimeout(forceClose);
     checkpointDatabase();

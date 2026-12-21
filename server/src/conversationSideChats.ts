@@ -626,7 +626,7 @@ export async function createConversationSideChat(
     });
     if (error instanceof SideChatError) throw error;
     if (error instanceof LocalClaudeResumeError) {
-      throw new SideChatError(error.message, error.status, error.code);
+      throw new SideChatError(error.message, error.status, error.code as SideChatErrorCode);
     }
     const acpCode = (error as { code?: string }).code;
     if (typeof acpCode === "string") {

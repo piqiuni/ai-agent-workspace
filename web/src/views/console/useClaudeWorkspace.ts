@@ -17,7 +17,12 @@ import {
   type BoundCapabilityDescriptor,
 } from '../../lib/providerCapability';
 import { useT } from '../../i18n/store';
-import { messageOf } from './sessionEvents';
+import { localizedWorkspaceError } from '../../lib/workspaceVerification';
+import {
+  mergeWorkspaceState,
+  refreshWorkspaceState,
+  verifyWorkspaceAndRefresh,
+} from '../../lib/workspaceState';
 
 export interface ClaudeWorkspaceController {
   readiness: ClaudeTerminalReadiness | null;
@@ -90,30 +95,31 @@ export function useClaudeWorkspace({
     const key = claudeScopeKey;
     const cwd = readiness.cwd;
     setClaudeSetup({ key, busy: true, error: '' });
+    let workspaceId: string | null = null;
     try {
-      const workspaceId =
+      workspaceId =
         (readiness.action === 'verify' ? readiness.workspace?.id : null) ??
         (await api.createWorkspace({ hostId: selectedHostId, cwd })).workspace.id;
-      const result = await api.verifyWorkspace(workspaceId);
+      const result = await verifyWorkspaceAndRefresh(workspaceId);
       setWorkspaces((current) =>
-        current.some((entry) => entry.id === result.workspace.id)
-          ? current.map((entry) =>
-              entry.id === result.workspace.id ? result.workspace : entry,
-            )
-          : [...current, result.workspace],
+        result.workspaces ?? mergeWorkspaceState(current, {
+          source: 'verify',
+          workspaceId,
+          workspace: result.workspace,
+          at: Date.now(),
+        }),
       );
       setClaudeSetup({ key, busy: false, error: '' });
     } catch (cause) {
       setClaudeSetup({
         key,
         busy: false,
-        error: messageOf(cause, t('console.error.prepareClaude')),
+        error: localizedWorkspaceError(cause, t, 'console.error.prepareClaude'),
       });
       // Registration or verification may have persisted a row before failing;
       // refresh so the next action targets the server's current state.
       try {
-        const refreshed = await api.workspaces();
-        setWorkspaces(refreshed.workspaces);
+        setWorkspaces(await refreshWorkspaceState(workspaceId));
       } catch {
         /* keep the action error */
       }

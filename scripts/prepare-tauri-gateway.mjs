@@ -129,6 +129,10 @@ function prepareTauriGateway() {
   removeDirectory(path.join(resourceRoot, "server", "dist"));
   removeDirectory(path.join(resourceRoot, "web"));
   copyDirectory(path.join(repoRoot, "server", "dist"), path.join(resourceRoot, "server", "dist"));
+  fs.copyFileSync(
+    path.join(repoRoot, "server", "src", "windowsPinnedImageReader.cs"),
+    path.join(resourceRoot, "server", "dist", "windowsPinnedImageReader.cs"),
+  );
   copyDirectory(path.join(repoRoot, "web", "dist"), path.join(resourceRoot, "web"));
   copyProductionDependencies();
   console.log(`Prepared Tauri Gateway resources at ${resourceRoot}`);

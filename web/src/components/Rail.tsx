@@ -729,6 +729,7 @@ export function Rail({
               setWorkspaceWarningIgnored(node.hostId, node.workspaceId, ignored);
               setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
             }}
+            onOpenSettings={onOpenSettings}
           />
         )}
 

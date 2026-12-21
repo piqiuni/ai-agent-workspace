@@ -2,9 +2,15 @@
 // Deterministic ACP v1 agent for the adapter contract tests. It never contacts
 // a model, reads a credential, or touches the user's projects.
 
+import fs from "node:fs";
+
 const sessions = new Map();
 let nextPermissionId = 9000;
 let nextSessionId = 1;
+const fixtureArgs = process.argv.slice(2);
+const imageInput = fixtureArgs.includes("--image-input");
+const promptLogIndex = fixtureArgs.indexOf("--prompt-log");
+const promptLogPath = promptLogIndex >= 0 ? fixtureArgs[promptLogIndex + 1] ?? "" : "";
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -216,7 +222,7 @@ function handle(message) {
   if (message.method === "initialize") {
     respond(message.id, {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: false, promptCapabilities: {} },
+      agentCapabilities: { loadSession: false, promptCapabilities: { image: imageInput } },
       sessionCapabilities: { fork: {}, close: {} },
       agentInfo: { name: "acp-fixture", title: "ACP fixture", version: "1.0.0" },
       authMethods: [],
@@ -302,6 +308,9 @@ function handle(message) {
         error: { code: -32002, message: "unknown session" },
       });
       return;
+    }
+    if (promptLogPath) {
+      fs.appendFileSync(promptLogPath, `${JSON.stringify(message.params ?? {})}\n`);
     }
     const text = Array.isArray(message.params?.prompt)
       ? message.params.prompt.map((entry) => entry?.text ?? "").join("\n")
