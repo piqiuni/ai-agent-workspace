@@ -1,5 +1,10 @@
 import type { HostGroup, WorkspaceSummary } from '../../domain/types';
-import type { WorkGatewayEvent, WorkGatewaySnapshot, WorkState } from './types';
+import type { WorkGatewayEvent, WorkState } from './types';
+import {
+  MAX_ATTENTION,
+  MAX_SESSIONS,
+  parseWorkGatewaySnapshot,
+} from './validation';
 
 function sameId(left: string, right: string): boolean {
   return left === right;
@@ -61,6 +66,9 @@ export function applyWorkEvent(
   }
   if (event.type === 'attention.upsert') {
     const exists = state.attention.some((item) => item.id === event.item.id);
+    if (!exists && state.attention.length >= MAX_ATTENTION) {
+      return { state, errorCode: 'event_invalid' };
+    }
     const attention = exists
       ? state.attention.map((item) => (item.id === event.item.id ? event.item : item))
       : [...state.attention, event.item];
@@ -104,6 +112,24 @@ export function applyWorkEvent(
           workspace.sessions.some((session) => session.id === event.session.id),
       ),
   );
+  if (!existsInTarget) {
+    const existsAnywhere = state.hosts.some((host) =>
+      host.workspaces.some((workspace) =>
+        workspace.sessions.some((session) => session.id === event.session.id),
+      ),
+    );
+    const sessionCount = state.hosts.reduce(
+      (total, host) =>
+        total + host.workspaces.reduce(
+          (hostTotal, workspace) => hostTotal + workspace.sessions.length,
+          0,
+        ),
+      0,
+    );
+    if (!existsAnywhere && sessionCount >= MAX_SESSIONS) {
+      return { state, errorCode: 'event_invalid' };
+    }
+  }
   if (existsInTarget) {
     const hosts = updateHosts(state.hosts, (current) =>
       current.map((host) => ({
@@ -168,47 +194,9 @@ export function isWorkCursor(value: unknown): value is WorkState['cursor'] {
   );
 }
 
-function validHosts(value: unknown): value is readonly HostGroup[] {
-  if (!Array.isArray(value)) return false;
-  const hostIds = new Set<string>();
-  const workspaceIds = new Set<string>();
-  const sessionIds = new Set<string>();
-  for (const host of value as HostGroup[]) {
-    if (!host || !isSafeId(host.id) || hostIds.has(host.id) || !Array.isArray(host.workspaces)) {
-      return false;
-    }
-    hostIds.add(host.id);
-    for (const workspace of host.workspaces) {
-      if (
-        !workspace ||
-        !isSafeId(workspace.id) ||
-        workspaceIds.has(workspace.id) ||
-        !Array.isArray(workspace.sessions)
-      ) {
-        return false;
-      }
-      workspaceIds.add(workspace.id);
-      for (const session of workspace.sessions) {
-        if (!session || !isSafeId(session.id) || sessionIds.has(session.id)) return false;
-        sessionIds.add(session.id);
-      }
-    }
-  }
-  return true;
-}
-
-export function snapshotToState(snapshot: WorkGatewaySnapshot): WorkState | null {
-  if (
-    !snapshot ||
-    !isSafeId(snapshot.epoch) ||
-    !Number.isSafeInteger(snapshot.sequence) ||
-    snapshot.sequence < 0 ||
-    !validHosts(snapshot.hosts) ||
-    !Array.isArray(snapshot.attention) ||
-    snapshot.attention.some((item) => !item || !isSafeId(item.id))
-  ) {
-    return null;
-  }
+export function snapshotToState(value: unknown): WorkState | null {
+  const snapshot = parseWorkGatewaySnapshot(value);
+  if (!snapshot) return null;
   const hosts = snapshot.hosts.map((host) => ({
     ...host,
     workspaces: host.workspaces.map((workspace) =>
