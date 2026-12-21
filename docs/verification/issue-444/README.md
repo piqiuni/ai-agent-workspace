@@ -1,6 +1,6 @@
 # Issue #444 Host status remediation evidence
 
-Tested code/test commit: `189d99e45dc6b12ad7c1a3c8f248011f2e9b3691`
+Tested code/test commit: `8d1f6bf0740e1d330ca7d1a919b432447bbce6f9`
 
 Environment:
 
@@ -45,7 +45,10 @@ Results on the tested commit:
   retain their own states.
 - A failed cached Provider row followed by another failed refresh never seeds
   “last success” from `cachedAt`; only a confirmed successful row or a prior
-  job success can supply that timestamp.
+  job success can supply that timestamp. The browser flow starts from cached
+  `cli-missing` and `not-configured` rows, lets the actual auto-probe fail, then
+  retries Claude and fails again: loading and error text never contain “last
+  success.”
 - Disabled Host results enter a dedicated non-actionable `disabled` phase.
   Retry/skip controls are absent, and telemetry, Host probe, Provider probe,
   and refresh handlers reject disabled Hosts before starting work.
@@ -67,9 +70,11 @@ Results on the tested commit:
 - [slow-loading-1440.png](slow-loading-1440.png): one Host is loading while the
   other Host and page actions remain usable.
 - [skipped-390.png](skipped-390.png): skipped probe/telemetry/Provider states
-  retain retry actions at 390 px after scrolling to the remote Host card.
-- [timeout-390.png](timeout-390.png): a 504 telemetry timeout remains retryable
-  instead of being hidden by the earlier skipped state.
+  retain retry actions at 390 px after scrolling to the remote Host card;
+  failed cached Claude/AGY rows keep no fabricated last-success timestamp.
+- [timeout-390.png](timeout-390.png): the remote Host card captured at a 390 px
+  viewport; the 504 telemetry timeout remains retryable and failed cached
+  Claude/AGY rows still show no fabricated last-success timestamp.
 - [failures-offline-640.png](failures-offline-640.png): offline telemetry,
   unreachable host probe, skipped Provider, and missing-CLI Provider states on
   one card at 640 px.
