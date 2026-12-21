@@ -502,6 +502,7 @@ test("agent Hosts keep the existing svcws frame tunnel", async () => {
   const link = await startAgentLink(token);
   handleAgentFrame(link.session, {
     t: "hello",
+    instanceId: "service-socket-fixture",
     hosts: [{ alias: "fixture", state: "online" }],
   });
   const hostId = hostIdForAlias(agentId, "fixture");

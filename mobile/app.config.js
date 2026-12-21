@@ -30,11 +30,27 @@ function resolveVersion(raw) {
   return value;
 }
 
+function resolveGatewayHttpPort(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return undefined;
+  const value = String(raw).trim();
+  if (!/^[0-9]+$/.test(value)) {
+    throw new Error("SOVREL_MOBILE_GATEWAY_HTTP_PORT must be an integer in 1-65535");
+  }
+  const port = Number(value);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+    throw new Error("SOVREL_MOBILE_GATEWAY_HTTP_PORT must be an integer in 1-65535");
+  }
+  return port;
+}
+
 module.exports = ({ config }) => {
   const base = config && config.name ? config : appJson.expo;
   const version = resolveVersion(process.env.SOVREL_MOBILE_VERSION);
   const buildNumber = resolveBuildNumber(
     process.env.SOVREL_MOBILE_BUILD_NUMBER ?? base.ios?.buildNumber,
+  );
+  const gatewayHttpPort = resolveGatewayHttpPort(
+    process.env.SOVREL_MOBILE_GATEWAY_HTTP_PORT,
   );
   const plugins = [...(base.plugins || [])];
   if (!plugins.some((plugin) => plugin === "./plugins/withAndroidReleaseSigning")) {
@@ -52,9 +68,14 @@ module.exports = ({ config }) => {
       ...base.android,
       versionCode: buildNumber,
     },
+    extra: {
+      ...(base.extra || {}),
+      ...(gatewayHttpPort === undefined ? {} : { gatewayHttpPort }),
+    },
     plugins,
   };
 };
 
 module.exports.resolveBuildNumber = resolveBuildNumber;
 module.exports.resolveVersion = resolveVersion;
+module.exports.resolveGatewayHttpPort = resolveGatewayHttpPort;

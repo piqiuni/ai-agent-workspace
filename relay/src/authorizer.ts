@@ -11,7 +11,10 @@ export interface RelayJoinAuthRequest {
 
 export type RelayJoinDecision =
   | { readonly allowed: true }
-  | { readonly allowed: false };
+  | {
+      readonly allowed: false;
+      readonly outcome: "invalid_credential" | "unavailable";
+    };
 
 export type RelayJoinAuthorizer = (
   request: RelayJoinAuthRequest,
@@ -23,6 +26,7 @@ export type RelayJoinAuthorizer = (
  */
 export const denyAllJoinAuthorizer: RelayJoinAuthorizer = () => ({
   allowed: false,
+  outcome: "invalid_credential",
 });
 
 export interface StaticJoinGrant {
@@ -108,7 +112,7 @@ export class StaticJoinTokenAuthorizer {
       }
     }
 
-    if (!matched) return { allowed: false };
+    if (!matched) return { allowed: false, outcome: "invalid_credential" };
     if (this.#singleUse) matched.used = true;
     return { allowed: true };
   }

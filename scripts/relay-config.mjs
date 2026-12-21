@@ -30,8 +30,12 @@ if (!configFile) {
 
 const builtModule = path.join(root, "relay", "dist", "src", "selfHostConfig.js");
 let configModule;
+let controlSecretModule;
 try {
   configModule = await import(pathToFileURL(builtModule).href);
+  controlSecretModule = await import(
+    pathToFileURL(path.join(root, "relay", "dist", "src", "controlSecret.js")).href
+  );
 } catch (error) {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
   emit(
@@ -59,13 +63,26 @@ try {
       tlsFilesReadable = false;
     }
   }
+  let controlSecretValid = null;
+  if (args.includes("--check-files") && config.gatewayControl) {
+    try {
+      controlSecretModule.loadGatewayControlSecret(config.gatewayControl.sharedSecretFile);
+      controlSecretValid = true;
+    } catch {
+      controlSecretValid = false;
+    }
+  }
   emit({
-    ok: command === "validate" ? true : tlsFilesReadable !== false,
+    ok:
+      command === "validate"
+        ? true
+        : tlsFilesReadable !== false && controlSecretValid !== false,
     command,
     summary,
     ...(tlsFilesReadable === null ? {} : { tlsFilesReadable }),
+    ...(controlSecretValid === null ? {} : { controlSecretValid }),
   });
-  if (tlsFilesReadable === false) process.exitCode = 1;
+  if (tlsFilesReadable === false || controlSecretValid === false) process.exitCode = 1;
 } catch (error) {
   const known = error instanceof configModule.SelfHostConfigError;
   emit(

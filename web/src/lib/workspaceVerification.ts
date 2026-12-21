@@ -1,9 +1,17 @@
-import type { Host, PathMapping, Workspace } from './api';
+import { ApiError, type Host, type PathMapping, type Workspace } from './api';
+import type { Translator } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
+import { canonicalWorkspacePath } from './workspaceIdentity';
 
 export type WorkspaceVerificationTone = 'ok' | 'warn' | 'bad' | 'idle';
 
 export type WorkspaceVerificationState =
   | PathMapping['state']
+  | 'missing_path'
+  | 'verified_on_other_host'
+  | 'host_offline'
+  | 'mapping_conflict'
+  | 'verifying'
   | 'unsupported'
   | 'missing_host'
   | 'disabled';
@@ -14,11 +22,35 @@ export interface WorkspaceVerificationView {
   label: string;
   detail: string | null;
   canVerify: boolean;
+  reasonCode: string | null;
+  verifiedHostName?: string | null;
 }
 
 export interface WorkspaceLocalRootView {
   state: 'value' | 'remote' | 'unmapped';
   value: string | null;
+}
+
+export interface WorkspaceVerificationOptions {
+  t?: Translator['t'];
+  verifying?: boolean;
+  allWorkspaces?: readonly Workspace[];
+  hosts?: readonly Host[];
+}
+
+type Translate = Translator['t'];
+
+function copy(
+  t: Translate | undefined,
+  key: MessageKey,
+  fallback: string,
+  vars?: Record<string, string | number>,
+): string {
+  if (t) return t(key, vars);
+  if (!vars) return fallback;
+  return fallback.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+  );
 }
 
 /**
@@ -38,33 +70,120 @@ export function describeWorkspaceLocalRoot(
   return value ? { state: 'value', value } : { state: 'unmapped', value: null };
 }
 
+function comparableRootsMatch(left: string, right: string): boolean {
+  const normalizedLeft = canonicalWorkspacePath(left).replace(/\/+/g, '/');
+  const normalizedRight = canonicalWorkspacePath(right).replace(/\/+/g, '/');
+  return normalizedLeft !== '' && normalizedLeft === normalizedRight;
+}
+
+function verifiedWorkspaceOnAnotherHost(
+  workspace: Workspace,
+  options: WorkspaceVerificationOptions,
+): { hostId: string; hostName: string } | null {
+  const context = workspace.verificationContext;
+  if (context?.state === 'verified_on_other_host' && context.verifiedHostId) {
+    return {
+      hostId: context.verifiedHostId,
+      hostName: context.verifiedHostName ?? context.verifiedHostId,
+    };
+  }
+  const match = (options.allWorkspaces ?? []).find(
+    (entry) =>
+      entry.hostId !== workspace.hostId &&
+      entry.verification?.state === 'verified' &&
+      comparableRootsMatch(entry.cwd, workspace.cwd),
+  );
+  if (!match) return null;
+  return {
+    hostId: match.hostId,
+    hostName:
+      options.hosts?.find((host) => host.id === match.hostId)?.name ?? match.hostId,
+  };
+}
+
+function hostUnavailableView(
+  host: Host,
+  mapping: PathMapping | null | undefined,
+  t: Translate | undefined,
+): WorkspaceVerificationView {
+  const hostLabel = host.kind === 'ssh' ? 'SSH Host' : 'Host';
+  if (host.status === 'auth-required') {
+    return {
+      state: 'host_offline',
+      tone: 'warn',
+      label: copy(t, 'common.workspaceStatus.hostAuthRequired', 'Host sign-in required'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.hostAuthRequiredDetail',
+        `${hostLabel} requires sign-in. Sign in to it, then run Verify path.`,
+        { host: host.name },
+      ),
+      canVerify: false,
+      reasonCode: 'host_auth_required',
+    };
+  }
+  const lastVerified = mapping?.state === 'verified';
+  return {
+    state: 'host_offline',
+    tone: 'warn',
+    label: copy(t, 'common.workspaceStatus.hostOffline', 'Host offline'),
+    detail: lastVerified
+      ? copy(
+          t,
+          'common.workspaceStatus.lastVerifiedOffline',
+          `Last verified result; ${hostLabel} is offline. Reconnect it, then refresh.`,
+          { host: host.name },
+        )
+      : copy(
+          t,
+          'common.workspaceStatus.hostOfflineDetail',
+          `${hostLabel} is offline. Reconnect it, then run Verify path.`,
+          { host: host.name },
+        ),
+    canVerify: false,
+    reasonCode: 'host_offline',
+  };
+}
+
 /**
- * Describe the persisted adapter result without deriving any new path
- * authority. Only the Host kind and the mapping returned by `/api/workspaces`
- * decide whether this UI can offer a verification request.
+ * Describe the persisted adapter result and additive cross-Host context. This
+ * never upgrades a mapping: only a verified adapter mapping yields `verified`.
  */
 export function describeWorkspaceVerification(
   host: Host | undefined,
   workspace: Workspace,
+  options: WorkspaceVerificationOptions = {},
 ): WorkspaceVerificationView {
+  const { t } = options;
   if (!host) {
     return {
       state: 'missing_host',
       tone: 'bad',
-      label: 'Host missing',
-      detail: 'This workspace references a Host that is not available to your account.',
+      label: copy(t, 'common.workspaceStatus.missingHost', 'Host missing'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.missingHostDetail',
+        'This workspace references a Host that is not available to your account.',
+      ),
       canVerify: false,
+      reasonCode: 'missing_host',
     };
   }
 
   if (host.kind === 'ws' || host.kind === 'agent') {
-    const label = host.kind === 'ws' ? 'WS' : 'Agent';
+    const kind = host.kind === 'ws' ? 'WS' : 'Agent';
     return {
       state: 'unsupported',
       tone: 'warn',
-      label: 'Unsupported',
-      detail: `${label} Hosts do not report verified workspace paths.`,
+      label: copy(t, 'common.workspaceStatus.unsupported', 'Unsupported'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.unsupportedDetail',
+        `${kind} Hosts do not report verified workspace paths.`,
+        { kind },
+      ),
       canVerify: false,
+      reasonCode: 'host_kind_unsupported',
     };
   }
 
@@ -72,67 +191,312 @@ export function describeWorkspaceVerification(
     return {
       state: 'disabled',
       tone: 'warn',
-      label: 'Host disabled',
-      detail: 'Enable this Host before verifying its path.',
+      label: copy(t, 'common.workspaceStatus.disabled', 'Host disabled'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.disabledDetail',
+        'Enable this Host before verifying its path.',
+      ),
       canVerify: false,
+      reasonCode: 'host_disabled',
     };
   }
 
-  const hostUnavailable = host.status === 'offline' || host.status === 'auth-required';
-  const hostLabel = host.kind === 'ssh' ? 'SSH Host' : 'Host';
   const mapping = workspace.verification;
-  if (!mapping) {
-    if (hostUnavailable) {
+  const contextState = workspace.verificationContext?.state;
+  const reasonCode =
+    workspace.verificationContext?.reasonCode ?? mapping?.errorCode ?? null;
+  const hostUnavailable =
+    host.status === 'offline' || host.status === 'auth-required';
+  if (options.verifying) {
+    return {
+      state: 'verifying',
+      tone: 'idle',
+      label: copy(t, 'common.workspaceStatus.verifying', 'Verifying...'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.verifyingDetail',
+        'Asking {host} to inspect this Workspace root.',
+        { host: host.name },
+      ),
+      canVerify: false,
+      reasonCode,
+    };
+  }
+  if (hostUnavailable) return hostUnavailableView(host, mapping, t);
+
+  if (
+    contextState === 'mapping_conflict' ||
+    (mapping && mapping.hostId !== workspace.hostId)
+  ) {
+    return {
+      state: 'mapping_conflict',
+      tone: 'bad',
+      label: copy(t, 'common.workspaceStatus.mappingConflict', 'Mapping conflict'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.mappingConflictDetail',
+        'This Workspace binding is inconsistent. Remove it here and add it again on the correct Host.',
+      ),
+      canVerify: false,
+      reasonCode: reasonCode ?? 'mapping_conflict',
+    };
+  }
+
+  const otherHost = verifiedWorkspaceOnAnotherHost(workspace, options);
+  if (contextState === 'verified_on_other_host' || (!mapping && otherHost)) {
+    const verifiedHostName =
+      otherHost?.hostName ?? workspace.verificationContext?.verifiedHostName;
+    return {
+      state: 'verified_on_other_host',
+      tone: 'warn',
+      label: copy(
+        t,
+        'common.workspaceStatus.verifiedOnOtherHost',
+        'Verified on another Host',
+      ),
+      detail: copy(
+        t,
+        'common.workspaceStatus.verifiedOnOtherHostDetail',
+        'This path is already verified on {host}. Remove this binding or add the path on that Host instead.',
+        { host: verifiedHostName ?? 'another Host' },
+      ),
+      canVerify: true,
+      reasonCode: reasonCode ?? 'verified_on_other_host',
+      verifiedHostName: verifiedHostName ?? null,
+    };
+  }
+
+  if (mapping?.state === 'verified') {
+    if (!mapping.hostRoot) {
       return {
-        state: 'unverified',
-        tone: 'warn',
-        label: host.status === 'offline' ? 'Host offline' : 'Host sign-in required',
-        detail:
-          host.status === 'offline'
-            ? `${hostLabel} is offline. Reconnect it, then run Verify workspace.`
-            : `${hostLabel} requires sign-in. Sign in to it, then run Verify workspace.`,
-        canVerify: false,
+        state: 'mapping_conflict',
+        tone: 'bad',
+        label: copy(t, 'common.workspaceStatus.mappingConflict', 'Mapping conflict'),
+        detail: copy(
+          t,
+          'common.workspaceStatus.mappingConflictDetail',
+          'This Workspace binding is inconsistent. Remove it here and add it again on the correct Host.',
+        ),
+        canVerify: true,
+        reasonCode: 'verified_root_missing',
       };
     }
     return {
-      state: 'unverified',
-      tone: 'idle',
-      label: 'Unverified',
-      detail: null,
-      canVerify: true,
-    };
-  }
-
-  if (mapping.state === 'verified') {
-    return {
       state: 'verified',
       tone: 'ok',
-      label: 'Verified',
-      detail: hostUnavailable
-        ? `Last verified result; ${hostLabel} is ${host.status}.`
-        : null,
-      canVerify: !hostUnavailable,
+      label: copy(t, 'common.workspaceStatus.verified', 'Verified'),
+      detail: null,
+      canVerify: true,
+      reasonCode: null,
     };
   }
 
-  if (mapping.state === 'failed') {
-    const code = mapping.errorCode ? `${mapping.errorCode}: ` : '';
+  if (
+    contextState === 'missing_path' ||
+    (mapping?.state === 'failed' &&
+      (mapping.errorCode === 'path_unverified' ||
+        mapping.errorCode === 'invalid_path'))
+  ) {
+    return {
+      state: 'missing_path',
+      tone: 'bad',
+      label: copy(t, 'common.workspaceStatus.missingPath', 'Path not found'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.missingPathDetail',
+        'The directory does not exist or cannot be accessed on this Host. Fix the path, remove this binding, or add it on the correct Host.',
+      ),
+      canVerify: true,
+      reasonCode: reasonCode ?? 'path_unverified',
+    };
+  }
+
+  if (contextState === 'host_offline' || mapping?.errorCode === 'host_offline') {
+    return {
+      state: 'host_offline',
+      tone: 'warn',
+      label: copy(t, 'common.workspaceStatus.hostOffline', 'Host offline'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.hostOfflineDetail',
+        '{host} is offline. Reconnect it, then run Verify path.',
+        { host: host.name },
+      ),
+      canVerify: false,
+      reasonCode: 'host_offline',
+    };
+  }
+
+  if (mapping?.state === 'failed' || contextState === 'failed') {
     return {
       state: 'failed',
       tone: 'bad',
-      label: 'Failed',
-      detail: mapping.error ? `${code}${mapping.error}` : mapping.errorCode,
-      canVerify: !hostUnavailable,
+      label: copy(t, 'common.workspaceStatus.failed', 'Verification failed'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.failedDetail',
+        'The Host could not confirm this root. Check connectivity and permissions, then retry.',
+      ),
+      canVerify: true,
+      reasonCode: reasonCode ?? 'verification_failed',
     };
   }
 
   return {
     state: 'unverified',
-    tone: hostUnavailable ? 'warn' : 'idle',
-    label: 'Unverified',
-    detail: mapping.error,
-    canVerify: !hostUnavailable,
+    tone: 'idle',
+    label: copy(t, 'common.workspaceStatus.unverified', 'Unverified'),
+    detail: copy(
+      t,
+      'common.workspaceStatus.unverifiedDetail',
+      'Run Verify path before using this Workspace for sessions, terminals, or writes.',
+    ),
+    canVerify: true,
+    reasonCode,
   };
+}
+
+/**
+ * Localize a snapshot returned by the preview endpoint or the rail tree
+ * without reconstructing or upgrading its persisted mapping state.
+ */
+export function describeWorkspaceVerificationSnapshot(
+  state: string | null | undefined,
+  context:
+    | NonNullable<Workspace['verificationContext']>
+    | null
+    | undefined,
+  t?: Translate,
+  hostName?: string,
+): WorkspaceVerificationView {
+  const effective = context?.state ?? state ?? 'unverified';
+  const reasonCode = context?.reasonCode ?? null;
+  const make = (
+    key: WorkspaceVerificationState,
+    tone: WorkspaceVerificationTone,
+    labelKey: MessageKey,
+    labelFallback: string,
+    detail: string | null,
+    detailKey?: MessageKey,
+    detailVars?: Record<string, string | number>,
+  ): WorkspaceVerificationView => ({
+    state: key,
+    tone,
+    label: copy(t, labelKey, labelFallback),
+    detail:
+      detailKey !== undefined
+        ? copy(t, detailKey, detail ?? '', detailVars)
+        : detail,
+    canVerify:
+      key !== 'verified' &&
+      key !== 'verifying' &&
+      key !== 'host_offline' &&
+      key !== 'mapping_conflict' &&
+      key !== 'disabled' &&
+      key !== 'unsupported' &&
+      key !== 'missing_host',
+    reasonCode,
+    verifiedHostName: context?.verifiedHostName ?? null,
+  });
+  switch (effective) {
+    case 'verified':
+      return make('verified', 'ok', 'common.workspaceStatus.verified', 'Verified', null);
+    case 'verifying':
+      return make(
+        'verifying',
+        'idle',
+        'common.workspaceStatus.verifying',
+        'Verifying...',
+        null,
+        'common.workspaceStatus.verifyingDetail',
+        { host: hostName ?? 'Host' },
+      );
+    case 'missing_path':
+      return make(
+        'missing_path',
+        'bad',
+        'common.workspaceStatus.missingPath',
+        'Path not found',
+        null,
+        'common.workspaceStatus.missingPathDetail',
+      );
+    case 'verified_on_other_host':
+      return make(
+        'verified_on_other_host',
+        'warn',
+        'common.workspaceStatus.verifiedOnOtherHost',
+        'Verified on another Host',
+        null,
+        'common.workspaceStatus.verifiedOnOtherHostDetail',
+        { host: context?.verifiedHostName ?? context?.verifiedHostId ?? 'another Host' },
+      );
+    case 'host_offline':
+      return make(
+        'host_offline',
+        'warn',
+        'common.workspaceStatus.hostOffline',
+        'Host offline',
+        null,
+        'common.workspaceStatus.hostOfflineDetail',
+        { host: hostName ?? context?.verifiedHostName ?? 'Host' },
+      );
+    case 'mapping_conflict':
+      return make(
+        'mapping_conflict',
+        'bad',
+        'common.workspaceStatus.mappingConflict',
+        'Mapping conflict',
+        null,
+        'common.workspaceStatus.mappingConflictDetail',
+      );
+    case 'failed':
+      return make(
+        'failed',
+        'bad',
+        'common.workspaceStatus.failed',
+        'Verification failed',
+        null,
+        'common.workspaceStatus.failedDetail',
+      );
+    case 'disabled':
+      return make(
+        'disabled',
+        'warn',
+        'common.workspaceStatus.disabled',
+        'Host disabled',
+        null,
+        'common.workspaceStatus.disabledDetail',
+      );
+    case 'unsupported':
+      return make(
+        'unsupported',
+        'warn',
+        'common.workspaceStatus.unsupported',
+        'Unsupported',
+        null,
+        'common.workspaceStatus.unsupportedDetail',
+        { kind: 'WS' },
+      );
+    case 'missing_host':
+      return make(
+        'missing_host',
+        'bad',
+        'common.workspaceStatus.missingHost',
+        'Host missing',
+        null,
+        'common.workspaceStatus.missingHostDetail',
+      );
+    default:
+      return make(
+        'unverified',
+        'idle',
+        'common.workspacePreview.unverified',
+        'Path not verified',
+        null,
+        'common.workspacePreview.unverifiedHint',
+      );
+  }
 }
 
 export interface WorkspaceLaunchGate {
@@ -141,20 +505,105 @@ export interface WorkspaceLaunchGate {
 }
 
 /**
- * A session that names a Workspace is rejected by the Host unless that
- * Workspace has a verified path mapping. Surface that before submit instead of
- * letting the only failure appear after the dialog has collected every choice.
+ * A session that names a Workspace is rejected unless its current Host mapping
+ * is verified. Surface that before submit using localized, actionable copy.
  */
 export function workspaceLaunchGate(
   host: Host | undefined,
   workspace: Workspace | null,
+  options: WorkspaceVerificationOptions = {},
 ): WorkspaceLaunchGate {
   if (!workspace) return { blocked: false, message: null };
-  const view = describeWorkspaceVerification(host, workspace);
+  const view = describeWorkspaceVerification(host, workspace, options);
   if (view.state === 'verified') return { blocked: false, message: null };
+  if (options.t) {
+    return {
+      blocked: true,
+      message: options.t('common.workspaceLaunch.blocked', {
+        reason: view.detail ? `${view.label}: ${view.detail}` : view.label,
+      }),
+    };
+  }
   const reason = view.detail ? `${view.label}: ${view.detail}` : view.label;
   return {
     blocked: true,
     message: `This Workspace is not ready for a session on this Host (${reason}).`,
   };
+}
+
+const WORKSPACE_ERROR_FALLBACKS: Partial<Record<MessageKey, string>> = {
+  'common.workspaceError.pathUnverified':
+    'This path is not verified on this Host. Open the Workspace preview to verify it, or remove the binding.',
+  'common.workspaceError.mappingMissing':
+    'This Workspace has no Host verification mapping yet. Run Verify path.',
+  'common.workspaceError.wrongHost':
+    'This path is outside the verified scope of this Host. Check the Workspace binding.',
+  'common.workspaceError.hostOffline':
+    'The Host is offline. Reconnect it and refresh Workspace state.',
+  'common.workspaceError.missingPath':
+    'The directory does not exist or is not a valid absolute path on this Host.',
+  'common.workspaceError.platform':
+    'The Host path platform or case rules are not known yet. Verify it again.',
+  'common.workspaceError.notFound': 'The Workspace or Host no longer exists.',
+  'common.workspaceError.conflict':
+    'Workspace state changed during verification. Refresh and try again.',
+  'common.workspaceError.hostDisabled':
+    'This Host is disabled. Enable it before verifying or using the Workspace.',
+};
+
+export function isWorkspaceScopeError(cause: unknown): boolean {
+  return (
+    (cause instanceof ApiError &&
+      (cause.code === 'path_unverified' ||
+        cause.code === 'path_mapping_missing' ||
+        cause.code === 'path_outside_scope' ||
+        cause.code === 'host_offline' ||
+        cause.code === 'invalid_path' ||
+        cause.code === 'platform_unknown' ||
+        cause.code === 'platform_unsupported')) ||
+    (cause instanceof Error &&
+      /workspace root has not been verified on this Host/i.test(cause.message))
+  );
+}
+
+/**
+ * Never present raw server path-scope strings such as "workspace root has not
+ * been verified on this Host". Known codes map to localized recovery copy;
+ * unknown failures use the caller's localized fallback.
+ */
+export function localizedWorkspaceError(
+  cause: unknown,
+  t: Translate | undefined,
+  fallbackKey: MessageKey = 'common.workspacePreview.error',
+): string {
+  const code =
+    cause instanceof ApiError && typeof cause.code === 'string' ? cause.code : null;
+  const rawUnverifiedMessage =
+    cause instanceof Error &&
+    /workspace root has not been verified on this Host/i.test(cause.message);
+  const disabled =
+    cause instanceof ApiError && cause.payload?.kind === 'disabled';
+  const key: MessageKey | null = disabled
+    ? 'common.workspaceError.hostDisabled'
+    : code === 'path_unverified' || rawUnverifiedMessage
+      ? 'common.workspaceError.pathUnverified'
+      : code === 'path_mapping_missing'
+        ? 'common.workspaceError.mappingMissing'
+        : code === 'path_outside_scope'
+          ? 'common.workspaceError.wrongHost'
+          : code === 'host_offline'
+            ? 'common.workspaceError.hostOffline'
+            : code === 'invalid_path' || code === 'validation_failed'
+              ? 'common.workspaceError.missingPath'
+              : code === 'platform_unknown' || code === 'platform_unsupported'
+                ? 'common.workspaceError.platform'
+                : code === 'not_found'
+                  ? 'common.workspaceError.notFound'
+                  : code === 'conflict'
+                    ? 'common.workspaceError.conflict'
+                    : null;
+  if (key) {
+    return t ? t(key) : WORKSPACE_ERROR_FALLBACKS[key] ?? 'Workspace operation failed.';
+  }
+  return t ? t(fallbackKey) : 'Workspace operation failed.';
 }

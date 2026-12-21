@@ -3,16 +3,19 @@ import {
   hexDigestToBytes,
   type MobilePlatform,
   type NativeSecurityAdapter,
+  type RelayCredentialStatus,
 } from '../../security/contracts';
 import {
   E2eeAdapterError,
   ProtocolAdapterError,
+  type E2eeChannelBinding,
   type MobileE2eeFactory,
   type MobileE2eeHandshake,
   type MobileProtocolClient,
   type MobileProtocolClientFactory,
   type SecureChannel,
 } from '../../transport/e2eeContracts';
+import { encodeMobileNoisePreamble } from '../../transport/mobileNoisePreamble';
 import {
   RelayTransportError,
   relayCloseCodeToError,
@@ -52,6 +55,7 @@ export interface ConnectionControllerDependencies {
   readonly scheduler?: ConnectionScheduler;
   readonly reconnectPolicy?: ReconnectPolicy;
   readonly handshakeTimeoutMs?: number;
+  readonly onMetadataError?: () => void;
 }
 
 class AttemptCancelled extends Error {}
@@ -63,6 +67,22 @@ class AttemptTimeout extends Error {
     super('attempt_timeout');
     this.domain = domain;
   }
+}
+
+const CREDENTIAL_REFRESH_LEAD_MS = 5 * 60_000;
+const CREDENTIAL_REFRESH_RETRY_MS = 30_000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function uuidFromRandomBytes(bytes: Uint8Array): string {
+  if (bytes.byteLength !== 16) throw new NativeSecurityError('native_security_unavailable');
+  const value = Uint8Array.from(bytes);
+  value[6] = ((value[6] ?? 0) & 0x0f) | 0x40;
+  value[8] = ((value[8] ?? 0) & 0x3f) | 0x80;
+  const hex = [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function defaultRandomBytes(length: number): Uint8Array {
@@ -104,6 +124,8 @@ function classifyConnectionFailure(error: unknown, at: number): ConnectionFailur
         return make('relay_heartbeat_timeout', true);
       case 'capacity_exceeded':
         return make('relay_capacity_exceeded', true);
+      case 'control_unavailable':
+        return make('relay_control_unavailable', true);
       case 'protocol_error':
         return make('relay_protocol_error', false);
       case 'message_too_large':
@@ -190,6 +212,7 @@ export class GatewayConnectionController {
   readonly #scheduler: ConnectionScheduler;
   readonly #policy: ReconnectPolicy;
   readonly #handshakeTimeoutMs: number;
+  readonly #onMetadataError?: () => void;
   readonly #listeners = new Set<(state: ConnectionState) => void>();
   #state: ConnectionState = initialConnectionState;
   #generation = 0;
@@ -201,6 +224,7 @@ export class GatewayConnectionController {
   #protocol: MobileProtocolClient | null = null;
   #stopChannelListeners: (() => void) | null = null;
   #reconnectTimer: unknown = null;
+  #credentialRefreshTimer: unknown = null;
   #abortAttempt: ((error: Error) => void) | null = null;
   #attemptInProgress = false;
 
@@ -220,6 +244,7 @@ export class GatewayConnectionController {
     this.#scheduler = dependencies.scheduler ?? systemConnectionScheduler;
     this.#policy = dependencies.reconnectPolicy ?? DEFAULT_RECONNECT_POLICY;
     this.#handshakeTimeoutMs = dependencies.handshakeTimeoutMs ?? 10_000;
+    this.#onMetadataError = dependencies.onMetadataError;
     this.#dispatch({
       type: 'gateway_selected',
       gateway: record.gateway,
@@ -257,6 +282,7 @@ export class GatewayConnectionController {
     if (this.#disposed) return;
     this.#generation += 1;
     this.#clearReconnectTimer();
+    this.#clearCredentialRefreshTimer();
     this.#abortAttempt?.(new AttemptCancelled());
     this.#abortAttempt = null;
     this.#attemptInProgress = false;
@@ -268,6 +294,7 @@ export class GatewayConnectionController {
     if (this.#disposed) return;
     this.#generation += 1;
     this.#clearReconnectTimer();
+    this.#clearCredentialRefreshTimer();
     this.#abortAttempt?.(new AttemptCancelled());
     this.#abortAttempt = null;
     this.#attemptInProgress = false;
@@ -279,6 +306,7 @@ export class GatewayConnectionController {
     if (this.#disposed) return;
     this.#generation += 1;
     this.#clearReconnectTimer();
+    this.#clearCredentialRefreshTimer();
     this.#abortAttempt?.(new AttemptCancelled());
     this.#abortAttempt = null;
     await this.#cleanupAttempt('controller_disposed');
@@ -312,7 +340,11 @@ export class GatewayConnectionController {
     const abortPromise = new Promise<never>((_, reject) => {
       rejectAbort = reject;
     });
-    this.#abortAttempt = rejectAbort;
+    const dialAbort = new AbortController();
+    this.#abortAttempt = (error) => {
+      dialAbort.abort();
+      rejectAbort(error);
+    };
     this.#attemptInProgress = true;
     const guarded = <T>(promise: Promise<T>): Promise<T> =>
       Promise.race([promise, abortPromise]);
@@ -342,30 +374,21 @@ export class GatewayConnectionController {
         throw new NativeSecurityError('identity_unavailable');
       }
 
-      const joinCredential = await guarded(
-        this.#security.issueRelayJoinCredential({
-          routeId: route.routeId,
-          deviceId: this.#record.deviceId,
-        }),
-      );
-      if (
-        joinCredential.routeId !== route.routeId ||
-        joinCredential.expiresAt <= this.#now()
-      ) {
-        joinCredential.bytes.fill(0);
-        throw new RelayTransportError('join_rejected');
-      }
+      const dialPromise = this.#relay.dial({
+        origin: route.origin,
+        routeId: route.routeId,
+        deviceId: this.#record.deviceId,
+        signal: dialAbort.signal,
+      });
       let channel: RelayChannel;
       try {
-        channel = await guarded(
-          this.#relay.dial({
-            origin: route.origin,
-            routeId: route.routeId,
-            joinCredential: joinCredential.bytes,
-          }),
+        channel = await guarded(dialPromise);
+      } catch (error) {
+        void dialPromise.then(
+          (late) => late.close(1000, 'attempt_aborted').catch(() => {}),
+          () => {},
         );
-      } finally {
-        joinCredential.bytes.fill(0);
+        throw error;
       }
       this.#channel = channel;
       this.#ensureGeneration(generation);
@@ -379,22 +402,23 @@ export class GatewayConnectionController {
       if (nonce.byteLength !== 32 || nonce.every((byte) => byte === 0)) {
         throw new NativeSecurityError('identity_unavailable');
       }
+      const binding: E2eeChannelBinding = {
+        protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
+        protocolVersion: 1,
+        gatewayId: this.#record.gateway.id,
+        deviceId: this.#record.deviceId,
+        gatewayKeyEpoch: this.#record.gateway.publicBundle.keyEpoch,
+        deviceKeyEpoch: identity.publicBundle.keyEpoch,
+        capabilitySetDigest: hexDigestToBytes(this.#record.capabilitySetDigest),
+        route: { kind: 'relay', routeId: route.routeId },
+        bootstrapDigest: hexDigestToBytes(this.#record.bootstrapDigest),
+        connectionNonce: nonce,
+      };
       const handshake = await guarded(
         this.#e2ee.startInitiator({
           keyHandle: identity.keyHandle,
           gatewayX25519PublicKey: gatewayPublicKey,
-          binding: {
-            protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
-            protocolVersion: 1,
-            gatewayId: this.#record.gateway.id,
-            deviceId: this.#record.deviceId,
-            gatewayKeyEpoch: this.#record.gateway.publicBundle.keyEpoch,
-            deviceKeyEpoch: identity.publicBundle.keyEpoch,
-            capabilitySetDigest: hexDigestToBytes(this.#record.capabilitySetDigest),
-            route: { kind: 'relay', routeId: route.routeId },
-            bootstrapDigest: hexDigestToBytes(this.#record.bootstrapDigest),
-            connectionNonce: nonce,
-          },
+          binding,
         }),
       );
       this.#handshake = handshake;
@@ -434,6 +458,9 @@ export class GatewayConnectionController {
         stopRaw();
         stopClose();
       };
+      await guarded(
+        channel.send(encodeMobileNoisePreamble(binding, identity.publicBundle)),
+      );
       const m1 = await guarded(handshake.createInitiatorMessage());
       await guarded(channel.send(m1));
       const m2 = await guarded(
@@ -458,11 +485,27 @@ export class GatewayConnectionController {
         deviceId: this.#record.deviceId,
         transport,
         approvedGrants: this.#record.grants.map((grant) => grant.capability),
+        platform: this.#platform,
       });
       this.#protocol = protocol;
       const protocolReady = validateProtocolReady(
         await guarded(this.#withTimeout(protocol.handshake(), 'protocol')),
       );
+      let credentialStatus = await guarded(
+        this.#security.getRelayCredentialStatus({
+          routeId: route.routeId,
+          deviceId: this.#record.deviceId,
+        }),
+      );
+      if (
+        credentialStatus.state === 'recovery' ||
+        (credentialStatus.state === 'valid' &&
+          credentialStatus.expiresAt - this.#now() <= CREDENTIAL_REFRESH_LEAD_MS)
+      ) {
+        credentialStatus = await guarded(
+          this.#performCredentialRefresh(protocol, route.routeId, credentialStatus),
+        );
+      }
       this.#ensureGeneration(generation);
       this.#attemptInProgress = false;
       this.#abortAttempt = null;
@@ -471,7 +514,12 @@ export class GatewayConnectionController {
         info: protocolReady,
         at: this.#now(),
       });
-      await this.#store.updateLastConnectedAt(this.#record.recordId, this.#now()).catch(() => null);
+      this.#scheduleCredentialRefresh(generation, route.routeId, credentialStatus);
+      try {
+        await this.#store.updateLastConnectedAt(this.#record.recordId, this.#now());
+      } catch {
+        this.#onMetadataError?.();
+      }
     } catch (error) {
       if (error instanceof AttemptCancelled || generation !== this.#generation) {
         return;
@@ -511,6 +559,7 @@ export class GatewayConnectionController {
   }
 
   async #cleanupAttempt(reason: string): Promise<void> {
+    this.#clearCredentialRefreshTimer();
     const stopChannelListeners = this.#stopChannelListeners;
     this.#stopChannelListeners = null;
     stopChannelListeners?.();
@@ -567,6 +616,139 @@ export class GatewayConnectionController {
       this.#scheduler.cancel(this.#reconnectTimer);
       this.#reconnectTimer = null;
     }
+  }
+
+  #clearCredentialRefreshTimer(): void {
+    if (this.#credentialRefreshTimer !== null) {
+      this.#scheduler.cancel(this.#credentialRefreshTimer);
+      this.#credentialRefreshTimer = null;
+    }
+  }
+
+  #scheduleCredentialRefresh(
+    generation: number,
+    routeId: string,
+    status: RelayCredentialStatus,
+    overrideDelayMs?: number,
+  ): void {
+    this.#clearCredentialRefreshTimer();
+    if (
+      this.#disposed ||
+      generation !== this.#generation ||
+      this.#state.phase !== 'ready' ||
+      (status.state !== 'valid' && status.state !== 'recovery')
+    ) {
+      return;
+    }
+    const remaining = status.expiresAt - this.#now();
+    if (remaining <= 0) return;
+    const delayMs =
+      overrideDelayMs ??
+      Math.max(1_000, remaining - CREDENTIAL_REFRESH_LEAD_MS);
+    this.#credentialRefreshTimer = this.#scheduler.schedule(() => {
+      this.#credentialRefreshTimer = null;
+      void this.#refreshCredentialAfterReady(generation, routeId);
+    }, delayMs);
+  }
+
+  async #refreshCredentialAfterReady(generation: number, routeId: string): Promise<void> {
+    if (
+      this.#disposed ||
+      generation !== this.#generation ||
+      this.#state.phase !== 'ready' ||
+      !this.#protocol
+    ) {
+      return;
+    }
+    const protocol = this.#protocol;
+    let status: RelayCredentialStatus | null = null;
+    try {
+      status = await this.#security.getRelayCredentialStatus({
+        routeId,
+        deviceId: this.#record.deviceId,
+      });
+      if (
+        status.state === 'valid' &&
+        status.expiresAt - this.#now() > CREDENTIAL_REFRESH_LEAD_MS
+      ) {
+        this.#scheduleCredentialRefresh(generation, routeId, status);
+        return;
+      }
+      const refreshed = await this.#performCredentialRefresh(protocol, routeId, status);
+      this.#scheduleCredentialRefresh(generation, routeId, refreshed);
+    } catch (error) {
+      if (this.#disposed || generation !== this.#generation) return;
+      if (
+        status &&
+        status.state === 'valid' &&
+        status.expiresAt > this.#now()
+      ) {
+        this.#scheduleCredentialRefresh(
+          generation,
+          routeId,
+          status,
+          CREDENTIAL_REFRESH_RETRY_MS,
+        );
+        return;
+      }
+      await this.#cleanupAttempt('credential_refresh_failed');
+      await this.#handleFailure(error, 1, generation);
+    }
+  }
+
+  async #performCredentialRefresh(
+    protocol: MobileProtocolClient,
+    routeId: string,
+    status: RelayCredentialStatus,
+  ): Promise<RelayCredentialStatus> {
+    if (status.state === 'missing' || status.state === 'pending') return status;
+    const operationId = uuidFromRandomBytes(this.#randomBytes(16));
+    const receipt = await protocol.request(
+      'relay.credential.refresh',
+      { routeId, knownEpoch: status.epoch },
+      { operationId },
+    );
+    if (
+      !isRecord(receipt) ||
+      !['accepted', 'completed'].includes(String(receipt.state)) ||
+      !isRecord(receipt.resultRef) ||
+      receipt.resultRef.kind !== 'mobile-relay-credential-refresh' ||
+      receipt.resultRef.id !== operationId
+    ) {
+      throw new ProtocolAdapterError('protocol_failed');
+    }
+    const fetched = await protocol.request('relay.credential.get', {
+      routeId,
+      operationId,
+    });
+    if (
+      !isRecord(fetched) ||
+      !isRecord(fetched.descriptor) ||
+      fetched.descriptor.v !== 1 ||
+      fetched.descriptor.type !== 'mobile-relay-credential-refresh' ||
+      fetched.descriptor.gatewayId !== this.#record.gateway.id ||
+      fetched.descriptor.routeId !== routeId ||
+      fetched.descriptor.deviceId !== this.#record.deviceId ||
+      fetched.descriptor.operationId !== operationId ||
+      typeof fetched.signature !== 'string' ||
+      !/^[A-Za-z0-9_-]{86}$/.test(fetched.signature)
+    ) {
+      throw new ProtocolAdapterError('protocol_failed');
+    }
+    await this.#security.applyRelayCredentialRefresh({
+      routeId,
+      deviceId: this.#record.deviceId,
+      decision: fetched.descriptor,
+      signature: fetched.signature,
+    });
+    const updated = await this.#security.getRelayCredentialStatus({
+      routeId,
+      deviceId: this.#record.deviceId,
+    });
+    if (updated.state !== 'valid' && updated.state !== 'recovery') {
+      throw new NativeSecurityError('relay_credential_unavailable');
+    }
+    return updated;
   }
 
   #dispatch(event: ConnectionEvent): void {

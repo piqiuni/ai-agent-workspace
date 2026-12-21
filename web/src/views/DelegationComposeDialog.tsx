@@ -29,8 +29,17 @@ import {
 } from '../../../server/src/contracts.js';
 import { FieldError, IconButton, Spinner } from '../components/ui';
 import { DelegationCapabilityIssuer } from '../components/DelegationCapabilityIssuer';
-import { useT } from '../i18n/store';
+import { tNow, useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
+import {
+  isWorkspaceScopeError,
+  localizedWorkspaceError,
+} from '../lib/workspaceVerification';
+import {
+  mergeWorkspaceState,
+  subscribeWorkspaceState,
+  verifyWorkspaceAndRefresh,
+} from '../lib/workspaceState';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -93,8 +102,20 @@ export function DelegationComposeDialog({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [liveWorkspaces, setLiveWorkspaces] = useState<Workspace[]>(workspaces);
+  const [verifyingWorkspaceId, setVerifyingWorkspaceId] = useState<string | null>(null);
+  const [workspaceVerifyError, setWorkspaceVerifyError] = useState('');
   const dialogRef = useRef<HTMLElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => setLiveWorkspaces(workspaces), [workspaces]);
+  useEffect(
+    () =>
+      subscribeWorkspaceState((detail) =>
+        setLiveWorkspaces((current) => mergeWorkspaceState(current, detail)),
+      ),
+    [],
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -135,8 +156,13 @@ export function DelegationComposeDialog({
     };
   }, []);
 
-  const targetWorkspaces = verifiedWorkspacesOnHost(workspaces, draft.targetHostId);
-  const unverifiedCount = unverifiedWorkspaceCount(workspaces, draft.targetHostId);
+  const targetWorkspaces = verifiedWorkspacesOnHost(liveWorkspaces, draft.targetHostId);
+  const unverifiedCount = unverifiedWorkspaceCount(liveWorkspaces, draft.targetHostId);
+  const unverifiedWorkspaces = liveWorkspaces.filter(
+    (workspace) =>
+      workspace.hostId === draft.targetHostId &&
+      workspace.verification?.state !== 'verified',
+  );
   const selectedHost = hosts.find((host) => host.id === draft.targetHostId) ?? null;
   const targetProviders = advertisedProvidersForHost(selectedHost);
   const blocker = delegationDraftError(draft, hosts, t);
@@ -150,9 +176,29 @@ export function DelegationComposeDialog({
     setDraft((current) => ({
       ...current,
       targetHostId: hostId,
-      targetWorkspaceId: verifiedWorkspacesOnHost(workspaces, hostId)[0]?.id ?? '',
+      targetWorkspaceId: verifiedWorkspacesOnHost(liveWorkspaces, hostId)[0]?.id ?? '',
       targetProviderId: advertised[0] ?? '',
     }));
+  };
+
+  const verifyTargetWorkspace = async (workspaceId: string) => {
+    if (verifyingWorkspaceId) return;
+    setVerifyingWorkspaceId(workspaceId);
+    setWorkspaceVerifyError('');
+    try {
+      await verifyWorkspaceAndRefresh(workspaceId);
+      setDraft((current) =>
+        current.targetWorkspaceId
+          ? current
+          : { ...current, targetWorkspaceId: workspaceId },
+      );
+    } catch (cause) {
+      setWorkspaceVerifyError(
+        localizedWorkspaceError(cause, t, 'dialog.newSession.error.verify'),
+      );
+    } finally {
+      setVerifyingWorkspaceId(null);
+    }
   };
 
   const toggleProfile = (profileId: string) => {
@@ -358,7 +404,11 @@ export function DelegationComposeDialog({
                 <option value="">{t('dialog.delegation.noWorkspace')}</option>
               ) : null}
               {targetWorkspaces.map((workspace) => (
-                <option value={workspace.id} key={workspace.id}>
+                <option
+                  value={workspace.id}
+                  key={workspace.id}
+                  data-workspace-verification-state="verified"
+                >
                   {workspace.cwd}
                   {workspace.branch ? ` · ${workspace.branch}` : ''}
                 </option>
@@ -375,6 +425,30 @@ export function DelegationComposeDialog({
               {t('dialog.delegation.unverifiedCount', { count: unverifiedCount })}
             </div>
           ) : null}
+          {unverifiedWorkspaces.length > 0 ? (
+            <div className="field-hint" data-delegation-unverified-workspaces>
+              {unverifiedWorkspaces.map((workspace) => (
+                <span key={workspace.id}>
+                  {workspace.cwd}
+                  <button
+                    type="button"
+                    className="button button--small"
+                    data-workspace-verify={workspace.id}
+                    disabled={verifyingWorkspaceId !== null}
+                    onClick={() => void verifyTargetWorkspace(workspace.id)}
+                  >
+                    {verifyingWorkspaceId === workspace.id ? (
+                      <Spinner size={12} />
+                    ) : null}
+                    {verifyingWorkspaceId === workspace.id
+                      ? t('settings.projects.verifying')
+                      : t('dialog.newSession.verifyWorkspace')}
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {workspaceVerifyError ? <FieldError>{workspaceVerifyError}</FieldError> : null}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-target-provider">
@@ -488,6 +562,7 @@ export function DelegationComposeDialog({
 }
 
 function messageOf(cause: unknown, fallback: string): string {
+  if (isWorkspaceScopeError(cause)) return localizedWorkspaceError(cause, tNow);
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;

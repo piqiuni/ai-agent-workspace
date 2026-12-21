@@ -6,6 +6,7 @@ import {
   RELAY_MAX_CONTROL_BYTES,
   isValidRelayRouteId,
 } from "./protocol.js";
+import { validateGatewayControlUrl } from "./gatewayControlAuthorizer.js";
 import { DEFAULT_RELAY_LIMITS, type RelayServerLimits } from "./server.js";
 
 export const SELF_HOST_CONFIG_VERSION = 1 as const;
@@ -46,11 +47,19 @@ export interface SelfHostRouteConfig {
   readonly expiresAt: number | null;
 }
 
+export interface SelfHostGatewayControlConfig {
+  readonly url: string;
+  readonly sharedSecretFile: string;
+  readonly timeoutMs: number;
+  readonly keyId: string;
+}
+
 export interface SelfHostConfig {
   readonly schemaVersion: typeof SELF_HOST_CONFIG_VERSION;
   readonly listen: SelfHostListenConfig;
   readonly limits: RelayServerLimits;
   readonly routes: readonly SelfHostRouteConfig[];
+  readonly gatewayControl: SelfHostGatewayControlConfig | null;
   readonly push: { readonly mode: "disabled" };
   readonly logging: { readonly level: SelfHostLogLevel };
 }
@@ -69,6 +78,9 @@ export interface SelfHostConfigSummary {
     readonly active: number;
     readonly reusable: number;
     readonly singleUse: number;
+  };
+  readonly authorization: {
+    readonly mode: "gateway-control" | "static-hashes";
   };
   readonly push: { readonly mode: "disabled"; readonly availability: "unavailable" };
   readonly logging: { readonly level: SelfHostLogLevel };
@@ -231,8 +243,13 @@ function parseLimits(value: unknown): RelayServerLimits {
   return Object.freeze(merged);
 }
 
-function parseRoutes(value: unknown): readonly SelfHostRouteConfig[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 100_000) {
+function parseRoutes(value: unknown, allowEmpty: boolean): readonly SelfHostRouteConfig[] {
+  if (value === undefined && allowEmpty) return Object.freeze([]);
+  if (
+    !Array.isArray(value) ||
+    (value.length === 0 && !allowEmpty) ||
+    value.length > 100_000
+  ) {
     fail("invalid_routes", "routes", "routes must be a non-empty bounded array");
   }
   const seenRoutes = new Set<string>();
@@ -311,6 +328,45 @@ function parseRoutes(value: unknown): readonly SelfHostRouteConfig[] {
   return Object.freeze(routes);
 }
 
+function parseGatewayControl(
+  value: unknown,
+  listen: SelfHostListenConfig,
+): SelfHostGatewayControlConfig | null {
+  if (value === undefined) return null;
+  const record = assertObject(value, "gatewayControl");
+  assertExactKeys(
+    record,
+    ["url", "sharedSecretFile"],
+    ["timeoutMs", "keyId"],
+    "gatewayControl",
+  );
+  const url = stringField(record.url, "gatewayControl.url", 2048);
+  try {
+    validateGatewayControlUrl(url, listen.allowInsecureLoopback);
+  } catch (error) {
+    fail(
+      "invalid_url",
+      "gatewayControl.url",
+      error instanceof Error ? error.message : "gatewayControl.url is invalid",
+    );
+  }
+  const sharedSecretFile = parseAbsolutePath(
+    record.sharedSecretFile,
+    "gatewayControl.sharedSecretFile",
+  );
+  const timeoutMs =
+    record.timeoutMs === undefined
+      ? 3000
+      : integerField(record.timeoutMs, "gatewayControl.timeoutMs", 1, 15_000);
+  const keyId = record.keyId === undefined
+    ? "primary"
+    : stringField(record.keyId, "gatewayControl.keyId", 64);
+  if (!/^[A-Za-z0-9._-]{1,64}$/u.test(keyId)) {
+    fail("invalid_key_id", "gatewayControl.keyId", "gatewayControl.keyId is invalid");
+  }
+  return Object.freeze({ url, sharedSecretFile, timeoutMs, keyId });
+}
+
 function parseLogging(value: unknown): { readonly level: SelfHostLogLevel } {
   if (value === undefined) return { level: "info" };
   const record = assertObject(value, "logging");
@@ -326,8 +382,8 @@ export function parseSelfHostConfig(value: unknown): SelfHostConfig {
   const record = assertObject(value, "$");
   assertExactKeys(
     record,
-    ["schemaVersion", "listen", "routes", "push"],
-    ["limits", "logging"],
+    ["schemaVersion", "listen", "push"],
+    ["routes", "limits", "logging", "gatewayControl"],
     "$",
   );
   if (record.schemaVersion !== SELF_HOST_CONFIG_VERSION) {
@@ -335,7 +391,18 @@ export function parseSelfHostConfig(value: unknown): SelfHostConfig {
   }
   const listen = parseListen(record.listen);
   const limits = parseLimits(record.limits);
-  const routes = parseRoutes(record.routes);
+  const gatewayControl = parseGatewayControl(record.gatewayControl, listen);
+  if (record.routes === undefined && gatewayControl === null) {
+    fail("missing_field", "$.routes", "required configuration field is missing");
+  }
+  const routes = parseRoutes(record.routes, gatewayControl !== null);
+  if (gatewayControl !== null && routes.length > 0) {
+    fail(
+      "authorizer_conflict",
+      "gatewayControl",
+      "configure either gatewayControl or static routes, not both",
+    );
+  }
   const pushRecord = assertObject(record.push, "push");
   assertExactKeys(pushRecord, ["mode"], [], "push");
   if (pushRecord.mode !== "disabled") {
@@ -353,6 +420,7 @@ export function parseSelfHostConfig(value: unknown): SelfHostConfig {
     listen,
     limits,
     routes,
+    gatewayControl,
     push: { mode: "disabled" as const },
     logging: parseLogging(record.logging),
   });
@@ -413,6 +481,9 @@ export function summarizeSelfHostConfig(
       active: config.routes.filter((route) => routeIsActive(route, now)).length,
       reusable: config.routes.filter((route) => route.credentialMode === "reusable").length,
       singleUse: config.routes.filter((route) => route.credentialMode === "single-use").length,
+    },
+    authorization: {
+      mode: config.gatewayControl ? "gateway-control" : "static-hashes",
     },
     push: { mode: "disabled", availability: "unavailable" },
     logging: { ...config.logging },

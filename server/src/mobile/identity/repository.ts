@@ -2,6 +2,7 @@ import type {
   MobileAuditRecord,
   MobileDeviceRecord,
   MobileGrant,
+  MobilePairingIntentDecisionRecord,
   MobilePairingIntentRecord,
   MobilePairingRequestRecord,
   MobileResourceRef,
@@ -51,6 +52,7 @@ export interface MobileIdentityRepository {
 
   findActiveIntentForUser(userId: string, now: number): MobilePairingIntentRecord | null;
   findIntentById(intentId: string): MobilePairingIntentRecord | null;
+  findIntentDecisionById(intentId: string): MobilePairingIntentDecisionRecord | null;
   findIntentByCodeHash(codeHash: string): MobilePairingIntentRecord | null;
   insertPairingIntent(record: MobilePairingIntentRecord): void;
   markPairingIntentRedeemed(intentId: string, now: number): boolean;

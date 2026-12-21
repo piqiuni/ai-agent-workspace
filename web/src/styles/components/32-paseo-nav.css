@@ -189,9 +189,7 @@
   overflow: hidden;
 }
 
-.paseo-workspace__name {
-  min-width: 0;
-}
+.paseo-workspace__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .paseo-workspace__branch {
   flex: 0 1 auto;
@@ -208,6 +206,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.paseo-workspace__host { flex: 0 1 auto; max-width: 68px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--faint); font-size: 10.5px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paseo-workspace.is-selected .paseo-workspace__host { border-color: var(--accent-border); color: var(--accent-text); }
+.paseo-workspace__verify-error { padding: 2px 8px 4px 28px; color: var(--danger-text); font-size: var(--fs-xs); line-height: 1.4; }
 
 .paseo-workspace.is-selected .paseo-workspace__branch {
   border-color: var(--accent-border);

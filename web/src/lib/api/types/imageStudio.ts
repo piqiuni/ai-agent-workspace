@@ -73,6 +73,7 @@ export interface ImageStudioGenerateRequest {
   model?: string;
   prompt: string;
   negativePrompt?: string;
+  category?: string;
   size?: string;
   aspectRatio?: string;
   quality?: ImageStudioQuality;
@@ -94,6 +95,7 @@ export interface ImageStudioItemPublic {
   negativePrompt: string;
   revisedPrompt: string | null;
   params: {
+    category: string;
     size: string;
     aspectRatio: string;
     quality: ImageStudioQuality;
@@ -108,6 +110,8 @@ export interface ImageStudioItemPublic {
   filename: string;
   mime: string;
   bytes: number;
+  width: number | null;
+  height: number | null;
   url: string;
   downloadUrl: string;
   createdAt: number;
@@ -116,11 +120,24 @@ export interface ImageStudioItemPublic {
 export interface ImageStudioListResponse {
   items: ImageStudioItemPublic[];
   total: number;
+  searchTotal: number;
   limit: number;
   offset: number;
+  categories: ImageStudioCategorySummary[];
+}
+
+export interface ImageStudioCategorySummary {
+  category: string;
+  count: number;
 }
 
 export interface ImageStudioGenerateResponse {
   batchId: string;
   items: ImageStudioItemPublic[];
+}
+
+export interface ImageStudioArchiveDownload {
+  blob: Blob;
+  filename: string;
+  bytes: number;
 }

@@ -4,8 +4,7 @@ import test from 'node:test';
 import {
   SshDirectClient,
   SshDirectClientError,
-  SSH_DIRECT_GATEWAY_HOST,
-  SSH_DIRECT_GATEWAY_PORT,
+  SSH_DIRECT_LOOPBACK_HOST,
   SSH_DIRECT_MAX_CONNECTIONS,
   SSH_DIRECT_POLICY_VERSION,
   SSH_DIRECT_ROUTE_VERSION,
@@ -38,10 +37,11 @@ function validPolicy(): SshDirectPolicy {
       username: 'sovrel-mobile',
       hostKeyAlgorithm: 'ssh-ed25519',
       hostKeyFingerprint: FINGERPRINT,
+      mobileProtocolPort: 18443,
       forward: {
         mode: 'direct-tcpip-fixed',
-        destinationHost: SSH_DIRECT_GATEWAY_HOST,
-        destinationPort: SSH_DIRECT_GATEWAY_PORT,
+        destinationHost: SSH_DIRECT_LOOPBACK_HOST,
+        destinationPort: 18443,
         maxConnections: SSH_DIRECT_MAX_CONNECTIONS,
       },
     },
@@ -49,6 +49,13 @@ function validPolicy(): SshDirectPolicy {
       version: 'windows-openssh-restrictions-v1',
       opensshVersion: 'OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2',
       accountKind: 'dedicated-non-admin',
+      binding: {
+        version: 'ssh-direct-restriction-binding-v1',
+        sshEndpointHost: 'win-gw.example.test',
+        sshEndpointPort: 22222,
+        sshUsername: 'sovrel-mobile',
+        mobileProtocolPort: 18443,
+      },
       evidenceDigest: EVIDENCE_DIGEST,
       verifiedAt: 1_800_000_000_000,
       restrictionsVerified: true,
@@ -98,13 +105,93 @@ test('native request contains an opaque handle and only the fixed loopback targe
   assert.deepEqual(request.forward, {
     mode: 'direct-tcpip-fixed',
     destinationHost: '127.0.0.1',
-    destinationPort: 8060,
+    destinationPort: 18443,
     maxConnections: 4,
   });
   assert.equal(request.credentialHandle, CREDENTIAL_HANDLE);
   assert.equal('privateKey' in request, false);
   assert.equal('command' in request, false);
   assert.equal(adapter.connectCalls, 0);
+});
+
+test('requires a dynamic dedicated port and rejects the HTTP/UI port', () => {
+  for (const mobileProtocolPort of [1023, 8060, 65_536, 22222]) {
+    const policy = validPolicy() as unknown as {
+      descriptor: {
+        mobileProtocolPort: number;
+        forward: { destinationPort: number };
+      };
+    };
+    policy.descriptor.mobileProtocolPort = mobileProtocolPort;
+    policy.descriptor.forward.destinationPort = mobileProtocolPort;
+    assert.throws(
+      () => buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE),
+      (error) => code(error) === 'ssh_policy_invalid',
+    );
+  }
+});
+
+test('policy evidence must bind the exact SSH endpoint and mobile protocol port', () => {
+  const replayed = validPolicy() as unknown as {
+    descriptor: {
+      mobileProtocolPort: number;
+      forward: { destinationPort: number };
+    };
+  };
+  replayed.descriptor.mobileProtocolPort = 20_000;
+  replayed.descriptor.forward.destinationPort = 20_000;
+  assert.throws(
+    () => buildSshDirectNativeRequest(replayed as SshDirectPolicy, CREDENTIAL_HANDLE),
+    (error) => code(error) === 'ssh_policy_invalid',
+  );
+
+  const wrongBinding = validPolicy() as unknown as {
+    evidence: { binding: { sshEndpointHost: string } };
+  };
+  wrongBinding.evidence.binding.sshEndpointHost = 'other-gw.example.test';
+  assert.throws(
+    () => buildSshDirectNativeRequest(wrongBinding as SshDirectPolicy, CREDENTIAL_HANDLE),
+    (error) => code(error) === 'ssh_policy_invalid',
+  );
+});
+
+test('rejects decoded loopback, link-local and mapped IPv6 SSH hosts', () => {
+  const denied = [
+    '::',
+    '::1',
+    'fe80::1',
+    'ff02::1',
+    '::ffff:127.0.0.1',
+    '0:0:0:0:0:ffff:7f00:1',
+    '::ffff:169.254.169.254',
+    '0:0:0:0:0:ffff:a9fe:a9fe',
+    '::ffff:255.255.255.255',
+    '::127.0.0.1',
+    '::169.254.169.254',
+  ];
+  for (const host of denied) {
+    const policy = validPolicy() as unknown as {
+      descriptor: { host: string };
+    };
+    policy.descriptor.host = host;
+    assert.throws(
+      () => buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE),
+      (error) => code(error) === 'ssh_policy_invalid',
+      host,
+    );
+  }
+  for (const host of ['2001:4860:4860::8888', '::ffff:8.8.8.8', '8.8.8.8']) {
+    const policy = validPolicy() as unknown as {
+      descriptor: { host: string };
+      evidence: { binding: { sshEndpointHost: string } };
+    };
+    policy.descriptor.host = host;
+    policy.evidence.binding.sshEndpointHost = host;
+    assert.equal(
+      buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE).endpoint.host,
+      host,
+    );
+  }
 });
 
 test('controller connects once, normalizes the local URL and closes idempotently', async () => {

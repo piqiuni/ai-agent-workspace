@@ -5,7 +5,7 @@ import {
   type RelayJoinAuthorizer,
   type StaticJoinGrant,
 } from "./authorizer.js";
-import { createSelfHostJoinAuthorizer } from "./hashedJoinAuthorizer.js";
+import { createSelfHostRuntimeAuthorizer } from "./selfHostAuthorizer.js";
 import type { RelayPeerRole } from "./protocol.js";
 import { RelayServer, type RelayTlsOptions } from "./server.js";
 import {
@@ -97,16 +97,16 @@ function readTlsOptions(config: SelfHostConfig): RelayTlsOptions | undefined {
 
 async function startSelfHost(configFile: string): Promise<void> {
   const config = loadSelfHostConfig(configFile);
-  const authorizer = createSelfHostJoinAuthorizer(config);
+  const runtimeAuthorizer = createSelfHostRuntimeAuthorizer(config);
   const tls = readTlsOptions(config);
   const server = new RelayServer({
     host: config.listen.host,
     port: config.listen.port,
     ...(tls ? { tls } : {}),
     allowInsecureLoopback: config.listen.allowInsecureLoopback,
-    authorizer: (request) => authorizer.authorize(request),
+    authorizer: runtimeAuthorizer.authorize,
     limits: config.limits,
-    ready: () => authorizer.hasActiveGrant(),
+    ready: () => runtimeAuthorizer.ready(),
   });
   const info = await server.start();
   const summary = summarizeSelfHostConfig(config);
@@ -116,6 +116,7 @@ async function startSelfHost(configFile: string): Promise<void> {
     url: info.url,
     secure: info.secure,
     routes: summary.routes,
+    authorization: summary.authorization,
     push: summary.push,
     limits: summary.limits,
   });
