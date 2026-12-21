@@ -39,6 +39,7 @@ export default function DirectAssistantScreen() {
   const { palette, copy } = useAppShell();
   const { state, controller } = useFixtureAssistant();
   const [draft, setDraft] = useState('');
+  const [operationUnavailable, setOperationUnavailable] = useState(false);
   const models = useMemo(
     () =>
       state.catalog.models.filter(
@@ -54,10 +55,15 @@ export default function DirectAssistantScreen() {
 
   const submit = async () => {
     if (!controller || !canSend) return;
-    const sent = await controller.send({
-      operationId: createMobileOperationId(),
-      content: draft,
-    });
+    setOperationUnavailable(false);
+    let operationId: string;
+    try {
+      operationId = createMobileOperationId();
+    } catch {
+      setOperationUnavailable(true);
+      return;
+    }
+    const sent = await controller.send({ operationId, content: draft });
     if (sent) setDraft('');
   };
 
@@ -174,6 +180,14 @@ export default function DirectAssistantScreen() {
                 kind="loading"
                 title={copy.models.resume}
                 body={copy.models.offline}
+              />
+            ) : null}
+
+            {operationUnavailable ? (
+              <InlineNotice
+                text={copy.models.operationUnavailable}
+                tone="warning"
+                style={styles.notice}
               />
             ) : null}
 

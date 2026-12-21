@@ -3,6 +3,9 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppShellProvider, useAppShell } from '../src/state/AppShellContext';
 import { GatewayConnectionProvider } from '../src/features/connect/ConnectionProvider';
+import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
+
+installExpoCryptoRuntime();
 
 export default function RootLayout() {
   return (

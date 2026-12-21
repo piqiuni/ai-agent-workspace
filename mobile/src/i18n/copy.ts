@@ -193,6 +193,8 @@ const english = {
     failed: 'This model attempt ended without a response.',
     outcomeUnknown: 'Outcome unknown. It will not be retried automatically.',
     invalid: 'This request could not be sent safely.',
+    operationUnavailable:
+      'Secure operation identifiers are unavailable on this device. No request was sent.',
     privacy: 'Only public model names and capabilities sync to this phone.',
   },
 } as const;
@@ -396,6 +398,7 @@ const chinese: AppCopy = {
     failed: '本次模型尝试未返回有效结果。',
     outcomeUnknown: '结果未知，不会自动重试。',
     invalid: '此请求未能安全发送。',
+    operationUnavailable: '此设备无法安全生成操作标识，未发送任何请求。',
     privacy: '手机只同步公开的模型名称与能力。',
   },
 };
