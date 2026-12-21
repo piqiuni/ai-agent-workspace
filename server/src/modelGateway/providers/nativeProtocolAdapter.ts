@@ -10,9 +10,10 @@ import {
   type OpenAICompatibleAdapterErrorCode,
   type OpenAICompatibleAdapterOptions,
   type OpenAICompatibleEndpointLease,
-  type OpenAICompatibleFetch,
   type OpenAICompatibleLimits,
+  type OpenAICompatibleTransport,
 } from "./openaiCompatibleTypes.js";
+import { fetchPinnedEndpoint } from "./openaiCompatibleTransport.js";
 import {
   normalizeAdapterLimits,
   normalizeChatRequest,
@@ -121,7 +122,7 @@ async function cancelResponse(response: Response): Promise<void> {
 
 export class NativeProtocolModelAdapter {
   private readonly resolver: OpenAICompatibleAdapterOptions["resolver"];
-  private readonly fetcher: OpenAICompatibleFetch;
+  private readonly transport: OpenAICompatibleTransport | null;
   private readonly now: () => number;
   private readonly limits: OpenAICompatibleLimits;
 
@@ -130,7 +131,7 @@ export class NativeProtocolModelAdapter {
       throw new Error("Model endpoint resolver is required");
     }
     this.resolver = options.resolver;
-    this.fetcher = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.transport = options.transport ?? null;
     this.now = options.now ?? (() => Date.now());
     this.limits = normalizeAdapterLimits(options.limits);
   }
@@ -183,12 +184,16 @@ export class NativeProtocolModelAdapter {
       let response: Response;
       try {
         response = await awaitAbortable(
-          this.fetcher(codec.modelsUrl(canonical).toString(), {
-            method: "GET",
-            headers: codec.buildHeaders(lease, "models"),
-            redirect: "manual",
-            signal: controller.signal,
-          }),
+          this.fetchForLease(
+            lease,
+            codec.modelsUrl(canonical).toString(),
+            {
+              method: "GET",
+              headers: codec.buildHeaders(lease, "models"),
+              redirect: "manual",
+              signal: controller.signal,
+            },
+          ),
           controller.signal,
         );
       } catch (error) {
@@ -337,8 +342,8 @@ export class NativeProtocolModelAdapter {
           lease.timeouts.connectTimeoutMs,
         ),
       );
-      response = await awaitAbortable(
-        this.fetcher(url.toString(), {
+      const fetchedResponse = await awaitAbortable(
+        this.fetchForLease(lease, url.toString(), {
           method: "POST",
           headers,
           body,
@@ -347,24 +352,25 @@ export class NativeProtocolModelAdapter {
         }),
         controller.signal,
       );
+      response = fetchedResponse;
       connectTimer = clear(connectTimer);
-      if (response.status >= 300 && response.status < 400) {
-        await cancelResponse(response);
-        throw statusError(response.status);
+      if (fetchedResponse.status >= 300 && fetchedResponse.status < 400) {
+        await cancelResponse(fetchedResponse);
+        throw statusError(fetchedResponse.status);
       }
-      if (response.status !== 200) {
-        await cancelResponse(response);
-        throw statusError(response.status);
+      if (fetchedResponse.status !== 200) {
+        await cancelResponse(fetchedResponse);
+        throw statusError(fetchedResponse.status);
       }
-      const contentType = (response.headers.get("content-type") ?? "")
+      const contentType = (fetchedResponse.headers.get("content-type") ?? "")
         .split(";")[0]!
         .trim()
         .toLowerCase();
-      if (contentType !== "text/event-stream" || !response.body) {
-        await cancelResponse(response);
+      if (contentType !== "text/event-stream" || !fetchedResponse.body) {
+        await cancelResponse(fetchedResponse);
         throw new OpenAICompatibleAdapterError("upstream_protocol_error", "connect");
       }
-      reader = response.body.getReader();
+      reader = fetchedResponse.body.getReader();
       currentPhase = "first_event";
       firstEventTimer = unrefTimeout(
         setTimeout(
@@ -471,5 +477,16 @@ export class NativeProtocolModelAdapter {
       }
       lease?.release();
     }
+  }
+
+  private fetchForLease(
+    lease: OpenAICompatibleEndpointLease,
+    url: string,
+    init: RequestInit,
+  ): Promise<Response> {
+    const request = { url, init, lease };
+    return this.transport
+      ? this.transport(request)
+      : fetchPinnedEndpoint(request);
   }
 }

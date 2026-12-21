@@ -36,7 +36,6 @@ export function createDirectModelChatService(
   });
   const nativeAdapter = new NativeProtocolModelAdapter({
     resolver,
-    fetch: options.fetch,
     now: options.now,
   });
   return new ModelChatService({
