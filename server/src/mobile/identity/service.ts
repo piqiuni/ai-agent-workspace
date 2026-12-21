@@ -47,6 +47,7 @@ import {
   gatewayHttpPortFrom,
   grantSummary,
   mobileRouteFailure,
+  pendingPairingRequestViews,
   requestView,
   validNonce,
   validObjectId,
@@ -416,12 +417,7 @@ export class MobileIdentityService {
     const now = this.clock.now();
     this.repository.expirePairingState(now, userId);
     const requests = this.repository.listPendingPairingRequests(userId, now, limit);
-    const views: MobilePairingRequestView[] = [];
-    for (const request of requests) {
-      const intent = this.repository.findIntentById(request.intentId);
-      if (intent) views.push(requestView(request, intent));
-    }
-    return identityOk(views);
+    return pendingPairingRequestViews(this.repository, requests, this.gatewayHttpPort);
   }
 
   approvePairingRequest(
@@ -464,6 +460,8 @@ export class MobileIdentityService {
             404,
           );
         }
+        const routeValidation = normalizeMobileRoutesResult(intent.routes, this.gatewayHttpPort);
+        if (!routeValidation.ok) return mobileRouteFailure(routeValidation.code);
         if (now >= intent.expiresAt) {
           this.repository.decidePairingRequest(
             request.id,
@@ -614,7 +612,7 @@ export class MobileIdentityService {
           404,
         );
       }
-      const intent = this.repository.findIntentById(request.intentId);
+      const intent = this.repository.findIntentDecisionById(request.intentId);
       if (!intent || intent.userId !== input.actorUserId) {
         return failure<{ requestId: string; status: "denied"; decidedAt: number }>(
           "pairing_request_not_found",

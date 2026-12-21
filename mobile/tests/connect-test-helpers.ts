@@ -153,6 +153,7 @@ export async function approvedRecord(
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now,
   });
   const session = await coordinator.start(validBootstrapJson(now()));

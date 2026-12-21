@@ -22,6 +22,7 @@ import type {
   MobileAuditSummary,
   MobileDeviceRecord,
   MobileGrant,
+  MobilePairingIntentDecisionRecord,
   MobilePairingIntentRecord,
   MobilePairingRequestRecord,
   MobilePairingIntentStatus,
@@ -193,6 +194,22 @@ export class SqliteMobileIdentityRepository implements MobileIdentityRepository 
       "SELECT * FROM mobile_pairing_intents WHERE id = ?",
     ).get(intentId);
     return row ? this.intentRow(row) : null;
+  }
+
+  findIntentDecisionById(intentId: string): MobilePairingIntentDecisionRecord | null {
+    const raw = this.database.prepare(
+      `SELECT id, user_id, gateway_id, expires_at, status
+       FROM mobile_pairing_intents WHERE id = ?`,
+    ).get(intentId);
+    if (!raw) return null;
+    const row = asRecord(raw);
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      gatewayId: String(row.gateway_id),
+      expiresAt: Number(row.expires_at),
+      status: String(row.status) as MobilePairingIntentDecisionRecord["status"],
+    };
   }
 
   findIntentByCodeHash(codeHash: string): MobilePairingIntentRecord | null {

@@ -154,6 +154,11 @@ export interface MobilePairingIntentRecord {
   burnedAt: number | null;
 }
 
+export type MobilePairingIntentDecisionRecord = Pick<
+  MobilePairingIntentRecord,
+  "id" | "userId" | "gatewayId" | "expiresAt" | "status"
+>;
+
 export interface MobilePairingRequestRecord {
   id: string;
   intentId: string;

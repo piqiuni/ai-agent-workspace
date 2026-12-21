@@ -225,9 +225,12 @@ has not yet shipped.
 
 Pairing-intent creation and redeem validation use the Gateway's trusted
 effective HTTP/UI port rather than a request field. Mobile code that parses a
-bootstrap must pass the same configured deployment port into the parser and
-`PairingCoordinator`; `8060` is only the default deployment value, not an
-override for a custom-port Gateway.
+bootstrap must pass the same deployment port explicitly. The mobile build
+reads it only from `Constants.expoConfig.extra.gatewayHttpPort`, populated by
+`SOVREL_MOBILE_GATEWAY_HTTP_PORT` in `app.config.js`; there is no local `8060`
+fallback. When that trusted value is absent, the app records “server
+authoritative” (`gatewayHttpPort: undefined`) and still rejects literal `8060`
+locally, while the Gateway enforces the effective custom port.
 
 ## Remaining release gates
 

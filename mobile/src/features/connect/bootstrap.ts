@@ -44,7 +44,37 @@ export type PairingBootstrapParseResult =
   | { readonly ok: false; readonly error: PairingBootstrapErrorCode };
 
 export interface PairingBootstrapParseOptions {
-  readonly gatewayHttpPort?: number;
+  readonly gatewayHttpPort: number | undefined;
+}
+
+type PairingPortValidationStrategy = {
+  readonly localValidation: boolean;
+  rejectsMobileProtocolPort(port: number): boolean;
+};
+
+/**
+ * An explicit undefined port delegates custom-port conflicts to the Gateway.
+ * Omitting the property is a configuration bug and fails fast.
+ */
+export function createPairingPortValidationStrategy(
+  config: PairingBootstrapParseOptions,
+): PairingPortValidationStrategy {
+  if (!config || !Object.prototype.hasOwnProperty.call(config, 'gatewayHttpPort')) {
+    throw new TypeError('gatewayHttpPort must be explicitly configured or undefined');
+  }
+  const gatewayHttpPort = config.gatewayHttpPort;
+  if (
+    gatewayHttpPort !== undefined &&
+    (!isPositiveInteger(gatewayHttpPort) || gatewayHttpPort > 65_535)
+  ) {
+    throw new RangeError('gatewayHttpPort must be an integer in 1-65535');
+  }
+  return Object.freeze({
+    localValidation: gatewayHttpPort !== undefined,
+    rejectsMobileProtocolPort(port: number) {
+      return port === 8060 || (gatewayHttpPort !== undefined && port === gatewayHttpPort);
+    },
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,7 +197,10 @@ type RouteParseResult =
       readonly error: 'invalid_bootstrap' | 'legacy_ssh_route_upgrade_required' | 'mobile_protocol_port_conflict';
     };
 
-function parseRoute(value: unknown, gatewayHttpPort: number): RouteParseResult {
+function parseRoute(
+  value: unknown,
+  portValidation: PairingPortValidationStrategy,
+): RouteParseResult {
   if (!isRecord(value) || typeof value.kind !== 'string') {
     return { ok: false, error: 'invalid_bootstrap' };
   }
@@ -217,7 +250,7 @@ function parseRoute(value: unknown, gatewayHttpPort: number): RouteParseResult {
     ) {
       return { ok: false, error: 'invalid_bootstrap' };
     }
-    if (value.mobileProtocolPort === 8060 || value.mobileProtocolPort === gatewayHttpPort) {
+    if (portValidation.rejectsMobileProtocolPort(value.mobileProtocolPort)) {
       return { ok: false, error: 'mobile_protocol_port_conflict' };
     }
     if (
@@ -262,13 +295,16 @@ type RouteNormalizeResult =
   | { readonly ok: true; readonly routes: MobileRouteDescriptor[] }
   | Extract<RouteParseResult, { readonly ok: false }>;
 
-function normalizeRoutes(value: unknown, gatewayHttpPort: number): RouteNormalizeResult {
+function normalizeRoutes(
+  value: unknown,
+  portValidation: PairingPortValidationStrategy,
+): RouteNormalizeResult {
   if (!Array.isArray(value) || value.length > MAX_PAIRING_ROUTES) {
     return { ok: false, error: 'invalid_bootstrap' };
   }
   const byKey = new Map<string, MobileRouteDescriptor>();
   for (const raw of value) {
-    const parsed = parseRoute(raw, gatewayHttpPort);
+    const parsed = parseRoute(raw, portValidation);
     if (!parsed.ok) return parsed;
     const route = parsed.value;
     const key = route.kind === 'relay'
@@ -320,9 +356,10 @@ function parseGatewayIdentity(value: unknown): GatewayIdentity | null {
 
 export function parsePairingBootstrapValue(
   input: unknown,
-  now = Date.now(),
-  options: PairingBootstrapParseOptions = {},
+  now: number,
+  options: PairingBootstrapParseOptions,
 ): PairingBootstrapParseResult {
+  const portValidation = createPairingPortValidationStrategy(options);
   if (!isRecord(input)) return { ok: false, error: 'invalid_bootstrap' };
   if (input.v !== 'mobile-pairing-v1') {
     return { ok: false, error: 'unsupported_version' };
@@ -344,12 +381,8 @@ export function parsePairingBootstrapValue(
   if (input.expiresAt > now + PAIRING_BOOTSTRAP_MAX_FUTURE_MS) {
     return { ok: false, error: 'bootstrap_ttl_invalid' };
   }
-  const gatewayHttpPort = options.gatewayHttpPort ?? 8060;
-  if (!isPositiveInteger(gatewayHttpPort) || gatewayHttpPort > 65_535) {
-    return { ok: false, error: 'invalid_bootstrap' };
-  }
   const gateway = parseGatewayIdentity(input.gateway);
-  const routeResult = normalizeRoutes(input.routes, gatewayHttpPort);
+  const routeResult = normalizeRoutes(input.routes, portValidation);
   if (!routeResult.ok) return { ok: false, error: routeResult.error };
   if (!gateway) return { ok: false, error: 'invalid_bootstrap' };
   return {
@@ -367,8 +400,8 @@ export function parsePairingBootstrapValue(
 
 export function parsePairingPayload(
   rawPayload: string,
-  now = Date.now(),
-  options: PairingBootstrapParseOptions = {},
+  now: number,
+  options: PairingBootstrapParseOptions,
 ): PairingBootstrapParseResult {
   const parsed = parseStrictPairingJson(rawPayload);
   if (!parsed.ok) {

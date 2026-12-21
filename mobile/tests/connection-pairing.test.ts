@@ -33,6 +33,7 @@ test('pairing start verifies Windows identity before native enrollment', async (
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));
@@ -80,6 +81,7 @@ test('wrong gateway fingerprint blocks before identity enrollment', async () => 
     security,
     store: new InMemoryConnectionMetadataStore(),
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   await assertFlowError(
@@ -98,6 +100,7 @@ test('approved pairing stores safe metadata without pairing code or JOIN secret'
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));
@@ -133,6 +136,7 @@ test('approval cannot broaden constraints or remove the sole Relay route', async
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));
@@ -169,6 +173,7 @@ test('denied and expired approval states never create a connection record', asyn
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));

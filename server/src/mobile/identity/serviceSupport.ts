@@ -9,6 +9,7 @@ import {
   type MobileResourceAuthorizer,
 } from "./repository.js";
 import {
+  identityOk,
   identityError,
   type GatewayPublicBundle,
   type MobileAuditSummary,
@@ -28,6 +29,7 @@ import {
 } from "./capabilities.js";
 import {
   MobileRouteCompatibilityError,
+  normalizeMobileRoutesResult,
   type MobileRouteValidationErrorCode,
 } from "./validation.js";
 
@@ -250,6 +252,28 @@ export function requestView(
     expiresAt: intent.expiresAt,
     grantsContract: "mobile-grants-v1",
   };
+}
+
+export function pendingPairingRequestViews(
+  repository: Pick<MobileIdentityRepository, "findIntentById">,
+  requests: readonly MobilePairingRequestRecord[],
+  gatewayHttpPort: number,
+): MobileIdentityResult<MobilePairingRequestView[]> {
+  const views: MobilePairingRequestView[] = [];
+  try {
+    for (const request of requests) {
+      const intent = repository.findIntentById(request.intentId);
+      if (!intent) continue;
+      const routeValidation = normalizeMobileRoutesResult(intent.routes, gatewayHttpPort);
+      if (!routeValidation.ok) return mobileRouteFailure(routeValidation.code);
+      views.push(requestView(request, intent));
+    }
+    return identityOk(views);
+  } catch (error) {
+    const failure = conflictResult<MobilePairingRequestView[]>(error);
+    if (failure) return failure;
+    throw error;
+  }
 }
 
 export function deviceView(

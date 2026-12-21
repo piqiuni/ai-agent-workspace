@@ -148,14 +148,14 @@ export class PairingCoordinator {
   readonly #store: ConnectionMetadataStore;
   readonly #now: () => number;
   readonly #platform: MobilePlatform;
-  readonly #gatewayHttpPort: number;
+  readonly #gatewayHttpPort: number | undefined;
   readonly #requestedGrants?: readonly MobileGrant[];
 
   constructor(input: {
     readonly security: NativeSecurityAdapter;
     readonly store: ConnectionMetadataStore;
     readonly platform: MobilePlatform;
-    readonly gatewayHttpPort?: number;
+    readonly gatewayHttpPort: number | undefined;
     readonly now?: () => number;
     readonly requestedGrants?: readonly MobileGrant[];
   }) {
@@ -163,11 +163,12 @@ export class PairingCoordinator {
     this.#store = input.store;
     this.#platform = input.platform;
     this.#now = input.now ?? Date.now;
-    const gatewayHttpPort = input.gatewayHttpPort ?? 8060;
+    const gatewayHttpPort = input.gatewayHttpPort;
     if (
-      !Number.isSafeInteger(gatewayHttpPort) ||
-      gatewayHttpPort < 1 ||
-      gatewayHttpPort > 65_535
+      gatewayHttpPort !== undefined &&
+      (!Number.isSafeInteger(gatewayHttpPort) ||
+        gatewayHttpPort < 1 ||
+        gatewayHttpPort > 65_535)
     ) {
       throw new PairingFlowError('pairing_request_rejected');
     }

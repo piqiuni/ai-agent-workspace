@@ -251,6 +251,101 @@ test("pairing routes use the trusted Gateway HTTP port and surface compatibility
   );
 });
 
+test("list reports legacy routes and deny safely cleans legacy or corrupt pending records", () => {
+  for (const storedRoutes of [
+    JSON.stringify([{
+      kind: "ssh",
+      host: "studio.example",
+      port: 22222,
+      username: "sovrel-mobile",
+      hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+    }]),
+    "{not-json",
+  ]) {
+    const fixture = databaseFixture();
+    const pending = createPending(fixture);
+    fixture.database
+      .prepare("UPDATE mobile_pairing_intents SET routes_json = ? WHERE id = ?")
+      .run(storedRoutes, pending.intent.intentId);
+
+    if (storedRoutes !== "{not-json") {
+      const listed = fixture.service.listPendingPairingRequests(fixture.owner);
+      assert.equal(listed.ok, false);
+      assert.equal(
+        listed.ok ? "" : listed.error.code,
+        "legacy_ssh_route_upgrade_required",
+      );
+    }
+
+    const denied = fixture.service.denyPairingRequest({
+      requestId: pending.request.id,
+      actorUserId: fixture.owner,
+      operationId: "op-cleanup-denied-route",
+    });
+    assert.equal(denied.ok, true);
+    assert.equal(
+      (fixture.database.prepare(
+        "SELECT status FROM mobile_pairing_requests WHERE id = ?",
+      ).get(pending.request.id) as { status: string }).status,
+      "denied",
+    );
+  }
+});
+
+test("list and approve revalidate stored routes against the current trusted HTTP port", () => {
+  const fixture = databaseFixture();
+  const pending = createPending(fixture);
+  fixture.database
+    .prepare("UPDATE mobile_pairing_intents SET routes_json = ? WHERE id = ?")
+    .run(
+      JSON.stringify([{
+        kind: "ssh",
+        host: "studio.example",
+        port: 22222,
+        username: "sovrel-mobile",
+        hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
+        mobileProtocolPort: 19_000,
+      }]),
+      pending.intent.intentId,
+    );
+  const currentService = new MobileIdentityService({
+    repository: fixture.repository,
+    clock: fixture.clock,
+    ids: fixture.ids,
+    resourceAuthorizer: {
+      isOwnedByUser: (userId, resource) =>
+        fixture.owns.has(`${userId}:${resource.kind}:${resource.id}`),
+    },
+    featureEnabled: () => true,
+    gatewayHttpPort: 19_000,
+  });
+
+  const listed = currentService.listPendingPairingRequests(fixture.owner);
+  assert.equal(listed.ok, false);
+  assert.equal(
+    listed.ok ? "" : listed.error.code,
+    "mobile_protocol_port_conflict",
+  );
+  const approved = currentService.approvePairingRequest({
+    requestId: pending.request.id,
+    actorUserId: fixture.owner,
+    approvedGrants: defaultGrants(),
+    operationId: "op-approve-conflicting-route",
+  });
+  assert.equal(approved.ok, false);
+  assert.equal(
+    approved.ok ? "" : approved.error.code,
+    "mobile_protocol_port_conflict",
+  );
+  assert.equal(countRows(fixture.database, "mobile_devices"), 0);
+  assert.equal(
+    (fixture.database.prepare(
+      "SELECT status FROM mobile_pairing_requests WHERE id = ?",
+    ).get(pending.request.id) as { status: string }).status,
+    "pending_owner_confirmation",
+  );
+});
+
 function createPending(
   fixture: ReturnType<typeof databaseFixture>,
   requestedGrants: MobileGrant[] = defaultGrants(),

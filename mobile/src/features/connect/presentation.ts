@@ -88,6 +88,10 @@ export function pairingErrorCopyKey(code: PairingFlowErrorCode): ConnectCopyKey 
   switch (code) {
     case 'duplicate_key':
       return 'errorDuplicateKey';
+    case 'legacy_ssh_route_upgrade_required':
+      return 'errorLegacyRouteUpgrade';
+    case 'mobile_protocol_port_conflict':
+      return 'errorMobilePortConflict';
     case 'bootstrap_expired':
     case 'pairing_expired':
     case 'pairing_denied':
