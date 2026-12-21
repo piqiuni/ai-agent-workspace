@@ -5,6 +5,7 @@ import {
   type RemoteRunnerFn,
 } from "./hostFiles.js";
 import type { HostConfig } from "./db.js";
+import type { WorkspaceVerificationContext } from "./contracts.js";
 
 /**
  * Metadata-only directory preview for a Workspace that is not writable yet.
@@ -50,6 +51,7 @@ export interface WorkspaceReadOnlyPreview {
     state: WorkspacePreviewVerificationState;
     errorCode: string | null;
     error: string | null;
+    context: WorkspaceVerificationContext;
   };
   summary: WorkspacePreviewSummary;
   entries: WorkspacePreviewEntry[];
@@ -146,6 +148,7 @@ export async function buildWorkspaceReadOnlyPreview(
       errorCode: string | null;
       error: string | null;
     } | null;
+    verificationContext?: WorkspaceVerificationContext;
   },
   config: HostConfig,
   options: {
@@ -234,6 +237,15 @@ export async function buildWorkspaceReadOnlyPreview(
       state: verificationState(input.mapping?.state),
       errorCode: input.mapping?.errorCode ?? null,
       error: input.mapping?.error ?? null,
+      context:
+        input.verificationContext ??
+        {
+          state: verificationState(input.mapping?.state),
+          reasonCode: input.mapping?.errorCode ?? "path_unverified",
+          verifiedHostId: null,
+          verifiedHostName: null,
+          conflictingWorkspaceId: null,
+        },
     },
     summary: summaryOf(entries, listing.truncated),
     entries,

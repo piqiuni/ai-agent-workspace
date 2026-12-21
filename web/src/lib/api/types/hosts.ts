@@ -1,4 +1,8 @@
-import type { ProviderId } from '../../../../../server/src/contracts.js';
+import type {
+  HostCaseSensitivity,
+  HostPlatform,
+  ProviderId,
+} from '../../../../../server/src/contracts.js';
 
 export type HostKind = 'local' | 'ssh' | 'ws' | 'agent';
 
@@ -40,6 +44,9 @@ export interface Host extends HostInput {
   /** Monotonic Hosts.updated_at: changes whenever the stored config changes. */
   configRevision?: number;
   status: HostStatus;
+  platform?: HostPlatform;
+  caseSensitivity?: HostCaseSensitivity;
+  homePath?: string | null;
   /** Whether the underlying host/SSH OS transport is reachable (independent of Codex CLI). */
   hostReachable?: boolean;
   /** Readiness of the primary Agent CLI on this host. */

@@ -34,7 +34,15 @@ import {
 } from '../../lib/delegationCompose';
 import { loadInputReuseState } from '../../lib/inputReuse/store';
 import { FieldError, IconButton, Spinner } from '../../components/ui';
-import { useT, type Translator } from '../../i18n/store';
+import { tNow, useT, type Translator } from '../../i18n/store';
+import {
+  isWorkspaceScopeError,
+  localizedWorkspaceError,
+} from '../../lib/workspaceVerification';
+import {
+  mergeWorkspaceState,
+  subscribeWorkspaceState,
+} from '../../lib/workspaceState';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -151,7 +159,15 @@ export function DelegationPresetEditor({
         }));
       })
       .catch((cause) => {
-        if (active) setError(messageOf(cause, t('shell.orchestrate.personalPresets.loadError')));
+        if (active) {
+          setError(
+            localizedWorkspaceError(
+              cause,
+              t,
+              'shell.orchestrate.personalPresets.loadError',
+            ),
+          );
+        }
       });
     void api.agents()
       .then(({ agents: result }) => {
@@ -165,6 +181,14 @@ export function DelegationPresetEditor({
       active = false;
     };
   }, [hosts, t]);
+
+  useEffect(
+    () =>
+      subscribeWorkspaceState((detail) =>
+        setWorkspaces((current) => mergeWorkspaceState(current, detail)),
+      ),
+    [],
+  );
 
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
   const workspaceById = useMemo(
@@ -669,6 +693,7 @@ export function DelegationPresetEditor({
 }
 
 function messageOf(cause: unknown, fallback: string): string {
+  if (isWorkspaceScopeError(cause)) return localizedWorkspaceError(cause, tNow);
   if (cause instanceof ApiError && cause.message) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;

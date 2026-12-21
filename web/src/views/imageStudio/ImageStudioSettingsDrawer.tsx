@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, Trash2, X } from 'lucide-react';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
@@ -39,6 +39,7 @@ export function ImageStudioSettingsDrawer({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open || !settings) return;
@@ -51,6 +52,19 @@ export function ImageStudioSettingsDrawer({
     setNotice('');
     setError('');
   }, [open, settings]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    closeButtonRef.current?.focus();
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   if (!open || !settings) return null;
 
@@ -115,6 +129,7 @@ export function ImageStudioSettingsDrawer({
         <header className="image-studio-drawer-head">
           <h3>{t('imageStudio.settings.title')}</h3>
           <button
+            ref={closeButtonRef}
             type="button"
             className="icon-button"
             aria-label={t('imageStudio.settings.close')}

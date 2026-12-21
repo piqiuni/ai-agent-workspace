@@ -1,6 +1,34 @@
 # Windows 安装隔离验收
 
-状态：0.1.30 MSI 已在当前机完成注册式覆盖安装、真实桌面首启、性能、UI 与优雅退出验收；签名包、干净 VM、NSIS 运行态和卸载仍未验收。
+状态：0.1.30 MSI 历史注册式验收保留；2026-12-21 Issue #429 已完成 NSIS 双语配置、hooks 本地化与本地构建，真实简体中文/英文安装、覆盖升级和卸载 GUI 验收仍待受控环境执行。
+
+## 2026-12-21 Issue #429 NSIS 双语界面一致性
+
+- `src-tauri/tauri.conf.json` 显式配置 `languages: ["English", "SimpChinese"]` 与
+  `displayLanguageSelector: false`。NSIS 按 Windows 默认 UI 语言在已编译语言中选择，
+  无法匹配时回退到首项完整语言 English；简体中文与英文均为完整语言表。
+- 自定义模板仅在启用语言选择器时调用 `MUI_LANGDLL_DISPLAY`、
+  `MUI_LANGDLL_SAVELANGUAGE` 与 `MUI_UNGETLANGUAGE`。当前系统语言模式下安装器与
+  卸载器均不弹出选择器，也不会读取旧注册表语言值。Hook 在 `MUI_LANGUAGE` 与
+  Tauri 语言文件之后加载，确保 `LangString` 能使用 `${LANG_*}`。
+- `src-tauri/installer/sovrel-nsis-hooks.nsh` 的 10 条 `DetailPrint` 全部提供
+  English/SimpChinese 两份文案；`taskkill` 由 `nsExec::ExecToLog` 改为
+  `nsExec::Exec`，避免系统本地化的命令输出混入 Details。
+- 自动化验证：`node --test scripts/installer-language.test.mjs` 3/3、
+  `node --import tsx --test web/test/onboarding-and-title.test.ts` 6/6；
+  `npm test` 377 个测试文件、1950 项全部通过，`npm run typecheck`、
+  `npm run check:lines`（1233 文件）、`npm run check:i18n`（0 条未迁移）、
+  `npm run build` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`
+  （112 passed / 1 ignored）均通过。
+- NSIS 构建：`npx tauri build --bundles nsis` 成功；Tauri 生成的
+  `English.nsh` 与 `SimpChinese.nsh` 各有 27 条 Tauri LangString 且键集合完全一致；
+  未签名产物 `src-tauri/target/release/bundle/nsis/Sovrel_0.1.73_x64-setup.exe`
+  为 36,794,360 B，SHA-256
+  `9a90babbdd71c4e5dd8c5da19d693640b3a39928422b144f81f18bf0490ea70d`。
+- 未做：在受控简体中文与英文 Windows UI 会话中分别执行真实 GUI 全新安装、
+  同版本/升级覆盖安装和卸载，并保存脱敏截图或日志。本机虽为 `zh-CN`，但本地构建
+  不运行提权安装器，以免改动现有系统安装态；该现场验收列入 `docs/progress.md`
+  的外部验收清单。
 
 ## 目的
 

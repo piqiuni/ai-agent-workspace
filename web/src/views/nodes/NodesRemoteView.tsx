@@ -1,24 +1,48 @@
+import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileDown, Plus, Server } from 'lucide-react';
 import {
   api,
-  ApiError,
   type Host,
   type HostProviderAuthGroup,
+  type HostProviderAuthMatrix,
   type HostTelemetry,
   type ProbeResult,
   type ProfileV1,
+  type ProviderId,
   type ServiceInfo,
   type User,
 } from '../../lib/api';
 import {
-  batchItems,
   environmentDetailedCounts,
   environmentSummaryLabel,
+  probeSummary,
   telemetryTargets,
+  telemetryStatusLabel,
 } from '../../lib/environmentsSummary';
-import { formatProviderRefreshFeedback, localizeHostError } from '../../lib/hostErrorLocale';
-import { providerAuthTargets } from '../../lib/providerAuth';
+import { localizeHostError } from '../../lib/hostErrorLocale';
+import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
+import {
+  CLI_PROBE_TIMEOUT_MS,
+  HOST_PROBE_TIMEOUT_MS,
+  HOST_TELEMETRY_TIMEOUT_MS,
+  disabledJob,
+  failJob,
+  finishJob,
+  idleJob,
+  isHostActionable,
+  jobPhaseForFailure,
+  mergeHostProviderAuthMatrix,
+  mergeProviderProbe,
+  messageOf,
+  probeResultJobPhase,
+  providerAuthRowFromProbe,
+  providerProbeJobPhase,
+  skipJob,
+  startJob,
+  telemetryStatusJobPhase,
+  type HostJobState,
+} from '../../lib/hostStatusJobs';
 import {
   telemetryGraceMs,
   telemetryPollingIntervalMs,
@@ -50,16 +74,14 @@ export interface NodesRemoteViewProps {
   initialTelemetry?: Record<string, HostTelemetry | null>;
 }
 
-function messageOf(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError && cause.message) return cause.message;
-  if (cause instanceof Error && cause.message) return cause.message;
-  return fallback;
+function isLoading(job?: HostJobState): boolean {
+  return job?.phase === 'loading';
 }
 
 /**
  * Full-canvas Nodes & Remote dashboard (Activity Bar domain ③).
- * Combines multi-host CPU/GPU/Memory/Disk telemetry cards, Host management,
- * mobile/PWA device pairing & grants, and exposed web services.
+ * Telemetry, connectivity probes, CLI probes, and Host actions keep independent
+ * per-Host state so one slow remote machine never serializes the whole page.
  */
 export function NodesRemoteView({
   user,
@@ -79,17 +101,28 @@ export function NodesRemoteView({
   const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>(
     () => initialTelemetry ?? {},
   );
-  const [sampling, setSampling] = useState(false);
+  const [telemetryJobs, setTelemetryJobs] = useState<Record<string, HostJobState>>({});
   const [probes, setProbes] = useState<Record<string, ProbeResult | null>>({});
-  const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
+  const [probeJobs, setProbeJobs] = useState<Record<string, HostJobState>>({});
   const [cliGroupsByHost, setCliGroupsByHost] = useState<Record<string, HostProviderAuthGroup>>({});
-  const [cliBusyHostId, setCliBusyHostId] = useState<string | null>(null);
-  const [cliFeedback, setCliFeedback] = useState('');
-  const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
-  const [hostError, setHostError] = useState('');
+  const [cliProviderJobs, setCliProviderJobs] = useState<
+    Record<string, Partial<Record<ProviderId, HostJobState>>>
+  >({});
+  const [cliMatrixJob, setCliMatrixJob] = useState<HostJobState>(() => idleJob());
+  const [toggleBusyByHost, setToggleBusyByHost] = useState<Record<string, boolean>>({});
+  const [toggleErrorByHost, setToggleErrorByHost] = useState<Record<string, string>>({});
   const [profiles, setProfiles] = useState<ProfileV1[]>([]);
   const { prefs: telemetryPrefs, setIntervalSec, togglePaused, toggleMetric } = useTelemetryPrefs();
   const autoRefreshedSshRef = useRef(new Set<string>());
+  const cliGroupsRef = useRef(cliGroupsByHost);
+  cliGroupsRef.current = cliGroupsByHost;
+  const telemetryControllersRef = useRef(new Map<string, AbortController>());
+  const telemetryTimersRef = useRef(new Map<string, number>());
+  const probeControllersRef = useRef(new Map<string, AbortController>());
+  const probeTimersRef = useRef(new Map<string, number>());
+  const cliControllersRef = useRef(new Map<string, AbortController>());
+  const cliTimersRef = useRef(new Map<string, number>());
+  const skippedTelemetryRef = useRef(new Set<string>());
   const requestTtlMs = telemetryRequestTtlMs(telemetryPrefs);
   const pollMs = telemetryPollingIntervalMs(telemetryPrefs);
   const graceMs = telemetryGraceMs(telemetryPrefs);
@@ -98,149 +131,473 @@ export function NodesRemoteView({
     () => environmentDetailedCounts(hosts, telemetry),
     [hosts, telemetry],
   );
+  const telemetryBusy = hosts.some((host) => isLoading(telemetryJobs[host.id]));
 
-  const loadProviderAuth = useCallback(async () => {
-    try {
-      const matrix = await api.hostProviderAuth();
-      const next: Record<string, HostProviderAuthGroup> = {};
-      for (const group of matrix.groups) next[group.hostId] = group;
-      setCliGroupsByHost(next);
-
-      const staleSshIds = matrix.groups
-        .filter((group) => {
-          if (group.kind !== 'ssh' || autoRefreshedSshRef.current.has(group.hostId)) return false;
-          const host = hosts.find((entry) => entry.id === group.hostId);
-          if (!host || host.enabled === false) return false;
-          return group.providers.some(
-            (provider) =>
-              provider.stale ||
-              provider.availability === 'missing' ||
-              provider.availability === 'unsupported',
-          );
-        })
-        .map((group) => group.hostId);
-      if (staleSshIds.length > 0) {
-        for (const id of staleSshIds) autoRefreshedSshRef.current.add(id);
-        const targets = providerAuthTargets(matrix, staleSshIds);
-        if (targets.length > 0) {
-          await api.refreshHostProviderAuth(targets).catch(() => undefined);
-          const updated = await api.hostProviderAuth().catch(() => null);
-          if (updated) {
-            const updatedMap: Record<string, HostProviderAuthGroup> = {};
-            for (const group of updated.groups) updatedMap[group.hostId] = group;
-            setCliGroupsByHost(updatedMap);
-          }
-        }
+  useEffect(() => {
+    return () => {
+      for (const [id, controller] of telemetryControllersRef.current) {
+        telemetryControllersRef.current.delete(id);
+        controller.abort('unmount');
       }
-    } catch {
-      /* passive read is best-effort */
-    }
-  }, [hosts]);
+      for (const [id, controller] of probeControllersRef.current) {
+        probeControllersRef.current.delete(id);
+        controller.abort('unmount');
+      }
+      for (const [key, controller] of cliControllersRef.current) {
+        cliControllersRef.current.delete(key);
+        controller.abort('unmount');
+      }
+      for (const timer of telemetryTimersRef.current.values()) window.clearTimeout(timer);
+      for (const timer of probeTimersRef.current.values()) window.clearTimeout(timer);
+      for (const timer of cliTimersRef.current.values()) window.clearTimeout(timer);
+    };
+  }, []);
 
-  const sampleResources = useCallback(
-    async (fresh = false) => {
-      const targets = telemetryTargets(hosts);
-      if (targets.length === 0) return;
-      setSampling(true);
+  const probeCliProvider = useCallback(
+    async (
+      host: Host,
+      provider: ProviderId,
+      existingGroup?: HostProviderAuthGroup | null,
+    ): Promise<void> => {
+      if (!isHostActionable(host)) return;
+      const key = `${host.id}:${provider}`;
+      if (cliControllersRef.current.has(key)) return;
+      const controller = new AbortController();
+      cliControllersRef.current.set(key, controller);
+      const timeout = window.setTimeout(
+        () => controller.abort('timeout'),
+        CLI_PROBE_TIMEOUT_MS,
+      );
+      cliTimersRef.current.set(key, timeout);
+      const groupAtStart = existingGroup ?? cliGroupsRef.current[host.id] ?? null;
+      const knownRow = groupAtStart?.providers.find((row) => row.provider === provider);
+      const cachedSuccessAt =
+        knownRow && providerProbeJobPhase(knownRow) === 'success'
+          ? knownRow.cachedAt
+          : null;
+      setCliProviderJobs((current) => ({
+        ...current,
+        [host.id]: {
+          ...current[host.id],
+          [provider]: startJob(
+            current[host.id]?.[provider] ?? idleJob(cachedSuccessAt),
+          ),
+        },
+      }));
+
       try {
-        for (const batch of batchItems(targets, 3)) {
-          const results = await Promise.all(
-            batch.map(async (hostId) => {
-              try {
-                const response = await api.hostTelemetry(hostId, {
-                  fresh,
-                  ttlMs: requestTtlMs,
-                });
-                return [hostId, response.telemetry] as const;
-              } catch {
-                return [hostId, null] as const;
-              }
-            }),
-          );
-          setTelemetry((current) => {
-            const next = { ...current };
-            for (const [hostId, sample] of results) next[hostId] = sample;
-            return next;
-          });
-        }
+        const result = await api.probeProvider(host.id, provider, {
+          force: true,
+          signal: controller.signal,
+        });
+        if (cliControllersRef.current.get(key) !== controller) return;
+        const now = Date.now();
+        const row = providerAuthRowFromProbe(result, now);
+        setCliGroupsByHost((current) => ({
+          ...current,
+          [host.id]: mergeProviderProbe(
+            current[host.id] ?? groupAtStart,
+            host,
+            result,
+            now,
+          ),
+        }));
+        setCliProviderJobs((current) => {
+          const previous = current[host.id]?.[provider];
+          const phase = providerProbeJobPhase(result);
+          if (phase === 'success') {
+            return {
+              ...current,
+              [host.id]: {
+                ...current[host.id],
+                [provider]: finishJob(previous, now, result.probedAt),
+              },
+            };
+          }
+          const badge = providerAuthBadge(row);
+          const message =
+            phase === 'timeout'
+              ? t('shell.nodes.hosts.cliProbeTimedOut', {
+                  provider: PROVIDER_AUTH_LABELS[row.provider],
+                })
+              : `${t('shell.nodes.hosts.cliProbeFailed', {
+                  provider: PROVIDER_AUTH_LABELS[row.provider],
+                })} · ${t(badge.detailKey)}`;
+          return {
+            ...current,
+            [host.id]: {
+              ...current[host.id],
+              [provider]: failJob(previous, phase, message, now),
+            },
+          };
+        });
+      } catch (cause) {
+        if (cliControllersRef.current.get(key) !== controller) return;
+        const phase = jobPhaseForFailure(cause, controller.signal);
+        setCliProviderJobs((current) => {
+          const previous = current[host.id]?.[provider];
+          if (phase === 'skipped') {
+            return {
+              ...current,
+              [host.id]: { ...current[host.id], [provider]: skipJob(previous) },
+            };
+          }
+          if (phase === 'disabled') {
+            return {
+              ...current,
+              [host.id]: { ...current[host.id], [provider]: disabledJob(previous) },
+            };
+          }
+          const message =
+            phase === 'timeout'
+              ? t('shell.nodes.hosts.cliProbeTimedOut', {
+                  provider: PROVIDER_AUTH_LABELS[provider],
+                })
+              : localizeHostError(
+                  messageOf(cause, t('settings.error.refreshProviderAuth')),
+                  t,
+                );
+          return {
+            ...current,
+            [host.id]: {
+              ...current[host.id],
+              [provider]: failJob(previous, phase, message),
+            },
+          };
+        });
       } finally {
-        setSampling(false);
+        window.clearTimeout(timeout);
+        if (cliControllersRef.current.get(key) === controller) {
+          cliControllersRef.current.delete(key);
+        }
+        cliTimersRef.current.delete(key);
       }
     },
-    [hosts, requestTtlMs],
+    [t],
   );
+
+  const refreshHostCli = useCallback(
+    async (
+      host: Host,
+      group: HostProviderAuthGroup | null = cliGroupsRef.current[host.id] ?? null,
+    ): Promise<void> => {
+      if (!isHostActionable(host) || !group || group.providers.length === 0) return;
+      await Promise.allSettled(
+        group.providers.map((row) => probeCliProvider(host, row.provider, group)),
+      );
+    },
+    [probeCliProvider],
+  );
+
+  const loadProviderAuth = useCallback(async () => {
+    setCliMatrixJob((previous) => startJob(previous));
+    try {
+      const matrix: HostProviderAuthMatrix = await api.hostProviderAuth();
+      setCliGroupsByHost((current) => mergeHostProviderAuthMatrix(current, matrix));
+      setCliMatrixJob((previous) => finishJob(previous));
+      const staleGroups = matrix.groups.filter((group) => {
+        if (group.kind !== 'ssh' || autoRefreshedSshRef.current.has(group.hostId)) return false;
+        const host = hosts.find((entry) => entry.id === group.hostId);
+        if (!host || host.enabled === false) return false;
+        return group.providers.some(
+          (provider) =>
+            provider.stale ||
+            provider.availability === 'missing' ||
+            provider.availability === 'unsupported',
+        );
+      });
+      for (const group of staleGroups) {
+        autoRefreshedSshRef.current.add(group.hostId);
+        const host = hosts.find((entry) => entry.id === group.hostId);
+        if (host) void refreshHostCli(host, group);
+      }
+    } catch (cause) {
+      setCliMatrixJob((previous) =>
+        failJob(
+          previous,
+          'error',
+          localizeHostError(
+            messageOf(cause, t('settings.error.loadProviderAuth')),
+            t,
+          ),
+        ),
+      );
+    }
+  }, [hosts, refreshHostCli, t]);
 
   useEffect(() => {
     void loadProviderAuth();
   }, [loadProviderAuth]);
 
+  const sampleHost = useCallback(
+    async (host: Host, fresh = false): Promise<void> => {
+      if (!isHostActionable(host) || telemetryControllersRef.current.has(host.id)) return;
+      if (!fresh && skippedTelemetryRef.current.has(host.id)) return;
+      if (fresh) skippedTelemetryRef.current.delete(host.id);
+      const controller = new AbortController();
+      telemetryControllersRef.current.set(host.id, controller);
+      const timeout = window.setTimeout(
+        () => controller.abort('timeout'),
+        HOST_TELEMETRY_TIMEOUT_MS,
+      );
+      telemetryTimersRef.current.set(host.id, timeout);
+      setTelemetryJobs((current) => ({
+        ...current,
+        [host.id]: startJob(current[host.id] ?? idleJob()),
+      }));
+      try {
+        const response = await api.hostTelemetry(host.id, {
+          fresh,
+          ttlMs: requestTtlMs,
+          staleWhileRevalidate: !fresh,
+          signal: controller.signal,
+        });
+        if (telemetryControllersRef.current.get(host.id) !== controller) return;
+        const nextTelemetry = response.telemetry;
+        setTelemetry((current) => ({ ...current, [host.id]: nextTelemetry }));
+        const now = Date.now();
+        const statusPhase = telemetryStatusJobPhase(nextTelemetry.status);
+        if (statusPhase === 'success') {
+          setTelemetryJobs((current) => ({
+            ...current,
+            [host.id]: finishJob(
+              current[host.id],
+              now,
+              nextTelemetry.sampledAt ?? now,
+            ),
+          }));
+          return;
+        }
+        if (statusPhase === 'disabled') {
+          setTelemetryJobs((current) => ({
+            ...current,
+            [host.id]: disabledJob(current[host.id], now),
+          }));
+          return;
+        }
+        setTelemetryJobs((current) => {
+          const previous = current[host.id] ?? idleJob();
+          const sampledAt = nextTelemetry.sampledAt;
+          const lastSuccessAt =
+            previous.lastSuccessAt ??
+            (sampledAt !== null && sampledAt <= now ? sampledAt : null);
+          const statusMessage =
+            nextTelemetry.status === 'unsupported'
+              ? t('settings.hosts.err.telemetryUnsupported')
+              : telemetryStatusLabel(nextTelemetry.status, t);
+          return {
+            ...current,
+            [host.id]: failJob(
+              { ...previous, lastSuccessAt },
+              'error',
+              localizeHostError(nextTelemetry.error || statusMessage, t),
+              now,
+            ),
+          };
+        });
+      } catch (cause) {
+        if (telemetryControllersRef.current.get(host.id) !== controller) return;
+        const phase = jobPhaseForFailure(cause, controller.signal);
+        setTelemetryJobs((current) => {
+          const previous = current[host.id] ?? idleJob();
+          if (phase === 'skipped') {
+            return { ...current, [host.id]: skipJob(previous) };
+          }
+          if (phase === 'disabled') {
+            return { ...current, [host.id]: disabledJob(previous) };
+          }
+          const message =
+            phase === 'timeout'
+              ? t('shell.nodes.hosts.telemetryTimedOut')
+              : localizeHostError(
+                  messageOf(cause, t('settings.hosts.telemetryError')),
+                  t,
+                );
+          return { ...current, [host.id]: failJob(previous, phase, message) };
+        });
+      } finally {
+        window.clearTimeout(timeout);
+        if (telemetryControllersRef.current.get(host.id) === controller) {
+          telemetryControllersRef.current.delete(host.id);
+        }
+        telemetryTimersRef.current.delete(host.id);
+      }
+    },
+    [requestTtlMs, t],
+  );
+
+  const sampleResources = useCallback(
+    (fresh = false) => {
+      const targetIds = new Set(telemetryTargets(hosts));
+      for (const host of hosts) {
+        if (targetIds.has(host.id)) void sampleHost(host, fresh);
+      }
+    },
+    [hosts, sampleHost],
+  );
+
   useEffect(() => {
-    void sampleResources(false);
+    sampleResources(false);
     if (pollMs === null) return undefined;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void sampleResources(false);
+      sampleResources(false);
     }, pollMs);
     return () => window.clearInterval(timer);
-  }, [hosts.length, pollMs, sampleResources]);
+  }, [pollMs, sampleResources]);
 
-  const handleRefreshCli = async (host: Host) => {
-    if (cliBusyHostId) return;
-    const group = cliGroupsByHost[host.id];
-    const matrix = group ? { generatedAt: Date.now(), groups: [group] } : null;
-    const targets = providerAuthTargets(matrix, [host.id]);
-    if (targets.length === 0) return;
-    setCliBusyHostId(host.id);
-    setHostError('');
-    setCliFeedback('');
-    try {
-      await api.refreshHostProviderAuth(targets);
-      const refreshed = await api.hostProviderAuth();
-      const next: Record<string, HostProviderAuthGroup> = {};
-      for (const entry of refreshed.groups) next[entry.hostId] = entry;
-      setCliGroupsByHost(next);
-      setCliFeedback(formatProviderRefreshFeedback(refreshed.groups, [host.id], t));
-    } catch (cause) {
-      setHostError(
-        localizeHostError(
-          messageOf(cause, t('settings.error.refreshProviderAuth')),
-          t,
-        ),
+  const handleProbe = useCallback(
+    async (host: Host): Promise<void> => {
+      if (!isHostActionable(host)) return;
+      if (probeControllersRef.current.has(host.id)) return;
+      const controller = new AbortController();
+      probeControllersRef.current.set(host.id, controller);
+      const timeout = window.setTimeout(
+        () => controller.abort('timeout'),
+        HOST_PROBE_TIMEOUT_MS,
       );
-    } finally {
-      setCliBusyHostId(null);
+      probeTimersRef.current.set(host.id, timeout);
+      setProbeJobs((current) => ({
+        ...current,
+        [host.id]: startJob(current[host.id] ?? idleJob()),
+      }));
+      setToggleErrorByHost((current) => {
+        if (!(host.id in current)) return current;
+        const next = { ...current };
+        delete next[host.id];
+        return next;
+      });
+      try {
+        const result = await api.probeHost(host.id, { signal: controller.signal });
+        if (probeControllersRef.current.get(host.id) !== controller) return;
+        setProbes((current) => ({ ...current, [host.id]: result }));
+        const phase = probeResultJobPhase(result);
+        const now = Date.now();
+        if (phase === 'success') {
+          setProbeJobs((current) => ({
+            ...current,
+            [host.id]: finishJob(current[host.id], now),
+          }));
+        } else if (phase === 'disabled') {
+          setProbeJobs((current) => ({
+            ...current,
+            [host.id]: disabledJob(current[host.id], now),
+          }));
+        } else {
+          setProbeJobs((current) => {
+            const previous = current[host.id] ?? idleJob();
+            const summary = probeSummary(result, t);
+            const message =
+              phase === 'timeout'
+                ? t('shell.nodes.hosts.probeTimedOut')
+                : [summary?.label, summary?.detail].filter(Boolean).join(' · ') ||
+                  localizeHostError(result.detail, t) ||
+                  t('shell.nodes.hosts.probeFailed');
+            return {
+              ...current,
+              [host.id]: failJob(previous, phase, message, now),
+            };
+          });
+        }
+        if (result.ok) void loadProviderAuth();
+      } catch (cause) {
+        if (probeControllersRef.current.get(host.id) !== controller) return;
+        const phase = jobPhaseForFailure(cause, controller.signal);
+        setProbeJobs((current) => {
+          const previous = current[host.id] ?? idleJob();
+          if (phase === 'skipped') {
+            return { ...current, [host.id]: skipJob(previous) };
+          }
+          if (phase === 'disabled') {
+            return { ...current, [host.id]: disabledJob(previous) };
+          }
+          const message =
+            phase === 'timeout'
+              ? t('shell.nodes.hosts.probeTimedOut')
+              : localizeHostError(
+                  messageOf(cause, t('settings.hosts.probeFailed')),
+                  t,
+                );
+          return { ...current, [host.id]: failJob(previous, phase, message) };
+        });
+      } finally {
+        window.clearTimeout(timeout);
+        if (probeControllersRef.current.get(host.id) === controller) {
+          probeControllersRef.current.delete(host.id);
+        }
+        probeTimersRef.current.delete(host.id);
+      }
+    },
+    [loadProviderAuth, t],
+  );
+
+  const cancelTelemetry = (host: Host, markSkipped: boolean) => {
+    skippedTelemetryRef.current.add(host.id);
+    const controller = telemetryControllersRef.current.get(host.id);
+    const timer = telemetryTimersRef.current.get(host.id);
+    telemetryControllersRef.current.delete(host.id);
+    telemetryTimersRef.current.delete(host.id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    controller?.abort('skipped');
+    if (markSkipped) {
+      setTelemetryJobs((current) => ({
+        ...current,
+        [host.id]: skipJob(current[host.id]),
+      }));
     }
   };
 
-  const handleProbe = async (host: Host) => {
-    if (probeBusyId) return;
-    setProbeBusyId(host.id);
-    setHostError('');
-    try {
-      const result = await api.probeHost(host.id);
-      setProbes((current) => ({ ...current, [host.id]: result }));
-      if (result.ok) void loadProviderAuth();
-      const sampled = await api.hostTelemetry(host.id).catch(() => null);
-      if (sampled) {
-        setTelemetry((current) => ({ ...current, [host.id]: sampled.telemetry }));
-      }
-    } catch (cause) {
-      setHostError(localizeHostError(messageOf(cause, t('settings.hosts.probeFailed')), t));
-    } finally {
-      setProbeBusyId(null);
-    }
+  const cancelProbe = (host: Host) => {
+    const controller = probeControllersRef.current.get(host.id);
+    const timer = probeTimersRef.current.get(host.id);
+    probeControllersRef.current.delete(host.id);
+    probeTimersRef.current.delete(host.id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    controller?.abort('skipped');
+    setProbeJobs((current) => ({
+      ...current,
+      [host.id]: skipJob(current[host.id]),
+    }));
+  };
+
+  const cancelCliProvider = (host: Host, provider: ProviderId) => {
+    const key = `${host.id}:${provider}`;
+    const controller = cliControllersRef.current.get(key);
+    const timer = cliTimersRef.current.get(key);
+    cliControllersRef.current.delete(key);
+    cliTimersRef.current.delete(key);
+    if (timer !== undefined) window.clearTimeout(timer);
+    controller?.abort('skipped');
+    setCliProviderJobs((current) => ({
+      ...current,
+      [host.id]: {
+        ...current[host.id],
+        [provider]: skipJob(current[host.id]?.[provider]),
+      },
+    }));
   };
 
   const handleToggleHost = async (host: Host) => {
-    if (toggleBusyId) return;
-    setToggleBusyId(host.id);
-    setHostError('');
+    if (toggleBusyByHost[host.id]) return;
+    setToggleBusyByHost((current) => ({ ...current, [host.id]: true }));
+    setToggleErrorByHost((current) => {
+      if (!(host.id in current)) return current;
+      const next = { ...current };
+      delete next[host.id];
+      return next;
+    });
     try {
       await onSetHostEnabled(host, host.enabled === false);
     } catch (cause) {
-      setHostError(localizeHostError(messageOf(cause, t('settings.hosts.probeFailed')), t));
+      setToggleErrorByHost((current) => ({
+        ...current,
+        [host.id]: localizeHostError(
+          messageOf(cause, t('settings.hosts.probeFailed')),
+          t,
+        ),
+      }));
     } finally {
-      setToggleBusyId(null);
+      setToggleBusyByHost((current) => ({ ...current, [host.id]: false }));
     }
   };
 
@@ -266,8 +623,8 @@ export function NodesRemoteView({
               onChangeInterval={setIntervalSec}
               onTogglePaused={togglePaused}
               onToggleMetric={toggleMetric}
-              onSampleNow={() => void sampleResources(true)}
-              sampling={sampling}
+              onSampleNow={() => sampleResources(true)}
+              sampling={telemetryBusy}
             />
             <button
               type="button"
@@ -288,43 +645,53 @@ export function NodesRemoteView({
           </div>
         </header>
 
-        {hostError ? <div className="field-error">{hostError}</div> : null}
-        {cliFeedback ? (
-          <div
-            className="provider-auth-feedback"
-            role="status"
-            data-testid="nodes-cli-feedback"
-          >
-            {cliFeedback}
-          </div>
-        ) : null}
-
         {hosts.length === 0 ? (
           <p className="canvas-note">{t('shell.nodes.hosts.empty')}</p>
         ) : (
           <div className="nodes-host-grid">
-            {hosts.map((host) => (
-              <HostResourceCard
-                key={host.id}
-                host={host}
-                sample={telemetry[host.id] ?? null}
-                probe={probes[host.id] ?? null}
-                cliGroup={cliGroupsByHost[host.id] ?? null}
-                sampling={sampling}
-                telemetryGraceMs={graceMs}
-                paused={telemetryPrefs.paused}
-                metrics={telemetryPrefs.metrics}
-                probeBusy={probeBusyId === host.id}
-                cliBusy={cliBusyHostId === host.id}
-                anyCliBusy={cliBusyHostId !== null}
-                toggleBusy={toggleBusyId === host.id}
-                onProbe={(target) => void handleProbe(target)}
-                onRefreshCli={(target) => void handleRefreshCli(target)}
-                onToggleHost={(target) => void handleToggleHost(target)}
-                onEditHost={onEditHost}
-                onOpenHostTerminal={onOpenHostTerminal}
-              />
-            ))}
+            {hosts.map((host) => {
+              const providerStates = cliProviderJobs[host.id];
+              const hostCliBusy = Object.values(providerStates ?? {}).some(isLoading);
+              const hostTelemetryJob = telemetryJobs[host.id];
+              return (
+                <HostResourceCard
+                  key={host.id}
+                  host={host}
+                  sample={telemetry[host.id] ?? null}
+                  probe={probes[host.id] ?? null}
+                  cliGroup={cliGroupsByHost[host.id] ?? null}
+                  sampling={hostTelemetryJob?.phase === 'loading'}
+                  telemetryGraceMs={graceMs}
+                  paused={telemetryPrefs.paused}
+                  metrics={telemetryPrefs.metrics}
+                  telemetryState={hostTelemetryJob}
+                  probeState={probeJobs[host.id]}
+                  cliState={cliMatrixJob}
+                  cliProviderStates={providerStates}
+                  probeBusy={isLoading(probeJobs[host.id])}
+                  cliBusy={hostCliBusy}
+                  toggleBusy={Boolean(toggleBusyByHost[host.id])}
+                  toggleError={toggleErrorByHost[host.id] ?? null}
+                  onProbe={(target) => void handleProbe(target)}
+                  onRetryProbe={(target) => void handleProbe(target)}
+                  onSkipProbe={cancelProbe}
+                  onRefreshCli={(target) => void refreshHostCli(target)}
+                  onRetryCliProvider={(target, provider) =>
+                    void probeCliProvider(target, provider, cliGroupsByHost[target.id] ?? null)
+                  }
+                  onSkipCliProvider={cancelCliProvider}
+                  onRetryCliLoad={() => void loadProviderAuth()}
+                  onToggleHost={(target) => void handleToggleHost(target)}
+                  onEditHost={onEditHost}
+                  onOpenHostTerminal={onOpenHostTerminal}
+                  onRetryTelemetry={(target) => {
+                    skippedTelemetryRef.current.delete(target.id);
+                    void sampleHost(target, true);
+                  }}
+                  onSkipTelemetry={(target) => cancelTelemetry(target, true)}
+                />
+              );
+            })}
           </div>
         )}
       </section>
