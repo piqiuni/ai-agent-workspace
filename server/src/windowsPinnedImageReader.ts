@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import zlib from "node:zlib";
 import { env } from "./env.js";
 
 export class WindowsPinnedImageReaderUnavailableError extends Error {
@@ -13,673 +14,624 @@ export class WindowsPinnedImageReaderUnavailableError extends Error {
 
 export interface WindowsPinnedImageReaderOptions {
   dataDir?: string;
-  cscPath?: string;
   /** Test-only observation hook; never serialized or logged. */
   onCompile?: () => void;
-  compileTimeoutMs?: number;
+  startupTimeoutMs?: number;
+  requestTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
-export interface WindowsPinnedImageReaderInspection {
-  sourcePath: string;
-  manifestPath: string;
-  executablePath: string;
-  sourceSha256: string;
-  artifactSha256: string;
+export interface WindowsPinnedImageReaderResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  timedOut: boolean;
+  stdoutOverflow?: boolean;
 }
 
-const WINDOWS_PINNED_IMAGE_READER_SOURCE = String.raw`
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
-using Microsoft.Win32.SafeHandles;
-
-internal static class Program
-{
-    private const uint FILE_GENERIC_READ = 0x00120089;
-    private const uint FILE_SHARE_ALL = 0x00000007;
-    private const uint OPEN_EXISTING = 3;
-    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
-    private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
-    private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
-    private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
-    private const uint OBJ_CASE_INSENSITIVE = 0x00000040;
-    private const uint FILE_OPEN = 1;
-    private const uint FILE_DIRECTORY_FILE = 0x00000001;
-    private const uint FILE_NON_DIRECTORY_FILE = 0x00000040;
-    private const uint FILE_OPEN_REPARSE_POINT = 0x00200000;
-    private const uint FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FILETIME
-    {
-        public uint Low;
-        public uint High;
+const WINDOWS_PINNED_IMAGE_READER_SOURCE = (() => {
+  const trustedSha256 =
+    "a7c157a607d9d669e8708724d695edd119023710fd846d7d0d5bbbb4b06aea67";
+  const candidates = [
+    path.join(import.meta.dirname, "windowsPinnedImageReader.cs"),
+    path.resolve(import.meta.dirname, "..", "src", "windowsPinnedImageReader.cs"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const source = fs
+        .readFileSync(candidate, "utf8")
+        .replace(/\r\n/g, "\n");
+      const digest = crypto.createHash("sha256").update(source, "utf8").digest("hex");
+      if (digest !== trustedSha256) continue;
+      return source;
+    } catch {
+      // Try the source-tree fallback when running compiled JS in-repo.
     }
+  }
+  throw new WindowsPinnedImageReaderUnavailableError();
+})();
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BY_HANDLE_FILE_INFORMATION
-    {
-        public uint Attributes;
-        public FILETIME Creation;
-        public FILETIME LastAccess;
-        public FILETIME LastWrite;
-        public uint VolumeSerial;
-        public uint FileSizeHigh;
-        public uint FileSizeLow;
-        public uint NumberOfLinks;
-        public uint FileIndexHigh;
-        public uint FileIndexLow;
-    }
+const HOST_PROTOCOL = "sovrel-windows-image-reader-v1";
+const DEFAULT_START_TIMEOUT_MS = 30_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+const READY_LINE_LIMIT_BYTES = 64 * 1024;
+const RESPONSE_OVERHEAD_BYTES = 520 * 1024;
+const MAX_REQUEST_LINE_BYTES = 256 * 1024;
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct UNICODE_STRING
-    {
-        public ushort Length;
-        public ushort MaximumLength;
-        public IntPtr Buffer;
-    }
+const HOST_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$typeDefinition = @'",
+  WINDOWS_PINNED_IMAGE_READER_SOURCE,
+  "'@",
+  "Add-Type -TypeDefinition $typeDefinition -Language CSharp",
+  "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)",
+  "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
+  "[Console]::Out.WriteLine('{\"ready\":true,\"protocol\":\"sovrel-windows-image-reader-v1\"}')",
+  "[Console]::Out.Flush()",
+  "while ($true) {",
+  "  $line = [Console]::In.ReadLine()",
+  "  if ($null -eq $line) { break }",
+  "  $id = 0",
+  "  try {",
+  "    $request = $line | ConvertFrom-Json",
+  "    $id = [long]$request.id",
+  "    $maxBytes = [long]$request.maxBytes",
+  "    if ($id -le 0 -or $maxBytes -le 0) { throw 'invalid request' }",
+  "    $result = [SovrelWindowsPinnedImageReader]::Read([string]$request.root, [string]$request.target, $maxBytes)",
+  "    if ([int]$result.Code -eq 0) {",
+  "      $response = [ordered]@{ id = $id; code = 0; rootB64 = $result.RootB64; targetB64 = $result.TargetB64; dataB64 = $result.DataB64 }",
+  "    } else {",
+  "      $response = [ordered]@{ id = $id; code = [int]$result.Code; rootB64 = $null; targetB64 = $null; dataB64 = $null }",
+  "    }",
+  "  } catch {",
+  "    $response = [ordered]@{ id = $id; code = 11; rootB64 = $null; targetB64 = $null; dataB64 = $null }",
+  "  }",
+  "  [Console]::Out.WriteLine(($response | ConvertTo-Json -Compress -Depth 3))",
+  "  [Console]::Out.Flush()",
+  "}",
+].join("\n");
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct OBJECT_ATTRIBUTES
-    {
-        public int Length;
-        public IntPtr RootDirectory;
-        public IntPtr ObjectName;
-        public uint Attributes;
-        public IntPtr SecurityDescriptor;
-        public IntPtr SecurityQualityOfService;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IO_STATUS_BLOCK
-    {
-        public IntPtr Status;
-        public IntPtr Information;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateFileW(
-        string fileName,
-        uint desiredAccess,
-        uint shareMode,
-        IntPtr securityAttributes,
-        uint creationDisposition,
-        uint flagsAndAttributes,
-        IntPtr templateFile);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileInformationByHandle(
-        SafeFileHandle file,
-        out BY_HANDLE_FILE_INFORMATION information);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileSizeEx(SafeFileHandle file, out long size);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ReadFile(
-        SafeFileHandle file,
-        [Out] byte[] buffer,
-        uint bytesToRead,
-        out uint bytesRead,
-        IntPtr overlapped);
-
-    [DllImport("ntdll.dll")]
-    private static extern int NtCreateFile(
-        out SafeFileHandle file,
-        uint desiredAccess,
-        ref OBJECT_ATTRIBUTES objectAttributes,
-        out IO_STATUS_BLOCK ioStatusBlock,
-        IntPtr allocationSize,
-        uint fileAttributes,
-        uint shareAccess,
-        uint createDisposition,
-        uint createOptions,
-        IntPtr eaBuffer,
-        uint eaLength);
-
-    private static int Main(string[] args)
-    {
-        try
-        {
-            if (args.Length != 3)
-            {
-                return 11;
-            }
-            long maxBytes;
-            if (!long.TryParse(args[2], out maxBytes) || maxBytes <= 0)
-            {
-                return 11;
-            }
-            return ReadPinnedImage(args[0], args[1], maxBytes);
-        }
-        catch
-        {
-            return 11;
-        }
-    }
-
-    private static int ReadPinnedImage(string rootArg, string targetArg, long maxBytes)
-    {
-        if (!Path.IsPathRooted(rootArg) || !Path.IsPathRooted(targetArg)) return 7;
-        string root = NormalizeRoot(rootArg);
-        string target = Path.GetFullPath(targetArg);
-        string pathRoot = Path.GetPathRoot(root) ?? "";
-        if (pathRoot.Length == 0) return 7;
-        string rootPrefix = root.EndsWith(Path.DirectorySeparatorChar.ToString())
-            ? root
-            : root + Path.DirectorySeparatorChar;
-        if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return 7;
-        }
-        string relative = target.Substring(rootPrefix.Length);
-        string[] parts = relative.Split(new char[] { '\\', '/' });
-        string rootRelative = root.Substring(pathRoot.Length);
-        string[] rootParts = rootRelative.Length == 0
-            ? new string[0]
-            : rootRelative.Split(new char[] { '\\', '/' });
-        if (parts.Length == 0 || !ValidComponents(parts) || !ValidComponents(rootParts))
-        {
-            return 7;
-        }
-
-        SafeFileHandle pathRootHandle = CreateFileW(
-            ExtendedPath(pathRoot),
-            FILE_GENERIC_READ,
-            FILE_SHARE_ALL,
-            IntPtr.Zero,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-            IntPtr.Zero);
-        if (pathRootHandle.IsInvalid)
-        {
-            int error = Marshal.GetLastWin32Error();
-            return error == 2 || error == 3 ? 6 : 11;
-        }
-
-        var directories = new List<SafeFileHandle>();
-        directories.Add(pathRootHandle);
-        SafeFileHandle final = null;
-        try
-        {
-            int check = ValidateHandle(pathRootHandle, true);
-            if (check != 0) return check;
-            SafeFileHandle parent = pathRootHandle;
-            for (int index = 0; index < rootParts.Length; index++)
-            {
-                SafeFileHandle next;
-                int status = OpenRelative(parent, rootParts[index], true, out next);
-                if (status != 0) return status;
-                directories.Add(next);
-                parent = next;
-            }
-            for (int index = 0; index < parts.Length - 1; index++)
-            {
-                SafeFileHandle next;
-                int status = OpenRelative(parent, parts[index], true, out next);
-                if (status != 0) return status;
-                directories.Add(next);
-                parent = next;
-            }
-            int finalStatus = OpenRelative(parent, parts[parts.Length - 1], false, out final);
-            if (finalStatus != 0) return finalStatus;
-
-            long size;
-            if (!GetFileSizeEx(final, out size)) return 11;
-            if (size <= 0) return 9;
-            if (size > maxBytes) return 10;
-
-            Stream output = Console.OpenStandardOutput();
-            WriteAscii(output, "SOVREL_IMAGE_READ_V1\n");
-            WriteAscii(output, Convert.ToBase64String(Encoding.UTF8.GetBytes(root)) + "\n");
-            WriteAscii(output, Convert.ToBase64String(Encoding.UTF8.GetBytes(target)) + "\n");
-            byte[] buffer = new byte[65535];
-            long remaining = size;
-            while (remaining > 0)
-            {
-                uint wanted = (uint)Math.Min((long)buffer.Length, remaining);
-                uint read;
-                if (!ReadFile(final, buffer, wanted, out read, IntPtr.Zero) || read == 0)
-                {
-                    return 11;
-                }
-                WriteAscii(output, Convert.ToBase64String(buffer, 0, (int)read));
-                remaining -= read;
-            }
-            WriteAscii(output, "\n");
-            return 0;
-        }
-        finally
-        {
-            if (final != null) final.Dispose();
-            for (int index = directories.Count - 1; index >= 0; index--)
-            {
-                directories[index].Dispose();
-            }
-        }
-    }
-
-    private static bool ValidComponents(string[] parts)
-    {
-        for (int index = 0; index < parts.Length; index++)
-        {
-            string part = parts[index];
-            if (part.Length == 0 || part.Length > 255 || part == "." || part == ".." || part.IndexOf(':') >= 0)
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static string NormalizeRoot(string value)
-    {
-        string full = Path.GetFullPath(value);
-        string pathRoot = Path.GetPathRoot(full) ?? "";
-        while (full.Length > pathRoot.Length &&
-            (full.EndsWith("\\") || full.EndsWith("/")))
-        {
-            full = full.Substring(0, full.Length - 1);
-        }
-        return full;
-    }
-
-    private static string ExtendedPath(string fullPath)
-    {
-        if (fullPath.StartsWith("\\\\?\\")) return fullPath;
-        if (fullPath.StartsWith("\\\\")) return "\\\\?\\UNC\\" + fullPath.Substring(2);
-        return "\\\\?\\" + fullPath;
-    }
-
-    private static int OpenRelative(
-        SafeFileHandle parent,
-        string component,
-        bool directory,
-        out SafeFileHandle handle)
-    {
-        handle = null;
-        IntPtr nameBuffer = Marshal.StringToHGlobalUni(component);
-        IntPtr unicodePointer = IntPtr.Zero;
-        try
-        {
-            UNICODE_STRING unicode = new UNICODE_STRING();
-            unicode.Length = (ushort)(component.Length * 2);
-            unicode.MaximumLength = (ushort)((component.Length + 1) * 2);
-            unicode.Buffer = nameBuffer;
-            unicodePointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UNICODE_STRING)));
-            Marshal.StructureToPtr(unicode, unicodePointer, false);
-
-            OBJECT_ATTRIBUTES attributes = new OBJECT_ATTRIBUTES();
-            attributes.Length = Marshal.SizeOf(typeof(OBJECT_ATTRIBUTES));
-            attributes.RootDirectory = parent.DangerousGetHandle();
-            attributes.ObjectName = unicodePointer;
-            attributes.Attributes = OBJ_CASE_INSENSITIVE;
-
-            IO_STATUS_BLOCK ioStatus;
-            uint options = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT |
-                (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE);
-            int status = NtCreateFile(
-                out handle,
-                FILE_GENERIC_READ,
-                ref attributes,
-                out ioStatus,
-                IntPtr.Zero,
-                0,
-                FILE_SHARE_ALL,
-                FILE_OPEN,
-                options,
-                IntPtr.Zero,
-                0);
-            if (status < 0)
-            {
-                if (handle != null)
-                {
-                    handle.Dispose();
-                    handle = null;
-                }
-                return MapNtStatus(status, directory);
-            }
-            int check = ValidateHandle(handle, directory);
-            if (check != 0)
-            {
-                handle.Dispose();
-                handle = null;
-                return check;
-            }
-            return 0;
-        }
-        finally
-        {
-            if (unicodePointer != IntPtr.Zero) Marshal.FreeHGlobal(unicodePointer);
-            Marshal.FreeHGlobal(nameBuffer);
-        }
-    }
-
-    private static int MapNtStatus(int status, bool directory)
-    {
-        if (status == unchecked((int)0xC0000034) ||
-            status == unchecked((int)0xC000003A) ||
-            status == unchecked((int)0xC000000F))
-        {
-            return 4;
-        }
-        if (status == unchecked((int)0xC0000103) ||
-            status == unchecked((int)0xC00000BA) ||
-            status == unchecked((int)0xC000050B))
-        {
-            return directory ? 7 : (status == unchecked((int)0xC00000BA) ? 8 : 7);
-        }
-        return 11;
-    }
-
-    private static int ValidateHandle(SafeFileHandle handle, bool directory)
-    {
-        BY_HANDLE_FILE_INFORMATION information;
-        if (!GetFileInformationByHandle(handle, out information))
-        {
-            return 11;
-        }
-        if ((information.Attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
-        {
-            return 7;
-        }
-        bool isDirectory = (information.Attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        if (directory)
-        {
-            return isDirectory ? 0 : 7;
-        }
-        return isDirectory ? 8 : 0;
-    }
-
-    private static void WriteAscii(Stream output, string value)
-    {
-        byte[] bytes = Encoding.ASCII.GetBytes(value);
-        output.Write(bytes, 0, bytes.Length);
-    }
+function encodedHostCommand(): string {
+  const compressed = zlib
+    .gzipSync(Buffer.from(HOST_SCRIPT, "utf8"), { level: 9 })
+    .toString("base64");
+  const bootstrap = [
+    "$ErrorActionPreference = 'Stop'",
+    `$payload = [Convert]::FromBase64String('${compressed}')`,
+    "$stream = [IO.MemoryStream]::new($payload)",
+    "$gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)",
+    "$reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8, $true)",
+    "$script = $reader.ReadToEnd()",
+    "$reader.Dispose(); $gzip.Dispose(); $stream.Dispose()",
+    "Invoke-Expression $script",
+  ].join("\n");
+  return Buffer.from(bootstrap, "utf16le").toString("base64");
 }
-`;
 
-const SOURCE_BYTES = Buffer.from(WINDOWS_PINNED_IMAGE_READER_SOURCE, "utf8");
-const SOURCE_SHA256 = crypto.createHash("sha256").update(SOURCE_BYTES).digest("hex");
-const SOURCE_HASH_KEY = SOURCE_SHA256.slice(0, 20);
-const DEFAULT_COMPILE_TIMEOUT_MS = 30_000;
-const inflightPrewarm = new Map<string, Promise<string>>();
+const ENCODED_HOST_COMMAND = encodedHostCommand();
 
-interface WindowsPinnedImageReaderManifest {
-  schema: 1;
-  sourceSha256: string;
-  artifactSha256: string;
-  artifactFile: string;
+interface PendingRequest {
+  id: number;
+  maxBytes: number;
+  resolve: (result: WindowsPinnedImageReaderResult) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  signal?: AbortSignal;
+  onAbort?: () => void;
 }
+
+interface HostRuntime {
+  child: ChildProcessWithoutNullStreams;
+  executable: string;
+  dead: boolean;
+  ready: boolean;
+  lineChunks: Buffer[];
+  lineBytes: number;
+  stderrBytes: number;
+  startupTimer?: ReturnType<typeof setTimeout>;
+  readyResolve?: (runtime: HostRuntime) => void;
+  readyReject?: (error: Error) => void;
+  pending?: PendingRequest;
+}
+
+let activeHost: HostRuntime | null = null;
+let startingHost: Promise<HostRuntime> | null = null;
+let requestTail: Promise<void> = Promise.resolve();
+let nextRequestId = 1;
+let exitHookInstalled = false;
 
 function unavailable(): WindowsPinnedImageReaderUnavailableError {
   return new WindowsPinnedImageReaderUnavailableError();
 }
 
-function sha256(data: Buffer): string {
-  return crypto.createHash("sha256").update(data).digest("hex");
-}
-
-async function sha256File(file: string): Promise<string> {
-  const data = await fs.promises.readFile(file);
-  return sha256(data);
-}
-
-function helperPaths(dataDir: string) {
-  const cacheDir = path.join(
-    path.resolve(dataDir),
-    "native-helpers",
-    "win32-pinned-image-reader",
-    SOURCE_HASH_KEY,
+function sameWindowsPath(left: string, right: string): boolean {
+  return (
+    path.resolve(left).replaceAll("/", "\\").toLowerCase() ===
+    path.resolve(right).replaceAll("/", "\\").toLowerCase()
   );
-  return {
-    cacheDir,
-    sourcePath: path.join(cacheDir, "reader.cs"),
-    manifestPath: path.join(cacheDir, "manifest.json"),
-  };
 }
 
-function compilerCandidates(explicit: string | undefined): string[] {
-  const windows = process.env.WINDIR || process.env.SystemRoot || "C:\\Windows";
-  return [
-    explicit,
-    path.join(windows, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
-    path.join(windows, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe"),
-  ].filter((value): value is string => Boolean(value));
-}
-
-async function findCompiler(explicit: string | undefined): Promise<string | null> {
-  for (const candidate of compilerCandidates(explicit)) {
+function verifiedSystemPowerShell(): string | null {
+  const roots = [process.env.SystemRoot, process.env.WINDIR].filter(
+    (value): value is string => Boolean(value),
+  );
+  for (const root of new Set(roots)) {
+    const expected = path.resolve(
+      root,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    );
     try {
-      await fs.promises.access(candidate, fs.constants.X_OK);
-      return candidate;
+      const real =
+        typeof fs.realpathSync.native === "function"
+          ? fs.realpathSync.native(expected)
+          : fs.realpathSync(expected);
+      const stat = fs.statSync(real);
+      if (sameWindowsPath(real, expected) && stat.isFile() && stat.size > 0) {
+        return real;
+      }
     } catch {
-      // Try the next known Windows compiler location.
+      // Try the next system-root spelling.
     }
   }
   return null;
 }
 
-async function atomicWrite(destination: string, data: Buffer | string): Promise<void> {
-  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
-  const temporary = `${destination}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-  try {
-    await fs.promises.writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      try {
-        await fs.promises.rename(temporary, destination);
-        return;
-      } catch {
-        try {
-          if ((await fs.promises.readFile(destination)).equals(bytes)) {
-            await fs.promises.rm(temporary, { force: true });
-            return;
-          }
-        } catch {
-          // Another process may be replacing the complete file.
-        }
-        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
-      }
-    }
-    throw unavailable();
-  } catch {
-    try {
-      await fs.promises.rm(temporary, { force: true });
-    } catch {
-      // Never expose temporary cache paths.
-    }
-    throw unavailable();
-  }
+function responseLimitBytes(maxBytes: number): number {
+  return 4 * Math.ceil(maxBytes / 3) + RESPONSE_OVERHEAD_BYTES;
 }
 
-async function publishSource(sourcePath: string): Promise<void> {
-  try {
-    if ((await sha256File(sourcePath)) === SOURCE_SHA256) return;
-  } catch {
-    // A missing or unreadable source is rebuilt from the embedded constant.
+function validBase64(value: unknown, maxLength: number): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length > maxLength ||
+    value.length % 4 !== 0
+  ) {
+    return false;
   }
-  await atomicWrite(sourcePath, SOURCE_BYTES);
-  if ((await sha256File(sourcePath)) !== SOURCE_SHA256) throw unavailable();
-}
-
-function parseManifest(raw: string): WindowsPinnedImageReaderManifest | null {
-  try {
-    const value = JSON.parse(raw) as Partial<WindowsPinnedImageReaderManifest>;
+  let padding = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code === 61) {
+      padding += 1;
+      if (padding > 2) return false;
+      continue;
+    }
     if (
-      value.schema !== 1 ||
-      value.sourceSha256 !== SOURCE_SHA256 ||
-      typeof value.artifactSha256 !== "string" ||
-      !/^[0-9a-f]{64}$/.test(value.artifactSha256) ||
-      typeof value.artifactFile !== "string" ||
-      !/^reader-[0-9a-f]{64}-[0-9a-f]{16}\.exe$/.test(value.artifactFile)
+      padding > 0 ||
+      !(
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        (code >= 48 && code <= 57) ||
+        code === 43 ||
+        code === 47
+      )
     ) {
-      return null;
+      return false;
     }
-    return value as WindowsPinnedImageReaderManifest;
-  } catch {
-    return null;
+  }
+  return true;
+}
+
+function resultForError(code: number): WindowsPinnedImageReaderResult {
+  return {
+    ok: false,
+    stdout: "",
+    stderr: "",
+    code,
+    timedOut: false,
+  };
+}
+
+function clearPending(runtime: HostRuntime): void {
+  const pending = runtime.pending;
+  if (!pending) return;
+  runtime.pending = undefined;
+  clearTimeout(pending.timer);
+  if (pending.signal && pending.onAbort) {
+    pending.signal.removeEventListener("abort", pending.onAbort);
   }
 }
 
-export async function inspectWindowsPinnedImageReader(
-  options: WindowsPinnedImageReaderOptions = {},
-): Promise<WindowsPinnedImageReaderInspection | null> {
-  if (process.platform !== "win32") return null;
-  const paths = helperPaths(options.dataDir ?? env.dataDir);
+function failHost(runtime: HostRuntime, error?: Error): void {
+  if (runtime.dead) return;
+  runtime.dead = true;
+  if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
+  if (activeHost === runtime) activeHost = null;
+  runtime.readyReject?.(error ?? unavailable());
+  runtime.readyReject = undefined;
+  runtime.readyResolve = undefined;
+  const pending = runtime.pending;
+  clearPending(runtime);
+  pending?.reject(error ?? unavailable());
+  if (runtime.child.exitCode === null) {
+    try {
+      runtime.child.kill("SIGTERM");
+    } catch {
+      // The process may already be gone.
+    }
+  }
+}
+
+function handleHostLine(runtime: HostRuntime, line: string): void {
+  let message: Record<string, unknown>;
   try {
-    const manifest = parseManifest(
-      await fs.promises.readFile(paths.manifestPath, "utf8"),
-    );
-    if (!manifest) return null;
-    const executablePath = path.resolve(paths.cacheDir, manifest.artifactFile);
-    if (path.dirname(executablePath) !== paths.cacheDir) return null;
-    if ((await sha256File(executablePath)) !== manifest.artifactSha256) return null;
-    return {
-      sourcePath: paths.sourcePath,
-      manifestPath: paths.manifestPath,
-      executablePath,
-      sourceSha256: manifest.sourceSha256,
-      artifactSha256: manifest.artifactSha256,
-    };
+    const parsed = JSON.parse(line) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw unavailable();
+    }
+    message = parsed as Record<string, unknown>;
   } catch {
-    return null;
+    failHost(runtime);
+    return;
   }
-}
 
-async function runCompilerBounded(
-  compiler: string,
-  args: string[],
-  timeoutMs: number,
-): Promise<void> {
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let timedOut = false;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
-    const child = spawn(compiler, args, {
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    const finish = (ok: boolean): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-      if (ok) resolve();
-      else reject(unavailable());
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // The close/error event still terminates the promise.
-      }
-      killTimer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // Best-effort termination of the bounded compiler process.
-        }
-      }, 1_000);
-      killTimer.unref?.();
-    }, timeoutMs);
-    child.once("error", () => finish(false));
-    child.once("close", (code) => finish(code === 0 && !timedOut));
+  if (!runtime.ready) {
+    if (message.ready !== true || message.protocol !== HOST_PROTOCOL) {
+      failHost(runtime);
+      return;
+    }
+    runtime.ready = true;
+    if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
+    const resolve = runtime.readyResolve;
+    runtime.readyResolve = undefined;
+    runtime.readyReject = undefined;
+    resolve?.(runtime);
+    return;
+  }
+
+  const pending = runtime.pending;
+  if (!pending || message.id !== pending.id) {
+    failHost(runtime);
+    return;
+  }
+  const code = message.code;
+  if (!Number.isSafeInteger(code) || (code as number) < 0 || (code as number) > 127) {
+    failHost(runtime);
+    return;
+  }
+  clearPending(runtime);
+  if (code !== 0) {
+    pending.resolve(resultForError(code as number));
+    return;
+  }
+
+  const maxDataLength = 4 * Math.ceil(pending.maxBytes / 3);
+  const maxPathLength = 256 * 1024;
+  if (
+    !validBase64(message.rootB64, maxPathLength) ||
+    !validBase64(message.targetB64, maxPathLength) ||
+    !validBase64(message.dataB64, maxDataLength)
+  ) {
+    pending.reject(unavailable());
+    failHost(runtime);
+    return;
+  }
+  pending.resolve({
+    ok: true,
+    stdout: `SOVREL_IMAGE_READ_V1\n${message.rootB64}\n${message.targetB64}\n${message.dataB64}\n`,
+    stderr: "",
+    code: 0,
+    timedOut: false,
   });
 }
 
-async function verifyOrBuildWindowsPinnedImageReader(
-  options: WindowsPinnedImageReaderOptions,
-): Promise<string> {
-  if (process.platform !== "win32") throw unavailable();
-  const timeoutMs = options.compileTimeoutMs ?? DEFAULT_COMPILE_TIMEOUT_MS;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
-  const verified = await inspectWindowsPinnedImageReader(options);
-  if (verified) return verified.executablePath;
-
-  const paths = helperPaths(options.dataDir ?? env.dataDir);
-  const temporaryOutput = path.join(
-    paths.cacheDir,
-    `reader-${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp.exe`,
-  );
-  try {
-    await fs.promises.mkdir(paths.cacheDir, { recursive: true, mode: 0o700 });
-    await publishSource(paths.sourcePath);
-    const compiler = await findCompiler(options.cscPath);
-    if (!compiler) throw unavailable();
-    options.onCompile?.();
-    await runCompilerBounded(
-      compiler,
-      [
-        "/nologo",
-        "/optimize+",
-        "/target:exe",
-        `/out:${temporaryOutput}`,
-        paths.sourcePath,
-      ],
-      timeoutMs,
-    );
-    const artifactSha256 = await sha256File(temporaryOutput);
-    const artifactFile = `reader-${artifactSha256}-${crypto.randomBytes(8).toString("hex")}.exe`;
-    const artifactPath = path.join(paths.cacheDir, artifactFile);
-    await fs.promises.rename(temporaryOutput, artifactPath);
-    if ((await sha256File(artifactPath)) !== artifactSha256) throw unavailable();
-
-    const manifest: WindowsPinnedImageReaderManifest = {
-      schema: 1,
-      sourceSha256: SOURCE_SHA256,
-      artifactSha256,
-      artifactFile,
-    };
-    await atomicWrite(paths.manifestPath, `${JSON.stringify(manifest)}\n`);
-    const installed = await inspectWindowsPinnedImageReader(options);
-    if (!installed) throw unavailable();
-    return installed.executablePath;
-  } catch (error) {
-    try {
-      await fs.promises.rm(temporaryOutput, { force: true });
-    } catch {
-      // Never surface helper paths or compiler diagnostics.
+function handleHostChunk(runtime: HostRuntime, chunk: Buffer): void {
+  if (runtime.dead) return;
+  let offset = 0;
+  while (offset < chunk.length) {
+    const newline = chunk.indexOf(0x0a, offset);
+    const end = newline === -1 ? chunk.length : newline;
+    if (end > offset) {
+      const part = chunk.subarray(offset, end);
+      runtime.lineChunks.push(part);
+      runtime.lineBytes += part.length;
     }
-    if (error instanceof WindowsPinnedImageReaderUnavailableError) throw error;
-    throw unavailable();
+    const limit = runtime.pending
+      ? responseLimitBytes(runtime.pending.maxBytes)
+      : READY_LINE_LIMIT_BYTES;
+    if (runtime.lineBytes > limit) {
+      failHost(runtime);
+      return;
+    }
+    if (newline === -1) return;
+    const line = Buffer.concat(runtime.lineChunks, runtime.lineBytes).toString("utf8");
+    runtime.lineChunks = [];
+    runtime.lineBytes = 0;
+    handleHostLine(runtime, line);
+    if (runtime.dead) return;
+    offset = newline + 1;
   }
 }
 
-export function prewarmWindowsPinnedImageReader(
-  options: WindowsPinnedImageReaderOptions = {},
-): Promise<string> {
-  if (process.platform !== "win32") {
+function installExitHook(): void {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.once("exit", () => {
+    const runtime = activeHost;
+    activeHost = null;
+    if (runtime?.child.exitCode === null) {
+      try {
+        runtime.child.kill("SIGTERM");
+      } catch {
+        // Best-effort child cleanup during process exit.
+      }
+    }
+  });
+}
+
+function startHost(options: WindowsPinnedImageReaderOptions): Promise<HostRuntime> {
+  const executable = verifiedSystemPowerShell();
+  if (!executable) return Promise.reject(unavailable());
+  const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
+  if (!Number.isSafeInteger(startupTimeoutMs) || startupTimeoutMs <= 0) {
     return Promise.reject(unavailable());
   }
-  const dataDir = path.resolve(options.dataDir ?? env.dataDir);
-  const key = dataDir;
-  const running = inflightPrewarm.get(key);
-  if (running) return running;
-  const task = verifyOrBuildWindowsPinnedImageReader(options).finally(() => {
-    inflightPrewarm.delete(key);
+
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    options.onCompile?.();
+    child = spawn(
+      executable,
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        ENCODED_HOST_COMMAND,
+      ],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        shell: false,
+      },
+    );
+  } catch {
+    return Promise.reject(unavailable());
+  }
+  installExitHook();
+
+  const runtime: HostRuntime = {
+    child,
+    executable,
+    dead: false,
+    ready: false,
+    lineChunks: [],
+    lineBytes: 0,
+    stderrBytes: 0,
+  };
+  return new Promise<HostRuntime>((resolve, reject) => {
+    runtime.readyResolve = resolve;
+    runtime.readyReject = reject;
+    runtime.startupTimer = setTimeout(() => failHost(runtime), startupTimeoutMs);
+    child.stdout.on("data", (chunk: Buffer) => handleHostChunk(runtime, chunk));
+    child.stderr.on("data", (chunk: Buffer) => {
+      runtime.stderrBytes = Math.min(
+        64 * 1024,
+        runtime.stderrBytes + chunk.length,
+      );
+    });
+    child.once("error", () => failHost(runtime));
+    child.once("close", () => failHost(runtime));
   });
-  inflightPrewarm.set(key, task);
-  return task;
 }
 
-export async function windowsPinnedImageReaderCommand(
+async function ensureHost(options: WindowsPinnedImageReaderOptions): Promise<HostRuntime> {
+  if (activeHost && !activeHost.dead && activeHost.ready) return activeHost;
+  if (startingHost) return startingHost;
+  const starting = startHost(options)
+    .then((runtime) => {
+      activeHost = runtime;
+      return runtime;
+    })
+    .finally(() => {
+      if (startingHost === starting) startingHost = null;
+    });
+  startingHost = starting;
+  return starting;
+}
+
+function enqueueExclusive<T>(task: () => Promise<T>): Promise<T> {
+  const prior = requestTail;
+  let release!: () => void;
+  requestTail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return (async () => {
+    await prior;
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  })();
+}
+
+async function requestHost(
+  runtime: HostRuntime,
+  root: string,
+  target: string,
+  maxBytes: number,
+  options: WindowsPinnedImageReaderOptions,
+): Promise<WindowsPinnedImageReaderResult> {
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      stdout: "",
+      stderr: "image read cancelled",
+      code: null,
+      timedOut: true,
+    };
+  }
+  const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw unavailable();
+  const id = nextRequestId;
+  nextRequestId = nextRequestId >= Number.MAX_SAFE_INTEGER ? 1 : nextRequestId + 1;
+  const line = `${JSON.stringify({ id, root, target, maxBytes })}\n`;
+  if (Buffer.byteLength(line, "utf8") > MAX_REQUEST_LINE_BYTES) throw unavailable();
+
+  return new Promise<WindowsPinnedImageReaderResult>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const pending = runtime.pending;
+      if (!pending || pending.id !== id) return;
+      clearPending(runtime);
+      pending.resolve({
+        ok: false,
+        stdout: "",
+        stderr: "",
+        code: null,
+        timedOut: true,
+      });
+      failHost(runtime);
+    }, timeoutMs);
+    const pending: PendingRequest = {
+      id,
+      maxBytes,
+      resolve,
+      reject,
+      timer,
+      ...(options.signal ? { signal: options.signal } : {}),
+    };
+    if (options.signal) {
+      pending.onAbort = () => {
+        if (runtime.pending?.id !== id) return;
+        clearPending(runtime);
+        resolve({
+          ok: false,
+          stdout: "",
+          stderr: "image read cancelled",
+          code: null,
+          timedOut: true,
+        });
+        failHost(runtime);
+      };
+      options.signal.addEventListener("abort", pending.onAbort, { once: true });
+    }
+    runtime.pending = pending;
+    runtime.child.stdin.write(line, (error) => {
+      if (error) failHost(runtime);
+    });
+  });
+}
+
+async function removeLegacyWindowsPinnedImageCache(
+  options: WindowsPinnedImageReaderOptions,
+): Promise<void> {
+  const dataDir = path.resolve(options.dataDir ?? env.dataDir);
+  const legacy = path.join(
+    dataDir,
+    "native-helpers",
+    "win32-pinned-image-reader",
+  );
+  try {
+    const stat = await fs.promises.lstat(legacy);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      await fs.promises.rm(legacy, { force: true });
+      return;
+    }
+    const real = await fs.promises.realpath(legacy);
+    if (!sameWindowsPath(real, legacy)) return;
+    await fs.promises.rm(legacy, { recursive: true, force: true });
+    try {
+      await fs.promises.rmdir(path.dirname(legacy));
+    } catch {
+      // The parent may contain other native helpers from another feature.
+    }
+  } catch {
+    // Missing or intentionally untrusted legacy cache is ignored.
+  }
+}
+
+export async function prewarmWindowsPinnedImageReader(
+  options: WindowsPinnedImageReaderOptions = {},
+): Promise<string> {
+  if (process.platform !== "win32") throw unavailable();
+  await removeLegacyWindowsPinnedImageCache(options);
+  const runtime = await ensureHost(options);
+  return runtime.executable;
+}
+
+export async function runWindowsPinnedImageReader(
   root: string,
   target: string,
   maxBytes: number,
   options: WindowsPinnedImageReaderOptions = {},
-): Promise<string[]> {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw unavailable();
-  return [
-    await prewarmWindowsPinnedImageReader(options),
-    root,
-    target,
-    String(maxBytes),
-  ];
+): Promise<WindowsPinnedImageReaderResult> {
+  if (process.platform !== "win32" || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw unavailable();
+  }
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      stdout: "",
+      stderr: "image read cancelled",
+      code: null,
+      timedOut: true,
+    };
+  }
+  return enqueueExclusive(async () => {
+    if (options.signal?.aborted) {
+      return {
+        ok: false,
+        stdout: "",
+        stderr: "image read cancelled",
+        code: null,
+        timedOut: true,
+      };
+    }
+    await removeLegacyWindowsPinnedImageCache(options);
+    const runtime = await ensureHost(options);
+    return requestHost(runtime, root, target, maxBytes, options);
+  });
+}
+
+export async function closeWindowsPinnedImageReaderHost(): Promise<void> {
+  if (startingHost) {
+    try {
+      await startingHost;
+    } catch {
+      // A failed startup has no live process to close.
+    }
+  }
+  const runtime = activeHost;
+  activeHost = null;
+  if (!runtime) return;
+  runtime.dead = true;
+  if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
+  const pending = runtime.pending;
+  clearPending(runtime);
+  pending?.resolve({
+    ok: false,
+    stdout: "",
+    stderr: "image reader host closed",
+    code: null,
+    timedOut: true,
+  });
+  if (runtime.child.exitCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        runtime.child.kill("SIGKILL");
+      } catch {
+        // The host already exited.
+      }
+      resolve();
+    }, 1_000);
+    runtime.child.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      runtime.child.stdin.end();
+      runtime.child.kill("SIGTERM");
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
 }

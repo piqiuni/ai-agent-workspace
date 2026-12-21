@@ -33,7 +33,10 @@ import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { imageStudioRouter } from "./routes/imageStudio.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
-import { prewarmWindowsPinnedImageReader } from "./windowsPinnedImageReader.js";
+import {
+  closeWindowsPinnedImageReaderHost,
+  prewarmWindowsPinnedImageReader,
+} from "./windowsPinnedImageReader.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
 import { startProjectAutomation, stopProjectAutomation } from "./pm/automation/runtime.js";
 import { mediaRouter } from "./routes/media.js";
@@ -490,6 +493,7 @@ const shutdown = (): void => {
     claudeTerminalsClosed,
     serverClosed,
     supervisorStopped,
+    closeWindowsPinnedImageReaderHost(),
   ]).then(() => {
     clearTimeout(forceClose);
     checkpointDatabase();

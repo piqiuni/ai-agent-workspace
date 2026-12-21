@@ -70,9 +70,9 @@ const { claudeResumeRouter } = await import("../src/routes/claudeResume.js");
 const { agyRouter } = await import("../src/routes/agy.js");
 const { runRemoteAsync } = await import("../src/rpc/host-remote-exec.js");
 const {
-  inspectWindowsPinnedImageReader,
+  closeWindowsPinnedImageReaderHost,
   prewarmWindowsPinnedImageReader,
-  windowsPinnedImageReaderCommand,
+  runWindowsPinnedImageReader,
 } = await import("../src/windowsPinnedImageReader.js");
 
 const user = db.createUser({
@@ -251,7 +251,8 @@ async function waitFor(check: () => boolean, label: string, timeoutMs = 5_000): 
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-after(() => {
+after(async () => {
+  await closeWindowsPinnedImageReaderHost();
   acp.closeAllAcpSessions();
   closeAllLocalClaudeResumeTurns();
   routeServer.closeAllConnections?.();
@@ -634,21 +635,34 @@ test("local-artifact image reads reject a directory-link swap after resolution",
 });
 
 test(
-  "Windows native pinned reader compiles, receives strict arguments, and rejects reparse links",
+  "Windows trusted PowerShell reader prewarms asynchronously and ignores writable dataDir",
   { skip: process.platform !== "win32" },
   async () => {
     const root = path.join(tempRoot, "native-reader-root");
     const nested = path.join(root, "资源-目录");
     const target = path.join(nested, "图像.png");
     const outsideDir = path.join(tempRoot, "native-reader-outside");
+    const helperDataDir = path.join(tempRoot, "native helper data with spaces");
+    const legacyCache = path.join(
+      helperDataDir,
+      "native-helpers",
+      "win32-pinned-image-reader",
+    );
     fs.mkdirSync(nested, { recursive: true });
     fs.mkdirSync(outsideDir, { recursive: true });
+    fs.mkdirSync(legacyCache, { recursive: true });
     fs.writeFileSync(target, pngBytes);
-    fs.writeFileSync(path.join(outsideDir, "pixel.png"), Buffer.concat([pngBytes, Buffer.from("outside")]));
+    fs.writeFileSync(
+      path.join(outsideDir, "pixel.png"),
+      Buffer.concat([pngBytes, Buffer.from("outside")]),
+    );
+    fs.writeFileSync(path.join(legacyCache, "manifest.json"), "{\"tampered\":true}");
+    fs.writeFileSync(path.join(legacyCache, "reader.exe"), "not-an-executable");
 
+    await closeWindowsPinnedImageReaderHost();
     let compiles = 0;
     const helperOptions = {
-      dataDir: path.join(tempRoot, "native helper cache with spaces"),
+      dataDir: helperDataDir,
       onCompile: () => {
         compiles += 1;
       },
@@ -657,70 +671,43 @@ test(
     const ticker = setInterval(() => {
       eventLoopTicks += 1;
     }, 1);
-    const [executable, sharedPrewarm] = await Promise.all([
+    const [systemPowerShell, sharedPrewarm] = await Promise.all([
       prewarmWindowsPinnedImageReader(helperOptions),
       prewarmWindowsPinnedImageReader(helperOptions),
     ]);
     clearInterval(ticker);
     assert.ok(eventLoopTicks > 0, "prewarm must not block the Node event loop");
-    assert.equal(sharedPrewarm, executable);
-    assert.equal(fs.existsSync(executable), true);
+    assert.equal(sharedPrewarm, systemPowerShell);
+    assert.match(systemPowerShell, /\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+    assert.equal(fs.existsSync(systemPowerShell), true);
     assert.equal(compiles, 1);
-    const inspection = await inspectWindowsPinnedImageReader(helperOptions);
-    assert.ok(inspection);
-    assert.equal(inspection.executablePath, executable);
-    assert.equal(
-      crypto.createHash("sha256").update(fs.readFileSync(executable)).digest("hex"),
-      inspection.artifactSha256,
-    );
-    const persistedManifest = JSON.parse(
-      fs.readFileSync(inspection.manifestPath, "utf8"),
-    ) as { artifactSha256: string; sourceSha256: string };
-    assert.equal(persistedManifest.artifactSha256, inspection.artifactSha256);
-    assert.equal(persistedManifest.sourceSha256, inspection.sourceSha256);
+    assert.equal(fs.existsSync(legacyCache), false);
 
-    const command = await windowsPinnedImageReaderCommand(root, target, 1024, {
+    fs.mkdirSync(legacyCache, { recursive: true });
+    fs.writeFileSync(path.join(legacyCache, "manifest.json"), "{\"tampered\":true}");
+    fs.writeFileSync(path.join(legacyCache, "reader.exe"), "tampered-after-prewarm");
+    const command = await runWindowsPinnedImageReader(root, target, 1024, {
       ...helperOptions,
-      cscPath: path.join(tempRoot, "compiler-must-not-run-inline.exe"),
+      signal: undefined,
     });
     assert.equal(compiles, 1);
-    assert.equal(fs.existsSync(command[0] ?? ""), true);
-    assert.deepEqual(command.slice(1), [root, target, "1024"]);
-    const valid = await runRemoteAsync(
-      { name: "Windows native reader fixture", kind: "local" },
-      command,
-      15_000,
-      10,
-      undefined,
-      { stdoutLimitBytes: 8192, failOnStdoutOverflow: true },
-    );
-    assert.equal(valid.ok, true);
-    const validLines = valid.stdout.split(/\r?\n/);
+    assert.equal(command.ok, true);
+    const validLines = command.stdout.split(/\r?\n/);
     assert.equal(validLines[0], "SOVREL_IMAGE_READ_V1");
     assert.equal(
       Buffer.from(validLines.slice(3).join(""), "base64").equals(pngBytes),
       true,
     );
+    assert.equal(fs.existsSync(legacyCache), false);
+
     const largeTarget = path.join(nested, "大图.png");
     const largeBytes = Buffer.alloc(MAX_CLAUDE_IMAGE_BYTES);
     pngBytes.copy(largeBytes);
     fs.writeFileSync(largeTarget, largeBytes);
-    const largeCommand = await windowsPinnedImageReaderCommand(
+    const large = await runWindowsPinnedImageReader(
       root,
       largeTarget,
       MAX_CLAUDE_IMAGE_BYTES,
-      helperOptions,
-    );
-    const large = await runRemoteAsync(
-      { name: "Windows native reader fixture", kind: "local" },
-      largeCommand,
-      15_000,
-      10,
-      undefined,
-      {
-        stdoutLimitBytes: 4 * Math.ceil(MAX_CLAUDE_IMAGE_BYTES / 3) + 64 * 1024,
-        failOnStdoutOverflow: true,
-      },
     );
     assert.equal(large.ok, true);
     assert.equal(large.stdoutOverflow, undefined);
@@ -731,20 +718,11 @@ test(
 
     const escapeLink = path.join(root, "escape");
     fs.symlinkSync(outsideDir, escapeLink, "junction");
-    const escapedCommand = await windowsPinnedImageReaderCommand(
-      root,
-      path.join(escapeLink, "pixel.png"),
-      1024,
-      helperOptions,
-    );
     try {
-      const escaped = await runRemoteAsync(
-        { name: "Windows native reader fixture", kind: "local" },
-        escapedCommand,
-        15_000,
-        10,
-        undefined,
-        { stdoutLimitBytes: 8192, failOnStdoutOverflow: true },
+      const escaped = await runWindowsPinnedImageReader(
+        root,
+        path.join(escapeLink, "pixel.png"),
+        1024,
       );
       assert.equal(escaped.ok, false);
       assert.equal(escaped.code, 7);
@@ -754,19 +732,6 @@ test(
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(outsideDir, { recursive: true, force: true });
     }
-
-    fs.appendFileSync(executable, Buffer.from("tampered", "utf8"));
-    assert.equal(await inspectWindowsPinnedImageReader(helperOptions), null);
-    const rebuilt = await prewarmWindowsPinnedImageReader(helperOptions);
-    assert.notEqual(rebuilt, executable);
-    assert.equal(compiles, 2);
-    const rebuiltInspection = await inspectWindowsPinnedImageReader(helperOptions);
-    assert.ok(rebuiltInspection);
-    assert.equal(rebuiltInspection.executablePath, rebuilt);
-    assert.equal(
-      crypto.createHash("sha256").update(fs.readFileSync(rebuilt)).digest("hex"),
-      rebuiltInspection.artifactSha256,
-    );
   },
 );
 
@@ -787,22 +752,14 @@ test(
       path.join(escapedRoot, "pixel.png"),
       Buffer.concat([pngBytes, Buffer.from("outside")]),
     );
-    const command = await windowsPinnedImageReaderCommand(
-      realRoot,
-      path.join(realRoot, "pixel.png"),
-      1024,
-    );
 
     fs.renameSync(linkedParent, parkedParent);
     fs.symlinkSync(outsideParent, linkedParent, "junction");
     try {
-      const result = await runRemoteAsync(
-        { name: "Windows native ancestor fixture", kind: "local" },
-        command,
-        15_000,
-        10,
-        undefined,
-        { stdoutLimitBytes: 8192, failOnStdoutOverflow: true },
+      const result = await runWindowsPinnedImageReader(
+        realRoot,
+        path.join(realRoot, "pixel.png"),
+        1024,
       );
       assert.equal(result.ok, false);
       assert.equal(result.code, 7);
@@ -818,17 +775,23 @@ test(
 );
 
 test(
-  "Windows native reader prewarm is atomic across concurrent processes",
+  "Windows trusted helper is isolated across concurrent processes without a writable executable cache",
   { skip: process.platform !== "win32" },
   async () => {
-    const helperDataDir = path.join(tempRoot, "native-concurrent-cache");
+    const root = path.join(tempRoot, "native-concurrent-root");
+    const target = path.join(root, "pixel.png");
+    const helperDataDir = path.join(tempRoot, "native-concurrent-data");
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(target, pngBytes);
     const worker = [
-      "import { inspectWindowsPinnedImageReader, prewarmWindowsPinnedImageReader } from './server/src/windowsPinnedImageReader.ts';",
-      "const dataDir = process.env.SOVREL_HELPER_CACHE_TEST;",
+      "import { closeWindowsPinnedImageReaderHost, prewarmWindowsPinnedImageReader, runWindowsPinnedImageReader } from './server/src/windowsPinnedImageReader.ts';",
+      "const root = process.env.SOVREL_HELPER_TEST_ROOT;",
+      "const target = process.env.SOVREL_HELPER_TEST_TARGET;",
+      "const dataDir = process.env.SOVREL_HELPER_TEST_DATA;",
       "const executable = await prewarmWindowsPinnedImageReader({ dataDir });",
-      "const inspected = await inspectWindowsPinnedImageReader({ dataDir });",
-      "if (!inspected || inspected.executablePath !== executable) process.exit(2);",
-      "process.stdout.write(executable);",
+      "const result = await runWindowsPinnedImageReader(root, target, 1024);",
+      "await closeWindowsPinnedImageReaderHost();",
+      "process.stdout.write(JSON.stringify({ executable, ok: result.ok, code: result.code, data: result.stdout.split(/\\r?\\n/).slice(3).join('') }));",
     ].join("\n");
     const runWorker = () =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>(
@@ -838,7 +801,12 @@ test(
             ["--import", "tsx", "--input-type=module", "-e", worker],
             {
               cwd: path.resolve(import.meta.dirname, "../.."),
-              env: { ...process.env, SOVREL_HELPER_CACHE_TEST: helperDataDir },
+              env: {
+                ...process.env,
+                SOVREL_HELPER_TEST_ROOT: root,
+                SOVREL_HELPER_TEST_TARGET: target,
+                SOVREL_HELPER_TEST_DATA: helperDataDir,
+              },
               windowsHide: true,
               stdio: ["ignore", "pipe", "pipe"],
             },
@@ -859,22 +827,21 @@ test(
     const results = await Promise.all([runWorker(), runWorker()]);
     for (const result of results) {
       assert.equal(result.code, 0, result.stderr);
-      assert.equal(fs.existsSync(result.stdout), true);
+      const payload = JSON.parse(result.stdout) as {
+        executable: string;
+        ok: boolean;
+        code: number;
+        data: string;
+      };
+      assert.match(
+        payload.executable,
+        /\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i,
+      );
+      assert.equal(payload.ok, true);
+      assert.equal(payload.code, 0);
+      assert.equal(Buffer.from(payload.data, "base64").equals(pngBytes), true);
     }
-    const inspected = await inspectWindowsPinnedImageReader({
-      dataDir: helperDataDir,
-    });
-    assert.ok(inspected);
-    assert.equal(
-      results.some((result) => result.stdout === inspected.executablePath),
-      true,
-    );
-    assert.equal(
-      fs
-        .readdirSync(path.dirname(inspected.manifestPath))
-        .some((name) => name.includes(".tmp")),
-      false,
-    );
+    assert.equal(fs.existsSync(path.join(helperDataDir, "native-helpers")), false);
   },
 );
 

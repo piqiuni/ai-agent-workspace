@@ -6,7 +6,7 @@ import { isHostPathWithinScope } from "../hostPath.js";
 import { sameHostPath } from "../hostPathRealPath.js";
 import { runRemoteAsync } from "../rpc/host-connection.js";
 import {
-  windowsPinnedImageReaderCommand,
+  runWindowsPinnedImageReader,
   WindowsPinnedImageReaderUnavailableError,
 } from "../windowsPinnedImageReader.js";
 import type { MediaRef } from "./types.js";
@@ -444,43 +444,45 @@ async function readRemoteImageBytes(
   runtime: ImagePayloadRuntime,
 ): Promise<Buffer> {
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
-  let command: string[];
-  try {
-    if (host.config.kind === "local" && process.platform === "win32") {
-      command = await windowsPinnedImageReaderCommand(
+  let result: {
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+    code: number | null;
+    timedOut: boolean;
+    stdoutOverflow?: boolean;
+  };
+  if (host.config.kind === "local" && process.platform === "win32") {
+    try {
+      result = await runWindowsPinnedImageReader(
         readScope?.root ?? "",
         absolutePath,
         maxBytes,
       );
-    } else {
-      command = pinnedRemoteImageReadCommand(
-        readScope?.root ?? "",
-        absolutePath,
-        maxBytes,
-      );
+    } catch (error) {
+      if (error instanceof WindowsPinnedImageReaderUnavailableError) {
+        throw new ImageAttachmentError(
+          "verified root-relative image reads are unavailable on this Host",
+          409,
+          "media_unreadable",
+        );
+      }
+      throw error;
     }
-  } catch (error) {
-    if (error instanceof WindowsPinnedImageReaderUnavailableError) {
-      throw new ImageAttachmentError(
-        "verified root-relative image reads are unavailable on this Host",
-        409,
-        "media_unreadable",
-      );
-    }
-    throw error;
+  } else {
+    const stdoutLimitBytes = 4 * Math.ceil(maxBytes / 3) + 64 * 1024;
+    result = await run(
+      host.config,
+      pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes),
+      120_000,
+      10,
+      undefined,
+      {
+        stdoutLimitBytes,
+        failOnStdoutOverflow: true,
+      },
+    );
   }
-  const stdoutLimitBytes = 4 * Math.ceil(maxBytes / 3) + 64 * 1024;
-  const result = await run(
-    host.config,
-    command,
-    120_000,
-    10,
-    undefined,
-    {
-      stdoutLimitBytes,
-      failOnStdoutOverflow: true,
-    },
-  );
   if (result.stdoutOverflow) {
     throw new ImageAttachmentError(
       "image attachment exceeded the bounded remote read budget",

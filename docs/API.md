@@ -1585,13 +1585,17 @@ as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
 Verified workspace and trusted local-artifact reads always traverse from a
 pinned root handle with component-relative no-follow opens and read only the
 verified final descriptor; swapping a parent or target reparse point fails
-closed. Windows local Hosts bundle a native helper source. Gateway prewarms it
-asynchronously with the Windows .NET Framework C# compiler, publishes source,
-artifact and SHA-256 manifest through temporary files plus atomic rename, and
-verifies the artifact hash before every use. The warm request path does not run
-the compiler; tampered artifacts invalidate and rebuild. The helper opens the
-root with `CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
-`NtCreateFile.RootDirectory`. POSIX local and SSH Hosts require `python3` with
+closed. Windows local Hosts never execute helper artifacts from writable data
+directories. A bundled C# source is compiled in memory by the ACL-protected
+system `powershell.exe`, whose canonical `System32` path is verified before
+spawn. The bundled source is verified against a SHA-256 digest compiled into
+server code before compilation. One long-lived process receives bounded JSON
+requests over stdin and returns bounded JSON over stdout. Startup is
+asynchronously prewarmed and the warm request path does not run the compiler.
+The helper opens the root with
+`CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
+`NtCreateFile.RootDirectory`. Legacy runtime-compiled cache directories are
+removed without being trusted. POSIX local and SSH Hosts require `python3` with
 `dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY` and `O_CLOEXEC`; missing runtimes or
 primitives fail closed. Both paths use a byte-bounded stdout budget sized for
 the 5/8 MiB limits and never accept truncated output. Unscoped upload tokens
