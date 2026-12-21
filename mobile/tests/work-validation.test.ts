@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type {
-  HostGroup,
-  SessionSummary,
-} from '../src/domain/types';
-import type { WorkGatewaySnapshot } from '../src/features/work/types';
 import { createFixtureWorkGateway } from '../src/features/work/fixtureGateway';
+import type {
+  WorkGatewayWireEvent,
+  WorkGatewayWireHost,
+  WorkGatewayWireSession,
+  WorkGatewayWireSnapshot,
+} from '../src/features/work/types';
 import {
   MAX_SESSIONS,
   MAX_TEXT_LENGTH,
@@ -16,8 +17,8 @@ import {
 
 function session(
   id: string,
-  status: SessionSummary['status'] = 'running',
-): SessionSummary {
+  status: WorkGatewayWireSession['status'] = 'running',
+): WorkGatewayWireSession {
   return {
     id,
     title: `Task ${id}`,
@@ -33,7 +34,7 @@ function session(
   };
 }
 
-function hosts(sessions: SessionSummary[]): HostGroup[] {
+function hosts(sessions: readonly WorkGatewayWireSession[]): WorkGatewayWireHost[] {
   return [{
     id: 'host-1',
     name: 'Studio PC',
@@ -49,12 +50,15 @@ function hosts(sessions: SessionSummary[]): HostGroup[] {
   }];
 }
 
-function snapshot(hostsValue: HostGroup[]): WorkGatewaySnapshot {
+function snapshot(hostsValue: WorkGatewayWireHost[]): WorkGatewayWireSnapshot {
   return { epoch: 'epoch-1', sequence: 0, hosts: hostsValue, attention: [] };
 }
 
 test('Work validation normalizes canonical claude-code and accepts the contract text limit', () => {
-  const rawSession = { ...session('session-claude'), provider: 'claude-code' };
+  const rawSession: WorkGatewayWireSession = {
+    ...session('session-claude'),
+    provider: 'claude-code',
+  };
   const parsedSnapshot = parseWorkGatewaySnapshot({
     epoch: 'epoch-1',
     sequence: 0,
@@ -66,14 +70,15 @@ test('Work validation normalizes canonical claude-code and accepts the contract 
   });
   assert.equal(parsedSnapshot?.hosts[0]?.workspaces[0]?.sessions[0]?.provider, 'claude');
 
-  const parsedEvent = parseWorkGatewayEvent({
+  const rawEvent: WorkGatewayWireEvent = {
     type: 'session.upsert',
     epoch: 'epoch-1',
     sequence: 1,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: rawSession,
-  });
+  };
+  const parsedEvent = parseWorkGatewayEvent(rawEvent);
   assert.equal(
     parsedEvent?.type === 'session.upsert' ? parsedEvent.session.provider : null,
     'claude',
@@ -84,6 +89,25 @@ test('Work validation normalizes canonical claude-code and accepts the contract 
   assert.equal(
     parseWorkGatewaySnapshot(
       snapshot(hosts([{ ...maxTextSession, title: `${maxTextSession.title}x` }])),
+    ),
+    null,
+  );
+  assert.ok(parseWorkGatewaySnapshot(
+    snapshot(hosts([{
+      ...session('session-valid-unicode'),
+      title: `Valid ${String.fromCodePoint(0x1f600)}`,
+    }])),
+  ));
+  assert.equal(
+    parseWorkGatewaySnapshot(snapshot(hosts([session(`lone-high-${String.fromCharCode(0xd800)}`)]))),
+    null,
+  );
+  assert.equal(
+    parseWorkGatewaySnapshot(
+      snapshot(hosts([{
+        ...session('lone-low-title'),
+        title: `bad-${String.fromCharCode(0xdc00)}`,
+      }])),
     ),
     null,
   );
@@ -101,10 +125,11 @@ test('Work fixture source uses canonical Gateway provider values before normaliz
   const raw = await createFixtureWorkGateway('ready').fetchSnapshot({ cursor: null });
   const providers = raw.hosts.flatMap((host) =>
     host.workspaces.flatMap((workspace) => workspace.sessions.map((item) => item.provider)),
-  ) as string[];
-  assert.ok(providers.includes('claude-code'));
-  assert.equal(providers.includes('claude'), false);
-  assert.equal(providers.includes('direct'), false);
+  );
+  const providerSet = new Set<string>(providers);
+  assert.ok(providerSet.has('claude-code'));
+  assert.equal(providerSet.has('claude'), false);
+  assert.equal(providerSet.has('direct'), false);
 
   const parsed = parseWorkGatewaySnapshot(raw);
   assert.ok(parsed);
@@ -154,7 +179,7 @@ test('Work snapshot parsing aborts one session past the global cap without walki
     (_, index) => session(`capped-${index}`),
   );
   const baseHost = hosts(firstSessions)[0]!;
-  const secondSessions: SessionSummary[] = new Array(MAX_SESSIONS);
+  const secondSessions: WorkGatewayWireSession[] = new Array(MAX_SESSIONS);
   secondSessions[0] = session('first-over-cap');
   let lateEntryRead = false;
   Object.defineProperty(secondSessions, MAX_SESSIONS - 1, {

@@ -1,4 +1,9 @@
-import type { AttentionItem, HostGroup } from '../../domain/types';
+import type {
+  AttentionItem,
+  HostGroup,
+  SessionSummary,
+  WorkspaceSummary,
+} from '../../domain/types';
 
 export interface WorkCursor {
   readonly epoch: string;
@@ -10,12 +15,64 @@ export interface WorkEventEnvelope {
   readonly sequence: number;
 }
 
+export type WorkGatewayWireProvider = 'codex' | 'claude-code' | 'agy';
+
+export type WorkGatewayWireSession =
+  Omit<SessionSummary, 'provider'> & {
+    readonly provider: WorkGatewayWireProvider;
+  };
+
+export type WorkGatewayWireWorkspace =
+  Omit<WorkspaceSummary, 'sessions'> & {
+    readonly sessions: readonly WorkGatewayWireSession[];
+  };
+
+export type WorkGatewayWireHost =
+  Omit<HostGroup, 'workspaces'> & {
+    readonly workspaces: readonly WorkGatewayWireWorkspace[];
+  };
+
+export interface WorkGatewayWireSnapshot {
+  readonly epoch: string;
+  readonly sequence: number;
+  readonly hosts: readonly WorkGatewayWireHost[];
+  readonly attention: readonly AttentionItem[];
+}
+
 export interface WorkGatewaySnapshot {
   readonly epoch: string;
   readonly sequence: number;
   readonly hosts: readonly HostGroup[];
   readonly attention: readonly AttentionItem[];
 }
+
+export type WorkGatewayWireEvent =
+  | {
+      readonly type: 'session.upsert';
+      readonly epoch: string;
+      readonly sequence: number;
+      readonly hostId: string;
+      readonly workspaceId: string;
+      readonly session: WorkGatewayWireSession;
+    }
+  | {
+      readonly type: 'session.remove';
+      readonly epoch: string;
+      readonly sequence: number;
+      readonly sessionId: string;
+    }
+  | {
+      readonly type: 'attention.upsert';
+      readonly epoch: string;
+      readonly sequence: number;
+      readonly item: AttentionItem;
+    }
+  | {
+      readonly type: 'attention.remove';
+      readonly epoch: string;
+      readonly sequence: number;
+      readonly attentionId: string;
+    };
 
 export type WorkGatewayEvent =
   | {
@@ -52,10 +109,10 @@ export interface WorkGatewaySubscription {
 export interface WorkGatewayClient {
   fetchSnapshot(input: {
     readonly cursor: WorkCursor | null;
-  }): Promise<WorkGatewaySnapshot>;
+  }): Promise<unknown>;
   subscribe(input: {
     readonly cursor: WorkCursor;
-    readonly onEvent: (event: WorkGatewayEvent) => void;
+    readonly onEvent: (event: unknown) => void;
     readonly onDisconnect: () => void;
   }): Promise<WorkGatewaySubscription>;
 }

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {
   AttentionItem,
-  HostGroup,
   SessionSummary,
 } from '../src/domain/types';
 import { WorkController } from '../src/features/work/workController';
@@ -15,9 +14,10 @@ import {
 import type {
   WorkCursor,
   WorkGatewayClient,
-  WorkGatewayEvent,
-  WorkGatewaySnapshot,
   WorkGatewaySubscription,
+  WorkGatewayWireHost,
+  WorkGatewayWireSession,
+  WorkGatewayWireSnapshot,
 } from '../src/features/work/types';
 
 async function settle(): Promise<void> {
@@ -30,7 +30,7 @@ function session(
   id: string,
   status: SessionSummary['status'] = 'running',
   unread = false,
-): SessionSummary {
+): WorkGatewayWireSession {
   return {
     id,
     title: `Task ${id}`,
@@ -48,14 +48,14 @@ function session(
 
 function snapshot(
   sequence: number,
-  hosts: HostGroup[],
+  hosts: WorkGatewayWireHost[],
   attention: AttentionItem[] = [],
   epoch = 'epoch-1',
-): WorkGatewaySnapshot {
+): WorkGatewayWireSnapshot {
   return { epoch, sequence, hosts, attention };
 }
 
-function hosts(sessions: SessionSummary[]): HostGroup[] {
+function hosts(sessions: readonly WorkGatewayWireSession[]): WorkGatewayWireHost[] {
   return [
     {
       id: 'host-1',
@@ -76,16 +76,16 @@ function hosts(sessions: SessionSummary[]): HostGroup[] {
 }
 
 class FakeWorkClient implements WorkGatewayClient {
-  readonly snapshots: Array<WorkGatewaySnapshot | Error> = [];
+  readonly snapshots: Array<unknown | Error> = [];
   readonly fetchCalls: Array<WorkCursor | null> = [];
   readonly subscribeCursors: WorkCursor[] = [];
   subscriptionCloseCalls = 0;
   readonly subscriptionCloseErrors: Error[] = [];
   subscriptionError: Error | null = null;
-  onEvent: ((event: WorkGatewayEvent) => void) | null = null;
+  onEvent: ((event: unknown) => void) | null = null;
   onDisconnect: (() => void) | null = null;
 
-  async fetchSnapshot(input: { cursor: WorkCursor | null }): Promise<WorkGatewaySnapshot> {
+  async fetchSnapshot(input: { cursor: WorkCursor | null }): Promise<unknown> {
     this.fetchCalls.push(input.cursor);
     const next = this.snapshots.shift();
     if (!next) throw new Error('missing fake snapshot');
@@ -95,7 +95,7 @@ class FakeWorkClient implements WorkGatewayClient {
 
   async subscribe(input: {
     cursor: WorkCursor;
-    onEvent: (event: WorkGatewayEvent) => void;
+    onEvent: (event: unknown) => void;
     onDisconnect: () => void;
   }): Promise<WorkGatewaySubscription> {
     this.subscribeCursors.push(input.cursor);
@@ -450,7 +450,7 @@ test('WorkController rejects malformed event payloads atomically and resyncs ins
     const before = controller.getState();
 
     assert.doesNotThrow(() => {
-      client.onEvent?.(malformed as WorkGatewayEvent);
+      client.onEvent?.(malformed);
     });
     const immediate = controller.getState();
     assert.equal(immediate.phase, 'resyncing');

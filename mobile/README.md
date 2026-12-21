@@ -63,7 +63,8 @@ The deterministic tests cover:
 - strict Work snapshot/event payload validation: unknown fields, missing or
   invalid nested values, unsafe IDs, and oversized collections are rejected
   before projection; malformed events trigger a controlled resync without
-  mutating cached state;
+  mutating cached state; Gateway provider values remain the wire values
+  `codex`, `claude-code`, and `agy`, normalized explicitly for the UI;
 - Ready/Loading/Offline/Empty/Error scenario semantics and write lockout;
 - Paseo workspace filtering, attention ordering, and run summaries;
 - dark/light contrast gates and absence of unsafe local retry semantics.

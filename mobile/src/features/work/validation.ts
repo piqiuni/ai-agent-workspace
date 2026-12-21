@@ -53,11 +53,26 @@ function isBoundedInteger(value: unknown, minimum: number, maximum: number): val
   );
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
+}
+
 function isSafeId(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length >= 1 &&
     value.length <= MAX_ID_LENGTH &&
+    !hasLoneSurrogate(value) &&
     !/[\u0000-\u001f\u007f]/.test(value)
   );
 }
@@ -67,6 +82,7 @@ function isText(value: unknown, allowEmpty = false): value is string {
     typeof value === 'string' &&
     value.length <= MAX_TEXT_LENGTH &&
     (allowEmpty || value.trim().length > 0) &&
+    !hasLoneSurrogate(value) &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
   );
 }
