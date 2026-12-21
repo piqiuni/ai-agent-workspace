@@ -29,11 +29,6 @@ export interface OpenAICompatibleLimits {
   maxRequestChars: number;
 }
 
-export type OpenAICompatibleFetch = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
-
 export interface OpenAICompatibleEndpointLease {
   endpointId: string;
   displayName: string;
@@ -49,16 +44,28 @@ export interface OpenAICompatibleEndpointLease {
   release(): void;
 }
 
+export interface OpenAICompatibleTransportRequest {
+  url: string;
+  init: RequestInit;
+  /** Runtime-verified resolver lease; transports must connect only to these addresses. */
+  lease: OpenAICompatibleEndpointLease;
+}
+
+export type OpenAICompatibleTransport = (
+  request: OpenAICompatibleTransportRequest,
+) => Promise<Response>;
+
 export interface OpenAICompatibleEndpointResolver {
   acquire(request: {
     userId: string;
     endpointId: string;
+    signal?: AbortSignal;
   }): Promise<OpenAICompatibleEndpointLease>;
 }
 
 export interface OpenAICompatibleAdapterOptions {
   resolver: OpenAICompatibleEndpointResolver;
-  fetch?: OpenAICompatibleFetch;
+  transport?: OpenAICompatibleTransport;
   now?: () => number;
   limits?: Partial<OpenAICompatibleLimits>;
 }

@@ -5,9 +5,13 @@ import type { SqliteModelEndpointRepository } from "../../db/modelGatewayReposit
 import { decryptModelCredential } from "../credentialCrypto.js";
 import { ModelGatewayError } from "../errors.js";
 import type { OpenAICompatibleEndpointLease } from "../providers/openaiCompatibleTypes.js";
+import type { ModelNetworkClass } from "../types.js";
 import { assertResolvedAddressesForNetworkClass } from "../urlPolicy.js";
 
-export type AddressLookup = (hostname: string) => Promise<readonly string[]>;
+export type AddressLookup = (
+  hostname: string,
+  options?: { signal?: AbortSignal },
+) => Promise<readonly string[]>;
 
 export interface VaultEndpointResolverOptions {
   repository: SqliteModelEndpointRepository;
@@ -24,6 +28,78 @@ async function defaultLookup(hostname: string): Promise<readonly string[]> {
 
 function unavailable(message: string): never {
   throw new ModelGatewayError(409, "credential_unavailable", message);
+}
+
+function policyMismatch(): ModelGatewayError {
+  return new ModelGatewayError(
+    502,
+    "network_policy_mismatch",
+    "Model endpoint network verification failed",
+  );
+}
+
+async function lookupWithinBound(
+  hostname: string,
+  networkClass: ModelNetworkClass,
+  timeoutMs: number,
+  lookup: AddressLookup,
+  signal?: AbortSignal,
+): Promise<readonly string[]> {
+  if (signal?.aborted) {
+    throw new ModelGatewayError(499, "request_canceled", "Model endpoint lookup was canceled");
+  }
+  return await new Promise<readonly string[]>((resolve, reject) => {
+    const lookupController = new AbortController();
+    let settled = false;
+    const finish = (operation: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      operation();
+    };
+    const timer = setTimeout(() => {
+      finish(() => {
+        lookupController.abort();
+        reject(
+          new ModelGatewayError(
+            504,
+            "network_verification_timeout",
+            "Model endpoint network verification timed out",
+          ),
+        );
+      });
+    }, timeoutMs);
+    const onAbort = (): void => {
+      finish(() => {
+        lookupController.abort(signal?.reason);
+        reject(
+          new ModelGatewayError(499, "request_canceled", "Model endpoint lookup was canceled"),
+        );
+      });
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    void Promise.resolve()
+      .then(() => lookup(hostname, { signal: lookupController.signal }))
+      .then(
+        (addresses) => {
+          if (settled) return;
+          try {
+            const normalized = Array.from(
+              new Set(addresses.map((address) => address.trim())),
+            );
+            assertResolvedAddressesForNetworkClass(networkClass, normalized);
+            finish(() => resolve(Object.freeze(normalized)));
+          } catch {
+            finish(() => reject(policyMismatch()));
+          }
+        },
+        () => {
+          if (!settled) finish(() => reject(policyMismatch()));
+        },
+      );
+  });
 }
 
 /**
@@ -44,25 +120,19 @@ export class VaultEndpointResolver {
   async acquire(request: {
     userId: string;
     endpointId: string;
+    signal?: AbortSignal;
   }): Promise<OpenAICompatibleEndpointLease> {
     const endpoint = this.repository.getEndpoint(request.userId, request.endpointId);
     if (!endpoint || !endpoint.enabled) {
       throw new ModelGatewayError(404, "model_endpoint_not_found", "Model endpoint is unavailable");
     }
     const url = new URL(endpoint.baseUrl);
-    let addresses: readonly string[];
-    try {
-      addresses = await this.lookup(url.hostname.replace(/^\[|\]$/g, ""));
-      assertResolvedAddressesForNetworkClass(endpoint.networkClass, addresses);
-    } catch {
-      throw new ModelGatewayError(
-        502,
-        "network_policy_mismatch",
-        "Model endpoint network verification failed",
-      );
-    }
-    const verifiedAddresses = Object.freeze(
-      Array.from(new Set(addresses.map((address) => address.trim()))),
+    const verifiedAddresses = await lookupWithinBound(
+      url.hostname.replace(/^\[|\]$/g, ""),
+      endpoint.networkClass,
+      endpoint.timeouts.connectTimeoutMs,
+      this.lookup,
+      request.signal,
     );
 
     let credential: Buffer | null = null;

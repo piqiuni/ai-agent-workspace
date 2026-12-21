@@ -2,14 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { SqliteModelEndpointRepository } from "../../db/modelGatewayRepository.js";
 import { ModelEndpointService } from "../service.js";
 import { OpenAICompatibleAdapter } from "../providers/openaiCompatible.js";
-import type { OpenAICompatibleFetch } from "../providers/openaiCompatibleTypes.js";
 import { VaultEndpointResolver, type AddressLookup } from "./endpointResolver.js";
 import { ModelChatService } from "./service.js";
 import { SqliteModelChatStore } from "./sqliteStore.js";
 
 export interface DirectModelChatFactoryOptions {
   database: DatabaseSync;
-  fetch?: OpenAICompatibleFetch;
   lookup?: AddressLookup;
   getMasterSecret?: () => Buffer;
   now?: () => number;
@@ -32,7 +30,6 @@ export function createDirectModelChatService(
   });
   const adapter = new OpenAICompatibleAdapter({
     resolver,
-    fetch: options.fetch,
     now: options.now,
   });
   return new ModelChatService({

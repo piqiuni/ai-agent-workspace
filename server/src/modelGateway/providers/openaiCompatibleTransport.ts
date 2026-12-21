@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { assertResolvedAddressesForNetworkClass } from "../urlPolicy.js";
 import {
   OpenAICompatibleAdapterError,
-  type OpenAICompatibleEndpointLease,
+  type OpenAICompatibleTransportRequest,
 } from "./openaiCompatibleTypes.js";
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
@@ -46,10 +46,9 @@ function responseHeaders(raw: http.IncomingHttpHeaders): Headers {
  * answer from redirecting the socket.
  */
 export async function fetchPinnedEndpoint(
-  rawUrl: string,
-  init: RequestInit,
-  lease: OpenAICompatibleEndpointLease,
+  transportRequest: OpenAICompatibleTransportRequest,
 ): Promise<Response> {
+  const { url: rawUrl, init, lease } = transportRequest;
   if (!Array.isArray(lease.verifiedAddresses) || lease.verifiedAddresses.length === 0) {
     throw new OpenAICompatibleAdapterError("endpoint_network_unverified", "resolve");
   }

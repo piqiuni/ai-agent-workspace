@@ -1,4 +1,5 @@
 import type { ModelCapabilities, ModelDescriptorInput } from "../types.js";
+import { ModelGatewayError } from "../errors.js";
 import {
   OpenAICompatibleAdapterError,
   OpenAICompatibleStreamError,
@@ -11,8 +12,8 @@ import {
   type OpenAICompatibleAdapterErrorCode,
   type OpenAICompatibleAdapterOptions,
   type OpenAICompatibleEndpointLease,
-  type OpenAICompatibleFetch,
   type OpenAICompatibleLimits,
+  type OpenAICompatibleTransport,
 } from "./openaiCompatibleTypes.js";
 import {
   buildEndpointUrl,
@@ -104,7 +105,19 @@ function statusError(status: number): OpenAICompatibleAdapterError {
   return new OpenAICompatibleAdapterError("upstream_failed", "connect", status);
 }
 
-function mapAcquisitionError(error: unknown): OpenAICompatibleAdapterError {
+function mapAcquisitionError(
+  error: unknown,
+  signal?: AbortSignal,
+): OpenAICompatibleAdapterError {
+  if (signal?.aborted) {
+    return new OpenAICompatibleAdapterError("canceled", "connect");
+  }
+  if (
+    error instanceof ModelGatewayError &&
+    error.code === "network_verification_timeout"
+  ) {
+    return new OpenAICompatibleAdapterError("connect_timeout", "connect");
+  }
   if (error instanceof OpenAICompatibleAdapterError) return error;
   return new OpenAICompatibleAdapterError("endpoint_unavailable", "resolve");
 }
@@ -273,7 +286,7 @@ async function readBoundedBody(
 
 export class OpenAICompatibleAdapter {
   private readonly resolver: OpenAICompatibleAdapterOptions["resolver"];
-  private readonly fetcher: OpenAICompatibleFetch | null;
+  private readonly transport: OpenAICompatibleTransport | null;
   private readonly now: () => number;
   private readonly limits: OpenAICompatibleLimits;
 
@@ -282,7 +295,7 @@ export class OpenAICompatibleAdapter {
       throw new Error("OpenAI-compatible endpoint resolver is required");
     }
     this.resolver = options.resolver;
-    this.fetcher = options.fetch ?? null;
+    this.transport = options.transport ?? null;
     this.now = options.now ?? (() => Date.now());
     this.limits = normalizeAdapterLimits(options.limits);
   }
@@ -312,9 +325,10 @@ export class OpenAICompatibleAdapter {
         lease = await this.resolver.acquire({
           userId: request.userId,
           endpointId: request.endpointId,
+          signal: request.signal,
         });
       } catch (error) {
-        throw mapAcquisitionError(error);
+        throw mapAcquisitionError(error, request.signal);
       }
       const canonical = validateLease(lease);
       const headers = buildHeaders(lease, "application/json", "application/json");
@@ -433,9 +447,10 @@ export class OpenAICompatibleAdapter {
         lease = await this.resolver.acquire({
           userId: request.userId,
           endpointId: request.endpointId,
+          signal: request.signal,
         });
       } catch (error) {
-        yield canonicalErrorEvent(mapAcquisitionError(error));
+        yield canonicalErrorEvent(mapAcquisitionError(error, request.signal));
         return;
       }
       yield* this.streamWithLease(request, lease);
@@ -734,9 +749,10 @@ export class OpenAICompatibleAdapter {
     url: string,
     init: RequestInit,
   ): Promise<Response> {
-    return this.fetcher
-      ? this.fetcher(url, init)
-      : fetchPinnedEndpoint(url, init, lease);
+    const request = { url, init, lease };
+    return this.transport
+      ? this.transport(request)
+      : fetchPinnedEndpoint(request);
   }
 
   private activeSignalForModels(
