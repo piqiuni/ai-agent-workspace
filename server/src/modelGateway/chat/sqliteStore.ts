@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   MAX_MODEL_ATTEMPT_EVENTS,
   MAX_MODEL_ATTEMPT_STREAM_EVENTS,
+  type ModelAttemptAppendableEventType,
   type ModelAttemptEvent,
   type ModelAttemptEventData,
   type ModelAttemptEventType,
@@ -586,13 +587,16 @@ export class SqliteModelChatStore {
   appendEvent(
     userId: string,
     attemptId: string,
-    type: Exclude<ModelAttemptEventType, "text_delta">,
+    type: ModelAttemptAppendableEventType,
     data: ModelAttemptEventData,
     now: number,
   ): ModelAttemptEvent {
-    return this.transaction(() =>
-      this.appendEventInTransaction(userId, attemptId, type, data, now),
-    );
+    return this.transaction(() => {
+      if ((type as ModelAttemptEventType) === "attempt_end") {
+        throw new Error("Terminal attempt events must use settleAttempt");
+      }
+      return this.appendEventInTransaction(userId, attemptId, type, data, now);
+    });
   }
 
   settleAttempt(

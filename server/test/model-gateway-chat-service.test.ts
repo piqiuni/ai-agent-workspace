@@ -633,3 +633,21 @@ test("restart recovery settles a cap-exhausted attempt once and stays idempotent
     ctx.db.close();
   }
 });
+
+test("appendEvent cannot bypass settlement for a terminal receipt", () => {
+  const ctx = setup();
+  try {
+    const writeTerminal = () =>
+      ctx.store.appendEvent(
+        "user-a",
+        "ma:v1:00000000-0000-4000-8000-000000000221",
+        // @ts-expect-error attempt_end may only be written by settleAttempt.
+        "attempt_end",
+        { state: "completed" },
+        9_000,
+      );
+    assert.throws(writeTerminal, /Terminal attempt events must use settleAttempt/);
+  } finally {
+    ctx.db.close();
+  }
+});
