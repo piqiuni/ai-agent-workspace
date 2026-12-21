@@ -124,6 +124,8 @@ function classifyConnectionFailure(error: unknown, at: number): ConnectionFailur
         return make('relay_heartbeat_timeout', true);
       case 'capacity_exceeded':
         return make('relay_capacity_exceeded', true);
+      case 'control_unavailable':
+        return make('relay_control_unavailable', true);
       case 'protocol_error':
         return make('relay_protocol_error', false);
       case 'message_too_large':

@@ -51,6 +51,7 @@ export interface SelfHostGatewayControlConfig {
   readonly url: string;
   readonly sharedSecretFile: string;
   readonly timeoutMs: number;
+  readonly keyId: string;
 }
 
 export interface SelfHostConfig {
@@ -333,7 +334,12 @@ function parseGatewayControl(
 ): SelfHostGatewayControlConfig | null {
   if (value === undefined) return null;
   const record = assertObject(value, "gatewayControl");
-  assertExactKeys(record, ["url", "sharedSecretFile"], ["timeoutMs"], "gatewayControl");
+  assertExactKeys(
+    record,
+    ["url", "sharedSecretFile"],
+    ["timeoutMs", "keyId"],
+    "gatewayControl",
+  );
   const url = stringField(record.url, "gatewayControl.url", 2048);
   try {
     validateGatewayControlUrl(url, listen.allowInsecureLoopback);
@@ -352,7 +358,13 @@ function parseGatewayControl(
     record.timeoutMs === undefined
       ? 3000
       : integerField(record.timeoutMs, "gatewayControl.timeoutMs", 1, 15_000);
-  return Object.freeze({ url, sharedSecretFile, timeoutMs });
+  const keyId = record.keyId === undefined
+    ? "primary"
+    : stringField(record.keyId, "gatewayControl.keyId", 64);
+  if (!/^[A-Za-z0-9._-]{1,64}$/u.test(keyId)) {
+    fail("invalid_key_id", "gatewayControl.keyId", "gatewayControl.keyId is invalid");
+  }
+  return Object.freeze({ url, sharedSecretFile, timeoutMs, keyId });
 }
 
 function parseLogging(value: unknown): { readonly level: SelfHostLogLevel } {

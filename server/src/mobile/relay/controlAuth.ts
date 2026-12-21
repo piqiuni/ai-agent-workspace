@@ -24,12 +24,14 @@ const ROUTE_ID = /^[A-Za-z0-9_-]{16,128}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
+const KEY_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_CLOCK_SKEW_MS = 30_000;
 const MAX_NONCE_CACHE = 8_192;
 const MAX_CONTROL_BODY_BYTES = 1024;
 const DEFAULT_RATE_LIMIT = Object.freeze({
   windowMs: 60_000,
   maxRequests: 600,
+  invalidMaxAttempts: 120,
   maxKeys: 4_096,
 });
 
@@ -50,14 +52,16 @@ export interface MobileRelayControlRouterOptions {
   readonly authorize: RelayControlAuthorizer;
   readonly now?: () => number;
   readonly rateLimit?: {
-    readonly windowMs: number;
-    readonly maxRequests: number;
+    readonly windowMs?: number;
+    readonly maxRequests?: number;
+    readonly invalidMaxAttempts?: number;
     readonly maxKeys?: number;
   };
 }
 
 interface ControlBody {
   readonly v: 1;
+  readonly keyId: string;
   readonly connectionId: string;
   readonly role: "gateway" | "mobile";
   readonly routeId: string;
@@ -68,6 +72,7 @@ interface ControlBody {
 export function canonicalRelayControlBody(input: ControlBody): string {
   return JSON.stringify({
     v: 1,
+    keyId: input.keyId,
     connectionId: input.connectionId,
     role: input.role,
     routeId: input.routeId,
@@ -250,6 +255,8 @@ export function createMobileRelayControlRouter(
   const rateLimit = {
     windowMs: options.rateLimit?.windowMs ?? DEFAULT_RATE_LIMIT.windowMs,
     maxRequests: options.rateLimit?.maxRequests ?? DEFAULT_RATE_LIMIT.maxRequests,
+    invalidMaxAttempts:
+      options.rateLimit?.invalidMaxAttempts ?? DEFAULT_RATE_LIMIT.invalidMaxAttempts,
     maxKeys: options.rateLimit?.maxKeys ?? DEFAULT_RATE_LIMIT.maxKeys,
   };
   if (
@@ -257,41 +264,19 @@ export function createMobileRelayControlRouter(
     rateLimit.windowMs <= 0 ||
     !Number.isSafeInteger(rateLimit.maxRequests) ||
     rateLimit.maxRequests <= 0 ||
+    !Number.isSafeInteger(rateLimit.invalidMaxAttempts) ||
+    rateLimit.invalidMaxAttempts <= 0 ||
     !Number.isSafeInteger(rateLimit.maxKeys) ||
     rateLimit.maxKeys <= 0
   ) {
     throw new RangeError("Relay control rate limit is invalid");
   }
+  // Bounded process-local replay cache: lost on restart and not shared across replicas.
   const seenNonces = new Map<string, number>();
-  const buckets = new Map<string, { windowStartedAt: number; count: number }>();
+  const identityBuckets = new Map<string, RateBucket>();
+  const invalidBuckets = new Map<string, RateBucket>();
   const router = express.Router();
 
-  router.use((req: Request, res: Response, next: NextFunction) => {
-    const current = now();
-    const key = req.socket.remoteAddress ?? "unknown";
-    let bucket = buckets.get(key);
-    if (!bucket || current - bucket.windowStartedAt >= rateLimit.windowMs) {
-      bucket = { windowStartedAt: current, count: 0 };
-      buckets.delete(key);
-      buckets.set(key, bucket);
-    }
-    if (bucket.count >= rateLimit.maxRequests) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((bucket.windowStartedAt + rateLimit.windowMs - current) / 1000),
-      );
-      res.setHeader("Retry-After", String(retryAfterSeconds));
-      res.status(429).json({ allowed: false, error: "relay_control_rate_limited" });
-      return;
-    }
-    bucket.count += 1;
-    while (buckets.size > rateLimit.maxKeys) {
-      const oldest = buckets.keys().next().value as string | undefined;
-      if (oldest === undefined) break;
-      buckets.delete(oldest);
-    }
-    next();
-  });
   router.use(express.json({
     limit: MAX_CONTROL_BODY_BYTES,
     strict: true,
@@ -318,7 +303,7 @@ export function createMobileRelayControlRouter(
       !signature ||
       !BASE64URL_32.test(signature)
     ) {
-      res.status(401).json({ allowed: false, error: "relay_control_unauthorized" });
+      rejectInvalid(req, res, 401, "relay_control_unauthorized");
       return;
     }
     const expected = relayControlSignature(
@@ -330,12 +315,24 @@ export function createMobileRelayControlRouter(
     const actual = Buffer.from(signature, "utf8");
     const wanted = Buffer.from(expected, "utf8");
     if (actual.byteLength !== wanted.byteLength || !crypto.timingSafeEqual(actual, wanted)) {
-      res.status(401).json({ allowed: false, error: "relay_control_unauthorized" });
+      rejectInvalid(req, res, 401, "relay_control_unauthorized");
       return;
     }
     pruneNonces(seenNonces, current);
     if (seenNonces.has(nonce)) {
-      res.status(403).json({ allowed: false, error: "relay_control_replay" });
+      rejectInvalid(req, res, 403, "relay_control_replay");
+      return;
+    }
+    const identityQuota = consumeBucket(
+      identityBuckets,
+      body.keyId,
+      rateLimit.maxRequests,
+      current,
+      rateLimit,
+    );
+    if (!identityQuota.allowed) {
+      res.setHeader("Retry-After", String(identityQuota.retryAfterSeconds));
+      res.status(429).json({ allowed: false, error: "relay_control_rate_limited" });
       return;
     }
     seenNonces.set(nonce, current + MAX_CLOCK_SKEW_MS * 2);
@@ -355,7 +352,7 @@ export function createMobileRelayControlRouter(
 
   router.use((
     error: unknown,
-    _req: Request,
+    req: Request,
     res: Response,
     next: NextFunction,
   ) => {
@@ -365,23 +362,78 @@ export function createMobileRelayControlRouter(
     }
     const status = readErrorStatus(error);
     if (status === 413) {
-      res.status(413).json({
-        allowed: false,
-        error: "relay_control_payload_too_large",
-      });
+      rejectInvalid(req, res, 413, "relay_control_payload_too_large");
       return;
     }
     if (status === 400 || status === 415) {
-      res.status(400).json({
-        allowed: false,
-        error: "relay_control_invalid_json",
-      });
+      rejectInvalid(req, res, 400, "relay_control_invalid_json");
       return;
     }
     next(error);
   });
 
   return router;
+
+  function rejectInvalid(
+    req: Request,
+    res: Response,
+    status: number,
+    error: string,
+  ): void {
+    const current = now();
+    const quota = consumeBucket(
+      invalidBuckets,
+      req.socket.remoteAddress ?? "unknown",
+      rateLimit.invalidMaxAttempts,
+      current,
+      rateLimit,
+    );
+    if (!quota.allowed) {
+      res.setHeader("Retry-After", String(quota.retryAfterSeconds));
+      res.status(429).json({
+        allowed: false,
+        error: "relay_control_abuse_rate_limited",
+      });
+      return;
+    }
+    res.status(status).json({ allowed: false, error });
+  }
+}
+
+interface RateBucket {
+  readonly windowStartedAt: number;
+  count: number;
+}
+
+function consumeBucket(
+  buckets: Map<string, RateBucket>,
+  key: string,
+  limit: number,
+  current: number,
+  options: { readonly windowMs: number; readonly maxKeys: number },
+): { readonly allowed: boolean; readonly retryAfterSeconds: number } {
+  let bucket = buckets.get(key);
+  if (!bucket || current - bucket.windowStartedAt >= options.windowMs) {
+    bucket = { windowStartedAt: current, count: 0 };
+    buckets.delete(key);
+    buckets.set(key, bucket);
+  }
+  if (bucket.count >= limit) {
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(
+        1,
+        Math.ceil((bucket.windowStartedAt + options.windowMs - current) / 1000),
+      ),
+    };
+  }
+  bucket.count += 1;
+  while (buckets.size > options.maxKeys) {
+    const oldest = buckets.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    buckets.delete(oldest);
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
 }
 
 function readErrorStatus(error: unknown): number | null {
@@ -400,8 +452,10 @@ function parseBody(value: unknown): ControlBody | null {
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
   if (
-    keys.length !== 6 ||
+    keys.length !== 7 ||
     record.v !== 1 ||
+    typeof record.keyId !== "string" ||
+    !KEY_ID.test(record.keyId) ||
     typeof record.connectionId !== "string" ||
     record.connectionId.length < 1 ||
     record.connectionId.length > 128 ||
@@ -417,6 +471,7 @@ function parseBody(value: unknown): ControlBody | null {
   }
   return {
     v: 1,
+    keyId: record.keyId,
     connectionId: record.connectionId,
     role: record.role,
     routeId: record.routeId,

@@ -20,6 +20,7 @@ const NOW = 1_800_000_000_000;
 test("Relay control-plane signature vectors match between Gateway and Relay packages", () => {
   const body = canonicalRelayControlBody({
     v: 1,
+    keyId: "primary",
     connectionId: "connection-1",
     role: "mobile",
     routeId: ROUTE_ID,
@@ -55,6 +56,7 @@ test("authenticated Gateway control endpoint authorizes once and rejects replay 
     const url = `http://127.0.0.1:${address.port}/internal/mobile-relay/authorize`;
     const body = canonicalRelayControlBody({
       v: 1,
+      keyId: "primary",
       connectionId: "connection-1",
       role: "mobile",
       routeId: ROUTE_ID,
@@ -147,7 +149,12 @@ test("control endpoint rejects oversized and unauthenticated traffic before glob
       secret: SECRET,
       now: () => NOW,
       authorize: () => ({ allowed: true }),
-      rateLimit: { windowMs: 60_000, maxRequests: 2, maxKeys: 16 },
+      rateLimit: {
+        windowMs: 60_000,
+        maxRequests: 2,
+        invalidMaxAttempts: 2,
+        maxKeys: 16,
+      },
     }),
   );
   app.use((_req, _res, next) => {
@@ -187,10 +194,99 @@ test("control endpoint rejects oversized and unauthenticated traffic before glob
     assert.equal(rateLimited.headers.get("retry-after"), "60");
     assert.deepEqual(await rateLimited.json(), {
       allowed: false,
-      error: "relay_control_rate_limited",
+      error: "relay_control_abuse_rate_limited",
     });
+    const valid = signedRequest("relay-valid", "valid_nonce_0123456789", NOW);
+    const allowed = await fetch(url, {
+      method: "POST",
+      headers: valid.headers,
+      body: valid.body,
+    });
+    assert.equal(allowed.status, 200);
+    assert.deepEqual(await allowed.json(), { allowed: true });
     assert.equal(globalParserReached, 0);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("authenticated quota is keyed by signed Relay key identity rather than proxy IP", async () => {
+  const app = express();
+  app.use(
+    "/internal/mobile-relay",
+    createMobileRelayControlRouter({
+      secret: SECRET,
+      now: () => NOW,
+      authorize: () => ({ allowed: true }),
+      rateLimit: {
+        windowMs: 60_000,
+        maxRequests: 1,
+        invalidMaxAttempts: 10,
+        maxKeys: 16,
+      },
+    }),
+  );
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/internal/mobile-relay/authorize`;
+    const first = signedRequest("relay-a", "relay_a_nonce_012345", NOW);
+    const firstResponse = await fetch(url, {
+      method: "POST",
+      headers: first.headers,
+      body: first.body,
+    });
+    assert.equal(firstResponse.status, 200);
+
+    const second = signedRequest("relay-a", "relay_a_nonce_678901", NOW);
+    const limited = await fetch(url, {
+      method: "POST",
+      headers: second.headers,
+      body: second.body,
+    });
+    assert.equal(limited.status, 429);
+    assert.deepEqual(await limited.json(), {
+      allowed: false,
+      error: "relay_control_rate_limited",
+    });
+
+    const otherRelay = signedRequest("relay-b", "relay_b_nonce_012345", NOW);
+    const otherResponse = await fetch(url, {
+      method: "POST",
+      headers: otherRelay.headers,
+      body: otherRelay.body,
+    });
+    assert.equal(otherResponse.status, 200);
+    assert.deepEqual(await otherResponse.json(), { allowed: true });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+function signedRequest(keyId: string, nonce: string, timestamp: number) {
+  const body = canonicalRelayControlBody({
+    v: 1,
+    keyId,
+    connectionId: `connection-${keyId}`,
+    role: "mobile",
+    routeId: ROUTE_ID,
+    credentialSha256: createHash("sha256").update(CREDENTIAL).digest("hex"),
+    remoteAddress: "127.0.0.1",
+  });
+  return {
+    body,
+    headers: {
+      "content-type": "application/json",
+      [RELAY_CONTROL_HEADERS.timestamp]: String(timestamp),
+      [RELAY_CONTROL_HEADERS.nonce]: nonce,
+      [RELAY_CONTROL_HEADERS.signature]: relayControlSignature(
+        SECRET,
+        String(timestamp),
+        nonce,
+        body,
+      ),
+    },
+  };
+}

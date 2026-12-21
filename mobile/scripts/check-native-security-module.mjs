@@ -172,6 +172,7 @@ for (const source of [androidAll, appleAll]) {
 }
 assert.match(androidAll, /maxQueuedBytes/u);
 assert.match(androidAll, /followRedirects\(false\)/u);
+assert.match(androidAll, /4011 -> "control_unavailable"/u);
 assert.match(appleAll, /maxQueuedBytes/u);
 for (const [name, source, start, end] of [
   [

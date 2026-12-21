@@ -14,6 +14,7 @@ export type RelayTransportErrorCode =
   | 'slow_consumer'
   | 'heartbeat_timeout'
   | 'capacity_exceeded'
+  | 'control_unavailable'
   | 'protocol_error'
   | 'message_too_large'
   | 'join_timeout';
@@ -71,6 +72,8 @@ export function relayCloseCodeToError(code: number): RelayTransportErrorCode | n
       return 'heartbeat_timeout';
     case 4010:
       return 'capacity_exceeded';
+    case 4011:
+      return 'control_unavailable';
     case 1009:
       return 'message_too_large';
     case 1000:

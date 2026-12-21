@@ -39,6 +39,7 @@ export function createSelfHostRuntimeAuthorizer(
       sharedSecret: secret,
       timeoutMs: config.gatewayControl.timeoutMs,
       allowInsecureLoopback: config.listen.allowInsecureLoopback,
+      keyId: config.gatewayControl.keyId,
     });
     return {
       mode: "gateway-control",

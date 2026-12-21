@@ -9,6 +9,7 @@ export const GATEWAY_CONTROL_AUTH_DOMAIN = "sovrel-relay-join-auth/v1";
 export const GATEWAY_CONTROL_PATH = "/internal/mobile-relay/authorize";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
+const KEY_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_TIMEOUT_MS = 15_000;
 
 export interface GatewayControlAuthorizerOptions {
@@ -19,6 +20,7 @@ export interface GatewayControlAuthorizerOptions {
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => number;
   readonly nonce?: () => string;
+  readonly keyId?: string;
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -69,6 +71,7 @@ export class GatewayControlJoinAuthorizer {
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #nonce: () => string;
+  readonly #keyId: string;
 
   constructor(options: GatewayControlAuthorizerOptions) {
     this.#url = validateGatewayControlUrl(options.url, options.allowInsecureLoopback === true);
@@ -85,6 +88,9 @@ export class GatewayControlJoinAuthorizer {
     this.#now = options.now ?? Date.now;
     this.#nonce =
       options.nonce ?? (() => randomBytes(18).toString("base64url"));
+    const keyId = options.keyId ?? "primary";
+    if (!KEY_ID.test(keyId)) throw new TypeError("gateway control keyId is invalid");
+    this.#keyId = keyId;
   }
 
   get url(): string {
@@ -101,12 +107,15 @@ export class GatewayControlJoinAuthorizer {
       request.credential.byteLength < 16 ||
       request.credential.byteLength > 2048
     ) {
-      return { allowed: false };
+      return { allowed: false, outcome: "invalid_credential" };
     }
     const credentialSha256 = createHash("sha256").update(request.credential).digest("hex");
-    if (!SHA256_HEX.test(credentialSha256)) return { allowed: false };
+    if (!SHA256_HEX.test(credentialSha256)) {
+      return { allowed: false, outcome: "invalid_credential" };
+    }
     const body = JSON.stringify({
       v: 1,
+      keyId: this.#keyId,
       connectionId: request.connectionId,
       role: request.role,
       routeId: request.routeId,
@@ -115,7 +124,9 @@ export class GatewayControlJoinAuthorizer {
     });
     const timestamp = String(this.#now());
     const nonce = this.#nonce();
-    if (!NONCE.test(nonce)) return { allowed: false };
+    if (!NONCE.test(nonce)) {
+      return { allowed: false, outcome: "unavailable" };
+    }
     const signature = gatewayControlSignature(this.#secret, timestamp, nonce, body);
     try {
       const response = await this.#fetch(this.#url, {
@@ -130,17 +141,26 @@ export class GatewayControlJoinAuthorizer {
         redirect: "error",
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
-      if (!response.ok) return { allowed: false };
+      if (response.status === 401 || response.status === 403) {
+        return { allowed: false, outcome: "invalid_credential" };
+      }
+      if (!response.ok) return { allowed: false, outcome: "unavailable" };
       const result = (await response.json()) as unknown;
-      return {
-        allowed:
-          typeof result === "object" &&
-          result !== null &&
-          !Array.isArray(result) &&
-          (result as { readonly allowed?: unknown }).allowed === true,
-      };
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        Array.isArray(result)
+      ) {
+        return { allowed: false, outcome: "unavailable" };
+      }
+      const record = result as { readonly allowed?: unknown; readonly outcome?: unknown };
+      if (record.allowed === true) return { allowed: true };
+      if (record.outcome === "unavailable") {
+        return { allowed: false, outcome: "unavailable" };
+      }
+      return { allowed: false, outcome: "invalid_credential" };
     } catch {
-      return { allowed: false };
+      return { allowed: false, outcome: "unavailable" };
     }
   }
 }

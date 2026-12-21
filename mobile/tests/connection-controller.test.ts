@@ -145,6 +145,23 @@ test('Relay rejection and incompatible protocol are terminal without insecure fa
   await incompatible.controller.dispose();
 });
 
+test('Relay control-plane unavailability backs off and reconnects without terminal rejection', async () => {
+  const stack = await readyStack();
+  stack.relay.failuresRemaining = 1;
+  stack.relay.failure = new RelayTransportError('control_unavailable');
+  let state = await stack.controller.connect();
+  assert.equal(state.phase, 'reconnecting');
+  assert.equal(state.failure?.code, 'relay_control_unavailable');
+  assert.equal(state.failure?.retryable, true);
+  assert.equal(state.nextReconnectAt, NOW + 700);
+  assert.equal(stack.scheduler.runNext(), true);
+  await settle();
+  state = stack.controller.getState();
+  assert.equal(state.phase, 'ready');
+  assert.equal(stack.relay.dialCalls, 2);
+  await stack.controller.dispose();
+});
+
 test('disconnect during a pending dial force-closes the late Relay channel', async () => {
   const stack = await readyStack();
   stack.relay.deferredDial = true;

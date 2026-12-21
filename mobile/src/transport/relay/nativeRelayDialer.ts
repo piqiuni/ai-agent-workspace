@@ -24,6 +24,7 @@ const ERROR_CODES = new Set<RelayTransportErrorCode>([
   'slow_consumer',
   'heartbeat_timeout',
   'capacity_exceeded',
+  'control_unavailable',
   'protocol_error',
   'message_too_large',
   'join_timeout',

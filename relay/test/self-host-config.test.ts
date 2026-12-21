@@ -85,6 +85,7 @@ test("accepts gateway-control authorization without static route hashes", () => 
   };
   const config = parseSelfHostConfig(raw);
   assert.equal(config.gatewayControl?.timeoutMs, 2500);
+  assert.equal(config.gatewayControl?.keyId, "primary");
   assert.equal(config.routes.length, 0);
   const summary = summarizeSelfHostConfig(config, 1000);
   assert.deepEqual(summary.authorization, { mode: "gateway-control" });
@@ -114,6 +115,13 @@ test("accepts gateway-control authorization without static route hashes", () => 
   (raw.gatewayControl as Record<string, unknown>).url =
     "http://gateway.example.test/internal/mobile-relay/authorize";
   expectConfigError(() => parseSelfHostConfig(raw), "invalid_url", "gatewayControl.url");
+
+  raw.gatewayControl = {
+    ...(raw.gatewayControl as Record<string, unknown>),
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    keyId: "invalid key id",
+  };
+  expectConfigError(() => parseSelfHostConfig(raw), "invalid_key_id", "gatewayControl.keyId");
 });
 
 test("allows plaintext only on explicit loopback reverse-proxy mode", () => {
@@ -226,7 +234,7 @@ test("hashed authorizer supports reusable credentials without storing plaintext"
   );
   assert.deepEqual(
     authorizer.authorize({ ...gatewayRequest, credential: Buffer.from(MOBILE_TOKEN) }),
-    { allowed: false },
+    { allowed: false, outcome: "invalid_credential" },
   );
 });
 
@@ -252,7 +260,10 @@ test("single-use and expiry modes fail closed", () => {
     remoteAddress: null,
   };
   assert.deepEqual(authorizer.authorize(request), { allowed: true });
-  assert.deepEqual(authorizer.authorize(request), { allowed: false });
+  assert.deepEqual(authorizer.authorize(request), {
+    allowed: false,
+    outcome: "invalid_credential",
+  });
   assert.equal(authorizer.hasActiveGrant(), false);
 
   now = 2000;
@@ -271,7 +282,7 @@ test("single-use and expiry modes fail closed", () => {
       ...request,
       routeId: "route_expired_0123456789",
     }),
-    { allowed: false },
+    { allowed: false, outcome: "invalid_credential" },
   );
 });
 

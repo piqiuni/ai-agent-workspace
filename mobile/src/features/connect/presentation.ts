@@ -67,6 +67,7 @@ export function failureCopyKey(code: ConnectionFailureCode): ConnectCopyKey {
     case 'relay_slow_consumer':
     case 'relay_heartbeat_timeout':
     case 'relay_capacity_exceeded':
+    case 'relay_control_unavailable':
     case 'route_unavailable':
     case 'transport_offline':
       return 'errorRelayUnavailable';

@@ -62,6 +62,7 @@ test("gateway-control authorizer sends only an HMAC-signed credential digest", a
       { allowed: true },
     );
     assert.equal(receivedBody.includes(CREDENTIAL.toString("base64url")), false);
+    assert.equal(JSON.parse(receivedBody).keyId, "primary");
     assert.equal(
       JSON.parse(receivedBody).credentialSha256,
       createHash("sha256").update(CREDENTIAL).digest("hex"),
@@ -71,6 +72,63 @@ test("gateway-control authorizer sends only an HMAC-signed credential digest", a
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("gateway-control failures are unavailable, credential denials stay invalid, and calls recover", async () => {
+  const request = {
+    connectionId: "connection-1",
+    role: "mobile" as const,
+    routeId: "route_control_test_012345",
+    credential: CREDENTIAL,
+    remoteAddress: "127.0.0.1",
+  };
+  const responses: Array<() => Promise<Response> | Response> = [
+    () => new Response(JSON.stringify({ allowed: false }), { status: 503 }),
+    () => new Response(JSON.stringify({ allowed: false }), { status: 429 }),
+    () => new Response(JSON.stringify({ allowed: false }), { status: 401 }),
+    () => new Response(JSON.stringify({ allowed: false }), { status: 200 }),
+    () => new Response(JSON.stringify({ allowed: true }), { status: 200 }),
+  ];
+  const authorizer = new GatewayControlJoinAuthorizer({
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    sharedSecret: SECRET,
+    keyId: "relay-key-a",
+    fetchImpl: async () => (responses.shift()!)(),
+    now: () => 1_800_000_000_000,
+  });
+  assert.deepEqual(await authorizer.authorize(request), {
+    allowed: false,
+    outcome: "unavailable",
+  });
+  assert.deepEqual(await authorizer.authorize(request), {
+    allowed: false,
+    outcome: "unavailable",
+  });
+  assert.deepEqual(await authorizer.authorize(request), {
+    allowed: false,
+    outcome: "invalid_credential",
+  });
+  assert.deepEqual(await authorizer.authorize(request), {
+    allowed: false,
+    outcome: "invalid_credential",
+  });
+  assert.deepEqual(await authorizer.authorize(request), { allowed: true });
+
+  const timedOut = new GatewayControlJoinAuthorizer({
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    sharedSecret: SECRET,
+    timeoutMs: 10,
+    fetchImpl: (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      }),
+  });
+  assert.deepEqual(await timedOut.authorize(request), {
+    allowed: false,
+    outcome: "unavailable",
+  });
 });
 
 test("gateway-control URL policy fails closed for insecure remote or unexpected paths", () => {

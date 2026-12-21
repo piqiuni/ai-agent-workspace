@@ -102,6 +102,7 @@ export type ConnectionFailureCode =
   | 'relay_slow_consumer'
   | 'relay_heartbeat_timeout'
   | 'relay_capacity_exceeded'
+  | 'relay_control_unavailable'
   | 'relay_protocol_error'
   | 'transport_offline'
   | 'e2ee_handshake_failed'

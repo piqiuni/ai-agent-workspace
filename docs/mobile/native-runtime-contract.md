@@ -154,20 +154,30 @@ The independent Relay process does not read the Gateway database. Production
 authorization uses an authenticated control-plane call from Relay to
 `POST /internal/mobile-relay/authorize` on the Gateway. Relay signs
 `sovrel-relay-join-auth/v1` over timestamp, nonce, and canonical request JSON
-with a shared secret; the request contains only the SHA-256 credential digest,
-role, route, connection ID, and remote address. The Gateway verifies the HMAC,
+with a shared secret; the request contains only the signed Relay `keyId`,
+SHA-256 credential digest, role, route, connection ID, and remote address.
+The Gateway verifies the HMAC,
 timestamp window, and nonce replay cache, then checks live pending/approved
 credentials, key epoch, route expiry, device status, and grant revocation.
 Any transport, signature, timeout, or Gateway error fails closed. This makes
 rotation and revocation effective on every new JOIN without exposing raw
 credentials to the Relay control plane. See `docs/relay/self-hosting.md` for
 the `gatewayControl` configuration. The endpoint is mounted before the global
-8 MiB JSON/authentication pipeline with its own 1 KiB JSON parser, per-source
-rate limit, and error handler. Both sides require the shared-secret file to be
-a regular non-symlink owner-controlled `0600` file on Unix; Windows requires a
-protected SDDL ACL containing only the current user, SYSTEM, and
-Administrators. Unsafe permissions or inability to prove the Windows ACL fail
-closed.
+8 MiB JSON/authentication pipeline with its own 1 KiB JSON parser, authenticated
+per-`keyId` quota, separate unauthenticated abuse budget, and error handler.
+Relay authorization is tri-state: deterministic credential denial stays
+`4001 join_rejected`; timeout/network/`429`/`503`/control failures become
+`unavailable`, Relay closes `4011 control_unavailable`, and mobile treats that
+as retryable backoff rather than terminal rejection. The nonce cache is
+process-local and resets on Gateway restart, so one Relay key identity must
+stick to one Gateway control writer (or use a shared durable nonce store)
+until a multi-replica control plane is introduced. iOS URLSession cannot expose
+the custom pre-accept close code directly; it reports `transport_offline`,
+which is likewise retryable and is never collapsed into `join_rejected`. Both
+sides require the shared-secret file to be a regular non-symlink
+owner-controlled `0600` file on Unix; Windows requires a protected SDDL ACL
+containing only the current user, SYSTEM, and Administrators. Unsafe
+permissions or inability to prove the Windows ACL fail closed.
 
 ## Production Noise sidecar
 
@@ -258,7 +268,8 @@ abort/late cleanup, byte-based queue limits, redirect rejection, route manager
 reconnect/restart/refresh/revocation, revoke-during-hung-Noise cancellation,
 late-auth re-query, dedicated 1 KiB parser/rate-limit ordering, strict control
 secret file/ACL checks, target-aware sidecar packaging, startup ping bounds,
-and Relay control-plane signature/replay handling. The scripted
+Relay control-plane signature/replay handling, tri-state `unavailable`
+recovery, and signed per-`keyId` quota isolation. The scripted
 Gateway + Relay + Noise sidecar fixture exercises
 pending pairing, approval, refresh, Gateway restart, route restoration, and
 revocation rejection over real WSS and the built Rust sidecar. `cargo test`

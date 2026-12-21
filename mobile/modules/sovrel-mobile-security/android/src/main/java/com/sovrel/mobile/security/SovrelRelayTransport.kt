@@ -330,6 +330,7 @@ internal class SovrelRelayTransport {
     4008 -> "slow_consumer"
     4009 -> "heartbeat_timeout"
     4010 -> "capacity_exceeded"
+    4011 -> "control_unavailable"
     1009 -> "message_too_large"
     else -> "transport_offline"
   }

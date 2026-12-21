@@ -8,6 +8,7 @@ import {
   encodeRelayJoinFrame,
 } from './relay-wire-fixture';
 import { ROUTE_ID } from './connect-test-helpers';
+import { relayCloseCodeToError } from '../src/transport/relay/relayTransport';
 
 const PREFIX = Uint8Array.of(0x53, 0x52, 0x4c, 0x31);
 
@@ -41,4 +42,9 @@ test('Relay Accepted wire frame round-trips limits and rejects trailing bytes', 
     () => decodeRelayAcceptedFrame(Uint8Array.from([...accepted, 0])),
     (error: unknown) => error instanceof RelayWireError && error.code === 'trailing_bytes',
   );
+});
+
+test('Relay control-plane unavailability has a distinct retryable close classification', () => {
+  assert.equal(relayCloseCodeToError(4011), 'control_unavailable');
+  assert.equal(relayCloseCodeToError(4001), 'join_rejected');
 });

@@ -154,6 +154,7 @@ Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作
   "gatewayControl": {
     "url": "https://gateway.example.com/internal/mobile-relay/authorize",
     "sharedSecretFile": "/run/secrets/sovrel-relay/gateway-control.key",
+    "keyId": "relay-primary-1",
     "timeoutMs": 3000
   },
   "routes": []
@@ -171,16 +172,26 @@ Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作
   Gateway 通过 `pwsh` 的 `Get-Acl` SDDL 校验；无法证明 ACL 时 fail closed。
 - Gateway 运行进程通过 `SOVREL_RELAY_CONTROL_SECRET_FILE`（推荐）或
   `SOVREL_RELAY_CONTROL_SECRET` 读取同一密钥；两者不能同时设置。
-- Relay 的请求只包含角色、route、连接 ID、远端地址和 JOIN credential 的
-  SHA-256 摘要，不发送原始凭据。签名覆盖固定域
+- `keyId` 是 Relay 的唯一控制面身份（1–64 个安全 ASCII 字符）；生产环境应为
+  每个 Relay 设置独立值。Gateway 接受经 HMAC 验证的 `keyId` 并按它做认证后
+  配额隔离，同一代理 IP 后不同 Relay 不共享配额。
+- Relay 的请求只包含 `keyId`、角色、route、连接 ID、远端地址和 JOIN credential
+  的 SHA-256 摘要，不发送原始凭据。签名覆盖固定域
   `sovrel-relay-join-auth/v1`、Unix 毫秒时间戳、随机 nonce 和规范化 JSON；
   Gateway 校验 HMAC、30 秒时钟窗口及 nonce 重放缓存后才查询实时 SQLite 状态。
-- Gateway/Relay 任一认证失败、超时、离线、凭据过期、设备撤销或 route 撤销
-  都会 fail closed。恢复信任需要两边都恢复、共享密钥一致且对应设备/route
-  仍有效；不存在静态路由回退。
+- 确定性拒绝（错误凭据、撤销、非法签名）返回 `invalid_credential`，Relay 以
+  `4001 join_rejected` 关闭。超时、网络错误、`429`、`503` 与其他控制面故障返回
+  `unavailable`，Relay 以 `4011 control_unavailable` 关闭，手机按可重试退避处理，
+  不把它当成终结性认证拒绝；恢复后下一次 JOIN 可正常重连。
 - Gateway 将本端点挂载在通用 8 MiB JSON 解析器和会话认证之前，使用独立
-  1 KiB JSON 解析器、按源地址限速和专用错误响应；超限、未认证洪泛与非法
-  JSON 都不会进入通用请求管线。
+  1 KiB JSON 解析器、HMAC/`keyId` 认证后配额和专用错误响应。无效或未认证请求
+  使用单独的源地址滥用预算，不会消耗或阻塞合法 Relay 的认证配额。
+- nonce 重放缓存是有界进程内状态：Gateway 重启会清空，多副本之间不共享。
+  30 秒时间窗限制了重放窗口；生产应让同一 Relay `keyId` 固定访问单一 Gateway
+  控制面实例，或在横向扩容前增加共享/持久化 nonce 存储。
+- `/internal/mobile-relay` 必须只暴露在私有/受信网络或经过受信反向代理，代理
+  必须阻断公网直访且不得信任任意 `X-Forwarded-For` 作为配额身份；不要直接公开
+  此路由。
 
 使用 `scripts/relay-config.mjs summary --check-files` 可确认 TLS 文件可读性
 以及控制面密钥文件的普通文件/符号链接/属主/权限（或 Windows ACL）校验；
