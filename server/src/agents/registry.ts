@@ -144,9 +144,11 @@ export function registerAgentCapacityHold(
     };
     capacityQuarantines.set(agentId, record);
   }
-  if (processHandle !== undefined && processHandle !== null) {
-    record.handles.add(String(processHandle).slice(0, 100));
-  }
+  record.handles.add(
+    processHandle === undefined || processHandle === null
+      ? "unknown"
+      : String(processHandle).slice(0, 100),
+  );
   const holdId = `${record.id}:${String(requestKey).slice(0, 80)}`;
   record.holdIds.add(holdId);
   return holdId;

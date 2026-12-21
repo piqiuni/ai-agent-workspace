@@ -844,6 +844,10 @@ test("#443 lost cancel acknowledgement holds the lane until quarantine drops the
     agentsMod.agentQuarantineFor(fixture.agentId) ?? "",
     /acknowledgement timed out/,
   );
+  assert.ok(
+    agentsMod.agentCapacityQuarantineFor(fixture.agentId)?.handles.includes("unknown"),
+    "a lost acknowledgement must still retain an explicit unknown process handle",
+  );
   assert.equal(agentsMod.agentSessionFor(userId, fixture.hostId), null);
   assert.equal(
     hostProbeSchedulerSnapshotForTests()["provider-cli"].active,
