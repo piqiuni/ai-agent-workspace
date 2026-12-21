@@ -171,12 +171,16 @@ export function NodesRemoteView({
       cliTimersRef.current.set(key, timeout);
       const groupAtStart = existingGroup ?? cliGroupsRef.current[host.id] ?? null;
       const knownRow = groupAtStart?.providers.find((row) => row.provider === provider);
+      const cachedSuccessAt =
+        knownRow && providerProbeJobPhase(knownRow) === 'success'
+          ? knownRow.cachedAt
+          : null;
       setCliProviderJobs((current) => ({
         ...current,
         [host.id]: {
           ...current[host.id],
           [provider]: startJob(
-            current[host.id]?.[provider] ?? idleJob(knownRow?.cachedAt ?? null),
+            current[host.id]?.[provider] ?? idleJob(cachedSuccessAt),
           ),
         },
       }));

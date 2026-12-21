@@ -27,12 +27,12 @@ import {
 import type {
   Host,
   HostProviderAuthGroup,
-  HostProviderAuthMatrix,
   HostTelemetry,
   ProviderId,
   ProviderProbe,
 } from '../src/lib/api';
 import { TELEMETRY_DEFAULT_METRICS } from '../src/lib/telemetryPrefs';
+import { authMatrix, failureAuthMatrix } from './fixtures/host-status-auth.js';
 
 Object.assign(globalThis, { React });
 
@@ -117,44 +117,6 @@ function telemetryFor(hostId: 'win' | 'remote'): HostTelemetry {
     swap: null,
     uptimeSec: 200_000,
     error: null,
-  };
-}
-
-function authMatrix(at = Date.now()): HostProviderAuthMatrix {
-  const row = (provider: ProviderId, version: string) => ({
-    provider,
-    availability: 'available' as const,
-    version,
-    loginStatus: 'authenticated' as const,
-    cachedAt: at - 5_000,
-    expiresAt: at + 600_000,
-    stale: false,
-    errorKind: null,
-  });
-  return {
-    generatedAt: at,
-    groups: [
-      {
-        hostId: 'win',
-        name: 'win',
-        kind: 'local',
-        providers: [
-          row('codex', '0.172.0'),
-          row('agy', '1.6.0'),
-          row('claude-code', '2.1.138'),
-        ],
-      },
-      {
-        hostId: 'remote',
-        name: 'remote',
-        kind: 'ssh',
-        providers: [
-          row('codex', '0.172.0'),
-          row('agy', '1.6.0'),
-          row('claude-code', '2.1.138'),
-        ],
-      },
-    ],
   };
 }
 
@@ -569,6 +531,7 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     let releaseTelemetry!: () => void;
     let releaseProviders!: () => void;
     let releaseProbe!: () => void;
+    let releaseClaudeRetry!: () => void;
     const telemetryGate = new Promise<void>((resolve) => {
       releaseTelemetry = resolve;
     });
@@ -578,8 +541,12 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     const probeGate = new Promise<void>((resolve) => {
       releaseProbe = resolve;
     });
+    const claudeRetryGate = new Promise<void>((resolve) => {
+      releaseClaudeRetry = resolve;
+    });
     let remoteTelemetryCalls = 0;
     let remoteProbeCalls = 0;
+    let remoteClaudeCalls = 0;
     const slowPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors: string[] = [];
     slowPage.on('pageerror', (error) => errors.push(error.message));
@@ -589,7 +556,7 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
       if (!pathname.startsWith('/api/')) return route.continue();
       if (await fulfillBaseApi(route, pathname)) return;
       if (pathname === '/api/hosts/provider-auth') {
-        await route.fulfill({ json: authMatrix() });
+        await route.fulfill({ json: failureAuthMatrix() });
         return;
       }
       const telemetryMatch = pathname.match(/^\/api\/hosts\/([^/]+)\/telemetry$/);
@@ -628,7 +595,12 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
       if (providerMatch) {
         const hostId = decodeURIComponent(providerMatch[1]!);
         const provider = decodeURIComponent(providerMatch[2]!) as ProviderId;
-        if (hostId === 'remote') await providerGate;
+        if (hostId === 'remote' && provider === 'claude-code') remoteClaudeCalls += 1;
+        if (hostId === 'remote') {
+          await (provider === 'claude-code' && remoteClaudeCalls > 1
+            ? claudeRetryGate
+            : providerGate);
+        }
         await fulfillSafe(route, {
           json:
             hostId === 'remote' && provider === 'claude-code'
@@ -640,7 +612,16 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
                   error: 'CLI unavailable',
                   errorKind: 'cli-missing',
                 }
-              : providerProbe(provider, hostId),
+              : hostId === 'remote' && provider === 'agy'
+                ? {
+                    ...providerProbe(provider, hostId),
+                    availability: 'unsupported',
+                    version: null,
+                    loginStatus: null,
+                    error: 'not configured',
+                    errorKind: 'not-configured',
+                  }
+                : providerProbe(provider, hostId),
         });
         return;
       }
@@ -708,6 +689,7 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
 
     await slowPage.locator('[data-nodes-skip-telemetry="remote"]').click();
     await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="skipped"]').waitFor();
+    await slowPage.setViewportSize({ width: 390, height: 1000 });
     await slowPage.locator('[data-nodes-retry-telemetry="remote"]').click();
     await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="timeout"]').waitFor();
     assert.match(
@@ -716,9 +698,8 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     );
     assert.ok(await slowPage.locator('[data-nodes-retry-telemetry="remote"]').isVisible());
     assert.ok(await slowPage.locator('[data-nodes-skip-telemetry="remote"]').isVisible());
-    await slowPage.screenshot({
+    await slowPage.locator('[data-nodes-host-card="remote"]').screenshot({
       path: 'artifacts/issue-431-host-status/timeout-390.png',
-      fullPage: true,
     });
     await slowPage.locator('[data-nodes-retry-telemetry="remote"]').click();
     await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="error"]').waitFor();
@@ -727,10 +708,15 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
       /离线/,
     );
 
-    await slowPage.locator('[data-nodes-refresh-cli="remote"]').click();
     await slowPage.locator('[data-nodes-cli-row="remote:codex"][data-cli-phase="loading"]').waitFor();
     await slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="loading"]').waitFor();
     await slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="loading"]').waitFor();
+    for (const provider of ['agy', 'claude-code'] as const) {
+      assert.doesNotMatch(
+        await slowPage.locator(`[data-nodes-cli-row="remote:${provider}"]`).innerText(),
+        /上次成功/,
+      );
+    }
     assert.match(
       await slowPage.locator('[data-nodes-cli-row="remote:codex"] .nodes-cli-row__meta').innerText(),
       /正在检测 Codex.*秒/,
@@ -746,11 +732,29 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
       1,
     );
     releaseProviders();
-    await slowPage
-      .locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="error"]')
-      .waitFor();
+    await Promise.all([
+      slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="error"]').waitFor(),
+      slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="error"]').waitFor(),
+    ]);
     assert.ok(await slowPage.locator('[data-cli-retry="remote:claude-code"]').isVisible());
-    assert.ok(await slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="success"]').isVisible());
+    for (const provider of ['agy', 'claude-code'] as const) {
+      assert.doesNotMatch(
+        await slowPage.locator(`[data-nodes-cli-row="remote:${provider}"]`).innerText(),
+        /上次成功/,
+      );
+    }
+    await slowPage.locator('[data-cli-retry="remote:claude-code"]').click();
+    await slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="loading"]').waitFor();
+    assert.doesNotMatch(
+      await slowPage.locator('[data-nodes-cli-row="remote:claude-code"]').innerText(),
+      /上次成功/,
+    );
+    releaseClaudeRetry();
+    await slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="error"]').waitFor();
+    assert.doesNotMatch(
+      await slowPage.locator('[data-nodes-cli-row="remote:claude-code"]').innerText(),
+      /上次成功/,
+    );
     await slowPage.setViewportSize({ width: 640, height: 1000 });
     await slowPage.screenshot({
       path: 'artifacts/issue-431-host-status/failures-offline-640.png',
@@ -759,10 +763,12 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     await slowPage.locator('[data-node-skip-probe="remote"]').click();
     await slowPage.locator('[data-nodes-skip-telemetry="remote"]').click();
     await slowPage.locator('[data-cli-skip="remote:claude-code"]').click();
+    await slowPage.locator('[data-cli-skip="remote:agy"]').click();
     await Promise.all([
       slowPage.locator('[data-nodes-probe-state="remote"][data-probe-phase="skipped"]').waitFor(),
       slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="skipped"]').waitFor(),
       slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="skipped"]').waitFor(),
+      slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="skipped"]').waitFor(),
     ]);
     await slowPage.setViewportSize({ width: 390, height: 1000 });
     const skippedCard = slowPage.locator('[data-nodes-host-card="remote"]');
