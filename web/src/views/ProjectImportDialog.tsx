@@ -20,6 +20,7 @@ import {
   type ProjectImportCandidate,
   type ProjectImportHostGroup,
 } from '../lib/projectImport';
+import { loadWorkspaceSnapshot } from '../lib/workspaceState';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
 
@@ -155,7 +156,7 @@ export function ProjectImportDialog({
     setLoading(true);
     setError('');
     void Promise.all([
-      api.workspaces(),
+      loadWorkspaceSnapshot(),
       Promise.all(
         hosts
           .filter((host) => host.enabled !== false)
@@ -191,6 +192,7 @@ export function ProjectImportDialog({
     ])
       .then(([workspaceResult, hostResults]) => {
         if (!active) return;
+        if (!workspaceResult.current) return;
         const projectsByHost = new Map<string, ProjectInfo[]>();
         const sessionsByHost = new Map<string, SessionSummary[]>();
         const errorsByHost = new Map<string, string>();

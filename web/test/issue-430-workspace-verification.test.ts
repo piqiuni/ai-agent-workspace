@@ -30,6 +30,8 @@ const { WorkspaceDirectoryPreview } = await import(
   "../src/components/rail/WorkspaceDirectoryPreview"
 );
 const {
+  loadWorkspaceSnapshot,
+  setWorkspaceStateAuthUser,
   subscribeWorkspaceState,
   refreshWorkspaceState,
   verifyWorkspaceAndRefresh,
@@ -472,6 +474,77 @@ test("Issue #440 a late verify cannot overwrite a newer refresh snapshot", async
     unsubscribe();
     api.workspaces = originalWorkspaces;
     api.verifyWorkspace = originalVerify;
+    Object.defineProperty(globalThis, "window", {
+      value: previousWindow,
+      configurable: true,
+      writable: true,
+    });
+  }
+});
+
+test("Issue #440 auth epoch prevents user-A state from broadcasting after user-B login", async () => {
+  const serverWindow = new EventTarget();
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  Object.defineProperty(globalThis, "window", {
+    value: serverWindow,
+    configurable: true,
+    writable: true,
+  });
+  const originalWorkspaces = api.workspaces;
+  const published: Array<{
+    source: string;
+    cwd: string | null;
+  }> = [];
+  const unsubscribe = subscribeWorkspaceState((detail) => {
+    published.push({
+      source: detail.source,
+      cwd: detail.workspaces?.[0]?.cwd ?? detail.workspace?.cwd ?? null,
+    });
+  });
+  try {
+    setWorkspaceStateAuthUser("user-a");
+    const userA = workspace("ws-a", "win", "\\\\private\\user-a", null);
+    const userB = workspace("ws-b", "win", "\\\\private\\user-b", null);
+    const releaseA: Array<(value: { workspaces: Workspace[] }) => void> = [];
+    api.workspaces = () =>
+      new Promise((resolve) => {
+        releaseA.push(resolve);
+      });
+    const pendingA = refreshWorkspaceState();
+    const passiveA = loadWorkspaceSnapshot();
+
+    setWorkspaceStateAuthUser(null);
+    setWorkspaceStateAuthUser("user-b");
+    assert.ok(
+      published.some(
+        (entry) => entry.source === "auth_reset" && entry.cwd === null,
+      ),
+    );
+    published.length = 0;
+    api.workspaces = async () => ({ workspaces: [userB] });
+    const userBResult = await refreshWorkspaceState();
+    assert.equal(userBResult.published, true);
+
+    for (const resolve of releaseA) resolve({ workspaces: [userA] });
+    const staleA = await pendingA;
+    const passive = await passiveA;
+    assert.equal(staleA.published, false);
+    assert.ok(userBResult.authEpoch > staleA.authEpoch);
+    assert.equal(passive.authCurrent, false);
+    assert.equal(passive.current, false);
+    assert.deepEqual(passive.workspaces, []);
+    assert.deepEqual(
+      published.filter((entry) => entry.source !== "auth_reset"),
+      [{ source: "refresh", cwd: "\\\\private\\user-b" }],
+    );
+    assert.equal(
+      published.some((entry) => entry.cwd === "\\\\private\\user-a"),
+      false,
+    );
+  } finally {
+    unsubscribe();
+    api.workspaces = originalWorkspaces;
+    setWorkspaceStateAuthUser(null);
     Object.defineProperty(globalThis, "window", {
       value: previousWindow,
       configurable: true,

@@ -156,6 +156,75 @@ async function fulfillCommon(
     await route.fulfill({ json: { preview: previewPayload(target) } });
     return true;
   }
+  if (pathname === '/api/providers' && route.request().method() === 'GET') {
+    await route.fulfill({ json: { providers: [] } });
+    return true;
+  }
+  if (pathname === '/api/agents' && route.request().method() === 'GET') {
+    await route.fulfill({ json: { agents: [] } });
+    return true;
+  }
+  if (
+    pathname === '/api/hosts/recommendation' &&
+    route.request().method() === 'GET'
+  ) {
+    await route.fulfill({ json: { recommendations: [] } });
+    return true;
+  }
+  if (
+    /^\/api\/hosts\/[^/]+\/models$/.test(pathname) &&
+    route.request().method() === 'GET'
+  ) {
+    await route.fulfill({ json: { models: [], warning: null } });
+    return true;
+  }
+  const probe = pathname.match(
+    /^\/api\/hosts\/([^/]+)\/providers\/(codex|agy|claude-code)\/probe$/,
+  );
+  if (probe && route.request().method() === 'POST') {
+    const now = Date.now();
+    await route.fulfill({
+      json: {
+        provider: decodeURIComponent(probe[2]!),
+        availability: 'available',
+        version: 'fixture-1',
+        loginStatus: 'authenticated',
+        errorKind: null,
+        probedAt: now,
+        expiresAt: now + 60_000,
+        error: null,
+      },
+    });
+    return true;
+  }
+  if (
+    pathname === '/api/sessions/forks/preview' &&
+    route.request().method() === 'GET'
+  ) {
+    const url = new URL(route.request().url());
+    await route.fulfill({
+      json: {
+        preview: {
+          kind: 'native',
+          sourceConversationId: 'conversation-fixture',
+          sourceProviderId: url.searchParams.get('sourceProviderId') ?? 'codex',
+          sourceHostId: url.searchParams.get('sourceHostId') ?? 'win',
+          sourceNativeId: url.searchParams.get('sourceNativeId') ?? 'native-fixture',
+          sourceTitle: 'Fixture session',
+          targetProviderId: url.searchParams.get('targetProviderId') ?? 'codex',
+          targetHostId: url.searchParams.get('targetHostId') ?? 'win',
+          targetWorkspaceId: url.searchParams.get('targetWorkspaceId'),
+          targetWorkspaceRoot: null,
+          content: null,
+          contextHash: null,
+          includedMessages: 0,
+          omittedItems: 0,
+          omittedMessages: 0,
+        },
+      },
+    });
+    return true;
+  }
   return false;
 }
 
@@ -180,17 +249,37 @@ async function launchBrowser(t: {
 }
 
 async function expectConverged(page: Page, state: 'verified' | 'missing_path') {
-  for (const selector of [
+  const coreSelectors = [
     '[data-fixture="rail"]',
     '[data-fixture="preview"]',
     '[data-fixture="settings"]',
-    '[data-workspace-consumer="new-session"]',
-    '[data-workspace-consumer="draft"]',
-    '[data-workspace-consumer="delegation"]',
-  ]) {
+  ];
+  for (const selector of coreSelectors) {
     await page
       .locator(`${selector}[data-workspace-verification-state="${state}"]`)
       .waitFor();
+  }
+  if (state === 'verified') {
+    for (const selector of [
+      '[data-fixture="new-session"] #new-session-workspace option[value="ws-win"][data-workspace-verification-state="verified"]',
+      '[data-fixture="draft"] [data-workspace-verification-state="verified"]',
+      '[data-fixture="delegation"] #delegation-target-workspace option[value="ws-win"][data-workspace-verification-state="verified"]',
+      '[data-fixture="preset"] [data-preset-workspace="step-1"] option[value="ws-win"][data-workspace-verification-state="verified"]',
+      '[data-fixture="fork"] #fork-workspace option[value="ws-win"][data-workspace-verification-state="verified"]',
+      '[data-fixture="delegation-review"] [data-workspace-verification-state="verified"]',
+    ]) {
+      await page.locator(selector).waitFor({ state: 'attached' });
+    }
+  } else {
+    for (const selector of [
+      '[data-fixture="new-session"] #new-session-workspace option[value="ws-win"][data-workspace-verification-state="missing_path"]',
+      '[data-fixture="draft"] [data-workspace-verification-state="missing_path"]',
+      '[data-fixture="fork"] #fork-workspace option[value="ws-win"][data-workspace-verification-state="missing_path"]',
+      '[data-fixture="delegation-review"] [data-workspace-verification-state="missing_path"]',
+      '[data-fixture="delegation"] [data-delegation-unverified-workspaces] [data-workspace-verify="ws-win"]',
+    ]) {
+      await page.locator(selector).waitFor({ state: 'attached' });
+    }
   }
 }
 
@@ -270,7 +359,10 @@ test(
           return;
         }
         if (await fulfillCommon(route, pathname, () => currentServer)) return;
-        await route.fulfill({ json: {} });
+        await route.fulfill({
+          status: 404,
+          json: { error: 'fixture endpoint not mocked', code: 'not_found' },
+        });
       });
       await page.addInitScript(() => {
         localStorage.setItem('codex.prefs.locale', 'zh-CN');
@@ -306,15 +398,17 @@ test(
         .locator('[data-fixture="preview"] [data-workspace-preview-refresh="ws-win"]')
         .click();
       await page
-        .locator('[data-workspace-consumer="new-session"][data-workspace-verification-state="verified"]')
-        .waitFor()
+        .locator(
+          '[data-fixture="new-session"] #new-session-workspace option[value="ws-win"][data-workspace-verification-state="verified"]',
+        )
+        .waitFor({ state: 'attached' })
         .catch(async (error) => {
           const states = await page
-            .locator('[data-fixture], [data-workspace-consumer]')
+            .locator('[data-fixture], [data-fixture-consumer]')
             .evaluateAll((nodes) =>
               nodes.map((node) => ({
                 fixture: node.getAttribute('data-fixture'),
-                consumer: node.getAttribute('data-workspace-consumer'),
+                consumer: node.getAttribute('data-fixture-consumer'),
                 state: node.getAttribute('data-workspace-verification-state'),
                 generation: node.getAttribute('data-state-generation'),
               })),
@@ -330,7 +424,7 @@ test(
         });
       const generationBeforeLateResponse = Number(
         await page
-          .locator('[data-workspace-consumer="delegation"]')
+          .locator('[data-fixture-root]')
           .getAttribute('data-state-generation'),
       );
       releaseVerify.resolve();
@@ -339,7 +433,7 @@ test(
       await expectConverged(page, 'verified');
       assert.equal(
         await page
-          .locator('[data-workspace-consumer="delegation"]')
+          .locator('[data-fixture-root]')
           .getAttribute('data-state-generation'),
         String(generationBeforeLateResponse),
       );
@@ -428,7 +522,10 @@ test(
           return;
         }
         if (await fulfillCommon(route, pathname, () => currentServer)) return;
-        await route.fulfill({ json: {} });
+        await route.fulfill({
+          status: 404,
+          json: { error: 'fixture endpoint not mocked', code: 'not_found' },
+        });
       });
       await page.addInitScript(() => {
         localStorage.setItem('codex.prefs.locale', 'zh-CN');
@@ -558,7 +655,10 @@ test(
           return;
         }
         if (await fulfillCommon(route, pathname, () => currentServer)) return;
-        await route.fulfill({ json: {} });
+        await route.fulfill({
+          status: 404,
+          json: { error: 'fixture endpoint not mocked', code: 'not_found' },
+        });
       });
       await page.addInitScript(() =>
         localStorage.setItem('codex.prefs.locale', 'zh-CN'),
@@ -597,6 +697,142 @@ test(
       });
       await page.context().close();
     } finally {
+      await browser.close();
+      await vite.close();
+      listener.server.closeAllConnections();
+      await new Promise<void>((resolve) => listener.server.close(() => resolve()));
+    }
+  },
+);
+
+test(
+  'Issue #440 delayed user-A Workspace responses cannot cross logout and user-B login',
+  { timeout: 120_000 },
+  async (t) => {
+    const browser = await launchBrowser(t);
+    if (!browser) return;
+    const vite = await createServer({
+      configFile: path.resolve('web/vite.config.ts'),
+      server: { middlewareMode: true, hmr: false, open: false },
+      logLevel: 'error',
+    });
+    const listener = await listenOnEphemeralPort(() =>
+      http.createServer(vite.middlewares),
+    );
+    fs.mkdirSync(ARTIFACTS, { recursive: true });
+    const releaseUserA = deferred<void>();
+    try {
+      const alice = workspace(
+        'ws-alice',
+        'win',
+        'C:\\Users\\alice\\PrivateRepo',
+        'verified',
+      );
+      const bob = workspace(
+        'ws-bob',
+        'win',
+        'C:\\Users\\bob\\PublicRepo',
+        'verified',
+      );
+      let phase: 'user-a' | 'user-b' = 'user-a';
+      let currentServer = [
+        workspace('ws-win', 'win', 'C:\\Projects\\Repo', null),
+      ];
+      let pendingUserA = 0;
+      const page = await browser.newPage({
+        viewport: { width: 1280, height: 900 },
+      });
+      page.setDefaultTimeout(10_000);
+      await page.route('**/api/**', async (route) => {
+        const pathname = new URL(route.request().url()).pathname;
+        if (!pathname.startsWith('/api/')) return route.continue();
+        if (
+          pathname === '/api/workspaces' &&
+          route.request().method() === 'GET'
+        ) {
+          if (phase === 'user-a') {
+            pendingUserA += 1;
+            await releaseUserA.promise;
+            currentServer = [alice];
+            await route.fulfill({ json: { workspaces: [alice] } });
+            return;
+          }
+          currentServer = [bob];
+          await route.fulfill({ json: { workspaces: [bob] } });
+          return;
+        }
+        if (await fulfillCommon(route, pathname, () => currentServer)) return;
+        await route.fulfill({
+          status: 404,
+          json: { error: 'fixture endpoint not mocked', code: 'not_found' },
+        });
+      });
+      await page.addInitScript(() =>
+        localStorage.setItem('codex.prefs.locale', 'zh-CN'),
+      );
+      await page.goto(`${listener.url}/test/fixtures/workspace-state.html`);
+      await page.locator('[data-fixture-root]').waitFor();
+      await page.waitForTimeout(100);
+      assert.ok(pendingUserA > 0, 'user-A Workspace loads should be in flight');
+
+      phase = 'user-b';
+      await page.evaluate(async () => {
+        window.__workspaceFixture?.setAuthUser(null);
+        window.__workspaceFixture?.setAuthUser('user-b');
+        await window.__workspaceFixture?.refresh();
+      });
+      await page
+        .locator(
+          '[data-fixture="new-session"] #new-session-workspace option[value="ws-bob"][data-workspace-verification-state="verified"]',
+        )
+        .waitFor({ state: 'attached' });
+      await page
+        .locator(
+          '[data-fixture="fork"] #fork-workspace option[value="ws-bob"][data-workspace-verification-state="verified"]',
+        )
+        .waitFor({ state: 'attached' });
+      await page
+        .locator(
+          '[data-fixture="delegation"] #delegation-target-workspace option[value="ws-bob"][data-workspace-verification-state="verified"]',
+        )
+        .waitFor({ state: 'attached' });
+      await page
+        .locator(
+          '[data-fixture="preset"] [data-preset-workspace="step-1"] option[value="ws-bob"][data-workspace-verification-state="verified"]',
+        )
+        .waitFor({ state: 'attached' });
+      await page
+        .locator(
+          '[data-fixture="delegation-review"] [data-workspace-verification-state="verified"]',
+        )
+        .waitFor({ state: 'attached' });
+      assert.match(await page.locator('body').innerText(), /Users\\bob\\PublicRepo/);
+      assert.doesNotMatch(
+        await page.locator('body').innerText(),
+        /Users\\alice\\PrivateRepo/,
+      );
+
+      const generationBeforeLateUserA = await page
+        .locator('[data-fixture-root]')
+        .getAttribute('data-state-generation');
+      releaseUserA.resolve();
+      await page.waitForTimeout(500);
+      assert.equal(
+        await page.locator('[data-fixture-root]').getAttribute('data-state-generation'),
+        generationBeforeLateUserA,
+      );
+      assert.match(await page.locator('body').innerText(), /Users\\bob\\PublicRepo/);
+      assert.doesNotMatch(
+        await page.locator('body').innerText(),
+        /Users\\alice\\PrivateRepo/,
+      );
+      await page.screenshot({
+        path: path.join(ARTIFACTS, 'auth-scope-user-b.png'),
+        fullPage: true,
+      });
+      await page.context().close();
+    } finally {
+      releaseUserA.resolve();
       await browser.close();
       await vite.close();
       listener.server.closeAllConnections();

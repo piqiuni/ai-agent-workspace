@@ -6,7 +6,8 @@ export type WorkspaceStateChangeSource =
   | 'verify'
   | 'verify_failed'
   | 'refresh'
-  | 'mutation';
+  | 'mutation'
+  | 'auth_reset';
 
 export interface WorkspaceStateChangeDetail {
   source: WorkspaceStateChangeSource;
@@ -23,32 +24,88 @@ export interface WorkspaceVerificationResult {
   workspaces?: Workspace[];
   refreshError?: unknown;
   generation: number;
+  authEpoch: number;
   published: boolean;
 }
 
 export interface WorkspaceStateRefreshResult {
   workspaces: Workspace[];
   generation: number;
+  authEpoch: number;
   published: boolean;
+}
+
+export interface WorkspaceSnapshotReadResult {
+  workspaces: Workspace[];
+  authCurrent: boolean;
+  current: boolean;
 }
 
 let issuedWorkspaceStateGeneration = 0;
 let publishedWorkspaceStateGeneration = 0;
+let activeWorkspaceStateAuthEpoch = 0;
+let activeWorkspaceStateUserId: string | null = null;
 
 function nextWorkspaceStateGeneration(): number {
   issuedWorkspaceStateGeneration += 1;
   return issuedWorkspaceStateGeneration;
 }
 
+function currentWorkspaceStateOperation(): {
+  generation: number;
+  authEpoch: number;
+  userId: string | null;
+} {
+  return {
+    generation: nextWorkspaceStateGeneration(),
+    authEpoch: activeWorkspaceStateAuthEpoch,
+    userId: activeWorkspaceStateUserId,
+  };
+}
+
+function isCurrentWorkspaceStateOperation(operation: {
+  generation: number;
+  authEpoch: number;
+  userId: string | null;
+}): boolean {
+  return (
+    operation.authEpoch === activeWorkspaceStateAuthEpoch &&
+    operation.userId === activeWorkspaceStateUserId
+  );
+}
+
+/**
+ * Bind all subsequently issued Workspace state operations to the authenticated
+ * user. Any login/logout/user transition increments the epoch and clears the
+ * previously published snapshot before a replacement view can mount.
+ */
+export function setWorkspaceStateAuthUser(userId: string | null): void {
+  const normalized = String(userId ?? '').trim() || null;
+  if (normalized === activeWorkspaceStateUserId) return;
+  activeWorkspaceStateUserId = normalized;
+  activeWorkspaceStateAuthEpoch += 1;
+  issuedWorkspaceStateGeneration = 0;
+  publishedWorkspaceStateGeneration = 0;
+  publishWorkspaceState({
+    source: 'auth_reset',
+    workspaceId: null,
+    workspaces: [],
+  });
+}
+
 export function publishWorkspaceState(
   detail: Omit<WorkspaceStateChangeDetail, 'at' | 'generation'> & {
     generation?: number;
   },
-  generation = nextWorkspaceStateGeneration(),
+  operation = currentWorkspaceStateOperation(),
 ): boolean {
-  if (generation < publishedWorkspaceStateGeneration) return false;
-  publishedWorkspaceStateGeneration = generation;
-  issuedWorkspaceStateGeneration = Math.max(issuedWorkspaceStateGeneration, generation);
+  if (!isCurrentWorkspaceStateOperation(operation)) return false;
+  if (operation.generation < publishedWorkspaceStateGeneration) return false;
+  publishedWorkspaceStateGeneration = operation.generation;
+  issuedWorkspaceStateGeneration = Math.max(
+    issuedWorkspaceStateGeneration,
+    operation.generation,
+  );
   if (
     typeof window === 'undefined' ||
     typeof CustomEvent !== 'function'
@@ -57,7 +114,7 @@ export function publishWorkspaceState(
   }
   const snapshot: WorkspaceStateChangeDetail = {
     ...detail,
-    generation,
+    generation: operation.generation,
     at: Date.now(),
   };
   window.dispatchEvent(
@@ -95,7 +152,7 @@ export function mergeWorkspaceState(
 export async function refreshWorkspaceState(
   workspaceId: string | null = null,
 ): Promise<WorkspaceStateRefreshResult> {
-  const generation = nextWorkspaceStateGeneration();
+  const operation = currentWorkspaceStateOperation();
   const result = await api.workspaces();
   const published = publishWorkspaceState(
     {
@@ -103,9 +160,33 @@ export async function refreshWorkspaceState(
       workspaceId,
       workspaces: result.workspaces,
     },
-    generation,
+    operation,
   );
-  return { workspaces: result.workspaces, generation, published };
+  return {
+    workspaces: result.workspaces,
+    generation: operation.generation,
+    authEpoch: operation.authEpoch,
+    published,
+  };
+}
+
+/**
+ * Passive reads stay in the caller instead of publishing a global replacement.
+ * The captured auth epoch still prevents a delayed response from crossing a
+ * logout/login boundary.
+ */
+export async function loadWorkspaceSnapshot(): Promise<WorkspaceSnapshotReadResult> {
+  const operation = currentWorkspaceStateOperation();
+  const result = await api.workspaces();
+  const authCurrent = isCurrentWorkspaceStateOperation(operation);
+  const current =
+    authCurrent &&
+    operation.generation >= publishedWorkspaceStateGeneration;
+  return {
+    workspaces: current ? result.workspaces : [],
+    authCurrent,
+    current,
+  };
 }
 
 /**
@@ -117,7 +198,7 @@ export async function refreshWorkspaceState(
 export async function verifyWorkspaceAndRefresh(
   workspaceId: string,
 ): Promise<WorkspaceVerificationResult> {
-  const generation = nextWorkspaceStateGeneration();
+  const operation = currentWorkspaceStateOperation();
   let verified: { workspace: Workspace; verification: PathMapping };
   try {
     verified = await api.verifyWorkspace(workspaceId);
@@ -131,7 +212,7 @@ export async function verifyWorkspaceAndRefresh(
           workspace: refreshed.workspaces.find((entry) => entry.id === workspaceId) ?? null,
           workspaces: refreshed.workspaces,
         },
-        generation,
+        operation,
       );
     } catch {
       // Preserve the authoritative verification failure for the caller.
@@ -150,12 +231,13 @@ export async function verifyWorkspaceAndRefresh(
           verified.workspace,
         workspaces: refreshed.workspaces,
       },
-      generation,
+      operation,
     );
     return {
       ...verified,
       workspaces: refreshed.workspaces,
-      generation,
+      generation: operation.generation,
+      authEpoch: operation.authEpoch,
       published,
     };
   } catch (refreshError) {
@@ -165,8 +247,14 @@ export async function verifyWorkspaceAndRefresh(
         workspaceId,
         workspace: verified.workspace,
       },
-      generation,
+      operation,
     );
-    return { ...verified, refreshError, generation, published };
+    return {
+      ...verified,
+      refreshError,
+      generation: operation.generation,
+      authEpoch: operation.authEpoch,
+      published,
+    };
   }
 }

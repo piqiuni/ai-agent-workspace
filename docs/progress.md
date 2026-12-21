@@ -81,9 +81,9 @@
   - 目录预览、侧栏、设置、新建会话、草稿编辑与委派选择器共享服务端验证/刷新事件；忽略提示只隐藏徽标，不改变只读权限。新增前后端 #430 回归覆盖。
 
 - 2026-12-21 Issue #440 Workspace 状态竞态与只读保护（Refs #440）：
-  - 每次刷新/验证在发起时分配单调 generation；只有不早于已发布快照的响应才能广播，迟到响应仍可返回给调用方但标为未发布，直接写本地状态的消费者不会回退已验证结果。
-  - 设置页刷新统一走共享状态入口。真实 Edge 浏览器覆盖目录预览、侧栏、设置、新建会话、草稿与委派订阅者，以及同路径跨 Host 归属、验证成功后重开页面、失败本地化只读和隐藏提示跨重载仍不解锁。
-  - 验证：Workspace/workspace-tree 定向测试 24/24、Playwright 3/3、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace 或 SSH Host。
+  - 每次刷新/验证在发起时绑定当前认证用户、auth epoch 与单调 generation；登录、登出或换用户立即清空旧快照，迟到响应既不能跨用户广播，也不能回退同一用户的新快照。
+  - 设置、Console、New Session、Delegation Preset、Fork 与 Delegation Review 等生产入口全部迁到共享 loader 或 auth-scoped snapshot；真实 Edge 浏览器挂载实际 New Session、Draft、Delegation、Preset Editor、Fork 与 Review hook，覆盖同路径跨 Host、验证成功重开、失败本地化只读、隐藏提示持久化及 user-A 延迟响应跨登出/user-B 登录隔离。
+  - 验证：Workspace/workspace-tree 定向测试 29/29（含 4 个真实浏览器场景）、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace、凭据或 SSH Host。
 
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、

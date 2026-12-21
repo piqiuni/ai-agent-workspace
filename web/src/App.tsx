@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, ApiError, type User } from './lib/api';
 import { DesktopContextMenuHost } from './components/ContextMenu';
@@ -12,6 +12,7 @@ import { pluginEcosystemStore } from './lib/pluginContributions';
 import { pluginPrefsStorageKey } from './lib/pluginPrefs';
 import { useTabTitleStatus } from './lib/tabTitleStatus';
 import { parsePopoutRequest } from './lib/popoutRoute';
+import { setWorkspaceStateAuthUser } from './lib/workspaceState';
 import { useT } from './i18n/store';
 import { PopoutRouteErrorView } from './views/PopoutRouteErrorView';
 
@@ -52,6 +53,10 @@ export default function App() {
   const [checking, setChecking] = useState(true);
   const [bootError, setBootError] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+  const adoptUser = useCallback((nextUser: User | null) => {
+    setWorkspaceStateAuthUser(nextUser?.id ?? null);
+    setUser(nextUser);
+  }, []);
 
   useTabTitleStatus({ enabled: Boolean(user) && !quickComposeRoute && !popoutRoute });
 
@@ -60,11 +65,11 @@ export default function App() {
     setBootError('');
     try {
       const result = await api.me();
-      setUser(result.user);
+      adoptUser(result.user);
       setSetupRequired(false);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
-        setUser(null);
+        adoptUser(null);
         try {
           const setup = await api.setupStatus();
           setSetupRequired(setup.required);
@@ -233,7 +238,7 @@ export default function App() {
             <SetupView
               onAuthenticated={(authenticatedUser) => {
                 setSetupRequired(false);
-                setUser(authenticatedUser);
+                adoptUser(authenticatedUser);
               }}
               onAlreadyConfigured={() => setSetupRequired(false)}
             />
@@ -242,7 +247,7 @@ export default function App() {
       }
       return (
         <Suspense fallback={<RouteFallback />}>
-          <LoginView onAuthenticated={setUser} />
+          <LoginView onAuthenticated={adoptUser} />
         </Suspense>
       );
     }
@@ -273,7 +278,7 @@ export default function App() {
 
     return (
       <Suspense fallback={<RouteFallback />}>
-        <ConsoleView user={user} onSignedOut={() => setUser(null)} />
+        <ConsoleView key={user.id} user={user} onSignedOut={() => adoptUser(null)} />
       </Suspense>
     );
   };
