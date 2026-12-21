@@ -22,6 +22,8 @@ export function mobileRouteKey(route: MobileRouteDescriptor): string {
   ].join(':');
 }
 
+export const routeKeyFor = mobileRouteKey;
+
 export function validateRoutePolicy(policy: RoutePolicy): RoutePolicy {
   const preferredKinds = policy?.preferredKinds;
   if (

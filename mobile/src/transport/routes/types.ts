@@ -49,6 +49,9 @@ export interface RouteManagerState {
   readonly activeRouteKey: string | null;
   readonly activeGeneration: number | null;
   readonly authenticated: boolean;
+  readonly capabilityDigest: string | null;
+  readonly capabilitiesReady: boolean;
+  readonly capabilityRevision: number;
   readonly resyncRequired: boolean;
   readonly cursor: string | null;
   readonly manualPreference: {
@@ -66,12 +69,14 @@ export interface RouteConnectInput {
   readonly routeKey: string;
   readonly generation: number;
   readonly freshAuthentication: true;
+  readonly signal: AbortSignal;
 }
 
 export interface RouteResyncRequest {
   readonly cursor: string | null;
   readonly generation: number;
   readonly reason: 'initial' | 'route_switch' | 'transport_reconnect' | 'gap';
+  readonly signal: AbortSignal;
 }
 
 export interface RouteResyncSnapshot {
@@ -95,7 +100,11 @@ export interface RouteConnector {
 export interface RouteConnectionResult {
   readonly ok: boolean;
   readonly routeKey: string | null;
-  readonly reason?: 'no_matching_route' | 'all_routes_failed' | 'manual_route_unknown';
+  readonly reason?:
+    | 'no_matching_route'
+    | 'all_routes_failed'
+    | 'manual_route_unknown'
+    | 'transition_in_progress';
 }
 
 export interface RouteSwitchResult {
@@ -106,7 +115,8 @@ export interface RouteSwitchResult {
     | 'all_routes_failed'
     | 'manual_route_unknown'
     | 'write_in_flight'
-    | 'write_outcome_unknown';
+    | 'write_outcome_unknown'
+    | 'transition_in_progress';
 }
 
 export interface RouteFrame {
@@ -128,6 +138,7 @@ export interface RouteManagerOptions {
   readonly now?: () => number;
   readonly initialCursor?: string | null;
   readonly maxDiagnostics?: number;
+  readonly disposeTimeoutMs?: number;
 }
 
 export const DEFAULT_ROUTE_POLICY: RoutePolicy = Object.freeze({
