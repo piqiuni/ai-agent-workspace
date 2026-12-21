@@ -10,6 +10,7 @@ import {
 } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
+import { requestAbortSignal } from "../requestAbortSignal.js";
 import { resolveSessionAttachments } from "../sessions/inputAttachments.js";
 import {
   activeLocalClaudeTurns,
@@ -131,6 +132,7 @@ claudeResumeRouter.post(
       return;
     }
     const text = String(body.text ?? body.prompt ?? "");
+    const signal = requestAbortSignal(res);
     const rawPermissionMode =
       typeof body.permissionMode === "string"
         ? body.permissionMode
@@ -159,6 +161,7 @@ claudeResumeRouter.post(
               ? body.reasoningEffort
               : null,
         permissionMode: rawPermissionMode,
+        signal,
       });
       res.json(result);
     } catch (error) {

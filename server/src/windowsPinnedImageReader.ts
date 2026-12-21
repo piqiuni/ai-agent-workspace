@@ -124,6 +124,7 @@ interface PendingRequest {
 interface HostRuntime {
   child: ChildProcessWithoutNullStreams;
   executable: string;
+  generation: number;
   dead: boolean;
   ready: boolean;
   lineChunks: Buffer[];
@@ -135,14 +136,51 @@ interface HostRuntime {
   pending?: PendingRequest;
 }
 
+interface QueuedWork {
+  generation: number;
+  signal?: AbortSignal;
+  state: "queued" | "running" | "settled";
+  task: () => Promise<unknown>;
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  detachAbort: () => void;
+}
+
+class WindowsPinnedImageReaderCancelledError extends Error {
+  constructor() {
+    super("Windows pinned image read cancelled");
+    this.name = "AbortError";
+  }
+}
+
 let activeHost: HostRuntime | null = null;
 let startingHost: Promise<HostRuntime> | null = null;
-let requestTail: Promise<void> = Promise.resolve();
+let startingHostGeneration = 0;
+const liveHosts = new Set<HostRuntime>();
+const workQueue: QueuedWork[] = [];
+let activeWork: QueuedWork | null = null;
+let lifecycleGeneration = 0;
+let closing = false;
+let closingPromise: Promise<void> | null = null;
 let nextRequestId = 1;
 let exitHookInstalled = false;
 
 function unavailable(): WindowsPinnedImageReaderUnavailableError {
   return new WindowsPinnedImageReaderUnavailableError();
+}
+
+function cancelledError(): WindowsPinnedImageReaderCancelledError {
+  return new WindowsPinnedImageReaderCancelledError();
+}
+
+function cancelledResult(message = "image read cancelled"): WindowsPinnedImageReaderResult {
+  return {
+    ok: false,
+    stdout: "",
+    stderr: message,
+    code: null,
+    timedOut: true,
+  };
 }
 
 function sameWindowsPath(left: string, right: string): boolean {
@@ -351,19 +389,25 @@ function installExitHook(): void {
   if (exitHookInstalled) return;
   exitHookInstalled = true;
   process.once("exit", () => {
-    const runtime = activeHost;
-    activeHost = null;
-    if (runtime?.child.exitCode === null) {
-      try {
-        runtime.child.kill("SIGTERM");
-      } catch {
-        // Best-effort child cleanup during process exit.
+    for (const runtime of liveHosts) {
+      if (runtime.child.exitCode === null) {
+        try {
+          runtime.child.kill("SIGTERM");
+        } catch {
+          // Best-effort child cleanup during process exit.
+        }
       }
     }
   });
 }
 
-function startHost(options: WindowsPinnedImageReaderOptions): Promise<HostRuntime> {
+function startHost(
+  options: WindowsPinnedImageReaderOptions,
+  generation: number,
+): Promise<HostRuntime> {
+  if (closing || generation !== lifecycleGeneration) {
+    return Promise.reject(unavailable());
+  }
   const executable = verifiedSystemPowerShell();
   if (!executable) return Promise.reject(unavailable());
   const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
@@ -399,12 +443,14 @@ function startHost(options: WindowsPinnedImageReaderOptions): Promise<HostRuntim
   const runtime: HostRuntime = {
     child,
     executable,
+    generation,
     dead: false,
     ready: false,
     lineChunks: [],
     lineBytes: 0,
     stderrBytes: 0,
   };
+  liveHosts.add(runtime);
   return new Promise<HostRuntime>((resolve, reject) => {
     runtime.readyResolve = resolve;
     runtime.readyReject = reject;
@@ -417,15 +463,37 @@ function startHost(options: WindowsPinnedImageReaderOptions): Promise<HostRuntim
       );
     });
     child.once("error", () => failHost(runtime));
-    child.once("close", () => failHost(runtime));
+    child.once("close", () => {
+      liveHosts.delete(runtime);
+      failHost(runtime);
+    });
   });
 }
 
-async function ensureHost(options: WindowsPinnedImageReaderOptions): Promise<HostRuntime> {
-  if (activeHost && !activeHost.dead && activeHost.ready) return activeHost;
-  if (startingHost) return startingHost;
-  const starting = startHost(options)
+async function ensureHost(
+  options: WindowsPinnedImageReaderOptions,
+  expectedGeneration: number,
+): Promise<HostRuntime> {
+  if (closing || expectedGeneration !== lifecycleGeneration) throw unavailable();
+  if (
+    activeHost &&
+    !activeHost.dead &&
+    activeHost.ready &&
+    activeHost.generation === expectedGeneration
+  ) {
+    return activeHost;
+  }
+  if (startingHost && startingHostGeneration === expectedGeneration) {
+    const runtime = await startingHost;
+    if (closing || expectedGeneration !== lifecycleGeneration) throw unavailable();
+    return runtime;
+  }
+  const starting = startHost(options, expectedGeneration)
     .then((runtime) => {
+      if (closing || expectedGeneration !== lifecycleGeneration) {
+        failHost(runtime);
+        throw unavailable();
+      }
       activeHost = runtime;
       return runtime;
     })
@@ -433,23 +501,79 @@ async function ensureHost(options: WindowsPinnedImageReaderOptions): Promise<Hos
       if (startingHost === starting) startingHost = null;
     });
   startingHost = starting;
+  startingHostGeneration = expectedGeneration;
   return starting;
 }
 
-function enqueueExclusive<T>(task: () => Promise<T>): Promise<T> {
-  const prior = requestTail;
-  let release!: () => void;
-  requestTail = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return (async () => {
-    await prior;
+function settleWork(entry: QueuedWork, error?: Error, value?: unknown): void {
+  if (entry.state === "settled") return;
+  entry.state = "settled";
+  entry.detachAbort();
+  if (error) entry.reject(error);
+  else entry.resolve(value);
+}
+
+function drainWorkQueue(): void {
+  if (closing || activeWork) return;
+  const entry = workQueue.shift();
+  if (!entry) return;
+  if (entry.state !== "queued") {
+    drainWorkQueue();
+    return;
+  }
+  entry.state = "running";
+  activeWork = entry;
+  void (async () => {
     try {
-      return await task();
+      if (closing || entry.generation !== lifecycleGeneration) {
+        throw unavailable();
+      }
+      const value = await entry.task();
+      settleWork(entry, undefined, value);
+    } catch (error) {
+      settleWork(
+        entry,
+        error instanceof Error ? error : unavailable(),
+      );
     } finally {
-      release();
+      if (activeWork === entry) activeWork = null;
+      if (!closing) drainWorkQueue();
     }
   })();
+}
+
+function enqueueFenced<T>(
+  task: (generation: number) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (closing) return Promise.reject(unavailable());
+  if (signal?.aborted) return Promise.reject(cancelledError());
+  const generation = lifecycleGeneration;
+  return new Promise<T>((resolve, reject) => {
+    const entry: QueuedWork = {
+      generation,
+      ...(signal ? { signal } : {}),
+      state: "queued",
+      task: () => task(generation),
+      resolve: (value) => resolve(value as T),
+      reject,
+      detachAbort: () => undefined,
+    };
+    if (signal) {
+      const onAbort = (): void => {
+        if (entry.state === "settled") return;
+        if (entry.state === "queued") {
+          const index = workQueue.indexOf(entry);
+          if (index >= 0) workQueue.splice(index, 1);
+          settleWork(entry, cancelledError());
+        }
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      entry.detachAbort = () => signal.removeEventListener("abort", onAbort);
+    }
+    workQueue.push(entry);
+    drainWorkQueue();
+  });
 }
 
 async function requestHost(
@@ -551,8 +675,15 @@ export async function prewarmWindowsPinnedImageReader(
   options: WindowsPinnedImageReaderOptions = {},
 ): Promise<string> {
   if (process.platform !== "win32") throw unavailable();
+  if (closing) throw unavailable();
+  if (options.signal?.aborted) throw cancelledError();
+  const generation = lifecycleGeneration;
   await removeLegacyWindowsPinnedImageCache(options);
-  const runtime = await ensureHost(options);
+  if (closing || generation !== lifecycleGeneration) throw unavailable();
+  if (options.signal?.aborted) throw cancelledError();
+  const runtime = await ensureHost(options, generation);
+  if (closing || generation !== lifecycleGeneration) throw unavailable();
+  if (options.signal?.aborted) throw cancelledError();
   return runtime.executable;
 }
 
@@ -566,72 +697,95 @@ export async function runWindowsPinnedImageReader(
     throw unavailable();
   }
   if (options.signal?.aborted) {
-    return {
-      ok: false,
-      stdout: "",
-      stderr: "image read cancelled",
-      code: null,
-      timedOut: true,
-    };
+    return cancelledResult();
   }
-  return enqueueExclusive(async () => {
-    if (options.signal?.aborted) {
-      return {
-        ok: false,
-        stdout: "",
-        stderr: "image read cancelled",
-        code: null,
-        timedOut: true,
-      };
+  try {
+    return await enqueueFenced(async (generation) => {
+      if (closing || generation !== lifecycleGeneration) throw unavailable();
+      if (options.signal?.aborted) return cancelledResult();
+      await removeLegacyWindowsPinnedImageCache(options);
+      if (closing || generation !== lifecycleGeneration) throw unavailable();
+      if (options.signal?.aborted) return cancelledResult();
+      const runtime = await ensureHost(options, generation);
+      if (closing || generation !== lifecycleGeneration) throw unavailable();
+      if (options.signal?.aborted) return cancelledResult();
+      return requestHost(runtime, root, target, maxBytes, options);
+    }, options.signal);
+  } catch (error) {
+    if (error instanceof WindowsPinnedImageReaderCancelledError) {
+      return cancelledResult();
     }
-    await removeLegacyWindowsPinnedImageCache(options);
-    const runtime = await ensureHost(options);
-    return requestHost(runtime, root, target, maxBytes, options);
-  });
+    throw error;
+  }
 }
 
-export async function closeWindowsPinnedImageReaderHost(): Promise<void> {
-  if (startingHost) {
-    try {
-      await startingHost;
-    } catch {
-      // A failed startup has no live process to close.
-    }
-  }
-  const runtime = activeHost;
-  activeHost = null;
-  if (!runtime) return;
-  runtime.dead = true;
-  if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
-  const pending = runtime.pending;
-  clearPending(runtime);
-  pending?.resolve({
-    ok: false,
-    stdout: "",
-    stderr: "image reader host closed",
-    code: null,
-    timedOut: true,
-  });
+async function terminateHostRuntime(runtime: HostRuntime): Promise<void> {
   if (runtime.child.exitCode !== null) return;
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      clearTimeout(waitTimer);
+      resolve();
+    };
+    runtime.child.once("close", finish);
+    const killTimer = setTimeout(() => {
       try {
         runtime.child.kill("SIGKILL");
       } catch {
-        // The host already exited.
+        // The child has already exited.
       }
-      resolve();
     }, 1_000);
-    runtime.child.once("close", () => {
-      clearTimeout(timer);
-      resolve();
-    });
+    const waitTimer = setTimeout(finish, 1_500);
     try {
       runtime.child.stdin.end();
       runtime.child.kill("SIGTERM");
     } catch {
-      clearTimeout(timer);
-      resolve();
+      finish();
     }
   });
+}
+
+export async function closeWindowsPinnedImageReaderHost(): Promise<void> {
+  if (closingPromise) return closingPromise;
+  closing = true;
+  lifecycleGeneration += 1;
+
+  for (const entry of workQueue.splice(0)) {
+    settleWork(entry, unavailable());
+  }
+  if (activeWork) {
+    activeWork.state = "settled";
+    activeWork.detachAbort();
+    activeWork.reject(unavailable());
+  }
+
+  const hosts = [...liveHosts];
+  activeHost = null;
+  startingHost = null;
+  for (const runtime of hosts) {
+    runtime.dead = true;
+    if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
+    const readyReject = runtime.readyReject;
+    runtime.readyReject = undefined;
+    runtime.readyResolve = undefined;
+    readyReject?.(unavailable());
+    const pending = runtime.pending;
+    clearPending(runtime);
+    pending?.reject(unavailable());
+  }
+
+  const closingWork: Promise<void> = Promise.all(
+    hosts.map(terminateHostRuntime),
+  )
+    .then(() => undefined)
+    .finally(() => {
+      closing = false;
+      closingPromise = null;
+      drainWorkQueue();
+    });
+  closingPromise = closingWork;
+  return closingWork;
 }

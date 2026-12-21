@@ -73,7 +73,9 @@ const {
   closeWindowsPinnedImageReaderHost,
   prewarmWindowsPinnedImageReader,
   runWindowsPinnedImageReader,
+  WindowsPinnedImageReaderUnavailableError,
 } = await import("../src/windowsPinnedImageReader.js");
+const { requestAbortSignal } = await import("../src/requestAbortSignal.js");
 
 const user = db.createUser({
   id: "user-428",
@@ -267,6 +269,22 @@ after(async () => {
   } catch {
     // ignore cleanup contention on Windows
   }
+});
+
+test("HTTP response close creates an upstream abort without aborting finished responses", () => {
+  const closed = Object.assign(new EventEmitter(), { writableEnded: false });
+  const closedSignal = requestAbortSignal(closed as unknown as import("express").Response);
+  assert.equal(closedSignal.aborted, false);
+  closed.emit("close");
+  assert.equal(closedSignal.aborted, true);
+
+  const finished = Object.assign(new EventEmitter(), { writableEnded: true });
+  const finishedSignal = requestAbortSignal(
+    finished as unknown as import("express").Response,
+  );
+  finished.emit("finish");
+  finished.emit("close");
+  assert.equal(finishedSignal.aborted, false);
 });
 
 test("Claude local resume sends verified image blocks through stream-json and records media", async () => {
@@ -771,6 +789,151 @@ test(
       fs.rmSync(anchor, { recursive: true, force: true });
       fs.rmSync(outsideParent, { recursive: true, force: true });
     }
+  },
+);
+
+test(
+  "closing during Windows helper prewarm fences queued reads and all child processes",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await closeWindowsPinnedImageReaderHost();
+    const root = path.join(tempRoot, "native-close-prewarm-root");
+    const target = path.join(root, "pixel.png");
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(target, pngBytes);
+    let compiles = 0;
+    let compileStarted!: () => void;
+    const compiling = new Promise<void>((resolve) => {
+      compileStarted = resolve;
+    });
+    const options = {
+      onCompile: () => {
+        compiles += 1;
+        compileStarted();
+      },
+    };
+    const prewarm = prewarmWindowsPinnedImageReader(options);
+    await compiling;
+    const current = runWindowsPinnedImageReader(root, target, 1024, options);
+    const queued = runWindowsPinnedImageReader(root, target, 1024, options);
+    const close = closeWindowsPinnedImageReaderHost();
+    const rejectedByClose = (error: unknown) =>
+      error instanceof WindowsPinnedImageReaderUnavailableError;
+
+    await assert.rejects(prewarm, rejectedByClose);
+    await assert.rejects(current, rejectedByClose);
+    await assert.rejects(queued, rejectedByClose);
+    await close;
+    assert.equal(compiles, 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(compiles, 1);
+
+    const restarted = await runWindowsPinnedImageReader(root, target, 1024, {
+      onCompile: () => {
+        compiles += 1;
+      },
+    });
+    assert.equal(restarted.ok, true);
+    assert.equal(compiles, 2);
+    fs.rmSync(root, { recursive: true, force: true });
+  },
+);
+
+test(
+  "queued Windows image work observes upstream AbortSignal immediately",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = path.join(tempRoot, "native-queued-abort-root");
+    const largeTarget = path.join(root, "large.png");
+    const queuedTarget = path.join(root, "queued.png");
+    const largeBytes = Buffer.alloc(MAX_CLAUDE_IMAGE_BYTES);
+    pngBytes.copy(largeBytes);
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(largeTarget, largeBytes);
+    fs.writeFileSync(queuedTarget, pngBytes);
+    await prewarmWindowsPinnedImageReader();
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () =>
+        prepareImagePayloads(
+          host,
+          [
+            {
+              ...imageAttachment(queuedTarget, "pre-aborted-token"),
+              readScope: {
+                root,
+                semantics: {
+                  platform: "win32" as const,
+                  caseSensitivity: "insensitive" as const,
+                  homePath: null,
+                },
+              },
+            },
+          ],
+          "claude",
+          {},
+          preAborted.signal,
+        ),
+      (error: unknown) =>
+        error instanceof ImageAttachmentError &&
+        error.status === 499 &&
+        error.code === "media_unreadable",
+    );
+
+    let firstSettled = false;
+    const first = runWindowsPinnedImageReader(
+      root,
+      largeTarget,
+      MAX_CLAUDE_IMAGE_BYTES,
+    );
+    void first.then(
+      () => {
+        firstSettled = true;
+      },
+      () => {
+        firstSettled = true;
+      },
+    );
+    const controller = new AbortController();
+    const queuedAttachment = {
+      ...imageAttachment(queuedTarget, "queued-abort-token"),
+      readScope: {
+        root,
+        semantics: {
+          platform: "win32" as const,
+          caseSensitivity: "insensitive" as const,
+          homePath: null,
+        },
+      },
+    };
+    const queued = prepareImagePayloads(
+      host,
+      [queuedAttachment],
+      "claude",
+      {},
+      controller.signal,
+    );
+    const abortedAt = Date.now();
+    controller.abort();
+    await assert.rejects(
+      queued,
+      (error: unknown) =>
+        error instanceof ImageAttachmentError &&
+        error.status === 502 &&
+        error.code === "media_unreadable",
+    );
+    assert.ok(Date.now() - abortedAt < 1_000);
+    assert.equal(firstSettled, false);
+    const firstResult = await first;
+    assert.equal(firstResult.ok, true);
+    assert.equal(
+      Buffer.from(firstResult.stdout.split(/\r?\n/).slice(3).join(""), "base64")
+        .byteLength,
+      MAX_CLAUDE_IMAGE_BYTES,
+    );
+    fs.rmSync(root, { recursive: true, force: true });
   },
 );
 

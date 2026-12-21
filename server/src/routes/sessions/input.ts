@@ -52,6 +52,7 @@ import {
 } from "../../providers/agy/localResume.js";
 import { hostOr404 } from "./shared.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
+import { requestAbortSignal } from "../../requestAbortSignal.js";
 import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
 
 export const sessionInputRouter = express.Router();
@@ -71,6 +72,7 @@ export interface ClaudeSessionInputContext {
   nativeId: string;
   body: Record<string, unknown>;
   images?: SessionImageAttachment[];
+  signal?: AbortSignal;
 }
 
 export interface ClaudeSessionInputHandler {
@@ -121,8 +123,9 @@ function attachmentErrorResponse(error: ResolvedSessionAttachments["error"], res
 async function agyAcpImages(
   host: HostRow,
   images: readonly SessionImageAttachment[],
+  signal?: AbortSignal,
 ): Promise<PreparedImagePayload[]> {
-  return images.length > 0 ? prepareImagePayloads(host, images, "agy") : [];
+  return images.length > 0 ? prepareImagePayloads(host, images, "agy", {}, signal) : [];
 }
 
 async function activeTurnId(
@@ -304,6 +307,7 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
           effort: body.effort ?? runtimeDefaults?.effort ?? undefined,
         },
         images: resolved.images,
+        signal: requestAbortSignal(res),
       });
       res.json(payload);
     } catch (error) {
@@ -322,7 +326,11 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
     let preparedImages: PreparedImagePayload[] = [];
     if (agyAcp && resolved.images.length > 0) {
       try {
-        preparedImages = await agyAcpImages(host, resolved.images);
+        preparedImages = await agyAcpImages(
+          host,
+          resolved.images,
+          requestAbortSignal(res),
+        );
       } catch (error) {
         if (error instanceof ImageAttachmentError) {
           res.status(error.status).json({ error: error.message, code: error.code });

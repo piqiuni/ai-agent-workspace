@@ -442,6 +442,7 @@ async function readRemoteImageBytes(
   maxBytes: number,
   readScope: VerifiedAttachmentReadScope | undefined,
   runtime: ImagePayloadRuntime,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
   let result: {
@@ -458,6 +459,7 @@ async function readRemoteImageBytes(
         readScope?.root ?? "",
         absolutePath,
         maxBytes,
+        { signal },
       );
     } catch (error) {
       if (error instanceof WindowsPinnedImageReaderUnavailableError) {
@@ -476,7 +478,7 @@ async function readRemoteImageBytes(
       pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes),
       120_000,
       10,
-      undefined,
+      signal,
       {
         stdoutLimitBytes,
         failOnStdoutOverflow: true,
@@ -535,7 +537,11 @@ async function readAttachmentBytes(
   attachment: SessionImageAttachment,
   maxBytes: number,
   runtime: ImagePayloadRuntime,
+  signal?: AbortSignal,
 ): Promise<{ buffer: Buffer; name: string }> {
+  if (signal?.aborted) {
+    throw new ImageAttachmentError("image read cancelled", 499, "media_unreadable");
+  }
   if (attachment.dataUrl) {
     const parsed = parseDataImageUrl(attachment.dataUrl);
     if (!parsed) {
@@ -569,6 +575,7 @@ async function readAttachmentBytes(
         maxBytes,
         attachment.readScope,
         runtime,
+        signal,
       );
     } else {
       // Unscoped upload tokens remain bound to one opened FD identity; they
@@ -582,6 +589,7 @@ async function readAttachmentBytes(
       maxBytes,
       attachment.readScope,
       runtime,
+      signal,
     );
   } else {
     throw new ImageAttachmentError(
@@ -598,7 +606,11 @@ export async function prepareImagePayloads(
   attachments: readonly SessionImageAttachment[],
   provider: "claude" | "agy",
   runtime: ImagePayloadRuntime = {},
+  signal?: AbortSignal,
 ): Promise<PreparedImagePayload[]> {
+  if (signal?.aborted) {
+    throw new ImageAttachmentError("image read cancelled", 499, "media_unreadable");
+  }
   const maxCount = provider === "claude" ? MAX_CLAUDE_IMAGES : MAX_AGY_IMAGES;
   const maxPerImage = provider === "claude" ? MAX_CLAUDE_IMAGE_BYTES : MAX_AGY_IMAGE_BYTES;
   const maxTotal =
@@ -618,6 +630,7 @@ export async function prepareImagePayloads(
       attachment,
       maxPerImage,
       runtime,
+      signal,
     );
     const mime = sniffImageMime(buffer);
     if (!mime) {

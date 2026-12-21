@@ -136,6 +136,7 @@ export interface SendLocalClaudeResumeOptions {
   killTreeFn?: (child: ChildProcessWithoutNullStreams, pid: number | undefined) => void;
   spawnGraceMs?: number;
   now?: number;
+  signal?: AbortSignal;
 }
 
 export interface SendLocalClaudeResumeResult {

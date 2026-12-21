@@ -20,6 +20,7 @@ import {
   startAgySwarmStream,
 } from "../agySwarm/index.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import { requestAbortSignal } from "../requestAbortSignal.js";
 import {
   AcpProviderError,
   acpSessionFor,
@@ -607,13 +608,20 @@ agyRouter.post(
       return;
     }
     const text = String(body.text ?? "");
+    const signal = requestAbortSignal(res);
     try {
       const cid = String(req.params.cid);
       const acp = acpSessionFor(context.userId, context.host.id, cid);
       if (acp) {
         let preparedImages: PreparedImagePayload[] = [];
         if (resolvedAttachments.images.length > 0) {
-          preparedImages = await prepareImagePayloads(context.host, resolvedAttachments.images, "agy");
+          preparedImages = await prepareImagePayloads(
+            context.host,
+            resolvedAttachments.images,
+            "agy",
+            {},
+            signal,
+          );
         }
         if (context.host.config.kind === "local") {
           captureTurnCheckpointSafe({

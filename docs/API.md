@@ -1592,6 +1592,9 @@ spawn. The bundled source is verified against a SHA-256 digest compiled into
 server code before compilation. One long-lived process receives bounded JSON
 requests over stdin and returns bounded JSON over stdout. Startup is
 asynchronously prewarmed and the warm request path does not run the compiler.
+Shutdown advances a lifecycle fence, rejects queued/current work, and
+terminates every starting or active helper; upstream response-close abort
+signals remove queued work promptly and cancel the active read.
 The helper opens the root with
 `CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
 `NtCreateFile.RootDirectory`. Legacy runtime-compiled cache directories are
