@@ -149,15 +149,14 @@ export class GatewayControlJoinAuthorizer {
       if (
         typeof result !== "object" ||
         result === null ||
-        Array.isArray(result)
+        Array.isArray(result) ||
+        Object.keys(result).length !== 1 ||
+        typeof (result as { readonly allowed?: unknown }).allowed !== "boolean"
       ) {
         return { allowed: false, outcome: "unavailable" };
       }
-      const record = result as { readonly allowed?: unknown; readonly outcome?: unknown };
+      const record = result as { readonly allowed: boolean };
       if (record.allowed === true) return { allowed: true };
-      if (record.outcome === "unavailable") {
-        return { allowed: false, outcome: "unavailable" };
-      }
       return { allowed: false, outcome: "invalid_credential" };
     } catch {
       return { allowed: false, outcome: "unavailable" };

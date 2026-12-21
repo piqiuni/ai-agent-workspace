@@ -131,6 +131,51 @@ test("gateway-control failures are unavailable, credential denials stay invalid,
   });
 });
 
+test("only a strict 200 allowed boolean schema can be invalid_credential", async () => {
+  const request = {
+    connectionId: "connection-1",
+    role: "mobile" as const,
+    routeId: "route_control_test_012345",
+    credential: CREDENTIAL,
+    remoteAddress: "127.0.0.1",
+  };
+  const bodies = [
+    JSON.stringify({}),
+    JSON.stringify({ allowed: "true" }),
+    JSON.stringify({ allowed: false, extra: true }),
+    "{",
+  ];
+  const authorizer = new GatewayControlJoinAuthorizer({
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    sharedSecret: SECRET,
+    fetchImpl: async () =>
+      new Response(bodies.shift() ?? "{}", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  for (let index = 0; index < 4; index += 1) {
+    assert.deepEqual(await authorizer.authorize(request), {
+      allowed: false,
+      outcome: "unavailable",
+    });
+  }
+
+  const denied = new GatewayControlJoinAuthorizer({
+    url: "https://gateway.example.test/internal/mobile-relay/authorize",
+    sharedSecret: SECRET,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ allowed: false }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  assert.deepEqual(await denied.authorize(request), {
+    allowed: false,
+    outcome: "invalid_credential",
+  });
+});
+
 test("gateway-control URL policy fails closed for insecure remote or unexpected paths", () => {
   assert.throws(() =>
     validateGatewayControlUrl(
