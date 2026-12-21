@@ -1,8 +1,5 @@
-import {
-  isCanonicalHexDigest,
-  isRecordWithoutSecrets,
-} from '../../security/contracts';
 import type { SecureKeyValueStore } from '../../security/secureKeyValueStore';
+import { assertSafeApprovedGatewayRecord } from './connectionSchema';
 import type { ApprovedGatewayRecord } from './types';
 
 export interface ConnectionMetadataStore {
@@ -11,31 +8,11 @@ export interface ConnectionMetadataStore {
   save(record: ApprovedGatewayRecord): Promise<void>;
   updateLastConnectedAt(recordId: string, at: number): Promise<ApprovedGatewayRecord | null>;
   remove(recordId: string): Promise<void>;
+  retry(): Promise<void>;
 }
 
 function cloneRecord(record: ApprovedGatewayRecord): ApprovedGatewayRecord {
   return JSON.parse(JSON.stringify(record)) as ApprovedGatewayRecord;
-}
-
-function assertSafeRecord(record: ApprovedGatewayRecord): void {
-  if (record.schemaVersion !== 'sovrel-mobile-gateway-v1') {
-    throw new TypeError('invalid_connection_record');
-  }
-  if (
-    !record.recordId.startsWith('mgw:v1:') ||
-    !isCanonicalHexDigest(record.deviceKeyFingerprint) ||
-    !isCanonicalHexDigest(record.bootstrapDigest) ||
-    !isCanonicalHexDigest(record.capabilitySetDigest) ||
-    !Number.isSafeInteger(record.deviceKeyEpoch) ||
-    record.deviceKeyEpoch <= 0 ||
-    !Number.isSafeInteger(record.grantRevision) ||
-    record.grantRevision <= 0 ||
-    !Number.isSafeInteger(record.approvedAt) ||
-    record.approvedAt <= 0 ||
-    !isRecordWithoutSecrets(record)
-  ) {
-    throw new TypeError('unsafe_connection_record');
-  }
 }
 
 const STORE_KEY_PREFIX = 'sovrel.mobile.connection.v1.generation';
@@ -50,10 +27,22 @@ interface StoredSnapshotManifest {
   readonly generation: number;
   readonly chunks: number;
   readonly length: number;
+  readonly staleGenerations: readonly StaleGeneration[];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+interface StaleGeneration {
+  readonly generation: number;
+  readonly chunks: number;
+}
+
+export class ConnectionStoreCleanupError extends Error {
+  readonly code = 'connection_store_cleanup_pending';
+  readonly retryable = true;
+
+  constructor() {
+    super('connection_store_cleanup_pending');
+    this.name = 'ConnectionStoreCleanupError';
+  }
 }
 
 function corruptStore(): never {
@@ -69,7 +58,8 @@ function parseManifest(raw: string): StoredSnapshotManifest {
   }
   if (
     !isRecord(value) ||
-    Object.keys(value).length !== 4 ||
+    Object.keys(value).sort().join(',') !==
+      'chunks,generation,length,staleGenerations,v' ||
     value.v !== 1 ||
     typeof value.generation !== 'number' ||
     !Number.isSafeInteger(value.generation) ||
@@ -81,7 +71,32 @@ function parseManifest(raw: string): StoredSnapshotManifest {
     typeof value.length !== 'number' ||
     !Number.isSafeInteger(value.length) ||
     value.length < 2 ||
-    value.length > MAX_SNAPSHOT_CHARS
+    value.length > MAX_SNAPSHOT_CHARS ||
+    !Array.isArray(value.staleGenerations) ||
+    value.staleGenerations.length > 16 ||
+    value.staleGenerations.some((entry) => {
+      if (
+        !isRecord(entry) ||
+        Object.keys(entry).sort().join(',') !== 'chunks,generation'
+      ) {
+        return true;
+      }
+      return (
+        typeof entry.generation !== 'number' ||
+        !Number.isSafeInteger(entry.generation) ||
+        entry.generation <= 0 ||
+        entry.generation === value.generation ||
+        typeof entry.chunks !== 'number' ||
+        !Number.isSafeInteger(entry.chunks) ||
+        entry.chunks < 1 ||
+        entry.chunks > MAX_CHUNKS
+      );
+    }) ||
+    new Set(
+      value.staleGenerations.map(
+        (entry) => (entry as { generation: number }).generation,
+      ),
+    ).size !== value.staleGenerations.length
   ) {
     corruptStore();
   }
@@ -90,7 +105,20 @@ function parseManifest(raw: string): StoredSnapshotManifest {
     generation: value.generation,
     chunks: value.chunks,
     length: value.length,
+    staleGenerations: Object.freeze(
+      value.staleGenerations.map((entry) => {
+        const stale = entry as { generation: number; chunks: number };
+        return Object.freeze({
+          generation: stale.generation,
+          chunks: stale.chunks,
+        });
+      }),
+    ),
   });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function chunkKey(generation: number, chunk: number): string {
@@ -131,7 +159,7 @@ function decodeSnapshot(raw: string): ApprovedGatewayRecord[] {
     if (!isRecord(candidate) || typeof candidate.recordId !== 'string') corruptStore();
     const record = candidate as unknown as ApprovedGatewayRecord;
     try {
-      assertSafeRecord(record);
+      assertSafeApprovedGatewayRecord(record);
     } catch {
       corruptStore();
     }
@@ -157,25 +185,27 @@ export class SecureConnectionMetadataStore implements ConnectionMetadataStore {
   }
 
   list(): Promise<readonly ApprovedGatewayRecord[]> {
-    return this.#serialized(async () =>
-      (await this.#readSnapshot()).map((record) => cloneRecord(record)),
-    );
+    return this.#serialized(async () => {
+      const state = await this.#readState();
+      return state.records.map((record) => cloneRecord(record));
+    });
   }
 
   get(recordId: string): Promise<ApprovedGatewayRecord | null> {
     return this.#serialized(async () => {
-      const record = (await this.#readSnapshot()).find((item) => item.recordId === recordId);
+      const state = await this.#readState();
+      const record = state.records.find((item) => item.recordId === recordId);
       return record ? cloneRecord(record) : null;
     });
   }
 
   save(record: ApprovedGatewayRecord): Promise<void> {
     return this.#serialized(async () => {
-      assertSafeRecord(record);
-      const current = await this.#readSnapshot();
-      const next = current.filter((item) => item.recordId !== record.recordId);
+      assertSafeApprovedGatewayRecord(record);
+      const state = await this.#readState();
+      const next = state.records.filter((item) => item.recordId !== record.recordId);
       next.push(cloneRecord(record));
-      await this.#writeSnapshot(next);
+      await this.#writeSnapshot(next, state.manifest);
     });
   }
 
@@ -187,22 +217,30 @@ export class SecureConnectionMetadataStore implements ConnectionMetadataStore {
       if (!Number.isSafeInteger(at) || at <= 0) {
         throw new TypeError('invalid_connection_timestamp');
       }
-      const current = await this.#readSnapshot();
+      const state = await this.#readState();
+      const current = state.records;
       const index = current.findIndex((item) => item.recordId === recordId);
       if (index < 0) return null;
       const updated = Object.freeze({ ...current[index]!, lastConnectedAt: at });
       current[index] = updated;
-      await this.#writeSnapshot(current);
+      await this.#writeSnapshot(current, state.manifest);
       return cloneRecord(updated);
     });
   }
 
   remove(recordId: string): Promise<void> {
     return this.#serialized(async () => {
-      const current = await this.#readSnapshot();
+      const state = await this.#readState();
+      const current = state.records;
       const next = current.filter((item) => item.recordId !== recordId);
       if (next.length === current.length) return;
-      await this.#writeSnapshot(next);
+      await this.#writeSnapshot(next, state.manifest);
+    });
+  }
+
+  retry(): Promise<void> {
+    return this.#serialized(async () => {
+      await this.#readState();
     });
   }
 
@@ -215,10 +253,13 @@ export class SecureConnectionMetadataStore implements ConnectionMetadataStore {
     return run;
   }
 
-  async #readSnapshot(): Promise<ApprovedGatewayRecord[]> {
+  async #readState(): Promise<{
+    readonly manifest: StoredSnapshotManifest | null;
+    readonly records: ApprovedGatewayRecord[];
+  }> {
     const rawManifest = await this.#backend.getItem(MANIFEST_KEY);
-    if (rawManifest === null) return [];
-    const manifest = parseManifest(rawManifest);
+    if (rawManifest === null) return { manifest: null, records: [] };
+    const manifest = await this.#cleanupPending(parseManifest(rawManifest));
     const values = await Promise.all(
       Array.from(
         { length: manifest.chunks },
@@ -236,20 +277,15 @@ export class SecureConnectionMetadataStore implements ConnectionMetadataStore {
     }
     const serialized = values.join('');
     if (serialized.length !== manifest.length) corruptStore();
-    return decodeSnapshot(serialized);
+    return { manifest, records: decodeSnapshot(serialized) };
   }
 
-  async #writeSnapshot(records: ApprovedGatewayRecord[]): Promise<void> {
+  async #writeSnapshot(
+    records: ApprovedGatewayRecord[],
+    previous: StoredSnapshotManifest | null,
+  ): Promise<void> {
     if (records.length > MAX_RECORDS) throw new RangeError('connection_store_full');
-    const previousRaw = await this.#backend.getItem(MANIFEST_KEY);
-    const previous = previousRaw === null ? null : parseManifest(previousRaw);
-    if (records.length === 0) {
-      await this.#backend.deleteItem(MANIFEST_KEY);
-      if (previous) await this.#removeGeneration(previous);
-      return;
-    }
-
-    records.forEach(assertSafeRecord);
+    for (const record of records) assertSafeApprovedGatewayRecord(record);
     const sorted = [...records].sort((left, right) =>
       left.recordId.localeCompare(right.recordId));
     const serialized = JSON.stringify(sorted);
@@ -271,18 +307,44 @@ export class SecureConnectionMetadataStore implements ConnectionMetadataStore {
       generation,
       chunks,
       length: serialized.length,
+      staleGenerations: Object.freeze([
+        ...(previous?.staleGenerations ?? []),
+        ...(previous
+          ? [Object.freeze({
+              generation: previous.generation,
+              chunks: previous.chunks,
+            })]
+          : []),
+      ]),
     });
     await this.#backend.setItem(MANIFEST_KEY, JSON.stringify(manifest));
-    if (previous) await this.#removeGeneration(previous);
+    await this.#cleanupPending(manifest);
   }
 
-  async #removeGeneration(manifest: StoredSnapshotManifest): Promise<void> {
-    await Promise.allSettled(
+  async #cleanupPending(
+    manifest: StoredSnapshotManifest,
+  ): Promise<StoredSnapshotManifest> {
+    if (manifest.staleGenerations.length === 0) return manifest;
+    const deletions = manifest.staleGenerations.flatMap((stale) =>
       Array.from(
-        { length: manifest.chunks },
-        (_, index) => this.#backend.deleteItem(chunkKey(manifest.generation, index)),
+        { length: stale.chunks },
+        (_, index) => this.#backend.deleteItem(chunkKey(stale.generation, index)),
       ),
     );
+    const results = await Promise.allSettled(deletions);
+    if (results.some((result) => result.status === 'rejected')) {
+      throw new ConnectionStoreCleanupError();
+    }
+    const cleaned: StoredSnapshotManifest = Object.freeze({
+      ...manifest,
+      staleGenerations: Object.freeze([]),
+    });
+    try {
+      await this.#backend.setItem(MANIFEST_KEY, JSON.stringify(cleaned));
+    } catch {
+      throw new ConnectionStoreCleanupError();
+    }
+    return cleaned;
   }
 }
 
@@ -299,7 +361,7 @@ export class InMemoryConnectionMetadataStore implements ConnectionMetadataStore 
   }
 
   async save(record: ApprovedGatewayRecord): Promise<void> {
-    assertSafeRecord(record);
+    assertSafeApprovedGatewayRecord(record);
     this.#records.set(record.recordId, cloneRecord(record));
   }
 
@@ -320,4 +382,6 @@ export class InMemoryConnectionMetadataStore implements ConnectionMetadataStore 
   async remove(recordId: string): Promise<void> {
     this.#records.delete(recordId);
   }
+
+  async retry(): Promise<void> {}
 }

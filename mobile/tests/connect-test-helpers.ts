@@ -79,6 +79,7 @@ export function fakeIdentity(now = NOW): MobileDeviceIdentityView {
     keyFingerprint: 'b'.repeat(64),
     hardwareBacked: false,
     biometricRequired: false,
+    keyProtection: 'os-keystore-wrapped-software',
     keyHandle: createOpaqueKeyHandle('keyh:v1:abcdefghijkl'),
     publicBundle: {
       version: 'device-public-bundle-v1',
@@ -99,6 +100,8 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
   identityCalls = 0;
   enrollmentCalls = 0;
   credentialCalls = 0;
+  revokeCalls = 0;
+  enrollmentTransportState: 'submitted' | 'prepared_not_submitted' = 'submitted';
   verifyFailure: Error | null = null;
   probeResult: PairingProbeResult | null = null;
   readonly #now: () => number;
@@ -131,6 +134,7 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
       keyFingerprint: identity.keyFingerprint,
       displayLabel: identity.displayLabel,
       status: 'pending_owner_confirmation',
+      transportState: this.enrollmentTransportState,
       bootstrapDigest: 'c'.repeat(64),
       submittedAt: this.#now(),
     };
@@ -151,6 +155,10 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
       bytes: Uint8Array.from({ length: 24 }, (_, index) => index + 1),
       expiresAt: this.#now() + 60_000,
     };
+  }
+
+  async revokeDevice(): Promise<void> {
+    this.revokeCalls += 1;
   }
 }
 
@@ -423,6 +431,7 @@ export function controllerFor(
   scheduler: FakeScheduler,
   clock: FakeClock,
   store: InMemoryConnectionMetadataStore,
+  onMetadataError?: () => void,
 ): GatewayConnectionController {
   return new GatewayConnectionController(record, {
     security,
@@ -436,5 +445,6 @@ export function controllerFor(
     scheduler,
     handshakeTimeoutMs: 100,
     reconnectPolicy: { maxAttempts: 3, baseDelayMs: 700, maxDelayMs: 10_000 },
+    onMetadataError,
   });
 }

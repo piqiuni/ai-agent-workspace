@@ -1,8 +1,8 @@
 import {
   NativeSecurityError,
   createOpaqueKeyHandle,
+  hasExactRecordSchema,
   isCanonicalHexDigest,
-  isRecordWithoutSecrets,
   type DevicePublicBundle,
   type MobileDeviceIdentityView,
   type NativeSecurityAdapter,
@@ -16,6 +16,7 @@ import {
   type NativeBytePayload,
   type SovrelMobileRuntimeNativeBridge,
 } from './nativeRuntimeBridge';
+import { isSafeMobileGrant, isSafeMobileRoute } from '../features/connect/connectionSchema';
 
 const DEVICE_ID = /^dev:v1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REQUEST_ID = /^mpr:v1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -130,6 +131,7 @@ function validateIdentity(
       'hardwareBacked',
       'keyFingerprint',
       'keyHandle',
+      'keyProtection',
       'platform',
       'publicBundle',
     ].join(',') ||
@@ -144,6 +146,10 @@ function validateIdentity(
     !/^[0-9a-f]+$/.test(value.keyFingerprint) ||
     typeof value.hardwareBacked !== 'boolean' ||
     typeof value.biometricRequired !== 'boolean' ||
+    !['hardware-backed', 'os-keychain-software', 'os-keystore-wrapped-software'].includes(
+      String(value.keyProtection),
+    ) ||
+    value.hardwareBacked !== (value.keyProtection === 'hardware-backed') ||
     !isRecord(value.keyHandle) ||
     Object.keys(value.keyHandle).sort().join(',') !== 'id,kind' ||
     value.keyHandle.kind !== 'opaque-key-handle' ||
@@ -159,15 +165,24 @@ function validateIdentity(
     keyFingerprint: value.keyFingerprint,
     hardwareBacked: value.hardwareBacked,
     biometricRequired: value.biometricRequired,
+    keyProtection: value.keyProtection as MobileDeviceIdentityView['keyProtection'],
     keyHandle: createOpaqueKeyHandle(value.keyHandle.id),
   });
 }
 
 function validateReceipt(value: unknown): PairingEnrollmentReceipt {
   if (
-    !isRecord(value) ||
-    !isRecordWithoutSecrets(value) ||
+    !hasExactRecordSchema(value, [
+      'requestId',
+      'keyFingerprint',
+      'displayLabel',
+      'status',
+      'transportState',
+      'bootstrapDigest',
+      'submittedAt',
+    ]) ||
     value.status !== 'pending_owner_confirmation' ||
+    !['submitted', 'prepared_not_submitted'].includes(String(value.transportState)) ||
     typeof value.requestId !== 'string' ||
     !REQUEST_ID.test(value.requestId) ||
     typeof value.keyFingerprint !== 'string' ||
@@ -187,13 +202,26 @@ function validateReceipt(value: unknown): PairingEnrollmentReceipt {
     keyFingerprint: value.keyFingerprint,
     displayLabel: value.displayLabel,
     status: 'pending_owner_confirmation',
+    transportState: value.transportState as PairingEnrollmentReceipt['transportState'],
     bootstrapDigest: value.bootstrapDigest,
     submittedAt: value.submittedAt,
   });
 }
 
 function validateProbe(value: unknown): PairingProbeResult {
-  if (!isRecord(value) || !isRecordWithoutSecrets(value)) {
+  if (
+    !hasExactRecordSchema(
+      value,
+      ['requestId', 'status'],
+      [
+        'approvedGrants',
+        'approvedRoutes',
+        'grantRevision',
+        'capabilitySetDigest',
+        'decidedAt',
+      ],
+    )
+  ) {
     throw new NativeSecurityError('enrollment_rejected');
   }
   if (
@@ -212,7 +240,21 @@ function validateProbe(value: unknown): PairingProbeResult {
   }
   const status = value.status as PairingProbeResult['status'];
   if (status !== 'approved') {
+    if (!hasExactRecordSchema(value, ['requestId', 'status'])) {
+      throw new NativeSecurityError('enrollment_rejected');
+    }
     return Object.freeze({ requestId: value.requestId, status });
+  }
+  if (
+    (value.approvedGrants !== undefined &&
+      (!Array.isArray(value.approvedGrants) ||
+        !value.approvedGrants.every(isSafeMobileGrant))) ||
+    (value.approvedRoutes !== undefined &&
+      (!Array.isArray(value.approvedRoutes) ||
+        value.approvedRoutes.length > 4 ||
+        !value.approvedRoutes.every(isSafeMobileRoute)))
+  ) {
+    throw new NativeSecurityError('enrollment_rejected');
   }
   // The pairing coordinator applies the full grant/route/digest subset checks.
   return Object.freeze({
@@ -278,7 +320,7 @@ export function createNativeSecurityAdapter(
     async issueRelayJoinCredential(input): Promise<RelayJoinCredential> {
       const raw = await call(() => bridge.issueRelayJoinCredential(input));
       if (
-        !isRecord(raw) ||
+        !hasExactRecordSchema(raw, ['routeId', 'bytes', 'expiresAt']) ||
         raw.routeId !== input.routeId ||
         typeof raw.expiresAt !== 'number' ||
         !Number.isSafeInteger(raw.expiresAt) ||
@@ -295,6 +337,9 @@ export function createNativeSecurityAdapter(
       } catch (error) {
         throw translateNativeError(error);
       }
+    },
+    async revokeDevice(input) {
+      await call(() => bridge.revokeDevice(input));
     },
   };
 }

@@ -52,6 +52,7 @@ export interface ConnectionControllerDependencies {
   readonly scheduler?: ConnectionScheduler;
   readonly reconnectPolicy?: ReconnectPolicy;
   readonly handshakeTimeoutMs?: number;
+  readonly onMetadataError?: () => void;
 }
 
 class AttemptCancelled extends Error {}
@@ -190,6 +191,7 @@ export class GatewayConnectionController {
   readonly #scheduler: ConnectionScheduler;
   readonly #policy: ReconnectPolicy;
   readonly #handshakeTimeoutMs: number;
+  readonly #onMetadataError?: () => void;
   readonly #listeners = new Set<(state: ConnectionState) => void>();
   #state: ConnectionState = initialConnectionState;
   #generation = 0;
@@ -220,6 +222,7 @@ export class GatewayConnectionController {
     this.#scheduler = dependencies.scheduler ?? systemConnectionScheduler;
     this.#policy = dependencies.reconnectPolicy ?? DEFAULT_RECONNECT_POLICY;
     this.#handshakeTimeoutMs = dependencies.handshakeTimeoutMs ?? 10_000;
+    this.#onMetadataError = dependencies.onMetadataError;
     this.#dispatch({
       type: 'gateway_selected',
       gateway: record.gateway,
@@ -472,7 +475,11 @@ export class GatewayConnectionController {
         info: protocolReady,
         at: this.#now(),
       });
-      await this.#store.updateLastConnectedAt(this.#record.recordId, this.#now()).catch(() => null);
+      try {
+        await this.#store.updateLastConnectedAt(this.#record.recordId, this.#now());
+      } catch {
+        this.#onMetadataError?.();
+      }
     } catch (error) {
       if (error instanceof AttemptCancelled || generation !== this.#generation) {
         return;

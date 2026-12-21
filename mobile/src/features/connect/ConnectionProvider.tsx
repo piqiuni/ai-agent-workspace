@@ -47,6 +47,7 @@ export interface GatewayConnectionContextValue {
   clearPairing(): void;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
+  retryMetadataStorage(): Promise<void>;
   selectRecord(recordId: string): Promise<void>;
   removeSelected(): Promise<void>;
 }
@@ -89,6 +90,17 @@ export function GatewayConnectionProvider({
   const selectedRecord =
     records.find((record) => record.recordId === selectedRecordId) ?? records[0] ?? null;
 
+  const loadStoredRecords = useCallback(async (): Promise<void> => {
+    try {
+      const stored = await runtimeRef.current.store.list();
+      setMetadataStorageState('ready');
+      setRecords(stored);
+      setSelectedRecordId((current) => current ?? stored[0]?.recordId ?? null);
+    } catch {
+      setMetadataStorageState('unavailable');
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     void runtimeRef.current.store
@@ -120,6 +132,7 @@ export function GatewayConnectionProvider({
       protocol: runtimeRef.current.protocol,
       store: runtimeRef.current.store,
       platform,
+      onMetadataError: () => setMetadataStorageState('unavailable'),
     });
     setController(next);
     setState(next.getState());
@@ -199,6 +212,15 @@ export function GatewayConnectionProvider({
     if (controller) await controller.disconnect();
   }, [controller]);
 
+  const retryMetadataStorage = useCallback(async (): Promise<void> => {
+    try {
+      await runtimeRef.current.store.retry();
+      await loadStoredRecords();
+    } catch {
+      setMetadataStorageState('unavailable');
+    }
+  }, [loadStoredRecords]);
+
   const selectRecord = useCallback(async (recordId: string): Promise<void> => {
     setSelectedRecordId(recordId);
   }, []);
@@ -239,6 +261,7 @@ export function GatewayConnectionProvider({
       clearPairing,
       connect,
       disconnect,
+      retryMetadataStorage,
       selectRecord,
       removeSelected,
     }),
@@ -257,6 +280,7 @@ export function GatewayConnectionProvider({
       clearPairing,
       connect,
       disconnect,
+      retryMetadataStorage,
       selectRecord,
       removeSelected,
     ],

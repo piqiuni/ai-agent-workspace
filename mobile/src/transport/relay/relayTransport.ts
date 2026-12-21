@@ -191,9 +191,15 @@ export function createRelayDialer(socketFactory: RelaySocketFactory): RelayDiale
           settleAccepted = resolve;
           rejectAccepted = reject;
         });
-        const joinFrame = encodeRelayJoinFrame('mobile', input.routeId, input.joinCredential);
-        input.joinCredential.fill(0);
-        socket.send(joinFrame);
+        let joinFrame: Uint8Array | null = null;
+        try {
+          joinFrame = encodeRelayJoinFrame('mobile', input.routeId, input.joinCredential);
+          input.joinCredential.fill(0);
+          socket.send(joinFrame);
+        } finally {
+          joinFrame?.fill(0);
+          input.joinCredential.fill(0);
+        }
         timer = setTimeout(() => {
           rejectAccepted?.(new RelayTransportError('join_timeout'));
           socket.close(1002, 'join_timeout');

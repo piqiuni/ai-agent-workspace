@@ -1,12 +1,15 @@
 import type {
   GatewayPublicBundle,
+  MobileKeyProtection,
   MobileDeviceIdentityView,
   MobileGrant,
   MobilePairingBootstrap,
   MobilePlatform,
+  MobileRouteDescriptor,
   OpaqueKeyHandle,
   PairingEnrollmentReceipt,
   PairingProbeResult,
+  PairingRequestStatus,
 } from './contracts';
 
 export const SOVREL_NATIVE_MODULE_NAME = 'SovrelMobileSecurity';
@@ -16,6 +19,14 @@ export interface NativeRuntimeCapabilities {
   readonly contractVersion: 1;
   readonly hardwareBacked: boolean;
   readonly biometricRequired: boolean;
+  readonly keyProtection: MobileKeyProtection;
+  readonly fallbackLabel: string;
+  readonly secureEnrollmentStorage: true;
+  readonly enrollmentTransport: 'prepared-local-only';
+  readonly secureCredentialStorage: true;
+  readonly credentialIssuance: 'stored-value-only';
+  readonly noiseState: 'native-memory-handle';
+  readonly noiseAuditStatus: string;
 }
 
 export type NativeBytePayload =
@@ -68,6 +79,15 @@ export interface SovrelMobileRuntimeNativeBridge {
     readonly keyHandle: OpaqueKeyHandle;
     readonly requestId: string;
   }): Promise<PairingProbeResult>;
+  applyPairingDecision(input: {
+    readonly requestId: string;
+    readonly status: PairingRequestStatus;
+    readonly approvedGrants?: readonly MobileGrant[];
+    readonly approvedRoutes?: readonly MobileRouteDescriptor[];
+    readonly grantRevision?: number;
+    readonly capabilitySetDigest?: string;
+    readonly decidedAt?: number;
+  }): Promise<PairingProbeResult>;
   issueRelayJoinCredential(input: {
     readonly routeId: string;
     readonly deviceId: string;
@@ -76,6 +96,13 @@ export interface SovrelMobileRuntimeNativeBridge {
     readonly bytes: NativeBytePayload;
     readonly expiresAt: number;
   }>;
+  storeRelayJoinCredential(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly bytes: NativeBytePayload;
+    readonly expiresAt: number;
+  }): Promise<void>;
+  revokeDevice(input: { readonly deviceId?: string }): Promise<void>;
   e2eeStartInitiator(input: NativeBoundE2eeStartInput): Promise<string>;
   e2eeCreateInitiatorMessage(handleId: string): Promise<NativeBytePayload>;
   e2eeAcceptResponderMessage(
@@ -111,7 +138,10 @@ const REQUIRED_METHODS = [
   'verifyGatewayIdentity',
   'beginPairingEnrollment',
   'probePairing',
+  'applyPairingDecision',
   'issueRelayJoinCredential',
+  'storeRelayJoinCredential',
+  'revokeDevice',
   'e2eeStartInitiator',
   'e2eeCreateInitiatorMessage',
   'e2eeAcceptResponderMessage',
@@ -120,6 +150,21 @@ const REQUIRED_METHODS = [
   'e2eeOpen',
   'e2eeClose',
 ] as const;
+const CAPABILITY_KEYS = new Set([
+  'contractVersion',
+  'hardwareBacked',
+  'biometricRequired',
+  'keyProtection',
+  'fallbackLabel',
+  'secureEnrollmentStorage',
+  'secureCredentialStorage',
+  'noiseState',
+  'noiseAuditStatus',
+  'secureEnclaveAvailable',
+  'wrappingKeyHardwareBacked',
+  'enrollmentTransport',
+  'credentialIssuance',
+]);
 
 function isBridgeCandidate(value: unknown): value is SovrelMobileRuntimeNativeBridge {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -138,12 +183,19 @@ function isBridgeCandidate(value: unknown): value is SovrelMobileRuntimeNativeBr
 export function resolveNativeRuntimeBridge(): NativeBridgeResolution {
   let nativeModule: unknown;
   try {
-    const loader = require('expo-modules-core') as {
-      requireOptionalNativeModule(name: string): unknown;
+    const localModule = require('../../modules/sovrel-mobile-security/src/SovrelMobileSecurity') as {
+      default?: unknown;
     };
-    nativeModule = loader.requireOptionalNativeModule(SOVREL_NATIVE_MODULE_NAME);
+    nativeModule = localModule.default ?? localModule;
   } catch {
-    return Object.freeze({ status: 'missing', reason: 'native_module_missing' });
+    try {
+      const loader = require('expo-modules-core') as {
+        requireOptionalNativeModule(name: string): unknown;
+      };
+      nativeModule = loader.requireOptionalNativeModule(SOVREL_NATIVE_MODULE_NAME);
+    } catch {
+      return Object.freeze({ status: 'missing', reason: 'native_module_missing' });
+    }
   }
   if (nativeModule === null || nativeModule === undefined) {
     return Object.freeze({ status: 'missing', reason: 'native_module_missing' });
@@ -155,13 +207,27 @@ export function resolveNativeRuntimeBridge(): NativeBridgeResolution {
 }
 
 export function assertNativeBridgeCompatible(value: unknown): true {
+  const record =
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
   if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value) ||
-    (value as Record<string, unknown>).contractVersion !== SOVREL_NATIVE_CONTRACT_VERSION ||
-    typeof (value as Record<string, unknown>).hardwareBacked !== 'boolean' ||
-    typeof (value as Record<string, unknown>).biometricRequired !== 'boolean'
+    record === null ||
+    Object.keys(record).some((key) => !CAPABILITY_KEYS.has(key)) ||
+    record.contractVersion !== SOVREL_NATIVE_CONTRACT_VERSION ||
+    typeof record.hardwareBacked !== 'boolean' ||
+    typeof record.biometricRequired !== 'boolean' ||
+    !['hardware-backed', 'os-keychain-software', 'os-keystore-wrapped-software'].includes(
+      String(record.keyProtection),
+    ) ||
+    record.hardwareBacked !== (record.keyProtection === 'hardware-backed') ||
+    typeof record.fallbackLabel !== 'string' ||
+    record.fallbackLabel.length === 0 ||
+    record.secureEnrollmentStorage !== true ||
+    record.secureCredentialStorage !== true ||
+    record.noiseState !== 'native-memory-handle' ||
+    record.enrollmentTransport !== 'prepared-local-only' ||
+    record.credentialIssuance !== 'stored-value-only'
   ) {
     throw new Error('native_module_incompatible');
   }

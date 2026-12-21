@@ -41,6 +41,9 @@ test('pairing start verifies Windows identity before native enrollment', async (
   const view = publicPairingView(session);
   assert.equal(view.gatewayName, 'Studio PC');
   assert.equal(view.requestId, REQUEST_ID);
+  assert.equal(view.hardwareBacked, false);
+  assert.equal(view.biometricRequired, false);
+  assert.equal(view.keyProtection, 'os-keystore-wrapped-software');
   assert.equal('pairingCode' in view, false);
   assert.equal(JSON.stringify(view).includes(session.bootstrap.pairingCode), false);
 });
@@ -61,6 +64,23 @@ test('wrong gateway fingerprint blocks before identity enrollment', async () => 
   );
   assert.equal(security.enrollmentCalls, 0);
   assert.equal(security.identityCalls, 0);
+});
+
+test('locally prepared enrollment never masquerades as a submitted approval request', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    now: clock.now,
+  });
+  await assertFlowError(
+    coordinator.start(validBootstrapJson(NOW)),
+    'enrollment_transport_unavailable',
+  );
+  assert.equal(security.enrollmentCalls, 1);
 });
 
 test('approved pairing stores safe metadata without pairing code or JOIN secret', async () => {
@@ -134,7 +154,7 @@ test('approval cannot broaden constraints or remove the sole Relay route', async
   assert.equal((await store.list()).length, 0);
 });
 
-test('denied and expired approval states never create a connection record', async () => {
+test('denied, expired, and revoked states never persist; revocation clears native identity', async () => {
   const clock = new FakeClock();
   const security = new FakeNativeSecurityAdapter(clock.now);
   const store = new InMemoryConnectionMetadataStore();
@@ -149,5 +169,8 @@ test('denied and expired approval states never create a connection record', asyn
   await assertFlowError(coordinator.probe(session), 'pairing_denied');
   security.probeResult = { requestId: REQUEST_ID, status: 'expired' };
   await assertFlowError(coordinator.probe(session), 'pairing_expired');
+  security.probeResult = { requestId: REQUEST_ID, status: 'revoked' };
+  await assertFlowError(coordinator.probe(session), 'pairing_revoked');
+  assert.equal(security.revokeCalls, 1);
   assert.equal((await store.list()).length, 0);
 });

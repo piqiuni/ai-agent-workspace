@@ -93,6 +93,39 @@ test('wrong Windows fingerprint blocks before any Relay connection', async () =>
   await stack.controller.dispose();
 });
 
+test('post-connect metadata cleanup failure stays connected and is reported for retry', async () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const seedStore = new InMemoryConnectionMetadataStore();
+  const record = await approvedRecord(security, seedStore, clock.now);
+  class FailingUpdateStore extends InMemoryConnectionMetadataStore {
+    override async updateLastConnectedAt(
+      _recordId: string,
+      _at: number,
+    ): Promise<null> {
+      throw new Error('connection_store_cleanup_pending');
+    }
+  }
+  let reported = 0;
+  const controller = controllerFor(
+    record,
+    security,
+    new FakeRelayDialer(),
+    new FakeE2eeFactory(),
+    new FakeProtocolFactory(),
+    new FakeScheduler(clock),
+    clock,
+    new FailingUpdateStore(),
+    () => {
+      reported += 1;
+    },
+  );
+  const state = await controller.connect();
+  assert.equal(state.phase, 'ready');
+  assert.equal(reported, 1);
+  await controller.dispose();
+});
+
 test('Relay rejection and incompatible protocol are terminal without insecure fallback', async () => {
   const rejected = await readyStack();
   rejected.relay.failuresRemaining = 1;

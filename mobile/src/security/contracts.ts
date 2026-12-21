@@ -1,4 +1,8 @@
 export type MobilePlatform = 'ios' | 'android';
+export type MobileKeyProtection =
+  | 'hardware-backed'
+  | 'os-keychain-software'
+  | 'os-keystore-wrapped-software';
 
 export interface OpaqueKeyHandle {
   readonly kind: 'opaque-key-handle';
@@ -125,6 +129,7 @@ export interface MobileDeviceIdentityView {
   readonly keyFingerprint: string;
   readonly hardwareBacked: boolean;
   readonly biometricRequired: boolean;
+  readonly keyProtection: MobileKeyProtection;
   /**
    * JavaScript receives only this opaque reference. Key material and general
    * signing operations remain behind the native security adapter.
@@ -151,6 +156,7 @@ export interface PairingEnrollmentReceipt {
   readonly keyFingerprint: string;
   readonly displayLabel: string;
   readonly status: 'pending_owner_confirmation';
+  readonly transportState: 'submitted' | 'prepared_not_submitted';
   readonly bootstrapDigest: string;
   readonly submittedAt: number;
 }
@@ -167,6 +173,11 @@ export interface PairingProbeResult {
 
 export interface RelayJoinCredential {
   readonly routeId: string;
+  /**
+   * Short-lived Relay bearer material allowed in JS only for the v1 WebSocket
+   * JOIN write. The dialer zeroes this array and its frame copy in finally;
+   * it must never enter React state, logs, URLs, or persistent storage.
+   */
   readonly bytes: Uint8Array;
   readonly expiresAt: number;
 }
@@ -216,9 +227,11 @@ export interface NativeSecurityAdapter {
     readonly routeId: string;
     readonly deviceId: string;
   }): Promise<RelayJoinCredential>;
+
+  revokeDevice(input: { readonly deviceId: string }): Promise<void>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -249,16 +262,13 @@ export function hexDigestToBytes(value: string): Uint8Array {
   return output;
 }
 
-export function isRecordWithoutSecrets(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value)) return false;
-  const forbidden = /private|secret|keymaterial|pairingcode|credential|password|apikey|authorization/i;
-  const visit = (entry: unknown, depth: number): boolean => {
-    if (depth > 8) return false;
-    if (Array.isArray(entry)) return entry.every((child) => visit(child, depth + 1));
-    if (!isRecord(entry)) return true;
-    return Object.entries(entry).every(
-      ([key, child]) => !forbidden.test(key) && visit(child, depth + 1),
-    );
-  };
-  return visit(value, 0);
+export function hasExactRecordSchema(
+  value: unknown,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  const allowed = new Set([...required, ...optional]);
+  return required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) &&
+    Object.keys(value).every((key) => allowed.has(key));
 }

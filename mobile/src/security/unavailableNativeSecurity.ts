@@ -18,5 +18,6 @@ export function createUnavailableNativeSecurityAdapter(): NativeSecurityAdapter 
     beginPairingEnrollment: unavailable,
     probePairing: unavailable,
     issueRelayJoinCredential: unavailable,
+    revokeDevice: unavailable,
   };
 }

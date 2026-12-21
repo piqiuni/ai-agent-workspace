@@ -98,6 +98,8 @@ export function pairingErrorCopyKey(code: PairingFlowErrorCode): ConnectCopyKey 
     case 'native_security_unavailable':
     case 'identity_unavailable':
       return 'errorNative';
+    case 'enrollment_transport_unavailable':
+      return 'errorEnrollmentTransport';
     case 'relay_route_unavailable':
     case 'relay_credential_unavailable':
       return 'errorRelayUnavailable';

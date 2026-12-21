@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SecureConnectionMetadataStore } from '../src/features/connect/connectionStore';
 import {
+  createDefaultMobileConnectionRuntime,
   createMobileConnectionRuntime,
 } from '../src/features/connect/runtime';
 import { NativeSecurityError } from '../src/security/contracts';
@@ -42,12 +43,22 @@ function fakeBridge(security: FakeNativeSecurityAdapter): SovrelMobileRuntimeNat
         contractVersion: 1,
         hardwareBacked: false,
         biometricRequired: false,
+        keyProtection: 'os-keystore-wrapped-software',
+        fallbackLabel: 'test-software-keystore-wrapped',
+        secureEnrollmentStorage: true,
+        secureCredentialStorage: true,
+        noiseState: 'native-memory-handle',
+        enrollmentTransport: 'prepared-local-only',
+        credentialIssuance: 'stored-value-only',
       };
     },
     getOrCreateDeviceIdentity: (input) => security.getOrCreateDeviceIdentity(input),
     verifyGatewayIdentity: (input) => security.verifyGatewayIdentity(input),
     beginPairingEnrollment: (input) => security.beginPairingEnrollment(input),
     probePairing: (input) => security.probePairing(input),
+    async applyPairingDecision(input) {
+      return { requestId: input.requestId, status: input.status };
+    },
     async issueRelayJoinCredential(input) {
       const credential = await security.issueRelayJoinCredential(input);
       return {
@@ -56,6 +67,8 @@ function fakeBridge(security: FakeNativeSecurityAdapter): SovrelMobileRuntimeNat
         expiresAt: credential.expiresAt,
       };
     },
+    async storeRelayJoinCredential() {},
+    async revokeDevice() {},
     async e2eeStartInitiator() {
       e2eeHandle += 1;
       const handle = `e2ee:v1:nativehandle${e2eeHandle.toString().padStart(4, '0')}`;
@@ -104,6 +117,7 @@ test('native bridge is bound as the default-capable security and E2EE implementa
   });
   assert.equal(identity.hardwareBacked, false);
   assert.equal(identity.biometricRequired, false);
+  assert.equal(identity.keyProtection, 'os-keystore-wrapped-software');
 
   const handshake = await runtime.e2ee.startInitiator({
     keyHandle: identity.keyHandle,
@@ -154,6 +168,13 @@ test('missing or incompatible native module remains explicit and never falls bac
     secureStorage: new MemorySecureStore(),
   });
   assert.equal(incompatible.nativeState, 'native_module_incompatible');
+});
+
+test('default runtime resolves through the local native package and stays fail-closed off-device', () => {
+  const runtime = createDefaultMobileConnectionRuntime();
+  assert.equal(runtime.nativeState, 'native_module_missing');
+  assert.equal(runtime.metadataPersistence, 'expo-secure-store');
+  assert.ok(runtime.store instanceof SecureConnectionMetadataStore);
 });
 
 test('Expo SecureStore adapter is lazy, platform-backed, and device-bound', async () => {
@@ -212,5 +233,70 @@ test('runtime rejects a native bridge whose async capability contract version dr
     (error: unknown) =>
       error instanceof NativeSecurityError &&
       error.code === 'native_security_unavailable',
+  );
+});
+
+test('runtime rejects native capability flags that contradict the fallback label', async () => {
+  const clock = new FakeClock();
+  const fake = new FakeNativeSecurityAdapter(clock.now);
+  const bridge = {
+    ...fakeBridge(fake),
+    async getCapabilities() {
+      return {
+        contractVersion: 1,
+        hardwareBacked: true,
+        biometricRequired: false,
+        keyProtection: 'os-keychain-software',
+        fallbackLabel: 'contradictory-test-label',
+        secureEnrollmentStorage: true,
+        secureCredentialStorage: true,
+        noiseState: 'native-memory-handle',
+        enrollmentTransport: 'prepared-local-only',
+        credentialIssuance: 'stored-value-only',
+      };
+    },
+  };
+  const runtime = createMobileConnectionRuntime({
+    nativeBridge: { status: 'available', bridge },
+    secureStorage: new MemorySecureStore(),
+  });
+  await assert.rejects(
+    runtime.security.getOrCreateDeviceIdentity({
+      platform: 'android',
+      displayLabel: 'Sovrel Mobile',
+    }),
+    (error: unknown) =>
+      error instanceof NativeSecurityError &&
+      error.code === 'native_security_unavailable',
+  );
+});
+
+test('native identity adapter rejects undeclared credential or token fields', async () => {
+  const clock = new FakeClock();
+  const fake = new FakeNativeSecurityAdapter(clock.now);
+  const base = fakeBridge(fake);
+  const runtime = createMobileConnectionRuntime({
+    nativeBridge: {
+      status: 'available',
+      bridge: {
+        ...base,
+        async getOrCreateDeviceIdentity(input) {
+          const forged = {
+            ...(await base.getOrCreateDeviceIdentity(input)),
+            joinToken: 'must-not-cross-into-metadata',
+          };
+          return forged;
+        },
+      },
+    },
+    secureStorage: new MemorySecureStore(),
+  });
+  await assert.rejects(
+    runtime.security.getOrCreateDeviceIdentity({
+      platform: 'android',
+      displayLabel: 'Sovrel Mobile',
+    }),
+    (error: unknown) =>
+      error instanceof NativeSecurityError && error.code === 'identity_unavailable',
   );
 });

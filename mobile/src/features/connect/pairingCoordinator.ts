@@ -28,6 +28,7 @@ export type PairingFlowErrorCode =
   | 'relay_route_unavailable'
   | 'native_security_unavailable'
   | 'identity_unavailable'
+  | 'enrollment_transport_unavailable'
   | 'gateway_fingerprint_mismatch'
   | 'pairing_request_rejected'
   | 'pairing_denied'
@@ -202,12 +203,17 @@ export class PairingCoordinator {
         receipt.status !== 'pending_owner_confirmation' ||
         !REQUEST_ID_PATTERN.test(receipt.requestId) ||
         receipt.keyFingerprint !== identity.keyFingerprint ||
+        receipt.transportState !== 'submitted' ||
         !isCanonicalHexDigest(receipt.bootstrapDigest) ||
         !Number.isSafeInteger(receipt.submittedAt) ||
         receipt.submittedAt <= 0 ||
         !receipt.displayLabel.trim()
       ) {
-        throw new PairingFlowError('pairing_invalid_response');
+        throw new PairingFlowError(
+          receipt.transportState === 'prepared_not_submitted'
+            ? 'enrollment_transport_unavailable'
+            : 'pairing_invalid_response',
+        );
       }
       return Object.freeze({ bootstrap, identity, receipt, requestedGrants });
     } catch (error) {
@@ -241,7 +247,14 @@ export class PairingCoordinator {
     if (result.status === 'expired' || result.status === 'burned') {
       throw new PairingFlowError('pairing_expired');
     }
-    if (result.status === 'revoked') throw new PairingFlowError('pairing_revoked');
+    if (result.status === 'revoked') {
+      try {
+        await this.#security.revokeDevice({ deviceId: session.identity.deviceId });
+      } catch (error) {
+        throw mapNativeSecurityError(error);
+      }
+      throw new PairingFlowError('pairing_revoked');
+    }
     const approved = result.approvedGrants;
     const grantRevision = result.grantRevision;
     const capabilitySetDigest = result.capabilitySetDigest;
@@ -270,6 +283,9 @@ export class PairingCoordinator {
       deviceId: session.identity.deviceId,
       deviceKeyFingerprint: session.identity.keyFingerprint,
       deviceKeyEpoch: session.identity.publicBundle.keyEpoch,
+      hardwareBacked: session.identity.hardwareBacked,
+      biometricRequired: session.identity.biometricRequired,
+      keyProtection: session.identity.keyProtection,
       routes: Object.freeze([...routes]),
       grants: Object.freeze([...approved]),
       grantRevision: grantRevision!,
