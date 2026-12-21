@@ -23,6 +23,24 @@ export function mobileNoiseExecutableName(platform = process.platform) {
   return platform === "win32" ? "noise_gateway.exe" : "noise_gateway";
 }
 
+const TARGET_PATTERNS = Object.freeze({
+  "win32-x64": /^x86_64-[A-Za-z0-9_]+-windows-[A-Za-z0-9_]+$/u,
+  "win32-arm64": /^aarch64-[A-Za-z0-9_]+-windows-[A-Za-z0-9_]+$/u,
+  "darwin-x64": /^x86_64-apple-darwin$/u,
+  "darwin-arm64": /^aarch64-apple-darwin$/u,
+  "linux-x64": /^x86_64-[A-Za-z0-9_]+-linux-[A-Za-z0-9_]+$/u,
+  "linux-arm64": /^aarch64-[A-Za-z0-9_]+-linux-[A-Za-z0-9_]+$/u,
+});
+
+export function assertTargetTripleMatchesPlatform(targetTriple, platformKey) {
+  const pattern = TARGET_PATTERNS[platformKey];
+  if (!pattern || !pattern.test(targetTriple)) {
+    throw new Error(
+      `Noise sidecar target ${JSON.stringify(targetTriple)} does not match ${platformKey}`,
+    );
+  }
+}
+
 function hostTriple() {
   const output = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
   const match = /^host:\s*(\S+)$/mu.exec(output);
@@ -39,6 +57,7 @@ export function verifySidecarSmoke(executable) {
     input: '{"id":1,"op":"ping"}\n',
     encoding: "utf8",
     timeout: 10_000,
+    maxBuffer: 8_192,
     windowsHide: true,
   });
   if (result.error || result.status !== 0) {
@@ -46,9 +65,16 @@ export function verifySidecarSmoke(executable) {
   }
   const line = result.stdout.trim().split(/\r?\n/u).at(-1) ?? "";
   const response = JSON.parse(line);
-  if (response.id !== 1 || response.ok !== true || response.result?.pong !== true) {
+  if (
+    response.id !== 1 ||
+    response.ok !== true ||
+    response.result?.pong !== true ||
+    typeof response.result?.buildTarget !== "string" ||
+    !response.result.buildTarget
+  ) {
     throw new Error("Noise sidecar smoke returned an invalid pong response");
   }
+  return response.result.buildTarget;
 }
 
 export function buildMobileNoiseSidecar(options = {}) {
@@ -59,10 +85,16 @@ export function buildMobileNoiseSidecar(options = {}) {
   if (profile !== "release" && profile !== "debug") {
     throw new Error("profile must be release or debug");
   }
-  const targetTriple = options.targetTriple ?? hostTriple();
+  const targetTriple =
+    options.targetTriple ??
+    process.env.CARGO_BUILD_TARGET?.trim() ??
+    hostTriple();
+  assertTargetTripleMatchesPlatform(targetTriple, platformKey);
   const cargoArgs = [
     "build",
     "--locked",
+    "--target",
+    targetTriple,
     "--manifest-path",
     path.join(packageRoot, "Cargo.toml"),
     "--bin",
@@ -82,6 +114,7 @@ export function buildMobileNoiseSidecar(options = {}) {
     : path.join(packageRoot, "target");
   const source = path.join(
     targetRoot,
+    targetTriple,
     profile,
     mobileNoiseExecutableName(platform),
   );
@@ -94,11 +127,17 @@ export function buildMobileNoiseSidecar(options = {}) {
   fs.mkdirSync(binaryDirectory, { recursive: true });
   fs.copyFileSync(source, destination);
   if (platform !== "win32") fs.chmodSync(destination, 0o755);
-  if (options.smoke !== false) verifySidecarSmoke(destination);
+  const buildTarget = verifySidecarSmoke(destination);
+  if (buildTarget !== targetTriple) {
+    throw new Error(
+      `Noise sidecar reported target ${buildTarget}, expected ${targetTriple}`,
+    );
+  }
   const manifest = {
     schemaVersion: MOBILE_NOISE_MANIFEST_VERSION,
     platform: platformKey,
     targetTriple,
+    buildTarget,
     profile,
     binary: `${platformKey}/${mobileNoiseExecutableName(platform)}`,
     sha256: sha256(destination),
@@ -116,7 +155,7 @@ function parseCli(argv) {
     const arg = argv[index];
     if (arg === "--output") options.outputDir = argv[++index];
     else if (arg === "--profile") options.profile = argv[++index];
-    else if (arg === "--no-smoke") options.smoke = false;
+    else if (arg === "--target") options.targetTriple = argv[++index];
     else throw new Error(`Unknown argument: ${arg}`);
   }
   return options;

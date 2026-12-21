@@ -510,6 +510,7 @@ async function main(): Promise<void> {
   const sidecars: NoiseSidecarClient[] = [];
   try {
     runtime = makeRuntime();
+    await runtime.validateNoiseStartup();
     const device = deviceFixture();
     const grants: MobileGrant[] = [{
       capability: "sessions.read",
@@ -671,6 +672,7 @@ async function main(): Promise<void> {
     const publicBundle = runtime.gateway.publicBundle;
     await runtime.close();
     runtime = makeRuntime();
+    await runtime.validateNoiseStartup();
     await waitFor(
       () => gatewayAuthCalls >= 3 && relay.stats().authenticatedPeers === 1,
       "Gateway route restoration after restart",

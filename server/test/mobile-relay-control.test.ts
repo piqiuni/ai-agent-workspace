@@ -137,3 +137,60 @@ test("Gateway control endpoint fails closed when no shared secret is configured"
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("control endpoint rejects oversized and unauthenticated traffic before global parsing", async () => {
+  let globalParserReached = 0;
+  const app = express();
+  app.use(
+    "/internal/mobile-relay",
+    createMobileRelayControlRouter({
+      secret: SECRET,
+      now: () => NOW,
+      authorize: () => ({ allowed: true }),
+      rateLimit: { windowMs: 60_000, maxRequests: 2, maxKeys: 16 },
+    }),
+  );
+  app.use((_req, _res, next) => {
+    globalParserReached += 1;
+    next();
+  });
+  app.use(express.json({ limit: "8mb" }));
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/internal/mobile-relay/authorize`;
+    const oversized = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ padding: "x".repeat(1_100) }),
+    });
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(await oversized.json(), {
+      allowed: false,
+      error: "relay_control_payload_too_large",
+    });
+
+    const unauthenticated = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(unauthenticated.status, 401);
+    const rateLimited = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(rateLimited.status, 429);
+    assert.equal(rateLimited.headers.get("retry-after"), "60");
+    assert.deepEqual(await rateLimited.json(), {
+      allowed: false,
+      error: "relay_control_rate_limited",
+    });
+    assert.equal(globalParserReached, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

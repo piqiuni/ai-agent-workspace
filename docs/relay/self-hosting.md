@@ -163,7 +163,12 @@ Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作
 - `url` 必须使用 HTTPS，且路径必须为 `/internal/mobile-relay/authorize`；
   只有显式 `allowInsecureLoopback=true` 的 loopback Relay 才允许 HTTP。
 - `sharedSecretFile` 必须是绝对路径、非符号链接、仅所有者可读的普通文件，
-  内容为 32–4096 字节共享密钥。仓库与配置 JSON 均不得写入密钥本身。
+  内容为 32–4096 字节共享密钥。Unix 上必须归当前用户所有且权限精确为
+  `0600`（组和其他用户零权限）。仓库与配置 JSON 均不得写入密钥本身。
+- Windows 上 Gateway 与 Relay 都要求关闭继承的受保护 ACL，仅允许当前用户、
+  SYSTEM 和 Administrators；例如在仅管理员可写的目录执行：
+  `icacls C:\secure\gateway-control.key /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(R)"`。
+  Gateway 通过 `pwsh` 的 `Get-Acl` SDDL 校验；无法证明 ACL 时 fail closed。
 - Gateway 运行进程通过 `SOVREL_RELAY_CONTROL_SECRET_FILE`（推荐）或
   `SOVREL_RELAY_CONTROL_SECRET` 读取同一密钥；两者不能同时设置。
 - Relay 的请求只包含角色、route、连接 ID、远端地址和 JOIN credential 的
@@ -173,9 +178,13 @@ Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作
 - Gateway/Relay 任一认证失败、超时、离线、凭据过期、设备撤销或 route 撤销
   都会 fail closed。恢复信任需要两边都恢复、共享密钥一致且对应设备/route
   仍有效；不存在静态路由回退。
+- Gateway 将本端点挂载在通用 8 MiB JSON 解析器和会话认证之前，使用独立
+  1 KiB JSON 解析器、按源地址限速和专用错误响应；超限、未认证洪泛与非法
+  JSON 都不会进入通用请求管线。
 
-使用 `scripts/relay-config.mjs summary --check-files` 可确认配置与密钥文件
-可读性，输出不会包含密钥路径、内容或任何 JOIN credential。
+使用 `scripts/relay-config.mjs summary --check-files` 可确认 TLS 文件可读性
+以及控制面密钥文件的普通文件/符号链接/属主/权限（或 Windows ACL）校验；
+输出不会包含密钥路径、内容或任何 JOIN credential。
 
 ## Compose 直接 TLS
 

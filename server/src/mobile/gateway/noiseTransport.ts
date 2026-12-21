@@ -1,7 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { resolveMobileNoiseBinary } from "./noiseBinary.js";
+import {
+  resolveMobileNoiseBinary,
+  validateMobileNoiseExecutable,
+} from "./noiseBinary.js";
 
 export type GatewayNoiseRoute =
   | { readonly kind: "relay"; readonly routeId: string }
@@ -345,7 +348,7 @@ function resolveNoiseExecutable(
 ): string | null {
   if (explicit?.trim()) {
     const resolved = path.resolve(explicit.trim());
-    return existsSync(resolved) ? resolved : null;
+    return validateMobileNoiseExecutable(resolved) ? resolved : null;
   }
   return resolveMobileNoiseBinary({ env }).path;
 }

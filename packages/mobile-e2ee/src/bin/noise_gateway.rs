@@ -6,6 +6,8 @@ use sovrel_mobile_e2ee::{
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
+const BUILD_TARGET: &str = env!("SOVREL_BUILD_TARGET");
+
 enum HandshakeSlot {
     Responder(Box<ResponderHandshake>),
     Initiator(Box<InitiatorHandshake>),
@@ -190,7 +192,7 @@ fn handle(
             }
             Ok(json!({}))
         }
-        "ping" => Ok(json!({ "pong": true })),
+        "ping" => Ok(json!({ "pong": true, "buildTarget": BUILD_TARGET })),
         _ => Err("invalid_operation".to_owned()),
     }
 }

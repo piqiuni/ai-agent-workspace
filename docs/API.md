@@ -2050,3 +2050,15 @@ device status, and revoked grants. Invalid authentication returns `401`, a
 replayed nonce `403`, and unavailable/failed authorization `503`; callers treat
 every response other than `200 {"allowed":true}` as denial. Raw credentials are
 never sent across this boundary.
+
+The router is mounted before the main Gateway JSON parser and cookie/auth
+middleware. It applies a per-source in-memory rate limit, then parses at most
+1 KiB of strict JSON, and only then verifies the HMAC. Oversized bodies return
+`413` with `relay_control_payload_too_large`, invalid JSON returns `400`
+`relay_control_invalid_json`, and excess requests return `429`
+`relay_control_rate_limited` with `Retry-After` before authentication.
+
+The file form of the shared secret must be a regular non-symlink file owned by
+the current user with exact `0600` permissions on Unix. On Windows it must have
+a protected ACL containing only the current user, SYSTEM, and Administrators;
+unreadable ACL information or broader trustees fail closed.

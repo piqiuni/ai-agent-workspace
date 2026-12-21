@@ -10,7 +10,10 @@ import {
 import type { DevicePublicBundle } from "../../deviceTranscript.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import type { MobileProtocolConnection } from "../protocol/connection.js";
-import { decodeGatewayNoisePreamble } from "./noisePreamble.js";
+import {
+  decodeGatewayNoisePreamble,
+  type DecodedGatewayNoisePreamble,
+} from "./noisePreamble.js";
 import type {
   GatewayNoiseHandshake,
   GatewayNoiseSession,
@@ -54,6 +57,9 @@ interface RouteState {
   handshake: GatewayNoiseHandshake | null;
   expectedDeviceKey: Uint8Array | null;
   auth: MobileAuthContext | null;
+  candidate: DecodedGatewayNoisePreamble | null;
+  candidateDeviceId: string | null;
+  generation: number;
   session: GatewayNoiseSession | null;
   connection: MobileProtocolConnection | null;
   closed: boolean;
@@ -150,7 +156,8 @@ export class GatewayRelayConnectionManager {
 
   async revokeDevice(deviceId: string): Promise<void> {
     const targets = [...this.#routes.values()].filter(
-      (state) => state.auth?.deviceId === deviceId,
+      (state) =>
+        state.auth?.deviceId === deviceId || state.candidateDeviceId === deviceId,
     );
     for (const state of targets) {
       await this.#disconnectRoute(state, 1000, "device_revoked", true);
@@ -225,6 +232,9 @@ export class GatewayRelayConnectionManager {
       handshake: null,
       expectedDeviceKey: null,
       auth: null,
+      candidate: null,
+      candidateDeviceId: null,
+      generation: 0,
       session: null,
       connection: null,
       closed: false,
@@ -261,14 +271,53 @@ export class GatewayRelayConnectionManager {
       if (!state.handshake || !state.expectedDeviceKey || !state.auth) {
         throw new Error("noise_handshake_missing");
       }
-      const payload = await state.handshake.readInitiatorMessage(frame);
+      const handshake = state.handshake;
+      const generation = state.generation;
+      const payload = await handshake.readInitiatorMessage(frame);
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await handshake.abort().catch(() => {});
+        return;
+      }
       if (payload.byteLength !== 0) throw new Error("noise_handshake_payload_invalid");
-      const response = await state.handshake.createResponderMessage();
+      let current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await handshake.abort().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
+      const response = await handshake.createResponderMessage();
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await handshake.abort().catch(() => {});
+        return;
+      }
+      current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await handshake.abort().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
       await this.#sendRaw(state, response);
-      const finished = await state.handshake.finish(state.expectedDeviceKey);
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await handshake.abort().catch(() => {});
+        return;
+      }
+      current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await handshake.abort().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
+      const finished = await handshake.finish(current.expectedDeviceX25519PublicKey);
+      if (!this.#activeHandshake(state, generation, handshake)) {
+        await finished.session.close().catch(() => {});
+        return;
+      }
+      current = this.#currentCandidateAuthorization(state);
+      if (!current) {
+        await finished.session.close().catch(() => {});
+        throw new Error("noise_identity_revoked");
+      }
       state.handshake = null;
       state.expectedDeviceKey = null;
       state.session = finished.session;
+      state.auth = current.auth;
       state.connection = this.#runtime.createProtocolConnection({
         auth: state.auth,
         send: (message) => this.#sendProtocol(state, message),
@@ -277,12 +326,20 @@ export class GatewayRelayConnectionManager {
       return;
     }
     if (!state.session || !state.connection) throw new Error("noise_session_missing");
+    if (!this.#currentSessionAuthorization(state)) {
+      throw new Error("noise_identity_revoked");
+    }
+    const generation = state.generation;
     const plaintext = await state.session.open(frame);
+    if (!this.#stillCurrent(state, generation)) return;
     for (const payload of state.decoder.push(plaintext)) {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
       const message = parseStrictJson(text);
       if (typeof message !== "object" || message === null || Array.isArray(message)) {
         throw new Error("protocol_message_invalid");
+      }
+      if (!this.#currentSessionAuthorization(state)) {
+        throw new Error("noise_identity_revoked");
       }
       await state.connection.receive(message);
     }
@@ -293,6 +350,9 @@ export class GatewayRelayConnectionManager {
     if (!preamble) throw new Error("noise_preamble_invalid");
     const authorized = this.#runtime.authorizeNoiseConnection(preamble);
     if (!authorized) throw new Error("noise_identity_rejected");
+    const generation = state.generation;
+    state.candidate = preamble;
+    state.candidateDeviceId = preamble.binding.deviceId;
     const gatewayPrivateKey = this.#gatewayPrivateKey();
     let handshake: GatewayNoiseHandshake;
     try {
@@ -303,9 +363,18 @@ export class GatewayRelayConnectionManager {
     } finally {
       gatewayPrivateKey.fill(0);
     }
+    if (!this.#stillCurrent(state, generation)) {
+      await handshake.abort().catch(() => {});
+      return;
+    }
+    const current = this.#currentCandidateAuthorization(state);
+    if (!current) {
+      await handshake.abort().catch(() => {});
+      throw new Error("noise_identity_revoked");
+    }
     state.handshake = handshake;
-    state.expectedDeviceKey = authorized.expectedDeviceX25519PublicKey;
-    state.auth = authorized.auth;
+    state.expectedDeviceKey = current.expectedDeviceX25519PublicKey;
+    state.auth = current.auth;
     state.stage = "await-initiator";
   }
 
@@ -313,9 +382,16 @@ export class GatewayRelayConnectionManager {
     if (!state.session || state.stage !== "session") {
       throw new Error("noise_session_missing");
     }
+    if (!this.#currentSessionAuthorization(state)) {
+      throw new Error("noise_identity_revoked");
+    }
+    const generation = state.generation;
     const json = stringifyJson(JSON.parse(JSON.stringify(message)) as JsonValue);
     const frame = encodeLengthPrefixedMessage(new TextEncoder().encode(json));
     const sealed = await state.session.seal(frame);
+    if (!this.#stillCurrent(state, generation) || !this.#currentSessionAuthorization(state)) {
+      throw new Error("noise_identity_revoked");
+    }
     await this.#sendRaw(state, sealed);
   }
 
@@ -325,6 +401,10 @@ export class GatewayRelayConnectionManager {
   }
 
   async #resetSession(state: RouteState): Promise<void> {
+    state.generation += 1;
+    state.candidate = null;
+    state.candidateDeviceId = null;
+    state.auth = null;
     const connection = state.connection;
     state.connection = null;
     if (connection) {
@@ -340,6 +420,28 @@ export class GatewayRelayConnectionManager {
     state.stage = "await-preamble";
   }
 
+  #stillCurrent(state: RouteState, generation: number): boolean {
+    return !state.closed && state.generation === generation && state.candidate !== null;
+  }
+
+  #activeHandshake(
+    state: RouteState,
+    generation: number,
+    handshake: GatewayNoiseHandshake,
+  ): boolean {
+    return this.#stillCurrent(state, generation) && state.handshake === handshake;
+  }
+
+  #currentCandidateAuthorization(state: RouteState) {
+    return state.candidate ? this.#runtime.authorizeNoiseConnection(state.candidate) : null;
+  }
+
+  #currentSessionAuthorization(state: RouteState) {
+    const current = this.#currentCandidateAuthorization(state);
+    if (!current || !sameAuthContext(state.auth, current.auth)) return null;
+    return current;
+  }
+
   async #disconnectRoute(
     state: RouteState,
     code: number,
@@ -349,9 +451,13 @@ export class GatewayRelayConnectionManager {
     if (state.closed) return;
     state.closed = true;
     this.#routes.delete(state.routeId);
-    await this.#resetSession(state);
+    state.generation += 1;
+    state.candidate = null;
+    state.candidateDeviceId = null;
+    state.auth = null;
     await state.socket.close(code, reason).catch(() => {});
     if (reconnect) this.#scheduleRetry(state.routeId);
+    void this.#resetSession(state).catch(() => {});
   }
 
   #scheduleRetry(routeId: string): void {
@@ -375,4 +481,22 @@ export class GatewayRelayConnectionManager {
   #gatewayPrivateKey(): Uint8Array {
     return this.#runtime.gatewayRelayPrivateKey();
   }
+}
+
+function sameAuthContext(
+  left: MobileAuthContext | null,
+  right: MobileAuthContext,
+): boolean {
+  if (
+    !left ||
+    left.userId !== right.userId ||
+    left.deviceId !== right.deviceId ||
+    left.grantRevision !== right.grantRevision ||
+    left.grants.length !== right.grants.length
+  ) {
+    return false;
+  }
+  const leftGrants = [...left.grants].sort();
+  const rightGrants = [...right.grants].sort();
+  return leftGrants.every((grant, index) => grant === rightGrants[index]);
 }

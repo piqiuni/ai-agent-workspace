@@ -141,9 +141,14 @@ close, protocol failure, credential refresh, and Gateway restart; the manager
 reconnects with bounded exponential backoff and restores every active approved
 or pending route from SQLite at startup. A new mobile Noise preamble arriving
 on an existing Relay route resets the stale Gateway-side Noise/protocol session
-and starts a fresh authenticated handshake. Device revocation detaches the
-active session and cycles the Gateway route so Relay closes the mobile
-counterpart; subsequent JOIN attempts fail through the control plane.
+and starts a fresh authenticated handshake. Each route tracks a candidate
+device and auth generation before awaiting responder/initiator work; revocation
+can cancel those awaits even before `state.auth` is installed. Every await
+re-queries device, grant, and revocation state before installing auth or
+serving a protocol method, so a pending handshake cannot resurrect a revoked
+grant. Device revocation detaches the active session and cycles the Gateway
+route so Relay closes the mobile counterpart; subsequent JOIN attempts fail
+through the control plane.
 
 The independent Relay process does not read the Gateway database. Production
 authorization uses an authenticated control-plane call from Relay to
@@ -156,7 +161,13 @@ credentials, key epoch, route expiry, device status, and grant revocation.
 Any transport, signature, timeout, or Gateway error fails closed. This makes
 rotation and revocation effective on every new JOIN without exposing raw
 credentials to the Relay control plane. See `docs/relay/self-hosting.md` for
-the `gatewayControl` configuration.
+the `gatewayControl` configuration. The endpoint is mounted before the global
+8 MiB JSON/authentication pipeline with its own 1 KiB JSON parser, per-source
+rate limit, and error handler. Both sides require the shared-secret file to be
+a regular non-symlink owner-controlled `0600` file on Unix; Windows requires a
+protected SDDL ACL containing only the current user, SYSTEM, and
+Administrators. Unsafe permissions or inability to prove the Windows ACL fail
+closed.
 
 ## Production Noise sidecar
 
@@ -173,8 +184,23 @@ bundling. The packaged desktop launcher verifies the bundled file and passes
 resolution accepts only the explicit path, the packaged `bin/<platform>/`
 location, or failure; it never falls back to
 `packages/mobile-e2ee/target/`. Enabled Gateways fail startup with
-`gateway_noise_engine_unavailable` when the sidecar is missing, and startup
-logs `mobile_gateway_noise_sidecar_ready` with the resolved local path.
+`gateway_noise_engine_unavailable` when the sidecar is missing or is not a
+regular executable. Explicit paths are never silently replaced by a bundled
+fallback.
+
+Builds always pass `--target <triple>` to Cargo and read the target-specific
+artifact. `packages/mobile-e2ee/build.rs` embeds the Cargo target triple into
+the sidecar's `ping` response; `build-mobile-noise` and bundle validation
+compare that runtime response with `manifest.targetTriple`, `buildTarget`, and
+the platform mapping. A manifest or renamed binary cannot lie about its
+compiled target.
+
+Before the Gateway emits `mobile_gateway_noise_sidecar_ready`, an enabled
+runtime performs a bounded startup probe (3 second timeout, 8 KiB maximum
+output, non-zero exit checked) and validates the reported target. Probe
+failure aborts startup and logs only `mobile_gateway_noise_sidecar_failed`;
+there is no lazy first-connection discovery and no fallback to an unvalidated
+binary.
 
 The sidecar is a build and integration artifact only. `snow 0.10.3` remains the
 ADR 0039 unreviewed cryptographic prototype and these checks do not claim V4 or
@@ -229,8 +255,11 @@ Relay handle ownership, enrollment submission/decision retrieval over Relay +
 Noise + mobile protocol, wrong-device errors, hardware security-level
 validation, protocol negotiation, credential refresh scheduling, Relay dial
 abort/late cleanup, byte-based queue limits, redirect rejection, route manager
-reconnect/restart/refresh/revocation, and Relay control-plane signature/replay
-handling. The scripted Gateway + Relay + Noise sidecar fixture exercises
+reconnect/restart/refresh/revocation, revoke-during-hung-Noise cancellation,
+late-auth re-query, dedicated 1 KiB parser/rate-limit ordering, strict control
+secret file/ACL checks, target-aware sidecar packaging, startup ping bounds,
+and Relay control-plane signature/replay handling. The scripted
+Gateway + Relay + Noise sidecar fixture exercises
 pending pairing, approval, refresh, Gateway restart, route restoration, and
 revocation rejection over real WSS and the built Rust sidecar. `cargo test`
 executes the native core's

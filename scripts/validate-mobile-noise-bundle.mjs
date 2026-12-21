@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   MOBILE_NOISE_MANIFEST_VERSION,
+  assertTargetTripleMatchesPlatform,
   mobileNoisePlatform,
   verifySidecarSmoke,
 } from "./build-mobile-noise.mjs";
@@ -27,12 +28,14 @@ export function validateMobileNoiseBundle(options = {}) {
     manifest.platform !== platformKey ||
     typeof manifest.targetTriple !== "string" ||
     !manifest.targetTriple.trim() ||
+    manifest.buildTarget !== manifest.targetTriple ||
     typeof manifest.binary !== "string" ||
     !manifest.binary.startsWith(`${platformKey}/`) ||
     !/^[0-9a-f]{64}$/u.test(String(manifest.sha256))
   ) {
     throw new Error("Mobile Noise bundle manifest is invalid");
   }
+  assertTargetTripleMatchesPlatform(manifest.targetTriple, platformKey);
   const binary = path.resolve(root, manifest.binary);
   if (!binary.startsWith(`${root}${path.sep}`) || !fs.existsSync(binary)) {
     throw new Error(`Mobile Noise executable is missing from the bundle: ${binary}`);
@@ -47,7 +50,14 @@ export function validateMobileNoiseBundle(options = {}) {
       throw new Error("Mobile Noise executable does not have execute permission");
     }
   }
-  if (options.smoke !== false) verifySidecarSmoke(binary);
+  if (options.smoke !== false) {
+    const buildTarget = verifySidecarSmoke(binary);
+    if (buildTarget !== manifest.targetTriple) {
+      throw new Error(
+        `Mobile Noise executable target ${buildTarget} does not match manifest ${manifest.targetTriple}`,
+      );
+    }
+  }
   return { root, manifest, binary };
 }
 

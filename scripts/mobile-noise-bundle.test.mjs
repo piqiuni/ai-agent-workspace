@@ -5,13 +5,22 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { mobileNoisePlatform } from "./build-mobile-noise.mjs";
+import {
+  assertTargetTripleMatchesPlatform,
+  mobileNoisePlatform,
+} from "./build-mobile-noise.mjs";
 import { validateMobileNoiseBundle } from "./validate-mobile-noise-bundle.mjs";
 
 test("mobile Noise platform names fail closed for unsupported hosts", () => {
   assert.equal(mobileNoisePlatform("win32", "x64"), "win32-x64");
   assert.equal(mobileNoisePlatform("linux", "arm64"), "linux-arm64");
   assert.throws(() => mobileNoisePlatform("freebsd", "x64"), /Unsupported/u);
+  assertTargetTripleMatchesPlatform("x86_64-pc-windows-msvc", "win32-x64");
+  assertTargetTripleMatchesPlatform("aarch64-apple-darwin", "darwin-arm64");
+  assert.throws(
+    () => assertTargetTripleMatchesPlatform("aarch64-unknown-linux-gnu", "win32-x64"),
+    /does not match/u,
+  );
 });
 
 test("mobile Noise bundle manifest rejects missing files, traversal and tamper", () => {
@@ -27,6 +36,7 @@ test("mobile Noise bundle manifest rejects missing files, traversal and tamper",
       schemaVersion: 1,
       platform,
       targetTriple: "x86_64-unknown-linux-gnu",
+      buildTarget: "x86_64-unknown-linux-gnu",
       profile: "release",
       binary: `${platform}/noise_gateway`,
       sha256,
@@ -44,8 +54,23 @@ test("mobile Noise bundle manifest rejects missing files, traversal and tamper",
       schemaVersion: 1,
       platform,
       targetTriple: "x86_64-unknown-linux-gnu",
+      buildTarget: "x86_64-unknown-linux-gnu",
       profile: "release",
       binary: `../${platform}/noise_gateway`,
+      sha256,
+    }));
+    assert.throws(
+      () => validateMobileNoiseBundle({ root, platformKey: platform, smoke: false }),
+      /manifest is invalid/u,
+    );
+
+    writeFileSync(manifestPath, JSON.stringify({
+      schemaVersion: 1,
+      platform,
+      targetTriple: "x86_64-unknown-linux-gnu",
+      buildTarget: "aarch64-unknown-linux-gnu",
+      profile: "release",
+      binary: `${platform}/noise_gateway`,
       sha256,
     }));
     assert.throws(

@@ -29,6 +29,7 @@ import {
   loadOrCreateMobileGatewayIdentity,
   type MobileGatewayIdentity,
 } from "./identity.js";
+import { probeMobileNoiseBinary } from "./noiseBinary.js";
 import {
   createGatewayNoiseTransport,
   RustNoiseResponderEngine,
@@ -305,6 +306,11 @@ export class MobileGatewayRuntime {
     await this.noiseTransport.close();
     this.gateway.ed25519Seed.fill(0);
     this.gateway.x25519Seed.fill(0);
+  }
+
+  async validateNoiseStartup(): Promise<void> {
+    if (!this.enabled || this.noiseExecutablePath === null) return;
+    await probeMobileNoiseBinary(this.noiseExecutablePath);
   }
 }
 

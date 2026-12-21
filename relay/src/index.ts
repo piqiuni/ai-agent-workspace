@@ -65,7 +65,11 @@ export {
   validateGatewayControlUrl,
   type GatewayControlAuthorizerOptions,
 } from "./gatewayControlAuthorizer.js";
-export { loadGatewayControlSecret } from "./controlSecret.js";
+export {
+  loadGatewayControlSecret,
+  validateControlSecretFileMetadata,
+  validateWindowsControlSecretAclSddl,
+} from "./controlSecret.js";
 export {
   createSelfHostRuntimeAuthorizer,
   type SelfHostRuntimeAuthorizer,

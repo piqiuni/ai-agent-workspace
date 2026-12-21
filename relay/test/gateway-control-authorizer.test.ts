@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,7 +12,11 @@ import {
   gatewayControlSignature,
   validateGatewayControlUrl,
 } from "../src/gatewayControlAuthorizer.js";
-import { loadGatewayControlSecret } from "../src/controlSecret.js";
+import {
+  loadGatewayControlSecret,
+  validateControlSecretFileMetadata,
+  validateWindowsControlSecretAclSddl,
+} from "../src/controlSecret.js";
 
 const SECRET = Buffer.from("relay-control-secret-for-tests-0123456789", "utf8");
 const CREDENTIAL = Buffer.alloc(32, 0x5a);
@@ -90,11 +95,68 @@ test("gateway-control secret file loader enforces the bounded shared secret", ()
   const dir = mkdtempSync(path.join(tmpdir(), "relay-control-secret-"));
   try {
     const file = path.join(dir, "secret");
-    writeFileSync(file, `${SECRET.toString("utf8")}\n`, { mode: 0o600 });
+    writeFileSync(file, `${SECRET.toString("utf8")}\n`);
+    protectFile(file);
     assert.deepEqual(loadGatewayControlSecret(file), SECRET);
     writeFileSync(file, "too-short", "utf8");
+    protectFile(file);
     assert.throws(() => loadGatewayControlSecret(file), /invalid secret/u);
+
+    if (process.platform !== "win32") {
+      const unsafe = path.join(dir, "unsafe");
+      writeFileSync(unsafe, SECRET, "utf8");
+      chmodSync(unsafe, 0o640);
+      assert.throws(() => loadGatewayControlSecret(unsafe), /invalid secret/u);
+      const link = path.join(dir, "link");
+      symlinkSync(file, link);
+      assert.throws(() => loadGatewayControlSecret(link), /invalid secret/u);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("control secret file validation enforces Unix ownership/mode and Windows ACLs", () => {
+  const metadata = {
+    platform: "linux" as const,
+    isSymbolicLink: false,
+    isFile: true,
+    size: 40,
+    mode: 0o100600,
+    uid: 1000,
+    expectedUid: 1000,
+  };
+  assert.equal(validateControlSecretFileMetadata(metadata), true);
+  assert.equal(validateControlSecretFileMetadata({ ...metadata, mode: 0o100640 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...metadata, uid: 1001 }), false);
+
+  const sid = "S-1-5-21-1-2-3-1000";
+  const valid = `O:${sid}G:SYD:PAI(A;;FA;;;${sid})(A;;FA;;;SY)`;
+  assert.equal(validateWindowsControlSecretAclSddl(valid, sid), true);
+  assert.equal(validateWindowsControlSecretAclSddl(valid.replace("D:PAI", "D:AI"), sid), false);
+  assert.equal(
+    validateWindowsControlSecretAclSddl(`${valid}(A;;FR;;;WD)`, sid),
+    false,
+  );
+});
+
+function protectFile(file: string): void {
+  if (process.platform !== "win32") {
+    chmodSync(file, 0o600);
+    return;
+  }
+  const script =
+    "$ErrorActionPreference='Stop';" +
+    "$p=$env:SOVREL_TEST_SECRET_PATH;" +
+    "$acl=New-Object System.Security.AccessControl.FileSecurity;" +
+    "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User;" +
+    "$acl.SetOwner($sid);" +
+    "$acl.SetAccessRuleProtection($true,$false);" +
+    "$rule=New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','Allow');" +
+    "$acl.AddAccessRule($rule);" +
+    "Set-Acl -LiteralPath $p -AclObject $acl";
+  execFileSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+    env: { ...process.env, SOVREL_TEST_SECRET_PATH: file },
+    stdio: "ignore",
+  });
+}
