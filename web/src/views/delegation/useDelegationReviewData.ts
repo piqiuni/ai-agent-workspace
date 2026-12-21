@@ -20,6 +20,11 @@ import {
   describeDelegationReview,
 } from '../../lib/delegationReview';
 import { describeDelegationRuntimeReadiness } from '../../lib/delegationRuntimeReadiness';
+import {
+  mergeWorkspaceState,
+  refreshWorkspaceState,
+  subscribeWorkspaceState,
+} from '../../lib/workspaceState';
 import type { Translator } from '../../i18n/store';
 import { messageOf } from './ReviewField';
 
@@ -181,16 +186,21 @@ export function useDelegationReviewData({
 
   useEffect(() => {
     let active = true;
-    void api
-      .workspaces()
+    const unsubscribe = subscribeWorkspaceState((detail) => {
+      if (active) {
+        setWorkspaces((current) => mergeWorkspaceState(current, detail));
+      }
+    });
+    void refreshWorkspaceState()
       .then((result) => {
-        if (active) setWorkspaces(result.workspaces);
+        if (active && result.published) setWorkspaces(result.workspaces);
       })
       .catch(() => {
-        if (active) setWorkspaces([]);
+        /* preserve the last accepted Workspace snapshot */
       });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -373,6 +383,7 @@ export function useDelegationReviewData({
 
   return {
     delegations,
+    workspaces,
     reviewError,
     selectedId,
     setSelectedId,

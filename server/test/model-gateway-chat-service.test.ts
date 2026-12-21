@@ -9,6 +9,10 @@ import { ModelChatService } from "../src/modelGateway/chat/service.js";
 import { SqliteModelChatStore } from "../src/modelGateway/chat/sqliteStore.js";
 import type { DirectModelAdapter } from "../src/modelGateway/chat/modelAdapter.js";
 import { ModelEndpointService } from "../src/modelGateway/service.js";
+import {
+  MAX_MODEL_ATTEMPT_EVENTS,
+  MAX_MODEL_ATTEMPT_STREAM_EVENTS,
+} from "../src/modelGateway/chat/events.js";
 import type {
   CanonicalChatRequest,
   CanonicalModelEvent,
@@ -135,6 +139,29 @@ function addEndpoint(ctx: ReturnType<typeof setup>, userId = "user-a") {
 
 function uuid(number: number): string {
   return `00000000-0000-4000-8000-${number.toString(16).padStart(12, "0")}`;
+}
+
+function seedStreamEvents(
+  ctx: ReturnType<typeof setup>,
+  attemptId: string,
+  count: number,
+  delta = "stream-payload",
+): void {
+  const insert = ctx.db.prepare(
+    `INSERT INTO model_gateway_attempt_events
+     (user_id, attempt_id, seq, event_type, data_json, created_at)
+     VALUES (?, ?, ?, 'text_delta', ?, ?)`,
+  );
+  ctx.db.exec("BEGIN IMMEDIATE");
+  try {
+    for (let seq = 1; seq <= count; seq += 1) {
+      insert.run("user-a", attemptId, seq, JSON.stringify({ delta }), 10_000 + seq);
+    }
+    ctx.db.exec("COMMIT");
+  } catch (error) {
+    ctx.db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 test("Direct Chat persists one immutable attempt and deduplicates operation IDs", async () => {
@@ -409,6 +436,217 @@ test("restart recovery marks interrupted attempts unknown and appends a terminal
     assert.equal(events.at(-1)?.type, "attempt_end");
     assert.equal(events.at(-1)?.data.errorCode, "gateway_restarted");
     assert.equal(ctx.adapter.calls, 0);
+  } finally {
+    ctx.db.close();
+  }
+});
+
+test("terminal settlement remains available after the exact stream-event cap", () => {
+  const ctx = setup();
+  try {
+    const endpoint = addEndpoint(ctx);
+    const chat = ctx.service.createChat("user-a", {});
+    const now = 9_000;
+    const attemptId = "ma:v1:00000000-0000-4000-8000-000000000201";
+    ctx.store.createExchange({
+      userId: "user-a",
+      chatId: chat.id,
+      userMessage: {
+        id: "msg:v1:00000000-0000-4000-8000-000000000202",
+        chatId: chat.id,
+        role: "user",
+        content: "Fill the stream",
+        attemptId,
+        operationId: uuid(20),
+        createdAt: now,
+      },
+      assistantMessage: {
+        id: "msg:v1:00000000-0000-4000-8000-000000000203",
+        chatId: chat.id,
+        role: "assistant",
+        content: "partial",
+        attemptId,
+        operationId: uuid(20),
+        createdAt: now + 1,
+      },
+      attempt: {
+        userId: "user-a",
+        id: attemptId,
+        chatId: chat.id,
+        userMessageId: "msg:v1:00000000-0000-4000-8000-000000000202",
+        assistantMessageId: "msg:v1:00000000-0000-4000-8000-000000000203",
+        operationId: uuid(20),
+        requestHash: "hash",
+        assistant: {
+          assistantId: null,
+          revision: null,
+          displayName: null,
+          systemPrompt: "",
+          temperature: null,
+          maxOutputTokens: null,
+        },
+        endpointId: endpoint.id,
+        modelId: "model-a",
+        endpointRevision: endpoint.revision,
+        credentialRevision: null,
+        state: "in_flight",
+        finishReason: null,
+        errorCode: null,
+        errorPhase: null,
+        usage: null,
+        cancelRequested: false,
+        createdAt: now,
+        startedAt: now,
+        settledAt: null,
+      },
+      nextChatTitle: null,
+    });
+    seedStreamEvents(ctx, attemptId, MAX_MODEL_ATTEMPT_STREAM_EVENTS);
+
+    assert.throws(
+      () => ctx.store.appendTextDelta("user-a", attemptId, "overflow-payload", now + 30_001),
+      /Attempt event limit exceeded/,
+    );
+    assert.equal(
+      ctx.service.getChat("user-a", chat.id).messages.find((message) => message.role === "assistant")
+        ?.content,
+      "partial",
+    );
+    assert.equal(ctx.store.getAttempt("user-a", attemptId)?.state, "in_flight");
+
+    const settled = ctx.store.settleAttempt("user-a", attemptId, {
+      state: "completed",
+      finishReason: "stop",
+      errorCode: null,
+      errorPhase: null,
+      usage: null,
+      settledAt: now + 30_002,
+    });
+    assert.equal(settled.attempt.state, "completed");
+    assert.equal(settled.event.seq, MAX_MODEL_ATTEMPT_EVENTS);
+    assert.equal(settled.event.type, "attempt_end");
+    assert.deepEqual(settled.event.data, {
+      state: "completed",
+      finishReason: "stop",
+      errorCode: null,
+      errorPhase: null,
+    });
+    assert.equal(JSON.stringify(settled.event.data).includes("stream-payload"), false);
+    assert.equal(JSON.stringify(settled.event.data).includes("overflow-payload"), false);
+    const events = ctx.store.listEventsAfter("user-a", attemptId, 0);
+    assert.equal(events.length, MAX_MODEL_ATTEMPT_EVENTS);
+    assert.equal(events.at(-1)?.type, "attempt_end");
+  } finally {
+    ctx.db.close();
+  }
+});
+
+test("restart recovery settles a cap-exhausted attempt once and stays idempotent", () => {
+  const ctx = setup();
+  try {
+    const endpoint = addEndpoint(ctx);
+    const chat = ctx.service.createChat("user-a", {});
+    const now = 9_000;
+    const attemptId = "ma:v1:00000000-0000-4000-8000-000000000211";
+    ctx.store.createExchange({
+      userId: "user-a",
+      chatId: chat.id,
+      userMessage: {
+        id: "msg:v1:00000000-0000-4000-8000-000000000212",
+        chatId: chat.id,
+        role: "user",
+        content: "Interrupted at cap",
+        attemptId,
+        operationId: uuid(21),
+        createdAt: now,
+      },
+      assistantMessage: {
+        id: "msg:v1:00000000-0000-4000-8000-000000000213",
+        chatId: chat.id,
+        role: "assistant",
+        content: "partial",
+        attemptId,
+        operationId: uuid(21),
+        createdAt: now + 1,
+      },
+      attempt: {
+        userId: "user-a",
+        id: attemptId,
+        chatId: chat.id,
+        userMessageId: "msg:v1:00000000-0000-4000-8000-000000000212",
+        assistantMessageId: "msg:v1:00000000-0000-4000-8000-000000000213",
+        operationId: uuid(21),
+        requestHash: "hash",
+        assistant: {
+          assistantId: null,
+          revision: null,
+          displayName: null,
+          systemPrompt: "",
+          temperature: null,
+          maxOutputTokens: null,
+        },
+        endpointId: endpoint.id,
+        modelId: "model-a",
+        endpointRevision: endpoint.revision,
+        credentialRevision: null,
+        state: "in_flight",
+        finishReason: null,
+        errorCode: null,
+        errorPhase: null,
+        usage: null,
+        cancelRequested: false,
+        createdAt: now,
+        startedAt: now,
+        settledAt: null,
+      },
+      nextChatTitle: null,
+    });
+    seedStreamEvents(ctx, attemptId, MAX_MODEL_ATTEMPT_STREAM_EVENTS, "private-stream");
+
+    const recovered = new ModelChatService({
+      store: ctx.store,
+      endpointRepository: ctx.endpointRepository,
+      endpointService: ctx.endpointService,
+      adapter: ctx.adapter,
+      now: () => now + 30_000,
+    });
+    assert.equal(recovered.getAttempt("user-a", chat.id, attemptId).state, "outcome_unknown");
+    const firstEvents = recovered.listEventsAfter("user-a", chat.id, attemptId, 0);
+    assert.equal(firstEvents.length, MAX_MODEL_ATTEMPT_EVENTS);
+    assert.equal(firstEvents.at(-1)?.seq, MAX_MODEL_ATTEMPT_EVENTS);
+    assert.equal(firstEvents.at(-1)?.data.errorCode, "gateway_restarted");
+    assert.equal(JSON.stringify(firstEvents.at(-1)?.data).includes("private-stream"), false);
+
+    const recoveredAgain = new ModelChatService({
+      store: ctx.store,
+      endpointRepository: ctx.endpointRepository,
+      endpointService: ctx.endpointService,
+      adapter: ctx.adapter,
+      now: () => now + 30_001,
+    });
+    assert.equal(recoveredAgain.getAttempt("user-a", chat.id, attemptId).state, "outcome_unknown");
+    const secondEvents = recoveredAgain.listEventsAfter("user-a", chat.id, attemptId, 0);
+    assert.equal(secondEvents.length, MAX_MODEL_ATTEMPT_EVENTS);
+    assert.equal(secondEvents.filter((event) => event.type === "attempt_end").length, 1);
+    assert.equal(ctx.adapter.calls, 0);
+  } finally {
+    ctx.db.close();
+  }
+});
+
+test("appendEvent cannot bypass settlement for a terminal receipt", () => {
+  const ctx = setup();
+  try {
+    const writeTerminal = () =>
+      ctx.store.appendEvent(
+        "user-a",
+        "ma:v1:00000000-0000-4000-8000-000000000221",
+        // @ts-expect-error attempt_end may only be written by settleAttempt.
+        "attempt_end",
+        { state: "completed" },
+        9_000,
+      );
+    assert.throws(writeTerminal, /Terminal attempt events must use settleAttempt/);
   } finally {
     ctx.db.close();
   }
