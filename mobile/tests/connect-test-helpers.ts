@@ -6,6 +6,7 @@ import {
   type NativeSecurityAdapter,
   type PairingEnrollmentReceipt,
   type PairingProbeResult,
+  type RelayCredentialStatus,
 } from '../src/security/contracts';
 import {
   E2eeAdapterError,
@@ -102,8 +103,23 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
   enrollmentCalls = 0;
   submittedCalls = 0;
   decisionCalls = 0;
+  relayCredentialStatusCalls = 0;
+  credentialRefreshCalls = 0;
+  readonly appliedCredentialRefreshes: Array<{
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }> = [];
   revokeCalls = 0;
   enrollmentTransportState: 'submitted' | 'prepared_not_submitted' = 'submitted';
+  relayCredentialStatus: RelayCredentialStatus = {
+    state: 'missing',
+    epoch: 0,
+    expiresAt: 0,
+    recoveryEpoch: 0,
+    recoveryExpiresAt: 0,
+  };
   verifyFailure: Error | null = null;
   probeResult: PairingProbeResult | null = null;
   readonly #now: () => number;
@@ -152,6 +168,28 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
 
   async revokeDevice(): Promise<void> {
     this.revokeCalls += 1;
+  }
+
+  async getRelayCredentialStatus(): Promise<RelayCredentialStatus> {
+    this.relayCredentialStatusCalls += 1;
+    return this.relayCredentialStatus;
+  }
+
+  async applyRelayCredentialRefresh(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void> {
+    this.credentialRefreshCalls += 1;
+    this.appliedCredentialRefreshes.push(input);
+    this.relayCredentialStatus = {
+      state: 'valid',
+      epoch: input.decision.epoch as number,
+      expiresAt: input.decision.expiresAt as number,
+      recoveryEpoch: input.decision.recoveryEpoch as number,
+      recoveryExpiresAt: input.decision.recoveryExpiresAt as number,
+    };
   }
 
   async markPairingSubmitted(_requestId: string): Promise<void> {
@@ -227,6 +265,7 @@ const ACCEPTED: RelayAcceptedFrame = Object.freeze({
 export class FakeRelayChannel implements RelayChannel {
   readonly accepted = ACCEPTED;
   readonly sent: Uint8Array[] = [];
+  readonly closeCalls: Array<{ code: number; reason: string }> = [];
   readonly #frameListeners = new Set<(frame: Uint8Array) => void>();
   readonly #closeListeners = new Set<(event: RelayCloseEvent) => void>();
   #closed = false;
@@ -256,6 +295,7 @@ export class FakeRelayChannel implements RelayChannel {
   }
 
   async close(code = 1000, reason = 'client_close'): Promise<void> {
+    this.closeCalls.push({ code, reason });
     this.serverClose({ code, reason });
   }
 
@@ -277,6 +317,8 @@ export class FakeRelayDialer implements RelayDialer {
   readonly channels: FakeRelayChannel[] = [];
   failuresRemaining = 0;
   failure: Error = new RelayTransportError('counterpart_offline');
+  deferredDial = false;
+  #resolveDeferredDial: ((channel: RelayChannel) => void) | null = null;
 
   async dial(input: RelayDialInput): Promise<RelayChannel> {
     this.dialCalls += 1;
@@ -287,7 +329,20 @@ export class FakeRelayDialer implements RelayDialer {
     }
     const channel = new FakeRelayChannel();
     this.channels.push(channel);
+    if (this.deferredDial) {
+      this.deferredDial = false;
+      return new Promise((resolve) => {
+        this.#resolveDeferredDial = resolve;
+      });
+    }
     return channel;
+  }
+
+  resolveDeferredDial(): void {
+    const channel = this.channels.at(-1);
+    const resolve = this.#resolveDeferredDial;
+    this.#resolveDeferredDial = null;
+    if (channel) resolve?.(channel);
   }
 }
 
@@ -513,7 +568,7 @@ export function controllerFor(
     store,
     platform: 'android',
     now: clock.now,
-    randomBytes: () => Uint8Array.from({ length: 32 }, (_, index) => index + 1),
+    randomBytes: (length) => Uint8Array.from({ length }, (_, index) => index + 1),
     scheduler,
     handshakeTimeoutMs: 100,
     reconnectPolicy: { maxAttempts: 3, baseDelayMs: 700, maxDelayMs: 10_000 },

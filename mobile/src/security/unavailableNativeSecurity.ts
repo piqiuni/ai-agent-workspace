@@ -20,5 +20,7 @@ export function createUnavailableNativeSecurityAdapter(): NativeSecurityAdapter 
     revokeDevice: unavailable,
     markPairingSubmitted: unavailable,
     applyPairingDecision: unavailable,
+    getRelayCredentialStatus: unavailable,
+    applyRelayCredentialRefresh: unavailable,
   };
 }

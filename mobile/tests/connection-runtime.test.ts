@@ -59,6 +59,16 @@ function fakeBridge(security: FakeNativeSecurityAdapter): SovrelMobileRuntimeNat
     probePairing: (input) => security.probePairing(input),
     async applyPairingDecision() {},
     async markPairingSubmitted() {},
+    async getRelayCredentialStatus() {
+      return {
+        state: 'missing' as const,
+        epoch: 0,
+        expiresAt: 0,
+        recoveryEpoch: 0,
+        recoveryExpiresAt: 0,
+      };
+    },
+    async applyRelayCredentialRefresh() {},
     async relayOpen() {
       return {
         handleId: 'relay:v1:nativerelay0001',

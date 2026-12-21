@@ -8,6 +8,7 @@ import type {
   SecureChannel,
 } from '../../transport/e2eeContracts';
 import { ProtocolAdapterError } from '../../transport/e2eeContracts';
+import { encodeMobileNoisePreamble } from '../../transport/mobileNoisePreamble';
 import { SecureFrameTransport } from '../../transport/secureFrameTransport';
 import type {
   RelayChannel,
@@ -112,21 +113,22 @@ export function createRelayPairingEnrollmentTransport(
     try {
       const connectionNonce = randomBytes(32);
       if (connectionNonce.every((byte) => byte === 0)) throw new Error('secure_random_unavailable');
+      const binding = {
+        protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s' as const,
+        protocolVersion: 1 as const,
+        gatewayId: session.bootstrap.gateway.id,
+        deviceId: session.identity.deviceId,
+        gatewayKeyEpoch: session.bootstrap.gateway.publicBundle.keyEpoch,
+        deviceKeyEpoch: session.identity.publicBundle.keyEpoch,
+        capabilitySetDigest: EMPTY_CAPABILITY_SET_DIGEST,
+        route: { kind: 'relay' as const, routeId: route.routeId },
+        bootstrapDigest: hexDigestToBytes(session.receipt.bootstrapDigest),
+        connectionNonce,
+      };
       handshake = await options.e2ee.startInitiator({
         keyHandle: session.identity.keyHandle,
         gatewayX25519PublicKey: gatewayPublicKey,
-        binding: {
-          protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
-          protocolVersion: 1,
-          gatewayId: session.bootstrap.gateway.id,
-          deviceId: session.identity.deviceId,
-          gatewayKeyEpoch: session.bootstrap.gateway.publicBundle.keyEpoch,
-          deviceKeyEpoch: session.identity.publicBundle.keyEpoch,
-          capabilitySetDigest: EMPTY_CAPABILITY_SET_DIGEST,
-          route: { kind: 'relay', routeId: route.routeId },
-          bootstrapDigest: hexDigestToBytes(session.receipt.bootstrapDigest),
-          connectionNonce,
-        },
+        binding,
       });
       let resolveM2!: (frame: Uint8Array) => void;
       let rejectM2!: (error: Error) => void;
@@ -145,6 +147,9 @@ export function createRelayPairingEnrollmentTransport(
         ));
       });
       try {
+        await channel.send(
+          encodeMobileNoisePreamble(binding, session.identity.publicBundle),
+        );
         await channel.send(await handshake.createInitiatorMessage());
         await handshake.acceptResponderMessage(
           await withTimeout(m2, 10_000, 'e2ee_timeout'),

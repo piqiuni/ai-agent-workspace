@@ -10,7 +10,7 @@ import {
   decodeAgentGzFrame,
   logTransportDiagnostic,
 } from "./transportLimits.js";
-import { currentUser } from "./auth.js";
+import { currentUser, requireUser } from "./auth.js";
 import {
   agentSessionByToken,
   dropAgentSocket,
@@ -31,6 +31,7 @@ import { gitWorktreeSettingsRouter, gitWorktreesRouter } from "./routes/gitWorkt
 import { deviceStorageRouter } from "./routes/deviceStorage.js";
 import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { imageStudioRouter } from "./routes/imageStudio.js";
+import { createMobileIdentityRouter } from "./routes/mobileIdentity.js";
 import { createModelGatewayRouter } from "./routes/modelGateway.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
 import { pmRouter } from "./routes/pm.js";
@@ -98,7 +99,7 @@ import { closeAllLocalAgyResumeTurns } from "./providers/agy/localResume.js";
 import { closeAllLocalClaudeResumeTurns } from "./providers/claude/localResume.js";
 import { closeAllEphemeralCodexTurns } from "./providers/codex/ephemeralTurn.js";
 import { stopDelegationSupervisor } from "./delegationSupervisor.js";
-import { env } from "./env.js";
+import { env, loadSecret } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
@@ -115,6 +116,8 @@ import { recoverCodexWorkerSummaryReturns } from "./delegationWorkerSummaryRetur
 import { initializeDelegationCapabilities } from "./delegationCapability.js";
 import { ensureProfilesSchema } from "./db/profiles.js";
 import { ensureSecretBundleSchema } from "./db/secretBundles.js";
+import { createMobileGatewayRuntime } from "./mobile/gateway/runtime.js";
+import { readMobileProtocolFeatureGate } from "./mobile/protocol/featureGate.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -129,6 +132,12 @@ recoverCodexWorkerSummaryReturns();
 initializeDelegationCapabilities();
 ensureProfilesSchema();
 ensureSecretBundleSchema();
+const mobileRuntime = createMobileGatewayRuntime({
+  database: db,
+  masterSecret: loadSecret(),
+  gatewayVersion: PRODUCT_VERSION,
+  enabled: readMobileProtocolFeatureGate(process.env).enabled,
+});
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware. The same
@@ -251,6 +260,16 @@ app.use("/api/hosts", deviceStorageRouter);
 app.use("/api/settings", voiceSettingsRouter);
 app.use("/api/voice", voiceRouter);
 app.use("/api/image-studio", imageStudioRouter);
+app.use(
+  "/api/mobile",
+  createMobileIdentityRouter({
+    service: mobileRuntime.identityService,
+    requireOwner: requireUser,
+    csrfProtection,
+    gateway: mobileRuntime.gateway,
+    enabled: () => mobileRuntime.enabled,
+  }),
+);
 app.use("/api/model-gateway", createModelGatewayRouter({ database: db }));
 app.use("/api/quick-window", quickWindowRouter);
 app.use("/api/projects/:id/pm", pmRouter);
@@ -484,6 +503,7 @@ const shutdown = (): void => {
     claudeTerminalsClosed,
     serverClosed,
     supervisorStopped,
+    mobileRuntime.close(),
   ]).then(() => {
     clearTimeout(forceClose);
     checkpointDatabase();

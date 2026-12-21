@@ -7,14 +7,14 @@ import {
   verifyEd25519Signature,
 } from "../../deviceTranscript.js";
 import {
-  grantAllowsAt,
-  isMobileCapability,
   isMobileGrantSubset,
   normalizeMobileGrants,
-  normalizeMobileResource,
 } from "./capabilities.js";
 import { resolveMobilePairingRequestId } from "./pairingRequestId.js";
-import { probeMobilePairingRequest } from "./pairingProbe.js";
+import {
+  mobilePairingBootstrapDigest,
+  probeMobilePairingRequest,
+} from "./pairingProbe.js";
 import {
   MobileIdentityRepositoryConflict,
   type MobileIdentityClock,
@@ -22,6 +22,7 @@ import {
   type MobileIdentityRepository,
   type MobileResourceAuthorizer,
 } from "./repository.js";
+import type { MobileAuthContext } from "../protocol/types.js";
 import {
   buildMobilePairingTranscript,
 } from "./transcript.js";
@@ -29,7 +30,6 @@ import {
   DEFAULT_PAIRING_INTENT_TTL_MS,
   MAX_PAIRING_REPLAY_WINDOW_MS,
   identityOk,
-  type MobileCapability,
   type MobileDeviceRecord,
   type MobileGrant,
   type MobileIdentityResult,
@@ -58,11 +58,19 @@ import {
   type CreatePairingIntentInput,
   type CreatedPairingIntentView,
   type MobileIdentityServiceOptions,
+  type MobileRelayCredentialProvisioner,
   type MobilePairingRequestView,
   type MobilePairingProbeView,
   type ProbeMobilePairingRequestInput,
   type RedeemPairingRequestInput,
 } from "./serviceSupport.js";
+import {
+  authorizeRepositoryGrant,
+  listApprovedDevices,
+  listPendingRepositoryRequests,
+  listRepositoryAudit,
+  resolveMobileDeviceAuth,
+} from "./serviceQueries.js";
 import {
   gatewayKeyFingerprint,
   hashMobilePairingCode,
@@ -92,6 +100,8 @@ export class MobileIdentityService {
   private readonly ids: MobileIdentityIdFactory;
   private readonly resourceAuthorizer: MobileResourceAuthorizer | null;
   private readonly featureEnabled: () => boolean;
+  private readonly relayCredentials: MobileRelayCredentialProvisioner | null;
+  private readonly onDeviceRevoked?: (deviceId: string) => void;
 
   constructor(options: MobileIdentityServiceOptions) {
     this.repository = options.repository;
@@ -99,6 +109,8 @@ export class MobileIdentityService {
     this.ids = options.ids ?? defaultIds;
     this.resourceAuthorizer = options.resourceAuthorizer ?? null;
     this.featureEnabled = options.featureEnabled ?? (() => false);
+    this.relayCredentials = options.relayCredentials ?? null;
+    this.onDeviceRevoked = options.onDeviceRevoked;
   }
 
   createPairingIntent(
@@ -161,6 +173,20 @@ export class MobileIdentityService {
       redeemedAt: null,
       burnedAt: null,
     };
+    const bootstrap: MobilePairingBootstrap = {
+      v: "mobile-pairing-v1",
+      intentId,
+      pairingCode: code,
+      expiresAt,
+      gateway: {
+        id: gatewayBundle.gatewayId,
+        displayName: gatewayDisplayName,
+        keyFingerprint: fingerprint,
+        publicBundle: gatewayBundle,
+      },
+      routes,
+    };
+    const bootstrapDigest = mobilePairingBootstrapDigest(bootstrap);
 
     try {
       const result = this.repository.transaction(() => {
@@ -184,6 +210,16 @@ export class MobileIdentityService {
           at: now,
           operationId: input.operationId ?? null,
         });
+        this.relayCredentials?.provisionIntent({
+          intentId,
+          userId: input.userId,
+          gatewayId: gatewayBundle.gatewayId,
+          routes,
+          pairingCode: code,
+          expiresAt,
+          bootstrapDigest,
+          now,
+        });
         return record;
       });
       if (!result) {
@@ -195,19 +231,6 @@ export class MobileIdentityService {
       throw error;
     }
 
-    const bootstrap: MobilePairingBootstrap = {
-      v: "mobile-pairing-v1",
-      intentId,
-      pairingCode: code,
-      expiresAt,
-      gateway: {
-        id: gatewayBundle.gatewayId,
-        displayName: gatewayDisplayName,
-        keyFingerprint: fingerprint,
-        publicBundle: gatewayBundle,
-      },
-      routes,
-    };
     return identityOk({
       intentId,
       gatewayId: gatewayBundle.gatewayId,
@@ -409,21 +432,13 @@ export class MobileIdentityService {
     userId: string,
     limit = 50,
   ): MobileIdentityResult<MobilePairingRequestView[]> {
-    if (!this.featureEnabled()) {
-      return failure("feature_disabled", "mobile identity is disabled", 404);
-    }
-    if (!validObjectId(userId)) {
-      return failure("invalid_pairing_request", "owner id is invalid", 400);
-    }
-    const now = this.clock.now();
-    this.repository.expirePairingState(now, userId);
-    const requests = this.repository.listPendingPairingRequests(userId, now, limit);
-    const views: MobilePairingRequestView[] = [];
-    for (const request of requests) {
-      const intent = this.repository.findIntentById(request.intentId);
-      if (intent) views.push(requestView(request, intent));
-    }
-    return identityOk(views);
+    return listPendingRepositoryRequests(
+      this.repository,
+      this.clock,
+      this.featureEnabled,
+      userId,
+      limit,
+    );
   }
 
   approvePairingRequest(
@@ -571,6 +586,14 @@ export class MobileIdentityService {
         if (!this.repository.markPairingIntentBurned(intent.id, now)) {
           throw new MobileIdentityRepositoryConflict("pairing_intent_active");
         }
+        this.relayCredentials?.activateDevice({
+          intentId: intent.id,
+          userId: input.actorUserId,
+          deviceId: device.id,
+          gatewayId: intent.gatewayId,
+          routes: intent.routes,
+          now,
+        });
         this.repository.appendAudit({
           id: this.ids.next("audit"),
           actorUserId: input.actorUserId,
@@ -666,6 +689,7 @@ export class MobileIdentityService {
         );
       }
       this.repository.markPairingIntentBurned(intent.id, now);
+      this.relayCredentials?.revokeIntent(intent.id);
       this.repository.appendAudit({
         id: this.ids.next("audit"),
         actorUserId: input.actorUserId,
@@ -686,16 +710,7 @@ export class MobileIdentityService {
   }
 
   listDevices(userId: string): MobileIdentityResult<ApprovedMobileDeviceView[]> {
-    if (!this.featureEnabled()) {
-      return failure("feature_disabled", "mobile identity is disabled", 404);
-    }
-    if (!validObjectId(userId)) {
-      return failure("invalid_pairing_request", "owner id is invalid", 400);
-    }
-    return identityOk(
-      this.repository.listDevicesForUser(userId)
-        .map((device) => deviceView(device, this.repository.listActiveGrants(device.id, userId))),
-    );
+    return listApprovedDevices(this.repository, this.featureEnabled, userId);
   }
 
   revokeDevice(input: {
@@ -733,6 +748,8 @@ export class MobileIdentityService {
         );
       }
       this.repository.revokeAllGrants(device.id, input.actorUserId, now);
+      this.relayCredentials?.revokeDevice(device.id, input.actorUserId);
+      this.onDeviceRevoked?.(device.id);
       const revoked: MobileDeviceRecord = { ...device, status: "revoked", revokedAt: now };
       this.repository.appendAudit({
         id: this.ids.next("audit"),
@@ -752,41 +769,21 @@ export class MobileIdentityService {
   authorizeGrant(
     input: AuthorizeMobileGrantInput,
   ): MobileIdentityResult<AuthorizedMobileGrantView> {
-    if (!this.featureEnabled()) {
-      return failure("feature_disabled", "mobile identity is disabled", 404);
-    }
-    const resource = normalizeMobileResource(input.resource);
-    if (!validObjectId(input.userId) || !isMobileCapability(input.capability) || !resource) {
-      return failure("authorization_denied", "mobile authorization was denied", 403);
-    }
-    const device = this.repository.findDeviceById(input.deviceId);
-    if (!device || device.userId !== input.userId || device.status !== "active") {
-      return failure("authorization_denied", "mobile authorization was denied", 403);
-    }
-    const now = this.clock.now();
-    const grant = this.repository.listActiveGrants(device.id, input.userId).find((candidate) =>
-      grantAllowsAt(candidate, input.capability as MobileCapability, resource, now));
-    if (!grant) {
-      return failure("authorization_denied", "mobile authorization was denied", 403);
-    }
-    return identityOk({
-      deviceId: device.id,
-      grantId: grant.id,
-      capability: input.capability as MobileCapability,
-      resource,
-      constraints: grant.constraints,
-      grantRevision: grant.grantRevision,
-    });
+    return authorizeRepositoryGrant(
+      this.repository,
+      this.clock,
+      this.featureEnabled,
+      input,
+    );
   }
 
   listAudit(userId: string, limit = 100): MobileIdentityResult<ReturnType<MobileIdentityRepository["listAudit"]>> {
-    if (!this.featureEnabled()) {
-      return failure("feature_disabled", "mobile identity is disabled", 404);
-    }
-    if (!validObjectId(userId)) {
-      return failure("invalid_pairing_request", "owner id is invalid", 400);
-    }
-    return identityOk(this.repository.listAudit(userId, limit));
+    return listRepositoryAudit(this.repository, this.featureEnabled, userId, limit);
+  }
+
+  authContextForDevice(userId: string, deviceId: string): MobileAuthContext | null {
+    if (!this.featureEnabled()) return null;
+    return resolveMobileDeviceAuth(this.repository, userId, deviceId);
   }
 
   private resourceIsOwned(

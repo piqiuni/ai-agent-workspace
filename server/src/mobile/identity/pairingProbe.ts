@@ -15,6 +15,7 @@ import {
 import {
   identityOk,
   type MobileIdentityResult,
+  type MobilePairingBootstrap,
 } from "./types.js";
 import {
   hashMobilePairingCode,
@@ -29,6 +30,10 @@ export interface MobilePairingProbeDependencies {
   readonly repository: MobileIdentityRepository;
   readonly clock: MobileIdentityClock;
   readonly featureEnabled: () => boolean;
+}
+
+export function mobilePairingBootstrapDigest(bootstrap: MobilePairingBootstrap): string {
+  return crypto.createHash("sha256").update(canonicalJson(bootstrap), "utf8").digest("hex");
 }
 
 export function probeMobilePairingRequest(
@@ -83,10 +88,7 @@ export function probeMobilePairingRequest(
     status === "revoked"
       ? device?.revokedAt ?? request.decidedAt
       : request.decidedAt;
-  const bootstrapDigest = crypto
-    .createHash("sha256")
-    .update(canonicalJson(bootstrap), "utf8")
-    .digest("hex");
+  const bootstrapDigest = mobilePairingBootstrapDigest(bootstrap);
   if (status !== "approved") {
     return identityOk({
       requestId: request.id,

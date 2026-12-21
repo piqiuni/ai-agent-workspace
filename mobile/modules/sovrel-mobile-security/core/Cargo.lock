@@ -916,6 +916,7 @@ name = "sovrel-mobile-e2ee"
 version = "0.1.0-preview.1"
 dependencies = [
  "getrandom 0.3.4",
+ "serde_json",
  "snow",
  "x25519-dalek",
  "zeroize",

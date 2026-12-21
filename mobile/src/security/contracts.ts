@@ -173,6 +173,16 @@ export interface PairingProbeResult {
   readonly decidedAt?: number;
 }
 
+export type RelayCredentialState = 'missing' | 'pending' | 'valid' | 'recovery' | 'expired';
+
+export interface RelayCredentialStatus {
+  readonly state: RelayCredentialState;
+  readonly epoch: number;
+  readonly expiresAt: number;
+  readonly recoveryEpoch: number;
+  readonly recoveryExpiresAt: number;
+}
+
 export type NativeSecurityErrorCode =
   | 'native_security_unavailable'
   | 'biometric_required'
@@ -219,6 +229,16 @@ export interface NativeSecurityAdapter {
   markPairingSubmitted(requestId: string): Promise<void>;
   applyPairingDecision(input: {
     readonly requestId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void>;
+  getRelayCredentialStatus(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
+  }): Promise<RelayCredentialStatus>;
+  applyRelayCredentialRefresh(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
     readonly decision: Readonly<Record<string, unknown>>;
     readonly signature: string;
   }): Promise<void>;

@@ -9,3 +9,5 @@ export * from "./subscriptionManager.js";
 export * from "./connection.js";
 export * from "./sessionAdapter.js";
 export * from "./pairingAdapter.js";
+export * from "./relayCredentialAdapter.js";
+export * from "./sqliteOperationLedger.js";

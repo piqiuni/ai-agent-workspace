@@ -11,6 +11,8 @@ export interface SovrelMobileSecurityModule extends NativeModule<{}> {
   probePairing(input: Record<string, unknown>): Promise<Record<string, unknown>>;
   markPairingSubmitted(requestId: string): Promise<void>;
   applyPairingDecision(input: Record<string, unknown>): Promise<void>;
+  getRelayCredentialStatus(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  applyRelayCredentialRefresh(input: Record<string, unknown>): Promise<void>;
   relayOpen(input: Record<string, unknown>): Promise<Record<string, unknown>>;
   relaySend(handleId: string, frame: NativeBytePayload): Promise<void>;
   relayPoll(handleId: string, timeoutMs: number): Promise<Record<string, unknown>>;

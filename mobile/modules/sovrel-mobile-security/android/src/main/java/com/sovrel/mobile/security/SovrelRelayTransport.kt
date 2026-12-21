@@ -14,6 +14,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 internal class SovrelRelayException(
   code: String,
@@ -36,7 +37,7 @@ internal data class NativeRelayPoll(
 internal class SovrelRelayTransport {
   private data class Connection(
     val socket: WebSocket,
-    val events: LinkedBlockingQueue<Event>,
+    val queue: EventQueue,
     val maxFrameBytes: Long,
     val maxQueuedBytes: Long,
   )
@@ -47,9 +48,57 @@ internal class SovrelRelayTransport {
     data class Failed(val code: String) : Event()
   }
 
+  private class EventQueue {
+    val events = LinkedBlockingQueue<Event>()
+    private val maxBytes = AtomicLong(RELAY_MAX_CONTROL_BYTES)
+    private val queuedBytes = AtomicLong(0)
+
+    fun setLimit(limit: Long): Boolean {
+      maxBytes.set(limit)
+      return queuedBytes.get() <= limit
+    }
+
+    fun offerBinary(bytes: ByteArray): Boolean {
+      while (true) {
+        val current = queuedBytes.get()
+        val next = current + bytes.size
+        if (next > maxBytes.get()) return false
+        if (queuedBytes.compareAndSet(current, next)) {
+          if (events.offer(Event.Binary(bytes))) return true
+          queuedBytes.addAndGet(-bytes.size.toLong())
+          return false
+        }
+      }
+    }
+
+    fun offerControl(event: Event) {
+      if (!events.offer(event)) {
+        events.clear()
+        queuedBytes.set(0)
+        events.offer(event)
+      }
+    }
+
+    fun failSlowConsumer() {
+      events.clear()
+      queuedBytes.set(0)
+      events.offer(Event.Closed(4008, "slow_consumer"))
+    }
+
+    fun poll(timeoutMs: Long, unit: TimeUnit): Event? {
+      val event = events.poll(timeoutMs, unit)
+      if (event is Event.Binary) {
+        queuedBytes.addAndGet(-event.bytes.size.toLong())
+      }
+      return event
+    }
+  }
+
   private val client = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
     .build()
   private val connections = ConcurrentHashMap<String, Connection>()
 
@@ -60,7 +109,7 @@ internal class SovrelRelayTransport {
     timeoutMs: Long,
   ): NativeRelayAccepted {
     val url = relayUrl(origin)
-    val events = LinkedBlockingQueue<Event>(64)
+    val queue = EventQueue()
     val joinFrame = buildJoinFrame(routeId, credential)
     credential.fill(0)
     val request = try {
@@ -69,42 +118,53 @@ internal class SovrelRelayTransport {
       joinFrame.fill(0)
       throw SovrelRelayException("protocol_error")
     }
+    val expectedUrl = request.url
     val socket = client.newWebSocket(
       request,
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+          if (response.request.url != expectedUrl) {
+            joinFrame.fill(0)
+            queue.offerControl(Event.Failed("protocol_error"))
+            webSocket.cancel()
+            return
+          }
           val encoded = joinFrame.toByteString()
           joinFrame.fill(0)
           if (!webSocket.send(encoded)) {
-            events.offer(Event.Failed("transport_offline"))
+            queue.offerControl(Event.Failed("transport_offline"))
           }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-          if (!events.offer(Event.Binary(bytes.toByteArray()))) {
-            events.clear()
-            events.offer(Event.Closed(4008, "slow_consumer"))
+          if (bytes.size == 0) {
+            queue.offerControl(Event.Closed(1002, "invalid_frame"))
+            webSocket.close(1002, "invalid_frame")
+            return
+          }
+          if (!queue.offerBinary(bytes.toByteArray())) {
+            queue.failSlowConsumer()
             webSocket.close(4008, "slow_consumer")
           }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-          events.offer(Event.Closed(code, reason.take(120)))
+          queue.offerControl(Event.Closed(code, reason.take(120)))
           webSocket.close(1000, null)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-          events.offer(Event.Closed(code, reason.take(120)))
+          queue.offerControl(Event.Closed(code, reason.take(120)))
         }
 
         override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
           val code = if (response?.code == 403) "join_rejected" else "transport_offline"
-          events.offer(Event.Failed(code))
+          queue.offerControl(Event.Failed(code))
         }
       },
     )
     val first = try {
-      events.poll(timeoutMs.coerceIn(1, 60_000), TimeUnit.MILLISECONDS)
+      queue.poll(timeoutMs.coerceIn(1, 60_000), TimeUnit.MILLISECONDS)
     } catch (_: InterruptedException) {
       Thread.currentThread().interrupt()
       null
@@ -124,10 +184,15 @@ internal class SovrelRelayTransport {
       socket.cancel()
       throw error
     }
+    if (!queue.setLimit(accepted.maxQueuedBytes)) {
+      queue.failSlowConsumer()
+      socket.close(4008, "slow_consumer")
+      throw SovrelRelayException("slow_consumer")
+    }
     val handleId = "relay:v1:${UUID.randomUUID().toString().replace("-", "")}"
     connections[handleId] = Connection(
       socket = socket,
-      events = events,
+      queue = queue,
       maxFrameBytes = accepted.maxFrameBytes,
       maxQueuedBytes = accepted.maxQueuedBytes,
     )
@@ -148,7 +213,7 @@ internal class SovrelRelayTransport {
     val connection = connections[handleId]
       ?: return NativeRelayPoll("closed", code = 1006, reason = "transport_offline")
     val event = try {
-      connection.events.poll(timeoutMs.coerceIn(1, 5_000).toLong(), TimeUnit.MILLISECONDS)
+      connection.queue.poll(timeoutMs.coerceIn(1, 5_000).toLong(), TimeUnit.MILLISECONDS)
     } catch (_: InterruptedException) {
       Thread.currentThread().interrupt()
       null
@@ -273,4 +338,8 @@ internal class SovrelRelayTransport {
     this in '0'.code.toByte()..'9'.code.toByte() ||
       this in 'A'.code.toByte()..'Z'.code.toByte() ||
       this in 'a'.code.toByte()..'z'.code.toByte()
+
+  companion object {
+    private const val RELAY_MAX_CONTROL_BYTES = 4096L
+  }
 }

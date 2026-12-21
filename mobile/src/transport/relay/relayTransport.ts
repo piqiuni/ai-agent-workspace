@@ -33,6 +33,7 @@ export interface RelayDialInput {
   readonly routeId: string;
   readonly deviceId?: string;
   readonly joinTimeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 export interface RelayDialer {

@@ -358,10 +358,12 @@ export function createMobileProtocolClientFactory(
       let closed = false;
       let handshakeStarted = false;
       let ready = false;
+      let supportedMethods = new Set<string>();
 
       const fail = (error: Error): void => {
         closed = true;
         ready = false;
+        supportedMethods = new Set<string>();
         welcome?.reject(error);
         welcome = null;
         for (const entry of pending.values()) entry.reject(error);
@@ -466,6 +468,11 @@ export function createMobileProtocolClientFactory(
             if (pageToken === undefined) break;
             if (page === MAX_PROTOCOL_PAGES - 1) incompatible();
           }
+          supportedMethods = new Set(
+            capabilities
+              .filter((capability) => capability.support === 'supported')
+              .flatMap((capability) => capability.methods),
+          );
           ready = true;
           return Object.freeze({
             protocolVersion: PROTOCOL_VERSION,
@@ -485,12 +492,16 @@ export function createMobileProtocolClientFactory(
           ) {
             throw new ProtocolAdapterError('protocol_failed');
           }
+          if (!supportedMethods.has(method)) {
+            throw new ProtocolAdapterError('protocol_incompatible');
+          }
           return sendRequest(method, { ...params }, requestOptions?.operationId);
         },
         async close() {
           if (closed) return;
           closed = true;
           ready = false;
+          supportedMethods = new Set<string>();
           stopFrame();
           stopClose();
           const stopped = new ProtocolAdapterError('protocol_connection_lost');

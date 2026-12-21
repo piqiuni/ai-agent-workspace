@@ -28,9 +28,20 @@ export interface MobilePairingProtocolAdapter {
   ): Promise<JsonValue>;
 }
 
+export interface MobilePairingRelayCredentialReader {
+  describeDevice(deviceId: string, gatewayId: string): readonly {
+    readonly routeId: string;
+    readonly epoch: number;
+    readonly expiresAt: number;
+    readonly recoveryEpoch: number;
+    readonly recoveryExpiresAt: number;
+  }[];
+}
+
 export interface DatabaseMobilePairingAdapterOptions {
   readonly service: MobileIdentityService;
   readonly signer: MobilePairingDecisionSigner;
+  readonly relayCredentials?: MobilePairingRelayCredentialReader;
   readonly decisionValidityMs?: number;
   readonly now?: () => number;
 }
@@ -70,12 +81,14 @@ function compactDecisionId(requestId: string): string {
 export class DatabaseMobilePairingAdapter implements MobilePairingProtocolAdapter {
   readonly #service: MobileIdentityService;
   readonly #signer: MobilePairingDecisionSigner;
+  readonly #relayCredentials: MobilePairingRelayCredentialReader | null;
   readonly #validityMs: number;
   readonly #now: () => number;
 
   constructor(options: DatabaseMobilePairingAdapterOptions) {
     this.#service = options.service;
     this.#signer = options.signer;
+    this.#relayCredentials = options.relayCredentials ?? null;
     this.#validityMs = options.decisionValidityMs ?? 15 * 60_000;
     this.#now = options.now ?? Date.now;
   }
@@ -139,6 +152,10 @@ export class DatabaseMobilePairingAdapter implements MobilePairingProtocolAdapte
         ? bootstrap.expiresAt
         : 0;
     const expiresAt = Math.max(issuedAt + this.#validityMs, bootstrapExpiresAt);
+    const relayCredentials =
+      view.status === "approved"
+        ? this.#relayCredentials?.describeDevice(view.deviceId, gatewayId) ?? []
+        : [];
     const approved =
       view.status === "approved"
         ? {
@@ -146,7 +163,11 @@ export class DatabaseMobilePairingAdapter implements MobilePairingProtocolAdapte
             capabilitySetDigest: view.capabilitySetDigest!,
             approvedGrants: view.approvedGrants!,
             approvedRoutes: view.approvedRoutes!,
-            credentialExpiresAt: expiresAt,
+            credentialExpiresAt:
+              relayCredentials.length > 0
+                ? Math.min(...relayCredentials.map((entry) => entry.expiresAt))
+                : expiresAt,
+            ...(relayCredentials.length > 0 ? { relayCredentials } : {}),
           }
         : {};
     const decision = JSON.parse(JSON.stringify({
@@ -239,4 +260,3 @@ export function createEd25519PairingSigner(
     },
   };
 }
-

@@ -14,7 +14,7 @@ struct NativeRelayPoll {
   let reason: String
 }
 
-final class SovrelRelayTransport {
+final class SovrelRelayTransport: NSObject, URLSessionWebSocketDelegate {
   private enum Event {
     case binary(Data)
     case closed(code: Int, reason: String)
@@ -26,6 +26,7 @@ final class SovrelRelayTransport {
     let maxQueuedBytes: Int
     let condition = NSCondition()
     var events: [Event] = []
+    var queuedBytes = 0
     var closed = false
 
     init(socket: URLSessionWebSocketTask, maxFrameBytes: Int, maxQueuedBytes: Int) {
@@ -38,12 +39,24 @@ final class SovrelRelayTransport {
       condition.lock()
       defer { condition.unlock() }
       if closed { return false }
-      if events.count >= 64 {
-        events.removeAll(keepingCapacity: true)
-        events.append(.closed(code: 4008, reason: "slow_consumer"))
-        closed = true
-        condition.broadcast()
-        return false
+      if case .binary(let data) = event {
+        if data.isEmpty {
+          events.removeAll(keepingCapacity: true)
+          queuedBytes = 0
+          events.append(.closed(code: 1002, reason: "invalid_frame"))
+          closed = true
+          condition.broadcast()
+          return false
+        }
+        if queuedBytes + data.count > maxQueuedBytes {
+          events.removeAll(keepingCapacity: true)
+          queuedBytes = 0
+          events.append(.closed(code: 4008, reason: "slow_consumer"))
+          closed = true
+          condition.broadcast()
+          return false
+        }
+        queuedBytes += data.count
       }
       events.append(event)
       condition.broadcast()
@@ -71,6 +84,7 @@ final class SovrelRelayTransport {
       }
       switch events.removeFirst() {
       case .binary(let data):
+        queuedBytes -= data.count
         return NativeRelayPoll(kind: "frame", bytes: data, code: 0, reason: "")
       case .closed(let code, let reason):
         return NativeRelayPoll(kind: "closed", bytes: nil, code: code, reason: reason)
@@ -78,15 +92,62 @@ final class SovrelRelayTransport {
     }
   }
 
-  private let session: URLSession
+  private final class OpenGate {
+    let condition = NSCondition()
+    var opened = false
+    var failure: String?
+
+    func resolveOpened() {
+      condition.lock()
+      opened = true
+      condition.broadcast()
+      condition.unlock()
+    }
+
+    func resolveFailure(_ code: String) {
+      condition.lock()
+      if !opened && failure == nil { failure = code }
+      condition.broadcast()
+      condition.unlock()
+    }
+
+    func wait(timeoutMs: Int) -> String? {
+      let deadline = Date().addingTimeInterval(Double(max(1, timeoutMs)) / 1000.0)
+      condition.lock()
+      defer { condition.unlock() }
+      while !opened && failure == nil {
+        if !condition.wait(until: deadline) { return "join_timeout" }
+      }
+      return failure
+    }
+  }
+
+  private final class OpenState {
+    let expectedHost: String
+    let expectedPort: Int
+    let expectedPath: String
+    let gate = OpenGate()
+
+    init(expectedHost: String, expectedPort: Int, expectedPath: String) {
+      self.expectedHost = expectedHost
+      self.expectedPort = expectedPort
+      self.expectedPath = expectedPath
+    }
+  }
+
+  private var session: URLSession!
   private let lock = NSLock()
   private var connections: [String: Connection] = [:]
+  private var openStates: [Int: OpenState] = [:]
 
   init() {
     let configuration = URLSessionConfiguration.default
     configuration.waitsForConnectivity = false
     configuration.timeoutIntervalForRequest = 15
-    self.session = URLSession(configuration: configuration)
+    configuration.httpShouldSetCookies = false
+    configuration.httpCookieStorage = nil
+    super.init()
+    self.session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
   }
 
   func open(
@@ -114,7 +175,24 @@ final class SovrelRelayTransport {
     }
     var joinFrame = try buildJoinFrame(routeId: routeId, credential: credential)
     let socket = session.webSocketTask(with: url)
+    let state = OpenState(
+      expectedHost: (components.host ?? "").lowercased(),
+      expectedPort: components.port ?? 443,
+      expectedPath: "/relay/v1"
+    )
+    lock.lock()
+    openStates[socket.taskIdentifier] = state
+    lock.unlock()
     socket.resume()
+    let openFailure = state.gate.wait(timeoutMs: timeoutMs)
+    lock.lock()
+    openStates.removeValue(forKey: socket.taskIdentifier)
+    lock.unlock()
+    if let openFailure {
+      for index in joinFrame.indices { joinFrame[index] = 0 }
+      socket.cancel()
+      throw sovrelError(openFailure)
+    }
     do {
       try await socket.send(.data(joinFrame))
       for index in joinFrame.indices { joinFrame[index] = 0 }
@@ -181,8 +259,73 @@ final class SovrelRelayTransport {
     lock.lock()
     let connection = connections.removeValue(forKey: handleId)
     lock.unlock()
-    connection?.socket.cancel(with: URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure, reason: Data(reason.prefix(120).utf8))
+    let closeCode: URLSessionWebSocketTask.CloseCode = switch code {
+    case 1002: .protocolError
+    case 1008: .policyViolation
+    case 1009: .messageTooBig
+    case 1011: .internalServerError
+    default: .normalClosure
+    }
+    connection?.socket.cancel(with: closeCode, reason: Data(reason.prefix(120).utf8))
     connection?.markClosed()
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+    lock.lock()
+    let state = openStates[task.taskIdentifier]
+    lock.unlock()
+    state?.gate.resolveFailure("protocol_error")
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    webSocketTask: URLSessionWebSocketTask,
+    didOpenWithProtocol protocol: String?
+  ) {
+    lock.lock()
+    let state = openStates[webSocketTask.taskIdentifier]
+    lock.unlock()
+    guard let state else { return }
+    guard let current = webSocketTask.currentRequest?.url ?? webSocketTask.originalRequest?.url,
+      sameEndpoint(current, state: state) else {
+      state.gate.resolveFailure("protocol_error")
+      webSocketTask.cancel(with: .protocolError, reason: Data("endpoint_mismatch".utf8))
+      return
+    }
+    state.gate.resolveOpened()
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    didCompleteWithError error: Error?
+  ) {
+    guard error != nil else { return }
+    lock.lock()
+    let state = openStates[task.taskIdentifier]
+    lock.unlock()
+    state?.gate.resolveFailure("transport_offline")
+  }
+
+  private func sameEndpoint(_ url: URL, state: OpenState) -> Bool {
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      ["wss", "https"].contains(components.scheme),
+      components.user == nil,
+      components.password == nil,
+      components.query == nil,
+      components.fragment == nil,
+      components.path == state.expectedPath,
+      (components.host ?? "").lowercased() == state.expectedHost,
+      (components.port ?? 443) == state.expectedPort
+    else { return false }
+    return true
   }
 
   private func connection(_ handleId: String) throws -> Connection {

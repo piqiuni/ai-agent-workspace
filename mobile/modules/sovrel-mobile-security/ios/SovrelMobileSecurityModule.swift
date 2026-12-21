@@ -64,6 +64,14 @@ public final class SovrelMobileSecurityModule: Module {
       try self.applyPairingDecision(input)
     }
 
+    AsyncFunction("getRelayCredentialStatus") { (input: [String: Any]) -> [String: Any] in
+      try self.relayCredentialStatus(input)
+    }
+
+    AsyncFunction("applyRelayCredentialRefresh") { (input: [String: Any]) -> Void in
+      try self.applyRelayCredentialRefresh(input)
+    }
+
     AsyncFunction("revokeDevice") { (input: [String: Any]) -> Void in
       try self.revokeDevice(input)
     }
@@ -477,41 +485,23 @@ public final class SovrelMobileSecurityModule: Module {
       return
     }
     if status == "approved" {
-      try removeRelayCredentials(store: store, record: record)
+      let credentialStore = SovrelRelayCredentialStore(store: store)
+      try credentialStore.removeCredentials(record: record)
       guard
         let approvedRoutes = decision["approvedRoutes"] as? [[String: Any]],
         let approvedGrants = decision["approvedGrants"] as? [Any],
         let grantRevision = decision["grantRevision"] as? NSNumber,
         let capabilityDigest = decision["capabilitySetDigest"] as? String,
         let credentialExpiry = decision["credentialExpiresAt"] as? NSNumber,
-        let pairingCode = record["pairingCode"] as? String,
         let issuedAt = decision["issuedAt"] as? NSNumber
       else {
         throw sovrelError("pairing_decision_invalid")
       }
-      for route in approvedRoutes where route["kind"] as? String == "relay" {
-        guard let routeId = route["routeId"] as? String else {
-          throw sovrelError("pairing_decision_invalid")
-        }
-        guard let derived = try? core([
-          "op": "derive_relay_credential",
-          "pairingCode": pairingCode,
-          "gatewayId": gatewayId,
-          "routeId": routeId,
-          "expiresAt": credentialExpiry,
-        ]), let credential = derived["bytes"] as? String else {
-          throw sovrelError("relay_credential_unavailable")
-        }
-        try store.write(
-          credentialPrefix + routeId + "." + deviceId,
-          value: [
-            "routeId": routeId,
-            "deviceId": deviceId,
-            "credential": credential,
-            "expiresAt": credentialExpiry,
-          ]
-        )
-      }
+      try credentialStore.storeApprovedCredentials(
+        enrollment: record,
+        decision: decision,
+        approvedRoutes: approvedRoutes
+      )
       record["approvedGrants"] = approvedGrants
       record["approvedRoutes"] = approvedRoutes
       record["grantRevision"] = grantRevision
@@ -519,7 +509,7 @@ public final class SovrelMobileSecurityModule: Module {
       record["decidedAt"] = issuedAt
       record["credentialExpiresAt"] = credentialExpiry
     } else {
-      try removeRelayCredentials(store: store, record: record)
+      try SovrelRelayCredentialStore(store: store).removeCredentials(record: record)
     }
     record["status"] = status
     record["transportState"] = status
@@ -540,23 +530,6 @@ public final class SovrelMobileSecurityModule: Module {
     }
   }
 
-  private func removeRelayCredentials(
-    store: SovrelKeychainStore,
-    record: [String: Any]
-  ) throws {
-    guard
-      let routes = record["requestedRoutes"] as? [[String: Any]],
-      let deviceId = record["deviceId"] as? String
-    else {
-      return
-    }
-    for route in routes where route["kind"] as? String == "relay" {
-      if let routeId = route["routeId"] as? String {
-        try store.remove(credentialPrefix + routeId + "." + deviceId)
-      }
-    }
-  }
-
   private func relayOpen(_ input: [String: Any]) async throws -> NativeRelayAccepted {
     guard
       let origin = input["origin"] as? String,
@@ -566,10 +539,11 @@ public final class SovrelMobileSecurityModule: Module {
       throw sovrelError("protocol_error")
     }
     let timeoutMs = (input["joinTimeoutMs"] as? NSNumber)?.intValue ?? 8_000
-    var credential = try resolveRelayCredential(
+    var credential = try SovrelRelayCredentialStore(store: try secureStore()).resolveCredential(
       origin: origin,
       routeId: routeId,
-      deviceId: deviceId
+      deviceId: deviceId,
+      now: Int64(Date().timeIntervalSince1970 * 1000)
     )
     defer { for index in credential.indices { credential[index] = 0 } }
     return try await relayTransport.open(
@@ -580,76 +554,36 @@ public final class SovrelMobileSecurityModule: Module {
     )
   }
 
-  private func resolveRelayCredential(origin: String, routeId: String, deviceId: String) throws -> [UInt8] {
-    let store = try secureStore()
+  private func relayCredentialStatus(_ input: [String: Any]) throws -> [String: Any] {
     guard
-      let identity = try store.read(identityKey),
-      identity["deviceId"] as? String == deviceId
+      let routeId = input["routeId"] as? String,
+      let deviceId = input["deviceId"] as? String
     else {
-      throw sovrelError("device_identity_mismatch")
+      throw sovrelError("protocol_error")
     }
-    let now = Int(Date().timeIntervalSince1970 * 1000)
-    guard
-      let enrollment = try store.read(enrollmentCurrentKey),
-      let enrollmentStatus = enrollment["status"] as? String,
-      let routes = (enrollmentStatus == "approved" ? enrollment["approvedRoutes"] : enrollment["requestedRoutes"])
-        as? [[String: Any]],
-      enrollment["deviceId"] as? String == deviceId,
-      let gatewayExpiresAt = enrollment["gatewayExpiresAt"] as? NSNumber,
-      ((enrollmentStatus == "approved"
-        ? enrollment["credentialExpiresAt"] as? NSNumber
-        : gatewayExpiresAt)?.intValue ?? 0) > now,
-      routes.contains(where: {
-        $0["kind"] as? String == "relay" &&
-          ($0["origin"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ==
-            origin.trimmingCharacters(in: CharacterSet(charactersIn: "/")) &&
-          $0["routeId"] as? String == routeId
-      })
-    else {
-      throw sovrelError("relay_credential_unavailable")
-    }
-    let credentialKey = credentialPrefix + routeId + "." + deviceId
-    if let stored = try store.read(credentialKey) {
-      let expiresAt = (stored["expiresAt"] as? NSNumber)?.intValue ?? 0
-      if expiresAt > now, let encoded = stored["credential"] as? String,
-        let bytes = decodeBase64(encoded), (16...2048).contains(bytes.count)
-      {
-        return bytes
-      }
-      try store.remove(credentialKey)
-    }
-    guard
-      enrollmentStatus == "pending_owner_confirmation",
-      let pairingCode = enrollment["pairingCode"] as? String,
-      !pairingCode.isEmpty,
-      let gatewayId = enrollment["gatewayId"] as? String
-    else {
-      throw sovrelError("relay_credential_unavailable")
-    }
-    guard
-      let derived = try? core([
-        "op": "derive_relay_credential",
-        "pairingCode": pairingCode,
-        "gatewayId": gatewayId,
-        "routeId": routeId,
-        "expiresAt": gatewayExpiresAt,
-      ]),
-      let encoded = derived["bytes"] as? String,
-      let bytes = decodeBase64(encoded),
-      (16...2048).contains(bytes.count)
-    else {
-      throw sovrelError("relay_credential_unavailable")
-    }
-    try store.write(
-      credentialKey,
-      value: [
-        "routeId": routeId,
-        "deviceId": deviceId,
-        "credential": encoded,
-        "expiresAt": gatewayExpiresAt,
-      ]
+    return try SovrelRelayCredentialStore(store: try secureStore()).status(
+      routeId: routeId,
+      deviceId: deviceId,
+      now: Int64(Date().timeIntervalSince1970 * 1000)
     )
-    return bytes
+  }
+
+  private func applyRelayCredentialRefresh(_ input: [String: Any]) throws {
+    guard
+      let routeId = input["routeId"] as? String,
+      let deviceId = input["deviceId"] as? String,
+      let descriptor = input["decision"] as? [String: Any],
+      let signature = input["signature"] as? String
+    else {
+      throw sovrelError("enrollment_rejected")
+    }
+    try SovrelRelayCredentialStore(store: try secureStore()).applyRefresh(
+      routeId: routeId,
+      descriptor: descriptor,
+      signature: signature,
+      deviceId: deviceId,
+      now: Int64(Date().timeIntervalSince1970 * 1000)
+    )
   }
 
   private func revokeDevice(_ input: [String: Any]) throws {
@@ -795,6 +729,5 @@ public final class SovrelMobileSecurityModule: Module {
   private let identityKey = "identity.v1"
   private let enrollmentPrefix = "enrollment.v1."
   private let enrollmentCurrentKey = "enrollment.v1.current"
-  private let credentialPrefix = "credential.v1."
   private let pendingRevokeKey = "revocation.v1.pending"
 }

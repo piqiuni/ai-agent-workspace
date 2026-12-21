@@ -15,7 +15,12 @@ const MOBILE_GRANT_SET_DIGEST_DOMAIN: &[u8] = b"ai-agent-workspace/mobile-grants
 const MOBILE_PAIRING_TRANSCRIPT_DOMAIN: &[u8] = b"ai-agent-workspace/mobile-pairing/v1\0";
 const MOBILE_PAIRING_TRANSCRIPT_KIND: &str = "mobile-device-pairing-redeem";
 const PAIRING_DECISION_DOMAIN: &[u8] = b"ai-agent-workspace/mobile-pairing-decision/v1\0";
+const RELAY_REFRESH_DOMAIN: &[u8] = b"ai-agent-workspace/mobile-relay-credential-refresh/v1\0";
 const RELAY_JOIN_SALT: &[u8] = b"sovrel-relay-join-v1\0";
+const RELAY_MOBILE_EPOCH_SALT: &[u8] = b"sovrel-relay-epoch-v1\0";
+const RELAY_RECOVERY_SALT: &[u8] = b"sovrel-relay-recovery-v1\0";
+pub(crate) const RELAY_CREDENTIAL_TTL_MS: u64 = 15 * 60_000;
+pub(crate) const RELAY_RECOVERY_TTL_MS: u64 = 30 * 24 * 60 * 60_000;
 
 pub(crate) struct DerivedIdentity {
     pub signing_seed: Zeroizing<[u8; 32]>,
@@ -275,6 +280,38 @@ pub(crate) fn derive_relay_join_credential(
     Ok(output)
 }
 
+pub(crate) fn derive_relay_epoch_credential(
+    seed: &[u8; 32],
+    gateway_id: &str,
+    route_id: &str,
+    epoch: u64,
+    kind: &str,
+) -> Result<[u8; 32], &'static str> {
+    if !valid_gateway_id(gateway_id) || !valid_route_id(route_id) {
+        return Err("invalid_relay_binding");
+    }
+    match (kind, epoch) {
+        ("mobile", 0) => return Ok(*seed),
+        ("mobile", _) => {}
+        ("recovery", 1..) => {}
+        _ => return Err("invalid_relay_credential_epoch"),
+    }
+    let (salt, domain) = if kind == "mobile" {
+        (
+            RELAY_MOBILE_EPOCH_SALT,
+            "sovrel-relay-mobile-credential-v1\0",
+        )
+    } else {
+        (RELAY_RECOVERY_SALT, "sovrel-relay-mobile-recovery-v1\0")
+    };
+    let hkdf = Hkdf::<Sha256>::new(Some(salt), seed);
+    let info = format!("{domain}{gateway_id}\0{route_id}\0{epoch}");
+    let mut output = [0_u8; 32];
+    hkdf.expand(info.as_bytes(), &mut output)
+        .map_err(|_| "credential_derivation_failed")?;
+    Ok(output)
+}
+
 pub(crate) fn verify_pairing_decision(
     gateway_ed25519_public_key: &str,
     decision: &Value,
@@ -296,6 +333,29 @@ pub(crate) fn verify_pairing_decision(
     verifying
         .verify(&transcript, &signature)
         .map_err(|_| "pairing_decision_signature_invalid")
+}
+
+pub(crate) fn verify_relay_credential_refresh(
+    gateway_ed25519_public_key: &str,
+    decision: &Value,
+    signature: &str,
+) -> Result<(), &'static str> {
+    let public_key = decode_32(gateway_ed25519_public_key)?;
+    let signature_bytes = URL_SAFE_NO_PAD
+        .decode(signature)
+        .map_err(|_| "relay_refresh_signature_invalid")?;
+    let signature_array: [u8; 64] = signature_bytes
+        .try_into()
+        .map_err(|_| "relay_refresh_signature_invalid")?;
+    let verifying =
+        VerifyingKey::from_bytes(&public_key).map_err(|_| "relay_refresh_signature_invalid")?;
+    let signature = Signature::from_bytes(&signature_array);
+    let mut transcript = Vec::with_capacity(RELAY_REFRESH_DOMAIN.len() + 512);
+    transcript.extend_from_slice(RELAY_REFRESH_DOMAIN);
+    transcript.extend_from_slice(canonical_json(decision).as_bytes());
+    verifying
+        .verify(&transcript, &signature)
+        .map_err(|_| "relay_refresh_signature_invalid")
 }
 
 fn decode_32(value: &str) -> Result<[u8; 32], &'static str> {

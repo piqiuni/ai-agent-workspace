@@ -32,6 +32,31 @@ export interface MobileIdentityServiceOptions {
   ids?: MobileIdentityIdFactory;
   resourceAuthorizer?: MobileResourceAuthorizer;
   featureEnabled?: () => boolean;
+  relayCredentials?: MobileRelayCredentialProvisioner;
+  onDeviceRevoked?: (deviceId: string) => void;
+}
+
+export interface MobileRelayCredentialProvisioner {
+  provisionIntent(input: {
+    readonly intentId: string;
+    readonly userId: string;
+    readonly gatewayId: string;
+    readonly routes: readonly MobileRoute[];
+    readonly pairingCode: string;
+    readonly expiresAt: number;
+    readonly bootstrapDigest: string;
+    readonly now: number;
+  }): void;
+  activateDevice(input: {
+    readonly intentId: string;
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly gatewayId: string;
+    readonly routes: readonly MobileRoute[];
+    readonly now: number;
+  }): void;
+  revokeIntent(intentId: string): void;
+  revokeDevice(deviceId: string, userId: string): void;
 }
 
 export interface CreatePairingIntentInput {

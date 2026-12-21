@@ -10,6 +10,7 @@ import type {
   PairingEnrollmentReceipt,
   PairingProbeResult,
   PairingRequestStatus,
+  RelayCredentialStatus,
 } from './contracts';
 
 export const SOVREL_NATIVE_MODULE_NAME = 'SovrelMobileSecurity';
@@ -88,6 +89,16 @@ export interface SovrelMobileRuntimeNativeBridge {
     readonly signature: string;
   }): Promise<void>;
   markPairingSubmitted(requestId: string): Promise<void>;
+  getRelayCredentialStatus(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
+  }): Promise<RelayCredentialStatus>;
+  applyRelayCredentialRefresh(input: {
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void>;
   relayOpen(input: {
     readonly origin: string;
     readonly routeId: string;
@@ -149,6 +160,8 @@ const REQUIRED_METHODS = [
   'probePairing',
   'applyPairingDecision',
   'markPairingSubmitted',
+  'getRelayCredentialStatus',
+  'applyRelayCredentialRefresh',
   'relayOpen',
   'relaySend',
   'relayPoll',

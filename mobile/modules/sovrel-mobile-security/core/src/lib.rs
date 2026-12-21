@@ -177,6 +177,96 @@ mod tests {
     }
 
     #[test]
+    fn relay_rotation_derivation_and_refresh_signature_match_gateway_vectors() {
+        let seed = "l99EZ2lDUuSkmI4UV69zIzDFXAyyrT1LIenmlHKpRNA";
+        let mobile = result(call(json!({
+            "op": "derive_relay_epoch_credential",
+            "seed": seed,
+            "gatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "routeId": "route_0123456789abcd",
+            "epoch": 1_u64,
+            "kind": "mobile"
+        })));
+        assert_eq!(
+            mobile["bytes"],
+            "9UHx84FpkGFOPIP9o_GWGTD8qkG2gtAhmublxm67UFk"
+        );
+        let recovery = result(call(json!({
+            "op": "derive_relay_epoch_credential",
+            "seed": seed,
+            "gatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "routeId": "route_0123456789abcd",
+            "epoch": 1_u64,
+            "kind": "recovery"
+        })));
+        assert_eq!(
+            recovery["bytes"],
+            "Y5SET0K99fagwKf4VUnMIXk29WnYCjQVN9qbn1eldn0"
+        );
+
+        let signing_key = SigningKey::from_bytes(&[9_u8; 32]);
+        let public_key = URL_SAFE_NO_PAD.encode(signing_key.verifying_key().to_bytes());
+        let descriptor = json!({
+            "v": 1,
+            "type": "mobile-relay-credential-refresh",
+            "gatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "deviceId": "dev:v1:44444444-4444-4444-8444-444444444444",
+            "routeId": "route_0123456789abcd",
+            "epoch": 2,
+            "issuedAt": 1_800_000_000_000_u64,
+            "expiresAt": 1_800_000_900_000_u64,
+            "recoveryEpoch": 1,
+            "recoveryIssuedAt": 1_800_000_000_000_u64,
+            "recoveryExpiresAt": 1_802_592_000_000_u64,
+            "operationId": "55555555-5555-4555-8555-555555555555"
+        });
+        let sign = |value: &Value| {
+            let mut transcript =
+                b"ai-agent-workspace/mobile-relay-credential-refresh/v1\0".to_vec();
+            transcript.extend_from_slice(crate::identity::canonical_json(value).as_bytes());
+            URL_SAFE_NO_PAD.encode(signing_key.sign(&transcript).to_bytes())
+        };
+        let base = json!({
+            "op": "verify_relay_credential_refresh",
+            "gatewayEd25519PublicKey": public_key,
+            "decision": descriptor,
+            "signature": sign(&descriptor),
+            "expectedGatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "expectedDeviceId": "dev:v1:44444444-4444-4444-8444-444444444444",
+            "expectedRouteId": "route_0123456789abcd",
+            "currentEpoch": 1,
+            "currentExpiresAt": 1_800_000_900_000_u64,
+            "currentRecoveryEpoch": 1,
+            "currentRecoveryExpiresAt": 1_802_592_000_000_u64,
+            "now": 1_800_000_001_000_u64
+        });
+        assert_eq!(result(call(base.clone()))["epoch"], 2);
+
+        let mut rollback = base.clone();
+        rollback["decision"]["epoch"] = json!(1);
+        rollback["currentEpoch"] = json!(2);
+        rollback["signature"] = json!(sign(&rollback["decision"]));
+        assert_eq!(
+            call(rollback)["error"]["code"],
+            "relay_refresh_epoch_rollback"
+        );
+
+        let mut extended = base.clone();
+        extended["decision"]["epoch"] = json!(1);
+        extended["currentExpiresAt"] = json!(1_800_000_899_000_u64);
+        extended["signature"] = json!(sign(&extended["decision"]));
+        assert_eq!(
+            call(extended)["error"]["code"],
+            "relay_refresh_expiry_invalid"
+        );
+
+        let mut binding = base;
+        binding["expectedRouteId"] = json!("route_zzzzzzzzzzzzzzzz");
+        binding["signature"] = json!(sign(&binding["decision"]));
+        assert_eq!(call(binding)["error"]["code"], "relay_refresh_invalid");
+    }
+
+    #[test]
     fn pairing_enrollment_signature_matches_server_transcript_vector() {
         let _guard = state_test_guard();
         let identity = result(call(json!({

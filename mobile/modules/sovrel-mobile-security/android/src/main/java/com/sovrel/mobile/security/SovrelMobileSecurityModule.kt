@@ -108,6 +108,15 @@ class SovrelMobileSecurityModule : Module() {
       null
     }
 
+    AsyncFunction("getRelayCredentialStatus") { input: Map<String, Any?> ->
+      relayCredentialStatus(input)
+    }
+
+    AsyncFunction("applyRelayCredentialRefresh") { input: Map<String, Any?> ->
+      applyRelayCredentialRefresh(input)
+      null
+    }
+
     AsyncFunction("revokeDevice") { input: Map<String, Any?> ->
       revokeDevice(input)
       null
@@ -448,34 +457,10 @@ class SovrelMobileSecurityModule : Module() {
     }
     val status = verified.getString("status")
     if (status == "approved") {
-      removeRelayCredentials(nativeStore, record)
+      val credentialStore = SovrelRelayCredentialStore(nativeStore)
+      credentialStore.removeCredentials(record)
       val approvedRoutes = decisionJson.getJSONArray("approvedRoutes")
-      val expiresAt = decisionJson.getLong("credentialExpiresAt")
-      for (index in 0 until approvedRoutes.length()) {
-        val route = approvedRoutes.getJSONObject(index)
-        if (route.optString("kind") != "relay") continue
-        val routeId = route.getString("routeId")
-        val credential = try {
-          core(
-            JSONObject()
-              .put("op", "derive_relay_credential")
-              .put("pairingCode", record.getString("pairingCode"))
-              .put("gatewayId", record.getString("gatewayId"))
-              .put("routeId", routeId)
-              .put("expiresAt", expiresAt),
-          )
-        } catch (_: Throwable) {
-          throw SovrelSecurityException("relay_credential_unavailable")
-        }
-        nativeStore.write(
-          CREDENTIAL_PREFIX + routeId + "." + record.getString("deviceId"),
-          JSONObject()
-            .put("routeId", routeId)
-            .put("deviceId", record.getString("deviceId"))
-            .put("credential", credential.getString("bytes"))
-            .put("expiresAt", expiresAt),
-        )
-      }
+      credentialStore.storeApprovedCredentials(record, decisionJson, approvedRoutes)
       record.put("approvedGrants", decisionJson.getJSONArray("approvedGrants"))
       record.put("approvedRoutes", approvedRoutes)
       record.put("grantRevision", decisionJson.getLong("grantRevision"))
@@ -483,7 +468,7 @@ class SovrelMobileSecurityModule : Module() {
       record.put("decidedAt", decisionJson.getLong("issuedAt"))
       record.put("credentialExpiresAt", expiresAt)
     } else {
-      removeRelayCredentials(nativeStore, record)
+      SovrelRelayCredentialStore(nativeStore).removeCredentials(record)
     }
     record.put("status", status)
     record.put("transportState", status)
@@ -505,20 +490,6 @@ class SovrelMobileSecurityModule : Module() {
     }
   }
 
-  private fun removeRelayCredentials(
-    nativeStore: SovrelNativeStore,
-    record: JSONObject,
-  ) {
-    val routes = record.optJSONArray("requestedRoutes") ?: return
-    val deviceId = record.optString("deviceId")
-    for (index in 0 until routes.length()) {
-      val route = routes.optJSONObject(index) ?: continue
-      if (route.optString("kind") == "relay") {
-        nativeStore.remove(CREDENTIAL_PREFIX + route.optString("routeId") + "." + deviceId)
-      }
-    }
-  }
-
   private fun relayOpen(input: Map<String, Any?>): Map<String, Any?> {
     val origin = input["origin"] as? String
       ?: throw SovrelSecurityException("protocol_error")
@@ -528,11 +499,11 @@ class SovrelMobileSecurityModule : Module() {
       ?: throw SovrelSecurityException("protocol_error")
     val timeoutMs = (input["joinTimeoutMs"] as? Number)?.toLong() ?: 8_000L
     val nativeStore = store
-    val credential = resolveRelayCredential(
-      nativeStore,
+    val credential = SovrelRelayCredentialStore(nativeStore).resolveCredential(
       origin,
       routeId,
       deviceId,
+      System.currentTimeMillis(),
     )
     val accepted = try {
       relayTransport.open(origin, routeId, credential, timeoutMs)
@@ -547,84 +518,35 @@ class SovrelMobileSecurityModule : Module() {
     )
   }
 
-  private fun resolveRelayCredential(
-    nativeStore: SovrelNativeStore,
-    origin: String,
-    routeId: String,
-    deviceId: String,
-  ): ByteArray {
-    val identity = nativeStore.read(IDENTITY_KEY)
-    if (identity == null || identity.optString("deviceId") != deviceId) {
-      throw SovrelSecurityException("device_identity_mismatch")
-    }
-    val enrollment = nativeStore.read(ENROLLMENT_CURRENT_KEY)
-      ?: throw SovrelSecurityException("relay_credential_unavailable")
-    val enrollmentStatus = enrollment.optString("status")
-    val routes = when (enrollmentStatus) {
-      "approved" -> enrollment.optJSONArray("approvedRoutes")
-      "pending_owner_confirmation" -> enrollment.optJSONArray("requestedRoutes")
-      else -> null
-    } ?: throw SovrelSecurityException("relay_credential_unavailable")
-    var routeAllowed = false
-    for (index in 0 until routes.length()) {
-      val route = routes.optJSONObject(index) ?: continue
-      if (
-        route.optString("kind") == "relay" &&
-        route.optString("origin").trimEnd('/') == origin.trimEnd('/') &&
-        route.optString("routeId") == routeId
-      ) {
-        routeAllowed = true
-        break
-      }
-    }
-    val gatewayExpiresAt = enrollment.optLong("gatewayExpiresAt")
-    val activeExpiresAt =
-      if (enrollmentStatus == "approved") enrollment.optLong("credentialExpiresAt")
-      else gatewayExpiresAt
-    val now = System.currentTimeMillis()
-    if (
-      !routeAllowed ||
-      enrollment.optString("deviceId") != deviceId ||
-      activeExpiresAt <= now
-    ) {
-      throw SovrelSecurityException("relay_credential_unavailable")
-    }
-    val credentialKey = CREDENTIAL_PREFIX + routeId + "." + deviceId
-    val stored = nativeStore.read(credentialKey)
-    if (stored != null) {
-      if (stored.optLong("expiresAt") > now) {
-        val bytes = decodeBase64(stored.getString("credential"))
-        if (bytes.size in 16..2048) return bytes
-      }
-      nativeStore.remove(credentialKey)
-    }
-    if (enrollmentStatus != "pending_owner_confirmation") {
-      throw SovrelSecurityException("relay_credential_unavailable")
-    }
-    val pairingCode = enrollment.optString("pairingCode")
-    if (pairingCode.isBlank()) throw SovrelSecurityException("relay_credential_unavailable")
-    val derived = try {
-      core(
-        JSONObject()
-          .put("op", "derive_relay_credential")
-          .put("pairingCode", pairingCode)
-          .put("gatewayId", enrollment.getString("gatewayId"))
-          .put("routeId", routeId)
-          .put("expiresAt", gatewayExpiresAt),
-      )
-    } catch (_: Throwable) {
-      throw SovrelSecurityException("relay_credential_unavailable")
-    }
-    val bytes = decodeBase64(derived.getString("bytes"))
-    nativeStore.write(
-      credentialKey,
-      JSONObject()
-      .put("routeId", routeId)
-      .put("deviceId", deviceId)
-      .put("credential", derived.getString("bytes"))
-      .put("expiresAt", gatewayExpiresAt),
+  private fun relayCredentialStatus(input: Map<String, Any?>): Map<String, Any?> {
+    val routeId = input["routeId"] as? String
+      ?: throw SovrelSecurityException("protocol_error")
+    val deviceId = input["deviceId"] as? String
+      ?: throw SovrelSecurityException("protocol_error")
+    return SovrelRelayCredentialStore(store).status(
+      routeId,
+      deviceId,
+      System.currentTimeMillis(),
     )
-    return bytes
+  }
+
+  private fun applyRelayCredentialRefresh(input: Map<String, Any?>) {
+    val routeId = input["routeId"] as? String
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val deviceId = input["deviceId"] as? String
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val decision = input["decision"] as? Map<*, *>
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val signature = input["signature"] as? String
+      ?: throw SovrelSecurityException("enrollment_rejected")
+    val descriptor = jsonValue(decision) as JSONObject
+    SovrelRelayCredentialStore(store).applyRefresh(
+      routeId,
+      descriptor,
+      signature,
+      deviceId,
+      System.currentTimeMillis(),
+    )
   }
 
   private fun revokeDevice(input: Map<String, Any?>) {
@@ -793,7 +715,6 @@ class SovrelMobileSecurityModule : Module() {
     private const val ENROLLMENT_PREFIX = "enrollment.v1."
     private const val ENROLLMENT_CURRENT_KEY = "enrollment.v1.current"
     private const val PENDING_REVOKE_KEY = "revocation.v1.pending"
-    private const val CREDENTIAL_PREFIX = "credential.v1."
     private const val KEY_PROTECTION = "os-keystore-wrapped-software"
   }
 }

@@ -1,0 +1,311 @@
+import type { DatabaseSync } from "node:sqlite";
+import crypto from "node:crypto";
+import type { ProtocolMessage } from "@sovrel/mobile-contracts";
+
+import { parseDevicePublicBundle, type DevicePublicBundle } from "../../deviceTranscript.js";
+import { ensureMobileIdentitySchema } from "../../db/mobileIdentitySchema.js";
+import { mobileGrantSetDigest } from "../identity/capabilities.js";
+import type { MobileResourceAuthorizer } from "../identity/repository.js";
+import { MobileIdentityService } from "../identity/service.js";
+import { SqliteMobileIdentityRepository } from "../identity/sqliteRepository.js";
+import {
+  createEd25519PairingSigner,
+  DatabaseMobilePairingAdapter,
+  registerMobilePairingProtocol,
+} from "../protocol/pairingAdapter.js";
+import {
+  DatabaseMobileRelayCredentialAdapter,
+  registerMobileRelayCredentialProtocol,
+} from "../protocol/relayCredentialAdapter.js";
+import {
+  createMobileProtocolConnection,
+  MobileProtocolRegistry,
+} from "../protocol/index.js";
+import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
+import type { MobileAuthContext } from "../protocol/types.js";
+import { MobileRelayCredentialService } from "../relay/credentialService.js";
+import { ensureMobileRelayCredentialSchema } from "../relay/schema.js";
+import {
+  loadOrCreateMobileGatewayIdentity,
+  type MobileGatewayIdentity,
+} from "./identity.js";
+import {
+  createGatewayNoiseTransport,
+  RustNoiseResponderEngine,
+  type GatewayNoiseBinding,
+  type GatewayNoiseEngine,
+} from "./noiseTransport.js";
+import { GatewayRelayConnectionManager } from "./relayConnectionManager.js";
+import {
+  createWebSocketGatewayRelaySocketFactory,
+  type GatewayRelaySocketFactory,
+} from "./relaySocketFactory.js";
+
+export interface MobileGatewayRuntimeOptions {
+  readonly database: DatabaseSync;
+  readonly masterSecret: Buffer;
+  readonly gatewayVersion: string;
+  readonly enabled: boolean;
+  readonly displayName?: string;
+  readonly now?: () => number;
+  readonly randomBytes?: (size: number) => Buffer;
+  readonly resourceAuthorizer?: MobileResourceAuthorizer;
+  readonly noiseEngine?: GatewayNoiseEngine;
+  readonly relaySocketFactory?: GatewayRelaySocketFactory;
+  readonly operationRetentionMs?: number;
+  readonly allowInsecureLoopbackRelay?: boolean;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+export class MobileGatewayRuntime {
+  readonly gateway: MobileGatewayIdentity;
+  readonly identityRepository: SqliteMobileIdentityRepository;
+  readonly identityService: MobileIdentityService;
+  readonly relayCredentials: MobileRelayCredentialService;
+  readonly signer: ReturnType<typeof createEd25519PairingSigner>;
+  readonly pairingAdapter: DatabaseMobilePairingAdapter;
+  readonly relayCredentialAdapter: DatabaseMobileRelayCredentialAdapter;
+  readonly registry: MobileProtocolRegistry;
+  readonly operationLedger: SqliteMobileOperationLedger;
+  readonly noiseTransport: ReturnType<typeof createGatewayNoiseTransport>;
+  readonly relayIngress: GatewayRelayConnectionManager;
+  readonly enabled: boolean;
+  readonly gatewayVersion: string;
+  private readonly now: () => number;
+  private disposed = false;
+
+  constructor(options: MobileGatewayRuntimeOptions) {
+    this.enabled = options.enabled;
+    this.gatewayVersion = options.gatewayVersion.trim();
+    if (!this.gatewayVersion) throw new TypeError("gatewayVersion is required");
+    this.now = options.now ?? Date.now;
+    ensureMobileIdentitySchema(options.database);
+    ensureMobileRelayCredentialSchema(options.database);
+    this.gateway = loadOrCreateMobileGatewayIdentity(options.database, options.masterSecret, {
+      displayName: options.displayName,
+      now: this.now,
+      randomBytes: options.randomBytes,
+    });
+    this.signer = createEd25519PairingSigner(this.gateway.ed25519Seed);
+    this.relayCredentials = new MobileRelayCredentialService({
+      database: options.database,
+      masterSecret: options.masterSecret,
+      gatewayId: this.gateway.gatewayId,
+      signer: this.signer,
+      now: this.now,
+      randomBytes: options.randomBytes,
+    });
+    this.identityRepository = new SqliteMobileIdentityRepository(options.database);
+    let relayIngress: GatewayRelayConnectionManager | null = null;
+    this.identityService = new MobileIdentityService({
+      repository: this.identityRepository,
+      clock: { now: this.now },
+      resourceAuthorizer: options.resourceAuthorizer,
+      featureEnabled: () => this.enabled,
+      relayCredentials: {
+        provisionIntent: (input) => {
+          this.relayCredentials.provisionIntent(input);
+          if (!this.enabled) return;
+          for (const route of input.routes) {
+            if (route.kind !== "relay") continue;
+            queueMicrotask(() => {
+              void relayIngress?.ensureRoute(route.routeId).catch(() => {});
+            });
+          }
+        },
+        activateDevice: (input) => this.relayCredentials.activateDevice(input),
+        revokeIntent: (intentId) => this.relayCredentials.revokeIntent(intentId),
+        revokeDevice: (deviceId, userId) => {
+          this.relayCredentials.revokeDevice(deviceId, userId);
+        },
+      },
+      onDeviceRevoked: (deviceId) => {
+        void relayIngress?.revokeDevice(deviceId).catch(() => {});
+      },
+    });
+    this.pairingAdapter = new DatabaseMobilePairingAdapter({
+      service: this.identityService,
+      signer: this.signer,
+      relayCredentials: this.relayCredentials,
+      now: this.now,
+    });
+    this.relayCredentialAdapter = new DatabaseMobileRelayCredentialAdapter(
+      this.relayCredentials,
+    );
+    this.registry = new MobileProtocolRegistry();
+    registerMobilePairingProtocol(this.registry, this.pairingAdapter);
+    registerMobileRelayCredentialProtocol(this.registry, this.relayCredentialAdapter);
+    this.operationLedger = new SqliteMobileOperationLedger(options.database, {
+      retentionMs: options.operationRetentionMs,
+    });
+    this.noiseTransport = createGatewayNoiseTransport(
+      options.noiseEngine ??
+        new RustNoiseResponderEngine({
+          env: options.env,
+        }),
+    );
+    relayIngress = new GatewayRelayConnectionManager({
+      runtime: {
+        authorizeNoiseConnection: (input) => this.authorizeNoiseConnection(input),
+        createProtocolConnection: (input) => this.createProtocolConnection(input),
+        gatewayRelayCredential: (routeId) =>
+          this.relayCredentials.gatewayCredentialForRoute(routeId),
+        gatewayRelayPrivateKey: () => Uint8Array.from(this.gateway.x25519Seed),
+        noiseTransport: this.noiseTransport,
+      },
+      socketFactory:
+        options.relaySocketFactory ??
+        createWebSocketGatewayRelaySocketFactory({
+          allowInsecureLoopback: options.allowInsecureLoopbackRelay === true,
+        }),
+    });
+    this.relayIngress = relayIngress;
+  }
+
+  get relayAuthorizer() {
+    return (request: {
+      readonly connectionId: string;
+      readonly role: "gateway" | "mobile";
+      readonly routeId: string;
+      readonly credential: Buffer;
+      readonly remoteAddress: string | null;
+    }) => this.relayCredentials.authorizeJoin(request);
+  }
+
+  authorizeNoiseConnection(input: {
+    readonly binding: GatewayNoiseBinding;
+    readonly devicePublicBundle: DevicePublicBundle;
+  }): {
+    readonly auth: MobileAuthContext;
+    readonly expectedDeviceX25519PublicKey: Uint8Array;
+  } | null {
+    if (!this.enabled) return null;
+    const { binding, devicePublicBundle } = input;
+    if (
+      binding.gatewayId !== this.gateway.gatewayId ||
+      binding.gatewayKeyEpoch !== this.gateway.keyEpoch ||
+      binding.route.kind !== "relay" ||
+      devicePublicBundle.deviceId !== binding.deviceId ||
+      devicePublicBundle.keyEpoch !== binding.deviceKeyEpoch
+    ) {
+      return null;
+    }
+    const context = this.relayCredentials.routeBindingContext(
+      binding.route.routeId,
+      binding.deviceId,
+    );
+    if (
+      !context ||
+      context.gatewayId !== this.gateway.gatewayId ||
+      !byteArrayEqualHex(binding.bootstrapDigest, context.approved?.bootstrapDigest ??
+        context.pending?.bootstrapDigest)
+    ) {
+      return null;
+    }
+    const expectedKey = decodeKey(devicePublicBundle.x25519PublicKey);
+    if (!expectedKey) return null;
+    if (context.approved) {
+      const device = this.identityRepository.findDeviceById(binding.deviceId);
+      if (
+        !device ||
+        device.userId !== context.approved.userId ||
+        device.status !== "active" ||
+        !sameDeviceBundle(device.publicBundle, devicePublicBundle)
+      ) {
+        return null;
+      }
+      const auth = this.identityService.authContextForDevice(device.userId, device.id);
+      if (!auth) return null;
+      const grants = this.identityRepository.listActiveGrants(device.id, device.userId);
+      const digest = Buffer.from(
+        mobileGrantSetDigest(
+          grants.map(({ capability, resource, constraints }) => ({
+            capability,
+            resource,
+            constraints: constraints ?? {},
+          })),
+        ),
+        "hex",
+      );
+      if (!byteArrayEqualHex(binding.capabilitySetDigest, digest.toString("hex"))) {
+        return null;
+      }
+      return { auth, expectedDeviceX25519PublicKey: expectedKey };
+    }
+    if (
+      !context.pending ||
+      context.pending.expiresAt <= this.now() ||
+      !byteArrayEqualHex(
+        binding.capabilitySetDigest,
+        mobileGrantSetDigest([]),
+      )
+    ) {
+      return null;
+    }
+    return {
+      auth: {
+        userId: context.pending.userId,
+        deviceId: binding.deviceId,
+        grantRevision: "0",
+        grants: [],
+      },
+      expectedDeviceX25519PublicKey: expectedKey,
+    };
+  }
+
+  createProtocolConnection(input: {
+    readonly auth: MobileAuthContext;
+    readonly send: (message: ProtocolMessage) => Promise<void>;
+  }) {
+    return createMobileProtocolConnection({
+      enabled: this.enabled,
+      send: input.send,
+      auth: input.auth,
+      gatewayVersion: this.gatewayVersion,
+      registry: this.registry,
+      operationLedger: this.operationLedger,
+      now: this.now,
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    await this.relayIngress.close();
+    await this.noiseTransport.close();
+    this.gateway.ed25519Seed.fill(0);
+    this.gateway.x25519Seed.fill(0);
+  }
+}
+
+export function createMobileGatewayRuntime(
+  options: MobileGatewayRuntimeOptions,
+): MobileGatewayRuntime {
+  return new MobileGatewayRuntime(options);
+}
+
+function byteArrayEqualHex(bytes: Uint8Array, hex: string | undefined): boolean {
+  if (!hex || !/^[0-9a-f]{64}$/.test(hex)) return false;
+  return Buffer.from(bytes).equals(Buffer.from(hex, "hex"));
+}
+
+function decodeKey(value: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) return null;
+  const bytes = Buffer.from(value, "base64url");
+  return bytes.byteLength === 32 && bytes.toString("base64url") === value
+    ? Uint8Array.from(bytes)
+    : null;
+}
+
+function sameDeviceBundle(left: DevicePublicBundle, right: DevicePublicBundle): boolean {
+  return (
+    left.version === right.version &&
+    left.deviceId === right.deviceId &&
+    left.ed25519PublicKey === right.ed25519PublicKey &&
+    left.x25519PublicKey === right.x25519PublicKey &&
+    left.signingAlgorithm === right.signingAlgorithm &&
+    left.encryptionAlgorithm === right.encryptionAlgorithm &&
+    left.keyEpoch === right.keyEpoch &&
+    left.createdAt === right.createdAt
+  );
+}

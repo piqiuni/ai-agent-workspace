@@ -109,16 +109,51 @@ export function createNativeRelayDialer(
 ): RelayDialer {
   return {
     async dial(input: RelayDialInput): Promise<RelayChannel> {
+      if (input.signal?.aborted) {
+        throw new RelayTransportError('transport_offline');
+      }
+      let aborted = false;
+      let signalListener: (() => void) | null = null;
+      let rejectAbort!: (error: RelayTransportError) => void;
+      const abortPromise = input.signal
+        ? new Promise<never>((_, reject) => {
+            rejectAbort = reject;
+            signalListener = () => {
+              aborted = true;
+              reject(new RelayTransportError('transport_offline'));
+            };
+            input.signal?.addEventListener('abort', signalListener, { once: true });
+            if (input.signal?.aborted) signalListener?.();
+          })
+        : null;
       let opened: NativeRelayOpenResult;
       try {
-        opened = validateOpen(await bridge.relayOpen({
+        const openPromise = bridge.relayOpen({
           origin: input.origin,
           routeId: input.routeId,
           deviceId: input.deviceId ?? '',
           joinTimeoutMs: input.joinTimeoutMs ?? 8_000,
-        }));
+        }).then((result) => {
+          const candidate = validateOpen(result);
+          if (aborted) {
+            void bridge.relayClose(candidate.handleId, 1011, 'dial_aborted').catch(() => {});
+            return null;
+          }
+          return candidate;
+        });
+        const candidate = abortPromise
+          ? await Promise.race([openPromise, abortPromise])
+          : await openPromise;
+        if (candidate === null) throw new RelayTransportError('transport_offline');
+        opened = candidate;
       } catch (error) {
+        if (input.signal && signalListener) {
+          input.signal.removeEventListener('abort', signalListener);
+        }
         throw translateError(error);
+      }
+      if (input.signal && signalListener) {
+        input.signal.removeEventListener('abort', signalListener);
       }
 
       let closed = false;
@@ -126,9 +161,12 @@ export function createNativeRelayDialer(
       const frameListeners = new Set<(frame: Uint8Array) => void>();
       const closeListeners = new Set<(event: RelayCloseEvent) => void>();
       const pendingFrames: Uint8Array[] = [];
+      let pendingBytes = 0;
       const notifyClose = (event: RelayCloseEvent): void => {
         if (closed) return;
         closed = true;
+        pendingFrames.length = 0;
+        pendingBytes = 0;
         closeEvent = Object.freeze({ ...event });
         const nativeCode = event.code === 1006 ? 1011 : event.code;
         void bridge.relayClose(opened.handleId, nativeCode, event.reason).catch(() => {});
@@ -164,11 +202,12 @@ export function createNativeRelayDialer(
               return;
             }
             if (frameListeners.size === 0) {
-              if (pendingFrames.length >= 16) {
-                notifyClose({ code: 1008, reason: 'frame_buffer_overflow' });
+              if (pendingBytes + frame.byteLength > opened.maxQueuedBytes) {
+                notifyClose({ code: 4008, reason: 'slow_consumer' });
                 return;
               }
               pendingFrames.push(frame);
+              pendingBytes += frame.byteLength;
             } else {
               for (const listener of [...frameListeners]) listener(frame);
             }
@@ -212,6 +251,7 @@ export function createNativeRelayDialer(
         onFrame(listener) {
           frameListeners.add(listener);
           for (const frame of pendingFrames.splice(0)) {
+            pendingBytes = Math.max(0, pendingBytes - frame.byteLength);
             if (!frameListeners.has(listener)) break;
             listener(frame);
           }

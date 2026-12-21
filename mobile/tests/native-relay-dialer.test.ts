@@ -26,11 +26,18 @@ class NativeRelayFixture {
   readonly #events: NativeRelayEvent[] = [];
   readonly #waiters = new Set<(event: NativeRelayEvent) => void>();
   #closed: { code: number; reason: string } | null = null;
+  deferredOpen = false;
+  #resolveOpen: ((result: NativeRelayOpenResult) => void) | null = null;
 
   readonly bridge = {
     relayOpen: async (input: unknown): Promise<NativeRelayOpenResult> => {
       this.openInputs.push(input);
       if (this.openError) throw this.openError;
+      if (this.deferredOpen) {
+        return new Promise((resolve) => {
+          this.#resolveOpen = resolve;
+        });
+      }
       return this.openResult as NativeRelayOpenResult;
     },
     relaySend: async (handleId: string, frame: Uint8Array): Promise<void> => {
@@ -67,6 +74,12 @@ class NativeRelayFixture {
     } else {
       this.#events.push(event);
     }
+  }
+
+  resolveDeferredOpen(): void {
+    const resolve = this.#resolveOpen;
+    this.#resolveOpen = null;
+    resolve?.(this.openResult as NativeRelayOpenResult);
   }
 }
 
@@ -155,5 +168,72 @@ test('native Relay dialer maps native failures and rejects malformed open result
     }),
     (error: unknown) =>
       error instanceof RelayTransportError && error.code === 'protocol_error',
+  );
+});
+
+test('native Relay dialer force-closes a late channel after abort', async () => {
+  const fixture = new NativeRelayFixture();
+  fixture.deferredOpen = true;
+  const abort = new AbortController();
+  const pending = createNativeRelayDialer(fixture.bridge).dial({
+    origin: 'wss://relay.example.com',
+    routeId: ROUTE_ID,
+    deviceId: 'dev:v1:44444444-4444-4444-8444-444444444444',
+    signal: abort.signal,
+  });
+  await Promise.resolve();
+  abort.abort();
+  await assert.rejects(
+    pending,
+    (error: unknown) =>
+      error instanceof RelayTransportError && error.code === 'transport_offline',
+  );
+  fixture.resolveDeferredOpen();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(fixture.closes, [
+    { handleId: 'relay:v1:nativerelay0001', code: 1011, reason: 'dial_aborted' },
+  ]);
+});
+
+test('native Relay dialer budgets pre-listener frames by bytes, not frame count', async () => {
+  const fixture = new NativeRelayFixture();
+  fixture.openResult = {
+    handleId: 'relay:v1:nativerelay0001',
+    connectionId: '55555555-5555-4555-8555-555555555555',
+    maxFrameBytes: 4_096,
+    maxQueuedBytes: 20,
+  };
+  const channel = await createNativeRelayDialer(fixture.bridge).dial({
+    origin: 'wss://relay.example.com',
+    routeId: ROUTE_ID,
+    deviceId: 'dev:v1:44444444-4444-4444-8444-444444444444',
+  });
+  for (let index = 0; index < 18; index += 1) {
+    fixture.emit([index]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const received: Uint8Array[] = [];
+  channel.onFrame((frame) => received.push(frame));
+  assert.equal(received.length, 18);
+
+  const overflow = new NativeRelayFixture();
+  overflow.openResult = fixture.openResult;
+  const overflowChannel = await createNativeRelayDialer(overflow.bridge).dial({
+    origin: 'wss://relay.example.com',
+    routeId: ROUTE_ID,
+    deviceId: 'dev:v1:44444444-4444-4444-8444-444444444444',
+  });
+  const closed: Array<{ code: number; reason: string }> = [];
+  overflowChannel.onClose((event) => closed.push(event));
+  overflow.emit(new Array(10).fill(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  overflow.emit(new Array(10).fill(2));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  overflow.emit([3]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(closed, [{ code: 4008, reason: 'slow_consumer' }]);
+  assert.equal(
+    overflow.closes.some((entry) => entry.code === 4008 && entry.reason === 'slow_consumer'),
+    true,
   );
 });

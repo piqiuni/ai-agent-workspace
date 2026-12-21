@@ -15,7 +15,9 @@ import {
   FakeProtocolFactory,
   FakeRelayDialer,
   FakeScheduler,
+  DEVICE_ID,
   NOW,
+  ROUTE_ID,
   approvedRecord,
   controllerFor,
   validBootstrap,
@@ -141,6 +143,138 @@ test('Relay rejection and incompatible protocol are terminal without insecure fa
   assert.equal(incompatibleState.failure?.code, 'protocol_incompatible');
   await rejected.controller.dispose();
   await incompatible.controller.dispose();
+});
+
+test('disconnect during a pending dial force-closes the late Relay channel', async () => {
+  const stack = await readyStack();
+  stack.relay.deferredDial = true;
+  const connecting = stack.controller.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(stack.relay.dialCalls, 1);
+  assert.ok(stack.relay.dialInputs[0]?.signal instanceof AbortSignal);
+  await stack.controller.disconnect();
+  stack.relay.resolveDeferredDial();
+  await connecting;
+  await settle();
+  assert.equal(stack.relay.channels.length, 1);
+  assert.deepEqual(stack.relay.channels[0]?.closeCalls.at(-1), {
+    code: 1000,
+    reason: 'attempt_aborted',
+  });
+  assert.equal(stack.controller.getState().phase, 'offline');
+  await stack.controller.dispose();
+});
+
+test('controller rotates Relay credentials before expiry and applies the signed descriptor natively', async () => {
+  const stack = await readyStack();
+  stack.security.relayCredentialStatus = {
+    state: 'valid',
+    epoch: 1,
+    expiresAt: NOW + 10 * 60_000,
+    recoveryEpoch: 1,
+    recoveryExpiresAt: NOW + 30 * 24 * 60 * 60_000,
+  };
+  let operationId = '';
+  const refreshedDescriptor = () => ({
+    v: 1,
+    type: 'mobile-relay-credential-refresh',
+    gatewayId: stack.record.gateway.id,
+    deviceId: DEVICE_ID,
+    routeId: ROUTE_ID,
+    epoch: 2,
+    issuedAt: NOW + 5 * 60_000,
+    expiresAt: NOW + 20 * 60_000,
+    recoveryEpoch: 1,
+    recoveryIssuedAt: NOW,
+    recoveryExpiresAt: NOW + 30 * 24 * 60 * 60_000,
+    operationId,
+  });
+  stack.protocol.requestHandler = (request) => {
+    if (request.method === 'relay.credential.refresh') {
+      operationId = request.options?.operationId ?? '';
+      return {
+        state: 'completed',
+        resultRef: {
+          kind: 'mobile-relay-credential-refresh',
+          id: request.options?.operationId,
+        },
+      };
+    }
+    if (request.method === 'relay.credential.get') {
+      return {
+        descriptor: refreshedDescriptor(),
+        signature: 's'.repeat(86),
+      };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  };
+
+  const state = await stack.controller.connect();
+  assert.equal(state.phase, 'ready');
+  assert.equal(stack.security.credentialRefreshCalls, 0);
+  assert.equal(stack.scheduler.runNext(), true);
+  await settle();
+  assert.equal(stack.security.credentialRefreshCalls, 1);
+  assert.equal(stack.security.relayCredentialStatus.epoch, 2);
+  assert.deepEqual(
+    stack.protocol.requests.map((request) => request.method),
+    ['relay.credential.refresh', 'relay.credential.get'],
+  );
+  assert.equal(
+    operationId,
+    stack.protocol.requests[0]?.options?.operationId,
+  );
+  assert.match(operationId, /^[0-9a-f-]{36}$/);
+  assert.equal(stack.security.appliedCredentialRefreshes[0]?.routeId, ROUTE_ID);
+  assert.equal(stack.security.appliedCredentialRefreshes[0]?.deviceId, DEVICE_ID);
+  await stack.controller.dispose();
+});
+
+test('controller uses recovery credential to reconnect then immediately refreshes short lease', async () => {
+  const stack = await readyStack();
+  stack.security.relayCredentialStatus = {
+    state: 'recovery',
+    epoch: 1,
+    expiresAt: NOW - 1_000,
+    recoveryEpoch: 1,
+    recoveryExpiresAt: NOW + 60_000,
+  };
+  stack.protocol.requestHandler = (request) => {
+    if (request.method === 'relay.credential.refresh') {
+      return {
+        state: 'completed',
+        resultRef: {
+          kind: 'mobile-relay-credential-refresh',
+          id: request.options?.operationId,
+        },
+      };
+    }
+    if (request.method === 'relay.credential.get') {
+      return {
+        descriptor: {
+          v: 1,
+          type: 'mobile-relay-credential-refresh',
+          gatewayId: stack.record.gateway.id,
+          operationId: request.method === 'relay.credential.get'
+            ? stack.protocol.requests[0]?.options?.operationId
+            : '',
+          routeId: ROUTE_ID,
+          deviceId: DEVICE_ID,
+          epoch: 2,
+          expiresAt: NOW + 15 * 60_000,
+          recoveryEpoch: 1,
+          recoveryExpiresAt: NOW + 60_000,
+        },
+        signature: 's'.repeat(86),
+      };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  };
+  const state = await stack.controller.connect();
+  assert.equal(state.phase, 'ready');
+  assert.equal(stack.security.credentialRefreshCalls, 1);
+  assert.equal(stack.security.relayCredentialStatus.state, 'valid');
+  await stack.controller.dispose();
 });
 
 test('transport loss after ready reconnects through a fresh handshake and preserves no write queue', async () => {

@@ -1,8 +1,9 @@
 use crate::identity::{
-    canonical_grant_array, canonical_json, derive_identity, derive_relay_join_credential,
-    digest_canonical, gateway_fingerprint, mobile_grant_set_digest, mobile_pairing_code_hash,
-    sign_device_payload, sign_mobile_pairing_transcript, verify_pairing_decision, DerivedIdentity,
-    DeviceBundle, GatewayBundle, MobilePairingTranscriptInput,
+    canonical_grant_array, canonical_json, derive_identity, derive_relay_epoch_credential,
+    derive_relay_join_credential, digest_canonical, gateway_fingerprint, mobile_grant_set_digest,
+    mobile_pairing_code_hash, sign_device_payload, sign_mobile_pairing_transcript,
+    verify_pairing_decision, verify_relay_credential_refresh, DerivedIdentity, DeviceBundle,
+    GatewayBundle, MobilePairingTranscriptInput, RELAY_CREDENTIAL_TTL_MS, RELAY_RECOVERY_TTL_MS,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -90,8 +91,10 @@ fn execute(request: &Value) -> Result<Value> {
         })),
         "random_uuid" => Ok(json!({ "uuid": random_uuid()? })),
         "derive_relay_credential" => derive_relay_credential_op(object),
+        "derive_relay_epoch_credential" => derive_relay_epoch_credential_op(object),
         "sign_mobile_pairing_enrollment" => sign_mobile_pairing_enrollment(&state, object),
         "verify_pairing_decision" => verify_pairing_decision_op(object),
+        "verify_relay_credential_refresh" => verify_relay_credential_refresh_op(object),
         "sign_payload" => sign_payload(&state, object),
         "revoke_identity" => revoke_identity(&mut state, object),
         "e2ee_start" => e2ee_start(&mut state, object),
@@ -187,6 +190,97 @@ fn derive_relay_credential_op(object: &Map<String, Value>) -> Result<Value> {
     }))
 }
 
+fn derive_relay_epoch_credential_op(object: &Map<String, Value>) -> Result<Value> {
+    let seed = decode_fixed::<32>(text(object, "seed")?)?;
+    let credential = derive_relay_epoch_credential(
+        &seed,
+        text(object, "gatewayId")?,
+        text(object, "routeId")?,
+        integer(object, "epoch")?,
+        text(object, "kind")?,
+    )
+    .map_err(CoreError::new)?;
+    Ok(json!({ "bytes": URL_SAFE_NO_PAD.encode(credential) }))
+}
+
+fn verify_relay_credential_refresh_op(object: &Map<String, Value>) -> Result<Value> {
+    let public_key = text(object, "gatewayEd25519PublicKey")?;
+    let decision = field(object, "decision")?;
+    let descriptor = record(decision)?;
+    let signature = text(object, "signature")?;
+    verify_relay_credential_refresh(public_key, decision, signature).map_err(CoreError::new)?;
+    let allowed_keys = [
+        "v",
+        "type",
+        "gatewayId",
+        "deviceId",
+        "routeId",
+        "epoch",
+        "issuedAt",
+        "expiresAt",
+        "recoveryEpoch",
+        "recoveryIssuedAt",
+        "recoveryExpiresAt",
+        "operationId",
+    ];
+    if descriptor
+        .keys()
+        .any(|key| !allowed_keys.contains(&key.as_str()))
+        || !allowed_keys.iter().all(|key| descriptor.contains_key(*key))
+        || descriptor.get("v").and_then(Value::as_u64) != Some(1)
+        || text(descriptor, "type")? != "mobile-relay-credential-refresh"
+        || text(descriptor, "gatewayId")? != text(object, "expectedGatewayId")?
+        || text(descriptor, "deviceId")? != text(object, "expectedDeviceId")?
+        || text(descriptor, "routeId")? != text(object, "expectedRouteId")?
+        || !valid_uuid(text(descriptor, "operationId")?)
+    {
+        return Err(CoreError::new("relay_refresh_invalid"));
+    }
+    let now = integer(object, "now")?;
+    let epoch = integer(descriptor, "epoch")?;
+    let issued_at = integer(descriptor, "issuedAt")?;
+    let expires_at = integer(descriptor, "expiresAt")?;
+    let recovery_epoch = integer(descriptor, "recoveryEpoch")?;
+    let recovery_issued_at = integer(descriptor, "recoveryIssuedAt")?;
+    let recovery_expires_at = integer(descriptor, "recoveryExpiresAt")?;
+    let current_epoch = integer(object, "currentEpoch")?;
+    let current_expires_at = integer(object, "currentExpiresAt")?;
+    let current_recovery_epoch = integer(object, "currentRecoveryEpoch")?;
+    let current_recovery_expires_at = integer(object, "currentRecoveryExpiresAt")?;
+    if epoch == 0
+        || recovery_epoch == 0
+        || epoch < current_epoch
+        || recovery_epoch < current_recovery_epoch
+    {
+        return Err(CoreError::new("relay_refresh_epoch_rollback"));
+    }
+    if epoch == current_epoch && expires_at != current_expires_at {
+        return Err(CoreError::new("relay_refresh_expiry_invalid"));
+    }
+    if recovery_epoch == current_recovery_epoch
+        && recovery_expires_at != current_recovery_expires_at
+    {
+        return Err(CoreError::new("relay_refresh_expiry_invalid"));
+    }
+    if issued_at > now.saturating_add(300_000)
+        || expires_at <= now
+        || expires_at != issued_at.saturating_add(RELAY_CREDENTIAL_TTL_MS)
+        || recovery_issued_at > now.saturating_add(300_000)
+        || recovery_expires_at <= now
+        || recovery_expires_at != recovery_issued_at.saturating_add(RELAY_RECOVERY_TTL_MS)
+    {
+        return Err(CoreError::new("relay_refresh_expiry_invalid"));
+    }
+    Ok(json!({
+        "verified": true,
+        "epoch": epoch,
+        "expiresAt": expires_at,
+        "recoveryEpoch": recovery_epoch,
+        "recoveryExpiresAt": recovery_expires_at,
+        "decisionDigest": digest_canonical(decision),
+    }))
+}
+
 fn verify_pairing_decision_op(object: &Map<String, Value>) -> Result<Value> {
     let public_key = text(object, "gatewayEd25519PublicKey")?;
     let decision = field(object, "decision")?;
@@ -222,18 +316,20 @@ fn verify_pairing_decision_op(object: &Map<String, Value>) -> Result<Value> {
         "issuedAt",
         "expiresAt",
     ];
-    const APPROVED_KEYS: &[&str] = &[
+    const APPROVED_REQUIRED_KEYS: &[&str] = &[
         "grantRevision",
         "capabilitySetDigest",
         "approvedGrants",
         "approvedRoutes",
         "credentialExpiresAt",
     ];
+    const APPROVED_OPTIONAL_KEYS: &[&str] = &["relayCredentials"];
     let status = text(decision_object, "status")?;
     let allowed = if status == "approved" {
         COMMON_KEYS
             .iter()
-            .chain(APPROVED_KEYS.iter())
+            .chain(APPROVED_REQUIRED_KEYS.iter())
+            .chain(APPROVED_OPTIONAL_KEYS.iter())
             .copied()
             .collect::<Vec<_>>()
     } else {
@@ -275,7 +371,7 @@ fn verify_pairing_decision_op(object: &Map<String, Value>) -> Result<Value> {
     let current_status = text(object, "currentStatus")?;
     let idempotent = pairing_transition(current_status, status)?;
     if status == "approved" && !idempotent {
-        if !APPROVED_KEYS
+        if !APPROVED_REQUIRED_KEYS
             .iter()
             .all(|key| decision_object.contains_key(*key))
             || integer(decision_object, "grantRevision")? == 0
@@ -299,6 +395,7 @@ fn verify_pairing_decision_op(object: &Map<String, Value>) -> Result<Value> {
             field(object, "requestedRoutes")?,
             field(decision_object, "approvedRoutes")?,
         )?;
+        validate_pairing_relay_credentials(decision_object, now, issued_at, expires_at)?;
     }
     Ok(json!({
         "verified": true,
@@ -306,6 +403,73 @@ fn verify_pairing_decision_op(object: &Map<String, Value>) -> Result<Value> {
         "status": status,
         "decisionDigest": digest_canonical(decision),
     }))
+}
+
+fn validate_pairing_relay_credentials(
+    decision: &Map<String, Value>,
+    now: u64,
+    issued_at: u64,
+    expires_at: u64,
+) -> Result<()> {
+    let Some(value) = decision.get("relayCredentials") else {
+        return Ok(());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| CoreError::new("pairing_decision_invalid"))?;
+    let approved_routes = decision
+        .get("approvedRoutes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CoreError::new("pairing_decision_invalid"))?;
+    let mut relay_routes = std::collections::HashSet::new();
+    for route in approved_routes {
+        let route = record(route)?;
+        if text(route, "kind")? == "relay" {
+            let route_id = text(route, "routeId")?;
+            if !valid_route_id(route_id) {
+                return Err(CoreError::new("pairing_decision_invalid"));
+            }
+            relay_routes.insert(route_id.to_owned());
+        }
+    }
+    if entries.is_empty() || entries.len() != relay_routes.len() {
+        return Err(CoreError::new("pairing_decision_invalid"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let entry = record(entry)?;
+        const KEYS: &[&str] = &[
+            "routeId",
+            "epoch",
+            "expiresAt",
+            "recoveryEpoch",
+            "recoveryExpiresAt",
+        ];
+        if entry.keys().any(|key| !KEYS.contains(&key.as_str()))
+            || !KEYS.iter().all(|key| entry.contains_key(*key))
+        {
+            return Err(CoreError::new("pairing_decision_invalid"));
+        }
+        let route_id = text(entry, "routeId")?;
+        let epoch = integer(entry, "epoch")?;
+        let credential_expires_at = integer(entry, "expiresAt")?;
+        let recovery_epoch = integer(entry, "recoveryEpoch")?;
+        let recovery_expires_at = integer(entry, "recoveryExpiresAt")?;
+        if !valid_route_id(route_id)
+            || !relay_routes.contains(route_id)
+            || !seen.insert(route_id)
+            || epoch == 0
+            || recovery_epoch == 0
+            || credential_expires_at <= now
+            || credential_expires_at > expires_at
+            || credential_expires_at > issued_at.saturating_add(RELAY_CREDENTIAL_TTL_MS)
+            || recovery_expires_at <= credential_expires_at
+            || recovery_expires_at > issued_at.saturating_add(RELAY_RECOVERY_TTL_MS)
+        {
+            return Err(CoreError::new("pairing_decision_invalid"));
+        }
+    }
+    Ok(())
 }
 
 fn pairing_transition(current: &str, next: &str) -> Result<bool> {
@@ -654,6 +818,24 @@ fn valid_scoped_id(value: &str, prefix: &str) -> bool {
 
 fn valid_prefixed_uuid(value: &str, prefix: &str) -> bool {
     valid_scoped_id(value, prefix)
+}
+
+fn valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn valid_route_id(value: &str) -> bool {
+    (16..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 fn valid_digest(value: &str) -> bool {

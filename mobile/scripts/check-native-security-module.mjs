@@ -58,12 +58,25 @@ const androidAll = [
     'security',
     'SovrelRelayTransport.kt',
   ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelRelayCredentialStore.kt',
+  ),
 ].map(read).join('\n');
 const appleAll = [
   iosSource,
   path.join(moduleRoot, 'ios', 'SovrelCoreNative.swift'),
   path.join(moduleRoot, 'ios', 'SovrelKeychainStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayTransport.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelRelayCredentialStore.swift'),
 ].map(read).join('\n');
 const expectedMethods = [
   'getCapabilities',
@@ -73,6 +86,8 @@ const expectedMethods = [
   'probePairing',
   'applyPairingDecision',
   'markPairingSubmitted',
+  'getRelayCredentialStatus',
+  'applyRelayCredentialRefresh',
   'revokeDevice',
   'relayOpen',
   'relaySend',
@@ -151,27 +166,33 @@ for (const source of [androidAll, appleAll]) {
   assert.match(source, /requestedGrants/u);
   assert.match(source, /requestedRoutes/u);
   assert.match(source, /derive_relay_credential/u);
+  assert.match(source, /derive_relay_epoch_credential/u);
+  assert.match(source, /verify_relay_credential_refresh/u);
   assert.match(source, /device_identity_mismatch/u);
 }
+assert.match(androidAll, /maxQueuedBytes/u);
+assert.match(androidAll, /followRedirects\(false\)/u);
+assert.match(appleAll, /maxQueuedBytes/u);
 for (const [name, source, start, end] of [
   [
     'Android',
     kotlin,
     'if (status == "approved")',
-    'record.put("approvedGrants"',
+    'credentialStore.storeApprovedCredentials',
   ],
   [
     'iOS',
     swift,
     'if status == "approved"',
-    'record["approvedGrants"]',
+    'credentialStore.storeApprovedCredentials',
   ],
 ]) {
-  const approved = source.slice(source.indexOf(start), source.indexOf(end));
+  const approvalStart = source.indexOf(start);
+  const removeAt = source.indexOf('removeCredentials', approvalStart);
+  const storeAt = source.indexOf('storeApprovedCredentials', approvalStart);
   assert.ok(
-    approved.indexOf('removeRelayCredentials') >= 0 &&
-      approved.indexOf('removeRelayCredentials') < approved.indexOf('derive_relay_credential'),
-    `${name} approval must purge pre-approval credentials before issuing approved ones`,
+    approvalStart >= 0 && removeAt >= 0 && storeAt >= 0 && removeAt < storeAt,
+    `${name} approval must purge pre-approval credentials before storing approved ones`,
   );
 }
 const androidRevoke = androidAll.slice(androidAll.indexOf('private fun revokeDevice'));

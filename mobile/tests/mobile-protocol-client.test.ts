@@ -205,6 +205,13 @@ test('protocol client request is ready-gated and preserves operation IDs', async
               { name: 'pairing.enroll', revision: 1, safety: 'operation' },
               { name: 'pairing.status', revision: 1, safety: 'read' },
             ],
+          }, {
+            id: 'mobile.future',
+            revision: 1,
+            support: 'unknown',
+            methods: [
+              { name: 'future.refresh', revision: 1, safety: 'read' },
+            ],
           }],
           capabilitySetDigest: DIGEST,
         },
@@ -254,6 +261,13 @@ test('protocol client request is ready-gated and preserves operation IDs', async
   });
   assert.equal(transport.sent.at(-1)?.method, 'pairing.enroll');
   assert.equal(transport.sent.at(-1)?.operationId, operationId);
+  const sentBeforeUnadvertised = transport.sent.length;
+  await assert.rejects(
+    client.request('future.refresh', {}),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError && error.code === 'protocol_incompatible',
+  );
+  assert.equal(transport.sent.length, sentBeforeUnadvertised);
   await assert.rejects(
     client.request('pairing.status', { requestId: 'x' }, { operationId: 'bad' }),
     (error: unknown) =>

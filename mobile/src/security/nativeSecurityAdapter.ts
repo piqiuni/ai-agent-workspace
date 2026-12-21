@@ -9,6 +9,7 @@ import {
   type NativeSecurityErrorCode,
   type PairingEnrollmentReceipt,
   type PairingProbeResult,
+  type RelayCredentialStatus,
 } from './contracts';
 import {
   assertNativeBridgeCompatible,
@@ -18,6 +19,7 @@ import { isSafeMobileGrant, isSafeMobileRoute } from '../features/connect/connec
 
 const DEVICE_ID = /^dev:v1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REQUEST_ID = /^mpr:v1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ROUTE_ID = /^[A-Za-z0-9_-]{16,128}$/;
 const PUBLIC_KEY = /^[A-Za-z0-9_-]{43}$/;
 const ERROR_CODES = new Set<NativeSecurityErrorCode>([
   'native_security_unavailable',
@@ -256,6 +258,47 @@ function validateProbe(value: unknown): PairingProbeResult {
   });
 }
 
+function validateRelayCredentialStatus(value: unknown): RelayCredentialStatus {
+  if (
+    !hasExactRecordSchema(value, [
+      'state',
+      'epoch',
+      'expiresAt',
+      'recoveryEpoch',
+      'recoveryExpiresAt',
+    ])
+  ) {
+    throw new NativeSecurityError('relay_credential_unavailable');
+  }
+  const state = value.state;
+  if (
+    !['missing', 'pending', 'valid', 'recovery', 'expired'].includes(String(state)) ||
+    !Number.isSafeInteger(value.epoch) ||
+    (value.epoch as number) < 0 ||
+    !Number.isSafeInteger(value.expiresAt) ||
+    (value.expiresAt as number) < 0 ||
+    !Number.isSafeInteger(value.recoveryEpoch) ||
+    (value.recoveryEpoch as number) < 0 ||
+    !Number.isSafeInteger(value.recoveryExpiresAt) ||
+    (value.recoveryExpiresAt as number) < 0
+  ) {
+    throw new NativeSecurityError('relay_credential_unavailable');
+  }
+  if (
+    (state === 'valid' || state === 'recovery') &&
+    ((value.epoch as number) <= 0 || (value.expiresAt as number) <= 0)
+  ) {
+    throw new NativeSecurityError('relay_credential_unavailable');
+  }
+  return Object.freeze({
+    state: state as RelayCredentialStatus['state'],
+    epoch: value.epoch as number,
+    expiresAt: value.expiresAt as number,
+    recoveryEpoch: value.recoveryEpoch as number,
+    recoveryExpiresAt: value.recoveryExpiresAt as number,
+  });
+}
+
 export function createNativeSecurityAdapter(
   bridge: SovrelMobileRuntimeNativeBridge,
 ): NativeSecurityAdapter {
@@ -317,6 +360,38 @@ export function createNativeSecurityAdapter(
       await call(() =>
         bridge.applyPairingDecision({
           requestId: input.requestId,
+          decision: input.decision,
+          signature: input.signature,
+        }),
+      );
+    },
+    async getRelayCredentialStatus(input) {
+      if (!ROUTE_ID.test(input.routeId) || !DEVICE_ID.test(input.deviceId)) {
+        throw new NativeSecurityError('relay_credential_unavailable');
+      }
+      const raw = await call(() => bridge.getRelayCredentialStatus(input));
+      return validateRelayCredentialStatus(raw);
+    },
+    async applyRelayCredentialRefresh(input) {
+      if (
+        !ROUTE_ID.test(input.routeId) ||
+        !DEVICE_ID.test(input.deviceId) ||
+        !isRecord(input.decision) ||
+        input.decision.routeId !== input.routeId ||
+        input.decision.deviceId !== input.deviceId ||
+        !Number.isSafeInteger(input.decision.epoch) ||
+        (input.decision.epoch as number) <= 0 ||
+        !Number.isSafeInteger(input.decision.expiresAt) ||
+        (input.decision.expiresAt as number) <= 0 ||
+        typeof input.signature !== 'string' ||
+        !/^[A-Za-z0-9_-]{86}$/.test(input.signature)
+      ) {
+        throw new NativeSecurityError('relay_credential_unavailable');
+      }
+      await call(() =>
+        bridge.applyRelayCredentialRefresh({
+          routeId: input.routeId,
+          deviceId: input.deviceId,
           decision: input.decision,
           signature: input.signature,
         }),
