@@ -57,6 +57,7 @@ export {
   runRemote,
   runRemoteAsync,
   runRemoteInput,
+  type RemoteAsyncLimits,
   type RemoteAsyncResult,
 } from "./host-remote-exec.js";
 export {

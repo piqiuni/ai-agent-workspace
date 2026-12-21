@@ -264,7 +264,11 @@ test(".github/workflows/release.yml satisfies YAML structure, matrix, and securi
   assert.match(raw, /\bdry_run:\s*$/m);
   assert.match(raw, /\bchannel:\s*$/m);
   assert.match(raw, /\btags:\s*\n\s+-\s*["']?v\*["']?/m);
-  assert.equal(/^\s*pull_request\s*:/m.test(raw), false, "release.yml must never trigger on pull_request");
+  assert.equal(
+    /^\s*(?:pull_request|pull_request_target)\s*:/m.test(raw),
+    false,
+    "release.yml must never trigger on pull_request or pull_request_target",
+  );
   assert.equal(/^\s*branches\s*:/m.test(raw), false, "release.yml must never trigger on push branches");
 
   // 3-platform build matrix, pre-packaging gates, manifest & Draft Release guard

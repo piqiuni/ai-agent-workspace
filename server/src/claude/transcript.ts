@@ -2,10 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HostConfig } from "../db.js";
 import type {
+  MediaRef,
   SessionReadResult,
   TranscriptItem,
   TranscriptTurn,
 } from "../sessions.js";
+import { imageMediaRefFromBase64 } from "../sessions/imagePayload.js";
 import { runRemote } from "../rpc/host-connection.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { parseClaudeSessionTail } from "./discovery.js";
@@ -190,6 +192,24 @@ function transcriptTextBlocks(content: unknown): string[] {
   return blocks;
 }
 
+function transcriptMediaBlocks(content: unknown): MediaRef[] {
+  if (!Array.isArray(content)) return [];
+  const media: MediaRef[] = [];
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    const record = part as Record<string, unknown>;
+    if (record.type !== "image" || !record.source || typeof record.source !== "object") continue;
+    const source = record.source as Record<string, unknown>;
+    if (source.type !== "base64") continue;
+    const mime = typeof source.media_type === "string" ? source.media_type : "";
+    const data = typeof source.data === "string" ? source.data : "";
+    const ref = imageMediaRefFromBase64(mime, data, `image-${media.length + 1}`);
+    if (ref) media.push(ref);
+    if (media.length >= 8) break;
+  }
+  return media;
+}
+
 function clipTranscriptText(value: string): string {
   const text = value.replace(/\u0000/g, "").trim();
   if (text.length <= MAX_TRANSCRIPT_ITEM_TEXT) return text;
@@ -198,7 +218,8 @@ function clipTranscriptText(value: string): string {
 
 interface ClaudeTranscriptRecord {
   kind: "user" | "assistant";
-  text: string;
+  text: string | null;
+  media: MediaRef[];
   timestamp: number | null;
   uuid: string | null;
   inputTokens?: number;
@@ -207,8 +228,8 @@ interface ClaudeTranscriptRecord {
 }
 
 /**
- * Only plain text blocks survive. Tool calls, tool results, thoughts/reasoning,
- * attachments and the raw JSONL record are never projected into the transcript.
+ * Plain text and embedded image blocks survive. Tool calls, tool results,
+ * thoughts and the raw JSONL record are never projected into the transcript.
  */
 function transcriptRecordFrom(entry: Record<string, unknown>): ClaudeTranscriptRecord | null {
   if (entry.isMeta === true) return null;
@@ -220,10 +241,12 @@ function transcriptRecordFrom(entry: Record<string, unknown>): ClaudeTranscriptR
       : null;
   const role = String(message?.role ?? type).toLowerCase();
   if (role !== "user" && role !== "assistant") return null;
-  const blocks = transcriptTextBlocks(message?.content ?? entry.content);
-  if (blocks.length === 0) return null;
-  const text = clipTranscriptText(blocks.join("\n"));
-  if (!text) return null;
+  const content = message?.content ?? entry.content;
+  const blocks = transcriptTextBlocks(content);
+  const media = transcriptMediaBlocks(content);
+  if (blocks.length === 0 && media.length === 0) return null;
+  const text = blocks.length > 0 ? clipTranscriptText(blocks.join("\n")) || null : null;
+  if (!text && media.length === 0) return null;
   const rawUsage =
     role === "assistant" &&
     (message?.usage ?? entry.usage) &&
@@ -242,6 +265,7 @@ function transcriptRecordFrom(entry: Record<string, unknown>): ClaudeTranscriptR
   return {
     kind: role as "user" | "assistant",
     text,
+    media,
     timestamp: timestampOf(entry.timestamp ?? entry.createdAt ?? entry.created_at),
     uuid: typeof entry.uuid === "string" && entry.uuid ? entry.uuid.slice(0, 128) : null,
     ...(inTok > 0 ? { inputTokens: inTok, cachedInputTokens: cachedTok } : {}),
@@ -254,7 +278,7 @@ function transcriptItem(record: ClaudeTranscriptRecord, turnId: string, index: n
     id: record.uuid ?? `${turnId}:item:${index}`,
     type: record.kind === "user" ? "userMessage" : "agentMessage",
     text: record.text,
-    media: [],
+    media: record.media,
     raw: null,
   };
 }

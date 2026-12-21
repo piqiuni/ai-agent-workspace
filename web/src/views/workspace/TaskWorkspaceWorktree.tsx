@@ -6,6 +6,7 @@ import type { TaskWorkspaceGitContext } from '../../lib/api/taskWorkspaces';
 import type { GitWorktreeEntry } from '../../lib/api/git';
 import { IconButton } from '../../components/ui';
 import { useT } from '../../i18n/store';
+import { isWorkspaceScopeError, localizedWorkspaceError } from '../../lib/workspaceVerification';
 
 const queue: Array<() => void> = [];
 let running = 0;
@@ -111,7 +112,7 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
     void refresh();
     void api.gitWorktrees(current.hostId, current.projectCwd)
       .then(result => { if (generation.current === revision) setEntries(result.worktrees.filter(item => !item.isMain && !item.locked && !item.prunable && !item.bare)); })
-      .catch(cause => { if (generation.current === revision) setError(String(cause.message ?? cause)); });
+      .catch(cause => { if (generation.current === revision) setError(isWorkspaceScopeError(cause) ? localizedWorkspaceError(cause, t) : String(cause.message ?? cause)); });
     dialog.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busyRef.current) setOpen(false);
@@ -151,7 +152,7 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
         if (bindingKey.current === bindKey) setContext(value);
       }, () => {});
       setOpen(false);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(isWorkspaceScopeError(cause) ? localizedWorkspaceError(cause, t) : cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
   const blocked = busy || current.sessions.length > 0 || !confirmed ||

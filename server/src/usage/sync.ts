@@ -1,13 +1,16 @@
 import { getHost, listHosts, type HostRow } from "../db/hosts.js";
+import { HostProbeTimeoutError, runHostProbeTask, waitForSharedTask } from "../hostProbeScheduler.js";
+import {
+  observeSharedAbortableTask,
+  type SharedAbortableTask,
+} from "../sharedAbortableTask.js";
 import type { AcpSessionState } from "../providers/acp/sessionStore.js";
 import {
   collectAcpUsageForHost,
   collectDelegationUsage,
-  collectLocalAgyUsage,
-  collectLocalClaudeUsage,
-  collectLocalCodexUsage,
   findLocalSessionLiveDetail,
 } from "./collectorLocal.js";
+import { collectLocalUsageInWorker } from "./localUsageCollector.js";
 import {
   collectRemoteSshUsage,
   REMOTE_USAGE_TIMEOUT_MS,
@@ -23,7 +26,7 @@ import {
 } from "./store.js";
 import {
   agyGroupsToQuotaUpserts,
-  collectLocalSubscriptionQuotaUpserts,
+  collectLocalSubscriptionQuotaUpsertsAsync,
   probeAgyCliSubscriptionQuota,
   type AgyCliQuotaGroup,
 } from "./subscriptionQuota.js";
@@ -40,12 +43,17 @@ import {
 export interface UsageSyncDeps {
   remoteRunner?: RemoteUsageRunner;
   remoteTimeoutMs?: number;
+  localCollectorTimeoutMs?: number;
   now?: () => number;
   listAcpSessions?: (userId: string, hostId: string) => AcpSessionState[];
-  probeAgyQuota?: (host: HostRow, now: number) => Promise<AgyCliQuotaGroup[]>;
+  probeAgyQuota?: (
+    host: HostRow,
+    now: number,
+    signal?: AbortSignal,
+  ) => Promise<AgyCliQuotaGroup[]>;
 }
 
-const inFlightByUser = new Map<string, Promise<UsageSyncResponse>>();
+const inFlightByUser = new Map<string, SharedAbortableTask<UsageSyncResponse>>();
 const dirtyUsers = new Set<string>();
 const pendingNotifications = new Map<string, Set<Promise<void>>>();
 
@@ -131,6 +139,7 @@ async function runUserUsageSync(
   includeDelegations: boolean,
   deps: UsageSyncDeps,
   forceLocalRescan = false,
+  signal?: AbortSignal,
 ): Promise<UsageSyncResponse> {
   const now = (deps.now ?? Date.now)();
   const remoteRunner = deps.remoteRunner ?? runRemoteInputAsync;
@@ -142,16 +151,21 @@ async function runUserUsageSync(
   let syncedHosts = 0;
   let skippedUnchanged = 0;
 
-  for (const host of targetHosts) {
+  const syncHost = async (host: HostRow) => {
+    const sessions: UsageLedgerUpsert[] = [];
+    const quotas: UsageQuotaUpsert[] = [];
+    const hostWarnings: UsageSyncWarning[] = [];
+    let hostSynced = 0;
+    let hostSkippedUnchanged = 0;
     const hostName = sanitizeUsageText(host.config.name, 80) || host.id;
     if (host.config.enabled === false) {
-      warnings.push({
+      hostWarnings.push({
         hostId: host.id,
         hostName,
         code: "host_disabled",
         message: "Host is disabled and was skipped during usage sync",
       });
-      continue;
+      return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
     }
 
     const acpUpserts = collectAcpUsageForHost(
@@ -159,16 +173,43 @@ async function runUserUsageSync(
       host,
       deps.listAcpSessions ? deps.listAcpSessions(userId, host.id) : undefined,
     );
-    allSessions.push(...acpUpserts);
+    sessions.push(...acpUpserts);
 
     if (host.config.kind === "local") {
       const emptyCursors: UsageCursorMap = {};
       const codexCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "codex");
       const claudeCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "claude-code");
       const agyCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "agy");
-      const codexRes = collectLocalCodexUsage(host, codexCursors);
-      const claudeRes = collectLocalClaudeUsage(host, claudeCursors);
-      const agyRes = collectLocalAgyUsage(host, agyCursors);
+      const collect = async (
+        provider: "codex" | "claude-code" | "agy",
+        cursors: UsageCursorMap,
+      ) => {
+        try {
+          return await collectLocalUsageInWorker(provider, host, cursors, {
+            signal,
+            timeoutMs: deps.localCollectorTimeoutMs,
+          });
+        } catch (error) {
+          if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+            throw error;
+          }
+          if (error instanceof HostProbeTimeoutError) {
+            hostWarnings.push({
+              hostId: host.id,
+              hostName,
+              code: "timeout",
+              message: `${provider} local usage scan exceeded its independent timeout`,
+            });
+            return { sessions: [], quotas: [], skippedUnchanged: 0, warnings: [] };
+          }
+          throw error;
+        }
+      };
+      const [codexRes, claudeRes, agyRes] = await Promise.all([
+        collect("codex", codexCursors),
+        collect("claude-code", claudeCursors),
+        collect("agy", agyCursors),
+      ]);
       // Preserve nativeCostUsd if an ACP session overlaps a local AGY transcript
       const acpNativeById = new Map(
         acpUpserts
@@ -179,59 +220,142 @@ async function runUserUsageSync(
         const nativeCost = acpNativeById.get(item.sessionId);
         return nativeCost !== undefined ? { ...item, nativeCostUsd: nativeCost } : item;
       });
-      const sniffedQuotas = collectLocalSubscriptionQuotaUpserts(host, { now });
-      const agyGroups = deps.probeAgyQuota
-        ? await deps.probeAgyQuota(host, now)
-        : await probeAgyCliSubscriptionQuota({ hostConfig: host.config, now });
+      const quotaTimeoutMs = deps.localCollectorTimeoutMs ?? 8_000;
+      const collectQuota = async <T>(
+        label: string,
+        run: (laneSignal: AbortSignal) => Promise<T>,
+        fallback: T,
+      ): Promise<T> => {
+        try {
+          return await runHostProbeTask("usage-quota", run, {
+            timeoutMs: quotaTimeoutMs,
+            signal,
+          });
+        } catch (error) {
+          if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+            throw error;
+          }
+          if (!(error instanceof HostProbeTimeoutError)) throw error;
+          hostWarnings.push({
+            hostId: host.id,
+            hostName,
+            code: "timeout",
+            message: `${label} exceeded its independent timeout`,
+          });
+          return fallback;
+        }
+      };
+      const [sniffedQuotas, agyGroups] = await Promise.all([
+        collectQuota(
+          "local subscription quota scan",
+          (laneSignal) =>
+            collectLocalSubscriptionQuotaUpsertsAsync(host, {
+              now,
+              allowStale: !forceLocalRescan,
+              bypassCache: forceLocalRescan,
+              waitMs: Math.min(1_000, quotaTimeoutMs),
+              signal: laneSignal,
+            }),
+          [],
+        ),
+        collectQuota(
+          "AGY CLI quota probe",
+          (laneSignal) =>
+            deps.probeAgyQuota
+              ? deps.probeAgyQuota(host, now, laneSignal)
+              : probeAgyCliSubscriptionQuota({
+                  hostConfig: host.config,
+                  now,
+                  staleWhileRevalidate: true,
+                  waitMs: Math.min(1_000, quotaTimeoutMs),
+                  signal: laneSignal,
+                }),
+          [] as AgyCliQuotaGroup[],
+        ),
+      ]);
       const agyCliQuotas = agyGroupsToQuotaUpserts(host.id, agyGroups);
       const filteredSniffed =
         agyCliQuotas.length > 0
           ? sniffedQuotas.filter((q) => q.provider !== "agy")
           : sniffedQuotas;
-      allSessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
-      allQuotas.push(
+      sessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
+      quotas.push(
         ...codexRes.quotas,
         ...claudeRes.quotas,
         ...agyRes.quotas,
         ...filteredSniffed,
         ...agyCliQuotas,
       );
-      skippedUnchanged +=
+      hostSkippedUnchanged +=
         codexRes.skippedUnchanged + claudeRes.skippedUnchanged + agyRes.skippedUnchanged;
-      warnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);
-      syncedHosts += 1;
-      continue;
+      hostWarnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);
+      hostSynced += 1;
+      return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
     }
 
     if (host.config.kind === "ssh") {
       const codexCursors = getHostSessionCursors(userId, host.id, "codex");
       const claudeCursors = getHostSessionCursors(userId, host.id, "claude-code");
-      const remoteRes = await collectRemoteSshUsage(
-        host,
-        codexCursors,
-        claudeCursors,
-        remoteRunner,
-        remoteTimeoutMs,
-      );
-      allSessions.push(...remoteRes.sessions);
-      allQuotas.push(...remoteRes.quotas);
-      skippedUnchanged += remoteRes.skippedUnchanged;
-      warnings.push(...remoteRes.warnings);
+      let remoteRes: Awaited<ReturnType<typeof collectRemoteSshUsage>>;
+      try {
+        remoteRes = await runHostProbeTask(
+          "usage-quota",
+          (laneSignal) =>
+            collectRemoteSshUsage(
+              host,
+              codexCursors,
+              claudeCursors,
+              remoteRunner,
+              remoteTimeoutMs,
+              laneSignal,
+            ),
+          { timeoutMs: remoteTimeoutMs, signal },
+        );
+      } catch (error) {
+        if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+          throw error;
+        }
+        if (!(error instanceof HostProbeTimeoutError)) throw error;
+        hostWarnings.push({
+          hostId: host.id,
+          hostName,
+          code: "timeout",
+          message: "Host usage scan exceeded its independent timeout",
+        });
+        return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
+      }
+      sessions.push(...remoteRes.sessions);
+      quotas.push(...remoteRes.quotas);
+      hostSkippedUnchanged += remoteRes.skippedUnchanged;
+      hostWarnings.push(...remoteRes.warnings);
       const failedHard = remoteRes.warnings.some(
         (w) => w.code === "host_unreachable" || w.code === "timeout",
       );
-      if (!failedHard) syncedHosts += 1;
-      continue;
+      if (!failedHard) hostSynced += 1;
+      return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
     }
 
     // ws / agent hosts do not expose direct filesystem scans yet
-    warnings.push({
+    hostWarnings.push({
       hostId: host.id,
       hostName,
       code: "unsupported_host",
       message: "Direct session file usage scan is not supported for this host type",
     });
-    if (acpUpserts.length > 0) syncedHosts += 1;
+    if (acpUpserts.length > 0) hostSynced += 1;
+    return { sessions, quotas, warnings: hostWarnings, syncedHosts: hostSynced, skippedUnchanged: hostSkippedUnchanged };
+  };
+
+  const hostParts = await Promise.all(targetHosts.map((host) => syncHost(host)));
+  if (signal?.aborted) {
+    throw signal.reason ?? Object.assign(new Error("usage sync cancelled"), { name: "AbortError" });
+  }
+  for (const part of hostParts) {
+    allSessions.push(...part.sessions);
+    allQuotas.push(...part.quotas);
+    warnings.push(...part.warnings);
+    syncedHosts += part.syncedHosts;
+    skippedUnchanged += part.skippedUnchanged;
   }
 
   // Persist provider sessions first so delegation dedup sees freshly discovered IDs
@@ -266,20 +390,26 @@ async function runUserUsageSync(
  */
 export async function syncUsageForUser(
   userId: string,
-  options: { hostIds?: string[]; force?: boolean } = {},
+  options: { hostIds?: string[]; force?: boolean; signal?: AbortSignal } = {},
   deps: UsageSyncDeps = {},
 ): Promise<UsageSyncResponse> {
-  await settlePendingUsageNotifications(userId);
+  if (options.signal?.aborted) {
+    throw options.signal.reason ?? Object.assign(new Error("usage sync cancelled"), { name: "AbortError" });
+  }
+  await waitForSharedTask(settlePendingUsageNotifications(userId), options.signal);
   const userHosts = listHosts(userId);
   const targetHosts = validateHostIds(userHosts, options.hostIds);
   const forceLocalRescan = Boolean(options.force) || dirtyUsers.delete(userId);
 
   const existing = inFlightByUser.get(userId);
   if (existing && !forceLocalRescan) {
-    return existing;
+    return observeSharedAbortableTask(existing, "usage sync", options.signal);
   }
-  if (existing) await existing;
+  if (existing) {
+    await observeSharedAbortableTask(existing, "usage sync", options.signal);
+  }
 
+  const controller = new AbortController();
   const task = runUserUsageSync(
     userId,
     targetHosts,
@@ -287,12 +417,20 @@ export async function syncUsageForUser(
     true,
     deps,
     forceLocalRescan,
+    controller.signal,
   ).finally(() => {
-    if (inFlightByUser.get(userId) === task) {
+    shared.settled = true;
+    if (inFlightByUser.get(userId) === shared) {
       inFlightByUser.delete(userId);
     }
   });
 
-  inFlightByUser.set(userId, task);
-  return task;
+  const shared: SharedAbortableTask<UsageSyncResponse> = {
+    promise: task,
+    controller,
+    consumers: 0,
+    settled: false,
+  };
+  inFlightByUser.set(userId, shared);
+  return observeSharedAbortableTask(shared, "usage sync", options.signal);
 }
