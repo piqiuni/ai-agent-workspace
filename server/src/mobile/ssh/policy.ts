@@ -20,6 +20,7 @@ import {
   type SshDirectPolicy,
   type SshDirectPolicyEvidence,
   type SshDirectPolicyInput,
+  type SshDirectPolicyOptions,
   type SshDirectRestrictionBinding,
   type SshDirectRestrictionChecks,
   type SshDirectRestrictionEvidence,
@@ -288,8 +289,11 @@ function normalizeConnectionLimit(value: unknown): number {
  */
 export function createSshDirectPolicy(
   input: SshDirectPolicyInput,
-  options: { now?: number; gatewayHttpPort?: number } = {},
+  options: SshDirectPolicyOptions,
 ): SshDirectPolicy {
+  if (!isRecord(options) || !("gatewayHttpPort" in options)) {
+    throw sshDirectPolicyError("ssh_route_descriptor_invalid");
+  }
   if (!isRecord(input) || !isRecord(input.route)) {
     throw sshDirectPolicyError("ssh_route_descriptor_invalid");
   }
@@ -315,9 +319,7 @@ export function createSshDirectPolicy(
   }
   const host = normalizeSshGatewayHost(route.host);
   const port = normalizeSshPort(route.port);
-  const gatewayHttpPort = normalizeGatewayHttpPort(
-    options.gatewayHttpPort ?? SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
-  );
+  const gatewayHttpPort = normalizeGatewayHttpPort(options.gatewayHttpPort);
   const mobileProtocolPort = normalizeMobileProtocolPort(
     route.mobileProtocolPort,
     port,

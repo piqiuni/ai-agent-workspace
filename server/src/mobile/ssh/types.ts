@@ -107,6 +107,11 @@ export interface SshDirectPolicyInput {
   maxConnections?: number;
 }
 
+export interface SshDirectPolicyOptions {
+  gatewayHttpPort: number;
+  now?: number;
+}
+
 export interface SshFixedForwardTarget {
   host: string;
   port: number;

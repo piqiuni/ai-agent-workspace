@@ -13,6 +13,9 @@ SSH route.
 - Restriction evidence is digest-bound to the normalized SSH endpoint,
   dedicated account and `mobileProtocolPort`; replaying evidence from another
   Route fails closed.
+- `createSshDirectPolicy` requires an explicit trusted `gatewayHttpPort`
+  configuration; omission or an omitted port fails closed rather than falling
+  back to `8060`.
 - The only forward target is the Route descriptor's dedicated mobile-protocol
   loopback port. Default Gateway HTTP port `8060`, the effective HTTP/UI port
   and every other destination fail closed. The module exposes no generic

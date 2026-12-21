@@ -6,10 +6,11 @@ import {
   SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
   SshDirectPolicyError,
   assertFixedSshForwardTarget,
-  createSshDirectPolicy,
+  createSshDirectPolicy as createStrictPolicy,
   normalizeSshHostKeyFingerprint,
   sshDirectRestrictionEvidenceDigest,
   verifyPinnedSshHostKey,
+  type SshDirectPolicyOptions,
   type SshDirectPolicyInput,
 } from "../src/mobile/ssh/index.js";
 
@@ -73,23 +74,53 @@ function input(overrides: Partial<SshDirectPolicyInput> = {}): SshDirectPolicyIn
   };
 }
 
+function policy(
+  candidate: SshDirectPolicyInput,
+  options: Partial<SshDirectPolicyOptions> = {},
+) {
+  return createStrictPolicy(candidate, {
+    gatewayHttpPort: 8060,
+    ...options,
+  });
+}
+
 function code(error: unknown): string | null {
   return error instanceof SshDirectPolicyError ? error.code : null;
 }
 
 test("creates a ready policy only with complete verified restrictions and fixed target", () => {
-  const policy = createSshDirectPolicy(input(), { now: 1_800_000_001_000 });
-  assert.equal(policy.version, "ssh-direct-policy-v1");
-  assert.equal(policy.descriptor.version, "ssh-direct-route-v1");
-  assert.equal(policy.descriptor.host, "win-gw.example.test");
-  assert.equal(policy.descriptor.forward.mode, "direct-tcpip-fixed");
-  assert.equal(policy.descriptor.forward.destinationHost, "127.0.0.1");
-  assert.equal(policy.descriptor.mobileProtocolPort, 18443);
-  assert.equal(policy.descriptor.forward.destinationPort, 18443);
-  assert.equal(policy.descriptor.forward.maxConnections, 2);
-  assert.equal(policy.evidence.restrictionsVerified, true);
-  assert.deepEqual(policy.evidence.binding, EVIDENCE_BINDING);
-  assert.equal(JSON.stringify(policy).includes("PRIVATE KEY"), false);
+  const created = policy(input(), { now: 1_800_000_001_000 });
+  assert.equal(created.version, "ssh-direct-policy-v1");
+  assert.equal(created.descriptor.version, "ssh-direct-route-v1");
+  assert.equal(created.descriptor.host, "win-gw.example.test");
+  assert.equal(created.descriptor.forward.mode, "direct-tcpip-fixed");
+  assert.equal(created.descriptor.forward.destinationHost, "127.0.0.1");
+  assert.equal(created.descriptor.mobileProtocolPort, 18443);
+  assert.equal(created.descriptor.forward.destinationPort, 18443);
+  assert.equal(created.descriptor.forward.maxConnections, 2);
+  assert.equal(created.evidence.restrictionsVerified, true);
+  assert.deepEqual(created.evidence.binding, EVIDENCE_BINDING);
+  assert.equal(JSON.stringify(created).includes("PRIVATE KEY"), false);
+});
+
+test("requires an explicit trusted gatewayHttpPort configuration", () => {
+  // @ts-expect-error gatewayHttpPort is mandatory trusted configuration.
+  void (() => createStrictPolicy(input()));
+  const withoutOptions = createStrictPolicy as unknown as (
+    candidate: SshDirectPolicyInput,
+  ) => ReturnType<typeof createStrictPolicy>;
+  assert.throws(
+    () => withoutOptions(input()),
+    (error) => code(error) === "ssh_route_descriptor_invalid",
+  );
+  const withoutPort = createStrictPolicy as unknown as (
+    candidate: SshDirectPolicyInput,
+    options: { now?: number },
+  ) => ReturnType<typeof createStrictPolicy>;
+  assert.throws(
+    () => withoutPort(input(), { now: 1_800_000_001_000 }),
+    (error) => code(error) === "ssh_route_descriptor_invalid",
+  );
 });
 
 test("canonicalizes SHA-256 fingerprints and compares pin and observation together", () => {
@@ -138,7 +169,7 @@ test("unverified, incomplete or stale-evidence-like policies fail closed", () =>
     code(
       (() => {
         try {
-          createSshDirectPolicy(input({ evidence: evidence({ status: "unverified" }) }));
+          policy(input({ evidence: evidence({ status: "unverified" }) }));
         } catch (error) {
           return error;
         }
@@ -154,7 +185,7 @@ test("unverified, incomplete or stale-evidence-like policies fail closed", () =>
     code(
       (() => {
         try {
-          createSshDirectPolicy(input({ evidence: evidence({ checks: incomplete }) }));
+          policy(input({ evidence: evidence({ checks: incomplete }) }));
         } catch (error) {
           return error;
         }
@@ -166,21 +197,21 @@ test("unverified, incomplete or stale-evidence-like policies fail closed", () =>
 
   assert.throws(
     () =>
-      createSshDirectPolicy(
+      policy(
         input({ evidence: evidence({ opensshVersion: "OpenSSH_for_Windows_9.4p2" }) }),
       ),
     (error) => code(error) === "ssh_restriction_evidence_invalid",
   );
   assert.throws(
     () =>
-      createSshDirectPolicy(input(), {
+      policy(input(), {
         now: 1_800_000_000_000 - 10 * 60_000,
       }),
     (error) => code(error) === "ssh_restriction_evidence_invalid",
   );
   assert.throws(
     () =>
-      createSshDirectPolicy(
+      policy(
         input({
           evidence: { ...evidence(), evidenceDigest: "not-a-digest" },
         }),
@@ -198,13 +229,13 @@ test("restriction evidence is bound to the exact SSH route and listener port", (
   ];
   for (const candidate of cases) {
     assert.throws(
-      () => createSshDirectPolicy(candidate, { now: 1_800_000_001_000 }),
+      () => policy(candidate, { now: 1_800_000_001_000 }),
       (error) => code(error) === "ssh_restriction_evidence_invalid",
     );
   }
   assert.throws(
     () =>
-      createSshDirectPolicy(
+      policy(
         input({
           evidence: evidence({
             binding: { ...EVIDENCE_BINDING, mobileProtocolPort: 20_000 },
@@ -220,7 +251,7 @@ test("rejects privileged principals and injection-shaped route descriptors", () 
   for (const username of ["Administrator", "admin", "root", "bad user", "a"]) {
     assert.throws(
       () =>
-        createSshDirectPolicy(
+        policy(
           input({
             route: { ...input().route, username },
           }),
@@ -239,7 +270,7 @@ test("rejects privileged principals and injection-shaped route descriptors", () 
   ]) {
     assert.throws(
       () =>
-        createSshDirectPolicy(
+        policy(
           input({ route: { ...input().route, host } }),
         ),
       (error) => code(error) === "ssh_route_descriptor_invalid",
@@ -247,14 +278,14 @@ test("rejects privileged principals and injection-shaped route descriptors", () 
   }
   assert.throws(
     () =>
-      createSshDirectPolicy(
+      policy(
         input({ route: { ...input().route, port: 8060 } }),
       ),
     (error) => code(error) === "ssh_route_descriptor_invalid",
   );
   assert.throws(
     () =>
-      createSshDirectPolicy({
+      policy({
         ...input(),
         destinationHost: "0.0.0.0",
       } as unknown as SshDirectPolicyInput),
@@ -264,7 +295,7 @@ test("rejects privileged principals and injection-shaped route descriptors", () 
 
 test("rejects unsupported/weak algorithms, MD5 fingerprints and out-of-range limits", () => {
   assert.throws(
-    () => createSshDirectPolicy(input({ hostKeyAlgorithm: "ssh-rsa" })),
+    () => policy(input({ hostKeyAlgorithm: "ssh-rsa" })),
     (error) => code(error) === "ssh_host_key_algorithm_unsupported",
   );
   assert.throws(
@@ -273,7 +304,7 @@ test("rejects unsupported/weak algorithms, MD5 fingerprints and out-of-range lim
   );
   assert.throws(
     () =>
-      createSshDirectPolicy(
+      policy(
         input({
           route: {
             ...input().route,
@@ -285,7 +316,7 @@ test("rejects unsupported/weak algorithms, MD5 fingerprints and out-of-range lim
   );
   for (const maxConnections of [0, 5, 1.5]) {
     assert.throws(
-      () => createSshDirectPolicy(input({ maxConnections })),
+      () => policy(input({ maxConnections })),
       (error) => code(error) === "ssh_route_descriptor_invalid",
     );
   }
@@ -295,7 +326,7 @@ test("requires a dedicated mobile listener port distinct from HTTP and SSH ports
   for (const mobileProtocolPort of [1023, 8060, 65_536, 22_222]) {
     assert.throws(
       () =>
-        createSshDirectPolicy(
+        policy(
           input({
             route: { ...input().route, mobileProtocolPort },
           }),
@@ -305,14 +336,14 @@ test("requires a dedicated mobile listener port distinct from HTTP and SSH ports
   }
   assert.throws(
     () =>
-      createSshDirectPolicy(input(), {
+      policy(input(), {
         gatewayHttpPort: 18_443,
         now: 1_800_000_001_000,
       }),
     (error) => code(error) === "ssh_route_descriptor_invalid",
   );
   assert.equal(
-    createSshDirectPolicy(input(), {
+    policy(input(), {
       gatewayHttpPort: 19_000,
       now: 1_800_000_001_000,
     }).descriptor.forward.destinationPort,
@@ -338,7 +369,7 @@ test("rejects decoded loopback, link-local and mapped IPv6 gateway targets", () 
   ];
   for (const host of denied) {
     assert.throws(
-      () => createSshDirectPolicy(input({ route: { ...input().route, host } })),
+      () => policy(input({ route: { ...input().route, host } })),
       (error) => code(error) === "ssh_route_descriptor_invalid",
       host,
     );
@@ -350,7 +381,7 @@ test("rejects decoded loopback, link-local and mapped IPv6 gateway targets", () 
     "8.8.8.8",
   ]) {
     assert.equal(
-      createSshDirectPolicy(
+      policy(
         input({
           route: { ...input().route, host },
           evidence: evidence({
