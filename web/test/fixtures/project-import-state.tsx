@@ -5,6 +5,7 @@ import { initLocale } from '../../src/i18n/store';
 import {
   refreshWorkspaceState,
   setWorkspaceStateAuthUser,
+  verifyWorkspaceAndRefresh,
 } from '../../src/lib/workspaceState';
 import { ProjectImportDialog } from '../../src/views/ProjectImportDialog';
 import '../../src/styles/theme.css';
@@ -17,6 +18,7 @@ declare global {
   interface Window {
     __projectImportFixture?: {
       refresh: () => Promise<void>;
+      verify: (workspaceId: string) => Promise<void>;
     };
   }
 }
@@ -35,6 +37,9 @@ const host: Host = {
 window.__projectImportFixture = {
   refresh: async () => {
     await refreshWorkspaceState('ws-fresh');
+  },
+  verify: async (workspaceId) => {
+    await verifyWorkspaceAndRefresh(workspaceId);
   },
 };
 

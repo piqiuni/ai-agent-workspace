@@ -84,7 +84,7 @@
   - 每次刷新/验证在发起时绑定当前认证用户、auth epoch 与单调 generation；登录、登出或换用户立即清空旧快照，迟到响应既不能跨用户广播，也不能回退同一用户的新快照。
   - 设置、Console、New Session、Delegation Preset、Fork 与 Delegation Review 等生产入口全部迁到共享 loader 或 auth-scoped snapshot；真实 Edge 浏览器挂载实际 New Session、Draft、Delegation、Preset Editor、Fork 与 Review hook，覆盖同路径跨 Host、验证成功重开、失败本地化只读、隐藏提示持久化及 user-A 延迟响应跨登出/user-B 登录隔离。
   - 移除存在持久引用的 Workspace 时先读取 delete-impact 与 fingerprint，显示引用数量/来源和同 Host 已验证别名；必须显式选择并确认后才发送 `{confirm, expectedFingerprint, reparentToWorkspaceId}`。过期或目标冲突的 409 只刷新影响并清空确认，不自动重放；无合格别名时禁止删除。删除成功后走认证/generation 作用域的刷新。
-  - Project Import 分别保存被动读取 generation 与订阅快照的 `{generation, workspaces}`；Host 扫描结束时优先采用更高 generation 的已发布快照，即使被动读取先返回、更新事件随后到达也仍重算候选。导入预览增加可刷新入口并覆盖重复刷新竞态。
+  - Project Import 分别保存被动读取 generation、订阅到的完整 `{generation, workspaces}` 快照与 workspace-only partial 事件；扫描结束时以完整快照为基线叠加更高 generation 的局部更新，初始尚无订阅完整快照时也会回到底层完整列表，不会把单条验证事件误当作全集。预览展示已注册 Workspace 的验证状态，并覆盖被动读取先返回、局部事件后到、Host 扫描仍挂起的竞态。
   - 验证：Workspace/workspace-tree 定向测试 29/29、8 个真实浏览器场景、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace、凭据或 SSH Host。
 
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：

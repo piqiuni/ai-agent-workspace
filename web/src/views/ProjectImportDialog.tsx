@@ -26,6 +26,7 @@ import {
   mergeWorkspaceState,
   refreshWorkspaceState,
   subscribeWorkspaceState,
+  type WorkspaceStateChangeDetail,
 } from '../lib/workspaceState';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
@@ -114,16 +115,19 @@ export function ProjectImportDialog({
   const [paseoMessage, setPaseoMessage] = useState('');
   const [paseoError, setPaseoError] = useState('');
   const [error, setError] = useState('');
+  const [workspaceVerifications, setWorkspaceVerifications] = useState<
+    Record<string, string>
+  >({});
   const [conflicts, setConflicts] = useState<Array<{ hostId: string; cwd: string; reason: string }>>(
     [],
   );
   const [targetMode, setTargetMode] = useState<'new' | 'existing'>('new');
   const [targetProjectId, setTargetProjectId] = useState(logicalProjects[0]?.id ?? '');
   const [name, setName] = useState('');
-  const latestWorkspaceSnapshot = useRef<{
-    workspaces: Workspace[];
-    generation: number;
-  } | null>(null);
+  const subscribedWorkspaceState = useRef<{
+    complete: { workspaces: Workspace[]; generation: number } | null;
+    partials: WorkspaceStateChangeDetail[];
+  }>({ complete: null, partials: [] });
 
   const localHost = useMemo(
     () => hosts.find((host) => host.kind === 'local' && host.enabled !== false) ?? null,
@@ -133,16 +137,20 @@ export function ProjectImportDialog({
   useEffect(
     () =>
       subscribeWorkspaceState((detail) => {
-        const workspaces =
-          detail.workspaces ??
-          mergeWorkspaceState(
-            latestWorkspaceSnapshot.current?.workspaces ?? [],
-            detail,
-          );
-        latestWorkspaceSnapshot.current = {
-          workspaces,
-          generation: detail.generation,
-        };
+        const current = subscribedWorkspaceState.current;
+        if (detail.workspaces !== undefined) {
+          current.complete = {
+            workspaces: detail.workspaces,
+            generation: detail.generation,
+          };
+          current.partials = [];
+        } else if (
+          detail.workspace &&
+          (!current.complete || detail.generation > current.complete.generation)
+        ) {
+          current.partials.push(detail);
+          if (current.partials.length > 100) current.partials.shift();
+        }
       }),
     [],
   );
@@ -220,37 +228,53 @@ export function ProjectImportDialog({
       .then(async ([workspaceResult, hostResults]) => {
         if (!active) return;
         if (!workspaceResult.authCurrent) return;
-        let snapshot: { workspaces: Workspace[]; generation: number } | null;
-        const subscribed = latestWorkspaceSnapshot.current;
-        if (subscribed && subscribed.generation > workspaceResult.generation) {
-          snapshot = subscribed;
+        let snapshot: { workspaces: Workspace[]; generation: number } | null = null;
+        let subscribed = subscribedWorkspaceState.current;
+        if (
+          subscribed.complete &&
+          subscribed.complete.generation > workspaceResult.generation
+        ) {
+          snapshot = subscribed.complete;
         } else if (workspaceResult.current) {
           snapshot = {
             workspaces: workspaceResult.workspaces,
             generation: workspaceResult.generation,
           };
-        } else if (subscribed) {
-          snapshot = subscribed;
+        } else if (subscribed.complete) {
+          snapshot = subscribed.complete;
         } else {
           try {
             const retried = await refreshWorkspaceState();
-            const latest = latestWorkspaceSnapshot.current;
+            subscribed = subscribedWorkspaceState.current;
             if (retried.published) {
               snapshot = {
                 workspaces: retried.workspaces,
                 generation: retried.generation,
               };
-            } else if (latest) {
-              snapshot = latest;
+            } else if (subscribed.complete) {
+              snapshot = subscribed.complete;
             } else {
               return;
             }
           } catch (refreshError) {
-            if (!latestWorkspaceSnapshot.current) throw refreshError;
-            snapshot = latestWorkspaceSnapshot.current;
+            if (!subscribedWorkspaceState.current.complete) throw refreshError;
+            snapshot = subscribedWorkspaceState.current.complete;
           }
         }
         if (!active || !snapshot) return;
+        subscribed = subscribedWorkspaceState.current;
+        if (
+          subscribed.complete &&
+          subscribed.complete.generation > snapshot.generation
+        ) {
+          snapshot = subscribed.complete;
+        }
+        let workspaces = snapshot.workspaces;
+        for (const detail of subscribed.partials) {
+          if (detail.generation > snapshot.generation) {
+            workspaces = mergeWorkspaceState(workspaces, detail);
+          }
+        }
         const projectsByHost = new Map<string, ProjectInfo[]>();
         const sessionsByHost = new Map<string, SessionSummary[]>();
         const errorsByHost = new Map<string, string>();
@@ -265,13 +289,21 @@ export function ProjectImportDialog({
             projectsByHost,
             sessionsByHost,
             logicalProjects,
-            workspaces: snapshot.workspaces,
+            workspaces,
             errorsByHost,
           },
           t,
         );
         setGroups(derived.groups);
         setSelected(defaultImportSelection(derived.groups));
+        setWorkspaceVerifications(
+          Object.fromEntries(
+            workspaces.map((workspace) => [
+              workspace.id,
+              workspace.verification?.state ?? 'unverified',
+            ]),
+          ),
+        );
       })
       .catch((cause) => {
         if (active) setError(messageOf(cause, t('dialog.projectImport.error.load')));
@@ -615,12 +647,18 @@ export function ProjectImportDialog({
                       <div className="project-import-list">
                         {group.candidates.map((candidate) => {
                           const selectable = isSelectableImportCandidate(candidate);
+                          const workspaceVerification = candidate.registeredWorkspaceId
+                            ? workspaceVerifications[candidate.registeredWorkspaceId]
+                            : undefined;
                           return (
                             <label
                               className={`project-import-row${
                                 selectable ? '' : ' project-import-row--locked'
                               }`}
                               key={candidate.key}
+                              data-workspace-verification-state={
+                                workspaceVerification ?? undefined
+                              }
                             >
                               <input
                                 type="checkbox"
@@ -641,6 +679,14 @@ export function ProjectImportDialog({
                                 >
                                   {importCandidateStateLabel(candidate.state, t)}
                                 </span>
+                                {workspaceVerification === 'verified' ? (
+                                  <span
+                                    className="chip chip--ok"
+                                    data-import-workspace-verified
+                                  >
+                                    {t('dialog.projectImport.workspaceVerified')}
+                                  </span>
+                                ) : null}
                                 {candidate.sessionCount > 0 ? (
                                   <span className="project-import-sessions">
                                     {candidate.sessionCount}

@@ -10,7 +10,7 @@ import type { Workspace } from '../src/lib/api';
 
 const ARTIFACTS = path.resolve('artifacts/issue-440-workspace-state');
 
-function workspace(id: string, cwd: string): Workspace {
+function workspace(id: string, cwd: string, verified = false): Workspace {
   return {
     id,
     projectId: null,
@@ -19,7 +19,22 @@ function workspace(id: string, cwd: string): Workspace {
     branch: null,
     kind: 'checkout',
     parentWorkspaceId: null,
-    verification: null,
+    verification: verified
+      ? {
+          id: `mapping-${id}`,
+          hostId: 'win',
+          workspaceId: id,
+          localRoot: cwd,
+          hostRoot: cwd,
+          state: 'verified',
+          platform: 'win32',
+          caseSensitivity: 'insensitive',
+          homePath: null,
+          verifiedAt: 1,
+          errorCode: null,
+          error: null,
+        }
+      : null,
   };
 }
 
@@ -83,12 +98,19 @@ test(
     const projectsStarted = [deferred(), deferred()];
     const sessionsStarted = [deferred(), deferred()];
     try {
-      const fresh = [
-        workspace('ws-fresh', 'C:\\Projects\\FreshRepo'),
-        workspace('ws-refreshed', 'C:\\Projects\\RefreshedRepo'),
-      ];
-      const refreshResponses = [[fresh[0]!], [fresh[1]!]];
-      let workspaceGets = 0;
+      const fresh = workspace('ws-fresh', 'C:\\Projects\\FreshRepo', false);
+      const verifiedFresh = workspace('ws-fresh', 'C:\\Projects\\FreshRepo', true);
+      const other = workspace('ws-other', 'C:\\Projects\\OtherRepo', false);
+      const refreshed = workspace(
+        'ws-refreshed',
+        'C:\\Projects\\RefreshedRepo',
+        false,
+      );
+      let workspaceRequestMode:
+        | 'passive-0'
+        | 'verify-refresh-fail'
+        | 'passive-1'
+        | 'refresh-1' = 'passive-0';
       let projectGets = 0;
       let sessionGets = 0;
       const page: Page = await browser.newPage({
@@ -107,19 +129,40 @@ test(
           pathname === '/api/workspaces' &&
           route.request().method() === 'GET'
         ) {
-          workspaceGets += 1;
-          if (workspaceGets % 2 === 1) {
-            const batch = (workspaceGets - 1) / 2;
+          if (workspaceRequestMode === 'verify-refresh-fail') {
+            await route.fulfill({
+              status: 503,
+              json: { error: 'refresh unavailable', code: 'upstream_failed' },
+            });
+          } else if (workspaceRequestMode === 'passive-0') {
+            const batch = 0;
+            passiveStarted[batch]!.resolve();
+            await passiveGate[batch]!.promise;
+            await route.fulfill({ json: { workspaces: [fresh, other] } });
+            passiveAnswered[batch]!.resolve();
+          } else if (workspaceRequestMode === 'passive-1') {
+            const batch = 1;
             passiveStarted[batch]!.resolve();
             await passiveGate[batch]!.promise;
             await route.fulfill({ json: { workspaces: [] } });
             passiveAnswered[batch]!.resolve();
           } else {
-            const batch = workspaceGets / 2 - 1;
             await route.fulfill({
-              json: { workspaces: refreshResponses[batch] ?? [] },
+              json: { workspaces: [refreshed] },
             });
           }
+          return;
+        }
+        if (
+          pathname === '/api/workspaces/ws-fresh/verify' &&
+          route.request().method() === 'POST'
+        ) {
+          await route.fulfill({
+            json: {
+              workspace: verifiedFresh,
+              verification: verifiedFresh.verification,
+            },
+          });
           return;
         }
         if (
@@ -161,7 +204,10 @@ test(
       await withTimeout(sessionsStarted[0]!.promise, 'initial session scan');
       passiveGate[0]!.resolve();
       await withTimeout(passiveAnswered[0]!.promise, 'initial passive Workspace answer');
-      await page.evaluate(() => window.__projectImportFixture?.refresh());
+      workspaceRequestMode = 'verify-refresh-fail';
+      await page.evaluate(() =>
+        window.__projectImportFixture?.verify('ws-fresh'),
+      );
       sessionGate[0]!.resolve();
       await page
         .locator('.project-import-path')
@@ -172,12 +218,29 @@ test(
             `${String(error)}\nerrors=${browserErrors.join(' | ')}\nbody=${await page.locator('body').innerText()}`,
           );
         });
-      assert.equal(await page.locator('.project-import-row').count(), 1);
+      assert.equal(await page.locator('.project-import-row').count(), 2);
+      const verifiedRow = page.locator(
+        '.project-import-row[data-workspace-verification-state="verified"]',
+      );
+      await verifiedRow.waitFor();
+      assert.match(await verifiedRow.innerText(), /C:\\Projects\\FreshRepo/);
+      assert.match(
+        await verifiedRow.locator('[data-import-workspace-verified]').innerText(),
+        /已验证/,
+      );
+      assert.equal(
+        await page
+          .locator('.project-import-row')
+          .filter({ hasText: 'C:\\Projects\\OtherRepo' })
+          .count(),
+        1,
+      );
       await page.screenshot({
-        path: path.join(ARTIFACTS, 'project-import-superseded-initial.png'),
+        path: path.join(ARTIFACTS, 'project-import-partial-overlay.png'),
         fullPage: true,
       });
 
+      workspaceRequestMode = 'passive-1';
       await page.locator('[data-testid="project-import-refresh"]').click();
       await Promise.all([
         withTimeout(passiveStarted[1]!.promise, 'refreshed passive Workspace read'),
@@ -185,6 +248,7 @@ test(
       ]);
       projectGate[1]!.resolve();
       await withTimeout(sessionsStarted[1]!.promise, 'refreshed session scan');
+      workspaceRequestMode = 'refresh-1';
       await page.evaluate(() => window.__projectImportFixture?.refresh());
       passiveGate[1]!.resolve();
       sessionGate[1]!.resolve();

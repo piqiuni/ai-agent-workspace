@@ -516,6 +516,7 @@ export const dialogs = {
   'dialog.projectImport.title': 'Import projects',
   'dialog.projectImport.close': 'Close project import',
   'dialog.projectImport.refreshPreview': 'Refresh import preview',
+  'dialog.projectImport.workspaceVerified': 'Verified',
   'dialog.projectImport.target': 'Import target',
   'dialog.projectImport.projectName': 'Project name',
   'dialog.projectImport.existing': 'Existing project',
