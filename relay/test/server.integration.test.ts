@@ -1,0 +1,359 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocket, type ClientOptions, type RawData } from "ws";
+import {
+  StaticJoinTokenAuthorizer,
+  type RelayJoinAuthorizer,
+  type StaticJoinGrant,
+} from "../src/authorizer.js";
+import {
+  decodeAcceptedFrame,
+  encodeJoinFrame,
+  type RelayAcceptedFrame,
+  type RelayPeerRole,
+} from "../src/protocol.js";
+import {
+  DEFAULT_RELAY_LIMITS,
+  RelayServer,
+  type RelayServerLimits,
+  type RelayListenInfo,
+} from "../src/server.js";
+
+const ROUTE_A = "route_a_abcdefghijklmnop";
+const ROUTE_B = "route_b_abcdefghijklmnop";
+const ROUTE_ORPHAN = "route_orphan_abcdefghijklmnop";
+const TOKEN_GATEWAY = "gateway_token_0123456789abcdef";
+const TOKEN_MOBILE = "mobile__token_0123456789abcdef";
+const TOKEN_ORPHAN = "orphan__token_0123456789abcdef";
+const TOKEN_WRONG = "wrong___token_0123456789abcdef";
+
+function rawToBuffer(raw: RawData): Buffer {
+  if (Buffer.isBuffer(raw)) return raw;
+  if (raw instanceof ArrayBuffer) return Buffer.from(raw);
+  if (Array.isArray(raw)) return Buffer.concat(raw.map((entry) => Buffer.from(entry)));
+  return Buffer.from(raw);
+}
+
+function grants(): StaticJoinGrant[] {
+  return [
+    { routeId: ROUTE_A, credential: TOKEN_GATEWAY, roles: ["gateway"] },
+    { routeId: ROUTE_A, credential: TOKEN_MOBILE, roles: ["mobile"] },
+    { routeId: ROUTE_B, credential: TOKEN_GATEWAY, roles: ["gateway"] },
+    { routeId: ROUTE_B, credential: TOKEN_MOBILE, roles: ["mobile"] },
+    { routeId: ROUTE_ORPHAN, credential: TOKEN_ORPHAN, roles: ["mobile"] },
+  ];
+}
+
+function authorizer(singleUse = false): RelayJoinAuthorizer {
+  const staticAuthorizer = new StaticJoinTokenAuthorizer(grants(), { singleUse });
+  return (request) => staticAuthorizer.authorize(request);
+}
+
+class Client {
+  readonly ws: WebSocket;
+  readonly #messages: Buffer[] = [];
+  readonly #messageWaiters: Array<{
+    resolve: (value: Buffer) => void;
+    reject: (error: Error) => void;
+    timer: NodeJS.Timeout;
+  }> = [];
+  #closed: { code: number; reason: string } | null = null;
+  readonly #closeWaiters: Array<(value: { code: number; reason: string }) => void> = [];
+
+  constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.on("message", (raw, isBinary) => {
+      assert.equal(isBinary, true);
+      const frame = rawToBuffer(raw);
+      const waiter = this.#messageWaiters.shift();
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(frame);
+      } else {
+        this.#messages.push(frame);
+      }
+    });
+    ws.on("close", (code, reason) => {
+      this.#closed = { code, reason: reason.toString("utf8") };
+      for (const waiter of this.#closeWaiters.splice(0)) waiter(this.#closed);
+      for (const waiter of this.#messageWaiters.splice(0)) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error("websocket_closed"));
+      }
+    });
+    ws.on("error", () => {
+      /* close event is authoritative */
+    });
+  }
+
+  nextMessage(timeoutMs = 2000): Promise<Buffer> {
+    const buffered = this.#messages.shift();
+    if (buffered) return Promise.resolve(buffered);
+    return new Promise<Buffer>((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const index = this.#messageWaiters.indexOf(waiter);
+          if (index >= 0) this.#messageWaiters.splice(index, 1);
+          reject(new Error("message_timeout"));
+        }, timeoutMs),
+      };
+      this.#messageWaiters.push(waiter);
+    });
+  }
+
+  waitClose(timeoutMs = 2000): Promise<{ code: number; reason: string }> {
+    if (this.#closed) return Promise.resolve(this.#closed);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("close_timeout")), timeoutMs);
+      this.#closeWaiters.push((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+    });
+  }
+
+  sendJoin(role: RelayPeerRole, routeId: string, token = role === "gateway" ? TOKEN_GATEWAY : TOKEN_MOBILE): void {
+    this.ws.send(encodeJoinFrame(role, routeId, Buffer.from(token)), { binary: true });
+  }
+}
+
+async function openClient(url: string, options: Omit<ClientOptions, "perMessageDeflate"> = {}): Promise<Client> {
+  const ws = new WebSocket(url, { ...options, perMessageDeflate: false });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("open_timeout")), 2000);
+    ws.once("open", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    ws.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+  return new Client(ws);
+}
+
+async function join(
+  url: string,
+  role: RelayPeerRole,
+  routeId: string,
+  options: Omit<ClientOptions, "perMessageDeflate"> = {},
+  token?: string,
+): Promise<{ client: Client; accepted: RelayAcceptedFrame }> {
+  const client = await openClient(url, options);
+  client.sendJoin(role, routeId, token);
+  const accepted = decodeAcceptedFrame(await client.nextMessage());
+  assert.equal(accepted.role, role);
+  return { client, accepted };
+}
+
+async function startRelay(
+  t: TestContext,
+  overrides: Partial<RelayServerLimits> = {},
+): Promise<{ server: RelayServer; info: RelayListenInfo }> {
+  const limits: RelayServerLimits = {
+    ...DEFAULT_RELAY_LIMITS,
+    maxFrameBytes: 4096,
+    maxQueuedBytes: 16 * 1024,
+    maxQueuedFrames: 8,
+    handshakeTimeoutMs: 500,
+    heartbeatIntervalMs: 500,
+    ...overrides,
+  };
+  const server = new RelayServer({
+    host: "127.0.0.1",
+    port: 0,
+    allowInsecureLoopback: true,
+    authorizer: authorizer(),
+    limits,
+  });
+  const info = await server.start();
+  t.after(async () => {
+    await server.close();
+  });
+  return { server, info };
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await delay(10);
+  }
+  throw new Error("condition_timeout");
+}
+
+async function expectUpgradeStatus(url: string, expectedStatus: number): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const ws = new WebSocket(url, { perMessageDeflate: false });
+    const timer = setTimeout(() => reject(new Error("upgrade_timeout")), 2000);
+    ws.once("unexpected-response", (_request, response) => {
+      clearTimeout(timer);
+      assert.equal(response.statusCode, expectedStatus);
+      response.resume();
+      ws.terminate();
+      resolve();
+    });
+    ws.once("open", () => {
+      clearTimeout(timer);
+      ws.terminate();
+      reject(new Error("unexpected_websocket_upgrade"));
+    });
+    ws.once("error", () => {
+      /* expected after an unexpected HTTP response */
+    });
+  });
+}
+
+test("health/readiness and exact opaque bidirectional routing remain route-isolated", async (t) => {
+  const { server, info } = await startRelay(t);
+  const health = await fetch(`http://${info.host}:${info.port}/healthz`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: "ok" });
+  const ready = await fetch(`http://${info.host}:${info.port}/readyz`);
+  assert.equal(ready.status, 200);
+
+  const ga = await join(info.url, "gateway", ROUTE_A);
+  const ma = await join(info.url, "mobile", ROUTE_A);
+  const gb = await join(info.url, "gateway", ROUTE_B);
+  const mb = await join(info.url, "mobile", ROUTE_B);
+  assert.equal(ga.accepted.maxFrameBytes, 4096);
+  assert.equal(ga.accepted.maxQueuedBytes, 16 * 1024);
+  assert.notEqual(ga.accepted.connectionId, ma.accepted.connectionId);
+
+  const aToM = Buffer.from("route-a-ciphertext-0123456789", "utf8");
+  const mToA = Buffer.from([0, 1, 2, 3, 255, 254, 128]);
+  const bToM = Buffer.from("route-b-ciphertext-9876543210", "utf8");
+  ga.client.ws.send(aToM, { binary: true });
+  gb.client.ws.send(bToM, { binary: true });
+  ma.client.ws.send(mToA, { binary: true });
+
+  const deliveries = await Promise.all([
+    ma.client.nextMessage(),
+    mb.client.nextMessage(),
+    ga.client.nextMessage(),
+  ]);
+  assert.deepEqual(deliveries[0], aToM);
+  assert.deepEqual(deliveries[1], bToM);
+  assert.deepEqual(deliveries[2], mToA);
+  assert.equal(server.stats().forwardedFrames, 3);
+  assert.equal(
+    server.stats().forwardedBytes,
+    aToM.byteLength + bToM.byteLength + mToA.byteLength,
+  );
+  assert.equal(server.stats().pairedRoutes, 2);
+});
+
+test("queries are rejected and malformed, text, empty, oversize and unauthenticated frames close", async (t) => {
+  const { server, info } = await startRelay(t, { handshakeTimeoutMs: 80 });
+  await expectUpgradeStatus(`${info.url}?token=${TOKEN_GATEWAY}`, 400);
+
+  const badControl = await openClient(info.url);
+  badControl.ws.send(Buffer.from("not-a-control-frame"), { binary: true });
+  assert.equal((await badControl.waitClose()).code, 1002);
+
+  const text = await openClient(info.url);
+  text.ws.send("plaintext-not-allowed");
+  assert.equal((await text.waitClose()).code, 1002);
+
+  const empty = await join(info.url, "gateway", ROUTE_A);
+  empty.client.ws.send(Buffer.alloc(0), { binary: true });
+  assert.equal((await empty.client.waitClose()).code, 1002);
+
+  const oversized = await join(info.url, "gateway", ROUTE_A);
+  oversized.client.ws.send(Buffer.alloc(4097, 1), { binary: true });
+  assert.equal((await oversized.client.waitClose()).code, 1009);
+
+  const timeout = await openClient(info.url);
+  assert.equal((await timeout.waitClose()).code, 4001);
+  await waitFor(() => server.stats().rejectedJoins >= 1);
+});
+
+test("wrong join credential and mobile without a registered gateway fail closed", async (t) => {
+  const { server, info } = await startRelay(t);
+  const wrong = await openClient(info.url);
+  wrong.sendJoin("gateway", ROUTE_A, TOKEN_WRONG);
+  assert.equal((await wrong.waitClose()).code, 4001);
+
+  const orphan = await openClient(info.url);
+  orphan.sendJoin("mobile", ROUTE_ORPHAN, TOKEN_ORPHAN);
+  assert.equal((await orphan.waitClose()).code, 4003);
+  await waitFor(() => server.stats().rejectedJoins >= 2);
+});
+
+test("duplicate gateway/mobile roles are rejected without replacing the active peer", async (t) => {
+  const { info } = await startRelay(t);
+  const gateway = await join(info.url, "gateway", ROUTE_A);
+  const duplicateGateway = await openClient(info.url);
+  duplicateGateway.sendJoin("gateway", ROUTE_A);
+  assert.equal((await duplicateGateway.waitClose()).code, 4002);
+  assert.equal(gateway.client.ws.readyState, WebSocket.OPEN);
+
+  await join(info.url, "mobile", ROUTE_A);
+  const duplicateMobile = await openClient(info.url);
+  duplicateMobile.sendJoin("mobile", ROUTE_A);
+  assert.equal((await duplicateMobile.waitClose()).code, 4004);
+});
+
+test("frames are dropped with explicit offline close and never queued across disconnects", async (t) => {
+  const { server, info } = await startRelay(t);
+  const gateway = await join(info.url, "gateway", ROUTE_A);
+  gateway.client.ws.send(Buffer.from("must-not-queue"));
+  assert.equal((await gateway.client.waitClose()).code, 4005);
+  assert.equal(server.stats().forwardedFrames, 0);
+
+  const secondGateway = await join(info.url, "gateway", ROUTE_B);
+  const mobile = await join(info.url, "mobile", ROUTE_B);
+  mobile.client.ws.terminate();
+  await waitFor(() => server.stats().pairedRoutes === 0);
+  secondGateway.client.ws.send(Buffer.from("still-not-queued"));
+  assert.equal((await secondGateway.client.waitClose()).code, 4005);
+});
+
+test("gateway disconnect closes its mobile counterpart and removes route state", async (t) => {
+  const { server, info } = await startRelay(t);
+  const gateway = await join(info.url, "gateway", ROUTE_A);
+  const mobile = await join(info.url, "mobile", ROUTE_A);
+  gateway.client.ws.close(1000, "done");
+  assert.equal((await mobile.client.waitClose()).code, 4005);
+  await waitFor(() => server.stats().activeRoutes === 0);
+  assert.equal(server.stats().mobilePeers, 0);
+});
+
+test("queue pressure disconnects only the slow consumer and emits no frame copy", async (t) => {
+  const { server, info } = await startRelay(t, {
+    maxFrameBytes: 4096,
+    maxQueuedBytes: 64,
+    maxQueuedFrames: 1,
+  });
+  const gateway = await join(info.url, "gateway", ROUTE_A);
+  const mobile = await join(info.url, "mobile", ROUTE_A);
+  gateway.client.ws.send(Buffer.alloc(128, 7), { binary: true });
+  assert.equal((await mobile.client.waitClose()).code, 4008);
+  await waitFor(() => server.stats().slowConsumerDisconnects === 1);
+  assert.equal(server.stats().forwardedFrames, 0);
+  assert.equal(gateway.client.ws.readyState, WebSocket.OPEN);
+});
+
+test("missing pongs terminate half-open peers", async (t) => {
+  const { server, info } = await startRelay(t, {
+    heartbeatIntervalMs: 30,
+    handshakeTimeoutMs: 500,
+  });
+  const client = await openClient(info.url, { autoPong: false });
+  client.sendJoin("gateway", ROUTE_A);
+  decodeAcceptedFrame(await client.nextMessage());
+  await waitFor(
+    () => server.stats().heartbeatTimeouts >= 1 && server.stats().activeRoutes === 0,
+  );
+});
+
+test("connection admission limit rejects new upgrades before authentication", async (t) => {
+  const { info } = await startRelay(t, { maxConnections: 1 });
+  const first = await openClient(info.url);
+  await expectUpgradeStatus(info.url, 503);
+  first.ws.close(1000, "done");
+});

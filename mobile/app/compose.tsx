@@ -1,0 +1,320 @@
+import { useMemo, useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Bot, Save, Send, TerminalSquare } from 'lucide-react-native';
+import {
+  ActionButton,
+  InlineNotice,
+  ScreenContainer,
+  ScreenHeader,
+  SectionHeader,
+  StatusPill,
+} from '../src/components/common';
+import { demoData } from '../src/fixtures/demoData';
+import { scenarioById } from '../src/domain/scenarios';
+import { useAppShell } from '../src/state/AppShellContext';
+import { layout, radius, spacing, touchTarget, typeScale } from '../src/theme/tokens';
+
+type ExecutionMode = 'cli' | 'assistant';
+
+export default function ComposeScreen() {
+  const router = useRouter();
+  const { palette, copy, scenarioId } = useAppShell();
+  const scenario = scenarioById(scenarioId);
+  const workspaces = useMemo(
+    () =>
+      demoData.hosts.flatMap((host) =>
+        host.workspaces.map((workspace) => ({
+          id: workspace.id,
+          label: `${host.name} · ${workspace.name}`,
+        })),
+      ),
+    [],
+  );
+  const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
+  const [mode, setMode] = useState<ExecutionMode>('cli');
+  const [assistantId, setAssistantId] = useState(demoData.assistants[0]?.id ?? '');
+  const [prompt, setPrompt] = useState('');
+  const assistant = demoData.assistants.find((entry) => entry.id === assistantId);
+  const canPreview = scenario.writable && prompt.trim().length > 0;
+
+  const submit = () => {
+    if (!scenario.writable) return;
+    Alert.alert(copy.compose.previewTitle, copy.compose.previewBody);
+  };
+
+  return (
+    <ScreenContainer edges={['top', 'bottom']}>
+      <ScreenHeader
+        title={copy.compose.title}
+        subtitle={scenario.writable ? 'Connected to Studio PC' : copy.common.readOnly}
+        backAction={{ label: copy.common.close, onPress: () => router.back() }}
+      />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {!scenario.writable ? (
+            <InlineNotice text={copy.compose.offlineNotice} tone="warning" />
+          ) : null}
+
+          <SectionHeader title={copy.compose.target} />
+          <View style={styles.optionList}>
+            {workspaces.map((workspace) => {
+              const selected = workspace.id === workspaceId;
+              return (
+                <Pressable
+                  key={workspace.id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={workspace.label}
+                  onPress={() => setWorkspaceId(workspace.id)}
+                  style={[
+                    styles.option,
+                    {
+                      backgroundColor: selected ? palette.accentSoft : palette.surface,
+                      borderColor: selected ? palette.accent : palette.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.optionLabel, { color: selected ? palette.accentText : palette.textSecondary }]}
+                    maxFontSizeMultiplier={1.8}
+                  >
+                    {workspace.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <SectionHeader title={copy.compose.mode} />
+          <View style={styles.modeRow}>
+            <ModeCard
+              selected={mode === 'cli'}
+              icon={TerminalSquare}
+              title={copy.compose.cli}
+              body={copy.compose.cliBody}
+              onPress={() => setMode('cli')}
+            />
+            <ModeCard
+              selected={mode === 'assistant'}
+              icon={Bot}
+              title={copy.compose.assistant}
+              body={copy.compose.assistantBody}
+              onPress={() => setMode('assistant')}
+            />
+          </View>
+
+          {mode === 'assistant' ? (
+            <>
+              <SectionHeader title={copy.compose.assistantLabel} />
+              <View style={styles.optionList}>
+                {demoData.assistants.map((entry) => {
+                  const selected = entry.id === assistantId;
+                  return (
+                    <Pressable
+                      key={entry.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      accessibilityLabel={`${entry.name}, ${entry.capability}`}
+                      onPress={() => setAssistantId(entry.id)}
+                      style={[
+                        styles.assistantOption,
+                        {
+                          backgroundColor: selected ? palette.accentSoft : palette.surface,
+                          borderColor: selected ? palette.accent : palette.border,
+                        },
+                      ]}
+                    >
+                      <View style={styles.assistantTop}>
+                        <Text
+                          style={[styles.optionLabel, { color: selected ? palette.accentText : palette.text }]}
+                          maxFontSizeMultiplier={1.7}
+                        >
+                          {entry.name}
+                        </Text>
+                        <StatusPill
+                          label={entry.capability === 'chat-only' ? 'Chat only' : 'Tool capable'}
+                          tone={entry.capability === 'chat-only' ? 'neutral' : 'warning'}
+                        />
+                      </View>
+                      <Text style={[styles.optionDetail, { color: palette.muted }]} maxFontSizeMultiplier={1.8}>
+                        {entry.modelLabel} · {entry.description}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
+
+          <SectionHeader title={copy.compose.prompt} />
+          <TextInput
+            accessibilityLabel={copy.compose.prompt}
+            value={prompt}
+            onChangeText={setPrompt}
+            multiline
+            textAlignVertical="top"
+            placeholder={copy.compose.promptPlaceholder}
+            placeholderTextColor={palette.faint}
+            selectionColor={palette.accent}
+            style={[
+              styles.prompt,
+              { backgroundColor: palette.surface, borderColor: palette.border, color: palette.text },
+            ]}
+          />
+          <Text style={[styles.selectionSummary, { color: palette.muted }]} maxFontSizeMultiplier={1.8}>
+            {mode === 'assistant' && assistant
+              ? `${assistant.name} · ${assistant.capability}`
+              : `${copy.compose.cli} · Windows Provider`}
+          </Text>
+
+          <View style={styles.submitRow}>
+            <ActionButton
+              label={scenario.writable ? copy.compose.submitPreview : copy.compose.saveDraft}
+              icon={scenario.writable ? Send : Save}
+              disabled={!scenario.writable || !canPreview}
+              onPress={submit}
+              testID="compose-submit"
+            />
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </ScreenContainer>
+  );
+}
+
+function ModeCard({
+  selected,
+  icon: Icon,
+  title,
+  body,
+  onPress,
+}: {
+  selected: boolean;
+  icon: typeof Bot;
+  title: string;
+  body: string;
+  onPress: () => void;
+}) {
+  const { palette } = useAppShell();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={`${title}. ${body}`}
+      onPress={onPress}
+      style={[
+        styles.modeCard,
+        {
+          backgroundColor: selected ? palette.accentSoft : palette.surface,
+          borderColor: selected ? palette.accent : palette.border,
+        },
+      ]}
+    >
+      <Icon color={selected ? palette.accentText : palette.muted} size={22} strokeWidth={2} />
+      <Text style={[styles.modeTitle, { color: selected ? palette.accentText : palette.text }]} maxFontSizeMultiplier={1.7}>
+        {title}
+      </Text>
+      <Text style={[styles.modeBody, { color: palette.muted }]} maxFontSizeMultiplier={1.8}>
+        {body}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  content: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xxxl,
+  },
+  optionList: {
+    gap: spacing.sm,
+  },
+  option: {
+    minHeight: touchTarget,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    justifyContent: 'center',
+  },
+  optionLabel: {
+    fontSize: typeScale.bodySmall,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  optionDetail: {
+    marginTop: spacing.xs,
+    fontSize: typeScale.caption,
+    lineHeight: 18,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  modeCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 132,
+    padding: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    gap: spacing.sm,
+  },
+  modeTitle: {
+    fontSize: typeScale.bodySmall,
+    lineHeight: 20,
+    fontWeight: '700',
+  },
+  modeBody: {
+    fontSize: typeScale.caption,
+    lineHeight: 18,
+  },
+  assistantOption: {
+    padding: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+  },
+  assistantTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  prompt: {
+    minHeight: 150,
+    padding: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    fontSize: typeScale.body,
+    lineHeight: 24,
+  },
+  selectionSummary: {
+    marginTop: spacing.sm,
+    fontSize: typeScale.caption,
+    lineHeight: 18,
+  },
+  submitRow: {
+    marginTop: spacing.xl,
+    alignItems: 'flex-start',
+  },
+});
