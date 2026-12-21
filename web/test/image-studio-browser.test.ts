@@ -425,6 +425,14 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       '5',
     );
     assert.equal(await downloadButton.isDisabled(), true);
+    const activeInteriorChip = page.locator(
+      'button.image-studio-chip[data-image-studio-category="interior"]',
+    );
+    const queriesBeforeActiveInterior = listQueries.length;
+    await activeInteriorChip.click();
+    await page.waitForTimeout(200);
+    assert.equal(listQueries.length, queriesBeforeActiveInterior);
+    assert.equal(await page.locator('[data-image-studio-item]').count(), 4);
 
     await Promise.all([
       listResponse(
@@ -524,6 +532,17 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       listResponse((url) => !url.searchParams.has('search')),
       page.getByRole('button', { name: 'Clear filters' }).click(),
     ]);
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-image-studio-item]').length === 5,
+    );
+    const allCategoriesChip = page.locator(
+      'button.image-studio-chip[data-image-studio-category=""]',
+    );
+    const queriesBeforeActiveAll = listQueries.length;
+    await allCategoriesChip.click();
+    await page.waitForTimeout(200);
+    assert.equal(listQueries.length, queriesBeforeActiveAll);
+    assert.equal(await page.locator('[data-image-studio-item]').count(), 5);
 
     await page.locator('[data-image-studio-open-settings="true"]').click();
     const settingsDialog = page.getByRole('dialog', { name: 'Image API Configuration' });

@@ -114,7 +114,9 @@ export function ImageStudioView() {
   currentFilters.current = { search, categoryFilter };
 
   const changeFilters = (next: Partial<{ search: string; categoryFilter: string }>) => {
-    const filters = { ...currentFilters.current, ...next };
+    const current = currentFilters.current;
+    const filters = { ...current, ...next };
+    if (filters.search === current.search && filters.categoryFilter === current.categoryFilter) return;
     currentFilters.current = filters;
     loadSequence.current += 1;
     setLoading(true);
