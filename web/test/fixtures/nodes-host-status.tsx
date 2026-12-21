@@ -2,6 +2,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { NodesRemoteView } from '../../src/views/nodes/NodesRemoteView';
 import { initLocale } from '../../src/i18n/store';
+import '../../src/i18n/dialogCatalogs';
 import type { Host } from '../../src/lib/api';
 import '../../src/styles/theme.css';
 import '../../src/styles/components.css';
@@ -21,10 +22,10 @@ const hosts: Host[] = [
     serverVersion: '0.1.73',
   },
   {
-    id: 'tencent',
-    name: 'tencent',
+    id: 'remote',
+    name: 'remote',
     kind: 'ssh',
-    sshTarget: 'ubuntu@49.233.81.107',
+    sshTarget: 'ubuntu@build.example.invalid',
     enabled: true,
     status: 'online',
     hostReachable: true,
