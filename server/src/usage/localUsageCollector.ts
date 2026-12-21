@@ -19,6 +19,7 @@ function resolveWorkerUrl(): URL {
 function runWorker(
   input: LocalUsageWorkerInput,
   signal: AbortSignal,
+  workerUrl: URL,
 ): Promise<HostCollectionResult> {
   return new Promise((resolve, reject) => {
     const execArgv: string[] = [];
@@ -31,7 +32,7 @@ function runWorker(
         execArgv.push(arg);
       }
     }
-    const worker = new Worker(resolveWorkerUrl(), {
+    const worker = new Worker(workerUrl, {
       workerData: input,
       execArgv,
     });
@@ -64,7 +65,11 @@ function runWorker(
     });
     worker.once("error", () => finish(() => reject(new Error("local usage worker failed"))));
     worker.once("exit", (code) => {
-      if (!settled && code !== 0) finish(() => reject(new Error("local usage worker exited")));
+      if (!settled) {
+        finish(() =>
+          reject(new Error(`local usage worker exited before result (${code})`)),
+        );
+      }
     });
   });
 }
@@ -73,11 +78,16 @@ export async function collectLocalUsageInWorker(
   provider: LocalUsageProvider,
   host: HostRow,
   cursors: UsageCursorMap,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; workerUrl?: URL } = {},
 ): Promise<HostCollectionResult> {
   return runHostProbeTask(
     "usage-quota",
-    (signal) => runWorker({ provider, host, cursors }, signal),
+    (signal) =>
+      runWorker(
+        { provider, host, cursors },
+        signal,
+        options.workerUrl ?? resolveWorkerUrl(),
+      ),
     {
       timeoutMs: options.timeoutMs ?? DEFAULT_LOCAL_USAGE_TIMEOUT_MS,
       signal: options.signal,

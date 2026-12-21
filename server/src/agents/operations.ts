@@ -89,24 +89,53 @@ export async function agentExec(
   command: string,
   cwd: string,
   timeoutMs = 125_000,
+  signal?: AbortSignal,
 ): Promise<unknown> {
+  if (signal?.aborted) {
+    const error = new Error("agent exec cancelled");
+    error.name = "AbortError";
+    throw error;
+  }
   const id = allocateAgentRequestId();
   assertPendingCapacity(session.execPending, "exec");
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (session.execPending.delete(id)) reject(new Error("agent exec timed out"));
+    let timer: ReturnType<typeof setTimeout>;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (!session.execPending.delete(id)) return;
+      cleanup();
+      sendAgentFrame(session, { t: "execCancel", hostId, id });
+      const error = new Error("agent exec cancelled");
+      error.name = "AbortError";
+      reject(error);
+    };
+    timer = setTimeout(() => {
+      if (session.execPending.delete(id)) {
+        cleanup();
+        reject(new Error("agent exec timed out"));
+      }
     }, timeoutMs);
     session.execPending.set(id, {
       resolve: (value) => {
-        clearTimeout(timer);
+        cleanup();
         resolve(value);
       },
       reject: (error) => {
-        clearTimeout(timer);
+        cleanup();
         reject(error);
       },
     });
-    sendAgentFrame(session, { t: "exec", hostId, id, command, cwd });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      sendAgentFrame(session, { t: "exec", hostId, id, command, cwd });
+    } catch (error) {
+      session.execPending.delete(id);
+      cleanup();
+      reject(error);
+    }
   });
 }
 
@@ -192,12 +221,13 @@ export async function agentExecForConfig(
   command: string,
   cwd: string,
   timeoutMs = 125_000,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   ensureHostEnabled(config);
   const session = getAgentSession(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
-  return agentExec(session, hostId, command, cwd, timeoutMs);
+  return agentExec(session, hostId, command, cwd, timeoutMs, signal);
 }
 
 export async function agentServiceForConfig(

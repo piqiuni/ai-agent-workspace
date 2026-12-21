@@ -4,8 +4,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import express from "express";
 import type { HostConfig, HostRow } from "../src/db.js";
+import type { AgentSession } from "../src/agents/types.js";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-issue-443-"));
 const dataDir = path.join(tempRoot, "hub-data");
@@ -14,6 +16,7 @@ process.env.CODEX_HUB_DATA = dataDir;
 process.env.CODEX_HUB_SECRET = "issue-443-test-secret";
 
 const dbMod = await import("../src/db.js");
+const authMod = await import("../src/auth.js");
 const { responseAbortSignal } = await import("../src/httpAbort.js");
 const {
   HOST_PROBE_LIMITS,
@@ -22,7 +25,10 @@ const {
   runHostProbeTask,
 } = await import("../src/hostProbeScheduler.js");
 const { clearHostTelemetry, sampleHostTelemetry } = await import("../src/telemetry.js");
-const { probeProvider } = await import("../src/provider-probe.js");
+const { clearProviderProbes, probeProvider } = await import("../src/provider-probe.js");
+const { agentExec } = await import("../src/agents/operations.js");
+const { snapshotCurrentCodexAccount } = await import("../src/accounts/codexAccounts.js");
+const { createProviderAccountsRouter } = await import("../src/routes/providerAccounts.js");
 const { runRemoteInputAsync } = await import("../src/usage/collectorRemote.js");
 const { collectLocalUsageInWorker } = await import("../src/usage/localUsageCollector.js");
 const { syncUsageForUser } = await import("../src/usage/sync.js");
@@ -215,6 +221,202 @@ test("#443 an actual HTTP telemetry disconnect aborts the sampler", async () => 
   }
 });
 
+test("#443 shared telemetry protects a live observer and cancels the underlying sampler on the last", async () => {
+  const host = makeHost("shared-telemetry", "ssh");
+  const user = "issue-443-shared-telemetry";
+  clearHostTelemetry(user, host.id);
+  const started = deferred();
+  const release = deferred();
+  const aborted = deferred();
+  let samplerSignal: AbortSignal | undefined;
+  let starts = 0;
+  const sampler = (
+    _config: HostConfig,
+    now: number,
+    signal?: AbortSignal,
+  ): Promise<{
+    status: "fresh";
+    sampledAt: number;
+    expiresAt: number;
+    cpuPercent: number;
+    load1: number;
+    cpuCount: number;
+    memory: { usedBytes: number; totalBytes: number; percent: number };
+    disk: { mount: string; usedBytes: number; totalBytes: number; percent: number };
+    gpu: null;
+    error: null;
+  }> =>
+    new Promise((resolve, reject) => {
+      starts += 1;
+      samplerSignal = signal;
+      started.resolve();
+      signal?.addEventListener(
+        "abort",
+        () => {
+          aborted.resolve();
+          reject(signal.reason);
+        },
+        { once: true },
+      );
+      void release.promise.then(() =>
+        resolve({
+          status: "fresh",
+          sampledAt: now,
+          expiresAt: now + 15_000,
+          cpuPercent: 10,
+          load1: 0.1,
+          cpuCount: 4,
+          memory: { usedBytes: 1, totalBytes: 4, percent: 25 },
+          disk: { mount: "/", usedBytes: 1, totalBytes: 4, percent: 25 },
+          gpu: null,
+          error: null,
+        }),
+      );
+    });
+
+  const firstController = new AbortController();
+  const secondController = new AbortController();
+  const first = sampleHostTelemetry(user, host, 1_800_000_000_000, sampler, {
+    fresh: true,
+    timeoutMs: 10_000,
+    signal: firstController.signal,
+  });
+  const second = sampleHostTelemetry(user, host, 1_800_000_000_000, sampler, {
+    fresh: true,
+    timeoutMs: 10_000,
+    signal: secondController.signal,
+  });
+  await waitForPrompt(started.promise, "shared telemetry sampler start");
+  assert.equal(starts, 1);
+
+  firstController.abort();
+  await assert.rejects(first, (error: Error) => error.name === "AbortError");
+  assert.equal(samplerSignal?.aborted, false);
+  release.resolve();
+  const result = await second;
+  assert.equal(result.cpuPercent, 10);
+
+  const lastHost = makeHost("last-telemetry", "ssh");
+  const lastStarted = deferred();
+  const lastAborted = deferred();
+  let lastSignal: AbortSignal | undefined;
+  const lastController = new AbortController();
+  const last = sampleHostTelemetry(
+    user,
+    lastHost,
+    1_800_000_000_000,
+    (_config, _now, signal) =>
+      new Promise((_resolve, reject) => {
+        lastSignal = signal;
+        lastStarted.resolve();
+        signal?.addEventListener(
+          "abort",
+          () => {
+            lastAborted.resolve();
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      }),
+    { fresh: true, timeoutMs: 10_000, signal: lastController.signal },
+  );
+  await waitForPrompt(lastStarted.promise, "last telemetry sampler start");
+  lastController.abort();
+  await assert.rejects(last, (error: Error) => error.name === "AbortError");
+  await waitForPrompt(lastAborted.promise, "last telemetry abort");
+  assert.equal(lastSignal?.aborted, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(hostProbeSchedulerSnapshotForTests().telemetry.active, 0);
+  clearHostTelemetry(user, host.id);
+  clearHostTelemetry(user, lastHost.id);
+});
+
+test("#443 Agent telemetry receives cancellation and aborted exec work releases both probe slots", async () => {
+  const agentHost = makeHost("agent-telemetry-cancel", "agent", {
+    agentAlias: "local",
+    agentId: "agent-443",
+    platform: "posix",
+  });
+  const controller = new AbortController();
+  const execStarted = deferred();
+  const execAborted = deferred();
+  let forwardedSignal: AbortSignal | undefined;
+  const pendingTelemetry = sampleHostTelemetry(
+    "issue-443-agent",
+    agentHost,
+    1_800_000_000_000,
+    undefined,
+    {
+      fresh: true,
+      timeoutMs: 10_000,
+      signal: controller.signal,
+      agentExec: async (_config, _command, _cwd, _timeoutMs, signal) => {
+        forwardedSignal = signal;
+        execStarted.resolve();
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              execAborted.resolve();
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+    },
+  );
+  await waitForPrompt(execStarted.promise, "Agent telemetry exec start");
+  controller.abort();
+  await assert.rejects(pendingTelemetry, (error: Error) => error.name === "AbortError");
+  await waitForPrompt(execAborted.promise, "Agent telemetry exec abort");
+  assert.equal(forwardedSignal?.aborted, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(hostProbeSchedulerSnapshotForTests().telemetry.active, 0);
+
+  const makeSession = (): {
+    session: AgentSession;
+    frames: Array<Record<string, unknown>>;
+  } => {
+    const frames: Array<Record<string, unknown>> = [];
+    const session = {
+      socket: null,
+      outbox: frames,
+      execPending: new Map(),
+    } as unknown as AgentSession;
+    return { session, frames };
+  };
+  const first = makeSession();
+  const second = makeSession();
+  const firstController = new AbortController();
+  const secondController = new AbortController();
+  const firstExec = runHostProbeTask(
+    "provider-cli",
+    (signal) => agentExec(first.session, "host-exec-a", "sleep 10", "", 10_000, signal),
+    { timeoutMs: 10_000, signal: firstController.signal },
+  );
+  const secondExec = runHostProbeTask(
+    "provider-cli",
+    (signal) => agentExec(second.session, "host-exec-b", "sleep 10", "", 10_000, signal),
+    { timeoutMs: 10_000, signal: secondController.signal },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  firstController.abort();
+  secondController.abort();
+  await assert.rejects(firstExec, (error: Error) => error.name === "AbortError");
+  await assert.rejects(secondExec, (error: Error) => error.name === "AbortError");
+  assert.equal(first.session.execPending.size, 0);
+  assert.equal(second.session.execPending.size, 0);
+  assert.ok(first.frames.some((frame) => frame.t === "execCancel"));
+  assert.ok(second.frames.some((frame) => frame.t === "execCancel"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
+  assert.equal(
+    await runHostProbeTask("provider-cli", () => "released", { timeoutMs: 200 }),
+    "released",
+  );
+});
+
 test("#443 an actual HTTP provider-probe disconnect reaches the runner", async () => {
   const user = dbMod.createUser({
     id: "issue-443-http-user",
@@ -290,6 +492,125 @@ test("#443 an actual HTTP provider-probe disconnect reaches the runner", async (
   } finally {
     await closeServer(server);
   }
+});
+
+test("#443 shared Provider probes survive one observer disconnect and cancel on the last", async () => {
+  const host = makeHost("shared-provider-probe", "local");
+  const user = "issue-443-shared-probe";
+  clearProviderProbes(user, host.id);
+  const started = deferred();
+  const release = deferred();
+  const aborted = deferred();
+  let runnerSignal: AbortSignal | undefined;
+  let starts = 0;
+  const runner = (
+    _config: HostConfig,
+    _command: string[],
+    _timeoutMs: number,
+    signal?: AbortSignal,
+  ) =>
+    new Promise<{
+      ok: boolean;
+      stdout: string;
+      stderr: string;
+      code: number | null;
+      timedOut: boolean;
+    }>((resolve) => {
+      starts += 1;
+      runnerSignal = signal;
+      started.resolve();
+      let finished = false;
+      const finish = (result: {
+        ok: boolean;
+        stdout: string;
+        stderr: string;
+        code: number | null;
+        timedOut: boolean;
+      }) => {
+        if (finished) return;
+        finished = true;
+        signal?.removeEventListener("abort", onAbort);
+        resolve(result);
+      };
+      const onAbort = () => {
+        aborted.resolve();
+        finish({
+          ok: false,
+          stdout: "",
+          stderr: "cancelled",
+          code: null,
+          timedOut: true,
+        });
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      void release.promise.then(() =>
+        finish({ ok: true, stdout: "codex-cli 1.0", stderr: "", code: 0, timedOut: false }),
+      );
+    });
+
+  const firstController = new AbortController();
+  const secondController = new AbortController();
+  const first = probeProvider(user, host, "codex", {
+    force: true,
+    signal: firstController.signal,
+    runner,
+    overallTimeoutMs: 10_000,
+  });
+  const second = probeProvider(user, host, "codex", {
+    force: true,
+    signal: secondController.signal,
+    runner,
+    overallTimeoutMs: 10_000,
+  });
+  await waitForPrompt(started.promise, "shared provider runner start");
+  assert.equal(starts, 1);
+
+  firstController.abort();
+  await assert.rejects(first, (error: Error) => error.name === "AbortError");
+  assert.equal(runnerSignal?.aborted, false, "a live observer keeps the shared probe running");
+  release.resolve();
+  const secondResult = await second;
+  assert.equal(secondResult.availability, "available");
+  assert.equal(starts, 2, "the single shared task continued to its login-status command");
+
+  const lastHost = makeHost("last-provider-probe", "local");
+  clearProviderProbes(user, lastHost.id);
+  const lastStarted = deferred();
+  const lastAborted = deferred();
+  let lastSignal: AbortSignal | undefined;
+  const lastController = new AbortController();
+  const last = probeProvider(user, lastHost, "codex", {
+    force: true,
+    signal: lastController.signal,
+    overallTimeoutMs: 10_000,
+    runner: (_config, _command, _timeoutMs, signal) => {
+      lastSignal = signal;
+      lastStarted.resolve();
+      return new Promise((resolve) => {
+        signal?.addEventListener(
+          "abort",
+          () => {
+            lastAborted.resolve();
+            resolve({
+              ok: false,
+              stdout: "",
+              stderr: "cancelled",
+              code: null,
+              timedOut: true,
+            });
+          },
+          { once: true },
+        );
+      });
+    },
+  });
+  await waitForPrompt(lastStarted.promise, "last provider runner start");
+  lastController.abort();
+  await assert.rejects(last, (error: Error) => error.name === "AbortError");
+  await waitForPrompt(lastAborted.promise, "last provider runner abort");
+  assert.equal(lastSignal?.aborted, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(hostProbeSchedulerSnapshotForTests()["provider-cli"].active, 0);
 });
 
 test("#443 remote usage subprocess cancellation kills the child and returns promptly", async () => {
@@ -466,5 +787,163 @@ test("#443 worker collector cleanup does not leave the main thread blocked", asy
     assert.ok(heartbeats > 0);
   } finally {
     clearInterval(timer);
+  }
+});
+
+test("#443 workers that exit cleanly without a result reject and cannot wedge both usage lanes", async () => {
+  const workerFile = path.join(tempRoot, "clean-exit-worker.mjs");
+  fs.writeFileSync(workerFile, "process.exit(0);\n");
+  const host = makeHost("clean-exit-host", "local");
+  const workerUrl = pathToFileURL(workerFile);
+  const [first, second] = await Promise.allSettled([
+    collectLocalUsageInWorker("codex", host, {}, { timeoutMs: 2_000, workerUrl }),
+    collectLocalUsageInWorker("codex", host, {}, { timeoutMs: 2_000, workerUrl }),
+  ]);
+  assert.equal(first.status, "rejected");
+  assert.equal(second.status, "rejected");
+  assert.match(String(first.status === "rejected" ? first.reason : ""), /exited before result/);
+  assert.match(String(second.status === "rejected" ? second.reason : ""), /exited before result/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(hostProbeSchedulerSnapshotForTests()["usage-quota"].active, 0);
+  const live = await collectLocalUsageInWorker(
+    "codex",
+    makeHost("after-clean-exit", "local", {
+      codexHome: path.join(tempRoot, "after-clean-exit"),
+    }),
+    {},
+    { timeoutMs: 5_000 },
+  );
+  assert.equal(live.sessions.length, 0);
+});
+
+test("#443 Provider-account mutation snapshots use the yielding rollout path without blocking", async () => {
+  const user = dbMod.createUser({
+    id: "issue-443-account-user",
+    username: "issue443accounts",
+    passwordHash: "unused-test-hash",
+    role: "admin",
+  });
+  const dir = path.join(tempRoot, "provider-account-responsiveness");
+  const codexHome = path.join(dir, ".codex");
+  const vaultDir = path.join(dir, "codex-vault");
+  const agyAuthDir = path.join(dir, ".gemini", "antigravity-cli", "auth");
+  const agyAccountsDir = path.join(dir, ".antigravity_tools", "accounts");
+  const googleAccountsPath = path.join(dir, ".gemini", "google_accounts.json");
+  const configPath = path.join(dir, "auto-switch.json");
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.mkdirSync(agyAccountsDir, { recursive: true });
+  fs.mkdirSync(agyAuthDir, { recursive: true });
+  fs.mkdirSync(path.dirname(googleAccountsPath), { recursive: true });
+  fs.writeFileSync(
+    path.join(codexHome, "auth.json"),
+    JSON.stringify({ OPENAI_API_KEY: "sk-issue443-primary-1234" }),
+  );
+  fs.writeFileSync(
+    path.join(agyAuthDir, "antigravity-oauth-token"),
+    JSON.stringify({ email: "issue443-agy@example.com", access_token: "fixture-token" }),
+  );
+  fs.writeFileSync(
+    googleAccountsPath,
+    JSON.stringify({ active: "issue443-agy@example.com", old: [] }),
+  );
+  snapshotCurrentCodexAccount("Primary", { codexHome, vaultDir, now: 1_000 });
+
+  const rolloutDir = path.join(codexHome, "sessions", "2026", "12", "21");
+  fs.mkdirSync(rolloutDir, { recursive: true });
+  for (let index = 0; index < 600; index += 1) {
+    const suffix = `${index.toString(16).padStart(8, "0")}-2222-7222-8222-222222222222`;
+    fs.writeFileSync(path.join(rolloutDir, `rollout-2026-12-21-${suffix}.jsonl`), "");
+  }
+  const newest = path.join(rolloutDir, "rollout-2026-12-21-newest.jsonl");
+  fs.writeFileSync(
+    newest,
+    JSON.stringify({
+      timestamp: "2026-12-21T08:00:00.000Z",
+      payload: {
+        rate_limits: {
+          limit_id: "codex",
+          primary: {
+            used_percent: 25,
+            window_minutes: 300,
+            resets_at: Math.floor(Date.UTC(2026, 11, 21, 12) / 1000),
+          },
+        },
+      },
+    }),
+  );
+
+  const app = express();
+  const sessionToken = authMod.createSessionToken(user.id);
+  app.use((req, _res, next) => {
+    (req as express.Request & { cookies: Record<string, string> }).cookies = {
+      ch_session: sessionToken,
+    };
+    next();
+  });
+  app.use(express.json());
+  app.use(
+    "/api/provider-accounts",
+    createProviderAccountsRouter({
+      codexOptions: { codexHome, vaultDir, now: Date.UTC(2026, 11, 21, 8) },
+      agyOptions: {
+        toolsDir: path.join(dir, ".antigravity_tools"),
+        authDir: agyAuthDir,
+        googleAccountsPath,
+        now: Date.UTC(2026, 11, 21, 8),
+      },
+      autoSwitchOptions: { configPath },
+    }),
+  );
+  const { server, base } = await listen(app);
+  let ticks = 0;
+  const heartbeat = setInterval(() => {
+    ticks += 1;
+  }, 2);
+  const call = async (
+    route: string,
+    method: string,
+    body?: Record<string, unknown>,
+  ): Promise<{
+    snapshot?: { codex?: { accounts?: Array<{ id: string; isActive: boolean; rateLimits?: { primaryRemainingPercent: number | null } | null }> } };
+  }> => {
+    const before = ticks;
+    const response = await fetch(`${base}/api/provider-accounts${route}`, {
+      method,
+      headers: { Cookie: `ch_session=${sessionToken}`, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    assert.equal(response.status, 200, `${method} ${route}`);
+    const parsed = (await response.json()) as {
+      snapshot?: { codex?: { accounts?: Array<{ id: string; isActive: boolean; rateLimits?: { primaryRemainingPercent: number | null } | null }> } };
+    };
+    assert.ok(ticks > before, `${method} ${route} must yield while refreshing account quotas`);
+    const codex = parsed.snapshot?.codex;
+    if (codex) {
+      const active = codex.accounts?.find((account) => account.isActive);
+      assert.equal(active?.rateLimits?.primaryRemainingPercent, 75);
+    }
+    return parsed;
+  };
+
+  try {
+    const added = await call("/codex/api-key", "POST", {
+      label: "Rotated",
+      apiKey: "sk-issue443-secondary-5678",
+    });
+    const accounts = added.snapshot!.codex!.accounts!;
+    const secondary = accounts.find((account) => !account.isActive)!;
+    const primary = accounts.find((account) => account.isActive)!;
+    await call("/codex/api-key", "POST", {
+      label: "Rotated Again",
+      apiKey: "sk-issue443-secondary-5678",
+    });
+    await call("/codex/switch", "POST", { accountId: secondary.id });
+    await call(`/codex/${secondary.id}`, "PATCH", { label: "Renamed" });
+    await call("/auto-switch", "PUT", { enabled: false });
+    await call("/agy/snapshot-current", "POST", { label: "AGY Primary" });
+    await call(`/codex/${primary.id}?force=1`, "DELETE");
+  } finally {
+    clearInterval(heartbeat);
+    await closeServer(server);
   }
 });

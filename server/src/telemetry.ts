@@ -24,6 +24,10 @@ import {
   type HostSwapTelemetry,
 } from "./telemetryNet.js";
 import { HostProbeTimeoutError, runHostProbeTask } from "./hostProbeScheduler.js";
+import {
+  observeSharedAbortableTask,
+  type SharedAbortableTask,
+} from "./sharedAbortableTask.js";
 
 export type {
   HostGpuTelemetry,
@@ -113,6 +117,8 @@ export interface TelemetrySampleOptions {
   waitMs?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Test seam; production always uses agentExecForConfig. */
+  agentExec?: typeof agentExecForConfig;
 }
 
 export function normalizeTelemetryTtlMs(raw?: number): number {
@@ -420,13 +426,17 @@ const AGENT_RUNTIME_PLATFORMS = new Set([
   "win32",
 ]);
 
-async function probeAgentPlatform(config: HostConfig): Promise<string | null> {
+async function probeAgentPlatform(
+  config: HostConfig,
+  signal?: AbortSignal,
+): Promise<string | null> {
   try {
     const result = (await agentExecForConfig(
       config,
       AGENT_PLATFORM_PROBE,
       "",
       AGENT_PLATFORM_PROBE_TIMEOUT_MS,
+      signal,
     )) as {
       exitCode?: number;
       stdout?: string;
@@ -492,6 +502,8 @@ async function agentTelemetry(
   config: HostConfig,
   now: number,
   netCacheKey?: string,
+  signal?: AbortSignal,
+  exec: typeof agentExecForConfig = agentExecForConfig,
 ): Promise<HostTelemetry> {
   if (!isLocalAgentRuntime(config)) {
     return empty("unsupported", AGENT_TELEMETRY_LOCAL_ONLY);
@@ -502,13 +514,13 @@ async function agentTelemetry(
       : config.platform === "posix"
         ? "posix"
         : null;
-  if (!platform) platform = await probeAgentPlatform(config);
+  if (!platform) platform = await probeAgentPlatform(config, signal);
   if (!platform) return empty("unsupported", AGENT_TELEMETRY_PLATFORM_UNKNOWN);
   if (platform === "win32") return empty("unsupported", AGENT_TELEMETRY_WINDOWS_UNSUPPORTED);
   if (platform !== "posix" && platform !== "linux") {
     return empty("unsupported", `resource telemetry is not implemented for ${platform}`);
   }
-  const result = (await agentExecForConfig(config, REMOTE_TELEMETRY_SCRIPT, "")) as {
+  const result = (await exec(config, REMOTE_TELEMETRY_SCRIPT, "", 125_000, signal)) as {
     exitCode?: number;
     stdout?: string;
     stderr?: string;
@@ -538,7 +550,7 @@ export function peekHostTelemetry(userId: string, hostId: string): HostTelemetry
   return cache.get(hostTelemetryCacheKey(userId, hostId))?.value ?? null;
 }
 
-const inFlight = new Map<string, Promise<HostTelemetry>>();
+const inFlight = new Map<string, SharedAbortableTask<HostTelemetry>>();
 
 function waitWithin(
   task: Promise<HostTelemetry>,
@@ -615,7 +627,7 @@ async function sampleUncached(
             ? localTelemetry(now)
             : host.config.kind === "ssh"
               ? remoteTelemetry(host.config, now, key, signal)
-              : agentTelemetry(host.config, now, key),
+              : agentTelemetry(host.config, now, key, signal, options?.agentExec),
       {
         timeoutMs: options?.timeoutMs ?? DEFAULT_TELEMETRY_TIMEOUT_MS,
         signal: options?.signal,
@@ -667,6 +679,38 @@ async function sampleUncached(
   }
 }
 
+function startTelemetryTask(
+  key: string,
+  host: HostRow,
+  now: number,
+  previous: HostTelemetry | null,
+  sampler?: HostTelemetrySampler,
+  options?: TelemetrySampleOptions,
+): SharedAbortableTask<HostTelemetry> {
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const controller = new AbortController();
+  const task = sampleUncached(
+    key,
+    host,
+    now,
+    previous,
+    sampler,
+    { ...options, signal: controller.signal },
+  ).finally(() => {
+    shared.settled = true;
+    if (inFlight.get(key) === shared) inFlight.delete(key);
+  });
+  const shared: SharedAbortableTask<HostTelemetry> = {
+    promise: task,
+    controller,
+    consumers: 0,
+    settled: false,
+  };
+  inFlight.set(key, shared);
+  return shared;
+}
+
 export async function sampleHostTelemetry(
   userId: string,
   host: HostRow,
@@ -701,59 +745,31 @@ export async function sampleHostTelemetry(
   }
 
   if (!options?.fresh && cached && options?.staleWhileRevalidate) {
-    const pending = inFlight.get(key);
-    if (!pending) {
-      const refresh = sampleUncached(
-        key,
-        host,
-        now,
-        cached.value,
-        sampler,
-        options,
-      ).finally(() => {
-        if (inFlight.get(key) === refresh) inFlight.delete(key);
-      });
-      inFlight.set(key, refresh);
-      void refresh.catch(() => undefined);
-    }
+    const refresh = startTelemetryTask(
+      key,
+      host,
+      now,
+      cached.value,
+      sampler,
+      options,
+    );
+    void observeSharedAbortableTask(refresh, "telemetry").catch(() => undefined);
     return cached.value;
   }
 
-  // Concurrent readers of the same Host share one probe instead of each
-  // launching its own SSH session.
-  const pending = inFlight.get(key);
-  if (pending) {
-    if (options?.waitMs !== undefined) {
-      return (await waitWithin(pending, options.waitMs, options.signal)) ?? cached?.value ?? pendingTelemetry(now);
-    }
-    return options?.signal
-      ? new Promise<HostTelemetry>((resolve, reject) => {
-          const onAbort = () => reject(options.signal?.reason ?? new Error("telemetry request cancelled"));
-          if (options.signal?.aborted) {
-            onAbort();
-            return;
-          }
-          options.signal?.addEventListener("abort", onAbort, { once: true });
-          pending.then(
-            (value) => {
-              options.signal?.removeEventListener("abort", onAbort);
-              resolve(value);
-            },
-            (error) => {
-              options.signal?.removeEventListener("abort", onAbort);
-              reject(error);
-            },
-          );
-        })
-      : pending;
-  }
-
-  const task = sampleUncached(key, host, now, cached?.value ?? null, sampler, options).finally(() => {
-    if (inFlight.get(key) === task) inFlight.delete(key);
-  });
-  inFlight.set(key, task);
+  const shared = startTelemetryTask(
+    key,
+    host,
+    now,
+    cached?.value ?? null,
+    sampler,
+    options,
+  );
+  const observed = observeSharedAbortableTask(shared, "telemetry", options?.signal);
   if (options?.waitMs !== undefined) {
-    return (await waitWithin(task, options.waitMs, options.signal)) ?? cached?.value ?? pendingTelemetry(now);
+    return (await waitWithin(observed, options.waitMs, options.signal)) ??
+      cached?.value ??
+      pendingTelemetry(now);
   }
-  return task;
+  return observed;
 }

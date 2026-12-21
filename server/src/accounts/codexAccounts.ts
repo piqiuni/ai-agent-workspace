@@ -339,7 +339,7 @@ export function snapshotCurrentCodexAccount(
     activeId: id,
     accounts: nextAccounts,
   });
-  return listCodexAccounts(opts);
+  return listCodexAccounts({ ...opts, skipRateLimitSniff: true });
 }
 
 export function addCodexApiKeyAccount(
@@ -384,7 +384,7 @@ export function addCodexApiKeyAccount(
     activeId: index.activeId,
     accounts: [...index.accounts.filter((item) => item.id !== id), entry],
   });
-  return listCodexAccounts(opts);
+  return listCodexAccounts({ ...opts, skipRateLimitSniff: true });
 }
 
 export function switchCodexAccount(
@@ -424,7 +424,10 @@ export function switchCodexAccount(
     activeId: safeId,
     accounts: nextAccounts,
   });
-  return { ...listCodexAccounts(opts), backedUpPrevious };
+  return {
+    ...listCodexAccounts({ ...opts, skipRateLimitSniff: true }),
+    backedUpPrevious,
+  };
 }
 
 export function renameCodexAccount(
@@ -449,7 +452,7 @@ export function renameCodexAccount(
       entry.id === safeId ? { ...entry, label: cleanLabel.slice(0, 80) } : entry,
     ),
   });
-  return listCodexAccounts(opts);
+  return listCodexAccounts({ ...opts, skipRateLimitSniff: true });
 }
 
 export function deleteCodexAccount(
@@ -458,7 +461,7 @@ export function deleteCodexAccount(
 ): CodexAccountsOverview {
   const safeId = assertValidId(accountId);
   const paths = resolvePathsForDelete(opts);
-  const overview = listCodexAccounts(opts);
+  const overview = listCodexAccounts({ ...opts, skipRateLimitSniff: true });
   if (overview.activeAccountId === safeId && !opts.force) {
     throw new ProviderAccountError(
       409,
@@ -477,7 +480,7 @@ export function deleteCodexAccount(
     activeId: index.activeId === safeId ? null : index.activeId,
     accounts: index.accounts.filter((entry) => entry.id !== safeId),
   });
-  return listCodexAccounts(opts);
+  return listCodexAccounts({ ...opts, skipRateLimitSniff: true });
 }
 
 function resolvePathsForDelete(opts: CodexAccountsOptions = {}) {

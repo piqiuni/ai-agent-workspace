@@ -342,7 +342,7 @@ function resolvePowerShell() {
     : "powershell.exe";
 }
 
-async function runLocalCommand(command, cwd) {
+async function runLocalCommand(command, cwd, signal = null) {
   const started = Date.now();
   const windows = process.platform === "win32";
   const wrapped =
@@ -365,22 +365,38 @@ async function runLocalCommand(command, cwd) {
     if (stderr.length < 200_000) stderr += String(chunk);
   });
   const exit = await new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      finish({ exitCode: -1, error: "command cancelled" });
+    };
     const timer = setTimeout(() => {
       try {
         child.kill();
       } catch {
         /* ignore */
       }
-      resolve({ exitCode: -1, error: "command timed out" });
+      finish({ exitCode: -1, error: "command timed out" });
     }, 120_000);
     child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ exitCode: code ?? -1 });
+      finish({ exitCode: code ?? -1 });
     });
     child.on("error", (error) => {
-      clearTimeout(timer);
-      resolve({ exitCode: -1, error: error.message });
+      finish({ exitCode: -1, error: error.message });
     });
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
   });
   return {
     ok: exit.exitCode === 0,
@@ -1720,6 +1736,7 @@ class Agent {
     this.hostIds = new Map();
     this.lifecycle = new LifecycleController();
     this.fetchControllers = new Set();
+    this.activeExecs = new Map();
     this.stopping = false;
     this.relayStarting = false;
   }
@@ -2114,6 +2131,14 @@ class Agent {
         );
       return;
     }
+    if (type === "execCancel") {
+      const key = String(frame.id ?? "");
+      const active = this.activeExecs.get(key);
+      if (active && active.hostId === String(frame.hostId ?? "")) {
+        active.controller.abort();
+      }
+      return;
+    }
     if (type === "exec") {
       const hostId = String(frame.hostId ?? "");
       const alias = this.aliasFor(hostId);
@@ -2126,7 +2151,11 @@ class Agent {
         });
         return;
       }
-      runLocalCommand(String(frame.command ?? ""), String(frame.cwd ?? ""))
+      const key = String(frame.id ?? "");
+      const controller = new AbortController();
+      this.activeExecs.set(key, { hostId, controller });
+      runLocalCommand(String(frame.command ?? ""), String(frame.cwd ?? ""), controller.signal)
+        .finally(() => this.activeExecs.delete(key))
         .then((result) => this.send({ t: "execResult", id: frame.id, result }))
         .catch((error) =>
           this.send({ t: "execResult", id: frame.id, error: error.message }),
@@ -2228,6 +2257,14 @@ class Agent {
       }
     }
     this.fetchControllers.clear();
+    for (const active of this.activeExecs.values()) {
+      try {
+        active.controller.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.activeExecs.clear();
     await this.notifyDisconnect(reason);
     this.stopHubRelay();
     for (const runtime of this.hosts.values()) {

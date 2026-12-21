@@ -1,5 +1,9 @@
 import { getHost, listHosts, type HostRow } from "../db/hosts.js";
 import { HostProbeTimeoutError, runHostProbeTask, waitForSharedTask } from "../hostProbeScheduler.js";
+import {
+  observeSharedAbortableTask,
+  type SharedAbortableTask,
+} from "../sharedAbortableTask.js";
 import type { AcpSessionState } from "../providers/acp/sessionStore.js";
 import {
   collectAcpUsageForHost,
@@ -49,61 +53,9 @@ export interface UsageSyncDeps {
   ) => Promise<AgyCliQuotaGroup[]>;
 }
 
-interface SharedUsageSync {
-  promise: Promise<UsageSyncResponse>;
-  controller: AbortController;
-  consumers: number;
-  settled: boolean;
-}
-
-const inFlightByUser = new Map<string, SharedUsageSync>();
+const inFlightByUser = new Map<string, SharedAbortableTask<UsageSyncResponse>>();
 const dirtyUsers = new Set<string>();
 const pendingNotifications = new Map<string, Set<Promise<void>>>();
-
-function observeSharedUsageSync(
-  shared: SharedUsageSync,
-  signal?: AbortSignal,
-): Promise<UsageSyncResponse> {
-  shared.consumers += 1;
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    shared.consumers = Math.max(0, shared.consumers - 1);
-    if (shared.consumers === 0 && !shared.settled) shared.controller.abort();
-  };
-  if (!signal) {
-    void shared.promise.then(release, release);
-    return shared.promise;
-  }
-  return new Promise<UsageSyncResponse>((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener("abort", onAbort);
-      release();
-      reject(
-        signal.reason ??
-          Object.assign(new Error("usage sync cancelled"), { name: "AbortError" }),
-      );
-    };
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-    signal.addEventListener("abort", onAbort, { once: true });
-    shared.promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        release();
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        release();
-        reject(error);
-      },
-    );
-  });
-}
 
 export function hasPendingDirtyUsage(userId: string): boolean {
   return dirtyUsers.has(userId);
@@ -451,10 +403,10 @@ export async function syncUsageForUser(
 
   const existing = inFlightByUser.get(userId);
   if (existing && !forceLocalRescan) {
-    return observeSharedUsageSync(existing, options.signal);
+    return observeSharedAbortableTask(existing, "usage sync", options.signal);
   }
   if (existing) {
-    await observeSharedUsageSync(existing, options.signal);
+    await observeSharedAbortableTask(existing, "usage sync", options.signal);
   }
 
   const controller = new AbortController();
@@ -473,12 +425,12 @@ export async function syncUsageForUser(
     }
   });
 
-  const shared: SharedUsageSync = {
+  const shared: SharedAbortableTask<UsageSyncResponse> = {
     promise: task,
     controller,
     consumers: 0,
     settled: false,
   };
   inFlightByUser.set(userId, shared);
-  return observeSharedUsageSync(shared, options.signal);
+  return observeSharedAbortableTask(shared, "usage sync", options.signal);
 }

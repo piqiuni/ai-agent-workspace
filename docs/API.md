@@ -411,7 +411,11 @@ background refresh runs; a timed-out refresh preserves the last successful
 sample and records `refreshState: 'timeout'`. Recommendation sampling waits at
 most 250ms before returning the cached/pending state. Local Codex, Claude and AGY
 usage scans run off the Gateway event loop; their timeouts produce honest
-warnings rather than blocking unrelated Hosts.
+warnings rather than blocking unrelated Hosts. Provider-account mutation
+responses use the same bounded asynchronous rollout refresh as the account GET.
+Agent telemetry cancellation is forwarded as an `execCancel` frame after the
+request's local waiter has been settled, so a disconnected caller cannot retain
+one of the two telemetry/provider CLI slots.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024

@@ -44,14 +44,17 @@ function sendError(res: Response, error: unknown): void {
   });
 }
 
-function buildSnapshot(deps: ProviderAccountsRouterDeps): ProviderAccountsSnapshot {
+async function buildSnapshot(
+  deps: ProviderAccountsRouterDeps,
+  signal?: AbortSignal,
+): Promise<ProviderAccountsSnapshot> {
   const autoOpts: AutoSwitchOptions = {
     ...deps.agyOptions,
     ...deps.autoSwitchOptions,
   };
   return {
     agy: listAgyAccounts(deps.agyOptions),
-    codex: listCodexAccounts(deps.codexOptions),
+    codex: await listCodexAccountsAsync({ ...deps.codexOptions, signal }),
     autoSwitch: getAutoSwitchView(autoOpts),
   };
 }
@@ -70,14 +73,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
 
   router.get("/", async (_req: Request, res: Response) => {
     try {
-      res.json({
-        agy: listAgyAccounts(deps.agyOptions),
-        codex: await listCodexAccountsAsync({
-          ...deps.codexOptions,
-          signal: responseAbortSignal(res),
-        }),
-        autoSwitch: getAutoSwitchView(autoOpts),
-      });
+      res.json(await buildSnapshot(deps, responseAbortSignal(res)));
     } catch (error) {
       sendError(res, error);
     }
@@ -93,7 +89,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
         restartRunning,
       });
       res.json({
-        snapshot: buildSnapshot(deps),
+        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
         restarted: result.restarted,
         resumedCount: result.resumedCount,
         switchedToEmail: result.switchedTo.email,
@@ -109,87 +105,87 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
       res.json({
         refreshed: refreshed.refreshed,
         warning: refreshed.warning ?? null,
-        snapshot: buildSnapshot(deps),
+        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
       });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.post("/agy/snapshot-current", (req: Request, res: Response) => {
+  router.post("/agy/snapshot-current", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const label = typeof body.label === "string" ? body.label : undefined;
     try {
       snapshotCurrentAgyAccount(label, deps.agyOptions);
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.delete("/agy/:id", (req: Request, res: Response) => {
+  router.delete("/agy/:id", async (req: Request, res: Response) => {
     const force = req.query.force === "1" || req.query.force === "true";
     try {
       deleteAgyAccount(String(req.params.id), { ...deps.agyOptions, force });
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.post("/codex/snapshot-current", (req: Request, res: Response) => {
+  router.post("/codex/snapshot-current", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const label = typeof body.label === "string" ? body.label : undefined;
     try {
       snapshotCurrentCodexAccount(label, deps.codexOptions);
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.post("/codex/api-key", (req: Request, res: Response) => {
+  router.post("/codex/api-key", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const label = typeof body.label === "string" ? body.label : undefined;
     const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
     try {
       addCodexApiKeyAccount({ label, apiKey }, deps.codexOptions);
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.post("/codex/switch", (req: Request, res: Response) => {
+  router.post("/codex/switch", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const accountId = typeof body.accountId === "string" ? body.accountId : "";
     try {
       const result = switchCodexAccount(accountId, deps.codexOptions);
       res.json({
         backedUpPrevious: result.backedUpPrevious,
-        snapshot: buildSnapshot(deps),
+        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
       });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.patch("/codex/:id", (req: Request, res: Response) => {
+  router.patch("/codex/:id", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const label = typeof body.label === "string" ? body.label : "";
     try {
       renameCodexAccount(String(req.params.id), label, deps.codexOptions);
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  router.delete("/codex/:id", (req: Request, res: Response) => {
+  router.delete("/codex/:id", async (req: Request, res: Response) => {
     const force = req.query.force === "1" || req.query.force === "true";
     try {
       deleteCodexAccount(String(req.params.id), { ...deps.codexOptions, force });
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
@@ -203,7 +199,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     }
   });
 
-  router.put("/auto-switch", (req: Request, res: Response) => {
+  router.put("/auto-switch", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
       updateAutoSwitchConfig(
@@ -230,7 +226,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
         },
         autoOpts,
       );
-      res.json({ snapshot: buildSnapshot(deps) });
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);
     }
@@ -243,7 +239,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
         switched: result.switched,
         reason: result.reason,
         switchedToEmail: result.switchedToEmail,
-        snapshot: buildSnapshot(deps),
+        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
       });
     } catch (error) {
       sendError(res, error);
