@@ -1582,13 +1582,14 @@ accepted for clients that hold an explicit Host path, but it now requires
 
 Verified attachments are projected into Claude and AGY transcript user items
 as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
-Verified workspace and trusted local-artifact reads pin an opened file identity
-and re-check containment before accepting bytes; a path swapped after resolution
-fails closed. SSH traverses from a pinned root directory descriptor with
-no-follow component opens and reads only the verified final descriptor. It uses
-a byte-bounded stdout budget sized for the 5/8 MiB payload limits and fails
-explicitly instead of treating truncated output as success. Hosts without the
-required POSIX descriptor-relative operations fail closed.
+Verified workspace and trusted local-artifact reads on POSIX local or SSH Hosts
+traverse from a pinned root directory descriptor with no-follow component opens
+and read only the verified final descriptor; swapping a parent or target link
+fails closed. The remote/local command uses a byte-bounded stdout budget sized
+for the 5/8 MiB payload limits and fails explicitly instead of treating
+truncated output as success. Windows local Hosts fail closed for these scoped
+reads until a verified handle-relative native primitive is wired; unscoped
+upload tokens retain only their own opened-file identity guard.
 The Composer rejects overlapping paste/upload batches until the active batch
 finishes, then includes those committed attachments in the next count and
 aggregate-size check.

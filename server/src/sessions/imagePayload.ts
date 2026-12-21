@@ -364,10 +364,10 @@ function readPinnedLocalBytes(
   return buffer;
 }
 
+/** Unscoped Hub upload tokens only; workspace/local-artifact reads use the pinned root-relative path. */
 function readLocalImageBytes(
   absolutePath: string,
   maxBytes: number,
-  readScope?: VerifiedAttachmentReadScope,
 ): Buffer {
   const noFollow =
     typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
@@ -383,15 +383,6 @@ function readLocalImageBytes(
       throw changedImageError();
     }
     const realTarget = localRealPath(absolutePath);
-    if (readScope) {
-      const realRoot = localRealPath(readScope.root);
-      if (!sameHostPath(readScope.root, realRoot, readScope.semantics)) {
-        throw changedImageError();
-      }
-      if (!isHostPathWithinScope(realRoot, realTarget, readScope.semantics)) {
-        throw changedImageError();
-      }
-    }
     let current: fs.BigIntStats;
     try {
       current = fs.statSync(realTarget, { bigint: true });
@@ -455,6 +446,7 @@ async function readRemoteImageBytes(
     pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes),
     120_000,
     10,
+    undefined,
     {
       stdoutLimitBytes,
       failOnStdoutOverflow: true,
@@ -537,24 +529,43 @@ async function readAttachmentBytes(
   if (!attachment.path) {
     throw new ImageAttachmentError("image attachment path is missing", 400, "invalid_image");
   }
-  const buffer =
-    host.config.kind === "local"
-      ? readLocalImageBytes(attachment.path, maxBytes, attachment.readScope)
-      : host.config.kind === "ssh"
-        ? await readRemoteImageBytes(
-            host,
-            attachment.path,
-            maxBytes,
-            attachment.readScope,
-            runtime,
-          )
-        : (() => {
-            throw new ImageAttachmentError(
-              "image attachments are unavailable for this Host kind",
-              409,
-              "image_input_unsupported",
-            );
-          })();
+  let buffer: Buffer;
+  if (host.config.kind === "local") {
+    if (attachment.readScope) {
+      if (process.platform === "win32") {
+        throw new ImageAttachmentError(
+          "verified root-relative image reads are unavailable on Windows",
+          409,
+          "media_unreadable",
+        );
+      }
+      buffer = await readRemoteImageBytes(
+        host,
+        attachment.path,
+        maxBytes,
+        attachment.readScope,
+        runtime,
+      );
+    } else {
+      // Unscoped upload tokens remain bound to one opened FD identity; they
+      // never inherit workspace or local-artifact path authority.
+      buffer = readLocalImageBytes(attachment.path, maxBytes);
+    }
+  } else if (host.config.kind === "ssh") {
+    buffer = await readRemoteImageBytes(
+      host,
+      attachment.path,
+      maxBytes,
+      attachment.readScope,
+      runtime,
+    );
+  } else {
+    throw new ImageAttachmentError(
+      "image attachments are unavailable for this Host kind",
+      409,
+      "image_input_unsupported",
+    );
+  }
   return { buffer, name: attachment.name || path.basename(attachment.path) };
 }
 

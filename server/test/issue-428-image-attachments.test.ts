@@ -625,6 +625,92 @@ test("local-artifact image reads reject a directory-link swap after resolution",
   }
 });
 
+test("local scoped reads never accept outside bytes while parent links alternate", async () => {
+  const root = path.join(tempRoot, "alternating-root");
+  const activeDir = path.join(root, "active");
+  const parkedDir = path.join(root, "parked");
+  const outsideDir = path.join(tempRoot, "alternating-outside");
+  const insideBytes = pngBytes;
+  const outsideBytes = Buffer.concat([pngBytes, Buffer.from("outside-bytes")]);
+  fs.mkdirSync(activeDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.writeFileSync(path.join(activeDir, "pixel.png"), insideBytes);
+  fs.writeFileSync(path.join(outsideDir, "pixel.png"), outsideBytes);
+  const attachment = {
+    ...imageAttachment(path.join(activeDir, "pixel.png"), "alternating-token"),
+    readScope: {
+      root,
+      semantics: {
+        platform: process.platform === "win32" ? ("win32" as const) : ("posix" as const),
+        caseSensitivity:
+          process.platform === "win32" ? ("insensitive" as const) : ("sensitive" as const),
+        homePath: null,
+      },
+    },
+  };
+
+  if (process.platform === "win32") {
+    await assert.rejects(
+      () => prepareImagePayloads(host, [attachment], "claude"),
+      (error: unknown) =>
+        error instanceof ImageAttachmentError &&
+        error.status === 409 &&
+        error.code === "media_unreadable",
+    );
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+    return;
+  }
+
+  let linked = false;
+  let running = true;
+  const restoreSafe = () => {
+    if (!linked) return;
+    fs.unlinkSync(activeDir);
+    fs.renameSync(parkedDir, activeDir);
+    linked = false;
+  };
+  const alternate = async () => {
+    while (running) {
+      if (linked) {
+        restoreSafe();
+      } else {
+        fs.renameSync(activeDir, parkedDir);
+        fs.symlinkSync(outsideDir, activeDir, "dir");
+        linked = true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+  };
+
+  const attacker = alternate();
+  try {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      try {
+        const prepared = await prepareImagePayloads(host, [attachment], "claude");
+        assert.equal(Buffer.from(prepared[0]?.base64 ?? "", "base64").equals(insideBytes), true);
+      } catch (error) {
+        assert.ok(
+          error instanceof ImageAttachmentError &&
+            ((error.status === 409 && error.code === "media_unreadable") ||
+              (error.status === 404 && error.code === "media_not_found")),
+        );
+      }
+    }
+  } finally {
+    running = false;
+    try {
+      await attacker;
+    } finally {
+      restoreSafe();
+    }
+  }
+  const final = await prepareImagePayloads(host, [attachment], "claude");
+  assert.equal(Buffer.from(final[0]?.base64 ?? "", "base64").equals(insideBytes), true);
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outsideDir, { recursive: true, force: true });
+});
+
 test("SSH image reads validate the opened pinned path against the captured scope", async () => {
   const sshHost = db.insertHost(user.id, "host-428-ssh", {
     name: "SSH 428",
@@ -649,7 +735,14 @@ test("SSH image reads validate the opened pinned path against the captured scope
     | { stdoutLimitBytes?: number; failOnStdoutOverflow?: boolean }
     | undefined;
   const valid = await prepareImagePayloads(sshHost, [attachment], "claude", {
-    runRemoteAsync: async (_config, args, _timeoutMs, _connectTimeoutSeconds, nextLimits) => {
+    runRemoteAsync: async (
+      _config,
+      args,
+      _timeoutMs,
+      _connectTimeoutSeconds,
+      _signal,
+      nextLimits,
+    ) => {
       command = args;
       limits = nextLimits;
       return pinnedRemoteReadResult("/srv/repo", "/srv/repo/pixel.png", pngBytes);
@@ -746,6 +839,7 @@ test("runRemoteAsync captures a 5 MiB base64 image and fails explicitly past its
     command,
     15_000,
     10,
+    undefined,
     {
       stdoutLimitBytes: encodedBytes + 64 * 1024,
       failOnStdoutOverflow: true,
@@ -760,6 +854,7 @@ test("runRemoteAsync captures a 5 MiB base64 image and fails explicitly past its
     command,
     15_000,
     10,
+    undefined,
     {
       stdoutLimitBytes: 800_000,
       failOnStdoutOverflow: true,
@@ -768,6 +863,23 @@ test("runRemoteAsync captures a 5 MiB base64 image and fails explicitly past its
   assert.equal(overflow.ok, false);
   assert.equal(overflow.stdoutOverflow, true);
   assert.ok(Buffer.byteLength(overflow.stdout, "utf8") <= 800_000);
+});
+
+test("runRemoteAsync preserves AbortSignal cancellation alongside stdout limits", async () => {
+  const controller = new AbortController();
+  const pending = runRemoteAsync(
+    { name: "local cancellation fixture", kind: "local" },
+    [process.execPath, "-e", "setTimeout(() => {}, 10_000)"],
+    15_000,
+    10,
+    controller.signal,
+    { stdoutLimitBytes: 800_000, failOnStdoutOverflow: true },
+  );
+  setTimeout(() => controller.abort(), 100);
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.stdoutOverflow, undefined);
 });
 
 test("Claude stream input builder keeps text before images and preserves MIME", () => {
