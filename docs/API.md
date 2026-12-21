@@ -2033,3 +2033,26 @@ Preview never writes. Install rejects a missing or changed digest with
 `confirmation_required`, and never replays an unknown write. Project grants
 remain owned by `POST /api/projects/:id/pm/extensions/grants`; the control
 snapshot is read-only for authorization.
+
+## Image Studio archive and metadata (#432)
+
+All routes require the authenticated user. Image files remain user-scoped under
+the Gateway data directory; no route accepts a filesystem path, and archive
+entries never contain directory traversal names.
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| `GET /api/image-studio/items` | optional `limit`, `offset`, `search`, `category` | filtered items, total, and `categories: [{ category, count }]` summaries across the current search |
+| `POST /api/image-studio/items/archive` | `{ "ids": string[] }` | ordered `application/zip` download with `Content-Disposition`, `Content-Length`, and `X-Content-Type-Options: nosniff` |
+
+Each generated item persists an optional `category` plus real decoded image
+`width` and `height` metadata. Legacy rows derive dimensions from their stored
+image header when available and return `null` when the format cannot be decoded;
+the UI never substitutes example dimensions. Archive requests preserve the
+requested ID order, prefix entries `01-`, `02-`, and so on, and reject duplicate
+or empty IDs. Limits are 24 images and 200 MiB per archive.
+
+Archive failures are explicit: `400 archive_empty`, `archive_too_many`, or
+`archive_invalid_ids`; `404 archive_files_missing` includes `requestedCount`,
+`missingCount`, and `missingIds` without returning a partial ZIP; and
+`413 archive_too_large` asks the client to reduce its selection.

@@ -464,3 +464,27 @@ running/completed turns, failures and delegation results. Filtering changes only
 the current projection; decisions remain in the originating session. Empty and
 unreachable states distinguish "unknown" from "nothing pending", and refresh
 failure explains that no request or session was modified.
+
+## Image Studio workflow and templates (#432)
+
+Image Studio uses a two-pane desktop workflow: a stable parameter composer on
+the left and the template/filter/gallery workspace on the right. At narrow
+widths the panes stack into one scroll region while keeping generation,
+template selection, category filtering, selection and download reachable.
+
+Built-in templates are general prompt presets (architecture, interior, product,
+landscape and portrait), not sample result records. Each card is a native
+`<button>` covering the full card, so mouse, `Enter` and `Space` use the same
+path; applying one fills the composer, shows its details and filters the gallery
+by its category. Cards show counts and latest resolution only when that data
+comes from stored results.
+
+Gallery search and category filters query the server together, so totals,
+result cards and category counts stay synchronized. Checkbox selection covers
+single items, all visible items and multi-image batch chips. `Download ZIP`
+streams the selected IDs in display order, shows preparing/downloading progress,
+announces success with the actual filename, and offers retry after partial-file,
+timeout, empty or oversized failures. Loading, empty-filter, load failure,
+generation failure and generating states all expose a recovery action; existing
+history reuse, copy, single download, delete, settings drawer and lightbox paths
+remain available.

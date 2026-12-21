@@ -12,6 +12,7 @@ const dbMod = await import("../src/db.js");
 const authMod = await import("../src/auth.js");
 const cryptoMod = await import("../src/imageStudio/crypto.js");
 const providersMod = await import("../src/imageStudio/providers.js");
+const metadataMod = await import("../src/imageStudio/imageMetadata.js");
 const serviceMod = await import("../src/imageStudio/service.js");
 const { createImageStudioRouter } = await import("../src/routes/imageStudio.js");
 
@@ -19,6 +20,44 @@ const TINY_PNG = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a5f645400000000049454e44ae426082",
   "hex",
 );
+
+function readStoredZipEntries(buffer: Buffer): Array<{ name: string; data: Buffer }> {
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  let offset = 0;
+  while (offset + 30 <= buffer.length && buffer.readUInt32LE(offset) === 0x04034b50) {
+    const compression = buffer.readUInt16LE(offset + 8);
+    assert.equal(compression, 0);
+    const size = buffer.readUInt32LE(offset + 18);
+    const nameLength = buffer.readUInt16LE(offset + 26);
+    const extraLength = buffer.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const dataStart = nameStart + nameLength + extraLength;
+    entries.push({
+      name: buffer.toString("utf8", nameStart, nameStart + nameLength),
+      data: buffer.subarray(dataStart, dataStart + size),
+    });
+    offset = dataStart + size;
+  }
+  assert.equal(buffer.readUInt32LE(buffer.length - 22), 0x06054b50);
+  assert.equal(buffer.readUInt16LE(buffer.length - 12), entries.length);
+  return entries;
+}
+
+function cookieParsingApp(): express.Express {
+  const app = express();
+  app.use((req, _res, next) => {
+    const out: Record<string, string> = {};
+    for (const part of String(req.headers.cookie ?? "").split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    }
+    (req as express.Request & { cookies: Record<string, string> }).cookies = out;
+    next();
+  });
+  app.use(express.json());
+  app.use("/api/image-studio", createImageStudioRouter());
+  return app;
+}
 
 test.after(() => {
   try {
@@ -48,6 +87,36 @@ test("AES-256-GCM API key encryption round-trips, produces hints, and rejects ta
   );
   assert.equal(redacted.includes("sk-live-secret-9876"), false);
   assert.equal(redacted.includes("abc123"), false);
+});
+
+test("image metadata parser reads real PNG, JPEG, GIF, and WebP dimensions", () => {
+  assert.deepEqual(metadataMod.readImageDimensions(TINY_PNG), { width: 1, height: 1 });
+
+  const gif = Buffer.alloc(16);
+  gif.write("GIF89a", 0, "ascii");
+  gif.writeUInt16LE(320, 6);
+  gif.writeUInt16LE(200, 8);
+  assert.deepEqual(metadataMod.readImageDimensions(gif), { width: 320, height: 200 });
+
+  const jpeg = Buffer.alloc(32);
+  jpeg[0] = 0xff;
+  jpeg[1] = 0xd8;
+  jpeg[2] = 0xff;
+  jpeg[3] = 0xc0;
+  jpeg.writeUInt16BE(17, 4);
+  jpeg[6] = 8;
+  jpeg.writeUInt16BE(300, 7);
+  jpeg.writeUInt16BE(600, 9);
+  assert.deepEqual(metadataMod.readImageDimensions(jpeg), { width: 600, height: 300 });
+
+  const webp = Buffer.alloc(30);
+  webp.write("RIFF", 0, "ascii");
+  webp.write("WEBP", 8, "ascii");
+  webp.write("VP8X", 12, "ascii");
+  webp.writeUIntLE(1023, 24, 3);
+  webp.writeUIntLE(1279, 27, 3);
+  assert.deepEqual(metadataMod.readImageDimensions(webp), { width: 1024, height: 1280 });
+  assert.equal(metadataMod.readImageDimensions(Buffer.from("not an image")), null);
 });
 
 test("settings encrypt API key at rest, mask reads, preserve on partial update, and clear", () => {
@@ -251,6 +320,174 @@ test("providers send expected OpenAI-compatible, Gemini Imagen, and Gemini gener
   assert.equal(genRes.items[0]!.revisedPrompt, "Generated icon");
 });
 
+test("generated items persist categories and real dimensions, and listing filters by category", async () => {
+  const userId = "u-img-metadata";
+  dbMod.createUser({
+    id: userId,
+    username: "img_metadata_user",
+    passwordHash: authMod.hashPassword("pw-123456"),
+    role: "admin",
+  });
+  serviceMod.updateImageStudioSettings(userId, {
+    apiBaseUrl: "http://127.0.0.1:9999/v1",
+    model: "local-image",
+  });
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { n?: number };
+    const count = Math.max(1, Number(body.n) || 1);
+    return new Response(
+      JSON.stringify({
+        data: Array.from({ length: count }, () => ({
+          b64_json: TINY_PNG.toString("base64"),
+        })),
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  const interior = await serviceMod.generateStudioImages(
+    userId,
+    { prompt: "quiet reading room", category: "interior", size: "1536x1024", n: 4 },
+    { fetchImpl },
+  );
+  const product = await serviceMod.generateStudioImages(
+    userId,
+    { prompt: "minimal desk lamp", category: "product", size: "1024x1024", n: 1 },
+    { fetchImpl },
+  );
+
+  assert.equal(interior.items.length, 4);
+  assert.equal(new Set(interior.items.map((item) => item.batchId)).size, 1);
+  assert.equal(interior.items[0]!.params.category, "interior");
+  assert.equal(interior.items[0]!.width, 1);
+  assert.equal(interior.items[0]!.height, 1);
+
+  const filtered = serviceMod.listImageStudioItems(userId, { category: "interior" });
+  assert.equal(filtered.total, 4);
+  assert.ok(filtered.items.every((item) => item.params.category === "interior"));
+  assert.deepEqual(filtered.categories, [
+    { category: "interior", count: 4 },
+    { category: "product", count: 1 },
+  ]);
+
+  const searched = serviceMod.listImageStudioItems(userId, { search: "product" });
+  assert.equal(searched.total, 1);
+  assert.equal(searched.items[0]!.id, product.items[0]!.id);
+});
+
+test("archive route returns an ordered ZIP and reports empty, partial, and cross-user failures", async () => {
+  const userA = "u-img-archive-a";
+  const userB = "u-img-archive-b";
+  for (const [id, username, role] of [
+    [userA, "img_archive_a", "admin"],
+    [userB, "img_archive_b", "member"],
+  ] as const) {
+    dbMod.createUser({
+      id,
+      username,
+      passwordHash: authMod.hashPassword("pw-123456"),
+      role,
+    });
+  }
+  serviceMod.updateImageStudioSettings(userA, {
+    apiBaseUrl: "http://127.0.0.1:9999/v1",
+    model: "local-image",
+  });
+  const generated = await serviceMod.generateStudioImages(
+    userA,
+    { prompt: "four views", category: "interior", n: 4 },
+    {
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            data: Array.from({ length: 4 }, () => ({
+              b64_json: TINY_PNG.toString("base64"),
+            })),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as typeof fetch,
+    },
+  );
+  const ids = generated.items.map((item) => item.id);
+  const requestedOrder = [ids[3]!, ids[0]!, ids[2]!, ids[1]!];
+  const cookieA = `ch_session=${authMod.createSessionToken(userA)}`;
+  const cookieB = `ch_session=${authMod.createSessionToken(userB)}`;
+  const app = cookieParsingApp();
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const archiveUrl = `http://127.0.0.1:${port}/api/image-studio/items/archive`;
+
+  try {
+    const archiveRes = await fetch(archiveUrl, {
+      method: "POST",
+      headers: { cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: requestedOrder }),
+    });
+    assert.equal(archiveRes.status, 200);
+    assert.equal(archiveRes.headers.get("content-type"), "application/zip");
+    assert.equal(archiveRes.headers.get("x-content-type-options"), "nosniff");
+    assert.match(
+      String(archiveRes.headers.get("content-disposition") ?? ""),
+      /^attachment; filename="image-studio-[^"]+\.zip"$/,
+    );
+    const zipBytes = Buffer.from(await archiveRes.arrayBuffer());
+    assert.equal(Number(archiveRes.headers.get("content-length")), zipBytes.length);
+    const entries = readStoredZipEntries(zipBytes);
+    assert.equal(entries.length, 4);
+    const filenameById = new Map(generated.items.map((item) => [item.id, item.filename]));
+    assert.deepEqual(
+      entries.map((entry) => entry.name),
+      requestedOrder.map((id, index) => `${String(index + 1).padStart(2, "0")}-${filenameById.get(id)}`),
+    );
+    assert.ok(entries.every((entry) => entry.data.equals(TINY_PNG)));
+
+    const emptyRes = await fetch(archiveUrl, {
+      method: "POST",
+      headers: { cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [] }),
+    });
+    assert.equal(emptyRes.status, 400);
+    assert.equal(((await emptyRes.json()) as { code: string }).code, "archive_empty");
+
+    const crossUser = await fetch(archiveUrl, {
+      method: "POST",
+      headers: { cookie: cookieB, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [ids[0]] }),
+    });
+    assert.equal(crossUser.status, 404);
+    const crossBody = (await crossUser.json()) as {
+      code: string;
+      missingCount: number;
+      missingIds: string[];
+    };
+    assert.equal(crossBody.code, "archive_files_missing");
+    assert.equal(crossBody.missingCount, 1);
+    assert.deepEqual(crossBody.missingIds, [ids[0]]);
+
+    const missingPath = serviceMod.resolveImageStudioFile(userA, ids[1]!)!.absolutePath;
+    fs.rmSync(missingPath, { force: true });
+    const partial = await fetch(archiveUrl, {
+      method: "POST",
+      headers: { cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    assert.equal(partial.status, 404);
+    const partialBody = (await partial.json()) as {
+      code: string;
+      requestedCount: number;
+      missingCount: number;
+      missingIds: string[];
+    };
+    assert.equal(partialBody.code, "archive_files_missing");
+    assert.equal(partialBody.requestedCount, 4);
+    assert.equal(partialBody.missingCount, 1);
+    assert.deepEqual(partialBody.missingIds, [ids[1]]);
+  } finally {
+    server.close();
+  }
+});
+
 test("HTTP routes enforce cross-user 404 isolation, safe file streaming, and delete removes file", async () => {
   const userA = "u-img-http-a";
   const userB = "u-img-http-b";
@@ -289,18 +526,7 @@ test("HTTP routes enforce cross-user 404 isolation, safe file streaming, and del
   const cookieA = `ch_session=${authMod.createSessionToken(userA)}`;
   const cookieB = `ch_session=${authMod.createSessionToken(userB)}`;
 
-  const app = express();
-  app.use((req, _res, next) => {
-    const out: Record<string, string> = {};
-    for (const part of String(req.headers.cookie ?? "").split(";")) {
-      const idx = part.indexOf("=");
-      if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
-    }
-    (req as express.Request & { cookies: Record<string, string> }).cookies = out;
-    next();
-  });
-  app.use(express.json());
-  app.use("/api/image-studio", createImageStudioRouter());
+  const app = cookieParsingApp();
 
   const server = app.listen(0);
   const address = server.address();
