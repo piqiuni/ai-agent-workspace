@@ -20,7 +20,7 @@ import {
 } from "./crypto.js";
 import { invokeImageProvider, isLoopbackHostname } from "./providers.js";
 import { readImageDimensions, readImageDimensionsFromFile } from "./imageMetadata.js";
-import { buildStoredZip } from "./zip.js";
+import { prepareImageStudioArchive as prepareArchivePlan } from "./archive.js";
 import {
   IMAGE_STUDIO_ALLOWED_EXTRA_KEYS,
   IMAGE_STUDIO_MAX_CATEGORY_CHARS,
@@ -57,9 +57,6 @@ const VALID_QUALITIES = new Set<ImageStudioQuality>([
   "medium",
   "high",
 ]);
-
-const IMAGE_STUDIO_ARCHIVE_MAX_ITEMS = 24;
-const IMAGE_STUDIO_ARCHIVE_MAX_BYTES = 200 * 1024 * 1024;
 
 function safeUserSegment(userId: string): string {
   const cleaned = userId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
@@ -612,9 +609,14 @@ export function listImageStudioItems(
       ? options.category.trim().slice(0, IMAGE_STUDIO_MAX_CATEGORY_CHARS)
       : "";
   const { rows, total } = listImageStudioItemRows(userId, { limit, offset, search, category });
+  const searchTotal =
+    category.length > 0
+      ? listImageStudioItemRows(userId, { limit: 0, offset: 0, search }).total
+      : total;
   return {
     items: rows.map((row) => toPublicItem(row)),
     total,
+    searchTotal,
     limit,
     offset,
     categories: getImageStudioCategoryCounts(userId, { search }),
@@ -657,120 +659,19 @@ export function deleteImageStudioItem(
   return true;
 }
 
-export interface ImageStudioArchiveResult {
-  filename: string;
-  buffer: Buffer;
-  itemCount: number;
-}
-
-export function buildImageStudioArchive(
+export async function prepareImageStudioArchive(
   userId: string,
   rawIds: unknown,
   dataDir = env.dataDir,
-): ImageStudioArchiveResult {
-  if (!Array.isArray(rawIds) || rawIds.length === 0) {
-    throw new ImageStudioError(
-      400,
-      "archive_empty",
-      "Select at least one generated image before downloading a ZIP archive",
-    );
-  }
-  if (rawIds.length > IMAGE_STUDIO_ARCHIVE_MAX_ITEMS) {
-    throw new ImageStudioError(
-      400,
-      "archive_too_many",
-      `A ZIP archive can contain at most ${IMAGE_STUDIO_ARCHIVE_MAX_ITEMS} images`,
-    );
-  }
-  if (rawIds.some((id) => typeof id !== "string" || !id.trim())) {
-    throw new ImageStudioError(400, "archive_invalid_ids", "Image IDs must be non-empty strings");
-  }
-
-  const ids = Array.from(new Set((rawIds as string[]).map((id) => id.trim())));
-  if (ids.length !== rawIds.length) {
-    throw new ImageStudioError(400, "archive_invalid_ids", "Image IDs must be unique");
-  }
-
-  const missingIds: string[] = [];
-  const resolved: Array<{
-    row: ImageStudioItemRow;
-    absolutePath: string;
-    filename: string;
-  }> = [];
-  for (const id of ids) {
-    const row = getImageStudioItemRow(userId, id);
-    if (!row) {
-      missingIds.push(id);
-      continue;
-    }
+): ReturnType<typeof prepareArchivePlan> {
+  return prepareArchivePlan(rawIds, (id) => {
     const found = resolveImageStudioFile(userId, id, dataDir);
-    if (!found) {
-      missingIds.push(id);
-      continue;
-    }
-    resolved.push(found);
-  }
-
-  if (missingIds.length > 0) {
-    throw new ImageStudioError(
-      404,
-      "archive_files_missing",
-      `${missingIds.length} of ${ids.length} image file(s) could not be found`,
-      {
-        requestedCount: ids.length,
-        missingIds,
-        missingCount: missingIds.length,
-      },
-    );
-  }
-
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  let totalBytes = 0;
-  const batchIds = new Set<string>();
-  for (let index = 0; index < resolved.length; index += 1) {
-    const item = resolved[index]!;
-    let data: Buffer;
-    try {
-      data = fs.readFileSync(item.absolutePath);
-    } catch {
-      missingIds.push(item.row.id);
-      continue;
-    }
-    totalBytes += data.byteLength;
-    if (totalBytes > IMAGE_STUDIO_ARCHIVE_MAX_BYTES) {
-      throw new ImageStudioError(
-        413,
-        "archive_too_large",
-        "The selected images exceed the 200 MiB ZIP download limit",
-      );
-    }
-    batchIds.add(item.row.batchId);
-    entries.push({
-      name: `${String(index + 1).padStart(2, "0")}-${path.basename(item.filename)}`,
-      data,
-    });
-  }
-
-  if (missingIds.length > 0) {
-    throw new ImageStudioError(
-      404,
-      "archive_files_missing",
-      `${missingIds.length} of ${ids.length} image file(s) could not be read`,
-      {
-        requestedCount: ids.length,
-        missingIds,
-        missingCount: missingIds.length,
-      },
-    );
-  }
-
-  const batchId = batchIds.size === 1 ? resolved[0]?.row.batchId : null;
-  const filename = batchId
-    ? `image-studio-${batchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || "batch"}.zip`
-    : `image-studio-${entries.length}-images.zip`;
-  return {
-    filename,
-    buffer: buildStoredZip(entries),
-    itemCount: entries.length,
-  };
+    if (!found) return null;
+    return {
+      id: found.row.id,
+      batchId: found.row.batchId,
+      absolutePath: found.absolutePath,
+      filename: path.basename(found.filename),
+    };
+  });
 }

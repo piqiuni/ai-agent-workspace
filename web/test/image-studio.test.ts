@@ -272,6 +272,7 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
     createElement(ImageStudioGallery, {
       items: [],
       total: 0,
+      searchTotal: 0,
       loading: false,
       loadError: '',
       search: '',
@@ -293,6 +294,7 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
     createElement(ImageStudioGallery, {
       items: [sampleItem],
       total: 1,
+      searchTotal: 1,
       loading: false,
       loadError: '',
       search: '',
@@ -315,6 +317,7 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
     createElement(ImageStudioGallery, {
       items: [],
       total: 0,
+      searchTotal: 0,
       loading: false,
       loadError: 'Network down',
       search: '',

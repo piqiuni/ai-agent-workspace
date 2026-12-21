@@ -104,6 +104,7 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
     item('img-product-1', 'batch-product', 'product', 'Minimal desk lamp on plaster', 20),
   ];
   let failListOnce = true;
+  let failFilterOnce: string | null = null;
   let failFirstGenerate = true;
   let failFirstArchive = true;
   let archiveHold: HoldGate | null = null;
@@ -176,6 +177,13 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
           json: { error: 'Gallery unavailable', code: 'image_studio_error' },
         });
       }
+      if (failFilterOnce && (search ?? '') === failFilterOnce) {
+        failFilterOnce = null;
+        return route.fulfill({
+          status: 503,
+          json: { error: 'Filtered gallery unavailable', code: 'image_studio_error' },
+        });
+      }
       const needle = (search ?? '').trim().toLowerCase();
       const searchFiltered = items.filter((entry) => {
         if (!needle) return true;
@@ -202,6 +210,7 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
         json: {
           items: filtered.slice(offset, offset + limit),
           total: filtered.length,
+          searchTotal: searchFiltered.length,
           limit,
           offset,
           categories,
@@ -357,6 +366,10 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
     ]);
     await page.locator('[data-image-studio-item]').nth(3).waitFor();
     assert.equal(await page.locator('[data-image-studio-item]').count(), 4);
+    assert.equal(
+      (await page.locator('[data-image-studio-category=""] span').innerText()).trim(),
+      '5',
+    );
     assert.equal(await downloadButton.isDisabled(), true);
 
     const search = page.getByLabel('Search generation history');
@@ -368,13 +381,39 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       ),
       search.fill('reading room'),
     ]);
-    assert.equal(await page.locator('[data-image-studio-item]').count(), 4);
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-image-studio-item]').length === 4,
+    );
     await Promise.all([
       listResponse(
         (url) => !url.searchParams.has('search') && url.searchParams.get('category') === 'interior',
       ),
       page.getByRole('button', { name: 'Clear search' }).click(),
     ]);
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-image-studio-item]').length === 4,
+    );
+
+    failFilterOnce = 'broken-filter';
+    await Promise.all([
+      listResponse(
+        (url) =>
+          url.searchParams.get('search') === 'broken-filter' &&
+          url.searchParams.get('category') === 'interior',
+      ),
+      search.fill('broken-filter'),
+    ]);
+    await page.getByRole('alert').filter({ hasText: 'Filtered gallery unavailable' }).waitFor();
+    assert.equal(await page.locator('[data-image-studio-item]').count(), 0);
+    await Promise.all([
+      listResponse(
+        (url) => !url.searchParams.has('search') && url.searchParams.get('category') === 'interior',
+      ),
+      page.getByRole('button', { name: 'Clear search' }).click(),
+    ]);
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-image-studio-item]').length === 4,
+    );
 
     const firstCard = page.locator('[data-image-studio-item="img-1"]');
     await firstCard.getByRole('button', { name: 'Reuse params' }).click();
@@ -477,6 +516,50 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
         ).length === 5,
     );
 
+    await page.getByLabel('Count (n)').selectOption('1');
+    generateHold = makeGate();
+    const raceGenerate = generateHold;
+    await page.locator('[data-image-studio-generate="true"]').click();
+    await raceGenerate.enteredPromise;
+    await Promise.all([
+      listResponse((url) => url.searchParams.get('category') === 'interior'),
+      interior.click(),
+    ]);
+    assert.equal(
+      await page.locator('[data-image-studio-item][data-image-studio-category="product"]').count(),
+      0,
+    );
+    const raceGeneratedResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/image-studio/generate' &&
+        response.status() === 201,
+    );
+    const postGenerateInteriorList = listResponse(
+      (url) => url.searchParams.get('category') === 'interior',
+    );
+    raceGenerate.release();
+    await raceGeneratedResponse;
+    await postGenerateInteriorList;
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-image-studio-item]').length === 4,
+    );
+    assert.equal(
+      await page.locator('[data-image-studio-item][data-image-studio-category="product"]').count(),
+      0,
+    );
+    assert.equal(listQueries.at(-1)?.category, 'interior');
+
+    await Promise.all([
+      listResponse((url) => url.searchParams.get('category') === 'product'),
+      product.click(),
+    ]);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(
+          '[data-image-studio-item][data-image-studio-category="product"]',
+        ).length === 6,
+    );
+
     page.once('dialog', (dialog) => void dialog.accept());
     await page
       .locator('[data-image-studio-item][data-image-studio-category="product"]')
@@ -487,7 +570,7 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       () =>
         document.querySelectorAll(
           '[data-image-studio-item][data-image-studio-category="product"]',
-        ).length === 4,
+        ).length === 5,
     );
     assert.equal(deletedIds.length, 1);
 
@@ -540,6 +623,7 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       listResponse((url) => url.searchParams.get('category') === 'product'),
       product.click(),
     ]);
+    await page.getByLabel('Count (n)').selectOption('4');
     generateHold = makeGate();
     const narrowGenerate = generateHold;
     await page.locator('[data-image-studio-generate="true"]').scrollIntoViewIfNeeded();

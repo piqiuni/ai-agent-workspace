@@ -92,6 +92,7 @@ export function ImageStudioView() {
 
   const [items, setItems] = useState<ImageStudioItemPublic[]>([]);
   const [total, setTotal] = useState(0);
+  const [searchTotal, setSearchTotal] = useState(0);
   const [categories, setCategories] = useState<ImageStudioCategorySummary[]>([]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -105,6 +106,8 @@ export function ImageStudioView() {
   const [archive, setArchive] = useState<ImageStudioArchiveState>(EMPTY_ARCHIVE);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const loadSequence = useRef(0);
+  const currentFilters = useRef({ search, categoryFilter });
+  currentFilters.current = { search, categoryFilter };
 
   const loadSettings = useCallback(async () => {
     setSettingsError('');
@@ -129,6 +132,13 @@ export function ImageStudioView() {
       const sequence = ++loadSequence.current;
       setLoading(true);
       setLoadError('');
+      if (!append) {
+        setItems([]);
+        setTotal(0);
+        setSearchTotal(0);
+        setCategories([]);
+        setSelectedIds([]);
+      }
       try {
         const res = await api.listGeneratedImages({
           limit: PAGE_SIZE,
@@ -139,6 +149,7 @@ export function ImageStudioView() {
         if (sequence !== loadSequence.current) return;
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setTotal(res.total);
+        setSearchTotal(res.searchTotal);
         setCategories(res.categories ?? []);
       } catch (cause) {
         if (sequence !== loadSequence.current) return;
@@ -149,6 +160,8 @@ export function ImageStudioView() {
     },
     [categoryFilter, search, t],
   );
+  const loadItemsRef = useRef(loadItems);
+  loadItemsRef.current = loadItems;
 
   useEffect(() => {
     void loadSettings();
@@ -220,7 +233,8 @@ export function ImageStudioView() {
       } else {
         setNotice(t('imageStudio.gallery.generated', { count: String(res.items.length) }));
       }
-      await loadItems(0, search, categoryFilter, false);
+      const latest = currentFilters.current;
+      await loadItemsRef.current(0, latest.search, latest.categoryFilter, false);
     } catch (cause) {
       setGenerateError(errorText(cause, t('imageStudio.error.generate')));
     } finally {
@@ -256,6 +270,7 @@ export function ImageStudioView() {
       await api.deleteGeneratedImage(item.id);
       setItems((prev) => prev.filter((entry) => entry.id !== item.id));
       setTotal((prev) => Math.max(0, prev - 1));
+      setSearchTotal((prev) => Math.max(0, prev - 1));
       setSelectedIds((prev) => prev.filter((id) => id !== item.id));
       setCategories((prev) =>
         prev
@@ -439,6 +454,7 @@ export function ImageStudioView() {
         <ImageStudioGallery
           items={items}
           total={total}
+          searchTotal={searchTotal}
           loading={loading}
           loadError={loadError}
           search={search}

@@ -57,6 +57,7 @@ export interface ImageStudioArchiveState {
 export interface ImageStudioGalleryProps {
   items: readonly ImageStudioItemPublic[];
   total: number;
+  searchTotal: number;
   loading: boolean;
   loadError: string;
   search: string;
@@ -184,6 +185,7 @@ function ArchiveBanner({
 export function ImageStudioGallery({
   items,
   total,
+  searchTotal,
   loading,
   loadError,
   search,
@@ -277,7 +279,7 @@ export function ImageStudioGallery({
       <ImageStudioTemplates
         categories={categories}
         items={items}
-        total={total}
+        searchTotal={searchTotal}
         activeCategory={categoryFilter}
         selectedTemplateId={selectedTemplateId}
         onSelectTemplate={onSelectTemplate}
