@@ -2,6 +2,7 @@ import type {
   GatewayIdentity,
   MobileDeviceIdentityView,
   MobileGrant,
+  MobileKeyProtection,
   MobilePairingBootstrap,
   MobileRouteDescriptor,
   PairingEnrollmentReceipt,
@@ -37,6 +38,9 @@ export interface ApprovedGatewayRecord {
   readonly deviceId: string;
   readonly deviceKeyFingerprint: string;
   readonly deviceKeyEpoch: number;
+  readonly hardwareBacked: boolean;
+  readonly biometricRequired: boolean;
+  readonly keyProtection: MobileKeyProtection;
   readonly routes: readonly MobileRouteDescriptor[];
   readonly grants: readonly MobileGrant[];
   readonly grantRevision: number;
@@ -62,6 +66,9 @@ export interface PairingSessionView {
   readonly expiresAt: number;
   readonly routes: readonly MobileRouteDescriptor[];
   readonly requestedGrants: readonly MobileGrant[];
+  readonly hardwareBacked: boolean;
+  readonly biometricRequired: boolean;
+  readonly keyProtection: MobileKeyProtection;
 }
 
 export type PairingProbeOutcome =
@@ -95,6 +102,7 @@ export type ConnectionFailureCode =
   | 'relay_slow_consumer'
   | 'relay_heartbeat_timeout'
   | 'relay_capacity_exceeded'
+  | 'relay_control_unavailable'
   | 'relay_protocol_error'
   | 'transport_offline'
   | 'e2ee_handshake_failed'
@@ -187,5 +195,8 @@ export function publicPairingView(session: PairingSession): PairingSessionView {
     expiresAt: session.bootstrap.expiresAt,
     routes: session.bootstrap.routes,
     requestedGrants: session.requestedGrants,
+    hardwareBacked: session.identity.hardwareBacked,
+    biometricRequired: session.identity.biometricRequired,
+    keyProtection: session.identity.keyProtection,
   });
 }

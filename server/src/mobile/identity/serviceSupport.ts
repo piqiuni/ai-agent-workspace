@@ -32,6 +32,31 @@ export interface MobileIdentityServiceOptions {
   ids?: MobileIdentityIdFactory;
   resourceAuthorizer?: MobileResourceAuthorizer;
   featureEnabled?: () => boolean;
+  relayCredentials?: MobileRelayCredentialProvisioner;
+  onDeviceRevoked?: (deviceId: string) => void;
+}
+
+export interface MobileRelayCredentialProvisioner {
+  provisionIntent(input: {
+    readonly intentId: string;
+    readonly userId: string;
+    readonly gatewayId: string;
+    readonly routes: readonly MobileRoute[];
+    readonly pairingCode: string;
+    readonly expiresAt: number;
+    readonly bootstrapDigest: string;
+    readonly now: number;
+  }): void;
+  activateDevice(input: {
+    readonly intentId: string;
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly gatewayId: string;
+    readonly routes: readonly MobileRoute[];
+    readonly now: number;
+  }): void;
+  revokeIntent(intentId: string): void;
+  revokeDevice(deviceId: string, userId: string): void;
 }
 
 export interface CreatePairingIntentInput {
@@ -57,6 +82,7 @@ export interface CreatedPairingIntentView {
 }
 
 export interface RedeemPairingRequestInput {
+  requestId?: unknown;
   bootstrap: unknown;
   devicePublicBundle: unknown;
   platform?: "ios" | "android";
@@ -78,6 +104,26 @@ export interface MobilePairingRequestView {
   submittedAt: number;
   expiresAt: number;
   grantsContract: "mobile-grants-v1";
+}
+
+export interface ProbeMobilePairingRequestInput {
+  requestId: unknown;
+  deviceId: unknown;
+  bootstrap: unknown;
+}
+
+export interface MobilePairingProbeView {
+  requestId: string;
+  status: "pending" | "approved" | "denied" | "expired" | "burned" | "revoked";
+  deviceId: string;
+  keyFingerprint: string;
+  deviceKeyEpoch: number;
+  bootstrapDigest: string;
+  approvedGrants?: MobileGrant[];
+  approvedRoutes?: MobileRoute[];
+  grantRevision?: number;
+  capabilitySetDigest?: string;
+  decidedAt?: number;
 }
 
 export interface ApprovedMobileDeviceView {

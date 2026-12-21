@@ -67,12 +67,15 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     pairingStatus,
     pairingView,
     pairingError,
+    nativeRuntimeState,
+    metadataStorageState,
     busy,
     beginPairing,
     probePairing,
     clearPairing,
     connect,
     disconnect,
+    retryMetadataStorage,
     selectRecord,
     removeSelected,
   } = connection;
@@ -91,6 +94,16 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
   const failureMessage = state.failure
     ? copy.connect[failureCopyKey(state.failure.code)]
     : null;
+  const runtimeNotice =
+    nativeRuntimeState === 'native_module_missing'
+      ? copy.connect.runtimeNativeMissing
+      : nativeRuntimeState === 'native_module_incompatible'
+        ? copy.connect.runtimeNativeIncompatible
+        : null;
+  const metadataNotice =
+    metadataStorageState === 'unavailable'
+      ? copy.connect.runtimeMetadataUnavailable
+      : null;
 
   const validatePayload = useCallback((): boolean => {
     const result = parsePairingPayload(payload);
@@ -197,6 +210,22 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
           ) : null}
           {pairingErrorMessage ? (
             <InlineNotice tone="danger" text={pairingErrorMessage} />
+          ) : null}
+          {!pairingErrorMessage && runtimeNotice ? (
+            <InlineNotice tone="danger" text={runtimeNotice} />
+          ) : null}
+          {!pairingErrorMessage && metadataNotice ? (
+            <>
+              <InlineNotice tone="danger" text={metadataNotice} />
+              <ActionButton
+                label={copy.connect.retryMetadataStorage}
+                icon={RefreshCw}
+                variant="secondary"
+                onPress={() => void retryMetadataStorage()}
+                disabled={busy}
+                testID="retry-metadata-storage"
+              />
+            </>
           ) : null}
           {!pairingErrorMessage && state.failure && failureMessage ? (
             <InlineNotice tone="danger" text={failureMessage} />
@@ -365,6 +394,29 @@ function ApprovedGatewayCard({
         label={copy.connect.device}
         value={`${record.deviceId.slice(-12)} · ${record.grants.length} ${copy.connect.grants.toLowerCase()}`}
       />
+      <InfoLine
+        icon={ShieldCheck}
+        label={copy.connect.keyProtection}
+        value={record.keyProtection === 'hardware-backed'
+          ? copy.connect.hardwareBackedKey
+          : record.keyProtection === 'os-keychain-software'
+            ? copy.connect.softwareKeychainKey
+            : copy.connect.softwareKeystoreKey}
+      />
+      <InfoLine
+        icon={ShieldCheck}
+        label={copy.connect.hardwareBacked}
+        value={record.hardwareBacked
+          ? copy.connect.hardwareBackedYes
+          : copy.connect.hardwareBackedNo}
+      />
+      <InfoLine
+        icon={Fingerprint}
+        label={copy.connect.biometric}
+        value={record.biometricRequired
+          ? copy.connect.biometricRequired
+          : copy.connect.biometricNotRequired}
+      />
       <View style={styles.actionRow}>
         {ready ? (
           <ActionButton
@@ -428,6 +480,29 @@ function PendingApproval({
         icon={Fingerprint}
         label={copy.connect.fingerprint}
         value={shortFingerprint(view.gatewayFingerprint)}
+      />
+      <InfoLine
+        icon={ShieldCheck}
+        label={copy.connect.keyProtection}
+        value={view.keyProtection === 'hardware-backed'
+          ? copy.connect.hardwareBackedKey
+          : view.keyProtection === 'os-keychain-software'
+            ? copy.connect.softwareKeychainKey
+            : copy.connect.softwareKeystoreKey}
+      />
+      <InfoLine
+        icon={ShieldCheck}
+        label={copy.connect.hardwareBacked}
+        value={view.hardwareBacked
+          ? copy.connect.hardwareBackedYes
+          : copy.connect.hardwareBackedNo}
+      />
+      <InfoLine
+        icon={Fingerprint}
+        label={copy.connect.biometric}
+        value={view.biometricRequired
+          ? copy.connect.biometricRequired
+          : copy.connect.biometricNotRequired}
       />
       <InfoLine
         icon={Link2}

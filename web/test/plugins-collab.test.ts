@@ -215,16 +215,19 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
     'usage',
     'schedules',
     'image-studio',
+    'models',
   ]);
   assert.equal(isBuiltInActivityId('workspaces'), true);
   assert.equal(isBuiltInActivityId('plan'), true);
   assert.equal(isBuiltInActivityId('extensions'), true);
   assert.equal(isBuiltInActivityId('usage'), true);
   assert.equal(isBuiltInActivityId('schedules'), true);
+  assert.equal(isBuiltInActivityId('models'), true);
   assert.equal(isBuiltInActivityId('team-runbook'), false);
   const registry = createActivityRegistry();
   assert.equal(registry.unregister('extensions'), false);
   assert.equal(registry.unregister('workspaces'), false);
+  assert.equal(registry.unregister('models'), false);
 });
 
 test('ExtensionsSlotView renders local plugin manifests, toggles, safe links, diagnostics, and blocks unsafe URLs', () => {

@@ -6,11 +6,12 @@ import {
   type NativeSecurityAdapter,
   type PairingEnrollmentReceipt,
   type PairingProbeResult,
-  type RelayJoinCredential,
+  type RelayCredentialStatus,
 } from '../src/security/contracts';
 import {
   E2eeAdapterError,
   ProtocolAdapterError,
+  type E2eeChannelBinding,
   type MobileE2eeFactory,
   type MobileE2eeHandshake,
   type MobileProtocolClient,
@@ -20,11 +21,12 @@ import {
 } from '../src/transport/e2eeContracts';
 import {
   RelayTransportError,
+  type RelayAcceptedFrame,
   type RelayChannel,
   type RelayCloseEvent,
   type RelayDialer,
+  type RelayDialInput,
 } from '../src/transport/relay/relayTransport';
-import type { RelayAcceptedFrame } from '../src/transport/relay/relayWire';
 import { GatewayConnectionController } from '../src/features/connect/connectionController';
 import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
 import { PairingCoordinator } from '../src/features/connect/pairingCoordinator';
@@ -77,6 +79,9 @@ export function fakeIdentity(now = NOW): MobileDeviceIdentityView {
     platform: 'android',
     displayLabel: 'Sovrel Mobile',
     keyFingerprint: 'b'.repeat(64),
+    hardwareBacked: false,
+    biometricRequired: false,
+    keyProtection: 'os-keystore-wrapped-software',
     keyHandle: createOpaqueKeyHandle('keyh:v1:abcdefghijkl'),
     publicBundle: {
       version: 'device-public-bundle-v1',
@@ -96,7 +101,25 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
   verifyCalls = 0;
   identityCalls = 0;
   enrollmentCalls = 0;
-  credentialCalls = 0;
+  submittedCalls = 0;
+  decisionCalls = 0;
+  relayCredentialStatusCalls = 0;
+  credentialRefreshCalls = 0;
+  readonly appliedCredentialRefreshes: Array<{
+    readonly routeId: string;
+    readonly deviceId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }> = [];
+  revokeCalls = 0;
+  enrollmentTransportState: 'submitted' | 'prepared_not_submitted' = 'submitted';
+  relayCredentialStatus: RelayCredentialStatus = {
+    state: 'missing',
+    epoch: 0,
+    expiresAt: 0,
+    recoveryEpoch: 0,
+    recoveryExpiresAt: 0,
+  };
   verifyFailure: Error | null = null;
   probeResult: PairingProbeResult | null = null;
   readonly #now: () => number;
@@ -105,17 +128,23 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
     this.#now = now;
   }
 
-  async getOrCreateDeviceIdentity(): Promise<MobileDeviceIdentityView> {
+  async getOrCreateDeviceIdentity(
+    _input: Parameters<NativeSecurityAdapter['getOrCreateDeviceIdentity']>[0],
+  ): Promise<MobileDeviceIdentityView> {
     this.identityCalls += 1;
     return fakeIdentity(this.#now());
   }
 
-  async verifyGatewayIdentity(): Promise<void> {
+  async verifyGatewayIdentity(
+    _input: Parameters<NativeSecurityAdapter['verifyGatewayIdentity']>[0],
+  ): Promise<void> {
     this.verifyCalls += 1;
     if (this.verifyFailure) throw this.verifyFailure;
   }
 
-  async beginPairingEnrollment(): Promise<PairingEnrollmentReceipt> {
+  async beginPairingEnrollment(
+    _input: Parameters<NativeSecurityAdapter['beginPairingEnrollment']>[0],
+  ): Promise<PairingEnrollmentReceipt> {
     this.enrollmentCalls += 1;
     const identity = fakeIdentity(this.#now());
     return {
@@ -123,24 +152,79 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
       keyFingerprint: identity.keyFingerprint,
       displayLabel: identity.displayLabel,
       status: 'pending_owner_confirmation',
+      transportState: this.enrollmentTransportState,
+      nonce: 'e'.repeat(43),
+      enrollmentSignature: 'f'.repeat(86),
       bootstrapDigest: 'c'.repeat(64),
       submittedAt: this.#now(),
     };
   }
 
-  async probePairing(): Promise<PairingProbeResult> {
+  async probePairing(
+    _input: Parameters<NativeSecurityAdapter['probePairing']>[0],
+  ): Promise<PairingProbeResult> {
     return this.probeResult ?? { requestId: REQUEST_ID, status: 'pending_owner_confirmation' };
   }
 
-  async issueRelayJoinCredential(input: {
+  async revokeDevice(): Promise<void> {
+    this.revokeCalls += 1;
+  }
+
+  async getRelayCredentialStatus(): Promise<RelayCredentialStatus> {
+    this.relayCredentialStatusCalls += 1;
+    return this.relayCredentialStatus;
+  }
+
+  async applyRelayCredentialRefresh(input: {
     readonly routeId: string;
-  }): Promise<RelayJoinCredential> {
-    this.credentialCalls += 1;
-    return {
-      routeId: input.routeId,
-      bytes: Uint8Array.from({ length: 24 }, (_, index) => index + 1),
-      expiresAt: this.#now() + 60_000,
+    readonly deviceId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void> {
+    this.credentialRefreshCalls += 1;
+    this.appliedCredentialRefreshes.push(input);
+    this.relayCredentialStatus = {
+      state: 'valid',
+      epoch: input.decision.epoch as number,
+      expiresAt: input.decision.expiresAt as number,
+      recoveryEpoch: input.decision.recoveryEpoch as number,
+      recoveryExpiresAt: input.decision.recoveryExpiresAt as number,
     };
+  }
+
+  async markPairingSubmitted(_requestId: string): Promise<void> {
+    this.submittedCalls += 1;
+    this.enrollmentTransportState = 'submitted';
+  }
+
+  async applyPairingDecision(input: {
+    readonly requestId: string;
+    readonly decision: Readonly<Record<string, unknown>>;
+    readonly signature: string;
+  }): Promise<void> {
+    this.decisionCalls += 1;
+    const status = input.decision.status;
+    if (
+      status === 'approved' ||
+      status === 'denied' ||
+      status === 'expired' ||
+      status === 'burned' ||
+      status === 'revoked'
+    ) {
+      this.probeResult = {
+        requestId: input.requestId,
+        status,
+        ...(status === 'approved'
+          ? {
+              approvedGrants: input.decision.approvedGrants as PairingProbeResult['approvedGrants'],
+              approvedRoutes: input.decision.approvedRoutes as PairingProbeResult['approvedRoutes'],
+              grantRevision: input.decision.grantRevision as number,
+              capabilitySetDigest: input.decision.capabilitySetDigest as string,
+              decidedAt: input.decision.issuedAt as number,
+            }
+          : {}),
+      };
+    }
   }
 }
 
@@ -181,6 +265,7 @@ const ACCEPTED: RelayAcceptedFrame = Object.freeze({
 export class FakeRelayChannel implements RelayChannel {
   readonly accepted = ACCEPTED;
   readonly sent: Uint8Array[] = [];
+  readonly closeCalls: Array<{ code: number; reason: string }> = [];
   readonly #frameListeners = new Set<(frame: Uint8Array) => void>();
   readonly #closeListeners = new Set<(event: RelayCloseEvent) => void>();
   #closed = false;
@@ -210,6 +295,7 @@ export class FakeRelayChannel implements RelayChannel {
   }
 
   async close(code = 1000, reason = 'client_close'): Promise<void> {
+    this.closeCalls.push({ code, reason });
     this.serverClose({ code, reason });
   }
 
@@ -227,23 +313,36 @@ export class FakeRelayChannel implements RelayChannel {
 
 export class FakeRelayDialer implements RelayDialer {
   dialCalls = 0;
-  readonly credentialsAtDial: Uint8Array[] = [];
+  readonly dialInputs: RelayDialInput[] = [];
   readonly channels: FakeRelayChannel[] = [];
   failuresRemaining = 0;
   failure: Error = new RelayTransportError('counterpart_offline');
+  deferredDial = false;
+  #resolveDeferredDial: ((channel: RelayChannel) => void) | null = null;
 
-  async dial(input: {
-    readonly joinCredential: Uint8Array;
-  }): Promise<RelayChannel> {
+  async dial(input: RelayDialInput): Promise<RelayChannel> {
     this.dialCalls += 1;
-    this.credentialsAtDial.push(Uint8Array.from(input.joinCredential));
+    this.dialInputs.push(input);
     if (this.failuresRemaining > 0) {
       this.failuresRemaining -= 1;
       throw this.failure;
     }
     const channel = new FakeRelayChannel();
     this.channels.push(channel);
+    if (this.deferredDial) {
+      this.deferredDial = false;
+      return new Promise((resolve) => {
+        this.#resolveDeferredDial = resolve;
+      });
+    }
     return channel;
+  }
+
+  resolveDeferredDial(): void {
+    const channel = this.channels.at(-1);
+    const resolve = this.#resolveDeferredDial;
+    this.#resolveDeferredDial = null;
+    if (channel) resolve?.(channel);
   }
 }
 
@@ -274,10 +373,14 @@ class FakeSecureChannel implements SecureChannel {
 
 export class FakeE2eeFactory implements MobileE2eeFactory {
   starts = 0;
+  readonly bindings: E2eeChannelBinding[] = [];
   failFinish: Error | null = null;
 
-  async startInitiator(): Promise<MobileE2eeHandshake> {
+  async startInitiator(input: {
+    readonly binding: E2eeChannelBinding;
+  }): Promise<MobileE2eeHandshake> {
     this.starts += 1;
+    this.bindings.push(input.binding);
     const secure = new FakeSecureChannel();
     const failFinish = this.failFinish;
     return {
@@ -312,14 +415,26 @@ export const READY_PROTOCOL: GatewayProtocolReady = Object.freeze({
   ]),
 });
 
+interface FakeProtocolRequest {
+  readonly method: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly options?: { readonly operationId?: string };
+}
+
 class FakeProtocolClient implements MobileProtocolClient {
   readonly #transport: PlaintextFrameTransport;
   readonly #error: Error | null;
+  readonly #request: (request: FakeProtocolRequest) => unknown;
   #unsubscribe: (() => void) | null = null;
 
-  constructor(transport: PlaintextFrameTransport, error: Error | null) {
+  constructor(
+    transport: PlaintextFrameTransport,
+    error: Error | null,
+    request: (request: FakeProtocolRequest) => unknown,
+  ) {
     this.#transport = transport;
     this.#error = error;
+    this.#request = request;
   }
 
   async handshake(): Promise<GatewayProtocolReady> {
@@ -336,6 +451,15 @@ class FakeProtocolClient implements MobileProtocolClient {
     return READY_PROTOCOL;
   }
 
+  async request(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown> {
+    if (this.#error) throw this.#error;
+    return this.#request({ method, params, options });
+  }
+
   async close(): Promise<void> {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
@@ -345,12 +469,33 @@ class FakeProtocolClient implements MobileProtocolClient {
 export class FakeProtocolFactory implements MobileProtocolClientFactory {
   error: Error | null = null;
   creates = 0;
+  readonly createsWith: Array<{
+    readonly gatewayId: string;
+    readonly deviceId: string;
+    readonly approvedGrants: readonly string[];
+    readonly platform?: 'ios' | 'android';
+  }> = [];
+  readonly requests: FakeProtocolRequest[] = [];
+  requestHandler: ((request: FakeProtocolRequest) => unknown) | null = null;
 
   create(input: {
+    readonly gatewayId: string;
+    readonly deviceId: string;
     readonly transport: PlaintextFrameTransport;
+    readonly approvedGrants: readonly string[];
+    readonly platform?: 'ios' | 'android';
   }): MobileProtocolClient {
     this.creates += 1;
-    return new FakeProtocolClient(input.transport, this.error);
+    this.createsWith.push({
+      gatewayId: input.gatewayId,
+      deviceId: input.deviceId,
+      approvedGrants: input.approvedGrants,
+      platform: input.platform,
+    });
+    return new FakeProtocolClient(input.transport, this.error, (request) => {
+      this.requests.push(request);
+      return this.requestHandler ? this.requestHandler(request) : Object.freeze({});
+    });
   }
 }
 
@@ -413,6 +558,7 @@ export function controllerFor(
   scheduler: FakeScheduler,
   clock: FakeClock,
   store: InMemoryConnectionMetadataStore,
+  onMetadataError?: () => void,
 ): GatewayConnectionController {
   return new GatewayConnectionController(record, {
     security,
@@ -422,9 +568,10 @@ export function controllerFor(
     store,
     platform: 'android',
     now: clock.now,
-    randomBytes: () => Uint8Array.from({ length: 32 }, (_, index) => index + 1),
+    randomBytes: (length) => Uint8Array.from({ length }, (_, index) => index + 1),
     scheduler,
     handshakeTimeoutMs: 100,
     reconnectPolicy: { maxAttempts: 3, baseDelayMs: 700, maxDelayMs: 10_000 },
+    onMetadataError,
   });
 }

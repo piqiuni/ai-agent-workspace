@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createOpaqueKeyHandle,
-  isRecordWithoutSecrets,
+  hasExactRecordSchema,
   NativeSecurityError,
 } from '../src/security/contracts';
 import {
@@ -87,11 +87,17 @@ test('opaque handles and persisted records reject secret-like material', () => {
       error instanceof NativeSecurityError && error.code === 'invalid_opaque_handle',
   );
   assert.equal(
-    isRecordWithoutSecrets({ gateway: { id: GATEWAY_ID }, routeId: ROUTE_ID }),
+    hasExactRecordSchema(
+      { gateway: { id: GATEWAY_ID }, routeId: ROUTE_ID },
+      ['gateway', 'routeId'],
+    ),
     true,
   );
   assert.equal(
-    isRecordWithoutSecrets({ gateway: { id: GATEWAY_ID }, privateKey: 'blocked' }),
+    hasExactRecordSchema(
+      { gateway: { id: GATEWAY_ID }, privateKey: 'blocked' },
+      ['gateway', 'routeId'],
+    ),
     false,
   );
   const store = new InMemoryConnectionMetadataStore();
