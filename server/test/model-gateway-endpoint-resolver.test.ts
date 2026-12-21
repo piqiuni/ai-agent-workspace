@@ -166,3 +166,25 @@ test("does not start DNS work for an already-canceled acquisition", async () => 
   );
   assert.equal(calls, 0);
 });
+
+test("does not start deferred DNS work when aborted immediately after acquire is called", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const resolver = resolverWithLookup(async () => {
+    calls += 1;
+    return ["8.8.8.8"];
+  });
+
+  const acquisition = resolver.acquire({
+    userId: "owner-a",
+    endpointId: ENDPOINT.id,
+    signal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(
+    acquisition,
+    (error: unknown) =>
+      error instanceof ModelGatewayError && error.code === "request_canceled",
+  );
+  assert.equal(calls, 0);
+});

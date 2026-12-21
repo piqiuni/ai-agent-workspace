@@ -80,9 +80,16 @@ async function lookupWithinBound(
     };
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    void Promise.resolve()
-      .then(() => lookup(hostname, { signal: lookupController.signal }))
-      .then(
+    void Promise.resolve().then(() => {
+      if (settled) return;
+      let pending: Promise<readonly string[]>;
+      try {
+        pending = Promise.resolve(lookup(hostname, { signal: lookupController.signal }));
+      } catch {
+        finish(() => reject(policyMismatch()));
+        return;
+      }
+      void pending.then(
         (addresses) => {
           if (settled) return;
           try {
@@ -99,6 +106,7 @@ async function lookupWithinBound(
           if (!settled) finish(() => reject(policyMismatch()));
         },
       );
+    });
   });
 }
 
