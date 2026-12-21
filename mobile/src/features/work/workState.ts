@@ -1,5 +1,6 @@
 import type { HostGroup, WorkspaceSummary } from '../../domain/types';
-import type { WorkGatewayEvent, WorkGatewaySnapshot, WorkState } from './types';
+import type { WorkGatewayEvent, WorkState } from './types';
+import { parseWorkGatewaySnapshot } from './validation';
 
 function sameId(left: string, right: string): boolean {
   return left === right;
@@ -168,47 +169,9 @@ export function isWorkCursor(value: unknown): value is WorkState['cursor'] {
   );
 }
 
-function validHosts(value: unknown): value is readonly HostGroup[] {
-  if (!Array.isArray(value)) return false;
-  const hostIds = new Set<string>();
-  const workspaceIds = new Set<string>();
-  const sessionIds = new Set<string>();
-  for (const host of value as HostGroup[]) {
-    if (!host || !isSafeId(host.id) || hostIds.has(host.id) || !Array.isArray(host.workspaces)) {
-      return false;
-    }
-    hostIds.add(host.id);
-    for (const workspace of host.workspaces) {
-      if (
-        !workspace ||
-        !isSafeId(workspace.id) ||
-        workspaceIds.has(workspace.id) ||
-        !Array.isArray(workspace.sessions)
-      ) {
-        return false;
-      }
-      workspaceIds.add(workspace.id);
-      for (const session of workspace.sessions) {
-        if (!session || !isSafeId(session.id) || sessionIds.has(session.id)) return false;
-        sessionIds.add(session.id);
-      }
-    }
-  }
-  return true;
-}
-
-export function snapshotToState(snapshot: WorkGatewaySnapshot): WorkState | null {
-  if (
-    !snapshot ||
-    !isSafeId(snapshot.epoch) ||
-    !Number.isSafeInteger(snapshot.sequence) ||
-    snapshot.sequence < 0 ||
-    !validHosts(snapshot.hosts) ||
-    !Array.isArray(snapshot.attention) ||
-    snapshot.attention.some((item) => !item || !isSafeId(item.id))
-  ) {
-    return null;
-  }
+export function snapshotToState(value: unknown): WorkState | null {
+  const snapshot = parseWorkGatewaySnapshot(value);
+  if (!snapshot) return null;
   const hosts = snapshot.hosts.map((host) => ({
     ...host,
     workspaces: host.workspaces.map((workspace) =>

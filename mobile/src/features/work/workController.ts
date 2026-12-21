@@ -1,10 +1,10 @@
 import { applyWorkEvent, isWorkCursor, snapshotToState } from './workState';
+import { parseWorkEventEnvelope, parseWorkGatewayEvent } from './validation';
 import {
   INITIAL_WORK_STATE,
   type WorkCursor,
   type WorkErrorCode,
   type WorkGatewayClient,
-  type WorkGatewayEvent,
   type WorkGatewaySubscription,
   type WorkState,
 } from './types';
@@ -105,7 +105,7 @@ export class WorkController {
     }
   }
 
-  private handleEvent(generation: number, event: WorkGatewayEvent): void {
+  private handleEvent(generation: number, event: unknown): void {
     if (
       generation !== this.generation ||
       this.state.phase === 'disposed' ||
@@ -115,32 +115,33 @@ export class WorkController {
     ) {
       return;
     }
-    if (
-      !event ||
-      typeof event.epoch !== 'string' ||
-      !Number.isSafeInteger(event.sequence) ||
-      event.sequence < 1
-    ) {
-      this.scheduleResync('malformed_snapshot');
+    const envelope = parseWorkEventEnvelope(event);
+    if (!envelope) {
+      this.scheduleResync('event_invalid');
       return;
     }
-    if (event.epoch !== this.state.cursor.epoch) {
+    if (envelope.epoch !== this.state.cursor.epoch) {
       this.scheduleResync('event_epoch_mismatch');
       return;
     }
-    if (event.sequence <= this.state.cursor.sequence) return;
-    if (event.sequence !== this.state.cursor.sequence + 1) {
+    if (envelope.sequence <= this.state.cursor.sequence) return;
+    if (envelope.sequence !== this.state.cursor.sequence + 1) {
       this.scheduleResync('event_gap');
       return;
     }
-    const applied = applyWorkEvent(this.state, event);
+    const parsed = parseWorkGatewayEvent(event);
+    if (!parsed) {
+      this.scheduleResync('event_invalid');
+      return;
+    }
+    const applied = applyWorkEvent(this.state, parsed);
     if (applied.errorCode) {
       this.scheduleResync(applied.errorCode);
       return;
     }
     this.setState({
       ...applied.state,
-      cursor: nextCursor(this.state, event.sequence),
+      cursor: nextCursor(this.state, parsed.sequence),
       errorCode: null,
     });
   }

@@ -5,6 +5,11 @@ export interface WorkCursor {
   readonly sequence: number;
 }
 
+export interface WorkEventEnvelope {
+  readonly epoch: string;
+  readonly sequence: number;
+}
+
 export interface WorkGatewaySnapshot {
   readonly epoch: string;
   readonly sequence: number;
@@ -71,6 +76,7 @@ export type WorkErrorCode =
   | 'malformed_snapshot'
   | 'event_gap'
   | 'event_epoch_mismatch'
+  | 'event_invalid'
   | 'event_target_missing';
 
 export interface WorkState {

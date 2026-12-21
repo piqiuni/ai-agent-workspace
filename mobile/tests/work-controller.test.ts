@@ -6,6 +6,7 @@ import type {
   SessionSummary,
 } from '../src/domain/types';
 import { WorkController } from '../src/features/work/workController';
+import { snapshotToState } from '../src/features/work/workState';
 import type {
   WorkCursor,
   WorkGatewayClient,
@@ -296,5 +297,256 @@ test('WorkController keeps all sessions in a long workspace and recomputes bound
   assert.equal(workspace?.runningCount, 134);
   assert.equal(workspace?.pendingCount, 133);
   assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions.at(-1)?.id, 'session-399');
+  await controller.dispose();
+});
+
+test('WorkController rejects malformed event payloads atomically and resyncs instead of throwing', async () => {
+  const attention: AttentionItem = {
+    id: 'attention-1',
+    kind: 'approval',
+    sessionId: 'session-1',
+    title: 'Approve write',
+    summary: 'Needs confirmation',
+    workspaceLabel: 'Studio PC · Main',
+    hostLabel: 'Studio PC',
+    createdLabel: 'now',
+    severity: 'warning',
+    allowedActions: ['approve', 'deny'],
+  };
+  const validSession = session('session-2');
+  const malformedEvents: unknown[] = [
+    null,
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+    },
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      item: null,
+    },
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      item: { ...attention, title: '' },
+    },
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      item: { ...attention, severity: 'critical' },
+    },
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      item: { ...attention, token: 'must-not-cross-boundary' },
+    },
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      item: { ...attention, title: 'x'.repeat(513) },
+    },
+    {
+      type: 'attention.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      item: {
+        ...attention,
+        allowedActions: Array.from({ length: 33 }, (_, index) => `action-${index}`),
+      },
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: null,
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: { ...validSession, provider: 'unknown-provider' },
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: { ...validSession, status: 'mystery' },
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: { ...validSession, path: '/private/path' },
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: { ...validSession, workspaceId: 'workspace-other' },
+    },
+    {
+      type: 'session.remove',
+      epoch: 'epoch-1',
+      sequence: 2,
+      sessionId: '',
+    },
+    {
+      type: 'attention.remove',
+      epoch: 'epoch-1',
+      sequence: 2,
+      attentionId: 'attention-1',
+      unexpected: true,
+    },
+  ];
+
+  for (const malformed of malformedEvents) {
+    const client = new FakeWorkClient();
+    client.snapshots.push(
+      snapshot(1, hosts([session('session-1')]), [attention]),
+      snapshot(7, hosts([session('session-7')]), [], 'epoch-1'),
+    );
+    const controller = new WorkController(client);
+    await controller.start();
+    const before = controller.getState();
+
+    assert.doesNotThrow(() => {
+      client.onEvent?.(malformed as WorkGatewayEvent);
+    });
+    const immediate = controller.getState();
+    assert.equal(immediate.phase, 'resyncing');
+    assert.equal(immediate.errorCode, 'event_invalid');
+    assert.equal(immediate.cursor?.sequence, 1);
+    assert.equal(immediate.revision, before.revision);
+    assert.strictEqual(immediate.hosts, before.hosts);
+    assert.strictEqual(immediate.attention, before.attention);
+
+    await settle();
+    assert.equal(controller.getState().phase, 'ready');
+    assert.equal(controller.getState().cursor?.sequence, 7);
+    assert.deepEqual(
+      controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
+      ['session-7'],
+    );
+    await controller.dispose();
+  }
+});
+
+test('snapshotToState rejects malformed nested sessions, attention and unknown fields', () => {
+  const valid = snapshot(1, hosts([session('session-1')]), [{
+    id: 'attention-1',
+    kind: 'completion',
+    title: 'Done',
+    summary: '',
+    workspaceLabel: 'Studio PC · Main',
+    hostLabel: 'Studio PC',
+    createdLabel: 'now',
+    severity: 'normal',
+    allowedActions: [],
+  }]);
+  assert.ok(snapshotToState(valid));
+
+  const validSession = session('session-1');
+  const cases: unknown[] = [
+    { ...valid, hosts: [{ ...hosts([])[0], extra: true }] },
+    {
+      ...valid,
+      hosts: [{
+        ...hosts([])[0],
+        workspaces: [{ ...hosts([])[0]!.workspaces[0], sessions: [{ ...validSession, title: '' }] }],
+      }],
+    },
+    {
+      ...valid,
+      hosts: [{
+        ...hosts([])[0],
+        workspaces: [{
+          ...hosts([])[0]!.workspaces[0],
+          sessions: [{ ...validSession, status: 'unknown-status' }],
+        }],
+      }],
+    },
+    {
+      ...valid,
+      hosts: [{
+        ...hosts([])[0],
+        workspaces: [{
+          ...hosts([])[0]!.workspaces[0],
+          sessions: [{ ...validSession, privatePath: '/secret' }],
+        }],
+      }],
+    },
+    { ...valid, attention: [{ ...valid.attention[0], allowedActions: [null] }] },
+    { ...valid, attention: [{ ...valid.attention[0], severity: 'critical' }] },
+    { ...valid, attention: [{ ...valid.attention[0] }, { ...valid.attention[0] }] },
+    {
+      ...valid,
+      hosts: [{
+        ...hosts([])[0],
+        workspaces: [{
+          ...hosts([])[0]!.workspaces[0],
+          sessions: [validSession, validSession],
+        }],
+      }],
+    },
+  ];
+  for (const value of cases) assert.equal(snapshotToState(value), null);
+});
+
+test('WorkController accepts exact session.remove and attention event schemas', async () => {
+  const client = new FakeWorkClient();
+  client.snapshots.push(snapshot(1, hosts([session('session-1'), session('session-2')])));
+  const controller = new WorkController(client);
+  await controller.start();
+  client.onEvent?.({
+    type: 'session.remove',
+    epoch: 'epoch-1',
+    sequence: 2,
+    sessionId: 'session-1',
+  });
+  assert.deepEqual(
+    controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
+    ['session-2'],
+  );
+  client.onEvent?.({
+    type: 'attention.upsert',
+    epoch: 'epoch-1',
+    sequence: 3,
+    item: {
+      id: 'attention-2',
+      kind: 'failure',
+      sessionId: 'session-2',
+      title: 'Failed',
+      summary: '',
+      workspaceLabel: 'Studio PC · Main',
+      hostLabel: 'Studio PC',
+      createdLabel: 'now',
+      severity: 'danger',
+      allowedActions: [],
+    },
+  });
+  client.onEvent?.({
+    type: 'attention.remove',
+    epoch: 'epoch-1',
+    sequence: 4,
+    attentionId: 'attention-2',
+  });
+  assert.equal(controller.getState().cursor?.sequence, 4);
+  assert.deepEqual(controller.getState().attention, []);
   await controller.dispose();
 });
