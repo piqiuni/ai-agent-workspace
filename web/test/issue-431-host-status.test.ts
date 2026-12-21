@@ -27,12 +27,12 @@ import {
 import type {
   Host,
   HostProviderAuthGroup,
-  HostProviderAuthMatrix,
   HostTelemetry,
   ProviderId,
   ProviderProbe,
 } from '../src/lib/api';
 import { TELEMETRY_DEFAULT_METRICS } from '../src/lib/telemetryPrefs';
+import { authMatrix, failureAuthMatrix } from './fixtures/host-status-auth.js';
 
 Object.assign(globalThis, { React });
 
@@ -47,11 +47,11 @@ const winHost: Host = {
   error: null,
   serverVersion: '0.1.73',
 };
-const tencentHost: Host = {
-  id: 'tencent',
-  name: 'tencent',
+const remoteHost: Host = {
+  id: 'remote',
+  name: 'remote',
   kind: 'ssh',
-  sshTarget: 'ubuntu@49.233.81.107',
+  sshTarget: 'ubuntu@build.example.invalid',
   enabled: true,
   status: 'online',
   hostReachable: true,
@@ -60,7 +60,7 @@ const tencentHost: Host = {
   serverVersion: '0.1.73',
 };
 
-function telemetryFor(hostId: 'win' | 'tencent'): HostTelemetry {
+function telemetryFor(hostId: 'win' | 'remote'): HostTelemetry {
   if (hostId === 'win') {
     return {
       status: 'fresh',
@@ -117,44 +117,6 @@ function telemetryFor(hostId: 'win' | 'tencent'): HostTelemetry {
     swap: null,
     uptimeSec: 200_000,
     error: null,
-  };
-}
-
-function authMatrix(at = Date.now()): HostProviderAuthMatrix {
-  const row = (provider: ProviderId, version: string) => ({
-    provider,
-    availability: 'available' as const,
-    version,
-    loginStatus: 'authenticated' as const,
-    cachedAt: at - 5_000,
-    expiresAt: at + 600_000,
-    stale: false,
-    errorKind: null,
-  });
-  return {
-    generatedAt: at,
-    groups: [
-      {
-        hostId: 'win',
-        name: 'win',
-        kind: 'local',
-        providers: [
-          row('codex', '0.172.0'),
-          row('agy', '1.6.0'),
-          row('claude-code', '2.1.138'),
-        ],
-      },
-      {
-        hostId: 'tencent',
-        name: 'tencent',
-        kind: 'ssh',
-        providers: [
-          row('codex', '0.172.0'),
-          row('agy', '1.6.0'),
-          row('claude-code', '2.1.138'),
-        ],
-      },
-    ],
   };
 }
 
@@ -321,6 +283,30 @@ test('#431 HostResourceCard renders independent telemetry, probe, and per-Provid
   assert.match(html, /不可用：Claude · AGY/);
   assert.match(html, /上次成功/);
 
+  const businessFailureHtml = renderToStaticMarkup(
+    createElement(HostResourceCard, {
+      ...props,
+      sample: { ...telemetryFor('win'), status: 'offline', error: null },
+      probe: { ok: false, kind: 'unreachable', detail: 'remote unreachable' },
+      telemetryState: idleJob(now - 60_000),
+      probeState: idleJob(now - 60_000),
+      cliProviderStates: {},
+    }),
+  );
+  assert.match(businessFailureHtml, /data-nodes-telemetry-state="error"/);
+  assert.match(businessFailureHtml, /data-nodes-retry-telemetry="win"/);
+  assert.match(businessFailureHtml, /data-nodes-probe-state="win"[^>]*data-probe-phase="error"/);
+  assert.match(businessFailureHtml, /data-node-retry-probe="win"/);
+  assert.match(businessFailureHtml, /data-nodes-cli-row="win:claude-code"[^>]*data-cli-phase="error"/);
+  assert.match(businessFailureHtml, /data-nodes-cli-row="win:agy"[^>]*data-cli-phase="error"/);
+  assert.match(businessFailureHtml, /data-cli-retry="win:claude-code"/);
+  assert.match(businessFailureHtml, /data-cli-retry="win:agy"/);
+  const cachedFailureRow =
+    businessFailureHtml.match(
+      /data-nodes-cli-row="win:claude-code"[\s\S]*?data-nodes-cli-row="win:agy"/,
+    )?.[0] ?? '';
+  assert.doesNotMatch(cachedFailureRow, /上次成功/);
+
   const emptyHtml = renderToStaticMarkup(
     createElement(HostResourceCard, {
       ...props,
@@ -388,7 +374,7 @@ test('#431 Host job helpers keep telemetry, probe, and Provider results independ
   assert.equal(providerProbeJobPhase(probe), 'success');
 });
 
-test('#431 win/tencent cards stay aligned and slow fixtures never block other Hosts', { timeout: 120_000 }, async (t) => {
+test('#431 win/remote cards stay aligned and slow fixtures never block other Hosts', { timeout: 120_000 }, async (t) => {
   let browser;
   try {
     browser = await chromium.launch({
@@ -404,9 +390,12 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
     t.skip(`Chromium/Edge is unavailable: ${String(error)}`);
     return;
   }
+  const hmrProbe = await listenOnEphemeralPort(() => http.createServer());
+  const hmrPort = Number(new URL(hmrProbe.url).port);
+  await new Promise<void>((resolve) => hmrProbe.server.close(() => resolve()));
   const vite = await createServer({
     configFile: path.resolve('web/vite.config.ts'),
-    server: { middlewareMode: true, hmr: false, open: false },
+    server: { middlewareMode: true, hmr: { port: hmrPort }, open: false },
     logLevel: 'error',
   });
   const listener = await listenOnEphemeralPort(() => http.createServer(vite.middlewares));
@@ -429,7 +418,7 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
       }
       const telemetryMatch = pathname.match(/^\/api\/hosts\/([^/]+)\/telemetry$/);
       if (telemetryMatch) {
-        const id = decodeURIComponent(telemetryMatch[1]!) as 'win' | 'tencent';
+        const id = decodeURIComponent(telemetryMatch[1]!) as 'win' | 'remote';
         await route.fulfill({ json: { telemetry: telemetryFor(id) } });
         return;
       }
@@ -441,9 +430,10 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
         `${String(cause)}\nlayoutErrors=${layoutErrors.join(' | ')}\nbody=${await layoutPage.locator('body').innerText()}`,
       );
     });
-    await layoutPage.locator('[data-nodes-host-card="tencent"]').waitFor();
+    await layoutPage.locator('[data-nodes-host-card="remote"]').waitFor();
+    assert.doesNotMatch(await layoutPage.locator('body').innerText(), /\[dialogs?\./);
     await layoutPage.locator('[data-nodes-host-card="win"] [data-nodes-telemetry-state="success"]').waitFor();
-    await layoutPage.locator('[data-nodes-host-card="tencent"] [data-nodes-telemetry-state="success"]').waitFor();
+    await layoutPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="success"]').waitFor();
 
     for (const theme of ['light', 'dark'] as const) {
       for (const width of [1440, 640, 390]) {
@@ -511,9 +501,9 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
         }
         assert.ok(
           Math.abs(audit.cards[0]!.height - audit.cards[1]!.height) <= 2,
-          `${theme} ${width}px win/tencent card heights should align`,
+          `${theme} ${width}px win/remote card heights should align`,
         );
-        if (theme === 'light' && (width === 1440 || width === 390)) {
+        if (theme === 'light') {
           await layoutPage.screenshot({
             path: `artifacts/issue-431-host-status/nodes-${width}.png`,
             fullPage: true,
@@ -532,11 +522,16 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
     const after = await layoutPage.locator('[data-nodes-host-card="win"]').boundingBox();
     assert.ok(before && after);
     assert.ok(Math.abs(before!.height - after!.height) <= 1, 'long CPU model must not grow the card');
+    await layoutPage.screenshot({
+      path: 'artifacts/issue-431-host-status/long-cpu-390.png',
+      fullPage: true,
+    });
     await layoutPage.close();
 
     let releaseTelemetry!: () => void;
     let releaseProviders!: () => void;
     let releaseProbe!: () => void;
+    let releaseClaudeRetry!: () => void;
     const telemetryGate = new Promise<void>((resolve) => {
       releaseTelemetry = resolve;
     });
@@ -546,8 +541,13 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
     const probeGate = new Promise<void>((resolve) => {
       releaseProbe = resolve;
     });
-    let tencentTelemetryCalls = 0;
-    const slowPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const claudeRetryGate = new Promise<void>((resolve) => {
+      releaseClaudeRetry = resolve;
+    });
+    let remoteTelemetryCalls = 0;
+    let remoteProbeCalls = 0;
+    let remoteClaudeCalls = 0;
+    const slowPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors: string[] = [];
     slowPage.on('pageerror', (error) => errors.push(error.message));
     await slowPage.addInitScript(() => localStorage.setItem('codex.prefs.locale', 'zh-CN'));
@@ -556,20 +556,33 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
       if (!pathname.startsWith('/api/')) return route.continue();
       if (await fulfillBaseApi(route, pathname)) return;
       if (pathname === '/api/hosts/provider-auth') {
-        await route.fulfill({ json: authMatrix() });
+        await route.fulfill({ json: failureAuthMatrix() });
         return;
       }
       const telemetryMatch = pathname.match(/^\/api\/hosts\/([^/]+)\/telemetry$/);
       if (telemetryMatch) {
-        const id = decodeURIComponent(telemetryMatch[1]!) as 'win' | 'tencent';
+        const id = decodeURIComponent(telemetryMatch[1]!) as 'win' | 'remote';
         if (id === 'win') {
           await route.fulfill({ json: { telemetry: telemetryFor('win') } });
           return;
         }
-        tencentTelemetryCalls += 1;
-        if (tencentTelemetryCalls === 1) {
+        remoteTelemetryCalls += 1;
+        if (remoteTelemetryCalls === 1) {
           await telemetryGate;
-          await fulfillSafe(route, { json: { telemetry: telemetryFor('tencent') } });
+          await fulfillSafe(route, { json: { telemetry: telemetryFor('remote') } });
+          return;
+        }
+        if (remoteTelemetryCalls >= 3) {
+          await fulfillSafe(route, {
+            json: {
+              telemetry: {
+                ...telemetryFor('remote'),
+                status: 'offline',
+                sampledAt: now - 30_000,
+                error: null,
+              },
+            },
+          });
           return;
         }
         await fulfillSafe(route, {
@@ -582,24 +595,54 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
       if (providerMatch) {
         const hostId = decodeURIComponent(providerMatch[1]!);
         const provider = decodeURIComponent(providerMatch[2]!) as ProviderId;
-        if (hostId === 'tencent') await providerGate;
+        if (hostId === 'remote' && provider === 'claude-code') remoteClaudeCalls += 1;
+        if (hostId === 'remote') {
+          await (provider === 'claude-code' && remoteClaudeCalls > 1
+            ? claudeRetryGate
+            : providerGate);
+        }
         await fulfillSafe(route, {
-          json: providerProbe(provider, hostId),
+          json:
+            hostId === 'remote' && provider === 'claude-code'
+              ? {
+                  ...providerProbe(provider, hostId),
+                  availability: 'missing',
+                  version: null,
+                  loginStatus: null,
+                  error: 'CLI unavailable',
+                  errorKind: 'cli-missing',
+                }
+              : hostId === 'remote' && provider === 'agy'
+                ? {
+                    ...providerProbe(provider, hostId),
+                    availability: 'unsupported',
+                    version: null,
+                    loginStatus: null,
+                    error: 'not configured',
+                    errorKind: 'not-configured',
+                  }
+                : providerProbe(provider, hostId),
         });
         return;
       }
       const hostProbeMatch = pathname.match(/^\/api\/hosts\/([^/]+)\/probe$/);
       if (hostProbeMatch) {
         const hostId = decodeURIComponent(hostProbeMatch[1]!);
-        if (hostId === 'tencent') await probeGate;
+        if (hostId === 'remote') {
+          remoteProbeCalls += 1;
+          if (remoteProbeCalls === 1) await probeGate;
+        }
         await fulfillSafe(route, {
-          json: {
-            ok: true,
-            sshReachable: true,
-            detail: 'connected',
-            latencyMs: 4,
-            codexVersion: '0.172.0',
-          },
+          json:
+            hostId === 'remote' && remoteProbeCalls > 1
+              ? { ok: false, kind: 'unreachable', detail: 'connection refused' }
+              : {
+                  ok: true,
+                  sshReachable: true,
+                  detail: 'connected',
+                  latencyMs: 4,
+                  codexVersion: '0.172.0',
+                },
         });
         return;
       }
@@ -609,11 +652,15 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
     const startedAt = Date.now();
     await slowPage.goto(fixtureUrl, { waitUntil: 'domcontentloaded' });
     await slowPage.locator('[data-nodes-host-card="win"]').waitFor({ timeout: 3_000 });
-    await slowPage.locator('[data-nodes-host-card="tencent"]').waitFor({ timeout: 3_000 });
+    await slowPage.locator('[data-nodes-host-card="remote"]').waitFor({ timeout: 3_000 });
     assert.ok(Date.now() - startedAt < 3_000, 'a held Host request must not delay first paint');
     await slowPage.locator('[data-nodes-host-card="win"] [data-nodes-telemetry-state="success"]').waitFor();
-    await slowPage.locator('[data-nodes-host-card="tencent"] [data-nodes-telemetry-state="loading"]').waitFor();
-    assert.ok(await slowPage.locator('[data-nodes-skip-telemetry="tencent"]').isVisible());
+    await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="loading"]').waitFor();
+    assert.ok(await slowPage.locator('[data-nodes-skip-telemetry="remote"]').isVisible());
+    await slowPage.screenshot({
+      path: 'artifacts/issue-431-host-status/slow-loading-1440.png',
+      fullPage: true,
+    });
 
     await slowPage.locator('.canvas-card__actions .button--accent').first().click();
     assert.deepEqual(
@@ -625,51 +672,113 @@ test('#431 win/tencent cards stay aligned and slow fixtures never block other Ho
     await slowPage.locator('[data-nodes-cli-row="win:codex"][data-cli-phase="success"]').waitFor();
     await slowPage.locator('[data-nodes-cli-row="win:agy"][data-cli-phase="success"]').waitFor();
     assert.equal(
-      await slowPage.locator('[data-nodes-host-card="tencent"] [data-nodes-telemetry-state="loading"]').count(),
+      await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="loading"]').count(),
       1,
     );
 
     await slowPage.locator('[data-node-probe="win"]').click();
     await slowPage.locator('[data-nodes-probe-state="win"][data-probe-phase="success"]').waitFor();
-    await slowPage.locator('[data-node-probe="tencent"]').click();
-    await slowPage.locator('[data-nodes-probe-state="tencent"][data-probe-phase="loading"]').waitFor();
-    await slowPage.locator('[data-node-skip-probe="tencent"]').click();
-    await slowPage.locator('[data-nodes-probe-state="tencent"][data-probe-phase="skipped"]').waitFor();
-    assert.ok(await slowPage.locator('[data-node-retry-probe="tencent"]').isVisible());
+    await slowPage.locator('[data-node-probe="remote"]').click();
+    await slowPage.locator('[data-nodes-probe-state="remote"][data-probe-phase="loading"]').waitFor();
+    await slowPage.locator('[data-node-skip-probe="remote"]').click();
+    await slowPage.locator('[data-nodes-probe-state="remote"][data-probe-phase="skipped"]').waitFor();
+    assert.ok(await slowPage.locator('[data-node-retry-probe="remote"]').isVisible());
+    await slowPage.locator('[data-node-retry-probe="remote"]').click();
+    await slowPage.locator('[data-nodes-probe-state="remote"][data-probe-phase="error"]').waitFor();
+    assert.ok(await slowPage.locator('[data-node-retry-probe="remote"]').isVisible());
 
-    await slowPage.locator('[data-nodes-skip-telemetry="tencent"]').click();
-    await slowPage.locator('[data-nodes-host-card="tencent"] [data-nodes-telemetry-state="skipped"]').waitFor();
-    await slowPage.locator('[data-nodes-retry-telemetry="tencent"]').click();
-    await slowPage.locator('[data-nodes-host-card="tencent"] [data-nodes-telemetry-state="timeout"]').waitFor();
+    await slowPage.locator('[data-nodes-skip-telemetry="remote"]').click();
+    await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="skipped"]').waitFor();
+    await slowPage.setViewportSize({ width: 390, height: 1000 });
+    await slowPage.locator('[data-nodes-retry-telemetry="remote"]').click();
+    await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="timeout"]').waitFor();
     assert.match(
-      await slowPage.locator('[data-nodes-host-card="tencent"] [data-nodes-telemetry-state="timeout"]').innerText(),
+      await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="timeout"]').innerText(),
       /遥测请求超时/,
     );
-    assert.ok(await slowPage.locator('[data-nodes-retry-telemetry="tencent"]').isVisible());
-    assert.ok(await slowPage.locator('[data-nodes-skip-telemetry="tencent"]').isVisible());
-
-    await slowPage.locator('[data-nodes-refresh-cli="tencent"]').click();
-    await slowPage.locator('[data-nodes-cli-row="tencent:codex"][data-cli-phase="loading"]').waitFor();
-    await slowPage.locator('[data-nodes-cli-row="tencent:agy"][data-cli-phase="loading"]').waitFor();
-    await slowPage.locator('[data-nodes-cli-row="tencent:claude-code"][data-cli-phase="loading"]').waitFor();
+    assert.ok(await slowPage.locator('[data-nodes-retry-telemetry="remote"]').isVisible());
+    assert.ok(await slowPage.locator('[data-nodes-skip-telemetry="remote"]').isVisible());
+    await slowPage.locator('[data-nodes-host-card="remote"]').screenshot({
+      path: 'artifacts/issue-431-host-status/timeout-390.png',
+    });
+    await slowPage.locator('[data-nodes-retry-telemetry="remote"]').click();
+    await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="error"]').waitFor();
     assert.match(
-      await slowPage.locator('[data-nodes-cli-row="tencent:codex"] .nodes-cli-row__meta').innerText(),
+      await slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="error"]').innerText(),
+      /离线/,
+    );
+
+    await slowPage.locator('[data-nodes-cli-row="remote:codex"][data-cli-phase="loading"]').waitFor();
+    await slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="loading"]').waitFor();
+    await slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="loading"]').waitFor();
+    for (const provider of ['agy', 'claude-code'] as const) {
+      assert.doesNotMatch(
+        await slowPage.locator(`[data-nodes-cli-row="remote:${provider}"]`).innerText(),
+        /上次成功/,
+      );
+    }
+    assert.match(
+      await slowPage.locator('[data-nodes-cli-row="remote:codex"] .nodes-cli-row__meta').innerText(),
       /正在检测 Codex.*秒/,
     );
-    await slowPage.locator('[data-cli-skip="tencent:codex"]').click();
-    await slowPage.locator('[data-nodes-cli-row="tencent:codex"][data-cli-phase="skipped"]').waitFor();
+    await slowPage.locator('[data-cli-skip="remote:codex"]').click();
+    await slowPage.locator('[data-nodes-cli-row="remote:codex"][data-cli-phase="skipped"]').waitFor();
     assert.equal(
-      await slowPage.locator('[data-nodes-cli-row="tencent:agy"][data-cli-phase="loading"]').count(),
+      await slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="loading"]').count(),
       1,
     );
     assert.equal(
       await slowPage.locator('[data-nodes-cli-row="win:codex"][data-cli-phase="success"]').count(),
       1,
     );
+    releaseProviders();
+    await Promise.all([
+      slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="error"]').waitFor(),
+      slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="error"]').waitFor(),
+    ]);
+    assert.ok(await slowPage.locator('[data-cli-retry="remote:claude-code"]').isVisible());
+    for (const provider of ['agy', 'claude-code'] as const) {
+      assert.doesNotMatch(
+        await slowPage.locator(`[data-nodes-cli-row="remote:${provider}"]`).innerText(),
+        /上次成功/,
+      );
+    }
+    await slowPage.locator('[data-cli-retry="remote:claude-code"]').click();
+    await slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="loading"]').waitFor();
+    assert.doesNotMatch(
+      await slowPage.locator('[data-nodes-cli-row="remote:claude-code"]').innerText(),
+      /上次成功/,
+    );
+    releaseClaudeRetry();
+    await slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="error"]').waitFor();
+    assert.doesNotMatch(
+      await slowPage.locator('[data-nodes-cli-row="remote:claude-code"]').innerText(),
+      /上次成功/,
+    );
+    await slowPage.setViewportSize({ width: 640, height: 1000 });
+    await slowPage.screenshot({
+      path: 'artifacts/issue-431-host-status/failures-offline-640.png',
+      fullPage: true,
+    });
+    await slowPage.locator('[data-node-skip-probe="remote"]').click();
+    await slowPage.locator('[data-nodes-skip-telemetry="remote"]').click();
+    await slowPage.locator('[data-cli-skip="remote:claude-code"]').click();
+    await slowPage.locator('[data-cli-skip="remote:agy"]').click();
+    await Promise.all([
+      slowPage.locator('[data-nodes-probe-state="remote"][data-probe-phase="skipped"]').waitFor(),
+      slowPage.locator('[data-nodes-host-card="remote"] [data-nodes-telemetry-state="skipped"]').waitFor(),
+      slowPage.locator('[data-nodes-cli-row="remote:claude-code"][data-cli-phase="skipped"]').waitFor(),
+      slowPage.locator('[data-nodes-cli-row="remote:agy"][data-cli-phase="skipped"]').waitFor(),
+    ]);
+    await slowPage.setViewportSize({ width: 390, height: 1000 });
+    const skippedCard = slowPage.locator('[data-nodes-host-card="remote"]');
+    await skippedCard.scrollIntoViewIfNeeded();
+    await skippedCard.screenshot({
+      path: 'artifacts/issue-431-host-status/skipped-390.png',
+    });
     assert.deepEqual(errors, []);
 
     releaseTelemetry();
-    releaseProviders();
     releaseProbe();
     await slowPage.close();
   } finally {

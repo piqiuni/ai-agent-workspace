@@ -395,9 +395,65 @@ type HostTelemetry = {
   memory: { usedBytes: number; totalBytes: number; percent: number } | null;
   disk: { mount: string; usedBytes: number; totalBytes: number; percent: number } | null;
   gpu: null; // reserved for vendor-specific adapters
+  lastAttemptAt?: number | null;
+  durationMs?: number | null;
+  refreshState?: 'fresh' | 'refreshing' | 'timeout' | 'error' | 'skipped';
   error: string | null;
 };
 ```
+
+Read-only Host collection uses three independent Gateway-wide lanes: telemetry,
+Provider CLI probes and usage/quota work, each with at most two active tasks by
+default. A response disconnect aborts the request's task; shared callers retain
+their own result, and cancellation is propagated into remote child processes and
+local scan workers. Expired telemetry can return its timestamped cache while one
+background refresh runs; a timed-out refresh preserves the last successful
+sample and records `refreshState: 'timeout'`. Recommendation sampling waits at
+most 250ms before returning the cached/pending state. Local Codex, Claude and AGY
+usage scans run off the Gateway event loop; their timeouts produce honest
+warnings rather than blocking unrelated Hosts. Provider-account mutation
+responses use the same bounded asynchronous rollout refresh as the account GET.
+Agent telemetry uses a 5-second inner command timeout inside the 8-second outer
+telemetry budget. Abort and timeout send an `execCancel` frame; the caller can
+settle immediately, while the telemetry lane remains occupied until the Agent
+returns an explicit `execCancelAck` with `terminated: true` or
+`terminated: false` plus a reason. Only `terminated: true` completes the
+cancellation. Failure, a missing acknowledgement after the bounded watchdog, or
+a lost connection quarantines the failed process-tree handle, closes that
+transport, rejects other pending work conservatively, and keeps the lane slot
+reserved. A fresh Agent `instanceId` may establish normal ownership, but it
+cannot clear capacity quarantine or release the reserved slot. Capacity returns
+only after confirmed termination or an explicit operator recovery that records
+the actor, reason and ownership/proof evidence. Every superseded or quarantined
+`instanceId` remains retired; old instances cannot reclaim ownership after a
+fresh instance connects.
+
+Agent HTTP `poll` and `events` requests must carry
+`x-sovrel-agent-instance`. WebSocket and HTTP transports are staged until an
+authenticated `hello` binds their `instanceId`. Staged transports cannot evict a
+healthy owner or consume its outbox; token-only and retired-instance polling are
+rejected. At most eight staged transports are retained per Agent, with a
+30-second inactivity TTL and oldest-transport eviction.
+`x-sovrel-agent-instance` is a wire upgrade: Agents must be upgraded to send the
+header on every poll, event-flush and disconnect request before Gateways begin
+requiring it. Older Gateways ignore the extra header, whereas an enforcing
+Gateway rejects headerless requests with `400 agent instance header is
+required`, so upgrading the Gateway first would disconnect older Agents.
+
+Ownership retirement, capacity quarantine, process handles, reserved holds and
+recovery audit are stored in SQLite. Gateway restart hydrates this state and
+rebuilds reserved lane capacity before accepting a new Agent transport; retired
+IDs and unknown process handles are not reclaimed. The owner-only recovery
+surface is `GET /api/agents/:id/capacity-quarantine` and
+`POST /api/agents/:id/capacity-recovery`. Recovery requires owner session
+authentication, `confirm: true`, a reason and ownership/proof evidence; Agent
+Bearer tokens are rejected, and every accepted recovery appends an immutable
+audit row before capacity is released.
+
+Capacity fences are journaled before their ownership, quarantine, hold and lane
+commit. If the atomic commit fails, all Host-probe lanes fail closed across
+retries and restarts until the complete fence commits; memory-only reservations
+and zero-row updates are never accepted.
 
 `claudeBin` is per-Host configuration for the Claude Code executable, not a
 capability grant. It is trimmed on POST/PATCH; input longer than 1,024
@@ -491,8 +547,8 @@ routes a task, migrates a session, changes a Host, or opens a Provider. The
 client remains responsible for the explicit Host choice.
 
 Only enabled `local`, `ssh`, and `agent` Hosts are candidates. Their existing
-telemetry is sampled through the normal 15-second cache and 20-second command
-bound; a Host whose last sample is outside `expiresAt` is stale even if its
+telemetry is sampled through the normal 15-second cache and bounded 8-second
+collection; a Host whose last sample is outside `expiresAt` is stale even if its
 status field still says `fresh`. Agent Hosts use the outbound connector, so a
 non-Linux or unavailable Agent sample is excluded as `unsupported`/`offline`.
 Disabled, WS, stale, offline and error Hosts are returned under `excluded` with
@@ -1624,12 +1680,39 @@ accepted for clients that hold an explicit Host path, but it now requires
 | Path | Image transport | Unsupported behavior |
 | --- | --- | --- |
 | Codex local/remote | Existing app-server `localImage` / `image` items | Unchanged |
-| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each | `415 unsupported_media_type` / `413 media_too_large` before spawn |
+| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each and 25 MiB total | `415 unsupported_media_type` / `413 media_too_large` before spawn |
 | AGY ACP (local/SSH) | ACP `session/prompt` image blocks only when `agentCapabilities.promptCapabilities.image === true` | `409 image_input_unsupported` before creating a turn; capability reports `unsupported`/`unknown` |
 | AGY native `stream-json` resume and agent-host transport | Not supported by the installed AGY CLI (text content blocks only) | `409 image_input_unsupported` before spawn/message; `imageInput` disables the Composer attachment entry with a localized reason |
 
 Verified attachments are projected into Claude and AGY transcript user items
 as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
+Verified workspace and trusted local-artifact reads always traverse from a
+pinned root handle with component-relative no-follow opens and read only the
+verified final descriptor; swapping a parent or target reparse point fails
+closed. Windows local Hosts never execute helper artifacts from writable data
+directories. A bundled C# source is compiled in memory by the ACL-protected
+system `powershell.exe`, whose canonical `System32` path is verified before
+spawn. The bundled source is verified against a SHA-256 digest compiled into
+server code before compilation. One long-lived process receives bounded JSON
+requests over stdin and returns bounded JSON over stdout. Startup is
+asynchronously prewarmed and the warm request path does not run the compiler.
+Shutdown advances a lifecycle fence, rejects queued/current work, and
+terminates every starting or active helper; upstream response-close abort
+signals are installed at image-route entry, detect already-closed responses,
+remove queued work promptly and cancel active or startup reads. At most 32
+reads may wait behind the active request; overflow returns a structured `busy`
+result with the observed queue count without launching more work.
+The helper opens the root with
+`CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
+`NtCreateFile.RootDirectory`. Legacy runtime-compiled cache directories are
+removed without being trusted. POSIX local and SSH Hosts require `python3` with
+`dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY` and `O_CLOEXEC`; missing runtimes or
+primitives fail closed. Both paths use a byte-bounded stdout budget sized for
+the 5/8 MiB limits and never accept truncated output. Unscoped upload tokens
+retain only their own opened-file identity guard.
+The Composer rejects overlapping paste/upload batches until the active batch
+finishes, then includes those committed attachments in the next count and
+aggregate-size check.
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and
@@ -2127,7 +2210,7 @@ entries never contain directory traversal names.
 
 | Endpoint | Request | Result |
 | --- | --- | --- |
-| `GET /api/image-studio/items` | optional `limit`, `offset`, `search`, `category` | filtered items, total, and `categories: [{ category, count }]` summaries across the current search |
+| `GET /api/image-studio/items` | optional `limit`, `offset`, `search`, `category` | category-filtered items and `total`, independent `searchTotal` before category filtering, and `categories: [{ category, count }]` summaries across the current search |
 | `POST /api/image-studio/items/archive` | `{ "ids": string[] }` | ordered `application/zip` download with `Content-Disposition`, `Content-Length`, and `X-Content-Type-Options: nosniff` |
 
 Each generated item persists an optional `category` plus real decoded image
@@ -2135,7 +2218,12 @@ Each generated item persists an optional `category` plus real decoded image
 image header when available and return `null` when the format cannot be decoded;
 the UI never substitutes example dimensions. Archive requests preserve the
 requested ID order, prefix entries `01-`, `02-`, and so on, and reject duplicate
-or empty IDs. Limits are 24 images and 200 MiB per archive.
+or empty IDs. Limits are 24 images and 200 MiB per archive. The response is
+streamed from pinned file handles in bounded chunks with native CRC32
+calculation, so preparation never loads the selected images into one Buffer.
+The browser UI applies a lower 64 MiB selected-payload limit because browser
+download handoff retains an in-memory response Blob; direct non-browser API
+clients retain the 200 MiB server limit.
 
 Archive failures are explicit: `400 archive_empty`, `archive_too_many`, or
 `archive_invalid_ids`; `404 archive_files_missing` includes `requestedCount`,

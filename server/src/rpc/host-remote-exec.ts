@@ -16,6 +16,14 @@ export interface RemoteAsyncResult {
   stderr: string;
   code: number | null;
   timedOut: boolean;
+  stdoutOverflow?: boolean;
+}
+
+export interface RemoteAsyncLimits {
+  /** Byte budget for stdout. Defaults to the probe budget. */
+  stdoutLimitBytes?: number;
+  /** Fail and terminate instead of returning a truncated stdout prefix. */
+  failOnStdoutOverflow?: boolean;
 }
 
 export function logManagedDiagnostic(message: string): void {
@@ -90,8 +98,14 @@ export async function runRemoteAsync(
   timeoutMs = 30_000,
   connectTimeoutSeconds = 10,
   signal?: AbortSignal,
+  limits: RemoteAsyncLimits = {},
 ): Promise<RemoteAsyncResult> {
   ensureHostEnabled(config);
+  const stdoutLimitBytes = limits.stdoutLimitBytes ?? MAX_REMOTE_STDOUT;
+  if (!Number.isSafeInteger(stdoutLimitBytes) || stdoutLimitBytes <= 0) {
+    throw new RangeError("stdoutLimitBytes must be a positive safe integer");
+  }
+  const failOnStdoutOverflow = limits.failOnStdoutOverflow === true;
   if (signal?.aborted) {
     return { ok: false, stdout: "", stderr: "remote command cancelled", code: null, timedOut: true };
   }
@@ -109,9 +123,11 @@ export async function runRemoteAsync(
       : prepareWindowsSpawn(command[0]!, command.slice(1));
 
   return new Promise<RemoteAsyncResult>((resolve) => {
-    let stdout = "";
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
     let stderr = "";
     let timedOut = false;
+    let stdoutOverflow = false;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof spawn> | null = null;
@@ -120,13 +136,19 @@ export async function runRemoteAsync(
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      const stdout = Buffer.concat(stdoutChunks, stdoutBytes).toString("utf8");
       signal?.removeEventListener("abort", onAbort);
       resolve({
-        ok: !error && !timedOut && code === 0,
+        ok:
+          !error &&
+          !timedOut &&
+          !(failOnStdoutOverflow && stdoutOverflow) &&
+          code === 0,
         stdout,
         stderr: error ? error.message : stderr,
         code,
         timedOut,
+        ...(stdoutOverflow ? { stdoutOverflow: true } : {}),
       });
     };
     const onAbort = (): void => {
@@ -144,6 +166,22 @@ export async function runRemoteAsync(
           /* the probe was already abandoned */
         }
       }, 1_000);
+    };
+
+    const terminateChild = (): void => {
+      try {
+        child?.kill("SIGTERM");
+      } catch (error) {
+        logManagedDiagnostic(`probe_sigterm_failed code=${managedDiagnosticCode(error)}`);
+      }
+      const killTimer = setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch (error) {
+          logManagedDiagnostic(`probe_sigkill_failed code=${managedDiagnosticCode(error)}`);
+        }
+      }, 1_000);
+      killTimer.unref?.();
     };
 
     try {
@@ -169,25 +207,34 @@ export async function runRemoteAsync(
 
     timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child?.kill("SIGTERM");
-      } catch (error) {
-        /* best-effort bounded probe */
-        logManagedDiagnostic(`probe_sigterm_failed code=${managedDiagnosticCode(error)}`);
-      }
+      terminateChild();
       finish(null);
-      setTimeout(() => {
-        try {
-          child?.kill("SIGKILL");
-        } catch (error) {
-          /* the probe was already abandoned */
-          logManagedDiagnostic(`probe_sigkill_failed code=${managedDiagnosticCode(error)}`);
-        }
-      }, 1_000);
     }, timeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < MAX_REMOTE_STDOUT) stdout += chunk.toString("utf8");
+      if (stdoutBytes >= stdoutLimitBytes) {
+        stdoutOverflow = true;
+        if (failOnStdoutOverflow) {
+          terminateChild();
+          finish(null);
+        }
+        return;
+      }
+      const remaining = stdoutLimitBytes - stdoutBytes;
+      if (chunk.length <= remaining) {
+        stdoutChunks.push(chunk);
+        stdoutBytes += chunk.length;
+        return;
+      }
+      stdoutOverflow = true;
+      if (!failOnStdoutOverflow) {
+        const prefix = chunk.subarray(0, remaining);
+        stdoutChunks.push(prefix);
+        stdoutBytes += prefix.length;
+        return;
+      }
+      terminateChild();
+      finish(null);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < MAX_REMOTE_STDERR) stderr += chunk.toString("utf8");

@@ -28,7 +28,15 @@ export interface AgentSession {
   hosts: Map<string, AgentHostInfo>;
   pending: Map<string, Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>>;
   tailPending: Map<number, { resolve: (value: string) => void; reject: (error: Error) => void }>;
-  execPending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
+  execPending: Map<number, {
+    resolve: (value: unknown) => void;
+    reject: (error: Error) => void;
+    cancelAck?: (
+      terminated: boolean,
+      reason: string | null,
+      processHandle: string | null,
+    ) => void;
+  }>;
   servicePending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
   queuePending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
   agyPending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
@@ -38,4 +46,8 @@ export interface AgentSession {
   seenServerRequests: Set<string>;
   connectedAt: number;
   lastFrameAt: number;
+  agentInstanceId: string | null;
+  quarantined: boolean;
+  quarantineReason: string | null;
+  capacityQuarantineId: string | null;
 }

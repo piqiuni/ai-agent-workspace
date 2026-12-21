@@ -206,7 +206,13 @@ export async function sendLocalClaudeResumeMessage(
   let preparedImages: PreparedImagePayload[] = [];
   if (requestedImages.length > 0) {
     try {
-      preparedImages = await prepareImagePayloads(options.host, requestedImages, "claude");
+      preparedImages = await prepareImagePayloads(
+        options.host,
+        requestedImages,
+        "claude",
+        {},
+        options.signal,
+      );
     } catch (error) {
       if (error instanceof ImageAttachmentError) {
         throw new LocalClaudeResumeError(

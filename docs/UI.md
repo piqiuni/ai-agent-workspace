@@ -493,7 +493,12 @@ result cards and category counts stay synchronized. Checkbox selection covers
 single items, all visible items and multi-image batch chips. `Download ZIP`
 streams the selected IDs in display order, shows preparing/downloading progress,
 announces success with the actual filename, and offers retry after partial-file,
-timeout, empty or oversized failures. Loading, empty-filter, load failure,
+timeout, empty or oversized failures. Browser downloads enforce a 64 MiB
+selected-payload limit to bound the retained response Blob; the server API keeps
+its 200 MiB compatibility limit for non-browser clients. Filter changes clear
+stale cards and operations before the debounce, fence older requests, and a
+completed batch restores selection only for newly generated items still visible
+under the latest filters. Loading, empty-filter, load failure,
 generation failure and generating states all expose a recovery action; existing
 history reuse, copy, single download, delete, settings drawer and lightbox paths
 remain available.

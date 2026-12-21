@@ -33,7 +33,8 @@ export type LocalClaudeResumeErrorCode =
   | "media_empty"
   | "media_not_found"
   | "media_unreadable"
-  | "invalid_image";
+  | "invalid_image"
+  | "image_reader_busy";
 
 export class LocalClaudeResumeError extends Error {
   constructor(
@@ -136,6 +137,7 @@ export interface SendLocalClaudeResumeOptions {
   killTreeFn?: (child: ChildProcessWithoutNullStreams, pid: number | undefined) => void;
   spawnGraceMs?: number;
   now?: number;
+  signal?: AbortSignal;
 }
 
 export interface SendLocalClaudeResumeResult {

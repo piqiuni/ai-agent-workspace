@@ -1,12 +1,14 @@
 import fs from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
-  buildImageStudioArchive,
   deleteImageStudioItem,
   generateStudioImages,
   getImageStudioSettingsPublic,
   listImageStudioItems,
+  prepareImageStudioArchive,
   resolveImageStudioFile,
   updateImageStudioSettings,
   type ImageStudioGenerateDeps,
@@ -85,18 +87,22 @@ export function createImageStudioRouter(deps: ImageStudioGenerateDeps = {}): exp
     }
   });
 
-  router.post("/items/archive", (req: Request, res: Response) => {
+  router.post("/items/archive", async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
+    let archive: Awaited<ReturnType<typeof prepareImageStudioArchive>> | null = null;
     try {
       const ids = (req.body as { ids?: unknown } | undefined)?.ids;
-      const archive = buildImageStudioArchive(userIdOf(req), ids, deps.dataDir);
+      archive = await prepareImageStudioArchive(userIdOf(req), ids, deps.dataDir);
       res.setHeader("Content-Type", "application/zip");
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Content-Length", String(archive.buffer.byteLength));
+      res.setHeader("Content-Length", String(archive.contentLength));
       res.setHeader("Content-Disposition", `attachment; filename="${archive.filename}"`);
-      res.status(200).send(archive.buffer);
+      res.status(200);
+      await pipeline(Readable.from(archive.stream), res);
     } catch (error) {
-      sendError(res, error);
+      if (archive) await archive.close().catch(() => undefined);
+      if (!res.headersSent) sendError(res, error);
+      else if (!res.destroyed) res.destroy(error instanceof Error ? error : undefined);
     }
   });
 

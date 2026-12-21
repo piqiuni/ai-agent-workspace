@@ -15,7 +15,7 @@ import {
 export interface ImageStudioTemplatesProps {
   categories: readonly ImageStudioCategorySummary[];
   items: readonly ImageStudioItemPublic[];
-  total: number;
+  searchTotal: number;
   activeCategory: string;
   selectedTemplateId: string | null;
   onSelectTemplate: (template: ImageStudioTemplate) => void;
@@ -29,7 +29,7 @@ function countFor(categories: readonly ImageStudioCategorySummary[], category: s
 export function ImageStudioTemplates({
   categories,
   items,
-  total,
+  searchTotal,
   activeCategory,
   selectedTemplateId,
   onSelectTemplate,
@@ -112,7 +112,7 @@ export function ImageStudioTemplates({
             onClick={() => onCategoryChange('')}
           >
             {t('imageStudio.templates.allCategories')}
-            <span>{total}</span>
+            <span>{searchTotal}</span>
           </button>
           {Array.from(categoryNames).map(([category, label]) => (
             <button

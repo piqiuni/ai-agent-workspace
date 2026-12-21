@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import zlib from "node:zlib";
 import express from "express";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "image-studio-test-"));
@@ -21,26 +24,60 @@ const TINY_PNG = Buffer.from(
   "hex",
 );
 
-function readStoredZipEntries(buffer: Buffer): Array<{ name: string; data: Buffer }> {
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  let offset = 0;
-  while (offset + 30 <= buffer.length && buffer.readUInt32LE(offset) === 0x04034b50) {
-    const compression = buffer.readUInt16LE(offset + 8);
-    assert.equal(compression, 0);
-    const size = buffer.readUInt32LE(offset + 18);
-    const nameLength = buffer.readUInt16LE(offset + 26);
-    const extraLength = buffer.readUInt16LE(offset + 28);
-    const nameStart = offset + 30;
-    const dataStart = nameStart + nameLength + extraLength;
-    entries.push({
-      name: buffer.toString("utf8", nameStart, nameStart + nameLength),
-      data: buffer.subarray(dataStart, dataStart + size),
-    });
-    offset = dataStart + size;
+function pngChunk(type: string, data: Buffer): Buffer {
+  const kind = Buffer.from(type, "ascii");
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length, 0);
+  kind.copy(chunk, 4);
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(zlib.crc32(Buffer.concat([kind, data])), 8 + data.length);
+  return chunk;
+}
+
+function makeTestPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
+  const row = Buffer.alloc(1 + width * 3);
+  for (let pixel = 0; pixel < width; pixel += 1) {
+    row[1 + pixel * 3] = rgb[0];
+    row[2 + pixel * 3] = rgb[1];
+    row[3 + pixel * 3] = rgb[2];
   }
-  assert.equal(buffer.readUInt32LE(buffer.length - 22), 0x06054b50);
-  assert.equal(buffer.readUInt16LE(buffer.length - 12), entries.length);
-  return entries;
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlib.deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function inspectZipWithPython(buffer: Buffer): {
+  bad: string | null;
+  entries: Array<{ name: string; crc: number; size: number; sha256: string }>;
+} {
+  const script = [
+    "import base64, hashlib, io, json, sys, zipfile",
+    "raw = base64.b64decode(sys.argv[1])",
+    "with zipfile.ZipFile(io.BytesIO(raw)) as archive:",
+    "    bad = archive.testzip()",
+    "    entries = [{'name': item.filename, 'crc': item.CRC, 'size': item.file_size,",
+    "        'sha256': hashlib.sha256(archive.read(item)).hexdigest()} for item in archive.infolist()]",
+    "print(json.dumps({'bad': bad, 'entries': entries}))",
+  ].join("\n");
+  for (const command of process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]) {
+    const result = spawnSync(command, ["-c", script, buffer.toString("base64")], {
+      encoding: "utf8",
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    if (result.error && (result.error as NodeJS.ErrnoException).code === "ENOENT") continue;
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return JSON.parse(result.stdout.trim()) as ReturnType<typeof inspectZipWithPython>;
+  }
+  assert.fail("Python zipfile is required to validate archive compatibility");
 }
 
 function cookieParsingApp(): express.Express {
@@ -364,6 +401,7 @@ test("generated items persist categories and real dimensions, and listing filter
 
   const filtered = serviceMod.listImageStudioItems(userId, { category: "interior" });
   assert.equal(filtered.total, 4);
+  assert.equal(filtered.searchTotal, 5);
   assert.ok(filtered.items.every((item) => item.params.category === "interior"));
   assert.deepEqual(filtered.categories, [
     { category: "interior", count: 4 },
@@ -372,6 +410,7 @@ test("generated items persist categories and real dimensions, and listing filter
 
   const searched = serviceMod.listImageStudioItems(userId, { search: "product" });
   assert.equal(searched.total, 1);
+  assert.equal(searched.searchTotal, 1);
   assert.equal(searched.items[0]!.id, product.items[0]!.id);
 });
 
@@ -393,6 +432,12 @@ test("archive route returns an ordered ZIP and reports empty, partial, and cross
     apiBaseUrl: "http://127.0.0.1:9999/v1",
     model: "local-image",
   });
+  const distinctImages = [
+    makeTestPng(1, 1, [255, 0, 0]),
+    makeTestPng(2, 1, [0, 255, 0]),
+    makeTestPng(1, 2, [0, 0, 255]),
+    makeTestPng(2, 2, [240, 180, 30]),
+  ];
   const generated = await serviceMod.generateStudioImages(
     userA,
     { prompt: "four views", category: "interior", n: 4 },
@@ -400,9 +445,7 @@ test("archive route returns an ordered ZIP and reports empty, partial, and cross
       fetchImpl: (async () =>
         new Response(
           JSON.stringify({
-            data: Array.from({ length: 4 }, () => ({
-              b64_json: TINY_PNG.toString("base64"),
-            })),
+            data: distinctImages.map((image) => ({ b64_json: image.toString("base64") })),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         )) as typeof fetch,
@@ -410,6 +453,7 @@ test("archive route returns an ordered ZIP and reports empty, partial, and cross
   );
   const ids = generated.items.map((item) => item.id);
   const requestedOrder = [ids[3]!, ids[0]!, ids[2]!, ids[1]!];
+  const imageById = new Map(ids.map((id, index) => [id, distinctImages[index]!]));
   const cookieA = `ch_session=${authMod.createSessionToken(userA)}`;
   const cookieB = `ch_session=${authMod.createSessionToken(userB)}`;
   const app = cookieParsingApp();
@@ -433,14 +477,28 @@ test("archive route returns an ordered ZIP and reports empty, partial, and cross
     );
     const zipBytes = Buffer.from(await archiveRes.arrayBuffer());
     assert.equal(Number(archiveRes.headers.get("content-length")), zipBytes.length);
-    const entries = readStoredZipEntries(zipBytes);
-    assert.equal(entries.length, 4);
     const filenameById = new Map(generated.items.map((item) => [item.id, item.filename]));
+    const inspected = inspectZipWithPython(zipBytes);
+    assert.equal(inspected.bad, null);
+    assert.equal(inspected.entries.length, 4);
     assert.deepEqual(
-      entries.map((entry) => entry.name),
+      inspected.entries.map((entry) => entry.name),
       requestedOrder.map((id, index) => `${String(index + 1).padStart(2, "0")}-${filenameById.get(id)}`),
     );
-    assert.ok(entries.every((entry) => entry.data.equals(TINY_PNG)));
+    const expectedImages = requestedOrder.map((id) => imageById.get(id)!);
+    assert.deepEqual(
+      inspected.entries.map((entry) => entry.sha256),
+      expectedImages.map((image) => crypto.createHash("sha256").update(image).digest("hex")),
+    );
+    assert.deepEqual(
+      inspected.entries.map((entry) => entry.crc),
+      expectedImages.map((image) => zlib.crc32(image)),
+    );
+    assert.deepEqual(
+      inspected.entries.map((entry) => entry.size),
+      expectedImages.map((image) => image.length),
+    );
+    assert.equal(new Set(inspected.entries.map((entry) => entry.sha256)).size, 4);
 
     const emptyRes = await fetch(archiveUrl, {
       method: "POST",

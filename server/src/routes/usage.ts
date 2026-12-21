@@ -38,6 +38,7 @@ import {
   type UsageSyncDeps,
 } from "../usage/sync.js";
 import { UsageApiError } from "../usage/types.js";
+import { responseAbortSignal } from "../httpAbort.js";
 
 /**
  * ADR 0028 §3: Cross-host usage analytics, honest pricing, quota remaining,
@@ -278,13 +279,18 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
   router.post("/sync", requireUser, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
+    const signal = responseAbortSignal(res);
     try {
       const parsed = parseSyncBody(req.body);
       const syncDeps: UsageSyncDeps = {
         ...deps.syncDeps,
         ...(deps.now && !deps.syncDeps?.now ? { now: deps.now } : {}),
       };
-      const result = await syncUsageForUser(user.id, parsed, syncDeps);
+      const result = await syncUsageForUser(
+        user.id,
+        { ...parsed, signal },
+        syncDeps,
+      );
       res.json(result);
     } catch (error) {
       sendError(res, error, "Unable to synchronize usage data");
