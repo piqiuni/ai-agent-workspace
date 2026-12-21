@@ -1,3 +1,4 @@
+// Test-only wire vectors for cross-checking the native Relay codecs.
 export const RELAY_PATH = '/relay/v1';
 
 const RELAY_PROTOCOL_MAGIC = [0x53, 0x52, 0x4c, 0x31] as const;

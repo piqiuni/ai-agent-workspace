@@ -12,7 +12,7 @@ import {
 import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import type { RelayJoinAuthorizer } from "./authorizer.js";
+import type { RelayJoinAuthorizer, RelayJoinDecision } from "./authorizer.js";
 import {
   BoundedWebSocketPeer,
   type RelayPeerLimits,
@@ -135,6 +135,8 @@ function closeReason(code: number): string {
       return "heartbeat_timeout";
     case RelayCloseCode.CapacityExceeded:
       return "capacity_exceeded";
+    case RelayCloseCode.ControlUnavailable:
+      return "control_unavailable";
     default:
       return "relay_error";
   }
@@ -471,10 +473,10 @@ export class RelayServer {
     }
 
     connection.authenticating = true;
-    let allowed = false;
+    let decision: RelayJoinDecision;
     let authTimer: NodeJS.Timeout | null = null;
     try {
-      const decision = await Promise.race([
+      decision = await Promise.race([
         Promise.resolve(
           this.#authorizer({
             connectionId: connection.peer.id,
@@ -492,17 +494,20 @@ export class RelayServer {
           authTimer.unref();
         }),
       ]);
-      allowed = decision.allowed;
     } catch {
-      allowed = false;
+      decision = { allowed: false, outcome: "unavailable" };
     } finally {
       if (authTimer) clearTimeout(authTimer);
       connection.authenticating = false;
     }
     if (connection.closed) return;
-    if (!allowed) {
+    if (!decision.allowed) {
       this.#rejectedJoins += 1;
-      connection.peer.close(RelayCloseCode.JoinRejected, "join_rejected");
+      if (decision.outcome === "unavailable") {
+        connection.peer.close(RelayCloseCode.ControlUnavailable, "control_unavailable");
+      } else {
+        connection.peer.close(RelayCloseCode.JoinRejected, "join_rejected");
+      }
       return;
     }
 

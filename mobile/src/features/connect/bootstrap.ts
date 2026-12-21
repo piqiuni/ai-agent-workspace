@@ -224,9 +224,11 @@ function normalizeRoutes(value: unknown): MobileRouteDescriptor[] | null {
       : `ssh:${route.username}@${route.host}:${route.port}:${route.hostKeyFingerprint}`;
     byKey.set(key, route);
   }
-  return [...byKey.values()].sort((left, right) =>
-    canonicalJson(left).localeCompare(canonicalJson(right)),
-  );
+  return [...byKey.values()].sort((left, right) => {
+    const leftKey = canonicalJson(left);
+    const rightKey = canonicalJson(right);
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
 }
 
 function parseGatewayIdentity(value: unknown): GatewayIdentity | null {
