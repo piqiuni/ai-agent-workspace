@@ -397,50 +397,6 @@
   transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
 }
 
-.workspace-delete-dialog {
-  width: min(560px, calc(100vw - 32px));
-  max-width: 560px;
-}
-
-.workspace-delete-dialog .dialog-body {
-  display: grid;
-  gap: 12px;
-}
-
-.workspace-delete-dialog__loading,
-.workspace-delete-dialog__impact,
-.workspace-delete-dialog__confirm {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-}
-
-.workspace-delete-dialog__loading {
-  align-items: center;
-}
-
-.workspace-delete-dialog__impact,
-.workspace-delete-dialog__conflict {
-  padding: 10px 12px;
-  border: 1px solid var(--danger-border);
-  border-radius: 6px;
-  color: var(--danger-text);
-  background: var(--danger-soft);
-}
-
-.workspace-delete-dialog__references {
-  max-height: 150px;
-  margin: 0;
-  padding-left: 20px;
-  overflow: auto;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-
-.workspace-delete-dialog__confirm input {
-  margin-top: 3px;
-}
-
 .project-quick-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
