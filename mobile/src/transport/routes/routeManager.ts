@@ -1,7 +1,6 @@
 import type { MobileRouteDescriptor } from '../../security/contracts';
 import {
   initialRouteHealth,
-  mobileRouteKey,
   normalizeConfiguredRoutes,
   orderRouteCandidates,
   validateRoutePolicy,
@@ -30,6 +29,7 @@ import {
 } from './routeManagerGuards';
 import { RouteCapabilityTracker } from './routeCapabilityTracker';
 import { RouteSessionCloser } from './routeSessionCloser';
+export { routeKeyFor } from './routeSelection';
 const DEFAULT_MAX_DIAGNOSTICS = 100;
 const DEFAULT_DISPOSE_TIMEOUT_MS = 5_000;
 
@@ -363,20 +363,14 @@ export class GatewayRouteManager {
   }
 
   resyncActive(): Promise<boolean> {
-    if (
-      this.transitionBusy() ||
-      this.phase !== 'ready' ||
-      !this.activeSession ||
-      this.activeGeneration === null
-    ) {
+    if (this.transitionBusy() || this.phase !== 'ready' ||
+        !this.activeSession || this.activeGeneration === null) {
       return Promise.resolve(false);
     }
     const session = this.activeSession;
     const generation = this.activeGeneration;
-    if (
-      this.resyncInFlight?.session === session &&
-      this.resyncInFlight.generation === generation
-    ) {
+    if (this.resyncInFlight?.session === session &&
+        this.resyncInFlight.generation === generation) {
       return this.resyncInFlight.promise;
     }
     const abortController = new AbortController();
@@ -473,11 +467,8 @@ export class GatewayRouteManager {
     if (!active) return true;
     active.abortController.abort(Object.assign(new Error(reason), { code: reason }));
     try {
-      await withRouteTimeout(
-        active.promise.then(() => undefined),
-        this.disposeTimeoutMs,
-        'route_resync_observe_timeout',
-      );
+      await withRouteTimeout(active.promise.then(() => undefined),
+        this.disposeTimeoutMs, 'route_resync_observe_timeout');
       this.addDiagnostic(reason, false);
       return true;
     } catch {
@@ -493,33 +484,34 @@ export class GatewayRouteManager {
     this.capabilities.invalidate();
     const task = this.#performDispose();
     this.disposeInFlight = task;
-    void task.then(
-      () => {
-        if (this.disposeInFlight === task) this.disposeInFlight = null;
-      },
-      () => {
-        if (this.disposeInFlight === task) this.disposeInFlight = null;
-      },
-    );
+    const clear = () => {
+      if (this.disposeInFlight === task) this.disposeInFlight = null;
+    };
+    void task.then(clear, clear);
     return task;
   }
 
   async #performDispose(): Promise<void> {
     const pendingTransition = this.routeTransition;
-    if (pendingTransition) {
-      pendingTransition.abortController.abort(new Error('route_disposed'));
-      await withRouteTimeout(
-        pendingTransition.completion,
-        this.disposeTimeoutMs,
-        'route_dispose_timeout',
-      );
-    }
+    pendingTransition?.abortController.abort(new Error('route_disposed'));
     if (!(await this.#cancelActiveResync('route_resync_cancelled_for_dispose'))) {
       throw new Error('route_resync_observe_timeout');
     }
-    let allClosed = await this.#closeActive('dispose');
-    if (!(await this.sessionCloser.closeRetained())) allClosed = false;
-    if (!allClosed) throw new Error('route_close_failed');
+    if (!(await this.#closeActive('dispose'))) throw new Error('route_close_failed');
+    if (!(await this.sessionCloser.closeRegistered())) throw new Error('route_close_failed');
+    if (pendingTransition) {
+      try {
+        await withRouteTimeout(
+          pendingTransition.completion,
+          this.disposeTimeoutMs,
+          'route_dispose_timeout',
+        );
+      } catch {
+        this.addDiagnostic('route_dispose_timeout', false);
+        throw new Error('route_dispose_timeout');
+      }
+    }
+    if (!(await this.sessionCloser.closeRegistered())) throw new Error('route_close_failed');
     this.phase = 'disposed';
     this.activeRouteKey = null;
     this.activeGeneration = null;
@@ -573,18 +565,27 @@ export class GatewayRouteManager {
           freshAuthentication: true,
           signal: transitionSignal,
         });
+        this.sessionCloser.register({
+          session,
+          routeKey: candidate.routeKey,
+          generation,
+        });
         if (!this.isTransitionCurrent(input.transitionId)) {
           await this.#discardCandidate(session, candidate.routeKey, generation);
           return this.failure('all_routes_failed');
         }
         validateSession(session);
         const snapshot = validateSnapshot(
-          await session.resync({
-            cursor: this.cursor,
-            generation,
-            reason: input.reason,
-            signal: transitionSignal,
-          }),
+          await withRouteTimeout(
+            session.resync({
+              cursor: this.cursor,
+              generation,
+              reason: input.reason,
+              signal: transitionSignal,
+            }),
+            this.disposeTimeoutMs,
+            'route_resync_timeout',
+          ),
           generation,
         );
         if (snapshot.capabilityDigest !== session.capabilityDigest) {
@@ -596,6 +597,7 @@ export class GatewayRouteManager {
           await this.#discardCandidate(session, candidate.routeKey, generation);
           return this.failure('all_routes_failed');
         }
+        this.sessionCloser.release(session);
         this.activeSession = session;
         this.activeRouteKey = candidate.routeKey;
         this.activeGeneration = generation;
@@ -756,14 +758,16 @@ export class GatewayRouteManager {
   ): Promise<boolean> {
     try {
       await this.sessionCloser.close(session);
+      this.sessionCloser.release(session);
       return true;
     } catch (error) {
       this.capabilities.invalidate();
       this.addDiagnostic(closeDiagnosticCode(error), false, routeKey);
       if (this.disposeRequested) {
-        this.sessionCloser.retain({ session, routeKey, generation });
+        this.sessionCloser.register({ session, routeKey, generation });
         return false;
       }
+      this.sessionCloser.release(session);
       this.phase = 'blocked';
       this.blockedReason = 'route_switch_failed';
       this.activeSession = session;
@@ -792,8 +796,4 @@ export class GatewayRouteManager {
       this.diagnostics.splice(0, this.diagnostics.length - this.maxDiagnostics);
     }
   }
-}
-
-export function routeKeyFor(route: MobileRouteDescriptor): string {
-  return mobileRouteKey(route);
 }

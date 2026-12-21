@@ -34,7 +34,9 @@ Disposal is a permanent fence shared by concurrent callers: it aborts the
 pending dial signal, bounds waits and closes with `disposeTimeoutMs`, and keeps
 failed close handles for an explicit retry instead of promoting a candidate.
 Each session handle has one cached `close()` Promise, so timeout retries observe
-the original close rather than invoking it concurrently.
+the original close rather than invoking it concurrently. A connector result is
+registered in that close registry immediately, before validation or resync, so
+disposal can still reach it when a candidate adapter ignores cancellation.
 
 An active route switch invalidates capability-dependent UI immediately.
 `capabilityDigest`, `capabilitiesReady`, and `capabilityRevision` are published

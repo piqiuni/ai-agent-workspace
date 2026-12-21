@@ -462,6 +462,39 @@ test('an invalidated candidate with a failed close is retained without becoming 
   assert.equal(connector.dials.length, 2);
 });
 
+test('a non-cooperative candidate resync is registered and dispose retry closes the same handle once', async () => {
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector, { disposeTimeoutMs: 20 });
+  await manager.connect();
+  const resyncGate = deferred();
+  const closeGate = deferred();
+  connector.configureNextSession = (session) => {
+    session.resyncGate = resyncGate.promise;
+    session.resyncHonorsAbort = false;
+    session.closeGate = closeGate.promise;
+  };
+  const switching = manager.switchTo(mobileRouteKey(RELAY_ROUTE), { strict: true });
+  while (connector.sessions[1]?.resyncCalls.length !== 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  const candidate = connector.sessions[1]!;
+
+  await assert.rejects(manager.dispose(), /route_close_failed/);
+  assert.equal(candidate.closeCalls, 1);
+  assert.equal(manager.getState().phase, 'disposed');
+  assert.equal(manager.getState().activeRouteKey, null);
+  assert.equal(manager.getState().capabilitiesReady, false);
+
+  closeGate.resolve();
+  assert.equal((await switching).ok, false);
+  await manager.dispose();
+  assert.equal(candidate.closeCalls, 1);
+  assert.equal(candidate.resyncCalls.length, 1);
+  assert.equal(connector.dials.length, 2);
+  assert.equal(manager.getState().activeRouteKey, null);
+  resyncGate.resolve();
+});
+
 test('dispose is bounded, aborts the dial signal, and can retry cleanup after timeout', async () => {
   const connector = new FakeConnector();
   const gate = deferred();

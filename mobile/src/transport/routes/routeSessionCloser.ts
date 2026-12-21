@@ -9,7 +9,7 @@ type CloseDiagnosticReporter = (code: string, routeKey?: string) => void;
 
 export class RouteSessionCloser {
   private readonly closePromises = new WeakMap<RouteSession, Promise<void>>();
-  private readonly retainedSessions: RetainedRouteSession[] = [];
+  private readonly registeredSessions = new Map<RouteSession, RetainedRouteSession>();
 
   constructor(
     private readonly timeoutMs: number,
@@ -25,19 +25,22 @@ export class RouteSessionCloser {
     await withRouteTimeout(closing, this.timeoutMs, 'route_close_timeout');
   }
 
-  retain(entry: RetainedRouteSession): void {
-    if (!this.retainedSessions.some((current) => current.session === entry.session)) {
-      this.retainedSessions.push(entry);
+  register(entry: RetainedRouteSession): void {
+    if (!this.registeredSessions.has(entry.session)) {
+      this.registeredSessions.set(entry.session, entry);
     }
   }
 
-  async closeRetained(): Promise<boolean> {
+  release(session: RouteSession): void {
+    this.registeredSessions.delete(session);
+  }
+
+  async closeRegistered(): Promise<boolean> {
     let allClosed = true;
-    for (const entry of [...this.retainedSessions]) {
+    for (const entry of [...this.registeredSessions.values()]) {
       try {
         await this.close(entry.session);
-        const index = this.retainedSessions.indexOf(entry);
-        if (index >= 0) this.retainedSessions.splice(index, 1);
+        this.registeredSessions.delete(entry.session);
       } catch (error) {
         allClosed = false;
         this.report(closeDiagnosticCode(error), entry.routeKey);
