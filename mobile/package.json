@@ -11,6 +11,8 @@
     "prebuild": "expo prebuild",
     "prebuild:android": "expo prebuild --platform android --no-install",
     "prebuild:ios": "expo prebuild --platform ios --no-install",
+    "build:contracts": "tsc -p ../packages/mobile-contracts/tsconfig.build.json",
+    "postinstall": "npm run build:contracts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "check:native-security": "node scripts/check-native-security-module.mjs && cargo test --locked --manifest-path modules/sovrel-mobile-security/core/Cargo.toml",
@@ -19,8 +21,10 @@
     "release:manifest": "node scripts/generate-mobile-manifest.mjs"
   },
   "dependencies": {
+    "@sovrel/mobile-contracts": "file:../packages/mobile-contracts",
     "expo": "~58.1.4",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-font": "~58.0.12",
     "expo-linking": "~58.0.17",
     "expo-modules-core": "~58.2.3",

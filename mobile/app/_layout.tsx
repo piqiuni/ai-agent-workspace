@@ -4,6 +4,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppShellProvider, useAppShell } from '../src/state/AppShellContext';
 import { GatewayConnectionProvider } from '../src/features/connect/ConnectionProvider';
 import { MOBILE_RUNTIME_CONFIG } from '../src/config/runtime';
+import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
+
+installExpoCryptoRuntime();
 
 export default function RootLayout() {
   return (

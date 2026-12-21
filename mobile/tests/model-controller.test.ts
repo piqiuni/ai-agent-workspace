@@ -12,6 +12,13 @@ import type {
   PublicModelCatalog,
 } from '../src/features/models/types';
 
+const OP_HELLO = '11111111-1111-4111-8111-111111111111';
+const OP_GAP = '22222222-2222-4222-8222-222222222222';
+const OP_CANCEL = '33333333-3333-4333-8333-333333333333';
+const OP_CANCEL_FAILURE = '44444444-4444-4444-8444-444444444444';
+const OP_CATALOG_BLOCKED = '55555555-5555-4555-8555-555555555555';
+const OP_UNKNOWN = '66666666-6666-4666-8666-666666666666';
+
 async function settle(): Promise<void> {
   for (let index = 0; index < 10; index += 1) {
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -174,7 +181,7 @@ test('mobile model stream appends text and reasoning once, reports usage and fin
   const client = new FakeModelClient();
   const controller = new MobileModelController(client);
   await controller.start();
-  assert.equal(await controller.send({ operationId: 'operation-1', content: 'hello' }), true);
+  assert.equal(await controller.send({ operationId: OP_HELLO, content: 'hello' }), true);
   assert.equal(controller.getState().phase, 'streaming');
   assert.equal(client.createCalls.length, 1);
   assert.equal(client.sendCalls.length, 1);
@@ -231,6 +238,46 @@ test('mobile model stream appends text and reasoning once, reports usage and fin
   await controller.dispose();
 });
 
+test('mobile model controller rejects legacy operation IDs before any send', async () => {
+  const client = new FakeModelClient();
+  const controller = new MobileModelController(client);
+  await controller.start();
+
+  assert.equal(
+    await controller.send({ operationId: 'mobile-chat-legacy', content: 'hello' }),
+    false,
+  );
+  assert.equal(client.sendCalls.length, 0);
+  assert.equal(controller.getState().phase, 'ready');
+  await controller.dispose();
+});
+
+test('mobile model controller never replays an unknown write with a fresh operation ID', async () => {
+  const client = new FakeModelClient();
+  client.send = async (input) => {
+    client.sendCalls.push(input);
+    throw new Error('connection dropped after dispatch');
+  };
+  const controller = new MobileModelController(client);
+  await controller.start();
+
+  assert.equal(await controller.send({ operationId: OP_UNKNOWN, content: 'hello' }), false);
+  assert.equal(client.sendCalls.length, 1);
+  assert.equal(client.sendCalls[0]?.operationId, OP_UNKNOWN);
+  assert.equal(controller.getState().phase, 'error');
+  assert.equal(controller.getState().errorCode, 'model_send_outcome_unknown');
+
+  assert.equal(
+    await controller.send({
+      operationId: '77777777-7777-4777-8777-777777777777',
+      content: 'hello again',
+    }),
+    false,
+  );
+  assert.equal(client.sendCalls.length, 1);
+  await controller.dispose();
+});
+
 test('mobile model cursor gap and disconnect recover by cursor without repeating the billing send', async () => {
   const client = new FakeModelClient();
   client.recoverQueue.push(
@@ -261,7 +308,7 @@ test('mobile model cursor gap and disconnect recover by cursor without repeating
   );
   const controller = new MobileModelController(client);
   await controller.start();
-  await controller.send({ operationId: 'operation-gap', content: 'hello' });
+  await controller.send({ operationId: OP_GAP, content: 'hello' });
   client.onEvent?.({
     type: 'text_delta',
     attemptId: 'attempt-1',
@@ -321,7 +368,7 @@ test('mobile model cancel is sent once and an unconfirmed cancel never retries a
   const client = new FakeModelClient();
   const controller = new MobileModelController(client);
   await controller.start();
-  await controller.send({ operationId: 'operation-cancel', content: 'hello' });
+  await controller.send({ operationId: OP_CANCEL, content: 'hello' });
   assert.equal(await controller.cancel(), true);
   assert.equal(await controller.cancel(), false);
   assert.equal(client.cancelCalls.length, 1);
@@ -342,7 +389,7 @@ test('mobile model cancel is sent once and an unconfirmed cancel never retries a
   failingClient.cancelError = new Error('offline');
   const failing = new MobileModelController(failingClient);
   await failing.start();
-  await failing.send({ operationId: 'operation-cancel-2', content: 'hello' });
+  await failing.send({ operationId: OP_CANCEL_FAILURE, content: 'hello' });
   assert.equal(await failing.cancel(), false);
   assert.equal(failingClient.cancelCalls.length, 1);
   assert.equal(failing.getState().errorCode, 'cancel_unconfirmed');
@@ -367,7 +414,10 @@ test('mobile model catalog rejects leaked secrets or transport metadata before d
   assert.equal(controller.getState().phase, 'error');
   assert.equal(controller.getState().errorCode, 'model_catalog_invalid');
   assert.deepEqual(controller.getState().catalog.models, []);
-  assert.equal(await controller.send({ operationId: 'blocked', content: 'hello' }), false);
+  assert.equal(
+    await controller.send({ operationId: OP_CATALOG_BLOCKED, content: 'hello' }),
+    false,
+  );
   assert.equal(client.sendCalls.length, 0);
   await controller.dispose();
 });
