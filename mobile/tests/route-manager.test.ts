@@ -969,3 +969,30 @@ test('invalid assumptions fail closed before routing', async () => {
   assert.equal(manager.getState().authenticated, false);
   assert.equal(manager.getState().phase, 'blocked');
 });
+
+test('SSH route identity includes the dedicated mobile protocol port', async () => {
+  if (SSH_ROUTE.kind !== 'ssh') throw new Error('expected SSH route fixture');
+  const alternatePortRoute: MobileRouteDescriptor = {
+    ...SSH_ROUTE,
+    mobileProtocolPort: SSH_ROUTE.mobileProtocolPort + 1,
+  };
+  assert.notEqual(mobileRouteKey(SSH_ROUTE), mobileRouteKey(alternatePortRoute));
+
+  const connector = new FakeConnector();
+  const { manager } = managerFor(connector, {
+    routes: [SSH_ROUTE, alternatePortRoute],
+  });
+  const result = await manager.connect();
+  assert.equal(result.ok, true);
+  assert.equal(result.routeKey, mobileRouteKey(SSH_ROUTE));
+  assert.equal(connector.dials.length, 1);
+  assert.equal(connector.dials[0]?.routeKey, mobileRouteKey(SSH_ROUTE));
+
+  assert.throws(
+    () =>
+      managerFor(new FakeConnector(), {
+        routes: [SSH_ROUTE, { ...SSH_ROUTE }],
+      }),
+    /duplicate_route/,
+  );
+});
