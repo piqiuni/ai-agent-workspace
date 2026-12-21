@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ModelDescriptorInput } from "../types.js";
 import {
   OpenAICompatibleAdapterError,
@@ -18,6 +19,20 @@ import {
 } from "./nativeProtocolCommon.js";
 
 const MAX_MODELS = 500;
+const MAX_TRACKED_FUNCTION_CALLS = 256;
+const MAX_TOOL_CALL_IDENTIFIER_CHARS = 512;
+const MAX_TOOL_NAME_CHARS = 200;
+
+interface FunctionCallState {
+  callId: string;
+  itemId: string | null;
+  outputIndex: number | null;
+  name: string;
+  sawArgumentsDelta: boolean;
+  argumentsHash: ReturnType<typeof createHash> | null;
+  finalSeen: boolean;
+  finalDigest: string | null;
+}
 
 function invalidRequest(): never {
   throw new OpenAICompatibleAdapterError("invalid_request", "resolve");
@@ -33,6 +48,33 @@ function integer(value: unknown): number | null {
     throw new OpenAICompatibleStreamError("stream_chunk_invalid", "parse");
   }
   return value;
+}
+
+function toolCallInvalid(): never {
+  throw new OpenAICompatibleStreamError("stream_tool_call_invalid", "parse");
+}
+
+function optionalIdentifier(value: unknown, maxChars: number): string | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > maxChars ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    toolCallInvalid();
+  }
+  return value;
+}
+
+function requiredIdentifier(value: unknown, maxChars: number): string {
+  const parsed = optionalIdentifier(value, maxChars);
+  if (parsed === null) toolCallInvalid();
+  return parsed;
+}
+
+function argumentsDigest(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
 function contentParts(
@@ -108,6 +150,125 @@ class OpenAIResponsesStreamDecoder implements NativeStreamDecoder {
   private started = false;
   private finished = false;
   private sawToolCall = false;
+  private readonly functionCalls = new Map<string, FunctionCallState>();
+  private readonly functionCallsByItemId = new Map<string, FunctionCallState>();
+  private readonly functionCallsByOutputIndex = new Map<number, FunctionCallState>();
+
+  private registerFunctionCall(payload: Record<string, unknown>): FunctionCallState {
+    const item = isRecord(payload.item) ? payload.item : null;
+    if (!item || item.type !== "function_call") toolCallInvalid();
+    const callId = requiredIdentifier(item.call_id, MAX_TOOL_CALL_IDENTIFIER_CHARS);
+    const name = requiredIdentifier(item.name, MAX_TOOL_NAME_CHARS);
+    const itemId = optionalIdentifier(item.id, MAX_TOOL_CALL_IDENTIFIER_CHARS);
+    const outputIndex = integer(payload.output_index);
+    if (
+      this.functionCalls.size >= MAX_TRACKED_FUNCTION_CALLS ||
+      this.functionCalls.has(callId) ||
+      (itemId !== null && this.functionCallsByItemId.has(itemId)) ||
+      (outputIndex !== null && this.functionCallsByOutputIndex.has(outputIndex))
+    ) {
+      toolCallInvalid();
+    }
+    const state: FunctionCallState = {
+      callId,
+      itemId,
+      outputIndex,
+      name,
+      sawArgumentsDelta: false,
+      argumentsHash: null,
+      finalSeen: false,
+      finalDigest: null,
+    };
+    this.functionCalls.set(callId, state);
+    if (itemId !== null) this.functionCallsByItemId.set(itemId, state);
+    if (outputIndex !== null) this.functionCallsByOutputIndex.set(outputIndex, state);
+    return state;
+  }
+
+  private attachItemId(state: FunctionCallState, itemId: string): void {
+    if (state.itemId !== null && state.itemId !== itemId) toolCallInvalid();
+    state.itemId = itemId;
+    this.functionCallsByItemId.set(itemId, state);
+  }
+
+  private attachOutputIndex(state: FunctionCallState, outputIndex: number): void {
+    if (state.outputIndex !== null && state.outputIndex !== outputIndex) toolCallInvalid();
+    state.outputIndex = outputIndex;
+    this.functionCallsByOutputIndex.set(outputIndex, state);
+  }
+
+  private resolveFunctionCall(ids: {
+    callId?: unknown;
+    itemId?: unknown;
+    outputIndex?: unknown;
+  }): FunctionCallState {
+    const callId = optionalIdentifier(ids.callId, MAX_TOOL_CALL_IDENTIFIER_CHARS);
+    const itemId = optionalIdentifier(ids.itemId, MAX_TOOL_CALL_IDENTIFIER_CHARS);
+    const outputIndex = integer(ids.outputIndex);
+    let state: FunctionCallState | null = null;
+
+    if (callId !== null) {
+      state = this.functionCalls.get(callId) ?? toolCallInvalid();
+    }
+    if (itemId !== null) {
+      const mapped = this.functionCallsByItemId.get(itemId);
+      if (mapped) {
+        if (state && state !== mapped) toolCallInvalid();
+        state = mapped;
+      }
+    }
+    if (outputIndex !== null) {
+      const mapped = this.functionCallsByOutputIndex.get(outputIndex);
+      if (mapped) {
+        if (state && state !== mapped) toolCallInvalid();
+        state = mapped;
+      }
+    }
+    if (!state) toolCallInvalid();
+    if (itemId !== null) this.attachItemId(state, itemId);
+    if (outputIndex !== null) this.attachOutputIndex(state, outputIndex);
+    return state;
+  }
+
+  private consumeArgumentsDelta(state: FunctionCallState, delta: unknown): CanonicalModelEvent[] {
+    if (typeof delta !== "string" || state.finalSeen) toolCallInvalid();
+    state.argumentsHash ??= createHash("sha256");
+    state.argumentsHash.update(delta, "utf8");
+    state.sawArgumentsDelta = true;
+    this.sawToolCall = true;
+    return [{ type: "tool_call_delta", callId: state.callId, argumentsDelta: delta }];
+  }
+
+  private consumeFinalArguments(
+    state: FunctionCallState,
+    finalArguments: unknown,
+  ): CanonicalModelEvent[] {
+    if (typeof finalArguments !== "string") toolCallInvalid();
+    const digest = argumentsDigest(finalArguments);
+    if (state.finalSeen) {
+      if (state.finalDigest !== digest) toolCallInvalid();
+      return [];
+    }
+    if (state.sawArgumentsDelta) {
+      if (state.argumentsHash?.digest("hex") !== digest) toolCallInvalid();
+      state.argumentsHash = null;
+      state.finalSeen = true;
+      state.finalDigest = digest;
+      return [];
+    }
+    state.finalSeen = true;
+    state.finalDigest = digest;
+    return this.consumeArgumentsDeltaWithFinal(state, finalArguments);
+  }
+
+  private consumeArgumentsDeltaWithFinal(
+    state: FunctionCallState,
+    finalArguments: string,
+  ): CanonicalModelEvent[] {
+    state.sawArgumentsDelta = true;
+    this.sawToolCall = true;
+    return [{ type: "tool_call_delta", callId: state.callId, argumentsDelta: finalArguments }];
+  }
 
   consume(eventName: string | null, data: string): CanonicalModelEvent[] {
     if (this.finished) return [];
@@ -153,31 +314,73 @@ class OpenAIResponsesStreamDecoder implements NativeStreamDecoder {
     }
     if (type === "response.output_item.added") {
       if (!isRecord(payload.item) || payload.item.type !== "function_call") return [];
-      if (typeof payload.item.call_id !== "string" || typeof payload.item.name !== "string") {
+      let state: FunctionCallState;
+      try {
+        state = this.registerFunctionCall(payload);
+      } catch {
         return [protocolFailure("stream_tool_call_invalid", "parse")];
+      }
+      const initialArguments = payload.item.arguments;
+      if (initialArguments !== undefined && typeof initialArguments !== "string") {
+        return [protocolFailure("stream_tool_call_invalid", "parse")];
+      }
+      if (initialArguments) {
+        state.argumentsHash = createHash("sha256").update(initialArguments, "utf8");
+        state.sawArgumentsDelta = true;
       }
       this.sawToolCall = true;
       return [
         {
           type: "tool_call_delta",
-          callId: payload.item.call_id,
-          name: payload.item.name,
-          argumentsDelta: "",
+          callId: state.callId,
+          name: state.name,
+          argumentsDelta: initialArguments ?? "",
         },
       ];
     }
     if (type === "response.function_call_arguments.delta") {
-      const callId =
-        typeof payload.call_id === "string"
-          ? payload.call_id
-          : typeof payload.item_id === "string"
-            ? payload.item_id
-            : null;
-      if (!callId || typeof payload.delta !== "string") {
+      try {
+        const state = this.resolveFunctionCall({
+          callId: payload.call_id,
+          itemId: payload.item_id,
+          outputIndex: payload.output_index,
+        });
+        return this.consumeArgumentsDelta(state, payload.delta);
+      } catch {
         return [protocolFailure("stream_tool_call_invalid", "parse")];
       }
-      this.sawToolCall = true;
-      return [{ type: "tool_call_delta", callId, argumentsDelta: payload.delta }];
+    }
+    if (type === "response.function_call_arguments.done") {
+      try {
+        const state = this.resolveFunctionCall({
+          callId: payload.call_id,
+          itemId: payload.item_id,
+          outputIndex: payload.output_index,
+        });
+        return this.consumeFinalArguments(state, payload.arguments);
+      } catch {
+        return [protocolFailure("stream_tool_call_invalid", "parse")];
+      }
+    }
+    if (type === "response.output_item.done") {
+      if (!isRecord(payload.item) || payload.item.type !== "function_call") return [];
+      try {
+        const state = this.resolveFunctionCall({
+          callId: payload.item.call_id,
+          itemId: payload.item.id,
+          outputIndex: payload.output_index,
+        });
+        if (
+          payload.item.name !== undefined &&
+          requiredIdentifier(payload.item.name, MAX_TOOL_NAME_CHARS) !== state.name
+        ) {
+          toolCallInvalid();
+        }
+        if (payload.item.arguments === undefined) return [];
+        return this.consumeFinalArguments(state, payload.item.arguments);
+      } catch {
+        return [protocolFailure("stream_tool_call_invalid", "parse")];
+      }
     }
     if (type === "response.completed" || type === "response.incomplete") {
       const response = payload.response;
