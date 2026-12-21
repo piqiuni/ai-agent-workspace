@@ -9,6 +9,8 @@ export type ModelGatewayErrorCode =
   | "invalid_base_url"
   | "unsafe_base_url"
   | "network_policy_mismatch"
+  | "network_verification_timeout"
+  | "request_canceled"
   | "protocol_auth_mismatch"
   | "credential_required"
   | "credential_present"

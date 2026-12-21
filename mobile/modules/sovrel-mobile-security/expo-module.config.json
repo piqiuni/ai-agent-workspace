@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["SovrelMobileSecurityModule"]
+  },
+  "android": {
+    "modules": ["com.sovrel.mobile.security.SovrelMobileSecurityModule"]
+  }
+}

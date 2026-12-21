@@ -320,6 +320,36 @@ Relay 可观测的最小元数据至少包括 IP、TLS 指纹、连接时长、�
 - 公网部署强制 TLS、速率限制、连接配额、审计与监控；自托管也不得提供默认明文
   “兼容模式”。
 
+#### 6.4 Relay JOIN credential 与数据面的原生边界
+
+移动数据面的 Relay WebSocket 连接和 JOIN 帧由原生安全模块持有：
+`relayOpen`、`relaySend`、`relayPoll`、`relayClose` 构成唯一的数据面桥接。
+React Native JavaScript 不再接收 join credential 字节，也不构造或发送 JOIN 帧。
+
+1. 原生模块使用配对码、`gatewayId` 与 `routeId` 通过 HKDF-SHA256 派生 32 字节
+   短时 join credential，只绑定对应设备与 route；JOIN 临时缓冲必须在原生层
+   发送或失败后立即零化。该值不是设备签名密钥、Noise 静态密钥或 Relay 管理凭据。
+2. 原生安全存储只保留设备/route 绑定的加密状态。JavaScript 仅接收不透明句柄、
+   连接 ID、帧大小限额以及 Noise 保护下的密文/明文应用帧。配对码、join
+   credential 和原始 JOIN 帧不得进入 React 状态、日志、崩溃报告、导航参数或
+   `ApprovedGatewayRecord`。
+3. 配对决定必须由 Gateway Ed25519 密钥签名，并绑定 gateway、request、bootstrap
+   摘要、device、key epoch、授权范围与路由。原生层必须先验签、再校验范围与
+   单向状态迁移，最后才写入本地状态。拒绝、过期、撤销等终态必须清除配对码与
+   缓存的 Relay credential。
+4. Relay 必须校验 TLS、route、role、credential 长度与有效期，并执行配额和
+   慢消费者限制。缺失、过期、撤销或非法 credential 必须失败关闭，不得回退到
+   JavaScript WebSocket、明文或自动重新签发。
+5. 独立 Relay 进程不得把静态哈希配置当作长期撤销机制。生产 `gatewayControl`
+   模式在每次 JOIN 前携带签名 `keyId`、时间戳、nonce、route/role/connection 与
+   凭据摘要的 SHA-256 向 Gateway 的 `/internal/mobile-relay/authorize` 发起 HMAC 请求；
+   Gateway 校验签名、时钟窗口与重放缓存后，再按实时数据库检查 pending/approved
+   credential、key epoch、设备状态、grant 与 route 过期。确定性拒绝为
+   `invalid_credential`（Relay `4001`）；超时、网络、429/503 或控制面故障为
+   `unavailable`（Relay `4011 control_unavailable`，手机可退避重试）。不提供静态
+   回退；轮换或撤销因此在下一次 JOIN 立即可见。重放缓存为进程内有界状态，重启
+   会清空且不跨副本共享；水平扩容前必须使用共享持久化 nonce 存储或固定单写者。
+
 ### 7. 推送与 Deep Link 隐私
 
 1. 推送只由 Gateway 的业务事件 outbox 触发，至少覆盖审批、用户输入、失败和任务

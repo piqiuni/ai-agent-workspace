@@ -101,14 +101,17 @@ export function useClaudeWorkspace({
         (readiness.action === 'verify' ? readiness.workspace?.id : null) ??
         (await api.createWorkspace({ hostId: selectedHostId, cwd })).workspace.id;
       const result = await verifyWorkspaceAndRefresh(workspaceId);
-      setWorkspaces((current) =>
-        result.workspaces ?? mergeWorkspaceState(current, {
-          source: 'verify',
-          workspaceId,
-          workspace: result.workspace,
-          at: Date.now(),
-        }),
-      );
+      if (result.published) {
+        setWorkspaces((current) =>
+          result.workspaces ?? mergeWorkspaceState(current, {
+            source: 'verify',
+            workspaceId,
+            workspace: result.workspace,
+            generation: result.generation,
+            at: Date.now(),
+          }),
+        );
+      }
       setClaudeSetup({ key, busy: false, error: '' });
     } catch (cause) {
       setClaudeSetup({
@@ -119,7 +122,8 @@ export function useClaudeWorkspace({
       // Registration or verification may have persisted a row before failing;
       // refresh so the next action targets the server's current state.
       try {
-        setWorkspaces(await refreshWorkspaceState(workspaceId));
+        const refreshed = await refreshWorkspaceState(workspaceId);
+        if (refreshed.published) setWorkspaces(refreshed.workspaces);
       } catch {
         /* keep the action error */
       }

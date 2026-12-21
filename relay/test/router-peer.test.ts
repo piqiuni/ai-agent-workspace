@@ -231,9 +231,11 @@ test("static authorizer is role/route/expiry/single-use bound and timing-safe in
   });
   assert.deepEqual(authorizer.authorize({ ...base, role: "gateway", routeId: ROUTE_A }), {
     allowed: false,
+    outcome: "invalid_credential",
   });
   assert.deepEqual(authorizer.authorize({ ...base, role: "mobile", routeId: ROUTE_A }), {
     allowed: false,
+    outcome: "invalid_credential",
   });
   assert.deepEqual(authorizer.authorize({ ...base, role: "mobile", routeId: ROUTE_B }), {
     allowed: true,

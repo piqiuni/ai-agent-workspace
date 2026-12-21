@@ -49,6 +49,20 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install Relay dependencies
+        run: npm ci --prefix relay
+
+      - name: Relay tests
+        run: npm test --prefix relay
+
+      - name: Build and validate mobile Noise sidecar
+        run: |
+          npm run build:mobile-noise
+          npm run validate:mobile-noise-bundle
+
+      - name: Gateway + Relay + Noise sidecar E2E
+        run: npm run test:mobile-gateway-e2e
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -85,6 +99,20 @@ jobs:
       # does not exist; only the web bundle is needed for the Rust tests.
       - name: Build web assets
         run: npm run build:web
+
+      - name: Install Relay dependencies
+        run: npm ci --prefix relay
+
+      - name: Relay tests
+        run: npm test --prefix relay
+
+      - name: Build and validate mobile Noise sidecar
+        run: |
+          npm run build:mobile-noise
+          npm run validate:mobile-noise-bundle
+
+      - name: Gateway + Relay + Noise sidecar E2E
+        run: npm run test:mobile-gateway-e2e
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

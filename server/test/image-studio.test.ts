@@ -115,7 +115,11 @@ test("AES-256-GCM API key encryption round-trips, produces hints, and rejects ta
   assert.equal(cryptoMod.apiKeyHintOf("sk-live-secret-9876"), "••••9876");
   assert.equal(cryptoMod.apiKeyHintOf("abc"), "••••");
 
-  const tampered = `${encrypted.slice(0, -2)}AA`;
+  const envelopeParts = encrypted.split(".");
+  const tamperedCiphertext = Buffer.from(envelopeParts[3]!, "base64url");
+  tamperedCiphertext[0] = (tamperedCiphertext[0] ?? 0) ^ 0x01;
+  envelopeParts[3] = tamperedCiphertext.toString("base64url");
+  const tampered = envelopeParts.join(".");
   assert.throws(() => cryptoMod.decryptImageStudioApiKey(tampered, secret));
 
   const redacted = cryptoMod.redactSecret(

@@ -375,9 +375,9 @@ export function NewSessionDialog({
   useEffect(() => {
     let active = true;
     setWorkspacesLoading(true);
-    void api.workspaces()
+    void refreshWorkspaceState()
       .then((result) => {
-        if (active) setWorkspaces(result.workspaces);
+        if (active && result.published) setWorkspaces(result.workspaces);
       })
       .catch((cause: unknown) => {
         if (active) setWorkspaceWarning(messageOf(cause, t('dialog.newSession.error.workspaces')));
@@ -527,8 +527,11 @@ export function NewSessionDialog({
       // The verify route persists the adapter's failed mapping before it
       // rejects the request, so refresh instead of keeping the pre-verify row.
       try {
-        setWorkspaces(await refreshWorkspaceState(selectedWorkspace.id));
-        setWorkspaceWarning('');
+        const refreshed = await refreshWorkspaceState(selectedWorkspace.id);
+        if (refreshed.published) {
+          setWorkspaces(refreshed.workspaces);
+          setWorkspaceWarning('');
+        }
       } catch (refreshCause) {
         setWorkspaceWarning(
           localizedWorkspaceError(

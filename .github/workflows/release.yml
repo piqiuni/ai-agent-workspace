@@ -171,6 +171,11 @@ jobs:
         if: matrix.os_key == 'windows'
         run: node scripts/ci-rust-tests.mjs
 
+      - name: Build and validate mobile Noise sidecar
+        run: |
+          npm run build:mobile-noise
+          npm run validate:mobile-noise-bundle
+
       - name: Build Windows MSI and NSIS bundles
         if: matrix.os_key == 'windows'
         shell: pwsh
@@ -295,6 +300,9 @@ jobs:
           done
           echo "Linux GPG detached signing and verification succeeded for ${#TARGETS[@]} installer(s)."
           echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Validate packaged Gateway Noise resource
+        run: node scripts/validate-mobile-noise-bundle.mjs --root src-tauri/resources/gateway/bin
 
       - name: Stage platform artifacts and signing metadata
         shell: bash

@@ -18,3 +18,41 @@ export interface WorkspaceInput {
   kind?: WorkspaceKind;
   parentWorkspaceId?: string | null;
 }
+
+export interface WorkspaceReferenceCount {
+  table: string;
+  column: string;
+  count: number;
+}
+
+export interface WorkspaceReferenceSnapshot {
+  revision: 'workspace-reference-snapshot-v1';
+  workspaceId: string;
+  fingerprint: string;
+  totalReferences: number;
+  references: WorkspaceReferenceCount[];
+  childWorkspaceIds: string[];
+  requiresResolution: boolean;
+  allowedResolution: 'explicit_reparent';
+}
+
+export interface WorkspaceDeleteImpact extends WorkspaceReferenceSnapshot {
+  reparentTargets: Workspace[];
+}
+
+export interface WorkspaceDeletionRequest {
+  confirm: true;
+  expectedFingerprint: string;
+  reparentToWorkspaceId: string;
+}
+
+export interface WorkspaceDeletionReceipt {
+  reparented: boolean;
+  targetWorkspaceId?: string;
+  snapshot: WorkspaceReferenceSnapshot;
+}
+
+export interface WorkspaceDeletionResponse {
+  ok: true;
+  deletion: WorkspaceDeletionReceipt;
+}
