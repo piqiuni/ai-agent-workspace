@@ -1624,12 +1624,39 @@ accepted for clients that hold an explicit Host path, but it now requires
 | Path | Image transport | Unsupported behavior |
 | --- | --- | --- |
 | Codex local/remote | Existing app-server `localImage` / `image` items | Unchanged |
-| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each | `415 unsupported_media_type` / `413 media_too_large` before spawn |
+| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each and 25 MiB total | `415 unsupported_media_type` / `413 media_too_large` before spawn |
 | AGY ACP (local/SSH) | ACP `session/prompt` image blocks only when `agentCapabilities.promptCapabilities.image === true` | `409 image_input_unsupported` before creating a turn; capability reports `unsupported`/`unknown` |
 | AGY native `stream-json` resume and agent-host transport | Not supported by the installed AGY CLI (text content blocks only) | `409 image_input_unsupported` before spawn/message; `imageInput` disables the Composer attachment entry with a localized reason |
 
 Verified attachments are projected into Claude and AGY transcript user items
 as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
+Verified workspace and trusted local-artifact reads always traverse from a
+pinned root handle with component-relative no-follow opens and read only the
+verified final descriptor; swapping a parent or target reparse point fails
+closed. Windows local Hosts never execute helper artifacts from writable data
+directories. A bundled C# source is compiled in memory by the ACL-protected
+system `powershell.exe`, whose canonical `System32` path is verified before
+spawn. The bundled source is verified against a SHA-256 digest compiled into
+server code before compilation. One long-lived process receives bounded JSON
+requests over stdin and returns bounded JSON over stdout. Startup is
+asynchronously prewarmed and the warm request path does not run the compiler.
+Shutdown advances a lifecycle fence, rejects queued/current work, and
+terminates every starting or active helper; upstream response-close abort
+signals are installed at image-route entry, detect already-closed responses,
+remove queued work promptly and cancel active or startup reads. At most 32
+reads may wait behind the active request; overflow returns a structured `busy`
+result with the observed queue count without launching more work.
+The helper opens the root with
+`CreateFileW(..., OPEN_REPARSE_POINT)` and child components through
+`NtCreateFile.RootDirectory`. Legacy runtime-compiled cache directories are
+removed without being trusted. POSIX local and SSH Hosts require `python3` with
+`dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY` and `O_CLOEXEC`; missing runtimes or
+primitives fail closed. Both paths use a byte-bounded stdout budget sized for
+the 5/8 MiB limits and never accept truncated output. Unscoped upload tokens
+retain only their own opened-file identity guard.
+The Composer rejects overlapping paste/upload batches until the active batch
+finishes, then includes those committed attachments in the next count and
+aggregate-size check.
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and

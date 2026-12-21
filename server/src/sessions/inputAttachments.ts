@@ -1,7 +1,7 @@
 import path from "node:path";
 import { ensureMediaRef, getMediaRef, type HostRow } from "../db.js";
 import {
-  authorizeMediaRefPath,
+  authorizeMediaRefPathDetails,
   resolveScopedHostPath,
   verifiedWorkspaceScope,
   WorkspaceScopeError,
@@ -11,6 +11,7 @@ import {
   imageExtensionForMime,
   parseDataImageUrl,
   type SessionImageAttachment,
+  type VerifiedAttachmentReadScope,
 } from "./imagePayload.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "./media.js";
 import type { MediaRef } from "./types.js";
@@ -145,15 +146,19 @@ export async function resolveSessionAttachments(
           return attachmentError(415, "unsupported_media_type", "attachment must be an image");
         }
         try {
-          const lexicalPath = authorizeMediaRefPath(userId, host, ref);
-          const absolutePath =
-            ref.scope === "workspace" && ref.workspaceId
-              ? await verifyScopedHostRealPath(
-                  host.config,
-                  verifiedWorkspaceScope(userId, host, ref.workspaceId),
-                  lexicalPath,
-                )
-              : lexicalPath;
+          const authorization = authorizeMediaRefPathDetails(userId, host, ref);
+          let absolutePath = authorization.path;
+          let readScope: VerifiedAttachmentReadScope | undefined =
+            authorization.readScope;
+          if (ref.scope === "workspace" && ref.workspaceId) {
+            const scope = verifiedWorkspaceScope(userId, host, ref.workspaceId);
+            absolutePath = await verifyScopedHostRealPath(
+              host.config,
+              scope,
+              authorization.path,
+            );
+            readScope = { root: scope.root, semantics: scope.semantics };
+          }
           const media = tokenMediaRef(host, ref);
           items.push({ type: "localImage", path: absolutePath });
           images.push({
@@ -161,6 +166,7 @@ export async function resolveSessionAttachments(
             mimeHint: media.mime ?? null,
             bytesHint: media.bytes ?? null,
             path: absolutePath,
+            ...(readScope ? { readScope } : {}),
             media,
           });
         } catch (error) {
@@ -194,6 +200,7 @@ export async function resolveSessionAttachments(
             mimeHint: media.mime ?? null,
             bytesHint: null,
             path: absolutePath,
+            readScope: { root: scope.root, semantics: scope.semantics },
             media,
           });
         } catch (error) {

@@ -8,6 +8,11 @@ import {
   composerImageInputAllowed,
   composerImageInputBlockReason,
 } from "../src/lib/providerCapability";
+import {
+  COMPOSER_IMAGE_LIMITS,
+  composerImageFileError,
+  createComposerImageBatchGate,
+} from "../src/components/composer/composerAttachments";
 import { setLocale, tNow } from "../src/i18n/store";
 
 function descriptor(
@@ -59,6 +64,76 @@ test("Composer gates image input by explicit Provider capability", () => {
     /当前 Provider 或会话模式不支持图片输入/,
   );
   setLocale("en-US");
+});
+
+test("Composer applies count, per-file, and aggregate image limits before upload", () => {
+  const translate = (key: string, vars?: Record<string, string | number>) =>
+    `${key}:${JSON.stringify(vars ?? {})}`;
+  const file = (name: string, size: number) =>
+    ({ name, size, type: "image/png" }) as File;
+
+  assert.equal(COMPOSER_IMAGE_LIMITS.claude.maxTotalBytes, 25 * 1024 * 1024);
+  assert.equal(COMPOSER_IMAGE_LIMITS.agy.maxTotalBytes, 24 * 1024 * 1024);
+  assert.match(
+    composerImageFileError(
+      Array.from({ length: 21 }, (_, index) => file(`${index}.png`, 1)),
+      "claude-code",
+      translate,
+    ) ?? "",
+    /imageTooMany/,
+  );
+  assert.match(
+    composerImageFileError(
+      Array.from({ length: 6 }, (_, index) => file(`${index}.png`, 5 * 1024 * 1024)),
+      "claude-code",
+      translate,
+    ) ?? "",
+    /imageTotalTooLarge.*25/,
+  );
+  assert.match(
+    composerImageFileError(
+      [file("two-mib.png", 2 * 1024 * 1024)],
+      "claude-code",
+      translate,
+      Array.from({ length: 3 }, () => ({ bytes: 8 * 1024 * 1024 })),
+    ) ?? "",
+    /imageTotalTooLarge.*25/,
+  );
+  assert.match(
+    composerImageFileError(
+      Array.from({ length: 4 }, (_, index) => file(`${index}.png`, 8 * 1024 * 1024)),
+      "agy",
+      translate,
+    ) ?? "",
+    /imageTotalTooLarge.*24/,
+  );
+});
+
+test("Composer rejects overlapping paste/upload batches until the first finishes", async () => {
+  for (const provider of ["claude-code", "agy"] as const) {
+    const gate = createComposerImageBatchGate();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let uploads = 0;
+    const upload = async (label: string) => {
+      if (!gate.tryStart()) return `${provider}:${label}:rejected`;
+      uploads += 1;
+      await pending;
+      gate.finish();
+      return `${provider}:${label}:uploaded`;
+    };
+
+    const first = upload("paste-1");
+    assert.equal(await upload("paste-2"), `${provider}:paste-2:rejected`);
+    assert.equal(uploads, 1);
+    assert.equal(gate.active, true);
+    release();
+    assert.equal(await first, `${provider}:paste-1:uploaded`);
+    assert.equal(gate.active, false);
+    assert.equal(await upload("paste-3"), `${provider}:paste-3:uploaded`);
+  }
 });
 
 test("Web attachment serialization keeps opaque tokens and safe data URLs", () => {

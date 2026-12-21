@@ -10,6 +10,18 @@ const SUPPORTED_IMAGE_TYPES = new Set([
   'image/webp',
 ]);
 
+export const COMPOSER_IMAGE_LIMITS = {
+  maxCount: 20,
+  claude: {
+    maxBytes: 5 * 1024 * 1024,
+    maxTotalBytes: 25 * 1024 * 1024,
+  },
+  agy: {
+    maxBytes: 8 * 1024 * 1024,
+    maxTotalBytes: 24 * 1024 * 1024,
+  },
+} as const;
+
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 export function composerImageAccept(provider: ProviderId): string {
@@ -22,17 +34,32 @@ export function composerImageFileError(
   files: readonly File[],
   provider: ProviderId,
   t: Translate,
+  existing: readonly Pick<MediaRef, 'bytes'>[] = [],
 ): string | null {
   if (provider === 'codex') return null;
-  const maxMb = provider === 'claude-code' ? 5 : 8;
-  const maxBytes = maxMb * 1024 * 1024;
+  const limits =
+    provider === 'claude-code' ? COMPOSER_IMAGE_LIMITS.claude : COMPOSER_IMAGE_LIMITS.agy;
+  const maxMb = limits.maxBytes / (1024 * 1024);
+  if (existing.length + files.length > COMPOSER_IMAGE_LIMITS.maxCount) {
+    return t('composer.error.imageTooMany', { limit: COMPOSER_IMAGE_LIMITS.maxCount });
+  }
   for (const file of files) {
     if (!SUPPORTED_IMAGE_TYPES.has(file.type.toLowerCase())) {
       return t('composer.error.imageTypeUnsupported', { name: file.name });
     }
-    if (file.size > maxBytes) {
+    if (file.size > limits.maxBytes) {
       return t('composer.error.imageTooLarge', { name: file.name, limit: maxMb });
     }
+  }
+  const existingBytes = existing.reduce(
+    (total, attachment) => total + Math.max(0, attachment.bytes ?? 0),
+    0,
+  );
+  const addedBytes = files.reduce((total, file) => total + file.size, 0);
+  if (existingBytes + addedBytes > limits.maxTotalBytes) {
+    return t('composer.error.imageTotalTooLarge', {
+      limit: limits.maxTotalBytes / (1024 * 1024),
+    });
   }
   return null;
 }
@@ -67,6 +94,29 @@ export function composerAttachmentState(options: {
   return { attachmentsBlockReason, imageWarning };
 }
 
+export interface ComposerImageBatchGate {
+  readonly active: boolean;
+  tryStart: () => boolean;
+  finish: () => void;
+}
+
+export function createComposerImageBatchGate(): ComposerImageBatchGate {
+  let active = false;
+  return {
+    get active() {
+      return active;
+    },
+    tryStart() {
+      if (active) return false;
+      active = true;
+      return true;
+    },
+    finish() {
+      active = false;
+    },
+  };
+}
+
 export function useComposerImageAttachments(options: {
   hostId: string | null;
   provider: ProviderId;
@@ -80,6 +130,10 @@ export function useComposerImageAttachments(options: {
   const [attachments, setAttachments] = useState<MediaRef[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentsRef = useRef<MediaRef[]>([]);
+  const batchGateRef = useRef<ComposerImageBatchGate | null>(null);
+  if (!batchGateRef.current) batchGateRef.current = createComposerImageBatchGate();
+  const batchGate = batchGateRef.current;
 
   const attach = async (files: FileList | readonly File[] | null) => {
     if (!files || files.length === 0) return;
@@ -88,16 +142,22 @@ export function useComposerImageAttachments(options: {
       return;
     }
     const list = Array.from(files);
-    const fileError = composerImageFileError(list, provider, t);
+    const fileError = composerImageFileError(list, provider, t, attachmentsRef.current);
     if (fileError) {
       setError(fileError);
+      return;
+    }
+    if (!batchGate.tryStart()) {
+      setError(t('composer.error.imageUploadInProgress'));
       return;
     }
     setUploading(true);
     setError('');
     try {
       const next = await uploadComposerAttachments(hostId, list, t);
-      setAttachments((current) => [...current, ...next]);
+      const merged = [...attachmentsRef.current, ...next];
+      attachmentsRef.current = merged;
+      setAttachments(merged);
     } catch (cause) {
       setError(
         cause instanceof Error && cause.message
@@ -105,6 +165,7 @@ export function useComposerImageAttachments(options: {
           : t('composer.error.attachmentUnavailable'),
       );
     } finally {
+      batchGate.finish();
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -123,9 +184,18 @@ export function useComposerImageAttachments(options: {
     fileInputRef,
     attach,
     onPaste,
-    clearAttachments: () => setAttachments([]),
-    replaceAttachments: (next: MediaRef[]) => setAttachments(next),
-    removeAttachment: (index: number) =>
-      setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index)),
+    clearAttachments: () => {
+      attachmentsRef.current = [];
+      setAttachments([]);
+    },
+    replaceAttachments: (next: MediaRef[]) => {
+      attachmentsRef.current = next;
+      setAttachments(next);
+    },
+    removeAttachment: (index: number) => {
+      const next = attachmentsRef.current.filter((_, itemIndex) => itemIndex !== index);
+      attachmentsRef.current = next;
+      setAttachments(next);
+    },
   };
 }

@@ -20,6 +20,7 @@ import {
   startAgySwarmStream,
 } from "../agySwarm/index.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import { requestAbortSignal } from "../requestAbortSignal.js";
 import {
   AcpProviderError,
   acpSessionFor,
@@ -586,6 +587,7 @@ agyRouter.post(
   async (req: Request, res: Response) => {
     const context = contextOf(req, res);
     if (!context?.host) return;
+    const signal = requestAbortSignal(res);
     if ((req.body ?? {}).context !== undefined) {
       res.status(409).json({
         error: "citation context is not supported for AGY",
@@ -613,7 +615,13 @@ agyRouter.post(
       if (acp) {
         let preparedImages: PreparedImagePayload[] = [];
         if (resolvedAttachments.images.length > 0) {
-          preparedImages = await prepareImagePayloads(context.host, resolvedAttachments.images, "agy");
+          preparedImages = await prepareImagePayloads(
+            context.host,
+            resolvedAttachments.images,
+            "agy",
+            {},
+            signal,
+          );
         }
         if (context.host.config.kind === "local") {
           captureTurnCheckpointSafe({

@@ -10,6 +10,7 @@ import {
 } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
+import { requestAbortSignal } from "../requestAbortSignal.js";
 import { resolveSessionAttachments } from "../sessions/inputAttachments.js";
 import {
   activeLocalClaudeTurns,
@@ -118,6 +119,7 @@ claudeResumeRouter.post(
     const ctx = resolveLocalClaudeHost(req, res);
     if (!ctx) return;
     if (!ensureTurnResumeEnabled(ctx.userId, res)) return;
+    const signal = requestAbortSignal(res);
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const resolvedAttachments = await resolveSessionAttachments(body, ctx.userId, ctx.host, {
@@ -159,6 +161,7 @@ claudeResumeRouter.post(
               ? body.reasoningEffort
               : null,
         permissionMode: rawPermissionMode,
+        signal,
       });
       res.json(result);
     } catch (error) {
