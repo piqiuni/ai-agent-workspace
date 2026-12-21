@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -30,6 +30,7 @@ test("mobile Noise bundle manifest rejects missing files, traversal and tamper",
     mkdirSync(path.join(root, platform), { recursive: true });
     const binary = path.join(root, platform, "noise_gateway");
     writeFileSync(binary, "fake-sidecar-binary", "utf8");
+    if (process.platform !== "win32") chmodSync(binary, 0o755);
     const sha256 = createHash("sha256").update("fake-sidecar-binary").digest("hex");
     const manifestPath = path.join(root, "manifest.json");
     writeFileSync(manifestPath, JSON.stringify({
