@@ -300,6 +300,7 @@ export interface PublicJoinDecision {
 
 export type PublicConnectionRevocationReason =
   | "account_revoked"
+  | "account_suspended"
   | "device_revoked"
   | "route_revoked";
 

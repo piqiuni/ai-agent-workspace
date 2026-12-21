@@ -47,6 +47,7 @@ export interface AccountServiceDependencies {
   readonly appendAudit: (input: AuditAppendInput) => void;
   readonly reference: (domain: "account", value: string) => string;
   readonly onRevoke?: (accountId: string, now: number) => void;
+  readonly onSuspend?: (accountId: string, now: number) => void;
 }
 
 export class AccountService {
@@ -158,15 +159,18 @@ export class AccountService {
     if (account.status === "revoked") {
       throw new PublicRelayError("account_inactive", "account is revoked");
     }
-    if (account.status === "suspended") return accountView(account);
     const now = this.#deps.now();
+    if (account.status === "suspended") {
+      this.#deps.onSuspend?.(accountId, now);
+      return accountView(account);
+    }
     const updated: StoredAccount = Object.freeze({
       ...account,
       status: "suspended",
       suspendedAt: now,
       updatedAt: now,
     });
-    return this.#deps.transaction(() => {
+    const suspended = this.#deps.transaction(() => {
       this.#deps.accounts().set(accountId, updated);
       this.#deps.appendAudit({
         timestamp: now,
@@ -180,6 +184,8 @@ export class AccountService {
       });
       return accountView(updated);
     });
+    this.#deps.onSuspend?.(accountId, now);
+    return suspended;
   }
 
   resume(accountId: string): PublicAccountView {

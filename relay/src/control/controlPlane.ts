@@ -194,6 +194,12 @@ export class PublicRelayControlPlane {
           accountId,
           now,
         ),
+      onSuspend: (accountId) =>
+        notifyConnectionRevoked(
+          this.#onConnectionRevoked,
+          this.#routeIdsByAccount.get(accountId) ?? [],
+          "account_suspended",
+        ),
     });
 
     if (options.state !== undefined) {

@@ -607,6 +607,34 @@ test("full stack route and account revocation close both attached roles", async 
     assert.equal(closure.code, 4012);
     assert.equal(closure.reason, "account_revoked");
   }
+
+  const suspendCase = await createJoinedRoute("account-suspend");
+  const suspended = await requestJson(
+    `${controlBase}/ops/v1/accounts/${encodeURIComponent(suspendCase.accountId)}/suspend`,
+    "POST",
+    OPS_TOKEN,
+  );
+  assert.equal(suspended.status, 200);
+  assert.equal(suspended.body.result.status, "suspended");
+  const suspendClosures = await Promise.all([
+    suspendCase.gatewayPeer.client.waitClose(),
+    suspendCase.mobilePeer.client.waitClose(),
+  ]);
+  for (const closure of suspendClosures) {
+    assert.equal(closure.code, 4012);
+    assert.equal(closure.reason, "account_suspended");
+  }
+  assert.equal(
+    service.controlPlane.getRouteView(suspendCase.accountId, suspendCase.routeId).status,
+    "active",
+  );
+  const resumed = await requestJson(
+    `${controlBase}/ops/v1/accounts/${encodeURIComponent(suspendCase.accountId)}/resume`,
+    "POST",
+    OPS_TOKEN,
+  );
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.body.result.status, "active");
 });
 
 test("trusted loopback proxy derives independent join rate-limit buckets from one strict IP", async (t) => {

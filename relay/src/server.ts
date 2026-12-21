@@ -349,7 +349,7 @@ export class RelayServer {
    */
   disconnectRoutes(
     routeIds: readonly string[],
-    reason: "account_revoked" | "device_revoked" | "route_revoked",
+    reason: "account_revoked" | "account_suspended" | "device_revoked" | "route_revoked",
   ): number {
     const revoked = new Set(routeIds);
     if (revoked.size === 0) return 0;
