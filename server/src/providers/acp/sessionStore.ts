@@ -10,6 +10,7 @@ import {
   type AcpAvailableCommand,
   type AcpConfigOption,
   type AcpPendingPermission,
+  type AcpPromptCapabilities,
   type AcpUsage,
 } from "./types.js";
 
@@ -47,6 +48,8 @@ export interface AcpSessionState {
   error: string | null;
   /** Capability object returned by ACP `initialize`, including `fork`. */
   sessionCapabilities: Record<string, unknown> | null;
+  /** Prompt content capabilities returned by ACP `initialize`. */
+  promptCapabilities: AcpPromptCapabilities | null;
   /** The adapter process is shared with the parent ACP session. */
   sharedAdapter: boolean;
   idleReleaseMs: number;

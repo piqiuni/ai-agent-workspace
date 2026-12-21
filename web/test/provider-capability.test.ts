@@ -45,6 +45,7 @@ function descriptor(
       stream: "unsupported",
       send: "unsupported",
       interrupt: "unsupported",
+      imageInput: "unsupported",
       approval: "unsupported",
       fork: "unsupported",
       slash: "unsupported",

@@ -3,21 +3,20 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   deleteProject,
-  deleteMediaRefsForWorkspace,
-  deleteWorkspace,
+  findWorkspaceByCanonicalPath,
   getHost,
   getPathMappingForWorkspace,
   getProject,
   getWorkspace,
   insertProject,
-  insertWorkspace,
+  insertWorkspaceIfMissing,
   listProjects,
   listWorkspaces,
-  savePathMapping,
   updateProject,
   updateWorkspace,
-  type PathMappingRow,
   type WorkspaceRow,
+  WorkspacePathConflictError,
+  workspacePathIdentityKeyForStoredWorkspace,
 } from "../db.js";
 import { inImmediateTransaction } from "../db/core.js";
 import { listPmRuns } from "../db/pmRuns.js";
@@ -29,13 +28,22 @@ import {
   reportHostPath,
 } from "../hostPathReport.js";
 import {
+  buildWorkspaceVerificationContexts,
   commitVerifiedPathReport,
-  verificationWriteStillCurrent,
+  recordFailedPathVerification,
 } from "../workspaceVerification.js";
 import {
   buildWorkspaceReadOnlyPreview,
   WorkspacePreviewError,
 } from "../workspacePreview.js";
+import type { WorkspaceVerificationContext } from "../contracts.js";
+import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
+import {
+  publicPathMapping,
+  publicWorkspaceWithMapping,
+} from "../workspacePayload.js";
+import { registerWorkspaceDeletionRoutes } from "./workspaceDeletion.js";
+import { registerWorkspaceIdentityAuditRoute } from "./workspaceIdentityAudit.js";
 
 export const projectsRouter = express.Router();
 
@@ -99,35 +107,28 @@ function kindOf(value: unknown): "checkout" | "worktree" | null {
   return null;
 }
 
-function publicWorkspace(workspace: WorkspaceRow) {
+function publicWorkspace(
+  workspace: WorkspaceRow,
+  verificationContext: WorkspaceVerificationContext | null = null,
+) {
   const verification = getPathMappingForWorkspace(workspace.userId, workspace.id);
-  return {
-    id: workspace.id,
-    projectId: workspace.projectId,
-    hostId: workspace.hostId,
-    cwd: workspace.cwd,
-    branch: workspace.branch,
-    kind: workspace.kind,
-    parentWorkspaceId: workspace.parentWorkspaceId,
-    verification: verification ? publicPathMapping(verification) : null,
-  };
+  return publicWorkspaceWithMapping(workspace, verification, verificationContext);
 }
 
-function publicPathMapping(mapping: PathMappingRow): Record<string, unknown> {
-  return {
-    id: mapping.id,
-    hostId: mapping.hostId,
-    workspaceId: mapping.workspaceId,
-    localRoot: mapping.localRoot,
-    hostRoot: mapping.hostRoot,
-    state: mapping.state,
-    platform: mapping.platform,
-    caseSensitivity: mapping.caseSensitivity,
-    homePath: mapping.homePath,
-    verifiedAt: mapping.verifiedAt,
-    errorCode: mapping.errorCode,
-    error: mapping.error,
-  };
+function publicWorkspaces(
+  userId: string,
+  workspaces: readonly WorkspaceRow[],
+  contextWorkspaces: readonly WorkspaceRow[] = workspaces,
+) {
+  const contexts = buildWorkspaceVerificationContexts(userId, contextWorkspaces);
+  return workspaces.map((workspace) =>
+    publicWorkspace(workspace, contexts.get(workspace.id) ?? null),
+  );
+}
+
+function publicWorkspaceWithContext(userId: string, workspace: WorkspaceRow) {
+  const contexts = buildWorkspaceVerificationContexts(userId, listWorkspaces(userId));
+  return publicWorkspace(workspace, contexts.get(workspace.id) ?? null);
 }
 
 function conflict(res: Response, error: string): void {
@@ -180,16 +181,22 @@ function validateParent(
   return true;
 }
 
+registerWorkspaceDeletionRoutes(projectsRouter);
+registerWorkspaceIdentityAuditRoute(projectsRouter);
+
 projectsRouter.get("/projects", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const workspaces = listWorkspaces(userId);
+  const publicById = new Map(
+    publicWorkspaces(userId, workspaces).map((workspace) => [workspace.id, workspace] as const),
+  );
   res.json({
     projects: listProjects(userId).map((project) => ({
       id: project.id,
       name: project.name,
       workspaces: workspaces
         .filter((workspace) => workspace.projectId === project.id)
-        .map(publicWorkspace),
+        .map((workspace) => publicById.get(workspace.id)!),
     })),
   });
 });
@@ -275,7 +282,7 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       validation(res, "cwd must not be a filesystem root or the Host home directory");
       return;
     }
-    const key = `${hostId}:${normalizedHostPath(cwd)}`;
+    const key = workspacePathIdentityKey(hostId, cwd, host.config);
     if (seen.has(key)) continue;
     seen.add(key);
     const nativeProjectId =
@@ -302,15 +309,27 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
   try {
     outcome = inImmediateTransaction(() => {
       const current = listWorkspaces(userId);
-      const byKey = new Map(
-        current.map((workspace) => [
-          `${workspace.hostId}:${normalizedHostPath(workspace.cwd)}`,
-          workspace,
-        ]),
-      );
+      const byKey = new Map<string, WorkspaceRow>();
+      for (const workspace of current) {
+        const config = getHost(userId, workspace.hostId)?.config;
+        byKey.set(workspacePathIdentityKeyForStoredWorkspace(userId, workspace), workspace);
+        byKey.set(workspacePathIdentityKey(workspace.hostId, workspace.cwd, config), workspace);
+        const mapping = getPathMappingForWorkspace(userId, workspace.id);
+        if (mapping?.state === "verified" && mapping.hostRoot) {
+          byKey.set(
+            workspacePathIdentityKey(workspace.hostId, mapping.hostRoot, config),
+            workspace,
+          );
+        }
+      }
       const conflicts: Array<Record<string, unknown>> = [];
       for (const entry of entries) {
-        const existing = byKey.get(entry.key);
+        const currentHost = getHost(userId, entry.hostId);
+        const existing =
+          byKey.get(entry.key) ??
+          (currentHost
+            ? findWorkspaceByCanonicalPath(userId, currentHost, entry.cwd)
+            : null);
         if (existing && existing.projectId !== null && existing.projectId !== targetProjectId) {
           conflicts.push({
             hostId: entry.hostId,
@@ -329,7 +348,12 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       const workspaces: WorkspaceRow[] = [];
       const reusedWorkspaceIds: string[] = [];
       for (const entry of entries) {
-        const existing = byKey.get(entry.key);
+        const currentHost = getHost(userId, entry.hostId);
+        const existing =
+          byKey.get(entry.key) ??
+          (currentHost
+            ? findWorkspaceByCanonicalPath(userId, currentHost, entry.cwd)
+            : null);
         if (existing) {
           const updated =
             existing.projectId === project.id
@@ -345,18 +369,39 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
           reusedWorkspaceIds.push(updated.id);
           continue;
         }
-        workspaces.push(
-          insertWorkspace({
-            id: crypto.randomUUID(),
-            userId,
-            projectId: project.id,
-            hostId: entry.hostId,
-            cwd: entry.cwd,
-            branch: null,
-            kind: "checkout",
-            parentWorkspaceId: null,
-          }),
-        );
+        const inserted = insertWorkspaceIfMissing({
+          id: crypto.randomUUID(),
+          userId,
+          projectId: project.id,
+          hostId: entry.hostId,
+          cwd: entry.cwd,
+          branch: null,
+          kind: "checkout",
+          parentWorkspaceId: null,
+        });
+        if (!inserted.created) {
+          const existingWorkspace = inserted.workspace;
+          if (
+            existingWorkspace.projectId !== null &&
+            existingWorkspace.projectId !== project.id
+          ) {
+            throw new WorkspacePathConflictError(existingWorkspace.id);
+          }
+          const updated =
+            existingWorkspace.projectId === project.id
+              ? existingWorkspace
+              : updateWorkspace(userId, existingWorkspace.id, {
+                  projectId: project.id,
+                  branch: existingWorkspace.branch,
+                  kind: existingWorkspace.kind,
+                  parentWorkspaceId: existingWorkspace.parentWorkspaceId,
+                });
+          if (!updated) throw new Error("workspace disappeared during project import");
+          workspaces.push(updated);
+          reusedWorkspaceIds.push(updated.id);
+          continue;
+        }
+        workspaces.push(inserted.workspace);
       }
       return {
         project: { id: project.id, name: project.name },
@@ -365,7 +410,10 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       };
     });
   } catch (error) {
-    if (/UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))) {
+    if (
+      error instanceof WorkspacePathConflictError ||
+      /UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))
+    ) {
       conflict(res, "workspace path is already registered on this host");
       return;
     }
@@ -389,7 +437,7 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
   }
   res.status(201).json({
     project: outcome.project,
-    workspaces: outcome.workspaces.map(publicWorkspace),
+    workspaces: publicWorkspaces(userId, outcome.workspaces, listWorkspaces(userId)),
     reusedWorkspaceIds: outcome.reusedWorkspaceIds,
     conflicts: [],
   });
@@ -436,7 +484,8 @@ projectsRouter.delete("/projects/:id", requireUser, (req: Request, res: Response
 });
 
 projectsRouter.get("/workspaces", requireUser, (req: Request, res: Response) => {
-  res.json({ workspaces: listWorkspaces(userIdOf(req)).map(publicWorkspace) });
+  const userId = userIdOf(req);
+  res.json({ workspaces: publicWorkspaces(userId, listWorkspaces(userId)) });
 });
 
 /**
@@ -464,6 +513,10 @@ projectsRouter.get(
       return;
     }
     const mapping = getPathMappingForWorkspace(userId, workspace.id);
+    const verificationContext = buildWorkspaceVerificationContexts(
+      userId,
+      listWorkspaces(userId),
+    ).get(workspace.id);
     try {
       const preview = await buildWorkspaceReadOnlyPreview(
         {
@@ -477,6 +530,7 @@ projectsRouter.get(
                 error: mapping.error,
               }
             : null,
+          verificationContext,
         },
         host.config,
       );
@@ -539,19 +593,13 @@ projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) =>
     return;
   }
   if (!validateParent(res, userId, null, parentWorkspaceId, hostId, projectId, kind)) return;
-  if (
-    listWorkspaces(userId).some(
-      (workspace) =>
-        workspace.hostId === hostId &&
-        normalizedHostPath(workspace.cwd) === normalizedHostPath(cwd),
-    )
-  ) {
+  if (findWorkspaceByCanonicalPath(userId, host, cwd)) {
     conflict(res, "workspace path is already registered on this host");
     return;
   }
 
   try {
-    const workspace = insertWorkspace({
+    const inserted = insertWorkspaceIfMissing({
       id: crypto.randomUUID(),
       userId,
       projectId,
@@ -561,9 +609,18 @@ projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) =>
       kind,
       parentWorkspaceId,
     });
-    res.status(201).json({ workspace: publicWorkspace(workspace) });
+    if (!inserted.created) {
+      conflict(res, "workspace path is already registered on this host");
+      return;
+    }
+    res.status(201).json({
+      workspace: publicWorkspaceWithContext(userId, inserted.workspace),
+    });
   } catch (error) {
-    if (/UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))) {
+    if (
+      error instanceof WorkspacePathConflictError ||
+      /UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))
+    ) {
       conflict(res, "workspace path is already registered on this host");
       return;
     }
@@ -636,18 +693,7 @@ projectsRouter.patch("/workspaces/:id", requireUser, (req: Request, res: Respons
     res.status(404).json({ error: "workspace not found", code: "not_found" });
     return;
   }
-  res.json({ workspace: publicWorkspace(updated) });
-});
-
-projectsRouter.delete("/workspaces/:id", requireUser, (req: Request, res: Response) => {
-  const userId = userIdOf(req);
-  const id = String(req.params.id);
-  if (!deleteWorkspace(userId, id)) {
-    res.status(404).json({ error: "workspace not found", code: "not_found" });
-    return;
-  }
-  deleteMediaRefsForWorkspace(userId, id);
-  res.json({ ok: true });
+  res.json({ workspace: publicWorkspaceWithContext(userId, updated) });
 });
 
 /**
@@ -692,7 +738,7 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
       return;
     }
     res.json({
-      workspace: publicWorkspace(commit.workspace),
+      workspace: publicWorkspaceWithContext(userId, commit.workspace),
       verification: publicPathMapping(commit.mapping),
     });
   } catch (error) {
@@ -716,32 +762,21 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
       code === "path_outside_scope";
     const preserveVerifiedMapping =
       mappingBefore?.state === "verified" && !deterministicPathRejection;
-    if (
-      !preserveVerifiedMapping &&
-      verificationWriteStillCurrent(
+    if (!preserveVerifiedMapping) {
+      recordFailedPathVerification(
         userId,
-        host.id,
-        hostUpdatedAt,
-        workspace.id,
-        workspace.cwd,
+        host,
+        workspace,
         mappingBefore,
-      )
-    ) {
-      savePathMapping({
-        userId,
-        hostId: host.id,
-        workspaceId: workspace.id,
-        localRoot: null,
-        hostRoot: null,
-        state: "failed",
-        platform: semantic.platform,
-        caseSensitivity: semantic.caseSensitivity,
-        homePath: semantic.homePath,
-        verifiedAt: null,
-        errorCode: code,
-        error: message,
-      });
-      deleteMediaRefsForWorkspace(userId, workspace.id);
+        hostUpdatedAt,
+        {
+          platform: semantic.platform,
+          caseSensitivity: semantic.caseSensitivity,
+          homePath: semantic.homePath,
+          errorCode: code,
+          error: message,
+        },
+      );
     }
     const status =
       code === "invalid_path" || code === "path_mapping_missing" || code === "path_outside_scope"

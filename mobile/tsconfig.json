@@ -14,6 +14,7 @@
     "app/**/*.tsx",
     "src/**/*.ts",
     "src/**/*.tsx",
+    "modules/**/*.ts",
     "tests/**/*.ts",
     "expo-env.d.ts",
     ".expo/types/**/*.ts"

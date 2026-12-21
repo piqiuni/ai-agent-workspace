@@ -22,6 +22,7 @@ import {
   writeSessionIndexCache,
 } from '../../lib/sessionIndexCache';
 import { recordSessionNavigation } from '../../lib/sessionNavigationPerf';
+import { refreshWorkspaceState } from '../../lib/workspaceState';
 
 export interface SessionIndexFilters {
   hostFilter: string;
@@ -97,25 +98,31 @@ export function useSessionIndex({
     return () => window.clearTimeout(timer);
   }, [sessionsByHost, knownSessionsByHost]);
 
-  // Logical Projects and Workspaces share one request so a failure clears both
-  // sources, matching the four-minute cache refresh path in Settings.
+  // Project metadata and the shared Workspace snapshot refresh independently.
+  // A Workspace failure must not erase a newer verified snapshot.
   useEffect(() => {
     let active = true;
-    void Promise.all([api.logicalProjects(), api.workspaces()])
-      .then(([projects, workspaceList]) => {
+    void api.logicalProjects()
+      .then((projects) => {
         if (!active) return;
         setLogicalProjects(projects.projects);
-        onWorkspacesLoaded?.(workspaceList.workspaces);
       })
       .catch(() => {
-        if (!active) return;
-        setLogicalProjects([]);
-        onWorkspacesLoaded?.([]);
+        if (active) setLogicalProjects([]);
+      });
+    void refreshWorkspaceState()
+      .then((workspaceResult) => {
+        if (active && workspaceResult.published) {
+          onWorkspacesLoaded?.(workspaceResult.workspaces);
+        }
+      })
+      .catch(() => {
+        /* preserve the last accepted Workspace snapshot */
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onWorkspacesLoaded, userId]);
 
   // The fast list paints the rail immediately. Statuses for the visible head of
   // each host are enriched right after, so a spinner or red dot appears as soon

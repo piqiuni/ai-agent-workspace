@@ -25,10 +25,76 @@
 - 真实手机/PWA 远程会话：真机网络、屏幕尺寸、后台/唤醒与移动端交互验收。
 - HTTPS 隧道/TLS 实际部署：域名、证书、反向代理 `X-Forwarded-Proto` 与 Secure Cookie/CSP 边界。
 - 真实 Tier-2 `zgca_pro6000`：专用非 root 账号、独立 `CODEX_HOME`、workspace/branch、SSH key 与临时 app-server；不得使用默认用户会话、真实项目或真实凭据。SSH WebSocket/HMR 与 UI capability gate 只在该验收后开放。
-- 注册式 MSI/NSIS 安装、升级、卸载，以及全新 Windows 用户/VM 首启。
+- 注册式 MSI/NSIS 安装、升级、卸载（含 Issue #429 的简体中文/English 双语界面与进度详情），以及全新 Windows 用户/VM 首启。
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-21 Issue #431 Host 状态卡片与内容/额度嗅探性能（Closes #431）：
+  - `HostResourceCard` / `NodesRemoteView` 拆分连接探测、资源遥测与逐 Provider CLI 状态，
+    固定指标栅格与卡片头部层级；每个任务独立显示检测内容、已耗时、上次成功时间与重试/跳过入口。
+  - 将 Codex rollout 内容/额度扫描拆为异步有界遍历与缓存快照，支持取消、超时和
+    stale-while-revalidate；遥测与 CLI 探测增加 SWR/总超时/AbortSignal，usage sync 按 Host 并行，
+    慢 Host 不再串行阻塞其他 Host 或页面首屏。
+  - 验证：`npm run typecheck`、`npm run check:lines`、`npm run check:i18n`、`npm run build`
+    通过；rebase 后完整回归 378 个测试文件、1958 项中 1957 项通过，唯一失败为已知
+    `pm-automation-http` 的 `ECONNRESET` 环境抖动，单独复跑通过（此前本分支完整回归
+    1955/1955 全绿）；新增大型 fake rollout 目录、缓存/超时与慢 Host/CLI 浏览器回归覆盖。
+
+- 2026-12-21 Issue #429 Windows NSIS 双语界面一致性（Refs #429）：
+  - 显式发布 English + SimpChinese，关闭语言选择器并跟随 Windows 默认 UI 语言，
+    未匹配时回退首项完整语言 English；模板仅在启用选择器时执行语言选择、保存和
+    卸载读取宏，避免系统语言模式下卸载器仍弹选择器或读取旧语言值。
+  - hooks 的 10 条 `DetailPrint` 全部完成中英本地化；`taskkill` 改用
+    `nsExec::Exec`，避免系统本地化命令输出混入 Details。
+  - 验证：`npm test` 377 个文件、1950 项全部通过；typecheck、行数、i18n、build、
+    `cargo test --lib`（112 passed / 1 ignored）与本地 NSIS 构建均通过；产物
+    `Sovrel_0.1.73_x64-setup.exe` 36,794,360 B，SHA-256
+    `9a90babbdd71c4e5dd8c5da19d693640b3a39928422b144f81f18bf0490ea70d`
+    （未签名）。真实中英文 GUI 安装/覆盖升级/卸载截图与日志仍待外部验收。
+
+- 2026-12-21 Issue #432 生图工作台 UX 与功能完整性（Refs #432）：
+  - 开工检索确认报告中的示例分类文案不存在于当前仓库、全部 Git refs/历史、邻近 worktree
+    及已安装 `v0.1.73` Gateway 静态资源；按通用能力实现建筑、室内、产品、风景、人物五个
+    内置提示词模板，不把用户示例硬编码成产品分类。
+  - 模板整卡改为原生 `<button>`，鼠标、`Enter`、`Space` 共用路径；套用后同步填充参数、
+    显示模板详情并筛选服务端分类结果。分类与搜索共同走 `/api/image-studio/items` 查询，
+    卡片计数、批次块和结果网格保持同步。
+  - 新增画廊单选、全选和多图批次选择；`POST /api/image-studio/items/archive` 按请求顺序
+    返回真实 ZIP（`01-` 前缀、24 张/200 MiB 上限），空选择、重复 ID、缺失/不可读文件、
+    跨用户和超限均显式失败。客户端流式读取响应并展示准备、进度、成功、局部失败、超时与
+    重试状态。
+  - 生成项持久化真实 `category` 与解码后的图片 `width`/`height`（PNG/JPEG/GIF/WebP）；
+    旧记录按文件头补齐尺寸，无法解码时返回 `null`，UI 不伪造分辨率。
+  - 重做双栏桌面层级与窄屏单列滚动布局，拆分为 `76/77/78-image-studio*.css` 三个
+    ≤800 行样式模块；补齐加载/空筛选/错误/生成中/失败重试、空结果入口、设置加载重试和
+    设置抽屉 `Escape` 关闭；保留搜索、复用参数、复制、单图下载、删除、设置与大图预览。
+  - 验证：服务端 Image Studio `8/8`、Web 单测 `5/5`、Playwright 工作流 `1/1`（含
+    1920×1080、1280×720、390×844 截图与无横向溢出断言）；`typecheck`、`check:lines`、
+    `check:i18n`、`build` 通过。全量 `npm test` 1952/1953，唯一失败为无关
+    `project-context-browser` 的 Vite HMR 端口 `24678` 占用，隔离重跑 `1/1` 通过。
+    手动用 `tar` 验证 ZIP 可解压且内容/顺序正确。
+  - 合并后独立复查又修复五项：ZIP 改为固定文件句柄与 64 KiB 分块流式输出、原生
+    `zlib.crc32` 增量校验；生成完成后改用最新搜索/分类重新加载；筛选失败清空旧结果并
+    阻止误操作；响应新增独立 `searchTotal`；归档测试改用四张可区分 PNG 并经 Python
+    `zipfile` 校验 CRC、中央目录、顺序与内容。定向 15/15、typecheck、行数与 i18n 通过；
+    8 MiB 流式基准约 95 ms，验证期间事件循环保持响应。
+  - 第二轮复查补上浏览器内存边界：选定图片总字节上限 64 MiB（服务端 API 仍为
+    200 MiB）、筛选变化在 150 ms 防抖前立即撤销旧请求并清空旧操作、生成完成刷新后仅
+    自动恢复仍可见的新图片选择；Node 引擎下限同步为 `>=22.2`。定向 16/16、浏览器
+    回归、typecheck、行数与 i18n 通过。
+
+- 2026-12-21 Issue #430 多 Host 工作区身份与路径验证闭环（Refs #430）：
+  - Workspace 按 Host + 规范根路径去重；导入、扫描、旧数据启动迁移统一复用记录，手动重复添加稳定返回 409。
+  - 侧栏逐工作区显示 Host 徽标；验证上下文新增 `missing_path`、`verified_on_other_host`、`host_offline`、`mapping_conflict` 与 `verifying` 等稳定状态，原始 Host 路径错误不再进入 UI。
+  - 目录预览、侧栏、设置、新建会话、草稿编辑与委派选择器共享服务端验证/刷新事件；忽略提示只隐藏徽标，不改变只读权限。新增前后端 #430 回归覆盖。
+
+- 2026-12-21 Issue #440 Workspace 状态竞态与只读保护（Refs #440）：
+  - 每次刷新/验证在发起时绑定当前认证用户、auth epoch 与单调 generation；登录、登出或换用户立即清空旧快照，迟到响应既不能跨用户广播，也不能回退同一用户的新快照。
+  - 设置、Console、New Session、Delegation Preset、Fork 与 Delegation Review 等生产入口全部迁到共享 loader 或 auth-scoped snapshot；真实 Edge 浏览器挂载实际 New Session、Draft、Delegation、Preset Editor、Fork 与 Review hook，覆盖同路径跨 Host、验证成功重开、失败本地化只读、隐藏提示持久化及 user-A 延迟响应跨登出/user-B 登录隔离。
+  - 移除存在持久引用的 Workspace 时先读取 delete-impact 与 fingerprint，显示引用数量/来源和同 Host 已验证别名；必须显式选择并确认后才发送 `{confirm, expectedFingerprint, reparentToWorkspaceId}`。过期或目标冲突的 409 只刷新影响并清空确认，不自动重放；无合格别名时禁止删除。删除成功后走认证/generation 作用域的刷新。
+  - Project Import 分别保存被动读取 generation、订阅到的完整 `{generation, workspaces}` 快照与 workspace-only partial 事件；扫描结束时以完整快照为基线叠加更高 generation 的局部更新，初始尚无订阅完整快照时也会回到底层完整列表，不会把单条验证事件误当作全集。预览展示已注册 Workspace 的验证状态，并覆盖被动读取先返回、局部事件后到、Host 扫描仍挂起的竞态。
+  - 验证：Workspace/workspace-tree 定向测试 29/29、8 个真实浏览器场景、Web typecheck、`check:lines`、`check:i18n` 与 `git diff --check` 通过。未使用真实用户 Workspace、凭据或 SSH Host。
 
 - 2026-12-17 `v0.1.72` 多域 UI 与稳定性修复（Refs #323、#349、#361、#208、#329、#358）：
   - 并行复查 10 个界面域：框架导航、会话树/顶栏、聊天 transcript、Composer/模型选择、

@@ -171,9 +171,18 @@ State rules:
   Workspaces show a bounded, metadata-only directory preview inside the
   expanded rail node; the preview is not path verification and never enables
   sessions, terminals, media reads or writes.
+- Every managed Workspace row carries an explicit Host badge so same-named
+  roots on different Hosts remain distinguishable. The rail, preview,
+  Settings, new-session dialog, draft composer and delegation selectors share
+  one server-backed verification state: Verify path refreshes
+  `GET /api/workspaces`, while Refresh re-reads both the Workspace list and the
+  Host directory preview. Missing paths, cross-Host verification, offline
+  Hosts, mapping conflicts, in-progress checks and success use distinct
+  localized states; raw server scope strings are never rendered.
 - The unverified path warning can be hidden per Host + Workspace identity in
   Settings, and restored from the same card. Ignoring the warning does not
-  change `PathMapping.state`; every write entry point remains disabled.
+  change `PathMapping.state`, grant path authority, or remove the restricted
+  notice and Verify action; every write entry point remains disabled.
 - Empty states are one start panel in the main pane, not a session list. It
   carries a scope line (`Projects` · the scoped Host, or `No active host`), one
   heading, one explanatory line and exactly one accent CTA: `Set up this
@@ -464,3 +473,32 @@ running/completed turns, failures and delegation results. Filtering changes only
 the current projection; decisions remain in the originating session. Empty and
 unreachable states distinguish "unknown" from "nothing pending", and refresh
 failure explains that no request or session was modified.
+
+## Image Studio workflow and templates (#432)
+
+Image Studio uses a two-pane desktop workflow: a stable parameter composer on
+the left and the template/filter/gallery workspace on the right. At narrow
+widths the panes stack into one scroll region while keeping generation,
+template selection, category filtering, selection and download reachable.
+
+Built-in templates are general prompt presets (architecture, interior, product,
+landscape and portrait), not sample result records. Each card is a native
+`<button>` covering the full card, so mouse, `Enter` and `Space` use the same
+path; applying one fills the composer, shows its details and filters the gallery
+by its category. Cards show counts and latest resolution only when that data
+comes from stored results.
+
+Gallery search and category filters query the server together, so totals,
+result cards and category counts stay synchronized. Checkbox selection covers
+single items, all visible items and multi-image batch chips. `Download ZIP`
+streams the selected IDs in display order, shows preparing/downloading progress,
+announces success with the actual filename, and offers retry after partial-file,
+timeout, empty or oversized failures. Browser downloads enforce a 64 MiB
+selected-payload limit to bound the retained response Blob; the server API keeps
+its 200 MiB compatibility limit for non-browser clients. Filter changes clear
+stale cards and operations before the debounce, fence older requests, and a
+completed batch restores selection only for newly generated items still visible
+under the latest filters. Loading, empty-filter, load failure,
+generation failure and generating states all expose a recovery action; existing
+history reuse, copy, single download, delete, settings drawer and lightbox paths
+remain available.
