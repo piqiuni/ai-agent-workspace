@@ -1,6 +1,6 @@
 # Issue #444 Host status remediation evidence
 
-Tested code/test commit: `d9cf53c1faae32dcaac9562185b07b34badc50be`
+Tested code/test commit: `189d99e45dc6b12ad7c1a3c8f248011f2e9b3691`
 
 Environment:
 
@@ -14,6 +14,7 @@ Environment:
 
 ```powershell
 node --import tsx --test web/test/issue-431-host-status.test.ts
+node --import tsx --test web/test/issue-444-disabled-host.test.ts
 npx tsc -p web/tsconfig.json --noEmit
 node scripts/check-source-lines.mjs
 npm run check:i18n
@@ -22,7 +23,7 @@ git show --check HEAD
 
 Results on the tested commit:
 
-- Browser/unit test file: 3 passed, 0 failed, 0 skipped.
+- Browser/unit test files: 6 passed, 0 failed, 0 skipped.
 - Web TypeScript check: passed.
 - Source-line gate: passed, 1252 files scanned, 800-line limit.
 - Strict i18n gate: passed, 0 unmigrated user-facing strings.
@@ -42,6 +43,12 @@ Results on the tested commit:
   derive an error phase, including for cached matrix rows. Per-Provider
   retry/skip controls remain available, while an unrelated Provider and Host
   retain their own states.
+- A failed cached Provider row followed by another failed refresh never seeds
+  “last success” from `cachedAt`; only a confirmed successful row or a prior
+  job success can supply that timestamp.
+- Disabled Host results enter a dedicated non-actionable `disabled` phase.
+  Retry/skip controls are absent, and telemetry, Host probe, Provider probe,
+  and refresh handlers reject disabled Hosts before starting work.
 - A held remote telemetry request does not block first paint, the local Host,
   host actions, or per-Provider controls.
 - Long CPU model text stays clipped inside its metric tile at 390 px and does
@@ -49,6 +56,8 @@ Results on the tested commit:
 - The browser audit covers 1440, 640, and 390 px in light and dark themes and
   asserts no page/card overflow, button containment, aligned header controls,
   and equal card heights for the two Hosts.
+- The fixture registers the dialog catalog and asserts that visible text has no
+  bracketed raw `dialog.*` translation keys.
 
 ## Screenshots
 
@@ -58,7 +67,7 @@ Results on the tested commit:
 - [slow-loading-1440.png](slow-loading-1440.png): one Host is loading while the
   other Host and page actions remain usable.
 - [skipped-390.png](skipped-390.png): skipped probe/telemetry/Provider states
-  retain retry actions at 390 px.
+  retain retry actions at 390 px after scrolling to the remote Host card.
 - [timeout-390.png](timeout-390.png): a 504 telemetry timeout remains retryable
   instead of being hidden by the earlier skipped state.
 - [failures-offline-640.png](failures-offline-640.png): offline telemetry,
