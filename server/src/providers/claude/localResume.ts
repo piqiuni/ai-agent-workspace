@@ -3,6 +3,11 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import type { ClaudeSessionSummary } from "../../claude/shared.js";
 import { recordTurnFailure, type HostRow } from "../../db.js";
+import {
+  ImageAttachmentError,
+  prepareImagePayloads,
+  type PreparedImagePayload,
+} from "../../sessions/imagePayload.js";
 import type { TranscriptTurn } from "../../sessions/types.js";
 import { recordSpeedEvent } from "../../usage/speedTracker.js";
 import { notifySessionUsageChanged } from "../../usage/sync.js";
@@ -19,6 +24,7 @@ import {
   emitClaudeStream,
   isWithinLocalClaudeHubGrace,
   LocalClaudeResumeError,
+  type LocalClaudeResumeErrorCode,
   normalizeClaudeSessionId,
   pendingLocalClaudeSessions,
   recentClaudeHubEndedAt,
@@ -41,6 +47,28 @@ export {
 const MAX_PROMPT_CHARS = 200_000;
 const MAX_STDERR_CHARS = 4_000;
 const SPAWN_GRACE_MS = 180;
+
+export function buildClaudeStreamInput(
+  text: string,
+  images: readonly PreparedImagePayload[],
+): string {
+  const content: unknown[] = [];
+  if (text.trim()) content.push({ type: "text", text });
+  for (const image of images) {
+    content.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: image.mimeType,
+        data: image.base64,
+      },
+    });
+  }
+  return `${JSON.stringify({
+    type: "user",
+    message: { role: "user", content },
+  })}\n`;
+}
 
 export async function createLocalClaudeSession(options: {
   userId: string;
@@ -118,7 +146,10 @@ export async function sendLocalClaudeResumeMessage(
     );
   }
   const trimmed = options.text.trim();
-  if (!trimmed) throw new LocalClaudeResumeError("message is empty", 400, "validation_failed");
+  const requestedImages = options.images ?? [];
+  if (!trimmed && requestedImages.length === 0) {
+    throw new LocalClaudeResumeError("message is empty", 400, "validation_failed");
+  }
   if (trimmed.length > MAX_PROMPT_CHARS) {
     throw new LocalClaudeResumeError("message is too long", 400, "validation_failed");
   }
@@ -171,6 +202,23 @@ export async function sendLocalClaudeResumeMessage(
   if (!isCreate && !occupancy.exists) {
     throw new LocalClaudeResumeError("Claude Code session not found", 404, "not_found");
   }
+
+  let preparedImages: PreparedImagePayload[] = [];
+  if (requestedImages.length > 0) {
+    try {
+      preparedImages = await prepareImagePayloads(options.host, requestedImages, "claude");
+    } catch (error) {
+      if (error instanceof ImageAttachmentError) {
+        throw new LocalClaudeResumeError(
+          error.message,
+          error.status,
+          error.code as LocalClaudeResumeErrorCode,
+        );
+      }
+      throw error;
+    }
+  }
+
   if (options.forkSession) {
     pendingLocalClaudeSessions.set(nativeId, {
       nativeId,
@@ -200,6 +248,7 @@ export async function sendLocalClaudeResumeMessage(
     model: options.model ?? pending?.model ?? null,
     effort: options.effort ?? pending?.effort ?? null,
     permissionMode: options.permissionMode ?? pending?.permissionMode ?? null,
+    streamJsonInput: preparedImages.length > 0,
     binaryOverride: options.binaryOverride,
   });
 
@@ -238,7 +287,15 @@ export async function sendLocalClaudeResumeMessage(
     completedAt: null,
     durationMs: null,
     error: null,
-    items: [{ id: `${turnId}:user`, type: "userMessage", text: trimmed, media: [], raw: null }],
+    items: [
+      {
+        id: `${turnId}:user`,
+        type: "userMessage",
+        text: trimmed || null,
+        media: preparedImages.map((image) => image.media),
+        raw: null,
+      },
+    ],
   };
 
   let stdoutCarry = "";
@@ -445,7 +502,11 @@ export async function sendLocalClaudeResumeMessage(
   });
 
   try {
-    child.stdin.write(`${trimmed}\n`);
+    child.stdin.write(
+      preparedImages.length > 0
+        ? buildClaudeStreamInput(trimmed, preparedImages)
+        : `${trimmed}\n`,
+    );
     child.stdin.end();
   } catch {
     /* child error listener handles broken stdin */

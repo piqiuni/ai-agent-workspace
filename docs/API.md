@@ -102,6 +102,9 @@ its Codex handshake cannot establish an AGY version or reachability. Claude
 metadata discovery does not establish a running Claude CLI.
 `discover` covers indexed session metadata; `read` means full session
 transcript access. Claude Code currently supports `discover` but not `read`.
+`imageInput` reports whether the structured Composer can send image
+attachments for the selected Provider; callers pass `sessionId` to scope it to
+an active ACP mode (`GET /api/providers?hostId=...&sessionId=...`).
 Both list forms include `hostId` on every descriptor so clients can bind it
 to the selected host. A host outside the current user's scope returns 404.
 
@@ -1546,6 +1549,18 @@ Host path only after ownership and scope checks. `localImage.path` is still
 accepted for clients that hold an explicit Host path, but it now requires
 `workspaceId` on the attachment (`400 path_mapping_missing` otherwise).
 
+### Image attachment capability matrix (`#428`)
+
+| Path | Image transport | Unsupported behavior |
+| --- | --- | --- |
+| Codex local/remote | Existing app-server `localImage` / `image` items | Unchanged |
+| Claude Code local turn-resume | Anthropic `stream-json` user content blocks (`image.source.type=base64`), 20 images, PNG/JPEG/GIF/WebP, 5 MiB each | `415 unsupported_media_type` / `413 media_too_large` before spawn |
+| AGY ACP (local/SSH) | ACP `session/prompt` image blocks only when `agentCapabilities.promptCapabilities.image === true` | `409 image_input_unsupported` before creating a turn; capability reports `unsupported`/`unknown` |
+| AGY native `stream-json` resume and agent-host transport | Not supported by the installed AGY CLI (text content blocks only) | `409 image_input_unsupported` before spawn/message; `imageInput` disables the Composer attachment entry with a localized reason |
+
+Verified attachments are projected into Claude and AGY transcript user items
+as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
+
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and
 never falls back to the Gateway filesystem; only `local` (the Gateway itself)
@@ -1569,7 +1584,7 @@ form. Every route is authenticated and scoped to the host owner.
 | GET | `/api/hosts/:id/agy/conversations/:cid` | - | `{ session, turns }` |
 | GET | `/api/hosts/:id/agy/conversations/:cid/swarm` | `sinceSeq` (`>=0`, default `0`), `limit` (`1..100`, default `50`), `includePlan` (`0\|1`, default `1`), `refresh` (`0\|1`, default `0`) | `{ swarm: AgySwarmSnapshot \| null, warning: string \| null }` |
 | GET | `/api/hosts/:id/agy/conversations/:cid/stream` | SSE | `meta / snapshot / item / turn / status / warning / swarm_update` |
-| POST | `/api/hosts/:id/agy/conversations/:cid/messages` | `{ text }` | `{ ok, mode: "start" }` |
+| POST | `/api/hosts/:id/agy/conversations/:cid/messages` | `{ text, attachments? }` | `{ ok, mode: "start" }` |
 | POST | `/api/hosts/:id/agy/conversations/:cid/interrupt` | - | `{ ok }` |
 
 ### AGY Swarm read-only visibility (`#35`)

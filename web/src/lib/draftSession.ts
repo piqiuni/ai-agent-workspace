@@ -133,6 +133,7 @@ export async function submitDraftSession(options: {
       model: draft.model || undefined,
       effort: draft.effort || undefined,
       mode: draft.agyMode || undefined,
+      ...(images && images.length > 0 ? { images } : {}),
     });
   } else {
     await api.sendMessage(host.id, created.sessionId, {

@@ -32,6 +32,12 @@ import {
   subscribeAcpState,
 } from "../providers/acp.js";
 import {
+  ImageAttachmentError,
+  prepareImagePayloads,
+  type PreparedImagePayload,
+} from "../sessions/imagePayload.js";
+import { resolveSessionAttachments } from "../sessions/inputAttachments.js";
+import {
   discoverLocalAgySessions,
   LocalAgySessionError,
   readLocalAgySessionTranscript,
@@ -589,21 +595,59 @@ agyRouter.post(
       });
       return;
     }
-    const text = String((req.body ?? {}).text ?? "");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const resolvedAttachments = await resolveSessionAttachments(body, context.userId, context.host, {
+      allowRemoteImageUrl: false,
+    });
+    if (resolvedAttachments.error) {
+      res.status(resolvedAttachments.error.status).json({
+        error: resolvedAttachments.error.error,
+        code: resolvedAttachments.error.code,
+      });
+      return;
+    }
+    const text = String(body.text ?? "");
     try {
       const cid = String(req.params.cid);
       const acp = acpSessionFor(context.userId, context.host.id, cid);
-      if (context.host.config.kind === "local") {
-        const bodyCwd = typeof (req.body as Record<string, unknown> | undefined)?.cwd === "string" ? String((req.body as Record<string, unknown>).cwd) : null;
-        captureTurnCheckpointSafe({ cwd: bodyCwd || acp?.cwd || null, sessionId: `agy:${cid}`, label: checkpointLabelFromText(text) });
-      }
       if (acp) {
-        res.json(await startAcpPrompt(context.userId, context.host.id, cid, text));
+        let preparedImages: PreparedImagePayload[] = [];
+        if (resolvedAttachments.images.length > 0) {
+          preparedImages = await prepareImagePayloads(context.host, resolvedAttachments.images, "agy");
+        }
+        if (context.host.config.kind === "local") {
+          captureTurnCheckpointSafe({
+            cwd: acp.cwd,
+            sessionId: `agy:${cid}`,
+            label: checkpointLabelFromText(text),
+          });
+        }
+        res.json(
+          await startAcpPrompt(context.userId, context.host.id, cid, text, {
+            images: preparedImages.map((image) => ({
+              mimeType: image.mimeType,
+              data: image.base64,
+              media: image.media,
+            })),
+          }),
+        );
         return;
       }
       if (!hostSupportsAgy(context.host)) {
         if (context.host.config.kind === "local") {
-          const body = (req.body ?? {}) as Record<string, unknown>;
+          if (resolvedAttachments.images.length > 0) {
+            res.status(409).json({
+              error: "Native AGY resume does not accept image attachments; use an ACP session",
+              code: "image_input_unsupported",
+            });
+            return;
+          }
+          const bodyCwd = typeof body.cwd === "string" ? body.cwd : null;
+          captureTurnCheckpointSafe({
+            cwd: bodyCwd,
+            sessionId: `agy:${cid}`,
+            label: checkpointLabelFromText(text),
+          });
           const defaults = sessionRuntimeDefaults(
             context.userId,
             context.host.id,
@@ -614,6 +658,7 @@ agyRouter.post(
             host: context.host,
             conversationId: cid,
             text,
+            images: resolvedAttachments.images,
             model:
               typeof body.model === "string"
                 ? body.model
@@ -637,6 +682,13 @@ agyRouter.post(
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;
       }
+      if (resolvedAttachments.images.length > 0) {
+        res.status(409).json({
+          error: "AGY agent transport does not accept image attachments",
+          code: "image_input_unsupported",
+        });
+        return;
+      }
       const bareId = bareAgyId(cid);
       const result = await sendAgyMessage(
         context.userId,
@@ -647,6 +699,10 @@ agyRouter.post(
       recordSpeedEvent({ userId: context.userId, hostId: context.host.id, hostName: context.host.config.name, provider: "agy", sessionId: `agy:${bareId}`, active: true });
       res.json(result);
     } catch (error) {
+      if (error instanceof AcpProviderError || error instanceof ImageAttachmentError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
       if (error instanceof LocalAgyResumeError) {
         res.status(error.status).json({ error: error.message, code: error.code });
         return;

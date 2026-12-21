@@ -17,6 +17,7 @@ const CAPABILITY_NAMES: Partial<Record<ProviderCapability, string>> = {
   interrupt: 'Interrupt',
   slash: 'Composer /',
   mention: 'Composer @',
+  imageInput: 'Image input',
 };
 
 const COMPOSER_CAPABILITIES: ProviderCapability[] = [
@@ -307,6 +308,32 @@ export function composerInterruptAllowed(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
 ): boolean {
   return !descriptor || descriptor.capabilities.interrupt === 'supported';
+}
+
+export function composerImageInputAllowed(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+): boolean {
+  return capabilitySupport(descriptor, 'imageInput') === 'supported';
+}
+
+export function composerImageInputBlockReason(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+  t?: Translator['t'],
+): string | null {
+  if (composerImageInputAllowed(descriptor)) return null;
+  if (!descriptor) {
+    return t
+      ? t('composer.block.imagesNoMetadata')
+      : 'Provider capability metadata is unavailable, so image attachments are disabled.';
+  }
+  if (descriptor.capabilities.imageInput === 'unknown') {
+    return t
+      ? t('composer.block.imagesUnknown')
+      : 'Image input support is not verified for this session, so attachments are disabled.';
+  }
+  return t
+    ? t('composer.block.imagesProviderUnsupported')
+    : 'Image input is unavailable for this Provider or session mode.';
 }
 
 export interface BoundCapabilityDescriptor {
