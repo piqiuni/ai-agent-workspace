@@ -7,15 +7,16 @@ import type {
 import type { WorkEventEnvelope, WorkGatewayEvent, WorkGatewaySnapshot } from './types';
 
 const MAX_HOSTS = 1_000;
-const MAX_WORKSPACES = 2_000;
-const MAX_SESSIONS = 10_000;
-const MAX_ATTENTION = 10_000;
+export const MAX_WORKSPACES = 2_000;
+export const MAX_SESSIONS = 10_000;
+export const MAX_ATTENTION = 10_000;
 const MAX_ACTIONS = 32;
 const MAX_ID_LENGTH = 256;
-const MAX_TEXT_LENGTH = 512;
+// Matches mobile-contracts DEFAULT_MAX_JSON_STRING_LENGTH.
+export const MAX_TEXT_LENGTH = 16 * 1024;
 const MAX_COUNT = 1_000_000;
 
-const PROVIDERS = new Set(['codex', 'claude', 'agy', 'direct']);
+const PROVIDERS = new Set(['codex', 'claude-code', 'agy']);
 const SESSION_STATUSES = new Set([
   'running',
   'waiting',
@@ -70,7 +71,22 @@ function isText(value: unknown, allowEmpty = false): value is string {
   );
 }
 
-function parseSession(value: unknown): SessionSummary | null {
+interface SnapshotTracker {
+  readonly hostIds: Set<string>;
+  readonly workspaceIds: Set<string>;
+  readonly sessionIds: Set<string>;
+  workspaceCount: number;
+  sessionCount: number;
+}
+
+function normalizeProvider(value: unknown): SessionSummary['provider'] | null {
+  if (value === 'claude-code') return 'claude';
+  if (value === 'codex' || value === 'agy') return value;
+  return null;
+}
+
+function parseSession(value: unknown, tracker?: SnapshotTracker): SessionSummary | null {
+  if (tracker && tracker.sessionCount >= MAX_SESSIONS) return null;
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, [
@@ -104,10 +120,17 @@ function parseSession(value: unknown): SessionSummary | null {
   ) {
     return null;
   }
+  const provider = normalizeProvider(value.provider);
+  if (!provider) return null;
+  if (tracker) {
+    if (tracker.sessionIds.has(value.id)) return null;
+    tracker.sessionIds.add(value.id);
+    tracker.sessionCount += 1;
+  }
   return {
     id: value.id,
     title: value.title,
-    provider: value.provider as SessionSummary['provider'],
+    provider,
     providerLabel: value.providerLabel,
     modelLabel: value.modelLabel,
     status: value.status as SessionSummary['status'],
@@ -120,7 +143,7 @@ function parseSession(value: unknown): SessionSummary | null {
   };
 }
 
-function parseWorkspace(value: unknown): WorkspaceSummary | null {
+function parseWorkspace(value: unknown, tracker: SnapshotTracker): WorkspaceSummary | null {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, [
@@ -144,8 +167,16 @@ function parseWorkspace(value: unknown): WorkspaceSummary | null {
   ) {
     return null;
   }
-  const sessions = Array.from(value.sessions, parseSession);
-  if (sessions.some((session) => session === null)) return null;
+  if (tracker.workspaceIds.has(value.id)) return null;
+  if (tracker.workspaceCount >= MAX_WORKSPACES) return null;
+  tracker.workspaceIds.add(value.id);
+  tracker.workspaceCount += 1;
+  const sessions: SessionSummary[] = [];
+  for (let index = 0; index < value.sessions.length; index += 1) {
+    const session = parseSession(value.sessions[index], tracker);
+    if (!session || session.workspaceId !== value.id) return null;
+    sessions.push(session);
+  }
   return {
     id: value.id,
     name: value.name,
@@ -153,11 +184,11 @@ function parseWorkspace(value: unknown): WorkspaceSummary | null {
     ...(value.branchLabel === undefined ? {} : { branchLabel: value.branchLabel }),
     runningCount: value.runningCount,
     pendingCount: value.pendingCount,
-    sessions: sessions as SessionSummary[],
+    sessions,
   };
 }
 
-function parseHost(value: unknown): HostGroup | null {
+function parseHost(value: unknown, tracker: SnapshotTracker): HostGroup | null {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ['id', 'name', 'health', 'workspaces']) ||
@@ -170,17 +201,23 @@ function parseHost(value: unknown): HostGroup | null {
   ) {
     return null;
   }
-  const workspaces = Array.from(value.workspaces, parseWorkspace);
-  if (workspaces.some((workspace) => workspace === null)) return null;
+  if (tracker.hostIds.has(value.id)) return null;
+  tracker.hostIds.add(value.id);
+  const workspaces: WorkspaceSummary[] = [];
+  for (let index = 0; index < value.workspaces.length; index += 1) {
+    const workspace = parseWorkspace(value.workspaces[index], tracker);
+    if (!workspace) return null;
+    workspaces.push(workspace);
+  }
   return {
     id: value.id,
     name: value.name,
     health: value.health as HostGroup['health'],
-    workspaces: workspaces as WorkspaceSummary[],
+    workspaces,
   };
 }
 
-function parseAttention(value: unknown): AttentionItem | null {
+function parseAttention(value: unknown, seenIds?: Set<string>): AttentionItem | null {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, [
@@ -212,6 +249,10 @@ function parseAttention(value: unknown): AttentionItem | null {
   ) {
     return null;
   }
+  if (seenIds) {
+    if (seenIds.has(value.id)) return null;
+    seenIds.add(value.id);
+  }
   return {
     id: value.id,
     kind: value.kind as AttentionItem['kind'],
@@ -226,30 +267,15 @@ function parseAttention(value: unknown): AttentionItem | null {
   };
 }
 
-function parseHosts(value: unknown): HostGroup[] | null {
+function parseHosts(value: unknown, tracker: SnapshotTracker): HostGroup[] | null {
   if (!Array.isArray(value) || value.length > MAX_HOSTS) return null;
-  const hosts = Array.from(value, parseHost);
-  if (hosts.some((host) => host === null)) return null;
-  const parsed = hosts as HostGroup[];
-  const hostIds = new Set<string>();
-  const workspaceIds = new Set<string>();
-  const sessionIds = new Set<string>();
-  let sessionCount = 0;
-  for (const host of parsed) {
-    if (hostIds.has(host.id)) return null;
-    hostIds.add(host.id);
-    for (const workspace of host.workspaces) {
-      if (workspaceIds.has(workspace.id)) return null;
-      workspaceIds.add(workspace.id);
-      sessionCount += workspace.sessions.length;
-      if (sessionCount > MAX_SESSIONS) return null;
-      for (const session of workspace.sessions) {
-        if (sessionIds.has(session.id)) return null;
-        sessionIds.add(session.id);
-      }
-    }
+  const hosts: HostGroup[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const host = parseHost(value[index], tracker);
+    if (!host) return null;
+    hosts.push(host);
   }
-  return parsed;
+  return hosts;
 }
 
 export function parseWorkGatewaySnapshot(value: unknown): WorkGatewaySnapshot | null {
@@ -263,20 +289,27 @@ export function parseWorkGatewaySnapshot(value: unknown): WorkGatewaySnapshot | 
   ) {
     return null;
   }
-  const hosts = parseHosts(value.hosts);
-  const attention = Array.from(value.attention, parseAttention);
-  if (
-    !hosts ||
-    attention.some((item) => item === null) ||
-    new Set((attention as AttentionItem[]).map((item) => item.id)).size !== attention.length
-  ) {
-    return null;
+  const tracker: SnapshotTracker = {
+    hostIds: new Set(),
+    workspaceIds: new Set(),
+    sessionIds: new Set(),
+    workspaceCount: 0,
+    sessionCount: 0,
+  };
+  const hosts = parseHosts(value.hosts, tracker);
+  if (!hosts) return null;
+  const attention: AttentionItem[] = [];
+  const attentionIds = new Set<string>();
+  for (let index = 0; index < value.attention.length; index += 1) {
+    const item = parseAttention(value.attention[index], attentionIds);
+    if (!item) return null;
+    attention.push(item);
   }
   return {
     epoch: value.epoch,
     sequence: value.sequence,
     hosts,
-    attention: attention as AttentionItem[],
+    attention,
   };
 }
 

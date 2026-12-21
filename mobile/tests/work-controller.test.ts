@@ -7,6 +7,11 @@ import type {
 } from '../src/domain/types';
 import { WorkController } from '../src/features/work/workController';
 import { snapshotToState } from '../src/features/work/workState';
+import {
+  MAX_ATTENTION,
+  MAX_SESSIONS,
+  MAX_TEXT_LENGTH,
+} from '../src/features/work/validation';
 import type {
   WorkCursor,
   WorkGatewayClient,
@@ -75,6 +80,7 @@ class FakeWorkClient implements WorkGatewayClient {
   readonly fetchCalls: Array<WorkCursor | null> = [];
   readonly subscribeCursors: WorkCursor[] = [];
   subscriptionCloseCalls = 0;
+  readonly subscriptionCloseErrors: Error[] = [];
   subscriptionError: Error | null = null;
   onEvent: ((event: WorkGatewayEvent) => void) | null = null;
   onDisconnect: (() => void) | null = null;
@@ -99,6 +105,8 @@ class FakeWorkClient implements WorkGatewayClient {
     return {
       close: () => {
         this.subscriptionCloseCalls += 1;
+        const error = this.subscriptionCloseErrors.shift();
+        if (error) throw error;
       },
     };
   }
@@ -349,7 +357,7 @@ test('WorkController rejects malformed event payloads atomically and resyncs ins
       type: 'attention.upsert',
       epoch: 'epoch-1',
       sequence: 2,
-      item: { ...attention, title: 'x'.repeat(513) },
+      item: { ...attention, title: 'x'.repeat(MAX_TEXT_LENGTH + 1) },
     },
     {
       type: 'attention.upsert',
@@ -375,6 +383,22 @@ test('WorkController rejects malformed event payloads atomically and resyncs ins
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, provider: 'unknown-provider' },
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: { ...validSession, provider: 'claude' },
+    },
+    {
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 2,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: { ...validSession, provider: 'direct' },
     },
     {
       type: 'session.upsert',
@@ -549,4 +573,158 @@ test('WorkController accepts exact session.remove and attention event schemas', 
   assert.equal(controller.getState().cursor?.sequence, 4);
   assert.deepEqual(controller.getState().attention, []);
   await controller.dispose();
+});
+
+test('WorkController updates at the session cap but rejects a new session through resync', async () => {
+  const atCap = Array.from(
+    { length: MAX_SESSIONS },
+    (_, index) => session(`session-${index}`, index === 0 ? 'running' : 'completed'),
+  );
+  const recovered = [
+    { ...atCap[0]!, title: 'Recovered at cap' },
+    ...atCap.slice(1),
+  ];
+  const client = new FakeWorkClient();
+  client.snapshots.push(snapshot(1, hosts(atCap)), snapshot(10, hosts(recovered)));
+  const controller = new WorkController(client);
+  await controller.start();
+
+  client.onEvent?.({
+    type: 'session.upsert',
+    epoch: 'epoch-1',
+    sequence: 2,
+    hostId: 'host-1',
+    workspaceId: 'workspace-1',
+    session: { ...atCap[0]!, title: 'Updated at cap' },
+  });
+  assert.equal(controller.getState().cursor?.sequence, 2);
+  assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions.length, MAX_SESSIONS);
+  assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.title, 'Updated at cap');
+
+  const beforeRejected = controller.getState();
+  client.onEvent?.({
+    type: 'session.upsert',
+    epoch: 'epoch-1',
+    sequence: 3,
+    hostId: 'host-1',
+    workspaceId: 'workspace-1',
+    session: session('session-over-cap'),
+  });
+  assert.equal(controller.getState().phase, 'resyncing');
+  assert.equal(controller.getState().errorCode, 'event_invalid');
+  assert.equal(controller.getState().cursor?.sequence, 2);
+  assert.equal(controller.getState().revision, beforeRejected.revision);
+  assert.strictEqual(controller.getState().hosts, beforeRejected.hosts);
+  assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions.length, MAX_SESSIONS);
+  assert.equal(
+    controller.getState().hosts[0]?.workspaces[0]?.sessions.some(
+      (item) => item.id === 'session-over-cap',
+    ),
+    false,
+  );
+
+  await settle();
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().cursor?.sequence, 10);
+  assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.title, 'Recovered at cap');
+  await controller.dispose();
+});
+
+test('WorkController updates at the attention cap but rejects a new item through resync', async () => {
+  const attentionAtCap: AttentionItem[] = Array.from({ length: MAX_ATTENTION }, (_, index) => ({
+    id: `attention-${index}`,
+    kind: 'completion',
+    title: `Done ${index}`,
+    summary: '',
+    workspaceLabel: 'Studio PC · Main',
+    hostLabel: 'Studio PC',
+    createdLabel: 'now',
+    severity: 'normal',
+    allowedActions: [],
+  }));
+  const recovered = [
+    { ...attentionAtCap[0]!, title: 'Recovered at cap' },
+    ...attentionAtCap.slice(1),
+  ];
+  const client = new FakeWorkClient();
+  client.snapshots.push(snapshot(1, [], attentionAtCap), snapshot(10, [], recovered));
+  const controller = new WorkController(client);
+  await controller.start();
+
+  client.onEvent?.({
+    type: 'attention.upsert',
+    epoch: 'epoch-1',
+    sequence: 2,
+    item: { ...attentionAtCap[0]!, title: 'Updated at cap' },
+  });
+  assert.equal(controller.getState().attention.length, MAX_ATTENTION);
+  assert.equal(controller.getState().attention[0]?.title, 'Updated at cap');
+
+  const beforeRejected = controller.getState();
+  client.onEvent?.({
+    type: 'attention.upsert',
+    epoch: 'epoch-1',
+    sequence: 3,
+    item: { ...attentionAtCap[0]!, id: 'attention-over-cap' },
+  });
+  assert.equal(controller.getState().phase, 'resyncing');
+  assert.equal(controller.getState().errorCode, 'event_invalid');
+  assert.equal(controller.getState().revision, beforeRejected.revision);
+  assert.strictEqual(controller.getState().attention, beforeRejected.attention);
+  assert.equal(controller.getState().attention.length, MAX_ATTENTION);
+  assert.equal(
+    controller.getState().attention.some((item) => item.id === 'attention-over-cap'),
+    false,
+  );
+
+  await settle();
+  assert.equal(controller.getState().phase, 'empty');
+  assert.equal(controller.getState().cursor?.sequence, 10);
+  assert.equal(controller.getState().attention[0]?.title, 'Recovered at cap');
+  await controller.dispose();
+});
+
+test('WorkController turns resync close failure into a recoverable offline state', async () => {
+  const client = new FakeWorkClient();
+  client.snapshots.push(
+    snapshot(1, hosts([session('session-1')])),
+    snapshot(20, hosts([session('session-1'), session('session-20')])),
+  );
+  const controller = new WorkController(client);
+  await controller.start();
+  client.subscriptionCloseErrors.push(new Error('close failed'));
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    client.onEvent?.({
+      type: 'session.upsert',
+      epoch: 'epoch-1',
+      sequence: 5,
+      hostId: 'host-1',
+      workspaceId: 'workspace-1',
+      session: session('session-gap'),
+    });
+    assert.equal(controller.getState().phase, 'resyncing');
+    await settle();
+    assert.equal(controller.getState().phase, 'offline');
+    assert.equal(controller.getState().cached, true);
+    assert.equal(controller.getState().errorCode, 'subscription_failed');
+    assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.id, 'session-1');
+    assert.deepEqual(unhandled, []);
+
+    await controller.refresh();
+    assert.equal(controller.getState().phase, 'ready');
+    assert.equal(controller.getState().cursor?.sequence, 20);
+    assert.deepEqual(
+      controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
+      ['session-1', 'session-20'],
+    );
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await controller.dispose();
+  }
 });

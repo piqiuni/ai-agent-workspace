@@ -61,7 +61,12 @@ export class WorkController {
 
   private async load(phase: 'loading' | 'resyncing'): Promise<void> {
     const generation = ++this.generation;
-    await this.closeSubscription();
+    const closed = await this.closeSubscription();
+    if (generation !== this.generation || this.isDisposed()) return;
+    if (!closed) {
+      this.setFailure('subscription_failed', this.state.hosts.length > 0);
+      return;
+    }
     this.setState({
       ...this.state,
       phase,
@@ -90,7 +95,11 @@ export class WorkController {
         onDisconnect: () => this.handleDisconnect(generation),
       });
       if (generation !== this.generation || this.isDisposed()) {
-        await subscription.close();
+        try {
+          await subscription.close();
+        } catch {
+          // The stale subscription is already detached; closing cannot affect current state.
+        }
         return;
       }
       this.subscription = subscription;
@@ -184,10 +193,16 @@ export class WorkController {
     });
   }
 
-  private async closeSubscription(): Promise<void> {
+  private async closeSubscription(): Promise<boolean> {
     const subscription = this.subscription;
     this.subscription = null;
-    if (subscription) await subscription.close();
+    if (!subscription) return true;
+    try {
+      await subscription.close();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private setState(next: WorkState): void {

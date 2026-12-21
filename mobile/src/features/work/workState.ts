@@ -1,6 +1,10 @@
 import type { HostGroup, WorkspaceSummary } from '../../domain/types';
 import type { WorkGatewayEvent, WorkState } from './types';
-import { parseWorkGatewaySnapshot } from './validation';
+import {
+  MAX_ATTENTION,
+  MAX_SESSIONS,
+  parseWorkGatewaySnapshot,
+} from './validation';
 
 function sameId(left: string, right: string): boolean {
   return left === right;
@@ -62,6 +66,9 @@ export function applyWorkEvent(
   }
   if (event.type === 'attention.upsert') {
     const exists = state.attention.some((item) => item.id === event.item.id);
+    if (!exists && state.attention.length >= MAX_ATTENTION) {
+      return { state, errorCode: 'event_invalid' };
+    }
     const attention = exists
       ? state.attention.map((item) => (item.id === event.item.id ? event.item : item))
       : [...state.attention, event.item];
@@ -105,6 +112,24 @@ export function applyWorkEvent(
           workspace.sessions.some((session) => session.id === event.session.id),
       ),
   );
+  if (!existsInTarget) {
+    const existsAnywhere = state.hosts.some((host) =>
+      host.workspaces.some((workspace) =>
+        workspace.sessions.some((session) => session.id === event.session.id),
+      ),
+    );
+    const sessionCount = state.hosts.reduce(
+      (total, host) =>
+        total + host.workspaces.reduce(
+          (hostTotal, workspace) => hostTotal + workspace.sessions.length,
+          0,
+        ),
+      0,
+    );
+    if (!existsAnywhere && sessionCount >= MAX_SESSIONS) {
+      return { state, errorCode: 'event_invalid' };
+    }
+  }
   if (existsInTarget) {
     const hosts = updateHosts(state.hosts, (current) =>
       current.map((host) => ({

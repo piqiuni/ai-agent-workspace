@@ -1,15 +1,30 @@
 import { demoData } from '../../fixtures/demoData';
-import type { ScenarioId } from '../../domain/types';
+import type { HostGroup, ScenarioId, SessionSummary } from '../../domain/types';
 import type {
   WorkGatewayClient,
   WorkGatewaySnapshot,
   WorkGatewaySubscription,
 } from './types';
 
+function protocolHosts(hosts: HostGroup[]): HostGroup[] {
+  return hosts.map((host) => ({
+    ...host,
+    workspaces: host.workspaces.map((workspace) => ({
+      ...workspace,
+      sessions: workspace.sessions
+        .filter((session) => session.provider !== 'direct')
+        .map((session) => ({
+          ...session,
+          provider: (session.provider === 'claude' ? 'claude-code' : session.provider) as SessionSummary['provider'],
+        })),
+    })),
+  }));
+}
+
 const SNAPSHOT: WorkGatewaySnapshot = {
   epoch: 'fixture-work-v1',
   sequence: 0,
-  hosts: demoData.hosts,
+  hosts: protocolHosts(demoData.hosts),
   attention: demoData.attention,
 };
 
