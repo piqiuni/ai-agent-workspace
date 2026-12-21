@@ -11,6 +11,7 @@ import {
 import {
   COMPOSER_IMAGE_LIMITS,
   composerImageFileError,
+  createComposerImageBatchGate,
 } from "../src/components/composer/composerAttachments";
 import { setLocale, tNow } from "../src/i18n/store";
 
@@ -106,6 +107,33 @@ test("Composer applies count, per-file, and aggregate image limits before upload
     ) ?? "",
     /imageTotalTooLarge.*24/,
   );
+});
+
+test("Composer rejects overlapping paste/upload batches until the first finishes", async () => {
+  for (const provider of ["claude-code", "agy"] as const) {
+    const gate = createComposerImageBatchGate();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let uploads = 0;
+    const upload = async (label: string) => {
+      if (!gate.tryStart()) return `${provider}:${label}:rejected`;
+      uploads += 1;
+      await pending;
+      gate.finish();
+      return `${provider}:${label}:uploaded`;
+    };
+
+    const first = upload("paste-1");
+    assert.equal(await upload("paste-2"), `${provider}:paste-2:rejected`);
+    assert.equal(uploads, 1);
+    assert.equal(gate.active, true);
+    release();
+    assert.equal(await first, `${provider}:paste-1:uploaded`);
+    assert.equal(gate.active, false);
+    assert.equal(await upload("paste-3"), `${provider}:paste-3:uploaded`);
+  }
 });
 
 test("Web attachment serialization keeps opaque tokens and safe data URLs", () => {

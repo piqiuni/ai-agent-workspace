@@ -27,7 +27,7 @@ import {
   isRestrictedSystemOrRootDir,
   LocalArtifactScopeError,
   localHostScopeSemantics,
-  verifyLocalArtifactPath,
+  verifyLocalArtifactPathScope,
 } from "./localArtifactScope.js";
 
 /**
@@ -584,15 +584,30 @@ export function pathWithinVerifiedScope(
  * belongs to this Host and its mapping stays verified. Upload tokens are
  * Hub-written files and keep their existing `upload` scope.
  */
-export function authorizeMediaRefPath(
+export interface AuthorizedMediaRefPath {
+  path: string;
+  readScope?: {
+    root: string;
+    semantics: HostPathSemantics;
+  };
+}
+
+export function authorizeMediaRefPathDetails(
   userId: string,
   host: HostRow,
   ref: MediaRefRow,
-): string {
-  if (ref.scope === "upload") return ref.path;
+): AuthorizedMediaRefPath {
+  if (ref.scope === "upload") return { path: ref.path };
   if (ref.scope === "local-artifact") {
     try {
-      return verifyLocalArtifactPath(userId, host, ref.path);
+      const verified = verifyLocalArtifactPathScope(userId, host, ref.path);
+      return {
+        path: verified.realPath,
+        readScope: {
+          root: verified.root,
+          semantics: verified.semantics,
+        },
+      };
     } catch (error) {
       if (error instanceof LocalArtifactScopeError) {
         throw new WorkspaceScopeError(error.code, error.message);
@@ -604,5 +619,16 @@ export function authorizeMediaRefPath(
     throw new WorkspaceScopeError("path_unverified", "media scope is missing a workspace id");
   }
   const scope = verifiedWorkspaceScope(userId, host, ref.workspaceId);
-  return pathWithinVerifiedScope(ref.path, scope);
+  return {
+    path: pathWithinVerifiedScope(ref.path, scope),
+    readScope: { root: scope.root, semantics: scope.semantics },
+  };
+}
+
+export function authorizeMediaRefPath(
+  userId: string,
+  host: HostRow,
+  ref: MediaRefRow,
+): string {
+  return authorizeMediaRefPathDetails(userId, host, ref).path;
 }

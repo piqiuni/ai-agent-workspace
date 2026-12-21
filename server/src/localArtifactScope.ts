@@ -387,12 +387,18 @@ export function resolveLocalFallbackArtifactPath(
 }
 
 /** Re-verify a stored `local-artifact` MediaRef on read. */
-export function verifyLocalArtifactPath(
+export interface VerifiedLocalArtifactPath {
+  realPath: string;
+  root: string;
+  semantics: HostPathSemantics;
+}
+
+export function verifyLocalArtifactPathScope(
   userId: string,
   host: HostRow,
   storedPath: string,
   envMap: NodeJS.ProcessEnv = process.env,
-): string {
+): VerifiedLocalArtifactPath {
   if (host.config.kind !== "local") {
     throw new LocalArtifactScopeError(
       "path_outside_scope",
@@ -411,14 +417,28 @@ export function verifyLocalArtifactPath(
     );
   }
   const trustedRoots = trustedLocalAgentRoots(envMap);
-  if (trustedRoots.some((root) => isHostPathWithinScope(root, realTarget, semantics))) {
-    return realTarget;
+  const trustedRoot = trustedRoots.find((root) =>
+    isHostPathWithinScope(root, realTarget, semantics),
+  );
+  if (trustedRoot) {
+    return { realPath: realTarget, root: trustedRoot, semantics };
   }
-  if (findOrVerifyWorkspaceContaining(userId, host, realTarget, semantics)) {
-    return realTarget;
+  const workspace = findOrVerifyWorkspaceContaining(userId, host, realTarget, semantics);
+  const workspaceRoot = workspace ? realExistingDirectory(workspace.cwd) : null;
+  if (workspaceRoot) {
+    return { realPath: realTarget, root: workspaceRoot, semantics };
   }
   throw new LocalArtifactScopeError(
     "path_outside_scope",
     "stored artifact path is outside trusted local artifact roots",
   );
+}
+
+export function verifyLocalArtifactPath(
+  userId: string,
+  host: HostRow,
+  storedPath: string,
+  envMap: NodeJS.ProcessEnv = process.env,
+): string {
+  return verifyLocalArtifactPathScope(userId, host, storedPath, envMap).realPath;
 }

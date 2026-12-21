@@ -1560,10 +1560,16 @@ accepted for clients that hold an explicit Host path, but it now requires
 
 Verified attachments are projected into Claude and AGY transcript user items
 as browser-safe `MediaRef`s (opaque upload token or bounded base64 data URL).
-Verified workspace reads pin an opened file identity and re-check containment
-before accepting bytes; a path swapped after resolution fails closed. SSH uses
-the same bounded payload contract and refuses platforms without pinned-descriptor
-verification.
+Verified workspace and trusted local-artifact reads pin an opened file identity
+and re-check containment before accepting bytes; a path swapped after resolution
+fails closed. SSH traverses from a pinned root directory descriptor with
+no-follow component opens and reads only the verified final descriptor. It uses
+a byte-bounded stdout budget sized for the 5/8 MiB payload limits and fails
+explicitly instead of treating truncated output as success. Hosts without the
+required POSIX descriptor-relative operations fail closed.
+The Composer rejects overlapping paste/upload batches until the active batch
+finishes, then includes those committed attachments in the next count and
+aggregate-size check.
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and

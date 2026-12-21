@@ -43,6 +43,7 @@ const { resolveSessionAttachments } = await import("../src/sessions/inputAttachm
 const {
   ImageAttachmentError,
   MAX_CLAUDE_IMAGE_BYTES,
+  hasReliableLocalFileIdentity,
   pinnedRemoteImageReadCommand,
   prepareImagePayloads,
 } = await import("../src/sessions/imagePayload.js");
@@ -66,6 +67,7 @@ const acp = await import("../src/providers/acp.js");
 const { providerCapabilityDescriptor } = await import("../src/providers.js");
 const { claudeResumeRouter } = await import("../src/routes/claudeResume.js");
 const { agyRouter } = await import("../src/routes/agy.js");
+const { runRemoteAsync } = await import("../src/rpc/host-remote-exec.js");
 
 const user = db.createUser({
   id: "user-428",
@@ -570,6 +572,59 @@ test("verified workspace image reads reject a directory-link swap after resoluti
   }
 });
 
+test("pinned local reads fail closed when dev or ino identity is unreliable", () => {
+  assert.equal(hasReliableLocalFileIdentity({ dev: 1n, ino: 2n }), true);
+  assert.equal(hasReliableLocalFileIdentity({ dev: 0n, ino: 2n }), false);
+  assert.equal(hasReliableLocalFileIdentity({ dev: 1n, ino: 0n }), false);
+  assert.equal(hasReliableLocalFileIdentity({ dev: 0n, ino: 0n }), false);
+});
+
+test("local-artifact image reads reject a directory-link swap after resolution", async () => {
+  const artifactRoot = path.join(dataDir, "uploads", "trusted-artifacts");
+  const artifactAssets = path.join(artifactRoot, "swap-assets");
+  const outsideDir = path.join(tempRoot, "artifact-swap-outside");
+  const insideFile = path.join(artifactAssets, "pixel.png");
+  fs.mkdirSync(artifactAssets, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.writeFileSync(insideFile, pngBytes);
+  fs.writeFileSync(path.join(outsideDir, "pixel.png"), pngBytes);
+  const ref = db.ensureMediaRef({
+    userId: user.id,
+    hostId: host.id,
+    scope: "local-artifact",
+    path: insideFile,
+    kind: "image",
+    mime: "image/png",
+    name: "pixel.png",
+    size: pngBytes.length,
+  });
+  const resolved = await resolveSessionAttachments(
+    { attachments: [{ type: "localImage", media: ref.token }] },
+    user.id,
+    host,
+  );
+  assert.equal(resolved.error, null);
+  assert.ok(resolved.images[0]?.readScope);
+
+  fs.rmSync(artifactAssets, { recursive: true, force: true });
+  fs.symlinkSync(
+    outsideDir,
+    artifactAssets,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  try {
+    await assert.rejects(
+      () => prepareImagePayloads(host, resolved.images, "claude"),
+      (error: unknown) =>
+        error instanceof ImageAttachmentError &&
+        error.status === 409 &&
+        error.code === "media_unreadable",
+    );
+  } finally {
+    fs.rmSync(artifactAssets, { recursive: true, force: true });
+  }
+});
+
 test("SSH image reads validate the opened pinned path against the captured scope", async () => {
   const sshHost = db.insertHost(user.id, "host-428-ssh", {
     name: "SSH 428",
@@ -590,9 +645,13 @@ test("SSH image reads validate the opened pinned path against the captured scope
   };
 
   let command: readonly string[] = [];
+  let limits:
+    | { stdoutLimitBytes?: number; failOnStdoutOverflow?: boolean }
+    | undefined;
   const valid = await prepareImagePayloads(sshHost, [attachment], "claude", {
-    runRemoteAsync: async (_config, args) => {
+    runRemoteAsync: async (_config, args, _timeoutMs, _connectTimeoutSeconds, nextLimits) => {
       command = args;
+      limits = nextLimits;
       return pinnedRemoteReadResult("/srv/repo", "/srv/repo/pixel.png", pngBytes);
     },
   });
@@ -604,6 +663,14 @@ test("SSH image reads validate the opened pinned path against the captured scope
   );
   assert.equal(command[3], "/srv/repo");
   assert.equal(command[4], "/srv/repo/pixel.png");
+  assert.match(command[2] ?? "", /O_NOFOLLOW/);
+  assert.match(command[2] ?? "", /dir_fd=/);
+  assert.doesNotMatch(command[2] ?? "", /\/proc\/self\/fd/);
+  assert.equal(limits?.failOnStdoutOverflow, true);
+  assert.ok(
+    (limits?.stdoutLimitBytes ?? 0) >
+      4 * Math.ceil(MAX_CLAUDE_IMAGE_BYTES / 3) + 32 * 1024,
+  );
 
   await assert.rejects(
     () =>
@@ -628,6 +695,23 @@ test("SSH image reads validate the opened pinned path against the captured scope
       error.status === 409 &&
       error.code === "media_unreadable",
   );
+  await assert.rejects(
+    () =>
+      prepareImagePayloads(sshHost, [attachment], "claude", {
+        runRemoteAsync: async () => ({
+          ok: false,
+          stdout: "",
+          stdoutOverflow: true,
+          stderr: "",
+          code: null,
+          timedOut: false,
+        }),
+      }),
+    (error: unknown) =>
+      error instanceof ImageAttachmentError &&
+      error.status === 413 &&
+      error.code === "media_too_large",
+  );
 });
 
 test("Claude image preparation enforces the aggregate 25 MiB budget", async () => {
@@ -647,6 +731,43 @@ test("Claude image preparation enforces the aggregate 25 MiB budget", async () =
       error.status === 413 &&
       error.code === "media_too_large",
   );
+});
+
+test("runRemoteAsync captures a 5 MiB base64 image and fails explicitly past its byte budget", async () => {
+  const config = { name: "local capture fixture", kind: "local" as const };
+  const encodedBytes = 4 * Math.ceil(MAX_CLAUDE_IMAGE_BYTES / 3);
+  const command = [
+    process.execPath,
+    "-e",
+    `process.stdout.write(Buffer.alloc(${MAX_CLAUDE_IMAGE_BYTES}, 65).toString("base64"))`,
+  ];
+  const complete = await runRemoteAsync(
+    config,
+    command,
+    15_000,
+    10,
+    {
+      stdoutLimitBytes: encodedBytes + 64 * 1024,
+      failOnStdoutOverflow: true,
+    },
+  );
+  assert.equal(complete.ok, true);
+  assert.equal(complete.stdoutOverflow, undefined);
+  assert.equal(Buffer.byteLength(complete.stdout, "utf8"), encodedBytes);
+
+  const overflow = await runRemoteAsync(
+    config,
+    command,
+    15_000,
+    10,
+    {
+      stdoutLimitBytes: 800_000,
+      failOnStdoutOverflow: true,
+    },
+  );
+  assert.equal(overflow.ok, false);
+  assert.equal(overflow.stdoutOverflow, true);
+  assert.ok(Buffer.byteLength(overflow.stdout, "utf8") <= 800_000);
 });
 
 test("Claude stream input builder keeps text before images and preserves MIME", () => {

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { ensureMediaRef, getMediaRef, type HostRow } from "../db.js";
 import {
-  authorizeMediaRefPath,
+  authorizeMediaRefPathDetails,
   resolveScopedHostPath,
   verifiedWorkspaceScope,
   WorkspaceScopeError,
@@ -146,12 +146,17 @@ export async function resolveSessionAttachments(
           return attachmentError(415, "unsupported_media_type", "attachment must be an image");
         }
         try {
-          const lexicalPath = authorizeMediaRefPath(userId, host, ref);
-          let absolutePath = lexicalPath;
-          let readScope: VerifiedAttachmentReadScope | undefined;
+          const authorization = authorizeMediaRefPathDetails(userId, host, ref);
+          let absolutePath = authorization.path;
+          let readScope: VerifiedAttachmentReadScope | undefined =
+            authorization.readScope;
           if (ref.scope === "workspace" && ref.workspaceId) {
             const scope = verifiedWorkspaceScope(userId, host, ref.workspaceId);
-            absolutePath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+            absolutePath = await verifyScopedHostRealPath(
+              host.config,
+              scope,
+              authorization.path,
+            );
             readScope = { root: scope.root, semantics: scope.semantics };
           }
           const media = tokenMediaRef(host, ref);

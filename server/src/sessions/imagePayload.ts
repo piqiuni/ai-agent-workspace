@@ -32,21 +32,97 @@ import sys
 
 root_arg, target_arg, max_arg = sys.argv[1:4]
 max_bytes = int(max_arg)
+if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_CLOEXEC"):
+    sys.exit(11)
+if os.open not in getattr(os, "supports_dir_fd", set()):
+    sys.exit(11)
+
+O_CLOEXEC = os.O_CLOEXEC
+O_NOFOLLOW = os.O_NOFOLLOW
+O_DIRECTORY = os.O_DIRECTORY
+O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+
+def open_directory_chain(directory):
+    if not os.path.isabs(directory):
+        sys.exit(7)
+    current = os.open(os.path.sep, os.O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    try:
+        for part in (value for value in directory.split(os.path.sep) if value):
+            if part in (".", ".."):
+                sys.exit(7)
+            try:
+                following = os.open(
+                    part,
+                    os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+                    dir_fd=current,
+                )
+            except FileNotFoundError:
+                sys.exit(6)
+            except OSError as exc:
+                sys.exit(7 if exc.errno in (errno.ELOOP, errno.ENOTDIR) else 11)
+            os.close(current)
+            current = following
+        return current
+    except BaseException:
+        try:
+            os.close(current)
+        except OSError:
+            pass
+        raise
+
 real_root = ""
+walk_root = os.path.sep
+reported_target = os.path.abspath(target_arg)
 if root_arg:
     if not os.path.isdir(root_arg):
         sys.exit(6)
     real_root = os.path.realpath(root_arg)
-
-flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-try:
-    fd = os.open(target_arg, flags)
-except FileNotFoundError:
-    sys.exit(4)
-except OSError as exc:
-    sys.exit(7 if exc.errno == errno.ELOOP else 11)
+    walk_root = real_root
+else:
+    target_abs = os.path.abspath(target_arg)
+    walk_root = os.path.realpath(os.path.dirname(target_abs))
+    reported_target = os.path.normpath(os.path.join(walk_root, os.path.basename(target_abs)))
 
 try:
+    if os.path.commonpath([walk_root, reported_target]) != walk_root:
+        sys.exit(7)
+except ValueError:
+    sys.exit(7)
+relative = os.path.relpath(reported_target, walk_root)
+if relative == ".":
+    sys.exit(8)
+parts = relative.split(os.path.sep)
+if not parts or any(part in ("", ".", "..") for part in parts):
+    sys.exit(7)
+
+parent_fds = []
+fd = None
+try:
+    parent = open_directory_chain(walk_root)
+    parent_fds.append(parent)
+    for part in parts[:-1]:
+        try:
+            parent = os.open(
+                part,
+                os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+                dir_fd=parent,
+            )
+        except FileNotFoundError:
+            sys.exit(4)
+        except OSError as exc:
+            sys.exit(7 if exc.errno in (errno.ELOOP, errno.ENOTDIR) else 11)
+        parent_fds.append(parent)
+    try:
+        fd = os.open(
+            parts[-1],
+            os.O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,
+            dir_fd=parent,
+        )
+    except FileNotFoundError:
+        sys.exit(4)
+    except OSError as exc:
+        sys.exit(7 if exc.errno in (errno.ELOOP, errno.ENOTDIR) else 11)
+
     details = os.fstat(fd)
     if not stat.S_ISREG(details.st_mode):
         sys.exit(8)
@@ -54,24 +130,11 @@ try:
         sys.exit(9)
     if details.st_size > max_bytes:
         sys.exit(10)
-    try:
-        opened = os.readlink(f"/proc/self/fd/{fd}")
-    except OSError:
-        sys.exit(11)
-    if opened.endswith(" (deleted)"):
-        opened = opened[:-10]
-    opened = os.path.realpath(os.path.abspath(opened))
-    if real_root:
-        try:
-            if os.path.commonpath([real_root, opened]) != real_root:
-                sys.exit(7)
-        except ValueError:
-            sys.exit(7)
 
     out = sys.stdout.buffer
     out.write(b"SOVREL_IMAGE_READ_V1\n")
     root_value = base64.b64encode(os.fsencode(real_root)) or b"-"
-    target_value = base64.b64encode(os.fsencode(opened)) or b"-"
+    target_value = base64.b64encode(os.fsencode(reported_target)) or b"-"
     out.write(root_value + b"\n")
     out.write(target_value + b"\n")
     remaining = details.st_size
@@ -83,7 +146,13 @@ try:
         remaining -= len(chunk)
     out.write(b"\n")
 finally:
-    os.close(fd)
+    if fd is not None:
+        os.close(fd)
+    for parent in reversed(parent_fds):
+        try:
+            os.close(parent)
+        except OSError:
+            pass
 `;
 
 export function pinnedRemoteImageReadCommand(
@@ -242,6 +311,12 @@ function changedImageError(): ImageAttachmentError {
   );
 }
 
+export function hasReliableLocalFileIdentity(
+  stat: Pick<fs.BigIntStats, "dev" | "ino">,
+): boolean {
+  return stat.dev !== 0n && stat.ino !== 0n;
+}
+
 function localRealPath(absolutePath: string): string {
   try {
     return typeof fs.realpathSync.native === "function"
@@ -304,11 +379,11 @@ function readLocalImageBytes(
   }
   try {
     const handleStat = fs.fstatSync(fd, { bigint: true });
+    if (!hasReliableLocalFileIdentity(handleStat)) {
+      throw changedImageError();
+    }
     const realTarget = localRealPath(absolutePath);
     if (readScope) {
-      if (handleStat.dev === 0n && handleStat.ino === 0n) {
-        throw changedImageError();
-      }
       const realRoot = localRealPath(readScope.root);
       if (!sameHostPath(readScope.root, realRoot, readScope.semantics)) {
         throw changedImageError();
@@ -374,12 +449,24 @@ async function readRemoteImageBytes(
   runtime: ImagePayloadRuntime,
 ): Promise<Buffer> {
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
+  const stdoutLimitBytes = 4 * Math.ceil(maxBytes / 3) + 64 * 1024;
   const result = await run(
     host.config,
     pinnedRemoteImageReadCommand(readScope?.root ?? "", absolutePath, maxBytes),
     120_000,
     10,
+    {
+      stdoutLimitBytes,
+      failOnStdoutOverflow: true,
+    },
   );
+  if (result.stdoutOverflow) {
+    throw new ImageAttachmentError(
+      "image attachment exceeded the bounded remote read budget",
+      413,
+      "media_too_large",
+    );
+  }
   if (!result.ok) {
     throw remoteReadError(result.code, maxBytes);
   }

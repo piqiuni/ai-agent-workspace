@@ -94,6 +94,29 @@ export function composerAttachmentState(options: {
   return { attachmentsBlockReason, imageWarning };
 }
 
+export interface ComposerImageBatchGate {
+  readonly active: boolean;
+  tryStart: () => boolean;
+  finish: () => void;
+}
+
+export function createComposerImageBatchGate(): ComposerImageBatchGate {
+  let active = false;
+  return {
+    get active() {
+      return active;
+    },
+    tryStart() {
+      if (active) return false;
+      active = true;
+      return true;
+    },
+    finish() {
+      active = false;
+    },
+  };
+}
+
 export function useComposerImageAttachments(options: {
   hostId: string | null;
   provider: ProviderId;
@@ -107,6 +130,10 @@ export function useComposerImageAttachments(options: {
   const [attachments, setAttachments] = useState<MediaRef[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentsRef = useRef<MediaRef[]>([]);
+  const batchGateRef = useRef<ComposerImageBatchGate | null>(null);
+  if (!batchGateRef.current) batchGateRef.current = createComposerImageBatchGate();
+  const batchGate = batchGateRef.current;
 
   const attach = async (files: FileList | readonly File[] | null) => {
     if (!files || files.length === 0) return;
@@ -115,16 +142,22 @@ export function useComposerImageAttachments(options: {
       return;
     }
     const list = Array.from(files);
-    const fileError = composerImageFileError(list, provider, t, attachments);
+    const fileError = composerImageFileError(list, provider, t, attachmentsRef.current);
     if (fileError) {
       setError(fileError);
+      return;
+    }
+    if (!batchGate.tryStart()) {
+      setError(t('composer.error.imageUploadInProgress'));
       return;
     }
     setUploading(true);
     setError('');
     try {
       const next = await uploadComposerAttachments(hostId, list, t);
-      setAttachments((current) => [...current, ...next]);
+      const merged = [...attachmentsRef.current, ...next];
+      attachmentsRef.current = merged;
+      setAttachments(merged);
     } catch (cause) {
       setError(
         cause instanceof Error && cause.message
@@ -132,6 +165,7 @@ export function useComposerImageAttachments(options: {
           : t('composer.error.attachmentUnavailable'),
       );
     } finally {
+      batchGate.finish();
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -150,9 +184,18 @@ export function useComposerImageAttachments(options: {
     fileInputRef,
     attach,
     onPaste,
-    clearAttachments: () => setAttachments([]),
-    replaceAttachments: (next: MediaRef[]) => setAttachments(next),
-    removeAttachment: (index: number) =>
-      setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index)),
+    clearAttachments: () => {
+      attachmentsRef.current = [];
+      setAttachments([]);
+    },
+    replaceAttachments: (next: MediaRef[]) => {
+      attachmentsRef.current = next;
+      setAttachments(next);
+    },
+    removeAttachment: (index: number) => {
+      const next = attachmentsRef.current.filter((_, itemIndex) => itemIndex !== index);
+      attachmentsRef.current = next;
+      setAttachments(next);
+    },
   };
 }

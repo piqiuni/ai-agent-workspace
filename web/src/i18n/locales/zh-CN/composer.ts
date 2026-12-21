@@ -80,6 +80,7 @@ export const composer = {
   'composer.error.imageTooLarge': '{name} 超过 {limit} MB',
   'composer.error.imageTooMany': '最多可附加 {limit} 张图片',
   'composer.error.imageTotalTooLarge': '所选图片合计超过 {limit} MB',
+  'composer.error.imageUploadInProgress': '请等待当前图片上传完成',
   'composer.error.imageTypeUnsupported': '{name} 不是受支持的图片格式（支持 PNG、JPEG、GIF、WebP）',
   'composer.error.imagesUnsupported': '当前会话不支持图片附件，请移除图片后再发送。',
   'composer.error.readFile': '无法读取 {name}',
