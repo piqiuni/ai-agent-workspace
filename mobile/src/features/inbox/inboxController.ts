@@ -18,6 +18,7 @@ import {
   type InboxState,
   type MobileInboxItem,
 } from './types';
+import { createMobileOperationUuid } from '../../shared/mobileOperationIds';
 
 interface OperationRecord {
   readonly fingerprint: string;
@@ -97,20 +98,7 @@ function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null 
 }
 
 export function createInboxOperationId(): string {
-  const cryptoApi = (
-    globalThis as unknown as { readonly crypto?: { readonly randomUUID?: () => string } }
-  ).crypto;
-  try {
-    const generated = cryptoApi?.randomUUID?.();
-    if (isInboxOperationId(generated)) return generated.toLowerCase();
-  } catch {
-    // Fall through to a standards-shaped non-secret identifier.
-  }
-  const bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = bytes.map((value) => value.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return createMobileOperationUuid();
 }
 
 export class MemoryInboxRecoveryStore implements InboxRecoveryStore {

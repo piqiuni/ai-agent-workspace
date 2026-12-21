@@ -16,6 +16,13 @@ import type {
   PickedComposerAttachment,
 } from '../src/features/composer/types';
 
+export function makeOperationId(sequence: number): string {
+  if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > 0xffffffffffff) {
+    throw new RangeError('operation sequence out of range');
+  }
+  return `00000000-0000-4000-8000-${sequence.toString(16).padStart(12, '0')}`;
+}
+
 export function makeSnapshot(overrides: Partial<ComposerSnapshot> = {}): ComposerSnapshot {
   const base: ComposerSnapshot = {
     sessionId: 'session-test',
