@@ -738,6 +738,13 @@ index. Reconciliation considers both registered `cwd` and a verified
 conflicting verified Host semantics remain conflicts; an old checkout/worktree
 label difference may merge onto the verified Worktree row.
 
+Identity used by creation, conflict detection, reconciliation, and destructive
+operations is conservative. A Host with unknown platform uses the raw trimmed
+path, so separator and case variants remain distinct. Known platform with
+unknown case semantics normalizes platform separators but never folds case.
+Only read-only verification-context diagnostics may use an explicitly named
+path-shape fallback for legacy display.
+
 Startup and Host-semantics updates move durable references in a savepoint
 before removing a duplicate. Side chats, forks, media, delegation/runtime
 records, project configuration, and child Workspaces are retained. A failed

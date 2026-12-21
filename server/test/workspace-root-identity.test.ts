@@ -156,13 +156,33 @@ test("workspace identity follows Host case and separator semantics", () => {
       caseSensitivity: "sensitive",
     }).scopeKey,
   );
-  assert.equal(
+  assert.notEqual(
     workspacePathIdentity("C:\\Projects\\Sovrel", {
       platform: "unknown",
       caseSensitivity: "unknown",
     }).scopeKey,
     workspacePathIdentity("c:/projects/sovrel", {
       platform: "unknown",
+      caseSensitivity: "unknown",
+    }).scopeKey,
+  );
+  assert.equal(
+    workspacePathIdentity("C:\\Projects\\Sovrel", {
+      platform: "win32",
+      caseSensitivity: "unknown",
+    }).scopeKey,
+    workspacePathIdentity("C:/Projects/Sovrel/", {
+      platform: "win32",
+      caseSensitivity: "unknown",
+    }).scopeKey,
+  );
+  assert.notEqual(
+    workspacePathIdentity("C:\\Projects\\Sovrel", {
+      platform: "win32",
+      caseSensitivity: "unknown",
+    }).scopeKey,
+    workspacePathIdentity("c:\\projects\\sovrel", {
+      platform: "win32",
       caseSensitivity: "unknown",
     }).scopeKey,
   );
@@ -174,6 +194,66 @@ test("workspace identity follows Host case and separator semantics", () => {
     workspacePathIdentityKey("host-a", identity),
     workspacePathIdentityKey("host-b", identity),
   );
+});
+
+test("reconciliation preserves unknown-platform and unknown-case variants", () => {
+  const userId = createFixtureUser("unknown-semantics");
+  const unknownPlatform = insertFixtureHost(userId, "unknown-platform", {
+    name: "Unreported Host",
+    kind: "ssh",
+  });
+  const platformA = insertFixtureWorkspace(
+    userId,
+    unknownPlatform.id,
+    "unknown-platform-a",
+    "C:\\Projects\\UnknownPlatform",
+    { legacyRaw: true },
+  );
+  const platformB = insertFixtureWorkspace(
+    userId,
+    unknownPlatform.id,
+    "unknown-platform-b",
+    "c:/projects/unknownplatform/",
+    { legacyRaw: true },
+  );
+  assert.equal(
+    reconcileWorkspaceIdentities(db, {
+      userId,
+      hostId: unknownPlatform.id,
+    }).reconciledGroups,
+    0,
+  );
+  assert.ok(getWorkspace(userId, platformA.id));
+  assert.ok(getWorkspace(userId, platformB.id));
+
+  const unknownCase = insertFixtureHost(userId, "unknown-case", {
+    name: "Windows with unreported case semantics",
+    kind: "ssh",
+    platform: "win32",
+  });
+  const caseA = insertFixtureWorkspace(
+    userId,
+    unknownCase.id,
+    "unknown-case-a",
+    "C:\\Projects\\UnknownCase",
+    { legacyRaw: true },
+  );
+  const caseB = insertFixtureWorkspace(
+    userId,
+    unknownCase.id,
+    "unknown-case-b",
+    "c:\\projects\\unknowncase",
+    { legacyRaw: true },
+  );
+  assert.equal(
+    reconcileWorkspaceIdentities(db, {
+      userId,
+      hostId: unknownCase.id,
+    }).reconciledGroups,
+    0,
+  );
+  assert.ok(getWorkspace(userId, caseA.id));
+  assert.ok(getWorkspace(userId, caseB.id));
 });
 
 test("canonical lookup reuses one Host binding without crossing Hosts", () => {

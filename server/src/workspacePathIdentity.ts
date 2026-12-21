@@ -28,17 +28,6 @@ function looksLikeWindowsPath(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+/.test(value);
 }
 
-function lexicalFallback(value: string, platform: HostPlatform): string {
-  if (platform === "win32") {
-    const normalized = value.replace(/\//g, "\\").replace(/\\+/g, "\\");
-    if (/^[A-Za-z]:\\/.test(normalized)) return normalized.toUpperCase();
-    if (normalized.startsWith("\\\\")) return normalized;
-    return normalized.replace(/\\+$/, "") || normalized;
-  }
-  const normalized = value.replace(/\/+/g, "/").replace(/\/+$/, "");
-  return normalized || "/";
-}
-
 function identityConfig(
   config: WorkspaceIdentityHostConfig | null | undefined,
   mapping?: WorkspacePathIdentityMapping | null,
@@ -57,10 +46,9 @@ function identityConfig(
 }
 
 /**
- * Canonical lexical identity used by duplicate detection and verification
- * diagnostics. Host-reported semantics take precedence; legacy rows retain the
- * PR #473 path-shape fallback so existing Workspaces stay recognizable before
- * a Host probe reports explicit semantics.
+ * Conservative identity for creation, conflict checks, reconciliation, and
+ * destructive operations. Unknown platform semantics preserve the raw string;
+ * unknown case semantics normalize platform separators without folding case.
  */
 export function workspacePathIdentity(
   cwd: string,
@@ -72,18 +60,14 @@ export function workspacePathIdentity(
   const platform: HostPlatform =
     config.platform === "win32" || config.platform === "posix"
       ? config.platform
-      : raw && looksLikeWindowsPath(raw)
-        ? "win32"
-        : "posix";
+      : "unknown";
   const caseSensitivity: HostCaseSensitivity =
     config.caseSensitivity === "sensitive" || config.caseSensitivity === "insensitive"
       ? config.caseSensitivity
-      : platform === "posix"
-        ? "sensitive"
-        : "insensitive";
-  if (!raw) {
+      : "unknown";
+  if (!raw || platform === "unknown") {
     return {
-      comparablePath: "",
+      comparablePath: raw,
       platform,
       caseSensitivity,
       scopeKey: JSON.stringify(["raw", platform, caseSensitivity, raw]),
@@ -98,7 +82,13 @@ export function workspacePathIdentity(
       homePath: null,
     });
   } catch {
-    normalizedPath = lexicalFallback(raw, platform);
+    return {
+      comparablePath: raw,
+      platform,
+      caseSensitivity,
+      scopeKey: JSON.stringify(["raw", platform, caseSensitivity, raw]),
+      normalized: "raw",
+    };
   }
   const comparablePath =
     caseSensitivity === "insensitive" ? normalizedPath.toLowerCase() : normalizedPath;
@@ -130,6 +120,32 @@ export function workspacePathIdentityForMapping(
   return workspacePathIdentity(verifiedRoot, hostConfig, mapping);
 }
 
+/**
+ * Read-only diagnostic identity only. UI context projection may infer the
+ * obvious Windows/POSIX shape to explain legacy rows, but this helper must
+ * never be used for creation, conflict resolution, reconciliation, or cleanup.
+ */
+export function diagnosticWorkspacePathIdentity(
+  cwd: string,
+  config?: WorkspaceIdentityHostConfig | null,
+): WorkspacePathIdentity {
+  const raw = String(cwd ?? "").trim();
+  const platform: HostPlatform =
+    config?.platform === "win32" || config?.platform === "posix"
+      ? config.platform
+      : raw && looksLikeWindowsPath(raw)
+        ? "win32"
+        : "posix";
+  const caseSensitivity: HostCaseSensitivity =
+    config?.caseSensitivity === "sensitive" ||
+    config?.caseSensitivity === "insensitive"
+      ? config.caseSensitivity
+      : platform === "posix"
+        ? "sensitive"
+        : "insensitive";
+  return workspacePathIdentity(raw, { platform, caseSensitivity });
+}
+
 export function workspacePathIdentityKey(
   hostId: string,
   identity: WorkspacePathIdentity,
@@ -151,6 +167,14 @@ export function workspacePathIdentityKey(
       ? workspacePathIdentity(identityOrCwd, config, mapping)
       : identityOrCwd;
   return JSON.stringify([hostId, identity.scopeKey]);
+}
+
+export function diagnosticWorkspacePathIdentityKey(
+  hostId: string,
+  cwd: string,
+  config?: WorkspaceIdentityHostConfig | null,
+): string {
+  return workspacePathIdentityKey(hostId, diagnosticWorkspacePathIdentity(cwd, config));
 }
 
 export function sameCanonicalWorkspacePath(

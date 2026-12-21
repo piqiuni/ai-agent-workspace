@@ -15,7 +15,7 @@ import {
 import { db, inImmediateTransaction } from "./db/core.js";
 import type { HostPathReport } from "./hostPathReport.js";
 import type { WorkspaceVerificationContext } from "./contracts.js";
-import { workspacePathIdentityKey } from "./workspacePathIdentity.js";
+import { diagnosticWorkspacePathIdentityKey } from "./workspacePathIdentity.js";
 
 /**
  * `path_mappings` has no revision column, so a verification that resolves late
@@ -201,7 +201,7 @@ function contextPathKey(
   workspace: WorkspaceRow,
   mapping: PathMappingRow | null | undefined,
 ): string {
-  return workspacePathIdentityKey(
+  return diagnosticWorkspacePathIdentityKey(
     "",
     mapping?.state === "verified" && mapping.hostRoot
       ? mapping.hostRoot

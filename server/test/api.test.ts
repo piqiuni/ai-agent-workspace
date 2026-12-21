@@ -1780,7 +1780,9 @@ test("api", async (t) => {
     method: "POST",
     body: { projectId, hostId, cwd: "c:/projects/WORKSPACE-TEST/" },
   });
-  assert.equal(caseInsensitiveDuplicate.status, 409);
+  // Platform/case semantics have not been reported for this Host, so raw
+  // identity must remain distinct instead of guessing a Windows equivalence.
+  assert.equal(caseInsensitiveDuplicate.status, 201);
 
   const relativeWorkspace = await call("/api/workspaces", {
     method: "POST",
@@ -5936,7 +5938,7 @@ test("api", async (t) => {
     projects: Array<{ id: string; name: string; workspaces: Array<{ hostId: string }> }>;
   }).projects.find((entry) => entry.id === projectId);
   assert.equal(listedProject?.name, "Workspace test renamed");
-  assert.equal(listedProject?.workspaces.length, 4);
+  assert.equal(listedProject?.workspaces.length, 5);
   assert.equal(new Set(listedProject?.workspaces.map((entry) => entry.hostId)).size, 3);
 
   const detachedWorkspace = await call(`/api/workspaces/${worktreeId}`, {
@@ -5955,13 +5957,13 @@ test("api", async (t) => {
   );
 
   const allWorkspaces = await call("/api/workspaces");
-  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 5);
+  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 6);
   const deletedProject = await call(`/api/projects/${projectId}`, { method: "DELETE" });
   assert.equal(deletedProject.status, 200);
   const retainedWorkspaces = await call("/api/workspaces");
   assert.equal((retainedWorkspaces.body as {
     workspaces: Array<{ projectId: string | null }>;
-  }).workspaces.length, 5);
+  }).workspaces.length, 6);
   assert.ok(
     (retainedWorkspaces.body as {
       workspaces: Array<{ projectId: string | null }>;
