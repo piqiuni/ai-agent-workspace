@@ -61,6 +61,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
   > | null>(null);
   const [localError, setLocalError] = useState<PairingBootstrapErrorCode | null>(null);
   const {
+    gatewayHttpPort,
     state,
     records,
     selectedRecord,
@@ -106,7 +107,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
       : null;
 
   const validatePayload = useCallback((): boolean => {
-    const result = parsePairingPayload(payload);
+    const result = parsePairingPayload(payload, Date.now(), { gatewayHttpPort });
     setParsedBootstrap(result);
     if (!result.ok) {
       setLocalError(result.error);
@@ -114,7 +115,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     }
     setLocalError(null);
     return true;
-  }, [payload]);
+  }, [gatewayHttpPort, payload]);
 
   const requestPairing = useCallback(async () => {
     if (!validatePayload()) return;

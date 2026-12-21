@@ -46,8 +46,11 @@ import {
   deviceView,
   displayName,
   failure,
+  gatewayHttpPortFrom,
   grantSummary,
+  mobileRouteFailure,
   requestView,
+  trustedMobilePairingBootstrap,
   validNonce,
   validObjectId,
   validOperationId,
@@ -76,9 +79,8 @@ import {
   hashMobilePairingCode,
   isValidMobilePairingCode,
   mobilePairingCodeHashMatches,
-  normalizeMobileRoutes,
+  normalizeMobileRoutesResult,
   parseGatewayPublicBundle,
-  validateMobilePairingBootstrap,
   validateSignedRequestTime,
 } from "./validation.js";
 
@@ -100,6 +102,7 @@ export class MobileIdentityService {
   private readonly ids: MobileIdentityIdFactory;
   private readonly resourceAuthorizer: MobileResourceAuthorizer | null;
   private readonly featureEnabled: () => boolean;
+  private readonly gatewayHttpPort: number;
   private readonly relayCredentials: MobileRelayCredentialProvisioner | null;
   private readonly onDeviceRevoked?: (deviceId: string) => void;
 
@@ -109,6 +112,7 @@ export class MobileIdentityService {
     this.ids = options.ids ?? defaultIds;
     this.resourceAuthorizer = options.resourceAuthorizer ?? null;
     this.featureEnabled = options.featureEnabled ?? (() => false);
+    this.gatewayHttpPort = gatewayHttpPortFrom(options.gatewayHttpPort);
     this.relayCredentials = options.relayCredentials ?? null;
     this.onDeviceRevoked = options.onDeviceRevoked;
   }
@@ -130,7 +134,7 @@ export class MobileIdentityService {
     if (!gatewayDisplayName) {
       return failure("invalid_gateway_bundle", "gateway display name is invalid", 400);
     }
-    const routes = normalizeMobileRoutes(input.routes);
+    const routeValidation = normalizeMobileRoutesResult(input.routes, this.gatewayHttpPort);
     const requestedGrants = normalizeMobileGrants(input.requestedGrants);
     if (!requestedGrants) {
       return failure("invalid_grant", "requested grants are invalid", 400);
@@ -143,9 +147,8 @@ export class MobileIdentityService {
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 60_000 || ttlMs > 60 * 60_000) {
       return failure("invalid_pairing_request", "pairing ttl is invalid", 400);
     }
-    if (!routes) {
-      return failure("invalid_pairing_bootstrap", "pairing routes are invalid", 400);
-    }
+    if (!routeValidation.ok) return mobileRouteFailure(routeValidation.code);
+    const routes = routeValidation.routes;
     const now = this.clock.now();
     if (
       requestedGrants.some(
@@ -250,10 +253,12 @@ export class MobileIdentityService {
       return failure("feature_disabled", "mobile identity is disabled", 404);
     }
     const now = this.clock.now();
-    const bootstrap = validateMobilePairingBootstrap(input.bootstrap);
-    if (!bootstrap) {
-      return failure("invalid_pairing_bootstrap", "pairing bootstrap is invalid or expired", 400);
-    }
+    const bootstrapResult = trustedMobilePairingBootstrap(
+      input.bootstrap,
+      this.gatewayHttpPort,
+    );
+    if (!bootstrapResult.ok) return bootstrapResult;
+    const bootstrap = bootstrapResult.value;
     const deviceBundle = parseDevicePublicBundle(input.devicePublicBundle);
     if (!deviceBundle) {
       return failure("invalid_device_bundle", "device public bundle is invalid", 400);
@@ -432,13 +437,7 @@ export class MobileIdentityService {
     userId: string,
     limit = 50,
   ): MobileIdentityResult<MobilePairingRequestView[]> {
-    return listPendingRepositoryRequests(
-      this.repository,
-      this.clock,
-      this.featureEnabled,
-      userId,
-      limit,
-    );
+    return listPendingRepositoryRequests(this.repository, this.clock, this.featureEnabled, userId, limit, this.gatewayHttpPort);
   }
 
   approvePairingRequest(
@@ -481,6 +480,8 @@ export class MobileIdentityService {
             404,
           );
         }
+        const routeValidation = normalizeMobileRoutesResult(intent.routes, this.gatewayHttpPort);
+        if (!routeValidation.ok) return mobileRouteFailure(routeValidation.code);
         if (now >= intent.expiresAt) {
           this.repository.decidePairingRequest(
             request.id,
@@ -639,7 +640,7 @@ export class MobileIdentityService {
           404,
         );
       }
-      const intent = this.repository.findIntentById(request.intentId);
+      const intent = this.repository.findIntentDecisionById(request.intentId);
       if (!intent || intent.userId !== input.actorUserId) {
         return failure<{ requestId: string; status: "denied"; decidedAt: number }>(
           "pairing_request_not_found",

@@ -6,7 +6,7 @@ import type {
 import {
   deviceView,
   failure,
-  requestView,
+  pendingPairingRequestViews,
   validObjectId,
   type ApprovedMobileDeviceView,
   type AuthorizedMobileGrantView,
@@ -95,7 +95,8 @@ export function listPendingRepositoryRequests(
   clock: MobileIdentityClock,
   featureEnabled: () => boolean,
   userId: string,
-  limit = 50,
+  limit: number,
+  gatewayHttpPort: number,
 ): MobileIdentityResult<MobilePairingRequestView[]> {
   if (!featureEnabled()) {
     return failure("feature_disabled", "mobile identity is disabled", 404);
@@ -106,12 +107,7 @@ export function listPendingRepositoryRequests(
   const now = clock.now();
   repository.expirePairingState(now, userId);
   const requests = repository.listPendingPairingRequests(userId, now, limit);
-  const views: MobilePairingRequestView[] = [];
-  for (const request of requests) {
-    const intent = repository.findIntentById(request.intentId);
-    if (intent) views.push(requestView(request, intent));
-  }
-  return identityOk(views);
+  return pendingPairingRequestViews(repository, requests, gatewayHttpPort);
 }
 
 export function listApprovedDevices(

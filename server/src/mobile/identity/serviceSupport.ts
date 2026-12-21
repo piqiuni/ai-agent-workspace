@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 
+import { env } from "../../env.js";
 import {
   MobileIdentityRepositoryConflict,
   type MobileIdentityClock,
@@ -8,6 +9,7 @@ import {
   type MobileResourceAuthorizer,
 } from "./repository.js";
 import {
+  identityOk,
   identityError,
   type GatewayPublicBundle,
   type MobileAuditSummary,
@@ -25,9 +27,17 @@ import {
 import {
   mobileGrantSetDigest,
 } from "./capabilities.js";
+import {
+  MobileRouteCompatibilityError,
+  mobilePairingRouteValidationError,
+  normalizeMobileRoutesResult,
+  validateMobilePairingBootstrap,
+  type MobileRouteValidationErrorCode,
+} from "./validation.js";
 
 export interface MobileIdentityServiceOptions {
   repository: MobileIdentityRepository;
+  gatewayHttpPort?: number;
   clock?: MobileIdentityClock;
   ids?: MobileIdentityIdFactory;
   resourceAuthorizer?: MobileResourceAuthorizer;
@@ -225,7 +235,50 @@ export function failure<T>(
   return identityError<T>(code, message, status, retryable);
 }
 
+export function gatewayHttpPortFrom(value: number | undefined): number {
+  const port = value ?? env.port;
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+    throw new RangeError("gatewayHttpPort must be an integer in 1-65535");
+  }
+  return port;
+}
+
+export function mobileRouteFailure<T>(
+  code: MobileRouteValidationErrorCode,
+): MobileIdentityResult<T> {
+  if (code === "legacy_ssh_route_upgrade_required") {
+    return failure(
+      code,
+      "legacy SSH routes must be re-paired with mobileProtocolPort",
+      400,
+    );
+  }
+  if (code === "mobile_protocol_port_conflict") {
+    return failure(
+      code,
+      "mobileProtocolPort conflicts with the effective Gateway HTTP/UI port",
+      400,
+    );
+  }
+  return failure("invalid_pairing_bootstrap", "pairing routes are invalid", 400);
+}
+
+export function trustedMobilePairingBootstrap(
+  input: unknown,
+  gatewayHttpPort: number,
+): MobileIdentityResult<MobilePairingBootstrap> {
+  const routeError = mobilePairingRouteValidationError(input, gatewayHttpPort);
+  if (routeError) return mobileRouteFailure(routeError);
+  const bootstrap = validateMobilePairingBootstrap(input, undefined, gatewayHttpPort);
+  return bootstrap
+    ? identityOk(bootstrap)
+    : failure("invalid_pairing_bootstrap", "pairing bootstrap is invalid or expired", 400);
+}
+
 export function conflictResult<T>(error: unknown): MobileIdentityResult<T> | null {
+  if (error instanceof MobileRouteCompatibilityError) {
+    return mobileRouteFailure(error.code);
+  }
   if (!(error instanceof MobileIdentityRepositoryConflict)) return null;
   if (error.conflictCode === "pairing_replay_detected") {
     return failure("pairing_replay_detected", "pairing request was already seen", 409);
@@ -259,6 +312,28 @@ export function requestView(
     expiresAt: intent.expiresAt,
     grantsContract: "mobile-grants-v1",
   };
+}
+
+export function pendingPairingRequestViews(
+  repository: Pick<MobileIdentityRepository, "findIntentById">,
+  requests: readonly MobilePairingRequestRecord[],
+  gatewayHttpPort: number,
+): MobileIdentityResult<MobilePairingRequestView[]> {
+  const views: MobilePairingRequestView[] = [];
+  try {
+    for (const request of requests) {
+      const intent = repository.findIntentById(request.intentId);
+      if (!intent) continue;
+      const routeValidation = normalizeMobileRoutesResult(intent.routes, gatewayHttpPort);
+      if (!routeValidation.ok) return mobileRouteFailure(routeValidation.code);
+      views.push(requestView(request, intent));
+    }
+    return identityOk(views);
+  } catch (error) {
+    const failure = conflictResult<MobilePairingRequestView[]>(error);
+    if (failure) return failure;
+    throw error;
+  }
 }
 
 export function deviceView(

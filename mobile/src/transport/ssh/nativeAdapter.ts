@@ -1,9 +1,10 @@
 import {
   SSH_DIRECT_CONNECT_TIMEOUT_MS,
-  SSH_DIRECT_GATEWAY_HOST,
-  SSH_DIRECT_GATEWAY_PORT,
+  SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
   SSH_DIRECT_HOST_KEY_ALGORITHMS,
+  SSH_DIRECT_LOOPBACK_HOST,
   SSH_DIRECT_MAX_CONNECTIONS,
+  SSH_DIRECT_MIN_LOOPBACK_PORT,
   SSH_DIRECT_POLICY_VERSION,
   SSH_DIRECT_ROUTE_VERSION,
   sshDirectClientError,
@@ -11,6 +12,7 @@ import {
   type SshDirectNativeRequest,
   type SshDirectPolicy,
 } from './contracts';
+import { isDeniedSshGatewayIp } from './ipAddress';
 
 const CREDENTIAL_HANDLE_PATTERN =
   /^sshkey:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -44,8 +46,12 @@ function isHostKeyAlgorithm(value: unknown): value is SshDirectHostKeyAlgorithm 
 }
 
 function validPolicyHost(value: unknown): value is string {
-  if (typeof value !== 'string' || !HOST_PATTERN.test(value)) return false;
+  if (typeof value !== 'string' || value.length < 1 || value.length > 253) return false;
   const lowered = value.toLowerCase();
+  const deniedIp = isDeniedSshGatewayIp(lowered);
+  if (deniedIp !== null) return !deniedIp;
+  if (lowered.includes(':') || /^[0-9.]+$/.test(lowered)) return false;
+  if (!HOST_PATTERN.test(value)) return false;
   return (
     lowered !== 'localhost' &&
     !lowered.endsWith('.localhost') &&
@@ -53,6 +59,17 @@ function validPolicyHost(value: unknown): value is string {
     lowered !== '::1' &&
     lowered !== '::' &&
     !value.includes('..')
+  );
+}
+
+function validMobileProtocolPort(value: unknown, sshPort: number): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= SSH_DIRECT_MIN_LOOPBACK_PORT &&
+    value <= 65_535 &&
+    value !== SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT &&
+    value !== sshPort
   );
 }
 
@@ -83,13 +100,14 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
     !Number.isSafeInteger(descriptor.port) ||
     descriptor.port < 1 ||
     descriptor.port > 65_535 ||
-    descriptor.port === SSH_DIRECT_GATEWAY_PORT ||
+    descriptor.port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
     typeof descriptor.username !== 'string' ||
     !USERNAME_PATTERN.test(descriptor.username) ||
     DENIED_ACCOUNTS.has(descriptor.username.toLowerCase()) ||
     !isHostKeyAlgorithm(descriptor.hostKeyAlgorithm) ||
     typeof descriptor.hostKeyFingerprint !== 'string' ||
-    !FINGERPRINT_PATTERN.test(descriptor.hostKeyFingerprint)
+    !FINGERPRINT_PATTERN.test(descriptor.hostKeyFingerprint) ||
+    !validMobileProtocolPort(descriptor.mobileProtocolPort, descriptor.port)
   ) {
     throw sshDirectClientError('ssh_policy_invalid');
   }
@@ -97,12 +115,23 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
   if (
     !isRecord(forward) ||
     forward.mode !== 'direct-tcpip-fixed' ||
-    forward.destinationHost !== SSH_DIRECT_GATEWAY_HOST ||
-    forward.destinationPort !== SSH_DIRECT_GATEWAY_PORT ||
+    forward.destinationHost !== SSH_DIRECT_LOOPBACK_HOST ||
+    forward.destinationPort !== descriptor.mobileProtocolPort ||
     typeof forward.maxConnections !== 'number' ||
     !Number.isSafeInteger(forward.maxConnections) ||
     forward.maxConnections < 1 ||
     forward.maxConnections > SSH_DIRECT_MAX_CONNECTIONS
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  const binding = evidence.binding;
+  if (
+    !isRecord(binding) ||
+    binding.version !== 'ssh-direct-restriction-binding-v1' ||
+    binding.sshEndpointHost !== descriptor.host ||
+    binding.sshEndpointPort !== descriptor.port ||
+    binding.sshUsername !== descriptor.username ||
+    binding.mobileProtocolPort !== descriptor.mobileProtocolPort
   ) {
     throw sshDirectClientError('ssh_policy_invalid');
   }
@@ -145,8 +174,8 @@ export function buildSshDirectNativeRequest(
     },
     forward: {
       mode: 'direct-tcpip-fixed',
-      destinationHost: SSH_DIRECT_GATEWAY_HOST,
-      destinationPort: SSH_DIRECT_GATEWAY_PORT,
+      destinationHost: SSH_DIRECT_LOOPBACK_HOST,
+      destinationPort: descriptor.mobileProtocolPort,
       maxConnections: descriptor.forward.maxConnections,
     },
     connectTimeoutMs: SSH_DIRECT_CONNECT_TIMEOUT_MS,
@@ -171,7 +200,7 @@ export function normalizeLocalSshGatewayUrl(value: unknown): string {
     !Number.isSafeInteger(port) ||
     port < 1024 ||
     port > 65_535 ||
-    port === SSH_DIRECT_GATEWAY_PORT
+    port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT
   ) {
     throw sshDirectClientError('ssh_tunnel_url_invalid');
   }

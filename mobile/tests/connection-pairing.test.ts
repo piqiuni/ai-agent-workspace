@@ -33,6 +33,7 @@ test('pairing start verifies Windows identity before native enrollment', async (
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));
@@ -48,6 +49,33 @@ test('pairing start verifies Windows identity before native enrollment', async (
   assert.equal(JSON.stringify(view).includes(session.bootstrap.pairingCode), false);
 });
 
+test('pairing coordinator enforces the configured HTTP port before native enrollment', async () => {
+  const payload = JSON.parse(validBootstrapJson(NOW));
+  payload.routes = [{
+    kind: 'ssh',
+    host: 'studio.example.com',
+    port: 22222,
+    username: 'sovrel-mobile',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 19_000,
+  }];
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    gatewayHttpPort: 19_000,
+    now: clock.now,
+  });
+  await assertFlowError(
+    coordinator.start(JSON.stringify(payload)),
+    'mobile_protocol_port_conflict',
+  );
+  assert.equal(security.verifyCalls, 0);
+  assert.equal(security.enrollmentCalls, 0);
+});
+
 test('wrong gateway fingerprint blocks before identity enrollment', async () => {
   const clock = new FakeClock();
   const security = new FakeNativeSecurityAdapter(clock.now);
@@ -56,6 +84,7 @@ test('wrong gateway fingerprint blocks before identity enrollment', async () => 
     security,
     store: new InMemoryConnectionMetadataStore(),
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   await assertFlowError(
@@ -74,6 +103,7 @@ test('locally prepared enrollment never masquerades as a submitted approval requ
     security,
     store: new InMemoryConnectionMetadataStore(),
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   await assertFlowError(
@@ -94,6 +124,7 @@ test('coordinator submits prepared enrollment and applies the Gateway-signed dec
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
     enrollmentTransport: {
       async submit(session) {
@@ -138,6 +169,7 @@ test('coordinator keeps prepared state fail-closed when enrollment submission fa
     security,
     store: new InMemoryConnectionMetadataStore(),
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
     enrollmentTransport: {
       async submit() {
@@ -164,6 +196,7 @@ test('approved pairing stores safe metadata without pairing code or JOIN secret'
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));
@@ -199,6 +232,7 @@ test('approval cannot broaden constraints or remove the sole Relay route', async
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));
@@ -235,6 +269,7 @@ test('denied, expired, and revoked states never persist; revocation clears nativ
     security,
     store,
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
   });
   const session = await coordinator.start(validBootstrapJson(NOW));

@@ -34,6 +34,7 @@ import {
 export type PairingUiStatus = 'idle' | 'submitting' | 'pending' | 'approved' | 'error';
 
 export interface GatewayConnectionContextValue {
+  readonly gatewayHttpPort: number | undefined;
   readonly state: ConnectionState;
   readonly records: readonly ApprovedGatewayRecord[];
   readonly selectedRecord: ApprovedGatewayRecord | null;
@@ -62,7 +63,11 @@ function platformForRuntime(): MobilePlatform {
 export function GatewayConnectionProvider({
   children,
   runtime,
-}: PropsWithChildren<{ readonly runtime?: MobileConnectionRuntime }>) {
+  gatewayHttpPort,
+}: PropsWithChildren<{
+  readonly runtime?: MobileConnectionRuntime;
+  readonly gatewayHttpPort: number | undefined;
+}>) {
   const runtimeRef = useRef<MobileConnectionRuntime>(
     runtime ?? createDefaultMobileConnectionRuntime(),
   );
@@ -73,6 +78,7 @@ export function GatewayConnectionProvider({
         security: runtimeRef.current.security,
         store: runtimeRef.current.store,
         platform,
+        gatewayHttpPort,
         enrollmentTransport: createRelayPairingEnrollmentTransport({
           relay: runtimeRef.current.relay,
           e2ee: runtimeRef.current.e2ee,
@@ -80,7 +86,7 @@ export function GatewayConnectionProvider({
           platform,
         }),
       }),
-    [platform],
+    [gatewayHttpPort, platform],
   );
   const [records, setRecords] = useState<readonly ApprovedGatewayRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -254,6 +260,7 @@ export function GatewayConnectionProvider({
 
   const value = useMemo<GatewayConnectionContextValue>(
     () => ({
+      gatewayHttpPort,
       state,
       records,
       selectedRecord,
@@ -274,6 +281,7 @@ export function GatewayConnectionProvider({
     }),
     [
       state,
+      gatewayHttpPort,
       records,
       selectedRecord,
       pairingStatus,

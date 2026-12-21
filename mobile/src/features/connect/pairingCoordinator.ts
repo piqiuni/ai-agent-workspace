@@ -90,7 +90,7 @@ function grantResourceKey(grant: MobileGrant): string {
 function routeKey(route: MobileRouteDescriptor): string {
   return route.kind === 'relay'
     ? `relay\u0000${route.origin}\u0000${route.routeId}`
-    : `ssh\u0000${route.username}\u0000${route.host}\u0000${route.port}\u0000${route.hostKeyFingerprint}`;
+    : `ssh\u0000${route.username}\u0000${route.host}\u0000${route.port}\u0000${route.hostKeyFingerprint}\u0000${route.mobileProtocolPort}`;
 }
 
 function constraintsWithinRequest(
@@ -152,6 +152,7 @@ export class PairingCoordinator {
   readonly #store: ConnectionMetadataStore;
   readonly #now: () => number;
   readonly #platform: MobilePlatform;
+  readonly #gatewayHttpPort: number | undefined;
   readonly #requestedGrants?: readonly MobileGrant[];
   readonly #enrollment?: PairingEnrollmentTransport;
 
@@ -159,6 +160,7 @@ export class PairingCoordinator {
     readonly security: NativeSecurityAdapter;
     readonly store: ConnectionMetadataStore;
     readonly platform: MobilePlatform;
+    readonly gatewayHttpPort: number | undefined;
     readonly now?: () => number;
     readonly requestedGrants?: readonly MobileGrant[];
     readonly enrollmentTransport?: PairingEnrollmentTransport;
@@ -167,6 +169,16 @@ export class PairingCoordinator {
     this.#store = input.store;
     this.#platform = input.platform;
     this.#now = input.now ?? Date.now;
+    const gatewayHttpPort = input.gatewayHttpPort;
+    if (
+      gatewayHttpPort !== undefined &&
+      (!Number.isSafeInteger(gatewayHttpPort) ||
+        gatewayHttpPort < 1 ||
+        gatewayHttpPort > 65_535)
+    ) {
+      throw new PairingFlowError('pairing_request_rejected');
+    }
+    this.#gatewayHttpPort = gatewayHttpPort;
     if (input.requestedGrants && !validGrants(input.requestedGrants)) {
       throw new PairingFlowError('pairing_request_rejected');
     }
@@ -176,7 +188,9 @@ export class PairingCoordinator {
 
   async start(rawPayload: string): Promise<PairingSession> {
     const now = this.#now();
-    const parsed = parsePairingPayload(rawPayload, now);
+    const parsed = parsePairingPayload(rawPayload, now, {
+      gatewayHttpPort: this.#gatewayHttpPort,
+    });
     if (!parsed.ok) throw new PairingFlowError(parsed.error);
     const bootstrap = parsed.value;
     if (!selectRelayRoute(bootstrap.routes)) {

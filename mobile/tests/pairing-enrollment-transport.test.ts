@@ -29,6 +29,7 @@ async function preparedSession() {
     security,
     store: new InMemoryConnectionMetadataStore(),
     platform: 'android',
+    gatewayHttpPort: undefined,
     now: clock.now,
     enrollmentTransport: {
       async submit() {},

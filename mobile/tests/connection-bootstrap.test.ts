@@ -20,8 +20,10 @@ import {
   validBootstrapJson,
 } from './connect-test-helpers';
 
+const SERVER_ONLY = { gatewayHttpPort: undefined } as const;
+
 test('pairing payload accepts the bounded Windows bootstrap shape', () => {
-  const parsed = parsePairingPayload(validBootstrapJson(), NOW);
+  const parsed = parsePairingPayload(validBootstrapJson(), NOW, SERVER_ONLY);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
   assert.equal(parsed.value.gateway.id, GATEWAY_ID);
@@ -34,17 +36,17 @@ test('pairing parser rejects duplicate fields and impossible lifetimes', () => {
     '"v":"mobile-pairing-v1"',
     '"v":"mobile-pairing-v1","v":"mobile-pairing-v1"',
   );
-  assert.deepEqual(parsePairingPayload(duplicate, NOW), {
+  assert.deepEqual(parsePairingPayload(duplicate, NOW, SERVER_ONLY), {
     ok: false,
     error: 'duplicate_key',
   });
-  assert.equal(parsePairingBootstrapValue(validBootstrap(NOW), NOW).ok, true);
+  assert.equal(parsePairingBootstrapValue(validBootstrap(NOW), NOW, SERVER_ONLY).ok, true);
   assert.deepEqual(
-    parsePairingBootstrapValue(validBootstrap(NOW - 5 * 60_000), NOW),
+    parsePairingBootstrapValue(validBootstrap(NOW - 5 * 60_000), NOW, SERVER_ONLY),
     { ok: false, error: 'bootstrap_expired' },
   );
   assert.deepEqual(
-    parsePairingBootstrapValue(validBootstrap(NOW + 20 * 60_000), NOW),
+    parsePairingBootstrapValue(validBootstrap(NOW + 20 * 60_000), NOW, SERVER_ONLY),
     { ok: false, error: 'bootstrap_ttl_invalid' },
   );
 });
@@ -55,19 +57,80 @@ test('pairing parser rejects altered identities, SSH downgrade and non-WSS relay
     ...bootstrap,
     gateway: { ...bootstrap.gateway, keyFingerprint: 'A'.repeat(64) },
   };
-  assert.equal(parsePairingBootstrapValue(uppercase, NOW).ok, false);
+  assert.equal(parsePairingBootstrapValue(uppercase, NOW, SERVER_ONLY).ok, false);
 
   const altered = {
     ...bootstrap,
     gateway: { ...bootstrap.gateway, id: 'gw:v1:99999999-9999-4999-8999-999999999999' },
   };
-  assert.equal(parsePairingBootstrapValue(altered, NOW).ok, false);
+  assert.equal(parsePairingBootstrapValue(altered, NOW, SERVER_ONLY).ok, false);
 
   const plaintextRelay = {
     ...bootstrap,
     routes: [{ kind: 'relay' as const, origin: 'ws://relay.example.com', routeId: ROUTE_ID }],
   };
-  assert.equal(parsePairingBootstrapValue(plaintextRelay, NOW).ok, false);
+  assert.equal(parsePairingBootstrapValue(plaintextRelay, NOW, SERVER_ONLY).ok, false);
+});
+
+test('SSH pairing routes carry a dedicated mobile protocol listener port', () => {
+  const bootstrap = validBootstrap();
+  const route = {
+    kind: 'ssh' as const,
+    host: 'studio.example.com',
+    port: 22222,
+    username: 'sovrel-mobile',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 18443,
+  };
+  const accepted = parsePairingBootstrapValue(
+    { ...bootstrap, routes: [route] },
+    NOW,
+    SERVER_ONLY,
+  );
+  assert.equal(accepted.ok, true);
+  if (accepted.ok) {
+    assert.equal(accepted.value.routes[0]?.kind, 'ssh');
+    if (accepted.value.routes[0]?.kind === 'ssh') {
+      assert.equal(accepted.value.routes[0].mobileProtocolPort, 18443);
+    }
+  }
+
+  for (const mobileProtocolPort of [1023, 8060, 22222, 65_536]) {
+    assert.equal(
+      parsePairingBootstrapValue(
+        {
+          ...bootstrap,
+          routes: [{ ...route, mobileProtocolPort }],
+        },
+        NOW,
+        SERVER_ONLY,
+      ).ok,
+      false,
+    );
+  }
+
+  assert.deepEqual(
+    parsePairingBootstrapValue(
+      {
+        ...bootstrap,
+        routes: [{ ...route, mobileProtocolPort: 19_000 }],
+      },
+      NOW,
+      { gatewayHttpPort: 19_000 },
+    ),
+    { ok: false, error: 'mobile_protocol_port_conflict' },
+  );
+
+  const legacyRoute = { ...route } as Record<string, unknown>;
+  delete legacyRoute.mobileProtocolPort;
+  assert.deepEqual(
+    parsePairingBootstrapValue(
+      { ...bootstrap, routes: [legacyRoute] },
+      NOW,
+      SERVER_ONLY,
+    ),
+    { ok: false, error: 'legacy_ssh_route_upgrade_required' },
+  );
 });
 
 test('read-only grants are explicit, scoped and contain no wildcard', () => {
