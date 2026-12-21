@@ -16,6 +16,7 @@ export const RelayCloseCode = {
   HeartbeatTimeout: 4009,
   CapacityExceeded: 4010,
   ControlUnavailable: 4011,
+  AccessRevoked: 4012,
 } as const;
 
 export type RelayCloseCodeValue = (typeof RelayCloseCode)[keyof typeof RelayCloseCode];

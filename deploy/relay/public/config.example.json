@@ -39,6 +39,9 @@
     "maxAccounts": 10000,
     "maxRateLimiterKeys": 20000
   },
+  "clientAddress": {
+    "mode": "direct"
+  },
   "retention": {
     "auditRetentionMs": 604800000,
     "accessMetadataRetentionMs": 86400000,

@@ -48,7 +48,11 @@ async function reservePorts(count: number): Promise<number[]> {
   return ports;
 }
 
-async function writeConfig(dir: string, ports: readonly number[]): Promise<{
+async function writeConfig(
+  dir: string,
+  ports: readonly number[],
+  overrides: Record<string, unknown> = {},
+): Promise<{
   readonly configFile: string;
   readonly stateFile: string;
   readonly metadataKeyFile: string;
@@ -94,6 +98,7 @@ async function writeConfig(dir: string, ports: readonly number[]): Promise<{
       push: { mode: "management-only" },
       maintenance: { retentionIntervalMs: 60_000 },
       logging: { level: "info" },
+      ...overrides,
     }),
     "utf8",
   );
@@ -197,8 +202,11 @@ class Client {
   }
 }
 
-async function openClient(url: string): Promise<Client> {
-  const ws = new WebSocket(url, { perMessageDeflate: false });
+async function openClient(url: string, headers?: Record<string, string>): Promise<Client> {
+  const ws = new WebSocket(url, {
+    perMessageDeflate: false,
+    ...(headers ? { headers } : {}),
+  });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("open_timeout")), 2000);
     ws.once("open", () => {
@@ -231,8 +239,9 @@ async function expectJoinRejected(
   role: RelayPeerRole,
   routeId: string,
   token: string,
+  headers?: Record<string, string>,
 ): Promise<number> {
-  const client = await openClient(url);
+  const client = await openClient(url, headers);
   client.ws.send(encodeJoinFrame(role, routeId, Buffer.from(token)), { binary: true });
   const closed = await client.waitClose();
   return closed.code;
@@ -464,6 +473,14 @@ test("full stack issued credentials join through opaque relay and survive restar
   );
   assert.equal(revoked.status, 200);
   assert.equal(revoked.body.result.status, "revoked");
+  const deviceRevocationClosures = await Promise.all([
+    secondGatewayPeer.client.waitClose(),
+    secondMobilePeer.client.waitClose(),
+  ]);
+  for (const closure of deviceRevocationClosures) {
+    assert.equal(closure.code, 4012);
+    assert.equal(closure.reason, "device_revoked");
+  }
   assert.equal(
     await expectJoinRejected(
       endpoints.dataPlane.url,
@@ -488,6 +505,168 @@ test("full stack issued credentials join through opaque relay and survive restar
   assert.equal(postRestartMetrics.controlPlane.devices.revoked, 1);
   assert.equal(JSON.stringify(postRestartMetrics).includes(opaqueSentinel.toString()), false);
   assert.equal(JSON.stringify(restartRecords).includes(opaqueSentinel.toString()), false);
-  secondGatewayPeer.client.ws.close();
-  secondMobilePeer.client.ws.close();
+});
+
+test("full stack route and account revocation close both attached roles", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "relay-ops-revocation-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ports = await reservePorts(2);
+  const files = await writeConfig(dir, ports);
+  const service = loadPublicRelayService({ configFile: files.configFile });
+  t.after(async () => {
+    await service.close().catch(() => undefined);
+  });
+  const endpoints = await service.start();
+  const controlBase = `http://127.0.0.1:${endpoints.controlPlane.port}`;
+
+  const createJoinedRoute = async (label: string) => {
+    const created = await requestJson(`${controlBase}/ops/v1/accounts`, "POST", OPS_TOKEN, {
+      displayName: `Tenant ${label}`,
+    });
+    assert.equal(created.status, 201);
+    const adminToken = created.body.result.adminToken as string;
+    const accountId = created.body.result.account.accountId as string;
+    const gateway = await requestJson(`${controlBase}/control/v1/devices`, "POST", adminToken, {
+      kind: "gateway",
+      displayName: `Gateway ${label}`,
+    });
+    const mobile = await requestJson(`${controlBase}/control/v1/devices`, "POST", adminToken, {
+      kind: "mobile",
+      displayName: `Mobile ${label}`,
+    });
+    const route = await requestJson(`${controlBase}/control/v1/routes`, "POST", adminToken, {
+      gatewayDeviceId: gateway.body.result.deviceId,
+      mobileDeviceId: mobile.body.result.deviceId,
+      label,
+    });
+    assert.equal(route.status, 201);
+    const routeId = route.body.result.routeId as string;
+    const gatewayCredential = await requestJson(
+      `${controlBase}/control/v1/routes/${encodeURIComponent(routeId)}/credentials`,
+      "POST",
+      adminToken,
+      { role: "gateway" },
+    );
+    const mobileCredential = await requestJson(
+      `${controlBase}/control/v1/routes/${encodeURIComponent(routeId)}/credentials`,
+      "POST",
+      adminToken,
+      { role: "mobile" },
+    );
+    assert.equal(gatewayCredential.status, 201);
+    assert.equal(mobileCredential.status, 201);
+    const gatewayPeer = await joinRelay(
+      endpoints.dataPlane.url,
+      "gateway",
+      routeId,
+      gatewayCredential.body.result.token,
+    );
+    const mobilePeer = await joinRelay(
+      endpoints.dataPlane.url,
+      "mobile",
+      routeId,
+      mobileCredential.body.result.token,
+    );
+    return { accountId, adminToken, routeId, gatewayPeer, mobilePeer };
+  };
+
+  const routeCase = await createJoinedRoute("route-revoke");
+  const routeRevoked = await requestJson(
+    `${controlBase}/control/v1/routes/${encodeURIComponent(routeCase.routeId)}/revoke`,
+    "POST",
+    routeCase.adminToken,
+  );
+  assert.equal(routeRevoked.status, 200);
+  const routeClosures = await Promise.all([
+    routeCase.gatewayPeer.client.waitClose(),
+    routeCase.mobilePeer.client.waitClose(),
+  ]);
+  for (const closure of routeClosures) {
+    assert.equal(closure.code, 4012);
+    assert.equal(closure.reason, "route_revoked");
+  }
+  const repeatedRouteRevoke = await requestJson(
+    `${controlBase}/control/v1/routes/${encodeURIComponent(routeCase.routeId)}/revoke`,
+    "POST",
+    routeCase.adminToken,
+  );
+  assert.equal(repeatedRouteRevoke.status, 200);
+
+  const accountCase = await createJoinedRoute("account-revoke");
+  const accountRevoked = await requestJson(
+    `${controlBase}/ops/v1/accounts/${encodeURIComponent(accountCase.accountId)}/revoke`,
+    "POST",
+    OPS_TOKEN,
+  );
+  assert.equal(accountRevoked.status, 200);
+  const accountClosures = await Promise.all([
+    accountCase.gatewayPeer.client.waitClose(),
+    accountCase.mobilePeer.client.waitClose(),
+  ]);
+  for (const closure of accountClosures) {
+    assert.equal(closure.code, 4012);
+    assert.equal(closure.reason, "account_revoked");
+  }
+});
+
+test("trusted loopback proxy derives independent join rate-limit buckets from one strict IP", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "relay-ops-proxy-ip-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ports = await reservePorts(2);
+  const files = await writeConfig(dir, ports, {
+    policy: { joinAttemptsPerIp: 1 },
+    clientAddress: {
+      mode: "trusted-loopback-proxy",
+      header: "x-forwarded-for",
+    },
+  });
+  const service = loadPublicRelayService({ configFile: files.configFile });
+  t.after(async () => {
+    await service.close().catch(() => undefined);
+  });
+  const endpoints = await service.start();
+  const invalidRoute = "route_proxy_abcdefghijklmnop";
+  const invalidToken = "wrong___token_0123456789abcdef";
+  const clientIp = { "x-forwarded-for": "203.0.113.40" };
+  const otherIp = { "x-forwarded-for": "203.0.113.41" };
+
+  assert.equal(
+    await expectJoinRejected(
+      endpoints.dataPlane.url,
+      "gateway",
+      invalidRoute,
+      invalidToken,
+      clientIp,
+    ),
+    4001,
+  );
+  assert.equal(
+    await expectJoinRejected(
+      endpoints.dataPlane.url,
+      "gateway",
+      invalidRoute,
+      invalidToken,
+      clientIp,
+    ),
+    4011,
+  );
+  assert.equal(
+    await expectJoinRejected(
+      endpoints.dataPlane.url,
+      "gateway",
+      invalidRoute,
+      invalidToken,
+      otherIp,
+    ),
+    4001,
+  );
+  const controlBase = `http://127.0.0.1:${endpoints.controlPlane.port}`;
+  const metrics = await requestJson(
+    `${controlBase}/ops/v1/metrics`,
+    "GET",
+    OPS_TOKEN,
+  );
+  assert.equal(metrics.status, 200);
+  assert.equal(metrics.body.result.controlPlane.joins.denied.rate_limited, 1);
+  assert.equal(metrics.body.result.controlPlane.joins.denied.unknown_route, 2);
 });

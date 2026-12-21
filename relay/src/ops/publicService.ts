@@ -1,4 +1,5 @@
 import { createSecureContext } from "node:tls";
+import { createRelayClientAddressResolver } from "../clientAddress.js";
 import type { RelayJoinDecision } from "../authorizer.js";
 import { ControlHttpServer, type ControlListenInfo } from "../control/controlHttpServer.js";
 import { PublicRelayControlPlane } from "../control/controlPlane.js";
@@ -266,6 +267,7 @@ export class PublicRelayService {
     this.#phase = "starting";
     try {
       const snapshot = this.#loadOrInitializeState();
+      let relayServer: RelayServer | null = null;
       const controlPlane = new PublicRelayControlPlane({
         now: this.#now,
         policy: this.#config.policy,
@@ -276,8 +278,11 @@ export class PublicRelayService {
           : {}),
         state: snapshot,
         onPersist: (next) => this.#persistState(next),
+        onConnectionRevoked: (event) => {
+          relayServer?.disconnectRoutes(event.routeIds, event.reason);
+        },
       });
-      const relayServer = new RelayServer({
+      relayServer = new RelayServer({
         host: this.#config.dataPlane.host,
         port: this.#config.dataPlane.port,
         ...(this.#material.dataPlaneTls ? { tls: this.#material.dataPlaneTls } : {}),
@@ -285,6 +290,7 @@ export class PublicRelayService {
         authorizer: (request) => toRelayJoinDecision(controlPlane.authorizeJoin(request)),
         limits: this.#config.limits,
         ready: () => this.#isReady(),
+        resolveClientAddress: createRelayClientAddressResolver(this.#config.clientAddress),
       });
       const controlHttpServer = new ControlHttpServer({
         host: this.#config.controlPlane.host,

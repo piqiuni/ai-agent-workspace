@@ -4,9 +4,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket, type ClientOptions, type RawData } from "ws";
 import {
   StaticJoinTokenAuthorizer,
+  type RelayJoinDecision,
   type RelayJoinAuthorizer,
   type StaticJoinGrant,
 } from "../src/authorizer.js";
+import { createRelayClientAddressResolver } from "../src/clientAddress.js";
 import {
   decodeAcceptedFrame,
   encodeJoinFrame,
@@ -17,6 +19,7 @@ import {
   DEFAULT_RELAY_LIMITS,
   RelayServer,
   type RelayServerLimits,
+  type RelayServerOptions,
   type RelayListenInfo,
 } from "../src/server.js";
 
@@ -153,6 +156,8 @@ async function join(
 async function startRelay(
   t: TestContext,
   overrides: Partial<RelayServerLimits> = {},
+  joinAuthorizer: RelayJoinAuthorizer = authorizer(),
+  resolveClientAddress?: RelayServerOptions["resolveClientAddress"],
 ): Promise<{ server: RelayServer; info: RelayListenInfo }> {
   const limits: RelayServerLimits = {
     ...DEFAULT_RELAY_LIMITS,
@@ -167,8 +172,9 @@ async function startRelay(
     host: "127.0.0.1",
     port: 0,
     allowInsecureLoopback: true,
-    authorizer: authorizer(),
+    authorizer: joinAuthorizer,
     limits,
+    ...(resolveClientAddress ? { resolveClientAddress } : {}),
   });
   const info = await server.start();
   t.after(async () => {
@@ -356,4 +362,101 @@ test("connection admission limit rejects new upgrades before authentication", as
   const first = await openClient(info.url);
   await expectUpgradeStatus(info.url, 503);
   first.ws.close(1000, "done");
+});
+
+test("route revocation closes both roles, is idempotent and leaves other routes usable", async (t) => {
+  const { server, info } = await startRelay(t);
+  const routeAGateway = await join(info.url, "gateway", ROUTE_A);
+  const routeAMobile = await join(info.url, "mobile", ROUTE_A);
+  const routeBGateway = await join(info.url, "gateway", ROUTE_B);
+  const routeBMobile = await join(info.url, "mobile", ROUTE_B);
+
+  assert.equal(server.disconnectRoutes([ROUTE_A], "route_revoked"), 2);
+  assert.equal(server.disconnectRoutes([ROUTE_A], "route_revoked"), 0);
+  const revokedClosures = await Promise.all([
+    routeAGateway.client.waitClose(),
+    routeAMobile.client.waitClose(),
+  ]);
+  for (const closure of revokedClosures) {
+    assert.equal(closure.code, 4012);
+    assert.equal(closure.reason, "route_revoked");
+  }
+
+  const unaffected = Buffer.from("route-b-still-opaque");
+  routeBGateway.client.ws.send(unaffected, { binary: true });
+  assert.deepEqual(await routeBMobile.client.nextMessage(), unaffected);
+  await waitFor(() => server.stats().activeRoutes === 1);
+});
+
+test("revocation during authorization closes the pending join and cannot attach later", async (t) => {
+  let markStarted: (() => void) | null = null;
+  const decision: { resolve?: (value: RelayJoinDecision) => void } = {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const pendingAuthorizer: RelayJoinAuthorizer = () => {
+    markStarted?.();
+    return new Promise<RelayJoinDecision>((resolve) => {
+      decision.resolve = resolve;
+    });
+  };
+  const { server, info } = await startRelay(t, { handshakeTimeoutMs: 1000 }, pendingAuthorizer);
+  const client = await openClient(info.url);
+  client.sendJoin("gateway", ROUTE_A);
+  await started;
+  const closed = client.waitClose();
+
+  assert.equal(server.disconnectRoutes([ROUTE_A], "account_revoked"), 1);
+  assert.ok(decision.resolve);
+  decision.resolve({ allowed: true });
+  const closure = await closed;
+  assert.equal(closure.code, 4012);
+  assert.equal(closure.reason, "account_revoked");
+  await waitFor(() => server.stats().activeRoutes === 0);
+});
+
+test("trusted proxy headers are ignored unless explicitly enabled for a loopback peer", async (t) => {
+  const directObserved: Array<string | null> = [];
+  const directAuthorizer: RelayJoinAuthorizer = (request) => {
+    directObserved.push(request.remoteAddress);
+    return { allowed: false, outcome: "invalid_credential" };
+  };
+  const direct = await startRelay(t, {}, directAuthorizer);
+  const directClient = await openClient(direct.info.url, {
+    headers: { "x-forwarded-for": "203.0.113.10" },
+  });
+  directClient.sendJoin("gateway", ROUTE_A);
+  await directClient.waitClose();
+  await waitFor(() => directObserved.length === 1);
+  assert.match(directObserved[0] ?? "", /^(?:127\.0\.0\.1|::1)$/);
+
+  const trustedObserved: Array<string | null> = [];
+  const trustedAuthorizer: RelayJoinAuthorizer = (request) => {
+    trustedObserved.push(request.remoteAddress);
+    return { allowed: false, outcome: "invalid_credential" };
+  };
+  const trusted = await startRelay(
+    t,
+    {},
+    trustedAuthorizer,
+    createRelayClientAddressResolver({
+      mode: "trusted-loopback-proxy",
+      header: "x-forwarded-for",
+    }),
+  );
+  const trustedClient = await openClient(trusted.info.url, {
+    headers: { "x-forwarded-for": "203.0.113.11" },
+  });
+  trustedClient.sendJoin("gateway", ROUTE_A);
+  await trustedClient.waitClose();
+  await waitFor(() => trustedObserved.length === 1);
+  assert.equal(trustedObserved[0], "203.0.113.11");
+
+  const ambiguousClient = await openClient(trusted.info.url, {
+    headers: { "x-forwarded-for": "203.0.113.12, 127.0.0.1" },
+  });
+  ambiguousClient.sendJoin("gateway", ROUTE_A);
+  await ambiguousClient.waitClose();
+  await waitFor(() => trustedObserved.length === 2);
+  assert.match(trustedObserved[1] ?? "", /^(?:127\.0\.0\.1|::1)$/);
 });

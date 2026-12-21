@@ -13,6 +13,7 @@ relay.example.com {
 	@relay path /relay/v1
 	handle @relay {
 		reverse_proxy 127.0.0.1:8787 {
+				header_up X-Forwarded-For {remote_host}
 			flush_interval -1
 		}
 	}

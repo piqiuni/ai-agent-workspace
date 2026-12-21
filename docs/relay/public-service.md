@@ -115,14 +115,20 @@ node dist/src/ops/publicAdmin.js validate --config /etc/sovrel-relay-public/conf
   "port": 8787,
   "tls": null,
   "allowInsecureLoopback": true
+},
+"clientAddress": {
+  "mode": "trusted-loopback-proxy",
+  "header": "x-forwarded-for"
 }
 ```
 
 同时把 `controlPlane` 绑定到 `127.0.0.1:8788`（优先保留 TLS）。配置文件解析器
 会拒绝把 `allowInsecureLoopback` 模式监听到非回环地址。Caddy/nginx 示例只转发
-`/relay/v1`，不转发 `/metrics`、`/ops/v1` 或 `/control/v1`。在反代模式下，Relay
-看到的客户端地址是代理的回环地址，按 IP 的 join 限流会被合并；公网多租户应优先
-使用直接 TLS 模式，或在边缘代理上实施按客户端 IP 的限流并记录该限制。
+`/relay/v1`，不转发 `/metrics`、`/ops/v1` 或 `/control/v1`，并覆盖为单一
+`X-Forwarded-For: $remote_addr`。只有显式启用 `trusted-loopback-proxy`、数据面
+监听回环地址且实际对端也是回环代理时，Relay 才读取该单一 IP；直连模式会忽略转发
+头，非回环对端和多值/非法头也不会被信任。经 Cloudflare Tunnel 时改为
+`"header": "cf-connecting-ip"`，并确保公网只能经过该隧道进入回环数据面。
 
 ## 4. 账户、设备、路由与短时凭证
 
@@ -179,7 +185,9 @@ route 必须同时绑定同一账户内一个 active Gateway 设备和一个 act
 `rotate` 会撤销该 route/role 尚未使用的旧 active 凭证；已消耗凭证本就不能再用。
 设备失窃时应撤销设备、route、未用凭证和推送凭证；Gateway 侧还要同步撤销移动
 grant、SSH key（如有）与推送 token。控制面的撤销动作必须由运行时关闭该对象
-对应的已建立数据连接；仅拒绝新连接不满足失窃演练验收。
+对应的已建立数据连接；仅拒绝新连接不满足失窃演练验收。受影响 route 的两端和
+正在鉴权的 join 以应用关闭码 `4012` 断开，原因分别为 `account_revoked`、
+`device_revoked` 或 `route_revoked`；对不响应 close 握手的对端在 1 秒内强制终止。
 
 ## 5. HTTP 与 WSS API
 

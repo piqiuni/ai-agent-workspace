@@ -60,6 +60,7 @@ test("public config example follows publicConfig and fails closed on placeholder
   const exampleText = read("config.example.json");
   const example = JSON.parse(exampleText);
   assert.deepEqual(Object.keys(example).sort(), [
+    "clientAddress",
     "controlPlane",
     "dataPlane",
     "limits",
@@ -78,6 +79,7 @@ test("public config example follows publicConfig and fails closed on placeholder
   assert.equal(example.controlPlane.host, "0.0.0.0");
   assert.equal(example.controlPlane.port, 8788);
   assert.equal(example.dataPlane.allowInsecureLoopback, false);
+  assert.deepEqual(example.clientAddress, { mode: "direct" });
   assert.deepEqual(example.dataPlane.tls, {
     certFile: "/run/secrets/sovrel-relay-public/tls/fullchain.pem",
     keyFile: "/run/secrets/sovrel-relay-public/tls/privkey.pem",
@@ -105,6 +107,7 @@ test("public config example follows publicConfig and fails closed on placeholder
   assert.equal(parsed.push.mode, "management-only");
   assert.equal(parsed.dataPlane.tls?.certFile, valid.dataPlane.tls.certFile);
   assert.equal(parsed.controlPlane.port, 8788);
+  assert.deepEqual(parsed.clientAddress, { mode: "direct" });
   assert.equal(parsed.policy.maxCredentialTtlMs, 300_000);
   assert.equal(parsed.retention.auditRetentionMs, 604_800_000);
 
@@ -293,6 +296,7 @@ test("TLS reverse proxies expose only the data-plane path and local health", () 
   assert.match(caddy, /remote_ip 127\.0\.0\.1 ::1/);
   assert.match(caddy, /@relay path \/relay\/v1/);
   assert.match(caddy, /reverse_proxy 127\.0\.0\.1:8787/);
+  assert.match(caddy, /header_up X-Forwarded-For \{remote_host\}/);
   assert.match(caddy, /flush_interval -1/);
   assert.match(caddy, /respond 404/);
   assert.doesNotMatch(caddy, /8788|\/metrics|\/ops\/v1|\/control\/v1/);
@@ -303,6 +307,7 @@ test("TLS reverse proxies expose only the data-plane path and local health", () 
   assert.match(nginx, /location = \/relay\/v1/);
   assert.match(nginx, /proxy_http_version 1\.1;/);
   assert.match(nginx, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(nginx, /proxy_set_header X-Forwarded-For \$remote_addr;/);
   assert.match(nginx, /proxy_buffering off;/);
   assert.match(nginx, /proxy_request_buffering off;/);
   assert.match(nginx, /deny all;/);
