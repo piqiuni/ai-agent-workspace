@@ -6,6 +6,9 @@ import type {
   ProjectImportResult,
   ProjectImportWorkspaceInput,
   Workspace,
+  WorkspaceDeleteImpact,
+  WorkspaceDeletionRequest,
+  WorkspaceDeletionResponse,
   WorkspaceInput,
   WorkspaceReadOnlyPreview,
 } from './types';
@@ -85,6 +88,22 @@ export const projectsApi = {
 
   async deleteWorkspace(id: string): Promise<{ ok: boolean }> {
     return request<{ ok: boolean }>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async workspaceDeleteImpact(id: string): Promise<{ impact: WorkspaceDeleteImpact }> {
+    return request<{ impact: WorkspaceDeleteImpact }>(
+      `/workspaces/${encodeURIComponent(id)}/delete-impact`,
+    );
+  },
+
+  async resolveWorkspaceDeletion(
+    id: string,
+    input?: WorkspaceDeletionRequest,
+  ): Promise<WorkspaceDeletionResponse> {
+    return request<WorkspaceDeletionResponse>(`/workspaces/${encodeURIComponent(id)}`, {
+      ...(input ? jsonBody(input) : {}),
       method: 'DELETE',
     });
   },

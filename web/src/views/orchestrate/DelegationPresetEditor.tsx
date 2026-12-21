@@ -41,6 +41,7 @@ import {
 } from '../../lib/workspaceVerification';
 import {
   mergeWorkspaceState,
+  refreshWorkspaceState,
   subscribeWorkspaceState,
 } from '../../lib/workspaceState';
 
@@ -123,6 +124,7 @@ export function DelegationPresetEditor({
   );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const initializedSteps = useRef(new Set<string>());
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -138,25 +140,9 @@ export function DelegationPresetEditor({
 
   useEffect(() => {
     let active = true;
-    void api.workspaces()
-      .then(({ workspaces: result }) => {
-        if (!active) return;
-        setWorkspaces(result);
-        setSteps((current) => current.map((step) => {
-          if (step.target.hostId && step.target.workspaceId) return step;
-          const host = hosts.find((item) => item.id === step.target.hostId && item.enabled !== false)
-            ?? hosts.find((item) => item.enabled !== false);
-          const workspace = verifiedWorkspacesOnHost(result, host?.id ?? '')[0];
-          const providerId = advertisedProvidersForHost(host ?? null)[0] ?? step.target.providerId;
-          return {
-            ...step,
-            target: {
-              hostId: host?.id ?? '',
-              workspaceId: workspace?.id ?? '',
-              providerId,
-            },
-          };
-        }));
+    void refreshWorkspaceState()
+      .then((result) => {
+        if (active && result.published) setWorkspaces(result.workspaces);
       })
       .catch((cause) => {
         if (active) {
@@ -182,6 +168,37 @@ export function DelegationPresetEditor({
     };
   }, [hosts, t]);
 
+  useEffect(() => {
+    setSteps((current) => {
+      let changed = false;
+      const next = current.map((step) => {
+        if (initializedSteps.current.has(step.stepId)) return step;
+        if (step.target.hostId && step.target.workspaceId) {
+          initializedSteps.current.add(step.stepId);
+          return step;
+        }
+        const host =
+          hosts.find((item) => item.id === step.target.hostId && item.enabled !== false) ??
+          hosts.find((item) => item.enabled !== false);
+        const workspace = verifiedWorkspacesOnHost(workspaces, host?.id ?? '')[0];
+        if (!workspace) return step;
+        initializedSteps.current.add(step.stepId);
+        changed = true;
+        const providerId =
+          advertisedProvidersForHost(host ?? null)[0] ?? step.target.providerId;
+        return {
+          ...step,
+          target: {
+            hostId: host?.id ?? '',
+            workspaceId: workspace?.id ?? '',
+            providerId,
+          },
+        };
+      });
+      return changed ? next : current;
+    });
+  }, [hosts, workspaces]);
+
   useEffect(
     () =>
       subscribeWorkspaceState((detail) =>
@@ -203,6 +220,7 @@ export function DelegationPresetEditor({
       : '';
 
   const changeStep = (index: number, next: DelegationPresetStep) => {
+    initializedSteps.current.add(next.stepId);
     setSteps((current) => current.map((step, item) => item === index ? next : step));
   };
 
@@ -228,20 +246,24 @@ export function DelegationPresetEditor({
     }
     const host = hosts.find((item) => item.enabled !== false);
     const workspace = verifiedWorkspacesOnHost(workspaces, host?.id ?? '')[0];
-    setSteps((current) => [
-      ...current,
-      {
-        stepId: nextStepId(current),
-        target: {
-          hostId: host?.id ?? '',
-          workspaceId: workspace?.id ?? '',
-          providerId: advertisedProvidersForHost(host ?? null)[0] ?? 'codex',
+    setSteps((current) => {
+      const stepId = nextStepId(current);
+      initializedSteps.current.add(stepId);
+      return [
+        ...current,
+        {
+          stepId,
+          target: {
+            hostId: host?.id ?? '',
+            workspaceId: workspace?.id ?? '',
+            providerId: advertisedProvidersForHost(host ?? null)[0] ?? 'codex',
+          },
+          taskText: '',
+          permission: 'readonly',
+          dependsOnStepIds: [],
         },
-        taskText: '',
-        permission: 'readonly',
-        dependsOnStepIds: [],
-      },
-    ]);
+      ];
+    });
   };
 
   const removeStep = (stepId: string) => {
@@ -565,7 +587,13 @@ export function DelegationPresetEditor({
                         <option value="">{t('shell.orchestrate.personalPresets.noWorkspace')}</option>
                       ) : null}
                       {targetWorkspaces.map((workspace) => (
-                        <option value={workspace.id} key={workspace.id}>{workspace.cwd}</option>
+                        <option
+                          value={workspace.id}
+                          key={workspace.id}
+                          data-workspace-verification-state="verified"
+                        >
+                          {workspace.cwd}
+                        </option>
                       ))}
                     </select>
                   </label>

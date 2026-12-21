@@ -14,6 +14,12 @@ import {
 } from '../lib/api';
 import { IconButton, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
+import {
+  mergeWorkspaceState,
+  refreshWorkspaceState,
+  subscribeWorkspaceState,
+} from '../lib/workspaceState';
+import { describeWorkspaceVerification } from '../lib/workspaceVerification';
 
 type ForkableProvider = 'codex' | 'agy';
 
@@ -143,15 +149,21 @@ export function ForkSessionDialog({
 
   useEffect(() => {
     let active = true;
-    void api.workspaces()
+    const unsubscribe = subscribeWorkspaceState((detail) => {
+      if (active) {
+        setWorkspaces((current) => mergeWorkspaceState(current, detail));
+      }
+    });
+    void refreshWorkspaceState()
       .then((response) => {
-        if (active) setWorkspaces(response.workspaces);
+        if (active && response.published) setWorkspaces(response.workspaces);
       })
       .catch((cause: unknown) => {
         if (active) setError(errorMessage(cause, t('dialog.fork.error.workspaces')));
       });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -296,11 +308,22 @@ export function ForkSessionDialog({
                   disabled={!targetHost}
                 >
                   <option value="">{t('dialog.fork.providerDefault')}</option>
-                  {targetWorkspaces.map((workspace) => (
-                    <option value={workspace.id} key={workspace.id}>
-                      {workspace.cwd}{workspace.branch ? ` · ${workspace.branch}` : ''}
-                    </option>
-                  ))}
+                  {targetWorkspaces.map((workspace) => {
+                    const verification = describeWorkspaceVerification(
+                      targetHost ?? undefined,
+                      workspace,
+                      { t, allWorkspaces: workspaces, hosts },
+                    );
+                    return (
+                      <option
+                        value={workspace.id}
+                        key={workspace.id}
+                        data-workspace-verification-state={verification.state}
+                      >
+                        {workspace.cwd}{workspace.branch ? ` · ${workspace.branch}` : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               {preview?.kind === 'context' ? (

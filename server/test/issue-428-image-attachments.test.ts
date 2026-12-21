@@ -24,13 +24,20 @@ const pngBytes = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
 );
+const secondPngBytes = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
 const pngBase64 = pngBytes.toString("base64");
+const secondPngBase64 = secondPngBytes.toString("base64");
 const workspacePng = path.join(workspaceDir, "pixel.png");
 const uploadPng = path.join(uploadDir, "pixel.png");
+const uploadSecondPng = path.join(uploadDir, "second.png");
 const unverifiedPng = path.join(unverifiedDir, "pixel.png");
 for (const file of [workspacePng, uploadPng, unverifiedPng]) {
   fs.writeFileSync(file, pngBytes);
 }
+fs.writeFileSync(uploadSecondPng, secondPngBytes);
 
 process.env.CODEX_HUB_DATA = dataDir;
 process.env.CODEX_HUB_SECRET = "issue-428-test-secret";
@@ -49,6 +56,7 @@ const {
   pinnedRemoteImageReadCommand,
   prepareImagePayloads,
 } = await import("../src/sessions/imagePayload.js");
+const { readImageDimensions } = await import("../src/imageStudio/imageMetadata.js");
 const { parseClaudeTranscript } = await import("../src/claude/transcript.js");
 const {
   applyLocalAgyTranscriptLine,
@@ -127,6 +135,15 @@ const uploadRef = db.ensureMediaRef({
   name: "pixel.png",
   size: pngBytes.length,
 });
+const uploadSecondRef = db.ensureMediaRef({
+  userId: user.id,
+  hostId: host.id,
+  path: uploadSecondPng,
+  kind: "image",
+  mime: "image/png",
+  name: "second.png",
+  size: secondPngBytes.length,
+});
 db.setUserClaudeResumeMode(user.id, "turn-resume");
 
 const claudeNativeId = crypto.randomUUID();
@@ -190,6 +207,13 @@ async function postRoute(pathname: string, body: unknown) {
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
+async function getRoute(pathname: string) {
+  const response = await fetch(`${routeBaseUrl}${pathname}`, {
+    headers: { cookie: routeCookie },
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
 function pinnedRemoteReadResult(root: string, target: string, data: Buffer) {
   const encodePath = (value: string) =>
     value ? Buffer.from(value, "utf8").toString("base64") : "-";
@@ -230,19 +254,24 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function imageAttachment(filePath = workspacePng, mediaToken = "issue-428-token") {
+function imageAttachment(
+  filePath = workspacePng,
+  mediaToken = "issue-428-token",
+  bytes = pngBytes,
+  name = "pixel.png",
+) {
   return {
-    name: "pixel.png",
+    name,
     mimeHint: "image/png",
-    bytesHint: pngBytes.length,
+    bytesHint: bytes.length,
     path: filePath,
     media: {
       kind: "image" as const,
       url: `/api/hosts/${host.id}/media?media=${mediaToken}`,
       media: mediaToken,
       mime: "image/png",
-      name: "pixel.png",
-      bytes: pngBytes.length,
+      name,
+      bytes: bytes.length,
     },
   };
 }
@@ -254,6 +283,16 @@ async function waitFor(check: () => boolean, label: string, timeoutMs = 5_000): 
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function readFirstPromptLog(promptLog: string, label: string) {
+  await waitFor(
+    () => fs.existsSync(promptLog) && fs.readFileSync(promptLog, "utf8").trim().length > 0,
+    label,
+  );
+  return JSON.parse(fs.readFileSync(promptLog, "utf8").trim().split(/\r?\n/)[0]!) as {
+    prompt: Array<Record<string, unknown>>;
+  };
 }
 
 after(async () => {
@@ -419,6 +458,93 @@ test("AGY ACP sends image blocks, records media, and exposes session capability"
     const snapshot = acp.acpSessionSnapshot(state);
     const userItem = snapshot.turns[0]?.items.find((entry) => entry.type === "userMessage");
     assert.equal(userItem?.media[0]?.media, "issue-428-token");
+  } finally {
+    acp.closeAllAcpSessions();
+  }
+});
+
+test("AGY ACP preserves ordered multi-image blocks and media history", async () => {
+  const promptLog = path.join(tempRoot, "acp-multi-image-prompts.jsonl");
+  let state: Awaited<ReturnType<typeof acp.createAcpSession>> | null = null;
+  try {
+    assert.deepEqual(readImageDimensions(pngBytes), { width: 1, height: 1 });
+    assert.deepEqual(readImageDimensions(secondPngBytes), { width: 1, height: 1 });
+    assert.equal(pngBytes.equals(secondPngBytes), false);
+
+    state = await acp.createAcpSession(user.id, host, workspaceDir, {
+      command: process.execPath,
+      args: [acpFixture, "--image-input", "--prompt-log", promptLog],
+    });
+    const first = imageAttachment(workspacePng, uploadRef.token);
+    const second = imageAttachment(
+      uploadSecondPng,
+      uploadSecondRef.token,
+      secondPngBytes,
+      "second.png",
+    );
+    await acp.startAcpPrompt(user.id, host.id, state.canonicalId, "inspect both", {
+      images: [
+        { mimeType: "image/png", data: pngBase64, media: first.media },
+        { mimeType: "image/png", data: secondPngBase64, media: second.media },
+      ],
+    });
+    const logged = await readFirstPromptLog(promptLog, "AGY multi-image prompt log");
+    assert.deepEqual(logged.prompt, [
+      { type: "text", text: "inspect both" },
+      { type: "image", mimeType: "image/png", data: pngBase64 },
+      { type: "image", mimeType: "image/png", data: secondPngBase64 },
+    ]);
+
+    const snapshot = acp.acpSessionSnapshot(state);
+    const userItem = snapshot.turns[0]?.items.find((entry) => entry.type === "userMessage");
+    assert.deepEqual(
+      userItem?.media.map((entry) => [entry.media, entry.name, entry.mime]),
+      [
+        [uploadRef.token, "pixel.png", "image/png"],
+        [uploadSecondRef.token, "second.png", "image/png"],
+      ],
+    );
+  } finally {
+    acp.closeAllAcpSessions();
+  }
+});
+
+test("AGY ACP rejects a multi-image request without creating a partial turn or media history", async () => {
+  const promptLog = path.join(tempRoot, "acp-multi-image-rejected.jsonl");
+  let state: Awaited<ReturnType<typeof acp.createAcpSession>> | null = null;
+  try {
+    state = await acp.createAcpSession(user.id, host, workspaceDir, {
+      command: process.execPath,
+      args: [acpFixture, "--prompt-log", promptLog],
+    });
+    await assert.rejects(
+      () =>
+        acp.startAcpPrompt(user.id, host.id, state!.canonicalId, "reject both", {
+          images: [
+            {
+              mimeType: "image/png",
+              data: pngBase64,
+              media: imageAttachment(workspacePng, uploadRef.token).media,
+            },
+            {
+              mimeType: "image/png",
+              data: secondPngBase64,
+              media: imageAttachment(
+                uploadSecondPng,
+                uploadSecondRef.token,
+                secondPngBytes,
+                "second.png",
+              ).media,
+            },
+          ],
+        }),
+      (error: unknown) =>
+        error instanceof acp.AcpProviderError &&
+        error.status === 409 &&
+        error.code === "image_input_unsupported",
+    );
+    assert.equal(acp.acpSessionSnapshot(state).turns.length, 0);
+    assert.equal(fs.existsSync(promptLog), false);
   } finally {
     acp.closeAllAcpSessions();
   }
@@ -1373,6 +1499,67 @@ test("SSH image reads validate the opened pinned path against the captured scope
   );
 });
 
+test("AGY SSH multi-image preparation keeps pinned-read order and uses the AGY byte budget", async () => {
+  const sshHost = db.insertHost(user.id, "host-442-agy-ssh", {
+    name: "AGY SSH 442",
+    kind: "ssh",
+    sshTarget: "fixture",
+    enabled: true,
+  });
+  const readScope = {
+    root: "/srv/repo",
+    semantics: {
+      platform: "posix" as const,
+      caseSensitivity: "sensitive" as const,
+      homePath: null,
+    },
+  };
+  const first = {
+    ...imageAttachment("/srv/repo/pixel.png", "agy-ssh-first"),
+    readScope,
+  };
+  const second = {
+    ...imageAttachment("/srv/repo/second.png", "agy-ssh-second", secondPngBytes, "second.png"),
+    readScope,
+  };
+  const calls: Array<{
+    readonly target: string;
+    readonly limits: { stdoutLimitBytes?: number; failOnStdoutOverflow?: boolean } | undefined;
+  }> = [];
+
+  const prepared = await prepareImagePayloads(sshHost, [first, second], "agy", {
+    runRemoteAsync: async (
+      _config,
+      args,
+      _timeoutMs,
+      _connectTimeoutSeconds,
+      _signal,
+      limits,
+    ) => {
+      const target = String(args[4] ?? "");
+      calls.push({ target, limits });
+      return pinnedRemoteReadResult(
+        "/srv/repo",
+        target,
+        target.endsWith("/second.png") ? secondPngBytes : pngBytes,
+      );
+    },
+  });
+
+  assert.deepEqual(calls.map((entry) => entry.target), [
+    "/srv/repo/pixel.png",
+    "/srv/repo/second.png",
+  ]);
+  assert.deepEqual(prepared.map((entry) => entry.base64), [pngBase64, secondPngBase64]);
+  for (const call of calls) {
+    assert.equal(call.limits?.failOnStdoutOverflow, true);
+    assert.ok(
+      (call.limits?.stdoutLimitBytes ?? 0) >
+        4 * Math.ceil(MAX_AGY_IMAGE_BYTES / 3) + 32 * 1024,
+    );
+  }
+});
+
 test("Claude image preparation enforces the aggregate 25 MiB budget", async () => {
   const largeFile = path.join(workspaceDir, "five-mib.png");
   const largeImage = Buffer.alloc(MAX_CLAUDE_IMAGE_BYTES);
@@ -1551,4 +1738,54 @@ test("AGY HTTP message route forwards images only to an image-capable ACP sessio
   );
   assert.equal(nativeRejected.status, 409);
   assert.equal(nativeRejected.body.code, "image_input_unsupported");
+});
+
+test("AGY HTTP route preserves multiple images and reopens them in ordered history", async () => {
+  const promptLog = path.join(tempRoot, "acp-route-multi-prompts.jsonl");
+  let state: Awaited<ReturnType<typeof acp.createAcpSession>> | null = null;
+  try {
+    state = await acp.createAcpSession(user.id, host, workspaceDir, {
+      command: process.execPath,
+      args: [acpFixture, "--image-input", "--prompt-log", promptLog],
+    });
+    const response = await postRoute(
+      `/api/hosts/${host.id}/agy/conversations/${state.acpSessionId}/messages`,
+      {
+        text: "route inspect both",
+        attachments: [
+          { type: "localImage", media: uploadRef.token },
+          { type: "localImage", media: uploadSecondRef.token },
+        ],
+      },
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+
+    const logged = await readFirstPromptLog(promptLog, "AGY multi-image route prompt log");
+    assert.deepEqual(logged.prompt, [
+      { type: "text", text: "route inspect both" },
+      { type: "image", mimeType: "image/png", data: pngBase64 },
+      { type: "image", mimeType: "image/png", data: secondPngBase64 },
+    ]);
+
+    const reopened = await getRoute(
+      `/api/hosts/${host.id}/agy/conversations/${state.acpSessionId}`,
+    );
+    assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
+    const turns = reopened.body.turns as Array<{
+      readonly items?: Array<{
+        readonly type?: string;
+        readonly media?: Array<{ readonly media?: string; readonly name?: string }>;
+      }>;
+    }>;
+    const userItem = turns[0]?.items?.find((entry) => entry.type === "userMessage");
+    assert.deepEqual(
+      userItem?.media?.map((entry) => [entry.media, entry.name]),
+      [
+        [uploadRef.token, "pixel.png"],
+        [uploadSecondRef.token, "second.png"],
+      ],
+    );
+  } finally {
+    acp.closeAllAcpSessions();
+  }
 });

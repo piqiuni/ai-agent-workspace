@@ -228,7 +228,7 @@ const EXPECTED_METHODS = [
   'interrupt', 'decideApproval', 'requests', 'userInputRequests', 'respondUserInput',
   'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',
   'deleteProject', 'importProjects', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
-  'previewWorkspace', 'deleteWorkspace',
+  'previewWorkspace', 'deleteWorkspace', 'workspaceDeleteImpact', 'resolveWorkspaceDeletion',
   'workspaceMemory', 'memoryIndex', 'workspaceMemoryDiffIntent', 'workspaceMemoryApply',
   'workspaceMemoryEntryStaleIntent', 'workspaceMemoryEntryStaleApply',
   'userMemoryIndex', 'userMemoryIndexDiffIntent', 'userMemoryIndexApply',

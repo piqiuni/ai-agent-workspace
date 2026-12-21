@@ -367,8 +367,9 @@ test("intent lifecycle rejects duplicate active intent, signature tamper, replay
   const device = deviceFixture();
   const bad = signedRedeem(intent.bootstrap, device, defaultGrants(), fixture.clock.now());
   const originalSignature = String(bad.signature);
-  const tamperedTail = originalSignature.endsWith("A") ? "B" : "A";
-  const badSignature = `${originalSignature.slice(0, -1)}${tamperedTail}`;
+  const signatureBytes = Buffer.from(originalSignature, "base64url");
+  signatureBytes[0] = (signatureBytes[0] ?? 0) ^ 0x01;
+  const badSignature = signatureBytes.toString("base64url");
   const rejected = fixture.service.redeemPairingRequest({ ...bad, signature: badSignature });
   assert.equal(rejected.ok, false);
   assert.equal(!rejected.ok && rejected.error.code, "pairing_signature_invalid");
