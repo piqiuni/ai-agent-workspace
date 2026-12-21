@@ -1,11 +1,13 @@
 import crypto from "node:crypto";
 import { inImmediateTransaction } from "../db/core.js";
 import {
+  findWorkspaceByCanonicalPath,
   insertHost,
   insertWorkspace,
   listHosts,
   listWorkspaces,
   updateHost,
+  workspacePathIdentityKeyForStoredWorkspace,
   type HostConfig,
   type HostRow,
 } from "../db/hosts.js";
@@ -26,9 +28,12 @@ import type { UsageBudgetLimit, UsageProviderId, UsageUserSettings } from "../us
 import {
   findMatchingHost,
   normalizeHostNameKey,
-  normalizeWorkspaceCwd,
   type VaultServiceOptions,
 } from "./exportPreview.js";
+import {
+  workspacePathIdentity,
+  workspacePathIdentityKey,
+} from "../workspacePathIdentity.js";
 import { canonicalJsonStringify, isPlainObject } from "./integrity.js";
 import { parseAndVerifyVaultBundle, sanitizeHostConfigForVault } from "./schema.js";
 import {
@@ -237,7 +242,9 @@ export function restoreVaultBundle(
         projects.map((project) => [project.name.trim().toLowerCase(), project]),
       );
       const existingKeys = new Set(
-        listWorkspaces(userId).map((ws) => `${ws.hostId}\0${normalizeWorkspaceCwd(ws.cwd)}`),
+        listWorkspaces(userId).map((workspace) =>
+          workspacePathIdentityKeyForStoredWorkspace(userId, workspace),
+        ),
       );
 
       for (const ws of bundle.payload.workspaces) {
@@ -260,8 +267,14 @@ export function restoreVaultBundle(
           });
           continue;
         }
-        const key = `${host.id}\0${normalizeWorkspaceCwd(ws.cwd)}`;
-        if (existingKeys.has(key)) {
+        const key = workspacePathIdentityKey(
+          host.id,
+          workspacePathIdentity(ws.cwd, host.config),
+        );
+        if (
+          existingKeys.has(key) ||
+          findWorkspaceByCanonicalPath(userId, host, ws.cwd)
+        ) {
           skipped.workspaces += 1;
           continue;
         }

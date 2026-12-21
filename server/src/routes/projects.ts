@@ -2,24 +2,29 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  db,
   deleteProject,
   deleteMediaRefsForWorkspace,
   deleteWorkspace,
+  findWorkspaceByCanonicalPath,
   getHost,
   getPathMappingForWorkspace,
   getProject,
   getWorkspace,
   insertProject,
   insertWorkspace,
+  listHosts,
   listProjects,
   listWorkspaces,
   savePathMapping,
   updateProject,
   updateWorkspace,
+  workspacePathIdentityKeyForStoredWorkspace,
   type PathMappingRow,
   type WorkspaceRow,
 } from "../db.js";
 import { inImmediateTransaction } from "../db/core.js";
+import { auditWorkspaceIdentities } from "../db/workspaceIdentityMigration.js";
 import { listPmRuns } from "../db/pmRuns.js";
 import { listWorkItemBindings } from "../db/pmBindings.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
@@ -36,6 +41,10 @@ import {
   buildWorkspaceReadOnlyPreview,
   WorkspacePreviewError,
 } from "../workspacePreview.js";
+import {
+  workspacePathIdentity,
+  workspacePathIdentityKey,
+} from "../workspacePathIdentity.js";
 
 export const projectsRouter = express.Router();
 
@@ -101,10 +110,13 @@ function kindOf(value: unknown): "checkout" | "worktree" | null {
 
 function publicWorkspace(workspace: WorkspaceRow) {
   const verification = getPathMappingForWorkspace(workspace.userId, workspace.id);
+  const host = getHost(workspace.userId, workspace.hostId);
   return {
     id: workspace.id,
     projectId: workspace.projectId,
     hostId: workspace.hostId,
+    hostName: host?.config.name ?? null,
+    hostKind: host?.config.kind ?? null,
     cwd: workspace.cwd,
     branch: workspace.branch,
     kind: workspace.kind,
@@ -275,7 +287,10 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       validation(res, "cwd must not be a filesystem root or the Host home directory");
       return;
     }
-    const key = `${hostId}:${normalizedHostPath(cwd)}`;
+    const key = workspacePathIdentityKey(
+      hostId,
+      workspacePathIdentity(cwd, host.config),
+    );
     if (seen.has(key)) continue;
     seen.add(key);
     const nativeProjectId =
@@ -304,13 +319,16 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       const current = listWorkspaces(userId);
       const byKey = new Map(
         current.map((workspace) => [
-          `${workspace.hostId}:${normalizedHostPath(workspace.cwd)}`,
+          workspacePathIdentityKeyForStoredWorkspace(userId, workspace),
           workspace,
         ]),
       );
       const conflicts: Array<Record<string, unknown>> = [];
       for (const entry of entries) {
-        const existing = byKey.get(entry.key);
+        const host = getHost(userId, entry.hostId);
+        const existing =
+          byKey.get(entry.key) ??
+          (host ? findWorkspaceByCanonicalPath(userId, host, entry.cwd) : null);
         if (existing && existing.projectId !== null && existing.projectId !== targetProjectId) {
           conflicts.push({
             hostId: entry.hostId,
@@ -329,7 +347,10 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
       const workspaces: WorkspaceRow[] = [];
       const reusedWorkspaceIds: string[] = [];
       for (const entry of entries) {
-        const existing = byKey.get(entry.key);
+        const host = getHost(userId, entry.hostId);
+        const existing =
+          byKey.get(entry.key) ??
+          (host ? findWorkspaceByCanonicalPath(userId, host, entry.cwd) : null);
         if (existing) {
           const updated =
             existing.projectId === project.id
@@ -440,6 +461,32 @@ projectsRouter.get("/workspaces", requireUser, (req: Request, res: Response) => 
 });
 
 /**
+ * Read-only diagnostics for operators. Same-Host duplicates are reconciled at
+ * startup when safe; any ambiguous rows remain visible here. Matching roots on
+ * different Hosts are intentionally diagnostic only and never merge.
+ */
+projectsRouter.get("/workspaces/identity-audit", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const hostNames = new Map(listHosts(userId).map((host) => [host.id, host.config.name] as const));
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    revision: "workspace-identity-audit-v1",
+    groups: auditWorkspaceIdentities(db, userId).map((group) => ({
+      ...group,
+      hosts: group.hostIds.map((hostId) => ({
+        id: hostId,
+        name: hostNames.get(hostId) ?? null,
+      })),
+    })),
+    policy: {
+      autoMergeScope: "same_host_unambiguous_only",
+      crossHostMergeAllowed: false,
+      cleanupAuthority: "explicit_user_action",
+    },
+  });
+});
+
+/**
  * A bounded, read-only directory preview for a registered Workspace. It is
  * intentionally not a path-authority endpoint: it accepts no path input and
  * cannot be used to open a session, terminal, media read or write.
@@ -539,13 +586,7 @@ projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) =>
     return;
   }
   if (!validateParent(res, userId, null, parentWorkspaceId, hostId, projectId, kind)) return;
-  if (
-    listWorkspaces(userId).some(
-      (workspace) =>
-        workspace.hostId === hostId &&
-        normalizedHostPath(workspace.cwd) === normalizedHostPath(cwd),
-    )
-  ) {
+  if (findWorkspaceByCanonicalPath(userId, host, cwd)) {
     conflict(res, "workspace path is already registered on this host");
     return;
   }

@@ -19,6 +19,12 @@ import {
   logDbDiagnostic,
   parseJsonSafe,
 } from "./core.js";
+import {
+  workspacePathIdentityForMapping,
+  workspacePathIdentityKey,
+  workspacePathIdentity,
+} from "../workspacePathIdentity.js";
+import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
 
 export interface HostConfig {
   name: string;
@@ -100,6 +106,46 @@ export function listWorkspaces(userId: string, projectId?: string): WorkspaceRow
           .all(userId)
   ) as Record<string, unknown>[];
   return rows.map(rowToWorkspace);
+}
+
+export function workspacePathIdentityKeyForStoredWorkspace(
+  userId: string,
+  workspace: WorkspaceRow,
+): string {
+  const host = getHost(userId, workspace.hostId);
+  const mapping = getPathMappingForWorkspace(userId, workspace.id);
+  return workspacePathIdentityKey(
+    workspace.hostId,
+    workspacePathIdentityForMapping(workspace.cwd, host?.config, mapping),
+  );
+}
+
+export function findWorkspaceByCanonicalPath(
+  userId: string,
+  host: Pick<HostRow, "id" | "config">,
+  cwd: string,
+): WorkspaceRow | null {
+  const configuredTarget = workspacePathIdentityKey(
+    host.id,
+    workspacePathIdentity(cwd, host.config),
+  );
+  for (const workspace of listWorkspaces(userId)) {
+    if (workspace.hostId !== host.id) continue;
+    const mapping = getPathMappingForWorkspace(userId, workspace.id);
+    const existing = workspacePathIdentityKey(
+      workspace.hostId,
+      workspacePathIdentityForMapping(workspace.cwd, host.config, mapping),
+    );
+    if (existing === configuredTarget) return workspace;
+    if (mapping?.state === "verified") {
+      const verifiedTarget = workspacePathIdentityKey(
+        host.id,
+        workspacePathIdentity(cwd, host.config, mapping),
+      );
+      if (existing === verifiedTarget) return workspace;
+    }
+  }
+  return null;
 }
 
 export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
@@ -521,6 +567,7 @@ export function updateHost(userId: string, id: string, config: HostConfig): Host
     db.prepare(
       "DELETE FROM provider_runtime_capabilities WHERE user_id = ? AND host_id = ?",
     ).run(userId, id);
+    reconcileWorkspaceIdentities(db, { userId, hostId: id });
     return getHost(userId, id);
   });
 }

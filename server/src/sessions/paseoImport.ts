@@ -4,11 +4,13 @@ import path from "node:path";
 import type { HostRow } from "../db.js";
 import {
   getConversationState,
+  findWorkspaceByCanonicalPath,
   insertProject,
   insertWorkspace,
   listProjects,
   listWorkspaces,
   saveConversationState,
+  workspacePathIdentityKeyForStoredWorkspace,
 } from "../db.js";
 import { inImmediateTransaction } from "../db/core.js";
 import { conversationIdentityKey } from "../contracts.js";
@@ -20,6 +22,10 @@ import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
 import { ensureLocalWorkspaceMappingVerified } from "../hostPathScope.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
 import { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
+import {
+  workspacePathIdentity,
+  workspacePathIdentityKey,
+} from "../workspacePathIdentity.js";
 
 export { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
 
@@ -155,7 +161,10 @@ export function importLocalPaseoForHost(
         return;
       }
     }
-    const key = normalizedHostPath(cwd);
+    const key = workspacePathIdentityKey(
+      host.id,
+      workspacePathIdentity(cwd, host.config),
+    );
     const cleanName = preferredProjectName?.trim().slice(0, 100) || folderBasename(cwd);
     const cleanBranch = branch?.trim().slice(0, 120) || null;
     if (!candidateCwds.has(key)) {
@@ -227,7 +236,9 @@ export function importLocalPaseoForHost(
   return inImmediateTransaction(() => {
     const existingWorkspaces = listWorkspaces(userId).filter((ws) => ws.hostId === host.id);
     const existingByPath = new Set(
-      existingWorkspaces.map((ws) => normalizedHostPath(ws.cwd)),
+      existingWorkspaces.map((workspace) =>
+        workspacePathIdentityKeyForStoredWorkspace(userId, workspace),
+      ),
     );
     const existingProjects = listProjects(userId);
     const projectByNameLower = new Map(
@@ -244,7 +255,10 @@ export function importLocalPaseoForHost(
     }
 
     for (const [normKey, candidate] of candidateCwds.entries()) {
-      if (existingByPath.has(normKey)) {
+      if (
+        existingByPath.has(normKey) ||
+        findWorkspaceByCanonicalPath(userId, host, candidate.cwd)
+      ) {
         skippedWorkspaces += 1;
         continue;
       }

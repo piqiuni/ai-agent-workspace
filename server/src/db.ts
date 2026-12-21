@@ -13,6 +13,7 @@ export {
   deletePathMappingsForHost,
   deleteWorkspace,
   ensureDefaultLocalHost,
+  findWorkspaceByCanonicalPath,
   getHost,
   getHostRuntimeCapabilityEvidence,
   getPathMappingForWorkspace,
@@ -26,6 +27,7 @@ export {
   savePathMapping,
   updateHost,
   updateWorkspace,
+  workspacePathIdentityKeyForStoredWorkspace,
 } from "./db/hosts.js";
 export * from "./db/delegations.js";
 export * from "./db/delegationWorkerReviews.js";

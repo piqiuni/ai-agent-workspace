@@ -707,18 +707,44 @@ Project.
 | PATCH | `/api/projects/:id` | `{ name }` | `{ project: { id, name } }` |
 | DELETE | `/api/projects/:id` | - | `{ ok: true }`; associated Workspaces remain and become unassigned |
 | GET | `/api/workspaces` | - | `{ workspaces: [Workspace] }` |
+| GET | `/api/workspaces/identity-audit` | - | Read-only same-Host conflict and cross-Host match diagnostics |
 | POST | `/api/workspaces` | `{ hostId, cwd, projectId?, branch?, kind?, parentWorkspaceId? }` | 201 `{ workspace: Workspace }` |
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
 | DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
 | POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
 | GET | `/api/workspaces/:id/preview` | - | `{ preview: WorkspaceReadOnlyPreview }` |
 
-`cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
-must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
+`cwd` must be an absolute path on the selected Host. A Host has at most one
+Workspace binding for a canonical root. Duplicate detection uses only that
+Host's adapter-reported path semantics: known platforms normalize separators,
+and explicit `caseSensitivity: "insensitive"` folds case. `unknown` case
+semantics never guess, so potentially distinct paths remain separate. The same
+root on two different Hosts is always two identities because `hostId` is part
+of the Workspace boundary; it is never auto-merged. `kind` is `checkout` or
+`worktree`; checkout Workspaces cannot
 have a parent. A Worktree parent must exist on the same Host, and parent
 relationships cannot contain cycles. Changing `branch` or Project association
 does not change the Workspace ID; Host and `cwd` are immutable identity
 locators, so moving a checkout requires creating a new Workspace mapping.
+
+Project import, Paseo/local-host scans, terminal registration, and vault restore
+reuse an existing canonical binding on the selected Host. Startup and Host
+semantics updates reconcile legacy same-Host duplicates only when project,
+branch, kind, and parent metadata are unambiguous. References held by side
+chats, forks, media, delegation records, project configuration, and child
+Workspaces move to the retained Workspace before a duplicate row is removed.
+Ambiguous rows are retained. A failed reference update rolls back that group,
+so a partially merged row is never exposed.
+
+`GET /api/workspaces/identity-audit` is a read-only, owner-scoped diagnostic for
+rows that need attention. `same_host_duplicate` groups list a deterministic
+keeper, conflict reasons, and per-Workspace reference counts.
+`cross_host_match` groups are informational and always have
+`autoMergeAllowed: false`. Workspace responses include additive `hostName` and
+`hostKind` fields so callers can identify the binding without guessing from a
+display name or path suffix. Cleanup remains an explicit user action; startup
+migration never merges across Hosts or selects between conflicting project
+bindings.
 
 ADR 0009 reserves `workspace:<workspaceId>/<relative>` for clients that need a
 Workspace-relative reference. `server/src/hostPath.ts` resolves that form
@@ -776,6 +802,8 @@ type Workspace = {
   id: string;
   projectId: string | null;
   hostId: string;
+  hostName: string | null;
+  hostKind: 'local' | 'ssh' | 'ws' | 'agent' | null;
   cwd: string;
   branch: string | null;
   kind: 'checkout' | 'worktree';

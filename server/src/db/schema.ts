@@ -9,6 +9,7 @@ import { ensureConversationQuickWindowColumns } from "./conversations.js";
 import { ensurePmTables } from "./pmBindings.js";
 import { ensurePluginProjectGrantsSchema } from "./pluginProjectGrants.js";
 import { ensureImageStudioSchema } from "./imageStudio.js";
+import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -788,4 +789,5 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensurePmTables(database);
   ensurePluginProjectGrantsSchema(database);
   ensureImageStudioSchema(database);
+  reconcileWorkspaceIdentities(database);
 }
