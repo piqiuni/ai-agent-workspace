@@ -67,3 +67,18 @@ The deterministic tests cover:
 This issue does not verify real iOS/Android rendering, device storage, APNs/FCM,
 SSH, E2EE, accessibility readers, or store packaging. Those belong to the
 dedicated acceptance Issues after the transport and protocol foundations land.
+
+## Release Engineering
+
+Release metadata, signing, APK/AAB/IPA checksum and manual store-upload
+boundaries are documented in [`../docs/mobile/release.md`](../docs/mobile/release.md).
+
+```powershell
+npm run test:release
+npm run release:metadata -- --build-number 42
+```
+
+`mobile-ci.yml` is unsigned. `mobile-release.yml` is manual and defaults to a
+`dry_run` that uses an ephemeral Android test key and an unsigned iOS simulator
+build. Store uploads require explicit inputs and protected GitHub Environments
+for `google-play` or `app-store-connect`.

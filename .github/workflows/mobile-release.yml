@@ -1,0 +1,492 @@
+name: mobile-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Mobile SemVer without leading v (defaults to mobile/package.json)"
+        required: false
+        type: string
+        default: ""
+      build_number:
+        description: "Shared iOS buildNumber / Android versionCode (defaults to run number)"
+        required: false
+        type: string
+        default: ""
+      channel:
+        description: "Release channel"
+        required: true
+        type: choice
+        default: internal
+        options:
+          - internal
+          - beta
+          - stable
+      dry_run:
+        description: "Use ephemeral Android test signing and unsigned iOS simulator build"
+        required: true
+        type: boolean
+        default: true
+      publish_android_play:
+        description: "Upload the signed AAB to Google Play after environment approval"
+        required: true
+        type: boolean
+        default: false
+      android_track:
+        description: "Google Play track"
+        required: true
+        type: choice
+        default: internal
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      android_release_status:
+        description: "Play release status; draft is the safe default"
+        required: true
+        type: choice
+        default: draft
+        options:
+          - draft
+          - inProgress
+          - halted
+          - completed
+      publish_ios_testflight:
+        description: "Upload the signed IPA to App Store Connect after environment approval"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Mobile Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      channel: ${{ steps.meta.outputs.channel }}
+      source_commit: ${{ steps.meta.outputs.source_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install locked mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Validate release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          node mobile/scripts/release-metadata.mjs \
+            --version "$INPUT_VERSION" \
+            --build-number "$INPUT_BUILD_NUMBER" \
+            --channel "$INPUT_CHANNEL" \
+            --github-output "$GITHUB_OUTPUT"
+          if [[ "$INPUT_DRY_RUN" != "true" ]]; then
+            git fetch origin main --depth=1
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          fi
+
+      - name: Typecheck and test
+        working-directory: mobile
+        run: |
+          npm run typecheck
+          npm test
+          npm run test:release
+          npx expo config --type public --json > /dev/null
+
+  android:
+    name: Android APK and Play AAB
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+      SOVREL_MOBILE_VERSION: ${{ needs.preflight.outputs.version }}
+      SOVREL_MOBILE_BUILD_NUMBER: ${{ needs.preflight.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Configure release signing material
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/sovrel-upload.keystore"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            key_password="$(openssl rand -hex 24)"
+            echo "::add-mask::$key_password"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE" -storetype PKCS12 \
+              -storepass "$key_password" -keypass "$key_password" \
+              -alias sovrel-dry-run -keyalg RSA -keysize 4096 -validity 2 \
+              -dname "CN=Sovrel CI Dry Run,O=Sovrel,C=US" >/dev/null 2>&1
+            {
+              echo "SOVREL_UPLOAD_STORE_FILE=$KEYSTORE"
+              echo "SOVREL_UPLOAD_STORE_PASSWORD=$key_password"
+              echo "SOVREL_UPLOAD_KEY_ALIAS=sovrel-dry-run"
+              echo "SOVREL_UPLOAD_KEY_PASSWORD=$key_password"
+            } >> "$GITHUB_ENV"
+          else
+            for name in ANDROID_UPLOAD_KEYSTORE_BASE64 ANDROID_UPLOAD_STORE_PASSWORD ANDROID_UPLOAD_KEY_ALIAS ANDROID_UPLOAD_KEY_PASSWORD; do
+              if [[ -z "${!name:-}" ]]; then
+                echo "::error::$name is not configured"
+                exit 1
+              fi
+            done
+            printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            {
+              echo "SOVREL_UPLOAD_STORE_FILE=$KEYSTORE"
+              echo "SOVREL_UPLOAD_STORE_PASSWORD=$ANDROID_UPLOAD_STORE_PASSWORD"
+              echo "SOVREL_UPLOAD_KEY_ALIAS=$ANDROID_UPLOAD_KEY_ALIAS"
+              echo "SOVREL_UPLOAD_KEY_PASSWORD=$ANDROID_UPLOAD_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Prebuild Android project
+        working-directory: mobile
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build signed direct APK and Play AAB
+        working-directory: mobile/android
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Verify signatures and stage Android artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find mobile/android/app/build/outputs/apk/release -type f -name '*.apk' | sort)
+          mapfile -t AABS < <(find mobile/android/app/build/outputs/bundle/release -type f -name '*.aab' | sort)
+          [[ ${#APKS[@]} -eq 1 && ${#AABS[@]} -eq 1 ]] || {
+            echo "::error::Expected exactly one APK and one AAB"
+            exit 1
+          }
+          CERT_JSON="$(node mobile/scripts/verify-android-artifacts.mjs --apk "${APKS[0]}" --aab "${AABS[0]}")"
+          CERT_SHA="$(printf '%s' "$CERT_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).certificateSha256))')"
+          MODE="$([[ "$DRY_RUN" == "true" ]] && echo ephemeral-test-only || echo verified)"
+          STAGE="mobile/release-out"
+          APK_NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_direct.apk"
+          AAB_NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_play.aab"
+          mkdir -p "$STAGE/artifacts" "$STAGE/metadata"
+          cp "${APKS[0]}" "$STAGE/artifacts/$APK_NAME"
+          cp "${AABS[0]}" "$STAGE/artifacts/$AAB_NAME"
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/android-apk.json" --file-name "$APK_NAME" \
+            --platform android --format apk --distribution-channel direct \
+            --signature-status "$MODE" --certificate-sha256 "$CERT_SHA"
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/android-aab.json" --file-name "$AAB_NAME" \
+            --platform android --format aab --distribution-channel google-play-upload \
+            --signature-status "$MODE" --certificate-sha256 "$CERT_SHA"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android-artifacts
+          path: mobile/release-out/
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS Archive or Simulator Candidate
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 80
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+      SOVREL_MOBILE_VERSION: ${{ needs.preflight.outputs.version }}
+      SOVREL_MOBILE_BUILD_NUMBER: ${{ needs.preflight.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Prebuild iOS project and install pods
+        working-directory: mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx expo prebuild --platform ios --no-install
+          cd ios
+          pod install
+
+      - name: Build unsigned simulator candidate
+        if: inputs.dry_run
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(find mobile/ios -maxdepth 1 -name '*.xcworkspace' | sort | head -n 1)"
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          DERIVED="$RUNNER_TEMP/sovrel-ios-derived"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build
+          APP="$(find "$DERIVED/Build/Products" -type d -name '*.app' | head -n 1)"
+          STAGE="mobile/release-out"
+          NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_ios-simulator.zip"
+          mkdir -p "$STAGE/artifacts" "$STAGE/metadata"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$STAGE/artifacts/$NAME"
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/ios-simulator.json" --file-name "$NAME" \
+            --platform ios --format simulator-zip --distribution-channel simulator \
+            --signature-status unsigned-simulator
+
+      - name: Archive, export and verify signed IPA
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROVISIONING_PROFILE_SPECIFIER: ${{ secrets.IOS_PROVISIONING_PROFILE_SPECIFIER }}
+          IOS_CODE_SIGN_IDENTITY: ${{ secrets.IOS_CODE_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE_BASE64 IOS_TEAM_ID IOS_PROVISIONING_PROFILE_SPECIFIER; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::$name is not configured"
+              exit 1
+            fi
+          done
+          CODE_IDENTITY="${IOS_CODE_SIGN_IDENTITY:-Apple Distribution}"
+          WORKSPACE="$(find mobile/ios -maxdepth 1 -name '*.xcworkspace' | sort | head -n 1)"
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          KEYCHAIN="$RUNNER_TEMP/sovrel-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          P12="$RUNNER_TEMP/sovrel-distribution.p12"
+          PROFILE="$RUNNER_TEMP/sovrel.mobileprovision"
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          ARCHIVE="$RUNNER_TEMP/Sovrel.xcarchive"
+          EXPORT="$RUNNER_TEMP/SovrelExport"
+          PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          cleanup() {
+            security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+            rm -rf "$KEYCHAIN" "$P12" "$PROFILE" "$ARCHIVE" "$EXPORT" "$PLIST"
+          }
+          trap cleanup EXIT
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64" | base64 --decode > "$P12"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE"
+          mkdir -p "$PROFILE_DIR"
+          PROFILE_INSTALLED="$PROFILE_DIR/$IOS_PROVISIONING_PROFILE_SPECIFIER.mobileprovision"
+          cp "$PROFILE" "$PROFILE_INSTALLED"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN" >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="$CODE_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$IOS_PROVISIONING_PROFILE_SPECIFIER" archive
+          node mobile/scripts/prepare-ios-export-options.mjs \
+            --output "$PLIST" --method app-store-connect --team-id "$IOS_TEAM_ID" \
+            --bundle-id com.piqiuni.sovrel.mobile \
+            --profile "$IOS_PROVISIONING_PROFILE_SPECIFIER"
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT" -exportOptionsPlist "$PLIST"
+          IPA="$(find "$EXPORT" -maxdepth 2 -name '*.ipa' | head -n 1)"
+          CHECK="$RUNNER_TEMP/sovrel-ipa-check"
+          mkdir -p "$CHECK"
+          unzip -q "$IPA" -d "$CHECK"
+          APP="$(find "$CHECK/Payload" -maxdepth 1 -type d -name '*.app' | head -n 1)"
+          codesign --verify --deep --strict "$APP"
+          STAGE="mobile/release-out"
+          NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_app-store.ipa"
+          mkdir -p "$STAGE/artifacts" "$STAGE/metadata"
+          cp "$IPA" "$STAGE/artifacts/$NAME"
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/ios-ipa.json" --file-name "$NAME" \
+            --platform ios --format ipa --distribution-channel app-store-connect \
+            --signature-status verified
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios-artifacts
+          path: mobile/release-out/
+          if-no-files-found: error
+          retention-days: 14
+
+  manifest:
+    name: Mobile Checksums and Manifest
+    needs: [preflight, android, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-android-artifacts
+          path: release-staging/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-ios-artifacts
+          path: release-staging/ios
+      - name: Generate deterministic manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-staging/input/artifacts release-staging/input/metadata
+          cp release-staging/android/artifacts/* release-staging/input/artifacts/
+          cp release-staging/android/metadata/* release-staging/input/metadata/
+          cp release-staging/ios/artifacts/* release-staging/input/artifacts/
+          cp release-staging/ios/metadata/* release-staging/input/metadata/
+          node mobile/scripts/generate-mobile-manifest.mjs \
+            --input-dir release-staging/input/artifacts \
+            --metadata-dir release-staging/input/metadata \
+            --output-dir release-staging/output \
+            --version "${{ needs.preflight.outputs.version }}" \
+            --build-number "${{ needs.preflight.outputs.build_number }}" \
+            --channel "${{ needs.preflight.outputs.channel }}" \
+            --commit "${{ needs.preflight.outputs.source_commit }}" \
+            --dry-run "${{ inputs.dry_run }}"
+          cat release-staging/output/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-release-manifest
+          path: release-staging/output/
+          if-no-files-found: error
+          retention-days: 30
+
+  android-upload:
+    name: Google Play Upload (Approval Gated)
+    needs: [preflight, manifest]
+    if: ${{ inputs.publish_android_play && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: google-play
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-android-artifacts
+          path: release-staging/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-release-manifest
+          path: release-staging/manifest
+      - name: Validate artifact and decode service account
+        shell: bash
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64:-}" ]]; then
+            echo "::error::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 is not configured"
+            exit 1
+          fi
+          AAB="$(find release-staging/android/artifacts -name '*.aab' | head -n 1)"
+          node mobile/scripts/verify-artifact-checksum.mjs \
+            --manifest release-staging/manifest/mobile-release-manifest.json --file "$AAB"
+          printf '%s' "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64" | base64 --decode > "$RUNNER_TEMP/play-service-account.json"
+          echo "GOOGLE_PLAY_AAB=$AAB" >> "$GITHUB_ENV"
+          echo "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON=$RUNNER_TEMP/play-service-account.json" >> "$GITHUB_ENV"
+          NOTES_FILE="mobile/release-notes/${RELEASE_VERSION}.json"
+          if [[ -f "$NOTES_FILE" ]]; then
+            echo "GOOGLE_PLAY_RELEASE_NOTES_JSON=$NOTES_FILE" >> "$GITHUB_ENV"
+          fi
+      - name: Upload draft track release
+        env:
+          GOOGLE_PLAY_PACKAGE_NAME: com.piqiuni.sovrel.mobile
+          GOOGLE_PLAY_TRACK: ${{ inputs.android_track }}
+          GOOGLE_PLAY_RELEASE_STATUS: ${{ inputs.android_release_status }}
+          GOOGLE_PLAY_RELEASE_NAME: Sovrel ${{ needs.preflight.outputs.version }} (${{ needs.preflight.outputs.build_number }})
+        run: node mobile/scripts/google-play-upload.mjs
+
+  ios-upload:
+    name: App Store Connect Upload (Approval Gated)
+    needs: [preflight, manifest]
+    if: ${{ inputs.publish_ios_testflight && !inputs.dry_run }}
+    runs-on: macos-latest
+    environment: app-store-connect
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-ios-artifacts
+          path: release-staging/ios
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-release-manifest
+          path: release-staging/manifest
+      - name: Validate, verify and upload IPA
+        shell: bash
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_PRIVATE_KEY_BASE64; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::$name is not configured"
+              exit 1
+            fi
+          done
+          [[ "$APP_STORE_CONNECT_KEY_ID" =~ ^[A-Z0-9]+$ ]] || { echo "::error::Invalid App Store Connect key ID"; exit 1; }
+          IPA="$(find release-staging/ios/artifacts -name '*.ipa' | head -n 1)"
+          node mobile/scripts/verify-artifact-checksum.mjs \
+            --manifest release-staging/manifest/mobile-release-manifest.json --file "$IPA"
+          KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          KEY_FILE="$KEY_DIR/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+          mkdir -p "$KEY_DIR"
+          printf '%s' "$APP_STORE_CONNECT_PRIVATE_KEY_BASE64" | base64 --decode > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          xcrun altool --validate-app -f "$IPA" -t ios \
+            --apiKey "$APP_STORE_CONNECT_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+          xcrun altool --upload-app -f "$IPA" -t ios \
+            --apiKey "$APP_STORE_CONNECT_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"

@@ -10,10 +10,12 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.piqiuni.sovrel.mobile"
+      "bundleIdentifier": "com.piqiuni.sovrel.mobile",
+      "buildNumber": "1"
     },
     "android": {
       "package": "com.piqiuni.sovrel.mobile",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0D1117"

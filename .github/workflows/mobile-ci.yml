@@ -1,0 +1,63 @@
+name: mobile-ci
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-*.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mobile-quality:
+    name: Mobile Typecheck, Tests and Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install locked mobile dependencies
+        run: npm ci
+
+      - name: Validate release metadata and public Expo config
+        run: |
+          node scripts/release-metadata.mjs --build-number "${{ github.run_number }}"
+          npx expo config --type public --json > /dev/null
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Application tests
+        run: npm test
+
+      - name: Release tooling tests
+        run: npm run test:release
+
+      - name: Bundle Android JavaScript
+        run: npx expo export --platform android --output-dir dist-ci/android
+
+      - name: Bundle iOS JavaScript
+        run: npx expo export --platform ios --output-dir dist-ci/ios

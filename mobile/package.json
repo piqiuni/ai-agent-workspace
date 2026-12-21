@@ -9,8 +9,13 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "prebuild": "expo prebuild",
+    "prebuild:android": "expo prebuild --platform android --no-install",
+    "prebuild:ios": "expo prebuild --platform ios --no-install",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:release": "node --test scripts/*.test.mjs",
+    "release:metadata": "node scripts/release-metadata.mjs",
+    "release:manifest": "node scripts/generate-mobile-manifest.mjs"
   },
   "dependencies": {
     "expo": "~58.1.4",
