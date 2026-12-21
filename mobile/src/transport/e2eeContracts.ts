@@ -92,6 +92,8 @@ export interface MobileProtocolClientFactory {
     readonly deviceId: string;
     readonly transport: PlaintextFrameTransport;
     readonly approvedGrants: readonly string[];
+    readonly platform?: 'ios' | 'android';
+    readonly appVersion?: string;
   }): MobileProtocolClient;
 }
 
@@ -114,19 +116,6 @@ export function createUnavailableE2eeFactory(): MobileE2eeFactory {
   return {
     async startInitiator() {
       throw new E2eeAdapterError('native_e2ee_unavailable');
-    },
-  };
-}
-
-export function createUnavailableProtocolClientFactory(): MobileProtocolClientFactory {
-  return {
-    create() {
-      return {
-        async handshake() {
-          throw new E2eeAdapterError('native_e2ee_unavailable');
-        },
-        async close() {},
-      };
     },
   };
 }

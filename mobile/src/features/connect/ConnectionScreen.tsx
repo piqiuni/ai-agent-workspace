@@ -67,6 +67,8 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     pairingStatus,
     pairingView,
     pairingError,
+    nativeRuntimeState,
+    metadataStorageState,
     busy,
     beginPairing,
     probePairing,
@@ -91,6 +93,16 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
   const failureMessage = state.failure
     ? copy.connect[failureCopyKey(state.failure.code)]
     : null;
+  const runtimeNotice =
+    nativeRuntimeState === 'native_module_missing'
+      ? copy.connect.runtimeNativeMissing
+      : nativeRuntimeState === 'native_module_incompatible'
+        ? copy.connect.runtimeNativeIncompatible
+        : null;
+  const metadataNotice =
+    metadataStorageState === 'unavailable'
+      ? copy.connect.runtimeMetadataUnavailable
+      : null;
 
   const validatePayload = useCallback((): boolean => {
     const result = parsePairingPayload(payload);
@@ -197,6 +209,12 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
           ) : null}
           {pairingErrorMessage ? (
             <InlineNotice tone="danger" text={pairingErrorMessage} />
+          ) : null}
+          {!pairingErrorMessage && runtimeNotice ? (
+            <InlineNotice tone="danger" text={runtimeNotice} />
+          ) : null}
+          {!pairingErrorMessage && metadataNotice ? (
+            <InlineNotice tone="danger" text={metadataNotice} />
           ) : null}
           {!pairingErrorMessage && state.failure && failureMessage ? (
             <InlineNotice tone="danger" text={failureMessage} />

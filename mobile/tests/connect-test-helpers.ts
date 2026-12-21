@@ -77,6 +77,8 @@ export function fakeIdentity(now = NOW): MobileDeviceIdentityView {
     platform: 'android',
     displayLabel: 'Sovrel Mobile',
     keyFingerprint: 'b'.repeat(64),
+    hardwareBacked: false,
+    biometricRequired: false,
     keyHandle: createOpaqueKeyHandle('keyh:v1:abcdefghijkl'),
     publicBundle: {
       version: 'device-public-bundle-v1',
@@ -105,17 +107,23 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
     this.#now = now;
   }
 
-  async getOrCreateDeviceIdentity(): Promise<MobileDeviceIdentityView> {
+  async getOrCreateDeviceIdentity(
+    _input: Parameters<NativeSecurityAdapter['getOrCreateDeviceIdentity']>[0],
+  ): Promise<MobileDeviceIdentityView> {
     this.identityCalls += 1;
     return fakeIdentity(this.#now());
   }
 
-  async verifyGatewayIdentity(): Promise<void> {
+  async verifyGatewayIdentity(
+    _input: Parameters<NativeSecurityAdapter['verifyGatewayIdentity']>[0],
+  ): Promise<void> {
     this.verifyCalls += 1;
     if (this.verifyFailure) throw this.verifyFailure;
   }
 
-  async beginPairingEnrollment(): Promise<PairingEnrollmentReceipt> {
+  async beginPairingEnrollment(
+    _input: Parameters<NativeSecurityAdapter['beginPairingEnrollment']>[0],
+  ): Promise<PairingEnrollmentReceipt> {
     this.enrollmentCalls += 1;
     const identity = fakeIdentity(this.#now());
     return {
@@ -128,7 +136,9 @@ export class FakeNativeSecurityAdapter implements NativeSecurityAdapter {
     };
   }
 
-  async probePairing(): Promise<PairingProbeResult> {
+  async probePairing(
+    _input: Parameters<NativeSecurityAdapter['probePairing']>[0],
+  ): Promise<PairingProbeResult> {
     return this.probeResult ?? { requestId: REQUEST_ID, status: 'pending_owner_confirmation' };
   }
 

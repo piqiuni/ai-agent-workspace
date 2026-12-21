@@ -458,6 +458,7 @@ export class GatewayConnectionController {
         deviceId: this.#record.deviceId,
         transport,
         approvedGrants: this.#record.grants.map((grant) => grant.capability),
+        platform: this.#platform,
       });
       this.#protocol = protocol;
       const protocolReady = validateProtocolReady(

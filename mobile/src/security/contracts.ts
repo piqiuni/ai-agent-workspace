@@ -123,6 +123,8 @@ export interface MobileDeviceIdentityView {
   readonly displayLabel: string;
   readonly publicBundle: DevicePublicBundle;
   readonly keyFingerprint: string;
+  readonly hardwareBacked: boolean;
+  readonly biometricRequired: boolean;
   /**
    * JavaScript receives only this opaque reference. Key material and general
    * signing operations remain behind the native security adapter.
