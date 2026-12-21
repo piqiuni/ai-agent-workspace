@@ -2,10 +2,9 @@ import type { HostStatus } from "./rpc/host-connection.js";
 import type { TelemetryStatus } from "./telemetry.js";
 import type { DelegationRuntimeState } from "./delegationRuntime.js";
 import type { DelegationReviewRoundsProjection } from "./delegationReviewRoundsContract.js";
-import type {
-  DelegationRoundControllerSnapshot,
-  DelegationRoundControllerState,
-} from "./delegation/roundControllerContract.js";
+import type { DelegationRoundControllerSnapshot, DelegationRoundControllerState } from "./delegation/roundControllerContract.js";
+
+export type { WorkspaceVerificationContext, WorkspaceVerificationContextState } from "./workspaceVerificationContract.js";
 
 export const PROVIDER_IDS = ["codex", "agy", "claude-code"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -259,6 +258,7 @@ export interface Workspace {
   kind: WorkspaceKind;
   parentWorkspaceId: WorkspaceId | null;
   verification?: PathMapping | null;
+  verificationContext?: import("./workspaceVerificationContract.js").WorkspaceVerificationContext | null;
 }
 
 export interface ProjectImportWorkspaceInput {

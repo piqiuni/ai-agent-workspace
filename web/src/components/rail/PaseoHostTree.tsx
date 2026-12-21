@@ -9,6 +9,7 @@ import {
   GitBranch,
   MessagesSquare,
   Plus,
+  ShieldCheck,
 } from 'lucide-react';
 import type { Host, SessionSummary } from '../../lib/api';
 import { swarmLiveActiveCount } from '../../lib/agySwarmModel';
@@ -31,6 +32,8 @@ import {
 } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 import { workspaceWarningKey } from '../../lib/workspaceWarningPrefs';
+import { describeWorkspaceVerificationSnapshot, localizedWorkspaceError } from '../../lib/workspaceVerification';
+import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
 import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
@@ -60,6 +63,7 @@ export interface PaseoHostTreeProps {
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onToggleWorkspaceWarning?: (node: PaseoWorkspaceNode, ignored: boolean) => void;
+  onOpenSettings?: () => void;
 }
 
 export function visibleWorkspaceSessions(
@@ -375,12 +379,42 @@ export function PaseoHostTree({
   onNewSessionForWorkspace,
   onManageWorkspace,
   onToggleWorkspaceWarning,
+  onOpenSettings,
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
-  const [verifiedWorkspaceIds, setVerifiedWorkspaceIds] = useState<Set<string>>(
+  const [verifyingWorkspaceIds, setVerifyingWorkspaceIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [verifyErrors, setVerifyErrors] = useState<Record<string, string>>({});
+
+  const verifyWorkspaceById = async (workspaceId: string) => {
+    if (verifyingWorkspaceIds.has(workspaceId)) return;
+    setVerifyingWorkspaceIds((current) => new Set(current).add(workspaceId));
+    setVerifyErrors((current) => {
+      const next = { ...current };
+      delete next[workspaceId];
+      return next;
+    });
+    try {
+      await verifyWorkspaceAndRefresh(workspaceId);
+    } catch (cause) {
+      setVerifyErrors((current) => ({
+        ...current,
+        [workspaceId]: localizedWorkspaceError(
+          cause,
+          t,
+          'common.workspaceStatus.failedDetail',
+        ),
+      }));
+    } finally {
+      setVerifyingWorkspaceIds((current) => {
+        const next = new Set(current);
+        next.delete(workspaceId);
+        return next;
+      });
+    }
+  };
 
   const isWorkspaceExpanded = (wsKey: string): boolean => {
     if (expandedWorkspaces) return expandedWorkspaces.has(wsKey);
@@ -394,29 +428,37 @@ export function PaseoHostTree({
     }));
   };
 
-  const renderWorkspaceNode = (ws: PaseoWorkspaceNode, unmanaged: boolean) => {
+  const renderWorkspaceNode = (
+    ws: PaseoWorkspaceNode,
+    unmanaged: boolean,
+    host: PaseoHostNode['host'],
+  ) => {
     const selected = ws.workspaceKey === selectedWorkspaceKey;
     const expanded = isWorkspaceExpanded(ws.workspaceKey);
     const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
-    const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
+    const tooltip = ws.cwd
+      ? `${ws.name}\n${host.name}\n${ws.cwd}`
+      : `${ws.name}\n${host.name}`;
     const projectId = ws.logicalProjectId ?? ws.workspaceId ?? ws.workspaceKey;
     const warningKey = workspaceWarningKey(ws.hostId, ws.workspaceId);
     const warningIgnored = Boolean(
       warningKey && ignoredWorkspaceWarnings.has(warningKey),
     );
-    const unverified =
-      !unmanaged &&
-      Boolean(ws.workspaceId) &&
-      !verifiedWorkspaceIds.has(ws.workspaceId!) &&
-      (ws.verification === null ||
-        ws.verification === undefined ||
-        ws.verification.state !== 'verified');
-    const verifyReason = ws.verification?.errorCode
-      ? `${ws.verification.errorCode}${ws.verification.error ? `: ${ws.verification.error}` : ''}`
-      : ws.verification?.error ?? '';
-    const unverifiedTooltip = verifyReason
-      ? t('common.workspacePreview.unverifiedTooltipError', { reason: verifyReason })
-      : t('common.workspacePreview.unverifiedTooltip');
+    const verifying = Boolean(
+      ws.workspaceId && verifyingWorkspaceIds.has(ws.workspaceId),
+    );
+    const rawState =
+      ws.verification?.context?.state ??
+      ws.verification?.state ??
+      (unmanaged ? 'verified' : 'unverified');
+    const verificationView = describeWorkspaceVerificationSnapshot(
+      verifying ? 'verifying' : rawState,
+      ws.verification?.context ?? null,
+      t,
+      host.name,
+    );
+    const unverified = !unmanaged && verificationView.state !== 'verified';
+    const unverifiedTooltip = verificationView.detail ?? verificationView.label;
 
     return (
       <div
@@ -435,6 +477,8 @@ export function PaseoHostTree({
           data-context-type="project"
           data-project-id={projectId}
           data-host-id={ws.hostId}
+          data-workspace-host={host.id}
+          data-workspace-verification-state={verificationView.state}
           data-cwd={ws.cwd ?? ''}
         >
           <button
@@ -468,6 +512,13 @@ export function PaseoHostTree({
             <Icon size={unmanaged ? 12 : 13} aria-hidden="true" />
             <span className="paseo-workspace__copy">
               <span className="paseo-workspace__name">{ws.name}</span>
+              <span
+                className="paseo-workspace__host"
+                data-workspace-host-badge={host.id}
+                title={host.name}
+              >
+                {host.name}
+              </span>
               {!unmanaged && ws.branch ? (
                 <span className="paseo-workspace__branch" title={ws.branch}>
                   {ws.branch}
@@ -498,30 +549,53 @@ export function PaseoHostTree({
               </button>
             ) : null
           ) : (
-            <IconButton
-              className="paseo-workspace__new"
-              icon={Plus}
-              iconSize={12}
-              label={t('rail.workspace.newSession', { name: ws.name })}
-              onClick={() => onNewSessionForWorkspace(ws)}
-            />
+            <>
+              {unverified && verificationView.canVerify && ws.workspaceId ? (
+                <IconButton
+                  className="paseo-workspace__new paseo-workspace__verify"
+                  icon={ShieldCheck}
+                  iconSize={12}
+                  label={t('common.workspacePreview.verifyAction')}
+                  data-workspace-verify={ws.workspaceId}
+                  disabled={verifying}
+                  onClick={() => void verifyWorkspaceById(ws.workspaceId!)}
+                />
+              ) : null}
+              <IconButton
+                className="paseo-workspace__new"
+                icon={Plus}
+                iconSize={12}
+                label={t('rail.workspace.newSession', { name: ws.name })}
+                onClick={() => onNewSessionForWorkspace(ws)}
+              />
+            </>
           )}
         </div>
+        {ws.workspaceId && verifyErrors[ws.workspaceId] ? (
+          <div className="paseo-workspace__verify-error" role="alert">
+            {verifyErrors[ws.workspaceId]}
+          </div>
+        ) : null}
 
         {expanded && unverified && ws.workspaceId ? (
           <WorkspaceDirectoryPreview
             workspaceId={ws.workspaceId}
             hostId={ws.hostId}
+            hostName={host.name}
             cwd={ws.cwd ?? ''}
             compact
+            verificationState={rawState}
+            verificationContext={ws.verification?.context ?? null}
             warningIgnored={warningIgnored}
             onToggleWarning={(ignored) =>
               onToggleWorkspaceWarning?.(ws, ignored)
             }
-            onVerified={(id) =>
-              setVerifiedWorkspaceIds((current) => {
+            onOpenSettings={onOpenSettings}
+            onVerifyingChange={(id, active) =>
+              setVerifyingWorkspaceIds((current) => {
                 const next = new Set(current);
-                next.add(id);
+                if (active) next.add(id);
+                else next.delete(id);
                 return next;
               })
             }
@@ -593,7 +667,7 @@ export function PaseoHostTree({
                   </div>
                 ) : null}
 
-                {workspaces.map((ws) => renderWorkspaceNode(ws, false))}
+                {workspaces.map((ws) => renderWorkspaceNode(ws, false, host))}
 
                 {unmanaged.length > 0 ? (
                   <div className="paseo-unmanaged" data-unmanaged-host={host.id}>
@@ -616,7 +690,7 @@ export function PaseoHostTree({
 
                     {unmanagedOpen ? (
                       <div className="paseo-unmanaged__list" role="group">
-                        {unmanaged.map((dir) => renderWorkspaceNode(dir, true))}
+                        {unmanaged.map((dir) => renderWorkspaceNode(dir, true, host))}
                       </div>
                     ) : null}
                   </div>

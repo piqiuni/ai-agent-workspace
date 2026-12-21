@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  findWorkspaceByCanonicalPath,
   getHost,
   getPathMappingForWorkspace,
   insertWorkspace,
@@ -9,6 +10,7 @@ import {
   type HostRow,
   type PathMappingRow,
   type WorkspaceRow,
+  WorkspacePathConflictError,
 } from "../db.js";
 import {
   commitGitChanges,
@@ -40,6 +42,7 @@ import {
   localHostSemantics,
 } from "../terminalShellScope.js";
 import { commitVerifiedPathReport } from "../workspaceVerification.js";
+import { sameCanonicalWorkspacePath } from "../workspacePathIdentity.js";
 
 export const gitRouter = express.Router();
 
@@ -206,28 +209,25 @@ async function registerAndVerifyWorktreeWorkspace(
   branch: string,
   sourceWorkspace: WorkspaceRow | null,
 ): Promise<{ workspace: WorkspaceRow; verification: PathMappingRow | null }> {
-  const semantics = localHostSemantics(host);
-  const targetComparable = comparableShellPath(worktreePath, semantics);
-  let workspace = listWorkspaces(userId).find((entry) => {
-    if (entry.hostId !== host.id) return false;
-    try {
-      return comparableShellPath(entry.cwd, semantics) === targetComparable;
-    } catch {
-      return false;
-    }
-  });
+  let workspace = findWorkspaceByCanonicalPath(userId, host, worktreePath);
 
   if (!workspace) {
-    workspace = insertWorkspace({
-      id: crypto.randomUUID(),
-      userId,
-      projectId: sourceWorkspace?.projectId ?? null,
-      hostId: host.id,
-      cwd: worktreePath,
-      branch,
-      kind: "worktree",
-      parentWorkspaceId: sourceWorkspace?.id ?? null,
-    });
+    try {
+      workspace = insertWorkspace({
+        id: crypto.randomUUID(),
+        userId,
+        projectId: sourceWorkspace?.projectId ?? null,
+        hostId: host.id,
+        cwd: worktreePath,
+        branch,
+        kind: "worktree",
+        parentWorkspaceId: sourceWorkspace?.id ?? null,
+      });
+    } catch (error) {
+      if (!(error instanceof WorkspacePathConflictError)) throw error;
+      workspace = findWorkspaceByCanonicalPath(userId, host, worktreePath);
+      if (!workspace) throw error;
+    }
   }
 
   const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);
@@ -361,18 +361,35 @@ gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Respo
         branchName: requestedBranch,
         baseBranch: requestedBase,
       });
-      let workspace = hostWorkspaces.find((w) => w.hostId === ctx.host.id && w.cwd === created.worktreePath);
+      let workspace: WorkspaceRow | undefined =
+        findWorkspaceByCanonicalPath(ctx.userId, ctx.host, created.worktreePath) ??
+        hostWorkspaces.find(
+          (w) =>
+            w.hostId === ctx.host.id &&
+            sameCanonicalWorkspacePath(w.cwd, created.worktreePath, ctx.host.config),
+        );
       if (!workspace) {
-        workspace = insertWorkspace({
-          id: crypto.randomUUID(),
-          userId: ctx.userId,
-          projectId: sourceWorkspace?.projectId ?? null,
-          hostId: ctx.host.id,
-          cwd: created.worktreePath,
-          branch: created.branch,
-          kind: "worktree",
-          parentWorkspaceId: sourceWorkspace?.id ?? null,
-        });
+        try {
+          workspace = insertWorkspace({
+            id: crypto.randomUUID(),
+            userId: ctx.userId,
+            projectId: sourceWorkspace?.projectId ?? null,
+            hostId: ctx.host.id,
+            cwd: created.worktreePath,
+            branch: created.branch,
+            kind: "worktree",
+            parentWorkspaceId: sourceWorkspace?.id ?? null,
+          });
+        } catch (error) {
+          if (!(error instanceof WorkspacePathConflictError)) throw error;
+          const raced = findWorkspaceByCanonicalPath(
+            ctx.userId,
+            ctx.host,
+            created.worktreePath,
+          );
+          if (!raced) throw error;
+          workspace = raced;
+        }
       }
       const hookResult = settings.postCreateHook
         ? await runPostCreateHook(ctx.host, created.worktreePath, settings.postCreateHook)

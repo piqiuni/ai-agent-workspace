@@ -89,7 +89,7 @@ export async function submitDraftSession(options: {
   const targetCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
   const shouldPassWorkspaceId = Boolean(
     matchedWorkspace &&
-      (host.kind !== 'local' || matchedWorkspace.verification?.state === 'verified'),
+      matchedWorkspace.verification?.state === 'verified',
   );
   const effectiveWorkspaceId = shouldPassWorkspaceId ? matchedWorkspace!.id : null;
 

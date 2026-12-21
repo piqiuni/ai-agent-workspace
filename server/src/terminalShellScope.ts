@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import type { HostPathSemantics } from "./contracts.js";
 import {
+  findWorkspaceByCanonicalPath,
   getPathMappingForWorkspace,
   insertWorkspace,
   listWorkspaces,
@@ -355,27 +356,25 @@ export async function registerAndVerifyTerminalWorkspace(
     );
   }
 
-  const targetComparable = comparableShellPath(realDir, semantics);
-  let workspace = listWorkspaces(userId).find((entry) => {
-    if (entry.hostId !== host.id) return false;
-    try {
-      return comparableShellPath(entry.cwd, semantics) === targetComparable;
-    } catch {
-      return false;
-    }
-  });
+  let workspace = findWorkspaceByCanonicalPath(userId, host, realDir);
 
   if (!workspace) {
-    workspace = insertWorkspace({
-      id: crypto.randomUUID(),
-      userId,
-      projectId: null,
-      hostId: host.id,
-      cwd: realDir,
-      branch: null,
-      kind: "checkout",
-      parentWorkspaceId: null,
-    });
+    try {
+      workspace = insertWorkspace({
+        id: crypto.randomUUID(),
+        userId,
+        projectId: null,
+        hostId: host.id,
+        cwd: realDir,
+        branch: null,
+        kind: "checkout",
+        parentWorkspaceId: null,
+      });
+    } catch (error) {
+      const raced = findWorkspaceByCanonicalPath(userId, host, realDir);
+      if (!raced) throw error;
+      workspace = raced;
+    }
   }
 
   const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);

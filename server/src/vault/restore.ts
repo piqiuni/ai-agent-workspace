@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { inImmediateTransaction } from "../db/core.js";
 import {
+  getPathMappingForWorkspace,
   insertHost,
   insertWorkspace,
   listHosts,
@@ -26,7 +27,6 @@ import type { UsageBudgetLimit, UsageProviderId, UsageUserSettings } from "../us
 import {
   findMatchingHost,
   normalizeHostNameKey,
-  normalizeWorkspaceCwd,
   type VaultServiceOptions,
 } from "./exportPreview.js";
 import { canonicalJsonStringify, isPlainObject } from "./integrity.js";
@@ -39,6 +39,7 @@ import {
   type VaultRestoreRequest,
   type VaultRestoreSections,
 } from "./types.js";
+import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
 
 const ALLOWED_SECTION_KEYS = new Set<string>([
   "hosts",
@@ -236,9 +237,18 @@ export function restoreVaultBundle(
       const projectByName = new Map(
         projects.map((project) => [project.name.trim().toLowerCase(), project]),
       );
-      const existingKeys = new Set(
-        listWorkspaces(userId).map((ws) => `${ws.hostId}\0${normalizeWorkspaceCwd(ws.cwd)}`),
-      );
+      const hostById = new Map(hosts.map((host) => [host.id, host] as const));
+      const existingKeys = new Set<string>();
+      for (const workspace of listWorkspaces(userId)) {
+        const config = hostById.get(workspace.hostId)?.config;
+        existingKeys.add(workspacePathIdentityKey(workspace.hostId, workspace.cwd, config));
+        const mapping = getPathMappingForWorkspace(userId, workspace.id);
+        if (mapping?.state === "verified" && mapping.hostRoot) {
+          existingKeys.add(
+            workspacePathIdentityKey(workspace.hostId, mapping.hostRoot, config),
+          );
+        }
+      }
 
       for (const ws of bundle.payload.workspaces) {
         if (isBroadRootCwd(ws.cwd)) {
@@ -260,7 +270,7 @@ export function restoreVaultBundle(
           });
           continue;
         }
-        const key = `${host.id}\0${normalizeWorkspaceCwd(ws.cwd)}`;
+        const key = workspacePathIdentityKey(host.id, ws.cwd, host.config);
         if (existingKeys.has(key)) {
           skipped.workspaces += 1;
           continue;

@@ -171,9 +171,18 @@ State rules:
   Workspaces show a bounded, metadata-only directory preview inside the
   expanded rail node; the preview is not path verification and never enables
   sessions, terminals, media reads or writes.
+- Every managed Workspace row carries an explicit Host badge so same-named
+  roots on different Hosts remain distinguishable. The rail, preview,
+  Settings, new-session dialog, draft composer and delegation selectors share
+  one server-backed verification state: Verify path refreshes
+  `GET /api/workspaces`, while Refresh re-reads both the Workspace list and the
+  Host directory preview. Missing paths, cross-Host verification, offline
+  Hosts, mapping conflicts, in-progress checks and success use distinct
+  localized states; raw server scope strings are never rendered.
 - The unverified path warning can be hidden per Host + Workspace identity in
   Settings, and restored from the same card. Ignoring the warning does not
-  change `PathMapping.state`; every write entry point remains disabled.
+  change `PathMapping.state`, grant path authority, or remove the restricted
+  notice and Verify action; every write entry point remains disabled.
 - Empty states are one start panel in the main pane, not a session list. It
   carries a scope line (`Projects` · the scoped Host, or `No active host`), one
   heading, one explanatory line and exactly one accent CTA: `Set up this

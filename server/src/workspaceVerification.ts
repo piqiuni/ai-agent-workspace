@@ -3,6 +3,8 @@ import {
   getHost,
   getPathMappingForWorkspace,
   getWorkspace,
+  listHosts,
+  listWorkspaces,
   savePathMapping,
   updateHost,
   type HostRow,
@@ -10,6 +12,8 @@ import {
   type WorkspaceRow,
 } from "./db.js";
 import type { HostPathReport } from "./hostPathReport.js";
+import type { WorkspaceVerificationContext } from "./contracts.js";
+import { workspacePathIdentityKey } from "./workspacePathIdentity.js";
 
 /**
  * `path_mappings` has no revision column, so a verification that resolves late
@@ -123,4 +127,153 @@ export function commitVerifiedPathReport(
     workspace: getWorkspace(userId, workspace.id) ?? workspace,
     mapping,
   };
+}
+
+function contextPathKey(
+  hostById: ReadonlyMap<string, HostRow>,
+  workspace: WorkspaceRow,
+  mapping: PathMappingRow | null | undefined,
+): string {
+  return workspacePathIdentityKey(
+    "",
+    mapping?.state === "verified" && mapping.hostRoot
+      ? mapping.hostRoot
+      : workspace.cwd,
+    hostById.get(workspace.hostId)?.config,
+  );
+}
+
+/**
+ * Build the additive verification context for every Workspace in one pass.
+ * This never upgrades or downgrades a persisted mapping; it only explains it
+ * against the current Host binding and same-root Workspaces on other Hosts.
+ */
+export function buildWorkspaceVerificationContexts(
+  userId: string,
+  workspaces: readonly WorkspaceRow[] = listWorkspaces(userId),
+): Map<string, WorkspaceVerificationContext> {
+  const hostById = new Map(listHosts(userId).map((host) => [host.id, host] as const));
+  const mappingByWorkspace = new Map(
+    workspaces.map(
+      (workspace) =>
+        [workspace.id, getPathMappingForWorkspace(userId, workspace.id)] as const,
+    ),
+  );
+  const sameHostCounts = new Map<string, number>();
+  const sameRootVerified = new Map<
+    string,
+    Array<{ hostId: string; hostName: string }>
+  >();
+
+  for (const workspace of workspaces) {
+    const mapping = mappingByWorkspace.get(workspace.id);
+    const pathKey = contextPathKey(hostById, workspace, mapping);
+    const hostKey = `${workspace.hostId}\0${pathKey}`;
+    sameHostCounts.set(hostKey, (sameHostCounts.get(hostKey) ?? 0) + 1);
+    if (mapping?.state === "verified" && mapping.hostId === workspace.hostId) {
+      const host = hostById.get(workspace.hostId);
+      const entries = sameRootVerified.get(pathKey) ?? [];
+      entries.push({ hostId: workspace.hostId, hostName: host?.config.name ?? workspace.hostId });
+      sameRootVerified.set(pathKey, entries);
+    }
+  }
+
+  const contexts = new Map<string, WorkspaceVerificationContext>();
+  for (const workspace of workspaces) {
+    const host = hostById.get(workspace.hostId);
+    const mapping = mappingByWorkspace.get(workspace.id);
+    const base = {
+      reasonCode: null as string | null,
+      verifiedHostId: null as string | null,
+      verifiedHostName: null as string | null,
+      conflictingWorkspaceId: null as string | null,
+    };
+    if (!host) {
+      contexts.set(workspace.id, { ...base, state: "missing_host", reasonCode: "missing_host" });
+      continue;
+    }
+    if (host.config.enabled === false) {
+      contexts.set(workspace.id, { ...base, state: "disabled", reasonCode: "host_disabled" });
+      continue;
+    }
+    if (host.config.kind === "ws" || host.config.kind === "agent") {
+      contexts.set(workspace.id, {
+        ...base,
+        state: "unsupported",
+        reasonCode: "host_kind_unsupported",
+      });
+      continue;
+    }
+    if (mapping && mapping.hostId !== workspace.hostId) {
+      contexts.set(workspace.id, {
+        ...base,
+        state: "mapping_conflict",
+        reasonCode: "mapping_host_mismatch",
+      });
+      continue;
+    }
+    if (mapping?.state === "verified") {
+      if (!mapping.hostRoot) {
+        contexts.set(workspace.id, {
+          ...base,
+          state: "mapping_conflict",
+          reasonCode: "verified_root_missing",
+        });
+      } else {
+        contexts.set(workspace.id, { ...base, state: "verified" });
+      }
+      continue;
+    }
+    if (mapping?.state === "failed") {
+      if (mapping.errorCode === "path_unverified" || mapping.errorCode === "invalid_path") {
+        contexts.set(workspace.id, {
+          ...base,
+          state: "missing_path",
+          reasonCode: mapping.errorCode,
+        });
+      } else if (mapping.errorCode === "host_offline") {
+        contexts.set(workspace.id, {
+          ...base,
+          state: "host_offline",
+          reasonCode: mapping.errorCode,
+        });
+      } else {
+        contexts.set(workspace.id, {
+          ...base,
+          state: "failed",
+          reasonCode: mapping.errorCode,
+        });
+      }
+      continue;
+    }
+
+    const pathKey = contextPathKey(hostById, workspace, mapping);
+    const verifiedElsewhere = (sameRootVerified.get(pathKey) ?? []).find(
+      (entry) => entry.hostId !== workspace.hostId,
+    );
+    if (verifiedElsewhere) {
+      contexts.set(workspace.id, {
+        ...base,
+        state: "verified_on_other_host",
+        reasonCode: "verified_on_other_host",
+        verifiedHostId: verifiedElsewhere.hostId,
+        verifiedHostName: verifiedElsewhere.hostName,
+      });
+      continue;
+    }
+    if ((sameHostCounts.get(`${workspace.hostId}\0${pathKey}`) ?? 0) > 1) {
+      contexts.set(workspace.id, {
+        ...base,
+        state: "mapping_conflict",
+        reasonCode: "duplicate_same_host_root",
+      });
+      continue;
+    }
+    contexts.set(workspace.id, {
+      ...base,
+      state: "unverified",
+      reasonCode: mapping?.errorCode ?? "path_unverified",
+    });
+  }
+  return contexts;
 }
