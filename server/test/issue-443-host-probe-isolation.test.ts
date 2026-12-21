@@ -2409,9 +2409,12 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
 
   const rolloutDir = path.join(codexHome, "sessions", "2026", "12", "21");
   fs.mkdirSync(rolloutDir, { recursive: true });
+  const emptyRolloutMtime = new Date(Date.now() - 60_000);
   for (let index = 0; index < 600; index += 1) {
     const suffix = `${index.toString(16).padStart(8, "0")}-2222-7222-8222-222222222222`;
-    fs.writeFileSync(path.join(rolloutDir, `rollout-2026-12-21-${suffix}.jsonl`), "");
+    const rolloutPath = path.join(rolloutDir, `rollout-2026-12-21-${suffix}.jsonl`);
+    fs.writeFileSync(rolloutPath, "");
+    fs.utimesSync(rolloutPath, emptyRolloutMtime, emptyRolloutMtime);
   }
   const newest = path.join(rolloutDir, "rollout-2026-12-21-newest.jsonl");
   fs.writeFileSync(
@@ -2430,6 +2433,8 @@ test("#443 Provider-account mutation snapshots use the yielding rollout path wit
       },
     }),
   );
+  const newestMtime = new Date();
+  fs.utimesSync(newest, newestMtime, newestMtime);
 
   const restartStarted = deferred();
   const restartAborted = deferred();
