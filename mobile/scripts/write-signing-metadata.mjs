@@ -4,6 +4,16 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
+import {
+  normalizeApplicationId,
+  normalizeIsoTimestamp,
+  normalizeProfileSpecifier,
+  normalizeProfileUuid,
+  normalizeTeamId,
+  normalizeVersionCode,
+  normalizeVersionName,
+} from "./signing-identity.mjs";
+
 export const SIGNATURE_STATUSES = new Set([
   "verified",
   "unsigned-dry-run",
@@ -47,6 +57,13 @@ export function buildSigningMetadata({
   distributionChannel,
   signatureStatus,
   certificateSha256 = null,
+  applicationId,
+  versionName,
+  versionCode,
+  teamId = null,
+  provisioningProfileUuid = null,
+  provisioningProfileSpecifier = null,
+  provisioningProfileExpiresAt = null,
 }) {
   if (typeof fileName !== "string" || !SAFE_FILENAME.test(fileName) || fileName.includes("..")) {
     throw new Error("Artifact filename is unsafe");
@@ -72,6 +89,26 @@ export function buildSigningMetadata({
   if (signatureStatus !== "verified" && normalizedCertificate) {
     throw new Error("Unsigned artifacts must not declare certificateSha256");
   }
+  const normalizedApplicationId = normalizeApplicationId(applicationId);
+  const normalizedVersionName = normalizeVersionName(versionName);
+  const normalizedVersionCode = normalizeVersionCode(versionCode);
+  const verifiedIosIpa =
+    platform === "ios" && format === "ipa" && signatureStatus === "verified";
+  const suppliedIosIdentity = [
+    teamId,
+    provisioningProfileUuid,
+    provisioningProfileSpecifier,
+    provisioningProfileExpiresAt,
+  ];
+  if (verifiedIosIpa) {
+    if (suppliedIosIdentity.some((value) => value === null || value === undefined || value === "")) {
+      throw new Error(
+        "Verified iOS IPA requires teamId, provisioningProfileUuid, provisioningProfileSpecifier and provisioningProfileExpiresAt",
+      );
+    }
+  } else if (suppliedIosIdentity.some((value) => value !== null && value !== undefined && value !== "")) {
+    throw new Error("iOS signing identity fields are only allowed on a verified iOS IPA");
+  }
   return {
     fileName,
     platform,
@@ -79,6 +116,19 @@ export function buildSigningMetadata({
     distributionChannel,
     signatureStatus,
     certificateSha256: normalizedCertificate,
+    applicationId: normalizedApplicationId,
+    versionName: normalizedVersionName,
+    versionCode: normalizedVersionCode,
+    teamId: verifiedIosIpa ? normalizeTeamId(teamId) : null,
+    provisioningProfileUuid: verifiedIosIpa
+      ? normalizeProfileUuid(provisioningProfileUuid)
+      : null,
+    provisioningProfileSpecifier: verifiedIosIpa
+      ? normalizeProfileSpecifier(provisioningProfileSpecifier)
+      : null,
+    provisioningProfileExpiresAt: verifiedIosIpa
+      ? normalizeIsoTimestamp(provisioningProfileExpiresAt)
+      : null,
   };
 }
 
@@ -91,6 +141,13 @@ function parseArgs(argv) {
     "--distribution-channel",
     "--signature-status",
     "--certificate-sha256",
+    "--application-id",
+    "--version-name",
+    "--version-code",
+    "--team-id",
+    "--profile-uuid",
+    "--profile-specifier",
+    "--profile-expires-at",
   ]);
   const values = {};
   for (let index = 0; index < argv.length; index += 2) {
@@ -113,6 +170,9 @@ function main() {
     "format",
     "distribution-channel",
     "signature-status",
+    "application-id",
+    "version-name",
+    "version-code",
   ]) {
     if (!values[key]) throw new Error(`--${key} is required`);
   }
@@ -123,6 +183,13 @@ function main() {
     distributionChannel: values["distribution-channel"],
     signatureStatus: values["signature-status"],
     certificateSha256: values["certificate-sha256"] ?? null,
+    applicationId: values["application-id"],
+    versionName: values["version-name"],
+    versionCode: values["version-code"],
+    teamId: values["team-id"] ?? null,
+    provisioningProfileUuid: values["profile-uuid"] ?? null,
+    provisioningProfileSpecifier: values["profile-specifier"] ?? null,
+    provisioningProfileExpiresAt: values["profile-expires-at"] ?? null,
   });
   const output = path.resolve(values.output);
   fs.mkdirSync(path.dirname(output), { recursive: true });

@@ -2,12 +2,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   assertReleaseManifestForUpload,
   verifyFileAgainstManifest,
 } from "./generate-mobile-manifest.mjs";
+import { loadReleaseLineage } from "./release-lineage.mjs";
 
 const VALUE_FLAGS = new Set([
   "--manifest",
@@ -20,6 +21,7 @@ const VALUE_FLAGS = new Set([
   "--source-commit",
   "--expected-version",
   "--expected-build-number",
+  "--lineage-file",
 ]);
 
 function parseArgs(argv) {
@@ -52,6 +54,12 @@ function main() {
   }
   const filePath = path.resolve(values.file);
   const expectedName = values.name || path.basename(filePath);
+  const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, "app.json"), "utf8"));
+  const expectedApplicationIds = {
+    android: appJson?.expo?.android?.package,
+    ios: appJson?.expo?.ios?.bundleIdentifier,
+  };
   let entry;
   if (values["require-release"]) {
     for (const required of [
@@ -73,6 +81,8 @@ function main() {
       expectedSourceCommit: values["source-commit"],
       expectedAppVersion: values["expected-version"],
       expectedBuildNumber: values["expected-build-number"],
+      expectedLineage: loadReleaseLineage(values["lineage-file"]),
+      expectedApplicationIds,
     });
     if (entry.fileName !== expectedName) {
       throw new Error("Manifest entry does not match the staged file name");

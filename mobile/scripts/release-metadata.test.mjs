@@ -19,14 +19,24 @@ import {
 } from "./release-lineage.mjs";
 import { resolveReleaseMetadata } from "./release-metadata.mjs";
 import {
+  ANDROID_APPLICATION_ID,
   CERT_A,
   CERT_B,
   COMMIT,
+  IOS_BUNDLE_ID,
+  IOS_PROFILE_EXPIRES_AT,
+  IOS_PROFILE_SPECIFIER,
+  IOS_PROFILE_UUID,
+  IOS_TEAM_ID,
   PREVIOUS_RELEASE_ID,
   app,
   pkg,
   releasedLineage,
 } from "./release-test-fixtures.mjs";
+import {
+  assertIosEmbeddedIdentity,
+  readIosMetadata,
+} from "./verify-ios-artifacts.mjs";
 import {
   SIGNATURE_STATUSES,
   buildSigningMetadata,
@@ -52,6 +62,7 @@ test("release metadata enforces durable monotonic lineage and explicit publicati
     previousBuildNumber: 12,
     minimumCompatibleBuildNumber: 8,
     dryRun: true,
+    preview: false,
     publishAndroidPlay: false,
     publishIosTestflight: false,
   });
@@ -149,6 +160,32 @@ test("release metadata enforces durable monotonic lineage and explicit publicati
   assert.equal(release.dryRun, false);
   assert.equal(release.previousBuildNumber, 12);
 
+  const preview = resolveReleaseMetadata({
+    packageJson: pkg,
+    appJson: app,
+    buildNumberInput: "5",
+    channelInput: "internal",
+    dryRun: true,
+    preview: true,
+    lineage: baseline,
+  });
+  assert.equal(preview.buildNumber, 5);
+  assert.equal(preview.previousBuildNumber, 12);
+  assert.equal(preview.preview, true);
+  assert.throws(
+    () =>
+      resolveReleaseMetadata({
+        packageJson: pkg,
+        appJson: app,
+        buildNumberInput: "42",
+        previousBuildNumberInput: "12",
+        dryRun: false,
+        preview: true,
+        lineage: baseline,
+      }),
+    /Preview validation requires dryRun=true/,
+  );
+
   assert.throws(
     () =>
       resolveReleaseMetadata({
@@ -205,6 +242,10 @@ test("release lineage rejects non-increasing history and incomplete signing iden
         minimumCompatibleBuildNumber: 8,
         androidUploadCertificateSha256: CERT_A,
         iosDistributionCertificateSha256: CERT_B,
+        iosTeamId: IOS_TEAM_ID,
+        iosProvisioningProfileUuid: IOS_PROFILE_UUID,
+        iosProvisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+        iosProvisioningProfileExpiresAt: IOS_PROFILE_EXPIRES_AT,
         lastDirectApk: {
           fileName: "Sovrel_0.1.0_12_direct.apk",
           sha256: "e".repeat(64),
@@ -238,6 +279,10 @@ test("release lineage rejects non-increasing history and incomplete signing iden
         minimumCompatibleBuildNumber: 8,
         androidUploadCertificateSha256: CERT_A,
         iosDistributionCertificateSha256: CERT_B,
+        iosTeamId: IOS_TEAM_ID,
+        iosProvisioningProfileUuid: IOS_PROFILE_UUID,
+        iosProvisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+        iosProvisioningProfileExpiresAt: IOS_PROFILE_EXPIRES_AT,
         lastDirectApk: null,
         releases: [
           {
@@ -262,6 +307,9 @@ test("signing metadata accepts only coherent platform, channel and signature sta
       distributionChannel: "direct",
       signatureStatus: "verified",
       certificateSha256: CERT_A.toUpperCase(),
+      applicationId: ANDROID_APPLICATION_ID,
+      versionName: "0.1.0",
+      versionCode: 42,
     }),
     {
       fileName: "Sovrel_0.1.0_42_direct.apk",
@@ -270,6 +318,45 @@ test("signing metadata accepts only coherent platform, channel and signature sta
       distributionChannel: "direct",
       signatureStatus: "verified",
       certificateSha256: CERT_A,
+      applicationId: ANDROID_APPLICATION_ID,
+      versionName: "0.1.0",
+      versionCode: 42,
+      teamId: null,
+      provisioningProfileUuid: null,
+      provisioningProfileSpecifier: null,
+      provisioningProfileExpiresAt: null,
+    },
+  );
+  assert.deepEqual(
+    buildSigningMetadata({
+      fileName: "Sovrel_0.1.0_42_app-store.ipa",
+      platform: "ios",
+      format: "ipa",
+      distributionChannel: "app-store-connect",
+      signatureStatus: "verified",
+      certificateSha256: CERT_B,
+      applicationId: IOS_BUNDLE_ID,
+      versionName: "0.1.0",
+      versionCode: 42,
+      teamId: IOS_TEAM_ID,
+      provisioningProfileUuid: IOS_PROFILE_UUID.toLowerCase(),
+      provisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+      provisioningProfileExpiresAt: "2027-12-31T00:00:00Z",
+    }),
+    {
+      fileName: "Sovrel_0.1.0_42_app-store.ipa",
+      platform: "ios",
+      format: "ipa",
+      distributionChannel: "app-store-connect",
+      signatureStatus: "verified",
+      certificateSha256: CERT_B,
+      applicationId: IOS_BUNDLE_ID,
+      versionName: "0.1.0",
+      versionCode: 42,
+      teamId: IOS_TEAM_ID,
+      provisioningProfileUuid: IOS_PROFILE_UUID,
+      provisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+      provisioningProfileExpiresAt: IOS_PROFILE_EXPIRES_AT,
     },
   );
   assert.equal(SIGNATURE_STATUSES.has("ephemeral-test-only"), false);
@@ -282,6 +369,9 @@ test("signing metadata accepts only coherent platform, channel and signature sta
         distributionChannel: "direct",
         signatureStatus: "verified",
         certificateSha256: null,
+        applicationId: ANDROID_APPLICATION_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
       }),
     /Verified artifacts require certificateSha256/,
   );
@@ -294,6 +384,9 @@ test("signing metadata accepts only coherent platform, channel and signature sta
         distributionChannel: "direct",
         signatureStatus: "unsigned-dry-run",
         certificateSha256: CERT_A,
+        applicationId: ANDROID_APPLICATION_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
       }),
     /Unsigned artifacts must not declare/,
   );
@@ -306,6 +399,13 @@ test("signing metadata accepts only coherent platform, channel and signature sta
         distributionChannel: "app-store-connect",
         signatureStatus: "verified",
         certificateSha256: null,
+        applicationId: IOS_BUNDLE_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
+        teamId: IOS_TEAM_ID,
+        provisioningProfileUuid: IOS_PROFILE_UUID,
+        provisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+        provisioningProfileExpiresAt: IOS_PROFILE_EXPIRES_AT,
       }),
     /Verified artifacts require certificateSha256/,
   );
@@ -318,6 +418,9 @@ test("signing metadata accepts only coherent platform, channel and signature sta
         distributionChannel: "simulator",
         signatureStatus: "verified",
         certificateSha256: CERT_B,
+        applicationId: IOS_BUNDLE_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
       }),
     /Unsupported signatureStatus/,
   );
@@ -329,9 +432,132 @@ test("signing metadata accepts only coherent platform, channel and signature sta
         format: "apk",
         distributionChannel: "direct",
         signatureStatus: "unsigned-dry-run",
+        applicationId: ANDROID_APPLICATION_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
       }),
     /filename is unsafe/,
   );
+  assert.throws(
+    () =>
+      buildSigningMetadata({
+        fileName: "Sovrel_0.1.0_42_app-store.ipa",
+        platform: "ios",
+        format: "ipa",
+        distributionChannel: "app-store-connect",
+        signatureStatus: "verified",
+        certificateSha256: CERT_B,
+        applicationId: IOS_BUNDLE_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
+        teamId: null,
+        provisioningProfileUuid: null,
+        provisioningProfileSpecifier: null,
+        provisioningProfileExpiresAt: null,
+      }),
+    /Verified iOS IPA requires teamId/,
+  );
+  assert.throws(
+    () =>
+      buildSigningMetadata({
+        fileName: "Sovrel_0.1.0_42_app-store.ipa",
+        platform: "ios",
+        format: "ipa",
+        distributionChannel: "app-store-connect",
+        signatureStatus: "verified",
+        certificateSha256: CERT_B,
+        applicationId: IOS_BUNDLE_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
+        teamId: IOS_TEAM_ID,
+        provisioningProfileUuid: "not-a-uuid",
+        provisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+        provisioningProfileExpiresAt: IOS_PROFILE_EXPIRES_AT,
+      }),
+    /provisioningProfileUuid/,
+  );
+  assert.throws(
+    () =>
+      buildSigningMetadata({
+        fileName: "Sovrel_0.1.0_42_direct.apk",
+        platform: "android",
+        format: "apk",
+        distributionChannel: "direct",
+        signatureStatus: "verified",
+        certificateSha256: CERT_A,
+        applicationId: ANDROID_APPLICATION_ID,
+        versionName: "0.1.0",
+        versionCode: 42,
+        teamId: IOS_TEAM_ID,
+      }),
+    /only allowed on a verified iOS IPA/,
+  );
+});
+
+test("iOS PlistBuddy metadata binding rejects bundle, version and build mismatches", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-ios-meta-"));
+  try {
+    const appPath = path.join(root, "Sovrel.app");
+    fs.mkdirSync(appPath);
+    fs.writeFileSync(path.join(appPath, "Info.plist"), "fixture");
+    const values = {
+      "Print :CFBundleIdentifier": IOS_BUNDLE_ID,
+      "Print :CFBundleShortVersionString": "0.1.0",
+      "Print :CFBundleVersion": "42",
+    };
+    const calls = [];
+    const metadata = readIosMetadata({
+      appPath,
+      run: (command, args) => {
+        calls.push({ command, args });
+        return `${values[args[1]]}\n`;
+      },
+    });
+    assert.deepEqual(metadata, {
+      applicationId: IOS_BUNDLE_ID,
+      versionName: "0.1.0",
+      versionCode: 42,
+    });
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((call) => call.command === "/usr/libexec/PlistBuddy"));
+    assert.deepEqual(
+      calls.map((call) => call.args[1]),
+      [
+        "Print :CFBundleIdentifier",
+        "Print :CFBundleShortVersionString",
+        "Print :CFBundleVersion",
+      ],
+    );
+    assert.throws(
+      () =>
+        assertIosEmbeddedIdentity(metadata, {
+          applicationId: "com.example.other",
+          versionName: "0.1.0",
+          versionCode: 42,
+        }),
+      /CFBundleIdentifier/,
+    );
+    assert.throws(
+      () =>
+        assertIosEmbeddedIdentity(metadata, {
+          applicationId: IOS_BUNDLE_ID,
+          versionName: "0.1.1",
+          versionCode: 42,
+        }),
+      /CFBundleShortVersionString/,
+    );
+    assert.throws(
+      () =>
+        assertIosEmbeddedIdentity(metadata, {
+          applicationId: IOS_BUNDLE_ID,
+          versionName: "0.1.0",
+          versionCode: 43,
+        }),
+      /CFBundleVersion/,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("iOS export options require pinned-safe team, bundle and profile identifiers", () => {

@@ -2,11 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CHANNEL_RE, MAX_BUILD_NUMBER, SEMVER_RE } from "./release-metadata.mjs";
+import {
+  normalizeIsoTimestamp,
+  normalizeProfileSpecifier,
+  normalizeProfileUuid,
+  normalizeTeamId,
+  SEMVER_RE,
+} from "./signing-identity.mjs";
 
 export const LINEAGE_SCHEMA_VERSION = "sovrel-mobile-release-lineage-v1";
+const MAX_BUILD_NUMBER = 2_100_000_000;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const SOURCE_COMMIT_RE = /^[0-9a-f]{40}$/;
+const CHANNEL_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const SAFE_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._+ -]{0,199}$/;
 const DEFAULT_LINEAGE_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -30,7 +38,35 @@ function normalizedCertificate(value, label) {
   return normalized;
 }
 
-export function validateReleaseLineage(raw) {
+function optionalIdentity(value, normalizer) {
+  if (value === null || value === undefined || value === "") return null;
+  return normalizer(value);
+}
+
+function validateLastDirectApk(raw, lastBuild, lastVersion) {
+  if (raw === null || raw === undefined) return null;
+  if (
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    typeof raw.fileName !== "string" ||
+    !SAFE_FILENAME.test(raw.fileName) ||
+    raw.fileName.includes("..") ||
+    !SHA256_RE.test(String(raw.sha256 ?? "")) ||
+    !SHA256_RE.test(String(raw.releaseId ?? ""))
+  ) {
+    throw new Error("lastDirectApk is invalid");
+  }
+  if (raw.fileName !== `Sovrel_${lastVersion}_${lastBuild}_direct.apk`) {
+    throw new Error("lastDirectApk filename does not match lastReleasedVersion and build");
+  }
+  return {
+    fileName: raw.fileName,
+    sha256: raw.sha256,
+    releaseId: raw.releaseId,
+  };
+}
+
+export function validateLineageBaseline(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Release lineage ledger must be an object");
   }
@@ -55,6 +91,7 @@ export function validateReleaseLineage(raw) {
   if ((lastBuild === 0) !== (lastVersion === null)) {
     throw new Error("lastReleasedVersion and lastReleasedBuildNumber must advance together");
   }
+
   const androidCertificate = normalizedCertificate(
     raw.androidUploadCertificateSha256,
     "androidUploadCertificateSha256",
@@ -63,47 +100,68 @@ export function validateReleaseLineage(raw) {
     raw.iosDistributionCertificateSha256,
     "iosDistributionCertificateSha256",
   );
-  if (lastBuild > 0 && (!androidCertificate || !iosCertificate)) {
-    throw new Error("Released lineage requires stored Android and iOS certificate digests");
-  }
+  const iosTeamId = optionalIdentity(raw.iosTeamId, normalizeTeamId);
+  const iosProfileUuid = optionalIdentity(
+    raw.iosProvisioningProfileUuid,
+    normalizeProfileUuid,
+  );
+  const iosProfileSpecifier = optionalIdentity(
+    raw.iosProvisioningProfileSpecifier,
+    normalizeProfileSpecifier,
+  );
+  const iosProfileExpiresAt = optionalIdentity(
+    raw.iosProvisioningProfileExpiresAt,
+    normalizeIsoTimestamp,
+  );
+  const lastDirectApk = validateLastDirectApk(raw.lastDirectApk, lastBuild, lastVersion);
 
-  let lastDirectApk = null;
-  if (raw.lastDirectApk !== null && raw.lastDirectApk !== undefined) {
-    const apk = raw.lastDirectApk;
-    if (
-      !apk ||
-      typeof apk !== "object" ||
-      typeof apk.fileName !== "string" ||
-      !SAFE_FILENAME.test(apk.fileName) ||
-      apk.fileName.includes("..") ||
-      !SHA256_RE.test(String(apk.sha256 ?? "")) ||
-      !SHA256_RE.test(String(apk.releaseId ?? ""))
-    ) {
-      throw new Error("lastDirectApk is invalid");
-    }
-    lastDirectApk = {
-      fileName: apk.fileName,
-      sha256: apk.sha256,
-      releaseId: apk.releaseId,
-    };
+  const signingIdentity = [
+    androidCertificate,
+    iosCertificate,
+    iosTeamId,
+    iosProfileUuid,
+    iosProfileSpecifier,
+    iosProfileExpiresAt,
+    lastDirectApk,
+  ];
+  if (lastBuild === 0 && signingIdentity.some((value) => value !== null)) {
+    throw new Error(
+      "Unreleased lineage must not contain release certificates, identity, or artifacts",
+    );
   }
-  if (lastBuild === 0 && (androidCertificate || iosCertificate || lastDirectApk)) {
-    throw new Error("Unreleased lineage must not contain release certificates or artifacts");
+  if (lastBuild > 0 && (!androidCertificate || !iosCertificate)) {
+    throw new Error("Released lineage requires Android and iOS certificate digests");
+  }
+  if (lastBuild > 0 && (!iosTeamId || !iosProfileUuid || !iosProfileSpecifier || !iosProfileExpiresAt)) {
+    throw new Error("Released lineage requires iOS Team/profile identity");
   }
   if (lastBuild > 0 && !lastDirectApk) {
     throw new Error("Released lineage requires lastDirectApk for rollback");
   }
-  if (
-    lastDirectApk &&
-    lastDirectApk.fileName !== `Sovrel_${lastVersion}_${lastBuild}_direct.apk`
-  ) {
-    throw new Error("lastDirectApk filename does not match lastReleasedVersion and build");
-  }
 
+  return {
+    schemaVersion: LINEAGE_SCHEMA_VERSION,
+    lastReleasedVersion: lastVersion,
+    lastReleasedBuildNumber: lastBuild,
+    minimumCompatibleBuildNumber: minimumCompatible,
+    androidUploadCertificateSha256: androidCertificate,
+    iosDistributionCertificateSha256: iosCertificate,
+    iosTeamId,
+    iosProvisioningProfileUuid: iosProfileUuid,
+    iosProvisioningProfileSpecifier: iosProfileSpecifier,
+    iosProvisioningProfileExpiresAt: iosProfileExpiresAt,
+    lastDirectApk,
+  };
+}
+
+export function validateReleaseLineage(raw) {
+  const baseline = validateLineageBaseline(raw);
   if (!Array.isArray(raw.releases)) throw new Error("Release lineage releases must be an array");
   let previous = 0;
   const releases = raw.releases.map((entry, index) => {
-    if (!entry || typeof entry !== "object") throw new Error("Invalid release lineage entry");
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("Invalid release lineage entry");
+    }
     const build = nonNegativeInteger(entry.buildNumber, `releases[${index}].buildNumber`);
     if (build <= previous) {
       throw new Error("Release lineage build numbers must be strictly increasing");
@@ -124,37 +182,30 @@ export function validateReleaseLineage(raw) {
     return {
       version: String(entry.version),
       buildNumber: build,
-      channel: String(entry.channel ?? ""),
-      sourceCommit: String(entry.sourceCommit ?? "").toLowerCase(),
-      releaseId: String(entry.releaseId ?? ""),
+      channel: String(entry.channel),
+      sourceCommit: String(entry.sourceCommit).toLowerCase(),
+      releaseId: String(entry.releaseId),
     };
   });
-  if (lastBuild === 0 && releases.length !== 0) {
+  if (baseline.lastReleasedBuildNumber === 0 && releases.length !== 0) {
     throw new Error("Empty release lineage cannot contain releases");
   }
-  if (lastBuild > 0 && releases.at(-1)?.buildNumber !== lastBuild) {
+  if (
+    baseline.lastReleasedBuildNumber > 0 &&
+    releases.at(-1)?.buildNumber !== baseline.lastReleasedBuildNumber
+  ) {
     throw new Error("Release lineage history must end at lastReleasedBuildNumber");
   }
-  if (lastBuild > 0) {
+  if (baseline.lastReleasedBuildNumber > 0) {
     const lastRelease = releases.at(-1);
-    if (lastRelease.version !== lastVersion) {
+    if (lastRelease.version !== baseline.lastReleasedVersion) {
       throw new Error("Release lineage history version must match lastReleasedVersion");
     }
-    if (lastDirectApk && lastRelease.releaseId !== lastDirectApk.releaseId) {
+    if (baseline.lastDirectApk.releaseId !== lastRelease.releaseId) {
       throw new Error("lastDirectApk releaseId must match the final lineage entry");
     }
   }
-
-  return {
-    schemaVersion: LINEAGE_SCHEMA_VERSION,
-    lastReleasedVersion: lastVersion,
-    lastReleasedBuildNumber: lastBuild,
-    minimumCompatibleBuildNumber: minimumCompatible,
-    androidUploadCertificateSha256: androidCertificate,
-    iosDistributionCertificateSha256: iosCertificate,
-    lastDirectApk,
-    releases,
-  };
+  return { ...baseline, releases };
 }
 
 export function loadReleaseLineage(filePath = DEFAULT_LINEAGE_PATH) {

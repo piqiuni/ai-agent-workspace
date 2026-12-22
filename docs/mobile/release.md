@@ -4,14 +4,14 @@
 
 ## 1. 工作流与真实模式
 
-- `.github/workflows/mobile-ci.yml`：对 `mobile/**` 和移动工作流变更执行依赖锁定安装、release metadata 校验、Expo 公共配置检查、TypeScript、应用测试、发布工具测试、源码行数检查、i18n 审计及 Android/iOS JavaScript bundle。此工作流不接触签名密钥，也不生成原生安装包。
+- `.github/workflows/mobile-ci.yml`：对 `mobile/**` 和移动工作流变更执行依赖锁定安装、非发布 preview metadata 校验（`--preview true`，不强制 build number 高于已发布谱系）、Expo 公共配置检查、TypeScript、应用测试、发布工具测试、源码行数检查、i18n 审计及 Android/iOS JavaScript bundle。此工作流不接触签名密钥，也不生成原生安装包。
 - `.github/workflows/mobile-release.yml`：只支持 `workflow_dispatch`，不因 push/tag 自动触发。它编排预检、双平台候选、manifest 和受保护的上传 Job。
 - `.github/workflows/mobile-android-dry.yml`、`.github/workflows/mobile-ios-dry.yml`：由发布工作流调用的 `dry_run=true` 复用工作流，不声明 GitHub Environment、不引用任何 secret。
 
 ### `dry_run=true`（默认）
 
-- Android 不生成临时签名密钥，也不回退 debug key。它使用 `SOVREL_ALLOW_UNSIGNED_RELEASE=true` 构建 unsigned release APK/AAB，并由 `apksigner`、`jarsigner`、`keytool` 和 ZIP 内容检查确认为未签名、格式有效。签名状态固定为 `unsigned-dry-run`。
-- iOS 在 macOS runner 构建 `CODE_SIGNING_ALLOWED=NO` simulator `.app.zip`，签名状态固定为 `unsigned-simulator`；不生成 IPA，不调用 `altool`。
+- Android 不生成临时签名密钥，也不回退 debug key。它使用 `SOVREL_ALLOW_UNSIGNED_RELEASE=true` 构建 unsigned release APK/AAB，由 `aapt2` 与 pinned `bundletool 1.18.3` 校验内嵌 package/versionCode/versionName，再由 `apksigner`、`jarsigner`、`keytool` 和 ZIP 内容检查确认为未签名、格式有效。签名状态固定为 `unsigned-dry-run`。
+- iOS 在 macOS runner 构建 `CODE_SIGNING_ALLOWED=NO` simulator `.app.zip`，并在打包前用 `PlistBuddy` 校验 `CFBundleIdentifier`、`CFBundleShortVersionString`、`CFBundleVersion`；签名状态固定为 `unsigned-simulator`，不生成 IPA，不调用 `altool`。
 - `dry_run=true` 时请求 `publish_android_play` 或 `publish_ios_testflight` 会立即失败，不静默跳过上传。
 - 本地 Windows 只生成 Android 候选时，manifest 必须显式使用 `--platforms android` 并记录 iOS simulator / signed IPA / TestFlight 未运行的外部门禁；这种产物永远不能标记为 `verified`。
 
@@ -21,7 +21,7 @@
 - `GITHUB_SHA` 必须是当前 `origin/main` 的祖先。
 - 需要公开的仓库变量 `ANDROID_EXPECTED_UPLOAD_CERT_SHA256` 与 `IOS_EXPECTED_SIGNING_CERT_SHA256`；若 ledger 已记录证书摘要，二者还必须与 ledger 一致。
 - Android/iOS 签名构建分别运行在受保护的 `android-release-signing` / `ios-release-signing` Environment 中。缺少凭据、PEM/keystore 无效、证书不匹配或 native toolchain 缺失都会使 Job 失败，不会降级成 debug、unsigned 或 `verified`。
-- manifest 只有在双平台齐全、全部 `verified`、Android APK/AAB 使用同一 pinned certificate、iOS IPA 的 distribution certificate 等于 pinned digest 时才成立。
+- manifest 只有在双平台齐全、全部 `verified`、artifact 内嵌 version/versionCode 与 manifest 一致、Android APK/AAB 使用同一 pinned certificate、iOS IPA 的 distribution certificate 等于 pinned digest，且 Team ID/profile UUID/specifier/expiration 完整有效时才成立。
 - 商店上传默认关闭；仅当显式设置 `publish_android_play=true` 或 `publish_ios_testflight=true`、同时 `dry_run=false` 并通过 `google-play` / `app-store-connect` 人工审批后才会运行。
 
 ## 2. 版本与 Durable Lineage
@@ -33,10 +33,11 @@
 - `lastReleasedVersion` / `lastReleasedBuildNumber`：最后一次人工确认已接受并写入商店的版本与 build；
 - `minimumCompatibleBuildNumber`：仍支持升级到新候选的最低已安装 build；
 - `androidUploadCertificateSha256` / `iosDistributionCertificateSha256`：已确认发布谱系的公开证书 SHA-256；
+- `iosTeamId`、`iosProvisioningProfileUuid`、`iosProvisioningProfileSpecifier`、`iosProvisioningProfileExpiresAt`：已确认发布谱系的 iOS Team 与 provisioning profile 身份及过期时间；
 - `lastDirectApk`：最后一次已验证直接 APK 的文件名、SHA-256 与 `releaseId`；
 - `releases`：按 `buildNumber` 严格递增的发布记录。
 
-每次生成候选都必须满足 `build_number > lastReleasedBuildNumber`。后者在商店接受候选、完成人工验收后由维护者显式更新并提交；流水线不自动写回，避免未经确认的发布状态。禁止复用或回退已消耗的 build number。
+每次真实发布候选都必须满足 `build_number > lastReleasedBuildNumber`。后者在商店接受候选、完成人工验收后由维护者显式更新并提交；流水线不自动写回，避免未经确认的发布状态。禁止复用或回退已消耗的 build number。若 iOS Team 或 provisioning profile 重新签发，维护者需先同步更新 ledger 中的 Team ID、profile UUID/specifier 与更晚的过期时间，再发布新候选。普通 `mobile-ci.yml` 使用 `--preview true`，只校验 package/app 版本、build 范围和公共配置，不因 `github.run_number` 小于已发布 build 而失败；真正发布工作流仍强制 durable monotonicity。测试校验 ledger schema 与不变量，不把初始 `lastReleasedBuildNumber=0` 写死为长期条件。
 
 ## 3. 固定签名谱系与凭据隔离
 
@@ -61,6 +62,8 @@
 - `run:` 中禁止 `${{ secrets.* }}` 插值；不写 `$GITHUB_ENV`，不把 secret 输出到日志、制品、manifest 或收据。
 - 解码后的 keystore/P12/profile/API key 仅写入 `$RUNNER_TEMP` 或 macOS 临时 location，`umask 077`，通过 `trap cleanup EXIT` 在成功或失败后删除；iOS keychain 退出时删除。
 - Android 通过 `ORG_GRADLE_PROJECT_SOVREL_UPLOAD_*` 将路径与密码传给 Gradle；构建脚本随后 `unset` 原始 secret 环境变量。
+- iOS 在解码 P12/profile 后、调用 `xcodebuild` 前 `unset` 原始 `IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROVISIONING_PROFILE_BASE64`、`IOS_TEAM_ID`、`IOS_PROVISIONING_PROFILE_SPECIFIER`、`IOS_CODE_SIGN_IDENTITY`、`IOS_EXPECTED_SIGNING_CERT_SHA256`；`xcodebuild` 只从命令行参数取得必要的 Team/profile/identity 值，redactor 仅通过临时 `IOS_REDACT_*` 环境读取这些值。
+- App Store Connect 上传前同样 `unset` 原始 API key 环境并把最小 redactor 值传给日志脱敏；Google Play service-account Base64 解码后立即 `unset`。
 - Xcode 失败日志先经 `mobile/scripts/redact-log.mjs` 将 Team ID、profile specifier、signing identity 替换为 `[REDACTED]` 再输出。
 - `mobile/scripts/google-play-upload.mjs` 对损坏的 service-account JSON 只返回固定错误，不回显原始内容。
 
@@ -76,9 +79,10 @@
 签名构建后 `mobile/scripts/verify-android-artifacts.mjs` 执行：
 
 1. APK/AAB 必须包含 `AndroidManifest.xml` / `base/manifest/AndroidManifest.xml`；
-2. `apksigner verify --verbose --print-certs` 获取唯一 APK signer 证书；
-3. `jarsigner -verify -strict -certs` 与 `keytool -printcert -jarfile` 校验 AAB；
-4. APK 与 AAB 必须是同一个 upload certificate，并且必须等于 `ANDROID_EXPECTED_UPLOAD_CERT_SHA256`。
+2. `aapt2 dump badging` 与 pinned `bundletool dump manifest --bundle` 分别读取 APK/AAB 内嵌 package、`versionCode` 与 `versionName`，必须与预期 release metadata 一致；
+3. `apksigner verify --verbose --print-certs` 获取唯一 APK signer 证书；
+4. `jarsigner -verify -strict -certs` 与 `keytool -printcert -jarfile` 校验 AAB；
+5. APK 与 AAB 必须是同一个 upload certificate，并且必须等于 `ANDROID_EXPECTED_UPLOAD_CERT_SHA256`。
 
 任一检查失败即终止；`verified` 仅在上述全部通过后写入签名元数据。
 
@@ -95,18 +99,19 @@
 
 `ios-release-signing` Job 先在 macOS runner 验证 Xcode、CocoaPods、Rust 及 Apple targets，再 prebuild、`pod install` 和 archive/export：
 
-- 解码 `.mobileprovision` 并校验 Team ID、bundle ID 与 `get-task-allow=false`；profile 不匹配直接失败；
+- 解码 `.mobileprovision` 并校验 Team ID、bundle ID、UUID、ExpirationDate 与 `get-task-allow=false`；profile 不匹配或已过期直接失败；
 - 证书只导入临时 keychain；
+- 用 `PlistBuddy` 读取 `.app/Info.plist` 的 `CFBundleIdentifier`、`CFBundleShortVersionString`、`CFBundleVersion`，三者必须与预期 bundle/version/build 一致；
 - `codesign --verify --deep --strict` 校验导出 IPA 的 `.app`；
 - `codesign -dv` 校验 TeamIdentifier 与 Bundle Identifier；
 - 从 app 提取 distribution certificate，计算 SHA-256，必须等于 `IOS_EXPECTED_SIGNING_CERT_SHA256`；
-- 只有上述步骤全部成功，才写入 `signatureStatus=verified` 与非空 `certificateSha256`。
+- 只有上述步骤全部成功，才写入 `signatureStatus=verified`、非空 `certificateSha256`，以及 Team ID、profile UUID、specifier 与过期时间。
 
 缺少 macOS、Xcode、Apple Distribution certificate、profile 或 pinned digest 时，不存在“已签名 iOS 候选”或“TestFlight 已上传/已处理”的声明。`altool --upload-app` 成功只代表 App Store Connect 接受上传；处理状态、出口合规和外部测试由 App Store Connect 与后续 Acceptance Issue 确认。上传收据写为 `submitted=true`、`storeProcessingVerified=false`。
 
 ## 6. 商店上传前置门禁
 
-- `google-play`：`verify-artifact-checksum.mjs --require-release` 强制 `dryRun=false`、完整双平台 manifest、`signatureStatus=verified`、artifact 尺寸/SHA-256、source commit、expected version/build 与 pinned Android certificate 一致；随后 `google-play-upload.mjs` 要求 Play 返回的 `versionCode` 等于 build number，再更新 track 并 commit。失败时仅尽力删除未提交 edit，不重试不确定上传。
+- `google-play`：`verify-artifact-checksum.mjs --require-release` 强制 `dryRun=false`、完整双平台 manifest、`signatureStatus=verified`、artifact 尺寸/SHA-256、app config applicationId、source commit、expected version/build、checked-in `release-lineage.json` baseline 与 pinned Android certificate 一致；随后 `google-play-upload.mjs` 要求 Play 返回的 `versionCode` 等于 build number，再更新 track 并 commit。失败时仅尽力删除未提交 edit，不重试不确定上传。
 - `app-store-connect`：同样强制 release manifest、IPA 校验和、source commit、expected version/build 与 pinned iOS certificate；先 `altool --validate-app` 再 `altool --upload-app`，输出经脱敏后才显示。
 - 默认 `android_release_status=draft`、`android_track=internal`，生产设置必须人工选择；两个 upload Job 都需要显式输入和 Environment 审批。
 
@@ -114,7 +119,7 @@
 
 聚合 Job 生成五个文件并保留 90 天：
 
-- `mobile-release-manifest.json`：schema `sovrel-mobile-release-v2`，包含 releaseId、版本/build/channel/source commit、dryRun、candidateStatus、lineageBaseline、platforms、signingLineage、externalGates、每个产物的尺寸/SHA-256/签名状态/证书摘要，以及 rollback；
+- `mobile-release-manifest.json`：schema `sovrel-mobile-release-v2`，包含 releaseId、版本/build/channel/source commit、dryRun、candidateStatus、lineageBaseline、platforms、signingLineage、externalGates、每个产物的 applicationId/versionName/versionCode/尺寸/SHA-256/签名状态/证书摘要/iOS profile 身份，以及 rollback；
 - `SHA256SUMS.txt`：按文件名排序的确定性校验和；
 - `candidate-record.json`：schema `sovrel-mobile-candidate-v1`，明确 `submission.performed=false`、`state=not-submitted`，并记录 requested gates 与 rollback 文件引用；
 - `rollback-plan.json`：schema `sovrel-mobile-rollback-v1`，包含 previous release、`minimumCompatibleBuildNumber`、`minimumReplacementBuildNumber`、90 天工件保留策略、上一已知良好 direct APK、当前 direct APK 及平台回滚步骤；
@@ -165,6 +170,8 @@ npm run check:lines
 npm run check:i18n
 npm run check:native-security
 npm run release:metadata -- --build-number 42 --dry-run true
+# 普通 CI/非发布预检：不要求 build number 高于已发布谱系
+npm run release:metadata -- --build-number "${{ github.run_number }}" --preview true
 ```
 
 在安装了上述 Android/Rust 工具链的 Windows 或 Linux 主机上，可生成仅供验证的 unsigned APK/AAB：
@@ -181,5 +188,5 @@ $env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
 Pop-Location
 ```
 
-随后必须用 `verify-android-artifacts.mjs --unsigned` 验证，再通过 `write-signing-metadata.mjs --signature-status unsigned-dry-run` 与
+随后必须用 `verify-android-artifacts.mjs --unsigned --bundletool <bundletool-all-1.18.3.jar> --expected-version 0.1.0 --expected-build-number 42 --expected-package com.piqiuni.sovrel.mobile` 验证，再通过 `write-signing-metadata.mjs --signature-status unsigned-dry-run --application-id ... --version-name ... --version-code ...` 与
 `generate-mobile-manifest.mjs --dry-run true --platforms android` 生成候选记录；若缺少 iOS 工具链，manifest 会明确写入 iOS 未构建/未签名的外部门禁。任何 unsigned 或 debug 产物都不能标记为 `verified`、不能上传商店，也不能作为已签名候选。

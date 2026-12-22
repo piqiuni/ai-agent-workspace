@@ -5,6 +5,10 @@
   "minimumCompatibleBuildNumber": 0,
   "androidUploadCertificateSha256": null,
   "iosDistributionCertificateSha256": null,
+  "iosTeamId": null,
+  "iosProvisioningProfileUuid": null,
+  "iosProvisioningProfileSpecifier": null,
+  "iosProvisioningProfileExpiresAt": null,
   "lastDirectApk": null,
   "releases": []
 }

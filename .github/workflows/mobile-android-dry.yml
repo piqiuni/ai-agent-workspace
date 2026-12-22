@@ -25,6 +25,8 @@ jobs:
       ANDROID_BUILD_TOOLS: "37.0.0"
       ANDROID_NDK_VERSION: "27.1.12297006"
       CARGO_NDK_VERSION: "4.1.2"
+      BUNDLETOOL_VERSION: "1.18.3"
+      BUNDLETOOL_SHA256: "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,6 +51,16 @@ jobs:
           "platforms;android-${ANDROID_COMPILE_SDK}"
           "build-tools;${ANDROID_BUILD_TOOLS}"
           "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Install pinned bundletool
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          curl --fail --location --silent --show-error \
+            "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar" \
+            --output "$BUNDLETOOL_JAR"
+          echo "${BUNDLETOOL_SHA256}  ${BUNDLETOOL_JAR}" | sha256sum --check --status
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -94,8 +106,17 @@ jobs:
             echo "::error::Expected exactly one APK and one AAB"
             exit 1
           }
-          node mobile/scripts/verify-android-artifacts.mjs \
-            --unsigned --apk "${APKS[0]}" --aab "${AABS[0]}"
+          PACKAGE_NAME="$(node -e 'const app=require("./mobile/app.json");process.stdout.write(app.expo.android.package)')"
+          VERIFY_JSON="$(node mobile/scripts/verify-android-artifacts.mjs \
+            --unsigned --apk "${APKS[0]}" --aab "${AABS[0]}" \
+            --bundletool "$RUNNER_TEMP/bundletool-all-${BUNDLETOOL_VERSION}.jar" \
+            --expected-version "$SOVREL_MOBILE_VERSION" \
+            --expected-build-number "$SOVREL_MOBILE_BUILD_NUMBER" \
+            --expected-package "$PACKAGE_NAME")"
+          printf '%s\n' "$VERIFY_JSON"
+          APP_ID="$(printf '%s' "$VERIFY_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).applicationId))')"
+          VERSION_NAME="$(printf '%s' "$VERIFY_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).versionName))')"
+          VERSION_CODE="$(printf '%s' "$VERIFY_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).versionCode)))')"
           STAGE="mobile/release-out"
           APK_NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_direct.apk"
           AAB_NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_play.aab"
@@ -105,11 +126,13 @@ jobs:
           node mobile/scripts/write-signing-metadata.mjs \
             --output "$STAGE/metadata/android-apk.json" --file-name "$APK_NAME" \
             --platform android --format apk --distribution-channel direct \
-            --signature-status unsigned-dry-run
+            --signature-status unsigned-dry-run \
+            --application-id "$APP_ID" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
           node mobile/scripts/write-signing-metadata.mjs \
             --output "$STAGE/metadata/android-aab.json" --file-name "$AAB_NAME" \
             --platform android --format aab --distribution-channel google-play-upload \
-            --signature-status unsigned-dry-run
+            --signature-status unsigned-dry-run \
+            --application-id "$APP_ID" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
 
       - uses: actions/upload-artifact@v4
         with:

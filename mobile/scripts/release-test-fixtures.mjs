@@ -15,6 +15,12 @@ export const CERT_A = "a".repeat(64);
 export const CERT_B = "b".repeat(64);
 export const COMMIT = "c".repeat(40);
 export const PREVIOUS_RELEASE_ID = "d".repeat(64);
+export const ANDROID_APPLICATION_ID = "com.piqiuni.sovrel.mobile";
+export const IOS_BUNDLE_ID = "com.piqiuni.sovrel.mobile";
+export const IOS_TEAM_ID = "ABCDE12345";
+export const IOS_PROFILE_UUID = "11111111-2222-3333-4444-555555555555";
+export const IOS_PROFILE_SPECIFIER = "Sovrel App Store";
+export const IOS_PROFILE_EXPIRES_AT = "2027-12-31T00:00:00.000Z";
 
 export function emptyLineage() {
   return validateReleaseLineage({
@@ -24,6 +30,10 @@ export function emptyLineage() {
     minimumCompatibleBuildNumber: 0,
     androidUploadCertificateSha256: null,
     iosDistributionCertificateSha256: null,
+    iosTeamId: null,
+    iosProvisioningProfileUuid: null,
+    iosProvisioningProfileSpecifier: null,
+    iosProvisioningProfileExpiresAt: null,
     lastDirectApk: null,
     releases: [],
   });
@@ -37,6 +47,10 @@ export function releasedLineage() {
     minimumCompatibleBuildNumber: 8,
     androidUploadCertificateSha256: CERT_A,
     iosDistributionCertificateSha256: CERT_B,
+    iosTeamId: IOS_TEAM_ID,
+    iosProvisioningProfileUuid: IOS_PROFILE_UUID,
+    iosProvisioningProfileSpecifier: IOS_PROFILE_SPECIFIER,
+    iosProvisioningProfileExpiresAt: IOS_PROFILE_EXPIRES_AT,
     lastDirectApk: {
       fileName: "Sovrel_0.1.0_12_direct.apk",
       sha256: "e".repeat(64),
@@ -62,6 +76,12 @@ export function createArtifactFixture({
   platforms = ["android", "ios"],
   androidCert = CERT_A,
   iosCert = CERT_B,
+  androidApplicationId = ANDROID_APPLICATION_ID,
+  iosBundleId = IOS_BUNDLE_ID,
+  iosTeamId = IOS_TEAM_ID,
+  iosProfileUuid = IOS_PROFILE_UUID,
+  iosProfileSpecifier = IOS_PROFILE_SPECIFIER,
+  iosProfileExpiresAt = IOS_PROFILE_EXPIRES_AT,
 }) {
   const artifactDir = path.join(root, "artifacts");
   const metadataDir = path.join(root, "metadata");
@@ -78,6 +98,16 @@ export function createArtifactFixture({
       distributionChannel: spec.distributionChannel,
       signatureStatus: status,
       certificateSha256,
+      applicationId: spec.platform === "android" ? androidApplicationId : iosBundleId,
+      versionName: version,
+      versionCode: buildNumber,
+      teamId: spec.platform === "ios" && status === "verified" ? iosTeamId : null,
+      provisioningProfileUuid:
+        spec.platform === "ios" && status === "verified" ? iosProfileUuid : null,
+      provisioningProfileSpecifier:
+        spec.platform === "ios" && status === "verified" ? iosProfileSpecifier : null,
+      provisioningProfileExpiresAt:
+        spec.platform === "ios" && status === "verified" ? iosProfileExpiresAt : null,
     });
     fs.writeFileSync(
       path.join(metadataDir, `${spec.format}.json`),
@@ -166,6 +196,10 @@ export function manifestOptions(fixture, overrides = {}) {
     dryRun: true,
     requiredPlatforms: ["android"],
     lineageLedger: emptyLineage(),
+    expectedApplicationIds: {
+      android: ANDROID_APPLICATION_ID,
+      ios: IOS_BUNDLE_ID,
+    },
     ...overrides,
   };
 }

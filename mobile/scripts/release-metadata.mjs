@@ -59,6 +59,7 @@ export function resolveReleaseMetadata({
   androidExpectedCertificateSha256 = "",
   iosExpectedCertificateSha256 = "",
   lineage = null,
+  preview = false,
 }) {
   const packageVersion = String(packageJson?.version ?? "").trim();
   const appVersion = String(appJson?.expo?.version ?? "").trim();
@@ -89,6 +90,10 @@ export function resolveReleaseMetadata({
   const isDryRun = parseBoolean(dryRun, "dryRun");
   const publishAndroid = parseBoolean(publishAndroidPlay, "publishAndroidPlay");
   const publishIos = parseBoolean(publishIosTestflight, "publishIosTestflight");
+  const isPreview = parseBoolean(preview, "preview");
+  if (isPreview && !isDryRun) {
+    throw new Error("Preview validation requires dryRun=true");
+  }
   if (isDryRun && (publishAndroid || publishIos)) {
     throw new Error("Store publication inputs are forbidden when dryRun=true");
   }
@@ -106,19 +111,19 @@ export function resolveReleaseMetadata({
     },
   );
   const previousRaw = String(previousBuildNumberInput ?? "").trim();
-  if (!isDryRun && previousRaw === "") {
+  if (!isPreview && !isDryRun && previousRaw === "") {
     throw new Error("Non-dry-run releases require previous_build_number for build lineage");
   }
   if (previousRaw !== "") {
     const suppliedPrevious = nonNegativeBuildNumber(previousRaw, "previous_build_number");
-    if (suppliedPrevious !== baseline.lastReleasedBuildNumber) {
+    if (!isPreview && suppliedPrevious !== baseline.lastReleasedBuildNumber) {
       throw new Error(
         `previous_build_number must match durable lineage lastReleasedBuildNumber=${baseline.lastReleasedBuildNumber}`,
       );
     }
   }
   const previousBuildNumber = baseline.lastReleasedBuildNumber;
-  if (previousBuildNumber >= buildNumber) {
+  if (!isPreview && previousBuildNumber >= buildNumber) {
     throw new Error("build_number must be greater than the durable released build number");
   }
 
@@ -160,6 +165,7 @@ export function resolveReleaseMetadata({
     previousBuildNumber,
     minimumCompatibleBuildNumber: baseline.minimumCompatibleBuildNumber,
     dryRun: isDryRun,
+    preview: isPreview,
     publishAndroidPlay: publishAndroid,
     publishIosTestflight: publishIos,
   };
@@ -176,6 +182,7 @@ function parseArgs(argv) {
     "--publish-android-play",
     "--publish-ios-testflight",
     "--lineage-file",
+    "--preview",
   ]);
   const out = {};
   for (let index = 0; index < argv.length; index += 1) {
@@ -213,6 +220,7 @@ function main() {
     androidExpectedCertificateSha256: process.env.ANDROID_EXPECTED_UPLOAD_CERT_SHA256,
     iosExpectedCertificateSha256: process.env.IOS_EXPECTED_SIGNING_CERT_SHA256,
     lineage: loadReleaseLineage(args["lineage-file"]),
+    preview: args.preview ?? false,
   });
   if (args["github-output"]) {
     fs.appendFileSync(
@@ -225,6 +233,7 @@ function main() {
         `previous_build_number=${metadata.previousBuildNumber}`,
         `minimum_compatible_build_number=${metadata.minimumCompatibleBuildNumber}`,
         `dry_run=${metadata.dryRun}`,
+        `preview=${metadata.preview}`,
         `publish_android_play=${metadata.publishAndroidPlay}`,
         `publish_ios_testflight=${metadata.publishIosTestflight}`,
       ].join("\n") + "\n",

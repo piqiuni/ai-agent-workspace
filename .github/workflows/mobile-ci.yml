@@ -44,7 +44,7 @@ jobs:
 
       - name: Validate release metadata and public Expo config
         run: |
-          node scripts/release-metadata.mjs --build-number "${{ github.run_number }}"
+          node scripts/release-metadata.mjs --build-number "${{ github.run_number }}" --preview true
           npx expo config --type public --json > /dev/null
 
       - name: Typecheck
