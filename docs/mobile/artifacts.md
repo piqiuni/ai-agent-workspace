@@ -78,8 +78,9 @@ Paths follow a separate privacy gate:
   punctuation; other `/dev/...` paths are hidden. File-header tokens unwrap
   exact matching quote pairs and reject mismatched wrappers. Relative paths
   beginning with closing punctuation are rejected, and closing-wrapper prefixes
-  before `/` or `\` fail closed in metadata. ANSI and control sequences are
-  normalized before checks and never exposed in rendered metadata.
+  before absolute roots or `~/`/`~\` home paths fail closed in metadata. ANSI
+  and control sequences are normalized before checks and never exposed in
+  rendered metadata.
 
 ## Artifact Projection
 

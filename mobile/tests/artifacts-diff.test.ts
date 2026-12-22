@@ -681,6 +681,107 @@ test('leading closing wrappers before absolute paths fail closed across metadata
   assert.equal(serialized.includes('/workspace/notes.md'), false);
 });
 
+test('leading closing wrappers before tilde-home paths fail closed across metadata surfaces', () => {
+  const wrappedHomePaths = [
+    '\u201d~/notes.md',
+    '\u2019~/notes.md',
+    '\u00bb~/notes.md',
+    '\u203a~/notes.md',
+    '\u300d~/notes.md',
+    '\uff09~/notes.md',
+    ']~/notes.md',
+    ')~/notes.md',
+    '}~/notes.md',
+    '\u201d]~/notes.md',
+    ']]~/notes.md',
+  ];
+
+  for (const value of wrappedHomePaths) {
+    assert.equal(hasAbsolutePathMarker(value), true, value);
+    assert.equal(hasAbsolutePathMarker(`copy from ${value}`), true, value);
+    assert.equal(sanitizeRelativeArtifactPath(value), null, value);
+    const projected = projectArtifactPath(value);
+    assert.equal(projected.displayPath, '[hidden path]', value);
+    assert.equal(projected.relativePath, null, value);
+    assert.equal(projected.redacted, true, value);
+    assert.equal(JSON.stringify(projected).includes(value), false, value);
+  }
+
+  assert.equal(hasAbsolutePathMarker('~/notes.md'), true);
+  assert.equal(hasAbsolutePathMarker('copy from ~/notes.md'), true);
+  assert.equal(hasAbsolutePathMarker('copy from \u201c~/notes.md\u201d'), true);
+  assert.equal(hasAbsolutePathMarker('copy from foo~/notes.md'), false);
+  assert.equal(hasAbsolutePathMarker('copy from notes~/file'), false);
+  assert.equal(projectArtifactPath('~/notes.md').displayPath, '.../notes.md');
+
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-closing-wrappers-home',
+      path: 'src/app.ts',
+      patch: [
+        'diff --git a/src/app.ts b/src/app.ts',
+        'diff --git \u201d~/notes.md \u201d~/notes.md',
+        '--- \u201d~/notes.md',
+        '+++ ]~/notes.md',
+        'rename from ]~/notes.md',
+        'rename to \u201d~/notes.md',
+        'Binary files \u201d~/notes.md and b/app/logo.png differ',
+        'Binary files ]~/notes.md and b/app/logo.png differ',
+        'Binary files \u201d]~/notes.md and b/app/logo.png differ',
+        'copy from \u201d~/notes.md',
+        'copy from ]~/notes.md',
+        'copy from \u201d]~/notes.md',
+        'copy from ~/notes.md',
+        'copy from foo~/notes.md',
+        '\\ copy from \u201d~/notes.md',
+        '\\ copy from ]~/notes.md',
+        '@@ -1 +1 @@ \u201d~/notes.md',
+        '@@ -2 +2 @@ ]~/notes.md',
+        '@@ -3 +3 @@ \u201d]~/notes.md',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const lines = model.files[0]?.lines ?? [];
+  assert.deepEqual(
+    lines
+      .filter((line) => line.kind === 'meta')
+      .map((line) => (line.kind === 'meta' ? line.text : '')),
+    [
+      'diff --git a/src/app.ts b/src/app.ts',
+      'diff --git [path hidden]',
+      '--- [hidden path]',
+      '+++ [hidden path]',
+      'rename from [hidden path]',
+      'rename to [hidden path]',
+      'Binary files [path hidden] differ',
+      'Binary files [path hidden] differ',
+      'Binary files [path hidden] differ',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+      'copy from foo~/notes.md',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+    ],
+  );
+  assert.deepEqual(
+    lines
+      .filter((line) => line.kind === 'hunk')
+      .map((line) => (line.kind === 'hunk' ? line.text : '')),
+    [
+      '@@ -1 +1 @@ [hidden path]',
+      '@@ -2 +2 @@ [hidden path]',
+      '@@ -3 +3 @@ [hidden path]',
+    ],
+  );
+  const serialized = JSON.stringify(model);
+  assert.equal(serialized.includes('copy from ~/notes.md'), false);
+  assert.equal(serialized.includes('\u201d~/notes.md'), false);
+  assert.equal(serialized.includes(']~/notes.md'), false);
+});
+
 test('safe boundary policy preserves framework-relative paths while recognizing explicit openings', () => {
   for (const value of [
     '/repo/notes.md',

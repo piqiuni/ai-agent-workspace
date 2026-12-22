@@ -223,6 +223,10 @@ function hasClosingWrapperBeforeAbsolutePath(value: string, index: number): bool
     cursor += character.length;
   }
   if (wrappers === 0) return false;
+  if (value[cursor] === '~') {
+    const next = value[cursor + 1];
+    return next === '/' || next === '\\';
+  }
   if (value[cursor] !== '/' && value[cursor] !== '\\') return false;
   return looksLikePosixAbsolute(value, cursor);
 }
