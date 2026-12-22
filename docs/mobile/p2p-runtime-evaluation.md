@@ -7,6 +7,7 @@
 - Branch / worktree: `spike/issue-461-p2p-runtime` / `worktrees/issue-461-p2p-runtime`
 - Status: **Conditional Go**。可锁定运行时方向并进入 P2P-02；Android 安装包与真机网络链路尚
   未完成，不能据此宣称 V4/V5 已验收。
+- Architecture decision: [ADR 0041](../adr/0041-relay-first-p2p-acceleration.md)
 
 ## 1. 结论
 
