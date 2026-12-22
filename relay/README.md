@@ -74,6 +74,8 @@ trailing, empty, or oversized frames fail closed. Close codes use standard
 | 4008 | Slow consumer queue bound exceeded |
 | 4009 | Heartbeat timeout |
 | 4010 | Route capacity exceeded |
+| 4011 | Relay control plane unavailable; mobile retries with backoff |
+| 4012 | Live connection revoked, suspended, or key-rotated by account, device, or route policy |
 
 ## Embedding
 

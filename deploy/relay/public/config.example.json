@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "dataPlane": {
+    "host": "0.0.0.0",
+    "port": 8787,
+    "tls": {
+      "certFile": "/run/secrets/sovrel-relay-public/tls/fullchain.pem",
+      "keyFile": "/run/secrets/sovrel-relay-public/tls/privkey.pem"
+    },
+    "allowInsecureLoopback": false
+  },
+  "controlPlane": {
+    "host": "0.0.0.0",
+    "port": 8788,
+    "tls": {
+      "certFile": "/run/secrets/sovrel-relay-public/tls/fullchain.pem",
+      "keyFile": "/run/secrets/sovrel-relay-public/tls/privkey.pem"
+    },
+    "allowInsecureLoopback": false
+  },
+  "limits": {
+    "maxFrameBytes": 1048576,
+    "maxQueuedBytes": 8388608,
+    "maxQueuedFrames": 64,
+    "maxRoutes": 10000,
+    "maxConnections": 20000,
+    "handshakeTimeoutMs": 5000,
+    "heartbeatIntervalMs": 30000
+  },
+  "policy": {
+    "defaultCredentialTtlMs": 120000,
+    "maxCredentialTtlMs": 300000,
+    "maxActiveCredentialsPerRoute": 4,
+    "maxCredentialRecordsPerRoute": 64,
+    "rateWindowMs": 60000,
+    "joinAttemptsPerIp": 120,
+    "controlRequestsPerIp": 240,
+    "maxInflightControlRequests": 128,
+    "maxAccounts": 10000,
+    "maxRateLimiterKeys": 20000
+  },
+  "clientAddress": {
+    "mode": "direct"
+  },
+  "retention": {
+    "auditRetentionMs": 604800000,
+    "accessMetadataRetentionMs": 86400000,
+    "credentialTombstoneRetentionMs": 86400000,
+    "pushCredentialTombstoneRetentionMs": 604800000,
+    "revokedResourceRetentionMs": 604800000,
+    "maxAuditEntries": 100000,
+    "maxAccessMetadataEntries": 50000
+  },
+  "security": {
+    "metadataHmacKeyFile": "/run/secrets/sovrel-relay-public/keys/metadata-hmac.key",
+    "pushEncryptionKeyFile": "/run/secrets/sovrel-relay-public/keys/push-encryption.key",
+    "opsAdminTokenSha256": "REPLACE_WITH_DOMAIN_SEPARATED_OPS_TOKEN_SHA256"
+  },
+  "stateFile": "/var/lib/sovrel-relay-public/state.json",
+  "push": {
+    "mode": "management-only"
+  },
+  "maintenance": {
+    "retentionIntervalMs": 3600000
+  },
+  "logging": {
+    "level": "info"
+  }
+}

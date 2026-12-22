@@ -16,6 +16,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "check:native-security": "node scripts/check-native-security-module.mjs && cargo test --locked --manifest-path modules/sovrel-mobile-security/core/Cargo.toml",
+    "check:lines": "node ../scripts/check-source-lines.mjs --roots=mobile/src,mobile/app",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "test:release": "node --test scripts/*.test.mjs",
     "release:metadata": "node scripts/release-metadata.mjs",
     "release:manifest": "node scripts/generate-mobile-manifest.mjs"

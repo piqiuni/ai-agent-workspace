@@ -1,10 +1,9 @@
 # Sovrel Mobile
 
-Native iOS/Android companion shell for the Windows Sovrel Gateway. This issue
-(`#400`) intentionally stops at a buildable Expo/React Native shell: every
-Gateway, Provider, model, approval, and transcript shown here is deterministic
-fixture data. It does not connect to SSH, Relay, Windows APIs, or a model
-provider.
+Native iOS/Android companion shell for the Windows Sovrel Gateway. The base
+shell (`#400`) starts from deterministic fixture data; transport, model, work,
+and offline slices are added behind explicit adapters without introducing a
+WebView or sharing the desktop React DOM.
 
 ## Product Boundary
 
@@ -12,11 +11,15 @@ provider.
   prominent New action.
 - **Inbox**: approvals, user input, unknown outcomes, and completions. Rows
   navigate to the authoritative session instead of approving locally.
-- **Runs**: task state and host reachability are displayed as separate facts.
-  There is no generic Retry.
+- **Runs**: desktop-aligned task states, Host reachability, and evidence
+  freshness are projected as separate facts. Delegation and AGY Swarm summaries
+  are read-only. There is no generic Retry.
 - **More**: theme, low-risk future entries, and a fixture-state selector.
-- **Session**: single-focus transcript, simulated Composer, and one-at-a-time
-  Inspector sheet for Changes, Terminal, Preview, and Orchestration.
+- **Session**: single-focus transcript, guarded Composer with compact
+  Provider/model/permission selectors, attachments, share adapters, voice
+  draft-only transcription, send/cancel/interrupt state handling, and
+  one-at-a-time Inspector sheet for Changes, Terminal, Preview, and
+  Orchestration.
 - **Compose**: CLI Session and Direct Assistant choices, workspace selection,
   offline draft wording, and a preview-only submit action.
 
@@ -49,6 +52,56 @@ a gap that arrives during a snapshot invalidates that snapshot.
 Writes marked in-flight or `outcome_unknown` continue to block automatic route
 migration and never trigger replay.
 
+## Runs Projection
+
+`src/features/runs/` is a deterministic read-only projection over a resumable
+`core.runs` read model. It validates public fields strictly, rejects secret-like
+or absolute-path content, and preserves cursor ordering with one controlled
+resync on a gap, epoch change, or malformed event.
+
+- Task states match the desktop Task Center vocabulary: `queued`, `running`,
+  `waiting_approval`, `cancel_requested`, `succeeded`, `failed`, `stopped`, and
+  `outcome_unknown`. Unknown wire states fail closed as readable
+  `outcome_unknown` rows and are never treated as complete.
+- Host availability (`reachable`, `offline`, `unknown`) and source freshness
+  (`live`, `recent`, `stale`, `unknown`) remain independent of task state.
+- Task actions only survive projection for a reachable running delegation when
+  the Gateway explicitly supports cancellation, the action appears in
+  `allowedActions`, and evidence is fresh. The mobile projection drops HTTP
+  paths, marks the action as requiring confirmation, and never renders it in the
+  read-only fixture UI. Failed, stopped, offline, stale, and unknown rows expose
+  no retry or cancel action.
+- Delegation summaries derive the same task semantics from plan, queue, and
+  runtime evidence. They contain no prompt, filesystem root, diff, or mutation
+  action.
+- Swarm summaries derive `live`, `ended`, or `unknown` from the owning session
+  status. Inactive or unknown sessions cannot report live workers, and a full
+  plan count is never promoted into task completion.
+- Snapshots distinguish `unsupported`, `unknown`, non-authoritative empty, and
+  authoritative empty capability results. Offline or failed refreshes keep only
+  a clearly labeled cached read-only snapshot; authorization loss clears it.
+
+## Offline Data And Reconnect
+
+Issue `#407` adds scoped offline foundations under `src/features/cache/` and
+`src/features/drafts/`:
+
+- Gateway/user partitions with explicit `do-not-persist` or native
+  `encrypted-at-rest` policy; the JS-only shell defaults to memory-only and
+  never claims encrypted persistence without a native keystore adapter.
+- Bounded read-model cache and drafts with deterministic eviction, strict JSON
+  validation, secret/cookie/SSH-key/absolute-path rejection, and stable errors.
+- Authenticated resync that replaces a read-only snapshot only after validation
+  and never sends or replays writes.
+- Manual local drafts with no queued-write fields, plus durable
+  `manual_recovery_required` records for unknown writes.
+- Unified `OfflineDataController` with `clearScope` / `clearAll`. Compose can
+  save a local draft while offline, and **More → Offline data → Clear offline
+  data** clears cache, drafts, and recovery records for the active scope.
+
+See [`docs/offline.md`](docs/offline.md) for schemas, limits, error codes, UI
+boundaries, and verification details.
+
 ## Stack
 
 Versions were checked against the official Expo SDK 58 template packages before
@@ -70,6 +123,8 @@ cd mobile
 npm install
 npm run typecheck
 npm test
+npm run check:lines
+npm run check:i18n
 
 # Native development; requires local Android/iOS toolchains.
 npm run prebuild
@@ -92,11 +147,34 @@ The deterministic tests cover:
   `codex`, `claude-code`, and `agy`, normalized explicitly for the UI;
 - Ready/Loading/Offline/Empty/Error scenario semantics and write lockout;
 - Paseo workspace filtering, attention ordering, and run summaries;
-- dark/light contrast gates and absence of unsafe local retry semantics.
+- guarded Composer send/cancel/interrupt/rejected/unknown states with no
+  automatic write replay and no offline send queue;
+- attachment and voice fixture adapters with path/secret rejection, opaque
+  upload and transcription handles, limits, sharing, cancellation, and
+  draft-only voice transcription;
+- keyboard avoidance, bottom safe-area, `keyboardShouldPersistTaps`, and
+  phone-viewport geometry contracts;
+- Runs snapshot validation, task/delegation/Swarm projection semantics, safe
+  action gating, unknown-state handling, cursor resync, cached offline recovery,
+  and capability/error states;
+- dark/light contrast gates and absence of unsafe local retry semantics;
+- offline partitions, restart persistence, encryption boundary, resync,
+  cache/draft limits, scoped clearing, manual recovery, and no-auto-send flows.
+
+Read-only usage/quota projection, sanitized template selection, and allowlisted
+light settings are documented in
+[`../docs/mobile/usage-templates-settings.md`](../docs/mobile/usage-templates-settings.md).
+Their deterministic tests cover honest native/estimated/unpriced states,
+secret/path rejection, draft-only template selection, and persisted preference
+boundaries.
 
 This issue does not verify real iOS/Android rendering, device storage, APNs/FCM,
-SSH, E2EE, accessibility readers, or store packaging. Those belong to the
-dedicated acceptance Issues after the transport and protocol foundations land.
+SSH, E2EE, native picker/microphone/share permissions, accessibility readers,
+or store packaging. Those belong to the dedicated acceptance Issues after the
+transport and protocol foundations land.
+
+The mobile Composer contract, protocol seam, and remaining device boundaries
+are documented in [`docs/composer.md`](docs/composer.md).
 
 ## Release Engineering
 

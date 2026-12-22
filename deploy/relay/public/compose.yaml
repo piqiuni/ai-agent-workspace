@@ -1,0 +1,59 @@
+name: sovrel-relay-public
+
+services:
+  relay:
+    build:
+      context: ../../../relay
+      dockerfile: ../deploy/relay/public/Dockerfile
+      args:
+        NODE_IMAGE: ${RELAY_NODE_IMAGE:-node:22-bookworm-slim}
+    image: ${RELAY_IMAGE:-sovrel-relay-public:local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.5
+    ports:
+      - "${RELAY_PUBLIC_BIND_ADDRESS:-0.0.0.0}:${RELAY_DATA_PORT:-8787}:8787"
+      - "${RELAY_CONTROL_BIND_ADDRESS:-127.0.0.1}:${RELAY_CONTROL_PORT:-8788}:8788"
+    environment:
+      NODE_ENV: production
+      RELAY_PUBLIC_CONFIG_FILE: ${RELAY_PUBLIC_CONFIG_FILE:-/config/relay.public.json}
+      RELAY_HEALTH_URL: https://127.0.0.1:8788/readyz
+      RELAY_HEALTH_TIMEOUT_MS: "3000"
+      RELAY_HEALTH_ALLOW_SELF_SIGNED: "1"
+    volumes:
+      - type: bind
+        source: ${RELAY_CONFIG_DIR:-./config}
+        target: /config
+        read_only: true
+      - type: bind
+        source: ${RELAY_TLS_DIR:-./tls}
+        target: /run/secrets/sovrel-relay-public/tls
+        read_only: true
+      - type: bind
+        source: ${RELAY_SECRETS_DIR:-./keys}
+        target: /run/secrets/sovrel-relay-public/keys
+        read_only: true
+      - type: bind
+        source: ${RELAY_STATE_DIR:-./state}
+        target: /var/lib/sovrel-relay-public
+    healthcheck:
+      test: ["CMD", "node", "dist/src/healthcheck.js"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

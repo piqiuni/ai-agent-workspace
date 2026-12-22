@@ -336,7 +336,11 @@ export function InlineNotice({
   const value = toneMap[tone];
   const Icon = value.icon;
   return (
-    <View style={[styles.notice, { backgroundColor: value.bg, borderColor: value.fg }, style]}>
+    <View
+      accessibilityRole="alert"
+      accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
+      style={[styles.notice, { backgroundColor: value.bg, borderColor: value.fg }, style]}
+    >
       <Icon color={value.fg} size={17} strokeWidth={2} />
       <Text style={[styles.noticeText, { color: value.fg }]} maxFontSizeMultiplier={1.8}>
         {text}

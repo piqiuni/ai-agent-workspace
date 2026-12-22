@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_JSON_STRING_LENGTH,
   validateRequest,
 } from '@sovrel/mobile-contracts';
+import { ComposerOperationIdAllocator } from '../src/features/composer/composerOperationIds';
 import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
 import {
   createMobileOperationId,
@@ -175,4 +176,27 @@ test('mobile-contract validator rejects legacy operation IDs', () => {
   };
   assert.equal(isValidMobileOperationRequest(request), false);
   assert.equal(validateRequest(request).ok, false);
+});
+
+test('default Composer send/interrupt IDs validate and cancel keeps the original ID', () => {
+  const allocator = new ComposerOperationIdAllocator();
+  const sendId = allocator.next();
+  const interruptId = allocator.next();
+  const cancelId = sendId;
+
+  assert.equal(isMobileOperationId(sendId), true);
+  assert.equal(isMobileOperationId(interruptId), true);
+  assert.notEqual(sendId, interruptId);
+
+  for (const [method, operationId] of [
+    ['sessions.send', sendId],
+    ['sessions.interrupt', interruptId],
+    ['operations.cancel', cancelId],
+  ] as const) {
+    const request = {
+      ...createMobileOperationRequest(method, {}),
+      operationId,
+    };
+    assert.equal(validateRequest(request).ok, true);
+  }
 });

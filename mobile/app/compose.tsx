@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -22,6 +22,7 @@ import {
 } from '../src/components/common';
 import { demoData } from '../src/fixtures/demoData';
 import { scenarioById } from '../src/domain/scenarios';
+import { useOfflineData } from '../src/features/drafts/OfflineDataProvider';
 import { useAppShell } from '../src/state/AppShellContext';
 import { layout, radius, spacing, touchTarget, typeScale } from '../src/theme/tokens';
 
@@ -30,6 +31,7 @@ type ExecutionMode = 'cli' | 'assistant';
 export default function ComposeScreen() {
   const router = useRouter();
   const { palette, copy, scenarioId } = useAppShell();
+  const { busy: offlineBusy, getDraft, saveDraft } = useOfflineData();
   const scenario = scenarioById(scenarioId);
   const workspaces = useMemo(
     () =>
@@ -45,12 +47,43 @@ export default function ComposeScreen() {
   const [mode, setMode] = useState<ExecutionMode>('cli');
   const [assistantId, setAssistantId] = useState(demoData.assistants[0]?.id ?? '');
   const [prompt, setPrompt] = useState('');
+  const [draftSaved, setDraftSaved] = useState(false);
   const assistant = demoData.assistants.find((entry) => entry.id === assistantId);
-  const canPreview = scenario.writable && prompt.trim().length > 0;
+  const canAct = prompt.trim().length > 0 && !offlineBusy;
+  const draftTargetId = mode === 'assistant' ? assistantId || undefined : 'cli-session';
+  const draftId = `compose:${mode}:${workspaceId || 'default'}:${draftTargetId ?? 'assistant'}`;
 
-  const submit = () => {
-    if (!scenario.writable) return;
-    Alert.alert(copy.compose.previewTitle, copy.compose.previewBody);
+  useEffect(() => {
+    let active = true;
+    void getDraft({ draftId })
+      .then((draft) => {
+        if (!active || !draft) return;
+        setPrompt((current) => (current.length === 0 ? draft.body : current));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [draftId, getDraft]);
+
+  const submit = async () => {
+    if (!canAct) return;
+    if (scenario.writable) {
+      Alert.alert(copy.compose.previewTitle, copy.compose.previewBody);
+      return;
+    }
+    try {
+      await saveDraft({
+        draftId,
+        target: workspaceId
+          ? { kind: 'workspace', id: workspaceId }
+          : { kind: 'new-conversation' },
+        body: prompt,
+      });
+      setDraftSaved(true);
+    } catch {
+      Alert.alert(copy.compose.draftSaveFailedTitle, copy.compose.draftSaveFailedBody);
+    }
   };
 
   return (
@@ -71,6 +104,9 @@ export default function ComposeScreen() {
         >
           {!scenario.writable ? (
             <InlineNotice text={copy.compose.offlineNotice} tone="warning" />
+          ) : null}
+          {draftSaved ? (
+            <InlineNotice text={copy.compose.draftSavedBody} tone="success" />
           ) : null}
 
           <SectionHeader title={copy.compose.target} />
@@ -168,7 +204,10 @@ export default function ComposeScreen() {
           <TextInput
             accessibilityLabel={copy.compose.prompt}
             value={prompt}
-            onChangeText={setPrompt}
+            onChangeText={(value) => {
+              setPrompt(value);
+              setDraftSaved(false);
+            }}
             multiline
             textAlignVertical="top"
             placeholder={copy.compose.promptPlaceholder}
@@ -187,10 +226,18 @@ export default function ComposeScreen() {
 
           <View style={styles.submitRow}>
             <ActionButton
-              label={scenario.writable ? copy.compose.submitPreview : copy.compose.saveDraft}
+              label={
+                scenario.writable
+                  ? copy.compose.submitPreview
+                  : offlineBusy
+                    ? copy.compose.savingDraft
+                    : copy.compose.saveDraft
+              }
               icon={scenario.writable ? Send : Save}
-              disabled={!scenario.writable || !canPreview}
-              onPress={submit}
+              disabled={!canAct}
+              onPress={() => {
+                void submit();
+              }}
               testID="compose-submit"
             />
           </View>
