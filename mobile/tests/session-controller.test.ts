@@ -230,42 +230,49 @@ test('SessionController buffers snapshot pages and applies them atomically only 
   const controller = new SessionController(client, SESSION_ID, IDENTITY);
   await controller.start();
   const before = controller.getState();
-  const pageCursor = cursor(5);
+  const pageSequences = [5, 6, 7, 8, 9, 10];
+  for (let index = 0; index < pageSequences.length - 1; index += 1) {
+    client.onEvent?.(
+      snapshotPageEvent(
+        cursor(pageSequences[index]!),
+        [messageItem(`page-${index + 1}`)],
+        false,
+        'intermediate-token',
+      ),
+    );
+    assert.strictEqual(controller.getState().items, before.items);
+    assert.deepEqual(controller.getState().cursor, before.cursor);
+    assert.equal(controller.getState().phase, 'ready');
+    assert.equal(controller.getState().cached, false);
+    assert.deepEqual(client.acks, []);
+  }
 
+  const finalCursor = cursor(pageSequences.at(-1)!);
   client.onEvent?.(
-    snapshotPageEvent(pageCursor, [messageItem('page-1')], false, 'intermediate-token'),
-  );
-  assert.strictEqual(controller.getState().items, before.items);
-  assert.deepEqual(controller.getState().cursor, before.cursor);
-  assert.equal(controller.getState().phase, 'ready');
-  assert.equal(controller.getState().cached, false);
-  assert.deepEqual(client.acks, []);
-
-  client.onEvent?.(
-    snapshotPageEvent(pageCursor, [messageItem('page-2')], true, 'older-token'),
+    snapshotPageEvent(finalCursor, [messageItem('page-6')], true, 'older-token'),
   );
   assert.equal(controller.getState().phase, 'ready');
   assert.deepEqual(
     controller.getState().items.map((item) => item.id),
-    ['page-1', 'page-2'],
+    ['page-1', 'page-2', 'page-3', 'page-4', 'page-5', 'page-6'],
   );
-  assert.deepEqual(controller.getState().cursor, pageCursor);
+  assert.deepEqual(controller.getState().cursor, finalCursor);
   assert.equal(controller.getState().olderPageToken, 'older-token');
   assert.equal(controller.getState().revision, before.revision + 1);
-  assert.deepEqual(client.acks, [pageCursor]);
+  assert.deepEqual(client.acks, [finalCursor]);
 
   client.onEvent?.(
-    deltaEvent(cursor(6), {
+    deltaEvent(cursor(11), {
       kind: 'item.upsert',
       item: messageItem('live-after-snapshot'),
     }),
   );
   assert.deepEqual(
     controller.getState().items.map((item) => item.id),
-    ['page-1', 'page-2', 'live-after-snapshot'],
+    ['page-1', 'page-2', 'page-3', 'page-4', 'page-5', 'page-6', 'live-after-snapshot'],
   );
-  assert.deepEqual(controller.getState().cursor, cursor(6));
-  assert.deepEqual(client.acks.at(-1), cursor(6));
+  assert.deepEqual(controller.getState().cursor, cursor(11));
+  assert.deepEqual(client.acks.at(-1), cursor(11));
   await controller.dispose();
 });
 
@@ -278,10 +285,9 @@ test('SessionController discards a buffered snapshot atomically when a later pag
   const controller = new SessionController(client, SESSION_ID, IDENTITY);
   await controller.start();
   const before = controller.getState();
-  const pageCursor = cursor(5);
 
   client.onEvent?.(
-    snapshotPageEvent(pageCursor, [messageItem('page-1')], false),
+    snapshotPageEvent(cursor(5), [messageItem('page-1')], false),
   );
   assert.strictEqual(controller.getState().items, before.items);
   assert.equal(controller.getState().revision, before.revision);
@@ -289,7 +295,7 @@ test('SessionController discards a buffered snapshot atomically when a later pag
 
   client.onEvent?.(
     snapshotPageEvent(
-      pageCursor,
+      cursor(6),
       [{ ...messageItem('page-2'), extra: true } as unknown as SessionTranscriptItem],
       true,
     ),
@@ -310,6 +316,49 @@ test('SessionController discards a buffered snapshot atomically when a later pag
     ['recovered'],
   );
   await controller.dispose();
+});
+
+test('SessionController rejects gapped and duplicate snapshot page cursors', async () => {
+  const cases: Array<{ secondSeq: number; errorCode: string }> = [
+    { secondSeq: 7, errorCode: 'event_gap' },
+    { secondSeq: 5, errorCode: 'malformed_event' },
+  ];
+  for (const scenario of cases) {
+    const client = new FakeSessionClient();
+    client.snapshots.push(
+      snapshot(1, [messageItem('confirmed')]),
+      snapshot(20, [messageItem('recovered')]),
+    );
+    const controller = new SessionController(client, SESSION_ID, IDENTITY);
+    await controller.start();
+    const before = controller.getState();
+
+    client.onEvent?.(
+      snapshotPageEvent(cursor(5), [messageItem('page-1')], false),
+    );
+    assert.strictEqual(controller.getState().items, before.items);
+    assert.deepEqual(client.acks, []);
+
+    client.onEvent?.(
+      snapshotPageEvent(cursor(scenario.secondSeq), [messageItem('page-2')], false),
+    );
+    assert.equal(controller.getState().phase, 'resyncing');
+    assert.equal(controller.getState().errorCode, scenario.errorCode);
+    assert.equal(controller.getState().cached, true);
+    assert.strictEqual(controller.getState().items, before.items);
+    assert.deepEqual(controller.getState().cursor, before.cursor);
+    assert.equal(controller.getState().revision, before.revision);
+    assert.deepEqual(client.acks, []);
+
+    await settle();
+    assert.equal(controller.getState().phase, 'ready');
+    assert.deepEqual(controller.getState().cursor, cursor(20));
+    assert.deepEqual(
+      controller.getState().items.map((item) => item.id),
+      ['recovered'],
+    );
+    await controller.dispose();
+  }
 });
 
 test('SessionController rejects malformed and non-contiguous frames atomically without ACK, then resyncs', async () => {

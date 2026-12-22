@@ -32,7 +32,7 @@ function freezeCursor(cursor: StreamCursor): StreamCursor {
 }
 
 function snapshotBufferKey(cursor: StreamCursor): string {
-  return `${cursor.streamId}\u0000${cursor.epoch}\u0000${cursor.seq}`;
+  return `${cursor.streamId}\u0000${cursor.epoch}`;
 }
 
 function resyncCode(reason: ResyncReason): SessionStageErrorCode {
@@ -41,7 +41,7 @@ function resyncCode(reason: ResyncReason): SessionStageErrorCode {
 }
 
 interface BufferedSnapshot {
-  readonly cursor: StreamCursor;
+  readonly lastCursor: StreamCursor;
   readonly items: readonly SessionTranscriptItem[];
 }
 
@@ -313,6 +313,18 @@ export class SessionController {
       }
       const key = snapshotBufferKey(cursor);
       const buffered = this.snapshotBuffers.get(key);
+      if (buffered) {
+        if (cursor.seq <= buffered.lastCursor.seq) {
+          this.snapshotBuffers.clear();
+          this.scheduleResync('malformed_event');
+          return;
+        }
+        if (cursor.seq !== buffered.lastCursor.seq + 1) {
+          this.snapshotBuffers.clear();
+          this.scheduleResync('event_gap');
+          return;
+        }
+      }
       const existingIds = new Set((buffered?.items ?? []).map((item) => item.id));
       if (
         (buffered?.items.length ?? 0) + page.items.length > MAX_SESSION_ITEMS ||
@@ -329,7 +341,7 @@ export class SessionController {
           this.scheduleResync('malformed_event');
           return;
         }
-        this.snapshotBuffers.set(key, { cursor, items });
+        this.snapshotBuffers.set(key, { lastCursor: cursor, items });
         return;
       }
       this.snapshotBuffers.delete(key);

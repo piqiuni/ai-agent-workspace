@@ -85,10 +85,13 @@ visible, leaves revision unchanged, enters `resyncing`, and closes/replaces the
 subscription from a fresh snapshot.
 
 Snapshot events may be paginated with `final: false`. Every page is validated
-and buffered under its full `{ streamId, epoch, seq }` cursor; the confirmed UI
-state changes atomically only when the matching `final: true` page completes
-the snapshot. A corrupt, duplicate, or oversized later page discards the buffer
-and triggers resync without exposing partial items or mutating revision.
+and buffered by `{ streamId, epoch }`; every subsequent page must advance
+`seq` contiguously from the initial page (`seq === previous.seq + 1`). Duplicate
+or gapped page cursors are rejected. The confirmed UI state changes atomically
+only when the matching `final: true` page completes the snapshot, concatenating
+all pages and committing the final page's cursor. A corrupt, duplicate,
+out-of-order, or oversized later page discards the buffer and triggers resync
+without exposing partial items or mutating revision.
 
 `ack(cursor)` is called only after a validated complete snapshot or contiguous
 delta is applied. Buffered non-final snapshot pages are not acknowledged until
