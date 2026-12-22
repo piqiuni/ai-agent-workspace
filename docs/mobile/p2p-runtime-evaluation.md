@@ -61,9 +61,14 @@ P2P-02 的 Noise 分帧边界。
 4. DataChannel 必须是可靠、有序二进制通道；每一条 DataChannel 消息只能送入一个完整的
    Noise 记录，接收侧不得把半个消息或拼接消息交给 Noise。
 5. 当前 `packages/mobile-e2ee/src/framing.rs` 的常量是：Noise 消息上限 `65,535` 字节、
-   AEAD tag 16 字节、记录头 12 字节，因此单条应用载荷上限为 **65,507 字节**；外层帧
-   再带 4 字节大端长度，完整外层帧最大 **65,527 字节**。这已接近部分实现 64 KiB 的
-   DataChannel 上限（见第 4 节）。
+   AEAD tag 16 字节、记录头 12 字节，因此单条应用载荷上限为 **65,507 字节**。Rust
+   framing 会在记录头、载荷和 tag 之外再加 4 字节大端外层长度，所以 65,507 字节载荷
+   对应 **4 + 12 + 65,507 + 16 = 65,539 字节外层帧**。现有 TypeScript
+   `RustNoiseSession.open()` 却把接收外层帧限制在 65,535 字节，即有效应用载荷上限为
+   `65,535 - 4 - 12 - 16 = 65,503` 字节；同时 `seal()` 仍接受 65,507 字节并会收到 Rust
+   生成的 65,539 字节帧，两个边界目前不一致。`werift` 的 DataChannel 声明上限为
+   65,536 字节，无法容纳 65,539 字节帧；`node-datachannel` 的 262,144 字节可以。P2P-02
+   必须明确统一 TypeScript/Rust 边界或定义 P2P 分帧（见第 4、8 节）。
 6. 当前 `packages/mobile-e2ee/src/binding.rs` / `noise_gateway.rs` 只接受 `relay` 和
    `ssh` 两种 route；`parse_binding` 对其他类型直接返回 `invalid_binding`。P2P 路由绑定
    必须由 P2P-02 扩展，不能复用现有 `relay` 标签伪装。
@@ -81,9 +86,9 @@ P2P-02 的 Noise 分帧边界。
 
 | 组件 | 固定版本 | 许可证（包/底层） | 发布与仓库活跃度 | 结论 |
 | --- | --- | --- | --- | --- |
-| `react-native-webrtc` | `155.0.2` | MIT（WebRTC 原生引擎见下） | 2026-12-03 发布；GitHub 4,997 stars / 1,340 forks，2026-12-05 有推送；周下载 1,448,065 | 主移动运行时 |
+| `react-native-webrtc` | `155.0.2` | MIT（wrapper）；Android 原生 `org.jitsi:webrtc` 为 Maven POM 声明的 Apache-2.0 + MIT，并须附带 WebRTC 第三方 notices | 2026-12-03 发布；GitHub 4,997 stars / 1,340 forks，2026-12-05 有推送；周下载 1,448,065 | 主移动运行时 |
 | `@config-plugins/react-native-webrtc` | `15.0.2` | MIT | 2026-12-10 更新；周下载 925,879；peer `expo >=56` | 只复用其集成逻辑，生产采用数据通道专用权限策略 |
-| Android Jitsi 原生依赖（声明值） | `org.jitsi:webrtc:155.+` | 动态解析，交付前须锁 exact 并做许可/SBOM 核对 | 包内 Gradle 使用动态 `+`，本次未产出 APK，因此未完成解析 | 必须显式锁版本，禁止随构建漂移 |
+| Android Jitsi 原生依赖（声明值） | `org.jitsi:webrtc:155.+`；Maven metadata 当前 latest `155.0.1` | Maven POM：**Apache-2.0 AND MIT**；上游 WebRTC 源树另有 BSD-3-Clause `LICENSE`、`PATENTS` 和第三方组件 notices | 包内 Gradle 使用动态 `+`；本次未产出 APK，但已核对 Maven metadata/POM 与上游 v155.0.1 许可文件 | 必须显式锁 exact（当前可锁 `155.0.1`），并随发行包交付完整第三方 notices |
 | iOS 原生依赖（声明值） | `JitsiWebRTC ~> 155.0.0` | 动态补丁范围，交付前须写入 `Podfile.lock` | podspec 声明 iOS 14.0+ | 必须锁 exact，待 macOS/Xcode 验证 |
 | `node-datachannel` | `0.33.7` | MPL-2.0；底层 `libdatachannel v0.24.6` 为 MPL-2.0 | 2026-11-29 发布；GitHub 424 stars / 83 forks，2026-12-21 有推送；周下载 622,490 | 主 Windows Gateway 运行时 |
 | `paullouisageneau/libdatachannel` | `v0.24.6` | MPL-2.0 | 2026-09-26 发布；GitHub 2,814 stars / 627 forks，2026-12-21 有推送 | 由 `node-datachannel@0.33.7` 的 CMake 固定；需继续跟踪安全更新 |
@@ -97,9 +102,16 @@ P2P-02 的 Noise 分帧边界。
 - 主方案和备用方案都间接包含 MPL-2.0 代码：`node-datachannel` → `libdatachannel`，
   `werift` → `mediabunny`。因此“换成 werift 即可完全避开 MPL”并不成立；P2P-02/发布审查
   必须确认 Windows Gateway 分发时保留许可声明并提供 MPL 文件对应的源码可得方式。
-- `react-native-webrtc` 包本身是 MIT，但其原生 Jitsi 依赖使用动态版本范围。本次没有完成
-  APK/IPA 编译，不能把 `155.+` / `~> 155.0.0` 当作已固定的供应链结论。P2P-06 必须在
-  Gradle resolution / `Podfile.lock` 中写成 exact，并把解析结果回写本文或新 ADR。
+- `react-native-webrtc` 包本身是 MIT；Android 原生依赖 `org.jitsi:webrtc` 的 Maven
+  metadata 当前 latest 为 `155.0.1`，其 POM 同时声明 Apache-2.0 与 MIT。上游
+  `jitsi/webrtc@v155.0.1` 的 `LICENSE` 是 WebRTC project authors 的 BSD-3-Clause，仓库还
+  包含 `PATENTS` 和 WebRTC 的第三方组件 notices。实测的 23,408,577 字节
+  `webrtc-155.0.1.aar` 顶层没有根 `LICENSE`/`NOTICE` 条目，因此发行方不能只随 AAR 交付，
+  必须从固定源码/依赖 SBOM 收集并附带上游及第三方 notices；这是 P2P-06/发布合规硬门禁。
+  原生 Jitsi 依赖仍使用动态版本范围，本次没有完成 APK/IPA 编译，不能把 `155.+` /
+  `~> 155.0.0` 当作已固定的供应链结论。P2P-06 必须在 Gradle resolution / `Podfile.lock`
+  中写成 exact（Android 当前可锁 `155.0.1`），并把解析结果和 notices bundle 回写本文或
+  新 ADR。
 - `node-datachannel@0.33.7` 的 tag `e572f9232c3b7d9525eff9a981192efd25690a7f` 在
   `CMakeLists.txt` 中固定 `libdatachannel GIT_TAG "v0.24.6"`，所以底层引擎版本可复核；
   npm 平台包仍是预编译二进制，发布前应校验 tarball integrity，并记录构建/签名链。
@@ -134,7 +146,7 @@ P2P-02 的 Noise 分帧边界。
   STUN/TURN（`iceServers: []`），输出候选仅见 host，未验证 srflx/relay 候选。
 - 建立可靠有序二进制 DataChannel；收集脱敏 candidate 类型；测量 40 次 1 KiB echo RTT、
   16 KiB/65,507 B/64 KiB/256 KiB/512 KiB 单消息 echo、256 × 16 KiB 吞吐、10 次建立/关闭
-  循环、合成失败关闭和进程退出行为。
+  循环、100 ms 手动取消探针和进程退出行为。
 - 每轮关闭 channel 和两个 PeerConnection；`node-datachannel` 在进程退出前显式调用
   `nodeDataChannel.cleanup()`。所有输出中的 IP 都在源脚本中替换为
   `redacted:<type>:<family>`，文档不记录真实地址。
@@ -154,21 +166,30 @@ P2P-02 的 Noise 分帧边界。
 | 262,144 B 单消息 | 成功（13 ms） | 抛出 `max-message-size exceeded: 262144 > 65536` |
 | 524,288 B 单消息 | 抛出 `Message size exceeds limit` | 抛出 `max-message-size exceeded` |
 | 10 次建链/关闭循环 | 10–14 ms/轮 | 176–215 ms/轮 |
-| 进程内存（探针起止 RSS） | 54.9 → 72.2 MB | 66.1 → 106.3 MB |
+| 进程内存（探针起止 heap / RSS） | heap 4.62 → 4.75 MB；RSS 54.9 → 72.2 MB；结束后 `activeAfter=["Immediate"]` | heap 12.26 → 19.43 MB；RSS 66.1 → 106.3 MB；结束后 `activeAfter=["PipeWrap"]` |
 | Node 模块加载中位数（7 次） | 49.7 ms | 155.5 ms |
 | 进程启动墙钟中位数（7 次） | 187.4 ms | 286.4 ms |
 | 启动 RSS 中位数（7 次） | 47.6 MB | 60.5 MB |
 | `node_modules` 安装体积 | 8.17 MB（182 文件；`.node` 7.45 MB） | 33.91 MB（1,798 文件；主包 18.88 MB） |
-| 失败关闭 | 不可达 STUN 合成失败 100 ms 后关闭，总 108 ms；`cleanup()` 后正常退出 | 无 TURN 的 `iceTransportPolicy:"relay"` 得到 0 候选；关闭总 103 ms；正常退出 |
+| 100 ms 手动取消探针（非失败事件） | 创建 DataChannel 后 `sleep(100)` 主动关闭，总 108 ms；`cleanup()` 后正常退出；`closeCompleted:true` 是探针硬编码值 | 创建 offer 后 `sleep(100)` 主动关闭，总 103 ms；正常退出；未观测到 `failed`/`disconnected` ICE 事件 |
+
+表中 65,507 B 及其它“单消息”测试是**裸 DataChannel 载荷**，不是完整 Noise 外层帧；
+65,507 B 应用载荷经 Rust framing 后会是 65,539 B，超出 `werift` 的 65,536 B 声明上限
+3 字节。
+`activeAfter` 和 heap/RSS 只是 Node/libuv 粗粒度快照，不能证明原生 UDP socket 或线程已经释放；
+多个建链周期后 RSS 上升可能是 allocator/预热或泄漏，必须用 native 资源和长周期测试区分。
 
 ### 4.3 关键发现
 
-1. **64 KiB 边界必须成为共享合同的一部分。** `node-datachannel` 的 256 KiB 上限能容纳当前
-   最大 Noise 外层帧（65,527 B）；`werift` 的 65,536 B 只有 9 字节余量，且本轮 65,536 B
-   发送发生超时。`mobile-protocol-v1` 默认允许 256 KiB snapshot 页和 512 KiB 附件块，这些
-   都大于单条 Noise/DataChannel 消息。P2P-02 必须定义版本化的 P2P 分帧/重组协议：每条
-   DataChannel 二进制消息恰好装一条完整 Noise 记录，在进入 `mobile-protocol-v1` 前重组；
-   不得把 512 KiB 直接塞进一条消息，也不得更改既有 Noise 记录语义到处透传。
+1. **64 KiB 边界必须成为共享合同的一部分。** 65,507 B 应用载荷 + 12 B 记录头 + 16 B AEAD
+   tag + 4 B 外层长度 = **65,539 B 外层帧**。`node-datachannel` 的 262,144 B 上限可容纳；
+   `werift` 的 65,536 B 上限不可容纳（本轮 65,536 B 裸发送还发生了超时）；现有 TS
+   `open()` 最多允许 65,535 B 外层帧，即 65,503 B 应用载荷，而 `seal()`/Rust 仍可产生
+   65,539 B 帧。`mobile-protocol-v1` 默认允许 256 KiB snapshot 页和 512 KiB 附件块，也都
+   大于单条 Noise/DataChannel 消息。P2P-02 必须统一 TS/Rust 边界并定义版本化的 P2P 分帧/
+   重组协议：每条 DataChannel 二进制消息恰好装一条完整 Noise 记录，在进入
+   `mobile-protocol-v1` 前重组；不得把 512 KiB 直接塞进一条消息，也不得更改既有 Noise
+   记录语义到处透传。
 2. **`werift` 必须使用 trickle ICE。** 其 0.29.4 的默认 `iceGatheringCompletion:"blocking"`
    在本次 Windows 主机上每连接约 10.3 s；显式设为 `standard` 才回到上面的 365 ms 基线。
    这与 #460 的“直连尝试独立超时、不能阻塞 Relay”直接相关。
@@ -179,14 +200,20 @@ P2P-02 的 Noise 分帧边界。
    没有悬挂 socket/线程。
 4. **只看候选或理论类型不能切换。** 两个实现的本地候选和 `datachannel-open` 都能在几十到
    几百毫秒内出现，但这不说明跨 NAT 可连；必须按 #460 做实际端到端帧测试和质量样本。
-5. **无 TURN 的失败路径可以快速关闭。** 在合成不可达 STUN / relay-only 无候选场景中，两者
-   调用关闭后都在约 0.1 s 完成；但这不能替代真实网络上的超时、重试上限和退避测试。
+5. **100 ms 探针只是手动取消，不是观测到的 ICE 失败。** 两个探针都先创建连接/offer、
+   `sleep(100)` 后主动调用 `close()`；`node-datachannel` 输出的 `closeCompleted:true` 甚至
+   是硬编码字段。它们只说明脚本能在主动关闭后返回，不能证明协议栈发出了 `failed` 事件，
+   不能证明 native socket/线程已释放，也不能证明并发 Relay 连接仍保持可用。失败事件、
+   退避/重试上限、Relay 不阻塞和资源计数必须由 P2P-06/P2P-07 的新测试证明。
 
 ### 4.4 未测项目
 
 - 未运行 `react-native-webrtc` 与两个 Gateway 实现的实际互操作（APK 未产出）。
 - 未测 STUN candidate gathering、srflx、IPv6 跨网、符号 NAT/CGNAT、企业防火墙、UDP 被封、
   代理/VPN 接管和 Wi-Fi↔蜂窝切换；不能给出真实直连成功率或 p95 网络延迟。
+- 未观测真实 ICE `failed`/超时事件：本轮所谓失败探针仅为 100 ms 后主动 `close()`（其中
+  `node-datachannel` 的 `closeCompleted` 为硬编码 true），不能替代失败关闭、退避、重试上限、
+  并发 Relay 保持或 native 资源计数验证。
 - 未测 Noise + DataChannel 双重加密和 Windows Gateway Noise sidecar 的真实成本。现有
   `noise_gateway.rs` 通过 stdio JSON-lines 和十六进制字符串传输帧：每个二进制字节扩成两个
   十六进制字符，再加 JSON 和管道开销。P2P-06/P2P-07 必须在目标 ARM 手机上测这份开销，
@@ -345,12 +372,15 @@ P2P-02 应冻结以下行为，而不是留到 UI 实现时再决定：
 1. **运行时与供应链**：锁定主方案
    `react-native-webrtc@155.0.2` + `node-datachannel@0.33.7`/`libdatachannel v0.24.6`，
    `werift@0.29.4` 为备选；明确 MPL-2.0 允许策略、每端 exact 原生版本锁定方式、SBOM/
-   漏洞扫描和升级责任人。Android 必须把 `org.jitsi:webrtc:155.+` 覆盖成 exact；iOS 必须
-   把 `JitsiWebRTC ~> 155.0.0` 写入 lockfile。
+   漏洞扫描和升级责任人。Android 必须把 `org.jitsi:webrtc:155.+` 覆盖成 exact（Maven
+   metadata 当前为 `155.0.1`）；iOS 必须把 `JitsiWebRTC ~> 155.0.0` 写入 lockfile。发行
+   合规包必须同时包含 wrapper MIT、Jitsi Maven POM 的 Apache-2.0 + MIT、WebRTC 上游
+   BSD-3-Clause `LICENSE`/`PATENTS` 及完整第三方 notices。
 2. **DataChannel 与 Noise 记录映射**：可靠有序 binary DataChannel；二进制消息与 Noise
    记录一一对应；定义 P2P 分帧/重组层（版本、stream/message ID、总长、offset、代际、
-   seq/ACK、缺口/乱序/重复处理），使 65,527 B 现有外层上限、64 KiB 实现差异、256 KiB
-   snapshot 页和 512 KiB 附件块都有合法路径。不得把 DTLS 当 Noise 替代品。
+   seq/ACK、缺口/乱序/重复处理），并先解决 65,507 B 载荷 → 65,539 B Rust 外层帧、
+   TS `open()` 65,535 B 外层帧（65,503 B 载荷）上限、`werift` 65,536 B 上限之间的不一致，
+   同时为 256 KiB snapshot 页和 512 KiB 附件块提供合法路径。不得把 DTLS 当 Noise 替代品。
 3. **P2P 绑定与握手**：扩展 `RouteBinding`，加入 P2P route/候选票据/代际绑定，明确
    `gatewayId`、`deviceId`、双方 key epoch、`grantRevision`、协议版本、能力摘要、随机数
    和候选票据的 transcript 字段；规定每次路径变化都新建 `Noise_IK`，旧 Relay Noise
@@ -389,12 +419,16 @@ P2P-02 应冻结以下行为，而不是留到 UI 实现时再决定：
   前台恢复。
 - `react-native-webrtc` 与 `node-datachannel` 的实际端到端 DataChannel 互通、候选收集/
   建链/断开/重复建链；相邻探针只证明了 Windows 端两个实现。
+- 真实 ICE `failed`/`disconnected`/超时事件、native socket/线程句柄计数、并发 Relay 保持、
+  退避与重试上限；本轮的 100 ms 手动取消探针不能证明这些行为。
 - Noise + DTLS/SCTP 双重加密和 `noise_gateway` stdio hex/JSON 开销的真实吞吐、p50/p95、
   CPU 和内存；现有代码的 hex 传输可能把每字节扩成两字节，不能省略测量。
 - 真实 STUN 地址发现、CGNAT/NAT 类型、IPv6、UDP 被封、HTTP/SOCKS 代理、系统 VPN、
   Wi-Fi/蜂窝切换、前后台与后台推送唤醒后的恢复成功率。
 - Windows Gateway 正式安装包体积/冷启动、预编译 `node_datachannel.node` 的签名与
   AV/供应链验收、MPL-2.0 通知/源码可得性和所有直接/传递漏洞的发布审批。
+- Android/iOS 原生 WebRTC/第三方 notices 的最终清单与发行包内放置方式；Maven POM
+  license 字段本身不等于完整第三方合规包。
 - iOS/Android 运行时安全更新节奏与 `snow` 审计门禁（后者仍由 ADR 0039 管理，本票不
   改变其结论）。
 
@@ -431,7 +465,7 @@ node startup-benchmark.cjs
 和二进制 echo；`werift` 探针核心是 `RTCPeerConnection({iceServers:[],
 iceGatheringCompletion:"standard"})` + `createDataChannel`。两者都执行 40 次 1 KiB echo、
 阶段大小测试（16 KiB/65,507 B/64 KiB/256 KiB/512 KiB）、256 × 16 KiB 吞吐、10 次建链/
-关闭循环、不可达 STUN/无 TURN 关闭测试。输出文件在源脚本写入前把候选地址替换为
+关闭循环、100 ms 手动取消探针。输出文件在源脚本写入前把候选地址替换为
 `redacted:<type>:<family>`。
 
 ### 10.3 `prebuild`、审计与 Android 构建命令
@@ -443,6 +477,10 @@ npx expo prebuild --platform android --no-install --clean
 # 生成审计与 SBOM（每个隔离候选目录执行）
 npm audit --json > audit.json
 npm sbom --sbom-format cyclonedx > sbom.cdx.json
+
+# 核对 Android 原生依赖版本与许可（不依赖 APK）
+Invoke-WebRequest https://repo1.maven.org/maven2/org/jitsi/webrtc/maven-metadata.xml
+Invoke-WebRequest https://repo1.maven.org/maven2/org/jitsi/webrtc/155.0.1/webrtc-155.0.1.pom
 
 # 有足够磁盘时的 Android 构建尝试（本票因磁盘安全停止，未完成）
 $env:JAVA_HOME = '<jdk-21>'
