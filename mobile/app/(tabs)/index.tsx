@@ -6,8 +6,7 @@ import { ActionButton, ScreenContainer, ScreenHeader, SectionHeader, StateView }
 import { AttentionCard } from '../../src/components/AttentionCard';
 import { GatewayHeader } from '../../src/components/GatewayHeader';
 import { WorkspaceTree } from '../../src/components/WorkspaceTree';
-import { demoData } from '../../src/fixtures/demoData';
-import { contentStateFor, scenarioById } from '../../src/domain/scenarios';
+import { useFixtureWork } from '../../src/features/work/useFixtureWork';
 import { filterHostGroups, sortedAttention } from '../../src/domain/viewModels';
 import { sessionRoute } from '../../src/domain/navigation';
 import { useAppShell } from '../../src/state/AppShellContext';
@@ -17,10 +16,27 @@ export default function WorkScreen() {
   const router = useRouter();
   const { palette, copy, scenarioId } = useAppShell();
   const [query, setQuery] = useState('');
-  const contentState = contentStateFor(scenarioId);
-  const scenario = scenarioById(scenarioId);
-  const hosts = useMemo(() => filterHostGroups(demoData.hosts, query), [query]);
-  const prioritizedAttention = useMemo(() => sortedAttention(demoData.attention).slice(0, 2), []);
+  const { state: workState, reconnect } = useFixtureWork(scenarioId);
+  const hosts = useMemo(
+    () => filterHostGroups(workState.hosts, query),
+    [query, workState.hosts],
+  );
+  const prioritizedAttention = useMemo(
+    () => sortedAttention(workState.attention).slice(0, 2),
+    [workState.attention],
+  );
+  const contentState =
+    workState.phase === 'idle' ||
+    workState.phase === 'loading' ||
+    (workState.phase === 'resyncing' && workState.hosts.length === 0)
+      ? 'loading'
+      : workState.phase === 'error'
+        ? 'error'
+        : workState.phase === 'empty' ||
+            (workState.phase === 'ready' && workState.hosts.length === 0)
+          ? 'empty'
+          : 'ready';
+  const offline = workState.phase === 'offline';
   const openSession = (sessionId: string) => router.push(sessionRoute(sessionId));
 
   return (
@@ -53,15 +69,26 @@ export default function WorkScreen() {
         >
           <GatewayHeader />
 
-          {scenario.id === 'offline' ? (
-            <Text style={[styles.cacheNote, { color: palette.warning }]} maxFontSizeMultiplier={1.7}>
-              {copy.work.cachedLabel}
-            </Text>
+          {offline ? (
+            <View style={styles.offlineRow}>
+              <Text
+                style={[styles.cacheNote, { color: palette.warning }]}
+                maxFontSizeMultiplier={1.7}
+              >
+                {copy.work.cachedLabel}
+              </Text>
+              <ActionButton
+                label={copy.connect.retry}
+                compact
+                onPress={() => void reconnect()}
+                testID="reconnect-work"
+              />
+            </View>
           ) : null}
 
           <SectionHeader
             title={copy.work.attention}
-            detail={`${demoData.attention.length} items`}
+            detail={`${workState.attention.length} items`}
           />
           <View style={styles.list}>
             {prioritizedAttention.map((item) => (
@@ -73,7 +100,7 @@ export default function WorkScreen() {
             ))}
           </View>
 
-          <SectionHeader title={copy.work.projects} detail={`${demoData.hosts.length} hosts`} />
+          <SectionHeader title={copy.work.projects} detail={`${workState.hosts.length} hosts`} />
           <View
             style={[
               styles.searchBox,
@@ -114,10 +141,16 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxxl,
   },
   cacheNote: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.sm,
     fontSize: typeScale.caption,
     lineHeight: 18,
+    flex: 1,
+  },
+  offlineRow: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   list: {
     marginHorizontal: spacing.lg,
