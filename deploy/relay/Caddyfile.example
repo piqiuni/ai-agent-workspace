@@ -2,6 +2,9 @@
 # Relay itself binds 127.0.0.1:8787 with TLS disabled only for this loopback hop.
 relay.example.com {
 	encode zstd gzip
+	log {
+		output off
+	}
 
 	# Caddy preserves WebSocket upgrades without an HTTP forward-proxy feature
 	# being added to Relay; Relay still accepts only its explicit endpoints.

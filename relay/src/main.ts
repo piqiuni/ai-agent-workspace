@@ -1,4 +1,6 @@
+import { X509Certificate, createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createSecureContext } from "node:tls";
 import {
   denyAllJoinAuthorizer,
   StaticJoinTokenAuthorizer,
@@ -7,6 +9,10 @@ import {
 } from "./authorizer.js";
 import { createSelfHostRuntimeAuthorizer } from "./selfHostAuthorizer.js";
 import type { RelayPeerRole } from "./protocol.js";
+import {
+  RegularFileReadError,
+  readBoundedRegularFile,
+} from "./protectedFile.js";
 import { RelayServer, type RelayTlsOptions } from "./server.js";
 import {
   SelfHostConfigError,
@@ -16,6 +22,7 @@ import {
 } from "./selfHostConfig.js";
 
 type LogLevel = "info" | "warn" | "error";
+const MAX_TLS_FILE_BYTES = 4 * 1024 * 1024;
 
 function writeLog(level: LogLevel, event: string, fields: Record<string, unknown> = {}): void {
   const record = {
@@ -79,20 +86,64 @@ function installShutdown(server: RelayServer): void {
   process.once("SIGTERM", () => void shutdown());
 }
 
-function readTlsOptions(config: SelfHostConfig): RelayTlsOptions | undefined {
-  if (!config.listen.tls) return undefined;
+function readTlsFile(
+  filePath: string,
+  field: string,
+  requireProtected: boolean,
+): Buffer {
   try {
-    return {
-      cert: readFileSync(config.listen.tls.certFile),
-      key: readFileSync(config.listen.tls.keyFile),
-    };
-  } catch {
+    return readBoundedRegularFile(filePath, {
+      minBytes: 1,
+      maxBytes: MAX_TLS_FILE_BYTES,
+      requireProtected,
+    });
+  } catch (error) {
+    const reason = error instanceof RegularFileReadError ? error.reason : "unreadable";
+    if (requireProtected && reason === "permissions") {
+      throw new SelfHostConfigError(
+        "tls_file_invalid",
+        field,
+        "configured TLS private key must have restrictive ownership and permissions",
+      );
+    }
     throw new SelfHostConfigError(
-      "tls_file_unreadable",
-      "listen.tls",
-      "configured TLS certificate or key file could not be read",
+      reason === "unreadable" ? "tls_file_unreadable" : "tls_file_invalid",
+      field,
+      requireProtected
+        ? "configured TLS private key must be a protected regular non-symlink file"
+        : "configured TLS certificate must be a regular non-symlink file",
     );
   }
+}
+
+function readTlsOptions(config: SelfHostConfig): RelayTlsOptions | undefined {
+  if (!config.listen.tls) return undefined;
+  const cert = readTlsFile(config.listen.tls.certFile, "listen.tls.certFile", false);
+  const key = readTlsFile(config.listen.tls.keyFile, "listen.tls.keyFile", true);
+  try {
+    const certificate = new X509Certificate(cert);
+    const privateKey = createPrivateKey(key);
+    const validFrom = Date.parse(certificate.validFrom);
+    const validTo = Date.parse(certificate.validTo);
+    const now = Date.now();
+    if (
+      !Number.isFinite(validFrom) ||
+      !Number.isFinite(validTo) ||
+      now < validFrom ||
+      now > validTo ||
+      !certificate.checkPrivateKey(privateKey)
+    ) {
+      throw new Error("invalid_tls_material");
+    }
+    createSecureContext({ cert, key, minVersion: "TLSv1.2" });
+  } catch {
+    throw new SelfHostConfigError(
+      "tls_material_invalid",
+      "listen.tls",
+      "configured TLS certificate and key are invalid, expired or do not match",
+    );
+  }
+  return { cert, key };
 }
 
 async function startSelfHost(configFile: string): Promise<void> {

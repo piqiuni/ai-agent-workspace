@@ -107,7 +107,7 @@ export function loadGatewayControlSecret(filePath: string): Buffer {
   }
 }
 
-function windowsSecretAclIsProtected(filePath: string): boolean {
+export function windowsSecretAclIsProtected(filePath: string): boolean {
   try {
     const script =
       "$ErrorActionPreference='Stop';" +
@@ -120,7 +120,7 @@ function windowsSecretAclIsProtected(filePath: string): boolean {
       {
         env: { ...process.env, SOVREL_CONTROL_SECRET_PATH: filePath },
         encoding: "utf8",
-        timeout: 5_000,
+        timeout: 15_000,
         windowsHide: true,
       },
     );

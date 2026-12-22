@@ -1,0 +1,7 @@
+services:
+  relay:
+    volumes:
+      - type: bind
+        source: ${RELAY_CONTROL_SECRET_FILE:?RELAY_CONTROL_SECRET_FILE must be an absolute secret-file path}
+        target: /run/secrets/sovrel-relay/gateway-control.key
+        read_only: true

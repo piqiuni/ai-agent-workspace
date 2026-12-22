@@ -15,6 +15,7 @@ import {
   readPublicSecretKeyFile,
   summarizePublicRelayConfig,
 } from "../src/ops/publicConfig.js";
+import { writeProtectedTestFile } from "./testFilePermissions.js";
 
 interface Paths {
   readonly dir: string;
@@ -225,8 +226,8 @@ test("config, secret and TLS loading reject corrupt, missing and mismatched mate
   try {
     const metadata = Buffer.alloc(32, 1);
     const push = Buffer.alloc(32, 2);
-    writeFileSync(paths.metadataKey, metadata.toString("base64"), "utf8");
-    writeFileSync(paths.pushKey, push.toString("base64"), "utf8");
+    writeProtectedTestFile(paths.metadataKey, metadata.toString("base64"));
+    writeProtectedTestFile(paths.pushKey, push.toString("base64"));
     const raw = rawConfig(paths, {
       security: {
         metadataHmacKeyFile: paths.metadataKey,
@@ -241,14 +242,14 @@ test("config, secret and TLS loading reject corrupt, missing and mismatched mate
     assert.equal(material.metadataHmacKey.byteLength, 32);
     assert.equal(material.pushEncryptionKey?.byteLength, 32);
 
-    writeFileSync(paths.metadataKey, Buffer.alloc(16, 1).toString("base64"), "utf8");
+    writeProtectedTestFile(paths.metadataKey, Buffer.alloc(16, 1).toString("base64"));
     expectConfigError(
       () => readPublicSecretKeyFile(paths.metadataKey, "metadataKey"),
       "secret_file_invalid",
     );
 
-    writeFileSync(paths.metadataKey, metadata.toString("base64"), "utf8");
-    writeFileSync(paths.pushKey, metadata.toString("base64"), "utf8");
+    writeProtectedTestFile(paths.metadataKey, metadata.toString("base64"));
+    writeProtectedTestFile(paths.pushKey, metadata.toString("base64"));
     expectConfigError(
       () => loadPublicRelayRuntimeMaterial(config),
       "shared_secret_key",
@@ -258,7 +259,7 @@ test("config, secret and TLS loading reject corrupt, missing and mismatched mate
     const certFile = path.join(paths.dir, "cert.pem");
     const keyFile = path.join(paths.dir, "tls.key");
     writeFileSync(certFile, "not-a-certificate", "utf8");
-    writeFileSync(keyFile, "not-a-private-key", "utf8");
+    writeProtectedTestFile(keyFile, "not-a-private-key");
     const tlsConfig = rawConfig(paths, {
       dataPlane: {
         host: "127.0.0.1",
@@ -359,7 +360,7 @@ test("structured logger drops sensitive fields, control characters and secret-li
 test("admin validate CLI prints a sanitized summary and failures stay secret-free", () => {
   const paths = tempPaths();
   try {
-    writeFileSync(paths.metadataKey, Buffer.alloc(32, 5).toString("base64"), "utf8");
+    writeProtectedTestFile(paths.metadataKey, Buffer.alloc(32, 5).toString("base64"));
     const raw = rawConfig(paths);
     writeFileSync(paths.config, JSON.stringify(raw), "utf8");
     let stdout = "";

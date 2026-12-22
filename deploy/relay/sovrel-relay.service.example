@@ -10,7 +10,7 @@ User=relay
 Group=relay
 WorkingDirectory=/opt/sovrel-relay/relay
 Environment=NODE_ENV=production
-Environment=RELAY_CONFIG_FILE=/etc/sovrel-relay/config.json
+Environment=RELAY_CONFIG_FILE=/etc/sovrel-relay/config/relay.json
 ExecStart=/usr/bin/node dist/src/main.js
 Restart=on-failure
 RestartSec=3

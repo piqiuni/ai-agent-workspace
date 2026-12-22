@@ -26,6 +26,7 @@ import {
 import { PublicKeyRotationError } from "../src/ops/keyRotation.js";
 import { runPublicAdminCli } from "../src/ops/publicAdmin.js";
 import { readPublicRelayStateFile, writePublicRelayStateFile, PublicStateStoreError } from "../src/ops/stateStore.js";
+import { writeProtectedTestFile } from "./testFilePermissions.js";
 
 const NOW = 10_000_000;
 const METADATA_KEY = Buffer.alloc(32, 1);
@@ -56,10 +57,10 @@ function writeConfig(
   paths: Fixture,
   options: { readonly pushKeyFile?: string; readonly stateFile?: string } = {},
 ): void {
-  writeFileSync(paths.metadataKey, METADATA_KEY.toString("base64"), "utf8");
+  writeProtectedTestFile(paths.metadataKey, METADATA_KEY.toString("base64"));
   const pushKeyFile = options.pushKeyFile ?? paths.pushKey;
   if (options.pushKeyFile === undefined) {
-    writeFileSync(pushKeyFile, PUSH_KEY.toString("base64"), "utf8");
+    writeProtectedTestFile(pushKeyFile, PUSH_KEY.toString("base64"));
   }
   writeFileSync(
     paths.config,
@@ -148,7 +149,10 @@ function seedState(paths: Fixture): {
 
 function expectBackupError(fn: () => unknown, code: string): void {
   assert.throws(fn, (error: unknown) => {
-    assert.ok(error instanceof BackupError);
+    assert.ok(
+      error instanceof BackupError,
+      error instanceof Error ? `${error.name}:${error.message}` : "expected BackupError",
+    );
     assert.equal(error.code, code);
     return true;
   });
@@ -380,7 +384,7 @@ test("backup verification rejects tampering, wrong keys and corrupt snapshots wi
     copyFileSync(paths.state, protectedTarget);
     const before = readFileSync(protectedTarget);
     const wrongPushKey = path.join(paths.dir, "wrong-push.key");
-    writeFileSync(wrongPushKey, Buffer.alloc(32, 8).toString("base64"), "utf8");
+    writeProtectedTestFile(wrongPushKey, Buffer.alloc(32, 8).toString("base64"));
     writeConfig(paths, { pushKeyFile: wrongPushKey });
     expectBackupError(
       () =>
@@ -414,11 +418,11 @@ test("push key rotation and fail-closed state loading protect existing state", (
     writeConfig(paths);
     const seeded = seedState(paths);
     const newKeyFile = path.join(paths.dir, "new-push.key");
-    writeFileSync(newKeyFile, NEW_PUSH_KEY.toString("base64"), "utf8");
+    writeProtectedTestFile(newKeyFile, NEW_PUSH_KEY.toString("base64"));
     const oldKeyFile = path.join(paths.dir, "old-push.key");
-    writeFileSync(oldKeyFile, PUSH_KEY.toString("base64"), "utf8");
+    writeProtectedTestFile(oldKeyFile, PUSH_KEY.toString("base64"));
     const wrongOldKeyFile = path.join(paths.dir, "wrong-old.key");
-    writeFileSync(wrongOldKeyFile, Buffer.alloc(32, 9).toString("base64"), "utf8");
+    writeProtectedTestFile(wrongOldKeyFile, Buffer.alloc(32, 9).toString("base64"));
     let stdout = "";
     let stderr = "";
     const runtime = {

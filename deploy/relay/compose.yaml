@@ -6,13 +6,14 @@ services:
       context: ../../relay
       dockerfile: ../deploy/relay/Dockerfile
       args:
-        NODE_IMAGE: ${RELAY_NODE_IMAGE:-node:22-bookworm-slim}
+        NODE_IMAGE: ${RELAY_NODE_IMAGE:-node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e}
+        RELAY_REVISION: ${RELAY_REVISION:-local}
     image: ${RELAY_IMAGE:-sovrel-relay:selfhost}
     restart: unless-stopped
     init: true
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=16m
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
     cap_drop:
       - ALL
     security_opt:
@@ -23,6 +24,7 @@ services:
     ports:
       - "${RELAY_BIND_ADDRESS:-0.0.0.0}:${RELAY_PORT:-8787}:8787"
     environment:
+      NODE_ENV: production
       RELAY_CONFIG_FILE: /config/relay.json
       RELAY_HEALTH_URL: https://127.0.0.1:8787/readyz
       RELAY_HEALTH_TIMEOUT_MS: "3000"
@@ -42,3 +44,8 @@ services:
       retries: 5
       start_period: 10s
     stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

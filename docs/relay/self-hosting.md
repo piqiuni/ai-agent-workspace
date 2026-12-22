@@ -45,6 +45,13 @@
 - `config/relay.json` 只保存公开配置和路由凭据哈希，不保存明文 join token。
 - 容器内进程以 UID/GID `1000` 的 `node` 用户运行。配置文件可设为 `0640`，
   TLS 私钥建议 `0440`，所有者必须让该 UID 可读。
+- TLS 证书/私钥必须是常规文件，不能是符号链接，也不能超过 4 MiB。私钥以及
+  控制面/公开模式密钥文件还必须在读取前通过权限检查：Unix 上所有者须为当前
+  进程 UID 或 root，必须可读，且不得有执行位、组写或任何 other 位；组读只在
+  文件 GID 属于当前进程组时允许（例如 `0440`/`0600`）。Windows 上必须具有受
+  保护的 NTFS DACL，仅允许当前用户、SYSTEM 和 Administrators；无法通过
+  PowerShell SDDL 证明时会拒绝启动。Let's Encrypt 等符号链接布局须把实际
+  证书文件安装/复制到受保护目录后再挂载。
 - 不要把 `relay.env`、配置目录或证书目录提交到 Git。仓库中的
   `deploy/relay/config.example.json` 和 `relay.env.example` 只有占位符。
 - 只给容器挂载 `/config` 和 TLS 文件，二者都应为只读。Relay 不需要持久数据卷。
@@ -197,12 +204,29 @@ Gateway 当前状态，而不是持有 Gateway 数据库或把静态哈希当作
 以及控制面密钥文件的普通文件/符号链接/属主/权限（或 Windows ACL）校验；
 输出不会包含密钥路径、内容或任何 JOIN credential。
 
+Compose 默认只挂载配置与 TLS 目录。使用 `gatewayControl` 时，通过独立覆盖文件
+只额外挂载控制面共享密钥，不扩大基础模板的挂载面：
+
+```bash
+export RELAY_CONTROL_SECRET_FILE=/etc/sovrel-relay/secrets/gateway-control.key
+docker compose -f deploy/relay/compose.yaml \
+  -f deploy/relay/compose.gateway-control.yaml \
+  --env-file /etc/sovrel-relay/relay.env \
+  up -d --no-build
+```
+
+覆盖文件把该路径只读映射到 `/run/secrets/sovrel-relay/gateway-control.key`。
+要回退到静态哈希模式时，移除覆盖文件与配置中的 `gatewayControl`，重新校验并
+重建容器；不要把这个文件挂载给仅使用静态路由的实例。
+
 ## Compose 直接 TLS
 
 Compose 使用 `relay/` 作为小构建上下文，不会把仓库根目录发送给构建器。
 `Dockerfile` 是多阶段构建，运行镜像以 `node` 非 root 用户启动；
 `compose.yaml` 启用只读根文件系统、`cap_drop: ALL`、无新特权、
-进程/内存/CPU 限额和本地健康检查。
+进程/内存/CPU 限额、本地健康检查以及 `json-file` 10 MiB × 3 日志轮转。
+基础 Node 镜像按多架构清单摘要固定；每次构建还必须把 `RELAY_REVISION` 设为
+待发布提交的完整 SHA，使镜像标签中的 `org.opencontainers.image.revision` 可审计。
 
 1. 在外部目录准备 `relay.json`、TLS 文件和 `relay.env`。
 2. 把 `relay.env` 中的配置/证书目录改为绝对路径。
@@ -224,6 +248,11 @@ docker compose -f deploy/relay/compose.yaml --env-file C:\secure\relay.env logs 
 回环证书的 CA 校验；外部客户端仍必须正常验证公共证书。若主机已有边缘代理，
 可以直接让该 TLS 入口转发到 Relay 的 8787 TLS 端口，但代理必须信任 Relay
 证书并支持 WebSocket upgrade。
+
+Compose 不把配置、证书或 join token 写入环境变量或镜像；`relay.env` 只保存
+镜像引用、端口和外部挂载目录。`config/relay.json` 与 `tls/` 在容器内均为只读，
+日志由 Compose 驱动轮转。宿主机仍应限制 `/etc/sovrel-relay` 与 Docker socket
+的管理员访问权限。
 
 ## systemd 与反向代理
 
@@ -252,6 +281,11 @@ docker compose -f deploy/relay/compose.yaml --env-file C:\secure\relay.env logs 
 如果配置为回环明文模式而启动在非回环地址，加载器会拒绝。不要通过环境变量
 覆盖来绕过该检查。
 
+`sovrel-relay.service.example` 默认读取
+`/etc/sovrel-relay/config/relay.json`，与上面的目录约定一致。systemd 的
+`journald` 保留策略由宿主机配置；日志中同样不得开启 Authorization、请求体
+或 WebSocket 内容记录。
+
 ## 健康检查与日志
 
 Relay 提供：
@@ -268,16 +302,42 @@ Relay 提供：
 
 `scripts/relay-config.mjs summary` 不输出路由 ID、摘要和证书路径。不要自行
 修改脚本或代理配置去记录 JOIN 帧、Authorization、请求体或 WebSocket 内容。
+随附的 Caddy/nginx 示例显式关闭访问日志；若宿主机必须保留代理日志，应只在
+受保护存储中保留必要的连接元数据，并在转发前拒绝携带 query 凭据的请求。
+
+运行诊断：
+
+```powershell
+node scripts/relay-diagnostics.mjs `
+  --config C:\secure\sovrel-relay\relay.json `
+  --compose-file deploy/relay/compose.yaml `
+  --env-file C:\secure\sovrel-relay\relay.env `
+  --project sovrel-relay `
+  --health-url https://127.0.0.1:8787/readyz `
+  --logs
+```
+
+诊断输出只包含配置摘要、`/readyz` 结果、Compose 服务状态与脱敏后的当前容器
+日志。它按配置收集 route ID、摘要、证书/密钥/控制密钥路径，再按 PEM、
+Authorization、URL 用户信息、query 凭据、签名/nonce、SHA-256 和随机 token
+模式做二次脱敏；不会打印配置文件路径、私钥或原始日志。
 
 ## TLS 与凭据轮换
 
-1. 在代理或证书目录准备新证书，先用隔离验证确认完整链和主机名。
-2. 直接 TLS 模式需要重启 Relay，因为它只在启动时读取证书和私钥；代理模式
-   按其自身 reload 流程更新证书。
-3. 用新证书连接 `/relay/v1` 建立测试 WebSocket，再观察旧连接自然断开并重连。
-4. 轮换路由 token 时，用 `relay-route.mjs` 生成新摘要并更新配置；同步更新
-   Gateway 与手机，重启 Relay，再验证旧 token 被拒绝。不要让新旧 token 长期并存。
-5. 失窃设备必须同时撤销移动设备 Grant、SSH key（如有）、推送 token 和 Relay
+1. 在证书目录外的临时位置生成或取得新证书，先校验完整链、有效期、SAN 主机名
+   与私钥匹配；保持私钥仅容器 UID `1000` 或受保护组可读。
+2. 用同目录临时文件加原子重命名替换 `fullchain.pem`/`privkey.pem`，保留上一版
+   证书以便回滚，但不要把私钥放入镜像或备份仓库。
+3. 直接 TLS 模式需要重启 Relay，因为它只在启动时读取证书和私钥；代理模式
+   按其自身 reload 流程更新证书。重启后用新 CA 连接 `/readyz` 和 `/relay/v1`
+   建立测试 WebSocket，并确认旧 CA 不再被信任、旧连接自然断开后重连。
+4. 轮换路由 token 时，用 `relay-route.mjs` 生成新摘要并先备份配置；同步更新
+   Gateway 与手机，重启 Relay，再验证有效角色可连接且旧 token 被拒绝。不要让
+   新旧 token 长期并存。`single-use` 状态只在内存，重启会复位，不能替代撤销。
+5. 使用 `gatewayControl` 时，共享密钥文件在 Gateway 与 Relay 两侧必须一致。
+   由于当前端点是单密钥校验，应停在维护窗口协调替换并重启两侧；错误密钥期间
+   JOIN 以 `4011 control_unavailable` 失败，客户端按可重试退避处理。
+6. 失窃设备必须同时撤销移动设备 Grant、SSH key（如有）、推送 token 和 Relay
    路由 token；只改 Relay 不能替代 Gateway 的应用层授权撤销。
 
 ## 推送
@@ -294,12 +354,52 @@ Relay 不保存路由映射以外的应用数据，也不保存离线队列。�
 - 没有聊天、附件或任务数据库需要备份。
 - 备份受保护的 `relay.json`、路由哈希清单、证书引用和镜像版本记录即可。
 - 客户端 join token 应保存在各自系统的安全存储，不在 Relay 备份中。
-- 升级时先拉取/构建新镜像并校验摘要，再 `docker compose up -d` 或发送 SIGTERM；
-  Relay 等待连接关闭，手机与 Gateway 重新握手。写操作不能因重连自动重放。
-- 回滚时恢复上一镜像标签与兼容配置。配置 schema 不兼容时不得强行回滚到不认识
-  该字段的旧镜像；先恢复匹配的配置版本。
-- 恢复后必须依次验证 `/readyz`、TLS 主机名、无效 token 被拒绝、有效 Gateway/
-  Mobile 配对、断线和重连。
+- 备份必须包含与镜像 revision 对应的配置和 `relay.env`，并记录当前镜像完整
+  digest 与 `org.opencontainers.image.revision`；不要只保存可变 tag。
+
+升级步骤：
+
+1. 校验候选配置并记录基线：
+
+   ```powershell
+   node scripts/relay-config.mjs summary --config C:\secure\sovrel-relay\relay.json
+   docker compose -f deploy/relay/compose.yaml --env-file C:\secure\sovrel-relay\relay.env ps
+   ```
+
+2. 把 `relay.env` 中的 `RELAY_IMAGE` 改为新的不可变版本 tag，把
+   `RELAY_REVISION` 改为当前提交完整 SHA，然后仅构建新镜像：
+
+   ```bash
+   docker compose -f deploy/relay/compose.yaml \
+     --env-file /etc/sovrel-relay/relay.env build relay
+   docker image inspect "$(sed -n 's/^RELAY_IMAGE=//p' /etc/sovrel-relay/relay.env)" \
+     --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+   ```
+
+3. 用已有镜像启动并等待健康检查，不把重连当作写操作重放：
+
+   ```bash
+   docker compose -f deploy/relay/compose.yaml \
+     --env-file /etc/sovrel-relay/relay.env up -d --no-build
+   ```
+
+   Relay 收到 SIGTERM 后关闭连接，手机与 Gateway 重新握手。依次验证 `/readyz`、
+   TLS 主机名、无效 token 被拒绝、有效 Gateway/Mobile 配对和断线重连。
+
+回滚步骤：
+
+1. 恢复升级前备份的 `relay.json` 与 `relay.env`，确认其中的镜像 digest、
+   `RELAY_REVISION` 和配置 schema 与目标版本匹配。配置 schema 不兼容时不得
+   强行回滚到不认识该字段的旧镜像。
+2. 直接切回上一不可变镜像，不重新构建：
+
+   ```bash
+   docker compose -f deploy/relay/compose.yaml \
+     --env-file /etc/sovrel-relay/relay.env up -d --no-build
+   ```
+
+3. 重新执行 `/readyz`、诊断脚本和有效/无效凭据检查。回滚失败时保持旧容器或
+   停止对外入口，不自动重放未知结果写操作。
 
 ## 故障诊断
 
@@ -317,10 +417,38 @@ Relay 不保存路由映射以外的应用数据，也不保存离线队列。�
 
 工程测试覆盖配置严格校验、明文仅限回环、重复/占位摘要拒绝、摘要脱敏、
 `reusable/single-use/TTL` 授权、自签名仅限回环的健康检查，以及 Relay Core
-帧边界和慢消费者。部署验收仍须在隔离主机另行记录：
+帧边界和慢消费者。可重复的隔离验收命令为：
 
-1. 从空白目录构建并启动，证明非 root、只读文件系统、健康检查通过。
-2. 验证 TLS 版本、证书链、公共主机名和 WebSocket Upgrade。
-3. 使用临时配置验证允许/拒绝 token、重启、升级、回滚和证书/token 轮换。
-4. 扫描容器日志、启动日志和代理日志，证明没有 join token、摘要、正文或私钥。
-5. 验证无 APNs/FCM 凭据时推送稳定显示 unavailable。
+```powershell
+npm --prefix relay ci
+npm --prefix relay run build
+node scripts/relay-self-host-acceptance.mjs
+```
+
+验收器要求 Linux、Docker Engine、Compose v2、OpenSSL，并以 root 或 UID `1000`
+运行。它把当前源码复制到临时目录，生成随机 route/token 和临时证书，只发布到
+`127.0.0.1` 随机端口，使用唯一 Compose project 名，结束后删除容器、网络、临时
+镜像与临时目录；不会读取真实凭据或访问公共网络。`RELAY_ACCEPTANCE_NODE_IMAGE`
+只用于在受限网络中指定内部镜像仓库的同内容 Node 镜像。
+
+验收覆盖：
+
+1. 从空白目录构建并无特权启动，检查非 root、只读根文件系统、只读挂载、
+   capability 丢弃、资源限额、健康检查和日志轮转。
+2. 验证 TLS 1.2/1.3、自签名回环信任边界、SAN、`/healthz`、`/readyz` 和普通
+   HTTP 请求不能绕过 Relay 路径。
+3. 验证错误 token 以 `4001 join_rejected` 关闭、Gateway/Mobile 双向转发不改变
+   不透明帧、重启、证书轮换、镜像升级与精确 digest 回滚。
+4. 采集所有生命周期容器的原始日志与容器元数据，扫描 route ID、token、摘要、
+   测试帧、私钥片段、配置路径和 workdir；再运行诊断脚本验证二次脱敏。
+5. 验证 `push.mode=disabled` 的摘要始终为 `push.availability=unavailable`。
+
+### 隔离验收记录
+
+本分支在 `b48e2a542430ccfef24ccbd7498001812b1a1bc6` 基线上完成实现。最终执行
+环境、提交 SHA、镜像 digest、命令和结果将在隔离 WSL2 Ubuntu 24.04 的
+Docker/Compose 验收后记录于此；未在公共 DNS、防火墙、Tunnel 或生产主机执行。
+
+当前未由 Relay-only 验收器覆盖的项目：外部 CA 签发/公共主机名解析、真实
+Caddy/nginx 进程转发、公共入口防火墙、以及连接真实 Gateway 控制面的
+`gatewayControl` 端到端握手。这些项目不得由本记录推断为已认证。
