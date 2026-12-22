@@ -1,4 +1,4 @@
-import { englishConnectSourceCopy } from './connectSourceCopy'; export const english = {
+import { englishConnectSourceCopy, englishMoreDataSourceCopy } from './connectSourceCopy'; export const english = {
   tabs: {
     work: 'Work',
     inbox: 'Inbox',
@@ -284,7 +284,7 @@ import { englishConnectSourceCopy } from './connectSourceCopy'; export const eng
       daysAgo: '{value}d ago',
     },
   },
-  more: {
+  more: { ...englishMoreDataSourceCopy,
     title: 'More',
     subtitle: 'Low-risk mobile tools',
     appearance: 'Appearance',

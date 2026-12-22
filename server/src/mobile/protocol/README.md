@@ -16,6 +16,9 @@ or any other value fails closed.
    object, then validate the shared `@sovrel/mobile-contracts` envelope.
 2. A client sends `hello`; the Gateway selects protocol v1, resolves the
    authenticated device's grants and returns `welcome` with a capability digest.
+   `welcome.extensions["sovrel.cache"]` carries a stable opaque `userScope`
+   derived from the authenticated Gateway/user binding for trusted offline
+   partitions; raw user identifiers and secrets are never included.
 3. Only `read`, `stream`, and `operation` methods explicitly registered by a
    domain adapter are callable. Unknown methods and ungranted methods are never
    auto-exposed.

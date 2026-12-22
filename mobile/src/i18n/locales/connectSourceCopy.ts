@@ -17,3 +17,17 @@ export const chineseConnectSourceCopy: Readonly<Record<keyof typeof englishConne
   sourcePendingBody: '已选择配对网关；认证完成前保持关闭数据访问。',
   sourceUnavailableBody: '当前没有可信的网关会话，数据访问已关闭。',
 };
+
+export const englishMoreDataSourceCopy = {
+  dataMode: 'Data source',
+  realMode: 'Real Gateway',
+  demoMode: 'Demo simulation',
+} as const;
+
+export const chineseMoreDataSourceCopy: Readonly<
+  Record<keyof typeof englishMoreDataSourceCopy, string>
+> = {
+  dataMode: '数据来源',
+  realMode: '真实网关',
+  demoMode: '演示模拟',
+};

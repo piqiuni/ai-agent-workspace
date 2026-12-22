@@ -35,6 +35,8 @@ import {
 } from './connect-test-helpers';
 
 const CONNECTION_ID = '55555555-5555-4555-8555-555555555555';
+const USER_SCOPE = `usr:v1:${'e'.repeat(64)}`;
+const OTHER_USER_SCOPE = `usr:v1:${'f'.repeat(64)}`;
 const OPERATIONS = {
   request: async () => {
     throw new Error('demo must not issue gateway requests');
@@ -56,6 +58,7 @@ function projection(
     pairingError: null,
     pairingView: null,
     pairingFailureView: null,
+    demoSelected: false,
     ...overrides,
   };
 }
@@ -109,8 +112,16 @@ function readyProjection(
   });
 }
 
-test('unpaired idle state is explicit demo simulation with no gateway operations', async () => {
-  const source = deriveGatewaySource(projection(), OPERATIONS);
+test('unpaired idle is real-not-ready and demo requires explicit user selection', async () => {
+  const unpaired = deriveGatewaySource(projection(), OPERATIONS);
+  assert.equal(unpaired.mode, 'real-not-ready');
+  if (unpaired.mode === 'real-not-ready') assert.equal(unpaired.reason, 'no-gateway');
+  assert.equal('request' in unpaired, false);
+
+  const source = deriveGatewaySource(
+    projection({ demoSelected: true }),
+    OPERATIONS,
+  );
   assert.equal(source.mode, 'demo');
   assert.equal(source.gateway, null);
   assert.equal(source.deviceId, null);
@@ -194,6 +205,7 @@ test('ready GatewaySource carries identity, epoch, capability revisions/safety a
     connectionId: CONNECTION_ID,
     connectionEpoch: 'connection-epoch-1',
     capabilitySetDigest: 'd'.repeat(64),
+    userScope: USER_SCOPE,
     protocolVersion: 1,
     gatewayVersion: '0.1.73',
     routeKind: 'relay',
@@ -205,15 +217,17 @@ test('ready GatewaySource carries identity, epoch, capability revisions/safety a
     gatewayId: GATEWAY_ID,
     deviceId: DEVICE_ID,
     connectionEpoch: 'connection-epoch-1',
+    userScope: USER_SCOPE,
     readOnly: true,
   });
   assert.deepEqual(source.capabilities[0]?.methods, [
     { name: 'sessions.list', revision: 1, safety: 'read' },
     { name: 'sessions.follow', revision: 1, safety: 'stream' },
+    { name: 'sessions.send', revision: 1, safety: 'operation' },
   ]);
   assert.deepEqual(offlinePartitionForGatewaySource(source), {
     gatewayId: GATEWAY_ID,
-    userId: DEVICE_ID,
+    userId: USER_SCOPE,
   });
 
   let seen: unknown;
@@ -311,16 +325,32 @@ test('streams use the negotiated stream method and ack/resync callbacks flow thr
 test('offline, auth rejection, incompatibility and revoked remain real with normalized causes', async () => {
   const offlineStack = await readyStack();
   await offlineStack.controller.connect();
+  const readyBeforeOffline = deriveGatewaySource(
+    readyProjection(offlineStack.record, offlineStack.controller.getState()),
+    OPERATIONS,
+  );
+  assert.equal(readyBeforeOffline.mode, 'real-ready');
+  if (readyBeforeOffline.mode !== 'real-ready') return;
+  assert.equal(readyBeforeOffline.cacheScope.kind, 'trusted-read-only');
   await offlineStack.controller.disconnect();
   const offline = deriveGatewaySource(
-    readyProjection(offlineStack.record, offlineStack.controller.getState()),
+    {
+      ...readyProjection(offlineStack.record, offlineStack.controller.getState()),
+      retainedCacheScope:
+        readyBeforeOffline.cacheScope.kind === 'trusted-read-only'
+          ? readyBeforeOffline.cacheScope
+          : null,
+    },
     OPERATIONS,
   );
   assert.equal(offline.mode, 'real-not-ready');
   if (offline.mode === 'real-not-ready') {
     assert.equal(offline.reason, 'offline');
     assert.equal(offline.error?.code, 'offline');
-    assert.equal(offline.cacheScope.kind, 'do-not-persist');
+    assert.equal(offline.cacheScope.kind, 'trusted-read-only');
+    if (offline.cacheScope.kind === 'trusted-read-only') {
+      assert.equal(offline.cacheScope.userScope, USER_SCOPE);
+    }
   }
   await offlineStack.controller.dispose();
 
@@ -519,7 +549,154 @@ test('connection transitions invalidate old ready handles for disconnect, revoke
   );
   assert.equal(gatewaySourceInvalidationForTransition(previous, replaced)?.reason, 'replaced');
 
-  const demo = deriveGatewaySource(projection(), OPERATIONS);
+  const demo = deriveGatewaySource(projection({ demoSelected: true }), OPERATIONS);
   assert.equal(gatewaySourceInvalidationForTransition(previous, demo)?.reason, 'switched');
+  await stack.controller.dispose();
+});
+
+test('trusted cache partitions use authenticated userScope and isolate reassigned users and devices', async () => {
+  const stack = await readyStack();
+  const state = await stack.controller.connect();
+  const userA = deriveGatewaySource(
+    readyProjection(stack.record, state),
+    OPERATIONS,
+  );
+  const userB = deriveGatewaySource(
+    readyProjection(stack.record, { ...state, userScope: OTHER_USER_SCOPE }),
+    OPERATIONS,
+  );
+  assert.equal(userA.mode, 'real-ready');
+  assert.equal(userB.mode, 'real-ready');
+  if (userA.mode !== 'real-ready' || userB.mode !== 'real-ready') return;
+  assert.equal(userA.cacheScope.kind, 'trusted-read-only');
+  assert.equal(userB.cacheScope.kind, 'trusted-read-only');
+  if (
+    userA.cacheScope.kind === 'trusted-read-only' &&
+    userB.cacheScope.kind === 'trusted-read-only'
+  ) {
+    assert.equal(userA.cacheScope.userScope, USER_SCOPE);
+    assert.notEqual(userA.cacheScope.userScope, userB.cacheScope.userScope);
+    assert.equal(offlinePartitionForGatewaySource(userA).userId, USER_SCOPE);
+    assert.equal(offlinePartitionForGatewaySource(userB).userId, OTHER_USER_SCOPE);
+  }
+
+  const withoutScope = deriveGatewaySource(
+    readyProjection(stack.record, { ...state, userScope: undefined }),
+    OPERATIONS,
+  );
+  assert.equal(withoutScope.mode, 'real-ready');
+  if (withoutScope.mode === 'real-ready') {
+    assert.equal(withoutScope.cacheScope.kind, 'do-not-persist');
+    assert.deepEqual(offlinePartitionForGatewaySource(withoutScope), {
+      gatewayId: 'do-not-persist',
+      userId: 'do-not-persist',
+    });
+  }
+  const invalidScope = deriveGatewaySource(
+    readyProjection(stack.record, { ...state, userScope: 'raw-user-id' }),
+    OPERATIONS,
+  );
+  assert.equal(invalidScope.mode, 'real-ready');
+  if (invalidScope.mode === 'real-ready') {
+    assert.equal(invalidScope.cacheScope.kind, 'do-not-persist');
+  }
+
+  const retained = userA.cacheScope;
+  const retainedOffline = deriveGatewaySource(
+    {
+      ...readyProjection(stack.record, state),
+      connection: {
+        ...state,
+        phase: 'offline',
+        stage: 'idle',
+        authenticated: false,
+        connectionId: undefined,
+        connectionEpoch: undefined,
+      },
+      retainedCacheScope: retained.kind === 'trusted-read-only' ? retained : null,
+    },
+    OPERATIONS,
+  );
+  assert.equal(retainedOffline.cacheScope.kind, 'trusted-read-only');
+  if (retainedOffline.cacheScope.kind === 'trusted-read-only') {
+    assert.equal(retainedOffline.cacheScope.userScope, USER_SCOPE);
+  }
+
+  const reassigned = deriveGatewaySource(
+    {
+      ...readyProjection(stack.record, state),
+      connection: {
+        ...state,
+        phase: 'offline',
+        stage: 'idle',
+        authenticated: false,
+        userScope: OTHER_USER_SCOPE,
+        connectionId: undefined,
+        connectionEpoch: undefined,
+      },
+      retainedCacheScope: retained.kind === 'trusted-read-only' ? retained : null,
+    },
+    OPERATIONS,
+  );
+  assert.equal(reassigned.cacheScope.kind, 'do-not-persist');
+  await stack.controller.dispose();
+});
+
+test('operation methods require an operationId and ambiguous loss becomes outcome_unknown', async () => {
+  const stack = await readyStack();
+  const state = await stack.controller.connect();
+  const source = deriveGatewaySource(
+    readyProjection(stack.record, state),
+    {
+      request: (method, params, options) => stack.controller.request(method, params, options),
+      openStream: (input) => stack.controller.openStream(input),
+    },
+  );
+  assert.equal(source.mode, 'real-ready');
+  if (source.mode !== 'real-ready') return;
+  const before = stack.protocol.requests.length;
+  await assert.rejects(
+    source.request('sessions.send', { text: 'hello' }),
+    (error: unknown) =>
+      error instanceof GatewaySourceError &&
+      error.code === 'invalid-params' &&
+      error.safeToRetrySameOperation === true,
+  );
+  assert.equal(stack.protocol.requests.length, before);
+
+  const operationId = '11111111-1111-4111-8111-111111111111';
+  stack.protocol.requestHandler = () => {
+    throw new ProtocolAdapterError('protocol_connection_lost');
+  };
+  await assert.rejects(
+    source.request('sessions.send', { text: 'hello' }, { operationId }),
+    (error: unknown) =>
+      error instanceof GatewaySourceError &&
+      error.code === 'operation-outcome-unknown' &&
+      error.safeToRetrySameOperation === false &&
+      error.operationId === operationId,
+  );
+  stack.protocol.requestHandler = () => {
+    throw new ProtocolAdapterError('protocol_failed', {
+      protocolCode: 'invalid_params',
+      safeToRetrySameOperation: true,
+    });
+  };
+  await assert.rejects(
+    source.request('sessions.send', { text: 'hello' }, { operationId }),
+    (error: unknown) =>
+      error instanceof GatewaySourceError && error.code === 'invalid-params',
+  );
+  await stack.controller.dispose();
+});
+
+test('explicit demo selection cannot override a real-ready connection', async () => {
+  const stack = await readyStack();
+  const state = await stack.controller.connect();
+  const source = deriveGatewaySource(
+    { ...readyProjection(stack.record, state), demoSelected: true },
+    OPERATIONS,
+  );
+  assert.equal(source.mode, 'real-ready');
   await stack.controller.dispose();
 });

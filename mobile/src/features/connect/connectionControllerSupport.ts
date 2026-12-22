@@ -4,13 +4,21 @@ import {
 import {
   E2eeAdapterError,
   ProtocolAdapterError,
+  isOpaqueUserScope,
+  type MobileProtocolSubscription,
 } from '../../transport/e2eeContracts';
+import type {
+  GatewayStreamCursor,
+  GatewayStreamSubscription,
+} from './gatewaySource';
+import { GatewaySourceError } from './gatewaySourceErrors';
 import { RelayTransportError } from '../../transport/relay/relayTransport';
 import type {
   ConnectionFailure,
   ConnectionFailureCode,
   ConnectionState,
   GatewayProtocolReady,
+  ProtocolCapabilityView,
   ProtocolMethodView,
 } from './types';
 
@@ -97,8 +105,7 @@ function classifyConnectionFailure(error: unknown, at: number): ConnectionFailur
     if (error.code === 'protocol_incompatible') return make('protocol_incompatible', false);
     if (error.code === 'authorization_revoked') return make('authorization_revoked', false);
     if (error.code === 'protocol_auth_rejected') return make('protocol_auth_rejected', false);
-    if (error.code === 'protocol_connection_lost') return make('transport_offline', true);
-    return make('protocol_auth_rejected', false);
+    return make('transport_offline', true);
   }
   if (error instanceof AttemptTimeout) {
     return error.domain === 'e2ee'
@@ -189,17 +196,76 @@ function validateProtocolReady(value: GatewayProtocolReady): GatewayProtocolRead
     connectionId: value.connectionId,
     connectionEpoch: value.connectionEpoch,
     capabilitySetDigest: value.capabilitySetDigest,
+    ...(isOpaqueUserScope(value.userScope) ? { userScope: value.userScope } : {}),
     gatewayVersion: value.gatewayVersion,
     features: Object.freeze([...value.features]),
     capabilities: Object.freeze(capabilities),
   });
 }
 
+function findSupportedMethod(
+  capabilities: readonly ProtocolCapabilityView[],
+  method: string,
+): ProtocolMethodView | undefined {
+  for (const capability of capabilities) {
+    if (capability.support !== 'supported') continue;
+    const descriptor = capability.methods.find((candidate) => candidate.name === method);
+    if (descriptor) return descriptor;
+  }
+  return undefined;
+}
+
+function fatalProtocolError(error: ProtocolAdapterError): ProtocolAdapterError {
+  return error.code === 'authorization_revoked' || error.code === 'protocol_auth_rejected'
+    ? error
+    : new ProtocolAdapterError('protocol_failed', {
+        protocolCode: error.protocolCode ?? 'fatal_protocol_failure',
+        safeToRetrySameOperation: false,
+      });
+}
+
+function assertOperationId(value: string | undefined): string {
+  if (
+    typeof value !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  ) {
+    throw new GatewaySourceError({
+      code: 'invalid-params',
+      safeToRetrySameOperation: true,
+      protocolCode: 'operation_id_required',
+    });
+  }
+  return value;
+}
+
+function adaptGatewayStreamSubscription(
+  subscription: MobileProtocolSubscription,
+): GatewayStreamSubscription {
+  return Object.freeze({
+    subscriptionId: subscription.subscriptionId,
+    topic: subscription.topic,
+    mode: subscription.mode,
+    initialCursor: subscription.initialCursor,
+    get closed() {
+      return subscription.closed;
+    },
+    ack: (cursor: GatewayStreamCursor) => subscription.ack(cursor),
+    close: () => subscription.close(),
+  });
+}
+
 export {
   AttemptCancelled,
   AttemptTimeout,
+  adaptGatewayStreamSubscription,
+  assertOperationId,
   classifyConnectionFailure,
   defaultRandomBytes,
+  fatalProtocolError,
+  findSupportedMethod,
+  isRecord,
   uuidFromRandomBytes,
   validateProtocolReady,
 };

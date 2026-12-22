@@ -69,10 +69,12 @@ test('controller connects Relay -> Noise -> mobile protocol and exposes grants/c
   assert.equal(state.connectionId, '55555555-5555-4555-8555-555555555555');
   assert.equal(state.connectionEpoch, 'connection-epoch-1');
   assert.equal(state.capabilitySetDigest, 'd'.repeat(64));
+  assert.equal(state.userScope, `usr:v1:${'e'.repeat(64)}`);
   assert.equal(state.capabilities[0]?.id, 'core.sessions');
   assert.deepEqual(state.capabilities[0]?.methods, [
     { name: 'sessions.list', revision: 1, safety: 'read' },
     { name: 'sessions.follow', revision: 1, safety: 'stream' },
+    { name: 'sessions.send', revision: 1, safety: 'operation' },
   ]);
   assert.ok(state.grants.every((grant) => grant.constraints?.readOnly === true));
   assert.equal(stack.relay.dialCalls, 1);
@@ -149,6 +151,9 @@ test('controller selects an SSH route through the #409 fixed-port dialer hook', 
   assert.equal(inputs[0]?.route.mobileProtocolPort, 19_443);
   assert.deepEqual(e2ee.bindings[0]?.route, {
     kind: 'ssh',
+    host: sshDescriptor.host,
+    port: sshDescriptor.port,
+    username: sshDescriptor.username,
     hostKeyFingerprint: sshDescriptor.hostKeyFingerprint,
     mobileProtocolPort: 19_443,
   });
@@ -649,4 +654,31 @@ test('controller exposes ready request/stream operations and revokes on authoriz
   assert.equal(stack.controller.getState().deviceStatus, 'revoked');
   await stack.controller.dispose();
   assert.equal(cursor.seq, 1);
+});
+
+test('fatal protocol closes leave ready and recover only through a new authenticated handle', async () => {
+  for (const failure of [
+    new ProtocolAdapterError('protocol_failed', { protocolCode: 'stream_callback_failed' }),
+    new ProtocolAdapterError('protocol_incompatible', { protocolCode: 'stream_cursor_mismatch' }),
+    new ProtocolAdapterError('protocol_connection_lost'),
+  ]) {
+    const stack = await readyStack();
+    await stack.controller.connect();
+    const firstCreates = stack.protocol.creates;
+    stack.protocol.fail(failure);
+    await settle();
+    const failed = stack.controller.getState();
+    assert.notEqual(failed.phase, 'ready');
+    assert.equal(failed.authenticated, false);
+    assert.equal(failed.connectionId, undefined);
+    assert.equal(failed.failure?.code, 'transport_offline');
+    assert.equal(failed.failure?.retryable, true);
+    assert.equal(stack.scheduler.runNext(), true);
+    await settle();
+    const recovered = stack.controller.getState();
+    assert.equal(recovered.phase, 'ready');
+    assert.equal(recovered.authenticated, true);
+    assert.equal(stack.protocol.creates, firstCreates + 1);
+    await stack.controller.dispose();
+  }
 });

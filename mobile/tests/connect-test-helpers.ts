@@ -412,6 +412,7 @@ export const READY_PROTOCOL: Awaited<
   connectionId: '55555555-5555-4555-8555-555555555555',
   connectionEpoch: 'connection-epoch-1',
   capabilitySetDigest: 'd'.repeat(64),
+  userScope: `usr:v1:${'e'.repeat(64)}`,
   limits: Object.freeze({
     maxControlBytes: 65_536,
     maxSnapshotPageBytes: 262_144,
@@ -432,6 +433,7 @@ export const READY_PROTOCOL: Awaited<
       methods: Object.freeze([
         Object.freeze({ name: 'sessions.list', revision: 1, safety: 'read' as const }),
         Object.freeze({ name: 'sessions.follow', revision: 1, safety: 'stream' as const }),
+        Object.freeze({ name: 'sessions.send', revision: 1, safety: 'operation' as const }),
       ]),
     }),
   ]),
@@ -511,6 +513,7 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
     readonly platform?: 'ios' | 'android';
   }> = [];
   readonly requests: FakeProtocolRequest[] = [];
+  readonly failureHandlers: Array<(error: ProtocolAdapterError) => void> = [];
   requestHandler: ((request: FakeProtocolRequest) => unknown) | null = null;
   streamHandler:
     | ((input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>)
@@ -522,6 +525,7 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
     readonly transport: PlaintextFrameTransport;
     readonly approvedGrants: readonly string[];
     readonly platform?: 'ios' | 'android';
+    readonly onFailure?: (error: ProtocolAdapterError) => void;
   }): MobileProtocolClient {
     this.creates += 1;
     this.createsWith.push({
@@ -530,6 +534,7 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
       approvedGrants: input.approvedGrants,
       platform: input.platform,
     });
+    if (input.onFailure) this.failureHandlers.push(input.onFailure);
     return new FakeProtocolClient(
       input.transport,
       this.error,
@@ -547,6 +552,10 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
         return this.streamHandler(streamInput);
       },
     );
+  }
+
+  fail(error: ProtocolAdapterError): void {
+    for (const handler of [...this.failureHandlers]) handler(error);
   }
 }
 

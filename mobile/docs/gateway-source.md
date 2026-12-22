@@ -10,7 +10,8 @@ controllers, Relay dialers, E2EE adapters, or the low-level protocol client.
 `GatewaySource` is a discriminated union:
 
 - `demo`: explicitly labelled simulation. It has no `request` or `openStream`
-  method and uses `do-not-persist`.
+  method and uses `do-not-persist`. It is available only after an explicit user
+  selection; an unpaired idle app is `real-not-ready(no-gateway)`, not demo.
 - `real-not-ready(reason, error)`: a paired Gateway, pending pairing, metadata
   failure, validation failure, offline route, authorization rejection,
   incompatibility, or revocation. It never becomes `demo`, and exposes no data
@@ -22,27 +23,48 @@ The ready connection carries the trusted `gatewayId`, `deviceId`,
 `connectionId`, `connectionEpoch`, `capabilitySetDigest`, protocol and Gateway
 versions, route kind, and authentication time. Capability entries preserve
 their revision and each method's name, revision, and `read | stream |
-operation` safety. A ready source uses `trusted-read-only` cache scope bound to
-the Gateway, device, and connection epoch. Demo and all not-ready states use
-explicit `do-not-persist`; the old `gw:v1:preview` / `preview-user` scope is
-removed from the root provider.
+operation` safety. The Gateway derives an opaque authenticated `userScope`
+from its Gateway/user binding and sends it in a backward-compatible
+`sovrel.cache` Welcome extension (`v: 1`). A ready source uses
+`trusted-read-only` cache scope `{ gatewayId, userScope, deviceId,
+connectionEpoch }`; `OfflineScope.userId` is always this authenticated
+`userScope`, never the device ID. Missing or invalid scope data degrades to
+`do-not-persist`. The previous trusted partition remains readable across a
+ready-to-offline/reconnecting transition, and is cleared on revocation,
+Gateway/device switch, or userScope change. The old `gw:v1:preview` /
+`preview-user` scope is removed from the root provider.
 
 ## Requests, Streams, and Errors
 
 `real-ready.request` accepts a method, params, and optional UUID operation ID.
+For methods declared with `operation` safety, the UUID is mandatory and is
+checked before dispatch. A deterministic pre-dispatch rejection remains
+`invalid-params`/`unsupported-capability`/permission/conflict; once a write may
+have been dispatched, a lost connection becomes
+`operation-outcome-unknown` with `safeToRetrySameOperation: false` and is never
+retried as a retry-safe transport error.
 `real-ready.openStream` accepts a negotiated stream method plus handlers and
 returns a subscription with `ack(cursor)` and `close()`. Stream cursors carry
 `streamId`, `epoch`, and `seq`. Snapshot and delta events are delivered in
-order; `ack` is only accepted for a cursor already delivered on that
-subscription. `resync-required` and `closed` terminate the local subscription;
-callers perform a new snapshot flow with a fresh `openStream`.
+strict sequence order through one serialized queue, with asynchronous
+`onEvent` handlers awaited before the next event. Duplicate cursors are
+deduplicated; gaps, out-of-order cursors, and cursor mismatches fail closed.
+`ack` accepts only the exact cursor whose handler has completed successfully.
+Rejected callback or malformed frames cannot be ACKed. `resync-required` and
+`closed` terminate the local subscription and remove it from provider
+invalidation tracking; callers perform a new snapshot flow with a fresh
+`openStream`.
 
 Transport, authentication, capability, permission, incompatibility, offline,
 and revocation failures normalize to `GatewaySourceError`. Relay close `4012`
 and protocol error `authorization_revoked` both map to terminal `revoked`;
-they do not become generic offline states or retryable failures.
-`subscribeInvalidation` and each stream's `onInvalidated` callback fire when a
-ready connection drops, is replaced, or switches to another Gateway/device.
+they do not become generic offline states or retryable failures. Any fatal
+post-ready protocol/stream failure immediately leaves `real-ready` for a
+general connection/transport failure, invalidates active streams/source
+listeners, and requires a fresh authenticated protocol handle before returning
+to ready. `subscribeInvalidation` and each stream's `onInvalidated` callback
+fire when a ready connection drops, is replaced, or switches to another
+Gateway/device.
 
 ## SSH Route Hook
 
@@ -70,5 +92,9 @@ The Gateway runtime accepts an injected `MobileSessionReadModel` and registers
 registration and absence when no model is supplied. Its Noise authorization
 boundary delegates SSH bindings to the #409 SSH authorization module when
 present and supports attaching the SSH ingress for explicit device revocation.
-Tests use simulated Gateway/transport doubles only; physical-device and
-live-provider behavior remain V4/V5 acceptance work.
+`server/test/mobile-user-scope.test.ts` verifies the Welcome extension is
+stable for same-user re-pairing and isolated across users/Gateways without
+exposing the raw user identifier. Live session-read-model/server startup and
+device consumers remain external to this slice. Tests use simulated
+Gateway/transport doubles only; physical-device and live-provider behavior
+remain V4/V5 acceptance work.

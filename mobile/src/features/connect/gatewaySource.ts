@@ -1,26 +1,38 @@
 import {
   hexDigestToBytes,
-  NativeSecurityError,
   type GatewayIdentity,
 } from '../../security/contracts';
 import {
-  ProtocolAdapterError,
+  isOpaqueUserScope,
   type MobileProtocolStreamCursor,
   type MobileProtocolStreamEvent,
 } from '../../transport/e2eeContracts';
-import { RelayTransportError } from '../../transport/relay/relayTransport';
 import type { PairingFlowErrorCode } from './pairingCoordinator';
+import {
+  GatewaySourceError,
+  normalizeConnectionFailure,
+  normalizeGatewaySourceError,
+  type GatewaySourceErrorCode,
+} from './gatewaySourceErrors';
 import { isReadyState } from './types';
 import type {
   ApprovedGatewayRecord,
-  ConnectionFailure,
-  ConnectionFailureCode,
   ConnectionPhase,
   ConnectionState,
   PairingSessionView,
   PairingUiStatus,
   ProtocolCapabilityView,
 } from './types';
+
+export {
+  GatewaySourceError,
+  normalizeConnectionFailure,
+  normalizeGatewaySourceError,
+} from './gatewaySourceErrors';
+export type {
+  GatewaySourceErrorCode,
+  GatewaySourceErrorDetails,
+} from './gatewaySourceErrors';
 
 export type GatewaySourceGateway = Readonly<{
   id: string;
@@ -43,67 +55,23 @@ export interface GatewaySourceCapability {
   readonly methods: readonly GatewaySourceMethod[];
 }
 
+export type GatewaySourceDoNotPersistScope = Readonly<{
+  kind: 'do-not-persist';
+  readOnly: true;
+}>;
+
+export interface GatewaySourceTrustedCacheScope {
+  readonly kind: 'trusted-read-only';
+  readonly gatewayId: string;
+  readonly deviceId: string;
+  readonly connectionEpoch: string;
+  readonly userScope: string;
+  readonly readOnly: true;
+}
+
 export type GatewaySourceCacheScope =
-  | Readonly<{ kind: 'do-not-persist'; readOnly: true }>
-  | Readonly<{
-      kind: 'trusted-read-only';
-      gatewayId: string;
-      deviceId: string;
-      connectionEpoch: string;
-      readOnly: true;
-    }>;
-
-export type GatewaySourceErrorCode =
-  | 'transport-unavailable'
-  | 'offline'
-  | 'auth-rejected'
-  | 'revoked'
-  | 'incompatible'
-  | 'unsupported-capability'
-  | 'unsupported-method'
-  | 'permission-denied'
-  | 'not-ready'
-  | 'invalid-params'
-  | 'not-found'
-  | 'conflict'
-  | 'rate-limited'
-  | 'busy'
-  | 'deadline-exceeded'
-  | 'slow-consumer'
-  | 'resync-required'
-  | 'cursor-expired'
-  | 'operation-outcome-unknown'
-  | 'internal'
-  | 'unknown';
-
-export interface GatewaySourceErrorDetails {
-  readonly code: GatewaySourceErrorCode;
-  readonly safeToRetrySameOperation?: boolean;
-  readonly retryAfterMs?: number;
-  readonly operationId?: string;
-  readonly protocolCode?: string;
-  readonly messageKey?: string;
-}
-
-export class GatewaySourceError extends Error {
-  readonly code: GatewaySourceErrorCode;
-  readonly safeToRetrySameOperation: boolean;
-  readonly retryAfterMs?: number;
-  readonly operationId?: string;
-  readonly protocolCode?: string;
-  readonly messageKey?: string;
-
-  constructor(details: GatewaySourceErrorDetails) {
-    super(details.code);
-    this.name = 'GatewaySourceError';
-    this.code = details.code;
-    this.safeToRetrySameOperation = details.safeToRetrySameOperation ?? false;
-    this.retryAfterMs = details.retryAfterMs;
-    this.operationId = details.operationId;
-    this.protocolCode = details.protocolCode;
-    this.messageKey = details.messageKey;
-  }
-}
+  | GatewaySourceDoNotPersistScope
+  | GatewaySourceTrustedCacheScope;
 
 export interface GatewaySourceConnection {
   readonly gatewayId: string;
@@ -111,6 +79,7 @@ export interface GatewaySourceConnection {
   readonly connectionId: string;
   readonly connectionEpoch: string;
   readonly capabilitySetDigest: string;
+  readonly userScope?: string;
   readonly protocolVersion: 1;
   readonly gatewayVersion: string;
   readonly routeKind: 'relay' | 'ssh';
@@ -193,14 +162,14 @@ export interface GatewaySourceDemo extends GatewaySourceCommon {
   readonly mode: 'demo';
   readonly gateway: null;
   readonly deviceId: null;
-  readonly cacheScope: Readonly<{ kind: 'do-not-persist'; readOnly: true }>;
+  readonly cacheScope: GatewaySourceDoNotPersistScope;
 }
 
 export interface GatewaySourceRealNotReady extends GatewaySourceCommon {
   readonly mode: 'real-not-ready';
   readonly reason: GatewaySourceNotReadyReason;
   readonly error: GatewaySourceError | null;
-  readonly cacheScope: Readonly<{ kind: 'do-not-persist'; readOnly: true }>;
+  readonly cacheScope: GatewaySourceCacheScope;
 }
 
 export interface GatewaySourceRealReady extends GatewaySourceCommon {
@@ -209,13 +178,7 @@ export interface GatewaySourceRealReady extends GatewaySourceCommon {
   readonly deviceId: string;
   readonly connection: GatewaySourceConnection;
   readonly capabilities: readonly GatewaySourceCapability[];
-  readonly cacheScope: Readonly<{
-    kind: 'trusted-read-only';
-    gatewayId: string;
-    deviceId: string;
-    connectionEpoch: string;
-    readOnly: true;
-  }>;
+  readonly cacheScope: GatewaySourceCacheScope;
   request(
     method: string,
     params: Readonly<Record<string, unknown>>,
@@ -238,6 +201,8 @@ export interface GatewaySourceProjectionInput {
   readonly pairingError: PairingFlowErrorCode | null;
   readonly pairingView: PairingSessionView | null;
   readonly pairingFailureView: PairingSessionView | null;
+  readonly demoSelected: boolean;
+  readonly retainedCacheScope?: GatewaySourceTrustedCacheScope | null;
 }
 
 export interface GatewaySourceRequestOperations {
@@ -289,147 +254,6 @@ function shortOpaqueTail(value: string): string {
   return compact.length > 0 ? compact.slice(-8) : 'unknown';
 }
 
-const PROTOCOL_ERROR_MAP: Readonly<Record<string, GatewaySourceErrorCode>> = {
-  authorization_revoked: 'revoked',
-  forbidden: 'permission-denied',
-  unauthenticated: 'auth-rejected',
-  unauthorized: 'auth-rejected',
-  unsupported_capability: 'unsupported-capability',
-  invalid_params: 'invalid-params',
-  not_found: 'not-found',
-  conflict: 'conflict',
-  rate_limited: 'rate-limited',
-  busy: 'busy',
-  deadline_exceeded: 'deadline-exceeded',
-  slow_consumer: 'slow-consumer',
-  resync_required: 'resync-required',
-  cursor_expired: 'cursor-expired',
-  operation_outcome_unknown: 'operation-outcome-unknown',
-  transport_unavailable: 'transport-unavailable',
-  internal_error: 'internal',
-};
-
-export function normalizeGatewaySourceError(error: unknown): GatewaySourceError {
-  if (error instanceof GatewaySourceError) return error;
-  if (error instanceof ProtocolAdapterError) {
-    const protocolCode = error.protocolCode;
-    const mapped = protocolCode ? PROTOCOL_ERROR_MAP[protocolCode] : undefined;
-    const code: GatewaySourceErrorCode =
-      mapped ??
-      (error.code === 'protocol_incompatible'
-        ? 'incompatible'
-        : error.code === 'authorization_revoked'
-          ? 'revoked'
-          : error.code === 'protocol_auth_rejected'
-            ? 'auth-rejected'
-            : error.code === 'protocol_connection_lost'
-              ? 'transport-unavailable'
-              : 'unknown');
-    return new GatewaySourceError({
-      code,
-      safeToRetrySameOperation:
-        error.safeToRetrySameOperation ?? code === 'transport-unavailable',
-      retryAfterMs: error.retryAfterMs,
-      operationId: error.operationId,
-      protocolCode,
-      messageKey: error.messageKey,
-    });
-  }
-  if (error instanceof RelayTransportError) {
-    const code: GatewaySourceErrorCode =
-      error.code === 'access_revoked'
-        ? 'revoked'
-        : error.code === 'join_rejected'
-        ? 'auth-rejected'
-        : error.code === 'counterpart_offline' || error.code === 'join_timeout'
-          ? 'offline'
-          : error.code === 'role_occupied'
-            ? 'conflict'
-            : error.code === 'slow_consumer'
-              ? 'slow-consumer'
-              : error.code === 'capacity_exceeded'
-                ? 'rate-limited'
-                : error.code === 'protocol_error'
-                  ? 'internal'
-                  : 'transport-unavailable';
-    return new GatewaySourceError({
-      code,
-      safeToRetrySameOperation:
-        ['offline', 'transport-unavailable', 'slow-consumer', 'rate-limited'].includes(code),
-    });
-  }
-  if (error instanceof NativeSecurityError) {
-    return new GatewaySourceError({
-      code:
-        error.code === 'gateway_verification_failed'
-          ? 'auth-rejected'
-          : 'transport-unavailable',
-      safeToRetrySameOperation: false,
-    });
-  }
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    typeof (error as { code?: unknown }).code === 'string' &&
-    (error as { code: string }).code.startsWith('ssh_')
-  ) {
-    const sshCode = (error as { code: string }).code;
-    return new GatewaySourceError({
-      code:
-        sshCode === 'ssh_authorization_revoked' || sshCode === 'ssh_session_revoked'
-          ? 'revoked'
-          : sshCode === 'ssh_authorization_rejected'
-            ? 'auth-rejected'
-            : sshCode === 'ssh_native_connect_failed' ||
-                sshCode === 'ssh_tunnel_close_failed'
-              ? 'transport-unavailable'
-              : 'incompatible',
-      safeToRetrySameOperation: sshCode === 'ssh_native_connect_failed',
-      protocolCode: sshCode,
-    });
-  }
-  return new GatewaySourceError({ code: 'unknown', safeToRetrySameOperation: false });
-}
-
-export function normalizeConnectionFailure(
-  failure: ConnectionFailure,
-): GatewaySourceError {
-  const code: GatewaySourceErrorCode =
-    failure.code === 'device_revoked' || failure.code === 'authorization_revoked'
-      ? 'revoked'
-      : failure.code === 'protocol_auth_rejected' ||
-          failure.code === 'gateway_fingerprint_mismatch' ||
-          failure.code === 'e2ee_identity_mismatch' ||
-          failure.code === 'identity_unavailable' ||
-          failure.code === 'relay_join_rejected'
-        ? 'auth-rejected'
-        : failure.code === 'protocol_incompatible' ||
-            failure.code === 'invalid_dependency'
-          ? 'incompatible'
-          : failure.code === 'transport_offline' ||
-              failure.code === 'route_unavailable' ||
-              failure.code === 'relay_counterpart_offline' ||
-              failure.code === 'relay_route_not_found' ||
-              failure.code === 'relay_heartbeat_timeout'
-            ? 'offline'
-            : failure.code === 'relay_slow_consumer'
-              ? 'slow-consumer'
-              : failure.code === 'relay_capacity_exceeded'
-                ? 'rate-limited'
-                : failure.code === 'relay_role_occupied'
-                  ? 'conflict'
-                  : failure.code === 'relay_control_unavailable'
-                    ? 'transport-unavailable'
-                    : failure.code === 'relay_protocol_error'
-                      ? 'internal'
-                      : 'unknown';
-  return new GatewaySourceError({
-    code,
-    safeToRetrySameOperation: failure.retryable,
-    protocolCode: failure.code,
-  });
-}
-
 export function deriveGatewaySource(
   input: GatewaySourceProjectionInput,
   operations: GatewaySourceRequestOperations & {
@@ -444,30 +268,39 @@ export function deriveGatewaySource(
   const ready = isRealReady(input, selectedRecord);
 
   if (ready && selectedRecord && gateway && deviceId) {
+    const userScope = isOpaqueUserScope(input.connection.userScope)
+      ? input.connection.userScope
+      : undefined;
     const connection: GatewaySourceConnection = Object.freeze({
       gatewayId: gateway.id,
       deviceId,
       connectionId: input.connection.connectionId!,
       connectionEpoch: input.connection.connectionEpoch!,
       capabilitySetDigest: input.connection.capabilitySetDigest!,
+      ...(userScope === undefined ? {} : { userScope }),
       protocolVersion: 1,
       gatewayVersion: input.connection.gatewayVersion ?? '',
       routeKind: input.connection.route!.kind,
       authenticatedAt: input.connection.lastConnectedAt ?? 0,
     });
+    const cacheScope: GatewaySourceCacheScope =
+      userScope === undefined
+        ? Object.freeze({ kind: 'do-not-persist', readOnly: true })
+        : Object.freeze({
+            kind: 'trusted-read-only',
+            gatewayId: gateway.id,
+            deviceId,
+            connectionEpoch: connection.connectionEpoch,
+            userScope,
+            readOnly: true,
+          });
     return Object.freeze({
       mode: 'real-ready',
       gateway,
       deviceId,
       connection,
       capabilities,
-      cacheScope: Object.freeze({
-        kind: 'trusted-read-only',
-        gatewayId: gateway.id,
-        deviceId,
-        connectionEpoch: connection.connectionEpoch,
-        readOnly: true,
-      }),
+      cacheScope,
       instanceMarker: redactedInstanceMarker({
         gatewayId: gateway.id,
         deviceId,
@@ -479,10 +312,21 @@ export function deriveGatewaySource(
         params: Readonly<Record<string, unknown>>,
         options?: { readonly operationId?: string },
       ) => {
-        assertSupportedMethod(capabilities, method, ['read', 'operation']);
+        const descriptor = assertSupportedMethod(capabilities, method, ['read', 'operation']);
+        const operationId =
+          descriptor.safety === 'operation'
+            ? assertOperationId(options?.operationId)
+            : options?.operationId;
         try {
-          return await operations.request(method, params, options);
+          return await operations.request(
+            method,
+            params,
+            operationId === undefined ? undefined : { ...options, operationId },
+          );
         } catch (error) {
+          if (descriptor.safety === 'operation') {
+            throw normalizeOperationRequestError(error, operationId!);
+          }
           throw normalizeGatewaySourceError(error);
         }
       },
@@ -511,6 +355,7 @@ export function deriveGatewaySource(
 
   const reason = selectNotReadyReason(input, ready);
   const error = selectNotReadyError(input, reason);
+  const retainedCacheScope = retainedCacheScopeFor(input, reason, gateway, deviceId);
   return Object.freeze({
     mode: 'real-not-ready',
     reason,
@@ -518,7 +363,8 @@ export function deriveGatewaySource(
     gateway,
     deviceId,
     capabilities,
-    cacheScope: Object.freeze({ kind: 'do-not-persist', readOnly: true }),
+    cacheScope:
+      retainedCacheScope ?? Object.freeze({ kind: 'do-not-persist', readOnly: true }),
     instanceMarker: redactedInstanceMarker({
       gatewayId: gateway?.id,
       deviceId,
@@ -605,6 +451,7 @@ function hexDigestMatches(value: string): boolean {
 
 function isExplicitDemo(input: GatewaySourceProjectionInput): boolean {
   return (
+    input.demoSelected === true &&
     input.recordsLoaded &&
     input.metadataStorageState === 'ready' &&
     input.selectedRecord === null &&
@@ -709,7 +556,7 @@ function assertSupportedMethod(
   capabilities: readonly GatewaySourceCapability[],
   method: string,
   allowedSafety: readonly GatewaySourceMethodSafety[],
-): void {
+): GatewaySourceMethod {
   const descriptor = capabilities
     .filter((capability) => capability.support === 'supported')
     .flatMap((capability) => capability.methods)
@@ -728,6 +575,87 @@ function assertSupportedMethod(
       protocolCode: `method_safety_${descriptor.safety}`,
     });
   }
+  return descriptor;
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function assertOperationId(value: string | undefined): string {
+  if (typeof value !== 'string' || !UUID_PATTERN.test(value)) {
+    throw new GatewaySourceError({
+      code: 'invalid-params',
+      safeToRetrySameOperation: true,
+      protocolCode: 'operation_id_required',
+    });
+  }
+  return value;
+}
+
+const DETERMINISTIC_OPERATION_ERRORS: ReadonlySet<GatewaySourceErrorCode> = new Set([
+  'auth-rejected',
+  'incompatible',
+  'invalid-params',
+  'not-found',
+  'not-ready',
+  'permission-denied',
+  'revoked',
+  'unsupported-capability',
+  'unsupported-method',
+  'conflict',
+  'rate-limited',
+  'busy',
+]);
+
+function normalizeOperationRequestError(
+  error: unknown,
+  operationId: string,
+): GatewaySourceError {
+  const normalized = normalizeGatewaySourceError(error);
+  if (DETERMINISTIC_OPERATION_ERRORS.has(normalized.code)) {
+    return new GatewaySourceError({
+      code: normalized.code,
+      safeToRetrySameOperation: normalized.safeToRetrySameOperation,
+      retryAfterMs: normalized.retryAfterMs,
+      operationId: normalized.operationId ?? operationId,
+      protocolCode: normalized.protocolCode,
+      messageKey: normalized.messageKey,
+    });
+  }
+  return new GatewaySourceError({
+    code: 'operation-outcome-unknown',
+    safeToRetrySameOperation: false,
+    operationId,
+    protocolCode: normalized.protocolCode ?? normalized.code,
+    messageKey: normalized.messageKey,
+  });
+}
+
+function retainedCacheScopeFor(
+  input: GatewaySourceProjectionInput,
+  reason: GatewaySourceNotReadyReason,
+  gateway: GatewaySourceGateway | null,
+  deviceId: string | null,
+): GatewaySourceTrustedCacheScope | null {
+  const retained = input.retainedCacheScope;
+  if (
+    !retained ||
+    retained.kind !== 'trusted-read-only' ||
+    !gateway ||
+    !deviceId ||
+    retained.gatewayId !== gateway.id ||
+    retained.deviceId !== deviceId ||
+    !['connecting', 'authenticating', 'reconnecting', 'offline', 'suspended'].includes(reason)
+  ) {
+    return null;
+  }
+  if (
+    input.connection.userScope !== undefined &&
+    input.connection.userScope !== retained.userScope
+  ) {
+    return null;
+  }
+  return Object.freeze({ ...retained });
 }
 
 export function isGatewaySourceReady(
@@ -742,7 +670,7 @@ export function offlinePartitionForGatewaySource(
   if (source.cacheScope.kind === 'trusted-read-only') {
     return Object.freeze({
       gatewayId: source.cacheScope.gatewayId,
-      userId: source.cacheScope.deviceId,
+      userId: source.cacheScope.userScope,
     });
   }
   return Object.freeze({

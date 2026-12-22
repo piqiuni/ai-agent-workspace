@@ -1,4 +1,5 @@
 import {
+  isOpaqueUserScope,
   ProtocolAdapterError,
   type MobileProtocolCapability,
   type MobileProtocolLimits,
@@ -49,6 +50,7 @@ interface ProtocolHandshakeResult {
   readonly gatewayVersion: string;
   readonly features: readonly string[];
   readonly capabilities: readonly MobileProtocolCapability[];
+  readonly userScope?: string;
 }
 
 function incompatible(): never {
@@ -421,6 +423,15 @@ export function createMobileProtocolClientFactory(
             : new ProtocolAdapterError('protocol_failed'),
         );
         streamRegistry = null;
+        try {
+          input.onFailure?.(
+            error instanceof ProtocolAdapterError
+              ? error
+              : new ProtocolAdapterError('protocol_failed'),
+          );
+        } catch {
+          // A connection listener cannot keep a failed transport alive.
+        }
       };
       const stopFrame = input.transport.onFrame((payload) => {
         if (closed) return;
@@ -568,6 +579,7 @@ export function createMobileProtocolClientFactory(
               .flatMap((capability) => capability.methods)
               .map((method) => [method.name, method] as const),
           );
+          const userScope = parseWelcomeUserScope(accepted.extensions);
           ready = true;
           return Object.freeze({
             protocolVersion: PROTOCOL_VERSION,
@@ -580,6 +592,7 @@ export function createMobileProtocolClientFactory(
             gatewayVersion: accepted.gatewayVersion as string,
             features: Object.freeze([...(accepted.protocolFeatures as string[])]),
             capabilities: Object.freeze(capabilities.map((capability) => Object.freeze(capability))),
+            ...(userScope === undefined ? {} : { userScope }),
           });
         },
         async request(method, params, requestOptions) {
@@ -597,6 +610,12 @@ export function createMobileProtocolClientFactory(
           if (!descriptor || descriptor.safety === 'stream') {
             throw new ProtocolAdapterError('protocol_incompatible', {
               protocolCode: descriptor ? 'method_is_stream' : 'unsupported_capability',
+            });
+          }
+          if (descriptor.safety === 'operation' && requestOptions?.operationId === undefined) {
+            throw new ProtocolAdapterError('protocol_failed', {
+              protocolCode: 'invalid_params',
+              safeToRetrySameOperation: true,
             });
           }
           return sendRequest(method, { ...params }, requestOptions?.operationId);
@@ -674,3 +693,19 @@ export function createMobileProtocolClientFactory(
 
 export const createDefaultMobileProtocolClientFactory =
   createMobileProtocolClientFactory;
+
+function parseWelcomeUserScope(extensions: unknown): string | undefined {
+  if (extensions === undefined) return undefined;
+  if (!isRecord(extensions)) incompatible();
+  const cache = extensions['sovrel.cache'];
+  if (cache === undefined) return undefined;
+  if (
+    !isRecord(cache) ||
+    Object.keys(cache).length !== 2 ||
+    cache.v !== 1 ||
+    !isOpaqueUserScope(cache.userScope)
+  ) {
+    return undefined;
+  }
+  return cache.userScope;
+}

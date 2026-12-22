@@ -24,12 +24,15 @@ interface ActiveStream {
   readonly mode: 'snapshot_first' | 'replay_then_live';
   readonly initialCursor?: MobileProtocolStreamCursor;
   readonly input: MobileProtocolStreamOpenInput;
-  readonly buffered: MobileProtocolStreamEvent[];
+  readonly queue: MobileProtocolStreamEvent[];
   closed: boolean;
   deliverable: boolean;
+  pumping: boolean;
+  terminalQueued: boolean;
   expectedStreamId?: string;
   expectedEpoch?: string;
-  lastDeliveredSeq: number;
+  lastReceivedSeq: number;
+  acceptedCursor?: MobileProtocolStreamCursor;
 }
 
 export interface ProtocolStreamRegistryHooks {
@@ -69,18 +72,20 @@ export class ProtocolStreamRegistry {
       mode: parsed.mode,
       initialCursor: parsed.cursor,
       input,
-      buffered: [],
+      queue: [],
       closed: false,
       deliverable: false,
+      pumping: false,
+      terminalQueued: false,
       expectedStreamId: parsed.cursor?.streamId,
       expectedEpoch: parsed.cursor?.epoch,
-      lastDeliveredSeq: parsed.cursor?.seq ?? 0,
+      lastReceivedSeq: parsed.cursor?.seq ?? 0,
     };
     this.#streams.set(active.subscriptionId, active);
     const orphaned = this.#orphanBuffers.get(active.subscriptionId);
     if (orphaned) {
       this.#orphanBuffers.delete(active.subscriptionId);
-      active.buffered.push(...orphaned);
+      for (const event of orphaned) this.#acceptEvent(active, event);
     }
     return this.#subscriptionFor(active);
   }
@@ -89,7 +94,7 @@ export class ProtocolStreamRegistry {
     const active = this.#streams.get(subscriptionId);
     if (!active || active.closed || active.deliverable) return;
     active.deliverable = true;
-    for (const event of active.buffered.splice(0)) this.#deliver(active, event);
+    this.#schedulePump(active);
   }
 
   accept(message: Record<string, unknown>): boolean {
@@ -114,21 +119,12 @@ export class ProtocolStreamRegistry {
       this.#orphanBuffers.set(parsed.subscriptionId, buffered);
       return true;
     }
-    if (active.topic !== parsed.topic || active.closed) {
+    if (active.topic !== parsed.topic || active.closed || active.terminalQueued) {
       throw new ProtocolAdapterError('protocol_incompatible', {
         protocolCode: 'unexpected_stream_message',
       });
     }
-    if (!active.deliverable) {
-      active.buffered.push(parsed.event);
-      if (active.buffered.length > MAX_BUFFERED_STREAM_EVENTS) {
-        throw new ProtocolAdapterError('protocol_incompatible', {
-          protocolCode: 'stream_buffer_overflow',
-        });
-      }
-      return true;
-    }
-    this.#deliver(active, parsed.event);
+    this.#acceptEvent(active, parsed.event);
     return true;
   }
 
@@ -136,6 +132,7 @@ export class ProtocolStreamRegistry {
     for (const active of this.#streams.values()) {
       if (active.closed) continue;
       active.closed = true;
+      active.queue.splice(0);
       try {
         active.input.onInvalidated?.(error);
       } catch {
@@ -165,15 +162,11 @@ export class ProtocolStreamRegistry {
           });
         }
         if (
-          checked.streamId !== active.expectedStreamId ||
-          checked.epoch !== active.expectedEpoch
+          !active.acceptedCursor ||
+          checked.streamId !== active.acceptedCursor.streamId ||
+          checked.epoch !== active.acceptedCursor.epoch ||
+          checked.seq !== active.acceptedCursor.seq
         ) {
-          throw new ProtocolAdapterError('protocol_failed', {
-            protocolCode: 'invalid_stream_ack',
-            safeToRetrySameOperation: false,
-          });
-        }
-        if (checked.seq > active.lastDeliveredSeq) {
           throw new ProtocolAdapterError('protocol_failed', {
             protocolCode: 'invalid_stream_ack',
             safeToRetrySameOperation: false,
@@ -184,6 +177,7 @@ export class ProtocolStreamRegistry {
       close: async () => {
         if (active.closed) return;
         active.closed = true;
+        active.queue.splice(0);
         this.#streams.delete(active.subscriptionId);
         this.#closedIds.add(active.subscriptionId);
         if (this.#closedIds.size > MAX_BUFFERED_STREAM_EVENTS) {
@@ -195,7 +189,7 @@ export class ProtocolStreamRegistry {
     });
   }
 
-  #deliver(active: ActiveStream, event: MobileProtocolStreamEvent): void {
+  #acceptEvent(active: ActiveStream, event: MobileProtocolStreamEvent): void {
     if (event.kind === 'snapshot' || event.kind === 'delta') {
       if (
         (active.expectedStreamId !== undefined &&
@@ -210,26 +204,64 @@ export class ProtocolStreamRegistry {
       }
       active.expectedStreamId = event.cursor.streamId;
       active.expectedEpoch = event.cursor.epoch;
-      active.lastDeliveredSeq = Math.max(active.lastDeliveredSeq, event.cursor.seq);
-    }
-    const terminal = event.kind === 'closed' || event.kind === 'resync-required';
-    try {
-      const result = active.input.onEvent(event);
-      if (result && typeof (result as Promise<unknown>).then === 'function') {
-        void (result as Promise<unknown>).catch(() => {
-          this.#hooks.failConnection(new ProtocolAdapterError('protocol_failed', {
-            protocolCode: 'stream_callback_failed',
-          }));
+      if (event.cursor.seq === active.lastReceivedSeq) return;
+      if (event.cursor.seq < active.lastReceivedSeq) {
+        throw new ProtocolAdapterError('protocol_incompatible', {
+          protocolCode: 'stream_cursor_out_of_order',
         });
       }
-    } catch {
-      this.#hooks.failConnection(new ProtocolAdapterError('protocol_failed', {
-        protocolCode: 'stream_callback_failed',
-      }));
+      if (event.cursor.seq !== active.lastReceivedSeq + 1) {
+        throw new ProtocolAdapterError('protocol_incompatible', {
+          protocolCode: 'stream_cursor_gap',
+        });
+      }
+      active.lastReceivedSeq = event.cursor.seq;
+      active.queue.push(event);
+    } else {
+      active.terminalQueued = true;
+      active.queue.push(event);
     }
-    if (terminal) {
-      active.closed = true;
-      this.#streams.delete(active.subscriptionId);
+    if (active.queue.length > MAX_BUFFERED_STREAM_EVENTS) {
+      throw new ProtocolAdapterError('protocol_incompatible', {
+        protocolCode: 'stream_buffer_overflow',
+      });
+    }
+    if (active.deliverable) this.#schedulePump(active);
+  }
+
+  #schedulePump(active: ActiveStream): void {
+    if (active.pumping || active.closed || !active.deliverable) return;
+    active.pumping = true;
+    void this.#runPump(active);
+  }
+
+  async #runPump(active: ActiveStream): Promise<void> {
+    try {
+      while (!active.closed && active.queue.length > 0) {
+        const event = active.queue.shift()!;
+        try {
+          await active.input.onEvent(event);
+        } catch {
+          this.#hooks.failConnection(new ProtocolAdapterError('protocol_failed', {
+            protocolCode: 'stream_callback_failed',
+            safeToRetrySameOperation: false,
+          }));
+          return;
+        }
+        if (active.closed) return;
+        if (event.kind === 'snapshot' || event.kind === 'delta') {
+          active.acceptedCursor = Object.freeze({ ...event.cursor });
+        } else {
+          active.closed = true;
+          this.#streams.delete(active.subscriptionId);
+          return;
+        }
+      }
+    } finally {
+      active.pumping = false;
+      if (!active.closed && active.deliverable && active.queue.length > 0) {
+        this.#schedulePump(active);
+      }
     }
   }
 }

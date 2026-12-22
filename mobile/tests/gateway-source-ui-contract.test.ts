@@ -36,7 +36,25 @@ test('AppShell does not start in a writable demo-ready state', () => {
   const shell = source('src/state/AppShellContext.tsx');
   assert.match(shell, /useState<ScenarioId>\('loading'\)/);
   assert.doesNotMatch(shell, /useState<ScenarioId>\('ready'\)/);
+  assert.match(shell, /useState\(false\)/);
+  assert.match(shell, /demoPreviewEnabled/);
   const more = source('src/i18n/locales/connectSourceCopy.ts');
   assert.match(more, /Demo simulation/);
   assert.match(more, /演示模拟/);
+});
+
+test('demo mode is explicit and the More preview selector is unavailable in real-ready mode', () => {
+  const provider = source('src/features/connect/GatewaySourceProvider.tsx');
+  assert.match(provider, /demoSelected: demoPreviewEnabled/);
+  assert.match(provider, /retainedCacheScope: retainedCacheScopeRef\.current/);
+  assert.match(provider, /setDemoPreviewEnabled\(false\)/);
+  assert.match(provider, /event\.kind === 'closed' \|\| event\.kind === 'resync-required'/);
+  assert.match(provider, /close: async \(\) =>/);
+  assert.match(provider, /activeInvalidationsRef\.current\.delete\(entry\)/);
+  const more = source('app/(tabs)/more.tsx');
+  assert.match(more, /useGatewaySource\(\)/);
+  assert.match(more, /canChooseDemo/);
+  assert.match(more, /gatewaySource\.mode === 'real-not-ready'/);
+  assert.match(more, /gatewaySource\.reason === 'no-gateway'/);
+  assert.match(more, /demoPreviewEnabled \?/);
 });

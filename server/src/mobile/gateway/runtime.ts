@@ -358,6 +358,7 @@ export class MobileGatewayRuntime {
       enabled: this.enabled,
       send: input.send,
       auth: input.auth,
+      gatewayId: this.gateway.gatewayId,
       gatewayVersion: this.gatewayVersion,
       registry: this.registry,
       operationLedger: this.operationLedger,

@@ -95,6 +95,7 @@ export interface GatewayProtocolReady {
   readonly connectionId: string;
   readonly connectionEpoch: string;
   readonly capabilitySetDigest: string;
+  readonly userScope?: string;
   readonly gatewayVersion: string;
   readonly features: readonly string[];
   readonly capabilities: readonly ProtocolCapabilityView[];
@@ -155,6 +156,7 @@ export interface ConnectionState {
   readonly connectionId?: string;
   readonly connectionEpoch?: string;
   readonly capabilitySetDigest?: string;
+  readonly userScope?: string;
   readonly lastConnectedAt?: number;
   readonly reconnectAttempt: number;
   readonly nextReconnectAt?: number;

@@ -9,6 +9,9 @@ export type E2eeRouteBinding =
   | { readonly kind: 'relay'; readonly routeId: string }
   | {
       readonly kind: 'ssh';
+      readonly host: string;
+      readonly port: number;
+      readonly username: string;
       readonly hostKeyFingerprint: string;
       readonly mobileProtocolPort: number;
     };
@@ -117,6 +120,7 @@ export interface MobileProtocolClientFactory {
     readonly approvedGrants: readonly string[];
     readonly platform?: 'ios' | 'android';
     readonly appVersion?: string;
+    readonly onFailure?: (error: ProtocolAdapterError) => void;
   }): MobileProtocolClient;
 }
 
@@ -142,6 +146,12 @@ export interface MobileProtocolLimits {
   readonly maxUnackedEvents: number;
   readonly maxReplayEvents: number;
   readonly maxReplayBytes: number;
+}
+
+export const OPAQUE_USER_SCOPE_PATTERN = /^usr:v1:[0-9a-f]{64}$/;
+
+export function isOpaqueUserScope(value: unknown): value is string {
+  return typeof value === 'string' && OPAQUE_USER_SCOPE_PATTERN.test(value);
 }
 
 export interface MobileProtocolStreamCursor {
@@ -199,6 +209,7 @@ export interface MobileProtocolClient {
     readonly connectionEpoch: string;
     readonly capabilitySetDigest: string;
     readonly limits: MobileProtocolLimits;
+    readonly userScope?: string;
     readonly gatewayVersion: string;
     readonly features: readonly string[];
     readonly capabilities: readonly MobileProtocolCapability[];

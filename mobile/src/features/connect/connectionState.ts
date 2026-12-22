@@ -184,6 +184,7 @@ export function reduceConnectionState(
         connectionId: event.info.connectionId,
         connectionEpoch: event.info.connectionEpoch,
         capabilitySetDigest: event.info.capabilitySetDigest,
+        userScope: event.info.userScope,
         capabilities: Object.freeze(
           event.info.capabilities.map((capability) =>
             Object.freeze({
@@ -214,6 +215,7 @@ export function reduceConnectionState(
         authenticated: false,
         connectionId: undefined,
         connectionEpoch: undefined,
+        userScope: terminal ? undefined : state.userScope,
         deviceStatus:
           event.failure.code === 'device_revoked' ||
           event.failure.code === 'authorization_revoked'
@@ -274,6 +276,7 @@ export function reduceConnectionState(
         authenticated: false,
         connectionId: undefined,
         connectionEpoch: undefined,
+        userScope: undefined,
         deviceStatus: 'revoked',
         nextReconnectAt: undefined,
         failure: Object.freeze({

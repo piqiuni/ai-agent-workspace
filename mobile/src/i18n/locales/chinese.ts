@@ -1,6 +1,6 @@
 import type { AppCopy } from './english';
 
-import { chineseConnectSourceCopy } from './connectSourceCopy';
+import { chineseConnectSourceCopy, chineseMoreDataSourceCopy } from './connectSourceCopy';
 
 export const chinese: AppCopy = {
   tabs: {
@@ -285,7 +285,7 @@ export const chinese: AppCopy = {
       daysAgo: '{value} 天前',
     },
   },
-  more: {
+  more: { ...chineseMoreDataSourceCopy,
     title: '更多',
     subtitle: '低风险移动入口',
     appearance: '外观',

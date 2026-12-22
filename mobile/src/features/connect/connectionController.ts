@@ -12,15 +12,10 @@ import {
   type MobileE2eeHandshake,
   type MobileProtocolClient,
   type MobileProtocolClientFactory,
-  type MobileProtocolSubscription,
   type SecureChannel,
 } from '../../transport/e2eeContracts';
 import { encodeMobileNoisePreamble } from '../../transport/mobileNoisePreamble';
-import {
-  RelayTransportError,
-  relayCloseCodeToError,
-  type RelayDialer,
-} from '../../transport/relay/relayTransport';
+import { RelayTransportError, type RelayDialer } from '../../transport/relay/relayTransport';
 import { SecureFrameTransport } from '../../transport/secureFrameTransport';
 import { decodeCanonicalPublicKey } from './bootstrap';
 import {
@@ -31,17 +26,18 @@ import {
 import {
   AttemptCancelled,
   AttemptTimeout,
+  adaptGatewayStreamSubscription,
+  assertOperationId,
   classifyConnectionFailure,
   defaultRandomBytes,
+  fatalProtocolError,
+  findSupportedMethod,
+  isRecord,
   uuidFromRandomBytes,
   validateProtocolReady,
 } from './connectionControllerSupport';
 import type { ConnectionMetadataStore } from './connectionStore';
-import type {
-  GatewayStreamCursor,
-  GatewayStreamOpenInput,
-  GatewayStreamSubscription,
-} from './gatewaySource';
+import type { GatewayStreamOpenInput, GatewayStreamSubscription } from './gatewaySource';
 import {
   GatewaySourceError as GatewaySourceErrorClass,
   normalizeGatewaySourceError,
@@ -81,10 +77,6 @@ export interface ConnectionControllerDependencies {
 
 const CREDENTIAL_REFRESH_LEAD_MS = 5 * 60_000;
 const CREDENTIAL_REFRESH_RETRY_MS = 30_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export class GatewayConnectionController {
   readonly #record: ApprovedGatewayRecord;
@@ -160,7 +152,7 @@ export class GatewayConnectionController {
     options?: { readonly operationId?: string },
   ): Promise<unknown> {
     const protocol = this.#requireReadyProtocol();
-    const descriptor = this.#methodDescriptor(method);
+    const descriptor = findSupportedMethod(this.#state.capabilities, method);
     if (!descriptor || descriptor.safety === 'stream') {
       throw new GatewaySourceErrorClass({
         code: 'unsupported-method',
@@ -168,6 +160,7 @@ export class GatewayConnectionController {
         protocolCode: descriptor ? 'method_is_stream' : 'unsupported_capability',
       });
     }
+    if (descriptor.safety === 'operation') assertOperationId(options?.operationId);
     try {
       return await protocol.request(method, params, options);
     } catch (error) {
@@ -178,7 +171,7 @@ export class GatewayConnectionController {
 
   async openStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription> {
     const protocol = this.#requireReadyProtocol();
-    const descriptor = this.#methodDescriptor(input.method);
+    const descriptor = findSupportedMethod(this.#state.capabilities, input.method);
     if (!descriptor || descriptor.safety !== 'stream') {
       throw new GatewaySourceErrorClass({
         code: 'unsupported-method',
@@ -200,7 +193,7 @@ export class GatewayConnectionController {
           }
         },
       });
-      return this.#adaptSubscription(subscription);
+      return adaptGatewayStreamSubscription(subscription);
     } catch (error) {
       this.#observeProtocolError(error);
       throw error;
@@ -372,6 +365,9 @@ export class GatewayConnectionController {
             ? { kind: 'relay', routeId: route.routeId }
             : {
                 kind: 'ssh',
+                host: route.host,
+                port: route.port,
+                username: route.username,
                 hostKeyFingerprint: route.hostKeyFingerprint,
                 mobileProtocolPort: route.mobileProtocolPort,
               },
@@ -451,6 +447,7 @@ export class GatewayConnectionController {
         transport,
         approvedGrants: this.#record.grants.map((grant) => grant.capability),
         platform: this.#platform,
+        onFailure: (error) => this.#handleProtocolFailure(error, generation),
       });
       this.#protocol = protocol;
       const protocolReady = validateProtocolReady(
@@ -745,15 +742,6 @@ export class GatewayConnectionController {
     return this.#protocol;
   }
 
-  #methodDescriptor(method: string) {
-    for (const capability of this.#state.capabilities) {
-      if (capability.support !== 'supported') continue;
-      const descriptor = capability.methods.find((candidate) => candidate.name === method);
-      if (descriptor) return descriptor;
-    }
-    return undefined;
-  }
-
   #observeProtocolError(error: unknown): void {
     if (
       error instanceof ProtocolAdapterError &&
@@ -761,6 +749,38 @@ export class GatewayConnectionController {
     ) {
       void this.#invalidateAuthorization();
     }
+  }
+
+  #handleProtocolFailure(error: ProtocolAdapterError, generation: number): void {
+    if (
+      this.#disposed ||
+      generation !== this.#generation ||
+      this.#state.phase !== 'ready'
+    ) {
+      return;
+    }
+    this.#generation += 1;
+    const fatalError = fatalProtocolError(error);
+    const at = this.#now(); const failure = classifyConnectionFailure(fatalError, at);
+    const retryAt = failure.retryable
+      ? at + reconnectDelayMs(this.#policy, 1)
+      : undefined;
+    this.#dispatch({
+      type: 'failed',
+      failure,
+      ...(retryAt === undefined ? {} : { retryAt }),
+      at,
+    });
+    void (async () => {
+      await this.#cleanupAttempt(
+        fatalError.code === 'authorization_revoked' ? 'authorization_revoked' : 'protocol_failure',
+      );
+      if (this.#disposed) return;
+      if (fatalError.code === 'authorization_revoked') {
+        return;
+      }
+      await this.#handleFailure(fatalError, 1, this.#generation);
+    })();
   }
 
   async #invalidateAuthorization(): Promise<void> {
@@ -773,19 +793,5 @@ export class GatewayConnectionController {
     this.#attemptInProgress = false;
     this.#dispatch({ type: 'revoked', at: this.#now() });
     await this.#cleanupAttempt('authorization_revoked');
-  }
-
-  #adaptSubscription(subscription: MobileProtocolSubscription): GatewayStreamSubscription {
-    return Object.freeze({
-      subscriptionId: subscription.subscriptionId,
-      topic: subscription.topic,
-      mode: subscription.mode,
-      initialCursor: subscription.initialCursor,
-      get closed() {
-        return subscription.closed;
-      },
-      ack: (cursor: GatewayStreamCursor) => subscription.ack(cursor),
-      close: () => subscription.close(),
-    });
   }
 }

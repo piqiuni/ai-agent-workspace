@@ -304,6 +304,11 @@ class MobileSecureSession {
     const welcome = await this.receiveJson();
     assert.equal(welcome.type, "welcome");
     assert.equal(welcome.replyTo, clientRequestId);
+    const cacheExtension = (
+      welcome.extensions as { "sovrel.cache"?: { v?: unknown; userScope?: unknown } } | undefined
+    )?.["sovrel.cache"];
+    assert.equal(cacheExtension?.v, 1);
+    assert.match(String(cacheExtension?.userScope), /^usr:v1:[0-9a-f]{64}$/u);
   }
 
   async request(
