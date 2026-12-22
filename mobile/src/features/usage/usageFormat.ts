@@ -1,3 +1,6 @@
+import type { AppCopy } from '../../i18n/copy';
+import type { MobileUsageBudget } from './types';
+
 export function formatUsageTokens(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value) || value < 0) {
     return '--';
@@ -68,4 +71,13 @@ export function formatUsageTimestamp(epochMs: number | null | undefined): string
   const hour = String(date.getUTCHours()).padStart(2, '0');
   const minute = String(date.getUTCMinutes()).padStart(2, '0');
   return `${year}-${month}-${day} ${hour}:${minute} UTC`;
+}
+
+export function formatUsageBudgetBillingMode(
+  billingMode: MobileUsageBudget['billingMode'],
+  copy: Pick<AppCopy, 'usage'>,
+): string {
+  if (billingMode === 'subscription') return copy.usage.budgetBillingModeSubscription;
+  if (billingMode === 'api') return copy.usage.budgetBillingModeApi;
+  return copy.usage.budgetBillingModeMixed;
 }

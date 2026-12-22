@@ -104,6 +104,7 @@ export function LightSettingsView({
   onUpdate,
   onReset,
   onReload,
+  backAction,
 }: {
   readonly state: MobileSettingsState;
   readonly gateways?: readonly SettingsGatewayOption[];
@@ -114,6 +115,10 @@ export function LightSettingsView({
     | MobileSettingsUpdateResult
     | Promise<MobileSettingsUpdateResult>;
   readonly onReload?: () => void | Promise<void>;
+  readonly backAction?: {
+    readonly label: string;
+    readonly onPress: () => void;
+  };
 }) {
   const { palette, copy } = useAppShell();
   const ready = state.phase === 'ready';
@@ -292,7 +297,11 @@ export function LightSettingsView({
 
   return (
     <ScreenContainer>
-      <ScreenHeader title={copy.settings.title} subtitle={copy.settings.subtitle} />
+      <ScreenHeader
+        title={copy.settings.title}
+        subtitle={copy.settings.subtitle}
+        backAction={backAction}
+      />
       {body}
       <View style={styles.footer}>
         <SlidersHorizontal color={palette.faint} size={15} />

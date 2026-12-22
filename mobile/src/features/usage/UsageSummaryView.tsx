@@ -70,10 +70,15 @@ export function UsageSummaryView({
   state,
   onLoad,
   onRefresh,
+  backAction,
 }: {
   readonly state: MobileUsageState;
   readonly onLoad: (range: MobileUsageRange) => void | Promise<void>;
   readonly onRefresh: () => void | Promise<void>;
+  readonly backAction?: {
+    readonly label: string;
+    readonly onPress: () => void;
+  };
 }) {
   const { palette, copy } = useAppShell();
   const summary = state.summary;
@@ -346,6 +351,7 @@ export function UsageSummaryView({
       <ScreenHeader
         title={copy.usage.title}
         subtitle={copy.usage.subtitle}
+        backAction={backAction}
         right={
           <ActionButton
             label={copy.usage.refresh}

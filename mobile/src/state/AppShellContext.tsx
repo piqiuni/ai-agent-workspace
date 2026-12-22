@@ -9,13 +9,17 @@ import { useColorScheme } from 'react-native';
 import type { AppearanceMode } from '../theme/tokens';
 import { palettes, type SovrelPalette } from '../theme/tokens';
 import type { ScenarioId, ThemePreference } from '../domain/types';
-import { copyFor, detectLocale, type AppCopy, type AppLocale } from '../i18n/copy';
+import type { MobileLanguagePreference } from '../features/settings/types';
+import { resolveMobileLocale } from '../features/settings/settingsPolicy';
+import { copyFor, type AppCopy, type AppLocale } from '../i18n/copy';
 
 interface AppShellContextValue {
   palette: SovrelPalette;
   appearance: AppearanceMode;
   themePreference: ThemePreference;
   setThemePreference: (mode: ThemePreference) => void;
+  languagePreference: MobileLanguagePreference;
+  setLanguagePreference: (mode: MobileLanguagePreference) => void;
   scenarioId: ScenarioId;
   setScenarioId: (scenario: ScenarioId) => void;
   locale: AppLocale;
@@ -27,6 +31,8 @@ const AppShellContext = createContext<AppShellContextValue | null>(null);
 export function AppShellProvider({ children }: PropsWithChildren) {
   const systemScheme = useColorScheme();
   const [themePreference, setThemePreference] = useState<ThemePreference>('system');
+  const [languagePreference, setLanguagePreference] =
+    useState<MobileLanguagePreference>('system');
   const [scenarioId, setScenarioId] = useState<ScenarioId>('ready');
   const appearance: AppearanceMode =
     themePreference === 'system'
@@ -34,7 +40,7 @@ export function AppShellProvider({ children }: PropsWithChildren) {
         ? 'light'
         : 'dark'
       : themePreference;
-  const locale = detectLocale();
+  const locale: AppLocale = resolveMobileLocale(languagePreference);
 
   const value = useMemo<AppShellContextValue>(
     () => ({
@@ -42,12 +48,14 @@ export function AppShellProvider({ children }: PropsWithChildren) {
       appearance,
       themePreference,
       setThemePreference,
+      languagePreference,
+      setLanguagePreference,
       scenarioId,
       setScenarioId,
       locale,
       copy: copyFor(locale),
     }),
-    [appearance, locale, scenarioId, themePreference],
+    [appearance, languagePreference, locale, scenarioId, themePreference],
   );
 
   return <AppShellContext.Provider value={value}>{children}</AppShellContext.Provider>;

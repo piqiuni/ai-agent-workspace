@@ -1,10 +1,12 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
+  Activity,
   BarChart3,
   Bot,
   BookOpenText,
   Braces,
+  ChevronRight,
   HardDrive,
   Palette,
   Server,
@@ -167,10 +169,38 @@ export default function MoreScreen() {
 
         <SectionHeader title={copy.more.subtitle} />
         <View style={[styles.infoList, { borderColor: palette.border, backgroundColor: palette.surface }]}>
-          <InfoRow icon={BarChart3} title={copy.more.usage} detail={copy.more.pendingShell} />
-          <InfoRow icon={BookOpenText} title={copy.more.templates} detail={copy.more.pendingShell} />
-          <InfoRow icon={Braces} title={copy.more.services} detail={copy.more.pendingShell} />
-          <InfoRow icon={SlidersHorizontal} title={copy.more.diagnostics} detail={copy.more.pendingShell} last />
+          <InfoRow
+            icon={BarChart3}
+            title={copy.more.usage}
+            detail={copy.usage.subtitle}
+            onPress={() => router.push('/usage')}
+            testID="open-usage"
+          />
+          <InfoRow
+            icon={BookOpenText}
+            title={copy.more.templates}
+            detail={copy.templates.subtitle}
+            onPress={() => router.push('/templates')}
+            testID="open-templates"
+          />
+          <InfoRow
+            icon={SlidersHorizontal}
+            title={copy.settings.title}
+            detail={copy.settings.subtitle}
+            onPress={() => router.push('/settings')}
+            testID="open-settings"
+          />
+          <InfoRow
+            icon={Braces}
+            title={copy.more.services}
+            detail={copy.more.pendingShell}
+          />
+          <InfoRow
+            icon={Activity}
+            title={copy.more.diagnostics}
+            detail={copy.more.pendingShell}
+            last
+          />
         </View>
 
         <View style={styles.footer}>
@@ -237,22 +267,30 @@ function InfoRow({
   title,
   detail,
   last = false,
+  onPress,
+  testID,
 }: {
   icon: typeof Server;
   title: string;
   detail: string;
   last?: boolean;
+  onPress?: () => void;
+  testID?: string;
 }) {
   const { palette } = useAppShell();
-  return (
-    <View
-      style={[
-        styles.infoRow,
-        !last && { borderBottomColor: palette.border, borderBottomWidth: layout.hairline },
-      ]}
-    >
-      <View style={[styles.infoIcon, { backgroundColor: palette.canvasMuted }]}>
-        <Icon color={palette.muted} size={18} strokeWidth={1.9} />
+  const content = (
+    <>
+      <View
+        style={[
+          styles.infoIcon,
+          { backgroundColor: onPress ? palette.accentSoft : palette.canvasMuted },
+        ]}
+      >
+        <Icon
+          color={onPress ? palette.accentText : palette.muted}
+          size={18}
+          strokeWidth={1.9}
+        />
       </View>
       <View style={styles.infoCopy}>
         <Text style={[styles.infoTitle, { color: palette.text }]} maxFontSizeMultiplier={1.7}>
@@ -262,7 +300,37 @@ function InfoRow({
           {detail}
         </Text>
       </View>
-    </View>
+      {onPress ? (
+        <ChevronRight color={palette.faint} size={18} strokeWidth={2} />
+      ) : null}
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View
+        style={[
+          styles.infoRow,
+          !last && { borderBottomColor: palette.border, borderBottomWidth: layout.hairline },
+        ]}
+      >
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${detail}`}
+      onPress={onPress}
+      testID={testID}
+      style={({ pressed }) => [
+        styles.infoRow,
+        !last && { borderBottomColor: palette.border, borderBottomWidth: layout.hairline },
+        { backgroundColor: pressed ? palette.surfacePressed : 'transparent' },
+      ]}
+    >
+      {content}
+    </Pressable>
   );
 }
 

@@ -105,10 +105,16 @@ paths remain Windows-only.
 ## Integration Contract
 
 The three feature directories export controllers, validators, projections,
-fixtures, hooks, and mobile views. The host shell supplies navigation and
-passes approved Gateway options to `LightSettingsView`; it also wires
-`onInsertDraft` to the local Composer draft state. No feature layer performs an
-automatic send or remote write after selection.
+fixtures, hooks, and mobile views. The More tab now opens direct Expo routes for
+usage (`/usage`), templates (`/templates`), and light settings (`/settings`);
+Services and Diagnostics remain explicitly pending and outside #414.
+
+Each route renders its existing `ScreenContainer` view with the shared back
+action. The settings route passes approved paired-Gateway choices into
+`LightSettingsView` and applies accepted theme and language changes to the app
+shell. The templates route wires `onInsertDraft` to the local Composer draft
+store; failed draft persistence is shown instead of claiming success. No feature
+layer performs an automatic send or remote write after selection.
 
 The optional fixture gateways use the existing deterministic Ready, Loading,
 Offline, Empty, and Error preview states. They are test and shell-preview data
@@ -128,6 +134,10 @@ The test suites are:
   route preferences, explicit secret/cookie/key/path/desktop-only rejections,
   corrupt storage fail-closed behavior, failed writes, and concurrent-write
   fencing.
+- `mobile/tests/more-routes.test.ts`: More-page action wiring, Expo route
+  consumers and back actions, pending Services/Diagnostics boundaries, honest
+  ready/empty/error/offline states, safe settings choices, and bilingual
+  subscription budget billing qualification.
 
 Run from the repository root:
 

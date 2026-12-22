@@ -3,6 +3,7 @@ import { StatusPill } from '../../components/common';
 import { useAppShell } from '../../state/AppShellContext';
 import { layout, radius, spacing, typeScale } from '../../theme/tokens';
 import {
+  formatUsageBudgetBillingMode,
   formatUsagePercent,
   formatUsageReset,
   formatUsageTokens,
@@ -184,13 +185,22 @@ export function BudgetRow({
 }) {
   const { palette } = useAppShell();
   const label = budgetScopeLabel(budget, copy);
+  const billingLabel = formatUsageBudgetBillingMode(budget.billingMode, copy);
   const tone = toneToStatus(budget.tone);
   const usdWidth = `${clampBar(budget.usdUsedPercent)}%` as `${number}%`;
   const tokenWidth = `${clampBar(budget.tokenUsedPercent)}%` as `${number}%`;
   return (
     <View style={[styles.panel, { borderColor: palette.border, backgroundColor: palette.surface }]}>
       <View style={styles.panelHead}>
-        <Text style={[styles.panelTitle, styles.flexCopy, { color: palette.text }]}>{label}</Text>
+        <View style={styles.flexCopy}>
+          <Text style={[styles.panelTitle, { color: palette.text }]}>{label}</Text>
+          <Text
+            style={[styles.rowDetail, { color: palette.muted }]}
+            maxFontSizeMultiplier={1.8}
+          >
+            {billingLabel}
+          </Text>
+        </View>
         <StatusPill label={budgetStatusLabel(budget.status, copy)} tone={tone} />
       </View>
       {budget.status === 'unconfigured' ? (

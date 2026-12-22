@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { createFixturePreferenceStorage } from './fixtureStorage';
 import { MobileSettingsController } from './settingsController';
+import { serializeMobilePreferences } from './settingsPolicy';
 import {
+  DEFAULT_MOBILE_PREFERENCES,
   INITIAL_MOBILE_SETTINGS_STATE,
+  type MobilePreferences,
   type MobileSettingsState,
   type MobileSettingsUpdateResult,
 } from './types';
 
-export function useFixtureSettings(): {
+export function useFixtureSettings(
+  initial?: Pick<MobilePreferences, 'theme' | 'language'>,
+): {
   readonly state: MobileSettingsState;
   readonly controller: MobileSettingsController | null;
   update: (patch: unknown) => Promise<MobileSettingsUpdateResult>;
@@ -16,9 +21,21 @@ export function useFixtureSettings(): {
 } {
   const [state, setState] = useState<MobileSettingsState>(INITIAL_MOBILE_SETTINGS_STATE);
   const controllerRef = useRef<MobileSettingsController | null>(null);
+  const initialSeedRef = useRef<string | null | undefined>(undefined);
+  if (initialSeedRef.current === undefined) {
+    initialSeedRef.current = initial
+      ? serializeMobilePreferences({
+          ...DEFAULT_MOBILE_PREFERENCES,
+          theme: initial.theme,
+          language: initial.language,
+        })
+      : null;
+  }
 
   useEffect(() => {
-    const controller = new MobileSettingsController(createFixturePreferenceStorage());
+    const controller = new MobileSettingsController(
+      createFixturePreferenceStorage(initialSeedRef.current ?? null),
+    );
     controllerRef.current = controller;
     setState(controller.getState());
     const unsubscribe = controller.subscribe(setState);
