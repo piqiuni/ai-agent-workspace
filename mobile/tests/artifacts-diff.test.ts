@@ -583,6 +583,104 @@ test('arbitrary bracket and quote wrappers cannot hide absolute or sensitive hea
   }
 });
 
+test('leading closing wrappers before absolute paths fail closed across metadata surfaces', () => {
+  const closingWrappers = [
+    '\u201d',
+    '\u2019',
+    '\u00bb',
+    '\u203a',
+    '\u300d',
+    '\uff09',
+    ']',
+    ')',
+    '}',
+  ];
+
+  for (const wrapper of closingWrappers) {
+    for (const suffix of ['/repo/notes.md', '\\workspace\\notes.md']) {
+      const value = `${wrapper}${suffix}`;
+      assert.equal(hasAbsolutePathMarker(value), true, value);
+      assert.equal(hasAbsolutePathMarker(`copy from ${value}`), true, value);
+      assert.equal(sanitizeRelativeArtifactPath(value), null, value);
+      const projected = projectArtifactPath(value);
+      assert.equal(projected.displayPath, '[hidden path]', value);
+      assert.equal(projected.relativePath, null, value);
+      assert.equal(projected.redacted, true, value);
+      assert.equal(JSON.stringify(projected).includes('/repo/notes.md'), false, value);
+      assert.equal(JSON.stringify(projected).includes('workspace'), false, value);
+    }
+    const relative = `${wrapper}notes.md`;
+    assert.equal(sanitizeRelativeArtifactPath(relative), null, relative);
+    assert.equal(projectArtifactPath(relative).displayPath, '[hidden path]', relative);
+  }
+
+  assert.equal(hasAbsolutePathMarker(' \u201d/repo/notes.md'), true);
+  assert.equal(sanitizeRelativeArtifactPath(' \u201d/repo/notes.md'), null);
+  assert.equal(projectArtifactPath(' \u201d/repo/notes.md').displayPath, '[hidden path]');
+  assert.equal(hasAbsolutePathMarker('pages/[id]/route.ts'), false);
+  assert.equal(hasAbsolutePathMarker('app/(dashboard)/layout.tsx'), false);
+  assert.equal(hasAbsolutePathMarker('notes\u201d/repo/notes.md'), false);
+  assert.equal(
+    projectArtifactPath('pages/[id]/route.ts').relativePath,
+    'pages/[id]/route.ts',
+  );
+
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-closing-wrappers',
+      path: 'src/app.ts',
+      patch: [
+        'diff --git a/src/app.ts b/src/app.ts',
+        'diff --git \u201d/repo/notes.md \u201d/repo/notes.md',
+        'diff --git ]/workspace/notes.md ]/workspace/notes.md',
+        '--- \u201d/repo/notes.md',
+        '+++ ]/workspace/notes.md',
+        'rename from ]/workspace/notes.md',
+        'rename to \u201d/repo/notes.md',
+        'Binary files \u201d/repo/notes.md and b/app/logo.png differ',
+        'Binary files ]/workspace/notes.md and b/app/logo.png differ',
+        'copy from \u201d/repo/notes.md',
+        'copy from ]/workspace/notes.md',
+        '\\ copy from \u201d/repo/notes.md',
+        '\\ copy from ]/workspace/notes.md',
+        '@@ -1 +1 @@ \u201d/repo/notes.md',
+        '@@ -2 +2 @@ ]/workspace/notes.md',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const lines = model.files[0]?.lines ?? [];
+  assert.deepEqual(
+    lines
+      .filter((line) => line.kind === 'meta')
+      .map((line) => (line.kind === 'meta' ? line.text : '')),
+    [
+      'diff --git a/src/app.ts b/src/app.ts',
+      'diff --git [path hidden]',
+      'diff --git [path hidden]',
+      '--- [hidden path]',
+      '+++ [hidden path]',
+      'rename from [hidden path]',
+      'rename to [hidden path]',
+      'Binary files [path hidden] differ',
+      'Binary files [path hidden] differ',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+    ],
+  );
+  assert.deepEqual(
+    lines
+      .filter((line) => line.kind === 'hunk')
+      .map((line) => (line.kind === 'hunk' ? line.text : '')),
+    ['@@ -1 +1 @@ [hidden path]', '@@ -2 +2 @@ [hidden path]'],
+  );
+  const serialized = JSON.stringify(model);
+  assert.equal(serialized.includes('/repo/notes.md'), false);
+  assert.equal(serialized.includes('/workspace/notes.md'), false);
+});
+
 test('safe boundary policy preserves framework-relative paths while recognizing explicit openings', () => {
   for (const value of [
     '/repo/notes.md',

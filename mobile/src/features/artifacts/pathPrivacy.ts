@@ -17,6 +17,7 @@ const METADATA_PATH_DELIMITER =
 const SAFE_PATH_SYMBOL_BOUNDARY = /[\s:=<>|]/u;
 const OPEN_PATH_BOUNDARY = /[\p{Ps}\p{Pi}"'`]/u;
 const CJK_PATH_BOUNDARY = /[\u3002\u3001\uFF0C\uFF1B\uFF1A\uFF01\uFF1F]/u;
+const CLOSING_WRAPPER = /[\p{Pe}\p{Pf}]/u;
 const PATH_CONTENT_TERMINATOR =
   /[\s"'`)\]}>!;:,\u3002\uFF0C\u3001\uFF1B\uFF1A\uFF01\uFF1F\uFF09\u3011\u300D\u300F\u300B\u3009\u201D\u2019\u00BB\u203A]/u;
 const SENTENCE_PUNCTUATION =
@@ -68,6 +69,11 @@ function isPathBoundaryBefore(value: string, index: number): boolean {
 function isPathContentStart(value: string, index: number): boolean {
   if (index >= value.length) return false;
   return !PATH_CONTENT_TERMINATOR.test(codePointAtIndex(value, index));
+}
+
+function startsWithClosingWrapper(value: string): boolean {
+  const first = value.trimStart();
+  return first.length > 0 && CLOSING_WRAPPER.test(codePointAtIndex(first, 0));
 }
 
 function decodeEncodedPathEscapes(value: string): string {
@@ -206,9 +212,30 @@ function looksLikeBackslashAbsolute(value: string, index: number): boolean {
   return contentCharacters >= 2;
 }
 
+function hasClosingWrapperBeforeAbsolutePath(value: string, index: number): boolean {
+  if (!isPathBoundaryBefore(value, index)) return false;
+  let cursor = index;
+  let wrappers = 0;
+  while (cursor < value.length) {
+    const character = codePointAtIndex(value, cursor);
+    if (!CLOSING_WRAPPER.test(character)) break;
+    wrappers += 1;
+    cursor += character.length;
+  }
+  if (wrappers === 0) return false;
+  if (value[cursor] !== '/' && value[cursor] !== '\\') return false;
+  return looksLikePosixAbsolute(value, cursor);
+}
+
 function hasLeadingAbsolutePath(value: string): boolean {
   for (let index = 0; index < value.length; ) {
     const char = codePointAtIndex(value, index);
+    if (
+      CLOSING_WRAPPER.test(char) &&
+      hasClosingWrapperBeforeAbsolutePath(value, index)
+    ) {
+      return true;
+    }
     if (char === '/') {
       if (isPathBoundaryBefore(value, index) && looksLikePosixAbsolute(value, index)) {
         return true;
@@ -274,7 +301,8 @@ function classifyRelativeArtifactPath(
   }
   if (
     value !== value.trim() ||
-    UNSAFE_CONTROL.test(value)
+    UNSAFE_CONTROL.test(value) ||
+    startsWithClosingWrapper(value)
   ) {
     return { kind: 'invalid' };
   }

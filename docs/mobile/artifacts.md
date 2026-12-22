@@ -76,9 +76,10 @@ Paths follow a separate privacy gate:
   `app/(dashboard)/layout.tsx`, `C++/src/main.cpp`, and `a-/notes.md` remain
   visible. Literal `/dev/null` remains visible even when followed by sentence
   punctuation; other `/dev/...` paths are hidden. File-header tokens unwrap
-  exact matching quote pairs and reject mismatched wrappers. ANSI and control
-  sequences are normalized before checks and never exposed in rendered
-  metadata.
+  exact matching quote pairs and reject mismatched wrappers. Relative paths
+  beginning with closing punctuation are rejected, and closing-wrapper prefixes
+  before `/` or `\` fail closed in metadata. ANSI and control sequences are
+  normalized before checks and never exposed in rendered metadata.
 
 ## Artifact Projection
 
