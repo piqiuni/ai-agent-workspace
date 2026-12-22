@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { createFixtureTemplateGateway } from '../src/features/templates/fixtureGateway';
 import { MobileTemplateController } from '../src/features/templates/templateController';
@@ -787,6 +788,97 @@ test('template sanitization applies structural boundaries and punctuation to eve
     'GET /api/v1/templates',
   ].join('\n');
   assert.equal(sanitizeTemplateText(preserved), preserved);
+});
+
+test('template sanitization redacts HTTP-prefixed non-POSIX absolute paths', () => {
+  assertSanitizedText(
+    String.raw`GET C:\Users\alice\secret.txt`,
+    'GET [redacted-path]',
+    ['Users', 'alice', 'secret.txt'],
+  );
+  assertSanitizedText(
+    String.raw`GET "C:\Users\alice\secret.txt"`,
+    'GET "[redacted-path]"',
+    ['Users', 'alice', 'secret.txt'],
+  );
+  assertSanitizedText(
+    String.raw`POST \\server\share\secret.txt`,
+    'POST [redacted-path]',
+    ['server', 'share', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'GET ~alice/notes.md',
+    'GET [redacted-path]',
+    ['alice', 'notes.md'],
+  );
+  assertSanitizedText(
+    'POST file:///workspace/secret.txt',
+    'POST [redacted-path]',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText('GET /app/health', 'GET /app/health', []);
+});
+
+test('template sanitization normalizes rooted path variants and preserves relative/API paths', () => {
+  for (const [input, forbidden] of [
+    ['/./workspace/project/secret.txt', ['/workspace', 'secret.txt']],
+    ['/../repo/project/secret.txt', ['/repo', 'secret.txt']],
+    ['/.gitignore', ['.gitignore']],
+    [String.raw`/workspace\secret.txt`, ['workspace', 'secret.txt']],
+    [String.raw`\\workspace`, ['workspace']],
+    [String.raw`\workspace\secret.txt`, ['workspace', 'secret.txt']],
+    ['~alice/notes.md', ['alice', 'notes.md']],
+  ] as const) {
+    assertSanitizedText(input, '[redacted-path]', forbidden);
+  }
+
+  const preserved = [
+    'app/page.tsx',
+    './app/page.tsx',
+    '../app/page.tsx',
+    'src/app/page.tsx',
+    'api/v1/templates',
+    '/api/v1/templates',
+    '/./api/v1/templates',
+    '/../api/v1/templates',
+    'GET /api/v1/templates',
+    'user/alice/notes.md',
+    '~alice',
+  ].join('\n');
+  assert.equal(sanitizeTemplateText(preserved), preserved);
+});
+
+test('template sanitization preserves exact JSON numbers and exponent literals', () => {
+  const input =
+    '{"password":"secret-42","id":9007199254740993,"huge":1e400,"exp":1E+400,"negativeZero":-0,"safe":{"password":"secret-43","id":9007199254740993,"huge":1e400}}';
+  const expected =
+    '{"password":"[redacted-secret]","id":9007199254740993,"huge":1e400,"exp":1E+400,"negativeZero":-0,"safe":{"password":"[redacted-secret]","id":9007199254740993,"huge":1e400}}';
+  assertSanitizedText(input, expected, ['secret-42', 'secret-43']);
+  assert.doesNotThrow(() => JSON.parse(expected));
+
+  const nestedInput =
+    '{"payload":"{\\"password\\":\\"secret-42\\",\\"id\\":9007199254740993,\\"huge\\":1e400}"}';
+  const nestedExpected =
+    '{"payload":"{\\"password\\":\\"[redacted-secret]\\",\\"id\\":9007199254740993,\\"huge\\":1e400}"}';
+  assertSanitizedText(nestedInput, nestedExpected, ['secret-42']);
+  assert.doesNotThrow(() => JSON.parse(nestedExpected));
+  assert.doesNotThrow(() =>
+    JSON.parse((JSON.parse(nestedExpected) as { payload: string }).payload),
+  );
+});
+
+test('template sanitization scans unmatched JSON delimiters in bounded linear time', () => {
+  for (const delimiter of ['{', '[']) {
+    const input = delimiter.repeat(20_000);
+    const started = performance.now();
+    const output = sanitizeTemplateText(input);
+    const elapsed = performance.now() - started;
+    assert.equal(output, input);
+    assert.ok(
+      elapsed < 500,
+      `${delimiter.repeat(1)} scan took ${elapsed.toFixed(1)}ms`,
+    );
+  }
 });
 
 test('template validation rejects malformed, duplicate, oversized, and secret-bearing field sets', () => {

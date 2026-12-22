@@ -147,10 +147,10 @@ interface ParsedHttpRoute {
   pathStart: number;
   pathEnd: number;
   punctuation: string;
-  action: 'preserve' | 'redact';
+  action: 'ignore' | 'preserve' | 'redact';
 }
 
-type PathKind = 'file' | 'home' | 'posix' | 'unc' | 'windows';
+type PathKind = 'file' | 'home' | 'posix' | 'rooted' | 'unc' | 'windows';
 
 function splitTrailingSentencePunctuation(path: string): {
   path: string;
@@ -236,14 +236,35 @@ function detectPathKind(value: string, start: number): PathKind | null {
     return 'windows';
   }
   if (value[start] === '\\' && value[start + 1] === '\\') return 'unc';
-  if (
-    value[start] === '~' &&
-    (value[start + 1] === '/' || value[start + 1] === '\\')
-  ) {
-    return 'home';
+  if (value[start] === '\\') return 'rooted';
+  if (value[start] === '~') {
+    let cursor = start + 1;
+    while (/[A-Za-z0-9._-]/.test(value[cursor] ?? '')) cursor += 1;
+    if (value[cursor] === '/' || value[cursor] === '\\') return 'home';
   }
   if (value[start] === '/') return 'posix';
   return null;
+}
+
+function normalizedPathSegments(path: string): string[] {
+  const segments: string[] = [];
+  for (const segment of path.replace(/\\/g, '/').split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return segments;
+}
+
+function isRootedSensitiveSegment(segment: string | undefined): boolean {
+  return Boolean(
+    segment &&
+      (POSIX_ABSOLUTE_ROOTS.has(segment.toLowerCase()) ||
+        segment.startsWith('.')),
+  );
 }
 
 function isValidKindPath(corePath: string, kind: PathKind): boolean {
@@ -252,19 +273,24 @@ function isValidKindPath(corePath: string, kind: PathKind): boolean {
       return corePath.toLowerCase().startsWith('file://');
     case 'windows':
       return /^[A-Za-z]:[\\/]/.test(corePath);
+    case 'rooted': {
+      if (!corePath.startsWith('\\') || corePath.startsWith('\\\\')) return false;
+      const segments = normalizedPathSegments(corePath);
+      return isRootedSensitiveSegment(segments[0]);
+    }
     case 'unc': {
       if (!corePath.startsWith('\\\\')) return false;
+      const segments = normalizedPathSegments(corePath);
+      if (isRootedSensitiveSegment(segments[0])) return true;
       const rest = corePath.slice(2);
       return rest.length > 0 && !rest.includes('\\\\') && rest.includes('\\');
     }
     case 'home':
-      return /^~[\\/]/.test(corePath);
+      return /^~[A-Za-z0-9._-]*[\\/]/.test(corePath);
     case 'posix': {
-      const stripped = corePath.replace(/^\/+/, '');
-      const match = /^([A-Za-z0-9_-]+)(?=\/|$)/.exec(stripped);
-      return Boolean(
-        match && POSIX_ABSOLUTE_ROOTS.has((match[1] ?? '').toLowerCase()),
-      );
+      if (!corePath.startsWith('/')) return false;
+      const segments = normalizedPathSegments(corePath);
+      return isRootedSensitiveSegment(segments[0]);
     }
   }
 }
@@ -346,6 +372,7 @@ function isSafeGenericRoutePath(segments: readonly string[]): boolean {
     }
     if (
       !HTTP_ROUTE_SEGMENT.test(segment) ||
+      segment.startsWith('.') ||
       hasSensitiveRoutePart(segment)
     ) {
       return false;
@@ -358,8 +385,8 @@ function isSafeGenericRoutePath(segments: readonly string[]): boolean {
 
 function classifyHttpApiRoutePath(
   path: string,
-): 'preserve' | 'redact' {
-  if (!path.startsWith('/')) return 'preserve';
+): 'ignore' | 'preserve' | 'redact' {
+  if (!path.startsWith('/')) return 'ignore';
   const hashIndex = path.indexOf('#');
   const beforeFragment = hashIndex >= 0 ? path.slice(0, hashIndex) : path;
   const fragment = hashIndex >= 0 ? path.slice(hashIndex + 1) : null;
@@ -475,13 +502,13 @@ function scanExplicitHttpRoutes(value: string): ParsedHttpRoute[] {
 
 function redactUnsafeExplicitHttpRoutes(value: string): string {
   const routes = scanExplicitHttpRoutes(value);
-  if (routes.every((route) => route.action === 'preserve')) return value;
+  if (routes.every((route) => route.action !== 'redact')) return value;
   let output = '';
   let cursor = 0;
   for (const route of routes) {
     if (route.fullStart < cursor) continue;
     output += value.slice(cursor, route.fullStart);
-    if (route.action === 'preserve') {
+    if (route.action !== 'redact') {
       output += value.slice(route.fullStart, route.fullEnd);
     } else {
       const opener = value.slice(route.fullStart, route.pathStart);

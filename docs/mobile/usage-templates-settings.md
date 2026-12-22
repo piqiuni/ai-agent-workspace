@@ -44,18 +44,19 @@ content:
 
 - The public template shape is limited to `id`, `title`, `description`,
   `category`, `prompt`, and `targetProvider`.
-- `sanitizeTemplateText` recursively sanitizes valid JSON containers, including
-  nested escaped JSON, without rewriting harmless escaped prose or code, and
-  fails closed when a nested JSON string cannot be parsed. It removes
-  private-key blocks, bearer/API/token-shaped values, cookie headers and
-  session-cookie values, environment-prefixed and quoted/JSON/YAML block-scalar
-  credentials including lone, custom, and verbatim tags, anchors, and
-  composite key names,
-  `file://` URLs, Windows, UNC, home, and common POSIX absolute paths including
-  `/workspace`, `/projects`, and `/app` before validation/display. Explicit
-  safe HTTP routes retain quotes, backticks, bracketed query keys, fragments,
-  and `{param}` segments, while sensitive route segments fail closed;
-  quote-bearing and Unicode-delimited paths are consumed fully with terminal
+- `sanitizeTemplateText` recursively sanitizes valid JSON containers with
+  span-preserving edits, including nested escaped JSON, while preserving
+  untouched keys, formatting, large integers, and exponent literals; invalid
+  nested JSON fails closed and harmless escaped prose/code stays unchanged. It
+  removes private-key blocks, bearer/API/token-shaped values, cookie headers
+  and session-cookie values, environment-prefixed and quoted/JSON/YAML
+  block-scalar credentials including lone, custom, and verbatim tags, anchors,
+  and composite key names, `file://` URLs, Windows, UNC, home, tilde-user, and
+  common or normalized/rooted POSIX paths including `/workspace`, `/projects`,
+  and `/app`. Only safe POSIX `/...` HTTP routes are retained with quotes,
+  backticks, bracketed query keys, fragments, and `{param}` segments; prefixed
+  absolute paths and sensitive route segments still redact fail-closed.
+  Quote-bearing and Unicode-delimited paths are consumed fully with terminal
   punctuation, ordinary prose, URLs, and relative paths preserved. Sanitization
   is idempotent and applied to every text field.
 - `validateMobilePromptTemplates` rejects extra fields, malformed or duplicate
