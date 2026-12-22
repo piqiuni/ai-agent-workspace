@@ -49,8 +49,10 @@
   控制面/公开模式密钥文件还必须在读取前通过权限检查：Unix 上所有者须为当前
   进程 UID 或 root，必须可读，且不得有执行位、组写或任何 other 位；组读只在
   文件 GID 属于当前进程组时允许（例如 `0440`/`0600`）。Windows 上必须具有受
-  保护的 NTFS DACL，仅允许当前用户、SYSTEM 和 Administrators；无法通过
-  PowerShell SDDL 证明时会拒绝启动。Let's Encrypt 等符号链接布局须把实际
+  保护的 NTFS DACL，仅允许当前用户、SYSTEM 和 Administrators。ACL 从受共享
+  模式保护的文件流句柄读取，并以卷序列号和 64 位文件 ID 与已打开的描述符
+  绑定；路径在两次打开之间被替换时会拒绝启动。无法完成证明时同样 fail closed。
+  Let's Encrypt 等符号链接布局须把实际
   证书文件安装/复制到受保护目录后再挂载。
 - 不要把 `relay.env`、配置目录或证书目录提交到 Git。仓库中的
   `deploy/relay/config.example.json` 和 `relay.env.example` 只有占位符。
@@ -96,6 +98,10 @@ node scripts/relay-route.mjs
 
 入口环境变量 `RELAY_CONFIG_FILE` 指向严格 JSON 配置文件。未知字段、未知协议、
 重复路由、重复摘要、非法端口、超出硬上限的队列和非绝对证书路径都会启动失败。
+`NODE_ENV=production` 或检测到容器运行时（Docker/Podman 标记）时必须提供
+`RELAY_CONFIG_FILE`，不会回退到环境变量路由。仅本地开发可显式设置
+`RELAY_DEV_LEGACY_MODE=1` 使用无配置模式；该模式只接受预哈希摘要，拒绝任何
+明文 `token` 字段，并对 `RELAY_TLS_KEY_FILE` 执行相同的受保护文件读取。
 
 ```json
 {

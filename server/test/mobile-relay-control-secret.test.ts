@@ -53,6 +53,9 @@ test("control secret metadata enforces regular non-symlink Unix 0600 ownership",
   };
   assert.equal(validateControlSecretFileMetadata(base), true);
   assert.equal(validateControlSecretFileMetadata({ ...base, mode: 0o100640 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...base, mode: 0o104600 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...base, mode: 0o102600 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...base, mode: 0o101600 }), false);
   assert.equal(validateControlSecretFileMetadata({ ...base, uid: 1001 }), false);
   assert.equal(validateControlSecretFileMetadata({ ...base, isSymbolicLink: true }), false);
   assert.equal(validateControlSecretFileMetadata({ ...base, isFile: false }), false);

@@ -29,7 +29,7 @@ import {
   currentFileAccess,
   validateProtectedFileMetadata,
 } from "../protectedFile.js";
-import { windowsSecretAclIsProtected } from "../controlSecret.js";
+import { windowsFileAclIsProtectedForHandle } from "../windowsFileAcl.js";
 import {
   DEFAULT_RELAY_LIMITS,
   type RelayServerLimits,
@@ -159,14 +159,14 @@ function readRegularBoundedFile(
 ): Buffer {
   let before;
   try {
-    before = lstatSync(filePath);
+    before = lstatSync(filePath, { bigint: true });
   } catch {
     fail(options.unreadableCode, field, `${options.description} could not be read`);
   }
   if (before.isSymbolicLink() || !before.isFile()) {
     fail(options.invalidCode, field, `${options.description} must be a regular non-symlink file`);
   }
-  if (before.size < 1 || before.size > maxBytes) {
+  if (before.size < 1n || before.size > BigInt(maxBytes)) {
     fail(options.sizeCode, field, `${options.description} size is invalid`);
   }
   let fd: number | null = null;
@@ -175,18 +175,26 @@ function readRegularBoundedFile(
       (constants as unknown as { readonly O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
     fd = openSync(filePath, constants.O_RDONLY | noFollow);
     const after = fstatSync(fd);
+    const identity = fstatSync(fd, { bigint: true });
     if (
       !after.isFile() ||
-      after.size < 1 ||
-      after.size > maxBytes ||
-      (before.ino !== 0 && after.ino !== 0 && (before.ino !== after.ino || before.dev !== after.dev))
+      identity.size < 1n ||
+      identity.size > BigInt(maxBytes) ||
+      (before.ino !== 0n &&
+        identity.ino !== 0n &&
+        (before.ino !== identity.ino || before.dev !== identity.dev))
     ) {
       fail(options.invalidCode, field, `${options.description} changed while being opened`);
     }
     if (options.requireProtected) {
       const access = currentFileAccess();
       const aclProtected =
-        process.platform === "win32" ? windowsSecretAclIsProtected(filePath) : true;
+        process.platform === "win32"
+          ? windowsFileAclIsProtectedForHandle(filePath, {
+              dev: identity.dev,
+              ino: identity.ino,
+            })
+          : true;
       if (
         !validateProtectedFileMetadata({
           platform: process.platform,
@@ -212,6 +220,15 @@ function readRegularBoundedFile(
       }
     }
     const buffer = readFileSync(fd);
+    const finalIdentity = fstatSync(fd, { bigint: true });
+    if (
+      finalIdentity.dev !== identity.dev ||
+      finalIdentity.ino !== identity.ino ||
+      finalIdentity.size !== identity.size ||
+      buffer.byteLength !== Number(identity.size)
+    ) {
+      fail(options.invalidCode, field, `${options.description} changed while being read`);
+    }
     if (buffer.byteLength < 1 || buffer.byteLength > maxBytes) {
       fail(options.sizeCode, field, `${options.description} size is invalid`);
     }

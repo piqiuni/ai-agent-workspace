@@ -238,6 +238,9 @@ test("control secret file validation enforces Unix ownership/mode and Windows AC
   };
   assert.equal(validateControlSecretFileMetadata(metadata), true);
   assert.equal(validateControlSecretFileMetadata({ ...metadata, mode: 0o100640 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...metadata, mode: 0o104600 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...metadata, mode: 0o102600 }), false);
+  assert.equal(validateControlSecretFileMetadata({ ...metadata, mode: 0o101600 }), false);
   assert.equal(validateControlSecretFileMetadata({ ...metadata, uid: 1001 }), false);
 
   const sid = "S-1-5-21-1-2-3-1000";

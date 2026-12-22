@@ -34,6 +34,28 @@ const DEFAULT_RATE_LIMIT = Object.freeze({
   invalidMaxAttempts: 120,
   maxKeys: 4_096,
 });
+const WINDOWS_ACL_SCRIPT = [
+  "$ErrorActionPreference='Stop'",
+  "$path=$env:SOVREL_PROTECTED_FILE_PATH",
+  "$drive=[System.IO.Path]::GetPathRoot($path)",
+  String.raw`if ($drive -notmatch '^[A-Za-z]:\\$') { throw 'unsupported volume root' }`,
+  String.raw`$disk=Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $drive.TrimEnd('\') + "'")`,
+  "if ($null -eq $disk) { throw 'volume lookup failed' }",
+  "$serial=[Convert]::ToUInt32([string]$disk.VolumeSerialNumber,16)",
+  "$stream=[System.IO.File]::Open($path,[System.IO.FileMode]::Open,[System.IO.FileAccess]::Read,[System.IO.FileShare]::Read)",
+  "try {",
+  "$acl=[System.IO.FileSystemAclExtensions]::GetAccessControl($stream)",
+  "$sections=[System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group -bor [System.Security.AccessControl.AccessControlSections]::Access",
+  "$sddl=$acl.GetSecurityDescriptorSddlForm($sections)",
+  "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "$idText=(& fsutil.exe file queryfileid $path) -join ' '",
+  "if ($LASTEXITCODE -ne 0) { throw 'file id lookup failed' }",
+  String.raw`$match=[regex]::Match($idText,'0x([0-9A-Fa-f]+)')`,
+  "if (-not $match.Success) { throw 'file id parse failed' }",
+  "$fileId=[System.Numerics.BigInteger]::Parse($match.Groups[1].Value,[System.Globalization.NumberStyles]::HexNumber).ToString()",
+  "[Console]::Out.Write((@{sddl=$sddl;userSid=$sid;volumeSerialNumber=[string]$serial;fileId=$fileId}|ConvertTo-Json -Compress))",
+  "} finally { $stream.Dispose() }",
+].join("; ");
 
 export interface RelayControlAuthorizationRequest {
   readonly connectionId: string;
@@ -139,7 +161,7 @@ export function validateControlSecretFileMetadata(input: ControlSecretFileMetada
   return (
     input.expectedUid !== null &&
     input.uid === input.expectedUid &&
-    (input.mode & 0o777) === 0o600
+    (input.mode & 0o7777) === 0o600
   );
 }
 
@@ -186,6 +208,7 @@ function readRelayControlSecretFile(filePath: string): Buffer {
   const fd = openSync(filePath, constants.O_RDONLY | noFollow);
   try {
     const info = fstatSync(fd);
+    const identity = fstatSync(fd, { bigint: true });
     if (
       !validateControlSecretFileMetadata({
         platform: process.platform,
@@ -199,37 +222,83 @@ function readRelayControlSecretFile(filePath: string): Buffer {
     ) {
       throw new Error("secret file metadata is unsafe");
     }
-    if (process.platform === "win32" && !windowsSecretAclIsProtected(filePath)) {
+    if (
+      process.platform === "win32" &&
+      !windowsFileAclIsProtectedForHandle(filePath, {
+        dev: identity.dev,
+        ino: identity.ino,
+      })
+    ) {
       throw new Error("Windows secret file ACL is not protected");
     }
-    return readFileSync(fd);
+    const buffer = readFileSync(fd);
+    const finalIdentity = fstatSync(fd, { bigint: true });
+    if (
+      finalIdentity.dev !== identity.dev ||
+      finalIdentity.ino !== identity.ino ||
+      finalIdentity.size !== identity.size ||
+      buffer.byteLength !== Number(identity.size)
+    ) {
+      throw new Error("secret file changed while being read");
+    }
+    return buffer;
   } finally {
     closeSync(fd);
   }
 }
 
-function windowsSecretAclIsProtected(filePath: string): boolean {
+function readWindowsFileAcl(
+  filePath: string,
+): {
+  readonly sddl: string;
+  readonly userSid: string;
+  readonly volumeSerialNumber: string;
+  readonly fileId: string;
+} | null {
   try {
-    const script =
-      "$ErrorActionPreference='Stop';" +
-      "$acl=Get-Acl -LiteralPath $env:SOVREL_CONTROL_SECRET_PATH;" +
-      "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;" +
-      "[Console]::Out.Write((@{sddl=$acl.Sddl;userSid=$sid}|ConvertTo-Json -Compress))";
     const output = execFileSync(
       "pwsh",
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_ACL_SCRIPT],
       {
-        env: { ...process.env, SOVREL_CONTROL_SECRET_PATH: filePath },
+        env: { ...process.env, SOVREL_PROTECTED_FILE_PATH: filePath },
         encoding: "utf8",
-        timeout: 5_000,
+        timeout: 15_000,
         windowsHide: true,
       },
     );
-    const parsed = JSON.parse(output) as { readonly sddl?: unknown; readonly userSid?: unknown };
+    const parsed = JSON.parse(output) as Record<string, unknown>;
+    if (
+      typeof parsed.sddl !== "string" ||
+      typeof parsed.userSid !== "string" ||
+      typeof parsed.volumeSerialNumber !== "string" ||
+      typeof parsed.fileId !== "string" ||
+      !/^[0-9]+$/u.test(parsed.volumeSerialNumber) ||
+      !/^[0-9]+$/u.test(parsed.fileId)
+    ) {
+      return null;
+    }
+    return {
+      sddl: parsed.sddl,
+      userSid: parsed.userSid,
+      volumeSerialNumber: parsed.volumeSerialNumber,
+      fileId: parsed.fileId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function windowsFileAclIsProtectedForHandle(
+  filePath: string,
+  identity: { readonly dev: bigint; readonly ino: bigint },
+): boolean {
+  const evidence = readWindowsFileAcl(filePath);
+  if (evidence === null) return false;
+  try {
     return (
-      typeof parsed.sddl === "string" &&
-      typeof parsed.userSid === "string" &&
-      validateWindowsControlSecretAclSddl(parsed.sddl, parsed.userSid)
+      BigInt(evidence.volumeSerialNumber) === identity.dev &&
+      BigInt(evidence.fileId) === identity.ino &&
+      validateWindowsControlSecretAclSddl(evidence.sddl, evidence.userSid)
     );
   } catch {
     return false;

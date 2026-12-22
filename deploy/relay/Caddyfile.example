@@ -3,7 +3,7 @@
 relay.example.com {
 	encode zstd gzip
 	log {
-		output off
+		output discard
 	}
 
 	# Caddy preserves WebSocket upgrades without an HTTP forward-proxy feature

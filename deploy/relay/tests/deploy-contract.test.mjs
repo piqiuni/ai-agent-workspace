@@ -68,6 +68,24 @@ test("container recipe is multi-stage, non-root and environment-secret free", ()
   assert.match(dockerfile, /npm ci --omit=dev/);
   assert.doesNotMatch(dockerfile, /:latest\b/);
   assert.doesNotMatch(dockerfile, /ARG .*TOKEN|ENV .*TOKEN|ARG .*SECRET|ENV .*SECRET/);
+  const ignore = read("Dockerfile.dockerignore").split(/\r?\n/u);
+  for (const pattern of [
+    ".git",
+    ".npmrc",
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.secret",
+    "secrets",
+    "keys",
+    "certificates",
+  ]) {
+    assert.ok(ignore.includes(pattern), `Dockerfile.dockerignore is missing ${pattern}`);
+  }
 });
 
 test("compose enables read-only least privilege and mounts only config and TLS", () => {
@@ -108,7 +126,8 @@ test("example configs contain placeholders rather than credentials", () => {
   assert.match(env, /RELAY_CONFIG_DIR=\/etc\/sovrel-relay\/config/);
   assert.match(env, /RELAY_TLS_DIR=\/etc\/sovrel-relay\/tls/);
   assert.match(read("Caddyfile.example"), /reverse_proxy 127\.0\.0\.1:8787/);
-  assert.match(read("Caddyfile.example"), /log \{\s*output off\s*\}/s);
+  assert.match(read("Caddyfile.example"), /log \{\s*output discard\s*\}/s);
+  assert.doesNotMatch(read("Caddyfile.example"), /output off/u);
   const nginx = read("nginx.conf.example");
   assert.match(nginx, /proxy_set_header Upgrade/);
   assert.match(nginx, /proxy_buffering off/);
@@ -361,12 +380,48 @@ test("self-host and public loaders route private keys through protected file rea
   );
   assert.match(publicConfig, /requireProtected: true/);
   assert.match(publicConfig, /read\(files\.keyFile, `\$\{field\}\.keyFile`, true\)/);
+  assert.match(publicConfig, /fstatSync\(fd, \{ bigint: true \}\)/);
+  assert.match(publicConfig, /windowsFileAclIsProtectedForHandle/);
   const protectedFile = readFileSync(
     path.join(root, "relay", "src", "protectedFile.ts"),
     "utf8",
   );
   assert.match(protectedFile, /O_NOFOLLOW/);
-  assert.match(protectedFile, /windowsSecretAclIsProtected/);
+  assert.match(protectedFile, /fstatSync\(fd, \{ bigint: true \}\)/);
+  assert.match(protectedFile, /windowsFileAclIsProtectedForHandle/);
+  const windowsFileAcl = readFileSync(
+    path.join(root, "relay", "src", "windowsFileAcl.ts"),
+    "utf8",
+  );
+  assert.match(windowsFileAcl, /\[System\.IO\.FileShare\]::Read/);
+  assert.match(windowsFileAcl, /GetAccessControl\(\$stream\)/);
+  assert.match(windowsFileAcl, /file queryfileid/);
+  assert.match(windowsFileAcl, /windowsFileAclMatchesIdentity/);
+  const controlSecret = readFileSync(
+    path.join(root, "relay", "src", "controlSecret.ts"),
+    "utf8",
+  );
+  assert.match(controlSecret, /\(input\.mode & 0o7777\) === 0o600/);
+  assert.match(controlSecret, /windowsFileAclIsProtectedForHandle/);
+  const serverControlAuth = readFileSync(
+    path.join(root, "server", "src", "mobile", "relay", "controlAuth.ts"),
+    "utf8",
+  );
+  assert.match(serverControlAuth, /\(input\.mode & 0o7777\) === 0o600/);
+  assert.match(serverControlAuth, /\[System\.IO\.FileShare\]::Read/);
+  assert.match(serverControlAuth, /windowsFileAclIsProtectedForHandle/);
+  const startupConfig = readFileSync(
+    path.join(root, "relay", "src", "startupConfig.ts"),
+    "utf8",
+  );
+  assert.match(startupConfig, /RELAY_CONFIG_FILE is required in production or container mode/);
+  assert.match(startupConfig, /legacy development route grants accept hashed credentials only/);
+  const mainSource = readFileSync(
+    path.join(root, "relay", "src", "main.ts"),
+    "utf8",
+  );
+  assert.match(mainSource, /resolveStartupMode\(env\)/);
+  assert.doesNotMatch(mainSource, /readFileSync\(/);
 });
 
 test("self-host acceptance and diagnostics entrypoints are documented", () => {
@@ -378,6 +433,8 @@ test("self-host acceptance and diagnostics entrypoints are documented", () => {
   assert.match(acceptance, /productionTouched: false/);
   assert.match(acceptance, /bindAddress: HOST/);
   assert.match(acceptance, /assertNoForbidden\(rawLogText/);
+  assert.match(acceptance, /assertNoForbidden\(dockerConfig/);
+  assert.match(acceptance, /findSecretLikeBuildFiles/);
   assert.match(acceptance, /selfTestRedactor/);
   const docs = readFileSync(path.join(root, "docs", "relay", "self-hosting.md"), "utf8");
   assert.match(docs, /node scripts\/relay-self-host-acceptance\.mjs/);

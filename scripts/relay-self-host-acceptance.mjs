@@ -19,7 +19,12 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { AcceptanceError, requireSuccessful } from "./relay-acceptance-common.mjs";
+import {
+  AcceptanceError,
+  containerAppMetadata,
+  findSecretLikeBuildFiles,
+  requireSuccessful,
+} from "./relay-acceptance-common.mjs";
 import {
   expectRejectedJoin,
   forwardRoundTrip,
@@ -240,7 +245,10 @@ function imageRevision(imageRef) {
 
 function assertNoForbidden(text, forbidden, label) {
   const matches = forbidden.filter((entry) => text.includes(entry.value));
-  requireSuccessful(matches.length === 0, `${label} contained forbidden material (${matches.length} categories)`);
+  requireSuccessful(
+    matches.length === 0,
+    `${label} contained forbidden material (${matches.map((entry) => entry.label).join(",")})`,
+  );
 }
 
 function selfTestRedactor() {
@@ -315,6 +323,15 @@ async function main() {
 
   try {
     const source = prepareSourcePackage(workDir);
+    const secretLikeBuildFiles = findSecretLikeBuildFiles(path.join(workDir, "source"));
+    requireSuccessful(
+      secretLikeBuildFiles.length === 0,
+      "copied build source contained secret-like filenames",
+    );
+    stages.buildSourceHygiene = {
+      ok: true,
+      secretLikeFiles: 0,
+    };
     composeFile = source.composeFile;
     const runtimeDir = path.join(workDir, "runtime");
     const configDir = path.join(runtimeDir, "config");
@@ -625,15 +642,9 @@ async function main() {
       outputRedacted: true,
     };
 
-    const dockerConfig = safeText(
-      [
-        ...(initial.info.Config?.Env ?? []),
-        ...(upgraded.info.Config?.Env ?? []),
-        ...(rolledBack.info.Config?.Env ?? []),
-        JSON.stringify(initial.info.Config?.Labels ?? {}),
-        JSON.stringify(upgraded.info.Config?.Labels ?? {}),
-      ].join("\n"),
-    );
+    const dockerConfig = [initial.info, upgraded.info, rolledBack.info]
+      .flatMap(containerAppMetadata)
+      .join("\n");
     assertNoForbidden(dockerConfig, forbidden, "container metadata");
 
     const rawLogText = lifecycleLogSegments.join("\n");

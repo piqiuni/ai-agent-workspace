@@ -117,19 +117,22 @@ npm run typecheck
 npm test
 ```
 
-The start entrypoint refuses non-TLS configuration unless loopback insecure
-development is explicitly enabled:
+`NODE_ENV=production` and container runtimes always require `RELAY_CONFIG_FILE`.
+The old environment-only development path is disabled unless explicitly opted
+in, accepts pre-hashed credentials only and rejects raw token fields:
 
 ```powershell
+$env:RELAY_DEV_LEGACY_MODE = "1"
 $env:RELAY_HOST = "127.0.0.1"
 $env:RELAY_PORT = "8787"
 $env:RELAY_ALLOW_INSECURE_LOOPBACK = "1"
-$env:RELAY_DEV_ROUTES_JSON = '[{"routeId":"replace_with_random_route_123","token":"replace-with-random-token","roles":["gateway"]}]'
+$env:RELAY_DEV_ROUTES_JSON = '[{"routeId":"replace_with_random_route_123","gatewayCredentialSha256":"<64-lowercase-hex>","mobileCredentialSha256":"<64-lowercase-hex>","credentialMode":"reusable"}]'
 npm start
 ```
 
-For TLS set `RELAY_TLS_CERT_FILE` and `RELAY_TLS_KEY_FILE` and omit
-`RELAY_ALLOW_INSECURE_LOOPBACK`. Do not commit real route tokens or key files.
+For TLS set absolute `RELAY_TLS_CERT_FILE` and `RELAY_TLS_KEY_FILE` and omit
+`RELAY_ALLOW_INSECURE_LOOPBACK`; the private key uses the same protected-file
+checks as self-host mode. Do not commit real route tokens or key files.
 
 ## Self-Host Deployment
 

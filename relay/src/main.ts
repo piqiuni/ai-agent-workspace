@@ -1,14 +1,13 @@
 import { X509Certificate, createPrivateKey } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { createSecureContext } from "node:tls";
+import { pathToFileURL } from "node:url";
 import {
   denyAllJoinAuthorizer,
-  StaticJoinTokenAuthorizer,
   type RelayJoinAuthorizer,
-  type StaticJoinGrant,
 } from "./authorizer.js";
+import { HashedJoinTokenAuthorizer } from "./hashedJoinAuthorizer.js";
 import { createSelfHostRuntimeAuthorizer } from "./selfHostAuthorizer.js";
-import type { RelayPeerRole } from "./protocol.js";
 import {
   RegularFileReadError,
   readBoundedRegularFile,
@@ -20,6 +19,7 @@ import {
   summarizeSelfHostConfig,
   type SelfHostConfig,
 } from "./selfHostConfig.js";
+import { parseLegacyDevGrants, resolveStartupMode } from "./startupConfig.js";
 
 type LogLevel = "info" | "warn" | "error";
 const MAX_TLS_FILE_BYTES = 4 * 1024 * 1024;
@@ -41,37 +41,6 @@ function parsePort(raw: string | undefined): number {
     throw new Error("RELAY_PORT must be an integer from 1 to 65535");
   }
   return value;
-}
-
-function parseDevGrants(raw: string | undefined): StaticJoinGrant[] {
-  if (!raw?.trim()) return [];
-  const parsed = JSON.parse(raw) as unknown;
-  if (!Array.isArray(parsed)) throw new Error("RELAY_DEV_ROUTES_JSON must be a JSON array");
-  return parsed.map((entry) => {
-    if (!entry || typeof entry !== "object") throw new Error("invalid dev route grant");
-    const record = entry as Record<string, unknown>;
-    const roles = Array.isArray(record.roles)
-      ? record.roles.filter(
-          (role): role is RelayPeerRole => role === "gateway" || role === "mobile",
-        )
-      : [];
-    if (
-      typeof record.routeId !== "string" ||
-      typeof record.token !== "string" ||
-      roles.length === 0 ||
-      (record.expiresAt !== undefined &&
-        record.expiresAt !== null &&
-        typeof record.expiresAt !== "number")
-    ) {
-      throw new Error("invalid dev route grant");
-    }
-    return {
-      routeId: record.routeId,
-      credential: record.token,
-      roles,
-      expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : null,
-    };
-  });
 }
 
 function installShutdown(server: RelayServer): void {
@@ -116,10 +85,11 @@ function readTlsFile(
   }
 }
 
-function readTlsOptions(config: SelfHostConfig): RelayTlsOptions | undefined {
-  if (!config.listen.tls) return undefined;
-  const cert = readTlsFile(config.listen.tls.certFile, "listen.tls.certFile", false);
-  const key = readTlsFile(config.listen.tls.keyFile, "listen.tls.keyFile", true);
+function validateTlsMaterial(
+  cert: Buffer,
+  key: Buffer,
+  field: string,
+): RelayTlsOptions {
   try {
     const certificate = new X509Certificate(cert);
     const privateKey = createPrivateKey(key);
@@ -139,11 +109,41 @@ function readTlsOptions(config: SelfHostConfig): RelayTlsOptions | undefined {
   } catch {
     throw new SelfHostConfigError(
       "tls_material_invalid",
-      "listen.tls",
+      field,
       "configured TLS certificate and key are invalid, expired or do not match",
     );
   }
   return { cert, key };
+}
+
+function readTlsOptions(config: SelfHostConfig): RelayTlsOptions | undefined {
+  if (!config.listen.tls) return undefined;
+  const cert = readTlsFile(config.listen.tls.certFile, "listen.tls.certFile", false);
+  const key = readTlsFile(config.listen.tls.keyFile, "listen.tls.keyFile", true);
+  return validateTlsMaterial(cert, key, "listen.tls");
+}
+
+function readLegacyTlsOptions(env: NodeJS.ProcessEnv): RelayTlsOptions | undefined {
+  const certFile = env.RELAY_TLS_CERT_FILE?.trim();
+  const keyFile = env.RELAY_TLS_KEY_FILE?.trim();
+  if (!certFile && !keyFile) return undefined;
+  if (!certFile || !keyFile) {
+    throw new SelfHostConfigError(
+      "tls_config_invalid",
+      "RELAY_TLS_KEY_FILE",
+      "set both RELAY_TLS_CERT_FILE and RELAY_TLS_KEY_FILE",
+    );
+  }
+  if (!isAbsolute(certFile) || !isAbsolute(keyFile)) {
+    throw new SelfHostConfigError(
+      "tls_path_invalid",
+      "RELAY_TLS_KEY_FILE",
+      "legacy development TLS paths must be absolute",
+    );
+  }
+  const cert = readTlsFile(certFile, "RELAY_TLS_CERT_FILE", false);
+  const key = readTlsFile(keyFile, "RELAY_TLS_KEY_FILE", true);
+  return validateTlsMaterial(cert, key, "RELAY_TLS_KEY_FILE");
 }
 
 async function startSelfHost(configFile: string): Promise<void> {
@@ -173,35 +173,25 @@ async function startSelfHost(configFile: string): Promise<void> {
   });
 }
 
-async function startLegacyDev(): Promise<void> {
-  const host = process.env.RELAY_HOST?.trim() || "127.0.0.1";
-  const port = parsePort(process.env.RELAY_PORT);
-  const certFile = process.env.RELAY_TLS_CERT_FILE?.trim();
-  const keyFile = process.env.RELAY_TLS_KEY_FILE?.trim();
-  if (Boolean(certFile) !== Boolean(keyFile)) {
-    throw new Error("set both RELAY_TLS_CERT_FILE and RELAY_TLS_KEY_FILE");
-  }
-  const tls =
-    certFile && keyFile
-      ? { cert: readFileSync(certFile), key: readFileSync(keyFile) }
-      : undefined;
-  const grants = parseDevGrants(process.env.RELAY_DEV_ROUTES_JSON);
-  const staticAuthorizer =
+async function startLegacyDev(env: NodeJS.ProcessEnv): Promise<void> {
+  const host = env.RELAY_HOST?.trim() || "127.0.0.1";
+  const port = parsePort(env.RELAY_PORT);
+  const tls = readLegacyTlsOptions(env);
+  const grants = parseLegacyDevGrants(env.RELAY_DEV_ROUTES_JSON);
+  const hashedAuthorizer =
     grants.length > 0
-      ? new StaticJoinTokenAuthorizer(grants, {
-          singleUse: process.env.RELAY_DEV_ROUTES_SINGLE_USE !== "0",
-        })
+      ? new HashedJoinTokenAuthorizer(grants)
       : null;
-  const authorizer: RelayJoinAuthorizer = staticAuthorizer
-    ? (request) => staticAuthorizer.authorize(request)
+  const authorizer: RelayJoinAuthorizer = hashedAuthorizer
+    ? (request) => hashedAuthorizer.authorize(request)
     : denyAllJoinAuthorizer;
   const server = new RelayServer({
     host,
     port,
     ...(tls ? { tls } : {}),
-    allowInsecureLoopback: process.env.RELAY_ALLOW_INSECURE_LOOPBACK === "1",
+    allowInsecureLoopback: env.RELAY_ALLOW_INSECURE_LOOPBACK === "1",
     authorizer,
-    ready: () => staticAuthorizer?.hasActiveGrant() === true,
+    ready: () => hashedAuthorizer?.hasActiveGrant() === true,
   });
   const info = await server.start();
   installShutdown(server);
@@ -209,18 +199,18 @@ async function startLegacyDev(): Promise<void> {
     mode: "legacy-dev",
     url: info.url,
     secure: info.secure,
-    routesConfigured: grants.length,
+    routesConfigured: new Set(grants.map((grant) => grant.routeId)).size,
     push: "not-configured",
   });
 }
 
-async function main(): Promise<void> {
-  const configFile = process.env.RELAY_CONFIG_FILE?.trim();
-  if (configFile) {
-    await startSelfHost(configFile);
+export async function runRelayMain(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const mode = resolveStartupMode(env);
+  if (mode.kind === "self-host") {
+    await startSelfHost(mode.configFile);
     return;
   }
-  await startLegacyDev();
+  await startLegacyDev(env);
 }
 
 function safeStartupMessage(error: unknown): string {
@@ -228,10 +218,24 @@ function safeStartupMessage(error: unknown): string {
   return raw.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 240);
 }
 
-main().catch((error: unknown) => {
-  writeLog("error", "relay_startup_failed", {
-    code: error instanceof SelfHostConfigError ? error.code : "startup_failed",
-    message: safeStartupMessage(error),
+export function startupFailure(error: unknown): { readonly code: string; readonly message: string } {
+  if (error instanceof SelfHostConfigError) {
+    return { code: error.code, message: safeStartupMessage(error.message) };
+  }
+  return { code: "startup_failed", message: "relay startup failed" };
+}
+
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  const entry = pathToFileURL(process.argv[1]).href;
+  return process.platform === "win32"
+    ? entry.toLowerCase() === import.meta.url.toLowerCase()
+    : entry === import.meta.url;
+}
+
+if (isMainModule()) {
+  void runRelayMain().catch((error: unknown) => {
+    writeLog("error", "relay_startup_failed", startupFailure(error));
+    process.exitCode = 1;
   });
-  process.exitCode = 1;
-});
+}
