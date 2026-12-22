@@ -44,10 +44,11 @@ content:
 
 - The public template shape is limited to `id`, `title`, `description`,
   `category`, `prompt`, and `targetProvider`.
-- `sanitizeTemplateText` recursively sanitizes valid JSON containers with
-  span-preserving edits, including nested escaped JSON, while preserving
-  untouched keys, formatting, large integers, and exponent literals; invalid
-  nested JSON fails closed and harmless escaped prose/code stays unchanged. It
+- `sanitizeTemplateText` recursively sanitizes valid JSON containers and
+  escaped JSON wrappers anywhere in mixed text with span-preserving edits,
+  including nested escaped JSON, while preserving untouched prefixes, suffixes,
+  keys, formatting, large integers, and exponent literals; invalid nested JSON
+  fails closed and harmless escaped prose/code stays unchanged. It
   removes private-key blocks, bearer/API/token-shaped values, cookie headers
   and session-cookie values, environment-prefixed and quoted/JSON/YAML
   block-scalar credentials including lone, custom, and verbatim tags, anchors,

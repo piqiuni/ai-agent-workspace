@@ -651,6 +651,42 @@ test('template sanitization recursively sanitizes nested JSON and preserves harm
   }
 });
 
+test('template sanitization sanitizes escaped JSON wrappers anywhere in mixed text', () => {
+  const prefixed = String.raw`note: {\"password\":\"secret-42\"} suffix`;
+  const prefixedExpected = 'note: {"password":"[redacted-secret]"} suffix';
+  assertSanitizedText(prefixed, prefixedExpected, ['secret-42', '\\"password\\"']);
+  const prefixedContainer = prefixedExpected.slice(
+    prefixedExpected.indexOf('{'),
+    prefixedExpected.indexOf('}') + 1,
+  );
+  assert.deepEqual(JSON.parse(prefixedContainer), {
+    password: '[redacted-secret]',
+  });
+
+  const multiple = String.raw`first {\"password\":\"secret-42\"} second {\"path\":\"/workspace/secret.txt\"} tail`;
+  const multipleExpected =
+    'first {"password":"[redacted-secret]"} second {"path":"[redacted-path]"} tail';
+  assertSanitizedText(multiple, multipleExpected, [
+    'secret-42',
+    '/workspace',
+    'secret.txt',
+  ]);
+  const firstContainer = multipleExpected.slice(
+    multipleExpected.indexOf('{'),
+    multipleExpected.indexOf('}') + 1,
+  );
+  const secondContainer = multipleExpected.slice(
+    multipleExpected.lastIndexOf('{'),
+    multipleExpected.lastIndexOf('}') + 1,
+  );
+  assert.deepEqual(JSON.parse(firstContainer), {
+    password: '[redacted-secret]',
+  });
+  assert.deepEqual(JSON.parse(secondContainer), {
+    path: '[redacted-path]',
+  });
+});
+
 test('template sanitization accepts a lone YAML tag for sensitive block scalars', () => {
   const loneTag = [
     'password: ! |',
@@ -868,16 +904,17 @@ test('template sanitization preserves exact JSON numbers and exponent literals',
 });
 
 test('template sanitization scans unmatched JSON delimiters in bounded linear time', () => {
-  for (const delimiter of ['{', '[']) {
-    const input = delimiter.repeat(20_000);
+  for (const input of [
+    '{'.repeat(20_000),
+    '['.repeat(20_000),
+    `${'{'.repeat(20_000)}\\"`,
+    `${'['.repeat(20_000)}\\"`,
+  ]) {
     const started = performance.now();
     const output = sanitizeTemplateText(input);
     const elapsed = performance.now() - started;
     assert.equal(output, input);
-    assert.ok(
-      elapsed < 500,
-      `${delimiter.repeat(1)} scan took ${elapsed.toFixed(1)}ms`,
-    );
+    assert.ok(elapsed < 500, `JSON scan took ${elapsed.toFixed(1)}ms`);
   }
 });
 

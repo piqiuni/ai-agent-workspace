@@ -324,21 +324,27 @@ function findBalancedJsonCandidates(value: string): Map<number, number> {
   return candidates;
 }
 
-function findEscapedWrapperEnd(value: string, start: number): number {
-  const stack: string[] = [];
-  for (let index = start; index < value.length; index += 1) {
+function findBalancedEscapedContainers(value: string): Map<number, number> {
+  const candidates = new Map<number, number>();
+  const stack: Array<{ opening: string; start: number }> = [];
+  for (let index = 0; index < value.length; index += 1) {
     const char = value[index] ?? '';
     if (char === '{' || char === '[') {
-      stack.push(char);
-    } else if (char === '}' || char === ']') {
-      const opening = stack.pop();
-      if ((char === '}' && opening !== '{') || (char === ']' && opening !== '[')) {
-        return -1;
-      }
-      if (stack.length === 0) return index + 1;
+      stack.push({ opening: char, start: index });
+      continue;
     }
+    if (char !== '}' && char !== ']') continue;
+    const frame = stack.at(-1);
+    if (!frame) continue;
+    const expected = char === '}' ? '{' : '[';
+    if (frame.opening !== expected) {
+      stack.length = 0;
+      continue;
+    }
+    stack.pop();
+    candidates.set(frame.start, index + 1);
   }
-  return -1;
+  return candidates;
 }
 
 function sanitizeJsonContainers(
@@ -347,9 +353,9 @@ function sanitizeJsonContainers(
   depth: number,
 ): string {
   const candidates = findBalancedJsonCandidates(value);
-  const firstNonWhitespace = value.search(/\S/);
-  const hasEscapedQuotes = value.includes('\\"');
-  let wrapperAttempted = false;
+  const escapedCandidates = value.includes('\\"')
+    ? findBalancedEscapedContainers(value)
+    : null;
   let output = '';
   let index = 0;
   while (index < value.length) {
@@ -365,21 +371,22 @@ function sanitizeJsonContainers(
       }
     }
     if (
-      !wrapperAttempted &&
-      hasEscapedQuotes &&
-      index === firstNonWhitespace &&
-      (char === '{' || char === '[')
+      escapedCandidates &&
+      !candidates.has(index) &&
+      (char === '{' || char === '[') &&
+      escapedCandidates.has(index)
     ) {
-      wrapperAttempted = true;
-      const end = findEscapedWrapperEnd(value, index);
+      const end = escapedCandidates.get(index) ?? index;
       if (end > index) {
         const wrapped = value.slice(index, end);
-        const unescaped = wrapped.replace(/\\"/g, '"');
-        const sanitized = sanitizeJsonContainerText(unescaped, hooks, depth);
-        if (sanitized !== null) {
-          output += sanitized === unescaped ? wrapped : sanitized;
-          index = end;
-          continue;
+        if (wrapped.includes('\\"')) {
+          const unescaped = wrapped.replace(/\\"/g, '"');
+          const sanitized = sanitizeJsonContainerText(unescaped, hooks, depth);
+          if (sanitized !== null) {
+            output += sanitized === unescaped ? wrapped : sanitized;
+            index = end;
+            continue;
+          }
         }
       }
     }
