@@ -1,3 +1,4 @@
+import type { SshRouteDescriptor } from '../../security/contracts';
 import {
   SSH_DIRECT_CONNECT_TIMEOUT_MS,
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
@@ -148,6 +149,24 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
     typeof evidence.verifiedAt !== 'number' ||
     !Number.isSafeInteger(evidence.verifiedAt) ||
     evidence.verifiedAt <= 0
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+}
+
+export function assertSshDirectPolicyMatchesRoute(
+  policy: SshDirectPolicy,
+  route: SshRouteDescriptor,
+): void {
+  assertValidPolicy(policy);
+  const descriptor = policy.descriptor;
+  if (
+    route.kind !== 'ssh' ||
+    route.host !== descriptor.host ||
+    route.port !== descriptor.port ||
+    route.username !== descriptor.username ||
+    route.hostKeyFingerprint !== descriptor.hostKeyFingerprint ||
+    route.mobileProtocolPort !== descriptor.mobileProtocolPort
   ) {
     throw sshDirectClientError('ssh_policy_invalid');
   }

@@ -1,9 +1,9 @@
 # SSH Direct to Windows Gateway
 
-Status: implementation policy, not a production S1 acceptance result. The M13
-feature remains disabled until the isolation matrix below passes on the target
-Windows OpenSSH version and both mobile platforms complete their native signer
-tests.
+Status: the policy, Gateway loopback ingress and isolated Windows OpenSSH matrix
+are implemented. The M13 feature remains disabled by default and unavailable
+until the target Windows OpenSSH version passes the isolation matrix and both
+mobile platforms complete their native signer tests.
 
 ## Target topology
 
@@ -55,14 +55,14 @@ node scripts/mobile-ssh-isolated-verifier.mjs
 node scripts/mobile-ssh-isolated-verifier.mjs `
   --account sovrel-mobile-verify `
   --port 22222 `
-  --mobile-protocol-port 18443 `
+  --mobile-protocol-port 19443 `
   --gateway-http-port 8060 `
   --write-temp-config
 ```
 
-`18443` is only the isolated S1 default. A real Route must supply its own
-deployment-fixed `mobileProtocolPort` and the Gateway's effective HTTP/UI port;
-neither value may fall back to `8060`.
+`19443` is the documented Gateway default. The trusted deployment configuration
+may select another dedicated loopback port, but it must not be `8060`, the
+effective HTTP/UI port or the SSH port. Never fall back to `8060`.
 
 The generated bundle contains:
 
@@ -184,6 +184,89 @@ HTTP UI/API. Gateway mobile auth and E2EE remain mandatory on that connection.
 Changing any source, Host Key, account or policy revision invalidates the
 evidence. Do not edit a checked-in fixture to make S1 appear passed.
 
+## Runtime wiring
+
+Gateway startup keeps the existing Relay path unchanged and starts the SSH
+loopback ingress only when explicitly configured:
+
+```powershell
+$env:SOVREL_MOBILE_PROTOCOL = "1"
+$env:SOVREL_MOBILE_SSH_DIRECT = "1"
+# Optional trusted overrides; default 19443 and 4.
+# $env:SOVREL_MOBILE_SSH_DIRECT_PORT = "19443"
+# $env:SOVREL_MOBILE_SSH_DIRECT_MAX_CONNECTIONS = "4"
+npm run build:server
+npm start
+```
+
+The listener is always literal `127.0.0.1`, rejects wildcard addresses,
+`0.0.0.0`, `::`, `8060`, the effective HTTP/UI port and invalid ports, and is
+off when `SOVREL_MOBILE_SSH_DIRECT` is unset. Startup logs the Noise sidecar as
+`redacted` or `unavailable`, never as an absolute path.
+
+`server/src/mobile/ssh/ingress.ts` accepts a self-delimiting `SGP1` Noise
+preamble followed by bounded outer frames, performs the mutual Noise handshake
+and `mobile-protocol-v1` protocol handshake, and re-authorizes the Gateway,
+device, key epochs, exact approved SSH route, pairing bootstrap, grant set
+digest and grant revision before processing frames. It limits active channels
+to four, times out incomplete handshakes, rejects non-loopback peers and closes
+the session on grant/device revocation, authorization changes or disconnect.
+
+The mobile SSH module exports `createSshRouteDialer()` and
+`createDefaultSshRouteDialer()` with structural types compatible with
+`mobile/src/features/connect/routeDialer.ts`:
+
+```ts
+interface SshRouteDialInput {
+  route: SshRouteDescriptor;
+  gatewayId: string;
+  deviceId: string;
+  grantRevision: number;
+  signal: AbortSignal;
+}
+interface GatewayRouteChannel {
+  send(frame: Uint8Array): Promise<void>;
+  onFrame(listener: (frame: Uint8Array) => void): () => void;
+  onClose(listener: (event: { code: number; reason: string }) => void): () => void;
+  close(code?: number, reason?: string): Promise<void>;
+}
+interface SshRouteDialer {
+  dial(input: SshRouteDialInput): Promise<GatewayRouteChannel>;
+}
+```
+
+The default factory returns no SSH dialer until a configured native
+adapter/policy is installed via `configureDefaultSshRouteDialer()` or supplied
+as `ssh` to the connection runtime; this preserves Relay selection for records
+that carry both route kinds. The SSH channel rewrites the outbound Noise preamble to the full route
+identity (`host`, `port`, `username`, `hostKeyFingerprint`,
+`mobileProtocolPort`) and normalizes revocation close events to
+`{ code: 4012, reason: "authorization_revoked" }`. It exposes no shell, exec,
+PTY, SFTP, SCP, SOCKS, agent or arbitrary forward method.
+
+## Isolated real OpenSSH matrix
+
+`server/test/mobile-ssh-openssh-matrix.test.ts` creates a temporary
+non-administrator local account and a temporary Windows `sshd` task/config,
+verifies `sshd -t`, then exercises a real `ssh.exe` direct-tcpip tunnel through
+the Gateway ingress and Rust Noise sidecar. It uses only test-generated
+known_hosts files and never reads or rewrites the user's `~/.ssh/known_hosts`.
+Run it only on an isolated Windows machine after building the sidecar:
+
+```powershell
+$env:SOVREL_SSH_REAL_MATRIX = "1"
+$env:SOVREL_MOBILE_E2EE_BIN = "C:\path\to\artifacts\mobile-noise\win32-x64\noise_gateway.exe"
+node --import tsx --test server/test/mobile-ssh-openssh-matrix.test.ts
+```
+
+The matrix covers allowed `127.0.0.1:19443` forwarding plus Noise/protocol
+authentication, changed Host Key, password and wrong-key rejection without
+tunnel bytes, denied `8060`/other-port/hostname/remote forwarding, shell/PTY/SFTP
+denial, key revocation and disconnect cleanup. It is an isolated local
+verification; real target host and physical mobile acceptance remain separate
+gates. If a host key changes, stop and verify the fingerprint out of band; never
+disable host-key checking or rewrite the user's known_hosts entry.
+
 ## Revocation and cleanup
 
 Revoke in both places; either action alone is incomplete:
@@ -234,8 +317,9 @@ locally, while the Gateway enforces the effective custom port.
 
 ## Remaining release gates
 
-This Issue's deterministic tests do not establish real Windows account
-isolation, Windows OpenSSH configuration acceptance, iOS Secure Enclave or
+The isolated matrix establishes local Windows account/OpenSSH configuration
+behavior for the tested build. It does not establish iOS Secure Enclave or
 Android Keystore hardware behavior, cross-compiled native module stability,
-App Store/Google Play packaging or real background behavior. Those remain
-`#391` S1–S6 and the iOS/Android Acceptance Issues.
+App Store/Google Play packaging, real background behavior or target-host
+firewall/ACL acceptance. Those remain `#391` S1–S6 and the platform Acceptance
+Issues.

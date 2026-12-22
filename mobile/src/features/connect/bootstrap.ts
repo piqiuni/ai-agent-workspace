@@ -418,6 +418,12 @@ export function selectRelayRoute(
   return routes.find((route): route is RelayRouteDescriptor => route.kind === 'relay') ?? null;
 }
 
+export function selectTransportRoute(
+  routes: readonly MobileRouteDescriptor[],
+): MobileRouteDescriptor | null {
+  return selectRelayRoute(routes) ?? routes.find((route) => route.kind === 'ssh') ?? null;
+}
+
 export function minimalReadOnlyGrants(gatewayId: string): readonly MobileGrant[] {
   const capabilities: readonly MobileCapability[] = [
     'gateway.status.read',

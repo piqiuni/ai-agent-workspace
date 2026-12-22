@@ -20,8 +20,26 @@ SSH route.
   loopback port. Default Gateway HTTP port `8060`, the effective HTTP/UI port
   and every other destination fail closed. The module exposes no generic
   destination or command API.
-- This is policy, not a native SSH implementation. Real Windows OpenSSH,
-  iOS/Android Development Build and device tests remain acceptance gates.
+- `createSshDirectProtocolIngress()` owns the Gateway-side fixed
+  `127.0.0.1:<mobileProtocolPort>` listener. The port is trusted deployment
+  config; `19443` is the default and `8060`, the effective HTTP/UI port and
+  wildcard bind addresses are rejected. It accepts only the SSH Noise preamble
+  and `mobile-protocol-v1`, then re-authorizes gateway/device/key epochs, the
+  exact approved SSH route, pairing bootstrap, grant digest and grant revision.
+  Grant/device revocation and disconnects close the tunnel.
+- The listener is off unless `SOVREL_MOBILE_SSH_DIRECT=1` is configured in
+  `server/src/index.ts`; Relay behavior is unchanged. The mobile hook is
+  `createSshRouteDialer()` / `createDefaultSshRouteDialer()` from
+  `mobile/src/transport/ssh`, matching the `features/connect/routeDialer.ts`
+  structural interface. The default returns no SSH dialer until configured, so
+  Relay selection is preserved; an injected/configured dialer is required for
+  SSH routes. The SSH channel carries the full route identity in the
+  Noise preamble and exposes no shell, PTY, SFTP, SOCKS or arbitrary forwarding.
+- `server/test/mobile-ssh-openssh-matrix.test.ts` runs a real, isolated Windows
+  OpenSSH matrix when `SOVREL_SSH_REAL_MATRIX=1`; it uses a temporary account,
+  temporary `sshd_config`, test-only known_hosts and cleans up all artifacts.
+  Physical iOS/Android Development Build and device tests remain acceptance
+  gates.
 - Pre-release v1 SSH routes without `mobileProtocolPort` return
   `legacy_ssh_route_upgrade_required`; they are not silently migrated to the
   HTTP/UI port.

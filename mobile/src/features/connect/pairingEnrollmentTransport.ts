@@ -1,6 +1,7 @@
 import type { MobilePlatform } from '../../security/contracts';
 import { hexDigestToBytes } from '../../security/contracts';
 import type {
+  E2eeChannelBinding,
   MobileE2eeFactory,
   MobileE2eeHandshake,
   MobileProtocolClient,
@@ -15,12 +16,29 @@ import type {
   RelayDialer,
 } from '../../transport/relay/relayTransport';
 import { relayCloseCodeToError } from '../../transport/relay/relayTransport';
-import { decodeCanonicalPublicKey, selectRelayRoute } from './bootstrap';
+import type {
+  SshDirectChannel,
+  SshDirectDialer,
+} from '../../transport/ssh/contracts';
+import { decodeCanonicalPublicKey, selectTransportRoute } from './bootstrap';
 import type { PairingSession } from './types';
 
 const EMPTY_CAPABILITY_SET_DIGEST = hexDigestToBytes(
   '7475358da9af9dd287db905d461c4665faac5267188781f7ffd0b7d8b187a154',
 );
+
+type FullSshRouteBinding = {
+  readonly kind: 'ssh';
+  readonly host: string;
+  readonly port: number;
+  readonly username: string;
+  readonly hostKeyFingerprint: string;
+  readonly mobileProtocolPort: number;
+};
+
+type RouteBindingWithFullSsh =
+  | Extract<E2eeChannelBinding['route'], { readonly kind: 'relay' }>
+  | FullSshRouteBinding;
 
 export interface PairingEnrollmentDecision {
   readonly decision: Readonly<Record<string, unknown>>;
@@ -32,12 +50,18 @@ export interface PairingEnrollmentTransport {
   fetchDecision(session: PairingSession): Promise<PairingEnrollmentDecision | null>;
 }
 
-export interface RelayPairingEnrollmentTransportOptions {
-  readonly relay: RelayDialer;
+export interface PairingEnrollmentTransportOptions {
+  readonly relay?: RelayDialer;
+  readonly ssh?: SshDirectDialer;
   readonly e2ee: MobileE2eeFactory;
   readonly protocol: MobileProtocolClientFactory;
   readonly platform: MobilePlatform;
   readonly appVersion?: string;
+}
+
+export interface RelayPairingEnrollmentTransportOptions
+  extends Omit<PairingEnrollmentTransportOptions, 'relay' | 'ssh'> {
+  readonly relay: RelayDialer;
 }
 
 function randomBytes(length: number): Uint8Array {
@@ -72,8 +96,8 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   });
 }
 
-export function createRelayPairingEnrollmentTransport(
-  options: RelayPairingEnrollmentTransportOptions,
+export function createPairingEnrollmentTransport(
+  options: PairingEnrollmentTransportOptions,
 ): PairingEnrollmentTransport {
   const openProtocol = async (
     session: PairingSession,
@@ -81,18 +105,31 @@ export function createRelayPairingEnrollmentTransport(
     readonly protocol: MobileProtocolClient;
     readonly close: () => Promise<void>;
   }> => {
-    const route = selectRelayRoute(session.bootstrap.routes);
+    const route = selectTransportRoute(session.bootstrap.routes);
     if (!route) throw new Error('route_unavailable');
     const gatewayPublicKey = decodeCanonicalPublicKey(
       session.bootstrap.gateway.publicBundle.x25519PublicKey,
     );
     if (!gatewayPublicKey) throw new Error('gateway_key_invalid');
-    const channel: RelayChannel = await options.relay.dial({
-      origin: route.origin,
-      routeId: route.routeId,
-      deviceId: session.identity.deviceId,
-      joinTimeoutMs: 8_000,
-    });
+    let channel: RelayChannel | SshDirectChannel;
+    if (route.kind === 'relay') {
+      if (!options.relay) throw new Error('relay_route_unavailable');
+      channel = await options.relay.dial({
+        origin: route.origin,
+        routeId: route.routeId,
+        deviceId: session.identity.deviceId,
+        joinTimeoutMs: 8_000,
+      });
+    } else {
+      if (!options.ssh) throw new Error('ssh_route_unavailable');
+      channel = await options.ssh.dial({
+        route,
+        gatewayId: session.bootstrap.gateway.id,
+        deviceId: session.identity.deviceId,
+        grantRevision: 0,
+        pairing: true,
+      });
+    }
     let handshake: MobileE2eeHandshake | null = null;
     let secure: SecureChannel | null = null;
     let transport: SecureFrameTransport | null = null;
@@ -113,7 +150,18 @@ export function createRelayPairingEnrollmentTransport(
     try {
       const connectionNonce = randomBytes(32);
       if (connectionNonce.every((byte) => byte === 0)) throw new Error('secure_random_unavailable');
-      const binding = {
+      const routeBinding: RouteBindingWithFullSsh =
+        route.kind === 'relay'
+          ? { kind: 'relay', routeId: route.routeId }
+          : {
+              kind: 'ssh',
+              host: route.host,
+              port: route.port,
+              username: route.username,
+              hostKeyFingerprint: route.hostKeyFingerprint,
+              mobileProtocolPort: route.mobileProtocolPort,
+            };
+      const binding: E2eeChannelBinding = {
         protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s' as const,
         protocolVersion: 1 as const,
         gatewayId: session.bootstrap.gateway.id,
@@ -121,7 +169,7 @@ export function createRelayPairingEnrollmentTransport(
         gatewayKeyEpoch: session.bootstrap.gateway.publicBundle.keyEpoch,
         deviceKeyEpoch: session.identity.publicBundle.keyEpoch,
         capabilitySetDigest: EMPTY_CAPABILITY_SET_DIGEST,
-        route: { kind: 'relay' as const, routeId: route.routeId },
+        route: routeBinding,
         bootstrapDigest: hexDigestToBytes(session.receipt.bootstrapDigest),
         connectionNonce,
       };
@@ -267,4 +315,16 @@ export function createRelayPairingEnrollmentTransport(
       }
     },
   };
+}
+
+export function createRelayPairingEnrollmentTransport(
+  options: RelayPairingEnrollmentTransportOptions,
+): PairingEnrollmentTransport {
+  return createPairingEnrollmentTransport({
+    relay: options.relay,
+    e2ee: options.e2ee,
+    protocol: options.protocol,
+    platform: options.platform,
+    appVersion: options.appVersion,
+  });
 }
