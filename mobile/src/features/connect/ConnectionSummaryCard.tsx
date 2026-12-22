@@ -4,6 +4,7 @@ import { StatusPill } from '../../components/common';
 import { useAppShell } from '../../state/AppShellContext';
 import { layout, radius, spacing, touchTarget } from '../../theme/tokens';
 import { useGatewayConnection } from './ConnectionProvider';
+import { useGatewaySource } from './GatewaySourceProvider';
 import { connectionPhaseCopyKey, connectionPhaseTone } from './presentation';
 
 export function ConnectionSummaryCard({
@@ -13,9 +14,28 @@ export function ConnectionSummaryCard({
 }) {
   const { palette, copy } = useAppShell();
   const { state, selectedRecord } = useGatewayConnection();
-  const phaseLabel = copy.connect[connectionPhaseCopyKey[state.phase]];
+  const source = useGatewaySource();
+  const sourceLabel =
+    source.mode === 'demo'
+      ? copy.connect.sourceDemo
+      : source.mode === 'real-ready'
+        ? copy.connect.sourceReal
+        : copy.connect.sourceRealNotReady;
+  const sourceTone =
+    source.mode === 'demo'
+      ? ('warning' as const)
+      : source.mode === 'real-ready'
+        ? ('success' as const)
+        : ('accent' as const);
+  const phaseLabel =
+    source.mode === 'real-not-ready' &&
+    ['initializing', 'metadata-unavailable', 'pairing-pending', 'pairing-refused', 'pairing-expired'].includes(
+      source.reason,
+    )
+      ? sourceLabel
+      : copy.connect[connectionPhaseCopyKey[state.phase]];
   const Icon =
-    state.phase === 'ready'
+    source.mode === 'real-ready'
       ? CircleCheck
       : state.phase === 'reconnecting' ||
           state.phase === 'offline' ||
@@ -33,6 +53,19 @@ export function ConnectionSummaryCard({
             : copy.connect.relay
       }`
     : copy.connect.noGatewayBody;
+  const supportedCapabilities = source.capabilities.filter(
+    (capability) => capability.support === 'supported',
+  ).length;
+  const sourceDetail =
+    source.mode === 'demo'
+      ? copy.connect.sourceDemoBody
+      : source.mode === 'real-ready'
+        ? copy.connect.sourceRealReadyBody
+            .replace('{capabilities}', String(supportedCapabilities))
+            .replace('{marker}', source.instanceMarker)
+        : source.gateway
+          ? copy.connect.sourcePendingBody
+          : copy.connect.sourceUnavailableBody;
 
   return (
     <Pressable
@@ -71,6 +104,7 @@ export function ConnectionSummaryCard({
         )}
       </View>
       <View style={styles.copy}>
+        <StatusPill label={sourceLabel} tone={sourceTone} />
         <StatusPill
           label={phaseLabel}
           tone={connectionPhaseTone[state.phase]}
@@ -82,6 +116,9 @@ export function ConnectionSummaryCard({
           {selectedRecord
             ? `${selectedRecord.grants.length} ${copy.connect.grants.toLowerCase()}`
             : copy.connect.open}
+        </Text>
+        <Text style={[styles.detail, { color: palette.muted }]} numberOfLines={3}>
+          {sourceDetail}
         </Text>
       </View>
     </Pressable>

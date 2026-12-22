@@ -33,7 +33,7 @@ export function AppShellProvider({ children }: PropsWithChildren) {
   const [themePreference, setThemePreference] = useState<ThemePreference>('system');
   const [languagePreference, setLanguagePreference] =
     useState<MobileLanguagePreference>('system');
-  const [scenarioId, setScenarioId] = useState<ScenarioId>('ready');
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('loading');
   const appearance: AppearanceMode =
     themePreference === 'system'
       ? systemScheme === 'light'

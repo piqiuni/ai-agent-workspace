@@ -16,6 +16,8 @@ import {
   type MobileE2eeHandshake,
   type MobileProtocolClient,
   type MobileProtocolClientFactory,
+  type MobileProtocolStreamOpenInput,
+  type MobileProtocolSubscription,
   type PlaintextFrameTransport,
   type SecureChannel,
 } from '../src/transport/e2eeContracts';
@@ -28,6 +30,7 @@ import {
   type RelayDialInput,
 } from '../src/transport/relay/relayTransport';
 import { GatewayConnectionController } from '../src/features/connect/connectionController';
+import type { SshRouteDialer } from '../src/features/connect/routeDialer';
 import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
 import { PairingCoordinator } from '../src/features/connect/pairingCoordinator';
 import type {
@@ -402,8 +405,23 @@ export class FakeE2eeFactory implements MobileE2eeFactory {
   }
 }
 
-export const READY_PROTOCOL: GatewayProtocolReady = Object.freeze({
+export const READY_PROTOCOL: Awaited<
+  ReturnType<MobileProtocolClient['handshake']>
+> = Object.freeze({
   protocolVersion: 1,
+  connectionId: '55555555-5555-4555-8555-555555555555',
+  connectionEpoch: 'connection-epoch-1',
+  capabilitySetDigest: 'd'.repeat(64),
+  limits: Object.freeze({
+    maxControlBytes: 65_536,
+    maxSnapshotPageBytes: 262_144,
+    maxBinaryFrameBytes: 524_288,
+    maxInFlightRequests: 32,
+    maxSubscriptions: 16,
+    maxUnackedEvents: 128,
+    maxReplayEvents: 200,
+    maxReplayBytes: 4_194_304,
+  }),
   gatewayVersion: '0.1.73',
   features: Object.freeze(['mobile.v1']),
   capabilities: Object.freeze([
@@ -411,7 +429,10 @@ export const READY_PROTOCOL: GatewayProtocolReady = Object.freeze({
       id: 'core.sessions',
       revision: 1,
       support: 'supported' as const,
-      methods: Object.freeze(['list']),
+      methods: Object.freeze([
+        Object.freeze({ name: 'sessions.list', revision: 1, safety: 'read' as const }),
+        Object.freeze({ name: 'sessions.follow', revision: 1, safety: 'stream' as const }),
+      ]),
     }),
   ]),
 });
@@ -432,13 +453,19 @@ class FakeProtocolClient implements MobileProtocolClient {
     transport: PlaintextFrameTransport,
     error: Error | null,
     request: (request: FakeProtocolRequest) => unknown,
+    openStream: (input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>,
   ) {
     this.#transport = transport;
     this.#error = error;
     this.#request = request;
+    this.#openStream = openStream;
   }
 
-  async handshake(): Promise<GatewayProtocolReady> {
+  readonly #openStream: (
+    input: MobileProtocolStreamOpenInput,
+  ) => Promise<MobileProtocolSubscription>;
+
+  async handshake(): Promise<Awaited<ReturnType<MobileProtocolClient['handshake']>>> {
     if (this.#error) throw this.#error;
     const response = new Promise<Uint8Array>((resolve) => {
       this.#unsubscribe = this.#transport.onFrame((payload) => {
@@ -461,6 +488,13 @@ class FakeProtocolClient implements MobileProtocolClient {
     return this.#request({ method, params, options });
   }
 
+  async openStream(
+    input: MobileProtocolStreamOpenInput,
+  ): Promise<MobileProtocolSubscription> {
+    if (this.#error) throw this.#error;
+    return this.#openStream(input);
+  }
+
   async close(): Promise<void> {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
@@ -478,6 +512,9 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
   }> = [];
   readonly requests: FakeProtocolRequest[] = [];
   requestHandler: ((request: FakeProtocolRequest) => unknown) | null = null;
+  streamHandler:
+    | ((input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>)
+    | null = null;
 
   create(input: {
     readonly gatewayId: string;
@@ -493,10 +530,23 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
       approvedGrants: input.approvedGrants,
       platform: input.platform,
     });
-    return new FakeProtocolClient(input.transport, this.error, (request) => {
-      this.requests.push(request);
-      return this.requestHandler ? this.requestHandler(request) : Object.freeze({});
-    });
+    return new FakeProtocolClient(
+      input.transport,
+      this.error,
+      (request) => {
+        this.requests.push(request);
+        return this.requestHandler ? this.requestHandler(request) : Object.freeze({});
+      },
+      async (streamInput) => {
+        if (!this.streamHandler) {
+          throw new ProtocolAdapterError('protocol_failed', {
+            protocolCode: 'unsupported_capability',
+            safeToRetrySameOperation: false,
+          });
+        }
+        return this.streamHandler(streamInput);
+      },
+    );
   }
 }
 
@@ -560,10 +610,12 @@ export function controllerFor(
   clock: FakeClock,
   store: InMemoryConnectionMetadataStore,
   onMetadataError?: () => void,
+  sshRoute?: SshRouteDialer,
 ): GatewayConnectionController {
   return new GatewayConnectionController(record, {
     security,
     relay,
+    sshRoute,
     e2ee,
     protocol,
     store,

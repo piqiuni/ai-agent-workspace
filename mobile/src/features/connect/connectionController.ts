@@ -6,46 +6,67 @@ import {
   type RelayCredentialStatus,
 } from '../../security/contracts';
 import {
-  E2eeAdapterError,
   ProtocolAdapterError,
   type E2eeChannelBinding,
   type MobileE2eeFactory,
   type MobileE2eeHandshake,
   type MobileProtocolClient,
   type MobileProtocolClientFactory,
+  type MobileProtocolSubscription,
   type SecureChannel,
 } from '../../transport/e2eeContracts';
 import { encodeMobileNoisePreamble } from '../../transport/mobileNoisePreamble';
 import {
   RelayTransportError,
   relayCloseCodeToError,
-  type RelayChannel,
   type RelayDialer,
 } from '../../transport/relay/relayTransport';
 import { SecureFrameTransport } from '../../transport/secureFrameTransport';
-import { decodeCanonicalPublicKey, selectRelayRoute } from './bootstrap';
+import { decodeCanonicalPublicKey } from './bootstrap';
 import {
   initialConnectionState,
   reduceConnectionState,
   type ConnectionEvent,
 } from './connectionState';
+import {
+  AttemptCancelled,
+  AttemptTimeout,
+  classifyConnectionFailure,
+  defaultRandomBytes,
+  uuidFromRandomBytes,
+  validateProtocolReady,
+} from './connectionControllerSupport';
 import type { ConnectionMetadataStore } from './connectionStore';
+import type {
+  GatewayStreamCursor,
+  GatewayStreamOpenInput,
+  GatewayStreamSubscription,
+} from './gatewaySource';
+import {
+  GatewaySourceError as GatewaySourceErrorClass,
+  normalizeGatewaySourceError,
+} from './gatewaySource';
+import {
+  classifyRouteCloseEvent,
+  selectGatewayRoute,
+  type GatewayRouteChannel,
+  type SshRouteDialer,
+} from './routeDialer';
 import {
   DEFAULT_RECONNECT_POLICY,
+  isReadyState,
   reconnectDelayMs,
   systemConnectionScheduler,
   type ApprovedGatewayRecord,
-  type ConnectionFailure,
-  type ConnectionFailureCode,
   type ConnectionScheduler,
   type ConnectionState,
-  type GatewayProtocolReady,
   type ReconnectPolicy,
 } from './types';
 
 export interface ConnectionControllerDependencies {
   readonly security: NativeSecurityAdapter;
   readonly relay: RelayDialer;
+  readonly sshRoute?: SshRouteDialer;
   readonly e2ee: MobileE2eeFactory;
   readonly protocol: MobileProtocolClientFactory;
   readonly store: ConnectionMetadataStore;
@@ -58,17 +79,6 @@ export interface ConnectionControllerDependencies {
   readonly onMetadataError?: () => void;
 }
 
-class AttemptCancelled extends Error {}
-
-class AttemptTimeout extends Error {
-  readonly domain: 'e2ee' | 'protocol';
-
-  constructor(domain: 'e2ee' | 'protocol') {
-    super('attempt_timeout');
-    this.domain = domain;
-  }
-}
-
 const CREDENTIAL_REFRESH_LEAD_MS = 5 * 60_000;
 const CREDENTIAL_REFRESH_RETRY_MS = 30_000;
 
@@ -76,133 +86,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function uuidFromRandomBytes(bytes: Uint8Array): string {
-  if (bytes.byteLength !== 16) throw new NativeSecurityError('native_security_unavailable');
-  const value = Uint8Array.from(bytes);
-  value[6] = ((value[6] ?? 0) & 0x0f) | 0x40;
-  value[8] = ((value[8] ?? 0) & 0x3f) | 0x80;
-  const hex = [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-function defaultRandomBytes(length: number): Uint8Array {
-  const bytes = new Uint8Array(length);
-  const cryptoImpl = (globalThis as unknown as {
-    crypto?: { getRandomValues?: (target: Uint8Array) => Uint8Array };
-  }).crypto;
-  if (!cryptoImpl?.getRandomValues) {
-    throw new NativeSecurityError('native_security_unavailable');
-  }
-  return cryptoImpl.getRandomValues(bytes);
-}
-
-function classifyConnectionFailure(error: unknown, at: number): ConnectionFailure {
-  const make = (code: ConnectionFailureCode, retryable: boolean): ConnectionFailure =>
-    Object.freeze({ code, retryable, at });
-  if (error instanceof NativeSecurityError) {
-    if (error.code === 'gateway_verification_failed') {
-      return make('gateway_fingerprint_mismatch', false);
-    }
-    if (error.code === 'identity_unavailable' || error.code === 'invalid_opaque_handle') {
-      return make('identity_unavailable', false);
-    }
-    return make('native_security_unavailable', false);
-  }
-  if (error instanceof RelayTransportError) {
-    switch (error.code) {
-      case 'join_rejected':
-        return make('relay_join_rejected', false);
-      case 'route_not_found':
-        return make('relay_route_not_found', true);
-      case 'role_occupied':
-        return make('relay_role_occupied', false);
-      case 'counterpart_offline':
-        return make('relay_counterpart_offline', true);
-      case 'slow_consumer':
-        return make('relay_slow_consumer', true);
-      case 'heartbeat_timeout':
-        return make('relay_heartbeat_timeout', true);
-      case 'capacity_exceeded':
-        return make('relay_capacity_exceeded', true);
-      case 'control_unavailable':
-        return make('relay_control_unavailable', true);
-      case 'protocol_error':
-        return make('relay_protocol_error', false);
-      case 'message_too_large':
-        return make('relay_protocol_error', false);
-      case 'join_timeout':
-      case 'transport_offline':
-        return make('transport_offline', true);
-    }
-  }
-  if (error instanceof E2eeAdapterError) {
-    if (error.code === 'identity_mismatch') return make('e2ee_identity_mismatch', false);
-    if (error.code === 'session_closed') return make('transport_offline', true);
-    if (error.code === 'native_e2ee_unavailable') {
-      return make('native_security_unavailable', false);
-    }
-    return make('e2ee_handshake_failed', false);
-  }
-  if (error instanceof ProtocolAdapterError) {
-    if (error.code === 'protocol_incompatible') return make('protocol_incompatible', false);
-    if (error.code === 'protocol_auth_rejected') return make('protocol_auth_rejected', false);
-    if (error.code === 'protocol_connection_lost') return make('transport_offline', true);
-    return make('protocol_auth_rejected', false);
-  }
-  if (error instanceof AttemptTimeout) {
-    return error.domain === 'e2ee'
-      ? make('e2ee_handshake_failed', false)
-      : make('protocol_incompatible', false);
-  }
-  return make('unknown', false);
-}
-
-function validateProtocolReady(value: GatewayProtocolReady): GatewayProtocolReady {
-  if (
-    value.protocolVersion !== 1 ||
-    !value.gatewayVersion.trim() ||
-    value.gatewayVersion.length > 128 ||
-    !Array.isArray(value.features) ||
-    value.features.some((feature) => typeof feature !== 'string' || feature.length > 160) ||
-    !Array.isArray(value.capabilities)
-  ) {
-    throw new ProtocolAdapterError('protocol_incompatible');
-  }
-  const ids = new Set<string>();
-  const capabilities = value.capabilities.map((capability) => {
-    if (
-      typeof capability.id !== 'string' ||
-      !capability.id ||
-      capability.id.length > 120 ||
-      ids.has(capability.id) ||
-      !Number.isSafeInteger(capability.revision) ||
-      capability.revision <= 0 ||
-      !['supported', 'unsupported', 'unknown'].includes(capability.support) ||
-      !Array.isArray(capability.methods) ||
-      capability.methods.some((method: string) => typeof method !== 'string' || method.length > 160)
-    ) {
-      throw new ProtocolAdapterError('protocol_incompatible');
-    }
-    ids.add(capability.id);
-    return Object.freeze({
-      id: capability.id,
-      revision: capability.revision,
-      support: capability.support,
-      methods: Object.freeze([...capability.methods]),
-    });
-  });
-  return Object.freeze({
-    protocolVersion: value.protocolVersion,
-    gatewayVersion: value.gatewayVersion,
-    features: Object.freeze([...value.features]),
-    capabilities: Object.freeze(capabilities),
-  });
-}
-
 export class GatewayConnectionController {
   readonly #record: ApprovedGatewayRecord;
   readonly #security: NativeSecurityAdapter;
   readonly #relay: RelayDialer;
+  readonly #sshRoute: SshRouteDialer | undefined;
   readonly #e2ee: MobileE2eeFactory;
   readonly #protocolFactory: MobileProtocolClientFactory;
   readonly #store: ConnectionMetadataStore;
@@ -217,7 +105,7 @@ export class GatewayConnectionController {
   #state: ConnectionState = initialConnectionState;
   #generation = 0;
   #disposed = false;
-  #channel: RelayChannel | null = null;
+  #channel: GatewayRouteChannel | null = null;
   #handshake: MobileE2eeHandshake | null = null;
   #secureChannel: SecureChannel | null = null;
   #secureTransport: SecureFrameTransport | null = null;
@@ -235,6 +123,7 @@ export class GatewayConnectionController {
     this.#record = record;
     this.#security = dependencies.security;
     this.#relay = dependencies.relay;
+    this.#sshRoute = dependencies.sshRoute;
     this.#e2ee = dependencies.e2ee;
     this.#protocolFactory = dependencies.protocol;
     this.#store = dependencies.store;
@@ -248,8 +137,10 @@ export class GatewayConnectionController {
     this.#dispatch({
       type: 'gateway_selected',
       gateway: record.gateway,
+      deviceId: record.deviceId,
+      grantRevision: record.grantRevision,
       grants: record.grants,
-      route: selectRelayRoute(record.routes) ?? undefined,
+      route: selectGatewayRoute(record.routes, this.#sshRoute) ?? undefined,
       at: this.#now(),
     });
   }
@@ -261,6 +152,59 @@ export class GatewayConnectionController {
   subscribe(listener: (state: ConnectionState) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  async request(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown> {
+    const protocol = this.#requireReadyProtocol();
+    const descriptor = this.#methodDescriptor(method);
+    if (!descriptor || descriptor.safety === 'stream') {
+      throw new GatewaySourceErrorClass({
+        code: 'unsupported-method',
+        safeToRetrySameOperation: false,
+        protocolCode: descriptor ? 'method_is_stream' : 'unsupported_capability',
+      });
+    }
+    try {
+      return await protocol.request(method, params, options);
+    } catch (error) {
+      this.#observeProtocolError(error);
+      throw error;
+    }
+  }
+
+  async openStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription> {
+    const protocol = this.#requireReadyProtocol();
+    const descriptor = this.#methodDescriptor(input.method);
+    if (!descriptor || descriptor.safety !== 'stream') {
+      throw new GatewaySourceErrorClass({
+        code: 'unsupported-method',
+        safeToRetrySameOperation: false,
+        protocolCode: descriptor ? 'method_is_not_stream' : 'unsupported_capability',
+      });
+    }
+    try {
+      const subscription = await protocol.openStream({
+        method: input.method,
+        params: input.params,
+        onEvent: input.onEvent,
+        onInvalidated: (error) => {
+          this.#observeProtocolError(error);
+          try {
+            input.onInvalidated?.(normalizeGatewaySourceError(error));
+          } catch {
+            // Consumer invalidation cannot block connection cleanup.
+          }
+        },
+      });
+      return this.#adaptSubscription(subscription);
+    } catch (error) {
+      this.#observeProtocolError(error);
+      throw error;
+    }
   }
 
   async connect(): Promise<ConnectionState> {
@@ -315,7 +259,7 @@ export class GatewayConnectionController {
   }
 
   async #connectAttempt(attempt: number): Promise<void> {
-    const route = selectRelayRoute(this.#record.routes);
+    const route = selectGatewayRoute(this.#record.routes, this.#sshRoute);
     const generation = ++this.#generation;
     if (!route) {
       this.#dispatch({
@@ -374,13 +318,26 @@ export class GatewayConnectionController {
         throw new NativeSecurityError('identity_unavailable');
       }
 
-      const dialPromise = this.#relay.dial({
-        origin: route.origin,
-        routeId: route.routeId,
-        deviceId: this.#record.deviceId,
-        signal: dialAbort.signal,
-      });
-      let channel: RelayChannel;
+      let dialPromise: Promise<GatewayRouteChannel>;
+      if (route.kind === 'relay') {
+        dialPromise = this.#relay.dial({
+          origin: route.origin,
+          routeId: route.routeId,
+          deviceId: this.#record.deviceId,
+          signal: dialAbort.signal,
+        });
+      } else {
+        const sshRoute = this.#sshRoute;
+        if (!sshRoute) throw new RelayTransportError('route_not_found');
+        dialPromise = sshRoute.dial({
+          route,
+          gatewayId: this.#record.gateway.id,
+          deviceId: this.#record.deviceId,
+          grantRevision: this.#record.grantRevision,
+          signal: dialAbort.signal,
+        });
+      }
+      let channel: GatewayRouteChannel;
       try {
         channel = await guarded(dialPromise);
       } catch (error) {
@@ -410,7 +367,14 @@ export class GatewayConnectionController {
         gatewayKeyEpoch: this.#record.gateway.publicBundle.keyEpoch,
         deviceKeyEpoch: identity.publicBundle.keyEpoch,
         capabilitySetDigest: hexDigestToBytes(this.#record.capabilitySetDigest),
-        route: { kind: 'relay', routeId: route.routeId },
+        route:
+          route.kind === 'relay'
+            ? { kind: 'relay', routeId: route.routeId }
+            : {
+                kind: 'ssh',
+                hostKeyFingerprint: route.hostKeyFingerprint,
+                mobileProtocolPort: route.mobileProtocolPort,
+              },
         bootstrapDigest: hexDigestToBytes(this.#record.bootstrapDigest),
         connectionNonce: nonce,
       };
@@ -442,15 +406,16 @@ export class GatewayConnectionController {
       });
       const stopClose = channel.onClose((event) => {
         if (generation !== this.#generation) return;
+        const close = classifyRouteCloseEvent(event);
         const error = new RelayTransportError(
-          relayCloseCodeToError(event.code) ?? 'transport_offline',
+          close.errorCode,
         );
         if (this.#attemptInProgress) {
           this.#abortAttempt?.(error);
           return;
         }
         void (async () => {
-          await this.#cleanupAttempt('relay_closed');
+          await this.#cleanupAttempt(close.cleanupReason);
           await this.#handleFailure(error, 1, generation);
         })();
       });
@@ -491,20 +456,23 @@ export class GatewayConnectionController {
       const protocolReady = validateProtocolReady(
         await guarded(this.#withTimeout(protocol.handshake(), 'protocol')),
       );
-      let credentialStatus = await guarded(
-        this.#security.getRelayCredentialStatus({
-          routeId: route.routeId,
-          deviceId: this.#record.deviceId,
-        }),
-      );
-      if (
-        credentialStatus.state === 'recovery' ||
-        (credentialStatus.state === 'valid' &&
-          credentialStatus.expiresAt - this.#now() <= CREDENTIAL_REFRESH_LEAD_MS)
-      ) {
+      let credentialStatus: RelayCredentialStatus | null = null;
+      if (route.kind === 'relay') {
         credentialStatus = await guarded(
-          this.#performCredentialRefresh(protocol, route.routeId, credentialStatus),
+          this.#security.getRelayCredentialStatus({
+            routeId: route.routeId,
+            deviceId: this.#record.deviceId,
+          }),
         );
+        if (
+          credentialStatus.state === 'recovery' ||
+          (credentialStatus.state === 'valid' &&
+            credentialStatus.expiresAt - this.#now() <= CREDENTIAL_REFRESH_LEAD_MS)
+        ) {
+          credentialStatus = await guarded(
+            this.#performCredentialRefresh(protocol, route.routeId, credentialStatus),
+          );
+        }
       }
       this.#ensureGeneration(generation);
       this.#attemptInProgress = false;
@@ -514,7 +482,9 @@ export class GatewayConnectionController {
         info: protocolReady,
         at: this.#now(),
       });
-      this.#scheduleCredentialRefresh(generation, route.routeId, credentialStatus);
+      if (route.kind === 'relay' && credentialStatus) {
+        this.#scheduleCredentialRefresh(generation, route.routeId, credentialStatus);
+      }
       try {
         await this.#store.updateLastConnectedAt(this.#record.recordId, this.#now());
       } catch {
@@ -762,5 +732,60 @@ export class GatewayConnectionController {
         // A subscriber cannot break transport state progression.
       }
     }
+  }
+
+  #requireReadyProtocol(): MobileProtocolClient {
+    if (!isReadyState(this.#state) || !this.#protocol) {
+      throw new GatewaySourceErrorClass({
+        code: 'not-ready',
+        safeToRetrySameOperation: false,
+        protocolCode: this.#state.phase,
+      });
+    }
+    return this.#protocol;
+  }
+
+  #methodDescriptor(method: string) {
+    for (const capability of this.#state.capabilities) {
+      if (capability.support !== 'supported') continue;
+      const descriptor = capability.methods.find((candidate) => candidate.name === method);
+      if (descriptor) return descriptor;
+    }
+    return undefined;
+  }
+
+  #observeProtocolError(error: unknown): void {
+    if (
+      error instanceof ProtocolAdapterError &&
+      error.code === 'authorization_revoked'
+    ) {
+      void this.#invalidateAuthorization();
+    }
+  }
+
+  async #invalidateAuthorization(): Promise<void> {
+    if (this.#disposed || this.#state.phase === 'revoked') return;
+    this.#generation += 1;
+    this.#clearReconnectTimer();
+    this.#clearCredentialRefreshTimer();
+    this.#abortAttempt?.(new ProtocolAdapterError('authorization_revoked'));
+    this.#abortAttempt = null;
+    this.#attemptInProgress = false;
+    this.#dispatch({ type: 'revoked', at: this.#now() });
+    await this.#cleanupAttempt('authorization_revoked');
+  }
+
+  #adaptSubscription(subscription: MobileProtocolSubscription): GatewayStreamSubscription {
+    return Object.freeze({
+      subscriptionId: subscription.subscriptionId,
+      topic: subscription.topic,
+      mode: subscription.mode,
+      initialCursor: subscription.initialCursor,
+      get closed() {
+        return subscription.closed;
+      },
+      ack: (cursor: GatewayStreamCursor) => subscription.ack(cursor),
+      close: () => subscription.close(),
+    });
   }
 }

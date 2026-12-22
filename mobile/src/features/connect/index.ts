@@ -1,0 +1,40 @@
+export {
+  GatewaySourceProvider,
+  useGatewaySource,
+} from './GatewaySourceProvider';
+export {
+  GatewaySourceError,
+  deriveGatewaySource,
+  isGatewaySourceReady,
+  normalizeGatewaySourceError,
+  offlinePartitionForGatewaySource,
+  redactedInstanceMarker,
+  type GatewaySource,
+  type GatewaySourceCacheScope,
+  type GatewaySourceCapability,
+  type GatewaySourceConnection,
+  type GatewaySourceDemo,
+  type GatewaySourceErrorCode,
+  type GatewaySourceGateway,
+  type GatewaySourceInvalidation,
+  type GatewaySourceInvalidationReason,
+  type GatewaySourceMethod,
+  type GatewaySourceMethodSafety,
+  type GatewaySourceNotReadyReason,
+  type GatewaySourceRealNotReady,
+  type GatewaySourceRealReady,
+  type GatewayStreamCursor,
+  type GatewayStreamEvent,
+  type GatewayStreamOpenInput,
+  type GatewayStreamResyncReason,
+  type GatewayStreamSubscription,
+} from './gatewaySource';
+export { gatewaySourceInvalidationForTransition } from './gatewaySourceTransitions';
+export {
+  classifyRouteCloseEvent,
+  selectGatewayRoute,
+  type GatewayRouteChannel,
+  type SshRouteCloseEvent,
+  type SshRouteDialInput,
+  type SshRouteDialer,
+} from './routeDialer';

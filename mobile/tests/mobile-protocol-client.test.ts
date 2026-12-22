@@ -58,6 +58,13 @@ class ProtocolTestTransport {
     return () => this.#frameListeners.delete(listener);
   }
 
+  emit(value: unknown): void {
+    const payload = frame(value);
+    queueMicrotask(() => {
+      for (const listener of this.#frameListeners) listener(payload);
+    });
+  }
+
   onClose(listener: (event: { code: string }) => void): () => void {
     this.#closeListeners.add(listener);
     return () => this.#closeListeners.delete(listener);
@@ -128,6 +135,10 @@ test('protocol client performs strict hello, Welcome, and paginated capability n
   });
   const result = await client.handshake();
   assert.equal(result.protocolVersion, 1);
+  assert.equal(result.connectionId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(result.connectionEpoch, 'epoch-1');
+  assert.equal(result.capabilitySetDigest, DIGEST);
+  assert.equal(result.limits.maxControlBytes, 65_536);
   assert.equal(result.gatewayVersion, '0.1.73');
   assert.deepEqual(result.features, ['snapshot-first']);
   assert.deepEqual(result.capabilities, [
@@ -135,13 +146,13 @@ test('protocol client performs strict hello, Welcome, and paginated capability n
       id: 'core.sessions',
       revision: 1,
       support: 'supported',
-      methods: ['sessions.list'],
+      methods: [{ name: 'sessions.list', revision: 1, safety: 'read' }],
     },
     {
       id: 'core.tasks',
       revision: 2,
       support: 'unknown',
-      methods: ['tasks.read'],
+      methods: [{ name: 'tasks.read', revision: 2, safety: 'read' }],
     },
   ]);
   assert.equal(transport.sent.length, 3);
@@ -331,4 +342,242 @@ test('capability digest drift fails closed and transport loss settles pending re
       error instanceof ProtocolAdapterError &&
       error.code === 'protocol_connection_lost',
   );
+});
+
+test('protocol client streams snapshot/delta events, ACKs cursors, and surfaces resync closure', async () => {
+  const transport = new ProtocolTestTransport();
+  let subscriptionSequence = 0;
+  transport.responder = (message) => {
+    if (message.type === 'hello') {
+      return {
+        v: 1,
+        type: 'welcome',
+        replyTo: message.clientRequestId,
+        protocolVersion: 1,
+        connectionId: '11111111-1111-4111-8111-111111111111',
+        connectionEpoch: 'epoch-1',
+        gatewayVersion: '0.1.73',
+        protocolFeatures: [],
+        capabilitySetDigest: DIGEST,
+        limits: LIMITS,
+      };
+    }
+    if (message.type === 'request' && message.method === 'capability.list') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          capabilities: [{
+            id: 'core.sessions',
+            revision: 1,
+            support: 'supported',
+            methods: [
+              { name: 'sessions.list', revision: 1, safety: 'read' },
+              { name: 'sessions.follow', revision: 1, safety: 'stream' },
+            ],
+          }],
+          capabilitySetDigest: DIGEST,
+        },
+      };
+    }
+    if (message.type === 'request' && message.method === 'sessions.follow') {
+      subscriptionSequence += 1;
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          subscriptionId:
+            subscriptionSequence === 1
+              ? '22222222-2222-4222-8222-222222222222'
+              : '33333333-3333-4333-8333-333333333333',
+          topic: 'session.transcript',
+          mode: 'snapshot_first',
+        },
+      };
+    }
+    if (message.type === 'request' && message.method === 'protocol.cancel') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: { cancelled: true },
+      };
+    }
+    return null;
+  };
+  const client = createMobileProtocolClientFactory().create({
+    gatewayId: 'gw:v1:00000000-0000-4000-8000-000000000001',
+    deviceId: 'dev:v1:00000000-0000-4000-8000-000000000002',
+    transport,
+    approvedGrants: ['sessions.read', 'transcripts.read'],
+  });
+  await client.handshake();
+  const events: string[] = [];
+  const invalidations: string[] = [];
+  const subscription = await client.openStream({
+    method: 'sessions.follow',
+    params: { topic: 'session.transcript', target: { kind: 'session', id: 's-1' } },
+    onEvent: (event) => {
+      events.push(event.kind);
+    },
+    onInvalidated: (error) => {
+      invalidations.push(error.code);
+    },
+  });
+  const cursor = { streamId: 'session.transcript:s-1', epoch: 'stream-epoch-1', seq: 1 };
+  transport.emit({
+    v: 1,
+    type: 'stream',
+    subscriptionId: subscription.subscriptionId,
+    topic: 'session.transcript',
+    ackRequired: true,
+    event: {
+      kind: 'snapshot',
+      page: { messages: [] },
+      final: true,
+      cursor,
+    },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await subscription.ack(cursor);
+  assert.deepEqual(events, ['snapshot']);
+  assert.equal(transport.sent.at(-1)?.type, 'stream.ack');
+  assert.deepEqual(transport.sent.at(-1)?.cursor, cursor);
+  const deltaCursor = { ...cursor, seq: 2 };
+  transport.emit({
+    v: 1,
+    type: 'stream',
+    subscriptionId: subscription.subscriptionId,
+    topic: 'session.transcript',
+    ackRequired: true,
+    event: { kind: 'delta', delta: { type: 'message' }, cursor: deltaCursor },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await subscription.ack(deltaCursor);
+  assert.deepEqual(events, ['snapshot', 'delta']);
+  assert.deepEqual(transport.sent.at(-1)?.cursor, deltaCursor);
+
+  transport.emit({
+    v: 1,
+    type: 'stream',
+    subscriptionId: subscription.subscriptionId,
+    topic: 'session.transcript',
+    ackRequired: false,
+    event: { kind: 'resync_required', reason: 'epoch_changed', nextCursor: cursor },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, ['snapshot', 'delta', 'resync-required']);
+  assert.equal(subscription.closed, true);
+  await assert.rejects(subscription.ack(cursor), ProtocolAdapterError);
+
+  const second = await client.openStream({
+    method: 'sessions.follow',
+    params: { topic: 'session.transcript', target: { kind: 'session', id: 's-2' } },
+    onEvent: () => {},
+    onInvalidated: (error) => {
+      invalidations.push(error.code);
+    },
+  });
+  assert.equal(second.closed, false);
+  await transport.close();
+  assert.deepEqual(invalidations, ['protocol_connection_lost']);
+});
+
+test('authorization_revoked response is preserved as a typed terminal protocol error', async () => {
+  const transport = new ProtocolTestTransport();
+  let subscriptionSequence = 0;
+  transport.responder = (message) => {
+    if (message.type === 'hello') {
+      return {
+        v: 1,
+        type: 'welcome',
+        replyTo: message.clientRequestId,
+        protocolVersion: 1,
+        connectionId: '11111111-1111-4111-8111-111111111111',
+        connectionEpoch: 'epoch-1',
+        gatewayVersion: '0.1.73',
+        protocolFeatures: [],
+        capabilitySetDigest: DIGEST,
+        limits: LIMITS,
+      };
+    }
+    if (message.type === 'request' && message.method === 'capability.list') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          capabilities: [{
+            id: 'core.sessions',
+            revision: 1,
+            support: 'supported',
+            methods: [
+              { name: 'sessions.list', revision: 1, safety: 'read' },
+              { name: 'sessions.follow', revision: 1, safety: 'stream' },
+            ],
+          }],
+          capabilitySetDigest: DIGEST,
+        },
+      };
+    }
+    if (message.type === 'request' && message.method === 'sessions.list') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: false,
+        error: {
+          code: 'authorization_revoked',
+          messageKey: 'mobile.error.authorization_revoked',
+          safeToRetrySameOperation: false,
+        },
+      };
+    }
+    if (message.type === 'request' && message.method === 'sessions.follow') {
+      subscriptionSequence += 1;
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          subscriptionId: '44444444-4444-4444-8444-444444444444',
+          topic: 'session.transcript',
+          mode: 'snapshot_first',
+        },
+      };
+    }
+    return null;
+  };
+  const client = createMobileProtocolClientFactory().create({
+    gatewayId: 'gw:v1:00000000-0000-4000-8000-000000000001',
+    deviceId: 'dev:v1:00000000-0000-4000-8000-000000000002',
+    transport,
+    approvedGrants: ['sessions.read'],
+  });
+  await client.handshake();
+  const invalidations: string[] = [];
+  const stream = await client.openStream({
+    method: 'sessions.follow',
+    params: { topic: 'session.transcript' },
+    onEvent: () => {},
+    onInvalidated: (error) => invalidations.push(error.code),
+  });
+  assert.equal(subscriptionSequence, 1);
+  await assert.rejects(
+    client.request('sessions.list', { limit: 10 }),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError &&
+      error.code === 'authorization_revoked' &&
+      error.protocolCode === 'authorization_revoked' &&
+      error.safeToRetrySameOperation === false,
+  );
+  assert.deepEqual(invalidations, ['authorization_revoked']);
+  assert.equal(stream.closed, true);
 });

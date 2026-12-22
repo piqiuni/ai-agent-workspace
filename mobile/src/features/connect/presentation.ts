@@ -79,6 +79,7 @@ export function failureCopyKey(code: ConnectionFailureCode): ConnectCopyKey {
     case 'protocol_auth_rejected':
       return 'errorFingerprint';
     case 'device_revoked':
+    case 'authorization_revoked':
       return 'statusRevoked';
     case 'unknown':
       return 'errorUnknown';

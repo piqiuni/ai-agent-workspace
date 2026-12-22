@@ -46,5 +46,6 @@ test('Relay Accepted wire frame round-trips limits and rejects trailing bytes', 
 
 test('Relay control-plane unavailability has a distinct retryable close classification', () => {
   assert.equal(relayCloseCodeToError(4011), 'control_unavailable');
+  assert.equal(relayCloseCodeToError(4012), 'access_revoked');
   assert.equal(relayCloseCodeToError(4001), 'join_rejected');
 });

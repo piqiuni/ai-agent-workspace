@@ -8,12 +8,18 @@ import {
 } from '../src/features/connect/connectionState';
 import { ProtocolAdapterError } from '../src/transport/e2eeContracts';
 import { RelayTransportError } from '../src/transport/relay/relayTransport';
+import type {
+  GatewayRouteChannel,
+  SshRouteDialer,
+  SshRouteDialInput,
+} from '../src/features/connect/routeDialer';
 import {
   FakeClock,
   FakeE2eeFactory,
   FakeNativeSecurityAdapter,
   FakeProtocolFactory,
   FakeRelayDialer,
+  FakeRelayChannel,
   FakeScheduler,
   DEVICE_ID,
   NOW,
@@ -60,7 +66,14 @@ test('controller connects Relay -> Noise -> mobile protocol and exposes grants/c
   assert.equal(state.deviceStatus, 'active');
   assert.equal(state.gatewayVersion, '0.1.73');
   assert.equal(state.protocolVersion, 1);
+  assert.equal(state.connectionId, '55555555-5555-4555-8555-555555555555');
+  assert.equal(state.connectionEpoch, 'connection-epoch-1');
+  assert.equal(state.capabilitySetDigest, 'd'.repeat(64));
   assert.equal(state.capabilities[0]?.id, 'core.sessions');
+  assert.deepEqual(state.capabilities[0]?.methods, [
+    { name: 'sessions.list', revision: 1, safety: 'read' },
+    { name: 'sessions.follow', revision: 1, safety: 'stream' },
+  ]);
   assert.ok(state.grants.every((grant) => grant.constraints?.readOnly === true));
   assert.equal(stack.relay.dialCalls, 1);
   assert.equal(stack.e2ee.starts, 1);
@@ -81,6 +94,156 @@ test('controller connects Relay -> Noise -> mobile protocol and exposes grants/c
     false,
   );
   await stack.controller.dispose();
+});
+
+test('controller selects an SSH route through the #409 fixed-port dialer hook', async () => {
+  const stack = await readyStack();
+  await stack.controller.dispose();
+  const sshDescriptor = Object.freeze({
+    kind: 'ssh' as const,
+    host: 'studio.example.com',
+    port: 22,
+    username: 'sovrel-mobile',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 19_443,
+  });
+  const record = Object.freeze({
+    ...stack.record,
+    routes: Object.freeze([sshDescriptor]),
+  });
+  const sshChannels: FakeRelayChannel[] = [];
+  const inputs: SshRouteDialInput[] = [];
+  const ssh: SshRouteDialer = {
+    async dial(input) {
+      inputs.push(input);
+      const channel = new FakeRelayChannel();
+      sshChannels.push(channel);
+      return channel as GatewayRouteChannel;
+    },
+  };
+  const relay = new FakeRelayDialer();
+  const e2ee = new FakeE2eeFactory();
+  const protocol = new FakeProtocolFactory();
+  const scheduler = new FakeScheduler(stack.clock);
+  const controller = controllerFor(
+    record,
+    stack.security,
+    relay,
+    e2ee,
+    protocol,
+    scheduler,
+    stack.clock,
+    stack.store,
+    undefined,
+    ssh,
+  );
+  assert.equal(controller.getState().route?.kind, 'ssh');
+  const connected = await controller.connect();
+  assert.equal(connected.phase, 'ready');
+  assert.equal(connected.route?.kind, 'ssh');
+  assert.equal(relay.dialCalls, 0);
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0]?.gatewayId, stack.record.gateway.id);
+  assert.equal(inputs[0]?.deviceId, stack.record.deviceId);
+  assert.equal(inputs[0]?.grantRevision, stack.record.grantRevision);
+  assert.equal(inputs[0]?.route.mobileProtocolPort, 19_443);
+  assert.deepEqual(e2ee.bindings[0]?.route, {
+    kind: 'ssh',
+    hostKeyFingerprint: sshDescriptor.hostKeyFingerprint,
+    mobileProtocolPort: 19_443,
+  });
+  assert.equal(stack.security.relayCredentialStatusCalls, 0);
+  sshChannels[0]?.serverClose({ code: 4012, reason: 'access_revoked' });
+  await settle();
+  assert.equal(controller.getState().phase, 'revoked');
+  assert.equal(controller.getState().failure?.code, 'authorization_revoked');
+  await controller.dispose();
+});
+
+test('SSH hook authorization errors map to terminal revoked/auth-rejected states', async () => {
+  for (const [code, phase, failure] of [
+    ['ssh_authorization_revoked', 'revoked', 'authorization_revoked'],
+    ['ssh_authorization_rejected', 'auth-rejected', 'protocol_auth_rejected'],
+  ] as const) {
+    const stack = await readyStack();
+    await stack.controller.dispose();
+    const record = Object.freeze({
+      ...stack.record,
+      routes: Object.freeze([{
+        kind: 'ssh' as const,
+        host: 'studio.example.com',
+        port: 22,
+        username: 'sovrel-mobile',
+        hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+        mobileProtocolPort: 19_443,
+      }]),
+    });
+    const ssh: SshRouteDialer = {
+      async dial() {
+        throw Object.assign(new Error(code), { code });
+      },
+    };
+    const controller = controllerFor(
+      record,
+      stack.security,
+      new FakeRelayDialer(),
+      new FakeE2eeFactory(),
+      new FakeProtocolFactory(),
+      new FakeScheduler(stack.clock),
+      stack.clock,
+      stack.store,
+      undefined,
+      ssh,
+    );
+    const state = await controller.connect();
+    assert.equal(state.phase, phase);
+    assert.equal(state.failure?.code, failure);
+    assert.equal(state.failure?.retryable, false);
+    await controller.dispose();
+  }
+});
+
+test('relay route remains preferred when an SSH dialer hook and both routes exist', async () => {
+  const stack = await readyStack();
+  await stack.controller.dispose();
+  const sshDescriptor = Object.freeze({
+    kind: 'ssh' as const,
+    host: 'studio.example.com',
+    port: 22,
+    username: 'sovrel-mobile',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 19_443,
+  });
+  const record = Object.freeze({
+    ...stack.record,
+    routes: Object.freeze([sshDescriptor, ...stack.record.routes]),
+  });
+  let sshCalls = 0;
+  const ssh: SshRouteDialer = {
+    async dial() {
+      sshCalls += 1;
+      throw new Error('SSH should not be selected while Relay is available');
+    },
+  };
+  const relay = new FakeRelayDialer();
+  const controller = controllerFor(
+    record,
+    stack.security,
+    relay,
+    new FakeE2eeFactory(),
+    new FakeProtocolFactory(),
+    new FakeScheduler(stack.clock),
+    stack.clock,
+    stack.store,
+    undefined,
+    ssh,
+  );
+  assert.equal(controller.getState().route?.kind, 'relay');
+  const state = await controller.connect();
+  assert.equal(state.phase, 'ready');
+  assert.equal(relay.dialCalls, 1);
+  assert.equal(sshCalls, 0);
+  await controller.dispose();
 });
 
 test('wrong Windows fingerprint blocks before any Relay connection', async () => {
@@ -368,4 +531,88 @@ test('revocation is terminal in the pure state machine', () => {
     at: NOW + 2,
   });
   assert.equal(afterRetry, state);
+});
+
+test('Relay 4012 access_revoked and device_revoked close reasons terminate as revoked', async () => {
+  for (const close of [
+    { code: 4012, reason: 'access_revoked' },
+    { code: 1000, reason: 'device_revoked' },
+  ]) {
+    const stack = await readyStack();
+    await stack.controller.connect();
+    stack.relay.channels[0]?.serverClose(close);
+    await settle();
+    const state = stack.controller.getState();
+    assert.equal(state.phase, 'revoked');
+    assert.equal(state.deviceStatus, 'revoked');
+    assert.equal(state.authenticated, false);
+    assert.equal(state.failure?.code, 'authorization_revoked');
+    assert.equal(state.failure?.retryable, false);
+    assert.equal(stack.relay.dialCalls, 1);
+    assert.equal(stack.scheduler.pending.some((entry) => !entry.cancelled), false);
+    await stack.controller.dispose();
+  }
+});
+
+test('controller exposes ready request/stream operations and revokes on authorization_revoked', async () => {
+  const stack = await readyStack();
+  await stack.controller.connect();
+  let receivedOperationId = '';
+  stack.protocol.requestHandler = (request) => {
+    if (request.method === 'sessions.list') {
+      return { sessions: [{ id: 'session-1' }] };
+    }
+    if (request.method === 'relay.credential.refresh') {
+      receivedOperationId = request.options?.operationId ?? '';
+      return { state: 'completed', resultRef: { kind: 'mobile-relay-credential-refresh', id: receivedOperationId } };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  };
+  const result = await stack.controller.request('sessions.list', { limit: 1 });
+  assert.deepEqual(result, { sessions: [{ id: 'session-1' }] });
+  await assert.rejects(
+    stack.controller.request('sessions.follow', { topic: 'session.transcript' }),
+    /unsupported-method/u,
+  );
+
+  const cursor = { streamId: 'session.transcript:s-1', epoch: 'epoch-1', seq: 1 };
+  let invocation = 0;
+  stack.protocol.streamHandler = async () => {
+    invocation += 1;
+    return Object.freeze({
+      subscriptionId: '22222222-2222-4222-8222-222222222222',
+      topic: 'session.transcript',
+      mode: 'snapshot_first' as const,
+      get closed() {
+        return false;
+      },
+      async ack() {},
+      async close() {},
+    });
+  };
+  const stream = await stack.controller.openStream({
+    method: 'sessions.follow',
+    params: { topic: 'session.transcript' },
+    onEvent: () => {},
+  });
+  assert.equal(stream.subscriptionId, '22222222-2222-4222-8222-222222222222');
+  assert.equal(invocation, 1);
+
+  stack.protocol.requestHandler = () => {
+    throw new ProtocolAdapterError('authorization_revoked', {
+      protocolCode: 'authorization_revoked',
+      safeToRetrySameOperation: false,
+    });
+  };
+  await assert.rejects(
+    stack.controller.request('sessions.list', {}),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError &&
+      error.code === 'authorization_revoked',
+  );
+  assert.equal(stack.controller.getState().phase, 'revoked');
+  await settle();
+  assert.equal(stack.controller.getState().deviceStatus, 'revoked');
+  await stack.controller.dispose();
+  assert.equal(cursor.seq, 1);
 });

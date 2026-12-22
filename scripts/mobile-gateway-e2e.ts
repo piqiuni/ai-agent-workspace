@@ -35,6 +35,7 @@ import { mobilePairingBootstrapDigest } from "../server/src/mobile/identity/pair
 import { buildMobilePairingTranscript } from "../server/src/mobile/identity/transcript.js";
 import type { MobileGrant } from "../server/src/mobile/identity/types.js";
 import { hashMobilePairingCode } from "../server/src/mobile/identity/validation.js";
+import { FakeMobileSessionReadModel } from "../server/src/mobile/protocol/fixtures/fakeSessionDomain.js";
 import {
   createMobileRelayControlRouter,
 } from "../server/src/mobile/relay/controlAuth.js";
@@ -495,6 +496,26 @@ async function main(): Promise<void> {
       masterSecret: MASTER,
       gatewayVersion: "0.1.73-e2e",
       enabled: true,
+      sessionReadModel: new FakeMobileSessionReadModel({
+        userId: OWNER,
+        sessions: [{
+          id: "session-e2e",
+          title: "Synthetic E2E session",
+          provider: "codex",
+          status: "idle",
+          workspaceLabel: "E2E workspace",
+          updatedAt: now,
+        }],
+        transcripts: {
+          "session-e2e": [{ messages: [] }],
+        },
+      }),
+      resourceAuthorizer: {
+        isOwnedByUser: (userId, resource) =>
+          userId === OWNER &&
+          resource.kind === "conversation" &&
+          resource.id === "session-e2e",
+      },
       now: () => now,
       noiseEngine: new RustNoiseResponderEngine({
         executablePath: sidecarPath,
@@ -515,6 +536,10 @@ async function main(): Promise<void> {
     const grants: MobileGrant[] = [{
       capability: "sessions.read",
       resource: { kind: "gateway", id: runtime.gateway.gatewayId },
+      constraints: {},
+    }, {
+      capability: "transcripts.read",
+      resource: { kind: "conversation", id: "session-e2e" },
       constraints: {},
     }];
     const pairingCode = Buffer.alloc(32, 0x42).toString("base64url");
@@ -609,6 +634,32 @@ async function main(): Promise<void> {
       .flatMap((capability) => capability.methods.map((method) => method.name));
     assert.ok(methodNames.includes("relay.credential.refresh"));
     assert.ok(methodNames.includes("relay.credential.get"));
+    assert.ok(methodNames.includes("sessions.list"));
+    assert.ok(methodNames.includes("sessions.follow"));
+    const sessions = await approvedSession.session.request("sessions.list", { limit: 10 });
+    assert.equal((sessions.sessions as Array<{ id: string }>)[0]?.id, "session-e2e");
+    const follow = await approvedSession.session.request("sessions.follow", {
+      topic: "session.transcript",
+      target: { kind: "session", id: "session-e2e" },
+    });
+    assert.equal(follow.mode, "snapshot_first");
+    const snapshotEvent = await approvedSession.session.receiveJson();
+    assert.equal(snapshotEvent.type, "stream");
+    assert.equal(snapshotEvent.subscriptionId, follow.subscriptionId);
+    const snapshot = snapshotEvent.event as {
+      kind: string;
+      final: boolean;
+      cursor: { streamId: string; epoch: string; seq: number };
+    };
+    assert.equal(snapshot.kind, "snapshot");
+    assert.equal(snapshot.final, true);
+    assert.equal(snapshot.cursor.streamId, "session.transcript:session-e2e");
+    await approvedSession.session.sendJson({
+      v: 1,
+      type: "stream.ack",
+      subscriptionId: follow.subscriptionId,
+      cursor: snapshot.cursor,
+    });
 
     const refreshOperationId = crypto.randomUUID();
     const refreshReceipt = await approvedSession.session.request(
@@ -713,6 +764,8 @@ async function main(): Promise<void> {
       credentialEpoch: descriptor.epoch,
       gatewayRestarts: 1,
       revocationRejected: true,
+      sessionReadModelRegistered: true,
+      sessionStreamAck: true,
       securityBoundary: "sidecar prototype, not V4/V5 acceptance",
     }));
   } finally {

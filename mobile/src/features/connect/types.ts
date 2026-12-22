@@ -31,6 +31,8 @@ export type ConnectionStage =
   | 'reconnect-wait'
   | 'closed';
 
+export type PairingUiStatus = 'idle' | 'submitting' | 'pending' | 'approved' | 'error';
+
 export interface ApprovedGatewayRecord {
   readonly schemaVersion: 'sovrel-mobile-gateway-v1';
   readonly recordId: string;
@@ -75,15 +77,24 @@ export type PairingProbeOutcome =
   | { readonly status: 'pending'; readonly session: PairingSession }
   | { readonly status: 'approved'; readonly record: ApprovedGatewayRecord };
 
+export interface ProtocolMethodView {
+  readonly name: string;
+  readonly revision: number;
+  readonly safety: 'read' | 'stream' | 'operation';
+}
+
 export interface ProtocolCapabilityView {
   readonly id: string;
   readonly revision: number;
   readonly support: 'supported' | 'unsupported' | 'unknown';
-  readonly methods: readonly string[];
+  readonly methods: readonly ProtocolMethodView[];
 }
 
 export interface GatewayProtocolReady {
   readonly protocolVersion: number;
+  readonly connectionId: string;
+  readonly connectionEpoch: string;
+  readonly capabilitySetDigest: string;
   readonly gatewayVersion: string;
   readonly features: readonly string[];
   readonly capabilities: readonly ProtocolCapabilityView[];
@@ -110,6 +121,7 @@ export type ConnectionFailureCode =
   | 'protocol_incompatible'
   | 'protocol_auth_rejected'
   | 'device_revoked'
+  | 'authorization_revoked'
   | 'unknown';
 
 export interface ConnectionFailure {
@@ -131,6 +143,8 @@ export interface ConnectionState {
   readonly stage: ConnectionStage;
   readonly hasApprovedGateway: boolean;
   readonly gateway?: GatewayIdentity;
+  readonly deviceId?: string;
+  readonly grantRevision?: number;
   readonly route?: MobileRouteDescriptor;
   readonly authenticated: boolean;
   readonly deviceStatus: 'active' | 'revoked' | 'unknown';
@@ -138,6 +152,9 @@ export interface ConnectionState {
   readonly capabilities: readonly ProtocolCapabilityView[];
   readonly protocolVersion?: number;
   readonly gatewayVersion?: string;
+  readonly connectionId?: string;
+  readonly connectionEpoch?: string;
+  readonly capabilitySetDigest?: string;
   readonly lastConnectedAt?: number;
   readonly reconnectAttempt: number;
   readonly nextReconnectAt?: number;
