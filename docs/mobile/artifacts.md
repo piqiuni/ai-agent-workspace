@@ -52,15 +52,21 @@ Paths follow a separate privacy gate:
   encoded traversal, device names, control characters, and ambiguous Windows
   segments are rejected.
 - Absolute POSIX, Windows, UNC, tilde, and `file://` paths never enter projected
-  state. Only a two-segment tail such as `.../src/app.ts` is shown; user-home
-  prefixes and UNC server/share prefixes are removed.
+  state. Recognized absolute roots, user-home prefixes, and UNC server/share
+  prefixes are removed before at most a two-segment tail such as
+  `.../src/app.ts` is shown.
 - Any relative or absolute path containing a sensitive segment such as `.ssh`,
-  `.env`, private-key, or credential files renders `[redacted path]`, and
-  relative sensitive paths never expose `relativePath`.
-- Diff headers, binary summaries, and unclassified metadata containing absolute
-  machine paths (including common roots such as `/workspace`, `/projects`,
-  `/app`, `/mnt`, and `/opt`) or sensitive path segments are replaced with
-  fixed hidden-path placeholders before the model is exposed.
+  `.env`, private-key, or credential files renders `[redacted path]` and never
+  exposes `relativePath`; distinct redacted paths retain opaque internal
+  identities so they do not collide in duplicate checks or overwrite tree
+  leaves.
+- Diff headers, hunk section headings, backslash metadata lines, binary
+  summaries, and unclassified metadata containing absolute machine paths
+  (including common roots such as `/workspace`, `/projects`, `/app`, `/mnt`,
+  `/opt`, and `/dev`, except literal `/dev/null`) or sensitive/encoded path
+  segments are replaced with fixed hidden-path placeholders before the model is
+  exposed. ANSI and control sequences are normalized before checks and never
+  exposed in rendered metadata.
 
 ## Artifact Projection
 

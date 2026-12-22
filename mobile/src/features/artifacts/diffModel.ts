@@ -12,6 +12,7 @@ import {
   containsSensitiveArtifactPathSegment,
   hasAbsolutePathMarker,
   projectArtifactPath,
+  stripHiddenControlSequences,
   type ProjectedArtifactPath,
 } from './pathPrivacy';
 import type {
@@ -66,6 +67,11 @@ interface ParsedPatch {
   readonly failure: DiffFile['failure'];
 }
 
+interface ProjectedDiffEntry {
+  readonly file: DiffFile;
+  readonly identity: string;
+}
+
 interface MutableDirectory {
   readonly kind: 'directory';
   readonly id: string;
@@ -104,6 +110,36 @@ function fileNameFor(displayPath: string): string {
   return parts[parts.length - 1] ?? displayPath;
 }
 
+// Keep redacted paths distinguishable without persisting raw path text in model output.
+function opaqueArtifactPathKey(value: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  let third = 0x85ebca6b;
+  let fourth = 0xc2b2ae35;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193);
+    second = Math.imul(second ^ (code + index), 0x85ebca6b);
+    third = Math.imul(third ^ (code ^ (index << 1)), 0xc2b2ae35);
+    fourth = Math.imul(fourth ^ (code + (index << 3)), 0x27d4eb2f);
+  }
+  return [first, second, third, fourth]
+    .map((part) => (part >>> 0).toString(16).padStart(8, '0'))
+    .join('');
+}
+
+function internalPathIdentity(
+  rawPath: unknown,
+  projected: ProjectedArtifactPath | null,
+  index: number,
+): string {
+  if (projected?.relativePath !== null && projected?.relativePath !== undefined) {
+    return `relative:${projected.relativePath}`;
+  }
+  if (typeof rawPath === 'string') return `opaque:${opaqueArtifactPathKey(rawPath)}`;
+  return `entry:${index}`;
+}
+
 function failureFile(input: {
   readonly id: string;
   readonly path: ProjectedArtifactPath | null;
@@ -139,16 +175,25 @@ function safePathToken(token: string): string {
 }
 
 function sanitizeMetadataLine(line: string): string {
-  if (line.startsWith('--- ') || line.startsWith('+++ ')) {
-    const prefix = line.slice(0, 4);
-    const token = line.slice(4).split('\t', 1)[0] ?? '';
+  const cleanLine = stripHiddenControlSequences(line);
+  if (!cleanLine) return line.length === 0 ? '' : '[file metadata hidden]';
+
+  const pathLine =
+    line.startsWith('--- ') || line.startsWith('+++ ') ? line : cleanLine;
+  if (pathLine.startsWith('--- ') || pathLine.startsWith('+++ ')) {
+    const prefix = pathLine.slice(0, 4);
+    const token = pathLine.slice(4).split('\t', 1)[0] ?? '';
     return `${prefix}${safePathToken(token)}`;
   }
-  if (line.startsWith('diff --git ')) {
-    if (line.includes('\\') || hasAbsolutePathMarker(line) || /(?:^|\s)[A-Za-z]:/.test(line)) {
+  if (cleanLine.startsWith('diff --git ')) {
+    if (
+      cleanLine.includes('\\') ||
+      hasAbsolutePathMarker(cleanLine) ||
+      /(?:^|\s)[A-Za-z]:/.test(cleanLine)
+    ) {
       return 'diff --git [path hidden]';
     }
-    const match = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    const match = /^diff --git a\/(.+) b\/(.+)$/.exec(cleanLine);
     if (!match) return 'diff --git [path hidden]';
     const left = projectArtifactPath(match[1]);
     const right = projectArtifactPath(match[2]);
@@ -157,24 +202,50 @@ function sanitizeMetadataLine(line: string): string {
     }
     return `diff --git a/${left.relativePath} b/${right.relativePath}`;
   }
-  if (line.startsWith('rename from ') || line.startsWith('rename to ')) {
-    const prefix = line.startsWith('rename from ') ? 'rename from ' : 'rename to ';
-    return `${prefix}${safePathToken(line.slice(prefix.length))}`;
+  if (cleanLine.startsWith('rename from ') || cleanLine.startsWith('rename to ')) {
+    const prefix = cleanLine.startsWith('rename from ') ? 'rename from ' : 'rename to ';
+    return `${prefix}${safePathToken(cleanLine.slice(prefix.length))}`;
   }
-  if (line.startsWith('Binary files ')) {
+  if (cleanLine.startsWith('Binary files ')) {
     if (
-      line.includes('\\') ||
-      hasAbsolutePathMarker(line) ||
-      containsSensitiveArtifactPathSegment(line)
+      cleanLine.includes('\\') ||
+      hasAbsolutePathMarker(cleanLine) ||
+      containsSensitiveArtifactPathSegment(cleanLine)
     ) {
       return 'Binary files [path hidden] differ';
     }
-    return line;
+    return cleanLine;
   }
-  if (hasAbsolutePathMarker(line) || containsSensitiveArtifactPathSegment(line)) {
+  const backslashPayload = cleanLine.startsWith('\\') ? cleanLine.slice(1) : null;
+  if (
+    hasAbsolutePathMarker(cleanLine) ||
+    containsSensitiveArtifactPathSegment(cleanLine) ||
+    (backslashPayload !== null &&
+      (hasAbsolutePathMarker(backslashPayload) ||
+        containsSensitiveArtifactPathSegment(backslashPayload)))
+  ) {
     return '[file metadata hidden]';
   }
-  return line;
+  return cleanLine;
+}
+
+function sanitizeHunkLine(cleanLine: string): string {
+  if (!cleanLine) return '@@ [hidden path]';
+  const match = HUNK_HEADER.exec(cleanLine);
+  if (!match) {
+    return hasAbsolutePathMarker(cleanLine) ||
+      containsSensitiveArtifactPathSegment(cleanLine)
+      ? '@@ [hidden path]'
+      : cleanLine;
+  }
+  const suffix = cleanLine.slice(match[0].length);
+  if (
+    suffix.length > 0 &&
+    (hasAbsolutePathMarker(suffix) || containsSensitiveArtifactPathSegment(suffix))
+  ) {
+    return `${match[0]} [hidden path]`;
+  }
+  return cleanLine;
 }
 
 export function classifyDiffLine(line: string): DiffLine['kind'] {
@@ -266,15 +337,17 @@ function parsePatch(input: {
   let newCursor = 0;
 
   for (const rawLine of rawLines) {
-    const hunk = HUNK_HEADER.exec(rawLine);
+    const cleanLine = stripHiddenControlSequences(rawLine);
+    const hunk = HUNK_HEADER.exec(cleanLine);
     if (hunk) {
       inHunk = true;
       oldCursor = Number.parseInt(hunk[1]!, 10);
       newCursor = Number.parseInt(hunk[2]!, 10);
+      const sanitized = sanitizeHunkLine(cleanLine);
       lines.push(
         textLine(
           'hunk',
-          clipCharacters(rawLine, input.limits.maxDiffLineCharacters).text,
+          clipCharacters(sanitized, input.limits.maxDiffLineCharacters).text,
           oldCursor,
           newCursor,
         ),
@@ -284,13 +357,13 @@ function parsePatch(input: {
 
     const beforeHunkMeta =
       !inHunk &&
-      (rawLine.startsWith('diff --git ') ||
-        rawLine.startsWith('--- ') ||
-        rawLine.startsWith('+++ ') ||
-        rawLine.startsWith('rename from ') ||
-        rawLine.startsWith('rename to ') ||
-        rawLine.startsWith('Binary files ') ||
-        SAFE_META_PREFIXES.some((prefix) => rawLine.startsWith(prefix)));
+      (cleanLine.startsWith('diff --git ') ||
+        cleanLine.startsWith('--- ') ||
+        cleanLine.startsWith('+++ ') ||
+        cleanLine.startsWith('rename from ') ||
+        cleanLine.startsWith('rename to ') ||
+        cleanLine.startsWith('Binary files ') ||
+        SAFE_META_PREFIXES.some((prefix) => cleanLine.startsWith(prefix)));
     if (beforeHunkMeta) {
       const sanitized = sanitizeMetadataLine(rawLine);
       const clipped = clipCharacters(sanitized, input.limits.maxDiffLineCharacters);
@@ -299,16 +372,18 @@ function parsePatch(input: {
       continue;
     }
 
-    if (rawLine.startsWith('\\')) {
-      const clipped = clipCharacters(rawLine, input.limits.maxDiffLineCharacters);
+    if (cleanLine.startsWith('\\')) {
+      const sanitized = sanitizeMetadataLine(rawLine);
+      const clipped = clipCharacters(sanitized, input.limits.maxDiffLineCharacters);
       if (clipped.truncated) reasons.add('line_length');
       lines.push(textLine('meta', clipped.text));
       continue;
     }
 
-    if (rawLine.startsWith('@@ ') || rawLine.startsWith('@@ -')) {
+    if (cleanLine.startsWith('@@ ') || cleanLine.startsWith('@@ -')) {
       inHunk = true;
-      const clipped = clipCharacters(rawLine, input.limits.maxDiffLineCharacters);
+      const sanitized = sanitizeHunkLine(cleanLine);
+      const clipped = clipCharacters(sanitized, input.limits.maxDiffLineCharacters);
       if (clipped.truncated) reasons.add('line_length');
       lines.push(textLine('hunk', clipped.text));
       continue;
@@ -373,9 +448,10 @@ function projectDiffFile(
   limits: ArtifactLimits,
   budget: DiffBudget,
   seenPaths: Set<string>,
-): DiffFile {
+): ProjectedDiffEntry {
   const record = isRecord(raw) ? raw : null;
   const fallbackPath = record ? projectArtifactPath(record.path) : null;
+  const fallbackIdentity = internalPathIdentity(record?.path, fallbackPath, index);
   const fallbackId =
     record && isSafeIdentifier(record.id, 128) ? record.id : `diff-invalid-${index + 1}`;
   if (
@@ -394,41 +470,50 @@ function projectDiffFile(
     typeof record.truncated !== 'boolean' ||
     !(record.patch === null || typeof record.patch === 'string')
   ) {
-    return failureFile({
-      id: fallbackId,
-      path: fallbackPath,
-      reason: 'invalid',
-      code: 'invalid_diff_file',
-    });
+    return {
+      file: failureFile({
+        id: fallbackId,
+        path: fallbackPath,
+        reason: 'invalid',
+        code: 'invalid_diff_file',
+      }),
+      identity: fallbackIdentity,
+    };
   }
 
   const path = projectArtifactPath(record.path);
+  const identity = internalPathIdentity(record.path, path, index);
   const status = record.status as DiffFileStatus;
   if (path.invalid) {
-    return failureFile({
-      id: record.id,
-      path,
-      status,
-      additions: record.additions,
-      deletions: record.deletions,
-      reason: 'path',
-      code: 'invalid_path',
-    });
+    return {
+      file: failureFile({
+        id: record.id,
+        path,
+        status,
+        additions: record.additions,
+        deletions: record.deletions,
+        reason: 'path',
+        code: 'invalid_path',
+      }),
+      identity,
+    };
   }
 
-  const pathKey = path.relativePath ?? path.displayPath;
-  if (seenPaths.has(pathKey)) {
-    return failureFile({
-      id: record.id,
-      path,
-      status,
-      additions: record.additions,
-      deletions: record.deletions,
-      reason: 'invalid',
-      code: 'duplicate_path',
-    });
+  if (seenPaths.has(identity)) {
+    return {
+      file: failureFile({
+        id: record.id,
+        path,
+        status,
+        additions: record.additions,
+        deletions: record.deletions,
+        reason: 'invalid',
+        code: 'duplicate_path',
+      }),
+      identity,
+    };
   }
-  seenPaths.add(pathKey);
+  seenPaths.add(identity);
 
   const parsed = parsePatch({
     patch: record.patch,
@@ -439,21 +524,24 @@ function projectDiffFile(
     limits,
     budget,
   });
-  return Object.freeze({
-    id: record.id,
-    name: fileNameFor(path.displayPath),
-    displayPath: path.displayPath,
-    relativePath: path.relativePath,
-    pathRedacted: path.redacted,
-    status,
-    additions: record.additions,
-    deletions: record.deletions,
-    binary: record.binary,
-    truncated: parsed.reasons.length > 0,
-    truncationReasons: parsed.reasons,
-    lines: parsed.lines,
-    failure: parsed.failure,
-  });
+  return {
+    file: Object.freeze({
+      id: record.id,
+      name: fileNameFor(path.displayPath),
+      displayPath: path.displayPath,
+      relativePath: path.relativePath,
+      pathRedacted: path.redacted,
+      status,
+      additions: record.additions,
+      deletions: record.deletions,
+      binary: record.binary,
+      truncated: parsed.reasons.length > 0,
+      truncationReasons: parsed.reasons,
+      lines: parsed.lines,
+      failure: parsed.failure,
+    }),
+    identity,
+  };
 }
 
 function compareNames(left: string, right: string): number {
@@ -502,7 +590,9 @@ function freezeTree(
   });
 }
 
-function buildDiffTree(files: readonly DiffFile[]): readonly DiffTreeNode[] {
+function buildDiffTree(
+  entries: readonly ProjectedDiffEntry[],
+): readonly DiffTreeNode[] {
   const root: MutableDirectory = {
     kind: 'directory',
     id: 'dir:',
@@ -511,7 +601,8 @@ function buildDiffTree(files: readonly DiffFile[]): readonly DiffTreeNode[] {
     children: new Map(),
   };
 
-  for (const file of files) {
+  for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+    const { file, identity } = entries[entryIndex]!;
     const path = file.relativePath ?? file.displayPath;
     const segments = path.split('/').filter(Boolean);
     const safeSegments = segments.length > 0 ? segments : [file.name];
@@ -536,7 +627,7 @@ function buildDiffTree(files: readonly DiffFile[]): readonly DiffTreeNode[] {
       current = directory;
     }
     const leaf = safeSegments[safeSegments.length - 1] ?? file.name;
-    current.children.set(leaf, {
+    current.children.set(`\u0000file:${identity}:${entryIndex}`, {
       kind: 'file',
       id: `file-node:${file.id}`,
       name: leaf,
@@ -580,9 +671,10 @@ export function projectDiff(
     remainingLines: limits.maxDiffLinesTotal,
   };
   const seenPaths = new Set<string>();
-  const files = selected.map((entry, index) =>
+  const projectedEntries = selected.map((entry, index) =>
     projectDiffFile(entry, index, limits, budget, seenPaths),
   );
+  const files = projectedEntries.map((entry) => entry.file);
   const omittedFiles = rawChanges.length - selected.length;
   let additions = 0;
   let deletions = 0;
@@ -592,7 +684,7 @@ export function projectDiff(
   }
   return Object.freeze({
     files: Object.freeze(files),
-    tree: buildDiffTree(files),
+    tree: buildDiffTree(projectedEntries),
     totals: Object.freeze({ files: files.length, additions, deletions }),
     truncated:
       omittedFiles > 0 || files.some((file) => file.truncated),

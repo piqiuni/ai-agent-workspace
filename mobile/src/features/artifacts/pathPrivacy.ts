@@ -11,12 +11,13 @@ const SENSITIVE_SEGMENT = /^(?:\.ssh|\.aws|\.gnupg|\.config|\.env(?:\..*)?|\.(?:
 const ENCODED_PATH_MARKER = /%(?:2e|2f|5c)/i;
 const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const METADATA_PATH_DELIMITER = /[\s"'`=()[\]{},;:<>?!#|]+/;
-const POSIX_ABSOLUTE_PATH_ROOTS = [
+const POSIX_ABSOLUTE_PATH_ROOT_LIST = [
   'app',
   'applications',
   'bin',
   'boot',
   'data',
+  'dev',
   'etc',
   'home',
   'lib',
@@ -45,11 +46,19 @@ const POSIX_ABSOLUTE_PATH_ROOTS = [
   'volumes',
   'workspace',
   'workspaces',
-].join('|');
+];
+const POSIX_ABSOLUTE_PATH_ROOTS = POSIX_ABSOLUTE_PATH_ROOT_LIST.join('|');
+const POSIX_ABSOLUTE_PATH_ROOT_SET = new Set(POSIX_ABSOLUTE_PATH_ROOT_LIST);
 const POSIX_ABSOLUTE_PATH_MARKER = new RegExp(
-  `(?:^|[\\s"'=(])(?:(?:a|b)//|/(?:${POSIX_ABSOLUTE_PATH_ROOTS})(?=/|$|[\\s"',;)]))`,
+  String.raw`(?:^|[\s"'=(:\[{,;])(?:[ab]//|/+(?:${POSIX_ABSOLUTE_PATH_ROOTS})/)`,
   'i',
 );
+const POSIX_ABSOLUTE_ROOT_MARKER = new RegExp(
+  String.raw`(?:^|[\s"'=(:\[{,;])/+(?:${POSIX_ABSOLUTE_PATH_ROOTS})(?=$|[\s"',;)\]}])`,
+  'i',
+);
+const LITERAL_DEV_NULL_REFERENCE =
+  /(^|[\s"'=(:\[{,;])\/dev\/null(?=$|[\s"',;)\]}])/g;
 
 type RelativeArtifactPathClassification =
   | { readonly kind: 'valid'; readonly path: string }
@@ -63,7 +72,7 @@ export interface ProjectedArtifactPath {
   readonly invalid: boolean;
 }
 
-function stripHiddenControlSequences(value: string): string {
+export function stripHiddenControlSequences(value: string): string {
   return value.replace(ANSI_PATTERN, '').replace(CONTROL_PATTERN, '');
 }
 
@@ -77,6 +86,13 @@ function isAbsoluteLike(value: string): boolean {
     /^[\\/]/.test(value) ||
     /^~(?:[\\/]|$)/.test(value) ||
     URI_SCHEME.test(value)
+  );
+}
+
+function stripNonFileUrls(value: string): string {
+  return value.replace(
+    /\b[A-Za-z][A-Za-z0-9+.-]+:\/\/[^\s"'<>]+/g,
+    (candidate) => (/^file:\/\//i.test(candidate) ? candidate : ' '),
   );
 }
 
@@ -165,8 +181,17 @@ function maskAbsolutePath(value: string): string {
   const homeIndex = parts.findIndex((part) =>
     /^(?:users|home|documents and settings)$/i.test(part),
   );
-  if (homeIndex >= 0 && homeIndex + 1 < parts.length) {
+  const strippedHomePrefix = homeIndex >= 0 && homeIndex + 1 < parts.length;
+  if (strippedHomePrefix) {
     parts = parts.slice(homeIndex + 2);
+  } else {
+    if (parts[0] === '~') parts = parts.slice(1);
+    if (
+      parts.length > 0 &&
+      POSIX_ABSOLUTE_PATH_ROOT_SET.has(parts[0]!.toLowerCase())
+    ) {
+      parts = parts.slice(1);
+    }
   }
 
   parts = parts.map((part) => stripHiddenControlSequences(part)).filter(Boolean);
@@ -235,7 +260,10 @@ export function redactArtifactPath(value: unknown): string {
 }
 
 export function containsSensitiveArtifactPathSegment(value: string): boolean {
-  for (const token of value.split(METADATA_PATH_DELIMITER)) {
+  const clean = stripHiddenControlSequences(value);
+  if (!clean) return false;
+  if (ENCODED_PATH_MARKER.test(clean)) return true;
+  for (const token of clean.split(METADATA_PATH_DELIMITER)) {
     if (!token) continue;
     const candidate = token.replace(/^[ab]\//i, '');
     for (const segment of candidate.split(/[\\/]+/)) {
@@ -246,12 +274,17 @@ export function containsSensitiveArtifactPathSegment(value: string): boolean {
 }
 
 export function hasAbsolutePathMarker(value: string): boolean {
+  const clean = stripNonFileUrls(stripHiddenControlSequences(value)).replace(
+    LITERAL_DEV_NULL_REFERENCE,
+    '$1',
+  );
   return (
-    POSIX_ABSOLUTE_PATH_MARKER.test(value) ||
-    /(?:^|[\s"'=(])(?:[A-Za-z]:[\\/]|\\\\|~(?:[\\/]|$)|file:)/i.test(
-      value,
+    POSIX_ABSOLUTE_PATH_MARKER.test(clean) ||
+    POSIX_ABSOLUTE_ROOT_MARKER.test(clean) ||
+    /(?:^|[\s"'=(:\[{,;])(?:[A-Za-z]:[\\/]|\\\\|~(?:[\\/]|$)|file:)/i.test(
+      clean,
     ) ||
-    /\/[A-Za-z]:\//.test(value) ||
-    /\\Users\\/i.test(value)
+    /\/[A-Za-z]:\//.test(clean) ||
+    /\\Users\\/i.test(clean)
   );
 }
