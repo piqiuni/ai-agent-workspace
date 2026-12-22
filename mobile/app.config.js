@@ -44,6 +44,11 @@ function resolveGatewayHttpPort(raw) {
 }
 
 module.exports = ({ config }) => {
+  if (String(appJson.expo?.version ?? "") !== packageJson.version) {
+    throw new Error(
+      `mobile/app.json version (${appJson.expo?.version}) must match mobile/package.json (${packageJson.version})`,
+    );
+  }
   const base = config && config.name ? config : appJson.expo;
   const version = resolveVersion(process.env.SOVREL_MOBILE_VERSION);
   const buildNumber = resolveBuildNumber(
