@@ -4,6 +4,12 @@ This document defines the boundary between the React Native connection UI and
 the native security/runtime module required by #403. It is an implementation
 contract, not evidence that a physical-device build has passed.
 
+P2P acceleration is governed by
+[ADR 0041](../adr/0041-relay-first-p2p-acceleration.md). It adds a separate
+P2P route binding, `Noise_IK` session, and native WebRTC lifecycle; existing
+Relay key, identity, authorization, and write-safety boundaries remain
+unchanged.
+
 ## Runtime resolution
 
 `createDefaultMobileConnectionRuntime()` resolves the local Expo module in
