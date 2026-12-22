@@ -445,10 +445,61 @@ node scripts/relay-self-host-acceptance.mjs
 
 ### 隔离验收记录
 
-本分支在 `b48e2a542430ccfef24ccbd7498001812b1a1bc6` 基线上完成实现。最终执行
-环境、提交 SHA、镜像 digest、命令和结果将在隔离 WSL2 Ubuntu 24.04 的
-Docker/Compose 验收后记录于此；未在公共 DNS、防火墙、Tunnel 或生产主机执行。
+- 日期：2026-12-23
+- 实现提交：`899f62e55d9a63d7d27f0e2dfeaa3963507a6919`
+- 基线：`b48e2a542430ccfef24ccbd7498001812b1a1bc6`
+- 环境：本地 WSL2 Ubuntu 24.04.3 x86_64，Linux 6.6.87.2，Node `v24.24.0`，
+  Docker Engine `29.1.3`，Compose `2.40.3+ds1-0ubuntu1~24.04.1`，OpenSSL
+  `3.0.13`
+- 固定基础镜像：`node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e`
 
-当前未由 Relay-only 验收器覆盖的项目：外部 CA 签发/公共主机名解析、真实
-Caddy/nginx 进程转发、公共入口防火墙、以及连接真实 Gateway 控制面的
-`gatewayControl` 端到端握手。这些项目不得由本记录推断为已认证。
+直接访问 Docker Hub 时连接被重置；WSL 内通过 registry mirror 获取并校验了上述
+同一 digest 的基础镜像。验收本身没有设置 `RELAY_ACCEPTANCE_NODE_IMAGE` 覆盖。
+
+实际执行：
+
+```powershell
+npm --prefix relay ci
+npm --prefix relay run typecheck
+npm --prefix relay run build
+npm --prefix relay test
+node --test deploy/relay/tests/deploy-contract.test.mjs
+node scripts/relay-self-host-acceptance.mjs
+npm run check:lines
+npm run check:i18n
+```
+
+结果：
+
+- 部署契约 `11/11` 通过；Relay typecheck/build 通过；Relay 测试 `102/102`
+  通过（Windows Node 24 与 WSL Linux Node 24 均通过）；行数门禁与严格 i18n
+  审计通过。协调者独立复核在同一提交上再次得到契约 `11/11`、Relay `102/102`。
+- `relay-self-host-acceptance.mjs` 返回 `ok=true`、`cleanup=true`，所有阶段通过：
+  自建 v1 镜像 `sha256:5f7c2d5add2b523f2ad5204ed6db4706b0600907be5847b9d03da21914b5c594`，
+  升级 v2 镜像 `sha256:c91403807263be4fb9bdceddb3712394d51bbff833f6743300b3b8406cfe1088`，
+  回滚恢复 v1 的同一 digest。
+- Gateway control 覆盖文件渲染为 3 个只读挂载（基础配置、TLS、控制密钥）；
+  容器以 UID `1000` 运行、根文件系统/挂载只读、capability 全丢弃、资源限额和
+  `json-file` 轮转生效；`/healthz` 与 `/readyz` 返回 200，普通 HTTP 访问 Relay
+  路径返回 404，TLS 1.2/1.3 均通过证书链和主机名校验。
+- 错误凭据以 `4001 join_rejected` 关闭；Gateway/Mobile 双向不透明帧逐字节不变；
+  重启保持容器并完成证书轮换，旧 CA 被拒绝；升级替换镜像，回滚精确恢复原
+  digest，随后健康检查与路由均恢复。
+- 世界可读私钥被拒绝，稳定错误码为 `tls_file_invalid`，错误输出无路径/密钥；
+  12 类禁用材料在 4 条生命周期启动日志、容器元数据与诊断输出中均为 0 命中；
+  诊断自检覆盖 7 类脱敏模式。验收容器、网络、临时镜像与临时目录均已清理。
+
+证据边界：
+
+- WSL 中的 Linux `git` 无法解析 Windows worktree 的绝对 `gitdir`，故验收器自身
+  记录的 `source.baseCommit` 为 `unknown`、`workingTreeClean` 为 `null`。上面的
+  提交 SHA 与干净工作树由 Windows Git 和独立复核在验收前后确认；不把未读取到的
+  Git 状态伪装成已验证字段。
+- `zgca_pro6000` 是可达的 x86_64 Linux root 主机，但只有 rootful Podman `3.4.4`
+  （VFS）、没有 Docker、`podman-compose` 或 `docker-compose`，且 PID 1 不是
+  systemd，因此没有在该主机上运行 Compose 验收，也没有为测试安装新软件。公共
+  DNS、防火墙、Tunnel 与生产主机均未修改。
+- Relay-only 验收器不覆盖外部 CA 签发/公共主机名解析、真实 Caddy/nginx 进程
+  转发、公共入口防火墙、连接真实 Gateway 控制面的 `gatewayControl` 端到端握手、
+  真机 E2EE 配对或 APNs/FCM（自托管 v1 明确禁用推送）。这些项目不得由本记录
+  推断为已认证。
