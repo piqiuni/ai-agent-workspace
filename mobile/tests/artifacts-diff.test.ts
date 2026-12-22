@@ -282,7 +282,6 @@ test('metadata path detection generalizes across path forms, quotes, and Unicode
     '\u6765\u6e90\uff1a[/mnt/secret.ts]',
     '\uff08/build/x\uff09',
     '\u8def\u5f84\uff1a\u300c\\workspace\\notes.md\u300d',
-    'Path./repo/notes.md',
   ]) {
     assert.equal(hasAbsolutePathMarker(value), true, value);
   }
@@ -307,6 +306,14 @@ test('metadata path detection generalizes across path forms, quotes, and Unicode
     './repo/notes.md',
     '../repo/notes.md',
     'src/../repo/notes.md',
+    'pages/[id]/route.ts',
+    'app/(dashboard)/layout.tsx',
+    'C++/src/main.cpp',
+    'a-/notes.md',
+    'copy from pages/[id]/route.ts',
+    'copy from app/(dashboard)/layout.tsx',
+    'copy from C++/src/main.cpp',
+    'copy from a-/notes.md',
   ]) {
     assert.equal(hasAbsolutePathMarker(value), false, value);
   }
@@ -393,6 +400,283 @@ test('metadata path detection generalizes across path forms, quotes, and Unicode
     'copy from a/repo/notes.md',
     'copy from progress 100%2e5 complete',
     'copy from src/100%2e5',
+  ]);
+});
+
+test('leading-dot and device paths redact consistently in metadata and projection', () => {
+  const cases = [
+    { input: '/./workspace/notes.md', display: '.../notes.md' },
+    { input: '/../repo/notes.md', display: '.../notes.md' },
+    { input: '/.gitignore', display: '[hidden path]' },
+    { input: '\\workspace', display: '[hidden path]' },
+    { input: '\\\\.\\pipe\\relay', display: '.../relay' },
+  ];
+
+  for (const { input, display } of cases) {
+    assert.equal(hasAbsolutePathMarker(input), true, input);
+    const projected = projectArtifactPath(input);
+    assert.equal(projected.displayPath, display, input);
+    assert.equal(projected.relativePath, null, input);
+    assert.equal(projected.redacted, true, input);
+    assert.equal(JSON.stringify(projected).includes(input), false, input);
+
+    const model = projectDiff([rawDiffFile({ id: 'diff-leading-dot', path: input })]);
+    assert.equal(
+      JSON.stringify(model).includes(input.replace(/\\/g, '/')),
+      false,
+      input,
+    );
+  }
+  assert.equal(
+    JSON.stringify(projectArtifactPath('\\\\.\\pipe\\relay')).includes('pipe'),
+    false,
+  );
+
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-leading-dot-metadata',
+      patch: [
+        'diff --git a/src/app.ts b/src/app.ts',
+        '--- a/src/app.ts',
+        '+++ b/src/app.ts',
+        'copy from /./workspace/notes.md',
+        'copy from /../repo/notes.md',
+        'copy from /.gitignore',
+        'copy from \\workspace',
+        'copy from \\\\.\\pipe\\relay',
+        'Binary files /.gitignore and b/app/logo.png differ',
+        'Binary files \\\\.\\pipe\\relay and b/app/logo.png differ',
+        '@@ -1 +1 @@',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const metadata = model.files[0]?.lines
+    .filter((line) => line.kind === 'meta')
+    .map((line) => (line.kind === 'meta' ? line.text : ''));
+  assert.deepEqual(metadata, [
+    'diff --git a/src/app.ts b/src/app.ts',
+    '--- src/app.ts',
+    '+++ src/app.ts',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    'Binary files [path hidden] differ',
+    'Binary files [path hidden] differ',
+  ]);
+});
+
+test('encoded separators decode into sensitive segments while numeric percent text stays visible', () => {
+  for (const value of ['src%2F.env', 'src%2F%2eenv', 'foo%5C.env']) {
+    assert.equal(containsSensitiveArtifactPathSegment(value), true, value);
+    assert.equal(sanitizeRelativeArtifactPath(value), null, value);
+    assert.deepEqual(
+      projectArtifactPath(value),
+      {
+        displayPath: '[redacted path]',
+        relativePath: null,
+        redacted: true,
+        invalid: false,
+      },
+      value,
+    );
+  }
+  assert.equal(containsSensitiveArtifactPathSegment('progress 100%2e5 complete'), false);
+  assert.deepEqual(projectArtifactPath('progress 100%2e5 complete'), {
+    displayPath: 'progress 100%2e5 complete',
+    relativePath: 'progress 100%2e5 complete',
+    redacted: false,
+    invalid: false,
+  });
+
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-encoded-separators',
+      patch: [
+        'diff --git a/src%2F.env b/src%2F.env',
+        '--- a/src%2F.env',
+        '+++ b/src%2F.env',
+        'rename from src%2F.env',
+        'Binary files a/src%2F.env and b/src%2F.env differ',
+        'copy from src%2F.env',
+        'copy from src%2F%2eenv',
+        'copy from foo%5C.env',
+        'copy from progress 100%2e5 complete',
+        'copy from src/100%2e5',
+        '@@ -1 +1 @@',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const metadata = model.files[0]?.lines
+    .filter((line) => line.kind === 'meta')
+    .map((line) => (line.kind === 'meta' ? line.text : ''));
+  assert.deepEqual(metadata, [
+    'diff --git [path hidden]',
+    '--- [hidden path]',
+    '+++ [hidden path]',
+    'rename from [hidden path]',
+    'Binary files [path hidden] differ',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    'copy from progress 100%2e5 complete',
+    'copy from src/100%2e5',
+  ]);
+});
+
+test('arbitrary bracket and quote wrappers cannot hide absolute or sensitive headers', () => {
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-wrapper-headers',
+      path: 'src/app.ts',
+      patch: [
+        'diff --git \u00ab/repo/notes.md\u00bb \u00ab/repo/notes.md\u00bb',
+        'diff --git \u2039/repo/notes.md\u203a \u2039/repo/notes.md\u203a',
+        'diff --git [/repo/notes.md] [/repo/notes.md]',
+        'diff --git {/repo/notes.md} {/repo/notes.md}',
+        '--- \u00ab/repo/notes.md\u00bb',
+        '--- \u2039/repo/notes.md\u203a',
+        '--- [/repo/notes.md]',
+        '--- {/repo/notes.md}',
+        '--- \u00ab/repo/notes.md\u203a',
+        'rename from \u00ab/repo/notes.md\u00bb',
+        'rename from \u2039/repo/notes.md\u203a',
+        'rename from [/repo/notes.md]',
+        'rename from {/repo/notes.md}',
+        '--- \u00absrc%2F.env\u00bb',
+        '--- [src%2F.env]',
+        '--- {src/.env}',
+        '--- \u2039src/.env\u203a',
+        '@@ -1 +1 @@',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const metadata = model.files[0]?.lines
+    .filter((line) => line.kind === 'meta')
+    .map((line) => (line.kind === 'meta' ? line.text : ''));
+  assert.deepEqual(metadata, [
+    'diff --git [path hidden]',
+    'diff --git [path hidden]',
+    'diff --git [path hidden]',
+    'diff --git [path hidden]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    'rename from [hidden path]',
+    'rename from [hidden path]',
+    'rename from [hidden path]',
+    'rename from [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+  ]);
+  const serialized = JSON.stringify(model);
+  for (const leak of ['/repo', '.env']) {
+    assert.equal(serialized.includes(leak), false, leak);
+  }
+});
+
+test('safe boundary policy preserves framework-relative paths while recognizing explicit openings', () => {
+  for (const value of [
+    '/repo/notes.md',
+    'see /repo/notes.md',
+    '\t/repo/notes.md',
+    '"/repo/notes.md"',
+    "'/repo/notes.md'",
+    '`/repo/notes.md`',
+    '(/repo/notes.md)',
+    '[/repo/notes.md]',
+    '{/repo/notes.md}',
+    '\u00ab/repo/notes.md\u00bb',
+    '\u2039/repo/notes.md\u203a',
+    '\u201c/repo/notes.md\u201d',
+    '\u2018/repo/notes.md\u2019',
+    '\u300c/repo/notes.md\u300d',
+    '\u300e/repo/notes.md\u300f',
+    '\u300a/repo/notes.md\u300b',
+    '\u3008/repo/notes.md\u3009',
+    '\u3010/repo/notes.md\u3011',
+    '\uff08/repo/notes.md\uff09',
+    'source:/repo/notes.md',
+    '\u6765\u6e90\uff1a/repo/notes.md',
+    'source=/repo/notes.md',
+    'source</repo/notes.md',
+    'source>/repo/notes.md',
+    'source|/repo/notes.md',
+  ]) {
+    assert.equal(hasAbsolutePathMarker(value), true, value);
+  }
+
+  for (const value of [
+    'pages/[id]/route.ts',
+    'app/(dashboard)/layout.tsx',
+    'C++/src/main.cpp',
+    'a-/notes.md',
+    'copy from pages/[id]/route.ts',
+    'copy from app/(dashboard)/layout.tsx',
+    'copy from C++/src/main.cpp',
+    'copy from a-/notes.md',
+  ]) {
+    assert.equal(hasAbsolutePathMarker(value), false, value);
+    assert.equal(containsSensitiveArtifactPathSegment(value), false, value);
+  }
+
+  for (const value of [
+    'pages/[id]/route.ts',
+    'app/(dashboard)/layout.tsx',
+    'C++/src/main.cpp',
+    'a-/notes.md',
+  ]) {
+    assert.equal(projectArtifactPath(value).relativePath, value, value);
+  }
+
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-framework-relative',
+      path: 'pages/[id]/route.ts',
+      patch: [
+        'diff --git a/pages/[id]/route.ts b/pages/[id]/route.ts',
+        '--- a/app/(dashboard)/layout.tsx',
+        '+++ b/app/(dashboard)/layout.tsx',
+        'rename from C++/src/main.cpp',
+        'rename from pages/[id]/route.ts',
+        'rename from app/(dashboard)/layout.tsx',
+        'rename from a-/notes.md',
+        'Binary files a/pages/[id]/route.ts and b/pages/[id]/route.ts differ',
+        'Binary files a/app/(dashboard)/layout.tsx and b/app/(dashboard)/layout.tsx differ',
+        'copy from pages/[id]/route.ts',
+        'copy from app/(dashboard)/layout.tsx',
+        'copy from C++/src/main.cpp',
+        'copy from a-/notes.md',
+        '@@ -1 +1 @@',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const metadata = model.files[0]?.lines
+    .filter((line) => line.kind === 'meta')
+    .map((line) => (line.kind === 'meta' ? line.text : ''));
+  assert.deepEqual(metadata, [
+    'diff --git a/pages/[id]/route.ts b/pages/[id]/route.ts',
+    '--- app/(dashboard)/layout.tsx',
+    '+++ app/(dashboard)/layout.tsx',
+    'rename from C++/src/main.cpp',
+    'rename from pages/[id]/route.ts',
+    'rename from app/(dashboard)/layout.tsx',
+    'rename from a-/notes.md',
+    'Binary files a/pages/[id]/route.ts and b/pages/[id]/route.ts differ',
+    'Binary files a/app/(dashboard)/layout.tsx and b/app/(dashboard)/layout.tsx differ',
+    'copy from pages/[id]/route.ts',
+    'copy from app/(dashboard)/layout.tsx',
+    'copy from C++/src/main.cpp',
+    'copy from a-/notes.md',
   ]);
 });
 

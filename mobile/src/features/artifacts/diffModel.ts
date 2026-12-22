@@ -61,6 +61,8 @@ const PATH_QUOTE_PAIRS: Readonly<Record<string, string>> = Object.freeze({
   '`': '`',
   '\u201c': '\u201d',
   '\u2018': '\u2019',
+  '\u00ab': '\u00bb',
+  '\u2039': '\u203a',
   '\u300c': '\u300d',
   '\u300e': '\u300f',
   '\u300a': '\u300b',
@@ -205,6 +207,9 @@ function unwrapPathToken(token: string): string | null {
 }
 
 function safePathToken(token: string): string {
+  if (hasAbsolutePathMarker(token) || containsSensitiveArtifactPathSegment(token)) {
+    return '[hidden path]';
+  }
   const unwrapped = unwrapPathToken(token);
   if (unwrapped === null) return '[hidden path]';
   if (unwrapped === '/dev/null') return unwrapped;

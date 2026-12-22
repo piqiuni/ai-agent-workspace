@@ -12,12 +12,15 @@ const ENCODED_PATH_BOUNDARY_MARKER = /(?:^|[\\/])%(?:2e|2f|5c)/i;
 const ENCODED_PATH_SEPARATOR_MARKER = /%(?:2f|5c)/i;
 const ENCODED_PATH_ESCAPE = /%(2e|2f|5c)/gi;
 const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-const METADATA_PATH_DELIMITER = /[\s"'`=()[\]{},;:<>?!#|]+/;
-const PATH_BOUNDARY = /[\s\p{P}\p{S}]/u;
+const METADATA_PATH_DELIMITER =
+  /[\s"'`=()[\]{},;:<>?!#|\u00AB\u00BB\u2039\u203A\u2018\u2019\u201C\u201D\u300C\u300D\u300E\u300F\u300A\u300B\u3008\u3009\u3010\u3011\uFF08\uFF09\u3014\u3015\u3016\u3017]+/;
+const SAFE_PATH_SYMBOL_BOUNDARY = /[\s:=<>|]/u;
+const OPEN_PATH_BOUNDARY = /[\p{Ps}\p{Pi}"'`]/u;
+const CJK_PATH_BOUNDARY = /[\u3002\u3001\uFF0C\uFF1B\uFF1A\uFF01\uFF1F]/u;
 const PATH_CONTENT_TERMINATOR =
-  /[\s"'`)\]}>.,;:!\u3002\uFF0C\u3001\uFF1B\uFF1A\uFF01\uFF1F\uFF09\u3011\u300D\u300F\u300B\u3009\u201D\u2019]/u;
+  /[\s"'`)\]}>!;:,\u3002\uFF0C\u3001\uFF1B\uFF1A\uFF01\uFF1F\uFF09\u3011\u300D\u300F\u300B\u3009\u201D\u2019\u00BB\u203A]/u;
 const SENTENCE_PUNCTUATION =
-  /[\s"'`)\]}>.,;:!?\u3002\uFF0C\u3001\uFF1B\uFF1A\uFF01\uFF1F\uFF09\u3011\u300D\u300F\u300B\u3009\u201D\u2019\u2026\u2014\u2013]/u;
+  /[\s"'`)\]}>.,;:!?\u3002\uFF0C\u3001\uFF1B\uFF1A\uFF01\uFF1F\uFF09\u3011\u300D\u300F\u300B\u3009\u201D\u2019\u2026\u2014\u2013\u00BB\u203A]/u;
 const DEV_NULL = '/dev/null';
 
 type RelativeArtifactPathClassification =
@@ -55,15 +58,11 @@ function codePointBefore(value: string, index: number): string {
 function isPathBoundaryBefore(value: string, index: number): boolean {
   if (index <= 0) return true;
   const previous = codePointBefore(value, index);
-  if (previous === '_') return false;
-  if (previous === '.') {
-    let runStart = index - 1;
-    while (runStart > 0 && value[runStart - 1] === '.') runStart -= 1;
-    if (runStart === 0) return false;
-    const beforeRun = codePointBefore(value, runStart);
-    return !PATH_BOUNDARY.test(beforeRun);
-  }
-  return PATH_BOUNDARY.test(previous);
+  return (
+    SAFE_PATH_SYMBOL_BOUNDARY.test(previous) ||
+    OPEN_PATH_BOUNDARY.test(previous) ||
+    CJK_PATH_BOUNDARY.test(previous)
+  );
 }
 
 function isPathContentStart(value: string, index: number): boolean {
@@ -92,6 +91,12 @@ function hasEncodedPathMarker(value: string): boolean {
 
 function isSensitiveSegment(segment: string): boolean {
   return SENSITIVE_SEGMENT.test(segment);
+}
+
+function hasSensitiveDecodedSegment(value: string): boolean {
+  return decodeEncodedPathEscapes(value)
+    .split(/[\\/]+/)
+    .some((segment) => segment.length > 0 && isSensitiveSegment(segment));
 }
 
 function isAbsoluteLike(value: string): boolean {
@@ -191,8 +196,14 @@ function looksLikeBackslashAbsolute(value: string, index: number): boolean {
   }
   if (!isPathContentStart(value, cursor)) return false;
   if (separators >= 2) return true;
-  const remainder = value.slice(cursor);
-  return /[\\/]/.test(remainder) || /\.[^\\/\s.]+/.test(remainder);
+  let contentCharacters = 0;
+  for (let contentIndex = cursor; contentIndex < value.length; ) {
+    const character = codePointAtIndex(value, contentIndex);
+    if (PATH_CONTENT_TERMINATOR.test(character)) break;
+    contentCharacters += 1;
+    contentIndex += character.length;
+  }
+  return contentCharacters >= 2;
 }
 
 function hasLeadingAbsolutePath(value: string): boolean {
@@ -217,6 +228,15 @@ function hasLeadingAbsolutePath(value: string): boolean {
     } else if (/[A-Za-z]/.test(char) && isPathBoundaryBefore(value, index)) {
       const next = value[index + 1];
       const afterNext = value[index + 2];
+      const lowerChar = char.toLowerCase();
+      if (
+        (lowerChar === 'a' || lowerChar === 'b') &&
+        next === '/' &&
+        afterNext === '/' &&
+        isPathContentStart(value, index + 3)
+      ) {
+        return true;
+      }
       if (next === ':' && (afterNext === '/' || afterNext === '\\')) return true;
       if (value.slice(index, index + 5).toLowerCase() === 'file:') return true;
     }
@@ -268,11 +288,11 @@ function classifyRelativeArtifactPath(
   ) {
     return { kind: 'invalid' };
   }
-  if (hasEncodedPathMarker(normalized)) return { kind: 'invalid' };
   const segments = normalized.split('/');
   const relativePath = validateRelativeSegments(segments);
   if (!relativePath) return { kind: 'invalid' };
-  if (segments.some(isSensitiveSegment)) return { kind: 'sensitive' };
+  if (hasEncodedPathMarker(normalized)) return { kind: 'invalid' };
+  if (hasSensitiveDecodedSegment(normalized)) return { kind: 'sensitive' };
   return { kind: 'valid', path: relativePath };
 }
 
@@ -283,12 +303,17 @@ export function sanitizeRelativeArtifactPath(value: unknown): string | null {
 
 function maskAbsolutePath(value: string): string {
   let clean = stripHiddenControlSequences(value);
-  if (!clean || hasEncodedPathMarker(clean)) return '[hidden path]';
+  if (!clean) return '[hidden path]';
+  if (hasSensitiveDecodedSegment(clean)) return '[redacted path]';
+  if (hasEncodedPathMarker(clean)) return '[hidden path]';
 
-  let pathPart = /^\\\\[?.]\\/.test(clean) ? clean.slice(4) : clean;
+  const hadDevicePrefix = /^\\\\[?.]\\/.test(clean);
+  let pathPart = hadDevicePrefix ? clean.slice(4) : clean;
   const hadUncPrefix =
     !URI_SCHEME.test(pathPart) &&
     (/^\\\\/.test(pathPart) || /^\/\//.test(pathPart));
+  const hadRootedBackslash =
+    !hadDevicePrefix && !hadUncPrefix && pathPart.startsWith('\\');
   if (URI_SCHEME.test(pathPart) && !/^[A-Za-z]:/.test(pathPart)) {
     try {
       pathPart = new URL(pathPart).pathname;
@@ -320,6 +345,8 @@ function maskAbsolutePath(value: string): string {
   } else if (parts[0] === '~') {
     parts = parts.slice(1);
   } else if (posixRooted && parts.length > 0) {
+    parts = parts.slice(1);
+  } else if ((hadDevicePrefix || hadRootedBackslash) && parts.length > 0) {
     parts = parts.slice(1);
   }
 
@@ -394,9 +421,11 @@ export function containsSensitiveArtifactPathSegment(value: string): boolean {
   for (const token of clean.split(METADATA_PATH_DELIMITER)) {
     if (!token) continue;
     const candidate = token.replace(/^[ab]\//i, '');
-    if (hasEncodedPathMarker(candidate)) return true;
-    for (const segment of candidate.split(/[\\/]+/)) {
-      if (segment && isSensitiveSegment(segment)) return true;
+    if (
+      hasEncodedPathMarker(candidate) ||
+      hasSensitiveDecodedSegment(candidate)
+    ) {
+      return true;
     }
   }
   return false;
