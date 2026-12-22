@@ -393,7 +393,7 @@ export class PublicRelayControlPlane {
       throw new PublicRelayError("invalid_request", "keyEpoch must advance");
     }
     const now = this.#now();
-    return this.#transaction(() => {
+    const rotated = this.#transaction(() => {
       const updated: StoredDevice = Object.freeze({
         ...device,
         keyEpoch,
@@ -413,6 +413,8 @@ export class PublicRelayControlPlane {
       this.#pushStore.invalidateActiveForDevice(accountId, deviceId, "key_rotated", now);
       return deviceView(updated);
     });
+    notifyConnectionRevoked(this.#onConnectionRevoked, this.#routeIdsByDevice.get(deviceId) ?? [], "device_key_rotated");
+    return rotated;
   }
 
   registerRoute(accountId: string, input: RegisterRouteInput): PublicRouteView {

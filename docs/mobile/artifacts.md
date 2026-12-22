@@ -49,15 +49,38 @@ until a new authoritative snapshot is ready.
 Paths follow a separate privacy gate:
 
 - Repository-relative paths are normalized to POSIX separators. Traversal,
-  encoded traversal, device names, control characters, and ambiguous Windows
-  segments are rejected.
-- Absolute POSIX, Windows, UNC, tilde, and `file://` paths never enter projected
-  state. Only a two-segment tail such as `.../src/app.ts` is shown; user-home
-  prefixes and UNC server/share prefixes are removed.
-- Sensitive segments such as `.ssh`, `.env`, private-key files, and credential
-  files render `[redacted path]`.
-- Diff metadata headers containing absolute paths are rewritten to
-  `[hidden path]` before the model is exposed.
+  path-context encoded markers and traversal, device names, control characters,
+  and ambiguous Windows segments are rejected. Encoded `%2f`/`%5c` separators
+  are decoded for sensitive-segment checks, while unrelated percent text such
+  as `100%2e5` remains visible.
+- Absolute POSIX, Windows, backslash-rooted, device, UNC, tilde, and `file://`
+  paths never enter projected state. POSIX root segments (including `/./`,
+  `/../`, and dotfile forms), Windows drives, root-relative backslash/device
+  prefixes, tilde markers, user-home prefixes, and UNC server/share prefixes
+  are removed before at most a two-segment tail such as `.../src/app.ts` is
+  shown.
+- Any relative or absolute path containing a sensitive segment such as `.ssh`,
+  `.env`, private-key, or credential files renders `[redacted path]` and never
+  exposes `relativePath`; distinct redacted paths retain opaque internal
+  identities so they do not collide in duplicate checks or overwrite tree
+  leaves.
+- Diff headers, hunk section headings, backslash/backtick metadata lines, binary
+  summaries, and unclassified metadata containing absolute machine paths
+  (POSIX, Windows, backslash, mixed-separator, UNC, quoted/backtick, or
+  bracket/quote-wrapped forms, including after Unicode/CJK punctuation) or
+  sensitive path segments are replaced with fixed hidden-path placeholders
+  before the model is exposed. Boundary detection is limited to explicit safe
+  openings: start, whitespace, opening quotes/brackets and Unicode opening
+  punctuation, colon, equals, angle brackets, pipe, and direct CJK punctuation.
+  Framework-relative paths such as `pages/[id]/route.ts`,
+  `app/(dashboard)/layout.tsx`, `C++/src/main.cpp`, and `a-/notes.md` remain
+  visible. Literal `/dev/null` remains visible even when followed by sentence
+  punctuation; other `/dev/...` paths are hidden. File-header tokens unwrap
+  exact matching quote pairs and reject mismatched wrappers. Relative paths
+  beginning with closing punctuation are rejected, and closing-wrapper prefixes
+  before absolute roots or `~/`/`~\` home paths fail closed in metadata. ANSI
+  and control sequences are normalized before checks and never exposed in
+  rendered metadata.
 
 ## Artifact Projection
 

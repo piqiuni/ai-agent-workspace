@@ -567,7 +567,14 @@ test("full stack route and account revocation close both attached roles", async 
       routeId,
       mobileCredential.body.result.token,
     );
-    return { accountId, adminToken, routeId, gatewayPeer, mobilePeer };
+    return {
+      accountId,
+      adminToken,
+      routeId,
+      mobileDeviceId: mobile.body.result.deviceId as string,
+      gatewayPeer,
+      mobilePeer,
+    };
   };
 
   const routeCase = await createJoinedRoute("route-revoke");
@@ -635,6 +642,28 @@ test("full stack route and account revocation close both attached roles", async 
   );
   assert.equal(resumed.status, 200);
   assert.equal(resumed.body.result.status, "active");
+
+  const keyEpochCase = await createJoinedRoute("key-epoch");
+  const rotated = await requestJson(
+    `${controlBase}/control/v1/devices/${encodeURIComponent(keyEpochCase.mobileDeviceId)}/key-epoch`,
+    "POST",
+    keyEpochCase.adminToken,
+    { keyEpoch: 2 },
+  );
+  assert.equal(rotated.status, 200);
+  assert.equal(rotated.body.result.keyEpoch, 2);
+  const keyEpochClosures = await Promise.all([
+    keyEpochCase.gatewayPeer.client.waitClose(),
+    keyEpochCase.mobilePeer.client.waitClose(),
+  ]);
+  for (const closure of keyEpochClosures) {
+    assert.equal(closure.code, 4012);
+    assert.equal(closure.reason, "device_key_rotated");
+  }
+  assert.equal(
+    service.controlPlane.getRouteView(keyEpochCase.accountId, keyEpochCase.routeId).status,
+    "active",
+  );
 });
 
 test("trusted loopback proxy derives independent join rate-limit buckets from one strict IP", async (t) => {

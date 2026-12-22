@@ -604,6 +604,35 @@ test("non-responsive revoked peers are force-terminated within the bound without
   await Promise.all([gateway.closed(1000), mobile.client.waitClose(1000)]);
 });
 
+test("non-responsive key-rotated peers are force-terminated without forwarding", async (t) => {
+  const { server, info } = await startRelay(t, {
+    handshakeTimeoutMs: 200,
+    heartbeatIntervalMs: 60_000,
+  });
+  const gateway = await RawWebSocketClient.connect(info.host, info.port);
+  gateway.sendBinary(encodeJoinFrame("gateway", ROUTE_A, Buffer.from(TOKEN_GATEWAY)));
+  const accepted = await gateway.nextFrame();
+  assert.equal(decodeAcceptedFrame(accepted.payload).role, "gateway");
+  const mobile = await join(info.url, "mobile", ROUTE_A);
+  const forwardedBefore = server.stats().forwardedFrames;
+  const revokedAt = Date.now();
+
+  assert.equal(server.disconnectRoutes([ROUTE_A], "device_key_rotated"), 2);
+  gateway.sendBinary(Buffer.from("must-not-forward-after-key-rotation"));
+  await waitFor(
+    () =>
+      server.stats().authenticatedPeers === 0 &&
+      server.stats().activeRoutes === 0 &&
+      server.stats().mobilePeers === 0,
+    1000,
+  );
+  const elapsedMs = Date.now() - revokedAt;
+  assert.ok(elapsedMs >= 150, `peer closed before forced-termination bound: ${elapsedMs}ms`);
+  assert.ok(elapsedMs < 700, `key rotation force-close exceeded grace bound: ${elapsedMs}ms`);
+  assert.equal(server.stats().forwardedFrames, forwardedBefore);
+  await Promise.all([gateway.closed(1000), mobile.client.waitClose(1000)]);
+});
+
 test("trusted proxy headers are ignored unless explicitly enabled for a loopback peer", async (t) => {
   const directObserved: Array<string | null> = [];
   const directAuthorizer: RelayJoinAuthorizer = (request) => {
