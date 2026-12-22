@@ -1,0 +1,119 @@
+name: mobile-android-dry
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      build_number:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  android-dry-run:
+    name: Unsigned Android Test APK and AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      SOVREL_MOBILE_VERSION: ${{ inputs.version }}
+      SOVREL_MOBILE_BUILD_NUMBER: ${{ inputs.build_number }}
+      ANDROID_COMPILE_SDK: "37"
+      ANDROID_BUILD_TOOLS: "37.0.0"
+      ANDROID_NDK_VERSION: "27.1.12297006"
+      CARGO_NDK_VERSION: "4.1.2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android SDK, build-tools and NDK
+        run: >-
+          sdkmanager --install
+          "platforms;android-${ANDROID_COMPILE_SDK}"
+          "build-tools;${ANDROID_BUILD_TOOLS}"
+          "ndk;${ANDROID_NDK_VERSION}"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install pinned cargo-ndk
+        run: cargo install cargo-ndk --locked --version "$CARGO_NDK_VERSION"
+
+      - name: Install locked mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Validate native security and autolinking contracts
+        working-directory: mobile
+        run: npm run check:native-security
+
+      - name: Prebuild Android project
+        working-directory: mobile
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build unsigned Android test APK and AAB
+        working-directory: mobile/android
+        shell: bash
+        env:
+          ORG_GRADLE_PROJECT_SOVREL_ALLOW_UNSIGNED_RELEASE: "true"
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK_ROOT"
+          export ANDROID_NDK_HOME="$SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          test -d "$ANDROID_NDK_HOME"
+          cargo ndk --version
+          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Verify and stage unsigned Android test artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find mobile/android/app/build/outputs/apk/release -type f -name '*.apk' | sort)
+          mapfile -t AABS < <(find mobile/android/app/build/outputs/bundle/release -type f -name '*.aab' | sort)
+          [[ ${#APKS[@]} -eq 1 && ${#AABS[@]} -eq 1 ]] || {
+            echo "::error::Expected exactly one APK and one AAB"
+            exit 1
+          }
+          node mobile/scripts/verify-android-artifacts.mjs \
+            --unsigned --apk "${APKS[0]}" --aab "${AABS[0]}"
+          STAGE="mobile/release-out"
+          APK_NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_direct.apk"
+          AAB_NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_play.aab"
+          mkdir -p "$STAGE/artifacts" "$STAGE/metadata"
+          cp "${APKS[0]}" "$STAGE/artifacts/$APK_NAME"
+          cp "${AABS[0]}" "$STAGE/artifacts/$AAB_NAME"
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/android-apk.json" --file-name "$APK_NAME" \
+            --platform android --format apk --distribution-channel direct \
+            --signature-status unsigned-dry-run
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/android-aab.json" --file-name "$AAB_NAME" \
+            --platform android --format aab --distribution-channel google-play-upload \
+            --signature-status unsigned-dry-run
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android-artifacts
+          path: mobile/release-out/
+          if-no-files-found: error
+          retention-days: 90

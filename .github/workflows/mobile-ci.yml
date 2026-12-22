@@ -56,6 +56,11 @@ jobs:
       - name: Release tooling tests
         run: npm run test:release
 
+      - name: Source line and i18n gates
+        run: |
+          npm run check:lines
+          npm run check:i18n
+
       - name: Bundle Android JavaScript
         run: npx expo export --platform android --output-dir dist-ci/android
 

@@ -8,6 +8,19 @@ export const ANDROID_PUBLISHER_SCOPE = "https://www.googleapis.com/auth/androidp
 export const PLAY_STATUSES = new Set(["draft", "inProgress", "halted", "completed"]);
 export const PLAY_TRACKS = new Set(["internal", "alpha", "beta", "production"]);
 
+export function parseServiceAccountJson(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(raw));
+  } catch {
+    throw new Error("Google Play service account JSON is not valid");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Google Play service account JSON must be an object");
+  }
+  return parsed;
+}
+
 export function createServiceAccountJwt(serviceAccount, nowSeconds = Math.floor(Date.now() / 1000)) {
   if (!serviceAccount?.client_email || !serviceAccount?.private_key) {
     throw new Error("Google Play service account JSON is missing client_email or private_key");
@@ -70,11 +83,16 @@ export async function uploadBundleToPlay({
   releaseName,
   releaseNotes = [],
   nowSeconds,
+  expectedVersionCode,
 }) {
   if (!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(packageName || "")) {
     throw new Error("Invalid Android package name");
   }
   if (!PLAY_TRACKS.has(track)) throw new Error(`Unsupported Play track: ${track}`);
+  const expectedCode = expectedVersionCode === undefined ? null : String(expectedVersionCode);
+  if (expectedCode !== null && !/^[1-9]\d*$/.test(expectedCode)) {
+    throw new Error("Expected Google Play version code must be a positive integer");
+  }
   const bundle = fs.readFileSync(aabPath);
   const jwt = createServiceAccountJwt(serviceAccount, nowSeconds);
   const tokenResponse = await fetchImpl("https://oauth2.googleapis.com/token", {
@@ -121,6 +139,9 @@ export async function uploadBundleToPlay({
     });
     const uploaded = await requireJson(uploadResponse, "Play bundle upload");
     if (!uploaded.versionCode) throw new Error("Play bundle upload returned no versionCode");
+    if (expectedCode !== null && String(uploaded.versionCode) !== expectedCode) {
+      throw new Error("Uploaded Google Play version code does not match the release metadata");
+    }
     const release = buildTrackRelease({
       versionCode: uploaded.versionCode,
       releaseName,
@@ -150,20 +171,41 @@ export async function uploadBundleToPlay({
   }
 }
 
+export function writePlaySubmissionReceipt(filePath, receipt) {
+  const payload = {
+    ...receipt,
+    schemaVersion: "sovrel-mobile-submission-receipt-v1",
+    platform: "android",
+    store: "google-play",
+    submitted: true,
+    storeProcessingVerified: false,
+  };
+  const temporary = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`);
+  fs.renameSync(temporary, filePath);
+}
+
 async function main() {
   const env = process.env;
   const required = [
     "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
     "GOOGLE_PLAY_PACKAGE_NAME",
     "GOOGLE_PLAY_AAB",
+    "GOOGLE_PLAY_EXPECTED_VERSION_CODE",
   ];
   for (const name of required) {
     if (!env[name]) throw new Error(`${name} is required`);
   }
-  const serviceAccount = JSON.parse(fs.readFileSync(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, "utf8"));
+  const serviceAccount = parseServiceAccountJson(
+    fs.readFileSync(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, "utf8"),
+  );
   let releaseNotes = [];
   if (env.GOOGLE_PLAY_RELEASE_NOTES_JSON) {
-    releaseNotes = JSON.parse(fs.readFileSync(env.GOOGLE_PLAY_RELEASE_NOTES_JSON, "utf8"));
+    try {
+      releaseNotes = JSON.parse(fs.readFileSync(env.GOOGLE_PLAY_RELEASE_NOTES_JSON, "utf8"));
+    } catch {
+      throw new Error("Release notes JSON is not valid");
+    }
     if (!Array.isArray(releaseNotes)) throw new Error("Release notes JSON must be an array");
   }
   const result = await uploadBundleToPlay({
@@ -174,7 +216,17 @@ async function main() {
     releaseStatus: env.GOOGLE_PLAY_RELEASE_STATUS || "draft",
     releaseName: env.GOOGLE_PLAY_RELEASE_NAME,
     releaseNotes,
+    expectedVersionCode: env.GOOGLE_PLAY_EXPECTED_VERSION_CODE,
   });
+  if (env.GOOGLE_PLAY_UPLOAD_RECEIPT) {
+    writePlaySubmissionReceipt(env.GOOGLE_PLAY_UPLOAD_RECEIPT, {
+      packageName: env.GOOGLE_PLAY_PACKAGE_NAME,
+      track: result.track,
+      releaseStatus: result.status,
+      versionCode: result.versionCode,
+      submittedAt: new Date().toISOString(),
+    });
+  }
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 

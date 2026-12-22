@@ -16,6 +16,14 @@ function patchAppBuildGradle(contents) {
   );
   const helper = `${MARKER}
 def sovrelReleaseSigningReady = ${propertyChecks}
+def sovrelAllowUnsignedRelease = project.findProperty("SOVREL_ALLOW_UNSIGNED_RELEASE")?.toString() == "true"
+tasks.configureEach { task ->
+    if ((task.name == "assembleRelease" || task.name == "bundleRelease") && !sovrelReleaseSigningReady && !sovrelAllowUnsignedRelease) {
+        task.doFirst {
+            throw new GradleException("Release signing properties are required; set SOVREL_ALLOW_UNSIGNED_RELEASE=true only for an explicitly unsigned test candidate")
+        }
+    }
+}
 `;
   let next = contents.replace(/(^|\n)android\s*\{/, `$1${helper}\nandroid {`);
   if (next === contents) {
@@ -39,14 +47,15 @@ def sovrelReleaseSigningReady = ${propertyChecks}
         }`,
   );
 
-  const releaseBlock = /\brelease\s*\{[\s\S]*?signingConfig\s+signingConfigs\.debug/;
+  const releaseBlock =
+    /(\bbuildTypes\s*\{[\s\S]*?\brelease\s*\{)([\s\S]*?)signingConfig\s+signingConfigs\.debug/;
   if (!releaseBlock.test(next)) {
     throw new Error("Could not locate release signingConfig for release signing");
   }
   next = next.replace(
     releaseBlock,
-    (block) =>
-      `${block.slice(0, block.lastIndexOf("signingConfig"))}signingConfig sovrelReleaseSigningReady ? signingConfigs.release : signingConfigs.debug`,
+    (_match, prefix, body) =>
+      `${prefix}${body}if (sovrelReleaseSigningReady) {\n                signingConfig signingConfigs.release\n            }`,
   );
   return next;
 }

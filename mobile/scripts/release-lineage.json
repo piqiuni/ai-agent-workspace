@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "sovrel-mobile-release-lineage-v1",
+  "lastReleasedVersion": null,
+  "lastReleasedBuildNumber": 0,
+  "minimumCompatibleBuildNumber": 0,
+  "androidUploadCertificateSha256": null,
+  "iosDistributionCertificateSha256": null,
+  "lastDirectApk": null,
+  "releases": []
+}

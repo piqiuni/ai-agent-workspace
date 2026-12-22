@@ -1,0 +1,91 @@
+name: mobile-ios-dry
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      build_number:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ios-dry-run:
+    name: Unsigned iOS Simulator Candidate
+    runs-on: macos-latest
+    timeout-minutes: 80
+    env:
+      SOVREL_MOBILE_VERSION: ${{ inputs.version }}
+      SOVREL_MOBILE_BUILD_NUMBER: ${{ inputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - name: Verify macOS native prerequisites
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          pod --version
+          cargo --version
+
+      - name: Install locked mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Validate native security and autolinking contracts
+        working-directory: mobile
+        run: npm run check:native-security
+
+      - name: Prebuild iOS project and install pods
+        working-directory: mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx expo prebuild --platform ios --no-install
+          cd ios
+          pod install
+
+      - name: Build unsigned simulator candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(find mobile/ios -maxdepth 1 -name '*.xcworkspace' | sort | head -n 1)"
+          [[ -n "$WORKSPACE" ]] || { echo "::error::iOS workspace is missing"; exit 1; }
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          DERIVED="$RUNNER_TEMP/sovrel-ios-derived"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build
+          APP="$(find "$DERIVED/Build/Products" -type d -name '*.app' | head -n 1)"
+          [[ -n "$APP" ]] || { echo "::error::Simulator .app was not produced"; exit 1; }
+          STAGE="mobile/release-out"
+          NAME="Sovrel_${SOVREL_MOBILE_VERSION}_${SOVREL_MOBILE_BUILD_NUMBER}_ios-simulator.zip"
+          mkdir -p "$STAGE/artifacts" "$STAGE/metadata"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$STAGE/artifacts/$NAME"
+          node mobile/scripts/write-signing-metadata.mjs \
+            --output "$STAGE/metadata/ios-simulator.json" --file-name "$NAME" \
+            --platform ios --format simulator-zip --distribution-channel simulator \
+            --signature-status unsigned-simulator
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios-artifacts
+          path: mobile/release-out/
+          if-no-files-found: error
+          retention-days: 90
