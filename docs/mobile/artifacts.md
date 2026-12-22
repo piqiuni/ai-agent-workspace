@@ -49,24 +49,28 @@ until a new authoritative snapshot is ready.
 Paths follow a separate privacy gate:
 
 - Repository-relative paths are normalized to POSIX separators. Traversal,
-  encoded traversal, device names, control characters, and ambiguous Windows
-  segments are rejected.
+  path-context encoded traversal, device names, control characters, and
+  ambiguous Windows segments are rejected; embedded percent text such as
+  `100%2e5` is not treated as an encoded path.
 - Absolute POSIX, Windows, UNC, tilde, and `file://` paths never enter projected
-  state. Recognized absolute roots, user-home prefixes, and UNC server/share
-  prefixes are removed before at most a two-segment tail such as
-  `.../src/app.ts` is shown.
+  state. The leading segment of POSIX absolute paths, Windows drives, tilde
+  markers, user-home prefixes, and UNC server/share prefixes are removed before
+  at most a two-segment tail such as `.../src/app.ts` is shown.
 - Any relative or absolute path containing a sensitive segment such as `.ssh`,
   `.env`, private-key, or credential files renders `[redacted path]` and never
   exposes `relativePath`; distinct redacted paths retain opaque internal
   identities so they do not collide in duplicate checks or overwrite tree
   leaves.
-- Diff headers, hunk section headings, backslash metadata lines, binary
+- Diff headers, hunk section headings, backslash/backtick metadata lines, binary
   summaries, and unclassified metadata containing absolute machine paths
-  (including common roots such as `/workspace`, `/projects`, `/app`, `/mnt`,
-  `/opt`, and `/dev`, except literal `/dev/null`) or sensitive/encoded path
-  segments are replaced with fixed hidden-path placeholders before the model is
-  exposed. ANSI and control sequences are normalized before checks and never
-  exposed in rendered metadata.
+  (POSIX, Windows, backslash, mixed-separator, UNC, or quoted/backtick forms,
+  including after Unicode/CJK punctuation) or sensitive path segments are
+  replaced with fixed hidden-path placeholders before the model is exposed.
+  Literal `/dev/null` remains visible even when followed by sentence
+  punctuation; other `/dev/...` paths are hidden. File-header tokens unwrap
+  exact matching quote pairs and reject mismatched wrappers. ANSI and control
+  sequences are normalized before checks and never exposed in rendered
+  metadata.
 
 ## Artifact Projection
 

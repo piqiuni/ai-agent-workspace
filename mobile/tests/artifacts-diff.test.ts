@@ -66,6 +66,8 @@ test('relative paths are normalized and unsafe or ambiguous paths are rejected',
     '../secret.txt',
     'mobile/../secret.txt',
     'mobile/%2e%2e/secret.txt',
+    'src/%2eenv',
+    'foo%2f..%2fsecret',
     '/home/alice/secret.txt',
     'C:\\Users\\alice\\secret.txt',
     '\\\\server\\share\\secret.txt',
@@ -83,6 +85,11 @@ test('relative paths are normalized and unsafe or ambiguous paths are rejected',
   ]) {
     assert.equal(sanitizeRelativeArtifactPath(unsafe), null, unsafe);
   }
+  assert.equal(sanitizeRelativeArtifactPath('src/100%2e5'), 'src/100%2e5');
+  assert.equal(
+    sanitizeRelativeArtifactPath('progress 100%2e5 complete'),
+    'progress 100%2e5 complete',
+  );
 });
 
 test('sensitive relative paths fail closed across file trees and diff metadata', () => {
@@ -153,6 +160,10 @@ test('control-obfuscated and percent-encoded sensitive metadata fails closed', (
   const escape = '\u001b[31m';
   assert.equal(containsSensitiveArtifactPathSegment(`src/${escape}.env`), true);
   assert.equal(containsSensitiveArtifactPathSegment('src/%2eenv'), true);
+  assert.equal(containsSensitiveArtifactPathSegment('src/%2e%2e/secret'), true);
+  assert.equal(containsSensitiveArtifactPathSegment('foo%2f..%2fsecret'), true);
+  assert.equal(containsSensitiveArtifactPathSegment('progress 100%2e5 complete'), false);
+  assert.equal(containsSensitiveArtifactPathSegment('src/100%2e5'), false);
   assert.equal(containsSensitiveArtifactPathSegment(`src/${escape}safe.ts`), false);
 
   const model = projectDiff([
@@ -166,6 +177,10 @@ test('control-obfuscated and percent-encoded sensitive metadata fails closed', (
         `Binary files a/src/${escape}logo.png and b/src/${escape}logo.png differ`,
         'copy from src/%2eenv',
         'copy from src/%2essh/id_rsa',
+        'copy from src/%2e%2e/secret',
+        'copy from foo%2f..%2fsecret',
+        'copy from progress 100%2e5 complete',
+        'copy from src/100%2e5',
         `copy from src/${escape}%2eenv`,
         `copy from /workspace/${escape}secret.ts`,
         `copy from src/${escape}safe.ts`,
@@ -188,6 +203,10 @@ test('control-obfuscated and percent-encoded sensitive metadata fails closed', (
     '[file metadata hidden]',
     '[file metadata hidden]',
     '[file metadata hidden]',
+    'copy from progress 100%2e5 complete',
+    'copy from src/100%2e5',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
     'copy from src/safe.ts',
     '[file metadata hidden]',
   ]);
@@ -196,6 +215,8 @@ test('control-obfuscated and percent-encoded sensitive metadata fails closed', (
   assert.equal(serialized.includes('\u202e'), false);
   assert.equal(serialized.includes('%2eenv'), false);
   assert.equal(serialized.includes('%2essh'), false);
+  assert.equal(serialized.includes('%2e%2e'), false);
+  assert.equal(serialized.includes('foo%2f'), false);
   assert.equal(serialized.includes('/workspace/'), false);
 });
 
@@ -239,50 +260,102 @@ test('absolute, UNC, file URI, and control-bearing paths never expose their raw 
   assert.equal(JSON.stringify(control).includes('alice'), false);
 });
 
-test('prefixed absolute roots and /dev paths are redacted without URL false positives', () => {
-  for (const root of ['workspace', 'projects', 'app', 'mnt', 'opt', 'dev']) {
-    assert.equal(hasAbsolutePathMarker(`source:/${root}/notes.md`), true, root);
-    assert.equal(hasAbsolutePathMarker(`source=[/${root}/notes.md]`), true, root);
+test('metadata path detection generalizes across path forms, quotes, and Unicode punctuation', () => {
+  for (const value of [
+    '/repo/notes.md',
+    '/build/x',
+    '/code/x',
+    '\\workspace\\notes.md',
+    '/workspace\\notes.md',
+    '\\\\server\\share\\notes.md',
+    '"/repo/notes.md"',
+    "'/repo/notes.md'",
+    '`/repo/notes.md`',
+    '"\\workspace\\notes.md"',
+    '`\\workspace\\notes.md`',
+    'source:/workspace/notes.md',
+    'source=[/mnt/secret.ts]',
+    '\u8def\u5f84\uff1a/repo/notes.md',
+    '\u8def\u5f84\u3002/repo/notes.md',
+    '\u8def\u5f84\u3001/repo/notes.md',
+    '\u8def\u5f84\uff1a\u201c/repo/notes.md\u201d',
+    '\u6765\u6e90\uff1a[/mnt/secret.ts]',
+    '\uff08/build/x\uff09',
+    '\u8def\u5f84\uff1a\u300c\\workspace\\notes.md\u300d',
+    'Path./repo/notes.md',
+  ]) {
+    assert.equal(hasAbsolutePathMarker(value), true, value);
   }
-  assert.equal(hasAbsolutePathMarker('/dev/null'), false);
-  assert.equal(hasAbsolutePathMarker('source:/dev/null'), false);
-  assert.equal(hasAbsolutePathMarker('source:[/dev/null]'), false);
-  assert.equal(hasAbsolutePathMarker('source:/dev/shm/secret'), true);
-  assert.equal(hasAbsolutePathMarker('source:[/dev/zero]'), true);
-  assert.equal(hasAbsolutePathMarker('copy from /dev/null/secret'), true);
-  assert.equal(
-    hasAbsolutePathMarker('https://example.com/workspace/notes.md'),
-    false,
-  );
-  assert.equal(
-    hasAbsolutePathMarker('https://example.com/?path=/workspace/notes.md'),
-    false,
-  );
-  assert.equal(hasAbsolutePathMarker('https://example.com/home/notes.md'), false);
-  assert.equal(hasAbsolutePathMarker('https://workspace/notes.md'), false);
-  assert.equal(
-    hasAbsolutePathMarker('diff --git a/workspace/notes.md b/workspace/notes.md'),
-    false,
-  );
-  assert.equal(hasAbsolutePathMarker('ordinary text a/mnt/notes.md'), false);
+
+  for (const value of [
+    '/dev/null',
+    '/dev/null.',
+    '/dev/null\u3002',
+    '/dev/null...',
+    'source:/dev/null',
+    'source:[ /dev/null ]',
+    'source:/dev/null)',
+    'source:/dev/null,',
+    '"/dev/null".',
+    'https://example.com/repo/notes.md',
+    'https://example.com/?path=/repo/notes.md',
+    'https://repo/notes.md',
+    'diff --git a/repo/notes.md b/repo/notes.md',
+    'ordinary text a/build/x',
+    'copy from \\n',
+    'a/repo/notes.md',
+    './repo/notes.md',
+    '../repo/notes.md',
+    'src/../repo/notes.md',
+  ]) {
+    assert.equal(hasAbsolutePathMarker(value), false, value);
+  }
+
+  for (const value of [
+    '/dev/shm/secret',
+    'source:/dev/shm/secret',
+    'source:[/dev/zero]',
+    'copy from /dev/null/secret',
+    'source:/dev/null.bak',
+    'source:/dev/null-1',
+    'C:/dev/null',
+    'file:///dev/null',
+  ]) {
+    assert.equal(hasAbsolutePathMarker(value), true, value);
+  }
 
   const model = projectDiff([
     rawDiffFile({
-      id: 'diff-prefixed-meta',
+      id: 'diff-general-metadata',
       patch: [
         'diff --git a/src/app.ts b/src/app.ts',
         '--- a/src/app.ts',
         '+++ b/src/app.ts',
         'Binary files /dev/null and b/app/logo.png differ',
+        'Binary files /dev/null. and b/app/logo.png differ',
         'Binary files /dev/shm/secret.bin and b/app/logo.png differ',
         'copy from /dev/null',
+        'copy from /dev/null.',
+        'copy from /dev/null\u3002',
+        'copy from "/dev/null".',
         'copy from /dev/shm/secret.ts',
-        'copy from source:/workspace/notes.md',
-        'copy from /mnt/secret.ts',
-        'copy from source=[/mnt/secret.ts]',
-        'copy from https://example.com/workspace/notes.md',
-        'copy from https://example.com/?path=/workspace/notes.md',
-        'copy from ordinary text a/app/notes.md',
+        'copy from /repo/notes.md',
+        'copy from /build/x',
+        'copy from /code/x',
+        'copy from \\workspace\\notes.md',
+        'copy from /workspace\\notes.md',
+        'copy from \\\\server\\share\\notes.md',
+        "copy from '/repo/notes.md'",
+        'copy from "/repo/notes.md"',
+        'copy from `/repo/notes.md`',
+        '\u8def\u5f84\uff1a\u201c/repo/notes.md\u201d',
+        '\u6765\u6e90\uff1a\\workspace\\notes.md',
+        '\uff08/build/x\uff09',
+        'copy from https://example.com/repo/notes.md',
+        'copy from https://example.com/?path=/repo/notes.md',
+        'copy from a/repo/notes.md',
+        'copy from progress 100%2e5 complete',
+        'copy from src/100%2e5',
         '@@ -1 +1 @@',
         ' const stable = true;',
       ].join('\n'),
@@ -296,47 +369,81 @@ test('prefixed absolute roots and /dev paths are redacted without URL false posi
     '--- src/app.ts',
     '+++ src/app.ts',
     'Binary files /dev/null and b/app/logo.png differ',
+    'Binary files /dev/null. and b/app/logo.png differ',
     'Binary files [path hidden] differ',
     'copy from /dev/null',
+    'copy from /dev/null.',
+    'copy from /dev/null\u3002',
+    'copy from "/dev/null".',
     '[file metadata hidden]',
     '[file metadata hidden]',
     '[file metadata hidden]',
     '[file metadata hidden]',
-    'copy from https://example.com/workspace/notes.md',
-    'copy from https://example.com/?path=/workspace/notes.md',
-    'copy from ordinary text a/app/notes.md',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    '[file metadata hidden]',
+    'copy from https://example.com/repo/notes.md',
+    'copy from https://example.com/?path=/repo/notes.md',
+    'copy from a/repo/notes.md',
+    'copy from progress 100%2e5 complete',
+    'copy from src/100%2e5',
   ]);
 });
 
-test('two-segment absolute root paths do not retain the original root and file string', () => {
-  for (const root of ['workspace', 'projects', 'app', 'mnt', 'opt', 'dev']) {
-    const rawPath = `/${root}/notes.md`;
-    const projected = projectArtifactPath(rawPath);
-    assert.equal(projected.displayPath, '.../notes.md', rawPath);
-    assert.equal(projected.relativePath, null, rawPath);
-    assert.equal(projected.redacted, true, rawPath);
-    assert.equal(JSON.stringify(projected).includes(rawPath), false, rawPath);
+test('POSIX absolute paths never retain their leading filesystem root', () => {
+  const cases = [
+    { input: '/workspace/notes.md', display: '.../notes.md', root: '/workspace/' },
+    { input: '/projects/notes.md', display: '.../notes.md', root: '/projects/' },
+    { input: '/app/notes.md', display: '.../notes.md', root: '/app/' },
+    { input: '/mnt/notes.md', display: '.../notes.md', root: '/mnt/' },
+    { input: '/opt/notes.md', display: '.../notes.md', root: '/opt/' },
+    { input: '/repo/notes.md', display: '.../notes.md', root: '/repo/' },
+    { input: '/build/x', display: '.../x', root: '/build/' },
+    { input: '/code/x', display: '.../x', root: '/code/' },
+    { input: '/a/notes.md', display: '.../notes.md', root: '/a/' },
+    { input: '/\u9879\u76ee/\u7b14\u8bb0.md', display: '.../\u7b14\u8bb0.md', root: '/\u9879\u76ee/' },
+  ];
 
-    const model = projectDiff([
-      rawDiffFile({ id: 'diff-root-tail', path: rawPath }),
-    ]);
-    assert.equal(JSON.stringify(model).includes(rawPath), false, rawPath);
-    assert.equal(JSON.stringify(model.tree).includes(`/${root}/`), false, rawPath);
+  for (const { input, display, root } of cases) {
+    const projected = projectArtifactPath(input);
+    assert.equal(projected.displayPath, display, input);
+    assert.equal(projected.relativePath, null, input);
+    assert.equal(projected.redacted, true, input);
+    assert.equal(JSON.stringify(projected).includes(input), false, input);
+    assert.equal(JSON.stringify(projected).includes(root), false, input);
+
+    const model = projectDiff([rawDiffFile({ id: 'diff-root-tail', path: input })]);
+    assert.equal(JSON.stringify(model).includes(input), false, input);
+    assert.equal(JSON.stringify(model).includes(root), false, input);
+    assert.equal(JSON.stringify(model.tree).includes(root), false, input);
   }
-  assert.equal(projectArtifactPath('/workspace').displayPath, '[hidden path]');
+
+  for (const rootOnly of ['/repo', '/workspace', '/build', '/code']) {
+    assert.equal(projectArtifactPath(rootOnly).displayPath, '[hidden path]', rootOnly);
+  }
   assert.equal(
-    projectArtifactPath('file:///workspace/notes.md').displayPath,
+    projectArtifactPath('file:///repo/notes.md').displayPath,
     '.../notes.md',
   );
-  for (const variant of [
-    'C:\\workspace\\notes.md',
-    '~/workspace/notes.md',
-    '\\\\server\\share\\workspace\\notes.md',
-  ]) {
-    const projected = projectArtifactPath(variant);
-    assert.equal(projected.displayPath, '.../notes.md', variant);
-    assert.equal(JSON.stringify(projected).includes('/workspace/notes.md'), false, variant);
-  }
+  assert.equal(projectArtifactPath('file:///build/x').displayPath, '.../x');
+  assert.deepEqual(projectArtifactPath('repo/notes.md'), {
+    displayPath: 'repo/notes.md',
+    relativePath: 'repo/notes.md',
+    redacted: false,
+    invalid: false,
+  });
+  assert.deepEqual(projectArtifactPath('build/x'), {
+    displayPath: 'build/x',
+    relativePath: 'build/x',
+    redacted: false,
+    invalid: false,
+  });
 });
 
 test('common absolute roots are hidden across file trees and diff metadata', () => {
@@ -492,10 +599,15 @@ test('hunk headers and backslash metadata lines redact paths and controls', () =
         '@@ -2 +2 @@ source:/mnt/secret.ts',
         ' const state = true;',
         '@@ -3 +3 @@ source:[/opt/\u001b[31msecret.ts]',
+        '@@ -4 +4 @@ `/repo/notes.md`',
+        String.raw`@@ -5 +5 @@ '\workspace\notes.md'`,
         '\\ copy from /workspace/secret.ts',
         '\\ copy from src/%2eenv',
         '\\ copy from /workspace/\u001b[31msecret.ts',
         String.raw`\/workspace/secret.ts`,
+        '\\ copy from `/repo/notes.md`',
+        String.raw`\ copy from \workspace\notes.md`,
+        '`\\workspace\\notes.md`',
         '\\ No newline at end of file',
       ].join('\n'),
     }),
@@ -509,6 +621,8 @@ test('hunk headers and backslash metadata lines redact paths and controls', () =
       '@@ -1 +1 @@ [hidden path]',
       '@@ -2 +2 @@ [hidden path]',
       '@@ -3 +3 @@ [hidden path]',
+      '@@ -4 +4 @@ [hidden path]',
+      '@@ -5 +5 @@ [hidden path]',
     ],
   );
   assert.deepEqual(
@@ -523,6 +637,9 @@ test('hunk headers and backslash metadata lines redact paths and controls', () =
       '[file metadata hidden]',
       '[file metadata hidden]',
       '[file metadata hidden]',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
+      '[file metadata hidden]',
       '\\ No newline at end of file',
     ],
   );
@@ -532,6 +649,64 @@ test('hunk headers and backslash metadata lines redact paths and controls', () =
   assert.equal(serialized.includes('/opt/'), false);
   assert.equal(serialized.includes('%2eenv'), false);
   assert.equal(serialized.includes('\u001b'), false);
+});
+
+test('quoted file tokens unwrap exact pairs and reject mismatched wrappers', () => {
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-quoted-headers',
+      path: 'src/app.ts',
+      patch: [
+        'diff --git a/src/app.ts b/src/app.ts',
+        "--- '/repo/notes.md'",
+        '+++ "/workspace/notes.md"',
+        'rename from `/code/x`',
+        "rename to '/repo/notes.md\"",
+        "--- \"src/app.ts'",
+        "--- 'src/.env'",
+        "--- 'src/guide.md'",
+        'rename from "src/guide.md"',
+        'rename to `src/guide.md`',
+        '--- `/repo/notes.md`',
+        '--- \u201c/repo/notes.md\u201d',
+        '--- \u201csrc/guide.md\u201d',
+        '--- \u201csrc/guide.md\u2019',
+        '--- /dev/null',
+        "--- '/dev/null'",
+        '+++ "/dev/null"',
+        '--- ""',
+        '@@ -1 +1 @@',
+        ' const stable = true;',
+      ].join('\n'),
+    }),
+  ]);
+  const metadata = model.files[0]?.lines
+    .filter((line) => line.kind === 'meta')
+    .map((line) => (line.kind === 'meta' ? line.text : ''));
+  assert.deepEqual(metadata, [
+    'diff --git a/src/app.ts b/src/app.ts',
+    '--- [hidden path]',
+    '+++ [hidden path]',
+    'rename from [hidden path]',
+    'rename to [hidden path]',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- src/guide.md',
+    'rename from src/guide.md',
+    'rename to src/guide.md',
+    '--- [hidden path]',
+    '--- [hidden path]',
+    '--- src/guide.md',
+    '--- [hidden path]',
+    '--- /dev/null',
+    '--- /dev/null',
+    '+++ /dev/null',
+    '--- [hidden path]',
+  ]);
+  const serialized = JSON.stringify(model);
+  for (const leak of ['/repo', '/workspace', '/code', '.env']) {
+    assert.equal(serialized.includes(leak), false, leak);
+  }
 });
 
 test('distinct sensitive paths keep opaque identities and separate tree leaves', () => {

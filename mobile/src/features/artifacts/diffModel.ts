@@ -55,6 +55,25 @@ const SAFE_META_PREFIXES = [
   'similarity index ',
   'dissimilarity index ',
 ] as const;
+const PATH_QUOTE_PAIRS: Readonly<Record<string, string>> = Object.freeze({
+  "'": "'",
+  '"': '"',
+  '`': '`',
+  '\u201c': '\u201d',
+  '\u2018': '\u2019',
+  '\u300c': '\u300d',
+  '\u300e': '\u300f',
+  '\u300a': '\u300b',
+  '\u3008': '\u3009',
+  '\u3010': '\u3011',
+  '\uff08': '\uff09',
+  '\u3014': '\u3015',
+  '\u3016': '\u3017',
+});
+const PATH_QUOTE_CHARACTERS = new Set([
+  ...Object.keys(PATH_QUOTE_PAIRS),
+  ...Object.values(PATH_QUOTE_PAIRS),
+]);
 
 interface DiffBudget {
   remainingBytes: number;
@@ -167,9 +186,29 @@ function failureFile(input: {
   });
 }
 
+function unwrapPathToken(token: string): string | null {
+  let candidate = token;
+  while (candidate.length >= 2) {
+    const first = candidate[0]!;
+    const last = candidate[candidate.length - 1]!;
+    const expectedClose = PATH_QUOTE_PAIRS[first];
+    if (expectedClose !== undefined) {
+      if (last !== expectedClose) return null;
+      candidate = candidate.slice(1, -1);
+      continue;
+    }
+    if (PATH_QUOTE_CHARACTERS.has(last)) return null;
+    break;
+  }
+  if (candidate.length === 1 && PATH_QUOTE_CHARACTERS.has(candidate)) return null;
+  return candidate;
+}
+
 function safePathToken(token: string): string {
-  if (token === '/dev/null') return token;
-  const projected = projectArtifactPath(token.replace(/^[ab]\//, ''));
+  const unwrapped = unwrapPathToken(token);
+  if (unwrapped === null) return '[hidden path]';
+  if (unwrapped === '/dev/null') return unwrapped;
+  const projected = projectArtifactPath(unwrapped.replace(/^[ab]\//, ''));
   if (projected.invalid || projected.redacted) return '[hidden path]';
   return projected.relativePath ?? projected.displayPath;
 }
