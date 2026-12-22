@@ -29,7 +29,7 @@ export default function SessionScreen() {
   const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
   const { copy, locale, scenarioId } = useAppShell();
   const sessionId = decodeSessionId(params.sessionId);
-  const source = useMobileGatewaySource(scenarioId);
+  const source = useMobileGatewaySource();
   const {
     workState,
     session,

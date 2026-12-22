@@ -31,6 +31,15 @@ export interface SessionStageScreenModel {
   readonly historyErrorCode: SessionStageErrorCode | null;
 }
 
+const PROGRESS_NOT_READY_REASONS = new Set<GatewaySourceNotReadyReason>([
+  'initializing',
+  'connecting',
+  'authenticating',
+  'reconnecting',
+  'pairing-pending',
+  'suspended',
+]);
+
 function model(
   input: Omit<SessionStageScreenModel, 'stageErrorCode' | 'historyErrorCode'> &
     Partial<Pick<SessionStageScreenModel, 'stageErrorCode' | 'historyErrorCode'>>,
@@ -50,6 +59,18 @@ export function buildSessionStageScreenModel(input: {
 }): SessionStageScreenModel {
   const { sessionId, source, workState, stageState } = input;
   if (source.state === 'not-ready') {
+    if (PROGRESS_NOT_READY_REASONS.has(source.reason)) {
+      return model({
+        phase: 'loading',
+        session: null,
+        cached: false,
+        resyncing: false,
+        errorCode: null,
+        sourceReason: source.reason,
+        sourceErrorCode: source.errorCode,
+        fixtureControls: false,
+      });
+    }
     const phase: SessionScreenPhase =
       source.reason === 'offline'
         ? 'offline'

@@ -165,6 +165,9 @@ registerHooks({
 let React: typeof import('react');
 let renderToStaticMarkup: typeof import('react-dom/server')['renderToStaticMarkup'];
 let AppShellProvider: typeof import('../src/state/AppShellContext')['AppShellProvider'];
+let SessionGatewaySourceProvider: typeof import('../src/features/session/GatewaySourceContext')['SessionGatewaySourceProvider'];
+let useMobileGatewaySource: typeof import('../src/features/session/GatewaySourceContext')['useMobileGatewaySource'];
+let NO_PROVIDER_GATEWAY_SOURCE: typeof import('../src/features/session/GatewaySourceContext')['NO_PROVIDER_GATEWAY_SOURCE'];
 let SessionStageView: typeof import('../src/features/session/SessionStageView')['SessionStageView'];
 let SessionTranscriptView: typeof import('../src/features/session/SessionTranscriptView')['SessionTranscriptView'];
 let SessionTranscriptItemView: typeof import('../src/features/session/SessionTranscriptItemView')['SessionTranscriptItemView'];
@@ -173,6 +176,11 @@ before(async () => {
   React = await import('react');
   ({ renderToStaticMarkup } = await import('react-dom/server'));
   ({ AppShellProvider } = await import('../src/state/AppShellContext'));
+  ({
+    NO_PROVIDER_GATEWAY_SOURCE,
+    SessionGatewaySourceProvider,
+    useMobileGatewaySource,
+  } = await import('../src/features/session/GatewaySourceContext'));
   ({ SessionStageView } = await import('../src/features/session/SessionStageView'));
   ({ SessionTranscriptView } = await import(
     '../src/features/session/SessionTranscriptView'
@@ -508,7 +516,7 @@ test('session stage route consumes WorkController and injected source only', () 
     path.join(mobileRoot, 'app', 'session', '[sessionId].tsx'),
     'utf8',
   );
-  assert.match(route, /useMobileGatewaySource\(scenarioId\)/);
+  assert.match(route, /useMobileGatewaySource\(\)/);
   assert.match(route, /useSessionStageSource\(source, sessionId\)/);
   assert.match(route, /<SessionStageView/);
   assert.match(route, /<SessionTranscriptView/);
@@ -532,4 +540,39 @@ test('Work and session features keep connection and transport internals out of t
       );
     }
   }
+});
+
+test('mobile gateway source fails closed without a provider and uses an explicit provider', () => {
+  function SourceProbe() {
+    const source = useMobileGatewaySource();
+    return React.createElement(
+      'span',
+      null,
+      source.state === 'ready'
+        ? `ready:${source.fixtureControls}`
+        : `${source.state}:${source.reason}:${source.errorCode}`,
+    );
+  }
+  const withoutProvider = render(React.createElement(SourceProbe));
+  assert.ok(
+    withoutProvider.includes(
+      `${NO_PROVIDER_GATEWAY_SOURCE.state}:${NO_PROVIDER_GATEWAY_SOURCE.reason}:${NO_PROVIDER_GATEWAY_SOURCE.errorCode}`,
+    ),
+  );
+
+  const fixtureSource = {
+    state: 'ready' as const,
+    identity: FIXTURE_GATEWAY_IDENTITY,
+    work: createFixtureWorkGateway('ready'),
+    session: createFixtureSessionGateway('ready'),
+    fixtureControls: true,
+  };
+  const withProvider = render(
+    React.createElement(
+      SessionGatewaySourceProvider,
+      { source: fixtureSource },
+      React.createElement(SourceProbe),
+    ),
+  );
+  assert.match(withProvider, /ready:true/);
 });

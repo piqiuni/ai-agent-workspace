@@ -3,12 +3,19 @@ import type { WorkGatewayClient } from '../work/types';
 import type { SessionStageGatewayClient } from './types';
 
 export type GatewaySourceNotReadyReason =
+  | 'initializing'
+  | 'connecting'
+  | 'authenticating'
+  | 'reconnecting'
+  | 'pairing-pending'
+  | 'suspended'
   | 'offline'
   | 'auth-rejected'
   | 'revoked'
   | 'incompatible'
   | 'unsupported'
   | 'permission-denied'
+  | 'no-provider'
   | 'unknown';
 
 export type GatewaySourceInvalidationReason =

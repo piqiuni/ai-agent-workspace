@@ -35,6 +35,12 @@ export function sessionRouteStateCopy(
     return { title: copy.notFoundTitle, body: copy.notFoundBody };
   }
   if (model.phase === 'loading') {
+    if (model.sourceReason === 'pairing-pending') {
+      return { title: copy.pairingPendingTitle, body: copy.pairingPendingBody };
+    }
+    if (model.sourceReason === 'suspended') {
+      return { title: copy.suspendedTitle, body: copy.suspendedBody };
+    }
     return { title: copy.loadingTitle, body: copy.loadingBody };
   }
   if (model.phase === 'offline') {
@@ -53,6 +59,9 @@ export function sessionRouteStateCopy(
   }
   if (model.sourceReason === 'permission-denied') {
     return { title: copy.permissionTitle, body: copy.permissionBody };
+  }
+  if (model.sourceReason === 'no-provider') {
+    return { title: copy.noSourceTitle, body: copy.noSourceBody };
   }
   if (model.sourceReason === 'unknown') {
     return { title: copy.sourceUnavailableTitle, body: copy.sourceUnavailableBody };

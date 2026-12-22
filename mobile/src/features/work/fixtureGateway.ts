@@ -39,7 +39,7 @@ function protocolHosts(hosts: readonly HostGroup[]): WorkGatewayWireHost[] {
 const SNAPSHOT: WorkGatewayWireSnapshot = {
   streamId: 'work.overview',
   epoch: 'fixture-work-v1',
-  seq: 0,
+  seq: 1,
   hosts: protocolHosts(demoData.hosts),
   attention: demoData.attention,
 };
@@ -47,7 +47,7 @@ const SNAPSHOT: WorkGatewayWireSnapshot = {
 const EMPTY_SNAPSHOT: WorkGatewayWireSnapshot = {
   streamId: 'work.overview',
   epoch: 'fixture-work-v1',
-  seq: 0,
+  seq: 1,
   hosts: [],
   attention: [],
 };

@@ -300,7 +300,7 @@ export function parseWorkGatewaySnapshot(value: unknown): WorkGatewaySnapshot | 
     !hasOnlyKeys(value, ['streamId', 'epoch', 'seq', 'hosts', 'attention']) ||
     !isSafeId(value.streamId) ||
     !isSafeId(value.epoch) ||
-    !isBoundedInteger(value.seq, 0, Number.MAX_SAFE_INTEGER) ||
+    !isBoundedInteger(value.seq, 1, Number.MAX_SAFE_INTEGER) ||
     !Array.isArray(value.attention) ||
     value.attention.length > MAX_ATTENTION
   ) {

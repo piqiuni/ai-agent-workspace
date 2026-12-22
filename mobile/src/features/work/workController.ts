@@ -255,7 +255,10 @@ export class WorkController {
 
   private ackAccepted(generation: number, cursor: WorkCursor): void {
     const subscription = this.subscription;
-    if (!subscription?.ack) return;
+    if (!subscription || typeof subscription.ack !== 'function') {
+      this.scheduleResync('ack_failed');
+      return;
+    }
     try {
       const result = subscription.ack(cursor);
       if (result && typeof (result as Promise<void>).then === 'function') {

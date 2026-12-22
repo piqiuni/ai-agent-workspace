@@ -10,10 +10,12 @@ session stage, stream cursors, and recovery semantics.
 ## Source Boundary
 
 `mobile/src/features/session/gatewaySource.ts` defines a narrow injected
-consumer contract. The route uses `useMobileGatewaySource`, which consumes an
-optional `SessionGatewaySourceProvider` value and otherwise uses the
-deterministic fixture source. Feature controllers and components do not import
-connection, authentication, Relay, E2EE, or low-level transport modules.
+consumer contract. The route uses `useMobileGatewaySource`, which requires an
+injected `SessionGatewaySourceProvider`; without one it returns an explicit
+`no-provider` error and never auto-selects fixtures or demo data. Demo fixtures
+are available only through an explicit fixture source/provider supplied by a
+caller. Feature controllers and components do not import connection,
+authentication, Relay, E2EE, or low-level transport modules.
 
 Every state record carries the identity tuple:
 
@@ -24,8 +26,12 @@ Every state record carries the identity tuple:
 The tuple is serialized into `scopeKey`. Hooks fence state by that key and
 session ID, so a changed connection, Gateway, capability digest, or session
 never reuses another scope's snapshot. A `not-ready` source carries an explicit
-reason (`offline`, `revoked`, `auth-rejected`, `incompatible`, `unsupported`,
-`permission-denied`, or `unknown`) and never falls back to fixture data.
+reason. Transitional reasons (`initializing`, `connecting`, `authenticating`,
+`reconnecting`, `pairing-pending`, `suspended`) render a loading/progress state
+rather than an unknown error. Terminal/error reasons remain distinct
+(`offline`, `revoked`, `auth-rejected`, `incompatible`, `unsupported`,
+`permission-denied`, `no-provider`, or `unknown`), and none falls back to
+fixture data.
 
 `ReadyGatewaySource` exposes typed Work and session clients plus
 `fixtureControls`. `fixtureControls` is forced off when
@@ -50,6 +56,8 @@ projection still needs its own contract. Session follow uses
 `auth-rejected` to cache clearing and other disconnects/switches to cached
 read-only state. The #404 branch stays self-contained until the public
 connection source lands, so no connection or transport module is imported here.
+No-error transitional #447 source states stay progress/loading instead of
+becoming `unknown` errors.
 
 ## Controllers And Cursors
 
@@ -58,6 +66,9 @@ connection source lands, so no connection or transport module is imported here.
 ```text
 { streamId, epoch, seq }
 ```
+
+All snapshots, fixtures, and stream events start at `seq >= 1`, and emitted
+cursors validate against the mobile-contract `StreamCursor` contract.
 
 Work snapshots use `{ streamId, epoch, seq, hosts, attention }`; session
 snapshots use `{ sessionId, cursor, items, olderPageToken }`. Only a complete,
@@ -73,10 +84,19 @@ stream change, malformed frame, or target mismatch keeps the previous snapshot
 visible, leaves revision unchanged, enters `resyncing`, and closes/replaces the
 subscription from a fresh snapshot.
 
-`ack(cursor)` is called only after a frame is accepted and applied. It is never
-called for malformed, out-of-order, wrong-epoch, or missing-target frames.
-Rejected ACKs are caught and converted into one controlled resync without an
-unhandled rejection.
+Snapshot events may be paginated with `final: false`. Every page is validated
+and buffered under its full `{ streamId, epoch, seq }` cursor; the confirmed UI
+state changes atomically only when the matching `final: true` page completes
+the snapshot. A corrupt, duplicate, or oversized later page discards the buffer
+and triggers resync without exposing partial items or mutating revision.
+
+`ack(cursor)` is called only after a validated complete snapshot or contiguous
+delta is applied. Buffered non-final snapshot pages are not acknowledged until
+their `final: true` page completes and validates the snapshot. ACK is never
+called for malformed, out-of-order, wrong-epoch, missing-target, or corrupt
+snapshot-page frames. Work and session subscriptions require `ack`. Missing,
+throwing, or rejected ACKs are caught and converted into one controlled resync
+without an unhandled rejection.
 
 ## State Matrix
 
@@ -132,7 +152,8 @@ Deterministic coverage lives in:
   accepted-frame ACKs, stream mismatch, ACK failure, disconnect/revoke;
 - `mobile/tests/session-controller.test.ts`: incremental projection, atomic
   gap/epoch/malformed rejection, ACK-only-accepted, offline cache, empty/error
-  distinction, revocation, and bounded long-session paging;
+  distinction, revocation, multi-page snapshot buffering, corrupt later-page
+  rollback, and bounded long-session paging;
 - `mobile/tests/session-validation.test.ts`: strict snapshot, history, delta,
   rich-block, and stream-event validation;
 - `mobile/tests/session-fixture.test.ts`: fixture Gateway integration, source
@@ -143,6 +164,9 @@ Deterministic coverage lives in:
 - `mobile/tests/session-stage-render.test.ts`: actual component rendering with
   React, collapsed/expanded tools, cached/empty/resync/revoked states, real-mode
   read-only behavior, and virtualized long-session props.
+- `mobile/tests/session-long-session-render.test.ts`: real `react-native-web`
+  `FlatList` rendering over 400 items, proving only a bounded initial window is
+  emitted while earlier history remains reachable.
 
 Run from `mobile/`:
 

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { findSession } from '../src/domain/viewModels';
 import { createFixtureSessionGateway } from '../src/features/session/fixtureGateway';
+import {
+  NO_PROVIDER_GATEWAY_SOURCE,
+  resolveMobileGatewaySource,
+} from '../src/features/session/GatewaySourceContext';
 import type {
   GatewaySource,
   NotReadyGatewaySource,
@@ -357,6 +361,12 @@ test('real mode never enables fixture controls and not-ready sources stay explic
     { reason: 'auth-rejected', phase: 'revoked' },
     { reason: 'permission-denied', phase: 'error' },
     { reason: 'incompatible', phase: 'error' },
+    { reason: 'initializing', phase: 'loading' },
+    { reason: 'connecting', phase: 'loading' },
+    { reason: 'authenticating', phase: 'loading' },
+    { reason: 'reconnecting', phase: 'loading' },
+    { reason: 'pairing-pending', phase: 'loading' },
+    { reason: 'suspended', phase: 'loading' },
   ];
   for (const entry of notReadyCases) {
     const source: GatewaySource = {
@@ -374,7 +384,57 @@ test('real mode never enables fixture controls and not-ready sources stay explic
     assert.equal(model.phase, entry.phase, entry.reason);
     assert.equal(model.fixtureControls, false);
     assert.equal(model.session, null);
+    if (entry.phase === 'loading') assert.equal(model.errorCode, null);
   }
+
+  const pairingSource: GatewaySource = {
+    state: 'not-ready',
+    reason: 'pairing-pending',
+    errorCode: 'not-ready',
+    previousIdentity: null,
+  };
+  const pairingModel = buildSessionStageScreenModel({
+    sessionId: 'session-mobile',
+    source: pairingSource,
+    workState: new WorkController(ready, null).getState(),
+    stageState: createInitialSessionState(null, 'session-mobile'),
+  });
+  assert.equal(
+    sessionRouteStateCopy(sessionStageEnglish, pairingModel)?.title,
+    sessionStageEnglish.pairingPendingTitle,
+  );
+});
+
+test('missing source provider fails closed and never selects fixture data automatically', () => {
+  assert.equal(resolveMobileGatewaySource(null), NO_PROVIDER_GATEWAY_SOURCE);
+  const source = resolveMobileGatewaySource(null);
+  assert.equal(source.state, 'not-ready');
+  if (source.state === 'not-ready') {
+    assert.equal(source.reason, 'no-provider');
+    assert.equal(source.errorCode, 'provider-missing');
+  }
+  const fixture = {
+    state: 'ready' as const,
+    identity: FIXTURE_GATEWAY_IDENTITY,
+    work: createFixtureWorkGateway('ready'),
+    session: createFixtureSessionGateway('ready'),
+    fixtureControls: true,
+  };
+  assert.equal(resolveMobileGatewaySource(fixture), fixture);
+
+  const model = buildSessionStageScreenModel({
+    sessionId: 'session-mobile',
+    source,
+    workState: new WorkController(fixture.work, null).getState(),
+    stageState: createInitialSessionState(null, 'session-mobile'),
+  });
+  assert.equal(model.phase, 'error');
+  assert.equal(model.fixtureControls, false);
+  assert.equal(model.session, null);
+  assert.equal(
+    sessionRouteStateCopy(sessionStageEnglish, model)?.title,
+    sessionStageEnglish.noSourceTitle,
+  );
 });
 
 test('session stage notices distinguish offline cache, gap resync, stale snapshots and history errors', () => {

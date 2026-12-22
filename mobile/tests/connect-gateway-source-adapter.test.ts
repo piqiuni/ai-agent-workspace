@@ -112,6 +112,26 @@ test('adapter maps demo and real-not-ready sources without creating real clients
   }
   assert.equal(factoryCalls, 0);
 
+  for (const reason of [
+    'initializing',
+    'connecting',
+    'authenticating',
+    'reconnecting',
+    'pairing-pending',
+    'suspended',
+  ] as const) {
+    const adapted = adaptConnectGatewaySource(
+      { mode: 'real-not-ready', reason, error: null },
+      FIXTURE,
+      factories,
+    );
+    assert.equal(adapted.state, 'not-ready');
+    if (adapted.state === 'not-ready') {
+      assert.equal(adapted.reason, reason);
+      assert.equal(adapted.errorCode, 'not-ready');
+    }
+  }
+
   const malformed = adaptConnectGatewaySource(null, FIXTURE, factories);
   assert.equal(malformed.state, 'not-ready');
   if (malformed.state === 'not-ready') assert.equal(malformed.reason, 'unknown');

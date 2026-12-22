@@ -104,6 +104,7 @@ class FakeWorkClient implements WorkGatewayClient {
     this.onEvent = input.onEvent;
     this.onDisconnect = input.onDisconnect;
     return {
+      ack() {},
       close: () => {
         this.subscriptionCloseCalls += 1;
         const error = this.subscriptionCloseErrors.shift();
@@ -257,7 +258,7 @@ test('WorkController preserves cached data offline and resyncs explicitly on rec
 
 test('WorkController handles empty snapshots, epoch replacement and malformed data fail closed', async () => {
   const emptyClient = new FakeWorkClient();
-  emptyClient.snapshots.push(snapshot(0, []));
+  emptyClient.snapshots.push(snapshot(1, []));
   const empty = new WorkController(emptyClient);
   await empty.start();
   assert.equal(empty.getState().phase, 'empty');
@@ -305,7 +306,7 @@ test('WorkController keeps all sessions in a long workspace and recomputes bound
       index % 7 === 0,
     ),
   );
-  client.snapshots.push(snapshot(0, hosts(longSessions)));
+  client.snapshots.push(snapshot(1, hosts(longSessions)));
   const controller = new WorkController(client);
   await controller.start();
   const workspace = controller.getState().hosts[0]?.workspaces[0];

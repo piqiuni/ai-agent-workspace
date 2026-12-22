@@ -112,7 +112,7 @@ export type WorkGatewayEvent =
     };
 
 export interface WorkGatewaySubscription {
-  ack?(cursor: WorkCursor): void | Promise<void>;
+  ack(cursor: WorkCursor): void | Promise<void>;
   close(): void | Promise<void>;
 }
 

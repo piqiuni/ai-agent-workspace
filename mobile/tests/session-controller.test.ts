@@ -104,6 +104,28 @@ function closedEvent(reason = 'producer-closed'): unknown {
   };
 }
 
+function snapshotPageEvent(
+  eventCursor: StreamCursor,
+  items: readonly SessionTranscriptItem[],
+  final: boolean,
+  olderPageToken: string | null = 'older-page',
+  sessionId = SESSION_ID,
+): unknown {
+  return {
+    v: 1,
+    type: 'stream',
+    subscriptionId: SUBSCRIPTION_ID,
+    topic: SESSION_TRANSCRIPT_TOPIC,
+    event: {
+      kind: 'snapshot',
+      page: { sessionId, items, olderPageToken },
+      final,
+      cursor: eventCursor,
+    },
+    ackRequired: true,
+  };
+}
+
 class FakeSessionClient implements SessionStageGatewayClient {
   readonly snapshots: Array<unknown | Error> = [];
   readonly history: Array<unknown | Error> = [];
@@ -199,6 +221,94 @@ test('SessionController applies contiguous deltas, ACKs accepted frames, and ign
   client.onEvent?.(deltaEvent(cursor(7), { kind: 'item.remove', itemId: 'item-1' }));
   assert.deepEqual(controller.getState().items.map((item) => item.id), ['item-2']);
   assert.deepEqual(client.acks, [cursor(6), cursor(7)]);
+  await controller.dispose();
+});
+
+test('SessionController buffers snapshot pages and applies them atomically only on final', async () => {
+  const client = new FakeSessionClient();
+  client.snapshots.push(snapshot(1, [messageItem('old')]));
+  const controller = new SessionController(client, SESSION_ID, IDENTITY);
+  await controller.start();
+  const before = controller.getState();
+  const pageCursor = cursor(5);
+
+  client.onEvent?.(
+    snapshotPageEvent(pageCursor, [messageItem('page-1')], false, 'intermediate-token'),
+  );
+  assert.strictEqual(controller.getState().items, before.items);
+  assert.deepEqual(controller.getState().cursor, before.cursor);
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().cached, false);
+  assert.deepEqual(client.acks, []);
+
+  client.onEvent?.(
+    snapshotPageEvent(pageCursor, [messageItem('page-2')], true, 'older-token'),
+  );
+  assert.equal(controller.getState().phase, 'ready');
+  assert.deepEqual(
+    controller.getState().items.map((item) => item.id),
+    ['page-1', 'page-2'],
+  );
+  assert.deepEqual(controller.getState().cursor, pageCursor);
+  assert.equal(controller.getState().olderPageToken, 'older-token');
+  assert.equal(controller.getState().revision, before.revision + 1);
+  assert.deepEqual(client.acks, [pageCursor]);
+
+  client.onEvent?.(
+    deltaEvent(cursor(6), {
+      kind: 'item.upsert',
+      item: messageItem('live-after-snapshot'),
+    }),
+  );
+  assert.deepEqual(
+    controller.getState().items.map((item) => item.id),
+    ['page-1', 'page-2', 'live-after-snapshot'],
+  );
+  assert.deepEqual(controller.getState().cursor, cursor(6));
+  assert.deepEqual(client.acks.at(-1), cursor(6));
+  await controller.dispose();
+});
+
+test('SessionController discards a buffered snapshot atomically when a later page is corrupt', async () => {
+  const client = new FakeSessionClient();
+  client.snapshots.push(
+    snapshot(1, [messageItem('confirmed')]),
+    snapshot(9, [messageItem('recovered')]),
+  );
+  const controller = new SessionController(client, SESSION_ID, IDENTITY);
+  await controller.start();
+  const before = controller.getState();
+  const pageCursor = cursor(5);
+
+  client.onEvent?.(
+    snapshotPageEvent(pageCursor, [messageItem('page-1')], false),
+  );
+  assert.strictEqual(controller.getState().items, before.items);
+  assert.equal(controller.getState().revision, before.revision);
+  assert.deepEqual(client.acks, []);
+
+  client.onEvent?.(
+    snapshotPageEvent(
+      pageCursor,
+      [{ ...messageItem('page-2'), extra: true } as unknown as SessionTranscriptItem],
+      true,
+    ),
+  );
+  assert.equal(controller.getState().phase, 'resyncing');
+  assert.equal(controller.getState().errorCode, 'malformed_event');
+  assert.equal(controller.getState().cached, true);
+  assert.strictEqual(controller.getState().items, before.items);
+  assert.deepEqual(controller.getState().cursor, before.cursor);
+  assert.equal(controller.getState().revision, before.revision);
+  assert.deepEqual(client.acks, []);
+
+  await settle();
+  assert.equal(controller.getState().phase, 'ready');
+  assert.deepEqual(controller.getState().cursor, cursor(9));
+  assert.deepEqual(
+    controller.getState().items.map((item) => item.id),
+    ['recovered'],
+  );
   await controller.dispose();
 });
 

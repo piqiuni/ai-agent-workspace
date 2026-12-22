@@ -4,6 +4,7 @@ import {
   MAX_SESSION_ITEMS,
   type SessionDelta,
   type SessionHistoryPage,
+  type SessionSnapshot,
   type SessionStageErrorCode,
   type SessionStageState,
 } from './types';
@@ -27,7 +28,13 @@ export function snapshotToState(
   identity: GatewayIdentity | null,
 ): SessionStageState | null {
   const snapshot = parseSessionSnapshot(value, expectedSessionId);
-  if (!snapshot) return null;
+  return snapshot ? sessionSnapshotToState(snapshot, identity) : null;
+}
+
+export function sessionSnapshotToState(
+  snapshot: SessionSnapshot,
+  identity: GatewayIdentity | null,
+): SessionStageState {
   return Object.freeze({
     phase: snapshot.items.length > 0 ? 'ready' : 'empty',
     identity,

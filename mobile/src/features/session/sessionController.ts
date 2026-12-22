@@ -7,6 +7,7 @@ import {
   applySessionDelta,
   createInitialSessionState,
   prependHistoryPage,
+  sessionSnapshotToState,
   snapshotToState,
 } from './sessionState';
 import {
@@ -18,18 +19,30 @@ import {
 import {
   MAX_SESSION_ITEMS,
   type SessionGatewaySubscription,
+  type SessionTranscriptItem,
   type SessionStageErrorCode,
   type SessionStageGatewayClient,
   type SessionStageState,
 } from './types';
 
+const MAX_BUFFERED_SNAPSHOTS = 4;
+
 function freezeCursor(cursor: StreamCursor): StreamCursor {
   return Object.freeze({ streamId: cursor.streamId, epoch: cursor.epoch, seq: cursor.seq });
+}
+
+function snapshotBufferKey(cursor: StreamCursor): string {
+  return `${cursor.streamId}\u0000${cursor.epoch}\u0000${cursor.seq}`;
 }
 
 function resyncCode(reason: ResyncReason): SessionStageErrorCode {
   if (reason === 'epoch_changed') return 'event_epoch_mismatch';
   return reason;
+}
+
+interface BufferedSnapshot {
+  readonly cursor: StreamCursor;
+  readonly items: readonly SessionTranscriptItem[];
 }
 
 export class SessionController {
@@ -44,6 +57,7 @@ export class SessionController {
   private subscription: SessionGatewaySubscription | null = null;
   private subscriptionId: string | null = null;
   private resyncPromise: Promise<void> | null = null;
+  private readonly snapshotBuffers = new Map<string, BufferedSnapshot>();
 
   constructor(
     client: SessionStageGatewayClient,
@@ -84,6 +98,7 @@ export class SessionController {
     if (this.state.phase === 'disposed' || this.state.phase === 'revoked') return;
     this.generation += 1;
     this.snapshotGeneration += 1;
+    this.snapshotBuffers.clear();
     this.detachSubscription();
     this.setState({
       ...this.state,
@@ -99,6 +114,7 @@ export class SessionController {
     this.generation += 1;
     this.snapshotGeneration += 1;
     this.resyncPromise = null;
+    this.snapshotBuffers.clear();
     this.detachSubscription();
     this.setState({
       ...this.state,
@@ -118,6 +134,7 @@ export class SessionController {
     if (this.state.phase === 'disposed') return;
     this.generation += 1;
     this.snapshotGeneration += 1;
+    this.snapshotBuffers.clear();
     await this.closeSubscription();
     this.setState({ ...this.state, phase: 'disposed' });
     this.listeners.clear();
@@ -186,6 +203,7 @@ export class SessionController {
   private async load(phase: 'loading' | 'resyncing'): Promise<void> {
     const generation = ++this.generation;
     this.snapshotGeneration += 1;
+    this.snapshotBuffers.clear();
     const closed = await this.closeSubscription();
     if (generation !== this.generation || this.isDisposed()) return;
     if (!closed) {
@@ -270,6 +288,7 @@ export class SessionController {
       return;
     }
     if (event.event.kind === 'closed') {
+      this.snapshotBuffers.clear();
       this.subscription = null;
       this.subscriptionId = null;
       this.setState({
@@ -281,37 +300,60 @@ export class SessionController {
       return;
     }
     if (event.event.kind === 'snapshot') {
-      if (!event.event.final) {
-        this.scheduleResync('malformed_event');
-        return;
-      }
       const cursor = freezeCursor(event.event.cursor);
-      const snapshot = parseSessionSnapshotEventPage(
+      const page = parseSessionSnapshotEventPage(
         event.event.page,
         this.sessionId,
         cursor,
       );
-      if (!snapshot) {
+      if (!page) {
+        this.snapshotBuffers.clear();
         this.scheduleResync('malformed_event');
         return;
       }
-      const nextState = snapshotToState(
+      const key = snapshotBufferKey(cursor);
+      const buffered = this.snapshotBuffers.get(key);
+      const existingIds = new Set((buffered?.items ?? []).map((item) => item.id));
+      if (
+        (buffered?.items.length ?? 0) + page.items.length > MAX_SESSION_ITEMS ||
+        page.items.some((item) => existingIds.has(item.id))
+      ) {
+        this.snapshotBuffers.clear();
+        this.scheduleResync('malformed_event');
+        return;
+      }
+      const items = Object.freeze([...(buffered?.items ?? []), ...page.items]);
+      if (!event.event.final) {
+        if (!buffered && this.snapshotBuffers.size >= MAX_BUFFERED_SNAPSHOTS) {
+          this.snapshotBuffers.clear();
+          this.scheduleResync('malformed_event');
+          return;
+        }
+        this.snapshotBuffers.set(key, { cursor, items });
+        return;
+      }
+      this.snapshotBuffers.delete(key);
+      const nextState = sessionSnapshotToState(
         {
-          sessionId: snapshot.sessionId,
-          cursor: snapshot.cursor,
-          items: snapshot.items,
-          olderPageToken: snapshot.olderPageToken,
+          sessionId: page.sessionId,
+          cursor,
+          items,
+          olderPageToken: page.olderPageToken,
         },
-        this.sessionId,
         this.identity,
       );
-      if (!nextState) {
-        this.scheduleResync('malformed_event');
-        return;
-      }
+      this.snapshotBuffers.clear();
       this.snapshotGeneration += 1;
-      this.setState(nextState);
+      this.setState({
+        ...nextState,
+        revision: this.state.revision + 1,
+      });
       this.ackAccepted(generation, cursor);
+      return;
+    }
+    if (this.snapshotBuffers.size > 0) {
+      this.snapshotBuffers.clear();
+      this.scheduleResync('malformed_event');
       return;
     }
     const delta = parseSessionDelta(event.event.delta);
@@ -357,6 +399,7 @@ export class SessionController {
     ) {
       return;
     }
+    this.snapshotBuffers.clear();
     this.subscription = null;
     this.subscriptionId = null;
     this.setState({
@@ -368,6 +411,7 @@ export class SessionController {
 
   private scheduleResync(code: SessionStageErrorCode): void {
     if (this.resyncPromise || this.isDisposed() || this.state.phase === 'revoked') return;
+    this.snapshotBuffers.clear();
     this.setState({
       ...this.state,
       phase: 'resyncing',

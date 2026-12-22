@@ -31,6 +31,23 @@ function mapNotReadyReason(
   reason: unknown,
   errorCode: string,
 ): GatewaySourceNotReadyReason {
+  if (errorCode === 'revoked') return 'revoked';
+  if (errorCode === 'auth-rejected') return 'auth-rejected';
+  if (errorCode === 'incompatible') return 'incompatible';
+  if (errorCode === 'permission-denied') return 'permission-denied';
+  if (errorCode === 'unsupported-capability' || errorCode === 'unsupported-method') {
+    return 'unsupported';
+  }
+  if (
+    reason === 'initializing' ||
+    reason === 'connecting' ||
+    reason === 'authenticating' ||
+    reason === 'reconnecting' ||
+    reason === 'pairing-pending' ||
+    reason === 'suspended'
+  ) {
+    return reason;
+  }
   if (
     reason === 'revoked' ||
     reason === 'auth-rejected' ||
@@ -39,14 +56,7 @@ function mapNotReadyReason(
   ) {
     return reason;
   }
-  if (errorCode === 'revoked') return 'revoked';
-  if (errorCode === 'auth-rejected') return 'auth-rejected';
-  if (errorCode === 'incompatible') return 'incompatible';
   if (errorCode === 'offline' || errorCode === 'transport-unavailable') return 'offline';
-  if (errorCode === 'permission-denied') return 'permission-denied';
-  if (errorCode === 'unsupported-capability' || errorCode === 'unsupported-method') {
-    return 'unsupported';
-  }
   return 'unknown';
 }
 

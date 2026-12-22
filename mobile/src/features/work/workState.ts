@@ -192,7 +192,7 @@ export function isWorkCursor(value: unknown): value is WorkState['cursor'] {
     isSafeId(cursor.epoch) &&
     typeof cursor.seq === 'number' &&
     Number.isSafeInteger(cursor.seq) &&
-    cursor.seq >= 0
+    cursor.seq >= 1
   );
 }
 

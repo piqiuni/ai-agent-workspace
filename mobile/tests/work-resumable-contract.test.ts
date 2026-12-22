@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { validateStreamCursor } from '@sovrel/mobile-contracts';
 import type { GatewayIdentity, WorkCursor } from '../src/features/work/gatewayIdentity';
 import { gatewayIdentityKey } from '../src/features/work/gatewayIdentity';
 import { WorkController } from '../src/features/work/workController';
@@ -135,6 +136,7 @@ test('WorkController carries full stream cursor and identity, ACKs accepted even
     epoch: 'epoch-1',
     seq: 1,
   });
+  assert.equal(validateStreamCursor(controller.getState().cursor).ok, true);
   assert.deepEqual(controller.getState().identity, IDENTITY);
   assert.equal(controller.getState().scopeKey, gatewayIdentityKey(IDENTITY));
   assert.deepEqual(client.acks, []);
@@ -232,6 +234,43 @@ test('WorkController preserves cached state on disconnect and clears it on revoc
   await controller.dispose();
 });
 
+test('WorkController fails closed when a legacy subscription omits ACK', async () => {
+  const snapshots: Array<unknown> = [
+    snapshot(1, hosts([session('session-1')])),
+    snapshot(7, hosts([session('session-1'), session('session-7')])),
+  ];
+  let emit: (event: unknown) => void = () => undefined;
+  let closeCalls = 0;
+  const client: WorkGatewayClient = {
+    async fetchSnapshot() {
+      const next = snapshots.shift();
+      if (!next) throw new Error('missing fake snapshot');
+      return next;
+    },
+    async subscribe(input) {
+      emit = input.onEvent;
+      const incomplete = {
+        close() {
+          closeCalls += 1;
+        },
+      };
+      return incomplete as unknown as WorkGatewaySubscription;
+    },
+  };
+  const controller = new WorkController(client, IDENTITY);
+  await controller.start();
+  assert.equal(controller.getState().phase, 'ready');
+  emit(event(2));
+  assert.equal(controller.getState().phase, 'resyncing');
+  assert.equal(controller.getState().errorCode, 'ack_failed');
+  assert.equal(controller.getState().cached, true);
+  await settle();
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().cursor?.seq, 7);
+  assert.equal(closeCalls, 1);
+  await controller.dispose();
+});
+
 test('WorkController empty and error phase semantics stay authoritative', async () => {
   const emptyClient = new FakeWorkClient();
   emptyClient.snapshots.push(snapshot(1, []));
@@ -253,6 +292,26 @@ test('WorkController empty and error phase semantics stay authoritative', async 
   assert.equal(error.getState().errorCode, 'snapshot_failed');
   assert.equal(error.getState().cached, false);
   await error.dispose();
+});
+
+test('Work snapshots reject seq 0 and accept contiguous seq 1+ cursors', async () => {
+  const client = new FakeWorkClient();
+  client.snapshots.push(snapshot(0, hosts([session('session-zero')])));
+  const controller = new WorkController(client, IDENTITY);
+  await controller.start();
+  assert.equal(controller.getState().phase, 'error');
+  assert.equal(controller.getState().errorCode, 'malformed_snapshot');
+  await controller.dispose();
+
+  const validClient = new FakeWorkClient();
+  validClient.snapshots.push(snapshot(1, hosts([session('session-one')])));
+  const valid = new WorkController(validClient, IDENTITY);
+  await valid.start();
+  assert.equal(valid.getState().phase, 'ready');
+  assert.equal(validateStreamCursor(valid.getState().cursor).ok, true);
+  validClient.onEvent?.(event(2));
+  assert.equal(valid.getState().cursor?.seq, 2);
+  await valid.dispose();
 });
 
 test('WorkController subscription offline state requires explicit reconnect and keeps identity', async () => {
