@@ -22,7 +22,7 @@
 
 1. **`cold_start_ms`**：每轮分配全新随机回环端口与空 `CODEX_HUB_DATA`，从 `spawn` Node Gateway 子进程起以 `25 ms` 轮询 `GET http://127.0.0.1:<port>/api/health`，直至返回 HTTP `200` 且 `{ ok: true, product: "ai-agent-workspace" }`；结束后通过 stdin `shutdown\n` 优雅退出并校验残留孤儿进程数与端口释放。
 2. **`idle_rss_mib`**：在最后一轮冷启动就绪后预热 `5 s`，以 `1 s` 间隔采样 `8` 次 Gateway 进程树内存（Windows 记录 `WorkingSet64` 与 `PrivateMemorySize64`，POSIX 记录 `RSS`），取中位数（单位 `MiB`）。
-3. **`steady_child_processes`**：同步记录空闲稳态进程树进程数众数（基于父子 PID 与进程启动时间 `StartTime` 归属，排除 `conhost.exe` 与采样器），并统计优雅退出后与崩溃恢复后的残留孤儿进程总数。
+3. **`steady_child_processes`**：同步记录空闲稳态进程树进程数众数（基于父子 PID 与进程启动时间 `StartTime` 归属，排除 `conhost.exe` 与采样器），并统计优雅退出后与崩溃恢复后的残留孤儿进程总数。基准隔离环境显式设置 `SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM=1`，避免 Windows 图片读取器的可选预热 helper 混入 Node Gateway 核心进程树；该 helper 的长生命周期与关闭回收由附件专项测试单独覆盖。
 4. **`crash_recovery_ms`**：每轮先拉起受控 Gateway 至健康态，随后注入非优雅终止（Windows `TerminateProcess` / POSIX `SIGKILL`），测量从监督循环捕获进程退出事件起、在**同一端口与同一 `CODEX_HUB_DATA`** 上重启新实例并通过 `/api/health`（此时启动期 `recoverAbandoned*` 已同步完成）的墙钟耗时，同时审计崩溃旧树与恢复后退出时的孤儿进程与端口泄漏。
 
 ## 2. 本机实测结果与 ADR 0026 门槛逐项评估
