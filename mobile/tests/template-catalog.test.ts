@@ -607,6 +607,188 @@ test('template sanitization expands sensitive key suffixes without flagging ordi
   assert.equal(sanitizeTemplateText(preserved), preserved);
 });
 
+test('template sanitization recursively sanitizes nested JSON and preserves harmless escapes', () => {
+  const nestedCredential = String.raw`{"payload":"{\"password\":\"secret-42\"}"}`;
+  const credentialOutput = String.raw`{"payload":"{\"password\":\"[redacted-secret]\"}"}`;
+  assertSanitizedText(nestedCredential, credentialOutput, ['secret-42']);
+  const credentialOuter = JSON.parse(
+    sanitizeTemplateText(nestedCredential),
+  ) as { payload: string };
+  const credentialInner = JSON.parse(credentialOuter.payload) as {
+    password: string;
+  };
+  assert.equal(credentialInner.password, '[redacted-secret]');
+
+  const nestedPath = String.raw`{"payload":"{\"path\":\"\\/workspace\\/secret.txt\"}"}`;
+  const pathOutput = String.raw`{"payload":"{\"path\":\"[redacted-path]\"}"}`;
+  assertSanitizedText(nestedPath, pathOutput, ['/workspace', 'secret.txt']);
+  const pathOuter = JSON.parse(sanitizeTemplateText(nestedPath)) as {
+    payload: string;
+  };
+  const pathInner = JSON.parse(pathOuter.payload) as { path: string };
+  assert.equal(pathInner.path, '[redacted-path]');
+
+  const brokenOutput = sanitizeTemplateText(
+    '{"payload":"{broken password=secret-42"}',
+  );
+  assertSanitizedText(
+    '{"payload":"{broken password=secret-42"}',
+    '{"payload":"[redacted-secret]"}',
+    ['secret-42'],
+  );
+  assert.deepEqual(JSON.parse(brokenOutput), {
+    payload: '[redacted-secret]',
+  });
+
+  for (const harmless of [
+    String.raw`He wrote \"hello\"`,
+    String.raw`const escaped = "\\u4f60\\u597d";`,
+    String.raw`{"note":"\u4f60\u597d"}`,
+  ]) {
+    assert.equal(sanitizeTemplateText(harmless), harmless);
+    assert.equal(sanitizeTemplateText(sanitizeTemplateText(harmless)), harmless);
+  }
+});
+
+test('template sanitization accepts a lone YAML tag for sensitive block scalars', () => {
+  const loneTag = [
+    'password: ! |',
+    '  plain-secret-42',
+    '  second-secret-43',
+    'next: safe',
+  ].join('\n');
+  assertSanitizedText(
+    loneTag,
+    ['password: ! |', '  [redacted-secret]', 'next: safe'].join('\n'),
+    ['plain-secret-42', 'second-secret-43'],
+  );
+
+  const combined = [
+    'Proxy-Authorization: ! &secret >-',
+    '  proxy-secret-42',
+    'next: safe',
+  ].join('\n');
+  assertSanitizedText(
+    combined,
+    ['Proxy-Authorization: ! &secret >-', '  [redacted-secret]', 'next: safe'].join(
+      '\n',
+    ),
+    ['proxy-secret-42'],
+  );
+});
+
+test('template sanitization preserves safe route queries and fragments but rejects sensitive routes', () => {
+  for (const route of [
+    'GET /users/me?filter[role]=admin',
+    'GET /users/me#status',
+    'GET /users/me?filter[role]=admin#status',
+    'Call GET "/app/health?filter[role]=admin#status" now.',
+    'GET `/projects/{projectId}?filter[role]=admin#status`',
+    'GET /api/v1/templates?expand=roles',
+  ]) {
+    assertSanitizedText(route, route, []);
+  }
+
+  assertSanitizedText(
+    'GET /users/id_rsa?filter[role]=admin',
+    'GET [redacted-path]',
+    ['id_rsa', 'filter', 'admin'],
+  );
+  assertSanitizedText(
+    'GET "/users/id_rsa?filter[role]=admin"',
+    'GET "[redacted-path]"',
+    ['id_rsa', 'filter', 'admin'],
+  );
+  assertSanitizedText(
+    'GET /app/health?filter[password]=admin',
+    'GET [redacted-path]',
+    ['password', 'admin'],
+  );
+  assertSanitizedText(
+    'GET /app/health#id_rsa',
+    'GET [redacted-path]',
+    ['id_rsa'],
+  );
+  assertSanitizedText(
+    'GET /projects/secret.txt?filter[role]=admin#status',
+    'GET [redacted-path]',
+    ['secret.txt', 'filter', 'status'],
+  );
+});
+
+test('template sanitization applies structural boundaries and punctuation to every path kind', () => {
+  assertSanitizedText(
+    '路径：~/secret.txt.',
+    '路径：[redacted-path].',
+    ['secret.txt'],
+  );
+  assertSanitizedText(
+    'Inspect “~/secret.txt” now.',
+    'Inspect “[redacted-path]” now.',
+    ['secret.txt'],
+  );
+  assertSanitizedText(
+    '检查（~/secret.txt）',
+    '检查（[redacted-path]）',
+    ['secret.txt'],
+  );
+  assertSanitizedText(
+    'See </workspace/secret.txt> now.',
+    'See <[redacted-path]> now.',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'path|/workspace/secret.txt',
+    'path|[redacted-path]',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    '>/workspace/secret.txt',
+    '>[redacted-path]',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'See //workspace/secret.txt.',
+    'See [redacted-path].',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'See ~/secret.txt.',
+    'See [redacted-path].',
+    ['secret.txt'],
+  );
+  assertSanitizedText(
+    String.raw`See C:\Users\alice\secret.txt.`,
+    'See [redacted-path].',
+    ['Users', 'alice', 'secret.txt'],
+  );
+  assertSanitizedText(
+    String.raw`See \\server\share\secret.txt.`,
+    'See [redacted-path].',
+    ['server', 'share', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'See file:///workspace/secret.txt.',
+    'See [redacted-path].',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'See file:///workspace/secret.txt: details.',
+    'See [redacted-path]: details.',
+    ['/workspace', 'secret.txt'],
+  );
+
+  const preserved = [
+    'https://workspace.example/secret',
+    'https://example.com/projects/demo/workspace/docs',
+    'src/workspace/file',
+    './workspace/file',
+    '../workspace/file',
+    'GET /api/v1/templates',
+  ].join('\n');
+  assert.equal(sanitizeTemplateText(preserved), preserved);
+});
+
 test('template validation rejects malformed, duplicate, oversized, and secret-bearing field sets', () => {
   const valid = {
     id: 'safe-template',
