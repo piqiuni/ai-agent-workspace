@@ -43,9 +43,8 @@ export function selectGatewayRoute(
 ): MobileRouteDescriptor | null {
   const relay = routes.find((route) => route.kind === 'relay');
   if (relay) return relay;
-  return sshRoute
-    ? routes.find((route) => route.kind === 'ssh') ?? null
-    : null;
+  if (sshRoute === undefined) return null;
+  return routes.find((route) => route.kind === 'ssh') ?? null;
 }
 
 export function classifyRouteCloseEvent(event: SshRouteCloseEvent): {

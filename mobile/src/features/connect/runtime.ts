@@ -94,7 +94,7 @@ export function createMobileConnectionRuntime(
     store: new SecureConnectionMetadataStore(
       options.secureStorage ?? createExpoSecureKeyValueStore(),
     ),
-    ...(sshRoute ? { sshRoute } : {}),
+    ...(sshRoute !== undefined ? { sshRoute } : {}),
     nativeState:
       nativeBridge.status === 'available'
         ? 'native_bridge_available'
@@ -108,8 +108,10 @@ function resolveDefaultSshRouteDialer(): SshRouteDialer | undefined {
     const module = require('../../transport/ssh') as Record<string, unknown>;
     const factory =
       module.createDefaultSshRouteDialer ?? module.createSshRouteDialer;
-    return typeof factory === 'function'
-      ? (factory as () => SshRouteDialer)()
+    if (typeof factory !== 'function') return undefined;
+    const candidate = (factory as () => SshRouteDialer | undefined)();
+    return candidate && typeof candidate.dial === 'function'
+      ? candidate
       : undefined;
   } catch {
     return undefined;

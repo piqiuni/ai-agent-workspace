@@ -246,6 +246,40 @@ test('relay route remains preferred when an SSH dialer hook and both routes exis
   await controller.dispose();
 });
 
+test('SSH-only record fails closed when no configured SSH dialer is available', async () => {
+  const stack = await readyStack();
+  await stack.controller.dispose();
+  const record = Object.freeze({
+    ...stack.record,
+    routes: Object.freeze([{
+      kind: 'ssh' as const,
+      host: 'studio.example.com',
+      port: 22,
+      username: 'sovrel-mobile',
+      hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+      mobileProtocolPort: 19_443,
+    }]),
+  });
+  const relay = new FakeRelayDialer();
+  const controller = controllerFor(
+    record,
+    stack.security,
+    relay,
+    new FakeE2eeFactory(),
+    new FakeProtocolFactory(),
+    new FakeScheduler(stack.clock),
+    stack.clock,
+    stack.store,
+  );
+  assert.equal(controller.getState().route, undefined);
+  const state = await controller.connect();
+  assert.equal(state.phase, 'offline');
+  assert.equal(state.failure?.code, 'route_unavailable');
+  assert.equal(state.failure?.retryable, false);
+  assert.equal(relay.dialCalls, 0);
+  await controller.dispose();
+});
+
 test('wrong Windows fingerprint blocks before any Relay connection', async () => {
   const stack = await readyStack();
   stack.security.verifyFailure = new NativeSecurityError('gateway_verification_failed');

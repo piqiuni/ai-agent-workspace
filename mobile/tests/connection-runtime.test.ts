@@ -190,6 +190,7 @@ test('default runtime resolves through the local native package and stays fail-c
   assert.equal(runtime.nativeState, 'native_module_missing');
   assert.equal(runtime.metadataPersistence, 'expo-secure-store');
   assert.ok(runtime.store instanceof SecureConnectionMetadataStore);
+  assert.equal(runtime.sshRoute, undefined);
 });
 
 test('runtime preserves an injected #409 SSH route dialer without changing native fail-closed state', async () => {
