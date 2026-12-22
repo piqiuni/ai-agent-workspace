@@ -16,49 +16,60 @@ process.env.CODEX_HUB_DATA = dataDir;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("Agent connector lifecycle stops timers and settles pending runtime RPCs", async () => {
+test("Agent connector lifecycle stops timers and settles pending runtime RPCs", async (t) => {
   const { HostRuntime, LifecycleController } = await import(
     pathToFileURL(path.join(repo, "agent", "codex-hub-agent.mjs")).href
   );
 
-  const lifecycle = new LifecycleController();
-  let ticks = 0;
-  lifecycle.interval(() => {
-    ticks += 1;
-  }, 10);
-  await delay(35);
-  assert.ok(ticks >= 2, "the interval should run before stop");
-  lifecycle.stop("fixture shutdown");
-  const ticksAtStop = ticks;
-  await delay(35);
-  assert.equal(ticks, ticksAtStop, "stop must clear the interval");
-  assert.equal(lifecycle.activeTimerCount, 0);
+  const cleanups: Array<() => void> = [];
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    const lifecycle = new LifecycleController();
+    cleanups.push(() => { lifecycle.stop("test cleanup"); });
+    let ticks = 0;
+    lifecycle.interval(() => {
+      ticks += 1;
+    }, 10);
+    t.mock.timers.tick(20);
+    assert.equal(ticks, 2, "the interval should run before stop");
+    lifecycle.stop("fixture shutdown");
+    const ticksAtStop = ticks;
+    t.mock.timers.tick(35);
+    assert.equal(ticks, ticksAtStop, "stop must clear the interval");
+    assert.equal(lifecycle.activeTimerCount, 0);
 
-  lifecycle.start();
-  const sleeping = lifecycle.sleep(30);
-  assert.equal(await sleeping, true, "a sleep created while running still resolves normally");
-  const sleeper = new LifecycleController();
-  const interrupted = sleeper.sleep(5_000);
-  sleeper.stop("fixture shutdown");
-  assert.equal(await interrupted, false, "stop must resolve a pending sleep instead of waiting");
+    lifecycle.start();
+    const sleeping = lifecycle.sleep(30);
+    assert.equal(await sleeping, true, "a sleep created while running still resolves normally");
+    const sleeper = new LifecycleController();
+    cleanups.push(() => { sleeper.stop("test cleanup"); });
+    const interrupted = sleeper.sleep(5_000);
+    sleeper.stop("fixture shutdown");
+    assert.equal(await interrupted, false, "stop must resolve a pending sleep instead of waiting");
 
-  const runtime = new HostRuntime("fixture", 9100, 10100, {
-    onHostState: () => {},
-    onNotification: () => {},
-    onServerRequest: () => {},
-    onServiceSocket: () => {},
-    onAgyEvent: () => {},
-  }, true);
-  runtime.socket = {
-    send: () => {},
-    close: () => {},
-    readyState: 1,
-  };
-  const pending = runtime.request("thread/list", {}, 60_000);
-  runtime.stop("fixture shutdown");
-  await assert.rejects(pending, /fixture shutdown/);
-  assert.equal(runtime.pending.size, 0);
-  assert.equal(runtime.lifecycle.activeTimerCount, 0);
+    const runtime = new HostRuntime("fixture", 9100, 10100, {
+      onHostState: () => {},
+      onNotification: () => {},
+      onServerRequest: () => {},
+      onServiceSocket: () => {},
+      onAgyEvent: () => {},
+    }, true);
+    cleanups.push(() => { runtime.stop("test cleanup"); });
+    runtime.socket = {
+      send: () => {},
+      close: () => {},
+      readyState: 1,
+    };
+    const pending = runtime.request("thread/list", {}, 60_000);
+    pending.catch(() => undefined);
+    runtime.stop("fixture shutdown");
+    await assert.rejects(pending, /fixture shutdown/);
+    assert.equal(runtime.pending.size, 0);
+    assert.equal(runtime.lifecycle.activeTimerCount, 0);
+  } finally {
+    for (const cleanup of cleanups.reverse()) cleanup();
+    t.mock.timers.reset();
+  }
 });
 
 test("Agent approvals keep bounded dedupe across reconnect and pending RPCs settle on disconnect", async () => {

@@ -126,7 +126,7 @@ test("parseBenchArgs supports defaults, flags, and rejects malformed arguments",
   assert.throws(() => parseBenchArgs(["--runs"]), /Missing value/);
 });
 
-test("isolatedGatewayEnvironment strips inherited Hub secrets and injects isolated config", () => {
+test("isolatedGatewayEnvironment strips inherited Hub secrets, blocks Windows helper prewarm, and injects isolated config", () => {
   const env = isolatedGatewayEnvironment(
     {
       PATH: "/usr/bin",
@@ -136,6 +136,7 @@ test("isolatedGatewayEnvironment strips inherited Hub secrets and injects isolat
       CODEX_HUB_SECRET: "real-secret",
       NODE_OPTIONS: "--require=malicious",
       AI_AGENT_WORKSPACE_PORT: "8060",
+      SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM: "0",
     },
     { port: 41234, dataDir: "/tmp/isolated-data", secret: "ephemeral-secret" },
   );
@@ -151,6 +152,7 @@ test("isolatedGatewayEnvironment strips inherited Hub secrets and injects isolat
   assert.equal(env.CODEX_HUB_ADMIN_PASSWORD, undefined);
   assert.equal(env.NODE_OPTIONS, undefined);
   assert.equal(env.AI_AGENT_WORKSPACE_PORT, undefined);
+  assert.equal(env.SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM, "1");
 });
 
 test("evaluateAdr0026Gates passes on healthy Windows and POSIX baselines", () => {

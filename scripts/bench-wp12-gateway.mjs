@@ -168,6 +168,9 @@ export function isolatedGatewayEnvironment(baseEnv, { port, dataDir, secret }) {
     CODEX_HUB_SECRET: secret,
     CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
     CODEX_HUB_MANAGED: "1",
+    // Keep the persistent Windows image-reader prewarm helper out of the
+    // Gateway core lifecycle benchmark; its lifecycle has dedicated coverage.
+    SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM: "1",
   };
 }
 
