@@ -45,9 +45,13 @@ content:
 - The public template shape is limited to `id`, `title`, `description`,
   `category`, `prompt`, and `targetProvider`.
 - `sanitizeTemplateText` removes private-key blocks, bearer/API/token-shaped
-  values, cookie headers and session-cookie values, `file://` URLs, Windows,
-  UNC, home, and POSIX absolute paths before validation/display. Sanitization is
-  idempotent and applied to every text field.
+  values, cookie headers and session-cookie values, environment-prefixed,
+  bare/quoted/JSON-form, escaped-key, and YAML block-scalar credential values,
+  `file://` URLs, Windows, UNC, home, and common POSIX absolute paths including
+  `/workspace`, `/projects`, and `/app` before validation/display. Quote-bearing
+  paths are consumed fully, safe HTTP API routes and sentence punctuation are
+  preserved, and ordinary prose and relative paths remain unchanged.
+  Sanitization is idempotent and applied to every text field.
 - `validateMobilePromptTemplates` rejects extra fields, malformed or duplicate
   IDs, oversized lists/content, and control characters while enforcing bounded
   lengths and deterministic ordering.

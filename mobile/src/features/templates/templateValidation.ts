@@ -10,9 +10,30 @@ const PRIVATE_KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
 const PRIVATE_KEY_MARKER =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
-const COOKIE_HEADER = /\b(?:cookie|set-cookie|authorization)\s*:\s*[^\n]+/gi;
-const CREDENTIAL_ASSIGNMENT =
-  /\b(api[_-]?key|access[_-]?token|auth[_-]?token|token|password|passwd|secret|cookie)\s*([:=])\s*[^\s]+/gi;
+const COOKIE_HEADER =
+  /\b(?:cookie|set-cookie|authorization)[ \t]*:(?![ \t]*[|>])[^\n]+/gi;
+const CREDENTIAL_KEY_SOURCE =
+  '[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|password|passwd|secret|cookie)';
+const CREDENTIAL_KEY_NAME = new RegExp(`^${CREDENTIAL_KEY_SOURCE}$`, 'i');
+const QUOTED_CREDENTIAL_ASSIGNMENT = new RegExp(
+  `(["'])(${CREDENTIAL_KEY_SOURCE})\\1(\\s*[:=]\\s*)(["'])((?:\\\\.|(?!\\4)[^\\\\\\r\\n])+)\\4`,
+  'gi',
+);
+const QUOTED_CREDENTIAL_VALUE_ASSIGNMENT = new RegExp(
+  `\\b(${CREDENTIAL_KEY_SOURCE})(\\s*[:=]\\s*)(["'])((?:\\\\.|(?!\\3)[^\\\\\\r\\n])+)\\3`,
+  'gi',
+);
+const QUOTED_CREDENTIAL_KEY_ASSIGNMENT = new RegExp(
+  `(["'])(${CREDENTIAL_KEY_SOURCE})\\1(\\s*[:=]\\s*)(?![\\[\\{"'|>])([^\\s,;}\\]]+)`,
+  'gi',
+);
+const CREDENTIAL_ASSIGNMENT = new RegExp(
+  `\\b(${CREDENTIAL_KEY_SOURCE})(\\s*[:=]\\s*)(?![\\[\\{"'|>])([^\\s,;}\\]]+)`,
+  'gi',
+);
+const QUOTED_JSON_KEY = /(["'])((?:\\.|(?!\1)[^\\\r\n])+)\1(?=\s*[:=])/g;
+const YAML_CREDENTIAL_BLOCK_HEADER =
+  /^([ \t]*(?:-[ \t]+)?)(?:(?:"((?:\\.|[^"\\])*)")|(?:'((?:''|[^'])*)')|([A-Za-z0-9_.-]+))[ \t]*:[ \t]*[|>](?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#.*)?\r?$/;
 const SESSION_COOKIE = /\b(?:ch_session|sessionid|session_id)=[^\s]+/gi;
 const BEARER_VALUE = /\bBearer\s+[^\s]+/gi;
 const KNOWN_TOKENS = [
@@ -25,9 +46,217 @@ const KNOWN_TOKENS = [
 const FILE_URI = /\bfile:\/\/[^\r\n"'`<>]+/gi;
 const WINDOWS_ABSOLUTE = /\b[A-Za-z]:[\\/][^\r\n"'`<>|]*/g;
 const UNC_ABSOLUTE = /\\\\[^\r\n"'`<>|]+/g;
+const POSIX_ABSOLUTE_ROOTS = new Set([
+  'actions-runner',
+  'app',
+  'applications',
+  'apps',
+  'bin',
+  'boot',
+  'build',
+  'builds',
+  'code',
+  'data',
+  'dev',
+  'etc',
+  'github',
+  'home',
+  'lib',
+  'lib32',
+  'lib64',
+  'library',
+  'media',
+  'mnt',
+  'nix',
+  'opt',
+  'private',
+  'proc',
+  'project',
+  'projects',
+  'repo',
+  'repos',
+  'root',
+  'run',
+  'sbin',
+  'sdcard',
+  'share',
+  'snap',
+  'srv',
+  'storage',
+  'sys',
+  'system',
+  'tmp',
+  'users',
+  'usr',
+  'var',
+  'volumes',
+  'work',
+  'workspace',
+  'workspaces',
+  'www',
+]);
+const QUOTED_POSIX_ABSOLUTE =
+  /(["'])(\/([A-Za-z0-9_-]+)(?:\/(?:\\.|(?!\1)[^\\\r\n])*)?)\1/g;
 const POSIX_ABSOLUTE =
-  /(^|[\s"'`=(])(\/(?:Users|home|root|tmp|var|etc|opt|mnt|private|Volumes|srv|usr|bin|Applications|Library)(?:\/[^\r\n"'`<>|]*)?)/gi;
+  /(^|[\s"'`=(:,[{])(\/([A-Za-z0-9_-]+)(?:\/(?:[^\s"'`<>|,;)\]}]+|['"][A-Za-z0-9._-]+)*)?)(?=\/|$|[\s"'`<>|,;:!?()[\]{}]|\.+(?=$|[\s"'`<>|,;)\]}!?]))/g;
 const HOME_ABSOLUTE = /(^|[\s"'`=(])(~[\\/][^\r\n"'`<>|]*)/g;
+const HTTP_ROUTE_ROOTS = new Set(['app', 'projects', 'users']);
+const HTTP_METHOD_BEFORE =
+  /(?:^|[^A-Za-z0-9_])(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+$/;
+const HTTP_ROUTE_SEGMENT = /^[A-Za-z0-9._~-]+$/;
+const SENSITIVE_ROUTE_PARTS = new Set([
+  'backup',
+  'backups',
+  'config',
+  'configs',
+  'credential',
+  'credentials',
+  'dotenv',
+  'dump',
+  'dumps',
+  'env',
+  'home',
+  'key',
+  'keys',
+  'passwd',
+  'password',
+  'pem',
+  'private',
+  'root',
+  'secret',
+  'secrets',
+  'ssh',
+  'token',
+  'tokens',
+  'workspace',
+]);
+
+function normalizeEscapedCredentialKeys(value: string): string {
+  if (!/\\u005[fF]/.test(value)) return value;
+  return value.replace(
+    QUOTED_JSON_KEY,
+    (match, quote: string, rawKey: string) => {
+      const normalized = rawKey.replace(/\\u005[fF]/g, '_');
+      return normalized !== rawKey && CREDENTIAL_KEY_NAME.test(normalized)
+        ? `${quote}${normalized}${quote}`
+        : match;
+    },
+  );
+}
+
+function isSensitiveYamlBlockKey(key: string): boolean {
+  return CREDENTIAL_KEY_NAME.test(key) || /^authorization$/i.test(key);
+}
+
+function sanitizeYamlCredentialBlocks(value: string): string {
+  if (!/[|>]/.test(value)) return value;
+  const lines = value.split('\n');
+  const output: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const header = lines[index] ?? '';
+    const match = YAML_CREDENTIAL_BLOCK_HEADER.exec(header);
+    const key = match
+      ? (match[2] ?? match[3]?.replace(/''/g, "'") ?? match[4] ?? '')
+      : '';
+    if (!match || !key || !isSensitiveYamlBlockKey(key)) {
+      output.push(header);
+      continue;
+    }
+    const headerIndent = (match[1] ?? '').length;
+    let cursor = index + 1;
+    let lastContent = -1;
+    let contentIndent = '';
+    while (cursor < lines.length) {
+      const line = (lines[cursor] ?? '').replace(/\r$/, '');
+      if (line.trim().length === 0) {
+        cursor += 1;
+        continue;
+      }
+      const indent = /^[ \t]*/.exec(line)?.[0] ?? '';
+      if (indent.length <= headerIndent) break;
+      if (lastContent < 0) contentIndent = indent;
+      lastContent = cursor;
+      cursor += 1;
+    }
+    output.push(header);
+    if (lastContent >= index + 1) {
+      output.push(`${contentIndent}[redacted-secret]`);
+      for (let trailing = lastContent + 1; trailing < cursor; trailing += 1) {
+        output.push(lines[trailing] ?? '');
+      }
+      index = cursor - 1;
+    }
+  }
+  return output.join('\n');
+}
+
+function splitTrailingSentencePunctuation(path: string): {
+  path: string;
+  punctuation: string;
+} {
+  const match = /^(.*?)([.!?]+)$/.exec(path);
+  if (!match || !match[1]) return { path, punctuation: '' };
+  return { path: match[1], punctuation: match[2] ?? '' };
+}
+
+function isHttpApiRoute(
+  root: string,
+  path: string,
+  prefix: string,
+  offset: number,
+  source: string,
+): boolean {
+  if (!HTTP_ROUTE_ROOTS.has(root)) return false;
+  const slashOffset = offset + prefix.length;
+  const before = source.slice(Math.max(0, slashOffset - 24), slashOffset);
+  if (!HTTP_METHOD_BEFORE.test(before)) return false;
+  const rawSegments = path.split('/').slice(1);
+  const segments =
+    rawSegments.at(-1) === '' ? rawSegments.slice(0, -1) : rawSegments;
+  if (
+    segments.length < 2 ||
+    segments.some(
+      (segment) =>
+        !HTTP_ROUTE_SEGMENT.test(segment) || segment === '.' || segment === '..',
+    )
+  ) {
+    return false;
+  }
+  const finalSegment = segments.at(-1) ?? '';
+  if (/\.[A-Za-z0-9_-]{1,8}$/.test(finalSegment)) return false;
+  return !segments.some((segment) =>
+    segment
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .some((part) => SENSITIVE_ROUTE_PARTS.has(part)),
+  );
+}
+
+function redactPosixAbsolute(
+  match: string,
+  prefix: string,
+  path: string,
+  root: string,
+  offset: number,
+  source: string,
+): string {
+  if (!POSIX_ABSOLUTE_ROOTS.has(root.toLowerCase())) return match;
+  const { path: corePath, punctuation } =
+    splitTrailingSentencePunctuation(path);
+  if (isHttpApiRoute(root, corePath, prefix, offset, source)) return match;
+  return `${prefix}[redacted-path]${punctuation}`;
+}
+
+function redactQuotedPosixAbsolute(
+  match: string,
+  quote: string,
+  path: string,
+  root: string,
+): string {
+  if (!POSIX_ABSOLUTE_ROOTS.has(root.toLowerCase())) return match;
+  const { punctuation } = splitTrailingSentencePunctuation(path);
+  return `${quote}[redacted-path]${punctuation}${quote}`;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -43,17 +272,37 @@ function exactKeys(value: Record<string, unknown>, expected: readonly string[]):
  * already redact, but the mobile projection never trusts that blindly.
  */
 export function sanitizeTemplateText(value: string): string {
-  let result = value
+  let result = sanitizeYamlCredentialBlocks(
+    normalizeEscapedCredentialKeys(value),
+  )
     .replace(PRIVATE_KEY_BLOCK, '[redacted-secret]')
     .replace(PRIVATE_KEY_MARKER, '[redacted-secret]')
     .replace(COOKIE_HEADER, '[redacted-cookie]')
     .replace(SESSION_COOKIE, '[redacted-cookie]')
-    .replace(CREDENTIAL_ASSIGNMENT, '[redacted-secret]')
+    .replace(
+      QUOTED_CREDENTIAL_ASSIGNMENT,
+      (_match, keyQuote: string, key: string, separator: string, valueQuote: string) =>
+        `${keyQuote}${key}${keyQuote}${separator}${valueQuote}[redacted-secret]${valueQuote}`,
+    )
+    .replace(
+      QUOTED_CREDENTIAL_VALUE_ASSIGNMENT,
+      (_match, key: string, separator: string, valueQuote: string) =>
+        `${key}${separator}${valueQuote}[redacted-secret]${valueQuote}`,
+    )
+    .replace(
+      QUOTED_CREDENTIAL_KEY_ASSIGNMENT,
+      (_match, keyQuote: string, key: string, separator: string) =>
+        `${keyQuote}${key}${keyQuote}${separator}[redacted-secret]`,
+    )
+    .replace(CREDENTIAL_ASSIGNMENT, (_match, key: string, separator: string) =>
+      `${key}${separator}[redacted-secret]`,
+    )
     .replace(BEARER_VALUE, 'Bearer [redacted-secret]')
     .replace(FILE_URI, '[redacted-path]')
     .replace(WINDOWS_ABSOLUTE, '[redacted-path]')
     .replace(UNC_ABSOLUTE, '[redacted-path]')
-    .replace(POSIX_ABSOLUTE, (_match, prefix: string) => `${prefix}[redacted-path]`)
+    .replace(QUOTED_POSIX_ABSOLUTE, redactQuotedPosixAbsolute)
+    .replace(POSIX_ABSOLUTE, redactPosixAbsolute)
     .replace(HOME_ABSOLUTE, (_match, prefix: string) => `${prefix}[redacted-path]`);
   for (const pattern of KNOWN_TOKENS) {
     result = result.replace(pattern, '[redacted-secret]');

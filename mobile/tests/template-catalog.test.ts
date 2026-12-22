@@ -99,6 +99,294 @@ test('template sanitization strips credentials, private keys, cookies, and absol
   assert.equal(sanitizeTemplateText(parsed[0]!.prompt), parsed[0]!.prompt);
 });
 
+test('template sanitization redacts bare, quoted, and JSON credential values without leaking them', () => {
+  const bareValue = 'plain-bare-value-42';
+  const quotedValue = 'quoted value with spaces';
+  const jsonValues = {
+    api_key: 'json-api-value-42',
+    access_token: 'json-access-value-42',
+    auth_token: 'json-auth-value-42',
+    token: 'json-token-value-42',
+    password: 'json-password-value-42',
+    passwd: 'json-passwd-value-42',
+    secret: 'json-secret-value-42',
+    cookie: 'json-cookie-value-42',
+  };
+  const json = JSON.stringify(jsonValues);
+  const expectedJson = JSON.stringify(
+    Object.fromEntries(Object.keys(jsonValues).map((key) => [key, '[redacted-secret]'])),
+  );
+
+  assert.equal(sanitizeTemplateText(`passwd=${bareValue}`), 'passwd=[redacted-secret]');
+  assert.equal(
+    sanitizeTemplateText(`apiKey: "${quotedValue}"`),
+    'apiKey: "[redacted-secret]"',
+  );
+  assert.equal(
+    sanitizeTemplateText(`{"api_key":${JSON.stringify(quotedValue)}}`),
+    '{"api_key":"[redacted-secret]"}',
+  );
+  assert.equal(
+    sanitizeTemplateText(`'access_token': "${quotedValue}"`),
+    "'access_token': \"[redacted-secret]\"",
+  );
+  assert.equal(
+    sanitizeTemplateText('{ "password": plainBareValue42 }'),
+    '{ "password": [redacted-secret] }',
+  );
+  assert.equal(sanitizeTemplateText(json), expectedJson);
+
+  const combined = [json, `passwd=${bareValue}`, `apiKey: "${quotedValue}"`].join('\n');
+  const sanitized = sanitizeTemplateText(combined);
+  for (const value of [...Object.values(jsonValues), bareValue, quotedValue]) {
+    assert.equal(sanitized.includes(value), false);
+  }
+  assert.equal(sanitized.match(/\[redacted-secret\]/g)?.length, 10);
+  assert.equal(sanitizeTemplateText(sanitized), sanitized);
+});
+
+test('template sanitization redacts common POSIX roots while preserving prose and relative paths', () => {
+  const absolutePaths = [
+    '/workspace/project/secret.txt',
+    '/projects/client/secret.json',
+    '/app/config/credentials.env',
+    '/data/private/input.csv',
+    '/srv/releases/secret.key',
+    '/opt/company/secrets.yaml',
+    '/var/lib/service/secret',
+    '/Users/alice/Desktop/secret.txt',
+    '/home/alice/project/secret.ts',
+    '/tmp/session/token.txt',
+    '/Volumes/Private/secret.txt',
+    '/private/var/secret.txt',
+    '/mnt/volume/secret.txt',
+    '/nix/store/secret.txt',
+  ];
+  for (const path of absolutePaths) {
+    assert.equal(
+      sanitizeTemplateText(`Inspect ${path} carefully.`),
+      'Inspect [redacted-path] carefully.',
+    );
+  }
+
+  const quotedPath = '/workspace/My Project/secret.txt';
+  assert.equal(
+    sanitizeTemplateText(`Review "${quotedPath}" before continuing.`),
+    'Review "[redacted-path]" before continuing.',
+  );
+  assert.equal(
+    sanitizeTemplateText(`{"path":"${quotedPath}"}`),
+    '{"path":"[redacted-path]"}',
+  );
+
+  const preserved = [
+    'Review the API key rotation checklist and keep the password manager updated.',
+    'Explain why a token bucket avoids bursts; do not include secret values.',
+    'Open src/features/templates/templateValidation.ts, ./README.md, or ../packages/mobile-contracts/package.json.',
+    'Compare a/b and either/or values.',
+    'Call GET /api/v1/templates for the catalog.',
+    'Visit https://example.com/projects/demo/workspace/docs for reference.',
+  ].join('\n');
+  assert.equal(sanitizeTemplateText(preserved), preserved);
+  assert.equal(
+    sanitizeTemplateText('Inspect [redacted-path] carefully.'),
+    'Inspect [redacted-path] carefully.',
+  );
+});
+
+test('template sanitization redacts env-prefixed, escaped-key, and YAML block credentials', () => {
+  assert.equal(
+    sanitizeTemplateText('DB_PASSWORD=plain-secret-42'),
+    'DB_PASSWORD=[redacted-secret]',
+  );
+  assert.equal(
+    sanitizeTemplateText('GITHUB_TOKEN=plain-secret-42'),
+    'GITHUB_TOKEN=[redacted-secret]',
+  );
+  assert.equal(
+    sanitizeTemplateText('export DB_PASSWORD="plain-secret-42"'),
+    'export DB_PASSWORD="[redacted-secret]"',
+  );
+  assert.equal(
+    sanitizeTemplateText(
+      '{"DB_PASSWORD":"plain-secret-42","GITHUB_TOKEN":"plain-secret-42"}',
+    ),
+    '{"DB_PASSWORD":"[redacted-secret]","GITHUB_TOKEN":"[redacted-secret]"}',
+  );
+
+  const normalizedJson = '{"api_key":"[redacted-secret]"}';
+  assert.equal(
+    sanitizeTemplateText('{"api\\u005fkey":"plain-secret-42"}'),
+    normalizedJson,
+  );
+  assert.equal(
+    sanitizeTemplateText('{"api\\u005Fkey":"plain-secret-42"}'),
+    normalizedJson,
+  );
+  assert.equal(
+    sanitizeTemplateText('{"DB\\u005fPASSWORD":"plain-secret-42"}'),
+    '{"DB_PASSWORD":"[redacted-secret]"}',
+  );
+
+  const pipeBlock = [
+    'password: |',
+    '  plain-secret-42',
+    '  second-secret-43',
+    'next: safe',
+  ].join('\n');
+  assert.equal(
+    sanitizeTemplateText(pipeBlock),
+    ['password: |', '  [redacted-secret]', 'next: safe'].join('\n'),
+  );
+
+  const foldedBlock = [
+    'DB_PASSWORD: >-',
+    '    plain-secret-42',
+    '    second-secret-43',
+    'safe: yes',
+  ].join('\n');
+  assert.equal(
+    sanitizeTemplateText(foldedBlock),
+    ['DB_PASSWORD: >-', '    [redacted-secret]', 'safe: yes'].join('\n'),
+  );
+
+  const nestedBlock = [
+    '  "GITHUB_TOKEN": >',
+    '    plain-secret-42',
+    '  next: safe',
+  ].join('\n');
+  assert.equal(
+    sanitizeTemplateText(nestedBlock),
+    ['  "GITHUB_TOKEN": >', '    [redacted-secret]', '  next: safe'].join('\n'),
+  );
+  assert.equal(
+    sanitizeTemplateText('cookie: |\n  plain-cookie-42'),
+    'cookie: |\n  [redacted-secret]',
+  );
+  const listBlock = [
+    '- password: |',
+    '    plain-secret-42',
+    '  next: safe',
+  ].join('\n');
+  assert.equal(
+    sanitizeTemplateText(listBlock),
+    ['- password: |', '    [redacted-secret]', '  next: safe'].join('\n'),
+  );
+
+  const sanitizedOutputs = [
+    normalizedJson,
+    sanitizeTemplateText(pipeBlock),
+    sanitizeTemplateText(foldedBlock),
+    sanitizeTemplateText(nestedBlock),
+    sanitizeTemplateText(listBlock),
+  ];
+  for (const sanitized of sanitizedOutputs) {
+    assert.equal(sanitized.includes('plain-secret-42'), false);
+    assert.equal(sanitizeTemplateText(sanitized), sanitized);
+  }
+});
+
+test('template sanitization consumes quote-bearing paths and preserves sentence punctuation', () => {
+  assert.equal(
+    sanitizeTemplateText('{"path":"/Users/alice/John\'s Project/secret.txt"}'),
+    '{"path":"[redacted-path]"}',
+  );
+  assert.equal(
+    sanitizeTemplateText(
+      'Review \'/workspace/John "JJ" Project/secret.txt\' now.',
+    ),
+    "Review '[redacted-path]' now.",
+  );
+  assert.equal(
+    sanitizeTemplateText("Inspect /workspace/O'Brien/secret.txt carefully."),
+    'Inspect [redacted-path] carefully.',
+  );
+  assert.equal(
+    sanitizeTemplateText("Inspect /workspace/O'Brien/secret.txt. carefully."),
+    'Inspect [redacted-path]. carefully.',
+  );
+  assert.equal(sanitizeTemplateText('See /workspace.'), 'See [redacted-path].');
+  assert.equal(
+    sanitizeTemplateText('See /workspace...'),
+    'See [redacted-path]...',
+  );
+  assert.equal(
+    sanitizeTemplateText('See /workspace/secret.txt.'),
+    'See [redacted-path].',
+  );
+  assert.equal(
+    sanitizeTemplateText('Read "/workspace/secret.txt".'),
+    'Read "[redacted-path]".',
+  );
+  assert.equal(
+    sanitizeTemplateText('Check /workspace/secret.txt, then continue.'),
+    'Check [redacted-path], then continue.',
+  );
+  assert.equal(
+    sanitizeTemplateText('Open (/workspace/secret.txt).'),
+    'Open ([redacted-path]).',
+  );
+  assert.equal(
+    sanitizeTemplateText('Open /workspace/secret.txt?'),
+    'Open [redacted-path]?',
+  );
+  assert.equal(
+    sanitizeTemplateText('/workspace.example/path'),
+    '/workspace.example/path',
+  );
+
+  const sanitized =
+    'Review "[redacted-path]" and inspect [redacted-path].';
+  assert.equal(sanitizeTemplateText(sanitized), sanitized);
+});
+
+test('template sanitization distinguishes safe HTTP API routes from filesystem paths', () => {
+  for (const route of [
+    'GET /projects/42',
+    'GET /app/health',
+    'GET /users/me',
+    'GET /app/health/',
+    'Use GET /app/health. Then stop.',
+    'GET /projects/42, GET /users/me.',
+  ]) {
+    assert.equal(sanitizeTemplateText(route), route);
+  }
+
+  assert.equal(
+    sanitizeTemplateText('/workspace/project/secret.txt'),
+    '[redacted-path]',
+  );
+  assert.equal(
+    sanitizeTemplateText('/projects/secret.txt'),
+    '[redacted-path]',
+  );
+  assert.equal(sanitizeTemplateText('/app/config'), '[redacted-path]');
+  assert.equal(
+    sanitizeTemplateText('GET /app/config'),
+    'GET [redacted-path]',
+  );
+  assert.equal(
+    sanitizeTemplateText('GET /projects/secret.txt'),
+    'GET [redacted-path]',
+  );
+  assert.equal(
+    sanitizeTemplateText('GET /workspace/project/secret.txt'),
+    'GET [redacted-path]',
+  );
+  assert.equal(
+    sanitizeTemplateText('GET /users/config'),
+    'GET [redacted-path]',
+  );
+  assert.equal(
+    sanitizeTemplateText('Use /projects/42 as a raw path.'),
+    'Use [redacted-path] as a raw path.',
+  );
+
+  const preserved =
+    'Review the API key rotation checklist; call GET /api/v1/templates, visit https://example.com/projects/42, or load src/features/templates/templateValidation.ts.';
+  assert.equal(sanitizeTemplateText(preserved), preserved);
+});
+
 test('template validation rejects malformed, duplicate, oversized, and secret-bearing field sets', () => {
   const valid = {
     id: 'safe-template',
