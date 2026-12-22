@@ -310,7 +310,7 @@ export const english = {
     manualRecoveryHint: 'Unknown writes require manual review. Nothing is replayed automatically.',
     offlineStorageMemoryOnly:
       'This JS shell has no native encrypted store, so offline data uses the memory-only policy.',
-    pendingShell: 'Available after transport integration',
+    pendingShell: 'Pending · outside current scope',
   },
   connect: {
     title: 'Gateway connection',
@@ -610,6 +610,9 @@ export const english = {
     noQuotas: 'No native quota window was reported.',
     budgets: 'Monthly budgets',
     globalBudget: 'Global budget',
+    budgetBillingModeApi: 'Billing: API',
+    budgetBillingModeSubscription: 'Subscription billing · USD shown as API-equivalent, not an actual charge',
+    budgetBillingModeMixed: 'Billing: mixed · subscription amounts are API-equivalent, not actual charges',
     budgetOk: 'Within budget',
     budgetWarn: 'Near limit',
     budgetExceeded: 'Limit reached',
@@ -668,6 +671,7 @@ export const english = {
     emptyBody: 'The Gateway returned an authoritative empty template list.',
     staleNotice: 'Showing the last confirmed template list. Templates remain draft-only.',
     insertedNotice: 'Template inserted into the local draft. Nothing was sent.',
+    draftInsertFailed: 'The template could not be saved to the local draft. Nothing was sent.',
     desktopBoundary:
       'Only sanitized prompts are listed. Plugin installation, source paths, credentials, and raw manifests stay on Windows.',
     listTitle: 'Available prompts',
@@ -704,22 +708,19 @@ export const english = {
       'Model API keys, cookies, SSH private keys, endpoint URLs, provider credentials, plugin permissions, and arbitrary file paths remain in Windows configuration.',
     reset: 'Reset local preferences',
     localOnly: 'Only non-sensitive display and connection preferences are stored on this device.',
-    boundaryFooter:
-      'Model keys, cookies, SSH private keys, endpoints, and paths never enter mobile preferences.',
+    boundaryFooter: 'Model keys, cookies, SSH private keys, endpoints, and paths never enter mobile preferences.',
     loadingTitle: 'Loading settings',
     loadingBody: 'Reading validated local preferences.',
     errorTitle: 'Settings are unavailable',
     errorBody: 'Local preferences could not be opened and were not guessed.',
     retry: 'Try again',
     saving: 'Saving preferences...',
-    errorSecret:
-      'Model keys, cookies, tokens, SSH private keys, and provider credentials cannot be written from mobile.',
+    errorSecret: 'Model keys, cookies, tokens, SSH private keys, and provider credentials cannot be written from mobile.',
     errorPath: 'Arbitrary file or key paths cannot be written from mobile.',
     errorConnectionDetails: 'Host, port, username, and Host Key settings remain on Windows.',
     errorDesktopOnly: 'This setting remains Windows-only.',
     errorGateway: 'The selected Gateway ID is not a valid opaque identifier.',
-    errorStored:
-      'Stored preferences failed validation. Safe defaults are shown; save a preference to replace them.',
+    errorStored: 'Stored preferences failed validation. Safe defaults are shown; save a preference to replace them.',
     errorUnavailable: 'Local preferences could not be read.',
     errorSave: 'Preferences were not saved. The previous values remain active.',
     errorInvalid: 'This preference value is not supported.',

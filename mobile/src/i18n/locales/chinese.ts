@@ -308,7 +308,7 @@ export const chinese: AppCopy = {
     offlineDataFailed: '未能清除离线数据，请重试后再关闭应用。',
     manualRecoveryHint: '未知写入需要人工核对，系统不会自动重放。',
     offlineStorageMemoryOnly: '当前 JavaScript 壳未安装原生加密存储，离线数据采用仅内存、不落盘策略。',
-    pendingShell: '完成传输集成后开放',
+    pendingShell: '待接入 · 不在当前范围',
   },
   connect: {
     title: '网关连接',
@@ -604,6 +604,9 @@ export const chinese: AppCopy = {
     noQuotas: '未报告原生额度窗口。',
     budgets: '月度预算',
     globalBudget: '全局预算',
+    budgetBillingModeApi: '计费：API',
+    budgetBillingModeSubscription: '订阅计费 · 美元金额为 API 等效估算，不代表实际扣费',
+    budgetBillingModeMixed: '计费：混合 · 订阅部分为 API 等效估算，不代表实际扣费',
     budgetOk: '额度内',
     budgetWarn: '接近上限',
     budgetExceeded: '已达上限',
@@ -661,6 +664,7 @@ export const chinese: AppCopy = {
     emptyBody: '网关已返回权威的空模板列表。',
     staleNotice: '正在显示上次确认的模板列表，模板仍只能填入草稿。',
     insertedNotice: '模板已填入本地草稿，没有发送任何内容。',
+    draftInsertFailed: '模板未能保存到本地草稿，未发送任何内容。',
     desktopBoundary:
       '这里只列出脱敏提示词；插件安装、源路径、凭据与原始 manifest 都留在 Windows。',
     listTitle: '可用提示词',

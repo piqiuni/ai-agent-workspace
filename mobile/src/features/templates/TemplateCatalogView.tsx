@@ -47,17 +47,24 @@ export function TemplateCatalogView({
   state,
   onRefresh,
   onInsertDraft,
+  backAction,
 }: {
   readonly state: MobileTemplateState;
   readonly onRefresh: () => void | Promise<void>;
   /** Fills a local Composer draft only. The view never submits or installs. */
-  readonly onInsertDraft: (templateId: string, prompt: string) => void;
+  readonly onInsertDraft: (templateId: string, prompt: string) => void | Promise<void>;
+  readonly backAction?: {
+    readonly label: string;
+    readonly onPress: () => void;
+  };
 }) {
   const { palette, copy } = useAppShell();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
   const [provider, setProvider] = useState<MobileTemplateProviderFilter | null>(null);
   const [insertedId, setInsertedId] = useState<string | null>(null);
+  const [insertError, setInsertError] = useState(false);
+  const [insertingId, setInsertingId] = useState<string | null>(null);
   const loading = state.phase === 'loading';
   const hasTemplates = state.templates.length > 0;
   const categories = useMemo(
@@ -81,6 +88,20 @@ export function TemplateCatalogView({
     { id: 'claude', label: copy.templates.providerClaude },
     { id: 'agy', label: copy.templates.providerAgy },
   ];
+  const insertTemplate = async (templateId: string, prompt: string): Promise<void> => {
+    if (insertingId !== null) return;
+    setInsertedId(null);
+    setInsertError(false);
+    setInsertingId(templateId);
+    try {
+      await onInsertDraft(templateId, prompt);
+      setInsertedId(templateId);
+    } catch {
+      setInsertError(true);
+    } finally {
+      setInsertingId(null);
+    }
+  };
 
   let body: ReactNode;
   if (initialLoading || state.phase === 'idle') {
@@ -179,6 +200,11 @@ export function TemplateCatalogView({
               <InlineNotice text={copy.templates.insertedNotice} tone="success" />
             </View>
           ) : null}
+          {insertError ? (
+            <View style={styles.inlineMargin}>
+              <InlineNotice text={copy.templates.draftInsertFailed} tone="danger" />
+            </View>
+          ) : null}
           <View style={styles.inlineMargin}>
             <InlineNotice
               text={copy.templates.desktopBoundary}
@@ -199,6 +225,7 @@ export function TemplateCatalogView({
               onChangeText={(value) => {
                 setQuery(value);
                 setInsertedId(null);
+                setInsertError(false);
               }}
               placeholder={copy.templates.search}
               placeholderTextColor={palette.faint}
@@ -225,6 +252,7 @@ export function TemplateCatalogView({
                   onPress={() => {
                     setProvider(entry.id);
                     setInsertedId(null);
+                    setInsertError(false);
                   }}
                   style={[
                     styles.chip,
@@ -265,6 +293,7 @@ export function TemplateCatalogView({
                     onPress={() => {
                       setCategory(entry);
                       setInsertedId(null);
+                      setInsertError(false);
                     }}
                     style={[
                       styles.chip,
@@ -347,11 +376,10 @@ export function TemplateCatalogView({
                         icon={BookOpenText}
                         variant="secondary"
                         compact
-                        disabled={!enabled}
+                        disabled={!enabled || insertingId !== null}
                         onPress={() => {
                           if (!enabled || prompt === null) return;
-                          onInsertDraft(template.id, prompt);
-                          setInsertedId(template.id);
+                          void insertTemplate(template.id, prompt);
                         }}
                         testID={`use-template-${template.id}`}
                       />
@@ -374,6 +402,7 @@ export function TemplateCatalogView({
       <ScreenHeader
         title={copy.templates.title}
         subtitle={copy.templates.subtitle}
+        backAction={backAction}
         right={
           <ActionButton
             label={copy.templates.refresh}

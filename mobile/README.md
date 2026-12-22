@@ -14,7 +14,8 @@ WebView or sharing the desktop React DOM.
 - **Runs**: desktop-aligned task states, Host reachability, and evidence
   freshness are projected as separate facts. Delegation and AGY Swarm summaries
   are read-only. There is no generic Retry.
-- **More**: theme, low-risk future entries, and a fixture-state selector.
+- **More**: direct Usage, Templates, and light Settings routes, theme and
+  fixture-state selectors, and explicitly pending Services/Diagnostics entries.
 - **Session**: single-focus transcript, guarded Composer with compact
   Provider/model/permission selectors, attachments, share adapters, voice
   draft-only transcription, send/cancel/interrupt state handling, and
@@ -140,6 +141,9 @@ start:go` is useful only for JS-only shell review.
 The deterministic tests cover:
 
 - four durable root destinations and session route validation;
+- More-page route reachability and back behavior for read-only Usage, draft-only
+  Templates, and allowlisted Settings, while Services/Diagnostics remain
+  explicitly pending;
 - strict Work snapshot/event payload validation: unknown fields, missing or
   invalid nested values, unsafe IDs, and oversized collections are rejected
   before projection; malformed events trigger a controlled resync without
