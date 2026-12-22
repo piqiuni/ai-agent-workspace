@@ -10,7 +10,8 @@
   [0018](0018-remote-entry-security-posture.md)、
   [0020](0020-remote-deployment-entry-and-tls-boundary.md)、
   [0022](0022-task-retry-boundary.md)、
-  [0024](0024-profile-v1-and-secret-bundle-v1-crypto.md)
+  [0024](0024-profile-v1-and-secret-bundle-v1-crypto.md)、
+  [0041](0041-relay-first-p2p-acceleration.md)
 - Transport evidence: [移动原生传输、E2EE 与安全存储 Spike](../research/mobile-native-transport-spike.md)
 
 ## Context
@@ -370,8 +371,13 @@ React Native JavaScript 不再接收 join credential 字节，也不构造或发
 
 ### 8. Route 偏好、切换与恢复
 
-一个设备可以为同一 Gateway 保存多个已批准 Route descriptor，但同一时刻只能
-有一个活动数据通道。
+一个设备可以为同一 Gateway 保存多个已批准 Route descriptor。通常同一时刻只能
+有一个活动业务数据通道；ADR 0041 为 Relay-first P2P 增加受控准备阶段：在保留
+当前活动 Relay 业务路径的同时，可以存在一个已完成 P2P Noise 认证但 quarantined
+的 staged 准备连接，仅用于 `hello/welcome`、影子 snapshot/resync 和提交前校验。
+它不能派发业务 request、用户可见事件或写操作，也不能成为第二个活动业务路径；
+旧 Relay 在安全提交前保持可用和保温。提交时原子切换唯一活动业务路径，之后
+同一时刻仍只有一个路径服务外部协议操作。详见 ADR 0041 第 7 节。
 
 1. 用户可选择 `ssh-first`、`relay-first` 或仅某一种 Route。自动选择只能尝试已
    配对且未吊销的 Route，有界超时后进入下一个；不得探测任意网段或自动开启
@@ -382,8 +388,10 @@ React Native JavaScript 不再接收 join credential 字节，也不构造或发
    `outcome_unknown`，并可在原 Route 或新 Route 上仅以原 operation ID 做只读
    `operation.status` 核对；该查询不是新写操作。任何新的用户写意图，包括需要
    写入证据或改变领域状态的显式核对，都必须创建新的 operation ID，禁止重放旧请求。
-4. 切换前若没有 in-flight 写操作，旧通道优雅关闭；新通道从新快照恢复。服务端
-   订阅 cursor 不属于安全身份，不能绕过重新认证。
+4. 切换前若没有 in-flight 写操作，新通道从新快照恢复；服务端订阅 cursor 不属于
+   安全身份，不能绕过重新认证。默认旧通道优雅关闭；ADR 0041 的 Relay-first P2P
+   例外允许旧 Relay 在最终安全提交前继续服务活动路径，并在提交后保留为仅有低频
+   控制能力的热 standby，但不得再派发业务协议操作。
 5. 同一业务操作不能同时在 SSH 与 Relay 上并发发送。重复的请求 ID 由 Gateway
    幂等/冲突表裁决，结果未知保持可见。
 6. 路由状态至少区分：`disconnected`、`connecting`、`authenticating`、

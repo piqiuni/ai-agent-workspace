@@ -127,25 +127,59 @@ Relay 继续是不透明兜底数据面，本 ADR 不修改其协议、Tunnel、
 每条 P2P 会话使用独立的 `p2p-binding-v1`，不得把 Relay 会话的 Noise 状态、
 临时密钥、序号、连接 epoch 或订阅游标迁移到直连。
 
-#### 3.1 绑定元组
+#### 3.1 两阶段 transcript 与最终绑定
 
-`p2p-binding-v1` 至少完整绑定并以长度前缀大端规范编码下列字段：
+Offerer 在创建初始 Offer 时还不知道 Answer 和最终协商的 transport profile，
+因此 P2P 不能要求初始 Offer 携带最终 `p2pBindingDigest`。合同固定使用两阶段
+摘要链：
 
-| 字段 | 语义 |
-| --- | --- |
-| `bindingVersion` / `protocolVersion` / `transportVersion` | 分别固定为 `p2p-binding-v1`、`mobile-protocol-v1`、`p2p-transport-v1` |
-| `gatewayId` / `deviceId` | ADR 0039 的稳定不透明身份 |
-| `gatewayKeyEpoch` / `deviceKeyEpoch` | 当前已批准身份密钥代际 |
-| `grantRevision` | Gateway 当前移动授权修订；不是手机自报值 |
-| `capabilitySetDigest` | 当前 Relay 连接协商出的能力摘要 |
-| `p2pPolicyRevision` / `killGeneration` | 生效的 P2P 策略（含质量策略修订）和远程关闭代际 |
-| `routeGeneration` | Gateway 为该设备核心路由签发、单调递增的路由代际 |
-| `p2pSessionId` | Gateway 签发的随机、短时、单次 P2P 尝试/会话 ID |
-| `candidateTicketDigest` | 候选票据的领域分离 SHA-256 摘要 |
-| `offerDigest` / `answerDigest` | 完整规范 Offer/Answer（含 ICE 凭据、候选策略和 DTLS 指纹）的摘要 |
-| `transportProfileDigest` | DataChannel 标签、可靠有序属性、分帧版本及协商后的最大消息/外框大小 |
-| `bootstrapDigest` | 已批准配对 bootstrap 的摘要 |
-| `connectionNonce` | Gateway 在 Ticket 中生成的 32 字节非零 CSPRNG 随机数；每次尝试唯一且不重用 |
+1. **Session scope（Ticket 阶段）**：以下字段按长度前缀大端规范编码并计算
+   `sessionScopeDigest`：
+
+   | 字段 | 语义 |
+   | --- | --- |
+   | `bindingVersion` / `protocolVersion` / `transportVersion` | 分别固定为 `p2p-binding-v1`、`mobile-protocol-v1`、`p2p-transport-v1` |
+   | `gatewayId` / `deviceId` | ADR 0039 的稳定不透明身份 |
+   | `gatewayKeyEpoch` / `deviceKeyEpoch` | 当前已批准身份密钥代际 |
+   | `grantRevision` | Gateway 当前移动授权修订；不是手机自报值 |
+   | `capabilitySetDigest` | 当前 Relay 连接协商出的能力摘要 |
+   | `p2pPolicyRevision` / `killGeneration` | 生效的 P2P 策略（含质量策略修订）和远程关闭代际 |
+   | `routeGeneration` | Gateway 为该设备核心路由签发、单调递增的路由代际 |
+   | `p2pSessionId` | Gateway 签发的随机、短时、单次 P2P 尝试/会话 ID |
+   | `candidateTicketDigest` | 候选票据的领域分离 SHA-256 摘要 |
+   | `bootstrapDigest` | 已批准配对 bootstrap 的摘要 |
+   | `connectionNonce` | Gateway 在 Ticket 中生成的 32 字节非零 CSPRNG 随机数；每次尝试唯一且不重用 |
+
+   `sessionScopeDigest` 的领域前缀固定为
+   `sovrel-p2p-session-scope-v1\0`。
+
+2. **Signaling binding（Offer 阶段）**：手机构造规范 Offer 后计算
+   `offerDigest`。Offer/Answer 摘要覆盖完整规范 WebRTC description、ICE
+   ufrag/password、DTLS 角色与证书指纹以及候选策略，但不覆盖后续 trickle
+   candidate 行；候选信封由当前 Noise 会话认证并最终由 ICE/Noise 验证。
+   `signalingBindingDigest` 只在此时形成：
+
+   ```text
+   signalingBindingDigest =
+     SHA-256("sovrel-p2p-signaling-binding-v1\0"
+             || sessionScopeDigest || offerDigest)
+   ```
+
+3. **Final P2P binding（Answer 阶段）**：Gateway 验证 Offer 与
+   `signalingBindingDigest`，构造规范 Answer，协商出唯一
+   `transportProfileDigest`（DataChannel 标签、可靠有序属性、分帧版本及最终
+   最大消息/外框大小），然后计算：
+
+   ```text
+   p2pBindingDigest =
+     SHA-256("sovrel-p2p-final-binding-v1\0"
+             || sessionScopeDigest || offerDigest
+             || answerDigest || transportProfileDigest)
+   ```
+
+   `p2p-binding-v1` 与 P2P Noise 只绑定这个最终
+   `p2pBindingDigest`；`signalingBindingDigest` 只用于 Answer 生成前的信令。
+   任何消息不得用占位符、`null` 或猜测值代替尚未形成的摘要。
 
 `routeGeneration` 在以下任一事件发生时由 Gateway 在持久事务中递增，旧值立即失效：
 
@@ -168,10 +202,11 @@ Relay 继续是不透明兜底数据面，本 ADR 不修改其协议、Tunnel、
 2. 在 DataChannel/DTLS 已连通后、任何 `mobile-protocol-v1` 消息之前，双方必须
    建立全新的 `Noise_IK_25519_ChaChaPoly_BLAKE2s` 会话。临时密钥、Noise 握手
    状态和记录密钥全部新生成，不能复用 Relay 会话、旧 P2P 会话或进程重启前状态。
-3. P2P Noise 使用独立协议域 `SovrelMobileE2EE/p2p/v1\0` 和 `p2p-binding-v1`
-   摘要；现有 `relay`/`ssh` 的 ADR 0039 线格式保持不变。握手必须校验对方已批准
-   静态公钥、双方 key epoch、完整绑定以及不可变摘要；任一字段缺失、过期或不匹配
-   立即关闭直连。
+3. P2P Noise 使用独立协议域 `SovrelMobileE2EE/p2p/v1\0` 和 Answer 阶段形成的
+   最终 `p2pBindingDigest`；现有 `relay`/`ssh` 的 ADR 0039 线格式保持不变。
+   双方从各自固定的 Ticket、Offer、Answer 和协商 profile 重新计算该摘要，不能
+   信任对端单方面发送的值。握手必须校验对方已批准静态公钥、双方 key epoch、
+   完整绑定以及最终摘要；任一字段缺失、过期或不匹配立即关闭直连。
 4. DTLS 只保护当前 WebRTC 单跳，不是设备身份或最终授权依据。DTLS 证书指纹、
    ICE 凭据和候选策略必须进入 Offer/Answer 摘要，但 Gateway 仍只以 ADR 0039
    的已配对身份和实时数据库授权为准。
@@ -190,23 +225,40 @@ Relay 继续是不透明兜底数据面，本 ADR 不修改其协议、Tunnel、
    客户端/协议兼容、策略允许且 Relay 基线健康时才签发。
 2. Ticket 至少包含 `p2pSessionId`、`routeGeneration`、协议/传输版本、允许的
    ICE/STUN profile、角色、最大候选/消息/字节数、签发时间、固定 `expiresAt`、
-   策略修订、kill generation 和 Gateway 签名/认证上下文。
+   策略修订、kill generation、计算 `sessionScopeDigest` 所需的全部字段，以及
+   Gateway 签名/认证上下文。Ticket 不预填自己的摘要；双方从已签名规范 Ticket
+   body 计算 `candidateTicketDigest`，再计算 `sessionScopeDigest`。
 3. Ticket 从签发起固定有效 15 秒，不允许滚动续期。一个 Ticket
    只绑定一次 Offer/Answer 交换和该 `p2pSessionId` 内有限候选批次。Gateway
    签发新 Ticket 时，同一 `(gatewayId, deviceId)` 的上一个未完成 Ticket 和尝试
    立即作废，因此同一设备/Gateway 永不同时存在两个有效 Offer。
 4. `p2p-signaling-v1` 至少区分 `offer`、`answer`、`candidate-batch`、
-   `end-of-candidates`、`close`、`confirm`。每个信封包含 `v`、`p2pSessionId`、
-   发送 role、单调 `seq`、唯一 nonce、`sentAt`/`expiresAt` 和
-   `bindingDigest`；内容在端点 Noise 会话内保护。每个发送 role 的 `seq` 从 1
-   开始独立递增，不允许回绕或复用。
-5. 重复提交相同 `(sessionId, role, seq, nonce)` 且字节完全相同的信封是幂等确认，
-   不得再次触发候选或状态迁移；同键不同内容、角色互换、过期 Ticket、已消费
-   Ticket 或超出当前 `routeGeneration` 的输入均确定性拒绝并计数。
-6. 一个尝试最多 32 个信令信封、每个信封最多 64 KiB、累计密文最多 256 KiB；
+   `end-of-candidates`、`close`、`confirm`。每个信封都包含 `v`、
+   `p2pSessionId`、发送 role、单调 `seq`、唯一 nonce、`sentAt`/`expiresAt` 和
+   `sessionScopeDigest`；内容在端点 Noise 会话内保护。每个发送 role 的 `seq`
+   从 1 开始独立递增，不允许回绕或复用。
+5. 各阶段摘要引用必须精确匹配，不能提前填写未知摘要：
+   - `offer` 包含 `offerDigest` 和刚由 `sessionScopeDigest + offerDigest`
+     计算出的 `signalingBindingDigest`；禁止包含占位或猜测的最终
+     `p2pBindingDigest`。
+   - Answer 生成前的 `candidate-batch`、`end-of-candidates` 或 `close` 只引用
+     `signalingBindingDigest`。
+   - `answer` 是首个可携带最终摘要的信封：它必须同时包含
+     `signalingBindingDigest`、`answerDigest`、`transportProfileDigest`、
+     Gateway 计算出的 `p2pBindingDigest`，并与原 Offer 完全对应。
+   - `answer` 之后的 `candidate-batch`、`end-of-candidates`、`close`、`confirm`
+     必须同时引用 `signalingBindingDigest` 和最终 `p2pBindingDigest`。
+6. Offerer 收到 `answer` 后必须从缓存的 Ticket/Offer/Answer 和协商 profile
+   独立重算全部摘要；Gateway 收到后续信封时必须把它与已经 CAS 固化的
+   Offer/Answer 记录逐字段比较。摘要缺失、阶段不对、引用不一致、Offer/Answer
+   重复选择不同 profile 或算出的最终摘要不同均确定性拒绝并关闭该尝试。
+7. 重复提交相同 `(sessionId, role, seq, nonce)` 且摘要引用与字节完全相同的封装
+   是幂等确认，不得再次触发候选或状态迁移；同键不同内容、角色互换、过期
+   Ticket、已消费 Ticket 或超出当前 `routeGeneration` 的输入均确定性拒绝并计数。
+8. 一个尝试最多 32 个信令信封、每个信封最多 64 KiB、累计密文最多 256 KiB；
    单端最多 32 个有效候选条目。候选数量、速率、并发或租约耗尽后停止尝试并
    保持 Relay，不得不断重发。
-7. Gateway 是 Ticket、会话、顺序、TTL 和确认状态的唯一语义权威。Relay 只在当前
+9. Gateway 是 Ticket、会话、顺序、TTL 和确认状态的唯一语义权威。Relay 只在当前
    已认证 Relay/Noise 会话内按序转发不透明帧，不建立可按会话查询的候选缓存，
    也不提供跨连接拉取或跨租户枚举。Relay 不能根据密文内容决定切换、授权或重放
    业务 Noise 帧。
@@ -231,8 +283,8 @@ EffectivePath  = none | relay | direct
    `IceState`、`AuthState` 或 UI 的“已直连”。
 2. `IceState=connected` 只在选定的 ICE pair 完成 WebRTC 连通检查且 DataChannel
    打开后成立；它仍不表示 Gateway/设备身份已认证。
-3. `AuthState=authenticated` 只在新的绑定 Noise_IK 完成、静态身份匹配且完整
-   `p2p-binding-v1` 一致后成立；它仍不表示质量更优或允许切换。
+3. `AuthState=authenticated` 只在新的绑定 Noise_IK 完成、静态身份匹配且双方
+   重新计算出的最终 `p2pBindingDigest` 一致后成立；它仍不表示质量更优或允许切换。
 4. `QualityState=passed` 只在完整 DTLS + SCTP/DataChannel + Noise 路径上的连续
    质量窗口满足生效策略后成立。
 5. `SwitchState=committed` 且 `EffectivePath=direct` 后，UI 才显示已直连加速。
@@ -303,7 +355,7 @@ DTLS 当成 Noise 修复该错误。
 1. 主运行时继续使用完整 `maxNoiseApplicationPayload=65,507`；或
 2. 切换备用运行时前，双方显式协商备用 transport profile
    `maxNoiseOuterFrame=65,536`、`maxNoiseApplicationPayload=65,504`，并把该值
-   写入 `transportProfileDigest` 和 Noise 绑定。
+   写入 `transportProfileDigest`、最终 `p2pBindingDigest` 和 Noise 绑定。
 
 备用 profile 不得偷偷接收 65,539 字节帧或把 3 字节截掉；任一实现无法满足精确
 边界时，该实现失败关闭而不是扩大上限。
@@ -382,6 +434,14 @@ logical mobile-protocol message
 
 ### 7. 安全切换、旧路保温与写保护
 
+本 ADR 显式修订 ADR 0039 第 8 节的 single-active-channel 规则：允许一个设备
+同时保留 **一个当前活动 Relay 业务路径** 和一个 quarantined、只读、非派发的
+staged P2P 准备连接。后者仅可执行 `hello/welcome`、影子 snapshot/resync 和
+提交前校验，不能接收或派发业务 request/response、用户可见事件、approval handle
+或写操作。任何一个时刻只有当前活动路径服务外部可见的 `mobile-protocol-v1`
+协议操作；旧 Relay 在整个准备阶段持续可用并保持保温，直到安全提交完成才原子
+退出业务派发并进入 standby/control。
+
 正常直连加速切换只在以下条件全部成立时进入：
 
 1. 当前 Relay 路径仍已认证、健康并有新鲜基线；
@@ -397,14 +457,16 @@ logical mobile-protocol message
 
 1. **Prepare：** 手机在直连 Noise 会话上发起新协议连接，验证 `welcome`、能力
    digest、limits 和全新 `connectionEpoch`，预取必要快照和订阅窗口。此阶段
-   只允许只读/控制，旧 Relay 保持完整可用。
+   连接保持 quarantined，只允许控制与影子只读 snapshot/resync，不得成为活动
+   业务路径或接收业务操作；旧 Relay 继续服务全部外部协议操作并保持完整可用。
 2. **Barrier：** 控制器进入短时写围栏并重新扫描操作账本。此时若仍有已知在途写，
    放弃本轮准备并继续使用 Relay；若用户又发起新写，则取消切换并在 Relay 上
    按原语义派发，不排队到新路径。
 3. **Commit：** 双方通过直连发送带 `commitToken` 的 `prepare/ready/commit/
    committed` 控制握手。`commitToken` 绑定 `p2pSessionId`、新 `connectionEpoch`、
-   `routeGeneration` 和写围栏代次。任何超时、过期或状态变化回滚到 Relay。
-   在双方都收到最终 `committed` 前，旧 Relay Noise/协议连接一直保持可用。
+   `routeGeneration`、最终 `p2pBindingDigest` 和写围栏代次。任何超时、过期或
+   状态变化回滚到 Relay。在双方都收到最终 `committed` 前，旧 Relay Noise/协议
+   连接一直保持可用。
 4. **Activate：** 最终确认后，`EffectivePath` 原子切换到 Direct，旧 Relay 协议
    业务连接进入 standby/control 状态，拒绝旧 `connectionEpoch` 的业务写；新路径
    从此独占业务帧。旧连接只在明确需要恢复时重新跑完整恢复流程，不能接收迟到
@@ -454,9 +516,12 @@ logical mobile-protocol message
 
 #### 8.3 重放与旧候选复活
 
-1. Ticket、Offer、Answer、候选批次和 commitToken 都绑定 `p2pSessionId`、
-   `routeGeneration`、角色和完整 `p2p-binding-v1`，具有独立 nonce、顺序和短 TTL。
-   重复合法信封只能幂等确认，不得产生第二次连接或 Answer。
+1. Ticket 的已签名规范字节先给出 `candidateTicketDigest`，并作为
+   `sessionScopeDigest` 的输入；初始 Offer 和 Answer 前候选绑定
+   `sessionScopeDigest` 与 `signalingBindingDigest`；Answer、后续候选和
+   commitToken 再绑定最终 `p2pBindingDigest`。它们都具有 `p2pSessionId`、
+   `routeGeneration`、角色、独立 nonce、顺序和短 TTL。重复合法信封只能幂等确认，
+   不得产生第二次连接或 Answer。
 2. Relay 短时密文队列、网络重放、旧手机缓存、旧 Gateway 日志或攻击者持有的旧 Offer
    即使字节完整，也会因 Ticket/租约/代际/握手随机数/Host 静态身份或 Noise 序号
    不匹配而失败。旧候选不能把已撤销设备或旧 grant 带入新会话。
@@ -485,7 +550,7 @@ logical mobile-protocol message
 | 恶意或伪造 STUN 响应 | 地址投毒、放大攻击、地址观测 | STUN 仅作未认证提示；ICE 凭据/DTLS 指纹进入已认证摘要；ICE+Noise 才可认证；独立 UDP 限速/无秘密日志 | 仍可见源 IP 和服务流量，不保证打洞成功 |
 | 网络 MITM 或参数降级 | 把直连交给错误端点、关闭 Noise、复用 Relay 密钥 | DTLS 不替代身份；全新 P2P 域 Noise_IK 绑定全部字段与随机数；无共同版本即回 Relay | 端点设备本身被攻陷不在可恢复范围 |
 | 重放旧 Ticket/Offer/候选/帧 | 复活已过期或已撤销直连 | 单次 Ticket/random session、nonce、单调 seq、短 TTL、routeGeneration、Noise 序号与 AEAD、新临时密钥 | 攻击者可制造被拒绝的探测流量，受速率/配额限制 |
-| 跨设备、角色互换、候选混用 | 用另一手机/会话绑定到目标 Gateway | Gateway 从真实认证结果派生 device/grant，完整绑定双方 ID/epoch/revision/session；手机仅 Offerer | 同账号下已授权设备仍受各自 grant 隔离 |
+| 跨设备、角色互换、候选混用 | 用另一手机/会话绑定到目标 Gateway | Gateway 从真实认证结果派生 device/grant，分阶段绑定双方 ID/epoch/revision/session、Offer/Answer 和最终 profile；手机仅 Offerer | 同账号下已授权设备仍受各自 grant 隔离 |
 | 已撤销设备或旧 grant | 经直连继续读写、候选复活 | Gateway 实时撤销、租约/代际递增、Relay JOIN/信令拒绝、P2P handle 清理 | 无法擦除设备本地已读缓存 |
 | 恶意/畸形信令和分片 | 内存耗尽、解析混淆、越界读取、跨消息拼接 | 严格长度/版本/字段/数量上限；先查逻辑长度再分配；一 DataChannel 消息对应一完整 Noise 帧；失败即关会话 | 合法端点仍可消耗其配额，由并发/速率限制约束 |
 | 日志、诊断和真机证据泄漏 | 暴露 IP、SDP、令牌、密钥、业务内容或设备关联 | 白名单字段、聚合分桶、短保留、输出脱敏、无原始 IP/候选/密钥 | 服务和网络运营者仍可见必要连接元数据 |
@@ -495,6 +560,7 @@ logical mobile-protocol message
 | 条件 | 必须结果 | 禁止行为 |
 | --- | --- | --- |
 | 策略缺失、损坏、过期或版本未知 | 不开始新尝试，继续 Relay | 使用猜测阈值、旧缓存 kill 或静默降级 |
+| Android target API 37 拒绝 `ACCESS_LOCAL_NETWORK` | 移除 LAN/host 候选并继续 Relay；target API 36 保持 implicit Internet 行为 | 把拒绝当崩溃、循环弹窗或请求 VPN/特殊权限 |
 | 候选已收但 ICE/DTLS 未连通 | 保持 Relay，尝试可超时结束 | 把候选完成或环回测试显示为已直连 |
 | NAT/CGNAT、UDP 封禁、系统代理/VPN 拒绝 | 无感保持/返回 Relay | 修改系统路由、要求端口转发或无限重试 |
 | Noise_IK 绑定/身份/key epoch/grant 任一不符 | 立即关闭该 P2P 尝试 | 接受 DTLS 证书、复用 Relay Noise 密钥或 TOFU |
@@ -519,9 +585,13 @@ logical mobile-protocol message
 4. **系统网络切换。** Wi-Fi/蜂窝切换、VPN 开关、网络丢失、代理接管或
    ConnectivityManager/NetInfo 变化立即作废旧尝试/旧直连并释放原生资源；即使
     OS 未给事件，ICE/Noise/租约超时也必须收敛到 Relay。
-5. **权限最小化。** Android P2P 不默认请求 CAMERA/RECORD_AUDIO/BLUETOOTH/
-   MODIFY_AUDIO_SETTINGS/overlay/wake-lock/存储；iOS 不保留未使用 camera/mic
-   usage description，并真实声明本地网络权限。权限拒绝不循环弹窗，保持 Relay。
+5. **Android 本地网络权限按 target SDK 分流。** target API 37 必须声明并在首次
+   需要时请求运行时 `ACCESS_LOCAL_NETWORK`；用户拒绝或权限被撤销时，立即移除
+   LAN/host 候选并停止本地候选收集，但保持 Relay，不循环弹窗。target API 36
+   继续使用 Android 的 implicit Internet 行为，不请求该运行时权限。Android
+   P2P 仍不默认请求 CAMERA/RECORD_AUDIO/BLUETOOTH/MODIFY_AUDIO_SETTINGS/
+   overlay/wake-lock/存储。iOS 不保留未使用 camera/mic usage description，
+   并真实声明本地网络权限；拒绝时同样不循环弹窗并保持 Relay。
 6. **桌面/安装包边界。** Windows 侧不为 P2P 安装系统 VPN、修改防火墙或放宽
    监听端口；Gateway 只使用受控出站连接和受认证的 P2P 路径。原生依赖的许可、
    签名、ABI、更新和卸载清理必须在发布门禁中验证。
@@ -551,28 +621,30 @@ logical mobile-protocol message
 
 ### 11. TURN、公共 STUN 与 VPN 类方案的开关条件
 
-本 ADR 的无条件默认是 **只使用现有 Relay 与自建 STUN**。在满足以下全部条件前，
-不得新增 TURN、公共 STUN、路由器端口映射、系统 VPN 或 Tailscale/WireGuard/FRP：
+本 ADR 的无条件默认是 **只使用现有 Relay 与自建 STUN**。TURN 只有一个后续
+开票条件，严格对齐 #460：**必须由可复现证据证明现有 Relay 本身不能满足已声明
+的无缝恢复、可用性或兼容性要求。** 以下全部成立前不得新增 TURN：
 
 1. 自建 STUN、ICE、Relay 信令、移动/Gateway 适配器和所有安全负向检查已通过；
-2. #472 的真实设备矩阵给出可复现证据，表明某个必须支持的合法网络类别中 Relay
-   健康且安全，但 STUN-only 直连失败源于地址可达性，而不是应用 bug、权限拒绝、
-   强制代理/VPN、撤销或 UDP 被策略阻断；
-3. 证据表明现有 Relay 本身不能满足已声明的无缝恢复/兼容性目标，或 TURN 是消除
-   某个明确要求自动加速的目标网络可达性缺口的唯一方案；仅凭“希望每个网络都
-   直连”不能触发 TURN；
+2. 证据证明失败发生在“现有 Relay 无法履行已声明合同”的路径，而不是
+   STUN-only 直连失败。对称 NAT、CGNAT、UDP 封禁或企业网络导致打洞失败，只要
+   Relay 仍满足已声明的无缝恢复、可用性和兼容性要求，就**不得**因此授权 TURN；
+3. 记录可复现环境、基线 SHA、失败合同条款、Relay 健康数据，并确认不是应用
+   bug、权限拒绝、撤销或用户侧强制代理/VPN；
 4. 另开单独安全/产品票，重新定义 TURN 的认证、配额、隐私、成本、元数据披露、
    默认禁用/按域启用和端到端加密边界。
 
-如果现有 Relay 能稳定满足可用性，或失败来自系统代理/VPN/防火墙而应用无权绕过，
-应保持 Relay，不开 TURN 票。任何 TURN 实现都不得改写为“直连”状态，也不得让
+如果现有 Relay 能稳定满足已声明要求，或者问题只是 STUN/NAT 打洞失败，应保持
+Relay 兜底，不开 TURN 票。任何 TURN 实现都不得改写为“直连”状态，也不得让
 公共 TURN 成为默认依赖。
 
 ### 12. 证据、验收与不可替代边界
 
 1. 确定性合同/状态机测试必须覆盖候选已收但 ICE 未连、ICE 已连但 Noise 未认证、
    Noise 已认证但质量不足、质量通过却在写围栏/撤销/过期时不能切路、旧路关闭
-   失败、重复/缺口/乱序、旧代际、信令重放、绑定任一字段变化和原生资源释放。
+   失败、两阶段摘要与 Offer/Answer/transport profile 不匹配、重复/缺口/乱序、
+   旧代际、信令重放、绑定任一字段变化、Android target API 36/37 本地网络权限
+   分流及拒绝路径和原生资源释放。
 2. #466/#467 必须有移动端与 Gateway 的真实双端 DataChannel + Noise 互通证据；
    仅 Windows 本机两个实现互相 echo 不足以证明跨端、Noise 和生命周期正确。
 3. 真机验收必须使用真实 iPhone 和 Android 自定义开发/候选构建、真实 Windows
@@ -595,14 +667,14 @@ logical mobile-protocol message
 | --- | --- |
 | #463 | 实现 Relay 路由上的认证不透明转发、路由级限速与审计，以及 Gateway/端点侧的提交、查询、确认、过期和重放控制；禁止读取/转发业务帧或降低绑定要求 |
 | #464 | 选择 STUN 进程/部署方式、UDP 独立入口、健康检查、限速和 IPv4/IPv6 验证；不启用 TURN，不修改 DNS/Tunnel |
-| #465 | 固化 `p2p-binding-v1`、信令信封、分片/重组、质量报告 wire schema 和 golden vectors；必须统一 65,507/65,535/65,539 边界 |
-| #466 | 在自定义开发构建接入 `react-native-webrtc@155.0.2`，实现 DataChannel/Noise 桥接、权限最小化、取消/清理和完整栈测量；Expo Go 报不支持 |
+| #465 | 固化 `sessionScopeDigest`、`signalingBindingDigest`、最终 `p2pBindingDigest`、信令信封、分片/重组、质量报告 wire schema 和 golden vectors；必须统一 65,507/65,535/65,539 边界 |
+| #466 | 在自定义开发构建接入 `react-native-webrtc@155.0.2`，实现 DataChannel/Noise 桥接、权限最小化、Android target API 36/37 本地网络权限分流、取消/清理和完整栈测量；Expo Go 报不支持 |
 | #467 | 接入 `node-datachannel@0.33.7`、验证多设备隔离、撤销/并发上限、随包生命周期和标准性能；保留 `werift` 受控备选，不暗换 |
 | #468 | 实现 Relay 首连、后台候选/尝试控制、有界退避、简单只读状态和诊断；在 #469 前不能发布自动生产切路 |
 | #469 | 实现四步切换、写围栏、旧路保温、全新 connectionEpoch/快照恢复、未知写隔离、自动退回和资源关闭失败处理 |
 | #470 | 独立复验威胁模型、恶意 Relay/STUN/信令、重放/撤销/跨设备/资源耗尽、日志隐私、SBOM/许可和真机安全边界；发现问题退回实现票 |
 | #471 | 实现默认开启但缺失/损坏/不兼容时保守关闭的签名策略、单调 kill generation、灰度范围和最小聚合诊断；不新增用户开关 |
-| #472 | 真机矩阵测量与校准 `p2p-quality-policy-v1` 阈值，证明真实改善、切换/退回/无重复写；MuMu 仅补充，不能替代真机 |
+| #472 | 真机矩阵（含 Android target API 37 本地网络权限拒绝）测量与校准 `p2p-quality-policy-v1` 阈值，证明真实改善、切换/退回/无重复写；MuMu 仅补充，不能替代真机 |
 
 ### 14. 非目标与拒绝方案
 
