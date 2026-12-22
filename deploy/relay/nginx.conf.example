@@ -10,6 +10,7 @@ map $http_upgrade $relay_connection_upgrade {
 server {
     listen 443 ssl http2;
     server_name relay.example.com;
+    access_log off;
 
     ssl_certificate     /etc/sovrel-relay/tls/fullchain.pem;
     ssl_certificate_key /etc/sovrel-relay/tls/privkey.pem;

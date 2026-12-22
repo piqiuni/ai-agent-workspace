@@ -10,6 +10,7 @@ import { hashOpsAdminToken } from "../src/control/validation.js";
 import { PublicRelayLogger, type PublicRelayLogRecord } from "../src/ops/logging.js";
 import { runPublicMain } from "../src/ops/publicMain.js";
 import { readPublicRelayStateFile } from "../src/ops/stateStore.js";
+import { writeProtectedTestFile } from "./testFilePermissions.js";
 
 const OPS_TOKEN = "ops-admin-token-main-416-0123456789abcdef";
 const METADATA_KEY = Buffer.alloc(32, 0x41);
@@ -63,8 +64,8 @@ test("publicMain uses RELAY_PUBLIC_CONFIG_FILE and closes both listeners on SIGI
     const stateFile = path.join(dir, "state.json");
     const metadataKeyFile = path.join(dir, "metadata.key");
     const pushKeyFile = path.join(dir, "push.key");
-    writeFileSync(metadataKeyFile, METADATA_KEY.toString("base64"), "utf8");
-    writeFileSync(pushKeyFile, PUSH_KEY.toString("base64"), "utf8");
+    writeProtectedTestFile(metadataKeyFile, METADATA_KEY.toString("base64"));
+    writeProtectedTestFile(pushKeyFile, PUSH_KEY.toString("base64"));
     writeFileSync(
       configFile,
       JSON.stringify({

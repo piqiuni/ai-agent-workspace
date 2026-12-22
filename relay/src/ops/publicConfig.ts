@@ -1,5 +1,6 @@
 import {
   closeSync,
+  constants,
   fstatSync,
   lstatSync,
   openSync,
@@ -24,6 +25,11 @@ import {
   resolveRetentionPolicy,
 } from "../control/validation.js";
 import type { RelayClientAddressPolicy } from "../clientAddress.js";
+import {
+  currentFileAccess,
+  validateProtectedFileMetadata,
+} from "../protectedFile.js";
+import { windowsFileAclIsProtectedForHandle } from "../windowsFileAcl.js";
 import {
   DEFAULT_RELAY_LIMITS,
   type RelayServerLimits,
@@ -148,33 +154,81 @@ function readRegularBoundedFile(
     readonly invalidCode: string;
     readonly sizeCode: string;
     readonly unreadableCode: string;
+    readonly requireProtected?: boolean;
   },
 ): Buffer {
   let before;
   try {
-    before = lstatSync(filePath);
+    before = lstatSync(filePath, { bigint: true });
   } catch {
     fail(options.unreadableCode, field, `${options.description} could not be read`);
   }
   if (before.isSymbolicLink() || !before.isFile()) {
     fail(options.invalidCode, field, `${options.description} must be a regular non-symlink file`);
   }
-  if (before.size < 1 || before.size > maxBytes) {
+  if (before.size < 1n || before.size > BigInt(maxBytes)) {
     fail(options.sizeCode, field, `${options.description} size is invalid`);
   }
   let fd: number | null = null;
   try {
-    fd = openSync(filePath, "r");
+    const noFollow =
+      (constants as unknown as { readonly O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+    fd = openSync(filePath, constants.O_RDONLY | noFollow);
     const after = fstatSync(fd);
+    const identity = fstatSync(fd, { bigint: true });
     if (
       !after.isFile() ||
-      after.size < 1 ||
-      after.size > maxBytes ||
-      (before.ino !== 0 && after.ino !== 0 && (before.ino !== after.ino || before.dev !== after.dev))
+      identity.size < 1n ||
+      identity.size > BigInt(maxBytes) ||
+      (before.ino !== 0n &&
+        identity.ino !== 0n &&
+        (before.ino !== identity.ino || before.dev !== identity.dev))
     ) {
       fail(options.invalidCode, field, `${options.description} changed while being opened`);
     }
+    if (options.requireProtected) {
+      const access = currentFileAccess();
+      const aclProtected =
+        process.platform === "win32"
+          ? windowsFileAclIsProtectedForHandle(filePath, {
+              dev: identity.dev,
+              ino: identity.ino,
+            })
+          : true;
+      if (
+        !validateProtectedFileMetadata({
+          platform: process.platform,
+          isSymbolicLink: false,
+          isFile: after.isFile(),
+          size: after.size,
+          mode: after.mode,
+          uid: after.uid,
+          gid: after.gid,
+          expectedUid: access.uid,
+          expectedGid: access.gid,
+          allowedGids: access.gids,
+          minBytes: 1,
+          maxBytes,
+          aclProtected,
+        })
+      ) {
+        fail(
+          options.invalidCode,
+          field,
+          `${options.description} must have restrictive ownership and permissions`,
+        );
+      }
+    }
     const buffer = readFileSync(fd);
+    const finalIdentity = fstatSync(fd, { bigint: true });
+    if (
+      finalIdentity.dev !== identity.dev ||
+      finalIdentity.ino !== identity.ino ||
+      finalIdentity.size !== identity.size ||
+      buffer.byteLength !== Number(identity.size)
+    ) {
+      fail(options.invalidCode, field, `${options.description} changed while being read`);
+    }
     if (buffer.byteLength < 1 || buffer.byteLength > maxBytes) {
       fail(options.sizeCode, field, `${options.description} size is invalid`);
     }
@@ -592,6 +646,7 @@ export function readPublicSecretKeyFile(filePath: string, field: string): Buffer
     invalidCode: "secret_file_invalid",
     sizeCode: "secret_file_invalid",
     unreadableCode: "secret_file_unreadable",
+    requireProtected: true,
   });
   let text: string;
   try {
@@ -612,15 +667,16 @@ function readTlsFiles(
 ): RelayTlsOptions | undefined {
   if (!files) return undefined;
   const maxBytes = 4 * 1024 * 1024;
-  const read = (filePath: string, fileField: string): Buffer =>
+  const read = (filePath: string, fileField: string, requireProtected: boolean): Buffer =>
     readRegularBoundedFile(filePath, fileField, maxBytes, {
       description: "TLS file",
       invalidCode: "tls_file_invalid",
       sizeCode: "tls_file_invalid",
       unreadableCode: "tls_file_unreadable",
+      requireProtected,
     });
-  const cert = read(files.certFile, `${field}.certFile`);
-  const key = read(files.keyFile, `${field}.keyFile`);
+  const cert = read(files.certFile, `${field}.certFile`, false);
+  const key = read(files.keyFile, `${field}.keyFile`, true);
   try {
     const certificate = new X509Certificate(cert);
     const privateKey = createPrivateKey(key);

@@ -18,6 +18,7 @@ import {
   type PublicRelayService,
 } from "../src/ops/publicService.js";
 import { readPublicRelayStateFile } from "../src/ops/stateStore.js";
+import { writeProtectedTestFile } from "./testFilePermissions.js";
 
 const OPS_TOKEN = "ops-admin-token-retention-416-0123456789";
 const PUSH_TOKEN = "push-token-retention-416-0123456789abcdef";
@@ -64,8 +65,8 @@ async function writeConfig(
   const stateFile = path.join(dir, "state.json");
   const metadataKeyFile = path.join(dir, "metadata.key");
   const pushKeyFile = path.join(dir, "push.key");
-  writeFileSync(metadataKeyFile, METADATA_KEY.toString("base64"), "utf8");
-  writeFileSync(pushKeyFile, PUSH_KEY.toString("base64"), "utf8");
+  writeProtectedTestFile(metadataKeyFile, METADATA_KEY.toString("base64"));
+  writeProtectedTestFile(pushKeyFile, PUSH_KEY.toString("base64"));
   writeFileSync(
     configFile,
     JSON.stringify({
@@ -304,7 +305,7 @@ test("persistence fault drill rolls back, degrades readiness and recovers; corru
   assert.deepEqual(readFileSync(files.stateFile), corruptBytes);
 
   const wrongPushKeyFile = path.join(dir, "wrong-push.key");
-  writeFileSync(wrongPushKeyFile, Buffer.alloc(32, 0x99).toString("base64"), "utf8");
+  writeProtectedTestFile(wrongPushKeyFile, Buffer.alloc(32, 0x99).toString("base64"));
   const rawConfig = JSON.parse(readFileSync(files.configFile, "utf8")) as Record<string, any>;
   rawConfig.security.pushEncryptionKeyFile = wrongPushKeyFile;
   writeFileSync(files.configFile, JSON.stringify(rawConfig), "utf8");

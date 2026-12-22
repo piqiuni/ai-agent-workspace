@@ -15,6 +15,7 @@ import {
   type RelayAcceptedFrame,
   type RelayPeerRole,
 } from "../src/protocol.js";
+import { writeProtectedTestFile } from "./testFilePermissions.js";
 
 const OPS_TOKEN = "ops-admin-token-416-0123456789abcdef";
 const PUSH_TOKEN = "push-token-fullstack-416-0123456789abcdef";
@@ -62,8 +63,8 @@ async function writeConfig(
   const stateFile = path.join(dir, "state.json");
   const metadataKeyFile = path.join(dir, "metadata.key");
   const pushKeyFile = path.join(dir, "push.key");
-  writeFileSync(metadataKeyFile, METADATA_KEY.toString("base64"), "utf8");
-  writeFileSync(pushKeyFile, PUSH_KEY.toString("base64"), "utf8");
+  writeProtectedTestFile(metadataKeyFile, METADATA_KEY.toString("base64"));
+  writeProtectedTestFile(pushKeyFile, PUSH_KEY.toString("base64"));
   writeFileSync(
     configFile,
     JSON.stringify({
