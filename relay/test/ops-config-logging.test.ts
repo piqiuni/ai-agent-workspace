@@ -81,6 +81,7 @@ test("public config parses strict fields and sanitized summary omits paths and d
     assert.equal(config.schemaVersion, 1);
     assert.equal(config.dataPlane.port, 8787);
     assert.equal(config.push.mode, "disabled");
+    assert.deepEqual(config.clientAddress, { mode: "direct" });
     const summary = summarizePublicRelayConfig(config);
     const encoded = JSON.stringify(summary);
     assert.equal(encoded.includes(paths.metadataKey), false);
@@ -91,6 +92,12 @@ test("public config parses strict fields and sanitized summary omits paths and d
       pushEncryptionConfigured: false,
       opsAuthConfigured: true,
     });
+    const proxied = parsePublicRelayConfig(
+      rawConfig(paths, {
+        clientAddress: { mode: "trusted-loopback-proxy", header: "x-forwarded-for" },
+      }),
+    );
+    assert.deepEqual(summarizePublicRelayConfig(proxied).clientAddress, proxied.clientAddress);
   } finally {
     rmSync(paths.dir, { recursive: true, force: true });
   }
@@ -176,6 +183,37 @@ test("public config rejects unknown fields without echoing values and fails clos
       () => parsePublicRelayConfig(tinyFrame),
       "limit_out_of_range",
       "limits.maxFrameBytes",
+    );
+
+    const directHeader = rawConfig(paths, {
+      clientAddress: { mode: "direct", header: "x-forwarded-for" },
+    });
+    expectConfigError(
+      () => parsePublicRelayConfig(directHeader),
+      "unknown_field",
+      "clientAddress.header",
+    );
+    const badProxyHeader = rawConfig(paths, {
+      clientAddress: { mode: "trusted-loopback-proxy", header: "forwarded" },
+    });
+    expectConfigError(
+      () => parsePublicRelayConfig(badProxyHeader),
+      "invalid_proxy_header",
+      "clientAddress.header",
+    );
+    const nonLoopbackProxy = rawConfig(paths, {
+      dataPlane: {
+        host: "0.0.0.0",
+        port: 8787,
+        tls: { certFile: paths.metadataKey, keyFile: paths.pushKey },
+        allowInsecureLoopback: false,
+      },
+      clientAddress: { mode: "trusted-loopback-proxy", header: "cf-connecting-ip" },
+    });
+    expectConfigError(
+      () => parsePublicRelayConfig(nonLoopbackProxy),
+      "proxy_requires_loopback",
+      "clientAddress.mode",
     );
   } finally {
     rmSync(paths.dir, { recursive: true, force: true });

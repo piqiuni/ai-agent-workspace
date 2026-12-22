@@ -8,6 +8,7 @@ import {
   requireOwnedRoute,
 } from "./controlSelectors.js";
 import { createControlReferences, uniqueControlId } from "./controlReferences.js";
+import { notifyConnectionRevoked } from "./connectionRevocation.js";
 import { deviceView, routeView } from "./controlViews.js";
 import {
   AccessMetadataTrail,
@@ -34,6 +35,7 @@ import {
   type PublicAccountQuotas,
   type PublicAccountPage,
   type PublicAccountView,
+  type PublicConnectionRevocation,
   type PublicDeviceView,
   type PublicJoinCredentialView,
   type PublicJoinDecision,
@@ -89,6 +91,7 @@ export class PublicRelayControlPlane {
   readonly #pushStore: PushCredentialStore;
   readonly #credentialService: CredentialService;
   readonly #onPersist: ((snapshot: PublicRelayStateSnapshot) => void) | undefined;
+  readonly #onConnectionRevoked: ((event: PublicConnectionRevocation) => void) | undefined;
   readonly #ipJoinLimiter: TokenBucketRateLimiter;
   readonly #accountJoinLimiters = new Map<string, TokenBucketRateLimiter>();
   readonly #credentialIssueLimiters = new Map<string, TokenBucketRateLimiter>();
@@ -143,6 +146,7 @@ export class PublicRelayControlPlane {
       transaction: (operation) => this.#transaction(operation),
     });
     this.#onPersist = options.onPersist;
+    this.#onConnectionRevoked = options.onConnectionRevoked;
     this.#ipJoinLimiter = new TokenBucketRateLimiter(
       this.#policy.joinAttemptsPerIp,
       this.#policy.rateWindowMs,
@@ -189,6 +193,12 @@ export class PublicRelayControlPlane {
           },
           accountId,
           now,
+        ),
+      onSuspend: (accountId) =>
+        notifyConnectionRevoked(
+          this.#onConnectionRevoked,
+          this.#routeIdsByAccount.get(accountId) ?? [],
+          "account_suspended",
         ),
     });
 
@@ -253,7 +263,9 @@ export class PublicRelayControlPlane {
   }
 
   revokeAccount(accountId: string): PublicAccountView {
-    return this.#accountService.revoke(accountId);
+    const revoked = this.#accountService.revoke(accountId);
+    notifyConnectionRevoked(this.#onConnectionRevoked, this.#routeIdsByAccount.get(accountId) ?? [], "account_revoked");
+    return revoked;
   }
 
   listAccounts(limit = 200, cursor?: string): PublicAccountPage {
@@ -332,9 +344,12 @@ export class PublicRelayControlPlane {
 
   revokeDevice(accountId: string, deviceId: string): PublicDeviceView {
     const device = requireOwnedDevice(this.#devices, accountId, deviceId);
-    if (device.status === "revoked") return deviceView(device);
+    if (device.status === "revoked") {
+      notifyConnectionRevoked(this.#onConnectionRevoked, this.#routeIdsByDevice.get(deviceId) ?? [], "device_revoked");
+      return deviceView(device);
+    }
     const now = this.#now();
-    return this.#transaction(() => {
+    const revoked = this.#transaction(() => {
       const updated: StoredDevice = Object.freeze({
         ...device,
         status: "revoked",
@@ -360,6 +375,8 @@ export class PublicRelayControlPlane {
       }
       return deviceView(updated);
     });
+    notifyConnectionRevoked(this.#onConnectionRevoked, this.#routeIdsByDevice.get(deviceId) ?? [], "device_revoked");
+    return revoked;
   }
 
   rotateDeviceKeyEpoch(
@@ -498,12 +515,17 @@ export class PublicRelayControlPlane {
 
   revokeRoute(accountId: string, routeId: string): PublicRouteView {
     const route = requireOwnedRoute(this.#routes, accountId, routeId);
-    if (route.status === "revoked") return routeView(route);
+    if (route.status === "revoked") {
+      notifyConnectionRevoked(this.#onConnectionRevoked, [routeId], "route_revoked");
+      return routeView(route);
+    }
     const now = this.#now();
-    return this.#transaction(() => {
+    const revoked = this.#transaction(() => {
       this.#revokeRouteInternal(route, "account_action", now);
       return routeView(this.#routes.get(routeId) ?? route);
     });
+    notifyConnectionRevoked(this.#onConnectionRevoked, [routeId], "route_revoked");
+    return revoked;
   }
 
   issueJoinCredential(

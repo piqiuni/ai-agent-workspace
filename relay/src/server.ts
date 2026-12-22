@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
+  type IncomingHttpHeaders,
   type Server as HttpServer,
   type ServerResponse,
 } from "node:http";
@@ -67,6 +68,10 @@ export interface RelayServerOptions {
   readonly authorizer: RelayJoinAuthorizer;
   readonly ready?: () => boolean | Promise<boolean>;
   readonly limits?: Partial<RelayServerLimits>;
+  readonly resolveClientAddress?: (
+    socketRemoteAddress: string | null,
+    headers: IncomingHttpHeaders,
+  ) => string | null;
 }
 
 export interface RelayListenInfo {
@@ -91,11 +96,13 @@ interface ConnectionState {
   readonly ws: WebSocket;
   readonly peer: BoundedWebSocketPeer;
   readonly remoteAddress: string | null;
+  routeId: string | null;
   attached: boolean;
   authenticating: boolean;
   closed: boolean;
   alive: boolean;
   handshakeTimer: NodeJS.Timeout | null;
+  revocationTimer: NodeJS.Timeout | null;
 }
 
 export class RelayConfigurationError extends Error {
@@ -137,6 +144,8 @@ function closeReason(code: number): string {
       return "capacity_exceeded";
     case RelayCloseCode.ControlUnavailable:
       return "control_unavailable";
+    case RelayCloseCode.AccessRevoked:
+      return "access_revoked";
     default:
       return "relay_error";
   }
@@ -201,6 +210,7 @@ export class RelayServer {
   readonly #authorizer: RelayJoinAuthorizer;
   readonly #readyCheck: (() => boolean | Promise<boolean>) | undefined;
   readonly #limits: RelayServerLimits;
+  readonly #resolveClientAddress: NonNullable<RelayServerOptions["resolveClientAddress"]>;
   readonly #router: RelayRouter;
   readonly #connections = new Map<string, ConnectionState>();
   readonly #wss: WebSocketServer;
@@ -222,6 +232,8 @@ export class RelayServer {
     this.#authorizer = options.authorizer;
     this.#readyCheck = options.ready;
     this.#limits = validateLimits(options.limits ?? {});
+    this.#resolveClientAddress =
+      options.resolveClientAddress ?? ((remoteAddress) => remoteAddress);
     this.#router = new RelayRouter({ maxRoutes: this.#limits.maxRoutes });
 
     if (!Number.isSafeInteger(this.#port) || this.#port < 0 || this.#port > 65_535) {
@@ -330,6 +342,37 @@ export class RelayServer {
     };
   }
 
+  /**
+   * Closes both roles and any authenticating join for the affected routes.
+   * Peers that ignore the close handshake are terminated within a bounded
+   * grace period. Repeated calls are safe and return zero once detached.
+   */
+  disconnectRoutes(
+    routeIds: readonly string[],
+    reason: "account_revoked" | "account_suspended" | "device_revoked" | "route_revoked",
+  ): number {
+    const revoked = new Set(routeIds);
+    if (revoked.size === 0) return 0;
+    let closed = 0;
+    for (const connection of this.#connections.values()) {
+      if (
+        connection.closed ||
+        connection.revocationTimer !== null ||
+        connection.routeId === null ||
+        !revoked.has(connection.routeId)
+      ) {
+        continue;
+      }
+      closed += 1;
+      connection.peer.close(RelayCloseCode.AccessRevoked, reason);
+      connection.revocationTimer = setTimeout(() => {
+        if (!connection.closed) connection.peer.terminate();
+      }, Math.min(this.#limits.handshakeTimeoutMs, 1_000));
+      connection.revocationTimer.unref();
+    }
+    return closed;
+  }
+
   async #handleHttpRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -398,12 +441,17 @@ export class RelayServer {
     const connection: ConnectionState = {
       ws,
       peer,
-      remoteAddress: request.socket.remoteAddress ?? null,
+      remoteAddress:
+        this.#resolveClientAddress(request.socket.remoteAddress ?? null, request.headers) ??
+        request.socket.remoteAddress ??
+        null,
+      routeId: null,
       attached: false,
       authenticating: false,
       closed: false,
       alive: true,
       handshakeTimer: null,
+      revocationTimer: null,
     };
     this.#connections.set(id, connection);
     connection.handshakeTimer = setTimeout(() => {
@@ -471,6 +519,7 @@ export class RelayServer {
       connection.peer.close(code, "invalid_join_frame");
       return;
     }
+    connection.routeId = join.routeId;
 
     connection.authenticating = true;
     let decision: RelayJoinDecision;
@@ -500,7 +549,7 @@ export class RelayServer {
       if (authTimer) clearTimeout(authTimer);
       connection.authenticating = false;
     }
-    if (connection.closed) return;
+    if (connection.closed || !connection.peer.isOpen()) return;
     if (!decision.allowed) {
       this.#rejectedJoins += 1;
       if (decision.outcome === "unavailable") {
@@ -521,6 +570,10 @@ export class RelayServer {
     if (connection.handshakeTimer) {
       clearTimeout(connection.handshakeTimer);
       connection.handshakeTimer = null;
+    }
+    if (connection.revocationTimer) {
+      clearTimeout(connection.revocationTimer);
+      connection.revocationTimer = null;
     }
     const accepted = encodeAcceptedFrame({
       role: join.role,
@@ -572,6 +625,11 @@ export class RelayServer {
       clearTimeout(connection.handshakeTimer);
       connection.handshakeTimer = null;
     }
+    if (connection.revocationTimer) {
+      clearTimeout(connection.revocationTimer);
+      connection.revocationTimer = null;
+    }
+    connection.routeId = null;
     this.#connections.delete(connection.peer.id);
     const detached = this.#router.detach(connection.peer);
     if (detached.counterpart) {

@@ -298,6 +298,17 @@ export interface PublicJoinDecision {
   readonly retryAfterMs?: number;
 }
 
+export type PublicConnectionRevocationReason =
+  | "account_revoked"
+  | "account_suspended"
+  | "device_revoked"
+  | "route_revoked";
+
+export interface PublicConnectionRevocation {
+  readonly routeIds: readonly string[];
+  readonly reason: PublicConnectionRevocationReason;
+}
+
 export interface JoinCounters {
   readonly allowed: number;
   readonly denied: Readonly<Record<JoinDenyReason, number>>;
@@ -371,6 +382,7 @@ export interface PublicRelayControlPlaneOptions {
   readonly pushEncryptionKey?: Uint8Array;
   readonly state?: PublicRelayStateSnapshot;
   readonly onPersist?: (snapshot: PublicRelayStateSnapshot) => void;
+  readonly onConnectionRevoked?: (event: PublicConnectionRevocation) => void;
 }
 
 export interface CreateAccountInput {
