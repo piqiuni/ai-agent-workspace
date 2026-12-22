@@ -153,7 +153,8 @@ URL query、Issue、聊天或普通环境文件。`/ops/v1/accounts/{accountId}/
 - Gateway ID 格式为 `gw:v1:<uuid-v4>`，手机 ID 格式为 `dev:v1:<uuid-v4>`；
 - 设备由所属账户创建，状态为 `active` 或 `revoked`；
 - `POST /control/v1/devices/{deviceId}/key-epoch` 只接受严格递增的 `keyEpoch`；
-- 提升 key epoch 会撤销该设备尚未使用的 active 凭证与推送凭证；
+- 提升 key epoch 会撤销该设备尚未使用的 active 凭证与推送凭证，并在持久化成功后
+  以 `4012/device_key_rotated` 关闭该设备全部受影响 route 的两端及鉴权中 peer；
 - 跨账户引用设备一律返回 `not_found`，不泄露其他租户是否存在该 ID。
 
 ### 4.3 路由与租户隔离
@@ -189,7 +190,8 @@ route 必须同时绑定同一账户内一个 active Gateway 设备和一个 act
 grant、SSH key（如有）与推送 token。控制面的撤销动作必须由运行时关闭该对象
 对应的已建立数据连接；仅拒绝新连接不满足失窃演练验收。受影响 route 的两端和
 正在鉴权的 join 以应用关闭码 `4012` 断开，原因分别为 `account_revoked`、
-`device_revoked` 或 `route_revoked`；对不响应 close 握手的对端在 1 秒内强制终止。
+`account_suspended`、`device_key_rotated`、`device_revoked` 或 `route_revoked`；
+对不响应 close 握手的对端在 1 秒内强制终止。
 
 ## 5. HTTP 与 WSS API
 
@@ -508,6 +510,7 @@ docker compose -f deploy/relay/public/compose.yaml \
 | 凭证过期/复用/撤销 | 重放已用凭证、等待 TTL、撤销未用凭证 | 分别得到 `credential_reused`/`credential_expired`/`credential_revoked` |
 | 账户/设备/route 撤销 | 撤销父对象后尝试新 join 并观察已连 peer | 新 join 拒绝；对应已建立连接在运行时关闭；子凭证/推送失效 |
 | 账户暂停与恢复 | 在两端 peer 已连接时执行 `suspend`，观察关闭后执行 `resume` | 两端均以 `4012/account_suspended` 关闭；route/凭证状态保留；恢复后可重新签发和 join |
+| 设备 key epoch 轮换 | 两端 peer 已连接时调用 `POST .../devices/{deviceId}/key-epoch` 提升 epoch | 旧凭证/推送绑定失效；该设备全部相关 route 两端以 `4012/device_key_rotated` 关闭；route 状态保留 |
 | 限流与在途背压 | 超 IP/账户/凭证限流阈值并并发控制请求 | 返回 `429`/`503` 与 `Retry-After`，服务和其他租户仍可用 |
 | 慢消费者 | 暂停一侧读取并持续写入大帧 | 有界队列后 `slow_consumer` 断开，内存不持续增长，其他 route 不受阻 |
 | 半开连接 | 丢弃心跳/ACK 并保持 socket | 心跳超时关闭并释放 route，不留下幽灵 peer |

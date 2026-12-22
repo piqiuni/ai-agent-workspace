@@ -210,8 +210,31 @@ test("rotation revokes the prior role credential while explicit revocation stays
 
 test("device key rotation revokes join credentials and push tokens without revoking the route", () => {
   const now = 30_000;
-  const plane = createPlane(() => now);
+  let persistedKeyEpoch: number | null = null;
+  let observedPersistedState = false;
+  const connectionRevocations: Array<{
+    readonly routeIds: readonly string[];
+    readonly reason: string;
+  }> = [];
+  const plane = new PublicRelayControlPlane({
+    now: () => now,
+    metadataHmacKey: METADATA_KEY,
+    pushEncryptionKey: PUSH_KEY,
+    onPersist: (snapshot) => {
+      const rotatedDevice = snapshot.devices.find((device) => device.keyEpoch === 2);
+      if (rotatedDevice) persistedKeyEpoch = rotatedDevice.keyEpoch;
+    },
+    onConnectionRevoked: (event) => {
+      observedPersistedState = persistedKeyEpoch === 2;
+      connectionRevocations.push(event);
+    },
+  });
   const fixture = seedFull(plane, "key-rotation");
+  const secondRoute = plane.registerRoute(fixture.account.accountId, {
+    gatewayDeviceId: fixture.gateway.deviceId,
+    mobileDeviceId: fixture.mobile.deviceId,
+    label: "key-rotation-secondary",
+  });
   const rotated = plane.rotateDeviceKeyEpoch(
     fixture.account.accountId,
     fixture.mobile.deviceId,
@@ -219,7 +242,15 @@ test("device key rotation revokes join credentials and push tokens without revok
   );
 
   assert.equal(rotated.keyEpoch, 2);
+  assert.equal(observedPersistedState, true);
+  assert.deepEqual(connectionRevocations, [
+    {
+      routeIds: [fixture.route.routeId, secondRoute.routeId].sort(),
+      reason: "device_key_rotated",
+    },
+  ]);
   assert.equal(plane.getRouteView(fixture.account.accountId, fixture.route.routeId).status, "active");
+  assert.equal(plane.getRouteView(fixture.account.accountId, secondRoute.routeId).status, "active");
   const views = plane.listJoinCredentials(
     fixture.account.accountId,
     fixture.route.routeId,
@@ -254,6 +285,31 @@ test("device key rotation revokes join credentials and push tokens without revok
     plane.authorizeJoin(joinRequest(fixture.route.routeId, replacement.token)).allowed,
     true,
   );
+});
+
+test("failed key-epoch persistence rolls back and does not notify live peers", () => {
+  let failPersistence = false;
+  const connectionRevocations: unknown[] = [];
+  const plane = new PublicRelayControlPlane({
+    now: () => 40_000,
+    metadataHmacKey: METADATA_KEY,
+    pushEncryptionKey: PUSH_KEY,
+    onPersist: () => {
+      if (failPersistence) throw new Error("disk_full");
+    },
+    onConnectionRevoked: (event) => {
+      connectionRevocations.push(event);
+    },
+  });
+  const fixture = seedFull(plane, "key-rotation-failure");
+  failPersistence = true;
+
+  expectRelayError(
+    () => plane.rotateDeviceKeyEpoch(fixture.account.accountId, fixture.mobile.deviceId, 2),
+    "persistence_failed",
+  );
+  assert.equal(plane.listDevices(fixture.account.accountId)[1]?.keyEpoch, 1);
+  assert.deepEqual(connectionRevocations, []);
 });
 
 test("route revocation cascades to join credentials and push credentials", () => {
