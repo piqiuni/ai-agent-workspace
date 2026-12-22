@@ -452,7 +452,7 @@ node scripts/relay-self-host-acceptance.mjs
 ### 隔离验收记录
 
 - 日期：2026-12-23
-- 实现提交：`899f62e55d9a63d7d27f0e2dfeaa3963507a6919`
+- 实现提交：`a5a16366e51413f164e207a6fb6e5f652c3ab125`
 - 基线：`b48e2a542430ccfef24ccbd7498001812b1a1bc6`
 - 环境：本地 WSL2 Ubuntu 24.04.3 x86_64，Linux 6.6.87.2，Node `v24.24.0`，
   Docker Engine `29.1.3`，Compose `2.40.3+ds1-0ubuntu1~24.04.1`，OpenSSL
@@ -470,20 +470,26 @@ npm --prefix relay run typecheck
 npm --prefix relay run build
 npm --prefix relay test
 node --test deploy/relay/tests/deploy-contract.test.mjs
+node --import tsx --test server/test/mobile-relay-control-secret.test.ts server/test/mobile-relay-control.test.ts
 node scripts/relay-self-host-acceptance.mjs
+npm run typecheck
 npm run check:lines
 npm run check:i18n
 ```
 
 结果：
 
-- 部署契约 `11/11` 通过；Relay typecheck/build 通过；Relay 测试 `102/102`
-  通过（Windows Node 24 与 WSL Linux Node 24 均通过）；行数门禁与严格 i18n
-  审计通过。协调者独立复核在同一提交上再次得到契约 `11/11`、Relay `102/102`。
+- 部署契约 `11/11` 通过；Relay 与根仓库 typecheck/build 通过；Relay 测试在
+  Windows 上 `108/108` 通过，在 WSL Linux Node 24 上 `106` 通过、`2` 项
+  Windows 专属 ACL 用例跳过；Gateway 控制面测试 `8/8` 通过；行数门禁与严格
+  i18n 审计通过。Caddy `v2.11.9` 对示例执行 `caddy validate --adapter caddyfile`
+  返回 `Valid configuration`（临时二进制验证后已删除）。
 - `relay-self-host-acceptance.mjs` 返回 `ok=true`、`cleanup=true`，所有阶段通过：
-  自建 v1 镜像 `sha256:5f7c2d5add2b523f2ad5204ed6db4706b0600907be5847b9d03da21914b5c594`，
-  升级 v2 镜像 `sha256:c91403807263be4fb9bdceddb3712394d51bbff833f6743300b3b8406cfe1088`，
+  自建 v1 镜像 `sha256:e320134565e735367cecb8756287c5e31de6636ab89156311e16ce86eb339fe6`，
+  升级 v2 镜像 `sha256:724b65f3af8eb311f45c45bb8545b57d46e7acc176b1f49dff5e08ad84669431`，
   回滚恢复 v1 的同一 digest。
+- 复制到空白构建目录的源码没有 secret-like 文件（`.env`、`.npmrc`、证书/私钥/
+  keystore 等）；构建上下文与镜像只包含显式允许的 package/src/deploy 文件。
 - Gateway control 覆盖文件渲染为 3 个只读挂载（基础配置、TLS、控制密钥）；
   容器以 UID `1000` 运行、根文件系统/挂载只读、capability 全丢弃、资源限额和
   `json-file` 轮转生效；`/healthz` 与 `/readyz` 返回 200，普通 HTTP 访问 Relay
@@ -492,8 +498,9 @@ npm run check:i18n
   重启保持容器并完成证书轮换，旧 CA 被拒绝；升级替换镜像，回滚精确恢复原
   digest，随后健康检查与路由均恢复。
 - 世界可读私钥被拒绝，稳定错误码为 `tls_file_invalid`，错误输出无路径/密钥；
-  12 类禁用材料在 4 条生命周期启动日志、容器元数据与诊断输出中均为 0 命中；
-  诊断自检覆盖 7 类脱敏模式。验收容器、网络、临时镜像与临时目录均已清理。
+  12 类禁用材料在 4 条生命周期启动日志、Relay 容器环境/应用镜像标签（不含
+  Docker Compose 自身的项目工作目录标签）与诊断输出中均为 0 命中；诊断自检
+  覆盖 7 类脱敏模式。验收容器、网络、临时镜像与临时目录均已清理。
 
 证据边界：
 
