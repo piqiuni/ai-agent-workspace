@@ -1,7 +1,9 @@
 import { createSecureContext } from "node:tls";
+import type { RelayJoinDecision } from "../authorizer.js";
 import { ControlHttpServer, type ControlListenInfo } from "../control/controlHttpServer.js";
 import { PublicRelayControlPlane } from "../control/controlPlane.js";
 import type {
+  PublicJoinDecision,
   PublicRelayStateSnapshot,
   RetentionReport,
 } from "../control/types.js";
@@ -89,6 +91,14 @@ interface ValidatedRuntimeMaterial {
   readonly controlPlaneTls?: RelayTlsOptions;
   readonly metadataHmacKey: Buffer;
   readonly pushEncryptionKey?: Buffer;
+}
+
+export function toRelayJoinDecision(decision: PublicJoinDecision): RelayJoinDecision {
+  if (decision.allowed) return { allowed: true };
+  if (decision.reason === "rate_limited" || decision.reason === "internal_error") {
+    return { allowed: false, outcome: "unavailable" };
+  }
+  return { allowed: false, outcome: "invalid_credential" };
 }
 
 function safeErrorCode(error: unknown): string {
@@ -272,7 +282,7 @@ export class PublicRelayService {
         port: this.#config.dataPlane.port,
         ...(this.#material.dataPlaneTls ? { tls: this.#material.dataPlaneTls } : {}),
         allowInsecureLoopback: this.#config.dataPlane.allowInsecureLoopback,
-        authorizer: (request) => controlPlane.authorizeJoin(request),
+        authorizer: (request) => toRelayJoinDecision(controlPlane.authorizeJoin(request)),
         limits: this.#config.limits,
         ready: () => this.#isReady(),
       });
