@@ -115,14 +115,20 @@ node dist/src/ops/publicAdmin.js validate --config /etc/sovrel-relay-public/conf
   "port": 8787,
   "tls": null,
   "allowInsecureLoopback": true
+},
+"clientAddress": {
+  "mode": "trusted-loopback-proxy",
+  "header": "x-forwarded-for"
 }
 ```
 
 同时把 `controlPlane` 绑定到 `127.0.0.1:8788`（优先保留 TLS）。配置文件解析器
 会拒绝把 `allowInsecureLoopback` 模式监听到非回环地址。Caddy/nginx 示例只转发
-`/relay/v1`，不转发 `/metrics`、`/ops/v1` 或 `/control/v1`。在反代模式下，Relay
-看到的客户端地址是代理的回环地址，按 IP 的 join 限流会被合并；公网多租户应优先
-使用直接 TLS 模式，或在边缘代理上实施按客户端 IP 的限流并记录该限制。
+`/relay/v1`，不转发 `/metrics`、`/ops/v1` 或 `/control/v1`，并覆盖为单一
+`X-Forwarded-For: $remote_addr`。只有显式启用 `trusted-loopback-proxy`、数据面
+监听回环地址且实际对端也是回环代理时，Relay 才读取该单一 IP；直连模式会忽略转发
+头，非回环对端和多值/非法头也不会被信任。经 Cloudflare Tunnel 时改为
+`"header": "cf-connecting-ip"`，并确保公网只能经过该隧道进入回环数据面。
 
 ## 4. 账户、设备、路由与短时凭证
 
@@ -130,7 +136,9 @@ node dist/src/ops/publicAdmin.js validate --config /etc/sovrel-relay-public/conf
 
 - `POST /ops/v1/accounts` 创建账户，返回 `accountId` 和只显示一次的 `adminToken`；
 - 账户状态为 `active`、`suspended`、`revoked`；
-- `suspend` 立即拒绝新控制/数据连接；`resume` 恢复 active 账户；`revoke` 不可恢复；
+- `suspend` 以 `4012/account_suspended` 关闭现有数据 peer 并立即拒绝新控制/数据连接，
+  但保留 route/设备记录且不撤销凭证；`resume` 恢复 active 账户后可重新加入；
+  `revoke` 会持久撤销资源且不可恢复；
 - 默认账户配额：50 设备、100 route、每设备 25 route、每窗口 300 次 join、
   300 次控制请求、60 次凭证签发；全部可按账户覆盖；
 - 默认策略：窗口 60 秒、IP join 120 次、IP 控制请求 240 次、控制面在途请求 128、
@@ -179,7 +187,9 @@ route 必须同时绑定同一账户内一个 active Gateway 设备和一个 act
 `rotate` 会撤销该 route/role 尚未使用的旧 active 凭证；已消耗凭证本就不能再用。
 设备失窃时应撤销设备、route、未用凭证和推送凭证；Gateway 侧还要同步撤销移动
 grant、SSH key（如有）与推送 token。控制面的撤销动作必须由运行时关闭该对象
-对应的已建立数据连接；仅拒绝新连接不满足失窃演练验收。
+对应的已建立数据连接；仅拒绝新连接不满足失窃演练验收。受影响 route 的两端和
+正在鉴权的 join 以应用关闭码 `4012` 断开，原因分别为 `account_revoked`、
+`device_revoked` 或 `route_revoked`；对不响应 close 握手的对端在 1 秒内强制终止。
 
 ## 5. HTTP 与 WSS API
 
@@ -342,7 +352,8 @@ Relay 不在同一管理网，使用 VPN/隧道或受控 mTLS 边缘，不要把
 - `SovrelRelayPublicUnavailable`、`SovrelRelayPublicNotReady`：服务不可用/未就绪；
 - `SovrelRelayPublicPersistenceUnhealthy`、`SovrelRelayPublicPersistenceFailures`：
   状态持久化故障；
-- `SovrelRelayPublicJoinRateLimited`：限流拒绝持续升高，排查滥用、代理 IP 合并或容量；
+- `SovrelRelayPublicJoinRateLimited`：限流拒绝持续升高，排查滥用、容量，以及
+  `trusted-loopback-proxy` 的回环对端/覆盖式单 IP 头配置；直连模式忽略代理头；
 - `SovrelRelayPublicSlowConsumerDisconnects`：慢消费者断开增多，排查链路和队列；
 - `SovrelRelayPublicConnectionsNearCeiling`：已附着 peer 总数逼近示例 20,000 上限；
 - `SovrelRelayPublicRetentionFailures`、`SovrelRelayPublicRetentionStalled`：
@@ -496,6 +507,7 @@ docker compose -f deploy/relay/public/compose.yaml \
 | 跨租户访问 | A 令牌请求 B 的 device/route/credential/push/audit | 全部 `404`，无状态副作用，日志无明文 token |
 | 凭证过期/复用/撤销 | 重放已用凭证、等待 TTL、撤销未用凭证 | 分别得到 `credential_reused`/`credential_expired`/`credential_revoked` |
 | 账户/设备/route 撤销 | 撤销父对象后尝试新 join 并观察已连 peer | 新 join 拒绝；对应已建立连接在运行时关闭；子凭证/推送失效 |
+| 账户暂停与恢复 | 在两端 peer 已连接时执行 `suspend`，观察关闭后执行 `resume` | 两端均以 `4012/account_suspended` 关闭；route/凭证状态保留；恢复后可重新签发和 join |
 | 限流与在途背压 | 超 IP/账户/凭证限流阈值并并发控制请求 | 返回 `429`/`503` 与 `Retry-After`，服务和其他租户仍可用 |
 | 慢消费者 | 暂停一侧读取并持续写入大帧 | 有界队列后 `slow_consumer` 断开，内存不持续增长，其他 route 不受阻 |
 | 半开连接 | 丢弃心跳/ACK 并保持 socket | 心跳超时关闭并释放 route，不留下幽灵 peer |
@@ -504,7 +516,7 @@ docker compose -f deploy/relay/public/compose.yaml \
 | 备份恢复 | 损坏备份、恢复旧备份、替换目标 | 损坏拒绝；干净恢复后 `/readyz`、TLS、无效 token 与重连验证通过 |
 | 密钥轮换/回滚 | 轮换 push 加密密钥、ops 哈希、TLS 证书 | 新凭证生效、旧凭证拒绝；缺密钥/错 key 启动失败关闭，可回滚 |
 | 推送边界 | 注册/轮换/撤销 push token | 只返回指纹/hint，状态报告 `delivery=unavailable`，没有出站推送 |
-| 代理 IP 合并 | 经 Caddy/nginx 从多个客户端 join | 确认 Relay 只看到回环地址；边缘限流承担按 IP 防护，或改用直接 TLS |
+| 代理地址分桶与伪造头 | 在 `trusted-loopback-proxy` 下以不同单一 XFF/CF IP 发起 join，并混入多值、非法或非回环来源 | 不同可信 IP 使用独立限流桶；多值/非法头回落到代理地址；直连模式完全忽略转发头；非回环来源不能使用代理解析 |
 
 每次演练后记录：时间、环境、配置摘要/镜像版本、触发条件、预期/实际结果、
 告警 ID、修复项和残余风险。不要把实际 token、Authorization、私钥或业务正文放入

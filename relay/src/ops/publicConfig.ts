@@ -23,6 +23,7 @@ import {
   resolvePublicPolicy,
   resolveRetentionPolicy,
 } from "../control/validation.js";
+import type { RelayClientAddressPolicy } from "../clientAddress.js";
 import {
   DEFAULT_RELAY_LIMITS,
   type RelayServerLimits,
@@ -75,6 +76,7 @@ export interface PublicRelayConfig {
   readonly controlPlane: PublicListenerConfig;
   readonly limits: RelayServerLimits;
   readonly policy: PublicPolicyConfig;
+  readonly clientAddress: RelayClientAddressPolicy;
   readonly retention: PublicRetentionPolicy;
   readonly security: PublicSecurityConfig;
   readonly stateFile: string;
@@ -101,6 +103,7 @@ export interface PublicRelayConfigSummary {
   };
   readonly limits: RelayServerLimits;
   readonly policy: PublicPolicyConfig;
+  readonly clientAddress: RelayClientAddressPolicy;
   readonly retention: PublicRetentionPolicy;
   readonly security: {
     readonly metadataKeyConfigured: true;
@@ -294,6 +297,31 @@ function parseListener(value: unknown, pathValue: string): PublicListenerConfig 
   return Object.freeze({ host, port, tls, allowInsecureLoopback: allowRaw });
 }
 
+function parseClientAddress(value: unknown): RelayClientAddressPolicy {
+  if (value === undefined) return Object.freeze({ mode: "direct" });
+  const record = assertObject(value, "clientAddress");
+  assertExactKeys(record, ["mode"], ["header"], "clientAddress");
+  if (record.mode === "direct") {
+    if (Object.hasOwn(record, "header")) {
+      fail("unknown_field", "clientAddress.header", "direct mode does not use a proxy header");
+    }
+    return Object.freeze({ mode: "direct" });
+  }
+  if (record.mode !== "trusted-loopback-proxy") {
+    fail("invalid_client_address_mode", "clientAddress.mode", "unsupported client address mode");
+  }
+  if (!Object.hasOwn(record, "header")) {
+    fail("missing_field", "clientAddress.header", "trusted proxy mode requires a header");
+  }
+  if (record.header !== "x-forwarded-for" && record.header !== "cf-connecting-ip") {
+    fail("invalid_proxy_header", "clientAddress.header", "unsupported trusted proxy header");
+  }
+  return Object.freeze({
+    mode: "trusted-loopback-proxy",
+    header: record.header,
+  });
+}
+
 function parseLimits(value: unknown): RelayServerLimits {
   if (value === undefined) return DEFAULT_RELAY_LIMITS;
   const record = assertObject(value, "limits");
@@ -418,7 +446,7 @@ export function parsePublicRelayConfig(value: unknown): PublicRelayConfig {
   assertExactKeys(
     record,
     ["schemaVersion", "dataPlane", "controlPlane", "security", "stateFile", "push"],
-    ["limits", "policy", "retention", "maintenance", "logging"],
+    ["limits", "policy", "clientAddress", "retention", "maintenance", "logging"],
     "$",
   );
   if (record.schemaVersion !== PUBLIC_RELAY_CONFIG_VERSION) {
@@ -434,6 +462,14 @@ export function parsePublicRelayConfig(value: unknown): PublicRelayConfig {
   }
   const limits = parseLimits(record.limits);
   const policy = parsePolicy(record.policy);
+  const clientAddress = parseClientAddress(record.clientAddress);
+  if (clientAddress.mode === "trusted-loopback-proxy" && !isLoopbackHost(dataPlane.host)) {
+    fail(
+      "proxy_requires_loopback",
+      "clientAddress.mode",
+      "trusted proxy mode requires a loopback data-plane listener",
+    );
+  }
   const retention = parseRetention(record.retention);
   const security = parseSecurity(record.security);
   const stateFile = absolutePath(record.stateFile, "stateFile");
@@ -463,6 +499,7 @@ export function parsePublicRelayConfig(value: unknown): PublicRelayConfig {
     controlPlane,
     limits,
     policy,
+    clientAddress,
     retention,
     security,
     stateFile,
@@ -516,6 +553,7 @@ export function summarizePublicRelayConfig(config: PublicRelayConfig): PublicRel
     }),
     limits: Object.freeze({ ...config.limits }),
     policy: Object.freeze({ ...config.policy }),
+    clientAddress: Object.freeze({ ...config.clientAddress }),
     retention: Object.freeze({ ...config.retention }),
     security: Object.freeze({
       metadataKeyConfigured: true,
