@@ -36,8 +36,11 @@ SSH route.
   SSH routes. The SSH channel carries the full route identity in the
   Noise preamble and exposes no shell, PTY, SFTP, SOCKS or arbitrary forwarding.
 - `server/test/mobile-ssh-openssh-matrix.test.ts` runs a real, isolated Windows
-  OpenSSH matrix when `SOVREL_SSH_REAL_MATRIX=1`; it uses a temporary account,
-  temporary `sshd_config`, test-only known_hosts and cleans up all artifacts.
+  OpenSSH matrix only when `SOVREL_SSH_REAL_MATRIX=1` is set in an elevated
+  Windows session; ordinary CI skips it. It uses a temporary account, temporary
+  `sshd_config`, test-only known_hosts and cleans up all artifacts. See
+  `docs/mobile/ssh-direct-setup.md` for exact command, environment, privilege
+  and sanitized evidence details.
   Physical iOS/Android Development Build and device tests remain acceptance
   gates.
 - Pre-release v1 SSH routes without `mobileProtocolPort` return

@@ -76,7 +76,7 @@ export function renderWindowsOpenSshConfig(input: WindowsOpenSshConfigInput): st
   );
   const quoted = (value: string): string => {
     if (
-      !path.isAbsolute(value) ||
+      !isWindowsAbsolutePath(value) ||
       value.length > 220 ||
       /[\u0000-\u001f"]/.test(value)
     ) {
@@ -127,4 +127,11 @@ export function renderDenyCommand(): string {
     "exit /b 1",
     "",
   ].join("\r\n");
+}
+
+function isWindowsAbsolutePath(value: string): boolean {
+  return (
+    /^(?:[A-Za-z]:[\\/]|(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+)/.test(value) &&
+    path.win32.isAbsolute(value)
+  );
 }

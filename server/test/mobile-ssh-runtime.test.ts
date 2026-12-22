@@ -392,6 +392,24 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
   assert.throws(() =>
     renderRestrictedAuthorizedKey(publicKey, 8060),
   );
+  for (const invalidPath of [
+    "relative\\ssh_host_ed25519_key",
+    "/tmp/ssh_host_ed25519_key",
+  ]) {
+    assert.throws(
+      () =>
+        renderWindowsOpenSshConfig({
+          accountName: "sovrel-mobile-verify",
+          sshPort: 22222,
+          hostKeyPath: invalidPath,
+          authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
+          denyCommandPath: "C:\\temp\\bundle\\deny-command.cmd",
+          pidFile: "C:\\temp\\bundle\\sshd.pid",
+          mobileProtocolPort: 19_443,
+        }),
+      /openssh_path_invalid/,
+    );
+  }
 });
 
 test("SSH ingress bounds channels and closes incomplete handshakes", async () => {

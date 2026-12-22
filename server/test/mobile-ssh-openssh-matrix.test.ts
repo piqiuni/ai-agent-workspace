@@ -55,6 +55,9 @@ const sidecarPath = path.resolve(
       process.platform === "win32" ? "noise_gateway.exe" : "noise_gateway",
     ),
 );
+const evidencePath = process.env.SOVREL_SSH_MATRIX_EVIDENCE?.trim()
+  ? path.resolve(process.env.SOVREL_SSH_MATRIX_EVIDENCE.trim())
+  : null;
 
 function hex(value: Uint8Array): string {
   return Buffer.from(value).toString("hex");
@@ -499,6 +502,7 @@ test(
     let noiseClient: RealNoiseClient | null = null;
     let accountCreated = false;
     let taskCreated = false;
+    let evidencePassed = false;
 
     try {
       const add = runSync("pwsh.exe", [
@@ -1170,6 +1174,7 @@ test(
       ]);
       assert.notEqual(revoked.status, 0);
       assert.match(revoked.stderr, /Permission denied/);
+      evidencePassed = true;
     } finally {
       noiseClient?.close();
       forward?.kill();
@@ -1205,6 +1210,72 @@ test(
       const tempRoot = path.resolve(tmpdir());
       if (resolved.startsWith(`${tempRoot}${path.sep}`)) {
         rmSync(resolved, { recursive: true, force: true });
+      }
+      if (evidencePassed && evidencePath) {
+        const cleanupCheck = runSync("pwsh.exe", [
+          "-NoProfile",
+          "-Command",
+          `[pscustomobject]@{ accountRemoved = -not [bool](Get-LocalUser -Name '${account}' -ErrorAction SilentlyContinue); taskRemoved = -not [bool](Get-ScheduledTask -TaskName '${taskName}' -ErrorAction SilentlyContinue) } | ConvertTo-Json -Compress`,
+        ]);
+        let accountRemoved = false;
+        let taskRemoved = false;
+        try {
+          const parsed = JSON.parse(String(cleanupCheck.stdout).trim()) as {
+            readonly accountRemoved?: unknown;
+            readonly taskRemoved?: unknown;
+          };
+          accountRemoved = parsed.accountRemoved === true;
+          taskRemoved = parsed.taskRemoved === true;
+        } catch {
+          accountRemoved = false;
+          taskRemoved = false;
+        }
+        const versionResult = runSync(sshdExe, ["-V"]);
+        const versionText = `${String(versionResult.stderr ?? "")}\n${String(
+          versionResult.stdout ?? "",
+        )}`;
+        const opensshVersion =
+          /OpenSSH_for_Windows_[0-9A-Za-z._-]+(?:, [A-Za-z0-9. ]+)?/.exec(
+            versionText,
+          )?.[0] ?? "OpenSSH_for_Windows";
+        const evidence = {
+          schemaVersion: "sovrel-ssh-openssh-matrix-evidence-v1",
+          gate: {
+            env: "SOVREL_SSH_REAL_MATRIX",
+            requiredValue: "1",
+            platform: process.platform,
+            arch: process.arch,
+            requiresElevatedPrivileges: true,
+          },
+          opensshVersion,
+          checks: [
+            "pinned-host-key",
+            "real-ssh-direct-tcpip-127.0.0.1:19443",
+            "real-noise-sidecar-and-mobile-protocol-v1",
+            "changed-host-key-no-tunnel-bytes",
+            "wrong-user-key",
+            "password-authentication-rejected",
+            "forwarding-denied-8060",
+            "forwarding-denied-other-port",
+            "forwarding-denied-hostname",
+            "remote-forwarding-denied",
+            "shell-denied",
+            "pty-denied",
+            "sftp-denied",
+            "authorized-key-revocation",
+            "disconnect-cleanup",
+          ],
+          passed: evidencePassed,
+          cleanup: {
+            temporaryAccountRemoved: accountRemoved,
+            temporaryScheduledTaskRemoved: taskRemoved,
+            temporaryBundleRemoved: !existsSync(bundle),
+          },
+          knownHostsPolicy:
+            "test-only files inside the temporary bundle; user known_hosts neither read nor modified",
+          generatedAt: new Date().toISOString(),
+        };
+        writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, "utf8");
       }
     }
   },

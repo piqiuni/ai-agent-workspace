@@ -247,17 +247,46 @@ PTY, SFTP, SCP, SOCKS, agent or arbitrary forward method.
 ## Isolated real OpenSSH matrix
 
 `server/test/mobile-ssh-openssh-matrix.test.ts` creates a temporary
-non-administrator local account and a temporary Windows `sshd` task/config,
+non-administrator local account and a temporary Windows `sshd` scheduled task/config,
 verifies `sshd -t`, then exercises a real `ssh.exe` direct-tcpip tunnel through
 the Gateway ingress and Rust Noise sidecar. It uses only test-generated
 known_hosts files and never reads or rewrites the user's `~/.ssh/known_hosts`.
-Run it only on an isolated Windows machine after building the sidecar:
+
+The real matrix is intentionally **gated and skipped by default** in
+`npm test` and ordinary CI:
+
+- `SOVREL_SSH_REAL_MATRIX=1` is required, and the test only runs on
+  `process.platform === "win32"`.
+- It requires elevated Windows PowerShell 7 because it creates and removes a
+  temporary non-administrator local account and a temporary SYSTEM scheduled
+  task to run an isolated `sshd.exe`.
+- It requires Windows OpenSSH 9.5 or newer (`sshd.exe`, `ssh.exe`,
+  `ssh-keygen.exe`), Node 22+, installed dependencies, and a built
+  `noise_gateway.exe`. The password-failure subcase uses the local .NET
+  Framework `csc.exe` to compile a temporary askpass helper; if `csc.exe` is
+  unavailable, only that subcase is skipped.
+- The default CI result for this file is a skip, not evidence that the matrix
+  passed. Cross-platform unit coverage is in
+  `server/test/mobile-ssh-runtime.test.ts` and `mobile/tests/ssh-direct-runtime.test.ts`.
+
+Run from the repository root in an elevated Windows PowerShell 7 terminal:
 
 ```powershell
+npm run build:mobile-noise
 $env:SOVREL_SSH_REAL_MATRIX = "1"
-$env:SOVREL_MOBILE_E2EE_BIN = "C:\path\to\artifacts\mobile-noise\win32-x64\noise_gateway.exe"
+$env:SOVREL_MOBILE_E2EE_BIN = (Resolve-Path "artifacts\mobile-noise\win32-x64\noise_gateway.exe").Path
+$env:SOVREL_SSH_MATRIX_EVIDENCE = (Join-Path (Get-Location) "artifacts\ssh-openssh-matrix-evidence.json")
+New-Item -ItemType Directory -Force artifacts | Out-Null
 node --import tsx --test server/test/mobile-ssh-openssh-matrix.test.ts
+Get-Content $env:SOVREL_SSH_MATRIX_EVIDENCE
 ```
+
+`SOVREL_SSH_MATRIX_EVIDENCE` is optional. When set, a passing run writes a
+sanitized JSON record containing the gate, platform, OpenSSH version, check
+names, cleanup flags and known_hosts policy. It contains no account name,
+absolute filesystem path, private key or host fingerprint. Supply a writable
+path outside the temporary bundle; the generated evidence stays outside Git,
+and the exact command above is the reproducible source.
 
 The matrix covers allowed `127.0.0.1:19443` forwarding plus Noise/protocol
 authentication, changed Host Key, password and wrong-key rejection without
@@ -266,6 +295,13 @@ denial, key revocation and disconnect cleanup. It is an isolated local
 verification; real target host and physical mobile acceptance remain separate
 gates. If a host key changes, stop and verify the fingerprint out of band; never
 disable host-key checking or rewrite the user's known_hosts entry.
+
+Cleanup is bounded to the temporary artifacts created by the test: the
+temporary account and SYSTEM scheduled task are removed, the isolated process
+is stopped, and the OS-temp bundle (including its test-only `known_hosts` and
+keys) is deleted. The test never writes `%ProgramData%\ssh\sshd_config`, never
+installs/replaces the system `sshd` service, and never reads or modifies
+`~/.ssh/known_hosts`.
 
 ## Revocation and cleanup
 
