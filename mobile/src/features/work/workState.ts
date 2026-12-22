@@ -1,4 +1,5 @@
 import type { HostGroup, WorkspaceSummary } from '../../domain/types';
+import { gatewayIdentityKey, type GatewayIdentity } from './gatewayIdentity';
 import type { WorkGatewayEvent, WorkState } from './types';
 import {
   MAX_ATTENTION,
@@ -185,16 +186,20 @@ function isSafeId(value: unknown): value is string {
 
 export function isWorkCursor(value: unknown): value is WorkState['cursor'] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const cursor = value as { epoch?: unknown; sequence?: unknown };
+  const cursor = value as { streamId?: unknown; epoch?: unknown; seq?: unknown };
   return (
+    isSafeId(cursor.streamId) &&
     isSafeId(cursor.epoch) &&
-    typeof cursor.sequence === 'number' &&
-    Number.isSafeInteger(cursor.sequence) &&
-    cursor.sequence >= 0
+    typeof cursor.seq === 'number' &&
+    Number.isSafeInteger(cursor.seq) &&
+    cursor.seq >= 0
   );
 }
 
-export function snapshotToState(value: unknown): WorkState | null {
+export function snapshotToState(
+  value: unknown,
+  identity: GatewayIdentity | null = null,
+): WorkState | null {
   const snapshot = parseWorkGatewaySnapshot(value);
   if (!snapshot) return null;
   const hosts = snapshot.hosts.map((host) => ({
@@ -209,9 +214,15 @@ export function snapshotToState(value: unknown): WorkState | null {
   );
   return Object.freeze({
     phase: hasContent ? 'ready' : 'empty',
+    identity,
+    scopeKey: gatewayIdentityKey(identity),
     hosts: Object.freeze(hosts),
     attention: Object.freeze(attention),
-    cursor: Object.freeze({ epoch: snapshot.epoch, sequence: snapshot.sequence }),
+    cursor: Object.freeze({
+      streamId: snapshot.streamId,
+      epoch: snapshot.epoch,
+      seq: snapshot.seq,
+    }),
     errorCode: null,
     cached: false,
     revision: 1,

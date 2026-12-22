@@ -4,15 +4,14 @@ import type {
   SessionSummary,
   WorkspaceSummary,
 } from '../../domain/types';
+import type { GatewayIdentity, WorkCursor } from './gatewayIdentity';
 
-export interface WorkCursor {
-  readonly epoch: string;
-  readonly sequence: number;
-}
+export type { GatewayIdentity, GatewayMode, WorkCursor } from './gatewayIdentity';
 
 export interface WorkEventEnvelope {
+  readonly streamId: string;
   readonly epoch: string;
-  readonly sequence: number;
+  readonly seq: number;
 }
 
 export type WorkGatewayWireProvider = 'codex' | 'claude-code' | 'agy';
@@ -33,15 +32,17 @@ export type WorkGatewayWireHost =
   };
 
 export interface WorkGatewayWireSnapshot {
+  readonly streamId: string;
   readonly epoch: string;
-  readonly sequence: number;
+  readonly seq: number;
   readonly hosts: readonly WorkGatewayWireHost[];
   readonly attention: readonly AttentionItem[];
 }
 
 export interface WorkGatewaySnapshot {
+  readonly streamId: string;
   readonly epoch: string;
-  readonly sequence: number;
+  readonly seq: number;
   readonly hosts: readonly HostGroup[];
   readonly attention: readonly AttentionItem[];
 }
@@ -49,60 +50,69 @@ export interface WorkGatewaySnapshot {
 export type WorkGatewayWireEvent =
   | {
       readonly type: 'session.upsert';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly hostId: string;
       readonly workspaceId: string;
       readonly session: WorkGatewayWireSession;
     }
   | {
       readonly type: 'session.remove';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly sessionId: string;
     }
   | {
       readonly type: 'attention.upsert';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly item: AttentionItem;
     }
   | {
       readonly type: 'attention.remove';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly attentionId: string;
     };
 
 export type WorkGatewayEvent =
   | {
       readonly type: 'session.upsert';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly hostId: string;
       readonly workspaceId: string;
       readonly session: HostGroup['workspaces'][number]['sessions'][number];
     }
   | {
       readonly type: 'session.remove';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly sessionId: string;
     }
   | {
       readonly type: 'attention.upsert';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly item: AttentionItem;
     }
   | {
       readonly type: 'attention.remove';
+      readonly streamId: string;
       readonly epoch: string;
-      readonly sequence: number;
+      readonly seq: number;
       readonly attentionId: string;
     };
 
 export interface WorkGatewaySubscription {
+  ack?(cursor: WorkCursor): void | Promise<void>;
   close(): void | Promise<void>;
 }
 
@@ -125,6 +135,7 @@ export type WorkPhase =
   | 'offline'
   | 'resyncing'
   | 'error'
+  | 'revoked'
   | 'disposed';
 
 export type WorkErrorCode =
@@ -133,11 +144,16 @@ export type WorkErrorCode =
   | 'malformed_snapshot'
   | 'event_gap'
   | 'event_epoch_mismatch'
+  | 'event_stream_mismatch'
   | 'event_invalid'
-  | 'event_target_missing';
+  | 'event_target_missing'
+  | 'ack_failed'
+  | 'authorization_revoked';
 
 export interface WorkState {
   readonly phase: WorkPhase;
+  readonly identity: GatewayIdentity | null;
+  readonly scopeKey: string | null;
   readonly hosts: readonly HostGroup[];
   readonly attention: readonly AttentionItem[];
   readonly cursor: WorkCursor | null;
@@ -148,6 +164,8 @@ export interface WorkState {
 
 export const INITIAL_WORK_STATE: WorkState = Object.freeze({
   phase: 'idle',
+  identity: null,
+  scopeKey: null,
   hosts: Object.freeze([]),
   attention: Object.freeze([]),
   cursor: null,

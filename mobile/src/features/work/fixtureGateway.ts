@@ -37,15 +37,17 @@ function protocolHosts(hosts: readonly HostGroup[]): WorkGatewayWireHost[] {
 }
 
 const SNAPSHOT: WorkGatewayWireSnapshot = {
+  streamId: 'work.overview',
   epoch: 'fixture-work-v1',
-  sequence: 0,
+  seq: 0,
   hosts: protocolHosts(demoData.hosts),
   attention: demoData.attention,
 };
 
 const EMPTY_SNAPSHOT: WorkGatewayWireSnapshot = {
+  streamId: 'work.overview',
   epoch: 'fixture-work-v1',
-  sequence: 0,
+  seq: 0,
   hosts: [],
   attention: [],
 };
@@ -67,7 +69,10 @@ export function createFixtureWorkGateway(scenarioId: ScenarioId): FixtureWorkGat
           Object.assign(new Error('transport offline'), { code: 'transport_offline' }),
         );
       }
-      return Promise.resolve<WorkGatewaySubscription>({ close() {} });
+      return Promise.resolve<WorkGatewaySubscription>({
+        ack() {},
+        close() {},
+      });
     },
   };
 }

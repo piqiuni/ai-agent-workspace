@@ -51,7 +51,13 @@ function hosts(sessions: readonly WorkGatewayWireSession[]): WorkGatewayWireHost
 }
 
 function snapshot(hostsValue: WorkGatewayWireHost[]): WorkGatewayWireSnapshot {
-  return { epoch: 'epoch-1', sequence: 0, hosts: hostsValue, attention: [] };
+  return {
+    streamId: 'work.overview',
+    epoch: 'epoch-1',
+    seq: 0,
+    hosts: hostsValue,
+    attention: [],
+  };
 }
 
 test('Work validation normalizes canonical claude-code and accepts the contract text limit', () => {
@@ -60,8 +66,9 @@ test('Work validation normalizes canonical claude-code and accepts the contract 
     provider: 'claude-code',
   };
   const parsedSnapshot = parseWorkGatewaySnapshot({
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 0,
+    seq: 0,
     hosts: [{
       ...hosts([])[0]!,
       workspaces: [{ ...hosts([])[0]!.workspaces[0]!, sessions: [rawSession] }],
@@ -72,8 +79,9 @@ test('Work validation normalizes canonical claude-code and accepts the contract 
 
   const rawEvent: WorkGatewayWireEvent = {
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 1,
+    seq: 1,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: rawSession,
@@ -160,14 +168,16 @@ test('Work snapshot parsing enforces the global workspace cap across Hosts', () 
     workspaces: workspaces('workspace-b', 2),
   };
   assert.ok(parseWorkGatewaySnapshot({
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 0,
+    seq: 0,
     hosts: [firstHost, { ...secondHost, workspaces: secondHost.workspaces.slice(0, 1) }],
     attention: [],
   }));
   assert.equal(parseWorkGatewaySnapshot({
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 0,
+    seq: 0,
     hosts: [firstHost, secondHost],
     attention: [],
   }), null);
@@ -201,8 +211,9 @@ test('Work snapshot parsing aborts one session past the global cap without walki
   };
   const startedAt = performance.now();
   const parsed = parseWorkGatewaySnapshot({
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 0,
+    seq: 0,
     hosts: [baseHost, secondHost],
     attention: [],
   });

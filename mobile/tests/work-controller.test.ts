@@ -47,12 +47,13 @@ function session(
 }
 
 function snapshot(
-  sequence: number,
+  seq: number,
   hosts: WorkGatewayWireHost[],
   attention: AttentionItem[] = [],
   epoch = 'epoch-1',
+  streamId = 'work.overview',
 ): WorkGatewayWireSnapshot {
-  return { epoch, sequence, hosts, attention };
+  return { streamId, epoch, seq, hosts, attention };
 }
 
 function hosts(sessions: readonly WorkGatewayWireSession[]): WorkGatewayWireHost[] {
@@ -119,8 +120,8 @@ test('WorkController applies ordered upserts, moves sessions and ignores duplica
   const controller = new WorkController(client);
   await controller.start();
   assert.equal(controller.getState().phase, 'ready');
-  assert.deepEqual(controller.getState().cursor, { epoch: 'epoch-1', sequence: 10 });
-  assert.deepEqual(client.subscribeCursors, [{ epoch: 'epoch-1', sequence: 10 }]);
+  assert.deepEqual(controller.getState().cursor, { streamId: 'work.overview', epoch: 'epoch-1', seq: 10 });
+  assert.deepEqual(client.subscribeCursors, [{ streamId: 'work.overview', epoch: 'epoch-1', seq: 10 }]);
   assert.equal(
     controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.id,
     'session-1',
@@ -129,13 +130,14 @@ test('WorkController applies ordered upserts, moves sessions and ignores duplica
   const added = session('session-2', 'running', true);
   client.onEvent?.({
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 11,
+    seq: 11,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: added,
   });
-  assert.equal(controller.getState().cursor?.sequence, 11);
+  assert.equal(controller.getState().cursor?.seq, 11);
   assert.deepEqual(
     controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
     ['session-1', 'session-2'],
@@ -143,8 +145,9 @@ test('WorkController applies ordered upserts, moves sessions and ignores duplica
 
   client.onEvent?.({
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 12,
+    seq: 12,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: session('session-1', 'waiting', false),
@@ -155,8 +158,9 @@ test('WorkController applies ordered upserts, moves sessions and ignores duplica
 
   client.onEvent?.({
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 12,
+    seq: 12,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: session('session-1', 'failed', false),
@@ -188,23 +192,26 @@ test('WorkController updates attention and performs one controlled resync on a c
   };
   client.onEvent?.({
     type: 'attention.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 2,
+    seq: 2,
     item: attention,
   });
   assert.equal(controller.getState().attention.length, 1);
   client.onEvent?.({
     type: 'attention.remove',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 3,
+    seq: 3,
     attentionId: 'attention-1',
   });
   assert.equal(controller.getState().attention.length, 0);
 
   client.onEvent?.({
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 5,
+    seq: 5,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: session('session-5'),
@@ -214,17 +221,17 @@ test('WorkController updates attention and performs one controlled resync on a c
   assert.equal(controller.getState().hosts.length, 1);
   await settle();
   assert.equal(controller.getState().phase, 'ready');
-  assert.deepEqual(controller.getState().cursor, { epoch: 'epoch-1', sequence: 20 });
+  assert.deepEqual(controller.getState().cursor, { streamId: 'work.overview', epoch: 'epoch-1', seq: 20 });
   assert.deepEqual(
     controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
     ['session-1', 'session-20'],
   );
   assert.deepEqual(client.fetchCalls, [
     null,
-    { epoch: 'epoch-1', sequence: 3 },
+    { streamId: 'work.overview', epoch: 'epoch-1', seq: 3 },
   ]);
   assert.equal(client.subscriptionCloseCalls, 1);
-  assert.deepEqual(client.subscribeCursors.at(-1), { epoch: 'epoch-1', sequence: 20 });
+  assert.deepEqual(client.subscribeCursors.at(-1), { streamId: 'work.overview', epoch: 'epoch-1', seq: 20 });
   await controller.dispose();
 });
 
@@ -243,8 +250,8 @@ test('WorkController preserves cached data offline and resyncs explicitly on rec
   await controller.reconnect();
   assert.equal(controller.getState().phase, 'ready');
   assert.equal(controller.getState().cached, false);
-  assert.deepEqual(controller.getState().cursor, { epoch: 'epoch-1', sequence: 9 });
-  assert.deepEqual(client.fetchCalls.at(-1), { epoch: 'epoch-1', sequence: 4 });
+  assert.deepEqual(controller.getState().cursor, { streamId: 'work.overview', epoch: 'epoch-1', seq: 9 });
+  assert.deepEqual(client.fetchCalls.at(-1), { streamId: 'work.overview', epoch: 'epoch-1', seq: 4 });
   await controller.dispose();
 });
 
@@ -265,8 +272,9 @@ test('WorkController handles empty snapshots, epoch replacement and malformed da
   await epoch.start();
   epochClient.onEvent?.({
     type: 'session.remove',
+    streamId: 'work.overview',
     epoch: 'epoch-2',
-    sequence: 2,
+    seq: 2,
     sessionId: 'session-1',
   });
   assert.equal(epoch.getState().phase, 'resyncing');
@@ -326,43 +334,50 @@ test('WorkController rejects malformed event payloads atomically and resyncs ins
     null,
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
     },
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       item: null,
     },
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       item: { ...attention, title: '' },
     },
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       item: { ...attention, severity: 'critical' },
     },
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       item: { ...attention, token: 'must-not-cross-boundary' },
     },
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       item: { ...attention, title: 'x'.repeat(MAX_TEXT_LENGTH + 1) },
     },
     {
       type: 'attention.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       item: {
         ...attention,
         allowedActions: Array.from({ length: 33 }, (_, index) => `action-${index}`),
@@ -370,70 +385,79 @@ test('WorkController rejects malformed event payloads atomically and resyncs ins
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: null,
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, provider: 'unknown-provider' },
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, provider: 'claude' },
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, provider: 'direct' },
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, status: 'mystery' },
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, path: '/private/path' },
     },
     {
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: { ...validSession, workspaceId: 'workspace-other' },
     },
     {
       type: 'session.remove',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       sessionId: '',
     },
     {
       type: 'attention.remove',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 2,
+      seq: 2,
       attentionId: 'attention-1',
       unexpected: true,
     },
@@ -455,14 +479,14 @@ test('WorkController rejects malformed event payloads atomically and resyncs ins
     const immediate = controller.getState();
     assert.equal(immediate.phase, 'resyncing');
     assert.equal(immediate.errorCode, 'event_invalid');
-    assert.equal(immediate.cursor?.sequence, 1);
+    assert.equal(immediate.cursor?.seq, 1);
     assert.equal(immediate.revision, before.revision);
     assert.strictEqual(immediate.hosts, before.hosts);
     assert.strictEqual(immediate.attention, before.attention);
 
     await settle();
     assert.equal(controller.getState().phase, 'ready');
-    assert.equal(controller.getState().cursor?.sequence, 7);
+    assert.equal(controller.getState().cursor?.seq, 7);
     assert.deepEqual(
       controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
       ['session-7'],
@@ -539,8 +563,9 @@ test('WorkController accepts exact session.remove and attention event schemas', 
   await controller.start();
   client.onEvent?.({
     type: 'session.remove',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 2,
+    seq: 2,
     sessionId: 'session-1',
   });
   assert.deepEqual(
@@ -549,8 +574,9 @@ test('WorkController accepts exact session.remove and attention event schemas', 
   );
   client.onEvent?.({
     type: 'attention.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 3,
+    seq: 3,
     item: {
       id: 'attention-2',
       kind: 'failure',
@@ -566,11 +592,12 @@ test('WorkController accepts exact session.remove and attention event schemas', 
   });
   client.onEvent?.({
     type: 'attention.remove',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 4,
+    seq: 4,
     attentionId: 'attention-2',
   });
-  assert.equal(controller.getState().cursor?.sequence, 4);
+  assert.equal(controller.getState().cursor?.seq, 4);
   assert.deepEqual(controller.getState().attention, []);
   await controller.dispose();
 });
@@ -591,28 +618,30 @@ test('WorkController updates at the session cap but rejects a new session throug
 
   client.onEvent?.({
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 2,
+    seq: 2,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: { ...atCap[0]!, title: 'Updated at cap' },
   });
-  assert.equal(controller.getState().cursor?.sequence, 2);
+  assert.equal(controller.getState().cursor?.seq, 2);
   assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions.length, MAX_SESSIONS);
   assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.title, 'Updated at cap');
 
   const beforeRejected = controller.getState();
   client.onEvent?.({
     type: 'session.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 3,
+    seq: 3,
     hostId: 'host-1',
     workspaceId: 'workspace-1',
     session: session('session-over-cap'),
   });
   assert.equal(controller.getState().phase, 'resyncing');
   assert.equal(controller.getState().errorCode, 'event_invalid');
-  assert.equal(controller.getState().cursor?.sequence, 2);
+  assert.equal(controller.getState().cursor?.seq, 2);
   assert.equal(controller.getState().revision, beforeRejected.revision);
   assert.strictEqual(controller.getState().hosts, beforeRejected.hosts);
   assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions.length, MAX_SESSIONS);
@@ -625,7 +654,7 @@ test('WorkController updates at the session cap but rejects a new session throug
 
   await settle();
   assert.equal(controller.getState().phase, 'ready');
-  assert.equal(controller.getState().cursor?.sequence, 10);
+  assert.equal(controller.getState().cursor?.seq, 10);
   assert.equal(controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.title, 'Recovered at cap');
   await controller.dispose();
 });
@@ -653,8 +682,9 @@ test('WorkController updates at the attention cap but rejects a new item through
 
   client.onEvent?.({
     type: 'attention.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 2,
+    seq: 2,
     item: { ...attentionAtCap[0]!, title: 'Updated at cap' },
   });
   assert.equal(controller.getState().attention.length, MAX_ATTENTION);
@@ -663,8 +693,9 @@ test('WorkController updates at the attention cap but rejects a new item through
   const beforeRejected = controller.getState();
   client.onEvent?.({
     type: 'attention.upsert',
+    streamId: 'work.overview',
     epoch: 'epoch-1',
-    sequence: 3,
+    seq: 3,
     item: { ...attentionAtCap[0]!, id: 'attention-over-cap' },
   });
   assert.equal(controller.getState().phase, 'resyncing');
@@ -679,7 +710,7 @@ test('WorkController updates at the attention cap but rejects a new item through
 
   await settle();
   assert.equal(controller.getState().phase, 'empty');
-  assert.equal(controller.getState().cursor?.sequence, 10);
+  assert.equal(controller.getState().cursor?.seq, 10);
   assert.equal(controller.getState().attention[0]?.title, 'Recovered at cap');
   await controller.dispose();
 });
@@ -701,8 +732,9 @@ test('WorkController turns resync close failure into a recoverable offline state
   try {
     client.onEvent?.({
       type: 'session.upsert',
+      streamId: 'work.overview',
       epoch: 'epoch-1',
-      sequence: 5,
+      seq: 5,
       hostId: 'host-1',
       workspaceId: 'workspace-1',
       session: session('session-gap'),
@@ -717,7 +749,7 @@ test('WorkController turns resync close failure into a recoverable offline state
 
     await controller.refresh();
     assert.equal(controller.getState().phase, 'ready');
-    assert.equal(controller.getState().cursor?.sequence, 20);
+    assert.equal(controller.getState().cursor?.seq, 20);
     assert.deepEqual(
       controller.getState().hosts[0]?.workspaces[0]?.sessions.map((item) => item.id),
       ['session-1', 'session-20'],
