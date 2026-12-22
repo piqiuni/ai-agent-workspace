@@ -44,10 +44,22 @@ content:
 
 - The public template shape is limited to `id`, `title`, `description`,
   `category`, `prompt`, and `targetProvider`.
-- `sanitizeTemplateText` removes private-key blocks, bearer/API/token-shaped
-  values, cookie headers and session-cookie values, `file://` URLs, Windows,
-  UNC, home, and POSIX absolute paths before validation/display. Sanitization is
-  idempotent and applied to every text field.
+- `sanitizeTemplateText` recursively sanitizes valid JSON containers and
+  escaped JSON wrappers anywhere in mixed text with span-preserving edits,
+  including nested escaped JSON, while preserving untouched prefixes, suffixes,
+  keys, formatting, large integers, and exponent literals; invalid nested JSON
+  fails closed and harmless escaped prose/code stays unchanged. It
+  removes private-key blocks, bearer/API/token-shaped values, cookie headers
+  and session-cookie values, environment-prefixed and quoted/JSON/YAML
+  block-scalar credentials including lone, custom, and verbatim tags, anchors,
+  and composite key names, `file://` URLs, Windows, UNC, home, tilde-user, and
+  common or normalized/rooted POSIX paths including `/workspace`, `/projects`,
+  and `/app`. Only safe POSIX `/...` HTTP routes are retained with quotes,
+  backticks, bracketed query keys, fragments, and `{param}` segments; prefixed
+  absolute paths and sensitive route segments still redact fail-closed.
+  Quote-bearing and Unicode-delimited paths are consumed fully with terminal
+  punctuation, ordinary prose, URLs, and relative paths preserved. Sanitization
+  is idempotent and applied to every text field.
 - `validateMobilePromptTemplates` rejects extra fields, malformed or duplicate
   IDs, oversized lists/content, and control characters while enforcing bounded
   lengths and deterministic ordering.
