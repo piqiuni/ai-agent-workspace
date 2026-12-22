@@ -4,6 +4,8 @@ import {
   projectDiff,
 } from '../src/features/artifacts/diffModel';
 import {
+  containsSensitiveArtifactPathSegment,
+  hasAbsolutePathMarker,
   projectArtifactPath,
   sanitizeRelativeArtifactPath,
 } from '../src/features/artifacts/pathPrivacy';
@@ -74,8 +76,76 @@ test('relative paths are normalized and unsafe or ambiguous paths are rejected',
     'CON.txt',
     'folder/trailing.',
     'folder/\u202eexe.ts',
+    '.env',
+    'config/.env.local',
+    '.ssh/id_rsa',
+    'mobile/.ssh/id_rsa',
   ]) {
     assert.equal(sanitizeRelativeArtifactPath(unsafe), null, unsafe);
+  }
+});
+
+test('sensitive relative paths fail closed across file trees and diff metadata', () => {
+  const sensitivePaths = [
+    { path: '.env', leaks: ['.env'] },
+    { path: 'service/.env.local', leaks: ['.env.local'] },
+    { path: '.ssh/id_rsa', leaks: ['.ssh', 'id_rsa'] },
+    { path: 'mobile/.ssh/id_rsa', leaks: ['.ssh', 'id_rsa'] },
+  ];
+
+  for (const { path, leaks } of sensitivePaths) {
+    assert.equal(sanitizeRelativeArtifactPath(path), null, path);
+    const projected = projectArtifactPath(path);
+    assert.deepEqual(
+      projected,
+      {
+        displayPath: '[redacted path]',
+        relativePath: null,
+        redacted: true,
+        invalid: false,
+      },
+      path,
+    );
+
+    const model = projectDiff([
+      rawDiffFile({
+        id: 'diff-sensitive-relative',
+        path,
+        patch: [
+          `diff --git a/${path} b/${path}`,
+          `--- a/${path}`,
+          `+++ b/${path}`,
+          `Binary files a/${path} and b/${path} differ`,
+          `copy from ${path}`,
+          '@@ -1 +1 @@',
+          '-old',
+          '+new',
+        ].join('\n'),
+      }),
+    ]);
+    const file = model.files[0];
+    assert.ok(file, path);
+    assert.equal(file.displayPath, '[redacted path]', path);
+    assert.equal(file.relativePath, null, path);
+    assert.equal(file.pathRedacted, true, path);
+    assert.equal(file.failure, null, path);
+    assert.deepEqual(
+      file.lines
+        .filter((line) => line.kind === 'meta')
+        .map((line) => (line.kind === 'meta' ? line.text : '')),
+      [
+        'diff --git [path hidden]',
+        '--- [hidden path]',
+        '+++ [hidden path]',
+        'Binary files [path hidden] differ',
+        '[file metadata hidden]',
+      ],
+      path,
+    );
+    const serialized = JSON.stringify(model);
+    for (const leak of leaks) {
+      assert.equal(serialized.includes(leak), false, `${path} leaked ${leak}`);
+    }
   }
 });
 
@@ -117,6 +187,142 @@ test('absolute, UNC, file URI, and control-bearing paths never expose their raw 
   const control = projectArtifactPath('C:\\Users\\alice\\repo\\\u001b[31mapp.ts');
   assert.equal(JSON.stringify(control).includes('\u001b'), false);
   assert.equal(JSON.stringify(control).includes('alice'), false);
+});
+
+test('common absolute roots are hidden across file trees and diff metadata', () => {
+  const absoluteRoots = [
+    'workspace',
+    'projects',
+    'app',
+    'mnt',
+    'opt',
+    'usr',
+    'srv',
+    'media',
+    'volumes',
+    'private',
+  ];
+
+  for (const root of absoluteRoots) {
+    const rootPath = `/${root}/repo/notes.md`;
+    const binaryA = `/${root}/repo/logo.png`;
+    const binaryB = `/${root}/repo/logo-v2.png`;
+    const metadataLines = [
+      `diff --git ${rootPath} ${rootPath}`,
+      `diff --git a//${root}/repo/notes.md b//${root}/repo/notes.md`,
+      `--- ${rootPath}`,
+      `+++ ${rootPath}`,
+      `Binary files ${binaryA} and ${binaryB} differ`,
+      `Binary files a//${root}/repo/logo.png and b//${root}/repo/logo-v2.png differ`,
+      `copy from ${rootPath}`,
+    ];
+    for (const line of metadataLines) {
+      assert.equal(hasAbsolutePathMarker(line), true, line);
+    }
+    assert.equal(
+      hasAbsolutePathMarker(`Binary files /${root} and /${root} differ`),
+      true,
+    );
+    assert.equal(
+      hasAbsolutePathMarker(
+        'Binary files a//custom/logo.png and b//custom/logo.png differ',
+      ),
+      true,
+    );
+
+    const model = projectDiff([
+      rawDiffFile({
+        id: 'diff-absolute-root',
+        path: rootPath,
+        patch: [
+          ...metadataLines,
+          '@@ -1 +1 @@',
+          '-old',
+          '+new',
+        ].join('\n'),
+      }),
+    ]);
+    const file = model.files[0];
+    assert.ok(file, root);
+    assert.equal(file.displayPath, '.../repo/notes.md', root);
+    assert.equal(file.relativePath, null, root);
+    assert.equal(file.pathRedacted, true, root);
+    assert.equal(file.failure, null, root);
+    assert.deepEqual(
+      file.lines
+        .filter((line) => line.kind === 'meta')
+        .map((line) => (line.kind === 'meta' ? line.text : '')),
+      [
+        'diff --git [path hidden]',
+        'diff --git [path hidden]',
+        '--- [hidden path]',
+        '+++ [hidden path]',
+        'Binary files [path hidden] differ',
+        'Binary files [path hidden] differ',
+        '[file metadata hidden]',
+      ],
+      root,
+    );
+    assert.equal(JSON.stringify(model.tree).includes(`/${root}/`), false, root);
+    assert.equal(JSON.stringify(model).includes(`/${root}/`), false, root);
+  }
+});
+
+test('ordinary relative paths and diff syntax remain visible', () => {
+  const allowedPath = 'app/projects/workspace/notes.md';
+  assert.deepEqual(projectArtifactPath(allowedPath), {
+    displayPath: allowedPath,
+    relativePath: allowedPath,
+    redacted: false,
+    invalid: false,
+  });
+
+  const metadataLines = [
+    `diff --git a/${allowedPath} b/${allowedPath}`,
+    `--- a/${allowedPath}`,
+    `+++ b/${allowedPath}`,
+    'Binary files a/app/logo.png and b/app/logo.png differ',
+    'Binary files /dev/null and b/app/logo.png differ',
+    'copy from src/app/workspace/notes.md',
+  ];
+  const expectedMetadata = [
+    `diff --git a/${allowedPath} b/${allowedPath}`,
+    `--- ${allowedPath}`,
+    `+++ ${allowedPath}`,
+    'Binary files a/app/logo.png and b/app/logo.png differ',
+    'Binary files /dev/null and b/app/logo.png differ',
+    'copy from src/app/workspace/notes.md',
+  ];
+  for (const line of metadataLines) {
+    assert.equal(hasAbsolutePathMarker(line), false, line);
+    assert.equal(containsSensitiveArtifactPathSegment(line), false, line);
+  }
+
+  const model = projectDiff([
+    rawDiffFile({
+      id: 'diff-allowed-relative',
+      path: allowedPath,
+      patch: [
+        ...metadataLines,
+        '@@ -1 +1 @@',
+        '-old',
+        '+new',
+      ].join('\n'),
+    }),
+  ]);
+  const file = model.files[0];
+  assert.ok(file);
+  assert.equal(file.displayPath, allowedPath);
+  assert.equal(file.relativePath, allowedPath);
+  assert.equal(file.pathRedacted, false);
+  assert.equal(file.failure, null);
+  assert.deepEqual(
+    file.lines
+      .filter((line) => line.kind === 'meta')
+      .map((line) => (line.kind === 'meta' ? line.text : '')),
+    expectedMetadata,
+  );
+  assert.equal(findDirectory(model.tree, 'app').children[0]?.name, 'projects');
 });
 
 test('diff projection builds a deterministic file tree with line-numbered hunks', () => {

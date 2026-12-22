@@ -8,7 +8,12 @@ import {
   utf8ByteLength,
 } from './validation';
 import { resolveArtifactLimits } from './policy';
-import { hasAbsolutePathMarker, projectArtifactPath, type ProjectedArtifactPath } from './pathPrivacy';
+import {
+  containsSensitiveArtifactPathSegment,
+  hasAbsolutePathMarker,
+  projectArtifactPath,
+  type ProjectedArtifactPath,
+} from './pathPrivacy';
 import type {
   ArtifactLimits,
   DiffFile,
@@ -157,12 +162,18 @@ function sanitizeMetadataLine(line: string): string {
     return `${prefix}${safePathToken(line.slice(prefix.length))}`;
   }
   if (line.startsWith('Binary files ')) {
-    if (line.includes('\\') || hasAbsolutePathMarker(line)) {
+    if (
+      line.includes('\\') ||
+      hasAbsolutePathMarker(line) ||
+      containsSensitiveArtifactPathSegment(line)
+    ) {
       return 'Binary files [path hidden] differ';
     }
     return line;
   }
-  if (hasAbsolutePathMarker(line)) return '[file metadata hidden]';
+  if (hasAbsolutePathMarker(line) || containsSensitiveArtifactPathSegment(line)) {
+    return '[file metadata hidden]';
+  }
   return line;
 }
 

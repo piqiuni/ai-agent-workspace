@@ -10,6 +10,51 @@ const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/
 const SENSITIVE_SEGMENT = /^(?:\.ssh|\.aws|\.gnupg|\.config|\.env(?:\..*)?|\.(?:bash|zsh)_history|\.git-credentials|\.npmrc|\.netrc|\.pgpass|\.my\.cnf|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.[a-z0-9]+)?|secrets?\.(?:json|ya?ml|txt)|known_hosts|.*\.(?:pem|key|p12|pfx|kdbx|ovpn))$/i;
 const ENCODED_PATH_MARKER = /%(?:2e|2f|5c)/i;
 const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+const METADATA_PATH_DELIMITER = /[\s"'`=()[\]{},;:<>?!#|]+/;
+const POSIX_ABSOLUTE_PATH_ROOTS = [
+  'app',
+  'applications',
+  'bin',
+  'boot',
+  'data',
+  'etc',
+  'home',
+  'lib',
+  'lib32',
+  'lib64',
+  'libx32',
+  'library',
+  'media',
+  'mnt',
+  'nix',
+  'opt',
+  'private',
+  'proc',
+  'projects',
+  'root',
+  'run',
+  'sbin',
+  'snap',
+  'srv',
+  'sys',
+  'system',
+  'tmp',
+  'usr',
+  'users',
+  'var',
+  'volumes',
+  'workspace',
+  'workspaces',
+].join('|');
+const POSIX_ABSOLUTE_PATH_MARKER = new RegExp(
+  `(?:^|[\\s"'=(])(?:(?:a|b)//|/(?:${POSIX_ABSOLUTE_PATH_ROOTS})(?=/|$|[\\s"',;)]))`,
+  'i',
+);
+
+type RelativeArtifactPathClassification =
+  | { readonly kind: 'valid'; readonly path: string }
+  | { readonly kind: 'sensitive' }
+  | { readonly kind: 'invalid' };
 
 export interface ProjectedArtifactPath {
   readonly displayPath: string;
@@ -20,6 +65,10 @@ export interface ProjectedArtifactPath {
 
 function stripHiddenControlSequences(value: string): string {
   return value.replace(ANSI_PATTERN, '').replace(CONTROL_PATTERN, '');
+}
+
+function isSensitiveSegment(segment: string): boolean {
+  return SENSITIVE_SEGMENT.test(segment);
 }
 
 function isAbsoluteLike(value: string): boolean {
@@ -52,26 +101,39 @@ function validateRelativeSegments(segments: readonly string[]): string | null {
   return normalized.length <= MAX_RELATIVE_PATH_CHARACTERS ? normalized : null;
 }
 
-export function sanitizeRelativeArtifactPath(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 4_096) return null;
+function classifyRelativeArtifactPath(
+  value: unknown,
+): RelativeArtifactPathClassification {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 4_096) {
+    return { kind: 'invalid' };
+  }
   if (
     value !== value.trim() ||
     UNSAFE_CONTROL.test(value) ||
     ENCODED_PATH_MARKER.test(value)
   ) {
-    return null;
+    return { kind: 'invalid' };
   }
   const clean = stripHiddenControlSequences(value);
-  if (!clean || isAbsoluteLike(clean)) return null;
+  if (!clean || isAbsoluteLike(clean)) return { kind: 'invalid' };
   const normalized = clean.replace(/\\/g, '/');
   if (
     normalized.startsWith('/') ||
     normalized.endsWith('/') ||
     normalized.includes('//')
   ) {
-    return null;
+    return { kind: 'invalid' };
   }
-  return validateRelativeSegments(normalized.split('/'));
+  const segments = normalized.split('/');
+  const relativePath = validateRelativeSegments(segments);
+  if (!relativePath) return { kind: 'invalid' };
+  if (segments.some(isSensitiveSegment)) return { kind: 'sensitive' };
+  return { kind: 'valid', path: relativePath };
+}
+
+export function sanitizeRelativeArtifactPath(value: unknown): string | null {
+  const classified = classifyRelativeArtifactPath(value);
+  return classified.kind === 'valid' ? classified.path : null;
 }
 
 function maskAbsolutePath(value: string): string {
@@ -109,7 +171,7 @@ function maskAbsolutePath(value: string): string {
 
   parts = parts.map((part) => stripHiddenControlSequences(part)).filter(Boolean);
   if (parts.length === 0) return '[hidden path]';
-  if (parts.some((part) => SENSITIVE_SEGMENT.test(part))) return '[redacted path]';
+  if (parts.some(isSensitiveSegment)) return '[redacted path]';
 
   const tail = parts.slice(-2).map((part) =>
     part.length > 80 ? `${part.slice(0, 77)}...` : part,
@@ -118,12 +180,20 @@ function maskAbsolutePath(value: string): string {
 }
 
 export function projectArtifactPath(value: unknown): ProjectedArtifactPath {
-  const relativePath = sanitizeRelativeArtifactPath(value);
-  if (relativePath) {
+  const relative = classifyRelativeArtifactPath(value);
+  if (relative.kind === 'valid') {
     return Object.freeze({
-      displayPath: relativePath,
-      relativePath,
+      displayPath: relative.path,
+      relativePath: relative.path,
       redacted: false,
+      invalid: false,
+    });
+  }
+  if (relative.kind === 'sensitive') {
+    return Object.freeze({
+      displayPath: '[redacted path]',
+      relativePath: null,
+      redacted: true,
       invalid: false,
     });
   }
@@ -164,9 +234,21 @@ export function redactArtifactPath(value: unknown): string {
   return projectArtifactPath(value).displayPath;
 }
 
+export function containsSensitiveArtifactPathSegment(value: string): boolean {
+  for (const token of value.split(METADATA_PATH_DELIMITER)) {
+    if (!token) continue;
+    const candidate = token.replace(/^[ab]\//i, '');
+    for (const segment of candidate.split(/[\\/]+/)) {
+      if (segment && isSensitiveSegment(segment)) return true;
+    }
+  }
+  return false;
+}
+
 export function hasAbsolutePathMarker(value: string): boolean {
   return (
-    /(?:^|[\s"'=(])(?:[A-Za-z]:[\\/]|\\\\|\/(?:home|users|root|tmp|etc|var)\/|~(?:[\\/]|$)|file:)/i.test(
+    POSIX_ABSOLUTE_PATH_MARKER.test(value) ||
+    /(?:^|[\s"'=(])(?:[A-Za-z]:[\\/]|\\\\|~(?:[\\/]|$)|file:)/i.test(
       value,
     ) ||
     /\/[A-Za-z]:\//.test(value) ||
