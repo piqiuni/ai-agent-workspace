@@ -17,6 +17,19 @@ import {
   type MobileTemplateGatewayClient,
 } from '../src/features/templates/types';
 
+function assertSanitizedText(
+  input: string,
+  expected: string,
+  forbidden: readonly string[],
+): void {
+  const sanitized = sanitizeTemplateText(input);
+  assert.equal(sanitized, expected);
+  for (const value of forbidden) {
+    assert.equal(sanitized.includes(value), false);
+  }
+  assert.equal(sanitizeTemplateText(sanitized), sanitized);
+}
+
 test('template catalog is read-only, sorted, and selection only returns sanitized draft text', async () => {
   const fixture = createFixtureTemplateGateway('ready');
   let reads = 0;
@@ -384,6 +397,213 @@ test('template sanitization distinguishes safe HTTP API routes from filesystem p
 
   const preserved =
     'Review the API key rotation checklist; call GET /api/v1/templates, visit https://example.com/projects/42, or load src/features/templates/templateValidation.ts.';
+  assert.equal(sanitizeTemplateText(preserved), preserved);
+});
+
+test('template sanitization decodes JSON escapes before credential and path redaction', () => {
+  const secret = 'plain-secret-42';
+  for (const [input, expected] of [
+    [
+      '{"\\u0070assword":"plain-secret-42"}',
+      '{"password":"[redacted-secret]"}',
+    ],
+    [
+      '{"pass\\u0077ord":"plain-secret-42"}',
+      '{"password":"[redacted-secret]"}',
+    ],
+    [
+      '{"tok\\u0065n":"plain-secret-42"}',
+      '{"token":"[redacted-secret]"}',
+    ],
+    [
+      '{"\\\\u0070assword":"plain-secret-42"}',
+      '{"password":"[redacted-secret]"}',
+    ],
+    [
+      '{\\"password\\":\\"plain-secret-42\\"}',
+      '{"password":"[redacted-secret]"}',
+    ],
+  ] as const) {
+    assertSanitizedText(input, expected, [secret]);
+  }
+
+  assertSanitizedText(
+    '{"path":"\\/workspace\\/secret.txt"}',
+    '{"path":"[redacted-path]"}',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    '{"path":"\\u002fworkspace\\u002fsecret.txt"}',
+    '{"path":"[redacted-path]"}',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    '{"path":"/workspace/John\\u0027s Project/secret.txt"}',
+    '{"path":"[redacted-path]"}',
+    ['/workspace', "'s Project", 'secret.txt'],
+  );
+});
+
+test('template sanitization parses YAML tags and anchors for sensitive block scalars', () => {
+  const tagged = [
+    'password: !!str |',
+    '  plain-secret-42',
+    '  second-secret-43',
+    'next: safe',
+  ].join('\n');
+  assertSanitizedText(
+    tagged,
+    ['password: !!str |', '  [redacted-secret]', 'next: safe'].join('\n'),
+    ['plain-secret-42', 'second-secret-43'],
+  );
+
+  const anchored = [
+    'password: &secret |',
+    '  plain-secret-42',
+    'next: safe',
+  ].join('\n');
+  assertSanitizedText(
+    anchored,
+    ['password: &secret |', '  [redacted-secret]', 'next: safe'].join('\n'),
+    ['plain-secret-42'],
+  );
+
+  const combined = [
+    'password: !!str &secret >-',
+    '  plain-secret-42',
+    'next: safe',
+  ].join('\n');
+  assertSanitizedText(
+    combined,
+    ['password: !!str &secret >-', '  [redacted-secret]', 'next: safe'].join(
+      '\n',
+    ),
+    ['plain-secret-42'],
+  );
+
+  const proxy = [
+    'Proxy-Authorization: !!str >',
+    '  proxy-secret-42',
+    'next: safe',
+  ].join('\n');
+  assertSanitizedText(
+    proxy,
+    ['Proxy-Authorization: !!str >', '  [redacted-secret]', 'next: safe'].join(
+      '\n',
+    ),
+    ['proxy-secret-42'],
+  );
+
+  const privateKey = [
+    'PRIVATE_KEY: !<tag:yaml.org,2002:str> |',
+    '  plain-secret-42',
+  ].join('\n');
+  assertSanitizedText(
+    privateKey,
+    ['PRIVATE_KEY: !<tag:yaml.org,2002:str> |', '  [redacted-secret]'].join(
+      '\n',
+    ),
+    ['plain-secret-42'],
+  );
+});
+
+test('template sanitization protects explicit HTTP routes before path redaction', () => {
+  for (const route of [
+    'Call GET "/app/health" now.',
+    'Call GET `/app/health` now.',
+    'Call GET “/app/health” now.',
+    'GET /users/me?expand=roles',
+    'GET /projects/{projectId}',
+    'GET "/app/health?expand=roles" now.',
+    'GET `/app/health?expand=roles` now.',
+    'GET /projects/{projectId}/items/{itemId}?expand=roles',
+    '[GET /app/health]',
+  ]) {
+    assertSanitizedText(route, route, []);
+  }
+
+  assertSanitizedText(
+    'GET "/app/config"',
+    'GET "[redacted-path]"',
+    ['/app/config'],
+  );
+  assertSanitizedText(
+    'GET `/workspace/secret.txt`',
+    'GET `[redacted-path]`',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'GET /users/me?token=plain-secret-42',
+    'GET /users/me?token=[redacted-secret]',
+    ['plain-secret-42'],
+  );
+  assertSanitizedText(
+    'GET /app/secret/health',
+    'GET [redacted-path]',
+    ['/app/secret'],
+  );
+});
+
+test('template sanitization handles Unicode path delimiters and prose punctuation', () => {
+  assertSanitizedText(
+    'Inspect “/workspace/secret.txt” now.',
+    'Inspect “[redacted-path]” now.',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'Inspect “/workspace/My Project/secret.txt” now.',
+    'Inspect “[redacted-path]” now.',
+    ['/workspace', 'My Project', 'secret.txt'],
+  );
+  assertSanitizedText(
+    '路径：/workspace/secret.txt',
+    '路径：[redacted-path]',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    '检查（/workspace/secret.txt）',
+    '检查（[redacted-path]）',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'See /workspace/secret.txt: details.',
+    'See [redacted-path]: details.',
+    ['/workspace', 'secret.txt'],
+  );
+  assertSanitizedText(
+    'See /workspace/secret.txt; details.',
+    'See [redacted-path]; details.',
+    ['/workspace', 'secret.txt'],
+  );
+});
+
+test('template sanitization expands sensitive key suffixes without flagging ordinary configuration', () => {
+  const secret = 'plain-secret-42';
+  assertSanitizedText(
+    `SECRET_KEY=${secret}`,
+    'SECRET_KEY=[redacted-secret]',
+    [secret],
+  );
+  assertSanitizedText(
+    `AWS_SECRET_ACCESS_KEY=${secret}`,
+    'AWS_SECRET_ACCESS_KEY=[redacted-secret]',
+    [secret],
+  );
+  assertSanitizedText(
+    `PRIVATE_KEY=${secret}`,
+    'PRIVATE_KEY=[redacted-secret]',
+    [secret],
+  );
+  assertSanitizedText(
+    `{"AWS_SECRET_ACCESS_KEY":"${secret}"}`,
+    '{"AWS_SECRET_ACCESS_KEY":"[redacted-secret]"}',
+    [secret],
+  );
+
+  const preserved = [
+    'Use max_tokens=4096, token_count=5, public_key=abc, primary_key=id, and password_hint=pet.',
+    'Use the secret key from the vault and rotate the private key regularly.',
+  ].join('\n');
   assert.equal(sanitizeTemplateText(preserved), preserved);
 });
 
