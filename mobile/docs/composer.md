@@ -28,8 +28,9 @@ without rejecting ordinary labels such as model names or permission names.
 
 Rules enforced by the controller:
 
-1. A send uses a new opaque `operationId` per user intent. The draft text is
-   sent verbatim; no `/` or `@` rewriting is performed.
+1. A send uses a new UUID `operationId` per user intent, as required by
+   `mobile-protocol-v1`. The draft text is sent verbatim; no `/` or `@`
+   rewriting is performed.
 2. The draft and attachments clear only after an `accepted` or `completed`
    send receipt. Rejections and failures never clear input.
 3. `cancelPendingOperation()` calls `cancelPending` for the current operation
@@ -48,9 +49,11 @@ Rules enforced by the controller:
    for send/attachment/voice transport until the connection is ready; reconnect
    never auto-sends.
 7. Operation IDs are allocated once and never reused, including after
-   rejection, cancellation, or an unknown outcome. Injected generators are
-   validated and capped with a collision-safe fallback; the default generator
-   uses the same guard.
+   rejection, cancellation, or an unknown outcome. The shared generator uses
+   platform cryptographic randomness (never `Math.random`) and validates the
+   complete request shape against the mobile contract. Injected generators are
+   accepted only when they return an unused UUID; invalid or colliding values
+   fall back to the secure generator.
 8. Snapshot loads carry monotonic generations and a mutation fence. A stale
    response cannot overwrite a newer refresh or an accepted send/interrupt
    receipt. A failed refresh while a write is pending preserves the last valid

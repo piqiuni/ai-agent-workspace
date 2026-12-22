@@ -12,6 +12,7 @@ import {
   deferred,
   FakeComposerClient,
   FakeComposerPlatform,
+  makeOperationId,
   makeSnapshot,
   pickedFile,
   pickedImage,
@@ -34,7 +35,7 @@ function setup(
   let localCounter = 0;
   const controller = new ComposerController(client, platform, snapshot.sessionId, {
     connection,
-    createOperationId: () => `op-${++operationCounter}`,
+    createOperationId: () => makeOperationId(++operationCounter),
     createLocalId: () => `local-${++localCounter}`,
   });
   return { client, platform, controller };
@@ -281,7 +282,7 @@ test('voice capture can be canceled during recording or transcription without la
   assert.equal(transcribing.controller.cancelVoice(), true);
   assert.equal(transcribing.controller.getState().voice.status, 'canceled');
   transcription.resolve({
-    operationId: 'op-1',
+    operationId: makeOperationId(1),
     state: 'completed',
     text: 'late words',
     errorCode: null,

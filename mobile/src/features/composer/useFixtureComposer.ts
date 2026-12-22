@@ -3,6 +3,7 @@ import type { ScenarioId, SessionSummary } from '../../domain/types';
 import { ComposerController } from './composerController';
 import { createFixtureComposerGateway } from './fixtureGateway';
 import { createFixtureComposerPlatform } from './fixturePlatform';
+import { createMobileOperationId } from '../../shared/mobileOperationIds';
 import {
   INITIAL_COMPOSER_STATE,
   type ComposerConnectionState,
@@ -27,7 +28,6 @@ export function useFixtureComposer(
   const controllerRef = useRef<ComposerController | null>(null);
   const connectionRef = useRef<ComposerConnectionState>(connectionForScenario(scenarioId));
   connectionRef.current = connectionForScenario(scenarioId);
-  const operationCounter = useRef(0);
   const localCounter = useRef(0);
 
   const sessionId = session?.id ?? null;
@@ -48,8 +48,7 @@ export function useFixtureComposer(
       session.id,
       {
         connection: connectionRef.current,
-        createOperationId: () =>
-          `mobile-op-${Date.now().toString(36)}-${++operationCounter.current}`,
+        createOperationId: createMobileOperationId,
         createLocalId: () =>
           `local-${Date.now().toString(36)}-${++localCounter.current}`,
       },

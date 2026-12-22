@@ -480,7 +480,7 @@ export class ComposerVoiceRuntime {
     }
     const operationId = this.host.nextOperationId();
     if (!operationId) {
-      this.setFailure('rejected', 'operation_receipt_invalid');
+      this.setFailure('rejected', 'operation_id_unavailable');
       return false;
     }
     let rawResult: unknown;

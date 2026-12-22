@@ -10,10 +10,15 @@ import { createFixtureComposerGateway } from '../src/features/composer/fixtureGa
 import { createFixtureComposerPlatform } from '../src/features/composer/fixturePlatform';
 import { demoData } from '../src/fixtures/demoData';
 import {
+  isMobileOperationId,
+  setMobileOperationUuidSource,
+} from '../src/shared/mobileOperationIds';
+import {
   acceptedReceipt,
   deferred,
   FakeComposerClient,
   FakeComposerPlatform,
+  makeOperationId,
   makeSnapshot,
   pickedImage,
 } from './composer-test-helpers';
@@ -35,7 +40,7 @@ function setup(
   let localCounter = 0;
   const controller = new ComposerController(client, platform, snapshot.sessionId, {
     connection,
-    createOperationId: () => `op-${++operationCounter}`,
+    createOperationId: () => makeOperationId(++operationCounter),
     createLocalId: () => `local-${++localCounter}`,
   });
   return { client, platform, controller };
@@ -98,16 +103,17 @@ test('composer rejects snapshots and receipts with secrets, paths, or unsafe ret
     }),
     null,
   );
-  const receipt = acceptedReceipt('op-safe');
-  assert.notEqual(validateOperationReceipt(receipt, { operationId: 'op-safe' }), null);
+  const safeOperationId = makeOperationId(10);
+  const receipt = acceptedReceipt(safeOperationId);
+  assert.notEqual(validateOperationReceipt(receipt, { operationId: safeOperationId }), null);
   assert.equal(
     validateOperationReceipt(
       { ...receipt, safeToResendSameOperationId: true },
-      { operationId: 'op-safe' },
+      { operationId: safeOperationId },
     ),
     null,
   );
-  assert.equal(validateOperationReceipt(receipt, { operationId: 'other-op' }), null);
+  assert.equal(validateOperationReceipt(receipt, { operationId: makeOperationId(11) }), null);
 });
 
 test('unknown capabilities fail closed for send, interrupt, attachments, and voice', async () => {
@@ -163,7 +169,7 @@ test('composer sends exact text with opaque attachment ids and clears input on a
     'sessionId',
     'text',
   ]);
-  assert.equal(sent.operationId, 'op-1');
+  assert.equal(sent.operationId, makeOperationId(1));
   assert.equal(sent.sessionId, 'session-test');
   assert.equal(sent.text, '  / @file exact input\nwith indentation  ');
   assert.deepEqual(sent.attachmentIds, ['local-1']);
@@ -208,8 +214,8 @@ test('rejected send keeps draft and attachments and allows only an explicit new 
   client.sendHandler = async (input) => acceptedReceipt(input.operationId);
   assert.equal(await controller.send(), true);
   assert.equal(client.sendCalls.length, 2);
-  assert.equal(client.sendCalls[0]?.operationId, 'op-1');
-  assert.equal(client.sendCalls[1]?.operationId, 'op-2');
+  assert.equal(client.sendCalls[0]?.operationId, makeOperationId(1));
+  assert.equal(client.sendCalls[1]?.operationId, makeOperationId(2));
   assert.equal(controller.getState().draft, '');
   await controller.dispose();
 });
@@ -227,7 +233,7 @@ test('ambiguous send and malformed receipts become outcome unknown and never aut
   assert.equal(controller.getState().operation.state, 'outcome_unknown');
   assert.equal(controller.getState().errorCode, 'operation_outcome_unknown');
   assert.equal(controller.getState().draft, 'important draft');
-  assert.deepEqual(controller.getState().unknownOperationIds, ['op-1']);
+  assert.deepEqual(controller.getState().unknownOperationIds, [makeOperationId(1)]);
 
   assert.equal(await controller.send(), false);
   assert.equal(await controller.interrupt(), false);
@@ -295,12 +301,12 @@ test('canceling a pending send before dispatch preserves draft and ignores the l
   assert.equal(controller.getState().operation.state, 'awaiting_receipt');
   assert.equal(await controller.cancelPendingOperation(), true);
   assert.equal(client.cancelCalls.length, 1);
-  assert.equal(client.cancelCalls[0]?.operationId, 'op-1');
+  assert.equal(client.cancelCalls[0]?.operationId, makeOperationId(1));
   assert.equal(controller.getState().operation.state, 'canceled');
   assert.equal(controller.getState().draft, 'cancel this dispatch');
   assert.equal(controller.getState().attachments[0]?.uploadState, 'ready');
 
-  pending.resolve(acceptedReceipt('op-1'));
+  pending.resolve(acceptedReceipt(makeOperationId(1)));
   assert.equal(await sending, false);
   assert.equal(controller.getState().operation.state, 'canceled');
   assert.equal(controller.getState().draft, 'cancel this dispatch');
@@ -309,7 +315,7 @@ test('canceling a pending send before dispatch preserves draft and ignores the l
   client.sendHandler = async (input) => acceptedReceipt(input.operationId);
   assert.equal(await controller.send(), true);
   assert.equal(client.sendCalls.length, 2);
-  assert.equal(client.sendCalls[1]?.operationId, 'op-2');
+  assert.equal(client.sendCalls[1]?.operationId, makeOperationId(2));
   await controller.dispose();
 });
 
@@ -332,7 +338,7 @@ test('not-cancelable sends stay pending until the authoritative receipt settles'
   assert.equal(controller.getState().errorCode, 'cancel_not_allowed');
   assert.equal(controller.getState().draft, 'still in flight');
 
-  pending.resolve(acceptedReceipt('op-1'));
+  pending.resolve(acceptedReceipt(makeOperationId(1)));
   assert.equal(await sending, true);
   assert.equal(controller.getState().operation.state, 'accepted');
   assert.equal(controller.getState().draft, '');
@@ -356,7 +362,7 @@ test('cancel transport failure becomes unknown and pending interrupts can be can
   assert.equal(sendCase.controller.getState().draft, 'cancel failure');
   assert.equal(sendCase.client.sendCalls.length, 1);
   assert.equal(sendCase.client.cancelCalls.length, 1);
-  sendPending.resolve(acceptedReceipt('op-1'));
+  sendPending.resolve(acceptedReceipt(makeOperationId(1)));
   assert.equal(await sending, false);
   assert.equal(sendCase.client.sendCalls.length, 1);
   await sendCase.controller.dispose();
@@ -370,7 +376,7 @@ test('cancel transport failure becomes unknown and pending interrupts can be can
   assert.equal(await interruptCase.controller.cancelPendingOperation(), true);
   assert.equal(interruptCase.client.cancelCalls[0]?.kind, 'interrupt');
   assert.equal(interruptCase.controller.getState().operation.state, 'canceled');
-  interruptPending.resolve(acceptedReceipt('op-1'));
+  interruptPending.resolve(acceptedReceipt(makeOperationId(1)));
   assert.equal(await interrupting, false);
   assert.equal(interruptCase.controller.getState().operation.state, 'canceled');
   assert.equal(interruptCase.client.interruptCalls.length, 1);
@@ -390,9 +396,9 @@ test('connection loss converts an in-flight write to unknown and reconnect never
   assert.equal(controller.getState().phase, 'offline');
   assert.equal(controller.getState().operation.state, 'outcome_unknown');
   assert.equal(controller.getState().draft, 'do not replay');
-  assert.deepEqual(controller.getState().unknownOperationIds, ['op-1']);
+  assert.deepEqual(controller.getState().unknownOperationIds, [makeOperationId(1)]);
 
-  pending.resolve(acceptedReceipt('op-1'));
+  pending.resolve(acceptedReceipt(makeOperationId(1)));
   assert.equal(await sending, false);
   controller.setConnectionState('ready');
   await settle();
@@ -431,7 +437,7 @@ test('interrupt is an explicit operation with rejected and unknown states and no
   assert.equal(controller.setDraft('draft survives interrupt'), true);
   assert.equal(await controller.interrupt(), true);
   assert.equal(client.interruptCalls.length, 1);
-  assert.equal(client.interruptCalls[0]?.operationId, 'op-1');
+  assert.equal(client.interruptCalls[0]?.operationId, makeOperationId(1));
   assert.equal(controller.getState().operation.kind, 'interrupt');
   assert.equal(controller.getState().operation.state, 'accepted');
   assert.equal(controller.getState().draft, 'draft survives interrupt');
@@ -486,7 +492,7 @@ test('fixture composer adapter completes snapshot, attachment, voice, send, inte
     createFixtureComposerPlatform(),
     session.id,
     {
-      createOperationId: () => `fixture-op-${++operationCounter}`,
+      createOperationId: () => makeOperationId(++operationCounter),
       createLocalId: () => `fixture-local-${++localCounter}`,
     },
   );
@@ -549,7 +555,7 @@ test('refresh generations fence stale idle loads and preserve a pending send acc
   assert.equal(pending.controller.getState().phase, 'ready');
   assert.equal(pending.controller.getState().errorCode, 'snapshot_invalid');
   assert.equal(pending.controller.getState().operation.state, 'awaiting_receipt');
-  send.resolve(acceptedReceipt('op-1'));
+  send.resolve(acceptedReceipt(makeOperationId(1)));
   assert.equal(await sending, true);
   assert.equal(pending.controller.getState().operation.state, 'accepted');
   assert.equal(pending.controller.getState().draft, '');
@@ -641,10 +647,10 @@ test('non-ready transport states isolate in-flight sends and reject late accepte
     controller.setConnectionState(transport);
     assert.equal(controller.getState().phase, transport);
     assert.equal(controller.getState().operation.state, 'outcome_unknown');
-    assert.deepEqual(controller.getState().unknownOperationIds, ['op-1']);
+    assert.deepEqual(controller.getState().unknownOperationIds, [makeOperationId(1)]);
     assert.equal(controller.getState().draft, `isolate ${transport}`);
     if (transport === 'offline') controller.setConnectionState('ready');
-    pending.resolve(acceptedReceipt('op-1'));
+    pending.resolve(acceptedReceipt(makeOperationId(1)));
     assert.equal(await sending, false);
     assert.equal(controller.getState().operation.state, 'outcome_unknown');
     assert.equal(controller.getState().draft, `isolate ${transport}`);
@@ -653,15 +659,16 @@ test('non-ready transport states isolate in-flight sends and reject late accepte
   }
 });
 
-test('operation IDs never reuse issued values and injected or default generators fall back safely', async () => {
+test('operation IDs reject invalid or duplicate injected values and default to validated UUIDs', async () => {
   const snapshot = makeSnapshot();
   const duplicateClient = new FakeComposerClient();
   duplicateClient.snapshot = snapshot;
+  const injectedOperationId = makeOperationId(20);
   const duplicateController = new ComposerController(
     duplicateClient,
     new FakeComposerPlatform(),
     snapshot.sessionId,
-    { createOperationId: () => 'op-reused' },
+    { createOperationId: () => injectedOperationId },
   );
   await duplicateController.start();
   duplicateController.setDraft('first');
@@ -672,11 +679,11 @@ test('operation IDs never reuse issued values and injected or default generators
     safeToResendSameOperationId: false,
   });
   assert.equal(await duplicateController.send(), false);
-  assert.equal(duplicateClient.sendCalls[0]?.operationId, 'op-reused');
+  assert.equal(duplicateClient.sendCalls[0]?.operationId, injectedOperationId);
   assert.equal(await duplicateController.send(), false);
   const fallbackId = duplicateClient.sendCalls[1]!.operationId;
-  assert.notEqual(fallbackId, 'op-reused');
-  assert.match(fallbackId, /^mobile-op-[a-z0-9]+-\d+$/);
+  assert.notEqual(fallbackId, injectedOperationId);
+  assert.equal(isMobileOperationId(fallbackId), true);
   assert.deepEqual(duplicateController.getState().unknownOperationIds, []);
   await duplicateController.dispose();
 
@@ -696,7 +703,7 @@ test('operation IDs never reuse issued values and injected or default generators
   throwingController.setDraft('after generator errors');
   throwingClient.sendHandler = async (input) => acceptedReceipt(input.operationId);
   assert.equal(await throwingController.send(), true);
-  assert.match(throwingClient.sendCalls[0]!.operationId, /^mobile-op-[a-z0-9]+-\d+$/);
+  assert.equal(isMobileOperationId(throwingClient.sendCalls[0]!.operationId), true);
   await throwingController.dispose();
 
   const defaultClient = new FakeComposerClient();
@@ -720,11 +727,46 @@ test('operation IDs never reuse issued values and injected or default generators
     defaultClient.sendCalls[0]?.operationId,
     defaultClient.sendCalls[1]?.operationId,
   );
+  assert.equal(isMobileOperationId(defaultClient.sendCalls[0]?.operationId), true);
+  assert.equal(isMobileOperationId(defaultClient.sendCalls[1]?.operationId), true);
   await defaultController.dispose();
 
   const allocator = new ComposerOperationIdAllocator(() => 'op-unknown');
-  assert.equal(allocator.next(), 'op-unknown');
-  assert.notEqual(allocator.next(), 'op-unknown');
+  const generated = allocator.next();
+  assert.notEqual(generated, 'op-unknown');
+  assert.equal(isMobileOperationId(generated), true);
+});
+
+test('missing secure randomness fails closed before dispatch with a visible error', async () => {
+  setMobileOperationUuidSource(null);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+    const snapshot = makeSnapshot();
+    const client = new FakeComposerClient();
+    client.snapshot = snapshot;
+    const controller = new ComposerController(
+      client,
+      new FakeComposerPlatform(),
+      snapshot.sessionId,
+      {
+        createOperationId: () => {
+          throw new Error('injected generator unavailable');
+        },
+      },
+    );
+    await controller.start();
+    assert.equal(controller.setDraft('do not dispatch without secure ID'), true);
+    assert.equal(await controller.send(), false);
+    assert.equal(client.sendCalls.length, 0);
+    assert.equal(controller.getState().errorCode, 'operation_id_unavailable');
+    assert.equal(controller.getState().draft, 'do not dispatch without secure ID');
+    await controller.dispose();
+  } finally {
+    setMobileOperationUuidSource(null);
+    if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor);
+    else Reflect.deleteProperty(globalThis, 'crypto');
+  }
 });
 
 test('labels reject expanded path and URL forms while normal labels and URL/path drafts remain valid', async () => {

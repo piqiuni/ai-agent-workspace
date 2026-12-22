@@ -1,7 +1,10 @@
-import { isSafeOpaqueId } from './composerValidation';
+import {
+  createMobileOperationId,
+  isMobileOperationId,
+} from '../../shared/mobileOperationIds';
 
 const INJECTED_ATTEMPTS = 3;
-let fallbackSequence = 0;
+const GENERATED_ATTEMPTS = 8;
 
 export class ComposerOperationIdAllocator {
   private readonly used = new Set<string>();
@@ -15,10 +18,11 @@ export class ComposerOperationIdAllocator {
         if (this.isAvailable(candidate)) return this.record(candidate);
       }
     }
-    for (;;) {
-      const fallback = `mobile-op-${Date.now().toString(36)}-${++fallbackSequence}`;
-      if (this.isAvailable(fallback)) return this.record(fallback);
+    for (let attempt = 0; attempt < GENERATED_ATTEMPTS; attempt += 1) {
+      const candidate = createMobileOperationId();
+      if (this.isAvailable(candidate)) return this.record(candidate);
     }
+    throw new Error('mobile_operation_id_exhausted');
   }
 
   private callInjectedFactory(): unknown {
@@ -31,7 +35,7 @@ export class ComposerOperationIdAllocator {
   }
 
   private isAvailable(value: unknown): value is string {
-    return isSafeOpaqueId(value) && !this.used.has(value);
+    return isMobileOperationId(value) && !this.used.has(value);
   }
 
   private record(operationId: string): string {

@@ -71,8 +71,15 @@ export default function InboxScreen() {
   const submit = async (item: MobileInboxItem, action: InboxAction) => {
     if (!controller) return;
     setMessage(null);
+    let operationId: string;
+    try {
+      operationId = createInboxOperationId();
+    } catch {
+      setMessage({ text: copy.inbox.operationUnavailable, tone: 'danger' });
+      return;
+    }
     const result = await controller.submit({
-      operationId: createInboxOperationId(),
+      operationId,
       itemId: item.id,
       expectedRevision: item.revision,
       action,
