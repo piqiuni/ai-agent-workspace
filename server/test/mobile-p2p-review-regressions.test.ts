@@ -968,8 +968,10 @@ test("compliance evidence records embedded OpenSSL and native addon dependencies
     readonly version: string;
     readonly licenses?: readonly { readonly license?: { readonly id?: string } }[];
     readonly properties?: readonly { readonly name: string; readonly value: string }[];
+    readonly hashes?: readonly { readonly alg: string; readonly content: string }[];
   }
   interface Sbom {
+    readonly version: number;
     readonly components: readonly SbomComponent[];
     readonly dependencies: readonly {
       readonly ref: string;
@@ -980,6 +982,9 @@ test("compliance evidence records embedded OpenSSL and native addon dependencies
   const sbom = JSON.parse(
     readFileSync(new URL("node-datachannel.sbom.cdx.json", base), "utf8"),
   ) as Sbom;
+  assert.equal(sbom.version, 4);
+  assert.equal(sbom.components.length, 10);
+  const componentRefs = new Set(sbom.components.map((component) => component["bom-ref"]));
   const openssl = sbom.components.find((component) => component.name === "OpenSSL");
   assert.ok(openssl);
   assert.equal(openssl.version, "3.6.5");
@@ -991,6 +996,14 @@ test("compliance evidence records embedded OpenSSL and native addon dependencies
   const dependencies = new Map(
     sbom.dependencies.map((entry) => [entry.ref, entry.dependsOn]),
   );
+  for (const component of sbom.components) {
+    assert.equal(dependencies.has(component["bom-ref"]), true, component.name);
+  }
+  for (const entry of sbom.dependencies) {
+    for (const ref of entry.dependsOn) {
+      assert.equal(componentRefs.has(ref), true, `${entry.ref} -> ${ref}`);
+    }
+  }
   assert.deepEqual(
     dependencies.get("libdatachannel@0.24.6")?.includes("openssl@3.6.5"),
     true,
@@ -998,18 +1011,53 @@ test("compliance evidence records embedded OpenSSL and native addon dependencies
   const nativeAddons = sbom.components.filter((component) =>
     component.name.startsWith("@node-datachannel/"),
   );
-  assert.equal(nativeAddons.length, 9);
-  for (const addon of nativeAddons) {
-    const refs = dependencies.get(addon["bom-ref"]) ?? [];
-    assert.equal(refs.includes("libdatachannel@0.24.6"), true, addon.name);
-    assert.equal(refs.includes("openssl@3.6.5"), true, addon.name);
-  }
+  assert.deepEqual(
+    nativeAddons.map((addon) => addon["bom-ref"]),
+    ["@node-datachannel/win32-x64-msvc@0.33.7"],
+  );
+  const windowsAddonDependencies =
+    dependencies.get("@node-datachannel/win32-x64-msvc@0.33.7") ?? [];
+  assert.equal(windowsAddonDependencies.includes("libdatachannel@0.24.6"), true);
+  assert.equal(windowsAddonDependencies.includes("openssl@3.6.5"), true);
+  const lock = JSON.parse(
+    readFileSync(new URL("../../../../../package-lock.json", base), "utf8"),
+  ) as {
+    readonly packages?: Record<
+      string,
+      { readonly version?: string; readonly integrity?: string }
+    >;
+  };
+  const lockedAddon = lock.packages?.["node_modules/@node-datachannel/win32-x64-msvc"];
+  assert.equal(lockedAddon?.version, "0.33.7");
+  assert.ok(lockedAddon?.integrity);
+  const sbomAddonHash = nativeAddons[0]?.hashes?.[0];
+  assert.equal(sbomAddonHash?.alg, "SHA-512");
+  assert.equal(
+    `sha512-${Buffer.from(sbomAddonHash?.content ?? "", "hex").toString("base64")}`,
+    lockedAddon.integrity,
+  );
+  assert.equal(
+    sbom.components.some((component) =>
+      /(?:android|darwin|linux|win32-arm64)/u.test(component.name),
+    ),
+    false,
+  );
   const notices = readFileSync(new URL("THIRD_PARTY_NOTICES.md", base), "utf8");
   assert.match(notices, /OpenSSL 3\.6\.5/);
   assert.match(notices, /c8bd5a57108599ac650bbae77fcabe3109dab2e8/);
+  assert.match(notices, /cover only the shipped Windows x64/u);
+  assert.match(notices, /outside the scope of this notice and SBOM/u);
+  assert.equal(notices.includes(lockedAddon.integrity), true);
+  assert.doesNotMatch(notices, /every prebuilt native addon/iu);
   const disclosure = readFileSync(new URL("SOURCE-DISCLOSURE.md", base), "utf8");
   assert.match(disclosure, /OpenSSL 3\.6\.5/);
   assert.match(disclosure, /c8bd5a57108599ac650bbae77fcabe3109dab2e8/);
+  assert.match(disclosure, /win32-x64-msvc@0\.33\.7/u);
+  assert.match(
+    disclosure,
+    /@node-datachannel\/win32-x64-msvc\/-\/win32-x64-msvc-0\.33\.7\.tgz/u,
+  );
+  assert.match(disclosure, /intentionally outside this disclosure/u);
 });
 
 function harnessDeviceId(): string {

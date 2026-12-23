@@ -2,6 +2,8 @@
 
 This notice applies to the Windows Gateway P2P runtime introduced by issue
 `#467`. The runtime is pinned in the root `package.json` and `package-lock.json`.
+This notice and the accompanying SBOM cover only the shipped Windows x64
+distribution and its `@node-datachannel/win32-x64-msvc` native addon.
 
 ## node-datachannel 0.33.7
 
@@ -58,24 +60,23 @@ provide the full texts for the other licenses referenced by the native graph.
 The Windows x64 `node-datachannel` addon statically includes OpenSSL 3.6.5.
 The full Apache License 2.0 text is included in `Apache-2.0.txt`.
 
-## Optional Prebuilt Platform Packages
+## Windows x64 Prebuilt Addon
 
-`node-datachannel@0.33.7` declares exact optional packages at version `0.33.7`
-for Android, Darwin, Linux, and Windows architectures. Each package declares
-`MPL-2.0`, has the same npm `gitHead` as the wrapper, and records its registry
-integrity in `package-lock.json` and the CycloneDX SBOM. The SBOM connects
-every prebuilt native addon package to the statically embedded
-`libdatachannel` and `OpenSSL` components:
+The Gateway ships `@node-datachannel/win32-x64-msvc@0.33.7`, which declares
+`MPL-2.0` and has the same npm `gitHead` as the wrapper. Its registry integrity
+is recorded in `package-lock.json` and the CycloneDX SBOM:
 
-- `@node-datachannel/android-arm64`
-- `@node-datachannel/darwin-arm64`
-- `@node-datachannel/darwin-x64`
-- `@node-datachannel/linux-arm64-gnu`
-- `@node-datachannel/linux-arm64-musl`
-- `@node-datachannel/linux-x64-gnu`
-- `@node-datachannel/linux-x64-musl`
-- `@node-datachannel/win32-arm64-msvc`
-- `@node-datachannel/win32-x64-msvc`
+- `@node-datachannel/win32-x64-msvc@0.33.7`
+- Integrity: `sha512-aGWqdG7tquq5ys+v3Spy8ZVU7YiQlb/dWJu1bfsNUQR7zzt9ApCdCp5DPebbKfNFHFB7c8kHxCApQJ6coqIBoA==`
+
+The SBOM connects this Windows x64 addon to the statically embedded
+`libdatachannel`, native submodules, and OpenSSL 3.6.5 components.
+
+Upstream `node-datachannel@0.33.7` also declares optional packages for Android,
+Darwin, Linux, and Windows ARM64. Those non-Windows-x64 packages are not
+shipped by this Gateway and are outside the scope of this notice and SBOM; they
+must not inherit this OpenSSL 3.6.5 attribution and require separate
+native-dependency review if distributed.
 
 ## detect-libc 2.1.2
 

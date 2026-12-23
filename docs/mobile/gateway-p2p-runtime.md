@@ -19,7 +19,7 @@ production policy, DNS, deployment, or release publishing.
 | --- | --- | --- | --- |
 | `node-datachannel` | `0.33.7` | MPL-2.0 | Root `package.json`/`package-lock.json`, CycloneDX SBOM, third-party notice |
 | Native `libdatachannel` | `0.24.6` | MPL-2.0 | Checked at runtime by `getLibraryVersion()`; pinned by `node-datachannel@0.33.7` |
-| Embedded OpenSSL | `3.6.5` | Apache-2.0 | Native addon version string, source disclosure, notices, and SBOM |
+| Embedded OpenSSL (Windows x64) | `3.6.5` | Apache-2.0 | Windows addon version string, source disclosure, notices, and SBOM |
 | Windows x64 addon | `@node-datachannel/win32-x64-msvc@0.33.7` | MPL-2.0 | Lockfile integrity and SBOM hash |
 | Transitive helper | `detect-libc@2.1.2` | Apache-2.0 | Lockfile integrity and SBOM hash |
 | Supported Node | `>=18.20.0` for the addon; repository root requires `>=22.2` | n/a | Package manifests |
@@ -34,7 +34,9 @@ commit `6b1e2e620f1e37f0eafeee702eaea0043cb305fd` (tag object
 `d9617a53201615ef729e99dc39ad6736982d0346`). The embedded Windows addon
 reports `OpenSSL 3.6.5 29 Sep 2026`; its source is tag `openssl-3.6.5`
 (tag object `f93be98fe7c796e92fc999dd1a21a5212d4e4f8e`, commit
-`c8bd5a57108599ac650bbae77fcabe3109dab2e8`).
+`c8bd5a57108599ac650bbae77fcabe3109dab2e8`). The SBOM and notices are scoped
+strictly to the shipped Windows x64 addon; other optional platform addons are
+outside this attestation and are not covered.
 
 Evidence files:
 

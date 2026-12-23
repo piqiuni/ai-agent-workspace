@@ -3,7 +3,7 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
   "serialNumber": "urn:uuid:46700000-0000-4000-8000-000000000467",
-  "version": 3,
+  "version": 4,
   "metadata": {
     "timestamp": "2026-12-23T00:00:00.000Z",
     "lifecycles": [{ "phase": "build" }],
@@ -14,6 +14,7 @@
       "name": "ai-agent-workspace-gateway-p2p",
       "version": "0.1.73",
       "scope": "required",
+      "description": "Windows x64 Gateway P2P runtime dependency graph",
       "purl": "pkg:npm/ai-agent-workspace-gateway-p2p@0.1.73"
     }
   },
@@ -44,100 +45,12 @@
       ]
     },
     {
-      "bom-ref": "@node-datachannel/android-arm64@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/android-arm64",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/android-arm64@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "4ecddc24c3482333e1e19de0a305accb43d44fe5dcfe4df713d56e0dc074d751b22e5f276e2fc8975e46ac0027fa4442e989a5bc5fd5bef58a4f05c9098572cb" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/darwin-arm64@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/darwin-arm64",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/darwin-arm64@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "c3959ea62d50e77d79fb611901a9227411780f504e51d02f38d53e4f4618f9ead363381fefe53b66b377c73af68024b9e4bf3bce5a529342867a031fdde6d6fb" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/darwin-x64@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/darwin-x64",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/darwin-x64@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "144687cf2a6ea63ae8eb90f868a5ccb1ed1d8ef4acfd247c350871402d2f08e47ff2d1bbc825275ab63f0ae3cec4908cdfcf50a4d78ef65cd7b5198c125cc7de" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/linux-arm64-gnu@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/linux-arm64-gnu",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/linux-arm64-gnu@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "c96011919f9a701f005dc2d55a11708f02c2477e2e93495b365fc04561265a2371c33f3f953a003ef0e90a3c900e787f6fd0c8d324f26eb6c44b2bec181c7ece" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/linux-arm64-musl@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/linux-arm64-musl",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/linux-arm64-musl@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "307c4ee65757d71fd4a19d0d28352da44c0046df715bbb65a3abf8c6bed278818f06e6f7a5df5688f1c1b5513b5b9b30aa1b3e0591036c4883e9cb0693d4f548" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/linux-x64-gnu@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/linux-x64-gnu",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/linux-x64-gnu@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "8556b7943eb00d4da74a1878f2dbbf46398e5652ca8e9723fafffb7cbf08f602a551b52e766efde8a349cccf7e001da070f51cc3ac898708121806b1fd078fde" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/linux-x64-musl@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/linux-x64-musl",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/linux-x64-musl@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "53129e21d13156c1f08b522772496cbedd0e7cff3e4808b23a0b6806e9f9c7a7ae6c00813e802e6d333e9aadef0d513475fc8f7f14ee21e4398f1191f5c70d3f" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
-      "bom-ref": "@node-datachannel/win32-arm64-msvc@0.33.7",
-      "type": "library",
-      "name": "@node-datachannel/win32-arm64-msvc",
-      "version": "0.33.7",
-      "scope": "optional",
-      "purl": "pkg:npm/%40node-datachannel/win32-arm64-msvc@0.33.7",
-      "licenses": [{ "license": { "id": "MPL-2.0" } }],
-      "hashes": [{ "alg": "SHA-512", "content": "9d1d3ebe4368b33e94c92b963db7e32ea31e4e5639684ed9b286bd808448553ccbcbd61435cb921f4c24aa8c546f8589690d45d8b37e26c4d041349ff3956e95" }],
-      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }]
-    },
-    {
       "bom-ref": "@node-datachannel/win32-x64-msvc@0.33.7",
       "type": "library",
       "name": "@node-datachannel/win32-x64-msvc",
       "version": "0.33.7",
       "scope": "optional",
-      "description": "Prebuilt Windows x64 addon for node-datachannel",
+      "description": "Prebuilt Windows x64 addon shipped by the Gateway P2P runtime",
       "purl": "pkg:npm/%40node-datachannel/win32-x64-msvc@0.33.7",
       "licenses": [{ "license": { "id": "MPL-2.0" } }],
       "hashes": [{ "alg": "SHA-512", "content": "6865aa746eedaaeab9cacfafdd2a72f19554ed889095bfdd589bb56dfb0d51047bcf3b7d02909d0a9e433de6db29f3451c507b73c907c42029409e9ca2a201a0" }],
@@ -183,7 +96,7 @@
       "name": "OpenSSL",
       "version": "3.6.5",
       "scope": "required",
-      "description": "Cryptography and TLS library statically embedded in the prebuilt native addon",
+      "description": "Cryptography and TLS library statically embedded in the Windows x64 native addon",
       "purl": "pkg:github/openssl/openssl@openssl-3.6.5",
       "licenses": [{ "license": { "id": "Apache-2.0" } }],
       "properties": [
@@ -267,16 +180,7 @@
       "ref": "node-datachannel@0.33.7",
       "dependsOn": [
         "detect-libc@2.1.2",
-        "@node-datachannel/android-arm64@0.33.7",
-        "@node-datachannel/darwin-arm64@0.33.7",
-        "@node-datachannel/darwin-x64@0.33.7",
-        "@node-datachannel/linux-arm64-gnu@0.33.7",
-        "@node-datachannel/linux-arm64-musl@0.33.7",
-        "@node-datachannel/linux-x64-gnu@0.33.7",
-        "@node-datachannel/linux-x64-musl@0.33.7",
-        "@node-datachannel/win32-arm64-msvc@0.33.7",
-        "@node-datachannel/win32-x64-msvc@0.33.7",
-        "libdatachannel@0.24.6"
+        "@node-datachannel/win32-x64-msvc@0.33.7"
       ]
     },
     {
@@ -292,38 +196,6 @@
     },
     { "ref": "detect-libc@2.1.2", "dependsOn": [] },
     { "ref": "openssl@3.6.5", "dependsOn": [] },
-    {
-      "ref": "@node-datachannel/android-arm64@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/darwin-arm64@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/darwin-x64@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/linux-arm64-gnu@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/linux-arm64-musl@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/linux-x64-gnu@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/linux-x64-musl@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
-    {
-      "ref": "@node-datachannel/win32-arm64-msvc@0.33.7",
-      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
-    },
     {
       "ref": "@node-datachannel/win32-x64-msvc@0.33.7",
       "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
