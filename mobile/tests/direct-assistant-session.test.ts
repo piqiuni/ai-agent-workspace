@@ -10,6 +10,8 @@ import {
   type DirectAssistantClientHandle,
 } from '../src/features/models/directAssistantSession';
 import { MobileModelController } from '../src/features/models/modelController';
+import { createOperationRecoveryJournal } from '../src/features/recovery';
+import type { SecureKeyValueStore } from '../src/security/secureKeyValueStore';
 import type {
   MobileModelGatewayClient,
   ModelOperationResolution,
@@ -21,9 +23,25 @@ import type {
 
 const GATEWAY_ID = 'gw:v1:real';
 const DEVICE_ID = 'dev:v1:real';
+const USER_SCOPE = `usr:v1:${'a'.repeat(64)}`;
 const CHAT_ID = 'chat:v1:22222222-2222-4222-8222-222222222222';
 const ATTEMPT_ID = 'ma:v1:33333333-3333-4333-8333-333333333333';
 const OP_SEND = '11111111-1111-4111-8111-111111111111';
+
+function memoryStorage(): SecureKeyValueStore {
+  const values = new Map<string, string>();
+  return {
+    async getItem(key) {
+      return values.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      values.set(key, value);
+    },
+    async deleteItem(key) {
+      values.delete(key);
+    },
+  };
+}
 
 const CATALOG: PublicModelCatalog = {
   models: [
@@ -57,13 +75,21 @@ function readySource(epoch: string, gatewayId = GATEWAY_ID, deviceId = DEVICE_ID
       connectionId: `conn-${epoch}`,
       connectionEpoch: epoch,
       capabilitySetDigest: 'b'.repeat(64),
+      userScope: USER_SCOPE,
       protocolVersion: 1,
       gatewayVersion: '0.1.73',
       routeKind: 'relay',
       authenticatedAt: 1,
     },
     capabilities: [],
-    cacheScope: { kind: 'do-not-persist', readOnly: true },
+    cacheScope: {
+      kind: 'trusted-read-only',
+      gatewayId,
+      deviceId,
+      connectionEpoch: epoch,
+      userScope: USER_SCOPE,
+      readOnly: true,
+    },
     instanceMarker: 'gw-real/dev-real',
     subscribeInvalidation: () => () => undefined,
     request: async () => {
@@ -91,7 +117,17 @@ function notReadySource(
     },
     deviceId,
     capabilities: [],
-    cacheScope: { kind: 'do-not-persist', readOnly: true },
+    cacheScope:
+      reason === 'offline'
+        ? {
+            kind: 'trusted-read-only',
+            gatewayId,
+            deviceId,
+            connectionEpoch: 'epoch-1',
+            userScope: USER_SCOPE,
+            readOnly: true,
+          }
+        : { kind: 'do-not-persist', readOnly: true },
     instanceMarker: 'gw-real/dev-real',
     subscribeInvalidation: () => () => undefined,
   };
@@ -208,8 +244,11 @@ async function waitForPhase(
 
 test('DirectAssistantSession keeps one controller and attempt journal across reconnect epochs', async () => {
   const handle = new FakeHandle();
+  const journalStorage = memoryStorage();
   let created = 0;
   const session = new DirectAssistantSession({
+    createJournal: (scope) =>
+      createOperationRecoveryJournal(scope, { storage: journalStorage }),
     createReal: (source) => {
       created += 1;
       handle.setSource(source);
@@ -255,8 +294,11 @@ test('DirectAssistantSession keeps one controller and attempt journal across rec
 
 test('route remount keeps the paid operation journal and forbids a second send', async () => {
   const handle = new FakeHandle();
+  const journalStorage = memoryStorage();
   handle.dispatchError = new Error('connection dropped after dispatch');
   const session = new DirectAssistantSession({
+    createJournal: (scope) =>
+      createOperationRecoveryJournal(scope, { storage: journalStorage }),
     createReal: (source) => {
       handle.setSource(source);
       return handle;
@@ -310,7 +352,10 @@ test('route remount keeps the paid operation journal and forbids a second send',
 
 test('terminal authorization reasons dispose the controller and stop recovery use', async () => {
   const handle = new FakeHandle();
+  const journalStorage = memoryStorage();
   const session = new DirectAssistantSession({
+    createJournal: (scope) =>
+      createOperationRecoveryJournal(scope, { storage: journalStorage }),
     createReal: (source) => {
       handle.setSource(source);
       return handle;
@@ -335,8 +380,11 @@ test('terminal authorization reasons dispose the controller and stop recovery us
 
 test('terminal authorization aborts an active in-progress status poll', async () => {
   const handle = new FakeHandle();
+  const journalStorage = memoryStorage();
   handle.dispatchError = new Error('connection dropped before dispatch receipt');
   const session = new DirectAssistantSession({
+    createJournal: (scope) =>
+      createOperationRecoveryJournal(scope, { storage: journalStorage }),
     createReal: (source) => {
       handle.setSource(source);
       return handle;
@@ -368,5 +416,24 @@ test('terminal authorization aborts an active in-progress status poll', async ()
   assert.equal(await polling, false);
   assert.equal(handle.resolveCalls.length, 1);
   assert.equal(handle.dispatchCalls.length, 1);
+  session.dispose();
+});
+
+test('missing server-derived userScope fails closed instead of creating an unscoped assistant journal', () => {
+  const valid = readySource('epoch-1');
+  const missingScope = {
+    ...valid,
+    connection: { ...valid.connection, userScope: undefined },
+    cacheScope: { kind: 'do-not-persist' as const, readOnly: true as const },
+  };
+  let created = 0;
+  const session = new DirectAssistantSession({
+    createReal: () => {
+      created += 1;
+      return new FakeHandle();
+    },
+  });
+  assert.equal(session.sync(missingScope), null);
+  assert.equal(created, 0);
   session.dispose();
 });

@@ -86,7 +86,9 @@ export class ComposerSnapshotRuntime {
           ? { kind: null, operationId: null, state: 'idle', errorCode: null }
           : state.operation,
         errorCode:
-          state.errorCode === 'offline_no_queue' || state.errorCode === 'snapshot_invalid'
+          state.errorCode === 'offline_no_queue' ||
+          state.errorCode === 'snapshot_invalid' ||
+          state.errorCode === 'session_unavailable'
             ? null
             : state.errorCode,
       });

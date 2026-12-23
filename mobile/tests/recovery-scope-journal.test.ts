@@ -278,6 +278,23 @@ test('operation journal fails closed on corrupt JSON, unknown fields, duplicate 
   );
 });
 
+test('exclusive model journal begin is atomic across journal instances and rejects a second operation', async () => {
+  const storage = memoryStorage();
+  const scope = { gatewayId: GATEWAY, deviceId: DEVICE, userScope: USER_A };
+  const first = createOperationRecoveryJournal(scope, { storage });
+  const second = createOperationRecoveryJournal(scope, { storage });
+  await first.begin(entry(OP), { exclusiveDomain: 'model' });
+  await assert.rejects(
+    second.begin(entry(OP_2), { exclusiveDomain: 'model' }),
+    /recovery_journal_conflict/,
+  );
+  await assert.rejects(
+    second.begin(entry(OP), { exclusiveDomain: 'model' }),
+    /recovery_journal_conflict/,
+  );
+  assert.equal((await first.load())[0]?.state, 'outcome_unknown');
+});
+
 test('operation status helpers keep lost receipts conservative and expose only a manual check action', async () => {
   assert.equal(dispositionForRecoveryStatus('accepted'), 'known_success');
   assert.equal(dispositionForRecoveryStatus('completed'), 'known_success');

@@ -60,12 +60,17 @@ export function createModelPendingRecoveryJournal(
       return toPendingOperation(entry);
     },
     async begin(operation) {
-      const current = await journal.load();
-      if (current.some((entry) => entry.domain === 'model')) {
-        throw new Error('recovery_journal_conflict');
-      }
       recordedAt = now();
-      await journal.begin(entryFor(operation, recordedAt));
+      const started = await journal.begin(entryFor(operation, recordedAt), {
+        exclusiveDomain: 'model',
+      });
+      if (
+        started.state !== 'pending' ||
+        started.operationId !== operation.operationId ||
+        started.phase !== operation.phase
+      ) {
+        throw new Error('recovery_journal_superseded');
+      }
     },
     async update(operation) {
       await journal.update(entryFor(operation, recordedAt));

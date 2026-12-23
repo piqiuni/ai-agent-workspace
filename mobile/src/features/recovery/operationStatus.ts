@@ -64,6 +64,7 @@ export async function queryRecoveryOperationStatus(
   client: RecoveryOperationStatusClient,
   operationId: string,
   timeoutMs = 5_000,
+  signal?: AbortSignal,
 ): Promise<RecoveryOperationResolution> {
   if (!client.resolveOperation) {
     return unavailable(operationId, 'operation_status_unavailable');
@@ -71,16 +72,41 @@ export async function queryRecoveryOperationStatus(
   if (!isMobileOperationId(operationId)) {
     return unavailable(operationId, 'operation_status_invalid');
   }
+  if (signal?.aborted) {
+    return unavailable(operationId, 'operation_status_aborted');
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  let aborted = false;
+  let stopAbort = (): void => {};
   try {
+    const abortPromise = new Promise<null>((resolve) => {
+      if (!signal) return;
+      const onAbort = (): void => {
+        aborted = true;
+        resolve(null);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      stopAbort = () => signal.removeEventListener('abort', onAbort);
+    });
     const response = await Promise.race([
       client.resolveOperation({ operationId }),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, timeoutMs);
       }),
+      abortPromise,
     ]);
+    if (aborted || signal?.aborted) {
+      return unavailable(operationId, 'operation_status_aborted');
+    }
     if (!response || response.operationId !== operationId) {
-      return unavailable(operationId, 'operation_status_invalid');
+      return unavailable(
+        operationId,
+        timedOut ? 'operation_status_timeout' : 'operation_status_invalid',
+      );
     }
     if (response.state === 'unavailable') {
       return unavailable(
@@ -105,9 +131,17 @@ export async function queryRecoveryOperationStatus(
       ...(response.resultRef ? { resultRef: Object.freeze({ ...response.resultRef }) } : {}),
     });
   } catch {
-    return unavailable(operationId, 'operation_status_unavailable');
+    return unavailable(
+      operationId,
+      aborted || signal?.aborted
+        ? 'operation_status_aborted'
+        : timedOut
+          ? 'operation_status_timeout'
+          : 'operation_status_unavailable',
+    );
   } finally {
     if (timer) clearTimeout(timer);
+    stopAbort();
   }
 }
 

@@ -40,6 +40,13 @@ export {
   type ModelPendingRecoveryJournal,
 } from './modelPendingJournal';
 export {
+  projectInboxGuardSnapshot,
   reconcileInboxRecoveryGuards,
-  type ReconciledInboxGuards,
+  type InboxGuardReconcileDecision,
+  type InboxGuardSnapshotProjection,
 } from './inboxRecovery';
+export {
+  recoverAuthorizedRouteWithJournal,
+  recoverConnectedRoute,
+  type ConnectedRecoveryDialer,
+} from './routeRecovery';

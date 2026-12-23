@@ -192,11 +192,15 @@ export function inboxPartitionKey(source: GatewaySource, scenarioId: string): st
   if (source.mode === 'demo') return `demo:${scenarioId}`;
   const scope = operationRecoveryScopeFromGatewaySource(source);
   if (scope) return `real:scope:${operationRecoveryScopeKey(scope)}`;
-  const epoch =
-    source.mode === 'real-ready'
-      ? source.connection.connectionEpoch
-      : source.reason;
-  return `ephemeral:${source.instanceMarker}:${epoch}`;
+  return 'blocked:unscoped';
+}
+
+export function inboxLegacyPartitionKey(source: GatewaySource): string | null {
+  if (source.mode === 'demo') return null;
+  const gatewayId = source.gateway?.id;
+  const deviceId = source.deviceId;
+  if (!gatewayId || !deviceId) return null;
+  return `real:${gatewayId}:${deviceId}`;
 }
 
 function validateInboxOperationResolution(

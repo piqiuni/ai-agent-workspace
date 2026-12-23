@@ -8,9 +8,13 @@ import {
   createRealInboxGatewayClient,
   createUnavailableInboxGatewayClient,
   inboxNotReadyErrorCode,
+  inboxLegacyPartitionKey,
   inboxPartitionKey,
 } from './realGatewayClient';
-import { loadSecureInboxRecoveryStore } from './secureRecoveryStore';
+import {
+  createUnreadableInboxRecoveryStore,
+  loadSecureInboxRecoveryStore,
+} from './secureRecoveryStore';
 import {
   EMPTY_INBOX_STATE,
   type InboxConfirmationProvider,
@@ -109,8 +113,8 @@ export function useGatewayInbox(
     };
     if (partition.startsWith('demo:')) {
       attach(demoRecoveryFor(partition));
-    } else if (partition.startsWith('ephemeral:')) {
-      attach(new MemoryInboxRecoveryStore());
+    } else if (partition === 'blocked:unscoped') {
+      attach(createUnreadableInboxRecoveryStore());
     } else {
       controllerRef.current = null;
       setState((current) =>
@@ -118,7 +122,11 @@ export function useGatewayInbox(
           ? current
           : { ...EMPTY_INBOX_STATE, phase: 'loading' },
       );
-      void loadSecureInboxRecoveryStore(partition).then(attach);
+      void loadSecureInboxRecoveryStore(
+        partition,
+        undefined,
+        inboxLegacyPartitionKey(connectSource),
+      ).then(attach);
     }
     return () => {
       cancelled = true;

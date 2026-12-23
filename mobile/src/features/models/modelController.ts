@@ -7,14 +7,11 @@ import { MOBILE_MODEL_PROMPT_MAX_CHARS } from './modelChunks';
 import {
   EMPTY_MODEL_CATALOG,
   INITIAL_MOBILE_MODEL_STATE,
-  type MobileModelAttemptState,
   type MobileModelGatewayClient,
   type MobileModelMessage,
   type MobileModelPendingOperation,
   type MobileModelState,
   type ModelAttemptView,
-  type ModelCursor,
-  type ModelOperationResolution,
   type ModelRecoverySnapshot,
   type ModelStreamEvent,
   type ModelStreamSubscription,
@@ -24,7 +21,12 @@ import { isMobileOperationId } from '../../shared/mobileOperationIds';
 import type { ModelPendingRecoveryJournal } from '../recovery/modelPendingJournal';
 import { isModelOperationRejectedError } from './modelOperationErrors';
 import {
+  activeAttempt,
   createPendingOperation,
+  journalBeginFailure,
+  nextCursor,
+  operationSucceeded,
+  resolveModelOperationStatus,
   sleepWithSignal,
 } from './modelPendingState';
 
@@ -36,18 +38,6 @@ export interface MobileModelControllerOptions {
   readonly pendingJournal?: ModelPendingRecoveryJournal;
 }
 
-function activeAttempt(state: MobileModelAttemptState): boolean {
-  return state === 'queued' || state === 'in_flight';
-}
-
-function nextCursor(cursor: ModelCursor, sequence: number): ModelCursor {
-  return Object.freeze({ epoch: cursor.epoch, sequence });
-}
-
-function operationSucceeded(resolution: ModelOperationResolution): boolean {
-  return resolution.state === 'accepted' || resolution.state === 'completed';
-}
-
 export class MobileModelController {
   private readonly client: MobileModelGatewayClient;
   private readonly listeners = new Set<(state: MobileModelState) => void>();
@@ -57,6 +47,7 @@ export class MobileModelController {
   private recoveryPromise: Promise<boolean> | null = null;
   private pollAbort: AbortController | null = null;
   private disposing = false;
+  private sendInFlight = false;
   private readonly pollDelaysMs: readonly number[];
   private readonly sleep: (delayMs: number, signal: AbortSignal) => Promise<void>;
   private readonly pendingJournal: ModelPendingRecoveryJournal | undefined;
@@ -171,7 +162,7 @@ export class MobileModelController {
     readonly operationId: string;
     readonly content: string;
   }): Promise<boolean> {
-    if (this.isStopping()) return false;
+    if (this.isStopping() || this.sendInFlight) return false;
     if (!this.journalHealthy) {
       this.setError('model_operation_journal_unavailable');
       return false;
@@ -193,6 +184,21 @@ export class MobileModelController {
       this.setError('model_not_streaming');
       return false;
     }
+    this.sendInFlight = true;
+    try {
+      return await this.sendLocked(input, model);
+    } finally {
+      this.sendInFlight = false;
+    }
+  }
+
+  private async sendLocked(
+    input: {
+      readonly operationId: string;
+      readonly content: string;
+    },
+    model: PublicModelOption,
+  ): Promise<boolean> {
     let journal: MobileModelPendingOperation;
     try {
       journal = createPendingOperation(
@@ -211,8 +217,15 @@ export class MobileModelController {
     if (this.pendingJournal) {
       try {
         await this.pendingJournal.begin(journal);
-      } catch {
-        this.failJournal();
+      } catch (error) {
+        const failure = journalBeginFailure(error);
+        if (!failure.healthy) this.journalHealthy = false;
+        this.setState({
+          ...this.state,
+          phase: 'error',
+          errorCode: failure.errorCode,
+          pendingOperation: null,
+        });
         return false;
       }
       if (this.isStopping()) return false;
@@ -447,7 +460,7 @@ export class MobileModelController {
       }
       const recovered = await this.recoverSnapshot(
         chatId,
-        attemptId,
+        attemptId!,
         this.state.attempt?.attemptId === attemptId
           ? this.state.attempt.cursor
           : { epoch: attemptId, sequence: 0 },
@@ -468,7 +481,7 @@ export class MobileModelController {
   }
 
   private async handleUnresolvedOperation(
-    resolution: ModelOperationResolution,
+    resolution: Awaited<ReturnType<MobileModelGatewayClient['resolveOperation']>>,
   ): Promise<boolean> {
     if (resolution.state === 'not_seen') {
       const pending = this.state.pendingOperation;
@@ -501,16 +514,16 @@ export class MobileModelController {
   private async resolveOperationWithPolling(
     operationId: string,
     signal: AbortSignal,
-  ): Promise<ModelOperationResolution> {
+  ): Promise<Awaited<ReturnType<MobileModelGatewayClient['resolveOperation']>>> {
     signal.throwIfAborted();
-    let resolution = await this.client.resolveOperation({ operationId });
+    let resolution = await resolveModelOperationStatus(this.client, operationId, signal);
     for (const delayMs of this.pollDelaysMs) {
       if (resolution.state !== 'in_progress') return resolution;
       signal.throwIfAborted();
       await this.sleep(delayMs, signal);
       signal.throwIfAborted();
       if (this.isStopping()) throw new Error('model_controller_disposed');
-      resolution = await this.client.resolveOperation({ operationId });
+      resolution = await resolveModelOperationStatus(this.client, operationId, signal);
     }
     return resolution;
   }
@@ -518,7 +531,7 @@ export class MobileModelController {
   private async recoverSnapshot(
     chatId: string,
     attemptId: string,
-    cursor: ModelCursor,
+    cursor: Parameters<MobileModelGatewayClient['recover']>[0]['cursor'],
   ): Promise<ModelRecoverySnapshot> {
     const recovered = validateRecoverySnapshot(
       await this.client.recover({ chatId, attemptId, cursor }),

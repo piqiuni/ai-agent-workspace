@@ -19,7 +19,10 @@ import {
   type MobileInboxItem,
 } from './types';
 import { createMobileOperationUuid } from '../../shared/mobileOperationIds';
-import { reconcileInboxRecoveryGuards } from '../recovery/inboxRecovery';
+import {
+  projectInboxGuardSnapshot,
+  reconcileInboxRecoveryGuards,
+} from '../recovery/inboxRecovery';
 
 interface OperationRecord {
   readonly fingerprint: string;
@@ -157,6 +160,8 @@ export class InboxController {
   private readonly operations = new Map<string, OperationRecord>();
   private confirmedByLedger = new Set<string>();
   private guards = new Map<string, InboxItemGuard>();
+  private guardMutation: Promise<void> = Promise.resolve();
+  private guardsVersion = 0;
   private inFlight: InFlightIntent | null = null;
   private state: InboxState = EMPTY_INBOX_STATE;
   private generation = 0;
@@ -548,69 +553,40 @@ export class InboxController {
     items: readonly MobileInboxItem[],
     authoritative: boolean,
   ): Promise<readonly MobileInboxItem[]> {
-    let nextGuards = new Map(this.guards);
     const now = this.now();
-    const output = items.map((item) => {
-      const expired =
-        item.expiresAt !== null && item.expiresAt <= now && item.status === 'open'
-          ? Object.freeze({ ...item, status: 'expired' as const })
-          : item;
-      const guard = this.guards.get(item.id);
-      if (!guard) return expired;
-      const snapshotTerminal =
-        (item.status === 'resolved' || item.status === 'expired') &&
-        item.revision >= guard.revision;
-      if (snapshotTerminal) {
-        nextGuards.delete(item.id);
-        this.confirmedByLedger.delete(item.id);
-        return expired;
-      }
-      return Object.freeze({
-        ...expired,
-        status: guard.status,
-        revision: Math.max(expired.revision, guard.revision),
+    try {
+      return await this.mutateGuards((current) => {
+        const projection = projectInboxGuardSnapshot({
+          items,
+          authoritative,
+          guards: current,
+          confirmedByLedger: this.confirmedByLedger,
+          now,
+        });
+        return {
+          next: projection.nextGuards,
+          result: projection.output,
+          write: projection.changed,
+          confirmed: projection.nextConfirmed,
+        };
       });
-    });
-    if (authoritative) {
-      const liveIds = new Set(items.map((item) => item.id));
-      for (const [itemId, guard] of nextGuards) {
-        if (!liveIds.has(itemId) && guard.status !== 'outcome_unknown') {
-          nextGuards.delete(itemId);
-        } else if (!liveIds.has(itemId) && this.confirmedByLedger.has(itemId)) {
-          nextGuards.delete(itemId);
-        }
-      }
+    } catch {
+      return projectInboxGuardSnapshot({
+        items,
+        authoritative,
+        guards: this.guards,
+        confirmedByLedger: this.confirmedByLedger,
+        now,
+      }).output;
     }
-    nextGuards = boundGuardMap(nextGuards);
-    if (nextGuards.size !== this.guards.size) {
-      try {
-        await this.commitGuards(nextGuards);
-      } catch {
-        return Object.freeze(
-          items.map((item) => {
-            const guard = this.guards.get(item.id);
-            const expired =
-              item.expiresAt !== null && item.expiresAt <= now && item.status === 'open'
-                ? Object.freeze({ ...item, status: 'expired' as const })
-                : item;
-            return guard
-              ? Object.freeze({
-                  ...expired,
-                  status: guard.status,
-                  revision: Math.max(expired.revision, guard.revision),
-                })
-              : expired;
-          }),
-        );
-      }
-    }
-    return Object.freeze(output);
   }
 
   private async replaceGuard(guard: InboxItemGuard): Promise<void> {
-    const next = new Map(this.guards);
-    next.set(guard.itemId, Object.freeze({ ...guard }));
-    await this.commitGuards(next);
+    await this.mutateGuards((current) => {
+      const next = new Map(current);
+      next.set(guard.itemId, Object.freeze({ ...guard }));
+      return { next, result: undefined, write: true };
+    });
   }
 
   private async replaceGuardOrReport(guard: InboxItemGuard): Promise<string | null> {
@@ -626,32 +602,72 @@ export class InboxController {
   }
 
   private async removeGuard(itemId: string): Promise<void> {
-    if (!this.guards.has(itemId)) return;
-    const next = new Map(this.guards);
-    next.delete(itemId);
-    await this.commitGuards(next);
+    await this.mutateGuards((current) => {
+      if (!current.has(itemId)) return { next: current, result: undefined, write: false };
+      const next = new Map(current);
+      next.delete(itemId);
+      return { next, result: undefined, write: true };
+    });
   }
 
-  private async commitGuards(next: ReadonlyMap<string, InboxItemGuard>): Promise<void> {
-    if (this.recoveryFailed) throw new Error('inbox_recovery_unavailable');
-    const bounded = boundGuardMap(next);
-    await this.recovery.write([...bounded.values()]);
-    this.guards = bounded;
-    for (const id of [...this.confirmedByLedger]) {
-      if (!bounded.has(id)) this.confirmedByLedger.delete(id);
-    }
+  private async mutateGuards<T>(mutate: (current: Map<string, InboxItemGuard>) => {
+    readonly next: Map<string, InboxItemGuard>;
+    readonly result: T;
+    readonly write: boolean;
+    readonly confirmed?: ReadonlySet<string>;
+  }): Promise<T> {
+    const run = this.guardMutation.then(async () => {
+      if (this.recoveryFailed) throw new Error('inbox_recovery_unavailable');
+      const mutation = mutate(new Map(this.guards));
+      const bounded = boundGuardMap(mutation.next);
+      if (mutation.write || bounded.size !== this.guards.size) {
+        await this.recovery.write([...bounded.values()]);
+        this.guards = bounded;
+        this.guardsVersion += 1;
+      }
+      if (mutation.confirmed) this.confirmedByLedger = new Set(mutation.confirmed);
+      for (const id of [...this.confirmedByLedger]) {
+        if (!bounded.has(id)) this.confirmedByLedger.delete(id);
+      }
+      return mutation.result;
+    });
+    this.guardMutation = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   private async reconcileGuards(): Promise<void> {
     if (!this.client.resolveOperation) return;
+    const snapshot = new Map(this.guards);
+    const version = this.guardsVersion;
+    let decisions;
     try {
-      const reconciled = await reconcileInboxRecoveryGuards(this.client, this.guards);
-      this.confirmedByLedger = new Set(reconciled.confirmedSuccessItemIds);
-      if (reconciled.changed) {
-        await this.commitGuards(
-          new Map(reconciled.guards.map((guard) => [guard.itemId, guard])),
-        );
-      }
+      decisions = await reconcileInboxRecoveryGuards(this.client, snapshot);
+    } catch { return; }
+    if (this.isDisposed() || version !== this.guardsVersion) return;
+    try {
+      await this.mutateGuards((current) => {
+        const next = new Map(current);
+        const confirmed = new Set(this.confirmedByLedger);
+        let write = false;
+        for (const decision of decisions) {
+          const guard = current.get(decision.itemId);
+          if (
+            !guard ||
+            guard.status !== 'outcome_unknown' ||
+            guard.operationId !== decision.operationId
+          ) {
+            continue;
+          }
+          if (decision.disposition === 'known_noop') {
+            next.delete(decision.itemId);
+            confirmed.delete(decision.itemId);
+            write = true;
+          } else if (decision.disposition === 'known_success') {
+            confirmed.add(decision.itemId);
+          }
+        }
+        return { next, result: undefined, write, confirmed };
+      });
     } catch {
       // A read-only status check failure leaves the conservative guard in place.
     }

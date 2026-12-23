@@ -7,6 +7,7 @@ import {
   type DirectAssistantClientHandle,
 } from '../src/features/models/directAssistantSession';
 import { MobileModelController } from '../src/features/models/modelController';
+import { resolveModelOperationStatus } from '../src/features/models/modelPendingState';
 import type {
   MobileModelGatewayClient,
   ModelOperationResolution,
@@ -26,8 +27,17 @@ const USER_B = `usr:v1:${'b'.repeat(64)}`;
 const GRANT_A = 'c'.repeat(64);
 const GRANT_B = 'd'.repeat(64);
 const OP = '33333333-3333-4333-8333-333333333333';
+const OP_NEXT = '66666666-6666-4666-8666-666666666666';
 const CHAT = 'chat:v1:44444444-4444-4444-8444-444444444444';
 const ATTEMPT = 'attempt:v1:55555555-5555-4555-8555-555555555555';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 const CATALOG: PublicModelCatalog = {
   models: [
@@ -149,6 +159,7 @@ class FakeHandle implements DirectAssistantClientHandle, MobileModelGatewayClien
   readonly recoverCalls: Array<Parameters<MobileModelGatewayClient['recover']>[0]> = [];
   connected = true;
   dispatchError: Error | null = null;
+  dispatchGate: Promise<void> | null = null;
 
   setSource(): void {
     this.connected = true;
@@ -177,6 +188,7 @@ class FakeHandle implements DirectAssistantClientHandle, MobileModelGatewayClien
   async dispatchSend(input: Parameters<MobileModelGatewayClient['dispatchSend']>[0]) {
     this.dispatchCalls.push(input);
     if (this.dispatchError) throw this.dispatchError;
+    if (this.dispatchGate) await this.dispatchGate;
     return { chatId: CHAT, attemptId: ATTEMPT };
   }
 
@@ -362,4 +374,142 @@ test('model pending journal helper restores prompt chunk metadata without conten
   assert.equal(restored?.promptChunks[0]?.operationId, '77777777-7777-4777-8777-777777777777');
   assert.equal(restored?.promptChunks[0]?.content, '');
   assert.doesNotMatch([...storage.values.values()][0]!, /must not persist/);
+});
+
+test('unknown journal begin result halts the original model send before dispatch', async () => {
+  const unknownEntry = {
+    domain: 'model' as const,
+    operationId: OP,
+    method: 'models.chat.send',
+    targetId: null,
+    fingerprint: 'f'.repeat(64),
+    state: 'outcome_unknown' as const,
+    phase: 'send' as const,
+    promptId: 'prompt:v1:66666666-6666-4666-8666-666666666666',
+    promptOperationIds: [],
+    createOperationId: null,
+    chatId: null,
+    attemptId: null,
+    recordedAt: 1_800_000_000_000,
+  };
+  const journal = {
+    async load() {
+      return [];
+    },
+    async begin() {
+      return unknownEntry;
+    },
+    async update() {
+      return unknownEntry;
+    },
+    async markOutcomeUnknown() {
+      return true;
+    },
+    async settle() {
+      return true;
+    },
+  };
+  const handle = new FakeHandle();
+  const controller = new MobileModelController(handle, {
+    pendingJournal: createModelPendingRecoveryJournal(journal),
+  });
+  await controller.start();
+  assert.equal(
+    await controller.send({ operationId: OP, content: 'must not dispatch' }),
+    false,
+  );
+  assert.equal(handle.dispatchCalls.length, 0);
+  assert.equal(controller.getState().errorCode, 'model_operation_outcome_unknown');
+  await controller.dispose();
+});
+
+test('concurrent model sends are single-flight in one controller and atomically exclusive across controllers', async () => {
+  const storage = memoryStorage();
+  const scope = { gatewayId: GATEWAY, deviceId: DEVICE, userScope: USER_A };
+  const singleHandle = new FakeHandle();
+  const single = new MobileModelController(singleHandle, {
+    pendingJournal: createModelPendingRecoveryJournal(
+      createOperationRecoveryJournal(scope, { storage }),
+      { now: () => 1_800_000_000_000 },
+    ),
+  });
+  await single.start();
+  const [first, second] = await Promise.all([
+    single.send({ operationId: OP, content: 'first' }),
+    single.send({ operationId: OP_NEXT, content: 'second' }),
+  ]);
+  assert.equal([first, second].filter(Boolean).length, 1);
+  assert.equal(singleHandle.dispatchCalls.length, 1);
+  await single.dispose();
+
+  const sharedStorage = memoryStorage();
+  const gate = deferred<void>();
+  const handleA = new FakeHandle();
+  handleA.dispatchGate = gate.promise;
+  const handleB = new FakeHandle();
+  const controllerA = new MobileModelController(handleA, {
+    pendingJournal: createModelPendingRecoveryJournal(
+      createOperationRecoveryJournal(scope, { storage: sharedStorage }),
+    ),
+  });
+  const controllerB = new MobileModelController(handleB, {
+    pendingJournal: createModelPendingRecoveryJournal(
+      createOperationRecoveryJournal(scope, { storage: sharedStorage }),
+    ),
+  });
+  await Promise.all([controllerA.start(), controllerB.start()]);
+  const sendA = controllerA.send({ operationId: OP, content: 'holding send' });
+  while (handleA.dispatchCalls.length === 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(
+    await controllerB.send({ operationId: OP_NEXT, content: 'must not dispatch' }),
+    false,
+  );
+  assert.equal(handleB.dispatchCalls.length, 0);
+  assert.equal(controllerB.getState().errorCode, 'model_operation_in_progress');
+  gate.resolve();
+  assert.equal(await sendA, true);
+  assert.equal(handleA.dispatchCalls.length, 1);
+  await controllerA.dispose();
+  await controllerB.dispose();
+});
+
+test('model operation status lookup is bounded and abortable instead of hanging recovery', async () => {
+  const handle = new FakeHandle();
+  handle.dispatchError = new Error('connection dropped after dispatch');
+  const controller = new MobileModelController(handle);
+  await controller.start();
+  assert.equal(await controller.send({ operationId: OP, content: 'pending' }), false);
+  handle.resolveOperation = (input) => {
+    handle.resolveCalls.push(input);
+    return new Promise(() => undefined);
+  };
+  const pending = controller.resume();
+  while (handle.resolveCalls.length === 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
+  const disposing = controller.dispose();
+  assert.equal(
+    await Promise.race([
+      pending,
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 500)),
+    ]),
+    false,
+  );
+  await disposing;
+  assert.equal(controller.getState().phase, 'disposed');
+
+  const never = new FakeHandle();
+  never.resolveOperation = () => new Promise(() => undefined);
+  const started = Date.now();
+  const timedOut = await resolveModelOperationStatus(
+    never,
+    OP,
+    new AbortController().signal,
+    10,
+  );
+  assert.equal(timedOut.state, 'outcome_unknown');
+  assert.equal(timedOut.errorCode, 'operation_status_timeout');
+  assert.ok(Date.now() - started < 500);
 });

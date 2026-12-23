@@ -32,20 +32,6 @@ export interface DirectAssistantSessionFactories {
   readonly now?: () => number;
 }
 
-function legacyIdentityKey(source: GatewaySource): string | null {
-  if (source.mode === 'demo') return 'demo';
-  const gatewayId = source.gateway?.id;
-  const deviceId = source.deviceId;
-  if (!gatewayId || !deviceId) return null;
-  return JSON.stringify(['legacy', gatewayId, deviceId]);
-}
-
-function legacyRuntimeScopeKey(source: GatewaySource): string | null {
-  const identity = legacyIdentityKey(source);
-  if (!identity || source.mode !== 'real-ready') return identity;
-  return JSON.stringify([identity, source.connection.capabilitySetDigest]);
-}
-
 function isTerminalSource(source: GatewaySource): boolean {
   return (
     source.mode === 'real-not-ready' &&
@@ -62,7 +48,6 @@ export class DirectAssistantSession {
   #kind: 'real' | 'demo' | null = null;
   #runtimeScopeKey: string | null = null;
   #operationScope: OperationRecoveryScope | null = null;
-  #legacyIdentityKey: string | null = null;
   #lastReadyEpoch: string | null = null;
   #lastRealMode: 'ready' | 'not-ready' | null = null;
 
@@ -75,7 +60,7 @@ export class DirectAssistantSession {
       if (this.#kind !== 'demo' || !this.#controller) {
         this.#disposeCurrent();
         const client = (this.#factories.createDemo ?? createFixtureModelGateway)();
-        this.#install(client, 'demo', 'demo', null, 'demo');
+        this.#install(client, 'demo', 'demo', null);
       }
       return this.#controller;
     }
@@ -83,19 +68,13 @@ export class DirectAssistantSession {
 
     if (source.mode === 'real-ready') {
       const assistantScope = assistantRecoveryScopeFromGatewaySource(source);
-      const operationScope =
-        assistantScope === null
-          ? null
-          : Object.freeze({
-              gatewayId: assistantScope.gatewayId,
-              deviceId: assistantScope.deviceId,
-              userScope: assistantScope.userScope,
-            });
-      const runtimeKey = assistantScope
-        ? assistantRecoveryScopeKey(assistantScope)
-        : legacyRuntimeScopeKey(source);
-      const identityKey = legacyIdentityKey(source);
-      if (runtimeKey === null) return this.#disposeCurrent();
+      if (!assistantScope) return this.#disposeCurrent();
+      const operationScope: OperationRecoveryScope = Object.freeze({
+        gatewayId: assistantScope.gatewayId,
+        deviceId: assistantScope.deviceId,
+        userScope: assistantScope.userScope,
+      });
+      const runtimeKey = assistantRecoveryScopeKey(assistantScope);
       if (
         this.#kind !== 'real' ||
         this.#runtimeScopeKey !== runtimeKey ||
@@ -106,7 +85,7 @@ export class DirectAssistantSession {
           source,
         );
         this.#realBinding = binding;
-        this.#install(binding, 'real', runtimeKey, operationScope, identityKey);
+        this.#install(binding, 'real', runtimeKey, operationScope);
         this.#lastReadyEpoch = source.connection.connectionEpoch;
         this.#lastRealMode = 'ready';
         return this.#controller;
@@ -126,13 +105,11 @@ export class DirectAssistantSession {
     this.#lastRealMode = 'not-ready';
     if (this.#kind === 'demo') this.#disposeCurrent();
     const retainedScope = operationRecoveryScopeFromGatewaySource(source);
-    const retainedLegacy = legacyIdentityKey(source);
-    const sameScope =
-      retainedScope !== null
-        ? sameOperationRecoveryScope(this.#operationScope, retainedScope)
-        : this.#operationScope === null &&
-          retainedLegacy === this.#legacyIdentityKey;
-    if (this.#kind === 'real' && sameScope && this.#controller) {
+    if (
+      this.#kind === 'real' &&
+      sameOperationRecoveryScope(this.#operationScope, retainedScope) &&
+      this.#controller
+    ) {
       this.#realBinding?.clearSource();
       return this.#controller;
     }
@@ -149,7 +126,6 @@ export class DirectAssistantSession {
     kind: 'real' | 'demo',
     runtimeScopeKey: string,
     operationScope: OperationRecoveryScope | null,
-    identityKey: string | null,
   ): void {
     const journal =
       kind === 'real' && operationScope
@@ -170,7 +146,6 @@ export class DirectAssistantSession {
     this.#kind = kind;
     this.#runtimeScopeKey = runtimeScopeKey;
     this.#operationScope = operationScope;
-    this.#legacyIdentityKey = identityKey;
     this.#lastReadyEpoch = null;
     void controller.start();
   }
@@ -183,7 +158,6 @@ export class DirectAssistantSession {
     this.#kind = null;
     this.#runtimeScopeKey = null;
     this.#operationScope = null;
-    this.#legacyIdentityKey = null;
     this.#lastReadyEpoch = null;
     this.#lastRealMode = null;
     if (controller) void controller.dispose();

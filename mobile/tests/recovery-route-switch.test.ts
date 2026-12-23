@@ -10,6 +10,12 @@ import type {
   RouteResyncSnapshot,
   RouteSession,
 } from '../src/transport/routes/types';
+import {
+  createOperationRecoveryJournal,
+  recoverAuthorizedRouteWithJournal,
+  recoverConnectedRoute,
+} from '../src/features/recovery';
+import type { SecureKeyValueStore } from '../src/security/secureKeyValueStore';
 
 const NOW = 1_800_000_000_000;
 const OP_UNKNOWN = '11111111-1111-4111-8111-111111111111';
@@ -76,6 +82,21 @@ function managerFor(connector: FakeConnector): GatewayRouteManager {
     connector,
     now: () => NOW,
   });
+}
+
+function memoryStorage(): SecureKeyValueStore {
+  const values = new Map<string, string>();
+  return {
+    async getItem(key) {
+      return values.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      values.set(key, value);
+    },
+    async deleteItem(key) {
+      values.delete(key);
+    },
+  };
 }
 
 test('explicit recovery switch uses a fresh authorized route while default switch and writes stay blocked', async () => {
@@ -163,4 +184,76 @@ test('recovery switch still rejects in-flight writes and invalid restored operat
     /invalid_operation_ids/,
   );
   await restored.dispose();
+});
+
+test('durable unknown operation journal wires its IDs into the explicit route recovery fence', async () => {
+  const journal = createOperationRecoveryJournal(
+    {
+      gatewayId: 'gw:v1:11111111-1111-4111-8111-111111111111',
+      deviceId: 'dev:v1:22222222-2222-4222-8222-222222222222',
+      userScope: `usr:v1:${'a'.repeat(64)}`,
+    },
+    { storage: memoryStorage() },
+  );
+  await journal.begin(
+    {
+      domain: 'model',
+      operationId: OP_UNKNOWN,
+      method: 'models.chat.send',
+      targetId: null,
+      fingerprint: 'f'.repeat(64),
+      phase: 'send',
+      promptId: 'prompt:v1:66666666-6666-4666-8666-666666666666',
+      promptOperationIds: [],
+      createOperationId: null,
+      chatId: null,
+      attemptId: null,
+      recordedAt: NOW,
+    },
+    { exclusiveDomain: 'model' },
+  );
+  const connector = new FakeConnector();
+  const manager = managerFor(connector);
+  const result = await recoverAuthorizedRouteWithJournal({
+    manager,
+    journal,
+    routeKey: mobileRouteKey(SSH_ROUTE),
+    strict: true,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(connector.dials.length, 1);
+  assert.deepEqual(manager.getState().writes.unknownOperationIds, [OP_UNKNOWN]);
+  assert.throws(() => manager.beginWrite(OP_NEW), /write_outcome_unknown/);
+  await manager.dispose();
+});
+
+test('production recovery dialer adapter keeps strict route selection and does not close a committed connection', async () => {
+  const journal = createOperationRecoveryJournal(
+    {
+      gatewayId: 'gw:v1:11111111-1111-4111-8111-111111111111',
+      deviceId: 'dev:v1:22222222-2222-4222-8222-222222222222',
+      userScope: `usr:v1:${'a'.repeat(64)}`,
+    },
+    { storage: memoryStorage() },
+  );
+  const dials: string[] = [];
+  let disconnects = 0;
+  const result = await recoverConnectedRoute({
+    routes: [RELAY_ROUTE, SSH_ROUTE],
+    routeKey: mobileRouteKey(SSH_ROUTE),
+    journal,
+    dialer: {
+      async connect(routeKey) {
+        dials.push(routeKey);
+        return { connectionEpoch: 'epoch-2', capabilityDigest: 'b'.repeat(64) };
+      },
+      async disconnect() {
+        disconnects += 1;
+      },
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.routeKey, mobileRouteKey(SSH_ROUTE));
+  assert.deepEqual(dials, [mobileRouteKey(SSH_ROUTE)]);
+  assert.equal(disconnects, 0);
 });

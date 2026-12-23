@@ -57,7 +57,7 @@ export function ComposerPanel({
   const operation = state.operation;
   const pending = operation.state === 'submitting' || operation.state === 'awaiting_receipt';
   const unknown = state.unknownOperationIds.length > 0 || operation.state === 'outcome_unknown';
-  const online = state.phase === 'ready';
+  const online = state.phase === 'ready' && !state.refreshing;
   const loading = !snapshot && (state.phase === 'idle' || state.phase === 'loading');
   const locked = pending || unknown;
   const voiceActive =

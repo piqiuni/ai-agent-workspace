@@ -30,6 +30,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 const DOMAINS = ['composer', 'inbox', 'model'] as const;
 const STATES = ['pending', 'outcome_unknown'] as const;
 const PHASES = ['dispatch', 'prompt', 'create_chat', 'send'] as const;
+const sharedQueues = new Map<string, Promise<void>>();
 
 export type OperationRecoveryDomain = (typeof DOMAINS)[number];
 export type OperationRecoveryState = (typeof STATES)[number];
@@ -60,7 +61,10 @@ export type NewRecoveryJournalEntry = Omit<
 
 export interface OperationRecoveryJournal {
   load(): Promise<readonly RecoveryJournalEntry[]>;
-  begin(entry: NewRecoveryJournalEntry): Promise<RecoveryJournalEntry>;
+  begin(
+    entry: NewRecoveryJournalEntry,
+    options?: { readonly exclusiveDomain?: OperationRecoveryDomain },
+  ): Promise<RecoveryJournalEntry>;
   update(entry: NewRecoveryJournalEntry): Promise<RecoveryJournalEntry>;
   markOutcomeUnknown(operationId: string): Promise<boolean>;
   settle(operationId: string): Promise<boolean>;
@@ -112,16 +116,8 @@ export function createOperationRecoveryJournal(
   ) {
     throw new TypeError('recovery_journal_invalid_limits');
   }
-  let queue: Promise<void> = Promise.resolve();
-
-  const exclusive = <T>(task: () => Promise<T>): Promise<T> => {
-    const run = queue.then(task, task);
-    queue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
+  const exclusive = <T>(task: () => Promise<T>): Promise<T> =>
+    sharedExclusive(key, task);
 
   const read = async (): Promise<JournalPartition> => {
     let raw: string | null;
@@ -167,10 +163,22 @@ export function createOperationRecoveryJournal(
       });
     },
 
-    async begin(input) {
+    async begin(input, beginOptions) {
       return exclusive(async () => {
         const entry = validateEntry({ ...input, state: 'pending' });
+        const exclusiveDomain = beginOptions?.exclusiveDomain;
+        if (exclusiveDomain !== undefined && entry.domain !== exclusiveDomain) {
+          throw new Error('recovery_journal_invalid');
+        }
         const partition = await read();
+        if (
+          exclusiveDomain !== undefined &&
+          [...partition.entries.values()].some(
+            (candidate) => candidate.domain === exclusiveDomain,
+          )
+        ) {
+          throw new Error('recovery_journal_conflict');
+        }
         const existing = partition.entries.get(entry.operationId);
         if (existing) {
           if (!sameOperationIdentity(existing, entry)) {
@@ -233,6 +241,20 @@ export function createOperationRecoveryJournal(
       });
     },
   };
+}
+
+function sharedExclusive<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = sharedQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(task, task);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  sharedQueues.set(key, settled);
+  void settled.then(() => {
+    if (sharedQueues.get(key) === settled) sharedQueues.delete(key);
+  });
+  return run;
 }
 
 function sortedEntries(partition: JournalPartition): readonly RecoveryJournalEntry[] {

@@ -25,6 +25,13 @@ revoked, auth-rejected, incompatible, switched, and replaced transitions clear
 the domain's in-memory cached view. Durable unknown-write guards remain intact
 so a later re-pair cannot forget a possibly dispatched write.
 
+Missing or invalid server-derived `userScope` fails closed. Direct Assistant
+does not create a controller or unscoped journal, and Inbox uses an unreadable
+recovery store that blocks writes. Existing Inbox
+`real:<gateway>:<device>` recovery records are migrated once into the scoped
+key with read fallback; a corrupt scoped key never falls back to the legacy
+record.
+
 ## 2. Durable operation journal
 
 `src/features/recovery/operationJournal.ts` is a bounded, strict-JSON journal
@@ -43,14 +50,22 @@ before returning it. `update()` cannot downgrade an unknown record, and
 Malformed JSON, unknown fields, duplicate IDs, cross-scope data, secret-like
 values, absolute paths, and capacity overflow fail closed.
 
+Journal writes share a per-key in-process mutex, so two controllers cannot
+read-then-write the same scope concurrently. Model `begin` is exclusive by
+domain: any existing model operation makes a second start fail before dispatch.
+`MobileModelController` also holds a synchronous single-flight send lock until
+the pending record is durable. A conflicting or superseded begin result halts
+that send before any Provider call.
+
 The Model controller uses `modelPendingJournal.ts` to journal the complete
 multi-stage intent (prompt operation IDs, chat creation, and paid send) before
 each phase. The rendered pending state carries no prompt content after a
 restart. `operations.status` is the only recovery query: accepted/completed
 results recover the authoritative attempt snapshot, rejected results settle
 the journal, and in-progress/not-seen/outcome-unknown/unavailable results keep
-the write locked for manual review. A second paid send is impossible while the
-journal is unresolved.
+the write locked for manual review. Status lookups use a bounded, abortable
+helper, so disposal or a stalled transport cannot leave recovery hanging. A
+second paid send is impossible while the journal is unresolved.
 
 Composer keeps its existing pending-before-dispatch journal and reconciles it
 against the same Gateway operation ledger. Inbox persists an outcome-unknown
@@ -59,6 +74,11 @@ read-only `operations.status` method. A guard confirmed by the ledger is
 removed only when the authoritative snapshot also proves the item is resolved
 or gone; an open item stays locked. A gateway conflict/rejection stays a
 known no-op and never dispatches a replacement automatically.
+
+Inbox guard mutations are serialized. Ledger reconciliation records decisions
+against the exact `(itemId, operationId)` observed, then merges them through a
+version/CAS-style mutation pass; a delayed status response cannot erase a
+guard created concurrently by another submit.
 
 ## 3. Route switch and restart
 
@@ -78,11 +98,13 @@ replays a write, and retains `write_outcome_unknown` as a read-only block:
 only after authoritative evidence.
 
 On a direct ready-to-ready route switch, `useRealComposer` detects the new
-connection epoch and requests a fresh authoritative snapshot. Inbox keeps the
-recovery guard across route changes but clears its cached route view on the
-`replaced` invalidation and refreshes a snapshot. Direct Assistant reuses one
-controller only when gateway/device/user/grant scope is unchanged, and resumes
-with a fresh snapshot on a new route or app restart.
+connection epoch, clears the old snapshot into phase `loading`, and keeps
+writes disabled until the fresh authoritative snapshot completes; manual
+refresh also blocks send. Inbox keeps the recovery guard across route changes
+but clears its cached route view on the `replaced` invalidation and refreshes a
+snapshot. Direct Assistant reuses one controller only when
+gateway/device/user/grant scope is unchanged, and resumes with a fresh snapshot
+on a new route or app restart.
 
 Revoked, auth-rejected, and incompatible sources dispose or reset live domain
 controllers and clear displayed cached state. Durable operation journals are
@@ -105,13 +127,18 @@ Focused mobile coverage:
   failures, ledger status/timeout normalization.
 - `tests/recovery-model-restart.test.ts`: pending-before-dispatch journal,
   lost-receipt restart, `operations.status` recovery, user/grant isolation,
-  no second paid dispatch.
+  no second paid dispatch, same-controller/cross-controller send concurrency,
+  and bounded/abortable status timeout.
 - `tests/recovery-inbox-route.test.ts`: user-scoped Inbox partition, route
-  replacement cache clearing, ledger reconciliation without dispatch,
+  replacement cache clearing, legacy key migration, missing-scope fail-closed,
+  delayed reconciliation CAS, ledger reconciliation without dispatch, and
   conservative unknown locking.
 - `tests/recovery-route-switch.test.ts`: explicit recovery switch, blocked
   automatic switch, read-only write fence, restart restore and negative
-  in-flight/invalid-ID cases.
+  in-flight/invalid-ID cases, plus durable journal IDs wired to the route fence.
+- `tests/recovery-composer-route.test.ts`: route epoch clears the old snapshot
+  and blocks send until the fresh authoritative snapshot completes; refresh
+  also blocks send.
 - `tests/recovery-offline-manual.test.ts`: persisted offline draft survives
   restart and is sent only by explicit user intent.
 
@@ -123,6 +150,10 @@ Focused isolated Gateway coverage:
 - `server/test/mobile-inbox-real-gateway.test.ts`: production Inbox authority
   + SQLite operation ledger + lost receipt + fresh connection reconciliation
   without a second dispatch.
+- `server/test/mobile-recovery-model-v4.test.ts`: production Direct Model
+  protocol adapter + real mobile protocol connection + SQLite operation ledger
+  + substitute Provider + lost receipt + restart/authoritative snapshot
+  recovery, asserting one paid send/attempt row.
 
 The substitutes are deterministic in-process Gateways and synthetic sessions,
 routes, and approvals. Physical device keystores, real SSH/Relay/Provider
