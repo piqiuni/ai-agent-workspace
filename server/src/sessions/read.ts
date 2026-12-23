@@ -33,6 +33,7 @@ export async function listSessions(
   connection: HostConnection,
   options: ListOptions,
 ): Promise<{ sessions: SessionSummary[]; nextCursor: string | null }> {
+  options.signal?.throwIfAborted();
   const limit = Math.min(Math.max(Number(options.limit || 60), 1), 200);
   const result = await connection.request<{ data?: unknown[]; nextCursor?: string | null }>(
     "thread/list",
@@ -45,7 +46,9 @@ export async function listSessions(
       searchTerm: options.search?.trim() || null,
     },
     options.requestTimeoutMs ?? 90_000,
+    options.signal,
   );
+  options.signal?.throwIfAborted();
   const rows = Array.isArray(result?.data) ? result.data : [];
   const sessions = rows.map(mapThread).filter((session) => session.id);
   for (const session of sessions) {
@@ -110,6 +113,7 @@ export async function listSessions(
     Object.assign(session, normalizeExternalActivity(session));
     rememberSummary(connection.host.id, session.id, session);
   }
+  options.signal?.throwIfAborted();
   return { sessions, nextCursor: result?.nextCursor ?? null };
 }
 

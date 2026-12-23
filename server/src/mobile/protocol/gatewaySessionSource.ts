@@ -93,17 +93,21 @@ export function createGatewayMobileSessionSource(
     );
     const projects = new Map(readProjects(userId).map((project) => [project.id, project.name]));
     const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
-    const discovery = await discover(userId, {
-      providers: [...PROVIDER_IDS],
-      hosts,
-      workspaces,
-      query: "",
-      archiveFilter: "0",
-      statusFilter: "",
-      projectFilter: "",
-      ephemeralFilter: "exclude",
-      limit: MAX_DISCOVERY_LIMIT,
-    });
+    const discovery = await abortableDiscovery(
+      discover(userId, {
+        providers: [...PROVIDER_IDS],
+        hosts,
+        workspaces,
+        query: "",
+        archiveFilter: "0",
+        statusFilter: "",
+        projectFilter: "",
+        ephemeralFilter: "exclude",
+        limit: MAX_DISCOVERY_LIMIT,
+        signal,
+      }),
+      signal,
+    );
     const { sessions } = discovery;
     signal.throwIfAborted();
 
@@ -337,4 +341,26 @@ function clampTurns(value: number): number {
 
 function isMobileProvider(value: string): value is "codex" | "claude-code" | "agy" {
   return value === "codex" || value === "claude-code" || value === "agy";
+}
+
+async function abortableDiscovery<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason ?? new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }

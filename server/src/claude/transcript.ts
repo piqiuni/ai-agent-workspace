@@ -174,9 +174,13 @@ async function readRemoteTranscript(
     30_000,
     10,
     signal,
+    {
+      stdoutLimitBytes: MAX_TRANSCRIPT_BYTES,
+      failOnStdoutOverflow: true,
+    },
   );
   signal?.throwIfAborted();
-  if (!result.ok) {
+  if (!result.ok || result.stdoutOverflow) {
     throw new ClaudeTranscriptError(
       "could not read Claude Code session transcript",
       502,

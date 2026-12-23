@@ -155,7 +155,13 @@ export function formatDiscoveryWarning(error: unknown): string {
   return "Session discovery failed. Other available results are still shown.";
 }
 
-const inFlightIndexRequests = new Map<string, Promise<unknown>>();
+interface InFlightIndexRequest {
+  readonly promise: Promise<unknown>;
+  readonly controller: AbortController;
+  subscribers: number;
+}
+
+const inFlightIndexRequests = new Map<string, InFlightIndexRequest>();
 
 /**
  * Coalesces concurrent identical discovery requests (e.g. multi-tab polls or
@@ -163,17 +169,55 @@ const inFlightIndexRequests = new Map<string, Promise<unknown>>();
  */
 export function runSingleFlightDiscovery<T>(
   key: string,
-  loader: () => Promise<T>,
+  loader: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const existing = inFlightIndexRequests.get(key) as Promise<T> | undefined;
-  if (existing) return existing;
-  const promise = loader().finally(() => {
-    if (inFlightIndexRequests.get(key) === promise) {
-      inFlightIndexRequests.delete(key);
+  signal?.throwIfAborted();
+  let current = inFlightIndexRequests.get(key);
+  if (!current) {
+    const controller = new AbortController();
+    const promise = loader(controller.signal).finally(() => {
+      if (inFlightIndexRequests.get(key)?.controller === controller) {
+        inFlightIndexRequests.delete(key);
+      }
+    });
+    current = { promise, controller, subscribers: 0 };
+    inFlightIndexRequests.set(key, current);
+  }
+  const entry = current;
+  entry.subscribers += 1;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let onAbort: (() => void) | undefined;
+    const detach = (): boolean => {
+      if (settled) return false;
+      settled = true;
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      entry.subscribers -= 1;
+      return true;
+    };
+    if (signal) {
+      onAbort = () => {
+        if (!detach()) return;
+        if (entry.subscribers === 0) {
+          if (inFlightIndexRequests.get(key) === entry) {
+            inFlightIndexRequests.delete(key);
+          }
+          entry.controller.abort(signal.reason);
+        }
+        reject(signal.reason ?? new Error("aborted"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
     }
+    void (entry.promise as Promise<T>).then(
+      (value) => {
+        if (detach()) resolve(value);
+      },
+      (error) => {
+        if (detach()) reject(error);
+      },
+    );
   });
-  inFlightIndexRequests.set(key, promise);
-  return promise;
 }
 
 export function selectBalancedSessions<

@@ -16,13 +16,15 @@ const CREDENTIAL_ASSIGNMENT = new RegExp(
   `((?<![A-Za-z0-9_])${DECORATION}${CREDENTIAL_KEY_SOURCE}${DECORATION}\\s*[:=]\\s*)(${VALUE_PATTERN})`,
   "gi",
 );
+const CREDENTIAL_KEY_NAME = new RegExp(`^${CREDENTIAL_KEY_SOURCE}$`, "i");
 const EMPHASIZED_COLON_ASSIGNMENT = new RegExp(
   `((?<![A-Za-z0-9_])${EMPHASIS}(?:${CREDENTIAL_KEY_SOURCE})\\s*[:=]\\s*${EMPHASIS})(\\s*)(${VALUE_PATTERN})`,
   "gi",
 );
 const WINDOWS_DRIVE_START = /^[A-Za-z]:[\\/]/;
-const POSIX_ROOTS =
-  /^\/(?:Users|home|root|etc|var|tmp|opt|srv|mnt|private|usr|proc|sys|Volumes|Library|Applications|workspace|workspaces)(?:[\\/]|$)/i;
+const SAFE_HTTP_ROUTE =
+  /^\/(?:api|v\d+|graphql|health|metrics)(?:\/[A-Za-z0-9._~-]+)*\/?(?=$|[\s"'`<>)\]},;])/i;
+const POSIX_ABSOLUTE_START = /^\/[A-Za-z0-9._~-]+(?:[\\/]|$)/;
 const HARD_PATH_STOPS = new Set([
   "\r",
   "\n",
@@ -43,7 +45,8 @@ const HARD_PATH_STOPS = new Set([
 ]);
 
 export function sanitizeProjectionText(value: string): string {
-  let text = redactStrictAbsolutePaths(value);
+  let text = redactYamlBlockScalars(value);
+  text = redactStrictAbsolutePaths(text);
   text = text.replace(URL_PATTERN, "[redacted-url]");
   text = text.replace(HEADER_PATTERN, "[redacted-header]");
   text = redactEmphasizedColonAssignments(text);
@@ -105,7 +108,11 @@ function isPathStart(value: string, index: number): boolean {
     return /^\\\\[^\\/\s]+[\\/][^\\/\s]+/.test(rest);
   }
   if (rest.startsWith("~/") || rest.startsWith("~\\")) return true;
-  return rest.startsWith("/") && POSIX_ROOTS.test(rest);
+  return (
+    rest.startsWith("/") &&
+    !SAFE_HTTP_ROUTE.test(rest) &&
+    POSIX_ABSOLUTE_START.test(rest)
+  );
 }
 
 function consumePath(value: string, start: number): number {
@@ -131,4 +138,122 @@ function consumePath(value: string, start: number): number {
     index += 1;
   }
   return index;
+}
+
+function redactYamlBlockScalars(value: string): string {
+  if (!/[|>]/.test(value)) return value;
+  const eol = value.includes("\r\n") ? "\r\n" : "\n";
+  const lines = value.split(/\r?\n/);
+  const output: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const header = lines[index] ?? "";
+    const parsed = parseYamlBlockHeader(header);
+    if (!parsed || !CREDENTIAL_KEY_NAME.test(parsed.key)) {
+      output.push(header);
+      continue;
+    }
+    let cursor = index + 1;
+    let lastContent = -1;
+    let contentIndent = "";
+    while (cursor < lines.length) {
+      const line = lines[cursor] ?? "";
+      if (line.trim().length === 0) {
+        cursor += 1;
+        continue;
+      }
+      const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+      if (indent.length <= parsed.indentWidth) break;
+      if (!contentIndent) contentIndent = indent;
+      lastContent = cursor;
+      cursor += 1;
+    }
+    output.push(header);
+    if (lastContent > index) {
+      output.push(`${contentIndent}[redacted-secret]`);
+      for (let trailing = lastContent + 1; trailing < cursor; trailing += 1) {
+        output.push(lines[trailing] ?? "");
+      }
+      index = cursor - 1;
+    }
+  }
+  return output.join(eol);
+}
+
+function parseYamlBlockHeader(
+  line: string,
+): { readonly key: string; readonly indentWidth: number } | null {
+  const content = line.endsWith("\r") ? line.slice(0, -1) : line;
+  const leading = /^[ \t]*/.exec(content)?.[0] ?? "";
+  let cursor = leading.length;
+  const list = /^-[ \t]+/.exec(content.slice(cursor));
+  if (list) cursor += list[0].length;
+  const parsedKey = parseYamlKey(content, cursor);
+  if (!parsedKey) return null;
+  cursor = skipHorizontalSpaces(content, parsedKey.next);
+  if (content[cursor] !== ":") return null;
+  cursor = skipHorizontalSpaces(content, cursor + 1);
+  while (cursor < content.length) {
+    const char = content[cursor] ?? "";
+    if (char === "|" || char === ">") {
+      let end = cursor + 1;
+      while (end < content.length && !/[ \t]/.test(content[end] ?? "")) end += 1;
+      const indicator = content.slice(cursor, end);
+      if (!/^[|>](?:[+-][1-9]?|[1-9][+-]?)?$/.test(indicator)) return null;
+      if (!/^[ \t]*(?:#.*)?$/.test(content.slice(end))) return null;
+      return { key: parsedKey.key, indentWidth: leading.length };
+    }
+    if (char === "&" || char === "!") {
+      if (char === "!" && content[cursor + 1] === "<") {
+        const close = content.indexOf(">", cursor + 2);
+        if (close < 0) return null;
+        cursor = close + 1;
+      } else {
+        let end = cursor + 1;
+        while (end < content.length && !/[ \t]/.test(content[end] ?? "")) end += 1;
+        cursor = end;
+      }
+      cursor = skipHorizontalSpaces(content, cursor);
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function parseYamlKey(
+  line: string,
+  start: number,
+): { readonly key: string; readonly next: number } | null {
+  const quote = line[start];
+  if (quote === '"' || quote === "'") {
+    let cursor = start + 1;
+    let key = "";
+    while (cursor < line.length) {
+      const char = line[cursor] ?? "";
+      if (quote === '"' && char === "\\") {
+        key += line[cursor + 1] ?? "";
+        cursor += 2;
+        continue;
+      }
+      if (char === quote) {
+        if (quote === "'" && line[cursor + 1] === "'") {
+          key += "'";
+          cursor += 2;
+          continue;
+        }
+        return { key, next: cursor + 1 };
+      }
+      key += char;
+      cursor += 1;
+    }
+    return null;
+  }
+  const match = /^[A-Za-z0-9_.-]+/.exec(line.slice(start));
+  return match ? { key: match[0], next: start + match[0].length } : null;
+}
+
+function skipHorizontalSpaces(line: string, start: number): number {
+  let cursor = start;
+  while (line[cursor] === " " || line[cursor] === "\t") cursor += 1;
+  return cursor;
 }

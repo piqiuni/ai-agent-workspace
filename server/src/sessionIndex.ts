@@ -60,7 +60,9 @@ async function discoverForHost(
   query: string,
   workspaces: WorkspaceRow[],
   warnings: SessionDiscoveryWarning[],
+  signal?: AbortSignal,
 ): Promise<IndexedSession[]> {
+  signal?.throwIfAborted();
   const sessions: IndexedSession[] = [];
   await Promise.all(
     providers
@@ -77,7 +79,9 @@ async function discoverForHost(
               limit: 150,
               search: query || null,
               requestTimeoutMs: providerTimeoutMs,
+              signal,
             });
+            signal?.throwIfAborted();
             sessions.push(
               ...result.sessions.map((session) =>
                 stateOf(userId, provider, host, session.id, session as unknown as Record<string, unknown>, workspaces),
@@ -91,8 +95,11 @@ async function discoverForHost(
               const result = await listAgyConversations(userId, host, {
                 search: query,
                 timeoutMs: providerTimeoutMs,
+                signal,
               });
+              signal?.throwIfAborted();
               for (const session of result.conversations) {
+                signal?.throwIfAborted();
                 seenAgyIds.add(session.conversationId);
                 sessions.push(
                   stateOf(
@@ -115,6 +122,7 @@ async function discoverForHost(
               }
             }
             if (hostSupportsAcp(host)) {
+              signal?.throwIfAborted();
               const needle = query.trim().toLowerCase();
               const acpSessions = acpSessionSummaryForHost(userId, host.id).filter(
                 (session) =>
@@ -124,6 +132,7 @@ async function discoverForHost(
                   String(session.preview ?? "").toLowerCase().includes(needle),
               );
               for (const session of acpSessions) {
+                signal?.throwIfAborted();
                 seenAgyIds.add(session.conversationId);
                 sessions.push(
                   stateOf(
@@ -139,7 +148,9 @@ async function discoverForHost(
             }
             if (host.config.kind === "local") {
               const localAgy = discoverLocalAgySessions({ search: query, limit: 200 });
+              signal?.throwIfAborted();
               for (const session of localAgy) {
+                signal?.throwIfAborted();
                 if (seenAgyIds.has(session.conversationId)) continue;
                 seenAgyIds.add(session.conversationId);
                 sessions.push(
@@ -158,8 +169,11 @@ async function discoverForHost(
                 search: query,
                 limit: 200,
                 timeoutMs: providerTimeoutMs,
+                signal,
               });
+              signal?.throwIfAborted();
               for (const session of remoteAgy) {
+                signal?.throwIfAborted();
                 if (seenAgyIds.has(session.conversationId)) continue;
                 seenAgyIds.add(session.conversationId);
                 sessions.push(
@@ -180,13 +194,16 @@ async function discoverForHost(
             host.config,
             250,
             providerTimeoutMs,
+            signal,
           );
+          signal?.throwIfAborted();
           sessions.push(
             ...result.map((session) =>
               stateOf(userId, provider, host, session.nativeId, session as unknown as Record<string, unknown>, workspaces),
             ),
           );
         } catch (error) {
+          if (signal?.aborted) throw signal.reason ?? error;
           const snap = codexConnection?.state;
           const probe = latestProviderProbe(userId, host.id, provider);
           const classified = classifyHostError(error, snap?.status ?? "offline");
@@ -212,12 +229,14 @@ async function discoverForHost(
         }
       }),
   );
+  signal?.throwIfAborted();
   if (host.config.kind === "local") {
     try {
       const providerSet = new Set<ProviderId>(providers);
       const paseoSessions = listAllLocalPaseoSessions({ includeArchived: true }).filter(
         (entry) => providerSet.has(entry.underlyingProvider) || providerSet.has(entry.provider),
       );
+      signal?.throwIfAborted();
       const { mergedNative, unmatchedPaseo } = mergePaseoIntoNativeSessions(
         sessions,
         paseoSessions,
@@ -230,6 +249,7 @@ async function discoverForHost(
       sessions.length = 0;
       sessions.push(...mergedNative);
       for (const session of unmatchedPaseo) {
+        signal?.throwIfAborted();
         if (!providerSet.has(session.provider)) continue;
         sessions.push(
           stateOf(
@@ -242,7 +262,8 @@ async function discoverForHost(
           ),
         );
       }
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
       /* Paseo discovery is strictly optional and read-only */
     }
   }
@@ -260,6 +281,7 @@ export interface IndexedSessionFilters {
   ephemeralFilter?: EphemeralSessionFilter;
   limit: number;
   fresh?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function discoverIndexedSessions(
@@ -269,6 +291,7 @@ export async function discoverIndexedSessions(
   sessions: IndexedSession[];
   warnings: SessionDiscoveryWarning[];
 }> {
+  filters.signal?.throwIfAborted();
   const flightKey = JSON.stringify([
     userId,
     filters.hosts.map((h) => h.id),
@@ -283,59 +306,68 @@ export async function discoverIndexedSessions(
   ]);
   const cached = sessionIndexSnapshots.get(flightKey);
   if (!filters.fresh && cached && Date.now() - cached.at <= SESSION_INDEX_CACHE_TTL_MS) {
+    filters.signal?.throwIfAborted();
     return cached.result;
   }
   try {
-    const result = await runSingleFlightDiscovery(flightKey, async () => {
-      const warnings: SessionDiscoveryWarning[] = [];
-      const groups = await Promise.all(
-        filters.hosts.map((host) =>
-          discoverForHost(
-            userId,
-            host,
-            filters.providers,
-            filters.query,
-            filters.workspaces,
-            warnings,
+    const result = await runSingleFlightDiscovery(
+      flightKey,
+      async (signal) => {
+        const warnings: SessionDiscoveryWarning[] = [];
+        const groups = await Promise.all(
+          filters.hosts.map((host) =>
+            discoverForHost(
+              userId,
+              host,
+              filters.providers,
+              filters.query,
+              filters.workspaces,
+              warnings,
+              signal,
+            ),
           ),
-        ),
-      );
-      const normalizedQuery = filters.query.toLowerCase();
-      const delegationActivity = delegationActivityByBinding(userId);
-      const sorted = groups
-        .flat()
-        .map((session): IndexedSession => ({
-          ...session,
-          delegationCount: session.provider === "codex"
-            ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.count ?? 0
-            : 0,
-          activeDelegationCount: session.provider === "codex"
-            ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.activeCount ?? 0
-            : 0,
-        }))
-        .filter((session) => {
-          if (filters.archiveFilter === "0" && session.archived) return false;
-          if (filters.archiveFilter === "1" && !session.archived) return false;
-          // Side-chat children belong to their parent rail entry. They remain
-          // discoverable only through the relation API or an explicit ephemeral
-          // browse, never as ordinary top-level conversations.
-          if (session.sideChat && filters.ephemeralFilter === "exclude") return false;
-          if (!matchesEphemeralSessionFilter(Boolean(session.ephemeral), filters.ephemeralFilter ?? "exclude")) return false;
-          if (filters.statusFilter && session.status !== filters.statusFilter) return false;
-          if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
-          if (!normalizedQuery) return true;
-          return [
-            session.title, session.customTitle, session.preview, session.cwd, session.nativeId, session.hostName,
-            ...(Array.isArray(session.tags) ? session.tags : []),
-          ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
-        })
-        .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
-      const sessions = selectBalancedSessions(sorted, filters.limit);
-      return { sessions, warnings };
-    });
+        );
+        signal.throwIfAborted();
+        const normalizedQuery = filters.query.toLowerCase();
+        const delegationActivity = delegationActivityByBinding(userId);
+        const sorted = groups
+          .flat()
+          .map((session): IndexedSession => ({
+            ...session,
+            delegationCount: session.provider === "codex"
+              ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.count ?? 0
+              : 0,
+            activeDelegationCount: session.provider === "codex"
+              ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.activeCount ?? 0
+              : 0,
+          }))
+          .filter((session) => {
+            if (filters.archiveFilter === "0" && session.archived) return false;
+            if (filters.archiveFilter === "1" && !session.archived) return false;
+            // Side-chat children belong to their parent rail entry. They remain
+            // discoverable only through the relation API or an explicit ephemeral
+            // browse, never as ordinary top-level conversations.
+            if (session.sideChat && filters.ephemeralFilter === "exclude") return false;
+            if (!matchesEphemeralSessionFilter(Boolean(session.ephemeral), filters.ephemeralFilter ?? "exclude")) return false;
+            if (filters.statusFilter && session.status !== filters.statusFilter) return false;
+            if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
+            if (!normalizedQuery) return true;
+            return [
+              session.title, session.customTitle, session.preview, session.cwd, session.nativeId, session.hostName,
+              ...(Array.isArray(session.tags) ? session.tags : []),
+            ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
+          })
+          .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+        const sessions = selectBalancedSessions(sorted, filters.limit);
+        return { sessions, warnings };
+      },
+      filters.signal,
+    );
+    filters.signal?.throwIfAborted();
     sessionIndexSnapshots.set(flightKey, { at: Date.now(), result });
     return result;
   } catch (error) {
+    if (filters.signal?.aborted) throw filters.signal.reason ?? error;
     if (cached && Date.now() - cached.at <= SESSION_INDEX_STALE_TTL_MS) {
       return {
         ...cached.result,
@@ -368,6 +400,7 @@ export async function findDiscoverableSession(
     "",
     listWorkspaces(userId),
     warnings,
+    undefined,
   );
   return sessions.find((session) => session.nativeId === nativeId) ?? null;
 }

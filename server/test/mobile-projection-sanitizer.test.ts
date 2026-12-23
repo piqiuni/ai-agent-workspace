@@ -49,13 +49,36 @@ test("projection sanitizer consumes Windows, UNC, mixed, and POSIX paths contain
     "open C:\\Program Files (x86)\\Secret Folder\\data.txt",
     "open /Users/Alice Smith/private/notes.txt",
     "open file:///C:/Users/Alice Smith/secret.txt",
+    "open /data/Alice Smith/secret.db",
+    "open /projects/acme/.env",
+    "open /app/config/production.yml",
     '{"path":"C:\\\\Users\\\\Alice Smith\\\\secret.txt"}',
   ];
   for (const input of inputs) {
     const output = sanitizeProjectionText(input);
     assert.match(output, /\[redacted-(?:path|url)\]/);
-    assert.doesNotMatch(output, /Alice Smith|Secret Folder|data\.txt|notes\.txt/);
+    assert.doesNotMatch(
+      output,
+      /Alice Smith|Secret Folder|data\.txt|notes\.txt|secret\.db|acme|production\.yml/,
+    );
   }
+});
+
+test("projection sanitizer strips YAML block-scalar credentials without touching safe blocks", () => {
+  const input = [
+    "api_key: |",
+    "  yaml-secret-one",
+    "  yaml-secret-two",
+    "password: >-",
+    "  yaml-secret-three",
+    'safe: |',
+    '  visible text',
+  ].join("\n");
+  const output = sanitizeProjectionText(input);
+  assert.doesNotMatch(output, /yaml-secret/);
+  assert.match(output, /\[redacted-secret\]/);
+  assert.match(output, /safe: \|/);
+  assert.match(output, /visible text/);
 });
 
 test("projection sanitizer redacts GitHub PATs, headers, URLs, and bearer values", () => {

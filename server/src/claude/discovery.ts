@@ -197,11 +197,15 @@ export async function discoverClaudeSessions(
   config: HostConfig,
   limit = MAX_SESSIONS,
   timeoutMs = 30_000,
+  signal?: AbortSignal,
 ): Promise<ClaudeSessionSummary[]> {
+  signal?.throwIfAborted();
   ensureHostEnabled(config);
   const home = config.claudeHome || "~/.claude";
   if (config.kind === "local") {
-    return discoverClaudeSessionsFromHome(localClaudeHome(home), limit);
+    const sessions = discoverClaudeSessionsFromHome(localClaudeHome(home), limit);
+    signal?.throwIfAborted();
+    return sessions;
   }
   if (config.kind !== "ssh") {
     throw new Error("Claude Code discovery is available only for local and SSH hosts");
@@ -210,7 +214,10 @@ export async function discoverClaudeSessions(
     config,
     ["python3", "-c", REMOTE_SCAN, home],
     timeoutMs,
+    10,
+    signal,
   );
+  signal?.throwIfAborted();
   if (!result.ok) {
     throw new Error(
       result.timedOut
@@ -219,6 +226,7 @@ export async function discoverClaudeSessions(
     );
   }
   const parsed = JSON.parse(result.stdout) as { sessions?: unknown[] };
+  signal?.throwIfAborted();
   return (parsed.sessions ?? []).filter(
     (entry): entry is ClaudeSessionSummary =>
       Boolean(entry && typeof entry === "object" && (entry as ClaudeSessionSummary).provider === "claude-code"),

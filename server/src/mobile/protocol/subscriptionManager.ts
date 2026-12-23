@@ -262,13 +262,13 @@ export class ProtocolSubscriptionManager {
             epoch: subscription.expectedEpoch,
             seq: pageSeq,
           };
+          subscription.lastSentSeq = pageSeq;
           await this.send(this.streamMessage(subscription, {
             kind: "snapshot",
             page: subscription.snapshotPages[pageSeq - 1]!,
             final: pageSeq === subscription.snapshotPages.length,
             cursor,
           }, true));
-          subscription.lastSentSeq = pageSeq;
         }
         if (subscription.ackedSeq < subscription.snapshotPages.length) return;
         subscription.snapshotComplete = true;
@@ -288,12 +288,12 @@ export class ProtocolSubscriptionManager {
         await this.sendResync(subscription, { reason: "buffer_overrun", nextCursor: latest });
         return;
       }
+      subscription.lastSentSeq = nextSeq;
       await this.send(this.streamMessage(subscription, {
         kind: "delta",
         delta: entry.delta,
         cursor: entry.cursor,
       }, true));
-      subscription.lastSentSeq = nextSeq;
     }
   }
 

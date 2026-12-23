@@ -7,6 +7,10 @@ import { SessionController } from "../../mobile/src/features/session/sessionCont
 import { createRealWorkGatewayClient } from "../../mobile/src/features/work/realGatewayClient.js";
 import { WorkController } from "../../mobile/src/features/work/workController.js";
 import { createMobileProtocolClientFactory } from "../../mobile/src/transport/mobileProtocolClient.js";
+import {
+  openGatewaySourceStream,
+  type ActiveGatewayStreamInvalidation,
+} from "../../mobile/src/features/connect/gatewayStreamBoundary.js";
 import { MobileProtocolRegistry } from "../src/mobile/protocol/capabilities.js";
 import { createMobileProtocolConnection } from "../src/mobile/protocol/connection.js";
 import { LocalGatewaySessionFixture } from "../src/mobile/protocol/fixtures/localGatewaySessionSource.js";
@@ -86,6 +90,7 @@ async function realProtocolHarness(model: MobileSessionReadModel) {
   const registry = new MobileProtocolRegistry();
   registerMobileSessionReadModel(registry, model);
   const clientSent: Array<Record<string, unknown>> = [];
+  const serverSent: ProtocolMessage[] = [];
   const frameListeners = new Set<(frame: Uint8Array) => void>();
   const closeListeners = new Set<(event: { readonly code: string }) => void>();
   let serverConnection!: ReturnType<typeof createMobileProtocolConnection>;
@@ -115,6 +120,7 @@ async function realProtocolHarness(model: MobileSessionReadModel) {
   serverConnection = createMobileProtocolConnection({
     enabled: true,
     send: (message: ProtocolMessage) => {
+      serverSent.push(message);
       const frame = encodeFrame(message);
       queueMicrotask(() => {
         for (const listener of frameListeners) listener(frame);
@@ -139,11 +145,33 @@ async function realProtocolHarness(model: MobileSessionReadModel) {
   return {
     client,
     clientSent,
+    serverSent,
     transport,
     close: async () => {
       await client.close("test_complete");
       await serverConnection.close("test_complete");
     },
+  };
+}
+
+function providerSource(harness: Awaited<ReturnType<typeof realProtocolHarness>>) {
+  const invalidations = new Set<ActiveGatewayStreamInvalidation>();
+  const connection = {
+    state: { connectionId: "connection-provider-test" },
+    openGatewayStream: (input: Parameters<typeof openGatewaySourceStream>[2]) =>
+      harness.client.openStream({
+        method: input.method,
+        params: input.params,
+        onEvent: input.onEvent,
+        onInvalidated: input.onInvalidated as never,
+      }),
+  };
+  return {
+    mode: "real-ready",
+    request: (method: string, params: Record<string, unknown>) =>
+      harness.client.request(method, params),
+    openStream: (input: Parameters<typeof openGatewaySourceStream>[2]) =>
+      openGatewaySourceStream(connection, invalidations, input),
   };
 }
 
@@ -178,13 +206,7 @@ test("real SessionController ACKs live deltas through ProtocolStreamRegistry aft
   });
   const harness = await realProtocolHarness(model);
   try {
-    const sessionClient = createRealSessionGatewayClient({
-      mode: "real-ready",
-      request: (method: string, params: Record<string, unknown>) =>
-        harness.client.request(method, params),
-      openStream: (input: Parameters<typeof harness.client.openStream>[0]) =>
-        harness.client.openStream(input),
-    });
+    const sessionClient = createRealSessionGatewayClient(providerSource(harness));
     const controller = new SessionController(sessionClient, sessionId, IDENTITY);
     await controller.start();
     await settle();
@@ -250,13 +272,7 @@ test("real WorkController ACKs live deltas through ProtocolStreamRegistry after 
   });
   const harness = await realProtocolHarness(model);
   try {
-    const workClient = createRealWorkGatewayClient({
-      mode: "real-ready",
-      request: (method: string, params: Record<string, unknown>) =>
-        harness.client.request(method, params),
-      openStream: (input: Parameters<typeof harness.client.openStream>[0]) =>
-        harness.client.openStream(input),
-    });
+    const workClient = createRealWorkGatewayClient(providerSource(harness));
     const controller = new WorkController(workClient, IDENTITY);
     await controller.start();
     await settle();

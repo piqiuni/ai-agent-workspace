@@ -24,6 +24,7 @@ import {
   createGatewayMobileSessionSource,
   GatewaySessionSourceError,
 } from "../src/mobile/protocol/gatewaySessionSource.js";
+import { discoverIndexedSessions } from "../src/sessionIndex.js";
 import {
   gatewaySessionId,
   MOBILE_WORK_MAX_ATTENTION,
@@ -500,6 +501,63 @@ test("non-authoritative discovery warnings surface as unavailable instead of emp
   assert.equal(empty.hosts.length, 1);
   assert.equal(empty.workspaces.length, 1);
   assert.equal(empty.sessions.length, 0);
+});
+
+test("non-cooperative discovery is bounded by the request AbortSignal", async () => {
+  const host = {
+    id: "host-1",
+    userId: AUTH.userId,
+    config: { name: "Local", kind: "local" as const },
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const workspace = {
+    id: "workspace-1",
+    userId: AUTH.userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: "/data/example/repo",
+    branch: "main",
+    kind: "checkout" as const,
+    parentWorkspaceId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  let started = false;
+  const source = createGatewayMobileSessionSource({
+    listHosts: () => [host],
+    listWorkspaces: () => [workspace],
+    listProjects: () => [],
+    discoverIndexedSessions: (() => {
+      started = true;
+      return new Promise(() => undefined);
+    }) as never,
+  });
+  const abort = new AbortController();
+  const pending = source.listWork(AUTH.userId, abort.signal);
+  for (let index = 0; index < 100 && !started; index += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.equal(started, true);
+  abort.abort(new Error("discovery cancelled"));
+  await assert.rejects(pending, /discovery cancelled|abort/);
+
+  const preAborted = new AbortController();
+  preAborted.abort(new Error("filters cancelled"));
+  await assert.rejects(
+    discoverIndexedSessions(AUTH.userId, {
+      providers: ["codex"],
+      hosts: [],
+      workspaces: [],
+      query: "",
+      archiveFilter: "0",
+      statusFilter: "",
+      projectFilter: "",
+      limit: 10,
+      signal: preAborted.signal,
+    }),
+    /filters cancelled|abort/,
+  );
 });
 
 test("transcript history pages are bounded, opaque and expire safely", async () => {

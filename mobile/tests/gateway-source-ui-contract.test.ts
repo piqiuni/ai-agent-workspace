@@ -45,12 +45,14 @@ test('AppShell does not start in a writable demo-ready state', () => {
 
 test('demo mode is explicit and the More preview selector is unavailable in real-ready mode', () => {
   const provider = source('src/features/connect/GatewaySourceProvider.tsx');
+  const boundary = source('src/features/connect/gatewayStreamBoundary.ts');
   assert.match(provider, /demoSelected: demoPreviewEnabled/);
   assert.match(provider, /retainedCacheScope: retainedCacheScopeRef\.current/);
   assert.match(provider, /setDemoPreviewEnabled\(false\)/);
-  assert.match(provider, /event\.kind === 'closed' \|\| event\.kind === 'resync-required'/);
-  assert.match(provider, /close: async \(\) =>/);
-  assert.match(provider, /activeInvalidationsRef\.current\.delete\(entry\)/);
+  assert.match(provider, /openGatewaySourceStream\(\s*connection,\s*activeInvalidationsRef\.current,/);
+  assert.match(boundary, /event\.kind === 'closed' \|\| event\.kind === 'resync-required'/);
+  assert.match(boundary, /close: async \(\) =>/);
+  assert.match(boundary, /activeInvalidations\.delete\(entry\)/);
   const more = source('app/(tabs)/more.tsx');
   assert.match(more, /useGatewaySource\(\)/);
   assert.match(more, /canChooseDemo/);
