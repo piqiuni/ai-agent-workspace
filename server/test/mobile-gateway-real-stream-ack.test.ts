@@ -80,10 +80,17 @@ function textTurn(index: number, text: string): TranscriptTurn {
   };
 }
 
-async function settle(): Promise<void> {
-  for (let index = 0; index < 10; index += 1) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
+async function waitFor(
+  predicate: () => boolean,
+  message: string,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
   }
+  assert.fail(message);
 }
 
 async function realProtocolHarness(model: MobileSessionReadModel) {
@@ -209,8 +216,10 @@ test("real SessionController ACKs live deltas through ProtocolStreamRegistry aft
     const sessionClient = createRealSessionGatewayClient(providerSource(harness));
     const controller = new SessionController(sessionClient, sessionId, IDENTITY);
     await controller.start();
-    await settle();
-    assert.equal(controller.getState().phase, "ready");
+    await waitFor(
+      () => controller.getState().phase === "ready",
+      "SessionController did not become ready",
+    );
 
     source.replaceTranscript(sessionId, [
       textTurn(1, "Initial"),
@@ -221,7 +230,27 @@ test("real SessionController ACKs live deltas through ProtocolStreamRegistry aft
       AUTH,
       new AbortController().signal,
     );
-    await settle();
+    // The real client releases events queued before subscription handoff on a
+    // timer task; wait for the observed state instead of counting loop turns.
+    await waitFor(
+      () =>
+        controller.getState().items.some(
+          (item) =>
+            item.kind === "message" &&
+            item.blocks[0]?.kind === "text" &&
+            item.blocks[0].text === "Live delta",
+        ),
+      "SessionController did not receive the live delta",
+    );
+    await waitFor(
+      () =>
+        harness.clientSent.some(
+          (message) =>
+            message.type === "stream.ack" &&
+            (message.cursor as { seq?: number } | undefined)?.seq === 2,
+        ),
+      "SessionController ACK did not reach the Gateway",
+    );
     assert.equal(
       controller.getState().items.map((item) =>
         item.kind === "message" && item.blocks[0]?.kind === "text"
@@ -275,15 +304,31 @@ test("real WorkController ACKs live deltas through ProtocolStreamRegistry after 
     const workClient = createRealWorkGatewayClient(providerSource(harness));
     const controller = new WorkController(workClient, IDENTITY);
     await controller.start();
-    await settle();
-    assert.equal(controller.getState().phase, "ready");
+    await waitFor(
+      () => controller.getState().phase === "ready",
+      "WorkController did not become ready",
+    );
 
     source.replaceWork({
       ...data,
       sessions: [{ ...data.sessions[0]!, title: "Updated live" }],
     });
     await model.readWorkSnapshot(AUTH, new AbortController().signal);
-    await settle();
+    await waitFor(
+      () =>
+        controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.title ===
+        "Updated live",
+      "WorkController did not receive the live delta",
+    );
+    await waitFor(
+      () =>
+        harness.clientSent.some(
+          (message) =>
+            message.type === "stream.ack" &&
+            (message.cursor as { seq?: number } | undefined)?.seq === 2,
+        ),
+      "WorkController ACK did not reach the Gateway",
+    );
     assert.equal(
       controller.getState().hosts[0]?.workspaces[0]?.sessions[0]?.title,
       "Updated live",
