@@ -89,6 +89,29 @@ function normalizePathForMatch(value: string): string {
   return value.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
 }
 
+function workspaceForTask(
+  userId: string,
+  task: TaskItem,
+  workspaces: readonly WorkspaceRow[],
+): WorkspaceRow | undefined {
+  const persisted = resolvePersistedTaskWorkspace(userId, task, workspaces);
+  if (persisted) return persisted;
+  // Legacy Codex sessions may have only a trusted same-user summary/cwd hint.
+  const identity = parseConversationIdentityKey(
+    task.conversationId ?? task.sourceConversationId ?? "",
+  );
+  if (!identity || identity.hostId !== task.hostId) return undefined;
+  const summary = cachedSessionTitle(identity.hostId, identity.nativeId);
+  const cwd = typeof summary?.cwd === "string" ? summary.cwd.trim() : "";
+  if (!cwd || cwd.length > 4_096) return undefined;
+  const normalized = normalizePathForMatch(cwd);
+  return workspaces.find(
+    (workspace) =>
+      workspace.hostId === identity.hostId &&
+      normalizePathForMatch(workspace.cwd) === normalized,
+  );
+}
+
 function collectTaskItems(
   userId: string,
   now: number,
@@ -252,17 +275,29 @@ function collectSwarms(
   readonly swarms: readonly MobileRunsSourceSwarm[];
   readonly capability: "supported" | "unsupported" | "unknown";
   readonly omittedSwarms: number;
+  readonly truncated: boolean;
 } {
   if (!access.gatewayTaskScope) {
-    return { swarms: Object.freeze([]), capability: "unsupported", omittedSwarms: 0 };
+    return {
+      swarms: Object.freeze([]),
+      capability: "unsupported",
+      omittedSwarms: 0,
+      truncated: false,
+    };
   }
   const agyHosts = hosts.filter(
     (host) => host.config.enabled !== false && hostSupportsAgy(host),
   );
   if (agyHosts.length === 0 || workspaces.length === 0) {
-    return { swarms: Object.freeze([]), capability: "supported", omittedSwarms: 0 };
+    return {
+      swarms: Object.freeze([]),
+      capability: "supported",
+      omittedSwarms: 0,
+      truncated: false,
+    };
   }
   let capability: "supported" | "unknown" = "supported";
+  let omittedFromCache = 0;
   const cachedSources: CachedAgySource[] = [];
   for (const host of agyHosts) {
     const cached = cachedAgyConversations(userId, host.id, now);
@@ -270,9 +305,16 @@ function collectSwarms(
       capability = "unknown";
       continue;
     }
+    omittedFromCache += Math.max(
+      0,
+      cached.totalCandidates - cached.conversations.length,
+    );
     cachedSources.push({ host, conversations: cached.conversations });
   }
-  const selected = selectBoundedAgyCandidates(cachedSources);
+  const selected = selectBoundedAgyCandidates(cachedSources, {
+    accept: (source, conversation) =>
+      agyWorkspaceFor(conversation, source.host, workspaces) !== undefined,
+  });
   const swarms: MobileRunsSourceSwarm[] = [];
   for (const { host, conversation } of selected.candidates) {
     const rawSummary = conversation.swarmSummary;
@@ -301,7 +343,8 @@ function collectSwarms(
   return {
     swarms: Object.freeze(swarms),
     capability,
-    omittedSwarms: selected.omitted,
+    omittedSwarms: omittedFromCache + selected.omitted,
+    truncated: selected.scanTruncated || omittedFromCache > 0,
   };
 }
 
@@ -410,6 +453,7 @@ export function createGatewayMobileRunsSource(
         omitted: {
           swarms: swarmResult.omittedSwarms,
         },
+        truncated: swarmResult.truncated,
         capabilities: {
           tasks: "supported",
           delegations: access.gatewayTaskScope ? "supported" : "unsupported",
@@ -441,7 +485,7 @@ export function createGatewayMobileRunsSource(
       if (!wireTask || expectedScope !== input.sessionId) {
         throw new GatewayMobileRunsSourceError("conflict");
       }
-      const workspace = resolvePersistedTaskWorkspace(userId, task, workspaces);
+      const workspace = workspaceForTask(userId, task, workspaces);
       if (!artifactScopeAllows(task, wireTask, input.sessionId, workspace, access)) {
         throw new GatewayMobileRunsSourceError("forbidden");
       }

@@ -632,7 +632,10 @@ export function projectRunsSourceData(
     tasks,
     delegations,
     swarms,
+    // Candidate-cache truncation can be explicit even when unscanned entries
+    // cannot be classified as Swarms without reading them.
     truncated:
+      data.truncated === true ||
       omitted.tasks > 0 ||
       omitted.delegations > 0 ||
       omitted.swarms > 0 ||

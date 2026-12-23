@@ -434,6 +434,60 @@ test("disabled Host history, task-scope filtering, conversation scope and servic
     new AbortController().signal,
   );
   assert.equal(workspaceArtifacts.sessionId, targetTask.conversationId);
+
+  const summaryWorkspaceId = "mobile-runs-summary-workspace";
+  dbModule.insertWorkspace({
+    id: summaryWorkspaceId,
+    userId: USER_ID,
+    projectId: null,
+    hostId: HOST_ID,
+    cwd: "/fixture/summary-fallback-workspace",
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  turnModule.recordTurnActivity({
+    userId: USER_ID,
+    hostId: HOST_ID,
+    threadId: "thread-summary",
+    turnId: "turn-summary",
+    status: "running",
+    at: NOW - 500,
+  });
+  const { rememberSummary } = await import("../src/sessions/cache.js");
+  rememberSummary(HOST_ID, "thread-summary", {
+    cwd: "/fixture/summary-fallback-workspace",
+  } as never);
+  const summaryGatewayAuth = {
+    ...gatewayAuth,
+    deviceId: "dev:v1:77777777-7777-4777-8777-777777777777",
+  };
+  const withSummaryTask = await model.readRunsSnapshot(
+    summaryGatewayAuth,
+    new AbortController().signal,
+  );
+  const summaryTask = withSummaryTask.tasks.find(
+    (candidate) =>
+      candidate.hostId === HOST_ID && candidate.nativeId === "turn-summary",
+  );
+  assert.ok(summaryTask?.conversationId);
+  const summaryWorkspaceAuth = scopedAuth({
+    grantScopes: [{
+      capability: "transcripts.read",
+      resource: { kind: "workspace", id: summaryWorkspaceId },
+      constraints: {},
+    }],
+    grants: ["transcripts.read"],
+  });
+  const callsBeforeSummary = sessionCalls.count;
+  const summaryArtifacts = await model.readRunArtifacts(
+    { taskId: summaryTask.id, sessionId: summaryTask.conversationId },
+    summaryWorkspaceAuth,
+    new AbortController().signal,
+  );
+  assert.equal(summaryArtifacts.sessionId, summaryTask.conversationId);
+  assert.equal(sessionCalls.count, callsBeforeSummary + 1);
+
   const unknownHostArtifacts = await model.readRunArtifacts(
     { taskId: targetTask.id, sessionId: targetTask.conversationId! },
     gatewayAuth,
@@ -568,30 +622,101 @@ test("runs.snapshot reads no live AGY RPC and reports unknown when no cache exis
       if (!rpcFrame) await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.ok(rpcFrame, "the explicit cache warmer should issue an AGY list request");
-    const cachedConversations = Array.from({ length: 70 }, (_, index) => ({
-      id: `77777777-7777-4777-8777-${String(index + 1).padStart(12, "0")}`,
-      title: `Cached swarm ${index}`,
-      preview: "Swarm cached without a live read",
-      workspace: dataDir,
-      workspaces: [dataDir],
-      updatedAt: cachedNow,
-      numSteps: 4,
-      internal: false,
-      archived: false,
-      running: true,
-      swarmSummary: {
-        hasSwarm: true,
-        title: `Cached swarm ${index}`,
-        activeCount: 1,
-        waitingCount: 0,
-        stoppedCount: 0,
-        killedCount: 0,
-        totalMembers: 1,
-        boardHeadSeq: 3,
-        planDone: 0,
-        planTotal: 1,
-      },
-    }));
+    const cachedConversations = [
+      ...Array.from({ length: 70 }, (_, index) => ({
+        id: `77777777-7777-4777-8777-${String(index + 1).padStart(12, "0")}`,
+        title: `Ordinary ${index}`,
+        preview: "No swarm summary",
+        workspace: dataDir,
+        workspaces: [dataDir],
+        updatedAt: cachedNow,
+        numSteps: 4,
+        internal: false,
+        archived: false,
+        running: true,
+      })),
+      ...Array.from({ length: 10 }, (_, index) => {
+        const offset = 70 + index;
+        return {
+          id: `77777777-7777-4777-8777-${String(offset + 1).padStart(12, "0")}`,
+          title: `Archived swarm ${index}`,
+          preview: "Archived",
+          workspace: dataDir,
+          workspaces: [dataDir],
+          updatedAt: cachedNow,
+          numSteps: 4,
+          internal: false,
+          archived: true,
+          running: false,
+          swarmSummary: {
+            hasSwarm: true,
+            title: `Archived swarm ${index}`,
+            activeCount: 1,
+            waitingCount: 0,
+            stoppedCount: 0,
+            killedCount: 0,
+            totalMembers: 1,
+            boardHeadSeq: 3,
+            planDone: 0,
+            planTotal: 1,
+          },
+        };
+      }),
+      ...Array.from({ length: 10 }, (_, index) => {
+        const offset = 80 + index;
+        return {
+          id: `77777777-7777-4777-8777-${String(offset + 1).padStart(12, "0")}`,
+          title: `Other workspace swarm ${index}`,
+          preview: "Out of workspace",
+          workspace: "/not-the-task-workspace",
+          workspaces: ["/not-the-task-workspace"],
+          updatedAt: cachedNow,
+          numSteps: 4,
+          internal: false,
+          archived: false,
+          running: true,
+          swarmSummary: {
+            hasSwarm: true,
+            title: `Other workspace swarm ${index}`,
+            activeCount: 1,
+            waitingCount: 0,
+            stoppedCount: 0,
+            killedCount: 0,
+            totalMembers: 1,
+            boardHeadSeq: 3,
+            planDone: 0,
+            planTotal: 1,
+          },
+        };
+      }),
+      ...Array.from({ length: 70 }, (_, index) => {
+        const offset = 90 + index;
+        return {
+          id: `77777777-7777-4777-8777-${String(offset + 1).padStart(12, "0")}`,
+          title: `Cached swarm ${index}`,
+          preview: "Swarm cached without a live read",
+          workspace: dataDir,
+          workspaces: [dataDir],
+          updatedAt: cachedNow,
+          numSteps: 4,
+          internal: false,
+          archived: false,
+          running: true,
+          swarmSummary: {
+            hasSwarm: true,
+            title: `Cached swarm ${index}`,
+            activeCount: 1,
+            waitingCount: 0,
+            stoppedCount: 0,
+            killedCount: 0,
+            totalMembers: 1,
+            boardHeadSeq: 3,
+            planDone: 0,
+            planTotal: 1,
+          },
+        };
+      }),
+    ];
     agents.handleAgentFrame(registered.session, {
       t: "agyResult",
       hostId,
@@ -601,7 +726,7 @@ test("runs.snapshot reads no live AGY RPC and reports unknown when no cache exis
       },
     });
     const warmed = await listing;
-    assert.equal(warmed.conversations.length, 70);
+    assert.equal(warmed.conversations.length, 160);
     agents.pollAgentFrames(token, instanceId);
     const cached = await model.readRunsSnapshot(auth, new AbortController().signal);
     assert.equal(cached.capabilities.swarms, "supported");
@@ -644,17 +769,47 @@ test("runs artifact reader uses direct bounded provider reads with no discovery 
   assert.match(readerText, /readRemoteAgySessionTranscript\(/);
 });
 
-test("cached AGY selection applies count and byte budgets before summary mapping", async () => {
+test("cached AGY selection filters before budgets and enforces a hard scan cap", async () => {
   const { selectBoundedAgyCandidates } = await import(
     "../src/mobile/runs/sourceSwarms.js"
   );
-  const conversations = Array.from({ length: 65 }, (_, index) => {
+  const swarmSummary = (title: string) => ({
+    hasSwarm: true,
+    title,
+    activeCount: 1,
+    waitingCount: 0,
+    stoppedCount: 0,
+    killedCount: 0,
+    totalMembers: 1,
+    boardHeadSeq: 3,
+    planDone: 0,
+    planTotal: 1,
+  });
+  const conversations = Array.from({ length: 65 }, (_, index) => ({
+    internal: false,
+    archived: false,
+    numSteps: 1,
+    title: `Swarm ${index}`,
+    workspace: "/workspace",
+    workspaces: ["/workspace"],
+    swarmSummary: swarmSummary(`Swarm ${index}`),
+  }));
+  const countBounded = selectBoundedAgyCandidates([{
+    host: { id: "host-1" },
+    conversations,
+  }] as never);
+  assert.equal(countBounded.candidates.length, 64);
+  assert.equal(countBounded.omitted, 1);
+
+  const scanBoundedConversations = Array.from({ length: 65 }, (_, index) => {
     const conversation: Record<string, unknown> = {
       internal: false,
+      archived: false,
       numSteps: 1,
       title: `Swarm ${index}`,
       workspace: "/workspace",
       workspaces: ["/workspace"],
+      swarmSummary: swarmSummary(`Swarm ${index}`),
     };
     if (index === 64) {
       Object.defineProperty(conversation, "swarmSummary", {
@@ -666,19 +821,62 @@ test("cached AGY selection applies count and byte budgets before summary mapping
     }
     return conversation;
   });
-  const countBounded = selectBoundedAgyCandidates([{
+  const scanBounded = selectBoundedAgyCandidates([{
     host: { id: "host-1" },
-    conversations,
-  }] as never);
-  assert.equal(countBounded.candidates.length, 64);
-  assert.equal(countBounded.omitted, 1);
+    conversations: scanBoundedConversations,
+  }] as never, { maxScan: 64 });
+  assert.equal(scanBounded.scanned, 64);
+  assert.equal(scanBounded.scanTruncated, true);
+  assert.equal(scanBounded.candidates.length, 64);
+
+  const mixedConversations = [
+    ...Array.from({ length: 64 }, (_, index) => ({
+      internal: false,
+      archived: index % 2 === 0,
+      numSteps: 1,
+      title: `Ordinary ${index}`,
+      workspace: "/workspace",
+      workspaces: ["/workspace"],
+    })),
+    {
+      internal: false,
+      archived: false,
+      numSteps: 1,
+      title: "Different workspace",
+      workspace: "/other",
+      workspaces: ["/other"],
+      swarmSummary: swarmSummary("Different workspace"),
+    },
+    {
+      internal: false,
+      archived: false,
+      numSteps: 1,
+      title: "real",
+      workspace: "/workspace",
+      workspaces: ["/workspace"],
+      swarmSummary: swarmSummary("real"),
+    },
+  ];
+  const filtered = selectBoundedAgyCandidates([{
+    host: { id: "host-1" },
+    conversations: mixedConversations,
+  }] as never, {
+    maxCandidates: 2,
+    accept: (_source: unknown, conversation: { readonly title?: string }) =>
+      conversation.title === "real",
+  });
+  assert.equal(filtered.candidates.length, 1);
+  assert.equal(filtered.candidates[0]?.conversation.title, "real");
+  assert.equal(filtered.omitted, 0);
 
   const byteHeavy = Array.from({ length: 8 }, (_, index) => ({
     internal: false,
+    archived: false,
     numSteps: 1,
     title: `${index}:${"x".repeat(4_000)}`,
     workspace: "/workspace",
     workspaces: ["/workspace"],
+    swarmSummary: swarmSummary(`Heavy ${index}`),
   }));
   const byteBounded = selectBoundedAgyCandidates([{
     host: { id: "host-1" },

@@ -1,8 +1,10 @@
 import type { AgyConversation } from "../../agy.js";
 import type { HostRow } from "../../db.js";
+import { sanitizeAgySwarmSummary } from "../../agySwarm/firewall.js";
 
 export const MAX_CACHED_AGY_SWARMS = 64;
 export const MAX_CACHED_AGY_BYTES = 32 * 1024;
+export const MAX_AGY_RAW_SCAN = 256;
 
 export interface CachedAgySource {
   readonly host: HostRow;
@@ -17,6 +19,8 @@ export interface BoundedAgyCandidate {
 export interface BoundedAgySelection {
   readonly candidates: readonly BoundedAgyCandidate[];
   readonly omitted: number;
+  readonly scanTruncated: boolean;
+  readonly scanned: number;
 }
 
 export function selectBoundedAgyCandidates(
@@ -24,6 +28,11 @@ export function selectBoundedAgyCandidates(
   options: {
     readonly maxCandidates?: number;
     readonly maxBytes?: number;
+    readonly maxScan?: number;
+    readonly accept?: (
+      source: CachedAgySource,
+      conversation: AgyConversation,
+    ) => boolean;
   } = {},
 ): BoundedAgySelection {
   const maxCandidates = Math.max(
@@ -34,12 +43,31 @@ export function selectBoundedAgyCandidates(
     1,
     Math.min(MAX_CACHED_AGY_BYTES, options.maxBytes ?? MAX_CACHED_AGY_BYTES),
   );
+  const maxScan = Math.max(
+    1,
+    Math.min(MAX_AGY_RAW_SCAN, options.maxScan ?? MAX_AGY_RAW_SCAN),
+  );
   const candidates: BoundedAgyCandidate[] = [];
   let bytes = 0;
   let omitted = 0;
-  for (const source of sources) {
+  let scanned = 0;
+  let scanTruncated = false;
+  scan: for (const source of sources) {
     for (const conversation of source.conversations) {
-      if (conversation.internal || conversation.numSteps <= 0) continue;
+      if (scanned >= maxScan) {
+        scanTruncated = true;
+        break scan;
+      }
+      scanned += 1;
+      if (
+        conversation.archived !== false ||
+        conversation.internal ||
+        conversation.numSteps <= 0 ||
+        !sanitizeAgySwarmSummary(conversation.swarmSummary) ||
+        (options.accept && !options.accept(source, conversation))
+      ) {
+        continue;
+      }
       const estimated = estimateAgyCandidateBytes(conversation);
       if (candidates.length >= maxCandidates || bytes + estimated > maxBytes) {
         omitted += 1;
@@ -55,6 +83,8 @@ export function selectBoundedAgyCandidates(
   return Object.freeze({
     candidates: Object.freeze(candidates),
     omitted,
+    scanTruncated,
+    scanned,
   });
 }
 

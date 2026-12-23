@@ -254,6 +254,7 @@ export interface MobileRunsSourceData {
   readonly swarms: readonly MobileRunsSourceSwarm[];
   readonly capabilities?: Partial<MobileRunsCapabilities>;
   readonly omitted?: Partial<MobileRunsOmittedCounts>;
+  readonly truncated?: boolean;
 }
 
 export interface MobileRunsSourceChange {
