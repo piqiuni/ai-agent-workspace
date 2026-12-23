@@ -110,10 +110,14 @@ server-derived gateway/device/`userScope` triple. The union of outcome-unknown
 or pending operation IDs from any domain blocks automatic reconnect and default
 route selection; an unreadable or malformed store in any domain also fails
 closed. Composer keeps its per-session guards for local blocking while
-maintaining the connection-scope aggregate; Inbox scoped keys are validated
-before they can satisfy the fence. Every scope hash includes Gateway, device,
-and authenticated user, so a revoked or reassigned user cannot inherit another
-scope's unknowns.
+maintaining the connection-scope aggregate; each aggregate slot is keyed by the
+full gateway/device/user/session digest so reloading or settling one session
+never replaces another session's unknown. Inbox scoped keys are validated
+before they can satisfy the fence, and a pre-upgrade
+`real:<gateway>:<device>` guard is migrated through the trusted legacy
+partition on the first connection-fence read. Every scope hash includes
+Gateway, device, and authenticated user, so a revoked or reassigned user cannot
+inherit another scope's unknowns.
 
 An explicit user action may disconnect the current channel and invoke the
 authorized-route recovery adapter; `GatewayConnectionController.connectRoute()`
@@ -187,8 +191,9 @@ Focused mobile coverage:
   journal fail-closed behavior, explicit authorized-route recovery through the
   durable journal adapter, an in-flight write promoted to unknown then
   disconnect/retry attempt, Composer/Inbox/Model union blocking each and
-  simultaneously with scope isolation and unreadable-store failure cases, and Connection
-  screen route-action wiring.
+  simultaneously, multi-session Composer reload/settle isolation, unmigrated
+  legacy Inbox migration, scope isolation, unreadable-store failure cases, and
+  Connection screen route-action wiring.
 - `tests/recovery-composer-route.test.ts`: route epoch clears the old snapshot
   and blocks send until the fresh authoritative snapshot completes; refresh
   also blocks send.

@@ -46,6 +46,7 @@ const OP_UNKNOWN = '11111111-1111-4111-8111-111111111111';
 const OP_COMPOSER = '22222222-2222-4222-8222-222222222222';
 const OP_INBOX = '33333333-3333-4333-8333-333333333333';
 const OP_COMPOSER_PENDING = '44444444-4444-4444-8444-444444444444';
+const OP_COMPOSER_B = '55555555-5555-4555-8555-555555555555';
 const SSH_ROUTE = Object.freeze({
   kind: 'ssh' as const,
   host: 'studio.example.com',
@@ -163,6 +164,24 @@ async function seedInboxUnknown(scope: OperationRecoveryScope, storage: SecureKe
   await inbox.write([
     {
       itemId: 'item-connection-fence',
+      operationId: OP_INBOX,
+      revision: 1,
+      status: 'outcome_unknown',
+    },
+  ]);
+}
+
+async function seedLegacyInboxUnknown(
+  scope: OperationRecoveryScope,
+  storage: SecureKeyValueStore,
+) {
+  const legacy = await loadSecureInboxRecoveryStore(
+    `real:${scope.gatewayId}:${scope.deviceId}`,
+    storage,
+  );
+  await legacy.write([
+    {
+      itemId: 'item-legacy-connection-fence',
       operationId: OP_INBOX,
       revision: 1,
       status: 'outcome_unknown',
@@ -327,6 +346,10 @@ test('in-flight write promoted to unknown blocks automatic reconnect and default
 async function exerciseUnionFence(
   seed: (scope: OperationRecoveryScope, storage: SecureKeyValueStore) => Promise<void>,
   label: string,
+  verifyAfterRecovery?: (
+    scope: OperationRecoveryScope,
+    storage: SecureKeyValueStore,
+  ) => Promise<void>,
 ): Promise<void> {
   const storage = memoryStorage();
   const stack = await recoveryStack({
@@ -369,6 +392,7 @@ async function exerciseUnionFence(
   assert.equal(stack.controller.getState().route?.kind, 'relay', label);
   assert.equal(stack.relay.dialCalls, 1, label);
   assert.equal(stack.inputs.length, 1, label);
+  if (verifyAfterRecovery) await verifyAfterRecovery(scope, storage);
   await stack.controller.dispose();
 }
 
@@ -406,6 +430,64 @@ test('Composer connection aggregate includes pending writes and removes them aft
   );
   await guard.settlePending(OP_COMPOSER_PENDING);
   assert.deepEqual(await loadComposerConnectionUnknownOperationIds(scope, storage), []);
+});
+
+test('multi-session Composer aggregate survives reload and settling another session', async () => {
+  const storage = memoryStorage();
+  const stack = await recoveryStack();
+  const ready = await stack.controller.connect();
+  const connectionScope = authenticatedConnectionRecoveryScope(stack.record, ready);
+  assert.ok(connectionScope);
+  const scopeA = { ...connectionScope, sessionId: 'sess:v1:session-a' };
+  const scopeB = { ...connectionScope, sessionId: 'sess:v1:session-b' };
+  const guardA = createPersistentUnknownWriteGuard(scopeA, { storage });
+  const guardB = createPersistentUnknownWriteGuard(scopeB, { storage });
+  await guardA.record(OP_COMPOSER);
+  await guardB.record(OP_COMPOSER_B);
+
+  const reloadA = createPersistentUnknownWriteGuard(scopeA, { storage });
+  const reloadB = createPersistentUnknownWriteGuard(scopeB, { storage });
+  await Promise.all([reloadA.load(), reloadB.load()]);
+  let read = await readConnectionRecovery({
+    record: stack.record,
+    state: ready,
+    storage,
+  });
+  assert.equal(read.status, 'ready');
+  if (read.status === 'ready') {
+    assert.deepEqual(read.unknownOperationIds, [OP_COMPOSER, OP_COMPOSER_B]);
+  }
+
+  await reloadB.settlePending(OP_COMPOSER_B);
+  read = await readConnectionRecovery({ record: stack.record, state: ready, storage });
+  assert.equal(read.status, 'ready');
+  if (read.status === 'ready') assert.deepEqual(read.unknownOperationIds, [OP_COMPOSER]);
+  await reloadA.load();
+  read = await readConnectionRecovery({ record: stack.record, state: ready, storage });
+  assert.equal(read.status, 'ready');
+  if (read.status === 'ready') assert.deepEqual(read.unknownOperationIds, [OP_COMPOSER]);
+  await stack.controller.dispose();
+});
+
+test('unmigrated legacy Inbox guard blocks automatic reconnect and migrates at the connection fence', async () => {
+  await exerciseUnionFence(
+    seedLegacyInboxUnknown,
+    'unmigrated legacy Inbox unknown',
+    async (scope, storage) => {
+      const migrated = await loadSecureInboxRecoveryStore(
+        `real:scope:${operationRecoveryScopeKey(scope)}`,
+        storage,
+      );
+      assert.deepEqual(migrated.read(), [
+        {
+          itemId: 'item-legacy-connection-fence',
+          operationId: OP_INBOX,
+          revision: 1,
+          status: 'outcome_unknown',
+        },
+      ]);
+    },
+  );
 });
 
 test('connection recovery fence isolates all three domain stores by authenticated scope and revocation', async () => {

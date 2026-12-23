@@ -113,6 +113,7 @@ export async function readConnectionRecovery(input: {
     const inbox = await loadSecureInboxRecoveryStore(
       `real:scope:${operationRecoveryScopeKey(scope)}`,
       storage,
+      `real:${scope.gatewayId}:${scope.deviceId}`,
     );
     const guards = validRecoveredGuards(inbox.read());
     if (!guards) throw new Error('inbox_recovery_unavailable');

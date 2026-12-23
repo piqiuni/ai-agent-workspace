@@ -72,11 +72,6 @@ export function createPersistentUnknownWriteGuard(
   const digest = scopeDigest(scope);
   const unknownKey = `${UNKNOWN_KEY_PREFIX}${digest}`;
   const pendingKey = `${PENDING_KEY_PREFIX}${digest}`;
-  const connectionScope: ConnectionUnknownWriteScope = {
-    gatewayId: scope.gatewayId,
-    deviceId: scope.deviceId,
-    userScope: scope.userScope,
-  };
   const storage = options.storage ?? createExpoSecureKeyValueStore();
   const connectionIds = (
     unknown: ReadonlySet<string>,
@@ -111,7 +106,7 @@ export function createPersistentUnknownWriteGuard(
       if (unknownRaw !== null || pendingRaw !== null) {
         try {
           await updateConnectionUnknownAggregate(
-            connectionScope,
+            scope,
             storage,
             { mode: 'replace', operationIds: connectionIds(unknown, pending) },
           );
@@ -137,7 +132,7 @@ export function createPersistentUnknownWriteGuard(
       cached.add(operationId);
       try {
         await updateConnectionUnknownAggregate(
-          connectionScope,
+          scope,
           storage,
           { mode: 'add', operationId },
         );
@@ -153,7 +148,7 @@ export function createPersistentUnknownWriteGuard(
       pending.set(operation.operationId, Object.freeze({ ...operation }));
       try {
         await updateConnectionUnknownAggregate(
-          connectionScope,
+          scope,
           storage,
           { mode: 'add', operationId: operation.operationId },
         );
@@ -178,7 +173,7 @@ export function createPersistentUnknownWriteGuard(
           storage.setItem(unknownKey, JSON.stringify([...unknown].sort())),
         ]);
         await updateConnectionUnknownAggregate(
-          connectionScope,
+          scope,
           storage,
           { mode: 'remove', operationId },
         );
@@ -373,14 +368,14 @@ function serializeConnectionUnknownAggregate(
 }
 
 async function updateConnectionUnknownAggregate(
-  scope: ConnectionUnknownWriteScope,
+  scope: UnknownWriteGuardScope,
   storage: SecureKeyValueStore,
   change:
     | { readonly mode: 'replace'; readonly operationIds: readonly string[] }
     | { readonly mode: 'add' | 'remove'; readonly operationId: string },
 ): Promise<void> {
   const key = composerConnectionUnknownWriteKey(scope);
-  const sessionDigest = connectionScopeDigest(scope);
+  const sessionDigest = scopeDigest(scope);
   if (change.mode === 'replace') {
     if (
       change.operationIds.length > MAX_CONNECTION_OPERATION_IDS ||
