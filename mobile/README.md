@@ -117,6 +117,21 @@ installation:
 The app contains no WebView and does not import the existing desktop React DOM
 or CSS.
 
+## Gateway Data Source
+
+The root provider exposes `GatewaySource` from `src/features/connect`:
+`demo`, `real-not-ready(reason)`, and `real-ready(connection)`. Only the ready
+handle can issue typed requests or open ACK/resync-aware streams. It carries
+the full Gateway/device/connection epoch and capability method revisions and
+safety, plus an explicit trusted read-only cache scope bound to the Gateway's
+opaque authenticated `userScope` or `do-not-persist`. Operation methods require
+an operation ID and ambiguous post-dispatch loss becomes outcome-unknown.
+Unpaired idle is real-not-ready; demo requires explicit selection and the More
+preview selector is unavailable while real-ready.
+Declined, revoked, incompatible, offline, and transport-failure states remain
+real and never fall back to simulation. See
+[`docs/gateway-source.md`](docs/gateway-source.md).
+
 ## Commands
 
 ```powershell
@@ -190,7 +205,11 @@ npm run test:release
 npm run release:metadata -- --build-number 42
 ```
 
-`mobile-ci.yml` is unsigned. `mobile-release.yml` is manual and defaults to a
-`dry_run` that uses an ephemeral Android test key and an unsigned iOS simulator
-build. Store uploads require explicit inputs and protected GitHub Environments
-for `google-play` or `app-store-connect`.
+`mobile-ci` is unsigned and validates release metadata in preview mode without
+release monotonicity. Manual `mobile-release` defaults to `dry_run=true` and
+builds unsigned Android APK/AAB test artifacts plus an unsigned iOS simulator
+archive without signing secrets. Signed candidates require `dry_run=false`,
+protected `android-release-signing` / `ios-release-signing` environments,
+pinned certificate digests, and durable `mobile/scripts/release-lineage.json`.
+Store uploads require explicit publish inputs and protected `google-play` /
+`app-store-connect` environments.

@@ -1,8 +1,14 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useMemo, type ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppShellProvider, useAppShell } from '../src/state/AppShellContext';
 import { GatewayConnectionProvider } from '../src/features/connect/ConnectionProvider';
+import {
+  GatewaySourceProvider,
+  offlinePartitionForGatewaySource,
+  useGatewaySource,
+} from '../src/features/connect';
 import { MOBILE_RUNTIME_CONFIG } from '../src/config/runtime';
 import { OfflineDataProvider } from '../src/features/drafts/OfflineDataProvider';
 import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
@@ -14,13 +20,24 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AppShellProvider>
         <GatewayConnectionProvider gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}>
-          <OfflineDataProvider>
-            <RootNavigator />
-          </OfflineDataProvider>
+          <GatewaySourceProvider>
+            <ScopedOfflineDataProvider>
+              <RootNavigator />
+            </ScopedOfflineDataProvider>
+          </GatewaySourceProvider>
         </GatewayConnectionProvider>
       </AppShellProvider>
     </SafeAreaProvider>
   );
+}
+
+function ScopedOfflineDataProvider({ children }: { children: ReactNode }) {
+  const source = useGatewaySource();
+  const scope = useMemo(
+    () => offlinePartitionForGatewaySource(source),
+    [source.cacheScope.kind, source.cacheScope],
+  );
+  return <OfflineDataProvider scope={scope}>{children}</OfflineDataProvider>;
 }
 
 function RootNavigator() {

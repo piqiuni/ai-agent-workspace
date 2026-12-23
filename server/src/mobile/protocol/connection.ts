@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   UUID_PATTERN,
   parseProtocolMessage,
@@ -224,6 +224,15 @@ export class MobileProtocolConnection {
       protocolFeatures: this.features,
       capabilitySetDigest: this.resolvedCapabilities.digest,
       limits: this.limits,
+      extensions: {
+        "sovrel.cache": {
+          v: 1,
+          userScope: opaqueMobileUserScope(
+            this.options.gatewayId ?? "gateway",
+            this.auth.userId,
+          ),
+        },
+      },
     };
     const validated = validateWelcome(welcome);
     if (!validated.ok) {
@@ -666,4 +675,14 @@ export function createMobileProtocolConnection(
   options: MobileProtocolRuntimeOptions,
 ): MobileProtocolConnection {
   return MobileProtocolConnection.create(options);
+}
+
+export function opaqueMobileUserScope(gatewayId: string, userId: string): string {
+  const digest = createHash("sha256")
+    .update("sovrel-mobile-user-scope-v1\\u0000")
+    .update(gatewayId, "utf8")
+    .update("\\u0000")
+    .update(userId, "utf8")
+    .digest("hex");
+  return `usr:v1:${digest}`;
 }

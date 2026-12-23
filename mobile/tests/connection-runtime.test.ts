@@ -16,6 +16,7 @@ import {
   type SecureKeyValueStore,
 } from '../src/security/secureKeyValueStore';
 import { FakeClock, FakeNativeSecurityAdapter } from './connect-test-helpers';
+import type { SshRouteDialer } from '../src/features/connect/routeDialer';
 
 class MemorySecureStore implements SecureKeyValueStore {
   readonly values = new Map<string, string>();
@@ -189,6 +190,22 @@ test('default runtime resolves through the local native package and stays fail-c
   assert.equal(runtime.nativeState, 'native_module_missing');
   assert.equal(runtime.metadataPersistence, 'expo-secure-store');
   assert.ok(runtime.store instanceof SecureConnectionMetadataStore);
+  assert.equal(runtime.sshRoute, undefined);
+});
+
+test('runtime preserves an injected #409 SSH route dialer without changing native fail-closed state', async () => {
+  const ssh: SshRouteDialer = {
+    async dial() {
+      throw new Error('not used in runtime composition test');
+    },
+  };
+  const runtime = createMobileConnectionRuntime({
+    nativeBridge: { status: 'missing', reason: 'native_module_missing' },
+    secureStorage: new MemorySecureStore(),
+    ssh,
+  });
+  assert.equal(runtime.sshRoute, ssh);
+  assert.equal(runtime.nativeState, 'native_module_missing');
 });
 
 test('Expo SecureStore adapter is lazy, platform-backed, and device-bound', async () => {

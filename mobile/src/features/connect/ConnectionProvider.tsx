@@ -19,6 +19,11 @@ import {
 } from './pairingCoordinator';
 import { createRelayPairingEnrollmentTransport } from './pairingEnrollmentTransport';
 import {
+  GatewaySourceError,
+  type GatewayStreamOpenInput,
+  type GatewayStreamSubscription,
+} from './gatewaySource';
+import {
   createDefaultMobileConnectionRuntime,
   type MobileNativeRuntimeState,
   type MobileConnectionRuntime,
@@ -29,9 +34,8 @@ import {
   type ConnectionState,
   type PairingSession,
   type PairingSessionView,
+  type PairingUiStatus,
 } from './types';
-
-export type PairingUiStatus = 'idle' | 'submitting' | 'pending' | 'approved' | 'error';
 
 export interface GatewayConnectionContextValue {
   readonly gatewayHttpPort: number | undefined;
@@ -43,6 +47,8 @@ export interface GatewayConnectionContextValue {
   readonly pairingError: PairingFlowErrorCode | null;
   readonly nativeRuntimeState: MobileNativeRuntimeState;
   readonly metadataStorageState: 'ready' | 'unavailable';
+  readonly recordsLoaded: boolean;
+  readonly pairingFailureView: PairingSessionView | null;
   readonly busy: boolean;
   beginPairing(rawPayload: string): Promise<boolean>;
   probePairing(): Promise<void>;
@@ -52,6 +58,12 @@ export interface GatewayConnectionContextValue {
   retryMetadataStorage(): Promise<void>;
   selectRecord(recordId: string): Promise<void>;
   removeSelected(): Promise<void>;
+  requestGateway(
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown>;
+  openGatewayStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription>;
 }
 
 const GatewayConnectionContext = createContext<GatewayConnectionContextValue | null>(null);
@@ -96,6 +108,8 @@ export function GatewayConnectionProvider({
   const [metadataStorageState, setMetadataStorageState] = useState<'ready' | 'unavailable'>(
     'ready',
   );
+  const [recordsLoaded, setRecordsLoaded] = useState(false);
+  const [pairingFailureView, setPairingFailureView] = useState<PairingSessionView | null>(null);
   const [busy, setBusy] = useState(false);
   const [controller, setController] = useState<GatewayConnectionController | null>(null);
   const [state, setState] = useState<ConnectionState>(initialConnectionState);
@@ -111,6 +125,8 @@ export function GatewayConnectionProvider({
       setSelectedRecordId((current) => current ?? stored[0]?.recordId ?? null);
     } catch {
       setMetadataStorageState('unavailable');
+    } finally {
+      setRecordsLoaded(true);
     }
   }, []);
 
@@ -123,9 +139,13 @@ export function GatewayConnectionProvider({
         setMetadataStorageState('ready');
         setRecords(stored);
         setSelectedRecordId((current) => current ?? stored[0]?.recordId ?? null);
+        setRecordsLoaded(true);
       })
       .catch(() => {
-        if (active) setMetadataStorageState('unavailable');
+        if (active) {
+          setMetadataStorageState('unavailable');
+          setRecordsLoaded(true);
+        }
       });
     return () => {
       active = false;
@@ -141,6 +161,7 @@ export function GatewayConnectionProvider({
     const next = new GatewayConnectionController(selectedRecord, {
       security: runtimeRef.current.security,
       relay: runtimeRef.current.relay,
+      sshRoute: runtimeRef.current.sshRoute,
       e2ee: runtimeRef.current.e2ee,
       protocol: runtimeRef.current.protocol,
       store: runtimeRef.current.store,
@@ -161,6 +182,7 @@ export function GatewayConnectionProvider({
       if (busy) return false;
       setBusy(true);
       setPairingError(null);
+      setPairingFailureView(null);
       setPairingStatus('submitting');
       try {
         const session = await coordinator.start(rawPayload);
@@ -197,9 +219,13 @@ export function GatewayConnectionProvider({
       setMetadataStorageState('ready');
       setSelectedRecordId(result.record.recordId);
       setPairingSession(null);
+      setPairingFailureView(null);
       setPairingStatus('approved');
     } catch (error) {
       const code = error instanceof PairingFlowError ? error.code : 'unknown';
+      if (pairingSession) {
+        setPairingFailureView(publicPairingView(pairingSession));
+      }
       setPairingError(code);
       setPairingStatus('error');
       if (!(error instanceof PairingFlowError)) setMetadataStorageState('unavailable');
@@ -213,6 +239,7 @@ export function GatewayConnectionProvider({
 
   const clearPairing = useCallback(() => {
     setPairingSession(null);
+    setPairingFailureView(null);
     setPairingError(null);
     setPairingStatus('idle');
   }, []);
@@ -253,6 +280,30 @@ export function GatewayConnectionProvider({
     setSelectedRecordId(remaining[0]?.recordId ?? null);
   }, [controller, records, selectedRecord]);
 
+  const requestGateway = useCallback(
+    async (
+      method: string,
+      params: Readonly<Record<string, unknown>>,
+      options?: { readonly operationId?: string },
+    ): Promise<unknown> => {
+      if (!controller) {
+        throw new GatewaySourceError({ code: 'not-ready', safeToRetrySameOperation: false });
+      }
+      return controller.request(method, params, options);
+    },
+    [controller],
+  );
+
+  const openGatewayStream = useCallback(
+    async (input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription> => {
+      if (!controller) {
+        throw new GatewaySourceError({ code: 'not-ready', safeToRetrySameOperation: false });
+      }
+      return controller.openStream(input);
+    },
+    [controller],
+  );
+
   const pairingView = useMemo(
     () => (pairingSession ? publicPairingView(pairingSession) : null),
     [pairingSession],
@@ -269,6 +320,8 @@ export function GatewayConnectionProvider({
       pairingError,
       nativeRuntimeState: runtimeRef.current.nativeState,
       metadataStorageState,
+      recordsLoaded,
+      pairingFailureView,
       busy,
       beginPairing,
       probePairing,
@@ -278,6 +331,8 @@ export function GatewayConnectionProvider({
       retryMetadataStorage,
       selectRecord,
       removeSelected,
+      requestGateway,
+      openGatewayStream,
     }),
     [
       state,
@@ -289,6 +344,8 @@ export function GatewayConnectionProvider({
       pairingError,
       runtimeRef.current.nativeState,
       metadataStorageState,
+      recordsLoaded,
+      pairingFailureView,
       busy,
       beginPairing,
       probePairing,
@@ -298,6 +355,8 @@ export function GatewayConnectionProvider({
       retryMetadataStorage,
       selectRecord,
       removeSelected,
+      requestGateway,
+      openGatewayStream,
     ],
   );
 

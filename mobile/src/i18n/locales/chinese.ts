@@ -1,5 +1,7 @@
 import type { AppCopy } from './english';
 
+import { chineseConnectSourceCopy, chineseMoreDataSourceCopy } from './connectSourceCopy';
+
 export const chinese: AppCopy = {
   tabs: {
     work: '工作',
@@ -283,14 +285,14 @@ export const chinese: AppCopy = {
       daysAgo: '{value} 天前',
     },
   },
-  more: {
+  more: { ...chineseMoreDataSourceCopy,
     title: '更多',
     subtitle: '低风险移动入口',
     appearance: '外观',
     system: '跟随系统',
     dark: '深色',
     light: '浅色',
-    previewState: '状态预览',
+    previewState: '演示模拟状态',
     connection: '网关与路由',
     usage: '用量与额度',
     templates: '模板与提示词',
@@ -311,6 +313,7 @@ export const chinese: AppCopy = {
     pendingShell: '待接入 · 不在当前范围',
   },
   connect: {
+    ...chineseConnectSourceCopy,
     title: '网关连接',
     subtitle: '使用 Windows 生成的一次性二维码内容配对设备',
     open: '管理连接',

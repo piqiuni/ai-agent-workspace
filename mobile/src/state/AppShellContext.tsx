@@ -22,6 +22,8 @@ interface AppShellContextValue {
   setLanguagePreference: (mode: MobileLanguagePreference) => void;
   scenarioId: ScenarioId;
   setScenarioId: (scenario: ScenarioId) => void;
+  demoPreviewEnabled: boolean;
+  setDemoPreviewEnabled: (enabled: boolean) => void;
   locale: AppLocale;
   copy: AppCopy;
 }
@@ -33,7 +35,8 @@ export function AppShellProvider({ children }: PropsWithChildren) {
   const [themePreference, setThemePreference] = useState<ThemePreference>('system');
   const [languagePreference, setLanguagePreference] =
     useState<MobileLanguagePreference>('system');
-  const [scenarioId, setScenarioId] = useState<ScenarioId>('ready');
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('loading');
+  const [demoPreviewEnabled, setDemoPreviewEnabled] = useState(false);
   const appearance: AppearanceMode =
     themePreference === 'system'
       ? systemScheme === 'light'
@@ -52,10 +55,19 @@ export function AppShellProvider({ children }: PropsWithChildren) {
       setLanguagePreference,
       scenarioId,
       setScenarioId,
+      demoPreviewEnabled,
+      setDemoPreviewEnabled,
       locale,
       copy: copyFor(locale),
     }),
-    [appearance, languagePreference, locale, scenarioId, themePreference],
+    [
+      appearance,
+      demoPreviewEnabled,
+      languagePreference,
+      locale,
+      scenarioId,
+      themePreference,
+    ],
   );
 
   return <AppShellContext.Provider value={value}>{children}</AppShellContext.Provider>;
