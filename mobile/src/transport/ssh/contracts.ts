@@ -2,6 +2,8 @@ import type { SshRouteDescriptor } from '../../security/contracts';
 
 export const SSH_DIRECT_ROUTE_VERSION = 'ssh-direct-route-v1' as const;
 export const SSH_DIRECT_POLICY_VERSION = 'ssh-direct-policy-v1' as const;
+export const SSH_DIRECT_GATEWAY_EVIDENCE_VERSION =
+  'gateway-ssh-direct-route-v1' as const;
 export const SSH_DIRECT_LOOPBACK_HOST = '127.0.0.1' as const;
 export const SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT = 8060 as const;
 export const SSH_DIRECT_MOBILE_PROTOCOL_PORT = 19443 as const;
@@ -28,7 +30,7 @@ export interface SshDirectRestrictionBinding {
   readonly mobileProtocolPort: number;
 }
 
-export interface SshDirectPolicyEvidence {
+export interface SshDirectOpensshPolicyEvidence {
   readonly version: 'windows-openssh-restrictions-v1';
   readonly opensshVersion: string;
   readonly accountKind: 'dedicated-non-admin';
@@ -37,6 +39,16 @@ export interface SshDirectPolicyEvidence {
   readonly verifiedAt: number;
   readonly restrictionsVerified: true;
 }
+
+export interface SshDirectGatewayPolicyEvidence {
+  readonly version: typeof SSH_DIRECT_GATEWAY_EVIDENCE_VERSION;
+  readonly gatewayId: string;
+  readonly binding: SshDirectRestrictionBinding;
+}
+
+export type SshDirectPolicyEvidence =
+  | SshDirectOpensshPolicyEvidence
+  | SshDirectGatewayPolicyEvidence;
 
 export interface SshDirectPolicy {
   readonly version: typeof SSH_DIRECT_POLICY_VERSION;
@@ -120,10 +132,9 @@ export interface SshDirectDialer {
 }
 
 /**
- * Narrow native boundary. The default runtime does not ship a production
- * implementation; any platform bridge must keep this fixed-forward-only surface
- * and expose no exec, PTY, SFTP, SOCKS, remote-forward or arbitrary forward
- * method.
+ * Narrow native boundary. The production platform bridge must keep this
+ * fixed-forward-only surface and expose no exec, PTY, SFTP, SOCKS,
+ * remote-forward or arbitrary forward method.
  */
 export interface SshDirectNativeAdapter {
   connectFixedForward(

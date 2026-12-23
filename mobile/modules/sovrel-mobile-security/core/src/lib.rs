@@ -1,12 +1,18 @@
 mod identity;
 mod runtime;
+mod ssh;
 
 use serde_json::{json, Value};
 use std::slice;
+use zeroize::Zeroize;
 
 pub fn call_json(input: &[u8]) -> Vec<u8> {
     let response = match serde_json::from_slice::<Value>(input) {
-        Ok(request) => runtime::dispatch(&request),
+        Ok(mut request) => {
+            let response = runtime::dispatch(&request);
+            zeroize_json_value(&mut request);
+            response
+        }
         Err(_) => json!({
             "ok": false,
             "error": { "code": "invalid_json" }
@@ -14,6 +20,23 @@ pub fn call_json(input: &[u8]) -> Vec<u8> {
     };
     serde_json::to_vec(&response)
         .unwrap_or_else(|_| br#"{"ok":false,"error":{"code":"serialization_failed"}}"#.to_vec())
+}
+
+fn zeroize_json_value(value: &mut Value) {
+    match value {
+        Value::String(secret) => secret.zeroize(),
+        Value::Array(items) => {
+            for item in items {
+                zeroize_json_value(item);
+            }
+        }
+        Value::Object(fields) => {
+            for item in fields.values_mut() {
+                zeroize_json_value(item);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
 }
 
 /// FFI entry used by Swift and other C-compatible native wrappers.
@@ -50,6 +73,7 @@ pub unsafe extern "C" fn sovrel_core_free(pointer: *mut u8, length: usize) {
         return;
     }
     let slice = slice::from_raw_parts_mut(pointer, length);
+    slice.zeroize();
     drop(Box::from_raw(slice as *mut [u8]));
 }
 
@@ -58,6 +82,7 @@ mod android_jni {
     use jni::objects::{JByteArray, JObject};
     use jni::sys::jbyteArray;
     use jni::JNIEnv;
+    use zeroize::Zeroize;
 
     #[no_mangle]
     pub extern "system" fn Java_com_sovrel_mobile_security_SovrelCoreNative_callNative(
@@ -65,14 +90,17 @@ mod android_jni {
         _receiver: JObject,
         input: JByteArray,
     ) -> jbyteArray {
-        let Ok(bytes) = env.convert_byte_array(&input) else {
+        let Ok(mut bytes) = env.convert_byte_array(&input) else {
             return std::ptr::null_mut();
         };
-        let response = crate::call_json(&bytes);
-        match env.byte_array_from_slice(&response) {
+        let mut response = crate::call_json(&bytes);
+        bytes.zeroize();
+        let output = match env.byte_array_from_slice(&response) {
             Ok(output) => output.into_raw(),
             Err(_) => std::ptr::null_mut(),
-        }
+        };
+        response.zeroize();
+        output
     }
 }
 

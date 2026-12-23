@@ -21,7 +21,8 @@ func sovrelError(_ code: String) -> Exception {
 
 enum SovrelCoreNative {
   static func call(_ request: [String: Any]) throws -> [String: Any] {
-    let input = try JSONSerialization.data(withJSONObject: request, options: [])
+    var input = try JSONSerialization.data(withJSONObject: request, options: [])
+    defer { input.resetBytes(in: 0..<input.count) }
     var outputPointer: UnsafeMutablePointer<UInt8>?
     var outputLength = 0
     let status = input.withUnsafeBytes { rawBuffer in
@@ -36,7 +37,8 @@ enum SovrelCoreNative {
       throw sovrelError("native_security_unavailable")
     }
     defer { sovrel_core_free_c(outputPointer, outputLength) }
-    let output = Data(bytes: outputPointer, count: outputLength)
+    var output = Data(bytes: outputPointer, count: outputLength)
+    defer { output.resetBytes(in: 0..<output.count) }
     guard
       let envelope = try JSONSerialization.jsonObject(with: output) as? [String: Any]
     else {

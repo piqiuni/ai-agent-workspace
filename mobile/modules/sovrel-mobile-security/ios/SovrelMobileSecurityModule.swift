@@ -6,6 +6,7 @@ import Security
 public final class SovrelMobileSecurityModule: Module {
   private let keychain = SovrelKeychainStore()
   private let relayTransport = SovrelRelayTransport()
+  private let sshLock = NSRecursiveLock()
 
   public func definition() -> ModuleDefinition {
     Name("SovrelMobileSecurity")
@@ -150,6 +151,54 @@ public final class SovrelMobileSecurityModule: Module {
         "op": "e2ee_close",
         "handleId": handleId,
       ])
+    }
+
+    AsyncFunction("sshKeyEnsure") { (input: [String: Any]) -> [String: Any] in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      return try SovrelSshRuntime(keychain: try self.secureStore()).keyEnsure(
+        input,
+        now: Int64(Date().timeIntervalSince1970 * 1000)
+      )
+    }
+
+    AsyncFunction("sshKeyExport") { (input: [String: Any]) -> [String: Any] in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      return try SovrelSshRuntime(keychain: try self.secureStore()).keyExport(input)
+    }
+
+    AsyncFunction("sshKeyRotate") { (input: [String: Any]) -> [String: Any] in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      return try SovrelSshRuntime(keychain: try self.secureStore()).keyRotate(
+        input,
+        now: Int64(Date().timeIntervalSince1970 * 1000)
+      )
+    }
+
+    AsyncFunction("sshKeyRevoke") { (input: [String: Any]) -> [String: Any] in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      return try SovrelSshRuntime(keychain: try self.secureStore()).keyRevoke(input)
+    }
+
+    AsyncFunction("sshOpenFixedForward") { (input: [String: Any]) -> [String: Any] in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      return try SovrelSshRuntime(keychain: try self.secureStore()).openFixedForward(input)
+    }
+
+    AsyncFunction("sshPoll") { (handleId: String, timeoutMs: Int) -> [String: Any] in
+      return try SovrelSshRuntime.poll(handleId: handleId, timeoutMs: timeoutMs)
+    }
+
+    AsyncFunction("sshSend") { (handleId: String, frame: Data) -> Void in
+      try SovrelSshRuntime.send(handleId: handleId, frame: frame)
+    }
+
+    AsyncFunction("sshClose") { (handleId: String) -> Void in
+      try SovrelSshRuntime.close(handleId: handleId)
     }
   }
 

@@ -1,15 +1,12 @@
 # SSH Direct to Windows Gateway
 
-Status: the server policy, Gateway loopback ingress and isolated Windows
-OpenSSH matrix are implemented. The M13 feature remains disabled by default.
-SSH Direct is not reachable from the default production mobile runtime: this
-branch ships no platform-native SSH bridge or protected SSH credential
-lifecycle, and `createDefaultSshRouteDialer()` returns `undefined` unless an
-application explicitly installs one. Mobile SSH acceptance stays blocked until
-a real iOS/Android bridge, the relay-only runtime/provider wiring and
-physical-device tests are complete. This server/contract hardening slice can
-merge independently; full `#409` remains open for those native and runtime
-layers.
+Status: the server policy, Gateway loopback ingress, isolated Windows OpenSSH
+matrix, native Rust SSH client, and iOS/Android `sshkey:v1` credential
+lifecycle are implemented. A compatible Development Build with the
+SovrelMobileSecurity module now binds the fixed-forward SSH bridge into the
+default runtime and pairing provider; missing or incompatible native modules
+still fail closed for SSH routes. Full `#409` remains open until cross-compiled
+iOS/Android builds and physical-device acceptance evidence are available.
 
 ## Target topology
 
@@ -50,23 +47,40 @@ check its active Grant and run the E2EE/protocol handshake.
 ## Production mobile boundary
 
 The server listener is safe to test and deploy behind explicit
-`SOVREL_MOBILE_SSH_DIRECT=1`, but it is not end-to-end mobile acceptance. The
-default mobile bundle does not contain an implementation of
-`SshDirectNativeBridge`, and presenting a PEM key or a JavaScript/test tunnel
-is forbidden. `createDefaultSshRouteDialer()` therefore returns `undefined`;
-Relay routes remain selected when present and SSH-only routes remain
-unavailable. `#447` now supplies canonical five-field `E2eeRouteBinding` /
-`NativeBoundE2eeStartInput` contracts and the controller SSH hook, but it does
-not supply a production native SSH implementation or key lifecycle. Do not
-substitute a test fake or claim that the isolated Windows matrix proves the
-mobile path.
+`SOVREL_MOBILE_SSH_DIRECT=1`, but configuration alone is not end-to-end mobile
+acceptance. The token `SshDirectNativeBridge` is generic boundary vocabulary;
+the production implementation is the `SovrelMobileSecurity` Expo bridge.
+Presenting a PEM key or a JavaScript/test tunnel is forbidden. Relay routes
+remain selected when present and an SSH-only route uses the native bridge only
+when the module exports the complete SSH method set; otherwise it reports
+`ssh_transport_unavailable`.
 
-A future native bridge must keep the fixed-forward-only surface, pin the Host
-Key algorithm and full SHA-256 fingerprint, read the key only through an opaque
-`sshkey:v1:<uuid>` handle backed by Keychain/Keystore, expose no exec/PTY/SFTP/
-SOCKS/remote-forward method, and surface `sshClose` failure so the controller
-can enter `degraded`. The protected SSH key issuance and handle lifecycle are
-not implemented in this issue.
+The native bridge keeps the fixed-forward-only surface. It pins the exact Host
+Key algorithm and full SHA-256 fingerprint, reads the private key only through
+an opaque `sshkey:v1:<uuid>` handle backed by Keychain/Keystore, opens only a
+`direct-tcpip` channel to literal `127.0.0.1:<mobileProtocolPort>`, exposes no
+exec/PTY/SFTP/SOCKS/remote-forward method, and propagates `sshClose` failure so
+the controller can enter `degraded`. The default mobile route resolver pins an
+Ed25519 Host Key, matching the generated verification bundle; callers that
+deploy another supported Host Key algorithm must configure the native dialer
+explicitly with that algorithm.
+
+The native credential lifecycle has four operations:
+
+- `sshKeyEnsure({deviceId})` creates or reloads the current Ed25519 key.
+- `sshKeyExport({keyHandle})` re-derives and returns only the public key,
+  fingerprint, algorithm, revision, and timestamps for `authorized_keys`.
+- `sshKeyRotate({keyHandle})` closes any tunnel using the old material, issues
+  replacement key material under the same handle, increments `revision`, and
+  records `rotatedAt`; a failed encrypted write preserves the previous record.
+- `sshKeyRevoke({keyHandle})` marks the handle unusable in the Rust core,
+  attempts to close all of its tunnels, and removes the encrypted record.
+
+Private seeds are stored only in the Keychain/Keystore-backed record and never
+cross into JavaScript. Secret-bearing Rust/Java/Foundation FFI transport
+buffers and native store plaintext/ciphertext buffers are cleared after use,
+and device revocation clears all SSH credential material with the rest of the
+module state.
 
 ## Generate an isolated verification bundle
 
@@ -488,8 +502,8 @@ locally, while the Gateway enforces the effective custom port.
 The isolated matrix establishes local Windows account/OpenSSH configuration
 behavior for the tested build. It does not establish iOS Secure Enclave or
 Android Keystore hardware behavior, cross-compiled native module stability,
-the missing production mobile SSH bridge and `sshkey:v1` issuance/storage/
-rotation/revocation/zeroization lifecycle, relay-only runtime/provider wiring,
 App Store/Google Play packaging, real background behavior or target-host
-firewall/ACL acceptance. Those remain `#391` S1–S6 and the platform Acceptance
-Issues.
+firewall/ACL acceptance. This Windows workspace also lacks the iOS toolchain,
+Android JDK/NDK, `cargo-ndk`, and a physical device for the module's Kotlin,
+Swift, and cross-target Rust compile. Those remain `#391` S1-S6 and the
+platform Acceptance Issues; do not treat static checks as device evidence.

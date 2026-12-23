@@ -11,6 +11,7 @@ import java.util.UUID
 class SovrelMobileSecurityModule : Module() {
   private val secureRandom = SecureRandom()
   private val relayTransport = SovrelRelayTransport()
+  private val sshLock = Any()
 
   private val store: SovrelNativeStore
     get() {
@@ -193,6 +194,44 @@ class SovrelMobileSecurityModule : Module() {
 
     AsyncFunction("e2eeClose") { handleId: String ->
       e2eeHandleCall("e2ee_close", handleId)
+      null
+    }
+
+    AsyncFunction("sshKeyEnsure") { input: Map<String, Any?> ->
+      synchronized(sshLock) {
+        SovrelSshRuntime(store).keyEnsure(input, System.currentTimeMillis())
+      }
+    }
+
+    AsyncFunction("sshKeyExport") { input: Map<String, Any?> ->
+      synchronized(sshLock) { SovrelSshRuntime(store).keyExport(input) }
+    }
+
+    AsyncFunction("sshKeyRotate") { input: Map<String, Any?> ->
+      synchronized(sshLock) {
+        SovrelSshRuntime(store).keyRotate(input, System.currentTimeMillis())
+      }
+    }
+
+    AsyncFunction("sshKeyRevoke") { input: Map<String, Any?> ->
+      synchronized(sshLock) { SovrelSshRuntime(store).keyRevoke(input) }
+    }
+
+    AsyncFunction("sshOpenFixedForward") { input: Map<String, Any?> ->
+      synchronized(sshLock) { SovrelSshRuntime(store).openFixedForward(input) }
+    }
+
+    AsyncFunction("sshPoll") { handleId: String, timeoutMs: Int ->
+      SovrelSshRuntime.poll(handleId, timeoutMs)
+    }
+
+    AsyncFunction("sshSend") { handleId: String, frame: ByteArray ->
+      SovrelSshRuntime.send(handleId, frame)
+      null
+    }
+
+    AsyncFunction("sshClose") { handleId: String ->
+      SovrelSshRuntime.close(handleId)
       null
     }
   }

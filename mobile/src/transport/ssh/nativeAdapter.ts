@@ -2,6 +2,7 @@ import type { SshRouteDescriptor } from '../../security/contracts';
 import {
   SSH_DIRECT_CONNECT_TIMEOUT_MS,
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
+  SSH_DIRECT_GATEWAY_EVIDENCE_VERSION,
   SSH_DIRECT_HOST_KEY_ALGORITHMS,
   SSH_DIRECT_LOOPBACK_HOST,
   SSH_DIRECT_MAX_CONNECTIONS,
@@ -30,6 +31,8 @@ const DENIED_ACCOUNTS = new Set([
 ]);
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/;
+const GATEWAY_ID_PATTERN =
+  /^gw:v1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 interface UnknownRecord {
   readonly [key: string]: unknown;
@@ -179,20 +182,31 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
   ) {
     throw sshDirectClientError('ssh_policy_invalid');
   }
-  if (
-    evidence.version !== 'windows-openssh-restrictions-v1' ||
-    evidence.restrictionsVerified !== true ||
-    evidence.accountKind !== 'dedicated-non-admin' ||
-    typeof evidence.opensshVersion !== 'string' ||
-    !/^OpenSSH_for_Windows_(?:9\.(?:[5-9]|\d{2,})|(?:[1-9]\d+)\.\d+)(?:p\d+)?(?:,.*)?$/.test(
-      evidence.opensshVersion,
-    ) ||
-    typeof evidence.evidenceDigest !== 'string' ||
-    !SHA256_HEX.test(evidence.evidenceDigest) ||
-    typeof evidence.verifiedAt !== 'number' ||
-    !Number.isSafeInteger(evidence.verifiedAt) ||
-    evidence.verifiedAt <= 0
-  ) {
+  if (evidence.version === SSH_DIRECT_GATEWAY_EVIDENCE_VERSION) {
+    if (
+      Object.keys(evidence).sort().join(',') !== 'binding,gatewayId,version' ||
+      typeof evidence.gatewayId !== 'string' ||
+      !GATEWAY_ID_PATTERN.test(evidence.gatewayId)
+    ) {
+      throw sshDirectClientError('ssh_policy_invalid');
+    }
+  } else if (evidence.version === 'windows-openssh-restrictions-v1') {
+    if (
+      evidence.restrictionsVerified !== true ||
+      evidence.accountKind !== 'dedicated-non-admin' ||
+      typeof evidence.opensshVersion !== 'string' ||
+      !/^OpenSSH_for_Windows_(?:9\.(?:[5-9]|\d{2,})|(?:[1-9]\d+)\.\d+)(?:p\d+)?(?:,.*)?$/.test(
+        evidence.opensshVersion,
+      ) ||
+      typeof evidence.evidenceDigest !== 'string' ||
+      !SHA256_HEX.test(evidence.evidenceDigest) ||
+      typeof evidence.verifiedAt !== 'number' ||
+      !Number.isSafeInteger(evidence.verifiedAt) ||
+      evidence.verifiedAt <= 0
+    ) {
+      throw sshDirectClientError('ssh_policy_invalid');
+    }
+  } else {
     throw sshDirectClientError('ssh_policy_invalid');
   }
 }
@@ -200,6 +214,7 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
 export function assertSshDirectPolicyMatchesRoute(
   policy: SshDirectPolicy,
   route: SshRouteDescriptor,
+  gatewayId?: string,
 ): void {
   assertValidPolicy(policy);
   const descriptor = policy.descriptor;
@@ -213,6 +228,60 @@ export function assertSshDirectPolicyMatchesRoute(
   ) {
     throw sshDirectClientError('ssh_policy_invalid');
   }
+  if (
+    policy.evidence.version === SSH_DIRECT_GATEWAY_EVIDENCE_VERSION &&
+    (typeof gatewayId !== 'string' ||
+      !GATEWAY_ID_PATTERN.test(gatewayId) ||
+      policy.evidence.gatewayId !== gatewayId)
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+}
+
+export function createGatewayApprovedSshDirectPolicy(
+  route: SshRouteDescriptor,
+  gatewayId: string,
+  hostKeyAlgorithm: SshDirectHostKeyAlgorithm = 'ssh-ed25519',
+): SshDirectPolicy {
+  if (!isRecord(route) || !GATEWAY_ID_PATTERN.test(gatewayId)) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  const descriptor = {
+    version: SSH_DIRECT_ROUTE_VERSION,
+    host: route.host,
+    port: route.port,
+    username: route.username,
+    hostKeyAlgorithm,
+    hostKeyFingerprint: route.hostKeyFingerprint,
+    mobileProtocolPort: route.mobileProtocolPort,
+    forward: {
+      mode: 'direct-tcpip-fixed' as const,
+      destinationHost: SSH_DIRECT_LOOPBACK_HOST,
+      destinationPort: route.mobileProtocolPort,
+      maxConnections: SSH_DIRECT_MAX_CONNECTIONS,
+    },
+  };
+  const policy: SshDirectPolicy = {
+    version: SSH_DIRECT_POLICY_VERSION,
+    descriptor,
+    evidence: {
+      version: SSH_DIRECT_GATEWAY_EVIDENCE_VERSION,
+      gatewayId,
+      binding: {
+        version: 'ssh-direct-restriction-binding-v1',
+        sshEndpointHost: route.host,
+        sshEndpointPort: route.port,
+        sshUsername: route.username,
+        mobileProtocolPort: route.mobileProtocolPort,
+      },
+    },
+  };
+  assertSshDirectPolicyMatchesRoute(policy, route, gatewayId);
+  return Object.freeze({
+    ...policy,
+    descriptor: Object.freeze({ ...descriptor, forward: Object.freeze(descriptor.forward) }),
+    evidence: Object.freeze({ ...policy.evidence, binding: Object.freeze(policy.evidence.binding) }),
+  });
 }
 
 export function buildSshDirectNativeRequest(

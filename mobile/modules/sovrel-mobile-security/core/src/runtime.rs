@@ -76,6 +76,23 @@ pub(crate) fn dispatch(request: &Value) -> Value {
 fn execute(request: &Value) -> Result<Value> {
     let object = record(request)?;
     let operation = text(object, "op")?;
+    match operation {
+        "ssh_key_issue" => return crate::ssh::issue_key(object).map_err(CoreError::new),
+        "ssh_key_inspect" => return crate::ssh::inspect_key(object).map_err(CoreError::new),
+        "ssh_open" => return crate::ssh::open(object).map_err(CoreError::new),
+        "ssh_poll" => return crate::ssh::poll(object).map_err(CoreError::new),
+        "ssh_send" => return crate::ssh::send(object).map_err(CoreError::new),
+        "ssh_close" => return crate::ssh::close(object).map_err(CoreError::new),
+        "ssh_revoke_credential" => {
+            return crate::ssh::revoke_credential(object).map_err(CoreError::new)
+        }
+        "ssh_quiesce_credential" => {
+            return crate::ssh::quiesce_credential(object).map_err(CoreError::new)
+        }
+        "ssh_revoke_all" => return crate::ssh::revoke_all().map_err(CoreError::new),
+        "ssh_key_forget" => return crate::ssh::forget_key(object).map_err(CoreError::new),
+        _ => {}
+    }
     let mut state = runtime()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -613,6 +630,7 @@ fn revoke_identity(state: &mut CoreRuntime, object: &Map<String, Value>) -> Resu
         state.handshakes.clear();
         state.sessions.clear();
     }
+    crate::ssh::drop_all_sessions();
     Ok(json!({ "revoked": true }))
 }
 

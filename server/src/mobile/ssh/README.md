@@ -43,14 +43,14 @@ SSH route.
   on the revalidation poll.
 - The mobile hook is `createSshRouteDialer()` /
   `createDefaultSshRouteDialer()` from `mobile/src/transport/ssh`, matching the
-  `features/connect/routeDialer.ts` structural interface. `#447` now supplies
-  the canonical five-field route contracts and controller hook, but the default
-  returns no SSH dialer until an application explicitly configures a production
-  one, so Relay selection is preserved and SSH-only records remain unavailable.
-  No production `SshDirectNativeBridge` or protected `sshkey:v1` credential
-  lifecycle is shipped in this branch; test fakes must not be presented as
-  mobile acceptance. The SSH channel carries the full route identity in the
-  Noise preamble and exposes no shell, PTY, SFTP, SOCKS or arbitrary forwarding.
+  `features/connect/routeDialer.ts` structural interface.
+  `createDefaultMobileConnectionRuntime()` binds the `SovrelMobileSecurity`
+  Expo module's fixed-forward SSH methods and protected `sshkey:v1` credential
+  lifecycle when the native module is compatible; missing or incompatible
+  modules keep SSH-only records unavailable while Relay selection remains
+  unchanged. Test fakes must not be presented as mobile acceptance. The SSH
+  channel carries the full route identity in the Noise preamble and exposes no
+  shell, PTY, SFTP, SOCKS or arbitrary forwarding.
 - `server/test/mobile-ssh-openssh-matrix.test.ts` runs a real, isolated Windows
   OpenSSH matrix only when `SOVREL_SSH_REAL_MATRIX=1` is set in an elevated
   Windows session; ordinary CI skips it. It uses a temporary account, temporary

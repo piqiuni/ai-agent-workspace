@@ -40,19 +40,23 @@ The module contract is declared in
 - native Relay dialing (`relayOpen`, `relaySend`, `relayPoll`, `relayClose`)
   with native credential derivation, JOIN construction, and expiry/device/route
   binding;
+- native SSH credential lifecycle (`sshKeyEnsure`, `sshKeyExport`,
+  `sshKeyRotate`, `sshKeyRevoke`) and fixed-forward tunnel handles
+  (`sshOpenFixedForward`, `sshPoll`, `sshSend`, `sshClose`);
 - device/state revocation;
 - opaque Noise IK handle creation, initiator/responder messages, finish, seal,
   open, and close.
 
 The module keeps device seeds, static keys, Noise state, Relay join credentials,
-and Relay sockets inside the native boundary. JavaScript receives public
-bundles, fingerprints, opaque handles, route IDs, connection limits, and the
-ciphertext/plaintext application frames needed by the protocol transport. It
-has no credential-returning or credential-storing bridge method. Native code
-derives the credential, builds and sends the JOIN frame, and zeroes temporary
-byte buffers; JS receives only a relay handle plus application frames. Errors
-are translated to stable security codes without passing native diagnostic text
-to the UI or logs.
+SSH private key material, and Relay sockets inside the native boundary.
+JavaScript receives public bundles, fingerprints, opaque handles, route IDs,
+connection limits, and the ciphertext/plaintext application frames needed by
+the protocol transport. It has no credential-returning or credential-storing
+bridge method. Native code derives the credential, builds and sends the JOIN
+frame, and zeroes temporary byte buffers; JS receives only a Relay handle plus
+application frames. For SSH it exposes only an opaque `sshkey:v1` handle and a
+fixed `127.0.0.1:<mobileProtocolPort>` channel handle. Errors are translated to
+stable security codes without passing native diagnostic text to the UI or logs.
 
 ## Native package and secure state
 
@@ -118,6 +122,19 @@ native credential; a previous short epoch remains accepted only until its
 original expiry. Failed refreshes preserve a still-valid lease and retry after
 30 seconds; a missing/revoked lease fails closed. No bridge response returns
 seed or credential bytes.
+
+SSH credentials use one encrypted native record, `ssh.v1.credential`, stored
+through the same iOS data-protection Keychain or AndroidKeystore AES-GCM
+wrapping boundary. The record contains the `sshkey:v1:<uuid>` handle, device
+binding, revision, creation/rotation timestamps, and the Ed25519 private seed;
+public keys and fingerprints are re-derived by Rust before every export. JS
+never receives the seed. Rotation quiesces active tunnels for the handle,
+issues replacement material under the same handle, and replaces the record
+only after the new key is generated; revocation marks the handle unusable in
+Rust even when tunnel cleanup fails, removes the encrypted record, and surfaces
+cleanup failure so tunnel state stays `degraded` rather than silently
+reconnecting. Device revocation clears SSH records with the module store and
+marks every active or opening SSH credential revoked in the native core.
 
 Revocation writes `revocation.v1.pending` before clearing core identity and
 secure storage. If core revocation fails, the module clears secrets, restores
@@ -283,15 +300,18 @@ executes the native core's
 identity derivation, cross-language Gateway fingerprint and pairing-enrollment
 transcript vectors, Relay HKDF vector, Gateway-signed decision binding/scope/
 one-way-transition checks, refresh-signature vectors, Noise handshake/record
-test, and revocation state. The native-module check verifies 21 matching
-methods, native-only JOIN
+test, Rust SSH fixed-forward/host-key/credential lifecycle checks, and
+revocation state. The native-module check verifies 29 matching methods,
+native-only JOIN
 ownership, pending-revoke journaling, secure-store primitives, config-plugin
-wiring, and Android/iOS autolinking.
+wiring, SSH private-key-free JavaScript contracts, fixed direct-tcpip target
+guards, and Android/iOS autolinking.
 
 This Windows workspace has no iOS toolchain, Android JDK/NDK, or
 `cargo-ndk`; Swift/Kotlin compilation and physical-device execution have not
 run. Android builds require the Rust Android targets, `cargo-ndk`, and
 `ANDROID_NDK_HOME` (or `ANDROID_NDK_ROOT`). iOS builds require macOS/Xcode and
 the three Rust Apple targets. `snow` remains an unreviewed cryptographic
-prototype under ADR 0039, so these checks are not V4/V5 evidence and do not
-satisfy the public-Relay security-release gate.
+prototype under ADR 0039, and `russh`/Keychain/Keystore behavior has not been
+compiled for or exercised on a device in this workspace, so these checks are
+not V4/V5 evidence and do not satisfy the public-Relay security-release gate.

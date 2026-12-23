@@ -75,7 +75,11 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
       let client: SshDirectClient | null = null;
       try {
         const resolved = await options.resolveDial(input);
-        assertSshDirectPolicyMatchesRoute(resolved.policy, input.route);
+        assertSshDirectPolicyMatchesRoute(
+          resolved.policy,
+          input.route,
+          input.gatewayId,
+        );
         if (
           input.pairing &&
           resolved.policy.descriptor.mobileProtocolPort !== input.route.mobileProtocolPort

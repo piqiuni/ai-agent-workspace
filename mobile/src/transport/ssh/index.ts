@@ -3,6 +3,7 @@ export * from './controller';
 export * from './dialer';
 export * from './nativeAdapter';
 export * from './nativeBridge';
+export * from './nativeSshDialer';
 export * from './routeDialer';
 export * from './routeTransport';
 export * from './stream';

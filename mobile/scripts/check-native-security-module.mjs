@@ -70,6 +70,30 @@ const androidAll = [
     'security',
     'SovrelRelayCredentialStore.kt',
   ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelSshCredentialStore.kt',
+  ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelSshRuntime.kt',
+  ),
 ].map(read).join('\n');
 const appleAll = [
   iosSource,
@@ -77,6 +101,8 @@ const appleAll = [
   path.join(moduleRoot, 'ios', 'SovrelKeychainStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayTransport.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayCredentialStore.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelSshCredentialStore.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelSshRuntime.swift'),
 ].map(read).join('\n');
 const expectedMethods = [
   'getCapabilities',
@@ -100,6 +126,14 @@ const expectedMethods = [
   'e2eeSeal',
   'e2eeOpen',
   'e2eeClose',
+  'sshKeyEnsure',
+  'sshKeyExport',
+  'sshKeyRotate',
+  'sshKeyRevoke',
+  'sshOpenFixedForward',
+  'sshPoll',
+  'sshSend',
+  'sshClose',
 ];
 
 function read(file) {
@@ -182,6 +216,41 @@ assert.match(androidAll, /maxQueuedBytes/u);
 assert.match(androidAll, /followRedirects\(false\)/u);
 assert.match(androidAll, /4011 -> "control_unavailable"/u);
 assert.match(appleAll, /maxQueuedBytes/u);
+for (const [name, source] of [['Android', androidAll], ['iOS', appleAll]]) {
+  assert.match(source, /ssh\.v1\.credential/u, `${name} SSH credential storage missing`);
+  assert.match(source, /ssh_quiesce_credential/u, `${name} SSH rotation quiesce missing`);
+  assert.match(source, /ssh_revoke_credential/u, `${name} SSH credential revocation missing`);
+  assert.doesNotMatch(
+    source,
+    /AsyncFunction\("(?:sshExec|sshShell|sshPty|sshSftp|sshSocks|sshLocalForward|sshRemoteForward|sshAgentForward)"\)/u,
+    `${name} native SSH bridge must expose only the fixed direct-tcpip lifecycle`,
+  );
+}
+const sshNativeContract = read(
+  path.join(mobileRoot, 'src', 'transport', 'ssh', 'nativeContracts.ts'),
+);
+assert.match(sshNativeContract, /sshOpenFixedForward/u);
+assert.doesNotMatch(
+  sshNativeContract,
+  /sshExec|sshShell|sshPty|sshSftp|sshSocks|sshLocalForward|sshRemoteForward|sshAgentForward/u,
+  'TypeScript SSH bridge contract must not expose shell, PTY, SFTP, SOCKS or arbitrary forwarding',
+);
+const connectionProvider = read(
+  path.join(mobileRoot, 'src', 'features', 'connect', 'ConnectionProvider.tsx'),
+);
+assert.match(
+  connectionProvider,
+  /createPairingEnrollmentTransport\([\s\S]{0,240}ssh: runtimeRef\.current\.ssh/u,
+  'Pairing provider must pass the native-capable SSH dialer to SSH bootstraps',
+);
+const connectionRuntime = read(
+  path.join(mobileRoot, 'src', 'features', 'connect', 'runtime.ts'),
+);
+assert.match(
+  connectionRuntime,
+  /createNativeSshDirectDialer\(nativeBridge\.bridge/u,
+  'Default runtime must bind a compatible native SSH bridge',
+);
 for (const [name, source, start, end] of [
   [
     'Android',
@@ -229,6 +298,7 @@ assert.ok(
 const rustCore = [
   path.join(moduleRoot, 'core', 'src', 'identity.rs'),
   path.join(moduleRoot, 'core', 'src', 'runtime.rs'),
+  path.join(moduleRoot, 'core', 'src', 'ssh.rs'),
 ].map(read).join('\n');
 assert.match(rustCore, /verify_pairing_decision/u);
 assert.match(rustCore, /pairing_state_transition_rejected/u);
@@ -236,6 +306,14 @@ assert.match(rustCore, /pairing_decision_binding_invalid/u);
 assert.match(rustCore, /mobile_grant_set_digest/u);
 assert.match(rustCore, /hash_mobile_grants/u);
 assert.match(rustCore, /derive_relay_join_credential/u);
+const rustSsh = read(path.join(moduleRoot, 'core', 'src', 'ssh.rs'));
+const rustManifest = read(path.join(moduleRoot, 'core', 'Cargo.toml'));
+assert.match(rustManifest, /russh = \{ version = "=0\.67\.1"/u);
+assert.match(rustSsh, /PinnedHostKeyHandler/u);
+assert.match(rustSsh, /channel_open_direct_tcpip\("127\.0\.0\.1"/u);
+assert.match(rustSsh, /"direct-tcpip-fixed"/u);
+assert.match(rustSsh, /fn quiesce_credential/u);
+assert.match(rustSsh, /credential_revoked/u);
 assert.match(gradle, /build-android-core\.mjs/u);
 assert.match(podspec, /build-ios-core\.mjs/u);
 assert.match(podspec, /lsovrel_mobile_security_core/u);

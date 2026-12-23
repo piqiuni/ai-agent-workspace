@@ -16,16 +16,21 @@ internal object SovrelCoreNative {
   private external fun callNative(input: ByteArray): ByteArray
 
   fun call(request: JSONObject): JSONObject {
+    val inputBytes = request.toString().toByteArray(Charsets.UTF_8)
     val responseBytes = try {
-      callNative(request.toString().toByteArray(Charsets.UTF_8))
+      callNative(inputBytes)
     } catch (_: Throwable) {
       throw SovrelSecurityException("native_security_unavailable")
+    } finally {
+      inputBytes.fill(0)
     }
     val response = try {
       JSONObject(String(responseBytes, Charsets.UTF_8))
     } catch (_: Exception) {
+      responseBytes.fill(0)
       throw SovrelSecurityException("native_security_unavailable")
     }
+    responseBytes.fill(0)
     if (!response.optBoolean("ok", false)) {
       val code = response.optJSONObject("error")?.optString("code")
       throw SovrelSecurityException(code?.takeIf { it.isNotBlank() } ?: "native_security_unavailable")

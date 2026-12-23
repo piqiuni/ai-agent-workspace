@@ -3,6 +3,7 @@ import {
   SshDirectClientError,
   sshDirectClientError,
   type SshDirectChannel,
+  type SshDirectDialer,
 } from './contracts';
 import { createSshDirectDialer, type SshDirectDialerOptions } from './dialer';
 
@@ -46,7 +47,15 @@ export function configureDefaultSshRouteDialer(
 }
 
 export function createSshRouteDialer(options: SshDirectDialerOptions): SshRouteDialer {
-  const dialer = createSshDirectDialer(options);
+  return createSshRouteDialerFromDialer(createSshDirectDialer(options));
+}
+
+export function createSshRouteDialerFromDialer(
+  dialer: SshDirectDialer,
+): SshRouteDialer {
+  if (!dialer || typeof dialer.dial !== 'function') {
+    throw new TypeError('invalid_ssh_route_dialer');
+  }
   return Object.freeze({
     async dial(input: SshRouteDialInput): Promise<GatewayRouteChannel> {
       if (
@@ -85,9 +94,10 @@ export function createSshRouteDialer(options: SshDirectDialerOptions): SshRouteD
 }
 
 /**
- * Returns no dialer unless the application explicitly configures one. No
- * production native SSH bridge is included, so SSH routes stay unavailable by
- * default while Relay selection remains unchanged.
+ * Returns an explicitly configured application dialer when present. The
+ * production runtime binds a compatible native module directly when no
+ * explicit dialer is configured, and otherwise leaves SSH routes unavailable
+ * while Relay selection remains unchanged.
  */
 export function createDefaultSshRouteDialer(): SshRouteDialer | undefined {
   return configuredDefaultFactory ? configuredDefaultFactory() : undefined;

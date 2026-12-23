@@ -13,9 +13,10 @@ final class SovrelKeychainStore {
     if status == errSecItemNotFound {
       return nil
     }
-    guard status == errSecSuccess, let data = result as? Data else {
+    guard status == errSecSuccess, var data = result as? Data else {
       throw sovrelError("keystore_unavailable")
     }
+    defer { data.resetBytes(in: 0..<data.count) }
     guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       throw sovrelError("keystore_unavailable")
     }
@@ -23,7 +24,8 @@ final class SovrelKeychainStore {
   }
 
   func write(_ account: String, value: [String: Any]) throws {
-    let data = try JSONSerialization.data(withJSONObject: value, options: [])
+    var data = try JSONSerialization.data(withJSONObject: value, options: [])
+    defer { data.resetBytes(in: 0..<data.count) }
     let attributes: [String: Any] = [
       kSecValueData as String: data,
       kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,

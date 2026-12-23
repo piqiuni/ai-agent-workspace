@@ -31,6 +31,14 @@ export interface SovrelMobileSecurityModule extends NativeModule<{}> {
   e2eeSeal(handleId: string, payload: NativeBytePayload): Promise<NativeBytePayload>;
   e2eeOpen(handleId: string, ciphertext: NativeBytePayload): Promise<NativeBytePayload>;
   e2eeClose(handleId: string): Promise<void>;
+  sshKeyEnsure(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  sshKeyExport(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  sshKeyRotate(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  sshKeyRevoke(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  sshOpenFixedForward(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  sshPoll(handleId: string, timeoutMs: number): Promise<Record<string, unknown>>;
+  sshSend(handleId: string, frame: NativeBytePayload): Promise<void>;
+  sshClose(handleId: string): Promise<void>;
 }
 
 export default requireNativeModule<SovrelMobileSecurityModule>('SovrelMobileSecurity');

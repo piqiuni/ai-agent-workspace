@@ -17,7 +17,7 @@ import {
   PairingFlowError,
   type PairingFlowErrorCode,
 } from './pairingCoordinator';
-import { createRelayPairingEnrollmentTransport } from './pairingEnrollmentTransport';
+import { createPairingEnrollmentTransport } from './pairingEnrollmentTransport';
 import {
   GatewaySourceError,
   type GatewayStreamOpenInput,
@@ -92,8 +92,9 @@ export function GatewayConnectionProvider({
         store: runtimeRef.current.store,
         platform,
         gatewayHttpPort,
-        enrollmentTransport: createRelayPairingEnrollmentTransport({
+        enrollmentTransport: createPairingEnrollmentTransport({
           relay: runtimeRef.current.relay,
+          ssh: runtimeRef.current.ssh,
           e2ee: runtimeRef.current.e2ee,
           protocol: runtimeRef.current.protocol,
           platform,

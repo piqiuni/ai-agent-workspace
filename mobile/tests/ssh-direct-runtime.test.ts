@@ -12,6 +12,7 @@ import {
   createNativeSshDirectAdapter,
   createSshDirectDialer,
   createSshE2eeRouteBinding,
+  createGatewayApprovedSshDirectPolicy,
   createSshRouteDialer,
   configureDefaultSshRouteDialer,
   SshDirectClient,
@@ -32,6 +33,7 @@ import {
   type SshDirectNativeRequest,
   type SshDirectNativeTunnel,
   type SshDirectPolicy,
+  validateSshCredentialPublicView,
 } from '../src/transport/ssh';
 import type {
   DevicePublicBundle,
@@ -364,6 +366,58 @@ test('native SSH bridge rejects malformed requests before calling the bridge', a
     );
   }
   assert.equal(bridge.requests.length, 0);
+});
+
+test('gateway-approved SSH policy binds the exact route and gateway without exposing private key material', () => {
+  const policy = createGatewayApprovedSshDirectPolicy(ROUTE, GATEWAY_ID);
+  assert.equal(policy.evidence.version, 'gateway-ssh-direct-route-v1');
+  if (policy.evidence.version !== 'gateway-ssh-direct-route-v1') {
+    throw new Error('gateway evidence expected');
+  }
+  assert.equal(policy.evidence.gatewayId, GATEWAY_ID);
+  assert.equal(policy.descriptor.hostKeyAlgorithm, 'ssh-ed25519');
+  assert.deepEqual(policy.descriptor.forward, {
+    mode: 'direct-tcpip-fixed',
+    destinationHost: '127.0.0.1',
+    destinationPort: ROUTE.mobileProtocolPort,
+    maxConnections: SSH_DIRECT_MAX_CONNECTIONS,
+  });
+  assert.throws(
+    () => createGatewayApprovedSshDirectPolicy({ ...ROUTE, host: '127.0.0.1' }, GATEWAY_ID),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_policy_invalid',
+  );
+  assert.throws(
+    () => createGatewayApprovedSshDirectPolicy(ROUTE, 'gw:v1:not-a-uuid'),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_policy_invalid',
+  );
+});
+
+test('native SSH credential views require bounded public-only metadata', () => {
+  const view = validateSshCredentialPublicView({
+    keyHandle: CREDENTIAL_HANDLE,
+    deviceId: DEVICE_ID,
+    algorithm: 'ssh-ed25519',
+    publicKey: `ssh-ed25519 ${'A'.repeat(68)}`,
+    fingerprint: `SHA256:${'B'.repeat(43)}`,
+    revision: 1,
+    createdAt: NOW,
+  }, DEVICE_ID);
+  assert.equal(view.keyHandle, CREDENTIAL_HANDLE);
+  assert.equal('privateSeed' in view, false);
+  assert.throws(
+    () =>
+      validateSshCredentialPublicView(
+        {
+          ...view,
+          privateSeed: 'must-not-cross-the-native-boundary',
+        },
+        DEVICE_ID,
+      ),
+    (error: unknown) =>
+      error instanceof SshDirectNativeError && error.code === 'ssh_credential_unavailable',
+  );
 });
 
 test('native and framed close failures propagate and degrade the SSH client', async () => {

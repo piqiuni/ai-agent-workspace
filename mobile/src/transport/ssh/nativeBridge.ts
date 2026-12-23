@@ -7,10 +7,32 @@ import {
   type SshDirectNativeRequest,
   type SshDirectNativeTunnel,
 } from './contracts';
-import { assertSshDirectNativeRequest } from './nativeAdapter';
+import {
+  assertSshDirectNativeRequest,
+  isOpaqueSshCredentialHandle,
+} from './nativeAdapter';
+import type {
+  NativeSshBytePayload,
+  NativeSshOpenResult,
+  NativeSshPollResult,
+  SshCredentialPublicView,
+  SshDirectNativeBridge,
+} from './nativeContracts';
+
+export type {
+  NativeSshBytePayload,
+  NativeSshOpenResult,
+  NativeSshPollResult,
+  SshCredentialPublicView,
+  SshDirectNativeBridge,
+} from './nativeContracts';
 
 const HANDLE_PATTERN = /^sshfwd:v1:[A-Za-z0-9_-]{8,96}$/;
 const MAX_POLL_BYTES = MAX_NOISE_OUTER_FRAME_BYTES;
+const DEVICE_ID_PATTERN =
+  /^dev:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PUBLIC_KEY_PATTERN = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
+const FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const NATIVE_ERROR_CODES = new Set<SshDirectNativeFailureCode>([
   'ssh_host_key_mismatch',
   'ssh_credential_rejected',
@@ -19,37 +41,6 @@ const NATIVE_ERROR_CODES = new Set<SshDirectNativeFailureCode>([
   'ssh_transport_unavailable',
   'ssh_native_connect_failed',
 ]);
-
-export type NativeSshBytePayload =
-  | ArrayBuffer
-  | ArrayBufferView
-  | readonly number[];
-
-export interface NativeSshOpenResult {
-  readonly handleId: string;
-  readonly localGatewayUrl?: string | null;
-}
-
-export type NativeSshPollResult =
-  | { readonly kind: 'timeout' }
-  | { readonly kind: 'data'; readonly bytes: NativeSshBytePayload }
-  | { readonly kind: 'closed'; readonly code?: string };
-
-/**
- * Narrow boundary a production SSH native module must implement. This branch
- * ships no native SSH bridge or JavaScript fallback, so the default production
- * runtime remains unavailable until a platform implementation and credential
- * lifecycle are supplied.
- */
-export interface SshDirectNativeBridge {
-  readonly contractVersion: 1;
-  sshOpenFixedForward(
-    request: Readonly<SshDirectNativeRequest>,
-  ): Promise<NativeSshOpenResult>;
-  sshPoll(handleId: string, timeoutMs: number): Promise<NativeSshPollResult>;
-  sshSend(handleId: string, frame: NativeSshBytePayload): Promise<void>;
-  sshClose(handleId: string): Promise<void>;
-}
 
 export function isSshDirectNativeBridge(value: unknown): value is SshDirectNativeBridge {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -61,6 +52,51 @@ export function isSshDirectNativeBridge(value: unknown): value is SshDirectNativ
     typeof candidate.sshSend === 'function' &&
     typeof candidate.sshClose === 'function'
   );
+}
+
+export function validateSshCredentialPublicView(
+  value: unknown,
+  expectedDeviceId: string,
+): SshCredentialPublicView {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new SshDirectNativeError('ssh_credential_unavailable');
+  }
+  const candidate = value as Record<string, unknown>;
+  const keys = Object.keys(candidate).sort().join(',');
+  if (
+    (keys !== 'algorithm,createdAt,deviceId,fingerprint,keyHandle,publicKey,revision' &&
+      keys !== 'algorithm,createdAt,deviceId,fingerprint,keyHandle,publicKey,revision,rotatedAt') ||
+    !isOpaqueSshCredentialHandle(candidate.keyHandle) ||
+    candidate.deviceId !== expectedDeviceId ||
+    !DEVICE_ID_PATTERN.test(expectedDeviceId) ||
+    candidate.algorithm !== 'ssh-ed25519' ||
+    typeof candidate.publicKey !== 'string' ||
+    !PUBLIC_KEY_PATTERN.test(candidate.publicKey) ||
+    typeof candidate.fingerprint !== 'string' ||
+    !FINGERPRINT_PATTERN.test(candidate.fingerprint) ||
+    typeof candidate.revision !== 'number' ||
+    !Number.isSafeInteger(candidate.revision) ||
+    candidate.revision < 1 ||
+    typeof candidate.createdAt !== 'number' ||
+    !Number.isSafeInteger(candidate.createdAt) ||
+    candidate.createdAt < 1 ||
+    (candidate.rotatedAt !== undefined &&
+      (typeof candidate.rotatedAt !== 'number' ||
+        !Number.isSafeInteger(candidate.rotatedAt) ||
+        candidate.rotatedAt < candidate.createdAt))
+  ) {
+    throw new SshDirectNativeError('ssh_credential_unavailable');
+  }
+  return Object.freeze({
+    keyHandle: candidate.keyHandle,
+    deviceId: candidate.deviceId,
+    algorithm: 'ssh-ed25519',
+    publicKey: candidate.publicKey,
+    fingerprint: candidate.fingerprint,
+    revision: candidate.revision,
+    createdAt: candidate.createdAt,
+    ...(candidate.rotatedAt === undefined ? {} : { rotatedAt: candidate.rotatedAt }),
+  });
 }
 
 export function createNativeSshDirectAdapter(
