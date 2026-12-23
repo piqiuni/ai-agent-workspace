@@ -26,8 +26,10 @@ import {
   registerMobileSessionReadModel,
   type MobileSessionReadModel,
 } from "../protocol/sessionAdapter.js";
+import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
 import type { MobileAuthContext } from "../protocol/types.js";
+import type { MobileInboxAuthority } from "../inbox/types.js";
 import { MobileRelayCredentialService } from "../relay/credentialService.js";
 import { ensureMobileRelayCredentialSchema } from "../relay/schema.js";
 import {
@@ -65,6 +67,7 @@ export interface MobileGatewayRuntimeOptions {
   readonly randomBytes?: (size: number) => Buffer;
   readonly resourceAuthorizer?: MobileResourceAuthorizer;
   readonly sessionReadModel?: MobileSessionReadModel;
+  readonly inboxAuthority?: MobileInboxAuthority;
   readonly gatewayHttpPort?: number;
   readonly sshMobileProtocolPort?: number;
   readonly noiseEngine?: GatewayNoiseEngine;
@@ -199,6 +202,9 @@ export class MobileGatewayRuntime {
     registerMobileRelayCredentialProtocol(this.registry, this.relayCredentialAdapter);
     if (options.sessionReadModel) {
       registerMobileSessionReadModel(this.registry, options.sessionReadModel);
+    }
+    if (options.inboxAuthority) {
+      registerMobileInboxProtocol(this.registry, options.inboxAuthority);
     }
     this.operationLedger = new SqliteMobileOperationLedger(options.database, {
       retentionMs: options.operationRetentionMs,

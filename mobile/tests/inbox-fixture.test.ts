@@ -6,6 +6,6 @@ test('offline fixture serves one cached snapshot and keeps reconnect attempts re
   const gateway = createFixtureInboxGateway('offline');
   const now = 1_800_000_000_000;
   const snapshot = await gateway.list({ now });
-  assert.equal(snapshot.length, 6);
+  assert.equal('items' in snapshot ? snapshot.items.length : snapshot.length, 6);
   await assert.rejects(() => gateway.list({ now }), /transport offline/);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -48,12 +49,12 @@ function launch(mode: string): { command: string; args: string[] } {
 function internals(client: AcpStdioClient): {
   pending: Map<number, unknown>;
   stdoutBuffer: string;
-  child: { exitCode: number | null; signalCode: NodeJS.Signals | null };
+  child: ChildProcessWithoutNullStreams;
 } {
   return client as unknown as {
     pending: Map<number, unknown>;
     stdoutBuffer: string;
-    child: { exitCode: number | null; signalCode: NodeJS.Signals | null };
+    child: ChildProcessWithoutNullStreams;
   };
 }
 
@@ -247,6 +248,98 @@ test("close rejects pending requests and is idempotent", async () => {
   assert.equal(internals(client).pending.size, 0);
   client.close();
   assert.equal(client.alive, false);
+});
+
+test("ACP responses wait for stdin write confirmation and fail on write or transport closure", async () => {
+  const createClient = (): AcpStdioClient =>
+    new AcpStdioClient({
+      host: { name: "local fixture", kind: "local", enabled: true },
+      command: process.execPath,
+      args: [fixture, "silent"],
+    });
+
+  const confirmable = createClient();
+  const child = internals(confirmable).child;
+  const writes: Array<{
+    payload: string;
+    callback: (error?: Error | null) => void;
+  }> = [];
+  const originalWrite = child.stdin.write;
+  child.stdin.write = ((
+    chunk: string,
+    callback?: (error?: Error | null) => void,
+  ) => {
+    writes.push({ payload: chunk, callback: callback! });
+    return true;
+  }) as typeof child.stdin.write;
+  try {
+    let settled = false;
+    const pending = confirmable
+      .respond(1, { outcome: { outcome: "selected", optionId: "allow-once" } })
+      .then((success) => {
+        settled = true;
+        return success;
+      });
+    assert.equal(writes.length, 1);
+    assert.match(writes[0]!.payload, /"id":1/);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+
+    writes[0]!.callback();
+    assert.equal(await pending, true);
+    assert.equal(confirmable.alive, true);
+
+    const failed = confirmable.respond(2, { outcome: { outcome: "cancelled" } });
+    assert.equal(writes.length, 2);
+    writes[1]!.callback(new Error("EPIPE"));
+    assert.equal(await failed, false);
+    assert.equal(confirmable.alive, false);
+  } finally {
+    child.stdin.write = originalWrite;
+    confirmable.close();
+  }
+
+  const exited = createClient();
+  const exitedChild = internals(exited).child;
+  const originalExitWrite = exitedChild.stdin.write;
+  exitedChild.stdin.write = ((_chunk: string, _callback?: () => void) =>
+    true) as typeof exitedChild.stdin.write;
+  try {
+    const pending = exited.respond(3, { outcome: { outcome: "cancelled" } });
+    exitedChild.kill();
+    assert.equal(await pending, false);
+    assert.equal(exited.alive, false);
+  } finally {
+    exitedChild.stdin.write = originalExitWrite;
+    exited.close();
+  }
+
+  const closed = createClient();
+  const closedChild = internals(closed).child;
+  const originalClosedWrite = closedChild.stdin.write;
+  closedChild.stdin.write = ((_chunk: string, _callback?: () => void) =>
+    true) as typeof closedChild.stdin.write;
+  try {
+    const pending = closed.respond(4, { outcome: { outcome: "cancelled" } });
+    closed.close();
+    assert.equal(await pending, false);
+    assert.equal(closed.alive, false);
+  } finally {
+    closedChild.stdin.write = originalClosedWrite;
+    closed.close();
+  }
+
+  const unavailable = createClient();
+  try {
+    internals(unavailable).child.stdin.destroy();
+    assert.equal(
+      await unavailable.respond(5, { outcome: { outcome: "cancelled" } }),
+      false,
+    );
+    assert.equal(unavailable.alive, false);
+  } finally {
+    unavailable.close();
+  }
 });
 
 test("malformed session, tool and usage updates are ignored or bounded", async () => {

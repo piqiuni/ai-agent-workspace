@@ -82,7 +82,7 @@ test("ACP adapter streams messages, approvals, usage and process cleanup", async
     assert.equal(pending.options.some((entry) => entry.kind === "allow_once"), true);
 
     assert.equal(
-      respondAcpPermission(userId, host.id, pending.requestId, "approved"),
+      await respondAcpPermission(userId, host.id, pending.requestId, "approved"),
       "ok",
     );
     await waitFor(

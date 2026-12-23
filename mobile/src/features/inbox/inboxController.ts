@@ -2,8 +2,8 @@ import {
   isInboxGatewayClient,
   isInboxOperationId,
   validateInboxForm,
-  validateInboxItems,
   validateInboxReceipt,
+  validateInboxSnapshot,
 } from './inboxValidation';
 import {
   EMPTY_INBOX_STATE,
@@ -34,6 +34,8 @@ interface InFlightIntent {
 type SnapshotReadResult = 'ready' | 'offline' | 'invalid' | 'stale';
 
 const GUARD_STATUSES = new Set(['resolved', 'expired', 'outcome_unknown']);
+const MAX_RECOVERED_GUARDS = 10_000;
+const MAX_TERMINAL_GUARDS = 500;
 
 function stableValue(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -50,12 +52,28 @@ function operationFingerprint(input: {
   readonly expectedRevision: number;
   readonly action: InboxAction;
   readonly values: Readonly<Record<string, InboxFormValue>>;
+  readonly optionId: string | null;
 }): string {
   return stableValue(input);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readErrorCode(error: unknown): string {
+  const code =
+    isRecord(error) && typeof error.code === 'string' && /^[a-z0-9-]{1,64}$/.test(error.code)
+      ? error.code
+      : 'unknown';
+  if (code === 'offline' || code === 'transport-unavailable') return 'inbox_offline';
+  if (code === 'revoked') return 'revoked';
+  if (code === 'auth-rejected') return 'auth_rejected';
+  if (code === 'permission-denied') return 'permission_denied';
+  if (code === 'unsupported-capability' || code === 'unsupported-method') return 'unsupported';
+  if (code === 'incompatible') return 'incompatible';
+  if (code === 'not-ready' || code === 'no-gateway') return 'no_gateway';
+  return 'inbox_unavailable';
 }
 
 function safeId(value: unknown): value is string {
@@ -68,7 +86,7 @@ function safeId(value: unknown): value is string {
 }
 
 function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null {
-  if (!Array.isArray(value) || value.length > 500) return null;
+  if (!Array.isArray(value) || value.length > MAX_RECOVERED_GUARDS) return null;
   const itemIds = new Set<string>();
   const guards: InboxItemGuard[] = [];
   for (const entry of value) {
@@ -95,6 +113,21 @@ function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null 
     );
   }
   return Object.freeze(guards);
+}
+
+function boundGuardMap(source: ReadonlyMap<string, InboxItemGuard>): Map<string, InboxItemGuard> {
+  const next = new Map(source);
+  let terminal = 0;
+  for (const guard of next.values()) {
+    if (guard.status !== 'outcome_unknown') terminal += 1;
+  }
+  while (terminal > MAX_TERMINAL_GUARDS) {
+    const oldest = [...next.entries()].find(([, guard]) => guard.status !== 'outcome_unknown');
+    if (!oldest) break;
+    next.delete(oldest[0]);
+    terminal -= 1;
+  }
+  return next;
 }
 
 export function createInboxOperationId(): string {
@@ -177,7 +210,11 @@ export class InboxController {
 
   markOffline(): void {
     if (this.isDisposed()) return;
-    this.setState({ ...this.state, phase: 'offline' });
+    this.setState({
+      ...this.state,
+      phase: 'offline',
+      errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : 'inbox_offline',
+    });
   }
 
   async submit(input: {
@@ -186,12 +223,14 @@ export class InboxController {
     readonly expectedRevision: number;
     readonly action: InboxAction;
     readonly values: Readonly<Record<string, InboxFormValue>>;
+    readonly optionId?: string;
   }): Promise<InboxActionResult> {
     if (this.isDisposed()) return this.result(false, input.itemId, 'item_not_open');
     if (!isInboxOperationId(input.operationId)) {
       return this.result(false, input.itemId, 'operation_conflict');
     }
-    const fingerprint = operationFingerprint(input);
+    const optionId = input.optionId ?? null;
+    const fingerprint = operationFingerprint({ ...input, optionId });
     const previous = this.operations.get(input.operationId);
     if (previous) return this.previousResult(previous, fingerprint, input.itemId);
     if (this.recoveryFailed) return this.result(false, input.itemId, 'recovery_unavailable');
@@ -211,6 +250,16 @@ export class InboxController {
     }
     if (!item.allowedActions.includes(input.action)) {
       return this.result(false, item.id, 'action_not_allowed');
+    }
+    if (input.action === 'select') {
+      if (
+        optionId === null ||
+        !(item.permissionOptions ?? []).some((option) => option.id === optionId)
+      ) {
+        return this.result(false, item.id, 'form_invalid');
+      }
+    } else if (optionId !== null) {
+      return this.result(false, item.id, 'form_invalid');
     }
     if (!isRecord(input.values)) return this.result(false, item.id, 'form_invalid');
     const values = Object.freeze({ ...input.values });
@@ -256,7 +305,7 @@ export class InboxController {
           this.endIntent(true);
           return this.result(false, item.id, 'offline');
         }
-        const checked = this.recheck(item.id, input);
+        const checked = this.recheck(item.id, { ...input, optionId });
         if (!checked.ok) {
           this.endIntent(false);
           return this.result(false, item.id, checked.reason);
@@ -279,7 +328,7 @@ export class InboxController {
       }
 
       try {
-        this.replaceGuard({
+        await this.replaceGuard({
           itemId: item.id,
           operationId: input.operationId,
           revision: item.revision,
@@ -288,6 +337,10 @@ export class InboxController {
       } catch {
         this.endIntent(true);
         return this.result(false, item.id, 'recovery_unavailable');
+      }
+      if (this.state.phase !== 'ready' || this.isDisposed()) {
+        this.endIntent(true);
+        return this.result(false, item.id, 'offline');
       }
 
       const operation: OperationRecord = { fingerprint, outcome: 'submitting' };
@@ -302,6 +355,7 @@ export class InboxController {
             action: input.action,
             values,
             confirmationEvidence,
+            optionId,
           }),
           {
             operationId: input.operationId,
@@ -318,7 +372,7 @@ export class InboxController {
       }
       if (receipt.status === 'resolved') {
         operation.outcome = 'resolved';
-        const errorCode = this.replaceGuardOrReport({
+        const errorCode = await this.replaceGuardOrReport({
           itemId: item.id,
           operationId: input.operationId,
           revision: receipt.revision,
@@ -339,7 +393,7 @@ export class InboxController {
       }
       if (receipt.status === 'expired') {
         operation.outcome = 'expired';
-        const errorCode = this.replaceGuardOrReport({
+        const errorCode = await this.replaceGuardOrReport({
           itemId: item.id,
           operationId: input.operationId,
           revision: receipt.revision,
@@ -361,7 +415,7 @@ export class InboxController {
 
       operation.outcome = 'rejected';
       try {
-        this.removeGuard(item.id);
+        await this.removeGuard(item.id);
       } catch {
         // Keeping the pre-dispatch guard is the safe outcome if persistence failed.
       }
@@ -397,9 +451,9 @@ export class InboxController {
       errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : null,
     });
     try {
-      const items = validateInboxItems(await this.client.list({ now: this.now() }));
+      const snapshot = validateInboxSnapshot(await this.client.list({ now: this.now() }));
       if (generation !== this.generation || this.isDisposed()) return 'stale';
-      if (!items) {
+      if (!snapshot) {
         this.setState({
           ...this.state,
           phase: 'error',
@@ -408,22 +462,30 @@ export class InboxController {
         });
         return 'invalid';
       }
-      this.setState({
-        ...this.state,
-        phase: 'ready',
-        items: this.applyGuards(items),
-        actingItemId: this.inFlight?.itemId ?? null,
-        errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : null,
-        revision: this.state.revision + 1,
-      });
-      return 'ready';
-    } catch {
+      const authoritative = snapshot.authoritative;
+      const guardedItems = await this.applyGuards(snapshot.items, authoritative);
       if (generation !== this.generation || this.isDisposed()) return 'stale';
       this.setState({
         ...this.state,
-        phase: this.state.items.length ? 'offline' : 'error',
+        phase: authoritative ? 'ready' : 'offline',
+        items: guardedItems,
+        actingItemId: this.inFlight?.itemId ?? null,
+        errorCode: this.recoveryFailed
+          ? 'inbox_recovery_unavailable'
+          : authoritative
+            ? null
+            : 'inbox_offline',
+        revision: this.state.revision + 1,
+      });
+      return authoritative ? 'ready' : 'offline';
+    } catch (error) {
+      if (generation !== this.generation || this.isDisposed()) return 'stale';
+      const errorCode = readErrorCode(error);
+      this.setState({
+        ...this.state,
+        phase: errorCode === 'inbox_offline' || this.state.items.length ? 'offline' : 'error',
         actingItemId: this.inFlight?.itemId ?? this.state.actingItemId,
-        errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : 'inbox_unavailable',
+        errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : errorCode,
       });
       return 'offline';
     }
@@ -436,6 +498,7 @@ export class InboxController {
       readonly expectedRevision: number;
       readonly action: InboxAction;
       readonly values: Readonly<Record<string, InboxFormValue>>;
+      readonly optionId?: string | null;
     },
   ):
     | { readonly ok: true; readonly item: MobileInboxItem }
@@ -452,6 +515,16 @@ export class InboxController {
     if (!current.allowedActions.includes(input.action)) {
       return { ok: false, reason: 'action_not_allowed' };
     }
+    if (input.action === 'select') {
+      if (
+        !input.optionId ||
+        !(current.permissionOptions ?? []).some((option) => option.id === input.optionId)
+      ) {
+        return { ok: false, reason: 'form_invalid' };
+      }
+    } else if (input.optionId) {
+      return { ok: false, reason: 'form_invalid' };
+    }
     if (!this.valuesAllowed(current, input.action, input.values)) {
       return { ok: false, reason: 'form_invalid' };
     }
@@ -463,13 +536,15 @@ export class InboxController {
     action: InboxAction,
     values: Readonly<Record<string, InboxFormValue>>,
   ): boolean {
-    return action === 'respond'
-      ? validateInboxForm(item.form, values)
-      : Object.keys(values).length === 0;
+    if (action === 'respond') return validateInboxForm(item.form, values);
+    return Object.keys(values).length === 0;
   }
 
-  private applyGuards(items: readonly MobileInboxItem[]): readonly MobileInboxItem[] {
-    const nextGuards = new Map(this.guards);
+  private async applyGuards(
+    items: readonly MobileInboxItem[],
+    authoritative: boolean,
+  ): Promise<readonly MobileInboxItem[]> {
+    let nextGuards = new Map(this.guards);
     const now = this.now();
     const output = items.map((item) => {
       const expired =
@@ -491,9 +566,18 @@ export class InboxController {
         revision: Math.max(expired.revision, guard.revision),
       });
     });
+    if (authoritative) {
+      const liveIds = new Set(items.map((item) => item.id));
+      for (const [itemId, guard] of nextGuards) {
+        if (!liveIds.has(itemId) && guard.status !== 'outcome_unknown') {
+          nextGuards.delete(itemId);
+        }
+      }
+    }
+    nextGuards = boundGuardMap(nextGuards);
     if (nextGuards.size !== this.guards.size) {
       try {
-        this.commitGuards(nextGuards);
+        await this.commitGuards(nextGuards);
       } catch {
         return Object.freeze(
           items.map((item) => {
@@ -516,16 +600,16 @@ export class InboxController {
     return Object.freeze(output);
   }
 
-  private replaceGuard(guard: InboxItemGuard): void {
+  private async replaceGuard(guard: InboxItemGuard): Promise<void> {
     const next = new Map(this.guards);
     next.set(guard.itemId, Object.freeze({ ...guard }));
-    this.commitGuards(next);
+    await this.commitGuards(next);
   }
 
-  private replaceGuardOrReport(guard: InboxItemGuard): string | null {
+  private async replaceGuardOrReport(guard: InboxItemGuard): Promise<string | null> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        this.replaceGuard(guard);
+        await this.replaceGuard(guard);
         return null;
       } catch {
         // Retry once; an unresolved failure is surfaced with the authoritative receipt.
@@ -534,17 +618,18 @@ export class InboxController {
     return 'inbox_recovery_unavailable';
   }
 
-  private removeGuard(itemId: string): void {
+  private async removeGuard(itemId: string): Promise<void> {
     if (!this.guards.has(itemId)) return;
     const next = new Map(this.guards);
     next.delete(itemId);
-    this.commitGuards(next);
+    await this.commitGuards(next);
   }
 
-  private commitGuards(next: ReadonlyMap<string, InboxItemGuard>): void {
+  private async commitGuards(next: ReadonlyMap<string, InboxItemGuard>): Promise<void> {
     if (this.recoveryFailed) throw new Error('inbox_recovery_unavailable');
-    this.recovery.write([...next.values()]);
-    this.guards = new Map(next);
+    const bounded = boundGuardMap(next);
+    await this.recovery.write([...bounded.values()]);
+    this.guards = bounded;
   }
 
   private previousResult(

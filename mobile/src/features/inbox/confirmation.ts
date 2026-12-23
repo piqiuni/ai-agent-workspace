@@ -20,7 +20,9 @@ export function createInboxConfirmationProvider(copy: AppCopy): InboxConfirmatio
             ? copy.inbox.approve
             : input.action === 'deny'
               ? copy.inbox.deny
-              : copy.inbox.respond;
+              : input.action === 'select'
+                ? copy.inbox.sendSelection
+                : copy.inbox.respond;
         Alert.alert(
           copy.inbox.confirmTitle,
           `${input.itemTitle}\n\n${action} · ${copy.inbox.highRisk}`,

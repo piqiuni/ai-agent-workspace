@@ -593,7 +593,10 @@ test("#153-3 ACP idle auto-release closes subprocess after idle threshold and em
     assert.ok(acpSessionFor(user.id, localHost.id, state.canonicalId));
 
     const pending = pendingAcpPermissionsFor(user.id, localHost.id)[0]!;
-    assert.equal(respondAcpPermission(user.id, localHost.id, pending.requestId, "approved"), "ok");
+    assert.equal(
+      await respondAcpPermission(user.id, localHost.id, pending.requestId, "approved"),
+      "ok",
+    );
 
     await waitFor(
       () => acpSessionSnapshot(state).session.status === "idle",
