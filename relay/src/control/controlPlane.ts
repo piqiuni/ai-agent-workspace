@@ -26,6 +26,7 @@ import { TokenBucketRateLimiter } from "./rateLimiter.js";
 import { applyRetentionPass } from "./retention.js";
 import { SecretBox } from "./secretBox.js";
 import { validatePublicRelayState } from "./snapshot.js";
+import { authorizeControlPlaneP2PSignaling } from "../p2p/controlAuthorization.js";
 import {
   type AuditEntry,
   type ControlPlaneMetricsSnapshot,
@@ -39,6 +40,7 @@ import {
   type PublicDeviceView,
   type PublicJoinCredentialView,
   type PublicJoinDecision,
+  type PublicP2PSignalingAuthorization,
   type PublicPolicyConfig,
   type PublicPushCredentialView,
   type PublicRelayControlPlaneOptions,
@@ -595,6 +597,9 @@ export class PublicRelayControlPlane {
 
   authorizeJoin(request: RelayJoinAuthRequest): PublicJoinDecision {
     return this.#credentialService.authorizeJoin(request);
+  }
+  authorizeP2PSignaling(routeId: unknown, role: unknown): PublicP2PSignalingAuthorization {
+    return authorizeControlPlaneP2PSignaling(this.#routes, this.#accounts, this.#devices, this.#now(), routeId, role);
   }
 
   runRetention(now = this.#now()): RetentionReport {

@@ -2248,6 +2248,27 @@ The file form of the shared secret must be a regular non-symlink file owned by
 the current user with exact `0600` permissions on Unix. On Windows it must have
 a protected ACL containing only the current user, SYSTEM, and Administrators;
 unreadable ACL information or broader trustees fail closed.
+
+### P2P signaling boundary (#463)
+
+P2P signaling has no public HTTP endpoint and does not add a plaintext URL,
+TURN service, or second business protocol. It runs only on authenticated WSS
+Relay routes as the reserved opaque `SRP1` subchannel described in
+[Relay authenticated opaque P2P signaling](relay/p2p-signaling.md).
+
+The Relay validates only the fixed outer header, authenticated role, payload
+length, and a route-scoped quota (`32` frames / `256 KiB` / `15 s` by default).
+Session/ticket/signaling/final digest bindings, replay and confirmation order,
+TTL, lease/retry limits, and participant revocation are enforced by
+`P2PSignalingExchange` behind the authenticated endpoint boundary. Its live
+route/device/key-epoch hook is
+`PublicRelayControlPlane.authorizeP2PSignaling`, combined with the Gateway's
+current `grantRevision` and `routeGeneration`.
+
+Signaling failures return a bounded signaling reject frame and never close a
+healthy Relay data connection. Existing revocation and authorization failure
+semantics remain `4012 access_revoked` and `4011 control_unavailable`.
+
 ## Image Studio archive and metadata (#432)
 
 All routes require the authenticated user. Image files remain user-scoped under

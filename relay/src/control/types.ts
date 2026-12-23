@@ -298,6 +298,28 @@ export interface PublicJoinDecision {
   readonly retryAfterMs?: number;
 }
 
+export type PublicP2PSignalingDenyReason =
+  | "invalid_request"
+  | "unknown_route"
+  | "route_inactive"
+  | "account_inactive"
+  | "device_inactive";
+
+export type PublicP2PSignalingAuthorization =
+  | {
+      readonly allowed: true;
+      readonly accountId: string;
+      readonly routeId: string;
+      readonly gatewayDeviceId: string;
+      readonly mobileDeviceId: string;
+      readonly gatewayKeyEpoch: number;
+      readonly mobileKeyEpoch: number;
+    }
+  | {
+      readonly allowed: false;
+      readonly reason: PublicP2PSignalingDenyReason;
+    };
+
 export type PublicConnectionRevocationReason =
   | "account_revoked"
   | "account_suspended"

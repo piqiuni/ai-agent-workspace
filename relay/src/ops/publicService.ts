@@ -291,6 +291,20 @@ export class PublicRelayService {
         limits: this.#config.limits,
         ready: () => this.#isReady(),
         resolveClientAddress: createRelayClientAddressResolver(this.#config.clientAddress),
+        now: this.#now,
+        p2pSignaling: {
+          onAudit: (event) => {
+            const fields = {
+              channel: event.channel,
+              role: event.role,
+              outcome: event.outcome,
+              code: event.code,
+              ...(event.bytes === null ? {} : { p2pSignalingBytes: event.bytes }),
+            };
+            if (event.outcome === "success") this.#logger.info(event.event, fields);
+            else this.#logger.warn(event.event, fields);
+          },
+        },
       });
       const controlHttpServer = new ControlHttpServer({
         host: this.#config.controlPlane.host,
