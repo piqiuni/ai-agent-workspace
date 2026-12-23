@@ -58,6 +58,20 @@ export interface NativeBoundE2eeStartInput {
           readonly username: string;
           readonly hostKeyFingerprint: string;
           readonly mobileProtocolPort: number;
+        }
+      | {
+          readonly kind: 'p2p';
+          readonly bindingVersion: 'p2p-binding-v1';
+          readonly grantRevision: number;
+          readonly p2pPolicyRevision: number;
+          readonly killGeneration: number;
+          readonly routeGeneration: number;
+          readonly p2pSessionId: string;
+          readonly sessionScopeDigest: string;
+          readonly offerDigest: string;
+          readonly answerDigest: string;
+          readonly transportProfileDigest: string;
+          readonly p2pBindingDigest: string;
         };
     readonly bootstrapDigest: NativeBytePayload;
     readonly connectionNonce: NativeBytePayload;

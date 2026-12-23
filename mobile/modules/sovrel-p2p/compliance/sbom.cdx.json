@@ -1,0 +1,277 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:819f7a1f-52a9-4dd5-9aeb-12d04166d3d2",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-23T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "sovrel-p2p-mobile-compliance",
+          "version": "0.1.0"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "name": "sovrel-mobile-p2p-addition",
+      "version": "0.1.0"
+    },
+    "properties": [
+      {
+        "name": "sovrel:scope",
+        "value": "Issue #466 mobile runtime additions; Android and iOS JitsiWebRTC 155.0.1 are pinned at resolved native dependency boundaries."
+      },
+      {
+        "name": "sovrel:upstream-tags",
+        "value": "react-native-webrtc@155.0.2; jitsi/webrtc@v155.0.1"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "npm:react-native-webrtc@155.0.2",
+      "name": "react-native-webrtc",
+      "version": "155.0.2",
+      "purl": "pkg:npm/react-native-webrtc@155.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "r7Y7vbW2axizKxHGd7jVlUoaNRIgVp6JJtM/xeuOKrV2iZX/7T7ixDOZrGfhaThb0VgrfFPs7TxdMdX0j1z3dA=="
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/react-native-webrtc/-/react-native-webrtc-155.0.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "r7Y7vbW2axizKxHGd7jVlUoaNRIgVp6JJtM/xeuOKrV2iZX/7T7ixDOZrGfhaThb0VgrfFPs7TxdMdX0j1z3dA=="
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/react-native-webrtc/react-native-webrtc/tree/155.0.2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "npm:base64-js@1.5.1",
+      "name": "base64-js",
+      "version": "1.5.1",
+      "purl": "pkg:npm/base64-js@1.5.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA=="
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/base64-js/-/base64-js-1.5.1.tgz"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "npm:debug@4.3.4",
+      "name": "debug",
+      "version": "4.3.4",
+      "purl": "pkg:npm/debug@4.3.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "PRWFHuSU3eDtQJPvnNY7Jcket1j0t5OuOsFzPPzsekD52Zl8qUfFIPEiswXqIvHWGVHOgX+7G/vCNNhehwxfkQ=="
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/debug/-/debug-4.3.4.tgz"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "npm:ms@2.1.2",
+      "name": "ms",
+      "version": "2.1.2",
+      "purl": "pkg:npm/ms@2.1.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "sGkPx+VjMtmA6MX27oA4FBFELFCZZ4S4XqeGOXCv68tT+jb3vk/RyaKWP0PTKyWtmLSM0b+adUTEvbs1PEaH2w=="
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/ms/-/ms-2.1.2.tgz"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "npm:event-target-shim@6.0.2",
+      "name": "event-target-shim",
+      "version": "6.0.2",
+      "purl": "pkg:npm/event-target-shim@6.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/mysticatea/event-target-shim/tree/v6.0.2"
+        },
+        {
+          "type": "distribution",
+          "url": "https://github.com/react-native-webrtc/react-native-webrtc/tree/155.0.2/src/vendor/event-target-shim"
+        }
+      ],
+      "properties": [
+        {
+          "name": "sovrel:bundling",
+          "value": "Vendored inside react-native-webrtc@155.0.2 at src/vendor/event-target-shim; no separate npm package is installed."
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "maven:org.jitsi:webrtc:155.0.1",
+      "name": "Jitsi WebRTC build for Android",
+      "version": "155.0.1",
+      "purl": "pkg:maven/org.jitsi/webrtc@155.0.1?type=aar",
+      "licenses": [
+        {
+          "expression": "(Apache-2.0 AND MIT) AND BSD-3-Clause"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b686b7674fd7285ddda369e155ca9663b9787f2b2f470b76691980782e13cd26"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://repo1.maven.org/maven2/org/jitsi/webrtc/155.0.1/webrtc-155.0.1.aar"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/jitsi/webrtc/tree/v155.0.1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "sovrel:maven-pom-licenses",
+          "value": "The Apache License, Version 2.0 AND The MIT License"
+        },
+        {
+          "name": "sovrel:upstream-license",
+          "value": "BSD-3-Clause plus WebRTC PATENTS grant"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "cocoapods:JitsiWebRTC@155.0.1",
+      "name": "JitsiWebRTC",
+      "version": "155.0.1",
+      "purl": "pkg:cocoapods/JitsiWebRTC@155.0.1",
+      "licenses": [
+        {
+          "expression": "(Apache-2.0 AND MIT) AND BSD-3-Clause"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://trunk.cocoapods.org/api/v1/pods/JitsiWebRTC"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/jitsi/webrtc/tree/v155.0.1"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "npm:react-native-webrtc@155.0.2",
+      "dependsOn": [
+        "npm:base64-js@1.5.1",
+        "npm:debug@4.3.4",
+        "npm:event-target-shim@6.0.2",
+        "maven:org.jitsi:webrtc:155.0.1",
+        "cocoapods:JitsiWebRTC@155.0.1"
+      ]
+    },
+    {
+      "ref": "npm:debug@4.3.4",
+      "dependsOn": [
+        "npm:ms@2.1.2"
+      ]
+    },
+    {
+      "ref": "npm:base64-js@1.5.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "npm:ms@2.1.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "npm:event-target-shim@6.0.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "maven:org.jitsi:webrtc:155.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "cocoapods:JitsiWebRTC@155.0.1",
+      "dependsOn": []
+    }
+  ]
+}
