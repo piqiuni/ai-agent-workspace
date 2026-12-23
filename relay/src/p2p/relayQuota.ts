@@ -64,13 +64,6 @@ export class RelayP2PSignalingQuota {
     if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 1) {
       return { allowed: false, reason: "byte_quota", retryAfterMs: this.#limits.windowMs };
     }
-    if (payloadBytes > this.#limits.maxBytes) {
-      return {
-        allowed: false,
-        reason: "byte_quota",
-        retryAfterMs: Math.ceil((payloadBytes / this.#limits.maxBytes) * this.#limits.windowMs),
-      };
-    }
     let bucket = this.#buckets.get(routeId);
     if (!bucket) {
       this.#makeCapacity(now);
@@ -88,7 +81,16 @@ export class RelayP2PSignalingQuota {
       this.#refill(bucket, now);
     }
     bucket.lastUsed = now;
-    if (bucket.frames < 1) {
+    const frameAvailable = bucket.frames >= 1;
+    const byteAvailable = bucket.bytes >= payloadBytes;
+    if (frameAvailable && byteAvailable) {
+      bucket.frames -= 1;
+      bucket.bytes -= payloadBytes;
+      return { allowed: true };
+    }
+    if (!frameAvailable) {
+      const chargedBytes = Math.min(payloadBytes, bucket.bytes);
+      bucket.bytes -= chargedBytes;
       return {
         allowed: false,
         reason: "frame_quota",
@@ -98,21 +100,17 @@ export class RelayP2PSignalingQuota {
         ),
       };
     }
-    if (bucket.bytes < payloadBytes) {
-      return {
-        allowed: false,
-        reason: "byte_quota",
-        retryAfterMs: Math.max(
-          1,
-          Math.ceil(
-            ((payloadBytes - bucket.bytes) / this.#limits.maxBytes) * this.#limits.windowMs,
-          ),
-        ),
-      };
-    }
     bucket.frames -= 1;
-    bucket.bytes -= payloadBytes;
-    return { allowed: true };
+    const chargedBytes = Math.min(payloadBytes, bucket.bytes);
+    bucket.bytes -= chargedBytes;
+    return {
+      allowed: false,
+      reason: "byte_quota",
+      retryAfterMs: Math.max(
+        1,
+        Math.ceil((payloadBytes / this.#limits.maxBytes) * this.#limits.windowMs),
+      ),
+    };
   }
 
   release(routeId: string): void {

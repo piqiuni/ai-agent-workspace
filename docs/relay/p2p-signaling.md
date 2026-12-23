@@ -44,8 +44,10 @@ Gateway/端点侧的 `P2PSignalingExchange` 验证；Relay 只执行外层认证
 - 每 route 的独立令牌桶默认允许 `32` 个信封 / `256 KiB` / `15 s`。桶只按 route
   ID 计数，不保存会话、设备或载荷。令牌耗尽时发送 `quota_exceeded` 拒绝帧。
 - 所有以 `SRP1` 开头的输入（包括截断、版本/长度错误、角色错误和超额帧）都在解码或
-  拒绝前扣减该 route 的信令配额。每 route 还限制为每 `15 s` 最多 `4` 个拒绝帧/审计
-  事件；超过后静默丢弃信令，不再放大拒绝帧或日志，也不关闭健康数据面。
+  拒绝前扣减该 route 的信令配额；即使单帧字节超过剩余/总字节额度，也会消耗一个
+  frame token 并把剩余 byte token 清零，不会原样保留全部额度。每 route 还限制为每
+  `15 s` 最多 `4` 个拒绝帧/审计事件；超过后静默丢弃信令，不再放大拒绝帧或日志，
+  也不关闭健康数据面。
 - `64 KiB` 信令上限独立于数据面 `maxFrameBytes`（例如 `4,096`）。启用子通道时
   WSS payload 上限取两者较大值，先分类再执行数据面限制；非 `SRP1` 数据帧超过
   `maxFrameBytes` 仍以 `1009 frame_too_large` 关闭。
@@ -124,9 +126,14 @@ routeGeneration || p2pBindingDigest || writeFenceGeneration)`（字段按 #465 �
 canonical field encoding 编码，`p2pBindingDigest` 使用原始 32 字节）。缺失证明、
 错误 epoch/generation 或摘要不符均拒绝。
 
-Offer/Answer 的 `candidatePolicy` 不得启用票据投影未允许的 host/srflx 或超过
-`maxCandidatesPerEnd`；候选批次在提交前逐项检查 UDP、profile、host/srflx 与
-TURN-none 策略，因此 TCP、被禁止的 srflx、额外 profile 或超额候选不会进入会话。
+Offer/Answer 的 `candidatePolicy` 必须与已验签票据投影**逐字段完全相等**（包括
+`gatherHost`、`gatherSrflx`、`gatherRelay`、`trickle`、`maxCandidatesPerEnd`）；
+候选批次在提交前逐项检查 UDP、profile、host/srflx 与 TURN-none 策略，并要求
+`candidateIndex < min(Exchange per-role cap, ticket/policy maxCandidatesPerEnd)`。
+`srflx` 需要
+`gatherSrflx=true` 与 self-hosted STUN profile；`prflx` 只要求票据允许 UDP
+profile，不额外要求 `gatherSrflx` 或 STUN。TCP、被禁止的 srflx、额外 profile、
+越界 candidateIndex 或超额候选不会进入会话。
 `extensions` 对齐 #465：仅允许受限命名空间的小写键、字符串/布尔/null/安全整数
 （允许负数）；字符串禁止控制字符，并拒绝 `token`、`ssn`、`payload` 等敏感键名。
 

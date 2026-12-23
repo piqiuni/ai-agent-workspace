@@ -51,10 +51,7 @@ import {
   validateConfirmInput,
 } from "./exchangeSupport.js";
 import { P2PSignalingOperationLimiter } from "./operationLimiter.js";
-import {
-  validateEnvelopeAgainstTicket,
-  validateP2PSignalingTicketProjection,
-} from "./ticketProjection.js";
+import { validateEnvelopeAgainstTicket, validateP2PSignalingTicketProjection } from "./ticketProjection.js";
 
 const SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -225,7 +222,7 @@ export class P2PSignalingExchange {
         throw new P2PSignalingError("role_swap", "envelope sender role does not match route role");
       }
       this.#validateEnvelopeBinding(session, parsed, now);
-      validateEnvelopeAgainstTicket(envelope, session.ticket);
+      validateEnvelopeAgainstTicket(envelope, session.ticket, this.#limits.maxCandidatesPerRole);
       const existing = session.messages[principal.role].find(
         (message) => message.seq === envelope.seq,
       );
@@ -288,7 +285,11 @@ export class P2PSignalingExchange {
         (envelope.type === "candidate-batch" ? envelope.candidates.length : 0);
       if (
         nextCandidates >
-        Math.min(this.#limits.maxCandidatesPerRole, session.ticket.limits.maxCandidatesPerEnd)
+        Math.min(
+          this.#limits.maxCandidatesPerRole,
+          session.ticket.limits.maxCandidatesPerEnd,
+          session.ticket.candidatePolicy.maxCandidatesPerEnd,
+        )
       ) {
         throw new P2PSignalingError("limit_exceeded", "candidate count limit reached");
       }

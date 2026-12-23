@@ -255,6 +255,25 @@ test("deterministic fuzz: quota buckets and exchange rate keys stay bounded", ()
   assert.equal(exchange.stats().operationLimiterKeys <= 4, true);
 });
 
+test("oversized quota attempts charge frame and remaining byte tokens", () => {
+  const quota = new RelayP2PSignalingQuota({
+    maxFrames: 2,
+    maxBytes: 100,
+    windowMs: 1_000,
+    maxRoutes: 4,
+  });
+  const oversized = quota.consume("route_oversized_0000000001", 188, 1_000);
+  assert.equal(oversized.allowed, false);
+  if (!oversized.allowed) assert.equal(oversized.reason, "byte_quota");
+  const next = quota.consume("route_oversized_0000000001", 10, 1_000);
+  assert.equal(next.allowed, false);
+  if (!next.allowed) assert.equal(next.reason, "byte_quota");
+  const exhausted = quota.consume("route_oversized_0000000001", 10, 1_000);
+  assert.equal(exhausted.allowed, false);
+  if (!exhausted.allowed) assert.equal(exhausted.reason, "frame_quota");
+  assert.equal(quota.consume("route_oversized_0000000001", 10, 2_000).allowed, true);
+});
+
 test("expired session tombstones and retry state remain bounded", () => {
   let now = 100_000;
   const exchange = new P2PSignalingExchange({

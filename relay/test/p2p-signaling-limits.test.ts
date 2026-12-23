@@ -35,30 +35,17 @@ const GATEWAY_ID = "gateway.fixture-1";
 const DEVICE_ID = "device.fixture-1";
 const FINGERPRINT = Array.from({ length: 32 }, () => "AA").join(":");
 const DEFAULT_TICKET: P2PSignalingTicketProjection = {
-  allowedIceProfiles: [
-    {
-      id: "p2p.ice-udp",
-      transport: "udp",
-      stunMode: "self-hosted",
-      stunServiceId: "stun.fixture",
-      turnEnabled: false,
-      publicStunEnabled: false,
-    },
-  ],
+  allowedIceProfiles: [{
+    id: "p2p.ice-udp", transport: "udp", stunMode: "self-hosted",
+    stunServiceId: "stun.fixture", turnEnabled: false, publicStunEnabled: false,
+  }],
   candidatePolicy: {
-    gatherHost: true,
-    gatherSrflx: true,
-    gatherRelay: false,
-    trickle: true,
-    maxCandidatesPerEnd: 32,
+    gatherHost: true, gatherSrflx: true, gatherRelay: false,
+    trickle: true, maxCandidatesPerEnd: 32,
   },
   limits: {
-    maxCandidatesPerEnd: 32,
-    maxSignalingEnvelopes: 32,
-    maxEnvelopeBytes: 64 * 1024,
-    maxTotalCiphertextBytes: 256 * 1024,
-    maxLogicalMessageBytes: 512 * 1024,
-    maxFragments: 16,
+    maxCandidatesPerEnd: 32, maxSignalingEnvelopes: 32, maxEnvelopeBytes: 64 * 1024,
+    maxTotalCiphertextBytes: 256 * 1024, maxLogicalMessageBytes: 512 * 1024, maxFragments: 16,
   },
 };
 
@@ -700,6 +687,49 @@ test("session issues and ticket projection enforce profile, srflx, TURN-none, an
       ),
     "unsupported_profile",
   );
+  assert.equal(
+    first.exchange.submit(
+      mobile(ROUTE_A),
+      candidateEnvelope(binding, now, 2, 73, hostOnlyOffer.offerDigest, [0], {
+        type: "prflx",
+        relatedAddress: "192.0.2.1",
+        relatedPort: 50_000,
+      }),
+    ).accepted,
+    true,
+  );
+  const srflxAllowed = setup({ now: () => now });
+  const srflxBinding = makeBinding(ROUTE_A, now, 66);
+  srflxAllowed.exchange.openSession(gateway(ROUTE_A), srflxBinding, DEFAULT_TICKET);
+  const srflxOffer = offerEnvelope(srflxBinding, now);
+  srflxAllowed.exchange.submit(mobile(ROUTE_A), srflxOffer);
+  assert.equal(
+    srflxAllowed.exchange.submit(
+      mobile(ROUTE_A),
+      candidateEnvelope(srflxBinding, now, 2, 74, srflxOffer.offerDigest, [0], {
+        type: "srflx",
+        relatedAddress: "192.0.2.1",
+        relatedPort: 50_000,
+      }),
+    ).accepted,
+    true,
+  );
+
+  const exact = setup({ now: () => now });
+  const exactBinding = makeBinding(ROUTE_A, now, 65);
+  exact.exchange.openSession(gateway(ROUTE_A), exactBinding, DEFAULT_TICKET);
+  const subsetDescription = offerDescription();
+  assertCode(
+    () =>
+      exact.exchange.submit(
+        mobile(ROUTE_A),
+        offerEnvelope(exactBinding, now, {
+          ...subsetDescription,
+          candidatePolicy: { ...subsetDescription.candidatePolicy, gatherSrflx: false },
+        }),
+      ),
+    "unsupported_profile",
+  );
   assertCode(
     () =>
       first.exchange.submit(
@@ -729,7 +759,7 @@ test("session issues and ticket projection enforce profile, srflx, TURN-none, an
     () =>
       cap.exchange.submit(
         mobile(ROUTE_A),
-        candidateEnvelope(capBinding, now, 2, 72, capOffer.offerDigest, [0, 1]),
+        candidateEnvelope(capBinding, now, 2, 72, capOffer.offerDigest, [1]),
       ),
     "limit_exceeded",
   );

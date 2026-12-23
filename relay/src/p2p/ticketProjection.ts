@@ -248,24 +248,21 @@ export function validateP2PSignalingTicketProjection(
 export function validateEnvelopeAgainstTicket(
   envelope: P2PSignalingEnvelope,
   ticket: P2PSignalingTicketProjection,
+  maxCandidatesOverride = P2P_SIGNALING_MAX_CANDIDATES_PER_ROLE,
 ): void {
   if (envelope.type === "offer" || envelope.type === "answer") {
     const policy = envelope.webrtcDescription.candidatePolicy;
     if (
-      policy.gatherHost &&
-      !ticket.candidatePolicy.gatherHost
+      policy.gatherHost !== ticket.candidatePolicy.gatherHost ||
+      policy.gatherSrflx !== ticket.candidatePolicy.gatherSrflx ||
+      policy.gatherRelay !== ticket.candidatePolicy.gatherRelay ||
+      policy.trickle !== ticket.candidatePolicy.trickle ||
+      policy.maxCandidatesPerEnd !== ticket.candidatePolicy.maxCandidatesPerEnd
     ) {
-      throw new P2PSignalingError("unsupported_profile", "ticket disallows host candidates");
-    }
-    if (
-      policy.gatherSrflx &&
-      (!ticket.candidatePolicy.gatherSrflx ||
-        !ticket.allowedIceProfiles.some((profile) => profile.stunMode === "self-hosted"))
-    ) {
-      throw new P2PSignalingError("unsupported_profile", "ticket disallows srflx candidates");
-    }
-    if (policy.maxCandidatesPerEnd > ticket.candidatePolicy.maxCandidatesPerEnd) {
-      throw new P2PSignalingError("unsupported_profile", "candidate policy exceeds ticket limit");
+      throw new P2PSignalingError(
+        "unsupported_profile",
+        "candidate policy must exactly match the ticket projection",
+      );
     }
   }
   if (envelope.type !== "candidate-batch") return;
@@ -277,7 +274,18 @@ export function validateEnvelopeAgainstTicket(
   const hasSelfHostedStun = ticket.allowedIceProfiles.some(
     (profile) => profile.transport === "udp" && profile.stunMode === "self-hosted",
   );
+  const maxCandidates = Math.min(
+    ticket.limits.maxCandidatesPerEnd,
+    ticket.candidatePolicy.maxCandidatesPerEnd,
+    maxCandidatesOverride,
+  );
   for (const candidate of envelope.candidates) {
+    if (candidate.candidateIndex >= maxCandidates) {
+      throw new P2PSignalingError(
+        "limit_exceeded",
+        "candidateIndex exceeds the ticket candidate limit",
+      );
+    }
     if (candidate.candidate.transport !== "udp") {
       throw new P2PSignalingError("unsupported_profile", "ticket only allows UDP candidates");
     }
@@ -287,17 +295,17 @@ export function validateEnvelopeAgainstTicket(
       }
       continue;
     }
-    if (
-      candidate.candidate.type !== "srflx" &&
-      candidate.candidate.type !== "prflx"
-    ) {
+    if (candidate.candidate.type === "srflx") {
+      if (!ticket.candidatePolicy.gatherSrflx || !hasSelfHostedStun) {
+        throw new P2PSignalingError("unsupported_profile", "ticket disallows srflx candidates");
+      }
+      continue;
+    }
+    if (candidate.candidate.type !== "prflx") {
       throw new P2PSignalingError("unsupported_profile", "ticket only allows host/srflx/prflx");
     }
-    if (
-      !ticket.candidatePolicy.gatherSrflx ||
-      !hasSelfHostedStun
-    ) {
-      throw new P2PSignalingError("unsupported_profile", "ticket disallows srflx candidates");
+    if (!ticket.allowedIceProfiles.some((profile) => profile.transport === "udp")) {
+      throw new P2PSignalingError("unsupported_profile", "ticket has no UDP profile for prflx");
     }
   }
 }

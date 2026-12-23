@@ -313,6 +313,38 @@ test("malformed and over-quota attempts are charged and reject audit amplificati
   );
 });
 
+test("oversized signaling attempts consume configured quota before later frames", async (t) => {
+  const { server, url } = await startRelay(t, {
+    now: () => 4_000_000,
+    p2pSignaling: {
+      limits: { maxFrames: 2, maxBytes: 100, windowMs: 60_000, maxRoutes: 10 },
+    },
+  });
+  const { gateway, mobile } = await pair(url);
+  const oversized = Buffer.alloc(12 + 188, 0x41);
+  Buffer.from("SRP1", "ascii").copy(oversized, 0);
+  oversized[4] = 1;
+  oversized[5] = 1;
+  oversized[6] = 1;
+  oversized[7] = 0;
+  oversized.writeUInt32BE(188, 8);
+  gateway.send(oversized);
+  assertReject(await gateway.nextFrame(), RelayP2PSignalingRejectCode.QuotaExceeded);
+
+  const small = encodeRelayP2PSignalingEnvelope("gateway", Buffer.alloc(10, 0x42));
+  gateway.send(small);
+  assertReject(await gateway.nextFrame(), RelayP2PSignalingRejectCode.QuotaExceeded);
+  gateway.send(small);
+  assertReject(await gateway.nextFrame(), RelayP2PSignalingRejectCode.QuotaExceeded);
+
+  const data = Buffer.from("quota-exhaustion-keeps-data", "utf8");
+  gateway.send(data);
+  assert.deepEqual(await mobile.nextFrame(), data);
+  assert.equal(server.stats().p2pSignalingFrames, 0);
+  assert.equal(server.stats().p2pSignalingBytes, 0);
+  assert.equal(server.stats().p2pSignalingRejected, 3);
+});
+
 test("signaling revocation keeps 4012 semantics and authorization outage keeps 4011 semantics", async (t) => {
   const { server, url } = await startRelay(t);
   const { gateway, mobile } = await pair(url);
