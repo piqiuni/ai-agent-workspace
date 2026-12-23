@@ -164,6 +164,10 @@ The deterministic tests cover:
   before projection; malformed events trigger a controlled resync without
   mutating cached state; Gateway provider values remain the wire values
   `codex`, `claude-code`, and `agy`, normalized explicitly for the UI;
+- real Gateway-backed Work tree and session bindings over negotiated
+  `sessions.work.*` / `sessions.*` methods, including authoritative empty,
+  offline cached, revoked, cursor replay, epoch/resync, and backward transcript
+  paging states;
 - Ready/Loading/Offline/Empty/Error scenario semantics and write lockout;
 - Paseo workspace filtering, attention ordering, and run summaries;
 - guarded Composer send/cancel/interrupt/rejected/unknown states with no

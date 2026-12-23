@@ -44,5 +44,55 @@ or any other value fails closed.
 - No listener, HTTP route, Relay registration, SSH forwarding, E2EE or model
   adapter is introduced by this foundation slice.
 
+## Real session read model
+
+`GatewayMobileSessionReadModel` in `gatewaySessionReadModel.ts` is the
+read-only adapter over real Gateway session data. Its default
+`createGatewayMobileSessionSource()` uses the same `discoverIndexedSessions`
+application index as the desktop route, then reads transcripts through the
+existing Codex, Claude Code, and AGY readers. It does not call loopback HTTP or
+start a provider.
+
+When injected, `registerMobileSessionReadModel` advertises and serves:
+
+- `sessions.work.snapshot` and `sessions.work.follow` (`sessions.read`) for
+  authoritative redacted Host -> Workspace -> Session snapshots and
+  `session.upsert` / `session.remove` / attention deltas;
+- `sessions.snapshot` and `sessions.history` (`transcripts.read`) for bounded
+  chronological transcript windows and opaque backward page tokens;
+- `sessions.list` and `sessions.follow` (`sessions.read` / `transcripts.read`)
+  for the existing flat index and `session.transcript` stream.
+
+Projection is fail closed: Host/Workspace names and session titles are
+single-line, bounded, and redact URL, credential, secret, and absolute-path
+patterns before leaving the Gateway. Work snapshots are capped at 100 hosts,
+500 workspaces, 300 sessions, 100 attention items, and 48 KiB. Transcript
+history is capped at 800 projected items, 80 items per response, and 48 KiB
+per response so read responses remain inside the 64 KiB control-message limit.
+Opaque page tokens are bound to the session and expire into
+`page_token_expired` when they no longer match. Cursor replay, epoch changes,
+cursor-ahead cursors, and replay-buffer eviction use the protocol's existing
+`replay_then_live` / `resync_required` contract.
+
+The #409-owned files remain untouched. The minimal composition hook is:
+
+```ts
+import { GatewayMobileSessionReadModel } from "./mobile/protocol/gatewaySessionReadModel.js";
+
+const mobileRuntime = createMobileGatewayRuntime({
+  database: db,
+  masterSecret: loadSecret(),
+  gatewayVersion: PRODUCT_VERSION,
+  enabled: readMobileProtocolFeatureGate(process.env).enabled,
+  sessionReadModel: new GatewayMobileSessionReadModel(),
+});
+```
+
+`MobileGatewayRuntime` already registers an injected `sessionReadModel`, so no
+runtime change is required. `server/test/mobile-gateway-session-read-model.test.ts`
+uses `LocalGatewaySessionFixture` with deterministic local data and no user
+credentials or real provider. Physical devices/live providers remain V4/V5
+acceptance work.
+
 The deterministic contract suite lives in
 `server/test/mobile-protocol-core.test.ts`.

@@ -116,6 +116,14 @@ export interface WorkGatewaySubscription {
   close(): void | Promise<void>;
 }
 
+export type WorkResyncReason =
+  | 'epoch_changed'
+  | 'cursor_expired'
+  | 'cursor_ahead'
+  | 'buffer_overrun'
+  | 'schema_changed'
+  | 'server_reset';
+
 export interface WorkGatewayClient {
   fetchSnapshot(input: {
     readonly cursor: WorkCursor | null;
@@ -124,6 +132,7 @@ export interface WorkGatewayClient {
     readonly cursor: WorkCursor;
     readonly onEvent: (event: unknown) => void;
     readonly onDisconnect: () => void;
+    readonly onResync?: (reason: WorkResyncReason) => void;
   }): Promise<WorkGatewaySubscription>;
 }
 
@@ -148,7 +157,12 @@ export type WorkErrorCode =
   | 'event_invalid'
   | 'event_target_missing'
   | 'ack_failed'
-  | 'authorization_revoked';
+  | 'authorization_revoked'
+  | 'cursor_expired'
+  | 'cursor_ahead'
+  | 'buffer_overrun'
+  | 'schema_changed'
+  | 'server_reset';
 
 export interface WorkState {
   readonly phase: WorkPhase;

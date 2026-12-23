@@ -100,6 +100,11 @@ test('adapter maps demo and real-not-ready sources without creating real clients
       reason: 'unknown',
       code: 'not-ready',
     },
+    {
+      source: { mode: 'real-not-ready', reason: 'no-gateway', error: null },
+      reason: 'no-gateway',
+      code: 'not-ready',
+    },
   ];
   for (const entry of notReadyCases) {
     const adapted = adaptConnectGatewaySource(entry.source, FIXTURE, factories);

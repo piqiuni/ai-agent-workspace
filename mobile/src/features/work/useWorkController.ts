@@ -30,25 +30,53 @@ export function useWorkController(
 } {
   const scopeKey = gatewayIdentityKey(identity);
   const [state, setState] = useState<WorkState>(() => initialState(identity));
-  const controllerRef = useRef<{ scopeKey: string | null; controller: WorkController } | null>(null);
+  const controllerRef = useRef<{
+    scopeKey: string | null;
+    client: WorkGatewayClient;
+    controller: WorkController;
+    unsubscribe: () => void;
+  } | null>(null);
 
   useEffect(() => {
-    controllerRef.current = null;
+    const current = controllerRef.current;
+    if (client && current?.client === client && current.scopeKey === scopeKey) {
+      return;
+    }
     if (!client) {
+      if (current && current.scopeKey === scopeKey) {
+        current.controller.disconnect();
+        return;
+      }
+      if (current) {
+        current.unsubscribe();
+        void current.controller.dispose();
+        controllerRef.current = null;
+      }
       setState(initialState(identity));
-      return undefined;
+      return;
+    }
+    if (current) {
+      current.unsubscribe();
+      void current.controller.dispose();
     }
     const controller = new WorkController(client, identity);
-    controllerRef.current = { scopeKey, controller };
-    setState(controller.getState());
     const unsubscribe = controller.subscribe(setState);
+    controllerRef.current = { scopeKey, client, controller, unsubscribe };
+    setState(controller.getState());
     void controller.start();
-    return () => {
-      unsubscribe();
-      if (controllerRef.current?.controller === controller) controllerRef.current = null;
-      void controller.dispose();
-    };
   }, [client, scopeKey]);
+
+  useEffect(
+    () => () => {
+      const current = controllerRef.current;
+      controllerRef.current = null;
+      if (current) {
+        current.unsubscribe();
+        void current.controller.dispose();
+      }
+    },
+    [],
+  );
 
   const effectiveState = state.scopeKey === scopeKey ? state : initialState(identity);
   const reconnect = useCallback(

@@ -1,8 +1,14 @@
 import {
+  FIXTURE_GATEWAY_IDENTITY,
   gatewayIdentityKey,
   parseGatewayIdentity,
   type GatewayIdentity,
 } from '../work/gatewayIdentity';
+import { createFixtureWorkGateway } from '../work/fixtureGateway';
+import { createRealWorkGatewayClient } from '../work/realGatewayClient';
+import type { ScenarioId } from '../../domain/types';
+import { createFixtureSessionGateway } from './fixtureGateway';
+import { createRealSessionGatewayClient } from './realGatewayClient';
 import type { WorkGatewayClient } from '../work/types';
 import type {
   GatewaySource,
@@ -52,7 +58,8 @@ function mapNotReadyReason(
     reason === 'revoked' ||
     reason === 'auth-rejected' ||
     reason === 'incompatible' ||
-    reason === 'offline'
+    reason === 'offline' ||
+    reason === 'no-gateway'
   ) {
     return reason;
   }
@@ -196,4 +203,26 @@ export function adaptConnectGatewaySource(
     errorCode: 'not-ready',
     previousIdentity: null,
   };
+}
+
+/**
+ * Explicitly maps the connection slice's source into the Work/Session client
+ * contracts. Only the connection slice's explicit `demo` mode selects fixture
+ * data; every non-ready real state remains non-ready.
+ */
+export function createMobileGatewaySource(
+  source: unknown,
+  scenarioId: ScenarioId,
+): GatewaySource {
+  const fixture: ReadyGatewaySource = {
+    state: 'ready',
+    identity: FIXTURE_GATEWAY_IDENTITY,
+    work: createFixtureWorkGateway(scenarioId),
+    session: createFixtureSessionGateway(scenarioId),
+    fixtureControls: true,
+  };
+  return adaptConnectGatewaySource(source, fixture, {
+    createWorkClient: createRealWorkGatewayClient,
+    createSessionClient: createRealSessionGatewayClient,
+  });
 }

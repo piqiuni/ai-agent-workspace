@@ -7,6 +7,7 @@ import {
   type WorkErrorCode,
   type WorkGatewayClient,
   type WorkGatewaySubscription,
+  type WorkResyncReason,
   type WorkState,
 } from './types';
 
@@ -145,6 +146,7 @@ export class WorkController {
         cursor: nextState.cursor!,
         onEvent: (event) => this.handleEvent(generation, event),
         onDisconnect: () => this.handleDisconnect(generation),
+        onResync: (reason) => this.handleResync(generation, reason),
       });
       if (generation !== this.generation || this.isDisposed()) {
         try {
@@ -229,6 +231,20 @@ export class WorkController {
       phase: 'offline',
       cached: this.state.revision > 0,
     });
+  }
+
+  private handleResync(generation: number, reason: WorkResyncReason): void {
+    if (
+      generation !== this.generation ||
+      this.state.phase === 'disposed' ||
+      this.state.phase === 'revoked' ||
+      this.state.phase === 'offline'
+    ) {
+      return;
+    }
+    this.scheduleResync(
+      reason === 'epoch_changed' ? 'event_epoch_mismatch' : reason,
+    );
   }
 
   private scheduleResync(code: WorkErrorCode): void {

@@ -58,7 +58,12 @@ export function buildSessionStageScreenModel(input: {
   readonly stageState: SessionStageState;
 }): SessionStageScreenModel {
   const { sessionId, source, workState, stageState } = input;
-  if (source.state === 'not-ready') {
+  const offlineCache =
+    source.state === 'not-ready' &&
+    source.reason === 'offline' &&
+    source.previousIdentity !== null &&
+    (workState.cached || workState.hosts.length > 0 || stageState.items.length > 0);
+  if (source.state === 'not-ready' && !offlineCache) {
     if (PROGRESS_NOT_READY_REASONS.has(source.reason)) {
       return model({
         phase: 'loading',
@@ -90,7 +95,9 @@ export function buildSessionStageScreenModel(input: {
   }
 
   const fixtureControls =
-    source.fixtureControls && source.identity.mode === 'fixture';
+    source.state === 'ready' &&
+    source.fixtureControls &&
+    source.identity.mode === 'fixture';
   const session = sessionId ? findSession(workState.hosts, sessionId) : null;
   if (session) {
     const phase: SessionScreenPhase =
@@ -102,7 +109,8 @@ export function buildSessionStageScreenModel(input: {
       (stageState.cached ||
         workState.cached ||
         stageState.phase === 'offline' ||
-        workState.phase === 'offline');
+        workState.phase === 'offline' ||
+        source.state === 'not-ready');
     return model({
       phase,
       session,

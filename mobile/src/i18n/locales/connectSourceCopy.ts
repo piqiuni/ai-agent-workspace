@@ -31,3 +31,37 @@ export const chineseMoreDataSourceCopy: Readonly<
   realMode: '真实网关',
   demoMode: '演示模拟',
 };
+
+export const englishWorkStateCopy = {
+  offlineTitle: 'Work is offline',
+  offlineBody: 'Cached hosts and sessions stay visible and read-only until the Gateway reconnects.',
+  revokedTitle: 'Gateway access was revoked',
+  revokedBody: 'This device can no longer read work from the Gateway.',
+  permissionTitle: 'Work access is not granted',
+  permissionBody: 'This device does not have permission to read Gateway work.',
+  unsupportedTitle: 'Work is unavailable',
+  unsupportedBody: 'This Gateway does not expose the mobile work projection.',
+  incompatibleTitle: 'Gateway is incompatible',
+  incompatibleBody: 'The Gateway and app could not agree on a compatible mobile protocol.',
+  noGatewayTitle: 'No Gateway connected',
+  noGatewayBody: 'Pair or connect a Windows Gateway to load real work.',
+  resyncLabel: 'Refreshing the authoritative work snapshot',
+} as const;
+
+export const chineseWorkStateCopy: Readonly<
+  Record<keyof typeof englishWorkStateCopy, string>
+> = {
+  offlineTitle: '工作页当前离线',
+  offlineBody: '网关重连前，缓存的主机与会话仍可见且只读。',
+  revokedTitle: '网关访问已撤销',
+  revokedBody: '此设备已无法从网关读取工作内容。',
+  permissionTitle: '未授予工作访问权限',
+  permissionBody: '此设备没有读取网关工作的权限。',
+  unsupportedTitle: '当前网关不支持工作页',
+  unsupportedBody: '网关未公开移动端工作投影。',
+  incompatibleTitle: '网关版本不兼容',
+  incompatibleBody: '网关与应用无法协商兼容的移动协议。',
+  noGatewayTitle: '尚未连接网关',
+  noGatewayBody: '请先配对或连接 Windows 网关以载入真实工作内容。',
+  resyncLabel: '正在刷新权威工作快照',
+};

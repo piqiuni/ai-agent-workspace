@@ -511,20 +511,36 @@ test('long-session rendering stays bounded and exposes jump-to-latest behavior',
   await fixture.work.dispose();
 });
 
-test('session stage route consumes WorkController and injected source only', () => {
+test('session stage route consumes the #447 GatewaySource and Work/Session controllers', () => {
   const route = fs.readFileSync(
     path.join(mobileRoot, 'app', 'session', '[sessionId].tsx'),
     'utf8',
   );
-  assert.match(route, /useMobileGatewaySource\(\)/);
+  assert.match(route, /useGatewaySource\(\)/);
+  assert.match(route, /createMobileGatewaySource\(connectSource, scenarioId\)/);
   assert.match(route, /useSessionStageSource\(source, sessionId\)/);
   assert.match(route, /<SessionStageView/);
   assert.match(route, /<SessionTranscriptView/);
   assert.match(route, /<ComposerPanel/);
   assert.match(route, /fixtureControls \?/);
-  assert.doesNotMatch(route, /from '\.\.\/\.\.\/src\/features\/connect/);
+  assert.doesNotMatch(route, /useMobileGatewaySource/);
   assert.doesNotMatch(route, /from '\.\.\/\.\.\/src\/transport/);
+  assert.doesNotMatch(route, /connectionController/);
   assert.equal(sessionStageCopyFor('en').realModeUnavailable.includes('Read-only'), true);
+});
+
+test('work route consumes the #447 GatewaySource without fixture fallback or demoData', () => {
+  const route = fs.readFileSync(
+    path.join(mobileRoot, 'app', '(tabs)', 'index.tsx'),
+    'utf8',
+  );
+  assert.match(route, /useGatewaySource\(\)/);
+  assert.match(route, /createMobileGatewaySource\(connectSource, scenarioId\)/);
+  assert.match(route, /useWorkController\(ready\?\.work \?\? null, identity\)/);
+  assert.match(route, /buildWorkScreenModel\(source, workState\)/);
+  assert.doesNotMatch(route, /useFixtureWork|demoData|demoTranscripts/);
+  assert.doesNotMatch(route, /features\/connect\/gatewaySource/);
+  assert.doesNotMatch(route, /transport\//);
 });
 
 test('Work and session features keep connection and transport internals out of their imports', () => {

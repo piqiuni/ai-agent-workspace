@@ -16,6 +16,7 @@ export type GatewaySourceNotReadyReason =
   | 'unsupported'
   | 'permission-denied'
   | 'no-provider'
+  | 'no-gateway'
   | 'unknown';
 
 export type GatewaySourceInvalidationReason =

@@ -15,7 +15,8 @@ import {
   keyboardDismissModeFor,
 } from '../../src/features/composer/keyboardContract';
 import { useFixtureComposer } from '../../src/features/composer/useFixtureComposer';
-import { useMobileGatewaySource } from '../../src/features/session/GatewaySourceContext';
+import { useGatewaySource } from '../../src/features/connect';
+import { createMobileGatewaySource } from '../../src/features/session/connectGatewaySource';
 import { sessionStageCopyFor } from '../../src/features/session/sessionCopy';
 import { buildSessionStageScreenModel } from '../../src/features/session/sessionScreenModel';
 import { SessionInspectorSheet } from '../../src/features/session/SessionInspectorSheet';
@@ -29,12 +30,16 @@ export default function SessionScreen() {
   const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
   const { copy, locale, scenarioId } = useAppShell();
   const sessionId = decodeSessionId(params.sessionId);
-  const source = useMobileGatewaySource();
+  const connectSource = useGatewaySource();
+  const source = useMemo(
+    () => createMobileGatewaySource(connectSource, scenarioId),
+    [connectSource, scenarioId],
+  );
   const {
     workState,
     session,
     stageState,
-    reconnect,
+    reconnect: reconnectSource,
     refresh,
     loadOlder,
   } = useSessionStageSource(source, sessionId);
@@ -57,6 +62,10 @@ export default function SessionScreen() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const stageCopy = sessionStageCopyFor(locale);
+  const reconnect = () => {
+    if (source.state === 'ready') void reconnectSource();
+    else router.push('/connect');
+  };
 
   const stageFrame =
     model.phase === 'ready' && session ? (
