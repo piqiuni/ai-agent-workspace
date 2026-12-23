@@ -461,4 +461,3 @@ export const NON_RETRYABLE_P2P_REASONS: ReadonlySet<P2pStayOnRelayReason> =
     'policy_disabled', 'policy_unavailable', 'kill_switched', 'platform_unsupported',
     'permission_denied', 'strict_route_preference', 'cleanup_blocked', 'handoff_disabled',
   ]);
-
