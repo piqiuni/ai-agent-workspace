@@ -10,11 +10,13 @@ import {
   AcpProviderError,
   AcpStdioClient,
   acpSessionSnapshot,
+  cancelAcpPrompt,
   closeAllAcpSessions,
   createAcpSession,
   listAcpSessionsForHost,
   startAcpPrompt,
 } from "../src/providers/acp.js";
+import { executeSessionInterruptInput } from "../src/mobile/composer/sessionInputApplication.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.resolve(here, "../../scripts/fixtures/acp/hardening-fixture.mjs");
@@ -339,6 +341,52 @@ test("ACP responses wait for stdin write confirmation and fail on write or trans
     assert.equal(unavailable.alive, false);
   } finally {
     unavailable.close();
+  }
+});
+
+test("dead ACP adapter interrupt reports outcome unknown without mutating the turn", async () => {
+  try {
+    const state = await createAcpSession(userId, localHost, temp, launch("silent"));
+    state.status = "running";
+    state.currentTurnId = "turn-live";
+    state.adapter.close();
+    const before = {
+      status: state.status,
+      currentTurnId: state.currentTurnId,
+      turns: state.turns.length,
+      pending: state.pendingPermissions.size,
+    };
+    assert.deepEqual(cancelAcpPrompt(userId, localHost.id, state.canonicalId), {
+      ok: false,
+      outcomeUnknown: true,
+    });
+    assert.deepEqual(
+      {
+        status: state.status,
+        currentTurnId: state.currentTurnId,
+        turns: state.turns.length,
+        pending: state.pendingPermissions.size,
+      },
+      before,
+    );
+    const result = await executeSessionInterruptInput({
+      userId,
+      host: localHost,
+      target: {
+        provider: "agy",
+        nativeId: state.acpSessionId,
+        threadId: `agy:${state.acpSessionId}`,
+      },
+      body: {},
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 502);
+      assert.equal(result.code, "operation_outcome_unknown");
+      assert.equal(result.protocolCode, "operation_outcome_unknown");
+    }
+  } finally {
+    closeAllAcpSessions();
   }
 });
 

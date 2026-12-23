@@ -4,6 +4,7 @@ import type {
   ComposerCancelReceipt,
   ComposerGatewayClient,
   ComposerInterruptInput,
+  ComposerOperationResolution,
   ComposerOperationReceipt,
   ComposerPlatformAdapter,
   ComposerRecordedAudio,
@@ -21,6 +22,12 @@ export function makeOperationId(sequence: number): string {
     throw new RangeError('operation sequence out of range');
   }
   return `00000000-0000-4000-8000-${sequence.toString(16).padStart(12, '0')}`;
+}
+
+export function mediaToken(sequence: number): string {
+  return `${sequence % 2 === 1 ? '_-' : '--'}${sequence
+    .toString()
+    .padStart(30, '0')}`;
 }
 
 export function makeSnapshot(overrides: Partial<ComposerSnapshot> = {}): ComposerSnapshot {
@@ -134,6 +141,9 @@ export class FakeComposerClient implements ComposerGatewayClient {
     acceptedReceipt(input.operationId);
   interruptHandler: (input: ComposerInterruptInput) => Promise<ComposerOperationReceipt> =
     async (input) => acceptedReceipt(input.operationId);
+  resolveOperationHandler:
+    | ((input: { readonly operationId: string }) => Promise<ComposerOperationResolution>)
+    | null = null;
   cancelHandler: (input: ComposerCancelInput) => Promise<ComposerCancelReceipt> = async (input) => ({
     operationId: input.operationId,
     state: 'canceled',
@@ -143,7 +153,7 @@ export class FakeComposerClient implements ComposerGatewayClient {
     input: ComposerUploadInput,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<ComposerAttachmentReceipt> = async (input) => ({
-    attachmentId: input.uploadId,
+    attachmentId: mediaToken(this.uploadCalls.length),
     name: input.attachment.name,
     kind: input.attachment.kind,
     mimeType: input.attachment.mimeType,
@@ -171,6 +181,15 @@ export class FakeComposerClient implements ComposerGatewayClient {
   interrupt(input: ComposerInterruptInput): Promise<ComposerOperationReceipt> {
     this.interruptCalls.push(input);
     return this.interruptHandler(input);
+  }
+
+  resolveOperation(input: {
+    readonly operationId: string;
+  }): Promise<ComposerOperationResolution> {
+    if (!this.resolveOperationHandler) {
+      return Promise.reject(new Error('operation status unavailable'));
+    }
+    return this.resolveOperationHandler(input);
   }
 
   cancelPending(input: ComposerCancelInput): Promise<ComposerCancelReceipt> {

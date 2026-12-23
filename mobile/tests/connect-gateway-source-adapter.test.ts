@@ -173,6 +173,7 @@ test('adapter maps real-ready identity and keeps fixture controls disabled', () 
       gatewayId: 'gw:v1:real',
       connectionEpoch: 'epoch-1',
       capabilityDigest: 'digest-1',
+      deviceId: 'device-1',
     });
     assert.equal(adapted.work, work);
     assert.equal(adapted.session, session);
@@ -272,6 +273,7 @@ test('adapter forwards invalidation reasons and previous connection identity', (
         gatewayId: 'gw:v1:real',
         connectionEpoch: 'epoch-1',
         capabilityDigest: 'digest-1',
+        deviceId: 'device-1',
       },
     },
     {
@@ -281,6 +283,7 @@ test('adapter forwards invalidation reasons and previous connection identity', (
         gatewayId: 'gw:v1:real',
         connectionEpoch: 'epoch-2',
         capabilityDigest: 'digest-1',
+        deviceId: 'device-1',
       },
     },
     {
@@ -290,9 +293,56 @@ test('adapter forwards invalidation reasons and previous connection identity', (
         gatewayId: 'gw:v1:other',
         connectionEpoch: 'epoch-1',
         capabilityDigest: 'digest-1',
+        deviceId: 'device-1',
       },
     },
   ]);
   unsubscribe();
   assert.equal(listeners.length, 0);
+});
+
+test('adapter exposes the negotiated binary transport to the real Composer', async () => {
+  const requests: Array<{
+    readonly method: string;
+    readonly params: Readonly<Record<string, unknown>>;
+    readonly operationId?: string;
+  }> = [];
+  const binary: Uint8Array[] = [];
+  const source = {
+    mode: 'real-ready',
+    connection: connection(),
+    request: async (
+      method: string,
+      params: Readonly<Record<string, unknown>>,
+      options?: { readonly operationId?: string },
+    ) => {
+      requests.push({
+        method,
+        params,
+        ...(options?.operationId ? { operationId: options.operationId } : {}),
+      });
+      return { accepted: true };
+    },
+    sendBinary: async (payload: Uint8Array) => {
+      binary.push(Uint8Array.from(payload));
+    },
+    openStream: async () => ({}),
+    subscribeInvalidation: () => () => undefined,
+  };
+  const adapted = adaptConnectGatewaySource(source, FIXTURE, {
+    createWorkClient: () => createFixtureWorkGateway('ready'),
+    createSessionClient: () => createFixtureSessionGateway('ready'),
+  });
+  assert.equal(adapted.state, 'ready');
+  if (adapted.state !== 'ready') return;
+  assert.ok(adapted.composerTransport);
+  await adapted.composerTransport.request('attachments.upload.status', {
+    uploadId: 'upload-1',
+  });
+  await adapted.composerTransport.sendBinary?.(Uint8Array.of(1, 2, 3));
+  assert.deepEqual(requests[0], {
+    method: 'attachments.upload.status',
+    params: { uploadId: 'upload-1' },
+  });
+  assert.deepEqual(binary, [Uint8Array.of(1, 2, 3)]);
 });

@@ -30,6 +30,32 @@
 
 ## 最近进度
 
+- 2026-12-23 Issue #449 M14 T07 真实移动 Composer 发送、附件与打断（Refs #449）：
+  - 新增生产 `GatewayMobileComposerModel` 与 `composerAdapter`，注册
+    `sessions.input.snapshot`、`sessions.send`、`sessions.interrupt` 和
+    `core.attachments` 上传方法；HTTP 与移动协议共享同一会话输入应用层，
+    不复制 Codex/Claude/AGY 状态机。能力按实际 grants、Host 与 Provider
+    `imageInput` 声明，Agent/不支持 Host 不伪造附件能力。
+  - 实现 ADR 0038 `BinaryTransferFrame` 附件路径：服务端签发绑定用户、设备、
+    connection ID/epoch、会话与 begin operation 的 upload ticket，限制 64 MiB
+    总量/60 KiB E2EE 兼容块大小并保留 512 KiB 协议硬上限；逐块与整文件校验
+    大小、单调 offset、SHA-256、过期、取消和实时授权撤销，仅落盘到
+    `CODEX_HUB_DATA/mobile-uploads` 并最终注册 upload-scoped media token。
+    `sessions.send` 只接受已验证的该会话 Host 图片 token。
+  - Relay、SSH、P2P 明文适配器统一转发到共享 binary dispatcher；未知
+    finalize/发送/打断回执进入 durable operation ledger 的 `outcome_unknown`，
+    移动端锁定 Composer 且重连/刷新不自动重放。真实模式接入
+    `useRealComposer` 与 `createRealComposerGatewayClient`；真实设备 picker、
+    share、mic 仍明确 fail closed 并留给 #418/#419。
+  - 验证：根 `npm run typecheck`、`npm run check:lines`、`npm run check:i18n`、
+    `npm run build:server` 通过；rebase 到含 #513 的 `main` 后，Direct
+    Assistant 重连/路由重挂与 #449 定向组合 82/82 通过；mobile `npm test`
+    550/550、typecheck、`test:release` 17/17、`check:lines`、`check:i18n` 通过；#449 新增
+    composer/binary/P2P/SSH/Relay 定向测试通过，既有会话输入、附件、
+    queued-message 与 ephemeral-turn lease 回归通过。未在本机运行根全量测试、
+    Rust/Tauri 或 Expo 导出，由 exact-head 远程 CI 补齐；真实手机、签名包和
+    外部 Provider 仍属 V4/V5 外部验收。
+
 - 2026-12-21 Issue #431 Host 状态卡片与内容/额度嗅探性能（Closes #431）：
   - `HostResourceCard` / `NodesRemoteView` 拆分连接探测、资源遥测与逐 Provider CLI 状态，
     固定指标栅格与卡片头部层级；每个任务独立显示检测内容、已耗时、上次成功时间与重试/跳过入口。

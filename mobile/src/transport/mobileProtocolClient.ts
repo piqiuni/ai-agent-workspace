@@ -1,4 +1,8 @@
 import {
+  BINARY_TRANSFER_FRAME_HEADER_BYTES,
+  decodeBinaryTransferFrame,
+} from '@sovrel/mobile-contracts';
+import {
   isOpaqueUserScope,
   ProtocolAdapterError,
   type MobileProtocolCapability,
@@ -414,6 +418,7 @@ export function createMobileProtocolClientFactory(
       let closedError: ProtocolAdapterError | null = null;
       let supportedMethods = new Map<string, MobileProtocolMethodDescriptor>();
       let streamRegistry: ProtocolStreamRegistry | null = null;
+      let negotiatedLimits: MobileProtocolLimits | null = null;
 
       const fail = (error: Error): void => {
         if (closed) return;
@@ -421,6 +426,7 @@ export function createMobileProtocolClientFactory(
         closed = true;
         closedError = fatal;
         ready = false;
+        negotiatedLimits = null;
         supportedMethods = new Map();
         welcome?.reject(fatal);
         welcome = null;
@@ -442,6 +448,13 @@ export function createMobileProtocolClientFactory(
       const stopFrame = input.transport.onFrame((payload) => {
         if (closed) return;
         try {
+          if (
+            payload.byteLength >= BINARY_TRANSFER_FRAME_HEADER_BYTES &&
+            payload[0] === 1 &&
+            (payload[1] === 1 || payload[1] === 2)
+          ) {
+            incompatible();
+          }
           const messages = decoder.push(payload);
           for (const message of messages) {
             const parsed = parseProtocolJson(message);
@@ -581,6 +594,9 @@ export function createMobileProtocolClientFactory(
               .flatMap((capability) => capability.methods)
               .map((method) => [method.name, method] as const),
           );
+          negotiatedLimits = Object.freeze({
+            ...(accepted.limits as unknown as MobileProtocolLimits),
+          });
           const userScope = parseWelcomeUserScope(accepted.extensions);
           ready = true;
           return Object.freeze({
@@ -621,6 +637,56 @@ export function createMobileProtocolClientFactory(
             });
           }
           return sendRequest(method, { ...params }, requestOptions?.operationId);
+        },
+        async sendBinary(payload) {
+          ensureOpen();
+          if (!ready || !negotiatedLimits) {
+            throw new ProtocolAdapterError('protocol_incompatible');
+          }
+          if (
+            supportedMethods.get('attachments.upload.begin')?.safety !==
+            'operation'
+          ) {
+            throw new ProtocolAdapterError('protocol_incompatible', {
+              protocolCode: 'unsupported_capability',
+            });
+          }
+          if (
+            !(payload instanceof Uint8Array) ||
+            payload.byteLength < BINARY_TRANSFER_FRAME_HEADER_BYTES ||
+            payload.byteLength >
+              BINARY_TRANSFER_FRAME_HEADER_BYTES +
+                negotiatedLimits.maxBinaryFrameBytes
+          ) {
+            throw new ProtocolAdapterError('protocol_failed', {
+              protocolCode: 'message_too_large',
+              safeToRetrySameOperation: false,
+            });
+          }
+          let frame: ReturnType<typeof decodeBinaryTransferFrame>;
+          try {
+            frame = decodeBinaryTransferFrame(payload, {
+              maxPayloadBytes: negotiatedLimits.maxBinaryFrameBytes,
+            });
+          } catch {
+            throw new ProtocolAdapterError('protocol_failed', {
+              protocolCode: 'invalid_params',
+              safeToRetrySameOperation: false,
+            });
+          }
+          if (frame.kind !== 'upload') {
+            throw new ProtocolAdapterError('protocol_failed', {
+              protocolCode: 'unsupported_capability',
+              safeToRetrySameOperation: false,
+            });
+          }
+          try {
+            await input.transport.send(payload);
+          } catch {
+            const error = new ProtocolAdapterError('protocol_connection_lost');
+            fail(error);
+            throw error;
+          }
         },
         async openStream(streamInput: MobileProtocolStreamOpenInput): Promise<MobileProtocolSubscription> {
           if (!ready || !streamRegistry) {
@@ -675,6 +741,7 @@ export function createMobileProtocolClientFactory(
           closed = true;
           closedError = stopped;
           ready = false;
+          negotiatedLimits = null;
           supportedMethods = new Map();
           stopFrame();
           stopClose();

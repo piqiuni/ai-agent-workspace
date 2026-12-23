@@ -403,6 +403,11 @@ export class GatewayP2pAdapter {
         this.#trackedConnections.add(tracked);
         const connection: GatewayP2pProtocolConnection = {
           receive: (input) => raw.receive(input),
+          ...(raw.receiveBinary
+            ? {
+                receiveBinary: (input: Uint8Array) => raw.receiveBinary!(input),
+              }
+            : {}),
           close: async (reason) => {
             try {
               await raw.close(reason);

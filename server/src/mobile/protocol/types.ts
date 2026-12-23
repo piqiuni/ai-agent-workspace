@@ -1,4 +1,5 @@
 import type {
+  BinaryTransferFrame,
   CapabilityDescriptor,
   CapabilityMethodDescriptor,
   JsonObject,
@@ -43,6 +44,8 @@ export interface MobileMethodCallContext {
   readonly method: string;
   readonly signal: AbortSignal;
   readonly now: number;
+  readonly connectionId?: string;
+  readonly connectionEpoch?: string;
 }
 
 export interface MobileOperationCallContext extends MobileMethodCallContext {
@@ -75,6 +78,17 @@ export type MobileOperationHandler = (
   params: JsonObject,
   context: MobileOperationCallContext,
 ) => Promise<MobileOperationHandlerResult> | MobileOperationHandlerResult;
+
+export interface MobileBinaryTransferContext {
+  readonly frame: BinaryTransferFrame;
+  readonly auth: MobileAuthContext;
+  readonly connectionId: string;
+  readonly connectionEpoch: string;
+}
+
+export type MobileBinaryTransferHandler = (
+  input: MobileBinaryTransferContext,
+) => Promise<void> | void;
 
 export type MobileParamsValidator = (params: JsonObject) => void;
 

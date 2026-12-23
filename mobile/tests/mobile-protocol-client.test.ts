@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ProtocolAdapterError } from '../src/transport/e2eeContracts';
 import { createMobileProtocolClientFactory } from '../src/transport/mobileProtocolClient';
+import { encodeBinaryTransferFrame } from '@sovrel/mobile-contracts';
 
 const DIGEST = 'a'.repeat(64);
 const LIMITS = {
@@ -41,12 +42,21 @@ function concatFrames(...values: unknown[]): Uint8Array {
 
 class ProtocolTestTransport {
   readonly sent: Record<string, unknown>[] = [];
+  readonly binarySent: Uint8Array[] = [];
   readonly #frameListeners = new Set<(payload: Uint8Array) => void>();
   readonly #closeListeners = new Set<(event: { code: string }) => void>();
   responder: (message: Record<string, unknown>) => unknown = () => null;
   closed = false;
 
   async send(payload: Uint8Array): Promise<void> {
+    if (
+      payload.byteLength >= 64 &&
+      payload[0] === 1 &&
+      (payload[1] === 1 || payload[1] === 2)
+    ) {
+      this.binarySent.push(Uint8Array.from(payload));
+      return;
+    }
     const length =
       (payload[0]! * 0x1000000) +
       ((payload[1]! << 16) >>> 0) +
@@ -74,6 +84,13 @@ class ProtocolTestTransport {
     const payload = frame(value);
     queueMicrotask(() => {
       for (const listener of this.#frameListeners) listener(payload);
+    });
+  }
+
+  emitRaw(payload: Uint8Array): void {
+    const copied = Uint8Array.from(payload);
+    queueMicrotask(() => {
+      for (const listener of this.#frameListeners) listener(copied);
     });
   }
 
@@ -1057,6 +1074,71 @@ test('duplicate subscription registrations fail closed and invalidate active str
     }),
     'duplicate_subscription_id',
   );
+});
+
+test('protocol client sends validated upload binary frames and fails closed on inbound or malformed binary', async () => {
+  const transport = new ProtocolTestTransport();
+  const failures: ProtocolAdapterError[] = [];
+  transport.responder = (message) => {
+    if (message.type === 'hello') return welcome(message);
+    if (message.type === 'request' && message.method === 'capability.list') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: {
+          capabilities: [{
+            id: 'core.attachments',
+            revision: 1,
+            support: 'supported',
+            methods: [{
+              name: 'attachments.upload.begin',
+              revision: 1,
+              safety: 'operation',
+            }],
+          }],
+          capabilitySetDigest: DIGEST,
+        },
+      };
+    }
+    return null;
+  };
+  const client = testClient(transport, (error) => failures.push(error));
+  await client.handshake();
+  const payload = Buffer.from('abc');
+  const encoded = encodeBinaryTransferFrame({
+    transferId: '00000000-0000-4000-8000-000000000001',
+    kind: 'upload',
+    offset: 0,
+    sha256: Buffer.from(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      'hex',
+    ),
+    payload,
+  });
+  await client.sendBinary(encoded);
+  assert.equal(transport.binarySent.length, 1);
+  assert.deepEqual(transport.binarySent[0], encoded);
+
+  await assert.rejects(client.sendBinary(encoded.slice(0, 63)), ProtocolAdapterError);
+  const download = encodeBinaryTransferFrame({
+    transferId: '00000000-0000-4000-8000-000000000001',
+    kind: 'download',
+    offset: 0,
+    sha256: Buffer.from(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      'hex',
+    ),
+    payload,
+  });
+  await assert.rejects(client.sendBinary(download), ProtocolAdapterError);
+  assert.equal(transport.binarySent.length, 1);
+
+  transport.emitRaw(encoded);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(failures.length, 1);
+  await assert.rejects(client.request('sessions.list', {}), ProtocolAdapterError);
 });
 
 test('handshake rejects when a fatal frame follows the capability response in one payload', async () => {

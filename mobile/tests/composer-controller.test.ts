@@ -8,6 +8,12 @@ import {
 } from '../src/features/composer/composerValidation';
 import { createFixtureComposerGateway } from '../src/features/composer/fixtureGateway';
 import { createFixtureComposerPlatform } from '../src/features/composer/fixturePlatform';
+import {
+  createPersistentUnknownWriteGuard,
+  type UnknownWriteGuardScope,
+} from '../src/features/composer/unknownWriteGuard';
+import { ComposerGatewayError } from '../src/features/composer/types';
+import type { SecureKeyValueStore } from '../src/security/secureKeyValueStore';
 import { demoData } from '../src/fixtures/demoData';
 import {
   isMobileOperationId,
@@ -20,6 +26,7 @@ import {
   FakeComposerPlatform,
   makeOperationId,
   makeSnapshot,
+  mediaToken,
   pickedImage,
 } from './composer-test-helpers';
 
@@ -172,7 +179,7 @@ test('composer sends exact text with opaque attachment ids and clears input on a
   assert.equal(sent.operationId, makeOperationId(1));
   assert.equal(sent.sessionId, 'session-test');
   assert.equal(sent.text, '  / @file exact input\nwith indentation  ');
-  assert.deepEqual(sent.attachmentIds, ['local-1']);
+  assert.deepEqual(sent.attachmentIds, [mediaToken(1)]);
   assert.equal(sent.modelId, 'model-b');
   assert.equal(sent.permissionId, 'perm-work');
   const serialized = JSON.stringify(sent);
@@ -851,4 +858,149 @@ test('labels reject expanded path and URL forms while normal labels and URL/path
   assert.equal(controller.getState().errorCode, 'draft_invalid');
   assert.equal(controller.getState().draft, drafts[drafts.length - 1]);
   await controller.dispose();
+});
+
+test('persistent unknown write guards survive controller recreation and fail closed when unreadable', async () => {
+  const values = new Map<string, string>();
+  const storage: SecureKeyValueStore = {
+    async getItem(key) {
+      return values.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      values.set(key, value);
+    },
+    async deleteItem(key) {
+      values.delete(key);
+    },
+  };
+  const scope: UnknownWriteGuardScope = {
+    gatewayId: 'gw:v1:persistent-guard',
+    deviceId: 'dev:v1:persistent-guard',
+    userScope: 'user-scope-persistent',
+    sessionId: 'sess:v1:persistent-guard',
+  };
+  const client = new FakeComposerClient();
+  client.snapshot = makeSnapshot({ sessionId: scope.sessionId });
+  client.sendHandler = async () => {
+    throw new Error('lost after dispatch');
+  };
+  const platform = new FakeComposerPlatform();
+  const first = new ComposerController(client, platform, scope.sessionId, {
+    createOperationId: () => makeOperationId(61),
+    unknownWriteGuard: createPersistentUnknownWriteGuard(scope, { storage }),
+  });
+  await first.start();
+  assert.equal(first.setDraft('write once'), true);
+  assert.equal(await first.send(), false);
+  await settle();
+  assert.equal(first.getState().unknownOperationIds.includes(makeOperationId(61)), true);
+  const [storageKey, storedValue] = [...values.entries()].find(([key]) =>
+    key.startsWith('sovrel.composer.unknown-writes.v1.'),
+  )!;
+  assert.match(storageKey, /^sovrel\.composer\.unknown-writes\.v1\.[0-9a-f]{64}$/);
+  assert.equal(storageKey.includes(scope.gatewayId), false);
+  assert.equal(JSON.parse(storedValue).includes(makeOperationId(61)), true);
+  await first.dispose();
+
+  const secondClient = new FakeComposerClient();
+  secondClient.snapshot = makeSnapshot({ sessionId: scope.sessionId });
+  const second = new ComposerController(
+    secondClient,
+    new FakeComposerPlatform(),
+    scope.sessionId,
+    {
+      createOperationId: () => makeOperationId(62),
+      unknownWriteGuard: createPersistentUnknownWriteGuard(scope, { storage }),
+    },
+  );
+  await second.start();
+  assert.equal(second.getState().unknownOperationIds.includes(makeOperationId(61)), true);
+  assert.equal(second.setDraft('blocked after remount'), false);
+  assert.equal(second.getState().errorCode, 'unknown_write_blocked');
+  assert.equal(await second.pickAttachments('image'), false);
+  assert.equal(secondClient.sendCalls.length, 0);
+  await second.dispose();
+
+  const uploadClient = new FakeComposerClient();
+  uploadClient.snapshot = makeSnapshot({ sessionId: 'sess:v1:upload-guard' });
+  uploadClient.uploadHandler = async () => {
+    throw new ComposerGatewayError({
+      code: 'operation_outcome_unknown',
+      outcomeUnknown: true,
+      operationId: makeOperationId(63),
+    });
+  };
+  const uploadFirst = new ComposerController(
+    uploadClient,
+    new FakeComposerPlatform(),
+    'sess:v1:upload-guard',
+    {
+      createOperationId: () => makeOperationId(64),
+      unknownWriteGuard: createPersistentUnknownWriteGuard(
+        { ...scope, sessionId: 'sess:v1:upload-guard' },
+        { storage },
+      ),
+    },
+  );
+  await uploadFirst.start();
+  assert.equal(
+    await uploadFirst.attachPickedAttachments([pickedImage()]),
+    false,
+  );
+  await settle();
+  assert.equal(
+    uploadFirst.getState().unknownOperationIds.includes(makeOperationId(63)),
+    true,
+  );
+  await uploadFirst.dispose();
+  const uploadSecondClient = new FakeComposerClient();
+  uploadSecondClient.snapshot = makeSnapshot({ sessionId: 'sess:v1:upload-guard' });
+  const uploadSecond = new ComposerController(
+    uploadSecondClient,
+    new FakeComposerPlatform(),
+    'sess:v1:upload-guard',
+    {
+      unknownWriteGuard: createPersistentUnknownWriteGuard(
+        { ...scope, sessionId: 'sess:v1:upload-guard' },
+        { storage },
+      ),
+    },
+  );
+  await uploadSecond.start();
+  assert.equal(uploadSecond.setDraft('blocked upload'), false);
+  assert.equal(uploadSecond.getState().errorCode, 'unknown_write_blocked');
+  await uploadSecond.dispose();
+
+  const unreadableClient = new FakeComposerClient();
+  unreadableClient.snapshot = makeSnapshot({ sessionId: 'sess:v1:unreadable-guard' });
+  const unreadable = new ComposerController(
+    unreadableClient,
+    new FakeComposerPlatform(),
+    'sess:v1:unreadable-guard',
+    {
+      unknownWriteGuard: createPersistentUnknownWriteGuard(
+        {
+          ...scope,
+          gatewayId: 'gw:v1:unreadable-guard',
+          sessionId: 'sess:v1:unreadable-guard',
+        },
+        {
+          storage: {
+            async getItem() {
+              throw new Error('secure storage unavailable');
+            },
+            async setItem() {},
+            async deleteItem() {},
+          },
+        },
+      ),
+    },
+  );
+  await unreadable.start();
+  assert.equal(
+    unreadable.getState().unknownOperationIds.includes('persistent-guard-unreadable'),
+    true,
+  );
+  assert.equal(unreadable.setDraft('blocked by unreadable guard'), false);
+  await unreadable.dispose();
 });

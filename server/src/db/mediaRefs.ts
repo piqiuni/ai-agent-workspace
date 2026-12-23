@@ -10,6 +10,10 @@ export interface MediaRefRow {
   /** `upload` is a trusted Hub-written file; `workspace` points inside a verified mapping. */
   scope: MediaRefScope;
   workspaceId: string | null;
+  sessionId: string | null;
+  deviceId: string | null;
+  connectionId: string | null;
+  connectionEpoch: string | null;
   path: string;
   cwd: string | null;
   kind: string;
@@ -38,6 +42,11 @@ function rowToMediaRef(row: Record<string, unknown>): MediaRefRow {
           ? "local-artifact"
           : "upload",
     workspaceId: row.workspace_id == null ? null : String(row.workspace_id),
+    sessionId: row.session_id == null ? null : String(row.session_id),
+    deviceId: row.device_id == null ? null : String(row.device_id),
+    connectionId: row.connection_id == null ? null : String(row.connection_id),
+    connectionEpoch:
+      row.connection_epoch == null ? null : String(row.connection_epoch),
     path: String(row.path),
     cwd: row.cwd == null ? null : String(row.cwd),
     kind: String(row.kind),
@@ -59,6 +68,10 @@ export function ensureMediaRef(input: {
   hostId: string;
   scope?: MediaRefScope;
   workspaceId?: string | null;
+  sessionId?: string | null;
+  deviceId?: string | null;
+  connectionId?: string | null;
+  connectionEpoch?: string | null;
   path: string;
   cwd?: string | null;
   kind: string;
@@ -72,7 +85,11 @@ export function ensureMediaRef(input: {
       : input.scope === "local-artifact"
         ? "local-artifact"
         : "upload";
-  const workspaceId = scope === "workspace" ? input.workspaceId ?? null : null;
+  const workspaceId = input.workspaceId ?? null;
+  const sessionId = input.sessionId ?? null;
+  const deviceId = input.deviceId ?? null;
+  const connectionId = input.connectionId ?? null;
+  const connectionEpoch = input.connectionEpoch ?? null;
   if (scope === "workspace" && !workspaceId) {
     throw new Error("workspace media refs require a workspace id");
   }
@@ -86,7 +103,14 @@ export function ensureMediaRef(input: {
     const row = rowToMediaRef(existing);
     // A token minted for a weaker scope must not be reused for a scoped
     // request, and a stale workspace token must not survive a re-mint.
-    if (row.scope === scope && row.workspaceId === workspaceId) {
+    if (
+      row.scope === scope &&
+      row.workspaceId === workspaceId &&
+      row.sessionId === sessionId &&
+      row.deviceId === deviceId &&
+      row.connectionId === connectionId &&
+      row.connectionEpoch === connectionEpoch
+    ) {
       if (input.size != null && row.size !== input.size) {
         db.prepare("UPDATE media_refs SET size = ? WHERE token = ?").run(input.size, row.token);
         return { ...row, size: input.size };
@@ -106,15 +130,20 @@ export function ensureMediaRef(input: {
   const expiresAt = now + MEDIA_REF_TTL_MS;
   db.prepare(
     `INSERT INTO media_refs
-      (token, user_id, host_id, scope, workspace_id, path, cwd, kind, mime, name, size,
+      (token, user_id, host_id, scope, workspace_id, session_id, device_id,
+       connection_id, connection_epoch, path, cwd, kind, mime, name, size,
        created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     token,
     input.userId,
     input.hostId,
     scope,
     workspaceId,
+    sessionId,
+    deviceId,
+    connectionId,
+    connectionEpoch,
     input.path,
     input.cwd ?? null,
     input.kind,
@@ -130,6 +159,10 @@ export function ensureMediaRef(input: {
     hostId: input.hostId,
     scope,
     workspaceId,
+    sessionId,
+    deviceId,
+    connectionId,
+    connectionEpoch,
     path: input.path,
     cwd: input.cwd ?? null,
     kind: input.kind,

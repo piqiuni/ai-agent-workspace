@@ -1,4 +1,5 @@
 import type { ProviderId, SessionStatus } from '../../domain/types';
+import type { ComposerUnknownWriteGuard } from './unknownWriteGuard';
 
 export type ComposerCapabilityState = 'supported' | 'unsupported' | 'unknown';
 export type ComposerAttachmentKind = 'image' | 'file';
@@ -134,6 +135,17 @@ export type ComposerReceiptState =
   | 'rejected'
   | 'outcome_unknown';
 
+export type ComposerOperationResolutionState =
+  | 'not_seen'
+  | 'in_progress'
+  | ComposerReceiptState;
+
+export interface ComposerOperationResolution {
+  readonly operationId: string;
+  readonly state: ComposerOperationResolutionState;
+  readonly errorCode: string | null;
+}
+
 export interface ComposerOperationReceipt {
   readonly operationId: string;
   readonly state: ComposerReceiptState;
@@ -207,6 +219,9 @@ export interface ComposerGatewayClient {
   loadSnapshot(sessionId: string): Promise<ComposerSnapshot>;
   send(input: ComposerSendInput): Promise<ComposerOperationReceipt>;
   interrupt(input: ComposerInterruptInput): Promise<ComposerOperationReceipt>;
+  resolveOperation?(input: {
+    readonly operationId: string;
+  }): Promise<ComposerOperationResolution>;
   cancelPending(input: ComposerCancelInput): Promise<ComposerCancelReceipt>;
   uploadAttachment(
     input: ComposerUploadInput,
@@ -220,6 +235,33 @@ export interface ComposerRecordedAudio {
   readonly audioToken: string;
   readonly durationMs: number;
   readonly sizeBytes: number;
+}
+
+export interface ComposerAttachmentSource {
+  read(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array>;
+  close(): void | Promise<void>;
+}
+
+export class ComposerGatewayError extends Error {
+  readonly code: string;
+  readonly outcomeUnknown: boolean;
+  readonly operationId: string | null;
+
+  constructor(input: {
+    readonly code: string;
+    readonly outcomeUnknown?: boolean;
+    readonly operationId?: string | null;
+  }) {
+    super(input.code);
+    this.name = 'ComposerGatewayError';
+    this.code = input.code;
+    this.outcomeUnknown = input.outcomeUnknown === true;
+    this.operationId = input.operationId ?? null;
+  }
 }
 
 export interface ComposerVoiceRecordingHandle {
@@ -244,6 +286,10 @@ export interface ComposerPlatformAdapter {
   startVoiceRecording(input: {
     readonly maxDurationMs: number;
   }): Promise<ComposerVoiceRecordingHandle>;
+  openAttachmentSource?(input: {
+    readonly sourceToken: string;
+    readonly sizeBytes: number;
+  }): Promise<ComposerAttachmentSource>;
 }
 
 export type ComposerConnectionState = 'ready' | 'loading' | 'offline' | 'error';
@@ -301,6 +347,7 @@ export interface ComposerControllerOptions {
   readonly connection?: ComposerConnectionState;
   readonly createOperationId?: () => string;
   readonly createLocalId?: () => string;
+  readonly unknownWriteGuard?: ComposerUnknownWriteGuard;
 }
 
 export const INITIAL_COMPOSER_OPERATION: ComposerOperationView = Object.freeze({

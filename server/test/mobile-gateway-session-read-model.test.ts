@@ -503,6 +503,41 @@ test("non-authoritative discovery warnings surface as unavailable instead of emp
   assert.equal(empty.sessions.length, 0);
 });
 
+test("session source forwards authoritative fresh discovery for action checks", async () => {
+  const host = {
+    id: "host-fresh",
+    userId: AUTH.userId,
+    config: { name: "Local", kind: "local" as const },
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const workspace = {
+    id: "workspace-fresh",
+    userId: AUTH.userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: "/data/fresh/repo",
+    branch: "main",
+    kind: "checkout" as const,
+    parentWorkspaceId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const freshFlags: Array<boolean | undefined> = [];
+  const source = createGatewayMobileSessionSource({
+    listHosts: () => [host],
+    listWorkspaces: () => [workspace],
+    listProjects: () => [],
+    discoverIndexedSessions: async (_userId, filters) => {
+      freshFlags.push(filters.fresh);
+      return { sessions: [], warnings: [] };
+    },
+  });
+  await source.listWork(AUTH.userId, new AbortController().signal, { fresh: true });
+  await source.listWork(AUTH.userId, new AbortController().signal);
+  assert.deepEqual(freshFlags, [true, false]);
+});
+
 test("non-cooperative discovery is bounded by the request AbortSignal", async () => {
   const host = {
     id: "host-1",

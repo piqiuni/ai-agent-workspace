@@ -3,6 +3,7 @@ import type {
   ComposerConnectionState,
   ComposerErrorCode,
   ComposerOperationPhase,
+  ComposerPhase,
   ComposerSnapshot,
   ComposerState,
   ComposerVoiceView,
@@ -166,4 +167,26 @@ export function permissionOverride(
     return null;
   }
   return state.selectedPermissionId;
+}
+
+export function rejectedOperationErrorCode(
+  kind: 'send' | 'interrupt',
+  rawCode: string | null,
+): ComposerErrorCode {
+  const code = rawCode?.toLocaleLowerCase();
+  if (code === 'session_busy') return 'session_running';
+  if (code === 'provider_unsupported' || code === 'unsupported_capability') {
+    return kind === 'send' ? 'send_unsupported' : 'interrupt_unsupported';
+  }
+  return kind === 'send' ? 'send_rejected' : 'interrupt_rejected';
+}
+
+export function composerPhaseForConnection(
+  state: ComposerState,
+  connection: ComposerConnectionState,
+): ComposerPhase {
+  if (connection === 'offline') return 'offline';
+  if (connection === 'loading') return 'loading';
+  if (connection === 'error') return 'error';
+  return state.snapshot ? 'ready' : 'loading';
 }

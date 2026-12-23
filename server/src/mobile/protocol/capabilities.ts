@@ -7,6 +7,7 @@ import {
 import { MobileProtocolError } from "./errors.js";
 import { canonicalJson } from "./fingerprint.js";
 import type {
+  MobileBinaryTransferHandler,
   MobileAuthContext,
   MobileCapabilityDeclaration,
   MobileMethodRegistration,
@@ -39,6 +40,7 @@ const BUILT_IN_METHOD_NAMES = new Set(
 export class MobileProtocolRegistry {
   private readonly declarations = new Map<string, MobileCapabilityDeclaration>();
   private readonly registrations = new Map<string, MobileMethodRegistration>();
+  private binaryTransferHandler: MobileBinaryTransferHandler | undefined;
 
   declareCapability(declaration: MobileCapabilityDeclaration): this {
     validateCapabilityDeclaration(declaration);
@@ -68,6 +70,21 @@ export class MobileProtocolRegistry {
     }
     this.registrations.set(registration.name, registration);
     return this;
+  }
+
+  registerBinaryTransferHandler(handler: MobileBinaryTransferHandler): this {
+    if (typeof handler !== "function") {
+      throw new Error("A mobile binary transfer handler is required");
+    }
+    if (this.binaryTransferHandler) {
+      throw new Error("A mobile binary transfer handler is already registered");
+    }
+    this.binaryTransferHandler = handler;
+    return this;
+  }
+
+  getBinaryTransferHandler(): MobileBinaryTransferHandler | undefined {
+    return this.binaryTransferHandler;
   }
 
   resolve(auth: MobileAuthContext): ResolvedCapabilitySet {

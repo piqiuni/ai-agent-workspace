@@ -238,6 +238,7 @@ export interface MobileProtocolClient {
     params: Readonly<Record<string, unknown>>,
     options?: { readonly operationId?: string },
   ): Promise<unknown>;
+  sendBinary(payload: Uint8Array): Promise<void>;
   openStream(input: MobileProtocolStreamOpenInput): Promise<MobileProtocolSubscription>;
   close(reason: string): Promise<void>;
 }

@@ -1,13 +1,13 @@
 import {
   LengthPrefixedMessageDecoder,
   encodeLengthPrefixedMessage,
-  parseStrictJson,
   stringifyJson,
   type JsonValue,
   type ProtocolMessage,
 } from "@sovrel/mobile-contracts";
 
 import type { DevicePublicBundle } from "../../deviceTranscript.js";
+import { dispatchMobileProtocolPlaintext } from "../composer/binaryDispatch.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import type { MobileProtocolConnection } from "../protocol/connection.js";
 import type {
@@ -488,17 +488,23 @@ export class GatewayRelayConnectionManager {
     const generation = state.generation;
     const plaintext = await state.session.open(frame);
     if (!this.#stillCurrent(state, generation)) return;
-    for (const payload of state.decoder.push(plaintext)) {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
-      const message = parseStrictJson(text);
-      if (typeof message !== "object" || message === null || Array.isArray(message)) {
-        throw new Error("protocol_message_invalid");
-      }
-      if (!this.#currentSessionAuthorization(state)) {
-        throw new Error("noise_identity_revoked");
-      }
-      await state.connection.receive(message);
-    }
+    const connection = state.connection;
+    await dispatchMobileProtocolPlaintext({
+      connection,
+      decoder: state.decoder,
+      plaintext,
+      acceptBinary: () => {
+        if (!this.#currentSessionAuthorization(state)) {
+          throw new Error("noise_identity_revoked");
+        }
+      },
+      acceptJson: async (message) => {
+        if (!this.#currentSessionAuthorization(state)) {
+          throw new Error("noise_identity_revoked");
+        }
+        await connection.receive(message);
+      },
+    });
   }
 
   async #beginNoiseHandshake(state: RouteState, frame: Uint8Array): Promise<void> {

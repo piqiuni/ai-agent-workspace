@@ -90,6 +90,8 @@ function previousIdentity(value: unknown): GatewayIdentity | null {
     gatewayId: value.gatewayId,
     connectionEpoch: value.connectionEpoch,
     capabilityDigest: value.capabilitySetDigest,
+    deviceId: value.deviceId,
+    userScope: value.userScope,
   });
 }
 
@@ -132,6 +134,8 @@ function adaptRealReady(
     gatewayId: connection.gatewayId,
     connectionEpoch: connection.connectionEpoch,
     capabilityDigest: connection.capabilitySetDigest,
+    deviceId: connection.deviceId,
+    userScope: connection.userScope,
   });
   if (!identity || !gatewayIdentityKey(identity)) {
     return {
@@ -157,6 +161,22 @@ function adaptRealReady(
     identity,
     work: factories.createWorkClient(source),
     session: factories.createSessionClient(source),
+    composerTransport: {
+      request: (method, params, options) =>
+        (source.request as (...args: unknown[]) => Promise<unknown>)(
+          method,
+          params,
+          options,
+        ),
+      ...(typeof source.sendBinary === 'function'
+        ? {
+            sendBinary: (payload: Uint8Array) =>
+              (source.sendBinary as (input: Uint8Array) => Promise<void>)(
+                payload,
+              ),
+          }
+        : {}),
+    },
     fixtureControls: false,
     subscribeInvalidation: bindInvalidation(source.subscribeInvalidation, source),
   };

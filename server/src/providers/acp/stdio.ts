@@ -128,7 +128,11 @@ export class AcpStdioClient {
             }, timeoutMs)
           : null;
       this.pending.set(id, { resolve, reject, timer });
-      this.write({ jsonrpc: "2.0", id, method, params });
+      if (!this.write({ jsonrpc: "2.0", id, method, params })) {
+        this.pending.delete(id);
+        if (timer) clearTimeout(timer);
+        reject(this.fatalError ?? new Error("ACP stdin write failed"));
+      }
     });
   }
 

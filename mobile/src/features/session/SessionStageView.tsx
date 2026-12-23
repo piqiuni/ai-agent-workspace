@@ -37,6 +37,7 @@ export function SessionStageView({
   onBack,
   onReconnect,
   notice,
+  transcriptReadOnly,
   inspectorAction,
   children,
 }: {
@@ -45,11 +46,14 @@ export function SessionStageView({
   readonly onBack: () => void;
   readonly onReconnect: () => void | Promise<void>;
   readonly notice?: string | null;
+  readonly transcriptReadOnly?: boolean;
   readonly inspectorAction?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const { palette, copy, locale } = useAppShell();
   const stageCopy = sessionStageCopyFor(locale);
+  const showReadOnlyTranscript =
+    transcriptReadOnly ?? !model.fixtureControls;
 
   if (model.phase !== 'ready' || !model.session) {
     const stateCopy = sessionRouteStateCopy(stageCopy, model) ?? {
@@ -118,7 +122,7 @@ export function SessionStageView({
         >
           {session.modelLabel}
         </Text>
-        {!model.fixtureControls ? (
+        {showReadOnlyTranscript ? (
           <StatusPill label={stageCopy.readOnly} tone="neutral" />
         ) : null}
         {model.cached ? (

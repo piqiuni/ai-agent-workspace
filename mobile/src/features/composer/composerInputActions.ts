@@ -22,6 +22,7 @@ import type {
   ComposerVoiceView,
   PickedComposerAttachment,
 } from './types';
+import { ComposerGatewayError } from './types';
 
 function cancelVoiceHandle(
   handle: Pick<ComposerVoiceRecordingHandle, 'cancel'> | null | undefined,
@@ -46,6 +47,7 @@ export interface ComposerAttachmentHost {
   nextLocalId(): string;
   isReady(): boolean;
   isDisposed(): boolean;
+  markUploadUnknown(uploadId: string, operationId: string | null): void;
 }
 
 export class ComposerAttachmentRuntime {
@@ -345,7 +347,11 @@ export class ComposerAttachmentRuntime {
         errorCode: state.errorCode === 'attachment_upload_failed' ? null : state.errorCode,
       });
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof ComposerGatewayError && error.outcomeUnknown) {
+        this.host.markUploadUnknown(uploadId, error.operationId);
+        return false;
+      }
       if (!signal.aborted && !this.host.isDisposed() && this.host.isReady()) {
         this.failAttachment(uploadId, 'attachment_upload_failed');
       }

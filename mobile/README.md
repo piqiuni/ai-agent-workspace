@@ -172,6 +172,9 @@ The deterministic tests cover:
 - Paseo workspace filtering, attention ordering, and run summaries;
 - guarded Composer send/cancel/interrupt/rejected/unknown states with no
   automatic write replay and no offline send queue;
+- real-ready Composer snapshot, send, interrupt, incremental SHA-256, staged
+  ADR 0038 binary attachment frames, range/status verification, capability
+  truth, and unknown-finalize lockout through the negotiated Gateway transport;
 - attachment and voice fixture adapters with path/secret rejection, opaque
   upload and transcription handles, limits, sharing, cancellation, and
   draft-only voice transcription;

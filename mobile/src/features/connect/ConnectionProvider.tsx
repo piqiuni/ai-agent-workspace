@@ -63,6 +63,7 @@ export interface GatewayConnectionContextValue {
     params: Readonly<Record<string, unknown>>,
     options?: { readonly operationId?: string },
   ): Promise<unknown>;
+  sendGatewayBinary(payload: Uint8Array): Promise<void>;
   openGatewayStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription>;
 }
 
@@ -304,6 +305,16 @@ export function GatewayConnectionProvider({
     [controller],
   );
 
+  const sendGatewayBinary = useCallback(
+    async (payload: Uint8Array): Promise<void> => {
+      if (!controller) {
+        throw new GatewaySourceError({ code: 'not-ready', safeToRetrySameOperation: false });
+      }
+      return controller.sendBinary(payload);
+    },
+    [controller],
+  );
+
   const pairingView = useMemo(
     () => (pairingSession ? publicPairingView(pairingSession) : null),
     [pairingSession],
@@ -332,6 +343,7 @@ export function GatewayConnectionProvider({
       selectRecord,
       removeSelected,
       requestGateway,
+      sendGatewayBinary,
       openGatewayStream,
     }),
     [
@@ -356,6 +368,7 @@ export function GatewayConnectionProvider({
       selectRecord,
       removeSelected,
       requestGateway,
+      sendGatewayBinary,
       openGatewayStream,
     ],
   );

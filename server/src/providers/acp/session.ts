@@ -561,10 +561,12 @@ export function cancelAcpPrompt(
   userId: string,
   hostId: string,
   canonicalId: string,
-): { ok: boolean } {
+): { ok: true } | { ok: false; outcomeUnknown: true } {
   const state = acpSessionFor(userId, hostId, canonicalId);
   if (!state) fail(404, "not_found", "ACP session not found");
-  state.adapter.notify("session/cancel", { sessionId: state.acpSessionId });
+  if (!state.adapter.notify("session/cancel", { sessionId: state.acpSessionId })) {
+    return { ok: false, outcomeUnknown: true };
+  }
   for (const pending of state.pendingPermissions.values()) {
     state.adapter.respond(pending.agentRequestId, {
       outcome: { outcome: "cancelled" },

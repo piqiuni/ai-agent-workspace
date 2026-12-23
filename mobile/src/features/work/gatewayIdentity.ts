@@ -7,6 +7,8 @@ export interface GatewayIdentity {
   readonly gatewayId: string;
   readonly connectionEpoch: string;
   readonly capabilityDigest: string;
+  readonly deviceId?: string;
+  readonly userScope?: string;
 }
 
 export type WorkCursor = StreamCursor;
@@ -51,12 +53,16 @@ export function parseGatewayIdentity(value: unknown): GatewayIdentity | null {
         key !== 'mode' &&
         key !== 'gatewayId' &&
         key !== 'connectionEpoch' &&
-        key !== 'capabilityDigest',
+        key !== 'capabilityDigest' &&
+        key !== 'deviceId' &&
+        key !== 'userScope',
     ) ||
     (record.mode !== 'fixture' && record.mode !== 'real') ||
     !isSafeIdentityPart(record.gatewayId) ||
     !isSafeIdentityPart(record.connectionEpoch) ||
-    !isSafeIdentityPart(record.capabilityDigest)
+    !isSafeIdentityPart(record.capabilityDigest) ||
+    (record.deviceId !== undefined && !isSafeIdentityPart(record.deviceId)) ||
+    (record.userScope !== undefined && !isSafeIdentityPart(record.userScope))
   ) {
     return null;
   }
@@ -65,6 +71,8 @@ export function parseGatewayIdentity(value: unknown): GatewayIdentity | null {
     gatewayId: record.gatewayId,
     connectionEpoch: record.connectionEpoch,
     capabilityDigest: record.capabilityDigest,
+    ...(record.deviceId !== undefined ? { deviceId: record.deviceId } : {}),
+    ...(record.userScope !== undefined ? { userScope: record.userScope } : {}),
   });
 }
 
@@ -75,5 +83,7 @@ export function gatewayIdentityKey(identity: GatewayIdentity | null): string | n
     identity.gatewayId,
     identity.connectionEpoch,
     identity.capabilityDigest,
+    identity.deviceId ?? null,
+    identity.userScope ?? null,
   ]);
 }

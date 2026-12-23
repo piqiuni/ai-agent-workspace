@@ -735,6 +735,40 @@ test('fatal protocol failure during delayed credential status fences the attempt
   await stack.controller.dispose();
 });
 
+test('controller exposes binary upload frames only when the negotiated attachment method is supported', async () => {
+  const stack = await readyStack();
+  stack.protocol.handshakeHandler = async () => ({
+    ...READY_PROTOCOL,
+    capabilities: Object.freeze([
+      ...READY_PROTOCOL.capabilities,
+      Object.freeze({
+        id: 'core.attachments',
+        revision: 1,
+        support: 'supported' as const,
+        methods: Object.freeze([
+          Object.freeze({
+            name: 'attachments.upload.begin',
+            revision: 1,
+            safety: 'operation' as const,
+          }),
+        ]),
+      }),
+    ]),
+  });
+  await stack.controller.connect();
+  await stack.controller.sendBinary(Uint8Array.of(1, 2, 3));
+  assert.deepEqual(stack.protocol.binaryPayloads, [Uint8Array.of(1, 2, 3)]);
+  await stack.controller.dispose();
+
+  const unsupported = await readyStack();
+  await unsupported.controller.connect();
+  await assert.rejects(
+    unsupported.controller.sendBinary(Uint8Array.of(1, 2, 3)),
+    /unsupported/i,
+  );
+  await unsupported.controller.dispose();
+});
+
 test('fatal protocol failure during handshake fences a late success before ready', async () => {
   const stack = await readyStack();
   let releaseHandshake!: (value: typeof READY_PROTOCOL) => void;
