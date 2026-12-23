@@ -265,4 +265,7 @@ test("reassembly closes on gaps, duplicates, out-of-order offsets, metadata chan
   const unfinished = new FragmentReassembler({ verifyLogicalMessageSha256: digestVerifier });
   assert.equal(unfinished.push(fragments[0]!.bytes), undefined);
   expectCode(() => unfinished.finish(), "fragment_gap");
+  assert.equal(unfinished.failed, true);
+  expectCode(() => unfinished.push(fragments[1]!.bytes), "basic_constraint_violation");
+  expectCode(() => unfinished.finish(), "basic_constraint_violation");
 });

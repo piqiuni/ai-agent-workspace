@@ -38,7 +38,7 @@ export interface RedactedCandidateEnvelope {
 }
 
 export function parseCandidateEnvelope(input: unknown, path = "$"): CandidateEnvelope {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -112,15 +112,30 @@ export function verifyCandidateEnvelope(
       "$.signalingBindingDigest",
     );
   }
-  if (envelope.p2pBindingDigest !== undefined) {
-    if (
-      !("p2pBindingDigest" in material) ||
-      envelope.p2pBindingDigest !== material.p2pBindingDigest
-    ) {
+  if (material.stage === "pre-answer") {
+    if (envelope.p2pBindingDigest !== undefined) {
+      fail(
+        "protocol_invariant",
+        "Pre-answer candidates cannot reference the final P2P binding",
+        "$.p2pBindingDigest",
+      );
+    }
+  } else {
+    if (envelope.p2pBindingDigest === undefined) {
+      fail(
+        "missing_field",
+        "Finalized candidates require p2pBindingDigest",
+        "$.p2pBindingDigest",
+      );
+    }
+    if (envelope.p2pBindingDigest !== material.p2pBindingDigest) {
       fail("digest_mismatch", "Candidate final binding does not match", "$.p2pBindingDigest");
     }
   }
-  if (envelope.candidateIndex >= ticket.limits.maxCandidatesPerEnd) {
+  if (
+    envelope.candidateIndex >= ticket.limits.maxCandidatesPerEnd ||
+    envelope.candidateIndex >= ticket.candidatePolicy.maxCandidatesPerEnd
+  ) {
     fail(
       "quota_exceeded",
       "Candidate index exceeds the ticket per-end candidate limit",
@@ -133,6 +148,35 @@ export function verifyCandidateEnvelope(
       "Candidate transport is not allowed by the signed ticket",
       "$.candidate.transport",
     );
+  }
+  if (envelope.candidate.type === "host" && !ticket.candidatePolicy.gatherHost) {
+    fail(
+      "protocol_invariant",
+      "Signed ticket does not allow host candidates",
+      "$.candidate.type",
+    );
+  }
+  if (envelope.candidate.type === "srflx") {
+    if (!ticket.candidatePolicy.gatherSrflx) {
+      fail(
+        "protocol_invariant",
+        "Signed ticket does not allow srflx candidates",
+        "$.candidate.type",
+      );
+    }
+    const hasSelfHostedStun = ticket.allowedIceProfiles.some(
+      (profile) =>
+        profile.transport === envelope.candidate.transport &&
+        profile.stunMode === "self-hosted" &&
+        profile.stunServiceId !== undefined,
+    );
+    if (!hasSelfHostedStun) {
+      fail(
+        "protocol_invariant",
+        "srflx requires an allowed self-hosted STUN profile",
+        "$.candidate.type",
+      );
+    }
   }
   verifyCandidateEnvelopeDigest(envelope, sha256);
 }
@@ -164,7 +208,10 @@ export function assertCandidateTicketBinding(
       "$.p2pSessionId",
     );
   }
-  if (envelope.candidateIndex >= ticket.limits.maxCandidatesPerEnd) {
+  if (
+    envelope.candidateIndex >= ticket.limits.maxCandidatesPerEnd ||
+    envelope.candidateIndex >= ticket.candidatePolicy.maxCandidatesPerEnd
+  ) {
     fail(
       "quota_exceeded",
       "Candidate index exceeds the ticket limit",

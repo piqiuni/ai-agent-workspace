@@ -476,7 +476,15 @@ export class FragmentReassembler {
   }
 
   finish(): void {
+    if (this.#failed) {
+      fail(
+        "basic_constraint_violation",
+        "Fragment reassembler is closed after a protocol error",
+        "$",
+      );
+    }
     if (this.#active !== undefined) {
+      this.#failed = true;
       fail("fragment_gap", "Unfinished logical message at reassembler finish", "$");
     }
   }

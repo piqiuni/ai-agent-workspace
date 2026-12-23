@@ -79,6 +79,7 @@ export interface CandidateTicket {
   readonly offererRole: "mobile";
   readonly answererRole: "gateway";
   readonly allowedIceProfiles: readonly IceProfile[];
+  readonly candidatePolicy: CandidatePolicyDescription;
   readonly limits: P2pAttemptLimits;
   readonly issuedAt: number;
   readonly expiresAt: number;
@@ -475,23 +476,23 @@ export interface NoiseOuterFrameMetadata {
   readonly applicationPayloadLength: number;
 }
 
-export interface P2pBindingMaterial {
+export interface BindingMaterialCore {
   readonly candidateTicketDigest: Sha256Hex;
   readonly sessionScope: SessionScope;
   readonly sessionScopeDigest: Sha256Hex;
   readonly offerDigest: Sha256Hex;
   readonly signalingBindingDigest: Sha256Hex;
+}
+
+export interface SignalingPhaseBindingMaterial extends BindingMaterialCore {
+  readonly stage: "pre-answer";
+}
+
+export interface P2pBindingMaterial extends BindingMaterialCore {
+  readonly stage: "final";
   readonly answerDigest: Sha256Hex;
   readonly transportProfileDigest: Sha256Hex;
   readonly p2pBindingDigest: Sha256Hex;
-}
-
-export interface SignalingPhaseBindingMaterial {
-  readonly candidateTicketDigest: Sha256Hex;
-  readonly sessionScope: SessionScope;
-  readonly sessionScopeDigest: Sha256Hex;
-  readonly offerDigest: Sha256Hex;
-  readonly signalingBindingDigest: Sha256Hex;
 }
 
 export interface CommitTokenBinding {

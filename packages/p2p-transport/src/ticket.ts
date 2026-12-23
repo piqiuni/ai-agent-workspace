@@ -74,7 +74,7 @@ function assertNoNul(value: string, key: string, path: string): void {
 }
 
 export function parseTransportProfile(input: unknown, path = "$"): TransportProfile {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -179,7 +179,7 @@ export function parseTransportProfile(input: unknown, path = "$"): TransportProf
 }
 
 export function parseIceProfile(input: unknown, path = "$"): IceProfile {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -217,7 +217,7 @@ export function parseIceProfile(input: unknown, path = "$"): IceProfile {
 }
 
 export function parseP2pAttemptLimits(input: unknown, path = "$"): P2pAttemptLimits {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -273,7 +273,7 @@ export function parseP2pAttemptLimits(input: unknown, path = "$"): P2pAttemptLim
 }
 
 function parseAuthContext(input: unknown, path: string): TicketAuthContext {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -298,7 +298,7 @@ function parseAuthContext(input: unknown, path: string): TicketAuthContext {
 }
 
 export function parseCandidateTicket(input: unknown, path = "$"): CandidateTicket {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -323,6 +323,7 @@ export function parseCandidateTicket(input: unknown, path = "$"): CandidateTicke
       "offererRole",
       "answererRole",
       "allowedIceProfiles",
+      "candidatePolicy",
       "limits",
       "issuedAt",
       "expiresAt",
@@ -369,7 +370,28 @@ export function parseCandidateTicket(input: unknown, path = "$"): CandidateTicke
   if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length) {
     fail("protocol_invariant", "ICE profile ids must be unique", childPath(path, "allowedIceProfiles"));
   }
+  const candidatePolicy = parseCandidatePolicy(
+    record.candidatePolicy,
+    childPath(path, "candidatePolicy"),
+  );
+  if (
+    candidatePolicy.gatherSrflx &&
+    !profiles.some((profile) => profile.stunMode === "self-hosted")
+  ) {
+    fail(
+      "protocol_invariant",
+      "gatherSrflx requires an allowed self-hosted STUN profile",
+      childPath(path, "candidatePolicy"),
+    );
+  }
   const limits = parseP2pAttemptLimits(record.limits, childPath(path, "limits"));
+  if (candidatePolicy.maxCandidatesPerEnd > limits.maxCandidatesPerEnd) {
+    fail(
+      "protocol_invariant",
+      "candidatePolicy.maxCandidatesPerEnd exceeds the signed attempt limit",
+      childPath(path, "candidatePolicy"),
+    );
+  }
   const issuedAt = readInteger(record, "issuedAt", 0, Number.MAX_SAFE_INTEGER, path);
   const expiresAt = readInteger(record, "expiresAt", 1, Number.MAX_SAFE_INTEGER, path);
   if (expiresAt <= issuedAt) {
@@ -412,6 +434,7 @@ export function parseCandidateTicket(input: unknown, path = "$"): CandidateTicke
     offererRole: "mobile",
     answererRole: "gateway",
     allowedIceProfiles: Object.freeze(profiles),
+    candidatePolicy,
     limits,
     issuedAt,
     expiresAt,
@@ -421,7 +444,7 @@ export function parseCandidateTicket(input: unknown, path = "$"): CandidateTicke
 }
 
 function parseCandidatePolicy(input: unknown, path: string): CandidatePolicyDescription {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -459,7 +482,7 @@ function parseDtlsFingerprints(input: unknown, path: string): readonly DtlsFinge
   }
   const fingerprints = input.map((item, index) => {
     const itemPath = childPath(path, index);
-    assertNoSensitiveFields(item, new Set(), itemPath);
+    assertNoSensitiveFields(item, [], itemPath);
     const record = assertRecord(item, itemPath);
     assertAllowedKeys(record, ["algorithm", "value"], [], itemPath);
     readExactString(record, "algorithm", "sha-256", itemPath);
@@ -481,7 +504,11 @@ function parseDescription(
   expectedType: "offer" | "answer",
   path: string,
 ): OfferDescription | AnswerDescription {
-  assertNoSensitiveFields(input, new Set([childPath(path, "icePassword")]), path);
+  assertNoSensitiveFields(
+    input,
+    [{ path: childPath(path, "icePassword"), kind: "ice-password" }],
+    path,
+  );
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -549,7 +576,7 @@ export function parseAnswerDescription(input: unknown, path = "$"): AnswerDescri
 }
 
 export function parseCandidateDescriptor(input: unknown, path = "$"): CandidateDescriptor {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -614,4 +641,21 @@ export function parseCandidateDescriptor(input: unknown, path = "$"): CandidateD
 
 export function parseCandidateStateEnum(record: Record<string, unknown>, path: string): CandidateState {
   return readEnum(record, "candidateState", CANDIDATE_STATES, path);
+}
+
+export function assertCandidatePolicyMatchesTicket(
+  policy: CandidatePolicyDescription,
+  ticket: CandidateTicket,
+  path = "$.candidatePolicy",
+): void {
+  const signed = ticket.candidatePolicy;
+  if (
+    policy.gatherHost !== signed.gatherHost ||
+    policy.gatherSrflx !== signed.gatherSrflx ||
+    policy.gatherRelay !== signed.gatherRelay ||
+    policy.trickle !== signed.trickle ||
+    policy.maxCandidatesPerEnd !== signed.maxCandidatesPerEnd
+  ) {
+    fail("protocol_invariant", "WebRTC candidate policy does not match the signed ticket", path);
+  }
 }

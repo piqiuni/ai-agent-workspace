@@ -37,7 +37,7 @@ import type {
 } from "./types.js";
 
 export function parseLeaseReport(input: unknown, path = "$"): LeaseReport {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -132,7 +132,7 @@ export function verifyLeaseReport(
 }
 
 function parseStageEvidence(input: unknown, path: string) {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   const keys = [
     "finalBindingVerified",
@@ -160,7 +160,7 @@ function parseStageEvidence(input: unknown, path: string) {
 }
 
 export function parseP2pSessionSnapshot(input: unknown, path = "$"): P2pSessionSnapshot {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -196,6 +196,42 @@ export function parseP2pSessionSnapshot(input: unknown, path = "$"): P2pSessionS
   const evidence = parseStageEvidence(record.evidence, childPath(path, "evidence"));
   const updatedAt = readInteger(record, "updatedAt", 0, Number.MAX_SAFE_INTEGER, path);
 
+  const hasP2pAttempt =
+    candidateState !== "not_requested" ||
+    iceState !== "not_started" ||
+    authState !== "not_started" ||
+    qualityState !== "not_started" ||
+    switchState !== "blocked" ||
+    signalingBindingDigest !== undefined ||
+    p2pBindingDigest !== undefined;
+  if (effectivePath === "none" && hasP2pAttempt) {
+    fail(
+      "protocol_invariant",
+      "P2P attempts require an active Relay effectivePath",
+      "$.effectivePath",
+    );
+  }
+  if (effectivePath === "none" && evidence.relayHealthy) {
+    fail(
+      "protocol_invariant",
+      "relayHealthy requires an active Relay effectivePath",
+      "$.evidence.relayHealthy",
+    );
+  }
+  if (
+    (switchState === "preparing" ||
+      switchState === "barrier" ||
+      switchState === "committing" ||
+      switchState === "rolled_back" ||
+      switchState === "fallback_only") &&
+    effectivePath !== "relay"
+  ) {
+    fail(
+      "protocol_invariant",
+      "P2P switch preparation and rollback require effectivePath=relay",
+      "$.effectivePath",
+    );
+  }
   if (iceState !== "not_started" && candidateState !== "complete") {
     fail("protocol_invariant", "ICE cannot advance before candidate gathering completes", path);
   }
@@ -263,7 +299,10 @@ export function parseP2pSessionSnapshot(input: unknown, path = "$"): P2pSessionS
 }
 
 export function deriveP2pStages(snapshot: P2pSessionSnapshot): P2pStageFlags {
-  const candidateAvailable = snapshot.candidateState === "complete";
+  const pathCanHostAttempt =
+    snapshot.effectivePath === "relay" ||
+    (snapshot.effectivePath === "direct" && snapshot.switchState === "committed");
+  const candidateAvailable = pathCanHostAttempt && snapshot.candidateState === "complete";
   const iceConnected = candidateAvailable && snapshot.iceState === "connected";
   const authenticated =
     iceConnected &&
@@ -276,10 +315,11 @@ export function deriveP2pStages(snapshot: P2pSessionSnapshot): P2pStageFlags {
     snapshot.evidence.qualityPolicyAccepted;
   const switchEvidenceReady =
     qualityAccepted &&
+    snapshot.effectivePath === "relay" &&
+    snapshot.evidence.relayHealthy &&
     snapshot.evidence.routeGenerationCurrent &&
     snapshot.evidence.leaseValid &&
     snapshot.evidence.policyCurrent &&
-    snapshot.evidence.relayHealthy &&
     snapshot.evidence.noInFlightWrites &&
     snapshot.evidence.noOutcomeUnknownWrites &&
     snapshot.evidence.newConnectionEpochPrepared;

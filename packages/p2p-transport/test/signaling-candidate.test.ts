@@ -193,7 +193,7 @@ test("authenticated signaling enforces staged digest references and offer/answer
   verifySignalingEnvelope(postAnswerBatch, binding, ticket, sha256, now);
   expectCode(
     () => verifySignalingEnvelope(postAnswerBatch, phase, ticket, sha256, now),
-    "digest_mismatch",
+    "protocol_invariant",
   );
 
   const expiredNow = ticket.expiresAt;

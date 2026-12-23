@@ -123,6 +123,22 @@ test("every sessionScope field and offer/answer/profile input changes the expect
     makeTicket({ bootstrapDigest: DIGEST_C }),
     makeTicket({ connectionNonce: "12".repeat(32) }),
     makeTicket({
+      candidatePolicy: {
+        gatherHost: true,
+        gatherSrflx: true,
+        gatherRelay: false,
+        trickle: true,
+        maxCandidatesPerEnd: 31,
+      },
+    }),
+    makeTicket({
+      candidatePolicy: {
+        gatherHost: true,
+        gatherSrflx: false,
+        gatherRelay: false,
+        trickle: true,
+        maxCandidatesPerEnd: 32,
+      },
       allowedIceProfiles: [
         {
           id: "p2p.ice-udp",
@@ -134,6 +150,13 @@ test("every sessionScope field and offer/answer/profile input changes the expect
       ],
     }),
     makeTicket({
+      candidatePolicy: {
+        gatherHost: true,
+        gatherSrflx: true,
+        gatherRelay: false,
+        trickle: true,
+        maxCandidatesPerEnd: 31,
+      },
       limits: {
         maxCandidatesPerEnd: 31,
         maxSignalingEnvelopes: 32,

@@ -13,6 +13,7 @@ const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const EXTENSION_KEY_PATTERN =
   /^[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31}){1,3}$/;
 const MAX_EXTENSION_FIELDS = 16;
+const ICE_PASSWORD_PATTERN = /^[A-Za-z0-9+/]{16,64}$/;
 
 const SENSITIVE_TOKENS = Object.freeze([
   "password",
@@ -34,6 +35,10 @@ const SENSITIVE_TOKENS = Object.freeze([
   "messagebody",
   "ssn",
 ] as const);
+
+export type SensitiveFieldAllowance =
+  | { readonly path: string; readonly kind: "sha256" }
+  | { readonly path: string; readonly kind: "ice-password" };
 
 export function deepFreeze<T>(value: T): T {
   if (value === null || typeof value !== "object" || value instanceof Uint8Array) return value;
@@ -93,12 +98,12 @@ export function assertAllowedKeys(
 
 export function assertNoSensitiveFields(
   value: unknown,
-  allowedPaths: ReadonlySet<string> = new Set(),
+  allowances: readonly SensitiveFieldAllowance[] = [],
   path = "$",
 ): void {
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index += 1) {
-      assertNoSensitiveFields(value[index], allowedPaths, childPath(path, index));
+      assertNoSensitiveFields(value[index], allowances, childPath(path, index));
     }
     return;
   }
@@ -106,15 +111,44 @@ export function assertNoSensitiveFields(
   for (const [key, child] of Object.entries(value)) {
     const keyPath = childPath(path, key);
     const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const hasRawToken = normalized.includes("token") && !normalized.endsWith("tokendigest");
-    if (
-      !allowedPaths.has(keyPath) &&
-      (hasRawToken || SENSITIVE_TOKENS.some((token) => normalized.includes(token)))
-    ) {
-      fail("sensitive_field", `Sensitive field '${key}' is forbidden in this contract`, keyPath);
+    const sensitive =
+      normalized.includes("token") ||
+      SENSITIVE_TOKENS.some((token) => normalized.includes(token));
+    if (sensitive) {
+      const allowance = allowances.find((item) => item.path === keyPath);
+      if (!allowance) {
+        fail("sensitive_field", `Sensitive field '${key}' is forbidden in this contract`, keyPath);
+      }
+      if (allowance.kind === "sha256") {
+        assertHexDigestString(child, keyPath, `'${key}'`);
+      } else if (
+        typeof child !== "string" ||
+        !ICE_PASSWORD_PATTERN.test(child)
+      ) {
+        fail(
+          "invalid_format",
+          `Allowed ICE password field '${key}' is outside the v1 format`,
+          keyPath,
+        );
+      }
     }
-    assertNoSensitiveFields(child, allowedPaths, keyPath);
+    assertNoSensitiveFields(child, allowances, keyPath);
   }
+}
+
+export function assertHexDigestString(
+  value: unknown,
+  path: string,
+  label = "digest",
+): string {
+  if (typeof value !== "string" || !HEX_SHA256_PATTERN.test(value)) {
+    fail(
+      "invalid_format",
+      `${label} must be exactly 32 bytes encoded as 64 lowercase hex characters`,
+      path,
+    );
+  }
+  return value;
 }
 
 export function readVersion(record: Record<string, unknown>, key: string, path: string): 1 {
@@ -316,7 +350,9 @@ export function readExtensions(
   path: string,
 ): ContractExtensions | undefined {
   if (!hasOwn(record, "extensions")) return undefined;
-  const raw = assertRecord(record.extensions, childPath(path, "extensions"));
+  const extensionsPath = childPath(path, "extensions");
+  const raw = assertRecord(record.extensions, extensionsPath);
+  assertNoSensitiveFields(raw, [], extensionsPath);
   const keys = Object.keys(raw);
   if (keys.length > MAX_EXTENSION_FIELDS) {
     fail("out_of_range", "Too many extension fields", childPath(path, "extensions"));

@@ -14,10 +14,15 @@ import {
   type Sha256Function,
 } from "./digests.js";
 import { P2pContractError } from "./errors.js";
-import { parseAnswerDescription, parseOfferDescription } from "./ticket.js";
+import {
+  assertCandidatePolicyMatchesTicket,
+  parseAnswerDescription,
+  parseOfferDescription,
+} from "./ticket.js";
 import { parseCandidateEnvelope, verifyCandidateEnvelope } from "./candidate.js";
 import {
   assertAllowedKeys,
+  assertHexDigestString,
   assertNoSensitiveFields,
   assertRecord,
   childPath,
@@ -32,6 +37,7 @@ import {
   readString,
   readUuidV4,
   readVersion,
+  type SensitiveFieldAllowance,
 } from "./validation-core.js";
 import type {
   AnswerSignalingEnvelope,
@@ -42,6 +48,7 @@ import type {
   EndOfCandidatesSignalingEnvelope,
   OfferSignalingEnvelope,
   P2pBindingMaterial,
+  Sha256Hex,
   SignalingEnvelope,
   SignalingPhaseBindingMaterial,
 } from "./types.js";
@@ -59,14 +66,26 @@ interface ParsedBase {
   readonly signalingBindingDigest: string;
 }
 
-function sensitiveAllowList(input: unknown, path: string): ReadonlySet<string> {
+function sensitiveAllowances(
+  input: unknown,
+  path: string,
+): readonly SensitiveFieldAllowance[] {
+  const allowances: SensitiveFieldAllowance[] = [];
   if (input !== null && typeof input === "object" && !Array.isArray(input)) {
     const type = (input as Record<string, unknown>).type;
     if (type === "offer" || type === "answer") {
-      return new Set([childPath(childPath(path, "webrtcDescription"), "icePassword")]);
+      allowances.push({
+        path: childPath(childPath(path, "webrtcDescription"), "icePassword"),
+        kind: "ice-password",
+      });
+    } else if (type === "confirm") {
+      allowances.push({
+        path: childPath(path, "commitTokenDigest"),
+        kind: "sha256",
+      });
     }
   }
-  return new Set();
+  return allowances;
 }
 
 function parseBase(record: Record<string, unknown>, path: string): ParsedBase {
@@ -181,7 +200,7 @@ function validateCandidateBatchConsistency(
 
 export function parseSignalingEnvelope(input: unknown, path = "$"): SignalingEnvelope {
   const record = assertRecord(input, path);
-  assertNoSensitiveFields(input, sensitiveAllowList(input, path), path);
+  assertNoSensitiveFields(input, sensitiveAllowances(input, path), path);
   const type = readEnum(record, "type", SIGNALING_MESSAGE_TYPES, path);
   const baseKeys = [
     "v",
@@ -361,10 +380,17 @@ export function assertSignalingQuota(
   }
   if (
     perRoleCandidateCounts.mobile > ticket.limits.maxCandidatesPerEnd ||
-    perRoleCandidateCounts.gateway > ticket.limits.maxCandidatesPerEnd
+    perRoleCandidateCounts.gateway > ticket.limits.maxCandidatesPerEnd ||
+    perRoleCandidateCounts.mobile > ticket.candidatePolicy.maxCandidatesPerEnd ||
+    perRoleCandidateCounts.gateway > ticket.candidatePolicy.maxCandidatesPerEnd
   ) {
     fail("quota_exceeded", "Candidate limit exceeded", "$");
   }
+}
+
+export interface ConfirmVerificationExpectation {
+  readonly writeFenceGeneration?: number;
+  readonly expectedCommitTokenDigest?: Sha256Hex;
 }
 
 export function verifySignalingEnvelope(
@@ -373,8 +399,11 @@ export function verifySignalingEnvelope(
   ticket: CandidateTicket,
   sha256: Sha256Function,
   nowMs: number,
-  options: { readonly writeFenceGeneration?: number } = {},
+  options: ConfirmVerificationExpectation = {},
 ): void {
+  if (material.stage !== "pre-answer" && material.stage !== "final") {
+    fail("protocol_invariant", "Unknown P2P binding material stage", "$");
+  }
   const ticketActive = nowMs >= ticket.issuedAt && nowMs < ticket.expiresAt;
   if (!ticketActive) {
     fail("ticket_expired", "Candidate ticket is not active at the verification time", "$");
@@ -406,11 +435,16 @@ export function verifySignalingEnvelope(
     if (computed !== envelope.offerDigest) {
       fail("digest_mismatch", "Offer description was tampered", "$.webrtcDescription");
     }
+    assertCandidatePolicyMatchesTicket(
+      envelope.webrtcDescription.candidatePolicy,
+      ticket,
+      "$.webrtcDescription.candidatePolicy",
+    );
     return;
   }
 
   if (envelope.type === "answer") {
-    if (!("p2pBindingDigest" in material)) {
+    if (material.stage !== "final") {
       fail("digest_mismatch", "Answer cannot be verified before final binding material exists", "$");
     }
     if (
@@ -424,15 +458,36 @@ export function verifySignalingEnvelope(
     if (computed !== envelope.answerDigest) {
       fail("digest_mismatch", "Answer description was tampered", "$.webrtcDescription");
     }
+    assertCandidatePolicyMatchesTicket(
+      envelope.webrtcDescription.candidatePolicy,
+      ticket,
+      "$.webrtcDescription.candidatePolicy",
+    );
     return;
   }
 
-  if (envelope.p2pBindingDigest !== undefined) {
-    if (
-      !("p2pBindingDigest" in material) ||
-      envelope.p2pBindingDigest !== material.p2pBindingDigest
-    ) {
-      fail("digest_mismatch", "Final P2P binding digest does not match", "$.p2pBindingDigest");
+  if (
+    envelope.type === "candidate-batch" ||
+    envelope.type === "end-of-candidates" ||
+    envelope.type === "close"
+  ) {
+    if (material.stage === "final") {
+      if (envelope.p2pBindingDigest === undefined) {
+        fail(
+          "missing_field",
+          `${envelope.type} after Answer requires p2pBindingDigest`,
+          "$.p2pBindingDigest",
+        );
+      }
+      if (envelope.p2pBindingDigest !== material.p2pBindingDigest) {
+        fail("digest_mismatch", "Final P2P binding digest does not match", "$.p2pBindingDigest");
+      }
+    } else if (envelope.p2pBindingDigest !== undefined) {
+      fail(
+        "protocol_invariant",
+        `${envelope.type} before Answer cannot reference final p2pBindingDigest`,
+        "$.p2pBindingDigest",
+      );
     }
   }
 
@@ -443,30 +498,66 @@ export function verifySignalingEnvelope(
     return;
   }
   if (envelope.type === "end-of-candidates") {
-    if (envelope.candidateCount > ticket.limits.maxCandidatesPerEnd) {
+    if (
+      envelope.candidateCount > ticket.limits.maxCandidatesPerEnd ||
+      envelope.candidateCount > ticket.candidatePolicy.maxCandidatesPerEnd
+    ) {
       fail("quota_exceeded", "Candidate count exceeds the ticket limit", "$.candidateCount");
     }
     return;
   }
   if (envelope.type === "close") return;
 
-  if (!("p2pBindingDigest" in material)) {
+  if (material.stage !== "final") {
     fail("digest_mismatch", "Confirm requires finalized binding material", "$.p2pBindingDigest");
   }
+  const hasWriteFence = options.writeFenceGeneration !== undefined;
+  const hasExpectedCommitDigest = options.expectedCommitTokenDigest !== undefined;
+  if (!hasWriteFence && !hasExpectedCommitDigest) {
+    fail(
+      "missing_field",
+      "Confirm verification requires writeFenceGeneration or expectedCommitTokenDigest",
+      "$",
+    );
+  }
+  let expectedCommitDigest =
+    options.expectedCommitTokenDigest === undefined
+      ? undefined
+      : assertHexDigestString(
+          options.expectedCommitTokenDigest,
+          "$.expectedCommitTokenDigest",
+          "expectedCommitTokenDigest",
+        );
   if (options.writeFenceGeneration !== undefined) {
-    const expectedCommitDigest = deriveCommitTokenDigest(
+    const fence = options.writeFenceGeneration;
+    if (typeof fence !== "number" || !Number.isSafeInteger(fence) || fence < 0) {
+      fail(
+        "out_of_range",
+        "writeFenceGeneration must be a non-negative safe integer",
+        "$.writeFenceGeneration",
+      );
+    }
+    const derivedCommitDigest = deriveCommitTokenDigest(
       {
         p2pSessionId: envelope.p2pSessionId,
         connectionEpoch: envelope.connectionEpoch,
         routeGeneration: ticket.routeGeneration,
         p2pBindingDigest: envelope.p2pBindingDigest,
-        writeFenceGeneration: options.writeFenceGeneration,
+        writeFenceGeneration: fence,
       },
       sha256,
     );
-    if (envelope.commitTokenDigest !== expectedCommitDigest) {
-      fail("digest_mismatch", "Commit token digest does not match", "$.commitTokenDigest");
+    if (expectedCommitDigest !== undefined && expectedCommitDigest !== derivedCommitDigest) {
+      fail(
+        "digest_mismatch",
+        "writeFenceGeneration and expectedCommitTokenDigest disagree",
+        "$.expectedCommitTokenDigest",
+      );
     }
+    expectedCommitDigest = derivedCommitDigest;
+  }
+  if (expectedCommitDigest === undefined || envelope.commitTokenDigest !== expectedCommitDigest) {
+    fail("digest_mismatch", "Commit token digest does not match", "$.commitTokenDigest");
   }
 }
 

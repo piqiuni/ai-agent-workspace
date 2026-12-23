@@ -110,6 +110,13 @@ export function encodeCandidateTicketDigestInput(ticket: CandidateTicket): Uint8
       profile.publicStunEnabled,
     ]),
     [
+      ticket.candidatePolicy.gatherHost,
+      ticket.candidatePolicy.gatherSrflx,
+      ticket.candidatePolicy.gatherRelay,
+      ticket.candidatePolicy.trickle,
+      ticket.candidatePolicy.maxCandidatesPerEnd,
+    ],
+    [
       ticket.limits.maxCandidatesPerEnd,
       ticket.limits.maxSignalingEnvelopes,
       ticket.limits.maxEnvelopeBytes,
@@ -340,6 +347,7 @@ export function createSignalingPhaseBindingMaterial(
     sha256,
   );
   return deepFreeze({
+    stage: "pre-answer",
     candidateTicketDigest,
     sessionScope,
     sessionScopeDigest,
@@ -367,6 +375,7 @@ export function createP2pBindingMaterial(
   );
   return deepFreeze({
     ...phase,
+    stage: "final",
     answerDigest,
     transportProfileDigest,
     p2pBindingDigest,

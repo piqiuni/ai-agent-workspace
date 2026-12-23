@@ -65,7 +65,7 @@ Session scope follows the ADR 0041 table exactly:
 7. `candidateTicketDigest`, `bootstrapDigest`, `connectionNonce`
 
 `candidateTicketDigest` covers the canonical signed ticket body fields
-(including ICE profiles, limits and validity times) and excludes
+(including ICE profiles, candidate gather policy, limits and validity times) and excludes
 `authContext`/signature and non-authoritative `extensions`. The exact
 `authContext` signature is verified by the transport adapter.
 
@@ -84,12 +84,24 @@ p2pBindingDigest =
 ```
 
 The fixed golden preimages and SHA-256 values are in
-`test/golden/p2p-transport-v1.json`.
+`test/golden/p2p-transport-v1.json`. Executable compliance vectors covering
+acceptance, role swaps, replay conflicts, final-stage enforcement, lease and
+quality decisions, and the candidate/ICE/auth/quality/switch stage matrix are
+in `test/golden/p2p-compliance-v1.json`. Its merge-patch inputs and explicit
+expected results can be consumed by independent mobile and Gateway
+implementations; regenerate it deterministically with
+`npm run golden:compliance --workspace @sovrel/p2p-transport`.
 
 ## Signaling And Replay
 
 The mobile role is always Offerer/Noise Initiator; Gateway is
-Answerer/Responder. Envelope permissions by phase:
+Answerer/Responder. Binding material carries an explicit
+`stage: "pre-answer"` or `stage: "final"` discriminator.
+
+Final material rejects `candidate-batch`, `end-of-candidates`, `close` and
+every candidate envelope that omits `p2pBindingDigest`. Pre-answer material
+rejects any candidate envelope or signaling message that already references
+the final digest. Envelope permissions by phase:
 
 | Type | Sender | Required binding references |
 | --- | --- | --- |
@@ -98,6 +110,10 @@ Answerer/Responder. Envelope permissions by phase:
 | `answer` | gateway | `signalingBindingDigest` + `answerDigest` + `transportProfileDigest` + final `p2pBindingDigest` |
 | post-answer `candidate-batch` / `end-of-candidates` / `close` | either | both signaling and final binding digests |
 | `confirm` | either | both signaling and final binding digests + commit token digest |
+
+`verifySignalingEnvelope("confirm", ...)` has no permissive default. The
+caller must provide either `writeFenceGeneration`, `expectedCommitTokenDigest`,
+or both; omission fails closed, and disagreeing expectations are rejected.
 
 Each sender role starts at `seq=1` and advances without reuse. A fully
 identical `(p2pSessionId, senderRole, seq, nonce, canonical bytes)` retransmit
@@ -108,6 +124,11 @@ closed. `assertSignalingQuota` enforces 32 envelopes, 64 KiB per envelope,
 Candidate envelopes bind session, role, staged digests, candidate index and
 candidate fields through `candidateDigest`. WebRTC TURN `relay` candidates,
 public STUN and TURN profiles are rejected in v1.
+
+The signed ticket includes `candidatePolicy`. Offer and Answer gather policies
+must match it exactly. `srflx` candidates require both `gatherSrflx=true` and
+an allowed self-hosted STUN profile with a service ID; a none-only ticket
+rejects srflx gathering and srflx candidates.
 
 ## Noise And Fragment Boundaries
 
@@ -153,7 +174,9 @@ kinds and nonzero reserved bits are rejected):
 `logicalLength` is validated before any reassembly allocation. Fragments must
 arrive contiguously from index 0 with exact cumulative offsets; gaps,
 duplicates, reordering, metadata drift, digest mismatch and cross-message
-interleaving permanently close the reassembler.
+interleaving permanently close the reassembler. Calling `finish()` while a
+logical message is incomplete also permanently marks it failed, so a late
+fragment cannot complete the message.
 
 ## State And Quality Separation
 
@@ -171,6 +194,12 @@ interleaving permanently close the reassembler.
 6. `directEffective`: only after `switchState=committed` and
    `effectivePath=direct`.
 
+Relay-first is enforced in the snapshot parser and stage derivation. P2P
+attempts, switch preparation and `switchAllowed` require
+`effectivePath=relay`; `effectivePath=none` is only the pre-attempt Relay
+state and cannot be turned into switch permission by supplying
+`evidence.relayHealthy=true`.
+
 Quality thresholds come only from a validated `p2p-quality-policy-v1` object;
 the contract does not hardcode a RTT or throughput percentage. Missing,
 expired, stale, unknown-version or mismatched policies never produce
@@ -187,8 +216,12 @@ expired, stale, unknown-version or mismatched policies never produce
   closed; capability negotiation may report no common v1 and stays Relay-only.
 - Parser inputs are scanned for secret/business fields such as passwords,
   tokens, private keys, credentials, prompts and file/message bodies. The only
-  allowed ICE credential field is `webrtcDescription.icePassword`, bounded to
-  the explicit WebRTC description schema.
+  exact sensitive-field exemptions are
+  `webrtcDescription.icePassword` (inside the bounded WebRTC offer/answer
+  description) and `commitTokenDigest` (inside a confirm envelope). Digest
+  exemptions are further constrained to exactly 32 bytes encoded as 64
+  lowercase hex characters; arbitrary `*TokenDigest` names and extension keys
+  cannot bypass rejection.
 - Offer/answer and candidate redactors remove SDP, ICE credentials, addresses,
   ports, priorities, nonces and candidate details.
 - This package contains no UI wording, network configuration or mode switches.
@@ -204,5 +237,6 @@ npm run build --workspace @sovrel/p2p-transport
 The suite covers golden digest/header vectors, every session-scope binding
 field, role swap, candidate tampering, stale generations, expired tickets,
 duplicate/replay conflicts, secret rejection, quality-policy denials, staged
-state separation, exact 65,507/65,535/65,539 boundaries, 512 KiB reassembly and
-all failure-closed fragmentation paths.
+state separation, Relay-first path enforcement, signed gather/STUN policy,
+confirm expectations, exact 65,507/65,535/65,539 boundaries, 512 KiB
+reassembly and all failure-closed fragmentation paths.

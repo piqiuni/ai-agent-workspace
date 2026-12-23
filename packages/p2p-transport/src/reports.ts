@@ -74,7 +74,7 @@ export function parseRouteGenerationReport(
   input: unknown,
   path = "$",
 ): RouteGenerationReport {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -201,7 +201,7 @@ function parseVersionList(
 }
 
 export function parseCapabilityReport(input: unknown, path = "$"): CapabilityReport {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -224,7 +224,7 @@ export function parseCapabilityReport(input: unknown, path = "$"): CapabilityRep
   const deviceId = readOpaqueId(record, "deviceId", path);
   const routeGeneration = readInteger(record, "routeGeneration", 1, Number.MAX_SAFE_INTEGER, path);
   const versionsPath = childPath(path, "supportedVersions");
-  assertNoSensitiveFields(record.supportedVersions, new Set(), versionsPath);
+  assertNoSensitiveFields(record.supportedVersions, [], versionsPath);
   const versionsRecord = assertRecord(record.supportedVersions, versionsPath);
   assertAllowedKeys(
     versionsRecord,
@@ -353,7 +353,7 @@ export function negotiateP2pCapabilities(
 }
 
 function parseAuthenticationProof(input: unknown, path: string): AuthenticationProof {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -400,7 +400,7 @@ function parseAuthenticationProof(input: unknown, path: string): AuthenticationP
 }
 
 export function parseIdentityReport(input: unknown, path = "$"): IdentityReport {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -487,7 +487,7 @@ export function verifyIdentityReport(
 }
 
 export function parseQualityPolicy(input: unknown, path = "$"): QualityPolicy {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,
@@ -566,7 +566,7 @@ export function parseQualityPolicy(input: unknown, path = "$"): QualityPolicy {
 }
 
 export function parseQualityReport(input: unknown, path = "$"): QualityReport {
-  assertNoSensitiveFields(input, new Set(), path);
+  assertNoSensitiveFields(input, [], path);
   const record = assertRecord(input, path);
   assertAllowedKeys(
     record,

@@ -69,6 +69,13 @@ export function makeTicketInput(overrides: Record<string, unknown> = {}): Record
         publicStunEnabled: false,
       },
     ],
+    candidatePolicy: {
+      gatherHost: true,
+      gatherSrflx: true,
+      gatherRelay: false,
+      trickle: true,
+      maxCandidatesPerEnd: 32,
+    },
     limits: {
       maxCandidatesPerEnd: 32,
       maxSignalingEnvelopes: 32,
