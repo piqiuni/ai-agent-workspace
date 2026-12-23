@@ -546,6 +546,8 @@ export const chinese: AppCopy = {
     failed: '本次模型尝试未返回有效结果。',
     outcomeUnknown: '结果未知，不会自动重试。',
     invalid: '此请求未能安全发送。',
+    unavailable: '连接到已配对的 Windows 网关后才能使用 Direct Assistant。',
+    demo: '演示模拟：这些回复使用本地样例数据。',
     operationUnavailable: '此设备无法安全生成操作标识，未发送任何请求。',
     privacy: '手机只同步公开的模型名称与能力。',
   },

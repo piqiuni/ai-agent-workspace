@@ -36,6 +36,10 @@ or any other value fails closed.
 - `FakeMobileSessionReadModel` is test-only fixture data. The real adapter
   should wrap the existing Gateway session application services and return
   already-authorized, path-safe projections.
+- `server/src/mobile/models` wraps the real `ModelChatService` for Direct
+  Assistant. It exposes only grant-filtered public catalog/chat methods, keeps
+  replay state per model attempt, and is attached through
+  `registerMobileModelGateway(runtime, options)` by Gateway composition.
 - `BoundedReplayStream` stores only a bounded hot window. It is not an offline
   command queue and never replays business writes.
 - A connection close aborts pending reads and streams but does not cancel

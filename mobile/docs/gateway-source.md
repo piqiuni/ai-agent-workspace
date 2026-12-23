@@ -98,7 +98,6 @@ exposing the raw user identifier. Live session-read-model/server startup and
 device consumers remain external to this slice. Tests use simulated
 Gateway/transport doubles only; physical-device and live-provider behavior
 remain V4/V5 acceptance work.
-
 ## Work and Session Binding
 
 The Work and Session routes read the root connection slice directly through
@@ -140,3 +139,19 @@ Deterministic coverage lives in
 `tests/session-stage-render.test.ts`, and the existing Work/Session controller
 suites. It uses local in-memory Gateway doubles and never reads user data or a
 real provider.
+
+## Direct Assistant
+
+`app/assistant.tsx` consumes `useGatewaySource()` through `useDirectAssistant()`.
+A `real-ready` source uses `createGatewayModelClient()` over the negotiated
+`models.catalog` and `models.chat.*` methods. A `real-not-ready` source renders
+the connection state and returns no client; it never constructs the fixture.
+Only an explicitly selected `demo` source uses the local fixture client.
+
+The phone sees public model/assistant names, opaque endpoint/model identifiers,
+availability, and capability states. It never receives endpoint URLs, auth
+configuration, credential material, system prompts, or raw upstream errors.
+Streamed deltas carry protocol cursors; reconnect and resync use the original
+attempt plus `models.chat.recover`, never a replacement send. See
+`docs/mobile/direct-assistant.md` for the full method, replay, cancellation,
+and composition contract.

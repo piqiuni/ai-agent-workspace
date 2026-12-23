@@ -21,7 +21,8 @@ import {
   StateView,
   StatusPill,
 } from '../src/components/common';
-import { useFixtureAssistant } from '../src/features/models/useFixtureAssistant';
+import { useGatewaySource } from '../src/features/connect';
+import { useDirectAssistant } from '../src/features/models/useDirectAssistant';
 import type {
   MobileModelAttemptState,
   MobileModelMessage,
@@ -37,7 +38,8 @@ function activeState(state: MobileModelAttemptState): boolean {
 export default function DirectAssistantScreen() {
   const router = useRouter();
   const { palette, copy } = useAppShell();
-  const { state, controller } = useFixtureAssistant();
+  const source = useGatewaySource();
+  const { state, controller } = useDirectAssistant(source);
   const [draft, setDraft] = useState('');
   const [operationUnavailable, setOperationUnavailable] = useState(false);
   const models = useMemo(
@@ -52,6 +54,20 @@ export default function DirectAssistantScreen() {
   const attempt = state.attempt;
   const busy = Boolean(attempt && activeState(attempt.state));
   const canSend = state.phase === 'ready' && !busy && Boolean(selectedModel) && Boolean(draft.trim());
+  const sourceUnavailable = source.mode === 'real-not-ready';
+
+  if (sourceUnavailable) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']}>
+        <ScreenHeader
+          title={copy.models.title}
+          subtitle={copy.models.subtitle}
+          backAction={{ label: copy.common.back, onPress: () => router.back() }}
+        />
+        <StateView kind="empty" title={copy.models.title} body={copy.models.unavailable} />
+      </ScreenContainer>
+    );
+  }
 
   const submit = async () => {
     if (!controller || !canSend) return;
@@ -162,6 +178,10 @@ export default function DirectAssistantScreen() {
               {copy.models.privacy}
             </Text>
 
+            {source.mode === 'demo' ? (
+              <InlineNotice text={copy.models.demo} tone="warning" style={styles.notice} />
+            ) : null}
+
             {state.phase === 'offline' ? (
               <View style={[styles.recovery, { borderColor: palette.warning }]}>
                 <InlineNotice text={copy.models.offline} tone="warning" />
@@ -196,7 +216,9 @@ export default function DirectAssistantScreen() {
                 text={
                   state.errorCode === 'model_send_outcome_unknown'
                     ? copy.models.outcomeUnknown
-                    : copy.models.invalid
+                    : state.errorCode === 'model_catalog_unavailable'
+                      ? copy.models.unavailable
+                      : copy.models.invalid
                 }
                 tone="danger"
                 style={styles.notice}

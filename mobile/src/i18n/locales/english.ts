@@ -544,7 +544,7 @@ import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishWorkStateCo
     resume: 'Resume',
     failed: 'This model attempt ended without a response.',
     outcomeUnknown: 'Outcome unknown. It will not be retried automatically.',
-    invalid: 'This request could not be sent safely.',
+    invalid: 'This request could not be sent safely.', unavailable: 'Connect to a paired Windows Gateway to use Direct Assistant.', demo: 'Demo simulation: these replies use local sample data.',
     operationUnavailable: 'Secure operation identifiers are unavailable on this device. No request was sent.',
     privacy: 'Only public model names and capabilities sync to this phone.',
   },

@@ -60,3 +60,18 @@ test('demo mode is explicit and the More preview selector is unavailable in real
   assert.match(more, /gatewaySource\.reason === 'no-gateway'/);
   assert.match(more, /demoPreviewEnabled \?/);
 });
+
+test('Direct Assistant consumes GatewaySource without a fixture fallback in real modes', () => {
+  const assistant = source('app/assistant.tsx');
+  const hook = source('src/features/models/useDirectAssistant.ts');
+  const selection = source('src/features/models/createDirectAssistantClient.ts');
+  assert.match(assistant, /useGatewaySource\(\)/);
+  assert.match(assistant, /useDirectAssistant\(source\)/);
+  assert.match(assistant, /source\.mode === 'real-not-ready'/);
+  assert.doesNotMatch(assistant, /useFixtureAssistant|createFixtureModelGateway/);
+  assert.match(hook, /createDirectAssistantClient\(source\)/);
+  assert.match(hook, /gateway_not_ready/);
+  assert.match(selection, /source\.mode === 'real-ready'[\s\S]*createGatewayModelClient/);
+  assert.match(selection, /source\.mode === 'demo'[\s\S]*createFixtureModelGateway/);
+  assert.match(selection, /return null;\s*\}/);
+});
