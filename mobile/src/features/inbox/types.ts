@@ -87,6 +87,20 @@ export interface InboxReceipt {
   readonly status: 'resolved' | 'rejected' | 'expired' | 'outcome_unknown';
 }
 
+export interface InboxOperationResolution {
+  readonly operationId: string;
+  readonly state:
+    | 'not_seen'
+    | 'in_progress'
+    | 'accepted'
+    | 'completed'
+    | 'rejected'
+    | 'outcome_unknown'
+    | 'expired'
+    | 'unavailable';
+  readonly errorCode: string | null;
+}
+
 export interface InboxConfirmationDecision {
   readonly approved: boolean;
   readonly evidence: string | null;
@@ -105,6 +119,9 @@ export interface InboxConfirmationProvider {
 export interface InboxGatewayClient {
   list(input: { readonly now: number }): Promise<InboxListResult>;
   submit(input: InboxSubmission): Promise<InboxReceipt>;
+  resolveOperation?(input: {
+    readonly operationId: string;
+  }): Promise<InboxOperationResolution>;
 }
 
 export interface InboxListSnapshot {

@@ -119,6 +119,11 @@ export interface RouteSwitchResult {
     | 'transition_in_progress';
 }
 
+export interface RouteSwitchOptions {
+  readonly strict?: boolean;
+  readonly recovery?: boolean;
+}
+
 export interface RouteFrame {
   readonly routeKey: string;
   readonly generation: number;

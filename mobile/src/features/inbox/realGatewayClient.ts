@@ -8,11 +8,16 @@ import type {
   GatewaySourceRealNotReady,
 } from '../connect/gatewaySource';
 import {
+  operationRecoveryScopeFromGatewaySource,
+  operationRecoveryScopeKey,
+} from '../recovery/scope';
+import {
   validateInboxOperationReceipt,
   validateInboxSnapshot,
 } from './inboxValidation';
 import type {
   InboxGatewayClient,
+  InboxOperationResolution,
   InboxReceipt,
   InboxSubmission,
 } from './types';
@@ -169,12 +174,58 @@ export function createRealInboxGatewayClient(source: unknown): InboxGatewayClien
         return unknownReceipt(input);
       }
     },
+    async resolveOperation(input) {
+      const raw = await transport.request('operations.status', {
+        operationId: input.operationId,
+      });
+      const resolution = validateInboxOperationResolution(
+        raw,
+        input.operationId,
+      );
+      if (!resolution) throw new Error('invalid_inbox_operation_status');
+      return resolution;
+    },
   };
 }
 
 export function inboxPartitionKey(source: GatewaySource, scenarioId: string): string {
   if (source.mode === 'demo') return `demo:${scenarioId}`;
-  const gateway = source.gateway?.id ?? 'unpaired';
-  const device = source.deviceId ?? 'unpaired';
-  return `real:${gateway}:${device}`;
+  const scope = operationRecoveryScopeFromGatewaySource(source);
+  if (scope) return `real:scope:${operationRecoveryScopeKey(scope)}`;
+  const epoch =
+    source.mode === 'real-ready'
+      ? source.connection.connectionEpoch
+      : source.reason;
+  return `ephemeral:${source.instanceMarker}:${epoch}`;
+}
+
+function validateInboxOperationResolution(
+  value: unknown,
+  expectedOperationId: string,
+): InboxOperationResolution | null {
+  if (
+    !isRecord(value) ||
+    value.operationId !== expectedOperationId ||
+    ![
+      'not_seen',
+      'in_progress',
+      'accepted',
+      'completed',
+      'rejected',
+      'outcome_unknown',
+      'expired',
+    ].includes(String(value.state))
+  ) {
+    return null;
+  }
+  const error =
+    value.error && isRecord(value.error) && typeof value.error.code === 'string'
+      ? value.error.code
+      : null;
+  return Object.freeze({
+    operationId: expectedOperationId,
+    state: value.state as InboxOperationResolution['state'],
+    errorCode:
+      error && /^[a-z0-9_-]{1,64}$/.test(error) ? error : null,
+  });
 }

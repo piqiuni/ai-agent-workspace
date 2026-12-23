@@ -1,0 +1,124 @@
+import { bytesToHex, ComposerSha256 } from '../composer/composerSha256';
+import type {
+  MobileModelPendingOperation,
+  MobileModelPendingPhase,
+} from '../models/types';
+import type {
+  OperationRecoveryJournal,
+  RecoveryJournalEntry,
+} from './operationJournal';
+
+const METHOD = 'models.chat.send';
+const PHASES: readonly MobileModelPendingPhase[] = [
+  'prompt',
+  'create_chat',
+  'send',
+];
+
+export interface ModelPendingRecoveryJournal {
+  loadPending(): Promise<MobileModelPendingOperation | null>;
+  begin(operation: MobileModelPendingOperation): Promise<void>;
+  update(operation: MobileModelPendingOperation): Promise<void>;
+  markOutcomeUnknown(operationId: string): Promise<void>;
+  settle(operationId: string): Promise<void>;
+}
+
+export function createModelPendingRecoveryJournal(
+  journal: OperationRecoveryJournal,
+  options: { readonly now?: () => number } = {},
+): ModelPendingRecoveryJournal {
+  const now = options.now ?? Date.now;
+  const entryFor = (
+    operation: MobileModelPendingOperation,
+    recordedAt: number,
+  ): Parameters<OperationRecoveryJournal['begin']>[0] => ({
+    domain: 'model',
+    operationId: operation.operationId,
+    method: METHOD,
+    targetId: null,
+    fingerprint: fingerprintFor(operation),
+    phase: operation.phase,
+    promptId: operation.promptId,
+    promptOperationIds: operation.promptChunks.map((chunk) => chunk.operationId),
+    createOperationId: operation.createOperationId,
+    chatId: operation.chatId,
+    attemptId: operation.attemptId,
+    recordedAt,
+  });
+  let recordedAt = now();
+
+  return {
+    async loadPending() {
+      const entries = await journal.load();
+      const pending = entries.filter((entry) => entry.domain === 'model');
+      if (pending.length > 1) {
+        throw new Error('recovery_journal_conflict');
+      }
+      const entry = pending[0];
+      if (!entry) return null;
+      recordedAt = entry.recordedAt;
+      return toPendingOperation(entry);
+    },
+    async begin(operation) {
+      const current = await journal.load();
+      if (current.some((entry) => entry.domain === 'model')) {
+        throw new Error('recovery_journal_conflict');
+      }
+      recordedAt = now();
+      await journal.begin(entryFor(operation, recordedAt));
+    },
+    async update(operation) {
+      await journal.update(entryFor(operation, recordedAt));
+    },
+    async markOutcomeUnknown(operationId) {
+      await journal.markOutcomeUnknown(operationId);
+    },
+    async settle(operationId) {
+      await journal.settle(operationId);
+    },
+  };
+}
+
+function toPendingOperation(
+  entry: RecoveryJournalEntry,
+): MobileModelPendingOperation {
+  const phase =
+    entry.phase && PHASES.includes(entry.phase as MobileModelPendingPhase)
+      ? (entry.phase as MobileModelPendingPhase)
+      : 'send';
+  return Object.freeze({
+    operationId: entry.operationId,
+    phase,
+    promptId: entry.promptId ?? '',
+    promptChunks: Object.freeze(
+      entry.promptOperationIds.map((operationId, index) =>
+        Object.freeze({
+          operationId,
+          index,
+          totalChunks: entry.promptOperationIds.length,
+          content: '',
+        }),
+      ),
+    ),
+    createOperationId: entry.createOperationId,
+    chatId: entry.chatId,
+    attemptId: entry.attemptId,
+  });
+}
+
+function fingerprintFor(operation: MobileModelPendingOperation): string {
+  const canonical = JSON.stringify([
+    METHOD,
+    operation.operationId,
+    operation.promptId,
+    operation.promptChunks.map((chunk) => [
+      chunk.operationId,
+      chunk.index,
+      chunk.totalChunks,
+    ]),
+    operation.createOperationId,
+  ]);
+  return bytesToHex(
+    new ComposerSha256().update(new TextEncoder().encode(canonical)).digest(),
+  );
+}

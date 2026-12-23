@@ -1,0 +1,130 @@
+# Mobile Recovery, Route Switch, and Unknown Writes
+
+This slice implements Issue #453 within the boundaries of ADR 0022, ADR 0038,
+and ADR 0039. It never queues or automatically replays a write that might have
+reached the Gateway.
+
+## 1. Server-derived scopes
+
+`src/features/recovery/scope.ts` derives every recovery scope from values
+already authenticated by the Gateway:
+
+- `OperationRecoveryScope`: `gatewayId`, `deviceId`, and opaque `userScope`.
+- `AssistantRecoveryScope`: the operation scope plus the negotiated
+  `capabilitySetDigest` grant scope.
+- `RouteRecoveryScope`: the assistant scope plus `routeKind` and
+  `connectionEpoch`.
+
+The UI never accepts a raw user ID, route identity, or grant from an
+unauthenticated caller. Connected route-scoped data is isolated by Gateway,
+device, user, grant/capability digest, route kind, and connection epoch.
+Offline/reconnecting states reuse only a retained trusted cache scope;
+revoked, auth-rejected, incompatible, and do-not-persist sources do not
+restore a persistent route cache. `clearsRecoveryCacheOnInvalidation()` makes
+revoked, auth-rejected, incompatible, switched, and replaced transitions clear
+the domain's in-memory cached view. Durable unknown-write guards remain intact
+so a later re-pair cannot forget a possibly dispatched write.
+
+## 2. Durable operation journal
+
+`src/features/recovery/operationJournal.ts` is a bounded, strict-JSON journal
+stored per operation scope in the platform secure key-value store. Records
+contain only stable metadata:
+
+- domain (`composer`, `inbox`, or `model`), operation ID, method, optional
+  opaque target/chat/attempt references, and a SHA-256 request fingerprint;
+- pending versus `outcome_unknown` state, never prompt text, model output,
+  response bodies, secrets, or absolute paths.
+
+`begin()` persists `pending` before dispatch. Loading a journal in a new
+controller or process promotes every pending record to `outcome_unknown`
+before returning it. `update()` cannot downgrade an unknown record, and
+`settle()` is the only removal path after an authoritative terminal receipt.
+Malformed JSON, unknown fields, duplicate IDs, cross-scope data, secret-like
+values, absolute paths, and capacity overflow fail closed.
+
+The Model controller uses `modelPendingJournal.ts` to journal the complete
+multi-stage intent (prompt operation IDs, chat creation, and paid send) before
+each phase. The rendered pending state carries no prompt content after a
+restart. `operations.status` is the only recovery query: accepted/completed
+results recover the authoritative attempt snapshot, rejected results settle
+the journal, and in-progress/not-seen/outcome-unknown/unavailable results keep
+the write locked for manual review. A second paid send is impossible while the
+journal is unresolved.
+
+Composer keeps its existing pending-before-dispatch journal and reconciles it
+against the same Gateway operation ledger. Inbox persists an outcome-unknown
+guard before submit and now reconciles that guard on reconnect with the
+read-only `operations.status` method. A guard confirmed by the ledger is
+removed only when the authoritative snapshot also proves the item is resolved
+or gone; an open item stays locked. A gateway conflict/rejection stays a
+known no-op and never dispatches a replacement automatically.
+
+## 3. Route switch and restart
+
+`GatewayRouteManager` continues to block automatic connect/fallback and default
+switching whenever a write is in flight or outcome-unknown. The explicit
+user-initiated recovery path is:
+
+```ts
+manager.restoreUnknownWrites(journalOperationIds);
+const result = await manager.switchTo(authorizedRouteKey, { recovery: true, strict: true });
+```
+
+The recovery switch performs a fresh authentication and route resync, never
+replays a write, and retains `write_outcome_unknown` as a read-only block:
+`beginWrite()` still fails, while read snapshots and `operations.status` work.
+`reconcileUnknown(operationId, 'applied' | 'not_applied')` clears the block
+only after authoritative evidence.
+
+On a direct ready-to-ready route switch, `useRealComposer` detects the new
+connection epoch and requests a fresh authoritative snapshot. Inbox keeps the
+recovery guard across route changes but clears its cached route view on the
+`replaced` invalidation and refreshes a snapshot. Direct Assistant reuses one
+controller only when gateway/device/user/grant scope is unchanged, and resumes
+with a fresh snapshot on a new route or app restart.
+
+Revoked, auth-rejected, and incompatible sources dispose or reset live domain
+controllers and clear displayed cached state. Durable operation journals are
+retained as safety fences; they are not read as fresh server data.
+
+## 4. Offline drafts and manual send
+
+Offline drafts remain encrypted-or-memory-only local data with no queued-write
+fields. Restart/resync keeps the draft text and snapshots read-only; a write is
+dispatched only when the user explicitly invokes Send after the real transport,
+capabilities, and authoritative snapshot are ready. Reconnect alone never
+sends a draft.
+
+## 5. Verification
+
+Focused mobile coverage:
+
+- `tests/recovery-scope-journal.test.ts`: server-derived scope isolation,
+  metadata-only journal, restart promotion to unknown, corruption/secret/capacity
+  failures, ledger status/timeout normalization.
+- `tests/recovery-model-restart.test.ts`: pending-before-dispatch journal,
+  lost-receipt restart, `operations.status` recovery, user/grant isolation,
+  no second paid dispatch.
+- `tests/recovery-inbox-route.test.ts`: user-scoped Inbox partition, route
+  replacement cache clearing, ledger reconciliation without dispatch,
+  conservative unknown locking.
+- `tests/recovery-route-switch.test.ts`: explicit recovery switch, blocked
+  automatic switch, read-only write fence, restart restore and negative
+  in-flight/invalid-ID cases.
+- `tests/recovery-offline-manual.test.ts`: persisted offline draft survives
+  restart and is sent only by explicit user intent.
+
+Focused isolated Gateway coverage:
+
+- `server/test/mobile-recovery-integration.test.ts`: production Composer
+  model/adapter + SQLite operation ledger + lost response + fresh connection
+  recovery without a second side effect.
+- `server/test/mobile-inbox-real-gateway.test.ts`: production Inbox authority
+  + SQLite operation ledger + lost receipt + fresh connection reconciliation
+  without a second dispatch.
+
+The substitutes are deterministic in-process Gateways and synthetic sessions,
+routes, and approvals. Physical device keystores, real SSH/Relay/Provider
+execution, installed builds, and production deployment remain outside this
+engineering slice.

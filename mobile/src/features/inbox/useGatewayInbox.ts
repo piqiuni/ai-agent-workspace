@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GatewaySource } from '../connect';
 import type { ScenarioId } from '../../domain/types';
+import { clearsRecoveryCacheOnInvalidation } from '../recovery';
 import { createFixtureInboxGateway } from './fixtureGateway';
 import { InboxController, MemoryInboxRecoveryStore } from './inboxController';
 import {
@@ -55,6 +56,16 @@ function createDynamicInboxClient(
   return {
     list: (input) => resolve().list(input),
     submit: (input) => resolve().submit(input),
+    resolveOperation: async (input) => {
+      const client = resolve();
+      return client.resolveOperation
+        ? client.resolveOperation(input)
+        : Object.freeze({
+            operationId: input.operationId,
+            state: 'unavailable' as const,
+            errorCode: 'operation_status_unavailable',
+          });
+    },
   };
 }
 
@@ -98,6 +109,8 @@ export function useGatewayInbox(
     };
     if (partition.startsWith('demo:')) {
       attach(demoRecoveryFor(partition));
+    } else if (partition.startsWith('ephemeral:')) {
+      attach(new MemoryInboxRecoveryStore());
     } else {
       controllerRef.current = null;
       setState((current) =>
@@ -130,7 +143,12 @@ export function useGatewayInbox(
     const controller = controllerRef.current;
     if (!controller) return undefined;
     if (connectSource.mode === 'real-not-ready') {
-      controller.markOffline();
+      controller.markOffline({
+        clearCache:
+          connectSource.reason === 'revoked' ||
+          connectSource.reason === 'auth-rejected' ||
+          connectSource.reason === 'incompatible',
+      });
       return undefined;
     }
     void controller.refresh();
@@ -139,8 +157,10 @@ export function useGatewayInbox(
 
   useEffect(() => {
     if (connectSource.mode !== 'real-ready') return undefined;
-    return connectSource.subscribeInvalidation(() => {
-      controllerRef.current?.markOffline();
+    return connectSource.subscribeInvalidation((event) => {
+      controllerRef.current?.markOffline({
+        clearCache: clearsRecoveryCacheOnInvalidation(event.reason),
+      });
     });
   }, [connectSource]);
 

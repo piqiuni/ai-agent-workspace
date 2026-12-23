@@ -19,6 +19,7 @@ import {
   type MobileInboxItem,
 } from './types';
 import { createMobileOperationUuid } from '../../shared/mobileOperationIds';
+import { reconcileInboxRecoveryGuards } from '../recovery/inboxRecovery';
 
 interface OperationRecord {
   readonly fingerprint: string;
@@ -154,6 +155,7 @@ export class InboxController {
   private readonly now: () => number;
   private readonly listeners = new Set<(state: InboxState) => void>();
   private readonly operations = new Map<string, OperationRecord>();
+  private confirmedByLedger = new Set<string>();
   private guards = new Map<string, InboxItemGuard>();
   private inFlight: InFlightIntent | null = null;
   private state: InboxState = EMPTY_INBOX_STATE;
@@ -201,6 +203,7 @@ export class InboxController {
 
   async load(): Promise<void> {
     if (this.isDisposed() || this.inFlight) return;
+    await this.reconcileGuards();
     await this.fetchSnapshot();
   }
 
@@ -208,11 +211,12 @@ export class InboxController {
     await this.load();
   }
 
-  markOffline(): void {
+  markOffline(options: { readonly clearCache?: boolean } = {}): void {
     if (this.isDisposed()) return;
     this.setState({
       ...this.state,
       phase: 'offline',
+      ...(options.clearCache ? { items: Object.freeze([]), actingItemId: null } : {}),
       errorCode: this.recoveryFailed ? 'inbox_recovery_unavailable' : 'inbox_offline',
     });
   }
@@ -558,6 +562,7 @@ export class InboxController {
         item.revision >= guard.revision;
       if (snapshotTerminal) {
         nextGuards.delete(item.id);
+        this.confirmedByLedger.delete(item.id);
         return expired;
       }
       return Object.freeze({
@@ -570,6 +575,8 @@ export class InboxController {
       const liveIds = new Set(items.map((item) => item.id));
       for (const [itemId, guard] of nextGuards) {
         if (!liveIds.has(itemId) && guard.status !== 'outcome_unknown') {
+          nextGuards.delete(itemId);
+        } else if (!liveIds.has(itemId) && this.confirmedByLedger.has(itemId)) {
           nextGuards.delete(itemId);
         }
       }
@@ -630,6 +637,24 @@ export class InboxController {
     const bounded = boundGuardMap(next);
     await this.recovery.write([...bounded.values()]);
     this.guards = bounded;
+    for (const id of [...this.confirmedByLedger]) {
+      if (!bounded.has(id)) this.confirmedByLedger.delete(id);
+    }
+  }
+
+  private async reconcileGuards(): Promise<void> {
+    if (!this.client.resolveOperation) return;
+    try {
+      const reconciled = await reconcileInboxRecoveryGuards(this.client, this.guards);
+      this.confirmedByLedger = new Set(reconciled.confirmedSuccessItemIds);
+      if (reconciled.changed) {
+        await this.commitGuards(
+          new Map(reconciled.guards.map((guard) => [guard.itemId, guard])),
+        );
+      }
+    } catch {
+      // A read-only status check failure leaves the conservative guard in place.
+    }
   }
 
   private previousResult(

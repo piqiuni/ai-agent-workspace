@@ -463,3 +463,77 @@ test("mobile Inbox unknown result survives reconnect without a duplicate Gateway
     harness.close();
   }
 });
+
+test("mobile Inbox lost receipt reconciles from the durable Gateway ledger on a fresh connection without replay", async () => {
+  const harness = createHarness([approvalRequest()]);
+  const firstBridge = new GatewayBridge(harness);
+  const recovery = new MemoryInboxRecoveryStore();
+  const losingRequest = async (
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+    options?: { readonly operationId?: string },
+  ): Promise<unknown> => {
+    const result = await firstBridge.request(method, params, options);
+    if (method === "inbox.decide") throw new Error("lost response after dispatch");
+    return result;
+  };
+  const controller = new InboxController({
+    client: createRealInboxGatewayClient({
+      mode: "real-ready",
+      request: losingRequest,
+    } as never),
+    confirmation,
+    recovery,
+    now: () => NOW,
+  });
+  let unknownItem: MobileInboxItem | null = null;
+  try {
+    await firstBridge.hello();
+    await controller.load();
+    unknownItem = controller.getState().items[0]!;
+    const result = await controller.submit({
+      operationId: OP_UNKNOWN,
+      itemId: unknownItem.id,
+      expectedRevision: unknownItem.revision,
+      action: "approve",
+      values: {},
+    });
+    assert.equal(result.reason, "outcome_unknown");
+    assert.equal(harness.dispatches.length, 1);
+    assert.equal(recovery.read()[0]?.status, "outcome_unknown");
+  } finally {
+    await controller.dispose();
+    await firstBridge.close();
+  }
+
+  const secondBridge = new GatewayBridge(harness);
+  const restored = new InboxController({
+    client: createRealInboxGatewayClient({
+      mode: "real-ready",
+      request: secondBridge.request,
+    } as never),
+    confirmation,
+    recovery,
+    now: () => NOW,
+  });
+  try {
+    await secondBridge.hello();
+    await restored.load();
+    assert.equal(harness.dispatches.length, 1);
+    assert.deepEqual(recovery.read(), []);
+    assert.equal(restored.getState().items.length, 0);
+    const blocked = await restored.submit({
+      operationId: "66666666-6666-4666-8666-666666666666",
+      itemId: unknownItem!.id,
+      expectedRevision: unknownItem!.revision,
+      action: "approve",
+      values: {},
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(harness.dispatches.length, 1);
+  } finally {
+    await restored.dispose();
+    await secondBridge.close();
+    harness.close();
+  }
+});

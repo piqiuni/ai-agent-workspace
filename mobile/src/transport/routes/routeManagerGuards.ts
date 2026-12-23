@@ -1,8 +1,37 @@
 import type {
+  RouteHealth,
   RouteResyncSnapshot,
   RouteSession,
   RouteWriteState,
 } from './types';
+
+export function healthyRouteHealth(current: RouteHealth, now: number): RouteHealth {
+  return Object.freeze({
+    ...current,
+    status: 'healthy',
+    consecutiveFailures: 0,
+    lastFailureCode: null,
+    lastCheckedAt: now,
+    retryAt: null,
+  });
+}
+
+export function failedRouteHealth(
+  current: RouteHealth,
+  code: string,
+  retryable: boolean,
+  now: number,
+  cooldownMs: number,
+): RouteHealth {
+  return Object.freeze({
+    ...current,
+    status: 'unhealthy',
+    consecutiveFailures: current.consecutiveFailures + 1,
+    lastFailureCode: code,
+    lastCheckedAt: now,
+    retryAt: retryable ? now + cooldownMs : null,
+  });
+}
 
 export interface RouteTransitionLock {
   readonly id: number;
@@ -36,6 +65,16 @@ export function isOperationId(value: unknown): value is string {
     value.length <= 160 &&
     !/[\u0000-\u001f\u007f]/.test(value)
   );
+}
+
+export function validatedOperationIds(values: readonly string[]): readonly string[] {
+  if (!Array.isArray(values) || values.length > 1_000) {
+    throw new TypeError('invalid_operation_ids');
+  }
+  for (const value of values) {
+    if (!isOperationId(value)) throw new TypeError('invalid_operation_id');
+  }
+  return Object.freeze([...values]);
 }
 
 export function validateSession(session: RouteSession): void {
