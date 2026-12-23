@@ -19,6 +19,7 @@
     "check:p2p-native": "node scripts/check-p2p-native-module.mjs",
     "check:lines": "node ../scripts/check-source-lines.mjs --roots=mobile/src,mobile/app",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "check:production-bundle": "node scripts/check-production-bundle.mjs",
     "test:release": "node --test scripts/*.test.mjs",
     "release:metadata": "node scripts/release-metadata.mjs",
     "release:manifest": "node scripts/generate-mobile-manifest.mjs"

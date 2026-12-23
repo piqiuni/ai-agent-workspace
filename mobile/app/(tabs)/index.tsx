@@ -13,6 +13,7 @@ import { buildWorkScreenModel } from '../../src/features/work/workScreenModel';
 import { filterHostGroups, sortedAttention } from '../../src/domain/viewModels';
 import { sessionRoute } from '../../src/domain/navigation';
 import { useAppShell } from '../../src/state/AppShellContext';
+import { blockingWorkErrorCode } from '../../src/shared/sourceTerminal';
 import { layout, radius, spacing, typeScale } from '../../src/theme/tokens';
 
 export default function WorkScreen() {
@@ -21,7 +22,10 @@ export default function WorkScreen() {
   const [query, setQuery] = useState('');
   const connectSource = useGatewaySource();
   const source = useMemo(
-    () => createMobileGatewaySource(connectSource, scenarioId),
+    () =>
+      createMobileGatewaySource(connectSource, scenarioId, {
+        requirement: 'work',
+      }),
     [connectSource, scenarioId],
   );
   const ready = source.state === 'ready' ? source : null;
@@ -36,6 +40,7 @@ export default function WorkScreen() {
   useEffect(() => {
     if (source.state === 'not-ready') {
       if (source.reason === 'revoked' || source.reason === 'auth-rejected') work.revoke();
+      else if (blockingWorkErrorCode(source.reason)) work.block(source.reason);
       else work.disconnect();
       return undefined;
     }
@@ -44,7 +49,7 @@ export default function WorkScreen() {
       if (event.reason === 'revoked' || event.reason === 'auth-rejected') work.revoke();
       else work.disconnect();
     });
-  }, [ready, source, work.disconnect, work.revoke]);
+  }, [ready, source, work.block, work.disconnect, work.revoke]);
 
   const hosts = useMemo(
     () => filterHostGroups(workState.hosts, query),
@@ -106,6 +111,12 @@ export default function WorkScreen() {
                       title: copy.work.incompatibleTitle,
                       body: copy.work.incompatibleBody,
                     }
+                  : model.phase === 'unknown'
+                    ? {
+                        kind: 'error' as const,
+                        title: copy.common.sourceUnknownTitle,
+                        body: copy.common.sourceUnknownBody,
+                      }
                   : model.phase === 'no-gateway'
                     ? {
                         kind: 'empty' as const,

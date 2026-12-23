@@ -13,13 +13,6 @@ export interface GatewayIdentity {
 
 export type WorkCursor = StreamCursor;
 
-export const FIXTURE_GATEWAY_IDENTITY: GatewayIdentity = Object.freeze({
-  mode: 'fixture',
-  gatewayId: 'gw:v1:preview',
-  connectionEpoch: 'fixture-connection-v1',
-  capabilityDigest: 'fixture-capabilities-v1',
-});
-
 function hasLoneSurrogate(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);

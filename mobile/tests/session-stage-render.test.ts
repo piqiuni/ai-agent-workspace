@@ -16,7 +16,7 @@ import {
 } from '../src/features/session/sessionState';
 import { parseSessionSnapshot } from '../src/features/session/validation';
 import { createFixtureWorkGateway } from '../src/features/work/fixtureGateway';
-import { FIXTURE_GATEWAY_IDENTITY } from '../src/features/work/gatewayIdentity';
+import { FIXTURE_GATEWAY_IDENTITY } from '../src/demo/fixtureIdentity';
 import { WorkController } from '../src/features/work/workController';
 import { detectLocale } from '../src/i18n/copy';
 
@@ -517,7 +517,7 @@ test('session stage route consumes the #447 GatewaySource and Work/Session contr
     'utf8',
   );
   assert.match(route, /useGatewaySource\(\)/);
-  assert.match(route, /createMobileGatewaySource\(connectSource, scenarioId\)/);
+  assert.match(route, /createMobileGatewaySource\(\s*connectSource,\s*scenarioId,/);
   assert.match(route, /useSessionStageSource\(source, sessionId\)/);
   assert.match(route, /<SessionStageView/);
   assert.match(route, /<SessionTranscriptView/);
@@ -562,7 +562,7 @@ test('work route consumes the #447 GatewaySource without fixture fallback or dem
     'utf8',
   );
   assert.match(route, /useGatewaySource\(\)/);
-  assert.match(route, /createMobileGatewaySource\(connectSource, scenarioId\)/);
+  assert.match(route, /createMobileGatewaySource\(\s*connectSource,\s*scenarioId,/);
   assert.match(route, /useWorkController\(ready\?\.work \?\? null, identity\)/);
   assert.match(route, /buildWorkScreenModel\(source, workState\)/);
   assert.doesNotMatch(route, /useFixtureWork|demoData|demoTranscripts/);

@@ -20,6 +20,7 @@ function connectionForScenario(scenarioId: ScenarioId): ComposerConnectionState 
 export function useFixtureComposer(
   session: SessionSummary | null,
   scenarioId: ScenarioId,
+  enabled = true,
 ): {
   readonly state: ComposerState;
   readonly controller: ComposerController | null;
@@ -37,7 +38,7 @@ export function useFixtureComposer(
   const modelLabel = session?.modelLabel ?? null;
 
   useEffect(() => {
-    if (!session) {
+    if (!enabled || !session) {
       controllerRef.current = null;
       setState(INITIAL_COMPOSER_STATE);
       return undefined;
@@ -62,11 +63,13 @@ export function useFixtureComposer(
       controllerRef.current = null;
       void controller.dispose();
     };
-  }, [sessionId, sessionStatus, sessionProvider, providerLabel, modelLabel]);
+  }, [enabled, sessionId, sessionStatus, sessionProvider, providerLabel, modelLabel]);
 
   useEffect(() => {
-    controllerRef.current?.setConnectionState(connectionForScenario(scenarioId));
-  }, [scenarioId]);
+    if (enabled) {
+      controllerRef.current?.setConnectionState(connectionForScenario(scenarioId));
+    }
+  }, [enabled, scenarioId]);
 
   return {
     state,

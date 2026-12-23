@@ -255,7 +255,7 @@ test('real model catalog requires models.read and disables models without models
   });
   await assert.rejects(
     createGatewayModelClient(noCatalog).getCatalog(),
-    /model_catalog_unavailable/,
+    /model_catalog_unsupported/,
   );
   assert.equal(requests, 0);
 });
@@ -298,7 +298,7 @@ test('real model client requires the negotiated method revisions', async () => {
         },
       }),
     ).getCatalog(),
-    /model_catalog_unavailable/,
+    /model_catalog_incompatible/,
   );
   assert.equal(requests, 0);
 });

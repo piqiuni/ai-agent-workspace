@@ -13,9 +13,9 @@ import {
   type OperationRecoveryScope,
 } from '../recovery';
 import { GatewayModelClientBinding } from './gatewayModelClient';
-import { createFixtureModelGateway } from './fixtureGateway';
 import { MobileModelController } from './modelController';
 import type { MobileModelGatewayClient } from './types';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 export interface DirectAssistantClientHandle extends MobileModelGatewayClient {
   readonly connected: boolean;
@@ -25,7 +25,7 @@ export interface DirectAssistantClientHandle extends MobileModelGatewayClient {
 
 export interface DirectAssistantSessionFactories {
   readonly createReal?: (source: GatewaySourceRealReady) => DirectAssistantClientHandle;
-  readonly createDemo?: () => MobileModelGatewayClient;
+  readonly createDemo?: () => MobileModelGatewayClient | null;
   readonly createJournal?: (
     scope: OperationRecoveryScope,
   ) => OperationRecoveryJournal | null;
@@ -33,11 +33,23 @@ export interface DirectAssistantSessionFactories {
 }
 
 function isTerminalSource(source: GatewaySource): boolean {
+  if (source.mode !== 'real-not-ready') return false;
+  const reason = String(source.reason);
+  const errorCode = source.error?.code ?? '';
   return (
-    source.mode === 'real-not-ready' &&
-    (source.reason === 'revoked' ||
-      source.reason === 'auth-rejected' ||
-      source.reason === 'incompatible')
+    reason === 'revoked' ||
+    reason === 'auth-rejected' ||
+    reason === 'incompatible' ||
+    reason === 'permission-denied' ||
+    reason === 'unsupported' ||
+    reason === 'unknown' ||
+    errorCode === 'revoked' ||
+    errorCode === 'auth-rejected' ||
+    errorCode === 'incompatible' ||
+    errorCode === 'permission-denied' ||
+    errorCode === 'unsupported-capability' ||
+    errorCode === 'unsupported-method' ||
+    errorCode === 'unknown'
   );
 }
 
@@ -59,7 +71,9 @@ export class DirectAssistantSession {
     if (source.mode === 'demo') {
       if (this.#kind !== 'demo' || !this.#controller) {
         this.#disposeCurrent();
-        const client = (this.#factories.createDemo ?? createFixtureModelGateway)();
+        const client =
+          (this.#factories.createDemo ?? (() => demoRuntime.createDirectAssistantClient()))();
+        if (!client) return null;
         this.#install(client, 'demo', 'demo', null);
       }
       return this.#controller;

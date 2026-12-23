@@ -19,6 +19,7 @@ import { useAppShell } from '../../state/AppShellContext';
 import { layout, radius, spacing, typeScale } from '../../theme/tokens';
 import { sessionStageCopyFor } from './sessionCopy';
 import { SessionTranscriptItemView } from './SessionTranscriptItemView';
+import { sessionTranscriptErrorCopy } from './sessionMessages';
 import {
   MAX_SESSION_ITEMS,
   type SessionStageState,
@@ -75,19 +76,26 @@ export function SessionTranscriptView({
     );
   }
   if (state.phase === 'error' || state.phase === 'disposed') {
+    const errorCopy = sessionTranscriptErrorCopy(copy, state.errorCode);
+    const retryable =
+      state.errorCode !== 'permission_denied' &&
+      state.errorCode !== 'unsupported' &&
+      state.errorCode !== 'incompatible';
     return (
       <StateView
         kind="error"
-        title={copy.errorTitle}
-        body={copy.errorBody}
+        title={errorCopy.title}
+        body={errorCopy.body}
         action={
-          <ActionButton
-            label={copy.retry}
-            compact
-            variant="secondary"
-            onPress={() => void onRetry()}
-            testID="retry-session-snapshot"
-          />
+          retryable ? (
+            <ActionButton
+              label={copy.retry}
+              compact
+              variant="secondary"
+              onPress={() => void onRetry()}
+              testID="retry-session-snapshot"
+            />
+          ) : undefined
         }
       />
     );

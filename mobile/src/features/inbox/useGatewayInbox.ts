@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { GatewaySource } from '../connect';
 import type { ScenarioId } from '../../domain/types';
 import { clearsRecoveryCacheOnInvalidation } from '../recovery';
-import { createFixtureInboxGateway } from './fixtureGateway';
 import { InboxController, MemoryInboxRecoveryStore } from './inboxController';
 import {
   createRealInboxGatewayClient,
@@ -22,6 +21,7 @@ import {
   type InboxRecoveryStore,
   type InboxState,
 } from './types';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 const demoRecoveryByPartition = new Map<string, MemoryInboxRecoveryStore>();
 
@@ -33,16 +33,40 @@ function demoRecoveryFor(partition: string): MemoryInboxRecoveryStore {
   return created;
 }
 
+export function resolveInboxGatewayClient(
+  source: GatewaySource,
+  scenarioId: ScenarioId,
+  createDemoGateway: (scenario: ScenarioId) => InboxGatewayClient | null =
+    demoRuntime.createInboxGateway,
+): InboxGatewayClient {
+  if (source.mode === 'demo') {
+    return (
+      createDemoGateway(scenarioId) ??
+      createUnavailableInboxGatewayClient('unsupported-capability')
+    );
+  }
+  if (source.mode === 'real-ready') return createRealInboxGatewayClient(source);
+  return createUnavailableInboxGatewayClient(inboxNotReadyErrorCode(source));
+}
+
 function createDynamicInboxClient(
   readSource: () => GatewaySource,
   scenarioId: ScenarioId,
+  createDemoGateway: (scenario: ScenarioId) => InboxGatewayClient | null,
 ): InboxGatewayClient {
-  const demo = createFixtureInboxGateway(scenarioId);
+  let demo: InboxGatewayClient | undefined;
   const realClients = new WeakMap<object, InboxGatewayClient>();
   const unavailableClients = new Map<string, InboxGatewayClient>();
   const resolve = (): InboxGatewayClient => {
     const source = readSource();
-    if (source.mode === 'demo') return demo;
+    if (source.mode === 'demo') {
+      if (!demo) {
+        demo =
+          createDemoGateway(scenarioId) ??
+          createUnavailableInboxGatewayClient('unsupported-capability');
+      }
+      return demo;
+    }
     if (source.mode === 'real-ready') {
       const cached = realClients.get(source);
       if (cached) return cached;
@@ -77,6 +101,8 @@ export function useGatewayInbox(
   connectSource: GatewaySource,
   scenarioId: ScenarioId,
   confirmation: InboxConfirmationProvider,
+  createDemoGateway: (scenario: ScenarioId) => InboxGatewayClient | null =
+    demoRuntime.createInboxGateway,
 ): {
   readonly state: InboxState;
   readonly controller: InboxController | null;
@@ -97,7 +123,11 @@ export function useGatewayInbox(
     const attach = (recovery: InboxRecoveryStore): void => {
       if (cancelled) return;
       const next = new InboxController({
-        client: createDynamicInboxClient(() => sourceRef.current, scenarioId),
+        client: createDynamicInboxClient(
+          () => sourceRef.current,
+          scenarioId,
+          createDemoGateway,
+        ),
         confirmation,
         recovery,
       });
@@ -134,7 +164,7 @@ export function useGatewayInbox(
       if (controller && controllerRef.current === controller) controllerRef.current = null;
       if (controller) void controller.dispose();
     };
-  }, [confirmation, partition, scenarioId]);
+  }, [confirmation, createDemoGateway, partition, scenarioId]);
 
   useEffect(() => {
     const previousSource = previousSourceRef.current;

@@ -1,5 +1,7 @@
 import {
+  useCallback,
   createContext,
+  useEffect,
   useContext,
   useMemo,
   useState,
@@ -9,9 +11,16 @@ import { useColorScheme } from 'react-native';
 import type { AppearanceMode } from '../theme/tokens';
 import { palettes, type SovrelPalette } from '../theme/tokens';
 import type { ScenarioId, ThemePreference } from '../domain/types';
-import type { MobileLanguagePreference } from '../features/settings/types';
+import type {
+  MobileLanguagePreference,
+  MobilePreferencePatch,
+  MobileSettingsState,
+  MobileSettingsUpdateResult,
+} from '../features/settings/types';
 import { resolveMobileLocale } from '../features/settings/settingsPolicy';
+import { useDeviceSettings } from '../features/settings/useDeviceSettings';
 import { copyFor, type AppCopy, type AppLocale } from '../i18n/copy';
+import { appShellPreferencesFromSettingsState } from './appShellPreferences';
 
 interface AppShellContextValue {
   palette: SovrelPalette;
@@ -22,21 +31,57 @@ interface AppShellContextValue {
   setLanguagePreference: (mode: MobileLanguagePreference) => void;
   scenarioId: ScenarioId;
   setScenarioId: (scenario: ScenarioId) => void;
+  demoPreviewAvailable: boolean;
   demoPreviewEnabled: boolean;
   setDemoPreviewEnabled: (enabled: boolean) => void;
+  settingsState: MobileSettingsState;
+  updateSettings: (patch: MobilePreferencePatch) => Promise<MobileSettingsUpdateResult>;
+  resetSettings: () => Promise<MobileSettingsUpdateResult>;
+  reloadSettings: () => Promise<void>;
   locale: AppLocale;
   copy: AppCopy;
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
 
-export function AppShellProvider({ children }: PropsWithChildren) {
+export function AppShellProvider({
+  children,
+  demoPreviewAvailable = false,
+}: PropsWithChildren<{ readonly demoPreviewAvailable?: boolean }>) {
   const systemScheme = useColorScheme();
-  const [themePreference, setThemePreference] = useState<ThemePreference>('system');
-  const [languagePreference, setLanguagePreference] =
-    useState<MobileLanguagePreference>('system');
+  const {
+    state: settingsState,
+    update: updateSettings,
+    reset: resetSettings,
+    reload: reloadSettings,
+  } = useDeviceSettings(true);
+  const { themePreference, languagePreference } =
+    appShellPreferencesFromSettingsState(settingsState);
+  const setThemePreference = useCallback(
+    (mode: ThemePreference) => {
+      void updateSettings({ theme: mode });
+    },
+    [updateSettings],
+  );
+  const setLanguagePreference = useCallback(
+    (mode: MobileLanguagePreference) => {
+      void updateSettings({ language: mode });
+    },
+    [updateSettings],
+  );
   const [scenarioId, setScenarioId] = useState<ScenarioId>('loading');
-  const [demoPreviewEnabled, setDemoPreviewEnabled] = useState(false);
+  const [demoPreviewEnabled, setDemoPreviewEnabledState] = useState(false);
+  const setDemoPreviewEnabled = useCallback(
+    (enabled: boolean) => {
+      setDemoPreviewEnabledState(enabled && demoPreviewAvailable);
+    },
+    [demoPreviewAvailable],
+  );
+  useEffect(() => {
+    if (!demoPreviewAvailable && demoPreviewEnabled) {
+      setDemoPreviewEnabledState(false);
+    }
+  }, [demoPreviewAvailable, demoPreviewEnabled]);
   const appearance: AppearanceMode =
     themePreference === 'system'
       ? systemScheme === 'light'
@@ -55,18 +100,28 @@ export function AppShellProvider({ children }: PropsWithChildren) {
       setLanguagePreference,
       scenarioId,
       setScenarioId,
+      demoPreviewAvailable,
       demoPreviewEnabled,
       setDemoPreviewEnabled,
+      settingsState,
+      updateSettings,
+      resetSettings,
+      reloadSettings,
       locale,
       copy: copyFor(locale),
     }),
     [
       appearance,
+      demoPreviewAvailable,
       demoPreviewEnabled,
       languagePreference,
       locale,
+      reloadSettings,
+      resetSettings,
       scenarioId,
+      settingsState,
       themePreference,
+      updateSettings,
     ],
   );
 

@@ -76,6 +76,7 @@ function readErrorCode(error: unknown): string {
   if (code === 'unsupported-capability' || code === 'unsupported-method') return 'unsupported';
   if (code === 'incompatible') return 'incompatible';
   if (code === 'not-ready' || code === 'no-gateway') return 'no_gateway';
+  if (code === 'unknown' || code === 'operation-outcome-unknown') return 'inbox_unknown';
   return 'inbox_unavailable';
 }
 

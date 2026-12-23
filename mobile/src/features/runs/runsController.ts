@@ -50,6 +50,11 @@ function isUnsupportedFailure(cause: unknown): boolean {
   return code === 'unsupported-capability' || code === 'unsupported-method';
 }
 
+function isUnknownFailure(cause: unknown): boolean {
+  const code = causeCode(cause);
+  return code === 'unknown' || code === 'operation-outcome-unknown';
+}
+
 function contentPhase(projection: RunsProjection): 'ready' | 'empty' {
   if (projectHasContent(projection)) return 'ready';
   return areAllCapabilitiesSupported(projection.capabilities) ? 'empty' : 'ready';
@@ -222,6 +227,10 @@ export class RunsController {
         this.clearForUnsupportedFailure();
         return;
       }
+      if (isUnknownFailure(cause)) {
+        this.clearForUnknownFailure();
+        return;
+      }
       this.setFailure('snapshot_failed');
       return;
     }
@@ -302,6 +311,10 @@ export class RunsController {
         this.clearForUnsupportedFailure();
         return;
       }
+      if (isUnknownFailure(cause)) {
+        this.clearForUnknownFailure();
+        return;
+      }
       persistSnapshot();
       this.setState({
         ...this.state,
@@ -380,6 +393,10 @@ export class RunsController {
     }
     if (isUnsupportedFailure(cause)) {
       this.clearForUnsupportedFailure();
+      return;
+    }
+    if (isUnknownFailure(cause)) {
+      this.clearForUnknownFailure();
       return;
     }
     if (this.state.phase === 'offline') return;
@@ -515,6 +532,29 @@ export class RunsController {
       revision: this.state.revision + 1,
     });
     this.clearDerivedCache();
+  }
+
+  private clearForUnknownFailure(): void {
+    this.generation += 1;
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // The unknown source result already fences this controller.
+      }
+    }
+    this.setState({
+      ...this.state,
+      phase: 'unknown',
+      projection: null,
+      cursor: null,
+      cached: false,
+      cachedAt: null,
+      errorCode: 'source_unknown',
+      revision: this.state.revision + 1,
+    });
   }
 
   private clearDerivedCache(): void {

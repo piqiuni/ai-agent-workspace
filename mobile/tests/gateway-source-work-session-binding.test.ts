@@ -9,7 +9,7 @@ import { WorkController } from '../src/features/work/workController';
 import { buildWorkScreenModel } from '../src/features/work/workScreenModel';
 import { SessionController } from '../src/features/session/sessionController';
 import { createMobileGatewaySource } from '../src/features/session/connectGatewaySource';
-import { FIXTURE_GATEWAY_IDENTITY } from '../src/features/work/gatewayIdentity';
+import { FIXTURE_GATEWAY_IDENTITY } from '../src/demo/fixtureIdentity';
 import { createFixtureSessionGateway } from '../src/features/session/fixtureGateway';
 import { createFixtureWorkGateway } from '../src/features/work/fixtureGateway';
 import type { GatewaySource } from '../src/features/session/gatewaySource';
@@ -25,6 +25,21 @@ const IDENTITY: GatewayIdentity = Object.freeze({
   connectionEpoch: 'epoch-1',
   capabilityDigest: 'digest-1',
 });
+
+const REAL_CAPABILITIES = [
+  {
+    id: 'core.sessions',
+    revision: 1,
+    support: 'supported',
+    methods: [
+      { name: 'sessions.work.snapshot', revision: 1, safety: 'read' },
+      { name: 'sessions.work.follow', revision: 1, safety: 'stream' },
+      { name: 'sessions.snapshot', revision: 1, safety: 'read' },
+      { name: 'sessions.history', revision: 1, safety: 'read' },
+      { name: 'sessions.follow', revision: 1, safety: 'stream' },
+    ],
+  },
+] as const;
 
 const SESSION_ID = 'sess:v1:0123456789abcdef0123456789abcdef';
 const SUBSCRIPTION_ID = '11111111-1111-4111-8111-111111111111';
@@ -121,6 +136,7 @@ test('real-ready binding routes Work and Session clients through negotiated prot
   const connectSource = {
     mode: 'real-ready',
     connection: connection(),
+    capabilities: REAL_CAPABILITIES,
     request: async (method: string, params: Record<string, unknown>) => {
       requests.push({ method, params });
       if (method === 'sessions.work.snapshot') return workSnapshot(1);
@@ -307,6 +323,7 @@ test('WorkController consumes real binding deltas and performs controlled resync
   const connectSource = {
     mode: 'real-ready',
     connection: connection(),
+    capabilities: REAL_CAPABILITIES,
     request: async () => {
       const snapshot = snapshots.shift();
       if (!snapshot) throw new Error('missing snapshot');
@@ -380,6 +397,7 @@ test('SessionController consumes real binding transcript deltas and epoch resync
   const connectSource = {
     mode: 'real-ready',
     connection: connection(),
+    capabilities: REAL_CAPABILITIES,
     request: async () => snapshots.shift(),
     openStream: async (input: { onEvent: (event: unknown) => void }) => {
       streams.push({ emit: input.onEvent });

@@ -111,6 +111,12 @@ export default function InboxScreen() {
                   title: copy.work.noGatewayTitle,
                   body: copy.work.noGatewayBody,
                 }
+              : state.errorCode === 'inbox_unknown'
+                ? {
+                    kind: 'error' as const,
+                    title: copy.common.sourceUnknownTitle,
+                    body: copy.common.sourceUnknownBody,
+                  }
               : {
                   kind: 'error' as const,
                   title: copy.inbox.errorTitle,

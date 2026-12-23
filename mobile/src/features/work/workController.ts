@@ -1,6 +1,8 @@
 import { applyWorkEvent, isWorkCursor, snapshotToState } from './workState';
 import { parseWorkEventEnvelope, parseWorkGatewayEvent } from './validation';
 import { gatewayIdentityKey, type GatewayIdentity } from './gatewayIdentity';
+import { classifyGatewayFailure } from '../../shared/gatewayFailure';
+import { blockingWorkErrorCode } from '../../shared/sourceTerminal';
 import {
   INITIAL_WORK_STATE,
   type WorkCursor,
@@ -13,6 +15,18 @@ import {
 
 function nextCursor(event: { readonly streamId: string; readonly epoch: string; readonly seq: number }): WorkCursor {
   return Object.freeze({ streamId: event.streamId, epoch: event.epoch, seq: event.seq });
+}
+
+function errorCodeForFailure(
+  kind: Exclude<
+    NonNullable<ReturnType<typeof classifyGatewayFailure>>,
+    'offline' | 'revoked' | 'auth-rejected'
+  >,
+): WorkErrorCode {
+  if (kind === 'permission-denied') return 'permission_denied';
+  if (kind === 'unsupported') return 'unsupported';
+  if (kind === 'incompatible') return 'incompatible';
+  return 'unknown_result';
 }
 
 export class WorkController {
@@ -104,6 +118,33 @@ export class WorkController {
     });
   }
 
+  block(reason: string): void {
+    if (this.state.phase === 'disposed') return;
+    const errorCode = blockingWorkErrorCode(reason);
+    if (!errorCode) return;
+    this.generation += 1;
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // The terminal source state already fences the old subscription.
+      }
+    }
+    this.resyncPromise = null;
+    this.setState({
+      ...this.state,
+      phase: 'error',
+      hosts: Object.freeze([]),
+      attention: Object.freeze([]),
+      cursor: null,
+      errorCode,
+      cached: false,
+      revision: this.state.revision + 1,
+    });
+  }
+
   async dispose(): Promise<void> {
     if (this.state.phase === 'disposed') return;
     this.generation += 1;
@@ -129,9 +170,9 @@ export class WorkController {
     let snapshot;
     try {
       snapshot = await this.client.fetchSnapshot({ cursor: this.state.cursor });
-    } catch {
+    } catch (error) {
       if (generation !== this.generation || this.isDisposed()) return;
-      this.setFailure('snapshot_failed', this.state.revision > 0);
+      this.setGatewayFailure(error);
       return;
     }
     if (generation !== this.generation || this.isDisposed()) return;
@@ -157,14 +198,26 @@ export class WorkController {
         return;
       }
       this.subscription = subscription;
-    } catch {
+    } catch (error) {
       if (generation !== this.generation || this.isDisposed()) return;
-      this.setState({
-        ...this.state,
-        phase: 'offline',
-        cached: true,
-        errorCode: 'subscription_failed',
-      });
+      const kind = classifyGatewayFailure(error);
+      if (
+        kind === 'permission-denied' ||
+        kind === 'unsupported' ||
+        kind === 'incompatible' ||
+        kind === 'unknown-result'
+      ) {
+        this.setFailure(errorCodeForFailure(kind), false);
+      } else if (kind === 'revoked' || kind === 'auth-rejected') {
+        this.revoke();
+      } else {
+        this.setState({
+          ...this.state,
+          phase: 'offline',
+          cached: this.state.revision > 0,
+          errorCode: kind === 'offline' ? null : 'subscription_failed',
+        });
+      }
     }
   }
 
@@ -261,12 +314,45 @@ export class WorkController {
   }
 
   private setFailure(code: WorkErrorCode, cached: boolean): void {
+    const terminal =
+      code === 'permission_denied' ||
+      code === 'unsupported' ||
+      code === 'incompatible' ||
+      code === 'unknown_result';
     this.setState({
       ...this.state,
       phase: cached ? 'offline' : 'error',
+      ...(terminal ? { hosts: Object.freeze([]), attention: Object.freeze([]), cursor: null } : {}),
       cached,
       errorCode: code,
     });
+  }
+
+  private setGatewayFailure(error: unknown): void {
+    const kind = classifyGatewayFailure(error);
+    if (kind === 'revoked' || kind === 'auth-rejected') {
+      this.revoke();
+      return;
+    }
+    if (kind === 'offline') {
+      this.setState({
+        ...this.state,
+        phase: 'offline',
+        cached: this.state.revision > 0,
+        errorCode: null,
+      });
+      return;
+    }
+    if (
+      kind === 'permission-denied' ||
+      kind === 'unsupported' ||
+      kind === 'incompatible' ||
+      kind === 'unknown-result'
+    ) {
+      this.setFailure(errorCodeForFailure(kind), false);
+      return;
+    }
+    this.setFailure('snapshot_failed', this.state.revision > 0);
   }
 
   private ackAccepted(generation: number, cursor: WorkCursor): void {

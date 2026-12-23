@@ -62,7 +62,10 @@ jobs:
           npm run check:i18n
 
       - name: Bundle Android JavaScript
-        run: npx expo export --platform android --output-dir dist-ci/android
+        run: npx expo export --platform android --output-dir dist-ci/android --source-maps external
 
       - name: Bundle iOS JavaScript
-        run: npx expo export --platform ios --output-dir dist-ci/ios
+        run: npx expo export --platform ios --output-dir dist-ci/ios --source-maps external
+
+      - name: Verify production bundles exclude demo fixtures
+        run: npm run check:production-bundle -- dist-ci/android dist-ci/ios

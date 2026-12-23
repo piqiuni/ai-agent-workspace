@@ -23,6 +23,7 @@ export function useSessionController(
   loadOlder: () => Promise<void>;
   disconnect: () => void;
   revoke: () => void;
+  block: (reason: string) => void;
 } {
   const key = stateKey(identity, sessionId);
   const [state, setState] = useState<SessionStageState>(() =>
@@ -102,6 +103,12 @@ export function useSessionController(
   const revoke = useCallback(() => {
     currentController()?.revoke();
   }, [currentController]);
+  const block = useCallback(
+    (reason: string) => {
+      currentController()?.block(reason);
+    },
+    [currentController],
+  );
 
   return {
     state: effectiveState,
@@ -110,5 +117,6 @@ export function useSessionController(
     loadOlder,
     disconnect,
     revoke,
+    block,
   };
 }

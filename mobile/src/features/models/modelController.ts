@@ -20,6 +20,7 @@ import {
 import { isMobileOperationId } from '../../shared/mobileOperationIds';
 import type { ModelPendingRecoveryJournal } from '../recovery/modelPendingJournal';
 import { isModelOperationRejectedError } from './modelOperationErrors';
+import { catalogStartErrorCode } from './modelCatalogErrors';
 import {
   activeAttempt,
   createPendingOperation,
@@ -119,13 +120,13 @@ export class MobileModelController {
         errorCode: restoredPending ? 'model_send_outcome_unknown' : null,
         pendingOperation: restoredPending,
       });
-    } catch {
+    } catch (error) {
       this.setState({
         ...this.state,
         phase: 'error',
         errorCode: restoredPending
           ? 'model_send_outcome_unknown'
-          : 'model_catalog_unavailable',
+          : catalogStartErrorCode(error),
         pendingOperation: restoredPending,
       });
     }

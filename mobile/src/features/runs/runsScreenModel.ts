@@ -11,6 +11,7 @@ export type RunsScreenPhase =
   | 'permission-denied'
   | 'unsupported'
   | 'incompatible'
+  | 'unknown'
   | 'no-gateway';
 
 export interface RunsScreenModel {
@@ -84,6 +85,8 @@ export function buildRunsScreenModel(
                 ? 'unsupported'
                 : source.reason === 'incompatible'
                   ? 'incompatible'
+                  : source.reason === 'unknown'
+                    ? 'unknown'
                   : source.reason === 'no-gateway'
                     ? 'no-gateway'
                     : 'error';
@@ -171,7 +174,7 @@ export function buildRunsScreenModel(
   }
   if (via.phase === 'unknown') {
     return Object.freeze({
-      phase: 'error',
+      phase: 'unknown',
       cached: false,
       resyncing: false,
       errorCode: via.errorCode,

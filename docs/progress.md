@@ -30,6 +30,39 @@
 
 ## 最近进度
 
+- 2026-12-24 Issue #454 M14 T12 生产入口禁止静默回退演示数据（Refs #454）：
+  - 新增显式构建门禁：`SOVREL_MOBILE_DEMO_PREVIEW` 默认关闭且只接受精确 `1`；
+    `app.config.js` 与 `metro.config.js` 共用 `config/demoPreviewFlag.cjs`（无
+    trim/raw 分歧），生产 alias 固定解析到无 fixture 的 `productionRuntime.ts` /
+    `uiProductionRuntime.ts`，More 同时要求运行时 `available`，非法或错配值不会
+    启用演示数据。
+  - 提交覆盖 Connect、Work、Session、Composer、Inbox、Runs、产物、Direct
+    Assistant、More、Usage、Templates、Settings、Compose、Services 与
+    Diagnostics 的可执行 production entry matrix；Work 使用仅
+    `sessions.work.snapshot` / `sessions.work.follow` 的能力路径，最小
+    `sessions.read` 即可加载，Session 保留完整 transcript 要求并保留 Work
+    launch 的 permission/unsupported/incompatible/unknown 状态、清空终端缓存且
+    不显示 Reconnect；Inbox/Runs/Direct Assistant
+    对 permission-denied、unsupported、offline、incompatible、unknown 与 generic
+    error 保持分离，`support:'unknown'` 保持 unknown，Runs 保留 source_unknown；
+    缺 userScope 继续 `do-not-persist`；#517/#521/#522/#524 的写栅栏与恢复边界
+    保持不变。
+  - 生产真实模式中 Usage/Templates/Compose 显示显式不可用状态（Usage/Templates
+    回指 #414），Services/Diagnostics 作为 `#414` 范围外的待接入项明确占位且不
+    指向 `#414`；AppShell 持有单一 `expo-secure-store` 设置控制器，冷启动应用
+    已存主题/语言，More 与 Settings 的主题修改走同一持久化路径。
+  - 验证：mobile `typecheck`、`npm test` 666/666、`test:release` 21/21、
+    `check:lines`（289 文件，max 800）、`check:i18n`；Android/iOS 生产 Expo
+    export 分别为 3721/3726 modules，真实导出含 2 个 Metro source map
+    （7405 resolved modules），55 个产物文件经 `check:production-bundle`
+    结构性依赖图与标记扫描无 demo/fixture 泄漏；显式 demo export 被同一门禁
+    正确拒绝。Expo public config
+    默认 `demoPreviewEnabled=false`，显式 `SOVREL_MOBILE_DEMO_PREVIEW=1` 时为
+    `true`。根仓 `typecheck`、`check:lines`（1485 文件）、`check:i18n`、
+    `build` 与完整 `npm test`（479 文件、2543 项：2539 pass、4 skipped、
+    0 fail）通过。隔离 Gateway 与受控 Host/Provider 替身测试覆盖上述入口与状态；
+    真机、签名安装包、真实付费 Provider、真实 Host 与部署仍属独立 V5 验收。
+
 - 2026-12-23 Issue #449 M14 T07 真实移动 Composer 发送、附件与打断（Refs #449）：
   - 新增生产 `GatewayMobileComposerModel` 与 `composerAdapter`，注册
     `sessions.input.snapshot`、`sessions.send`、`sessions.interrupt` 和

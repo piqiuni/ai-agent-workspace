@@ -10,8 +10,10 @@ controllers, Relay dialers, E2EE adapters, or the low-level protocol client.
 `GatewaySource` is a discriminated union:
 
 - `demo`: explicitly labelled simulation. It has no `request` or `openStream`
-  method and uses `do-not-persist`. It is available only after an explicit user
-  selection; an unpaired idle app is `real-not-ready(no-gateway)`, not demo.
+  method and uses `do-not-persist`. It is available only in an explicit
+  development/demo build (`SOVREL_MOBILE_DEMO_PREVIEW=1`) after explicit user
+  selection; an unpaired idle production app is `real-not-ready(no-gateway)`,
+  and production resolves demo runtime aliases to fixture-free stubs.
 - `real-not-ready(reason, error)`: a paired Gateway, pending pairing, metadata
   failure, validation failure, offline route, authorization rejection,
   incompatibility, or revocation. It never becomes `demo`, and exposes no data
@@ -89,7 +91,11 @@ SSH close `4012` / authorization-revoked reasons are terminal `revoked`.
 The root layout wraps navigation with `GatewaySourceProvider`. In real modes,
 feature code must branch on `source.mode`; it must not call fixture hooks or
 substitute an empty snapshot for a failed real request. Demo state must be
-explicitly labelled as a simulation.
+explicitly labelled as a simulation. `mobile/tests/production-entry-matrix.test.ts`
+exercises the production route factories and state boundaries, while
+`mobile/scripts/check-production-bundle.mjs` reads the external Metro source
+maps from real exports and validates the resolved dependency graph structurally
+(including `require` and dynamic imports).
 
 Deterministic coverage lives in `tests/gateway-data-source.test.ts`,
 `tests/mobile-protocol-client.test.ts`, and `tests/connection-controller.test.ts`.

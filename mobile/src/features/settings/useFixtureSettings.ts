@@ -12,6 +12,7 @@ import {
 
 export function useFixtureSettings(
   initial?: Pick<MobilePreferences, 'theme' | 'language'>,
+  enabled = true,
 ): {
   readonly state: MobileSettingsState;
   readonly controller: MobileSettingsController | null;
@@ -33,6 +34,11 @@ export function useFixtureSettings(
   }
 
   useEffect(() => {
+    if (!enabled) {
+      controllerRef.current = null;
+      setState(INITIAL_MOBILE_SETTINGS_STATE);
+      return undefined;
+    }
     const controller = new MobileSettingsController(
       createFixturePreferenceStorage(initialSeedRef.current ?? null),
     );
@@ -45,7 +51,7 @@ export function useFixtureSettings(
       controllerRef.current = null;
       void controller.dispose();
     };
-  }, []);
+  }, [enabled]);
 
   return {
     state,

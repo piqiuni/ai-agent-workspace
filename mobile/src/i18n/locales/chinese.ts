@@ -1,6 +1,6 @@
 import type { AppCopy } from './english';
 
-import { chineseConnectSourceCopy, chineseMoreDataSourceCopy, chineseWorkStateCopy } from './connectSourceCopy';
+import { chineseConnectSourceCopy, chineseMoreDataSourceCopy, chineseProductionEntryCopy, chineseWorkStateCopy } from './connectSourceCopy';
 
 export const chinese: AppCopy = {
   tabs: {
@@ -9,7 +9,7 @@ export const chinese: AppCopy = {
     runs: '运行',
     more: '更多',
   },
-  common: {
+  common: { ...chineseProductionEntryCopy,
     gateway: '网关',
     preview: '状态预览',
     route: '路由',

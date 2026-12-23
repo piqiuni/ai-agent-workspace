@@ -1,11 +1,11 @@
-import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishWorkStateCopy } from './connectSourceCopy'; export const english = {
+import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionEntryCopy, englishWorkStateCopy } from './connectSourceCopy'; export const english = {
   tabs: {
     work: 'Work',
     inbox: 'Inbox',
     runs: 'Runs',
     more: 'More',
   },
-  common: {
+  common: { ...englishProductionEntryCopy,
     gateway: 'Gateway',
     preview: 'Preview fixture',
     route: 'Route',

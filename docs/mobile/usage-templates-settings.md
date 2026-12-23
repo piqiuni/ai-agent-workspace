@@ -105,20 +105,28 @@ paths remain Windows-only.
 ## Integration Contract
 
 The three feature directories export controllers, validators, projections,
-fixtures, hooks, and mobile views. The More tab now opens direct Expo routes for
-usage (`/usage`), templates (`/templates`), and light settings (`/settings`);
-Services and Diagnostics remain explicitly pending and outside #414.
+fixture-only hooks for explicit demo builds, and mobile views. The More tab
+opens direct Expo routes for usage (`/usage`), templates (`/templates`), and
+light settings (`/settings`). In the production build, Usage and Templates show
+an explicit unavailable state tied back to `#414` because no production mobile
+protocol adapter exists for them; no fixture or empty/success result is shown.
+Services and Diagnostics remain disabled, pending, outside the current `#414`
+scope.
 
 Each route renders its existing `ScreenContainer` view with the shared back
-action. The settings route passes approved paired-Gateway choices into
-`LightSettingsView` and applies accepted theme and language changes to the app
-shell. The templates route wires `onInsertDraft` to the local Composer draft
-store; failed draft persistence is shown instead of claiming success. No feature
-layer performs an automatic send or remote write after selection.
+action. Settings uses `expo-secure-store` device-local storage and passes
+approved paired-Gateway choices into `LightSettingsView`; accepted theme and
+language changes apply to the app shell. The demo-only Templates route wires
+`onInsertDraft` to the local draft store; failed draft persistence is shown
+instead of claiming success. No feature layer performs an automatic send or
+remote write after selection.
 
 The optional fixture gateways use the existing deterministic Ready, Loading,
-Offline, Empty, and Error preview states. They are test and shell-preview data
-only, not live Gateway evidence.
+Offline, Empty, and Error preview states only when the explicit
+`SOVREL_MOBILE_DEMO_PREVIEW=1` demo build is combined with More-page selection.
+They are development/test data only, not live Gateway evidence. Production
+exports resolve the demo aliases to fixture-free stubs and are checked by
+`npm run check:production-bundle`.
 
 ## Deterministic Verification
 

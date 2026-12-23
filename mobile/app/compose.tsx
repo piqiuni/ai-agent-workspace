@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -20,36 +20,35 @@ import {
   SectionHeader,
   StatusPill,
 } from '../src/components/common';
-import { demoData } from '../src/fixtures/demoData';
 import { scenarioById } from '../src/domain/scenarios';
 import { useOfflineData } from '../src/features/drafts/OfflineDataProvider';
 import { useAppShell } from '../src/state/AppShellContext';
 import { layout, radius, spacing, touchTarget, typeScale } from '../src/theme/tokens';
+import { ProductionEntryState } from '../src/components/ProductionEntryState';
+import { useGatewaySource } from '../src/features/connect';
+import { classifyProductionEntryCondition } from '../src/features/connect/productionEntryMatrix';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 type ExecutionMode = 'cli' | 'assistant';
 
 export default function ComposeScreen() {
   const router = useRouter();
-  const { palette, copy, scenarioId } = useAppShell();
+  const { palette, copy, scenarioId, demoPreviewAvailable } = useAppShell();
+  const source = useGatewaySource();
+  const condition = classifyProductionEntryCondition(source, demoPreviewAvailable);
+  const demoEnabled = condition === 'demo';
+  const catalog = demoEnabled ? demoRuntime.createComposeCatalog() : null;
+  const workspaces = catalog?.workspaces ?? [];
+  const assistants = catalog?.assistants ?? [];
   const { busy: offlineBusy, getDraft, saveDraft } = useOfflineData();
   const scenario = scenarioById(scenarioId);
-  const workspaces = useMemo(
-    () =>
-      demoData.hosts.flatMap((host) =>
-        host.workspaces.map((workspace) => ({
-          id: workspace.id,
-          label: `${host.name} · ${workspace.name}`,
-        })),
-      ),
-    [],
-  );
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
   const [mode, setMode] = useState<ExecutionMode>('cli');
-  const [assistantId, setAssistantId] = useState(demoData.assistants[0]?.id ?? '');
+  const [assistantId, setAssistantId] = useState(assistants[0]?.id ?? '');
   const [prompt, setPrompt] = useState('');
   const [draftSaved, setDraftSaved] = useState(false);
-  const assistant = demoData.assistants.find((entry) => entry.id === assistantId);
-  const canAct = prompt.trim().length > 0 && !offlineBusy;
+  const assistant = assistants.find((entry) => entry.id === assistantId);
+  const canAct = demoEnabled && prompt.trim().length > 0 && !offlineBusy;
   const draftTargetId = mode === 'assistant' ? assistantId || undefined : 'cli-session';
   const draftId = `compose:${mode}:${workspaceId || 'default'}:${draftTargetId ?? 'assistant'}`;
 
@@ -67,7 +66,7 @@ export default function ComposeScreen() {
   }, [draftId, getDraft]);
 
   const submit = async () => {
-    if (!canAct) return;
+    if (!canAct || !demoEnabled) return;
     if (scenario.writable) {
       Alert.alert(copy.compose.previewTitle, copy.compose.previewBody);
       return;
@@ -86,11 +85,22 @@ export default function ComposeScreen() {
     }
   };
 
+  if (!demoEnabled) {
+    return (
+      <ProductionEntryState
+        condition={condition}
+        title={copy.compose.title}
+        onReconnect={() => router.push('/connect')}
+        onBack={() => router.back()}
+      />
+    );
+  }
+
   return (
     <ScreenContainer edges={['top', 'bottom']}>
       <ScreenHeader
         title={copy.compose.title}
-        subtitle={scenario.writable ? 'Connected to Studio PC' : copy.common.readOnly}
+        subtitle={scenario.writable ? copy.connect.sourceDemo : copy.common.readOnly}
         backAction={{ label: copy.common.close, onPress: () => router.back() }}
       />
       <KeyboardAvoidingView
@@ -161,7 +171,7 @@ export default function ComposeScreen() {
             <>
               <SectionHeader title={copy.compose.assistantLabel} />
               <View style={styles.optionList}>
-                {demoData.assistants.map((entry) => {
+                {assistants.map((entry) => {
                   const selected = entry.id === assistantId;
                   return (
                     <Pressable

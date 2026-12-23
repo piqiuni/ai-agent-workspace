@@ -5,6 +5,14 @@
     "noUncheckedIndexedAccess": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
+    "paths": {
+      "@sovrel-mobile-demo/runtime": [
+        "./src/demo/runtime.ts"
+      ],
+      "@sovrel-mobile-demo/ui": [
+        "./src/demo/uiRuntime.ts"
+      ]
+    },
     "types": [
       "node"
     ]

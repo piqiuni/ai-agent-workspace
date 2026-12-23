@@ -9,6 +9,7 @@ import type {
   SessionStageErrorCode,
   SessionStageState,
 } from './types';
+import { sourceReasonForWorkError } from '../../shared/sourceTerminal';
 
 export type SessionScreenPhase =
   | 'not-found'
@@ -39,6 +40,24 @@ const PROGRESS_NOT_READY_REASONS = new Set<GatewaySourceNotReadyReason>([
   'pairing-pending',
   'suspended',
 ]);
+
+const NON_RECONNECTABLE_SOURCE_REASONS = new Set([
+  'incompatible',
+  'unsupported',
+  'permission-denied',
+  'revoked',
+  'auth-rejected',
+  'unknown',
+]);
+
+export function canReconnectSessionModel(model: SessionStageScreenModel): boolean {
+  return (
+    model.phase === 'offline' ||
+    (model.phase === 'error' &&
+      (model.sourceReason === null ||
+        !NON_RECONNECTABLE_SOURCE_REASONS.has(model.sourceReason)))
+  );
+}
 
 function model(
   input: Omit<SessionStageScreenModel, 'stageErrorCode' | 'historyErrorCode'> &
@@ -162,14 +181,15 @@ export function buildSessionStageScreenModel(input: {
     });
   }
   if (workState.phase === 'error') {
+    const sourceReason = sourceReasonForWorkError(workState.errorCode);
     return model({
       phase: 'error',
       session: null,
       cached: false,
       resyncing: false,
       errorCode: workState.errorCode,
-      sourceReason: null,
-      sourceErrorCode: null,
+      sourceReason,
+      sourceErrorCode: workState.errorCode,
       fixtureControls,
     });
   }

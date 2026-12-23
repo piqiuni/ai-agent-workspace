@@ -29,7 +29,11 @@ const GatewaySourceContext = createContext<GatewaySource | null>(null);
 
 export function GatewaySourceProvider({ children }: PropsWithChildren) {
   const connection = useGatewayConnection();
-  const { demoPreviewEnabled, setDemoPreviewEnabled } = useAppShell();
+  const {
+    demoPreviewAvailable,
+    demoPreviewEnabled,
+    setDemoPreviewEnabled,
+  } = useAppShell();
   const invalidationRef = useRef(new GatewaySourceInvalidationHub());
   const activeInvalidationsRef = useRef(new Set<ActiveGatewayStreamInvalidation>());
   const previousReadyRef = useRef<GatewaySourceConnection | null>(null);
@@ -38,13 +42,15 @@ export function GatewaySourceProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (
       demoPreviewEnabled &&
-      (connection.records.length > 0 ||
-        connection.selectedRecord !== null ||
-        connection.pairingStatus !== 'idle')
+      (!demoPreviewAvailable ||
+        (connection.records.length > 0 ||
+          connection.selectedRecord !== null ||
+          connection.pairingStatus !== 'idle'))
     ) {
       setDemoPreviewEnabled(false);
     }
   }, [
+    demoPreviewAvailable,
     connection.pairingStatus,
     connection.records.length,
     connection.selectedRecord,
@@ -74,7 +80,7 @@ export function GatewaySourceProvider({ children }: PropsWithChildren) {
           pairingError: connection.pairingError,
           pairingView: connection.pairingView,
           pairingFailureView: connection.pairingFailureView,
-          demoSelected: demoPreviewEnabled,
+          demoSelected: demoPreviewAvailable && demoPreviewEnabled,
           retainedCacheScope: retainedCacheScopeRef.current,
         },
         {
@@ -96,6 +102,7 @@ export function GatewaySourceProvider({ children }: PropsWithChildren) {
       connection.sendGatewayBinary,
       connection.selectedRecord,
       connection.state,
+      demoPreviewAvailable,
       demoPreviewEnabled,
       openStream,
     ],

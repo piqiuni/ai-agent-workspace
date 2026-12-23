@@ -13,13 +13,18 @@ import { MOBILE_RUNTIME_CONFIG } from '../src/config/runtime';
 import { OfflineDataProvider } from '../src/features/drafts/OfflineDataProvider';
 import { DirectAssistantProvider } from '../src/features/models/DirectAssistantProvider';
 import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 installExpoCryptoRuntime();
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <AppShellProvider>
+      <AppShellProvider
+        demoPreviewAvailable={
+          MOBILE_RUNTIME_CONFIG.demoPreviewEnabled && demoRuntime.available
+        }
+      >
         <GatewayConnectionProvider
           gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}
           gatewayHttpOrigin={MOBILE_RUNTIME_CONFIG.gatewayHttpOrigin}

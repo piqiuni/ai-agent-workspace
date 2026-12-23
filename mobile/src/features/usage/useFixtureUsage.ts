@@ -8,7 +8,11 @@ import {
   type MobileUsageState,
 } from './types';
 
-export function useFixtureUsage(scenarioId: ScenarioId, initialRange: MobileUsageRange = '7d'): {
+export function useFixtureUsage(
+  scenarioId: ScenarioId,
+  initialRange: MobileUsageRange = '7d',
+  enabled = true,
+): {
   readonly state: MobileUsageState;
   readonly controller: MobileUsageController | null;
   reload: (range?: MobileUsageRange) => Promise<void>;
@@ -20,6 +24,11 @@ export function useFixtureUsage(scenarioId: ScenarioId, initialRange: MobileUsag
   const controllerRef = useRef<MobileUsageController | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      controllerRef.current = null;
+      setState({ ...INITIAL_MOBILE_USAGE_STATE, range: initialRange });
+      return undefined;
+    }
     const controller = new MobileUsageController(createFixtureUsageGateway(scenarioId));
     controllerRef.current = controller;
     setState(controller.getState());
@@ -32,7 +41,7 @@ export function useFixtureUsage(scenarioId: ScenarioId, initialRange: MobileUsag
       controllerRef.current = null;
       void controller.dispose();
     };
-  }, [initialRange, scenarioId]);
+  }, [enabled, initialRange, scenarioId]);
 
   return {
     state,

@@ -1,5 +1,8 @@
 const packageJson = require("./package.json");
 const appJson = require("./app.json");
+const {
+  resolveDemoPreviewEnabled,
+} = require("./config/demoPreviewFlag.cjs");
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -106,6 +109,9 @@ module.exports = ({ config }) => {
   const sshHostKeyAlgorithm = resolveSshHostKeyAlgorithm(
     process.env.SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM,
   );
+  const demoPreviewEnabled = resolveDemoPreviewEnabled(
+    process.env.SOVREL_MOBILE_DEMO_PREVIEW,
+  );
   const plugins = [...(base.plugins || [])];
   if (!plugins.some((plugin) => plugin === "./plugins/withAndroidReleaseSigning")) {
     plugins.push("./plugins/withAndroidReleaseSigning");
@@ -127,6 +133,7 @@ module.exports = ({ config }) => {
       ...(gatewayHttpPort === undefined ? {} : { gatewayHttpPort }),
       ...(gatewayHttpOrigin === undefined ? {} : { gatewayHttpOrigin }),
       ...(sshHostKeyAlgorithm === undefined ? {} : { sshHostKeyAlgorithm }),
+      demoPreviewEnabled,
     },
     plugins,
   };
@@ -137,3 +144,4 @@ module.exports.resolveVersion = resolveVersion;
 module.exports.resolveGatewayHttpPort = resolveGatewayHttpPort;
 module.exports.resolveGatewayHttpOrigin = resolveGatewayHttpOrigin;
 module.exports.resolveSshHostKeyAlgorithm = resolveSshHostKeyAlgorithm;
+module.exports.resolveDemoPreviewEnabled = resolveDemoPreviewEnabled;

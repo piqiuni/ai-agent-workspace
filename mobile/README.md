@@ -1,9 +1,9 @@
 # Sovrel Mobile
 
-Native iOS/Android companion shell for the Windows Sovrel Gateway. The base
-shell (`#400`) starts from deterministic fixture data; transport, model, work,
-and offline slices are added behind explicit adapters without introducing a
-WebView or sharing the desktop React DOM.
+Native iOS/Android companion shell for the Windows Sovrel Gateway. Production
+starts in `real-not-ready` and never selects fixture data automatically.
+Transport, model, work, and offline slices are added behind explicit adapters
+without introducing a WebView or sharing the desktop React DOM.
 
 ## Product Boundary
 
@@ -14,19 +14,22 @@ WebView or sharing the desktop React DOM.
 - **Runs**: desktop-aligned task states, Host reachability, and evidence
   freshness are projected as separate facts. Delegation and AGY Swarm summaries
   are read-only. There is no generic Retry.
-- **More**: direct Usage, Templates, and light Settings routes, theme and
-  fixture-state selectors, and explicitly pending Services/Diagnostics entries.
+- **More**: theme controls, device-local light Settings, explicit
+  unavailable Usage/Templates rows, and disabled Services/Diagnostics entries.
+  Demo-state selectors exist only in an explicit development demo build.
 - **Session**: single-focus transcript, guarded Composer with compact
   Provider/model/permission selectors, attachments, share adapters, voice
   draft-only transcription, send/cancel/interrupt state handling, and
   one-at-a-time Inspector sheet for Changes, Terminal, Preview, and
   Orchestration.
-- **Compose**: CLI Session and Direct Assistant choices, workspace selection,
-  offline draft wording, and a preview-only submit action.
+- **Compose**: production shows explicit unavailable guidance because
+  new-session creation is not exposed by the mobile protocol yet; CLI Session
+  and Direct Assistant choices remain preview-only in an explicit demo build.
 
-Ready, Loading, Offline, Empty, and Error fixtures can be selected under More.
-Offline keeps a cached read-only view and disables writes. Error is never
-presented as an authoritative empty result.
+Ready, Loading, Offline, Empty, and Error fixtures are available only when
+`SOVREL_MOBILE_DEMO_PREVIEW=1` is set for a development/demo build and More
+selects simulation explicitly. Offline keeps a cached read-only view and
+disables writes. Error is never presented as an authoritative empty result.
 
 ## Route Manager Contract
 
@@ -135,7 +138,9 @@ safety, plus an explicit trusted read-only cache scope bound to the Gateway's
 opaque authenticated `userScope` or `do-not-persist`. Operation methods require
 an operation ID and ambiguous post-dispatch loss becomes outcome-unknown.
 Unpaired idle is real-not-ready; demo requires explicit selection and the More
-preview selector is unavailable while real-ready.
+preview selector is unavailable while real-ready. The production export resolves
+the demo runtime aliases to fixture-free stubs; see
+[`../docs/mobile/production-entry-matrix.md`](../docs/mobile/production-entry-matrix.md).
 Declined, revoked, incompatible, offline, and transport-failure states remain
 real and never fall back to simulation. See
 [`docs/gateway-source.md`](docs/gateway-source.md).
@@ -149,6 +154,9 @@ npm run typecheck
 npm test
 npm run check:lines
 npm run check:i18n
+npx expo export --platform android --output-dir dist-ci/android --source-maps external
+npx expo export --platform ios --output-dir dist-ci/ios --source-maps external
+npm run check:production-bundle -- dist-ci/android dist-ci/ios
 
 # Native development; requires local Android/iOS toolchains.
 npm run prebuild

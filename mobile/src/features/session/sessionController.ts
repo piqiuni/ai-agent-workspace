@@ -3,6 +3,8 @@ import type {
   StreamCursor,
 } from '@sovrel/mobile-contracts';
 import { gatewayIdentityKey, type GatewayIdentity } from '../work/gatewayIdentity';
+import { classifyGatewayFailure } from '../../shared/gatewayFailure';
+import { blockingSessionErrorCode } from '../../shared/sourceTerminal';
 import {
   applySessionDelta,
   createInitialSessionState,
@@ -38,6 +40,18 @@ function snapshotBufferKey(cursor: StreamCursor): string {
 function resyncCode(reason: ResyncReason): SessionStageErrorCode {
   if (reason === 'epoch_changed') return 'event_epoch_mismatch';
   return reason;
+}
+
+function errorCodeForFailure(
+  kind: Exclude<
+    NonNullable<ReturnType<typeof classifyGatewayFailure>>,
+    'offline' | 'revoked' | 'auth-rejected'
+  >,
+): SessionStageErrorCode {
+  if (kind === 'permission-denied') return 'permission_denied';
+  if (kind === 'unsupported') return 'unsupported';
+  if (kind === 'incompatible') return 'incompatible';
+  return 'unknown_result';
 }
 
 interface BufferedSnapshot {
@@ -124,6 +138,29 @@ export class SessionController {
       olderPageToken: null,
       loadingOlder: false,
       errorCode: 'authorization_revoked',
+      historyErrorCode: null,
+      cached: false,
+      revision: this.state.revision + 1,
+    });
+  }
+
+  block(reason: string): void {
+    if (this.state.phase === 'disposed') return;
+    const errorCode = blockingSessionErrorCode(reason);
+    if (!errorCode) return;
+    this.generation += 1;
+    this.snapshotGeneration += 1;
+    this.resyncPromise = null;
+    this.snapshotBuffers.clear();
+    this.detachSubscription();
+    this.setState({
+      ...this.state,
+      phase: 'error',
+      items: Object.freeze([]),
+      cursor: null,
+      olderPageToken: null,
+      loadingOlder: false,
+      errorCode,
       historyErrorCode: null,
       cached: false,
       revision: this.state.revision + 1,
@@ -224,9 +261,9 @@ export class SessionController {
         sessionId: this.sessionId,
         cursor: this.state.cursor,
       });
-    } catch {
+    } catch (error) {
       if (generation !== this.generation || this.isDisposed()) return;
-      this.setFailure('snapshot_failed');
+      this.setGatewayFailure(error);
       return;
     }
     if (generation !== this.generation || this.isDisposed()) return;
@@ -253,14 +290,26 @@ export class SessionController {
       }
       this.subscription = subscription;
       this.subscriptionId = subscription.subscriptionId ?? null;
-    } catch {
+    } catch (error) {
       if (generation !== this.generation || this.isDisposed()) return;
-      this.setState({
-        ...this.state,
-        phase: 'offline',
-        cached: this.state.revision > 0,
-        errorCode: 'subscription_failed',
-      });
+      const kind = classifyGatewayFailure(error);
+      if (
+        kind === 'permission-denied' ||
+        kind === 'unsupported' ||
+        kind === 'incompatible' ||
+        kind === 'unknown-result'
+      ) {
+        this.setFailure(errorCodeForFailure(kind), true);
+      } else if (kind === 'revoked' || kind === 'auth-rejected') {
+        this.revoke();
+      } else {
+        this.setState({
+          ...this.state,
+          phase: 'offline',
+          cached: this.state.revision > 0,
+          errorCode: kind === 'offline' ? null : 'subscription_failed',
+        });
+      }
     }
   }
 
@@ -436,15 +485,58 @@ export class SessionController {
     });
   }
 
-  private setFailure(code: SessionStageErrorCode): void {
-    const cached = this.state.revision > 0;
+  private setFailure(code: SessionStageErrorCode, forceError = false): void {
+    const cached = !forceError && this.state.revision > 0;
+    if (forceError) {
+      this.generation += 1;
+      this.snapshotGeneration += 1;
+      this.resyncPromise = null;
+      this.snapshotBuffers.clear();
+      this.detachSubscription();
+    }
     this.setState({
       ...this.state,
       phase: cached ? 'offline' : 'error',
+      ...(forceError
+        ? {
+            items: Object.freeze([]),
+            cursor: null,
+            olderPageToken: null,
+            historyErrorCode: null,
+          }
+        : {}),
       cached,
       loadingOlder: false,
       errorCode: code,
+      ...(forceError ? { revision: this.state.revision + 1 } : {}),
     });
+  }
+
+  private setGatewayFailure(error: unknown): void {
+    const kind = classifyGatewayFailure(error);
+    if (kind === 'revoked' || kind === 'auth-rejected') {
+      this.revoke();
+      return;
+    }
+    if (kind === 'offline') {
+      this.setState({
+        ...this.state,
+        phase: 'offline',
+        cached: this.state.revision > 0,
+        errorCode: null,
+      });
+      return;
+    }
+    if (
+      kind === 'permission-denied' ||
+      kind === 'unsupported' ||
+      kind === 'incompatible' ||
+      kind === 'unknown-result'
+    ) {
+      this.setFailure(errorCodeForFailure(kind), true);
+      return;
+    }
+    this.setFailure('snapshot_failed');
   }
 
   private ackAccepted(generation: number, cursor: StreamCursor): void {
