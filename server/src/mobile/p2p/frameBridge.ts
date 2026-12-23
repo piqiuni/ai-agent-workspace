@@ -178,6 +178,7 @@ export class GatewayP2pNoiseChannel {
       throw mapContractError(error, "p2p_limit_exceeded");
     }
     const operation = this.#sendChain.then(async () => {
+      this.#assertOpen();
       await this.#options.authorize();
       this.#assertOpen();
       for (const fragment of fragments) {
@@ -299,6 +300,7 @@ export class GatewayP2pNoiseChannel {
     const handshake = await pendingHandshake;
     this.#assertActiveHandshake(handshake);
     await this.#options.authorize();
+    this.#assertActiveHandshake(handshake);
     let initiatorPayload: Uint8Array;
     try {
       initiatorPayload = await handshake.readInitiatorMessage(bytes);
@@ -315,6 +317,7 @@ export class GatewayP2pNoiseChannel {
       );
     }
     await this.#options.authorize();
+    this.#assertActiveHandshake(handshake);
     let response: Uint8Array;
     try {
       response = await handshake.createResponderMessage();

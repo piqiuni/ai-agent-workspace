@@ -306,6 +306,26 @@ export class GatewayP2pPeerLifecycle {
       );
       return;
     }
+    let reliability;
+    try {
+      reliability = channel.getReliability?.() ?? null;
+    } catch {
+      reliability = null;
+    }
+    if (reliability?.ordered !== true || reliability.reliable !== true) {
+      try {
+        channel.close();
+      } catch {
+        /* reject unverifiable channel */
+      }
+      this.#options.onFailure(
+        new GatewayP2pError(
+          "p2p_datachannel_rejected",
+          "DataChannel ordered/reliability could not be verified",
+        ),
+      );
+      return;
+    }
     this.#dataChannel = channel;
     this.#options.onStateChange({ dataChannelState: "connecting" });
     channel.onOpen(() => this.#handleDataChannelOpen());
@@ -337,27 +357,35 @@ export class GatewayP2pPeerLifecycle {
       channelOpened: true,
     });
     this.#options.onStateChange({ phase: "noise_handshaking" });
-    const noiseChannel = new GatewayP2pNoiseChannel({
-      p2pSessionId: this.#options.p2pSessionId,
-      channel: this.#dataChannel,
-      profile: PRIMARY_TRANSPORT_PROFILE,
-      noiseEngine: this.#options.noiseEngine,
-      binding: this.#options.getNoiseBinding(),
-      timers: this.#options.timers,
-      authorize: this.#options.authorizeFinal,
-      gatewayX25519PrivateKey: this.#options.gatewayX25519PrivateKey,
-      onAuthenticated: async (input) => {
-        await this.#options.onAuthenticated(input.auth, input.session);
-        if (!this.#closed) {
-          this.#options.onStateChange({
-            phase: "authenticated",
-            authState: "authenticated",
-          });
-        }
-      },
-      onMessage: this.#options.onMessage,
-      onFailure: this.#options.onFailure,
-    });
+    let noiseChannel: GatewayP2pNoiseChannel;
+    try {
+      noiseChannel = new GatewayP2pNoiseChannel({
+        p2pSessionId: this.#options.p2pSessionId,
+        channel: this.#dataChannel,
+        profile: PRIMARY_TRANSPORT_PROFILE,
+        noiseEngine: this.#options.noiseEngine,
+        binding: this.#options.getNoiseBinding(),
+        timers: this.#options.timers,
+        authorize: this.#options.authorizeFinal,
+        gatewayX25519PrivateKey: this.#options.gatewayX25519PrivateKey,
+        onAuthenticated: async (input) => {
+          await this.#options.onAuthenticated(input.auth, input.session);
+          if (!this.#closed) {
+            this.#options.onStateChange({
+              phase: "authenticated",
+              authState: "authenticated",
+            });
+          }
+        },
+        onMessage: this.#options.onMessage,
+        onFailure: this.#options.onFailure,
+      });
+    } catch (error) {
+      this.#options.onFailure(
+        normalizeGatewayP2pError(error, "p2p_noise_protocol_error"),
+      );
+      return;
+    }
     this.#noiseChannel = noiseChannel;
     noiseChannel.start();
   }

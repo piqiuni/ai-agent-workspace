@@ -53,6 +53,7 @@ import {
 import { GatewayP2pAdapter } from "../p2p/adapter.js";
 import { createGatewayP2pRuntimeAuthority } from "../p2p/runtimeAuthority.js";
 import type { GatewayP2pRuntimeConfiguration } from "../p2p/types.js";
+import { createGatewayP2pGlobalWriteGate } from "../p2p/writeGate.js";
 
 export interface MobileGatewayRuntimeOptions {
   readonly database: DatabaseSync;
@@ -408,6 +409,26 @@ export class MobileGatewayRuntime {
       policy: configuration.authority,
       now: this.now,
     });
+    const writeGate = createGatewayP2pGlobalWriteGate({
+      inspectRelay: (deviceId) => this.relayIngress.inspectWriteState(deviceId),
+      inspectP2p: (deviceId) =>
+        this.p2p?.inspectWriteState(deviceId) ?? {
+          inspectable: false,
+          connections: 0,
+          inFlightWrites: 0,
+        },
+      countOutcomeUnknown: (deviceId) => {
+        const device = this.identityRepository.findDeviceById(deviceId);
+        if (!device) throw new Error("gateway_p2p_device_missing");
+        return this.operationLedger.countOutcomeUnknown(
+          { userId: device.userId, deviceId },
+          this.now(),
+        );
+      },
+      ...(configuration.writeGate === undefined
+        ? {}
+        : { extra: configuration.writeGate }),
+    });
     return new GatewayP2pAdapter({
       enabled: true,
       now: this.now,
@@ -423,9 +444,13 @@ export class MobileGatewayRuntime {
       ...(configuration.stunServers === undefined
         ? {}
         : { stunServers: configuration.stunServers }),
-      ...(configuration.writeGate === undefined
+      ...(configuration.stunAllowedHosts === undefined
         ? {}
-        : { writeGate: configuration.writeGate }),
+        : { stunAllowedHosts: configuration.stunAllowedHosts }),
+      ...(configuration.allowStagedRequest === undefined
+        ? {}
+        : { allowStagedRequest: configuration.allowStagedRequest }),
+      writeGate,
       noiseEngine: configuration.noiseEngine,
       verifyTicket: (ticket, canonicalBytes) =>
         authority.verifyTicket(ticket, canonicalBytes),

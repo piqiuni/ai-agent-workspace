@@ -88,6 +88,7 @@ test("only explicitly configured self-hosted STUN is permitted; TURN and public 
   const withStun = createP2pHarness({
     fixtures: [stunFixture],
     stunServers: [{ serviceId: "stun.internal", urls: ["stun:127.0.0.1:3478"] }],
+    stunAllowedHosts: ["127.0.0.1"],
   });
   const opened = await withStun.openToDataChannel();
   assert.deepEqual(opened.peer.config.iceServers, ["stun:127.0.0.1:3478"]);
@@ -109,9 +110,29 @@ test("only explicitly configured self-hosted STUN is permitted; TURN and public 
   );
   await withoutStun.adapter.close();
 
+  const withoutAllowlist = createP2pHarness({
+    fixtures: [stunFixture],
+    stunServers: [{ serviceId: "stun.internal", urls: ["stun:127.0.0.1:3478"] }],
+  });
+  await assert.rejects(
+    async () => {
+      const handle = await withoutAllowlist.adapter.openAttempt({
+        projection: withoutAllowlist.projection(),
+      });
+      const offer = makeOffer({
+        fixture: stunFixture,
+        sentAt: withoutAllowlist.clock.now,
+      });
+      await handle.acceptOffer(offer.envelope);
+    },
+    (error) => codeOf(error) === "p2p_policy_disallowed",
+  );
+  await withoutAllowlist.adapter.close();
+
   const withTurn = createP2pHarness({
     fixtures: [stunFixture],
     stunServers: [{ serviceId: "stun.internal", urls: ["turn:127.0.0.1:3478"] }],
+    stunAllowedHosts: ["127.0.0.1"],
   });
   await assert.rejects(
     async () => {
@@ -127,6 +148,26 @@ test("only explicitly configured self-hosted STUN is permitted; TURN and public 
     (error) => codeOf(error) === "p2p_policy_disallowed",
   );
   await withTurn.adapter.close();
+
+  const withUnlistedHost = createP2pHarness({
+    fixtures: [stunFixture],
+    stunServers: [{ serviceId: "stun.internal", urls: ["stun:192.0.2.44:3478"] }],
+    stunAllowedHosts: ["127.0.0.1"],
+  });
+  await assert.rejects(
+    async () => {
+      const handle = await withUnlistedHost.adapter.openAttempt({
+        projection: withUnlistedHost.projection(),
+      });
+      const offer = makeOffer({
+        fixture: stunFixture,
+        sentAt: withUnlistedHost.clock.now,
+      });
+      await handle.acceptOffer(offer.envelope);
+    },
+    (error) => codeOf(error) === "p2p_policy_disallowed",
+  );
+  await withUnlistedHost.adapter.close();
 
   const base = makeTicketFixture();
   const publicStunTicket = {

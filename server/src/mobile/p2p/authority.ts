@@ -3,12 +3,43 @@ import { bytesEqual } from "@sovrel/p2p-transport";
 import { GatewayP2pError } from "./errors.js";
 import type {
   GatewayP2pAuthoritySnapshot,
+  GatewayP2pLeaseState,
   GatewayP2pSignalProjection,
   GatewayP2pWriteSnapshot,
 } from "./types.js";
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+const MAX_LEASE_MS = 60_000;
+const MAX_ABSOLUTE_LEASE_MS = 8 * 60 * 60 * 1_000;
+
+export function validateGatewayP2pLease(
+  lease: GatewayP2pLeaseState,
+  now: number,
+): void {
+  if (
+    typeof lease !== "object" ||
+    lease === null ||
+    !isNonNegativeSafeInteger(lease.sessionStartedAt) ||
+    !isNonNegativeSafeInteger(lease.issuedAt) ||
+    !isNonNegativeSafeInteger(lease.expiresAt) ||
+    !isNonNegativeSafeInteger(lease.absoluteExpiresAt) ||
+    lease.issuedAt < lease.sessionStartedAt ||
+    lease.expiresAt <= lease.issuedAt ||
+    lease.expiresAt <= now ||
+    lease.expiresAt > lease.absoluteExpiresAt ||
+    lease.expiresAt - lease.issuedAt > MAX_LEASE_MS ||
+    lease.absoluteExpiresAt <= now ||
+    lease.absoluteExpiresAt - lease.sessionStartedAt > MAX_ABSOLUTE_LEASE_MS ||
+    lease.absoluteExpiresAt - lease.sessionStartedAt <= 0
+  ) {
+    throw new GatewayP2pError(
+      "p2p_authorization_changed",
+      "P2P lease is missing or outside the 60-second / 8-hour bounds",
+    );
+  }
 }
 
 export function assertGatewayP2pAuthorityMatches(
@@ -45,12 +76,7 @@ export function assertGatewayP2pAuthorityMatches(
       "P2P authority does not match the signed ticket",
     );
   }
-  if (
-    snapshot.leaseExpiresAt !== undefined &&
-    (!isNonNegativeSafeInteger(snapshot.leaseExpiresAt) || snapshot.leaseExpiresAt <= now)
-  ) {
-    throw new GatewayP2pError("p2p_authorization_changed", "P2P session lease is not active");
-  }
+  validateGatewayP2pLease(snapshot.lease, now);
 }
 
 export function assertGatewayP2pAuthorityContinuity(
@@ -65,21 +91,17 @@ export function assertGatewayP2pAuthorityContinuity(
       snapshot.expectedDeviceX25519PublicKey,
       previous.expectedDeviceX25519PublicKey,
     ) ||
-    (previous.leaseExpiresAt !== undefined &&
-      snapshot.leaseExpiresAt !== undefined &&
-      snapshot.leaseExpiresAt < previous.leaseExpiresAt)
+    snapshot.lease.sessionStartedAt !== previous.lease.sessionStartedAt ||
+    snapshot.lease.absoluteExpiresAt !== previous.lease.absoluteExpiresAt ||
+    snapshot.lease.issuedAt < previous.lease.issuedAt ||
+    snapshot.lease.expiresAt < previous.lease.expiresAt
   ) {
     throw new GatewayP2pError(
       "p2p_authorization_changed",
       "P2P route or device authority changed during the attempt",
     );
   }
-  if (
-    snapshot.leaseExpiresAt !== undefined &&
-    (!isNonNegativeSafeInteger(snapshot.leaseExpiresAt) || snapshot.leaseExpiresAt <= now)
-  ) {
-    throw new GatewayP2pError("p2p_authorization_changed", "P2P session lease expired");
-  }
+  validateGatewayP2pLease(snapshot.lease, now);
 }
 
 export function validateWriteSnapshot(input: unknown): GatewayP2pWriteSnapshot {

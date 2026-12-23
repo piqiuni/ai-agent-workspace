@@ -84,7 +84,11 @@ export function accountGatewayP2pSignaling(
   ticket: CandidateTicket,
   envelope: SignalingEnvelope,
   usage: GatewayP2pSignalingUsage,
+  embeddedMobileCandidates = 0,
 ): GatewayP2pSignalingUsage {
+  if (!Number.isSafeInteger(embeddedMobileCandidates) || embeddedMobileCandidates < 0) {
+    throw new GatewayP2pError("p2p_invalid_request", "Embedded candidate count is invalid");
+  }
   const bytes = canonicalSignalingEnvelopeBytes(envelope).byteLength;
   try {
     assertExactEnvelopeBytesLimit(
@@ -93,6 +97,7 @@ export function accountGatewayP2pSignaling(
     );
     const mobileCandidates =
       usage.mobileCandidates +
+      embeddedMobileCandidates +
       (envelope.type === "candidate-batch" && envelope.senderRole === "mobile"
         ? envelope.candidates.length
         : 0);

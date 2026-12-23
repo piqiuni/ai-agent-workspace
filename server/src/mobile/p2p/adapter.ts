@@ -8,11 +8,7 @@ import {
   type CandidateTicket,
 } from "@sovrel/p2p-transport";
 
-import {
-  GatewayP2pAttempt,
-  type GatewayP2pAttemptContext,
-  type GatewayP2pAttemptInitialize,
-} from "./attempt.js";
+import { GatewayP2pAttempt } from "./attempt.js";
 import {
   assertGatewayP2pAuthorityMatches,
 } from "./authority.js";
@@ -26,8 +22,11 @@ import { systemGatewayP2pTimers } from "./timers.js";
 import type {
   GatewayP2pAdapterOptions,
   GatewayP2pAdapterStats,
+  GatewayP2pAttemptContext,
   GatewayP2pAttemptHandle,
+  GatewayP2pAttemptInitialize,
   GatewayP2pOpenAttemptInput,
+  GatewayP2pProtocolConnection,
   GatewayP2pRuntime,
   GatewayP2pSignalProjection,
 } from "./types.js";
@@ -39,7 +38,16 @@ export class GatewayP2pAdapter {
   readonly #options: GatewayP2pAdapterOptions;
   readonly #enabled: boolean;
   readonly #sessions = new Map<string, GatewayP2pAttempt>();
+  readonly #consumedSessions = new Map<
+    string,
+    { readonly candidateTicketDigest: string; readonly expiresAt: number }
+  >();
   readonly #activeIds = new Set<string>();
+  readonly #trackedConnections = new Set<{
+    readonly deviceId: string;
+    readonly connection: GatewayP2pProtocolConnection;
+    retired: boolean;
+  }>();
   readonly #byDevice = new Map<string, string>();
   readonly #now: () => number;
   readonly #randomBytes: (size: number) => Uint8Array;
@@ -79,19 +87,11 @@ export class GatewayP2pAdapter {
   }
 
   async openAttempt(input: GatewayP2pOpenAttemptInput): Promise<GatewayP2pAttemptHandle> {
-    if (!this.#enabled) {
-      throw new GatewayP2pError("p2p_disabled", "Gateway P2P is disabled");
-    }
-    if (this.#disposed) {
-      throw new GatewayP2pError("p2p_closed", "Gateway P2P adapter is closed");
-    }
-    if (this.#cleanupBlocked) {
-      throw new GatewayP2pError(
-        "p2p_cleanup_blocked",
-        "Gateway P2P is blocked after a native cleanup failure",
-      );
-    }
-    const operation = this.#openSerial.then(() => this.#openAttemptUnlocked(input));
+    this.#assertAdapterOpen();
+    const operation = this.#openSerial.then(() => {
+      this.#assertAdapterOpen();
+      return this.#openAttemptUnlocked(input);
+    });
     this.#openSerial = operation.then(
       () => undefined,
       () => undefined,
@@ -124,12 +124,15 @@ export class GatewayP2pAdapter {
 
   async evictExpired(): Promise<void> {
     const now = this.#now();
+    for (const [sessionId, consumed] of this.#consumedSessions) {
+      if (consumed.expiresAt <= now) this.#consumedSessions.delete(sessionId);
+    }
     const expired: GatewayP2pAttempt[] = [];
     for (const attempt of this.#sessions.values()) {
       const id = attempt.p2pSessionId;
       if (this.#activeIds.has(id)) {
         const leaseExpiresAt = attempt.sessionExpiresAt();
-        if (leaseExpiresAt !== null && leaseExpiresAt <= now) expired.push(attempt);
+        if (leaseExpiresAt === null || leaseExpiresAt <= now) expired.push(attempt);
       } else if (attempt.ticketExpiresAt() <= now) {
         expired.push(attempt);
       }
@@ -151,6 +154,37 @@ export class GatewayP2pAdapter {
       cleanupBlocked: this.#cleanupBlocked,
       runtimeLoaded: this.#runtime !== null,
     });
+  }
+
+  inspectWriteState(deviceId: string): {
+    readonly inspectable: boolean;
+    readonly connections: number;
+    readonly inFlightWrites: number;
+  } {
+    let connections = 0;
+    let inFlightWrites = 0;
+    for (const tracked of this.#trackedConnections) {
+      let count: number;
+      try {
+        count = tracked.connection.inFlightCount();
+      } catch {
+        return { inspectable: false, connections: 0, inFlightWrites: 0 };
+      }
+      if (!Number.isSafeInteger(count) || count < 0) {
+        return { inspectable: false, connections: 0, inFlightWrites: 0 };
+      }
+      if (count === 0) {
+        if (tracked.retired) this.#trackedConnections.delete(tracked);
+        continue;
+      }
+      if (tracked.deviceId !== deviceId) continue;
+      connections += 1;
+      inFlightWrites += count;
+    }
+    if (this.#trackedConnections.size > 512) {
+      return { inspectable: false, connections: 0, inFlightWrites: 0 };
+    }
+    return { inspectable: true, connections, inFlightWrites };
   }
 
   async close(): Promise<void> {
@@ -184,15 +218,7 @@ export class GatewayP2pAdapter {
   }
 
   async #openAttemptUnlocked(input: GatewayP2pOpenAttemptInput): Promise<GatewayP2pAttemptHandle> {
-    if (this.#disposed) {
-      throw new GatewayP2pError("p2p_closed", "Gateway P2P adapter is closed");
-    }
-    if (this.#cleanupBlocked) {
-      throw new GatewayP2pError(
-        "p2p_cleanup_blocked",
-        "Gateway P2P is blocked after a native cleanup failure",
-      );
-    }
+    this.#assertAdapterOpen();
     const projection = validateProjection(input.projection);
     let ticket: CandidateTicket;
     try {
@@ -238,11 +264,28 @@ export class GatewayP2pAdapter {
         cause: error,
       });
     }
+    this.#assertAdapterOpen();
+    this.#assertTicketActive(ticket);
     if (verified !== true) {
       throw new GatewayP2pError("p2p_ticket_rejected", "P2P ticket signature is invalid");
     }
 
     await this.evictExpired();
+    this.#assertAdapterOpen();
+    this.#assertTicketActive(ticket);
+    const consumed = this.#consumedSessions.get(ticket.p2pSessionId);
+    if (consumed) {
+      if (consumed.candidateTicketDigest !== scope.candidateTicketDigest) {
+        throw new GatewayP2pError(
+          "p2p_binding_mismatch",
+          "P2P session identifier is bound to another ticket",
+        );
+      }
+      throw new GatewayP2pError(
+        "p2p_ticket_consumed",
+        "P2P ticket and session were already consumed",
+      );
+    }
     let initialAuthority;
     try {
       initialAuthority = await this.#options.authorize({
@@ -260,6 +303,8 @@ export class GatewayP2pAdapter {
         { cause: error },
       );
     }
+    this.#assertAdapterOpen();
+    this.#assertTicketActive(ticket);
     if (!initialAuthority) {
       throw new GatewayP2pError(
         "p2p_identity_revoked",
@@ -295,11 +340,15 @@ export class GatewayP2pAdapter {
           this.#cleanupBlocked = true;
           throw normalizeGatewayP2pError(error, "p2p_cleanup_blocked");
         }
+        this.#assertAdapterOpen();
+        this.#assertTicketActive(ticket);
       } else {
         this.#byDevice.delete(deviceKey);
       }
     }
     await this.evictExpired();
+    this.#assertAdapterOpen();
+    this.#assertTicketActive(ticket);
     if (this.#attemptCount() >= MAX_CONCURRENT_ATTEMPTS) {
       throw new GatewayP2pError(
         "p2p_attempt_limit",
@@ -329,13 +378,50 @@ export class GatewayP2pAdapter {
       ...(this.#options.stunServers === undefined
         ? {}
         : { stunServers: this.#options.stunServers }),
+      ...(this.#options.stunAllowedHosts === undefined
+        ? {}
+        : { stunAllowedHosts: this.#options.stunAllowedHosts }),
       ...(this.#options.writeGate === undefined
         ? {}
         : { writeGate: this.#options.writeGate }),
+      ...(this.#options.allowStagedRequest === undefined
+        ? {}
+        : { allowStagedRequest: this.#options.allowStagedRequest }),
       gatewayX25519PrivateKey: this.#options.gatewayX25519PrivateKey,
-      authorize: async (authorizationInput) =>
-        this.#options.authorize(authorizationInput),
-      createProtocolConnection: this.#options.createProtocolConnection,
+      authorize: async (authorizationInput) => {
+        if (this.#disposed) return null;
+        const snapshot = await this.#options.authorize(authorizationInput);
+        return this.#disposed ? null : snapshot;
+      },
+      createProtocolConnection: (factoryInput) => {
+        const raw = this.#options.createProtocolConnection(factoryInput);
+        const tracked = {
+          deviceId: factoryInput.auth.deviceId,
+          connection: raw,
+          retired: false,
+        };
+        this.#trackedConnections.add(tracked);
+        const connection: GatewayP2pProtocolConnection = {
+          receive: (input) => raw.receive(input),
+          close: async (reason) => {
+            try {
+              await raw.close(reason);
+            } finally {
+              tracked.retired = true;
+            }
+          },
+          invalidateAuthorization: async () => {
+            try {
+              await raw.invalidateAuthorization();
+            } finally {
+              tracked.retired = true;
+            }
+          },
+          inFlightCount: () => raw.inFlightCount(),
+          outcomeUnknownCount: () => raw.outcomeUnknownCount(),
+        };
+        return connection;
+      },
       ...(this.#options.classifyRequest === undefined
         ? {}
         : { classifyRequest: this.#options.classifyRequest }),
@@ -358,8 +444,16 @@ export class GatewayP2pAdapter {
     } catch (error) {
       throw normalizeGatewayP2pError(error, "p2p_authorization_changed");
     }
+    if (this.#disposed) {
+      await attempt.cancel("cancelled").catch(() => {});
+      throw new GatewayP2pError("p2p_closed", "Gateway P2P adapter is closed");
+    }
     this.#sessions.set(attempt.p2pSessionId, attempt);
     this.#byDevice.set(deviceKey, attempt.p2pSessionId);
+    this.#consumedSessions.set(attempt.p2pSessionId, {
+      candidateTicketDigest: scope.candidateTicketDigest,
+      expiresAt: ticket.expiresAt,
+    });
     return attempt;
   }
 
@@ -380,6 +474,13 @@ export class GatewayP2pAdapter {
       throw new GatewayP2pError("p2p_closed", "P2P attempt is no longer active");
     }
     await this.evictExpired();
+    this.#assertAdapterOpen();
+    if (
+      this.#sessions.get(attempt.p2pSessionId) !== attempt ||
+      !attempt.isOpen()
+    ) {
+      throw new GatewayP2pError("p2p_closed", "P2P attempt closed while reserving an active slot");
+    }
     if (this.#activeIds.has(attempt.p2pSessionId)) return;
     if (this.#activeIds.size >= MAX_ACTIVE_DIRECT_SESSIONS) {
       throw new GatewayP2pError(
@@ -397,6 +498,28 @@ export class GatewayP2pAdapter {
     const snapshot = attempt.getSnapshot();
     const deviceKey = `${snapshot.gatewayId}\u0000${snapshot.deviceId}`;
     if (this.#byDevice.get(deviceKey) === id) this.#byDevice.delete(deviceKey);
+  }
+
+  #assertAdapterOpen(): void {
+    if (!this.#enabled) {
+      throw new GatewayP2pError("p2p_disabled", "Gateway P2P is disabled");
+    }
+    if (this.#disposed) {
+      throw new GatewayP2pError("p2p_closed", "Gateway P2P adapter is closed");
+    }
+    if (this.#cleanupBlocked) {
+      throw new GatewayP2pError(
+        "p2p_cleanup_blocked",
+        "Gateway P2P is blocked after a native cleanup failure",
+      );
+    }
+  }
+
+  #assertTicketActive(ticket: CandidateTicket): void {
+    const now = this.#now();
+    if (now < ticket.issuedAt || now >= ticket.expiresAt) {
+      throw new GatewayP2pError("p2p_ticket_expired", "P2P ticket is not active");
+    }
   }
 }
 

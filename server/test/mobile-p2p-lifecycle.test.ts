@@ -39,6 +39,45 @@ function codeOf(error: unknown): string | undefined {
     : undefined;
 }
 
+async function confirmActiveSession(
+  handle: import("../src/mobile/p2p/index.js").GatewayP2pAttemptHandle,
+  fixture: import("./p2p-test-helpers.js").TicketFixture,
+  options: { readonly seq?: number; readonly sentAt?: number; readonly writeFenceGeneration?: number } = {},
+) {
+  const finalMaterial = handle.getBindingMaterial();
+  const writeFenceGeneration = options.writeFenceGeneration ?? 1;
+  const connectionEpoch = 1;
+  const commitTokenDigest = deriveCommitTokenDigest(
+    {
+      p2pSessionId: fixture.ticket.p2pSessionId,
+      connectionEpoch,
+      routeGeneration: fixture.ticket.routeGeneration,
+      p2pBindingDigest: finalMaterial.p2pBindingDigest,
+      writeFenceGeneration,
+    },
+    gatewayP2pSha256,
+  );
+  const confirm = parseSignalingEnvelope({
+    v: P2P_WIRE_VERSION,
+    type: "confirm",
+    p2pSessionId: fixture.ticket.p2pSessionId,
+    senderRole: "mobile",
+    seq: options.seq ?? 2,
+    nonce: Buffer.alloc(32, 0x70 + (options.seq ?? 2)).toString("hex"),
+    sentAt: options.sentAt ?? fixture.issuedAt,
+    expiresAt: fixture.expiresAt,
+    sessionScopeDigest: finalMaterial.sessionScopeDigest,
+    signalingBindingDigest: finalMaterial.signalingBindingDigest,
+    p2pBindingDigest: finalMaterial.p2pBindingDigest,
+    connectionEpoch,
+    commitTokenDigest,
+  });
+  return {
+    confirm,
+    result: await handle.acceptConfirm(confirm, { writeFenceGeneration }),
+  };
+}
+
 test("DataChannel label, protocol and size constraints fail closed", async () => {
   const wrongLabel = createP2pHarness();
   const errors: GatewayP2pError[] = [];
@@ -136,6 +175,7 @@ test("fragments logical messages inside Noise and carries the exact 65,539-byte 
       opaqueMessages.push({ kind: message.kind, bytes: message.logicalMessage });
     },
   });
+  await confirmActiveSession(opened.handle, harness.fixture());
   const finalMaterial = opened.handle.getBindingMaterial();
   const mobileSession = new MockNoiseSession(1);
   const reassembler = new FragmentReassembler({
@@ -332,7 +372,7 @@ test("unknown or in-flight writes block confirm without closing the staged sessi
     type: "confirm",
     p2pSessionId: harness.fixture().ticket.p2pSessionId,
     senderRole: "mobile",
-    seq: 3,
+    seq: 2,
     nonce: Buffer.alloc(32, 0x77).toString("hex"),
     sentAt: harness.clock.now,
     expiresAt: harness.fixture().expiresAt,
@@ -387,7 +427,7 @@ test("staged P2P rejects business writes before confirmation and never dispatche
     "staged write rejection",
   );
   assert.equal(opened.protocol.received.length, 0);
-  assert.equal(errors[0]?.code, "p2p_write_hazard");
+  assert.equal(errors[0]?.code, "p2p_staged_request_blocked");
   await harness.adapter.close();
 });
 
@@ -405,7 +445,14 @@ test("ticket expiry and lease expiry are enforced with deterministic timers", as
   const leaseHarness = createP2pHarness();
   leaseHarness.setAuthority(
     0,
-    makeAuthority(leaseHarness.fixture(), { leaseExpiresAt: ISSUED_AT + 5_000 }),
+    makeAuthority(leaseHarness.fixture(), {
+      lease: {
+        sessionStartedAt: ISSUED_AT,
+        issuedAt: ISSUED_AT,
+        expiresAt: ISSUED_AT + 5_000,
+        absoluteExpiresAt: ISSUED_AT + 8 * 60 * 60 * 1_000,
+      },
+    }),
   );
   const errors: GatewayP2pError[] = [];
   await leaseHarness.authenticate(0, { onError: (error) => errors.push(error) });

@@ -289,7 +289,12 @@ export function makeAuthority(
     relayRouteId: ROUTE_ID,
     relaySessionId: "relay-session-1",
     relayHealthy: true,
-    leaseExpiresAt: ticket.issuedAt + 60_000,
+    lease: {
+      sessionStartedAt: ticket.issuedAt,
+      issuedAt: ticket.issuedAt,
+      expiresAt: ticket.issuedAt + 60_000,
+      absoluteExpiresAt: ticket.issuedAt + 8 * 60 * 60 * 1_000,
+    },
     expectedDeviceX25519PublicKey: Uint8Array.from(
       Buffer.from(fixture.deviceX25519PublicKey, "base64url"),
     ),
@@ -643,12 +648,24 @@ export class ManualDataChannel implements GatewayP2pDataChannel {
   sendResult = true;
   closeCalls = 0;
   closeError: Error | null = null;
+  reliability: { readonly ordered: boolean; readonly reliable: boolean } | null;
 
-  constructor(options: { label?: string; protocol?: string; open?: boolean; maxMessageSize?: number } = {}) {
+  constructor(
+    options: {
+      label?: string;
+      protocol?: string;
+      open?: boolean;
+      maxMessageSize?: number;
+      reliability?: { readonly ordered: boolean; readonly reliable: boolean } | null;
+    } = {},
+  ) {
     this.label = options.label ?? "sovrel-p2p-v1";
     this.protocol = options.protocol ?? "";
     this.openState = options.open ?? false;
     this.maxMessageSizeValue = options.maxMessageSize ?? 262_144;
+    this.reliability = options.reliability === undefined
+      ? Object.freeze({ ordered: true, reliable: true })
+      : options.reliability;
   }
 
   getLabel(): string {
@@ -665,6 +682,10 @@ export class ManualDataChannel implements GatewayP2pDataChannel {
 
   maxMessageSize(): number {
     return this.maxMessageSizeValue;
+  }
+
+  getReliability(): { readonly ordered: boolean; readonly reliable: boolean } | null {
+    return this.reliability;
   }
 
   sendMessageBinary(buffer: Buffer | Uint8Array): boolean {
@@ -731,6 +752,7 @@ export class ManualPeerConnection implements GatewayP2pPeerConnection {
   closeError: Error | null = null;
   localDescriptionValue: { type: string; sdp: string } | null = null;
   answerBeforeEmit: (() => void) | null = null;
+  pauseAnswer = false;
   throwOnRemoteDescription: Error | null = null;
 
   constructor(config: GatewayP2pRtcConfig, answerSdp: string) {
@@ -747,7 +769,14 @@ export class ManualPeerConnection implements GatewayP2pPeerConnection {
     this.localDescriptionTypes.push(type);
     this.answerBeforeEmit?.();
     this.localDescriptionValue = { type, sdp: this.answerSdp };
+    if (this.pauseAnswer) return;
     for (const callback of this.#localDescriptionCallbacks) callback(this.answerSdp, type);
+  }
+
+  emitPendingAnswer(): void {
+    const pending = this.localDescriptionValue;
+    if (!pending) return;
+    for (const callback of this.#localDescriptionCallbacks) callback(pending.sdp, pending.type);
   }
 
   localDescription(): { readonly type: string; readonly sdp: string } | null {

@@ -49,11 +49,25 @@ export interface P2pHarnessOptions {
   readonly timers?: ManualTimers;
   readonly now?: number;
   readonly stunServers?: readonly GatewayP2pStunServer[];
+  readonly stunAllowedHosts?: readonly string[];
   readonly writeGate?: GatewayP2pWriteGate;
   readonly classifyRequest?: (
     auth: import("../src/mobile/protocol/types.js").MobileAuthContext,
     method: string,
   ) => import("../src/mobile/p2p/types.js").GatewayP2pRequestSafety | null;
+  readonly allowStagedRequest?: (
+    auth: import("../src/mobile/protocol/types.js").MobileAuthContext,
+    request: import("@sovrel/mobile-contracts").Request,
+  ) => boolean;
+  readonly authorizeHook?: (
+    input: import("../src/mobile/p2p/types.js").GatewayP2pAuthorizationInput,
+    next: () => Promise<GatewayP2pAuthoritySnapshot | null>,
+  ) => Promise<GatewayP2pAuthoritySnapshot | null>;
+  readonly verifyTicketHook?: (
+    ticket: import("@sovrel/p2p-transport").CandidateTicket,
+    canonicalBytes: Uint8Array,
+    next: () => boolean,
+  ) => boolean | Promise<boolean>;
 }
 
 export function createP2pHarness(options: P2pHarnessOptions = {}) {
@@ -75,6 +89,8 @@ export function createP2pHarness(options: P2pHarnessOptions = {}) {
   for (const fixture of fixtures) {
     authorities.set(fixture.ticket.deviceId, makeAuthority(fixture));
   }
+  const defaultAuthorize = async (input: import("../src/mobile/p2p/types.js").GatewayP2pAuthorizationInput) =>
+    authorities.get(input.ticket.deviceId) ?? null;
   let randomCounter = 0;
   const adapter = new GatewayP2pAdapter({
     enabled: true,
@@ -92,15 +108,21 @@ export function createP2pHarness(options: P2pHarnessOptions = {}) {
     noiseEngine: noise,
     verifyTicket: (ticket, canonicalBytes) => {
       const fixture = fixtureByDevice.get(ticket.deviceId);
-      return fixture
+      const verified = fixture
         ? verifyCandidateTicketSignature(
             ticket,
             canonicalBytes,
             fixture.gatewayEdPublicKey,
           )
         : false;
+      return options.verifyTicketHook
+        ? options.verifyTicketHook(ticket, canonicalBytes, () => verified)
+        : verified;
     },
-    authorize: (input) => authorities.get(input.ticket.deviceId) ?? null,
+    authorize: (input) =>
+      options.authorizeHook
+        ? options.authorizeHook(input, () => defaultAuthorize(input))
+        : defaultAuthorize(input),
     createProtocolConnection: (input) => {
       const connection = new ManualProtocolConnection(input);
       protocols.push(connection);
@@ -110,7 +132,13 @@ export function createP2pHarness(options: P2pHarnessOptions = {}) {
       method === "sessions.write" ? "operation" : "read"),
     gatewayX25519PrivateKey: () => Uint8Array.from(Buffer.alloc(32, 0x66)),
     ...(options.stunServers === undefined ? {} : { stunServers: options.stunServers }),
+    ...(options.stunAllowedHosts === undefined
+      ? {}
+      : { stunAllowedHosts: options.stunAllowedHosts }),
     ...(options.writeGate === undefined ? {} : { writeGate: options.writeGate }),
+    ...(options.allowStagedRequest === undefined
+      ? {}
+      : { allowStagedRequest: options.allowStagedRequest }),
   });
 
   function fixture(index = 0): TicketFixture {

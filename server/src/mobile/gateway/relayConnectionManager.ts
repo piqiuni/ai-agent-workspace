@@ -102,6 +102,10 @@ export class GatewayRelayConnectionManager {
   readonly #routes = new Map<string, RouteState>();
   readonly #ensuring = new Map<string, Promise<void>>();
   readonly #desired = new Map<string, DesiredRoute>();
+  readonly #retiredWriteConnections: Array<{
+    readonly deviceId: string;
+    readonly connection: import("../protocol/connection.js").MobileProtocolConnection;
+  }> = [];
   readonly #retryPolicy: GatewayRelayRetryPolicy;
   readonly #timer: GatewayRelayTimer;
   #closed = false;
@@ -152,6 +156,50 @@ export class GatewayRelayConnectionManager {
     for (const routeId of routeIds) {
       void this.ensureRoute(routeId).catch(() => {});
     }
+  }
+
+  inspectWriteState(deviceId: string): {
+    readonly inspectable: boolean;
+    readonly connections: number;
+    readonly inFlightWrites: number;
+  } {
+    let connections = 0;
+    let inFlightWrites = 0;
+    for (const state of this.#routes.values()) {
+      if (!state.auth || state.auth.deviceId !== deviceId || !state.connection) continue;
+      try {
+        const count = state.connection.inFlightCount();
+        if (!Number.isSafeInteger(count) || count < 0) {
+          return { inspectable: false, connections: 0, inFlightWrites: 0 };
+        }
+        connections += 1;
+        inFlightWrites += count;
+      } catch {
+        return { inspectable: false, connections: 0, inFlightWrites: 0 };
+      }
+    }
+    for (let index = this.#retiredWriteConnections.length - 1; index >= 0; index -= 1) {
+      const retired = this.#retiredWriteConnections[index]!;
+      try {
+        const count = retired.connection.inFlightCount();
+        if (!Number.isSafeInteger(count) || count < 0) {
+          return { inspectable: false, connections: 0, inFlightWrites: 0 };
+        }
+        if (count === 0) {
+          this.#retiredWriteConnections.splice(index, 1);
+          continue;
+        }
+        if (retired.deviceId !== deviceId) continue;
+        connections += 1;
+        inFlightWrites += count;
+      } catch {
+        return { inspectable: false, connections: 0, inFlightWrites: 0 };
+      }
+    }
+    if (this.#retiredWriteConnections.length > 512) {
+      return { inspectable: false, connections: 0, inFlightWrites: 0 };
+    }
+    return { inspectable: true, connections, inFlightWrites };
   }
 
   async revokeDevice(deviceId: string): Promise<void> {
@@ -401,6 +449,7 @@ export class GatewayRelayConnectionManager {
   }
 
   async #resetSession(state: RouteState): Promise<void> {
+    const previousDeviceId = state.auth?.deviceId;
     state.generation += 1;
     state.candidate = null;
     state.candidateDeviceId = null;
@@ -408,6 +457,15 @@ export class GatewayRelayConnectionManager {
     const connection = state.connection;
     state.connection = null;
     if (connection) {
+      if (previousDeviceId) {
+        try {
+          if (connection.inFlightCount() > 0) {
+            this.#retiredWriteConnections.push({ deviceId: previousDeviceId, connection });
+          }
+        } catch {
+          this.#retiredWriteConnections.push({ deviceId: previousDeviceId, connection });
+        }
+      }
       await connection.close("gateway_session_reset").catch(() => {});
     }
     const session = state.session;
@@ -454,7 +512,6 @@ export class GatewayRelayConnectionManager {
     state.generation += 1;
     state.candidate = null;
     state.candidateDeviceId = null;
-    state.auth = null;
     await state.socket.close(code, reason).catch(() => {});
     if (reconnect) this.#scheduleRetry(state.routeId);
     void this.#resetSession(state).catch(() => {});

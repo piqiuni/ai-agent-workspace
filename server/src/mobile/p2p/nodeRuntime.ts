@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { GatewayP2pError } from "./errors.js";
 import type {
   GatewayP2pDataChannel,
+  GatewayP2pDataChannelReliability,
   GatewayP2pPeerConnection,
   GatewayP2pRtcConfig,
   GatewayP2pRuntime,
@@ -47,6 +48,12 @@ interface NodeDataChannelModule {
   cleanup(): void;
 }
 
+export interface NodeDataChannelRuntimeOptions {
+  readonly verifyChannelReliability?: (
+    channel: GatewayP2pDataChannel,
+  ) => GatewayP2pDataChannelReliability | null;
+}
+
 let cachedModule: NodeDataChannelModule | null | undefined;
 
 function loadNodeDataChannelModule(): NodeDataChannelModule {
@@ -83,12 +90,16 @@ function loadNodeDataChannelModule(): NodeDataChannelModule {
   }
 }
 
-function adaptDataChannel(raw: RawDataChannel): GatewayP2pDataChannel {
-  return {
+function adaptDataChannel(
+  raw: RawDataChannel,
+  verifyReliability?: NodeDataChannelRuntimeOptions["verifyChannelReliability"],
+): GatewayP2pDataChannel {
+  const channel: GatewayP2pDataChannel = {
     getLabel: () => raw.getLabel(),
     getProtocol: () => raw.getProtocol(),
     isOpen: () => raw.isOpen(),
     maxMessageSize: () => raw.maxMessageSize(),
+    getReliability: () => verifyReliability?.(channel) ?? null,
     sendMessageBinary: (buffer) => raw.sendMessageBinary(buffer),
     close: () => raw.close(),
     onOpen: (callback) => raw.onOpen(callback),
@@ -96,9 +107,13 @@ function adaptDataChannel(raw: RawDataChannel): GatewayP2pDataChannel {
     onError: (callback) => raw.onError(callback),
     onMessage: (callback) => raw.onMessage(callback),
   };
+  return channel;
 }
 
-function adaptPeerConnection(raw: RawPeerConnection): GatewayP2pPeerConnection {
+function adaptPeerConnection(
+  raw: RawPeerConnection,
+  verifyReliability?: NodeDataChannelRuntimeOptions["verifyChannelReliability"],
+): GatewayP2pPeerConnection {
   return {
     setRemoteDescription: (sdp, type) => raw.setRemoteDescription(sdp, type),
     setLocalDescription: (type) => raw.setLocalDescription(type),
@@ -112,11 +127,14 @@ function adaptPeerConnection(raw: RawPeerConnection): GatewayP2pPeerConnection {
     onStateChange: (callback) => raw.onStateChange(callback),
     onIceStateChange: (callback) => raw.onIceStateChange(callback),
     onGatheringStateChange: (callback) => raw.onGatheringStateChange(callback),
-    onDataChannel: (callback) => raw.onDataChannel((channel) => callback(adaptDataChannel(channel))),
+    onDataChannel: (callback) =>
+      raw.onDataChannel((channel) => callback(adaptDataChannel(channel, verifyReliability))),
   };
 }
 
-export function createNodeDataChannelRuntime(): GatewayP2pRuntime {
+export function createNodeDataChannelRuntime(
+  options: NodeDataChannelRuntimeOptions = {},
+): GatewayP2pRuntime {
   const module = loadNodeDataChannelModule();
   let cleaned = false;
   return Object.freeze({
@@ -129,7 +147,10 @@ export function createNodeDataChannelRuntime(): GatewayP2pRuntime {
           "node-datachannel runtime was already cleaned up",
         );
       }
-      return adaptPeerConnection(new module.PeerConnection(name, config));
+      return adaptPeerConnection(
+        new module.PeerConnection(name, config),
+        options.verifyChannelReliability,
+      );
     },
     cleanup(): void {
       if (cleaned) return;

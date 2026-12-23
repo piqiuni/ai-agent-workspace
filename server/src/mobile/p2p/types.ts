@@ -1,4 +1,4 @@
-import type { ProtocolMessage } from "@sovrel/mobile-contracts";
+import type { ProtocolMessage, Request } from "@sovrel/mobile-contracts";
 import type {
   AnswerSignalingEnvelope,
   CandidateDescriptor,
@@ -9,6 +9,7 @@ import type {
   OfferSignalingEnvelope,
   P2pBindingMaterial,
   ReassembledMessage,
+  SessionScope,
   Sha256Hex,
   SignalingEnvelope,
   SignalingPhaseBindingMaterial,
@@ -43,12 +44,18 @@ export interface GatewayP2pDataChannel {
   getProtocol(): string;
   isOpen(): boolean;
   maxMessageSize(): number;
+  getReliability?(): GatewayP2pDataChannelReliability | null;
   sendMessageBinary(buffer: Buffer | Uint8Array): boolean;
   close(): void;
   onOpen(callback: () => void): void;
   onClosed(callback: () => void): void;
   onError(callback: (error: string) => void): void;
   onMessage(callback: (message: string | Buffer | ArrayBuffer) => void): void;
+}
+
+export interface GatewayP2pDataChannelReliability {
+  readonly ordered: boolean;
+  readonly reliable: boolean;
 }
 
 export interface GatewayP2pPeerConnection {
@@ -130,8 +137,8 @@ export interface GatewayP2pProtocolConnection {
   receive(input: unknown): Promise<void>;
   close(reason?: string): Promise<void>;
   invalidateAuthorization(): Promise<void>;
-  inFlightCount?(): number;
-  outcomeUnknownCount?(): number;
+  inFlightCount(): number;
+  outcomeUnknownCount(): number;
 }
 
 export interface GatewayP2pProtocolConnectionFactoryInput {
@@ -152,6 +159,24 @@ export interface GatewayP2pWriteGate {
     readonly p2pSessionId: string;
     readonly protocolConnection: GatewayP2pProtocolConnection | null;
   }): GatewayP2pWriteSnapshot | Promise<GatewayP2pWriteSnapshot>;
+  inspectSync?(input: {
+    readonly deviceId: string;
+    readonly p2pSessionId: string;
+    readonly protocolConnection: GatewayP2pProtocolConnection | null;
+  }): GatewayP2pWriteSnapshot;
+}
+
+export interface GatewayP2pWriteStatePart {
+  readonly inspectable: boolean;
+  readonly connections: number;
+  readonly inFlightWrites: number;
+}
+
+export interface GatewayP2pLeaseState {
+  readonly sessionStartedAt: number;
+  readonly issuedAt: number;
+  readonly expiresAt: number;
+  readonly absoluteExpiresAt: number;
 }
 
 export interface GatewayP2pAuthoritySnapshot {
@@ -169,7 +194,7 @@ export interface GatewayP2pAuthoritySnapshot {
   readonly relayRouteId: string;
   readonly relaySessionId: string;
   readonly relayHealthy: boolean;
-  readonly leaseExpiresAt?: number;
+  readonly lease: GatewayP2pLeaseState;
   readonly expectedDeviceX25519PublicKey: Uint8Array;
 }
 
@@ -200,7 +225,7 @@ export interface GatewayP2pRoutePolicy {
   readonly p2pPolicyRevision: number;
   readonly killGeneration: number;
   readonly relayHealthy: boolean;
-  readonly leaseExpiresAt?: number;
+  readonly lease: GatewayP2pLeaseState;
 }
 
 export interface GatewayP2pRoutePolicyProvider {
@@ -221,6 +246,7 @@ export interface GatewayP2pAdapterOptions {
   readonly runtimeFactory?: GatewayP2pRuntimeFactory;
   readonly noiseEngine: GatewayP2pNoiseEngine;
   readonly stunServers?: readonly GatewayP2pStunServer[];
+  readonly stunAllowedHosts?: readonly string[];
   readonly verifyTicket?: (
     ticket: CandidateTicket,
     canonicalBytes: Uint8Array,
@@ -237,6 +263,7 @@ export interface GatewayP2pAdapterOptions {
   ) => GatewayP2pRequestSafety | null;
   readonly gatewayX25519PrivateKey: () => Uint8Array;
   readonly writeGate?: GatewayP2pWriteGate;
+  readonly allowStagedRequest?: (auth: MobileAuthContext, request: Request) => boolean;
 }
 
 export interface GatewayP2pRuntimeConfiguration {
@@ -245,8 +272,10 @@ export interface GatewayP2pRuntimeConfiguration {
   readonly noiseEngine?: GatewayP2pNoiseEngine;
   readonly runtimeFactory?: GatewayP2pRuntimeFactory;
   readonly stunServers?: readonly GatewayP2pStunServer[];
+  readonly stunAllowedHosts?: readonly string[];
   readonly timers?: GatewayP2pTimers;
   readonly writeGate?: GatewayP2pWriteGate;
+  readonly allowStagedRequest?: (auth: MobileAuthContext, request: Request) => boolean;
   readonly now?: () => number;
   readonly randomBytes?: (size: number) => Uint8Array;
 }
@@ -345,6 +374,49 @@ export interface GatewayP2pConfirmResult {
   readonly writeFenceGeneration?: number;
 }
 
+export interface GatewayP2pAttemptContext {
+  readonly runtime: GatewayP2pRuntime;
+  readonly noiseEngine: GatewayP2pNoiseEngine;
+  readonly now: () => number;
+  readonly randomBytes: (size: number) => Uint8Array;
+  readonly timers: GatewayP2pTimers;
+  readonly stunServers?: readonly GatewayP2pStunServer[];
+  readonly stunAllowedHosts?: readonly string[];
+  readonly writeGate?: GatewayP2pWriteGate;
+  readonly allowStagedRequest?: (auth: MobileAuthContext, request: Request) => boolean;
+  readonly gatewayX25519PrivateKey: () => Uint8Array;
+  readonly authorize: (
+    input: GatewayP2pAuthorizationInput,
+  ) => Promise<GatewayP2pAuthoritySnapshot | null>;
+  readonly createProtocolConnection: (
+    input: GatewayP2pProtocolConnectionFactoryInput,
+  ) => GatewayP2pProtocolConnection;
+  readonly classifyRequest?: (
+    auth: MobileAuthContext,
+    method: string,
+  ) => GatewayP2pRequestSafety | null;
+  readonly reserveActive: (
+    attempt: import("./attempt.js").GatewayP2pAttempt,
+  ) => Promise<void> | void;
+  readonly release: (attempt: import("./attempt.js").GatewayP2pAttempt) => void;
+  readonly onCleanupFailed: (
+    attempt: import("./attempt.js").GatewayP2pAttempt,
+    error: import("./errors.js").GatewayP2pError,
+  ) => void;
+}
+
+export interface GatewayP2pAttemptInitialize {
+  readonly ticket: CandidateTicket;
+  readonly projection: GatewayP2pSignalProjection;
+  readonly scope: {
+    readonly candidateTicketDigest: Sha256Hex;
+    readonly sessionScope: SessionScope;
+    readonly sessionScopeDigest: Sha256Hex;
+  };
+  readonly initialAuthority: GatewayP2pAuthoritySnapshot;
+  readonly callbacks?: GatewayP2pAttemptCallbacks;
+}
+
 export interface GatewayP2pAttemptHandle {
   readonly p2pSessionId: string;
   readonly p2pBindingDigest: Sha256Hex;
@@ -363,6 +435,8 @@ export interface GatewayP2pAttemptHandle {
   ): Promise<GatewayP2pConfirmResult>;
   drainLocalSignaling(): readonly SignalingEnvelope[];
   getWriteSafety(): Promise<GatewayP2pWriteSnapshot>;
+  inspectWriteState(): GatewayP2pWriteStatePart;
+  renewAuthorization(): Promise<void>;
   cancel(reason?: CloseReason): Promise<void>;
   close(reason?: CloseReason): Promise<void>;
 }

@@ -28,6 +28,7 @@ export interface GatewayP2pAttemptSignalingOptions {
   readonly randomBytes: (size: number) => Uint8Array;
   readonly onEnvelope?: (envelope: SignalingEnvelope) => Promise<void> | void;
   readonly onFlushError: (error: GatewayP2pError) => void;
+  readonly fence?: () => boolean;
 }
 
 export class GatewayP2pAttemptSignaling {
@@ -36,6 +37,7 @@ export class GatewayP2pAttemptSignaling {
   readonly #randomBytes: (size: number) => Uint8Array;
   readonly #onEnvelope: GatewayP2pAttemptSignalingOptions["onEnvelope"];
   readonly #onFlushError: GatewayP2pAttemptSignalingOptions["onFlushError"];
+  readonly #fence: (() => boolean) | undefined;
   #phaseMaterial: SignalingPhaseBindingMaterial | null = null;
   #finalMaterial: P2pBindingMaterial | null = null;
   #noiseBinding: GatewayP2pNoiseBinding | null = null;
@@ -56,6 +58,7 @@ export class GatewayP2pAttemptSignaling {
     this.#randomBytes = options.randomBytes;
     this.#onEnvelope = options.onEnvelope;
     this.#onFlushError = options.onFlushError;
+    this.#fence = options.fence;
   }
 
   get phaseMaterial(): SignalingPhaseBindingMaterial | null {
@@ -111,11 +114,15 @@ export class GatewayP2pAttemptSignaling {
     this.#nextGatewaySeq = 2;
   }
 
-  account(envelope: SignalingEnvelope): GatewayP2pSignalingUsage {
+  account(
+    envelope: SignalingEnvelope,
+    embeddedMobileCandidates = 0,
+  ): GatewayP2pSignalingUsage {
     const usage = accountGatewayP2pSignaling(
       this.#ticket,
       envelope,
       this.#usage,
+      embeddedMobileCandidates,
     );
     this.#usage = usage;
     return usage;
@@ -131,10 +138,10 @@ export class GatewayP2pAttemptSignaling {
   }
 
   addLocalCandidate(candidate: CandidateDescriptor): void {
-    if (this.#localEndEmitted) {
+    if (this.#closed || !this.#isOpen() || this.#localEndEmitted) {
       throw new GatewayP2pError(
-        "p2p_candidate_rejected",
-        "Candidate arrived after end-of-candidates was emitted",
+        "p2p_closed",
+        "Candidate cannot be added after gathering ended or session closed",
       );
     }
     this.#localCandidates.push(candidate);
@@ -151,6 +158,7 @@ export class GatewayP2pAttemptSignaling {
     const needsEnd = this.#gatheringComplete && !this.#localEndEmitted;
     if (
       this.#closed ||
+      !this.#isOpen() ||
       !this.#finalMaterial ||
       (!hasCandidates && !needsEnd)
     ) {
@@ -164,7 +172,7 @@ export class GatewayP2pAttemptSignaling {
   }
 
   async flush(): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closed || !this.#isOpen()) return;
     const finalMaterial = this.#finalMaterial;
     if (!finalMaterial) return;
     this.assertTicketActive();
@@ -183,6 +191,7 @@ export class GatewayP2pAttemptSignaling {
         })),
       });
       await this.#emit(envelope, finalMaterial);
+      if (!this.#isOpen()) return;
       this.#localEmittedCount = this.#localCandidates.length;
     }
     if (this.#gatheringComplete && !this.#localEndEmitted) {
@@ -196,6 +205,7 @@ export class GatewayP2pAttemptSignaling {
         candidateCount: this.#localCandidates.length,
       });
       await this.#emit(envelope, finalMaterial);
+      if (!this.#isOpen()) return;
       this.#localEndEmitted = true;
     }
   }
@@ -226,6 +236,9 @@ export class GatewayP2pAttemptSignaling {
     envelope: SignalingEnvelope,
     finalMaterial: P2pBindingMaterial,
   ): Promise<void> {
+    if (this.#closed || !this.#isOpen()) {
+      throw new GatewayP2pError("p2p_closed", "P2P signaling session is closed");
+    }
     assertSignalingSender(envelope, "gateway");
     verifyGatewayP2pSignaling(
       envelope,
@@ -245,6 +258,10 @@ export class GatewayP2pAttemptSignaling {
         { cause: error },
       );
     }
+  }
+
+  #isOpen(): boolean {
+    return this.#fence?.() ?? true;
   }
 }
 

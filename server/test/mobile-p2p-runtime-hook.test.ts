@@ -7,13 +7,18 @@ import { createMobileGatewayRuntime } from "../src/mobile/gateway/runtime.js";
 import type { GatewayNoiseHandshake } from "../src/mobile/gateway/noiseTransport.js";
 import { mobileGrantSetDigest } from "../src/mobile/identity/capabilities.js";
 import { createGatewayP2pRuntimeAuthority } from "../src/mobile/p2p/runtimeAuthority.js";
+import { createMobileProtocolConnection } from "../src/mobile/protocol/connection.js";
+import { MobileProtocolRegistry } from "../src/mobile/protocol/capabilities.js";
+import { SqliteMobileOperationLedger } from "../src/mobile/protocol/sqliteOperationLedger.js";
 import {
   CONNECTION_ID,
   DEVICE_ID,
   GATEWAY_ID,
+  ISSUED_AT,
   MockNoiseEngine,
   ROUTE_ID,
   USER_ID,
+  deferred,
   makeProjection,
   makeTicketFixture,
 } from "./p2p-test-helpers.js";
@@ -98,6 +103,8 @@ test("runtime authority verifies the Gateway ticket and re-reads device, grant, 
     createdAt: 1_799_999_999_000,
   } as const;
   let deviceStatus: "active" | "revoked" = "active";
+  let policyGate: Promise<void> | null = null;
+  let policyStarted: (() => void) | null = null;
   let policy = {
     relayRouteId: ROUTE_ID,
     relaySessionId: "relay-session-runtime",
@@ -105,7 +112,12 @@ test("runtime authority verifies the Gateway ticket and re-reads device, grant, 
     p2pPolicyRevision: fixture.ticket.p2pPolicyRevision,
     killGeneration: fixture.ticket.killGeneration,
     relayHealthy: true,
-    leaseExpiresAt: fixture.issuedAt + 60_000,
+    lease: {
+      sessionStartedAt: fixture.issuedAt,
+      issuedAt: fixture.issuedAt,
+      expiresAt: fixture.issuedAt + 60_000,
+      absoluteExpiresAt: fixture.issuedAt + 8 * 60 * 60 * 1_000,
+    },
   };
   const device = {
     id: DEVICE_ID,
@@ -167,7 +179,15 @@ test("runtime authority verifies the Gateway ticket and re-reads device, grant, 
             }
           : null,
     } as never,
-    policy: { inspect: async () => policy },
+    policy: {
+      inspect: async () => {
+        const started = policyStarted;
+        policyStarted = null;
+        started?.();
+        if (policyGate) await policyGate;
+        return policy;
+      },
+    },
     now: () => fixture.issuedAt,
   });
 
@@ -196,5 +216,70 @@ test("runtime authority verifies the Gateway ticket and re-reads device, grant, 
   assert.equal(await authority.authorize(input), null);
   policy = { ...policy, routeGeneration: fixture.ticket.routeGeneration, relayHealthy: false };
   assert.equal(await authority.authorize(input), null);
+
+  policy = { ...policy, relayHealthy: true };
+  const started = deferred<void>();
+  const hold = deferred<void>();
+  policyStarted = () => started.resolve();
+  policyGate = hold.promise;
+  const racing = authority.authorize(input);
+  await started.promise;
+  deviceStatus = "revoked";
+  hold.resolve();
+  policyGate = null;
+  assert.equal(await racing, null);
+});
+
+test("MobileProtocolConnection exposes durable outcome_unknown state without a zero fallback", async () => {
+  const database = new DatabaseSync(":memory:");
+  const ledger = new SqliteMobileOperationLedger(database);
+  const connection = createMobileProtocolConnection({
+    enabled: true,
+    send: async () => {},
+    auth: {
+      userId: USER_ID,
+      deviceId: DEVICE_ID,
+      grantRevision: "1",
+      grants: ["sessions.read"],
+    },
+    gatewayId: GATEWAY_ID,
+    gatewayVersion: "0.1.73-test",
+    registry: new MobileProtocolRegistry(),
+    operationLedger: ledger,
+    now: () => ISSUED_AT,
+  });
+  const operationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  await ledger.begin({
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    operationId,
+    method: "p2p.write",
+    capabilityId: "p2p.write",
+    methodRevision: 1,
+    fingerprint: "sha256:test",
+    createdAt: ISSUED_AT,
+  });
+  await ledger.finish({
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    operationId,
+    state: "outcome_unknown",
+    error: {
+      code: "internal_error",
+      messageKey: "mobile.error.internal_error",
+      safeToRetrySameOperation: false,
+    },
+    settledAt: ISSUED_AT + 1,
+  });
+  try {
+    assert.equal(connection.inFlightCount(), 0);
+    assert.equal(connection.outcomeUnknownCount(), 1);
+    assert.equal(
+      ledger.countOutcomeUnknown({ userId: USER_ID, deviceId: DEVICE_ID }, ISSUED_AT),
+      1,
+    );
+  } finally {
+    database.close();
+  }
 });
 

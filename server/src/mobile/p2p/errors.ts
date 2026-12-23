@@ -1,10 +1,11 @@
-import type { CloseReason, P2pContractError } from "@sovrel/p2p-transport";
+import { P2pContractError, type CloseReason } from "@sovrel/p2p-transport";
 
 export type GatewayP2pErrorCode =
   | "p2p_disabled"
   | "p2p_invalid_request"
   | "p2p_ticket_rejected"
   | "p2p_ticket_expired"
+  | "p2p_ticket_consumed"
   | "p2p_binding_mismatch"
   | "p2p_identity_revoked"
   | "p2p_authorization_changed"
@@ -25,6 +26,7 @@ export type GatewayP2pErrorCode =
   | "p2p_noise_unavailable"
   | "p2p_noise_protocol_error"
   | "p2p_fragment_protocol_error"
+  | "p2p_staged_request_blocked"
   | "p2p_write_hazard"
   | "p2p_cleanup_failed"
   | "p2p_cleanup_blocked"
@@ -75,8 +77,12 @@ export function gatewayP2pErrorFromContract(
     case "expired":
     case "ticket_expired":
     case "future_dated":
-    case "ticket_consumed":
       return new GatewayP2pError("p2p_ticket_expired", "P2P ticket is no longer active", {
+        cause: error,
+        retryable: false,
+      });
+    case "ticket_consumed":
+      return new GatewayP2pError("p2p_ticket_consumed", "P2P ticket was already consumed", {
         cause: error,
         retryable: false,
       });
@@ -149,5 +155,36 @@ export function errorCodeForCloseReason(reason: CloseReason): GatewayP2pErrorCod
     case "normal":
       return "p2p_closed";
   }
+}
+
+export function gatewayP2pCloseReasonForError(error: GatewayP2pError): CloseReason {
+  switch (error.code) {
+    case "p2p_identity_revoked":
+    case "p2p_ticket_consumed":
+      return "revoked";
+    case "p2p_authorization_changed":
+    case "p2p_policy_disallowed":
+    case "p2p_staged_request_blocked":
+      return "policy_changed";
+    case "p2p_timeout":
+      return "timeout";
+    case "p2p_binding_mismatch":
+      return "replay";
+    case "p2p_cancelled":
+      return "cancelled";
+    default:
+      return "failed";
+  }
+}
+
+export function gatewayP2pCleanError(
+  error: unknown,
+  fallback: GatewayP2pErrorCode,
+): GatewayP2pError {
+  if (error instanceof GatewayP2pError) return error;
+  if (error instanceof P2pContractError) {
+    return gatewayP2pErrorFromContract(error, fallback);
+  }
+  return normalizeGatewayP2pError(error, fallback);
 }
 

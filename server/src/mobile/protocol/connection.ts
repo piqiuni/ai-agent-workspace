@@ -119,6 +119,13 @@ export class MobileProtocolConnection {
     return this.activeRequests.size;
   }
 
+  outcomeUnknownCount(): number {
+    return this.options.operationLedger.countOutcomeUnknown(
+      { userId: this.auth.userId, deviceId: this.auth.deviceId },
+      this.now(),
+    );
+  }
+
   subscriptionCount(): number {
     return this.subscriptions?.count() ?? 0;
   }

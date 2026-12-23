@@ -9,7 +9,8 @@ This notice applies to the Windows Gateway P2P runtime introduced by issue
 - License: `MPL-2.0`
 - Tarball integrity: `sha512-rIxbsUYCAcLznFnWWSebBQzrqaMfmQk/I3to85bp9IR7hiFRpHctJhovIDWl0gJIc7wQJbpinnMWLJwKle9U9g==`
 - Source: <https://github.com/murat-dogan/node-datachannel>
-- Pinned release tag: `e572f9232c3b7d9525eff9a981192efd25690a7f`
+- Release tag `v0.33.7`: commit `e572f9232c3b7d9525eff9a981192efd25690a7f`
+- npm publish `gitHead`: `ebaa2ac6d42ac6054022902ce07b3e6323fd808c`
 - Node engine: `>=18.20.0`
 
 `node-datachannel` is distributed under the Mozilla Public License 2.0. The
@@ -20,29 +21,50 @@ full license text is included in `MPL-2.0.txt`.
 - Project: `paullouisageneau/libdatachannel`
 - Version: `v0.24.6`
 - License: `MPL-2.0`
-- Source: <https://github.com/paullouisageneau/libdatachannel/tree/v0.24.6>
+- Release tag object: `d9617a53201615ef729e99dc39ad6736982d0346`
+- Release tag commit: `6b1e2e620f1e37f0eafeee702eaea0043cb305fd`
+- Source: <https://github.com/paullouisageneau/libdatachannel/tree/6b1e2e620f1e37f0eafeee702eaea0043cb305fd>
 
 The `node-datachannel@0.33.7` build pins `libdatachannel` to `v0.24.6` in its
-CMake configuration. The prebuilt Windows addon contains the native library;
-the corresponding source is available from the upstream tag above. Any
-redistribution must keep the MPL notices and make the covered source available
-as required by MPL-2.0 section 3.2.
+CMake configuration. The prebuilt Windows addon statically includes
+`libdatachannel` plus its pinned native submodules:
+
+| Native component | Commit | License | Source |
+| --- | --- | --- | --- |
+| `libjuice` | `b89c792e3612faf2f12cf35bcc56857313a06be3` | MPL-2.0 | <https://github.com/paullouisageneau/libjuice/tree/b89c792e3612faf2f12cf35bcc56857313a06be3> |
+| `usrsctp` | `fec583d54493f879d2ae44a743423bf8a04371ab` | BSD-3-Clause | <https://github.com/paullouisageneau/usrsctp/tree/fec583d54493f879d2ae44a743423bf8a04371ab> |
+| `libsrtp` | `24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5` | BSD-3-Clause | <https://github.com/cisco/libsrtp/tree/24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5> |
+| `plog` | `94899e0b926ac1b0f4750bfbd495167b4a6ae9ef` | MIT | <https://github.com/SergiusTheBest/plog/tree/94899e0b926ac1b0f4750bfbd495167b4a6ae9ef> |
+| `nlohmann/json` | `55f93686c01528224f448c19128836e7df245f72` | MIT | <https://github.com/nlohmann/json/tree/55f93686c01528224f448c19128836e7df245f72> |
+
+Any redistribution must keep the MPL notices and make the covered source
+available as required by MPL-2.0 section 3.2. See
+`SOURCE-DISCLOSURE.md`. `MIT.txt`, `BSD-3-Clause.txt`, and `Apache-2.0.txt`
+provide the full texts for the other licenses referenced by the native graph.
 
 ## Optional Prebuilt Platform Packages
 
 `node-datachannel@0.33.7` declares exact optional packages at version `0.33.7`
 for Android, Darwin, Linux, and Windows architectures. Each package declares
-`MPL-2.0`; the lockfile records its registry integrity. The Windows x64 package
-used for the primary Gateway target is:
+`MPL-2.0`, has the same npm `gitHead` as the wrapper, and records its registry
+integrity in `package-lock.json` and the CycloneDX SBOM:
 
-- `@node-datachannel/win32-x64-msvc@0.33.7`
-- Integrity: `sha512-aGWqdG7tquq5ys+v3Spy8ZVU7YiQlb/dWJu1bfsNUQR7zzt9ApCdCp5DPebbKfNFHFB7c8kHxCApQJ6coqIBoA==`
+- `@node-datachannel/android-arm64`
+- `@node-datachannel/darwin-arm64`
+- `@node-datachannel/darwin-x64`
+- `@node-datachannel/linux-arm64-gnu`
+- `@node-datachannel/linux-arm64-musl`
+- `@node-datachannel/linux-x64-gnu`
+- `@node-datachannel/linux-x64-musl`
+- `@node-datachannel/win32-arm64-msvc`
+- `@node-datachannel/win32-x64-msvc`
 
 ## detect-libc 2.1.2
 
 - Package: `detect-libc@2.1.2`
 - License: `Apache-2.0`
 - Tarball integrity: `sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==`
+- npm publish `gitHead`: `98928b7d26bd5c50dee12af0e433b47825d84df0`
 - Source: <https://github.com/lovell/detect-libc>
 
 ## Audit Baseline

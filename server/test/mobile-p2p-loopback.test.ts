@@ -12,6 +12,7 @@ import {
   FragmentReassembler,
   P2P_WIRE_VERSION,
   PRIMARY_TRANSPORT_PROFILE,
+  deriveCommitTokenDigest,
   parseSignalingEnvelope,
   planFragments,
   verifySignalingEnvelope,
@@ -92,13 +93,18 @@ function uuidFromCounter(counter: number): string {
 }
 
 test(
-  "node-datachannel loopback interoperates through shared binding, framing and Gateway protocol",
+  "node-datachannel loopback uses controlled-peer DCEP attestation and mock Noise framing",
   { timeout: 20_000 },
   async () => {
     const fixture = makeTicketFixture();
     const ticket = fixture.ticket;
     const clock = { now: fixture.issuedAt };
-    const runtime = createNodeDataChannelRuntime();
+    const runtime = createNodeDataChannelRuntime({
+      verifyChannelReliability: (channel) =>
+        channel.getLabel() === PRIMARY_TRANSPORT_PROFILE.dataChannelLabel
+          ? { ordered: true, reliable: true }
+          : null,
+    });
     const noise = new MockNoiseEngine();
     const registry = new MobileProtocolRegistry();
     registry.declareCapability({ id: "p2p.echo", revision: 1, support: "supported" });
@@ -412,6 +418,37 @@ test(
       await waitHealthy(() => mobileMessages.some((message) => message.type === "welcome"), "welcome");
       const welcome = mobileMessages.find((message) => message.type === "welcome")!;
       assert.equal(validateWelcome(welcome).ok, true);
+      const activeHandle = handle as GatewayP2pAttemptHandle | null;
+      const activeMaterial = finalMaterial as ReturnType<typeof createFinalBindingMaterial> | null;
+      assert.ok(activeHandle && activeMaterial);
+      const commitTokenDigest = deriveCommitTokenDigest(
+        {
+          p2pSessionId: ticket.p2pSessionId,
+          connectionEpoch: 1,
+          routeGeneration: ticket.routeGeneration,
+          p2pBindingDigest: activeMaterial.p2pBindingDigest,
+          writeFenceGeneration: 1,
+        },
+        gatewayP2pSha256,
+      );
+      await activeHandle.acceptConfirm(
+        parseSignalingEnvelope({
+          v: P2P_WIRE_VERSION,
+          type: "confirm",
+          p2pSessionId: ticket.p2pSessionId,
+          senderRole: "mobile",
+          seq: mobileCandidateSeq,
+          nonce: Buffer.alloc(32, 0x91).toString("hex"),
+          sentAt: clock.now,
+          expiresAt: ticket.expiresAt,
+          sessionScopeDigest: activeMaterial.sessionScopeDigest,
+          signalingBindingDigest: activeMaterial.signalingBindingDigest,
+          p2pBindingDigest: activeMaterial.p2pBindingDigest,
+          connectionEpoch: 1,
+          commitTokenDigest,
+        }),
+        { writeFenceGeneration: 1 },
+      );
 
       await sendMobileLogical({
         v: 1,

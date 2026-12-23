@@ -7,6 +7,7 @@ import type {
 import type {
   MobileOperationBeginResult,
   MobileOperationLedger,
+  MobileOperationScope,
   MobileOperationRegistration,
   MobileOperationStatusResult,
   OperationLedgerIdentity,
@@ -158,6 +159,30 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
     return Number((this.#database.prepare(
       `SELECT COUNT(*) AS count FROM mobile_protocol_operations`,
     ).get() as { readonly count: number }).count);
+  }
+
+  countOutcomeUnknown(scope: MobileOperationScope, now: number): number {
+    if (!scope.userId.trim() || !scope.deviceId.trim()) {
+      throw new Error("Operation ledger scope fields must be non-empty");
+    }
+    const rows = this.#database.prepare(
+      `SELECT receipt_json, created_at
+       FROM mobile_protocol_operations
+       WHERE user_id = ? AND device_id = ?`,
+    ).all(scope.userId, scope.deviceId) as Array<{
+      readonly receipt_json: string;
+      readonly created_at: number;
+    }>;
+    let count = 0;
+    for (const row of rows) {
+      if (
+        now - row.created_at < this.#retentionMs &&
+        parseReceipt(row.receipt_json).state === "outcome_unknown"
+      ) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   #find(identity: OperationLedgerIdentity): StoredRow | undefined {

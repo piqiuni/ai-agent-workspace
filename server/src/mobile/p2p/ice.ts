@@ -11,10 +11,12 @@ import type {
 
 const SERVICE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const STUN_URL =
-  /^stun:(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(?::(\d{1,5}))?$/;
+  /^stun:(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?))(?::(\d{1,5}))?$/;
+const ALLOWED_HOST = /^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$/;
 
 export function validateGatewayP2pStunServers(
   input: readonly GatewayP2pStunServer[] | undefined,
+  allowedHostsInput: readonly string[] | undefined,
 ): readonly GatewayP2pStunServer[] {
   if (input === undefined) return Object.freeze([]);
   if (!Array.isArray(input) || input.length > 4) {
@@ -22,6 +24,7 @@ export function validateGatewayP2pStunServers(
   }
   const serviceIds = new Set<string>();
   const urls = new Set<string>();
+  const allowedHosts = normalizeAllowedHosts(allowedHostsInput);
   const servers: GatewayP2pStunServer[] = [];
   for (const server of input) {
     if (
@@ -46,8 +49,15 @@ export function validateGatewayP2pStunServers(
         );
       }
       const match = STUN_URL.exec(raw);
-      if (match?.[1] !== undefined) {
-        const port = Number(match[1]);
+      const host = (match?.[1] ?? match?.[2] ?? "").replace(/^\[|\]$/g, "").toLowerCase();
+      if (!host || !allowedHosts.has(host)) {
+        throw new GatewayP2pError(
+          "p2p_policy_disallowed",
+          "Self-hosted STUN host is not in the configured allowlist",
+        );
+      }
+      if (match?.[3] !== undefined) {
+        const port = Number(match[3]);
         if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
           throw new GatewayP2pError("p2p_invalid_request", "STUN port is invalid");
         }
@@ -69,6 +79,7 @@ export function validateGatewayP2pStunServers(
 export function resolveGatewayP2pRtcConfig(
   ticket: CandidateTicket,
   configuredStunServers: readonly GatewayP2pStunServer[] | undefined,
+  allowedStunHosts: readonly string[] | undefined,
 ): GatewayP2pRtcConfig {
   if (
     ticket.candidatePolicy.gatherRelay ||
@@ -85,7 +96,7 @@ export function resolveGatewayP2pRtcConfig(
     );
   }
 
-  const servers = validateGatewayP2pStunServers(configuredStunServers);
+  const servers = validateGatewayP2pStunServers(configuredStunServers, allowedStunHosts);
   const iceServers: string[] = [];
   if (ticket.candidatePolicy.gatherSrflx) {
     const allowedStunServices = new Set(
@@ -117,5 +128,23 @@ export function resolveGatewayP2pRtcConfig(
     disableFingerprintVerification: false as const,
     disableAutoGathering: false as const,
   });
+}
+
+function normalizeAllowedHosts(input: readonly string[] | undefined): Set<string> {
+  if (input === undefined) return new Set();
+  if (!Array.isArray(input) || input.length > 16) {
+    throw new GatewayP2pError("p2p_policy_disallowed", "STUN host allowlist is invalid");
+  }
+  const hosts = new Set<string>();
+  for (const raw of input) {
+    const host = typeof raw === "string"
+      ? raw.replace(/^\[|\]$/g, "").toLowerCase()
+      : "";
+    if (!host || !ALLOWED_HOST.test(host) || host.includes("*")) {
+      throw new GatewayP2pError("p2p_policy_disallowed", "STUN host allowlist entry is invalid");
+    }
+    hosts.add(host);
+  }
+  return hosts;
 }
 
