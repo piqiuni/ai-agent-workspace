@@ -117,6 +117,11 @@ export interface OperationLedgerIdentity {
   readonly operationId: string;
 }
 
+export interface MobileOperationScope {
+  readonly userId: string;
+  readonly deviceId: string;
+}
+
 export interface MobileOperationRegistration extends OperationLedgerIdentity {
   readonly method: string;
   readonly capabilityId: string;
@@ -147,6 +152,7 @@ export interface MobileOperationLedger {
     readonly settledAt: number;
   }): Promise<OperationReceipt>;
   get(identity: OperationLedgerIdentity, now: number): Promise<MobileOperationStatusResult>;
+  countOutcomeUnknown(scope: MobileOperationScope, now: number): number;
 }
 
 export interface ReplayLogEntry {

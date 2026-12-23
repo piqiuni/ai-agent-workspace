@@ -1,0 +1,209 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:46700000-0000-4000-8000-000000000467",
+  "version": 4,
+  "metadata": {
+    "timestamp": "2026-12-23T00:00:00.000Z",
+    "lifecycles": [{ "phase": "build" }],
+    "tools": [{ "vendor": "OpenAI", "name": "Codex", "version": "GPT-5" }],
+    "component": {
+      "bom-ref": "ai-agent-workspace-gateway-p2p@0.1.73",
+      "type": "library",
+      "name": "ai-agent-workspace-gateway-p2p",
+      "version": "0.1.73",
+      "scope": "required",
+      "description": "Windows x64 Gateway P2P runtime dependency graph",
+      "purl": "pkg:npm/ai-agent-workspace-gateway-p2p@0.1.73"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "node-datachannel@0.33.7",
+      "type": "library",
+      "name": "node-datachannel",
+      "version": "0.33.7",
+      "scope": "required",
+      "description": "Node.js bindings for libdatachannel",
+      "purl": "pkg:npm/node-datachannel@0.33.7",
+      "licenses": [{ "license": { "id": "MPL-2.0" } }],
+      "hashes": [{ "alg": "SHA-512", "content": "ac8c5bb1460201c2f39c59d659279b050ceba9a31f99093f237b68f396e9f4847b862151a4772d261a2f2035a5d2024873bc1025ba629e73162c9c0a95ef54f6" }],
+      "properties": [
+        { "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" },
+        { "name": "sovrel:releaseTag", "value": "v0.33.7" },
+        { "name": "sovrel:releaseTagCommit", "value": "e572f9232c3b7d9525eff9a981192efd25690a7f" },
+        { "name": "sovrel:npm:integrity", "value": "sha512-rIxbsUYCAcLznFnWWSebBQzrqaMfmQk/I3to85bp9IR7hiFRpHctJhovIDWl0gJIc7wQJbpinnMWLJwKle9U9g==" },
+        { "name": "sovrel:nodeEngine", "value": ">=18.20.0" },
+        { "name": "sovrel:libdatachannelTag", "value": "v0.24.6" },
+        { "name": "sovrel:libdatachannelCommit", "value": "6b1e2e620f1e37f0eafeee702eaea0043cb305fd" }
+      ],
+      "externalReferences": [
+        { "type": "distribution", "url": "https://registry.npmjs.org/node-datachannel/-/node-datachannel-0.33.7.tgz" },
+        { "type": "vcs", "url": "https://github.com/murat-dogan/node-datachannel/tree/e572f9232c3b7d9525eff9a981192efd25690a7f" },
+        { "type": "website", "url": "https://github.com/murat-dogan/node-datachannel#readme" }
+      ]
+    },
+    {
+      "bom-ref": "@node-datachannel/win32-x64-msvc@0.33.7",
+      "type": "library",
+      "name": "@node-datachannel/win32-x64-msvc",
+      "version": "0.33.7",
+      "scope": "optional",
+      "description": "Prebuilt Windows x64 addon shipped by the Gateway P2P runtime",
+      "purl": "pkg:npm/%40node-datachannel/win32-x64-msvc@0.33.7",
+      "licenses": [{ "license": { "id": "MPL-2.0" } }],
+      "hashes": [{ "alg": "SHA-512", "content": "6865aa746eedaaeab9cacfafdd2a72f19554ed889095bfdd589bb56dfb0d51047bcf3b7d02909d0a9e433de6db29f3451c507b73c907c42029409e9ca2a201a0" }],
+      "properties": [{ "name": "sovrel:npm:gitHead", "value": "ebaa2ac6d42ac6054022902ce07b3e6323fd808c" }],
+      "externalReferences": [
+        { "type": "distribution", "url": "https://registry.npmjs.org/@node-datachannel/win32-x64-msvc/-/win32-x64-msvc-0.33.7.tgz" }
+      ]
+    },
+    {
+      "bom-ref": "detect-libc@2.1.2",
+      "type": "library",
+      "name": "detect-libc",
+      "version": "2.1.2",
+      "scope": "required",
+      "purl": "pkg:npm/detect-libc@2.1.2",
+      "licenses": [{ "license": { "id": "Apache-2.0" } }],
+      "hashes": [{ "alg": "SHA-512", "content": "06d8f604e38ef37a375b21f9f5ef0c817b3111055c6ab9143a9118aee6c1d2eaf09cdd74c90dfae2bb22072535d67665a966199b4e62fe87fb8a8e26ce2841b5" }],
+      "properties": [{ "name": "sovrel:npm:gitHead", "value": "98928b7d26bd5c50dee12af0e433b47825d84df0" }],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/lovell/detect-libc/tree/98928b7d26bd5c50dee12af0e433b47825d84df0" }
+      ]
+    },
+    {
+      "bom-ref": "libdatachannel@0.24.6",
+      "type": "library",
+      "name": "libdatachannel",
+      "version": "0.24.6",
+      "scope": "required",
+      "purl": "pkg:github/paullouisageneau/libdatachannel@v0.24.6",
+      "licenses": [{ "license": { "id": "MPL-2.0" } }],
+      "properties": [
+        { "name": "sovrel:releaseTag", "value": "v0.24.6" },
+        { "name": "sovrel:tagObject", "value": "d9617a53201615ef729e99dc39ad6736982d0346" },
+        { "name": "sovrel:commit", "value": "6b1e2e620f1e37f0eafeee702eaea0043cb305fd" }
+      ],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/paullouisageneau/libdatachannel/tree/6b1e2e620f1e37f0eafeee702eaea0043cb305fd" }
+      ]
+    },
+    {
+      "bom-ref": "openssl@3.6.5",
+      "type": "library",
+      "name": "OpenSSL",
+      "version": "3.6.5",
+      "scope": "required",
+      "description": "Cryptography and TLS library statically embedded in the Windows x64 native addon",
+      "purl": "pkg:github/openssl/openssl@openssl-3.6.5",
+      "licenses": [{ "license": { "id": "Apache-2.0" } }],
+      "properties": [
+        { "name": "sovrel:embeddedVersion", "value": "OpenSSL 3.6.5 29 Sep 2026" },
+        { "name": "sovrel:releaseTag", "value": "openssl-3.6.5" },
+        { "name": "sovrel:tagObject", "value": "f93be98fe7c796e92fc999dd1a21a5212d4e4f8e" },
+        { "name": "sovrel:commit", "value": "c8bd5a57108599ac650bbae77fcabe3109dab2e8" }
+      ],
+      "externalReferences": [
+        { "type": "distribution", "url": "https://github.com/openssl/openssl/archive/refs/tags/openssl-3.6.5.tar.gz" },
+        { "type": "vcs", "url": "https://github.com/openssl/openssl/tree/c8bd5a57108599ac650bbae77fcabe3109dab2e8" }
+      ]
+    },
+    {
+      "bom-ref": "libjuice@b89c792e3612faf2f12cf35bcc56857313a06be3",
+      "type": "library",
+      "name": "libjuice",
+      "version": "b89c792e3612faf2f12cf35bcc56857313a06be3",
+      "scope": "required",
+      "purl": "pkg:github/paullouisageneau/libjuice@b89c792e3612faf2f12cf35bcc56857313a06be3",
+      "licenses": [{ "license": { "id": "MPL-2.0" } }],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/paullouisageneau/libjuice/tree/b89c792e3612faf2f12cf35bcc56857313a06be3" }
+      ]
+    },
+    {
+      "bom-ref": "usrsctp@fec583d54493f879d2ae44a743423bf8a04371ab",
+      "type": "library",
+      "name": "usrsctp",
+      "version": "fec583d54493f879d2ae44a743423bf8a04371ab",
+      "scope": "required",
+      "purl": "pkg:github/paullouisageneau/usrsctp@fec583d54493f879d2ae44a743423bf8a04371ab",
+      "licenses": [{ "license": { "id": "BSD-3-Clause" } }],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/paullouisageneau/usrsctp/tree/fec583d54493f879d2ae44a743423bf8a04371ab" }
+      ]
+    },
+    {
+      "bom-ref": "libsrtp@24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
+      "type": "library",
+      "name": "libsrtp",
+      "version": "24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
+      "scope": "required",
+      "purl": "pkg:github/cisco/libsrtp@24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
+      "licenses": [{ "license": { "id": "BSD-3-Clause" } }],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/cisco/libsrtp/tree/24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5" }
+      ]
+    },
+    {
+      "bom-ref": "plog@94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+      "type": "library",
+      "name": "plog",
+      "version": "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+      "scope": "required",
+      "purl": "pkg:github/SergiusTheBest/plog@94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+      "licenses": [{ "license": { "id": "MIT" } }],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/SergiusTheBest/plog/tree/94899e0b926ac1b0f4750bfbd495167b4a6ae9ef" }
+      ]
+    },
+    {
+      "bom-ref": "nlohmann-json@55f93686c01528224f448c19128836e7df245f72",
+      "type": "library",
+      "name": "nlohmann/json",
+      "version": "55f93686c01528224f448c19128836e7df245f72",
+      "scope": "required",
+      "purl": "pkg:github/nlohmann/json@55f93686c01528224f448c19128836e7df245f72",
+      "licenses": [{ "license": { "id": "MIT" } }],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/nlohmann/json/tree/55f93686c01528224f448c19128836e7df245f72" }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "ai-agent-workspace-gateway-p2p@0.1.73",
+      "dependsOn": ["node-datachannel@0.33.7"]
+    },
+    {
+      "ref": "node-datachannel@0.33.7",
+      "dependsOn": [
+        "detect-libc@2.1.2",
+        "@node-datachannel/win32-x64-msvc@0.33.7"
+      ]
+    },
+    {
+      "ref": "libdatachannel@0.24.6",
+      "dependsOn": [
+        "libjuice@b89c792e3612faf2f12cf35bcc56857313a06be3",
+        "usrsctp@fec583d54493f879d2ae44a743423bf8a04371ab",
+        "libsrtp@24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
+        "plog@94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+        "nlohmann-json@55f93686c01528224f448c19128836e7df245f72",
+        "openssl@3.6.5"
+      ]
+    },
+    { "ref": "detect-libc@2.1.2", "dependsOn": [] },
+    { "ref": "openssl@3.6.5", "dependsOn": [] },
+    {
+      "ref": "@node-datachannel/win32-x64-msvc@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    { "ref": "libjuice@b89c792e3612faf2f12cf35bcc56857313a06be3", "dependsOn": [] },
+    { "ref": "usrsctp@fec583d54493f879d2ae44a743423bf8a04371ab", "dependsOn": [] },
+    { "ref": "libsrtp@24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5", "dependsOn": [] },
+    { "ref": "plog@94899e0b926ac1b0f4750bfbd495167b4a6ae9ef", "dependsOn": [] },
+    { "ref": "nlohmann-json@55f93686c01528224f448c19128836e7df245f72", "dependsOn": [] }
+  ]
+}

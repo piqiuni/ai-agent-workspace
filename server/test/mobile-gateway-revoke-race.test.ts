@@ -29,6 +29,7 @@ class ManualRelaySocket implements GatewayRelaySocketConnection {
   readonly closeCalls: Array<{ readonly code: number; readonly reason: string }> = [];
   #message: ((frame: Uint8Array) => void) | null = null;
   #close: ((event: { readonly code: number; readonly reason: string }) => void) | null = null;
+  #closeHold: Promise<void> | null = null;
   #closed = false;
 
   async send(): Promise<void> {}
@@ -49,9 +50,20 @@ class ManualRelaySocket implements GatewayRelaySocketConnection {
 
   async close(code = 1000, reason = "client_close"): Promise<void> {
     this.closeCalls.push({ code, reason });
+    const hold = this.#closeHold;
+    this.#closeHold = null;
+    if (hold) await hold;
     if (this.#closed) return;
     this.#closed = true;
     this.#close?.({ code, reason });
+  }
+
+  holdNextClose(): () => void {
+    let release!: () => void;
+    this.#closeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return release;
   }
 
   emitMessage(frame: Uint8Array): void {
@@ -233,6 +245,106 @@ test("revoke cancels a hung initiator step and ignores its late resolution", asy
   assert.equal(responderCalls, 0);
   assert.equal(race.protocolConnections(), 0);
   await race.manager.close();
+});
+
+test("Relay retired write state remains visible while socket close awaits", async () => {
+  let socket!: ManualRelaySocket;
+  let protocolInFlight = 1;
+  let protocolConnections = 0;
+  let protocolCloseCalls = 0;
+  let authorizeCalls = 0;
+  const timer = new ManualTimer();
+  const runtime = {
+    authorizeNoiseConnection() {
+      authorizeCalls += 1;
+      return {
+        auth: {
+          userId: "owner",
+          deviceId: DEVICE_ID,
+          grantRevision: "1",
+          grants: ["sessions.write"],
+        },
+        expectedDeviceX25519PublicKey: Buffer.alloc(32, 4),
+      };
+    },
+    createProtocolConnection() {
+      protocolConnections += 1;
+      return {
+        receive: async () => {},
+        close: async () => {
+          protocolCloseCalls += 1;
+        },
+        invalidateAuthorization: async () => {},
+        inFlightCount: () => protocolInFlight,
+        outcomeUnknownCount: () => 0,
+      };
+    },
+    gatewayRelayCredential() {
+      return {
+        origin: "wss://relay.example.test",
+        credential: Buffer.alloc(32, 5),
+        expiresAt: Date.now() + 60_000,
+      };
+    },
+    gatewayRelayPrivateKey() {
+      return Buffer.alloc(32, 6);
+    },
+    noiseTransport: {
+      async startResponder() {
+        return {
+          async readInitiatorMessage() {
+            return new Uint8Array();
+          },
+          async createResponderMessage() {
+            return Uint8Array.of(2);
+          },
+          async finish() {
+            return { handshakeHash: Buffer.alloc(32), session: session() };
+          },
+          async abort() {},
+        };
+      },
+      async close() {},
+    },
+  } as unknown as GatewayRelayProtocolRuntime;
+  const manager = new GatewayRelayConnectionManager({
+    runtime,
+    socketFactory: {
+      async open() {
+        socket = new ManualRelaySocket();
+        return socket;
+      },
+    },
+    timer,
+  });
+  await manager.ensureRoute(ROUTE_ID);
+  socket.emitMessage(preamble());
+  await waitFor(() => authorizeCalls >= 2, "preamble authorization");
+  socket.emitMessage(Uint8Array.of(1, 2, 3));
+  await waitFor(() => protocolConnections === 1, "Relay protocol connection");
+
+  const releaseClose = socket.holdNextClose();
+  const revocation = manager.revokeDevice(DEVICE_ID);
+  assert.deepEqual(manager.inspectWriteState(DEVICE_ID), {
+    inspectable: true,
+    connections: 1,
+    inFlightWrites: 1,
+  });
+  releaseClose();
+  await revocation;
+  await waitFor(() => protocolCloseCalls === 1, "retired connection close");
+  assert.deepEqual(manager.inspectWriteState(DEVICE_ID), {
+    inspectable: true,
+    connections: 1,
+    inFlightWrites: 1,
+  });
+  protocolInFlight = 0;
+  assert.deepEqual(manager.inspectWriteState(DEVICE_ID), {
+    inspectable: true,
+    connections: 0,
+    inFlightWrites: 0,
+  });
+  await manager.close();
 });
 
 function setupWithSocket() {

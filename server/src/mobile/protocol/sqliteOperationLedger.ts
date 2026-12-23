@@ -7,6 +7,7 @@ import type {
 import type {
   MobileOperationBeginResult,
   MobileOperationLedger,
+  MobileOperationScope,
   MobileOperationRegistration,
   MobileOperationStatusResult,
   OperationLedgerIdentity,
@@ -54,6 +55,7 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
     this.#database = database;
     this.#retentionMs = retention;
     ensureMobileOperationLedgerSchema(database);
+    this.#recoverInFlightOperations();
   }
 
   async begin(registration: MobileOperationRegistration): Promise<MobileOperationBeginResult> {
@@ -160,12 +162,82 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
     ).get() as { readonly count: number }).count);
   }
 
+  countOutcomeUnknown(scope: MobileOperationScope, now: number): number {
+    if (!scope.userId.trim() || !scope.deviceId.trim()) {
+      throw new Error("Operation ledger scope fields must be non-empty");
+    }
+    const rows = this.#database.prepare(
+      `SELECT receipt_json, created_at
+       FROM mobile_protocol_operations
+       WHERE user_id = ? AND device_id = ?`,
+    ).all(scope.userId, scope.deviceId) as Array<{
+      readonly receipt_json: string;
+      readonly created_at: number;
+    }>;
+    let count = 0;
+    for (const row of rows) {
+      const state = parseReceipt(row.receipt_json).state;
+      if (
+        now - row.created_at < this.#retentionMs &&
+        (state === "in_progress" || state === "outcome_unknown")
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   #find(identity: OperationLedgerIdentity): StoredRow | undefined {
     return this.#database.prepare(
       `SELECT fingerprint, method, receipt_json, created_at
        FROM mobile_protocol_operations
        WHERE user_id = ? AND device_id = ? AND operation_id = ?`,
     ).get(identity.userId, identity.deviceId, identity.operationId) as StoredRow | undefined;
+  }
+
+  #recoverInFlightOperations(): void {
+    const rows = this.#database.prepare(
+      `SELECT user_id, device_id, operation_id, method, receipt_json, updated_at
+       FROM mobile_protocol_operations
+       WHERE receipt_json LIKE '%in_progress%'`,
+    ).all() as Array<{
+      readonly user_id: string;
+      readonly device_id: string;
+      readonly operation_id: string;
+      readonly method: string;
+      readonly receipt_json: string;
+      readonly updated_at: number;
+    }>;
+    const update = this.#database.prepare(
+      `UPDATE mobile_protocol_operations
+       SET receipt_json = ?, updated_at = ?
+       WHERE user_id = ? AND device_id = ? AND operation_id = ?`,
+    );
+    for (const row of rows) {
+      const current = parseReceipt(row.receipt_json);
+      if (current.state !== "in_progress") continue;
+      const recovered: OperationReceipt = {
+        operationId: row.operation_id,
+        method: row.method,
+        state: "outcome_unknown",
+        fingerprintMatched: current.fingerprintMatched,
+        safeToResendSameOperationId: false,
+        error: {
+          code: "internal_error",
+          messageKey: "mobile.error.internal_error",
+          detail: "Gateway restarted before operation completion was recorded",
+          safeToRetrySameOperation: false,
+        },
+        settledAt: row.updated_at,
+      };
+      update.run(
+        JSON.stringify(recovered),
+        row.updated_at,
+        row.user_id,
+        row.device_id,
+        row.operation_id,
+      );
+    }
   }
 }
 

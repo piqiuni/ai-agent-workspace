@@ -6,6 +6,7 @@ import type {
 import type {
   MobileOperationBeginResult,
   MobileOperationLedger,
+  MobileOperationScope,
   MobileOperationRegistration,
   MobileOperationStatusResult,
   OperationLedgerIdentity,
@@ -122,6 +123,24 @@ export class InMemoryOperationLedger implements MobileOperationLedger {
       return { operationId: identity.operationId, state: "expired" };
     }
     return cloneReceipt(stored.receipt);
+  }
+
+  countOutcomeUnknown(scope: MobileOperationScope, now: number): number {
+    if (!scope.userId.trim() || !scope.deviceId.trim()) {
+      throw new Error("Operation ledger scope fields must be non-empty");
+    }
+    const prefix = `${scope.userId}\u0000${scope.deviceId}\u0000`;
+    let count = 0;
+    for (const [key, stored] of this.operations) {
+      if (
+        key.startsWith(prefix) &&
+        stored.receipt.state === "outcome_unknown" &&
+        !isExpired(stored, now, this.retentionMs)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   count(): number {
