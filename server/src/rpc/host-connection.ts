@@ -704,7 +704,12 @@ export class HostConnection {
     };
   }
 
-  async request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
+  async request<T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (this.host.config.kind === "local" && method === "thread/resume") {
       throw new RpcError(
         method,
@@ -713,7 +718,8 @@ export class HostConnection {
       );
     }
     const transport = await this.ensureConnected();
-    return transport.request<T>(method, params, timeoutMs);
+    signal?.throwIfAborted();
+    return transport.request<T>(method, params, timeoutMs, signal);
   }
 
   respond(id: string, result: unknown, expectedThreadId?: string): RequestResponseOutcome {

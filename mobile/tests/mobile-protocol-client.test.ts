@@ -820,10 +820,27 @@ test('stream callbacks serialize, duplicate frames dedupe, and ACK requires the 
   }));
   await settleStream();
   assert.deepEqual(order, ['start-1']);
-  await assert.rejects(subscription.ack(c1), ProtocolAdapterError);
+  let queuedAckState = 'pending';
+  const queuedAck = subscription.ack(c1).then(
+    () => {
+      queuedAckState = 'resolved';
+    },
+    () => {
+      queuedAckState = 'rejected';
+    },
+  );
+  assert.equal(queuedAckState, 'pending');
   releaseFirst();
   await settleStream();
+  await queuedAck;
+  assert.equal(queuedAckState, 'resolved');
   assert.deepEqual(order, ['start-1', 'end-1', 'start-2', 'end-2']);
+  assert.deepEqual(
+    fixture.transport.sent
+      .filter((message) => message.type === 'stream.ack')
+      .map((message) => (message.cursor as { seq: number }).seq),
+    [1],
+  );
   await assert.rejects(subscription.ack(c1), ProtocolAdapterError);
   await subscription.ack(c2);
   assert.deepEqual(fixture.transport.sent.at(-1)?.cursor, c2);

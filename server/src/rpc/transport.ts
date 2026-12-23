@@ -40,7 +40,12 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 
 export interface Transport {
   setHandlers(handlers: TransportHandlers): void;
-  request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
+  request<T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<T>;
   notify(method: string, params?: unknown): void;
   respond(id: number | string, result: unknown): void;
   respondError(id: number | string, code: number, message: string): void;
@@ -61,25 +66,44 @@ abstract class BaseTransport implements Transport {
     this.handlers = handlers;
   }
 
-  request<T = unknown>(method: string, params?: unknown, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+  request<T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (this.closed) return Promise.reject(new RpcError(method, "transport closed"));
+    if (signal?.aborted) return Promise.reject(new RpcError(method, "request cancelled"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
+      const cleanupAbort = (): void => {
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = (): void => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        cleanupAbort();
+        reject(new RpcError(method, "request cancelled"));
+      };
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return;
+        cleanupAbort();
         reject(new RpcError(method, `${method} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       this.pending.set(id, {
         method,
         resolve: (value) => {
           clearTimeout(timer);
+          cleanupAbort();
           resolve(value as T);
         },
         reject: (error) => {
           clearTimeout(timer);
+          cleanupAbort();
           reject(error);
         },
       });
+      signal?.addEventListener("abort", onAbort, { once: true });
       this.send({ id, method, params: params ?? {} });
     });
   }

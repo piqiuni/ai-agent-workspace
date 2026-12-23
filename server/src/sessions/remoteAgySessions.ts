@@ -1,13 +1,16 @@
 import zlib from "node:zlib";
 import { BoundedCache } from "../boundedCache.js";
 import type { HostConfig } from "../db.js";
-import { runRemoteAsync, type RemoteAsyncResult } from "../rpc/host-remote-exec.js";
+import {
+  runRemoteAsync,
+  type RemoteAsyncLimits,
+  type RemoteAsyncResult,
+} from "../rpc/host-remote-exec.js";
 import { sanitizeUsageText } from "../usage/pricing.js";
 import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
-  MAX_AGY_FULL_TRANSCRIPT_BYTES,
 } from "./localAgyTranscript.js";
 import type { AgySummaryDbRow } from "./localSessionUtils.js";
 import type { SessionReadResult, SessionSummary } from "./types.js";
@@ -19,12 +22,15 @@ const MAX_CONVERSATIONS = 200;
 const DISCOVERY_CACHE_TTL_MS = 20_000;
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 18_000;
 const DEFAULT_TRANSCRIPT_TIMEOUT_MS = 25_000;
+const REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024;
 
 export type RemoteRunnerFn = (
   config: HostConfig,
   command: string[],
   timeoutMs?: number,
   connectTimeoutSeconds?: number,
+  signal?: AbortSignal,
+  limits?: RemoteAsyncLimits,
 ) => Promise<RemoteAsyncResult>;
 
 export interface RemoteAgySessionSummary extends SessionSummary {
@@ -259,8 +265,10 @@ export async function discoverRemoteAgySessions(
     limit?: number;
     timeoutMs?: number;
     runRemoteAsync?: RemoteRunnerFn;
+    signal?: AbortSignal;
   } = {},
 ): Promise<RemoteAgySessionSummary[]> {
+  options.signal?.throwIfAborted();
   if (config.kind !== "ssh") return [];
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? MAX_CONVERSATIONS), 1), 400);
   const now = Date.now();
@@ -276,7 +284,9 @@ export async function discoverRemoteAgySessions(
       ["python3", "-c", REMOTE_AGY_DISCOVER_SCRIPT, String(limit)],
       options.timeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
       10,
+      options.signal,
     );
+    options.signal?.throwIfAborted();
     if (!result.ok) {
       if (result.code === 127 || /python3.*not found|command not found/i.test(result.stderr)) {
         return [];
@@ -341,22 +351,36 @@ export async function readRemoteAgySessionTranscript(
     turns?: number;
     timeoutMs?: number;
     runRemoteAsync?: RemoteRunnerFn;
+    signal?: AbortSignal;
   } = {},
 ): Promise<(SessionReadResult & { session: SessionSummary }) | null> {
+  options.signal?.throwIfAborted();
   if (config.kind !== "ssh") return null;
   const cid = rawConversationId.startsWith("agy:") ? rawConversationId.slice(4) : rawConversationId;
   if (!SAFE_ID_RE.test(cid)) return null;
   const runner = options.runRemoteAsync ?? runRemoteAsync;
-  const maxBytes = Math.min(MAX_AGY_FULL_TRANSCRIPT_BYTES, 2 * 1024 * 1024);
+  const maxBytes = REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES;
   const result = await runner(
     config,
     ["python3", "-c", REMOTE_AGY_READ_SCRIPT, cid, String(maxBytes)],
     options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
     10,
+    options.signal,
+    {
+      stdoutLimitBytes: REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES,
+      failOnStdoutOverflow: true,
+    },
   );
-  if (!result.ok) {
+  options.signal?.throwIfAborted();
+  if (!result.ok || result.stdoutOverflow) {
     if (result.code === 127) return null;
-    throw new Error(result.timedOut ? "Remote AGY transcript read timed out" : result.stderr.trim() || "Remote AGY transcript read failed");
+    throw new Error(
+      result.stdoutOverflow
+        ? "Remote AGY transcript exceeded the 2 MiB output limit"
+        : result.timedOut
+          ? "Remote AGY transcript read timed out"
+          : result.stderr.trim() || "Remote AGY transcript read failed",
+    );
   }
   const payload = JSON.parse(result.stdout || "{}") as {
     found?: boolean;

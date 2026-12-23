@@ -95,6 +95,7 @@ export interface ListOptions {
   search?: string | null;
   requestTimeoutMs?: number;
   ownershipTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface SessionReadResult {

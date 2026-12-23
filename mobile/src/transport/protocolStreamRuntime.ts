@@ -33,6 +33,12 @@ interface ActiveStream {
   expectedEpoch?: string;
   lastReceivedSeq: number;
   acceptedCursor?: MobileProtocolStreamCursor;
+  inFlightCursor?: MobileProtocolStreamCursor;
+  pendingAcks: Array<{
+    readonly cursor: MobileProtocolStreamCursor;
+    readonly resolve: () => void;
+    readonly reject: (error: ProtocolAdapterError) => void;
+  }>;
 }
 
 export interface ProtocolStreamRegistryHooks {
@@ -80,6 +86,7 @@ export class ProtocolStreamRegistry {
       expectedStreamId: parsed.cursor?.streamId,
       expectedEpoch: parsed.cursor?.epoch,
       lastReceivedSeq: parsed.cursor?.seq ?? 0,
+      pendingAcks: [],
     };
     this.#streams.set(active.subscriptionId, active);
     const orphaned = this.#orphanBuffers.get(active.subscriptionId);
@@ -133,6 +140,13 @@ export class ProtocolStreamRegistry {
       if (active.closed) continue;
       active.closed = true;
       active.queue.splice(0);
+      rejectPendingAcks(
+        active,
+        new ProtocolAdapterError("protocol_failed", {
+          protocolCode: "stream_failed",
+          safeToRetrySameOperation: false,
+        }),
+      );
       try {
         active.input.onInvalidated?.(error);
       } catch {
@@ -161,23 +175,32 @@ export class ProtocolStreamRegistry {
             safeToRetrySameOperation: false,
           });
         }
-        if (
-          !active.acceptedCursor ||
-          checked.streamId !== active.acceptedCursor.streamId ||
-          checked.epoch !== active.acceptedCursor.epoch ||
-          checked.seq !== active.acceptedCursor.seq
-        ) {
-          throw new ProtocolAdapterError('protocol_failed', {
-            protocolCode: 'invalid_stream_ack',
-            safeToRetrySameOperation: false,
-          });
+        if (active.acceptedCursor && sameCursor(checked, active.acceptedCursor)) {
+          await this.#hooks.sendAck(active.subscriptionId, checked);
+          return;
         }
-        await this.#hooks.sendAck(active.subscriptionId, checked);
+        if (active.inFlightCursor && sameCursor(checked, active.inFlightCursor)) {
+          await new Promise<void>((resolve, reject) => {
+            active.pendingAcks.push({ cursor: checked, resolve, reject });
+          });
+          return;
+        }
+        throw new ProtocolAdapterError('protocol_failed', {
+          protocolCode: 'invalid_stream_ack',
+          safeToRetrySameOperation: false,
+        });
       },
       close: async () => {
         if (active.closed) return;
         active.closed = true;
         active.queue.splice(0);
+        rejectPendingAcks(
+          active,
+          new ProtocolAdapterError("protocol_failed", {
+            protocolCode: "subscription_closed",
+            safeToRetrySameOperation: false,
+          }),
+        );
         this.#streams.delete(active.subscriptionId);
         this.#closedIds.add(active.subscriptionId);
         if (this.#closedIds.size > MAX_BUFFERED_STREAM_EVENTS) {
@@ -239,9 +262,22 @@ export class ProtocolStreamRegistry {
     try {
       while (!active.closed && active.queue.length > 0) {
         const event = active.queue.shift()!;
+        if (event.kind === 'snapshot' || event.kind === 'delta') {
+          active.inFlightCursor = Object.freeze({ ...event.cursor });
+        }
         try {
           await active.input.onEvent(event);
-        } catch {
+        } catch (error) {
+          active.inFlightCursor = undefined;
+          rejectPendingAcks(
+            active,
+            error instanceof ProtocolAdapterError
+              ? error
+              : new ProtocolAdapterError('protocol_failed', {
+                  protocolCode: 'stream_callback_failed',
+                  safeToRetrySameOperation: false,
+                }),
+          );
           this.#hooks.failConnection(new ProtocolAdapterError('protocol_failed', {
             protocolCode: 'stream_callback_failed',
             safeToRetrySameOperation: false,
@@ -251,7 +287,29 @@ export class ProtocolStreamRegistry {
         if (active.closed) return;
         if (event.kind === 'snapshot' || event.kind === 'delta') {
           active.acceptedCursor = Object.freeze({ ...event.cursor });
+          active.inFlightCursor = undefined;
+          const pending = active.pendingAcks.splice(0);
+          for (const entry of pending) {
+            if (!sameCursor(entry.cursor, active.acceptedCursor)) {
+              entry.reject(new ProtocolAdapterError('protocol_failed', {
+                protocolCode: 'invalid_stream_ack',
+                safeToRetrySameOperation: false,
+              }));
+              continue;
+            }
+            void this.#hooks.sendAck(active.subscriptionId, entry.cursor).then(
+              entry.resolve,
+              entry.reject,
+            );
+          }
         } else {
+          rejectPendingAcks(
+            active,
+            new ProtocolAdapterError("protocol_failed", {
+              protocolCode: "subscription_closed",
+              safeToRetrySameOperation: false,
+            }),
+          );
           active.closed = true;
           this.#streams.delete(active.subscriptionId);
           return;
@@ -377,6 +435,24 @@ function validateCursor(value: unknown): MobileProtocolStreamCursor {
     epoch: value.epoch,
     seq: value.seq,
   });
+}
+
+function sameCursor(
+  left: MobileProtocolStreamCursor,
+  right: MobileProtocolStreamCursor,
+): boolean {
+  return (
+    left.streamId === right.streamId &&
+    left.epoch === right.epoch &&
+    left.seq === right.seq
+  );
+}
+
+function rejectPendingAcks(
+  active: ActiveStream,
+  error: ProtocolAdapterError,
+): void {
+  for (const pending of active.pendingAcks.splice(0)) pending.reject(error);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

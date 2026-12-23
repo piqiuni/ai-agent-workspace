@@ -216,8 +216,10 @@ export async function listAgyConversations(
     includeInternal?: boolean;
     includeEmpty?: boolean;
     timeoutMs?: number;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ conversations: AgyConversation[]; warning: string | null }> {
+  options.signal?.throwIfAborted();
   ensureHostEnabled(host.config);
   if (!hostSupportsAgy(host)) throw new Error("AGY is not available on this host");
   const session = agentSessionFor(userId, host.id);
@@ -229,15 +231,19 @@ export async function listAgyConversations(
     return { conversations: cached.conversations, warning: null };
   }
   try {
-    const result = (await agentAgy(
-      session,
-      host.id,
-      "list",
-      {},
-      options.timeoutMs ?? 30_000,
+    const result = (await abortableAgy(
+      agentAgy(
+        session,
+        host.id,
+        "list",
+        {},
+        options.timeoutMs ?? 30_000,
+      ),
+      options.signal,
     )) as {
       conversations?: Record<string, unknown>[];
     };
+    options.signal?.throwIfAborted();
     const conversations = (result?.conversations ?? [])
       .map((row) => conversationFromRow(row))
       .filter(
@@ -257,11 +263,31 @@ export async function listAgyConversations(
       : conversations;
     return { conversations: filtered, warning: null };
   } catch (error) {
+    if (options.signal?.aborted) throw options.signal.reason ?? error;
     if (cached) {
       return { conversations: cached.conversations, warning: "stale cache" };
     }
     throw error;
   }
+}
+
+async function abortableAgy<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason ?? new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function normalizeTurn(raw: Record<string, unknown>): TranscriptTurn {

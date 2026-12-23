@@ -186,8 +186,17 @@ test('rich block validation enforces boundaries, exact keys, and safe text', () 
 
 test('session deltas and stream events use exact schemas, full cursors, and ADR topic', () => {
   assert.deepEqual(
-    parseSessionDelta({ kind: 'item.upsert', item: message() }),
-    { kind: 'item.upsert', item: message() },
+    parseSessionDelta({ kind: 'item.upsert', item: message(), beforeItemId: null }),
+    { kind: 'item.upsert', item: message(), beforeItemId: null },
+  );
+  assert.equal(parseSessionDelta({ kind: 'item.upsert', item: message() }), null);
+  assert.equal(
+    parseSessionDelta({ kind: 'item.upsert', item: message(), beforeItemId: 1 }),
+    null,
+  );
+  assert.equal(
+    parseSessionDelta({ kind: 'item.upsert', item: message(), beforeItemId: 'bad id' }),
+    null,
   );
   assert.deepEqual(
     parseSessionDelta({ kind: 'item.remove', itemId: 'item-1' }),

@@ -33,6 +33,7 @@ export async function listSessions(
   connection: HostConnection,
   options: ListOptions,
 ): Promise<{ sessions: SessionSummary[]; nextCursor: string | null }> {
+  options.signal?.throwIfAborted();
   const limit = Math.min(Math.max(Number(options.limit || 60), 1), 200);
   const result = await connection.request<{ data?: unknown[]; nextCursor?: string | null }>(
     "thread/list",
@@ -45,7 +46,9 @@ export async function listSessions(
       searchTerm: options.search?.trim() || null,
     },
     options.requestTimeoutMs ?? 90_000,
+    options.signal,
   );
+  options.signal?.throwIfAborted();
   const rows = Array.isArray(result?.data) ? result.data : [];
   const sessions = rows.map(mapThread).filter((session) => session.id);
   for (const session of sessions) {
@@ -110,6 +113,7 @@ export async function listSessions(
     Object.assign(session, normalizeExternalActivity(session));
     rememberSummary(connection.host.id, session.id, session);
   }
+  options.signal?.throwIfAborted();
   return { sessions, nextCursor: result?.nextCursor ?? null };
 }
 
@@ -233,8 +237,10 @@ export async function readSession(
     timelineLimit?: number;
     fresh?: boolean;
     session?: SessionSummary | null;
+    signal?: AbortSignal;
   } = {},
 ): Promise<SessionReadResult> {
+  options.signal?.throwIfAborted();
   const limit = Math.min(Math.max(Number(options.turns || 80), 1), 500);
   const cacheKey = `${hostId}:${threadId}`;
   const cached = getSessionCacheEntry(cacheKey);
@@ -244,11 +250,12 @@ export async function readSession(
     Date.now() - cached.at < (options.live ? 2500 : 60_000) &&
     (!cached.value.hasOlder || cached.value.turns.length >= limit)
   ) {
+    options.signal?.throwIfAborted();
     return cached.value;
   }
   const flightKey = `${cacheKey}:${limit}:${options.timelineLimit ?? "default"}`;
   const existingFlight = inFlightSessionReads.get(flightKey);
-  if (existingFlight) return existingFlight;
+  if (existingFlight) return await abortable(existingFlight, options.signal);
 
   const task = readSessionUncached(connection, hostId, threadId, limit, cacheKey, options).finally(
     () => {
@@ -258,7 +265,7 @@ export async function readSession(
     },
   );
   inFlightSessionReads.set(flightKey, task);
-  return task;
+  return await abortable(task, options.signal);
 }
 
 async function readSessionUncached(
@@ -273,8 +280,10 @@ async function readSessionUncached(
     timelineLimit?: number;
     fresh?: boolean;
     session?: SessionSummary | null;
+    signal?: AbortSignal;
   },
 ): Promise<SessionReadResult> {
+  options.signal?.throwIfAborted();
   const startedAt = Date.now();
   let warning: string | null = null;
   const suppliedSummary = options.session ?? null;
@@ -292,11 +301,18 @@ async function readSessionUncached(
   // rollout timeline are enough to keep the console readable.
   if (!session) {
     try {
-      const read = await connection.request<{ thread?: unknown }>("thread/read", { threadId }, 20_000);
+      const read = await connection.request<{ thread?: unknown }>(
+        "thread/read",
+        { threadId },
+        20_000,
+        options.signal,
+      );
+      options.signal?.throwIfAborted();
       session = mapThread(read?.thread);
       rolloutPath = session.rolloutPath ?? "";
       rememberSummary(hostId, threadId, session);
     } catch (error) {
+      if (options.signal?.aborted) throw options.signal.reason ?? error;
       warning = (error as Error).message;
       if (!session) {
         session = known ? { ...known } : {
@@ -342,7 +358,9 @@ async function readSessionUncached(
       const loaded = await loadRollout(connection, hostId, threadId, rolloutPath, {
         turns: limit,
         cwd: session.cwd,
+        signal: options.signal,
       });
+      options.signal?.throwIfAborted();
       version = loaded.version;
       usage = loaded.usage;
       hasOlder = loaded.hasOlder || loaded.turns.length > limit;
@@ -375,6 +393,7 @@ async function readSessionUncached(
       }));
       if (mapped.length) source = "rollout";
     } catch (error) {
+      if (options.signal?.aborted) throw options.signal.reason ?? error;
       warning = warning ?? (error as Error).message;
     }
   }
@@ -397,8 +416,10 @@ async function readSessionUncached(
         "thread/timeline/list",
         { threadId, limit: options.timelineLimit ?? Math.min(Math.max(limit * 50, 1000), 4000) },
         20_000,
+        options.signal,
       )
       .catch(() => null);
+    options.signal?.throwIfAborted();
 
     const turnOrder: string[] = [];
     const seenTurns = new Set<string>();
@@ -466,10 +487,13 @@ async function readSessionUncached(
           "thread/turns/list",
           { threadId, limit, sortDirection: "desc", itemsView: "summary" },
           8_000,
+          options.signal,
         );
+        options.signal?.throwIfAborted();
         mapped = (turns.data ?? []).map((turn) => mapTurn(turn, hostId, session.cwd)).reverse();
         if (mapped.length) source = "turns";
-      } catch {
+      } catch (error) {
+        if (options.signal?.aborted) throw options.signal.reason ?? error;
         warning = "transcript unavailable for this thread";
       }
     }
@@ -511,5 +535,25 @@ async function readSessionUncached(
     usage,
   };
   rememberSession(cacheKey, { at: Date.now(), value, version });
+  options.signal?.throwIfAborted();
   return value;
+}
+
+async function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason ?? new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }

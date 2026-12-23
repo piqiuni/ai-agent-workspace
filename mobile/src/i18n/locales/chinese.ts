@@ -1,6 +1,6 @@
 import type { AppCopy } from './english';
 
-import { chineseConnectSourceCopy, chineseMoreDataSourceCopy } from './connectSourceCopy';
+import { chineseConnectSourceCopy, chineseMoreDataSourceCopy, chineseWorkStateCopy } from './connectSourceCopy';
 
 export const chinese: AppCopy = {
   tabs: {
@@ -25,7 +25,7 @@ export const chinese: AppCopy = {
     readOnly: '只读',
     notConnected: '未连接',
   },
-  work: {
+  work: { ...chineseWorkStateCopy,
     title: '工作',
     subtitle: 'Windows 网关',
     attention: '需要处理',

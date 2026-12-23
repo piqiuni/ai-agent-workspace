@@ -20,19 +20,18 @@ import {
   type GatewayStreamSubscription,
 } from './gatewaySource';
 import { gatewaySourceInvalidationForTransition } from './gatewaySourceTransitions';
+import {
+  openGatewaySourceStream,
+  type ActiveGatewayStreamInvalidation,
+} from './gatewayStreamBoundary';
 
 const GatewaySourceContext = createContext<GatewaySource | null>(null);
-
-interface ActiveStreamInvalidation {
-  readonly connectionId: string;
-  readonly notify: (error: GatewaySourceError) => void;
-}
 
 export function GatewaySourceProvider({ children }: PropsWithChildren) {
   const connection = useGatewayConnection();
   const { demoPreviewEnabled, setDemoPreviewEnabled } = useAppShell();
   const invalidationRef = useRef(new GatewaySourceInvalidationHub());
-  const activeInvalidationsRef = useRef(new Set<ActiveStreamInvalidation>());
+  const activeInvalidationsRef = useRef(new Set<ActiveGatewayStreamInvalidation>());
   const previousReadyRef = useRef<GatewaySourceConnection | null>(null);
   const retainedCacheScopeRef = useRef<GatewaySourceTrustedCacheScope | null>(null);
 
@@ -54,60 +53,12 @@ export function GatewaySourceProvider({ children }: PropsWithChildren) {
   ]);
 
   const openStream = useCallback(
-    async (input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription> => {
-      const ready = connection.state;
-      const connectionId = ready.connectionId ?? 'not-ready';
-      let notified = false;
-      let removed = false;
-      let entry: ActiveStreamInvalidation;
-      const removeEntry = (): void => {
-        if (removed) return;
-        removed = true;
-        activeInvalidationsRef.current.delete(entry);
-      };
-      const notify = (error: GatewaySourceError): void => {
-        if (notified) return;
-        notified = true;
-        removeEntry();
-        try {
-          input.onInvalidated?.(error);
-        } catch {
-          // Consumer invalidation cannot break connection cleanup.
-        }
-      };
-      entry = { connectionId, notify };
-      activeInvalidationsRef.current.add(entry);
-      try {
-        const subscription = await connection.openGatewayStream({
-          ...input,
-          onEvent: async (event) => {
-            if (event.kind === 'closed' || event.kind === 'resync-required') {
-              removeEntry();
-            }
-            await input.onEvent(event);
-          },
-          onInvalidated: notify,
-        });
-        return Object.freeze({
-          subscriptionId: subscription.subscriptionId,
-          topic: subscription.topic,
-          mode: subscription.mode,
-          initialCursor: subscription.initialCursor,
-          get closed() {
-            return subscription.closed;
-          },
-          ack: (cursor: Parameters<GatewayStreamSubscription['ack']>[0]) =>
-            subscription.ack(cursor),
-          close: async () => {
-            removeEntry();
-            await subscription.close();
-          },
-        });
-      } catch (error) {
-        removeEntry();
-        throw error;
-      }
-    },
+    (input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription> =>
+      openGatewaySourceStream(
+        connection,
+        activeInvalidationsRef.current,
+        input,
+      ),
     [connection.openGatewayStream, connection.state],
   );
 

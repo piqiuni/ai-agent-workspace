@@ -28,27 +28,53 @@ export function useSessionController(
   const [state, setState] = useState<SessionStageState>(() =>
     createInitialSessionState(identity, sessionId),
   );
-  const controllerRef = useRef<{ key: string | null; controller: SessionController } | null>(
-    null,
-  );
+  const controllerRef = useRef<{
+    key: string | null;
+    client: SessionStageGatewayClient;
+    controller: SessionController;
+    unsubscribe: () => void;
+  } | null>(null);
 
   useEffect(() => {
-    controllerRef.current = null;
+    const current = controllerRef.current;
+    if (client && sessionId && current?.client === client && current.key === key) {
+      return;
+    }
     if (!client || !sessionId) {
+      if (current && current.key === key && sessionId) {
+        current.controller.disconnect();
+        return;
+      }
+      if (current) {
+        current.unsubscribe();
+        void current.controller.dispose();
+        controllerRef.current = null;
+      }
       setState(createInitialSessionState(identity, sessionId));
-      return undefined;
+      return;
+    }
+    if (current) {
+      current.unsubscribe();
+      void current.controller.dispose();
     }
     const controller = new SessionController(client, sessionId, identity);
-    controllerRef.current = { key, controller };
-    setState(controller.getState());
     const unsubscribe = controller.subscribe(setState);
+    controllerRef.current = { key, client, controller, unsubscribe };
+    setState(controller.getState());
     void controller.start();
-    return () => {
-      unsubscribe();
-      if (controllerRef.current?.controller === controller) controllerRef.current = null;
-      void controller.dispose();
-    };
   }, [client, key]);
+
+  useEffect(
+    () => () => {
+      const current = controllerRef.current;
+      controllerRef.current = null;
+      if (current) {
+        current.unsubscribe();
+        void current.controller.dispose();
+      }
+    },
+    [],
+  );
 
   const effectiveState =
     state.scopeKey === gatewayIdentityKey(identity) && state.sessionId === sessionId

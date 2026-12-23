@@ -98,3 +98,45 @@ exposing the raw user identifier. Live session-read-model/server startup and
 device consumers remain external to this slice. Tests use simulated
 Gateway/transport doubles only; physical-device and live-provider behavior
 remain V4/V5 acceptance work.
+
+## Work and Session Binding
+
+The Work and Session routes read the root connection slice directly through
+`useGatewaySource()`. `createMobileGatewaySource(connectSource, scenarioId)`
+maps that source once:
+
+- explicit `demo` remains the only path to fixture clients;
+- every `real-not-ready` reason stays non-ready, with no fixture fallback;
+- `real-ready` creates `createRealWorkGatewayClient` and
+  `createRealSessionGatewayClient`, which call the negotiated
+  `sessions.work.snapshot`, `sessions.work.follow`, `sessions.snapshot`,
+  `sessions.history`, and `sessions.follow` methods.
+
+`WorkController` consumes Host -> Workspace -> Session snapshots, ordered
+session/attention deltas, ACK, cursor gaps, epoch replacement, and server
+`resync_required`. `SessionController` consumes the same stream contract for
+the session transcript, including the bounded latest window, backward
+`olderPageToken` pages, live `item.upsert` / `item.remove` deltas, and epoch
+replacement. `item.upsert` carries `beforeItemId` ordering metadata; a missing
+target triggers a controlled resync instead of appending blindly. Backward page
+tokens bind session, epoch, generation, and an item anchor, so appends do not
+shift or duplicate history pages. Server `resync-required` events trigger a
+fresh snapshot fetch through the existing controllers instead of guessing
+missing events.
+
+Real clients defer ACK transmission until the controller's event callback has
+returned and the protocol stream runtime has accepted that cursor. Callback
+failure rejects the pending ACK and keeps the stream fail-closed.
+
+The Work screen distinguishes loading, authoritative empty, offline cached,
+revoked, permission-denied, unsupported, incompatible, no-Gateway, and error
+states. A ready connection that drops preserves cached Host/Session metadata
+and transcript items as read-only while offline; revocation clears them.
+Work/Session routes do not import `demoData`, `demoTranscripts`,
+`useFixtureWork`, or low-level transport controllers.
+
+Deterministic coverage lives in
+`tests/gateway-source-work-session-binding.test.ts`,
+`tests/session-stage-render.test.ts`, and the existing Work/Session controller
+suites. It uses local in-memory Gateway doubles and never reads user data or a
+real provider.

@@ -66,7 +66,11 @@ function historyPage(
 function deltaEvent(
   eventCursor: StreamCursor,
   delta:
-    | { readonly kind: 'item.upsert'; readonly item: SessionTranscriptItem }
+    | {
+        readonly kind: 'item.upsert';
+        readonly item: SessionTranscriptItem;
+        readonly beforeItemId: string | null;
+      }
     | { readonly kind: 'item.remove'; readonly itemId: string },
   subscriptionId = SUBSCRIPTION_ID,
 ): unknown {
@@ -198,7 +202,7 @@ test('SessionController applies contiguous deltas, ACKs accepted frames, and ign
   assert.deepEqual(client.acks, []);
 
   const added = messageItem('item-2', 'Second');
-  client.onEvent?.(deltaEvent(cursor(6), { kind: 'item.upsert', item: added }));
+  client.onEvent?.(deltaEvent(cursor(6), { kind: 'item.upsert', beforeItemId: null, item: added }));
   assert.deepEqual(
     controller.getState().items.map((item) => item.id),
     ['item-1', 'item-2'],
@@ -206,7 +210,7 @@ test('SessionController applies contiguous deltas, ACKs accepted frames, and ign
   assert.deepEqual(controller.getState().cursor, cursor(6));
   assert.deepEqual(client.acks, [cursor(6)]);
 
-  client.onEvent?.(deltaEvent(cursor(6), { kind: 'item.upsert', item: messageItem('item-2', 'Stale') }));
+  client.onEvent?.(deltaEvent(cursor(6), { kind: 'item.upsert', beforeItemId: null, item: messageItem('item-2', 'Stale') }));
   assert.equal(controller.getState().items[1]?.id, 'item-2');
   const secondItem = controller.getState().items[1];
   assert.equal(
@@ -221,6 +225,46 @@ test('SessionController applies contiguous deltas, ACKs accepted frames, and ign
   client.onEvent?.(deltaEvent(cursor(7), { kind: 'item.remove', itemId: 'item-1' }));
   assert.deepEqual(controller.getState().items.map((item) => item.id), ['item-2']);
   assert.deepEqual(client.acks, [cursor(6), cursor(7)]);
+  await controller.dispose();
+});
+
+test('SessionController applies insertion ordering and resyncs when a beforeItemId target is missing', async () => {
+  const client = new FakeSessionClient();
+  client.snapshots.push(
+    snapshot(1, [messageItem('item-1'), messageItem('item-3')]),
+    snapshot(5, [messageItem('item-1'), messageItem('item-2'), messageItem('item-3')]),
+  );
+  const controller = new SessionController(client, SESSION_ID, IDENTITY);
+  await controller.start();
+
+  client.onEvent?.(
+    deltaEvent(cursor(2), {
+      kind: 'item.upsert',
+      item: messageItem('item-2', 'Inserted'),
+      beforeItemId: 'item-3',
+    }),
+  );
+  assert.deepEqual(
+    controller.getState().items.map((item) => item.id),
+    ['item-1', 'item-2', 'item-3'],
+  );
+  assert.deepEqual(client.acks, [cursor(2)]);
+
+  const beforeMissing = controller.getState();
+  client.onEvent?.(
+    deltaEvent(cursor(3), {
+      kind: 'item.upsert',
+      item: messageItem('item-0', 'Missing target'),
+      beforeItemId: 'not-present',
+    }),
+  );
+  assert.equal(controller.getState().phase, 'resyncing');
+  assert.equal(controller.getState().errorCode, 'event_target_missing');
+  assert.strictEqual(controller.getState().items, beforeMissing.items);
+  assert.deepEqual(client.acks, [cursor(2)]);
+  await settle();
+  assert.equal(controller.getState().phase, 'ready');
+  assert.deepEqual(controller.getState().cursor, cursor(5));
   await controller.dispose();
 });
 
@@ -264,6 +308,7 @@ test('SessionController buffers snapshot pages and applies them atomically only 
   client.onEvent?.(
     deltaEvent(cursor(11), {
       kind: 'item.upsert',
+      beforeItemId: null,
       item: messageItem('live-after-snapshot'),
     }),
   );
@@ -372,7 +417,7 @@ test('SessionController rejects malformed and non-contiguous frames atomically w
   const before = controller.getState();
 
   client.onEvent?.(
-    deltaEvent(cursor(3), { kind: 'item.upsert', item: messageItem('gap') }),
+    deltaEvent(cursor(3), { kind: 'item.upsert', beforeItemId: null, item: messageItem('gap') }),
   );
   const immediate = controller.getState();
   assert.equal(immediate.phase, 'resyncing');
@@ -395,6 +440,7 @@ test('SessionController rejects malformed and non-contiguous frames atomically w
 
   const malformed = deltaEvent(cursor(21), {
     kind: 'item.upsert',
+    beforeItemId: null,
     item: { ...messageItem('bad'), privatePath: '/secret' } as unknown as SessionTranscriptItem,
   });
   client.snapshots.push(snapshot(30, [messageItem('item-30')]));
@@ -421,6 +467,7 @@ test('SessionController detects epoch and stream changes, then atomically replac
   client.onEvent?.(
     deltaEvent(cursor(2, 'epoch-2'), {
       kind: 'item.upsert',
+      beforeItemId: null,
       item: messageItem('wrong-epoch'),
     }),
   );
@@ -434,6 +481,7 @@ test('SessionController detects epoch and stream changes, then atomically replac
   client.onEvent?.(
     deltaEvent(cursor(6, 'epoch-2', 'different-stream'), {
       kind: 'item.upsert',
+      beforeItemId: null,
       item: messageItem('wrong-stream'),
     }),
   );
@@ -562,6 +610,7 @@ test('SessionController loads a bounded latest window backward without moving th
   client.onEvent?.(
     deltaEvent(cursor(51), {
       kind: 'item.upsert',
+      beforeItemId: null,
       item: messageItem('over-cap-live'),
     }),
   );
@@ -603,7 +652,7 @@ test('SessionController turns ACK failure into one recoverable resync without un
   process.on('unhandledRejection', onUnhandled);
   try {
     client.onEvent?.(
-      deltaEvent(cursor(2), { kind: 'item.upsert', item: messageItem('item-2') }),
+      deltaEvent(cursor(2), { kind: 'item.upsert', beforeItemId: null, item: messageItem('item-2') }),
     );
     assert.deepEqual(controller.getState().cursor, cursor(2));
     await settle();
@@ -628,7 +677,7 @@ test('SessionController clears cached transcript data on revocation and ignores 
   assert.deepEqual(controller.getState().items, []);
   assert.equal(controller.getState().cursor, null);
   client.onEvent?.(
-    deltaEvent(cursor(2), { kind: 'item.upsert', item: messageItem('late') }),
+    deltaEvent(cursor(2), { kind: 'item.upsert', beforeItemId: null, item: messageItem('late') }),
   );
   assert.deepEqual(controller.getState().items, []);
   await controller.dispose();

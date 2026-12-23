@@ -71,16 +71,30 @@ export function applySessionDelta(
   }
   let items = state.items;
   if (delta.kind === 'item.upsert') {
-    const index = items.findIndex((item) => item.id === delta.item.id);
-    if (index >= 0) {
-      items = items.map((item, candidateIndex) =>
-        candidateIndex === index ? delta.item : item,
-      );
+    const exists = items.some((item) => item.id === delta.item.id);
+    if (!exists && items.length >= MAX_SESSION_ITEMS) {
+      return { state, errorCode: 'malformed_event' };
+    }
+    if (delta.beforeItemId === delta.item.id) {
+      return { state, errorCode: 'malformed_event' };
+    }
+    const remaining = exists
+      ? items.filter((item) => item.id !== delta.item.id)
+      : items;
+    if (delta.beforeItemId === null) {
+      items = [...remaining, delta.item];
     } else {
-      if (items.length >= MAX_SESSION_ITEMS) {
-        return { state, errorCode: 'malformed_event' };
+      const beforeIndex = remaining.findIndex(
+        (item) => item.id === delta.beforeItemId,
+      );
+      if (beforeIndex < 0) {
+        return { state, errorCode: 'event_target_missing' };
       }
-      items = [...items, delta.item];
+      items = [
+        ...remaining.slice(0, beforeIndex),
+        delta.item,
+        ...remaining.slice(beforeIndex),
+      ];
     }
   } else {
     if (!items.some((item) => item.id === delta.itemId)) {

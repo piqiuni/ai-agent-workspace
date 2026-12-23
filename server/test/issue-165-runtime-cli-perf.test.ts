@@ -173,6 +173,51 @@ test("Issue #165/#12 suppresses SSH cli-missing discovery errors while preservin
   ]);
   assert.equal(calls, 1);
   assert.equal(results.length, 3);
+
+  let signalCalls = 0;
+  let releaseShared!: () => void;
+  const signalLoader = async (signal: AbortSignal) => {
+    signalCalls += 1;
+    await new Promise<void>((resolve, reject) => {
+      releaseShared = resolve;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    return { ok: true };
+  };
+  const firstAbort = new AbortController();
+  const secondAbort = new AbortController();
+  const firstWaiter = runSingleFlightDiscovery(
+    "signal-key",
+    signalLoader,
+    firstAbort.signal,
+  );
+  const secondWaiter = runSingleFlightDiscovery(
+    "signal-key",
+    signalLoader,
+    secondAbort.signal,
+  );
+  firstAbort.abort(new Error("first subscriber cancelled"));
+  await assert.rejects(firstWaiter, /first subscriber cancelled/);
+  assert.equal(signalCalls, 1);
+  releaseShared();
+  assert.deepEqual(await secondWaiter, { ok: true });
+
+  let sharedAborted = false;
+  const allAbort = new AbortController();
+  const cancelled = runSingleFlightDiscovery(
+    "all-abort-key",
+    (signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          sharedAborted = true;
+          reject(signal.reason);
+        }, { once: true });
+      }),
+    allAbort.signal,
+  );
+  allAbort.abort(new Error("all subscribers cancelled"));
+  await assert.rejects(cancelled, /all subscribers cancelled/);
+  assert.equal(sharedAborted, true);
 });
 
 test("Issue #165/#3 bounds local rollout reads, deduplicates concurrent loadRollout, caches 650-step AGY transcript, and enforces 8s git timeout", async () => {

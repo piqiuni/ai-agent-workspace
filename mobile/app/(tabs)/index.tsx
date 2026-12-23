@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Plus, Search } from 'lucide-react-native';
@@ -6,7 +6,10 @@ import { ActionButton, ScreenContainer, ScreenHeader, SectionHeader, StateView }
 import { AttentionCard } from '../../src/components/AttentionCard';
 import { GatewayHeader } from '../../src/components/GatewayHeader';
 import { WorkspaceTree } from '../../src/components/WorkspaceTree';
-import { useFixtureWork } from '../../src/features/work/useFixtureWork';
+import { useGatewaySource } from '../../src/features/connect';
+import { createMobileGatewaySource } from '../../src/features/session/connectGatewaySource';
+import { useWorkController } from '../../src/features/work/useWorkController';
+import { buildWorkScreenModel } from '../../src/features/work/workScreenModel';
 import { filterHostGroups, sortedAttention } from '../../src/domain/viewModels';
 import { sessionRoute } from '../../src/domain/navigation';
 import { useAppShell } from '../../src/state/AppShellContext';
@@ -16,7 +19,33 @@ export default function WorkScreen() {
   const router = useRouter();
   const { palette, copy, scenarioId } = useAppShell();
   const [query, setQuery] = useState('');
-  const { state: workState, reconnect } = useFixtureWork(scenarioId);
+  const connectSource = useGatewaySource();
+  const source = useMemo(
+    () => createMobileGatewaySource(connectSource, scenarioId),
+    [connectSource, scenarioId],
+  );
+  const ready = source.state === 'ready' ? source : null;
+  const identity = source.state === 'ready' ? source.identity : source.previousIdentity;
+  const work = useWorkController(ready?.work ?? null, identity);
+  const workState = work.state;
+  const model = useMemo(
+    () => buildWorkScreenModel(source, workState),
+    [source, workState],
+  );
+
+  useEffect(() => {
+    if (source.state === 'not-ready') {
+      if (source.reason === 'revoked' || source.reason === 'auth-rejected') work.revoke();
+      else work.disconnect();
+      return undefined;
+    }
+    if (!ready?.subscribeInvalidation) return undefined;
+    return ready.subscribeInvalidation((event) => {
+      if (event.reason === 'revoked' || event.reason === 'auth-rejected') work.revoke();
+      else work.disconnect();
+    });
+  }, [ready, source, work.disconnect, work.revoke]);
+
   const hosts = useMemo(
     () => filterHostGroups(workState.hosts, query),
     [query, workState.hosts],
@@ -25,19 +54,69 @@ export default function WorkScreen() {
     () => sortedAttention(workState.attention).slice(0, 2),
     [workState.attention],
   );
-  const contentState =
-    workState.phase === 'idle' ||
-    workState.phase === 'loading' ||
-    (workState.phase === 'resyncing' && workState.hosts.length === 0)
-      ? 'loading'
-      : workState.phase === 'error'
-        ? 'error'
-        : workState.phase === 'empty' ||
-            (workState.phase === 'ready' && workState.hosts.length === 0)
-          ? 'empty'
-          : 'ready';
-  const offline = workState.phase === 'offline';
   const openSession = (sessionId: string) => router.push(sessionRoute(sessionId));
+  const openConnection = () => router.push('/connect');
+  const reconnect = () => {
+    if (ready) {
+      void work.reconnect();
+    } else {
+      openConnection();
+    }
+  };
+  const stateView =
+    model.phase === 'loading'
+      ? {
+          kind: 'loading' as const,
+          title: copy.work.loadingTitle,
+          body: copy.work.loadingBody,
+        }
+      : model.phase === 'empty'
+        ? {
+            kind: 'empty' as const,
+            title: copy.work.emptyTitle,
+            body: copy.work.emptyBody,
+          }
+        : model.phase === 'offline'
+          ? {
+              kind: 'offline' as const,
+              title: copy.work.offlineTitle,
+              body: copy.work.offlineBody,
+            }
+          : model.phase === 'revoked'
+            ? {
+                kind: 'error' as const,
+                title: copy.work.revokedTitle,
+                body: copy.work.revokedBody,
+              }
+            : model.phase === 'permission-denied'
+              ? {
+                  kind: 'error' as const,
+                  title: copy.work.permissionTitle,
+                  body: copy.work.permissionBody,
+                }
+              : model.phase === 'unsupported'
+                ? {
+                    kind: 'error' as const,
+                    title: copy.work.unsupportedTitle,
+                    body: copy.work.unsupportedBody,
+                  }
+                : model.phase === 'incompatible'
+                  ? {
+                      kind: 'error' as const,
+                      title: copy.work.incompatibleTitle,
+                      body: copy.work.incompatibleBody,
+                    }
+                  : model.phase === 'no-gateway'
+                    ? {
+                        kind: 'empty' as const,
+                        title: copy.work.noGatewayTitle,
+                        body: copy.work.noGatewayBody,
+                      }
+                    : {
+                        kind: 'error' as const,
+                        title: copy.work.errorTitle,
+                        body: copy.work.errorBody,
+                      };
 
   return (
     <ScreenContainer>
@@ -55,12 +134,23 @@ export default function WorkScreen() {
         }
       />
 
-      {contentState === 'loading' ? (
-        <StateView kind="loading" title={copy.work.loadingTitle} body={copy.work.loadingBody} />
-      ) : contentState === 'error' ? (
-        <StateView kind="error" title={copy.work.errorTitle} body={copy.work.errorBody} />
-      ) : contentState === 'empty' ? (
-        <StateView kind="empty" title={copy.work.emptyTitle} body={copy.work.emptyBody} />
+      {model.phase !== 'ready' ? (
+        <StateView
+          kind={stateView.kind}
+          title={stateView.title}
+          body={stateView.body}
+          action={
+            model.phase !== 'loading' && model.phase !== 'permission-denied' ? (
+              <ActionButton
+                label={copy.connect.retry}
+                compact
+                variant="secondary"
+                onPress={reconnect}
+                testID="reconnect-work"
+              />
+            ) : undefined
+          }
+        />
       ) : (
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -69,7 +159,7 @@ export default function WorkScreen() {
         >
           <GatewayHeader />
 
-          {offline ? (
+          {model.cached ? (
             <View style={styles.offlineRow}>
               <Text
                 style={[styles.cacheNote, { color: palette.warning }]}
@@ -80,10 +170,18 @@ export default function WorkScreen() {
               <ActionButton
                 label={copy.connect.retry}
                 compact
-                onPress={() => void reconnect()}
+                onPress={reconnect}
                 testID="reconnect-work"
               />
             </View>
+          ) : null}
+          {model.resyncing ? (
+            <Text
+              style={[styles.cacheNote, styles.resyncNote, { color: palette.muted }]}
+              maxFontSizeMultiplier={1.7}
+            >
+              {copy.work.resyncLabel}
+            </Text>
           ) : null}
 
           <SectionHeader
@@ -144,6 +242,10 @@ const styles = StyleSheet.create({
     fontSize: typeScale.caption,
     lineHeight: 18,
     flex: 1,
+  },
+  resyncNote: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
   },
   offlineRow: {
     marginHorizontal: spacing.lg,

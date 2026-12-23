@@ -151,7 +151,9 @@ async function localStat(filePath: string): Promise<RolloutIdentity | "missing" 
 async function remoteStat(
   connection: HostConnection,
   filePath: string,
+  signal?: AbortSignal,
 ): Promise<RolloutIdentity | "missing" | null> {
+  signal?.throwIfAborted();
   const quoted = shellQuote(filePath);
   const script =
     `if [ ! -e '${quoted}' ]; then printf 'missing\n'; exit 0; fi; ` +
@@ -168,7 +170,9 @@ async function remoteStat(
       "command/exec",
       { command: ["/bin/sh", "-c", script] },
       8_000,
+      signal,
     );
+    signal?.throwIfAborted();
     if (result.exitCode !== 0) return null;
     const line = String(result.stdout ?? "").trim();
     if (line === "missing") return "missing";
@@ -184,7 +188,8 @@ async function remoteStat(
       mtimeMs: parsedMtime,
       ino: Number.isFinite(parsedIno) ? parsedIno : null,
     };
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     return null;
   }
 }
@@ -192,13 +197,17 @@ async function remoteStat(
 async function statRollout(
   connection: HostConnection,
   filePath: string,
+  signal?: AbortSignal,
 ): Promise<RolloutIdentity | "missing" | null> {
+  signal?.throwIfAborted();
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.stats += 1;
-    return await localStat(filePath);
+    const value = await localStat(filePath);
+    signal?.throwIfAborted();
+    return value;
   }
-  if (kind === "remote") return remoteStat(connection, filePath);
+  if (kind === "remote") return remoteStat(connection, filePath, signal);
   return null;
 }
 
@@ -206,16 +215,21 @@ async function readLocalRange(
   filePath: string,
   start: number,
   maxBytes = WINDOW_BYTES,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   const handle = await fs.promises.open(filePath, "r");
   try {
+    signal?.throwIfAborted();
     const size = (await handle.stat()).size;
+    signal?.throwIfAborted();
     const from = Math.max(0, Math.min(start, size));
     const length = Math.min(Math.max(0, size - from), Math.max(0, maxBytes));
     if (length <= 0) return Buffer.alloc(0);
     const buffer = Buffer.alloc(length);
     let read = 0;
     while (read < length) {
+      signal?.throwIfAborted();
       const { bytesRead } = await handle.read(buffer, read, length - read, from + read);
       if (bytesRead <= 0) break;
       read += bytesRead;
@@ -230,11 +244,13 @@ async function readRangeToEnd(
   connection: HostConnection,
   filePath: string,
   start: number,
+  signal?: AbortSignal,
 ): Promise<Buffer | null> {
+  signal?.throwIfAborted();
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.reads += 1;
-    return await readLocalRange(filePath, start, MAX_INCREMENT_BYTES + BOUNDARY_BYTES);
+    return await readLocalRange(filePath, start, MAX_INCREMENT_BYTES + BOUNDARY_BYTES, signal);
   }
   if (kind === "text") return null;
   const quoted = shellQuote(filePath);
@@ -246,10 +262,13 @@ async function readRangeToEnd(
       // multi-byte UTF-8 character.
       { command: ["/bin/sh", "-c", `tail -c +${start + 1} -- '${quoted}' | base64`] },
       20_000,
+      signal,
     );
+    signal?.throwIfAborted();
     if (result.exitCode !== 0) return null;
     return Buffer.from(String(result.stdout ?? "").replace(/\s+/g, ""), "base64");
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     return null;
   }
 }
@@ -259,12 +278,18 @@ interface WindowReadResult {
   coveredFromStart: boolean;
 }
 
-async function readLocalWindow(filePath: string, turns: number): Promise<WindowReadResult> {
+async function readLocalWindow(
+  filePath: string,
+  turns: number,
+  signal?: AbortSignal,
+): Promise<WindowReadResult> {
+  signal?.throwIfAborted();
   const size = (await fs.promises.stat(filePath)).size;
+  signal?.throwIfAborted();
   const tailBytes = Math.min(size, WINDOW_BYTES);
   const fullFileInTail = size <= WINDOW_BYTES;
   const tailStart = size - tailBytes;
-  const tail = await readLocalRange(filePath, tailStart, tailBytes);
+  const tail = await readLocalRange(filePath, tailStart, tailBytes, signal);
   const marker = Buffer.from(TASK_STARTED_MARKER);
   let searchAt = tail.length;
   let boundary = -1;
@@ -302,17 +327,20 @@ async function readWindowText(
   connection: HostConnection,
   filePath: string,
   turns: number,
+  signal?: AbortSignal,
 ): Promise<WindowReadResult | null> {
+  signal?.throwIfAborted();
   const normalized = Math.max(1, turns);
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.reads += 1;
-    return await readLocalWindow(filePath, normalized);
+    return await readLocalWindow(filePath, normalized, signal);
   }
   if (kind === "text") {
     if (connection.host.config.kind !== "agent") return null;
     counters.reads += 1;
     const text = await readRolloutWindow(connection.host.config, filePath, normalized);
+    signal?.throwIfAborted();
     return { text, coveredFromStart: false };
   }
   const quoted = shellQuote(filePath);
@@ -326,19 +354,24 @@ async function readWindowText(
       "command/exec",
       { command: ["/bin/sh", "-c", script] },
       40_000,
+      signal,
     );
+    signal?.throwIfAborted();
     if (result.exitCode === 0 && result.stdout) {
       return { text: String(result.stdout), coveredFromStart: false };
     }
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     /* fall through to the agent window */
   }
   if (connection.host.config.kind === "agent") {
     counters.reads += 1;
     try {
       const text = await readRolloutWindow(connection.host.config, filePath, normalized);
+      signal?.throwIfAborted();
       return { text, coveredFromStart: false };
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
       return null;
     }
   }
@@ -431,12 +464,15 @@ async function loadTextWindow(
   cwd: string | null,
   turns: number,
   known: RolloutCacheEntry | null,
+  signal?: AbortSignal,
 ): Promise<RolloutLoadResult> {
+  signal?.throwIfAborted();
   const startedAt = Date.now();
   let windowRead: WindowReadResult | null = null;
   try {
-    windowRead = await readWindowText(connection, filePath, turns);
-  } catch {
+    windowRead = await readWindowText(connection, filePath, turns, signal);
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     windowRead = null;
   }
   if (windowRead === null) return missingResult("unavailable");
@@ -483,10 +519,12 @@ async function appendParse(
   connection: HostConnection,
   entry: RolloutCacheEntry,
   identity: RolloutIdentity,
+  signal?: AbortSignal,
 ): Promise<RolloutLoadResult | null> {
+  signal?.throwIfAborted();
   const startedAt = Date.now();
   const overlap = Math.min(BOUNDARY_BYTES, entry.offset);
-  const chunk = await readRangeToEnd(connection, entry.path, entry.offset - overlap);
+  const chunk = await readRangeToEnd(connection, entry.path, entry.offset - overlap, signal);
   if (!chunk) return null;
   counters.bytesRead += chunk.length;
   if (chunk.length < overlap) return null;
@@ -512,8 +550,9 @@ async function appendParse(
 
   let after: RolloutIdentity | "missing" | null = null;
   try {
-    after = await statRollout(connection, entry.path);
-  } catch {
+    after = await statRollout(connection, entry.path, signal);
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     after = null;
   }
   entry.identity = after && after !== "missing" ? after : identity;
@@ -533,12 +572,15 @@ async function fullParse(
   turns: number,
   identity: RolloutIdentity,
   known: RolloutCacheEntry | null,
+  signal?: AbortSignal,
 ): Promise<RolloutLoadResult> {
+  signal?.throwIfAborted();
   const startedAt = Date.now();
   let windowRead: WindowReadResult | null = null;
   try {
-    windowRead = await readWindowText(connection, filePath, turns);
-  } catch {
+    windowRead = await readWindowText(connection, filePath, turns, signal);
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     windowRead = null;
   }
   if (windowRead === null) {
@@ -561,8 +603,9 @@ async function fullParse(
 
   let after: RolloutIdentity | "missing" | null = null;
   try {
-    after = await statRollout(connection, filePath);
-  } catch {
+    after = await statRollout(connection, filePath, signal);
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     after = null;
   }
   const current = after && after !== "missing" ? after : identity;
@@ -596,22 +639,32 @@ export async function loadRollout(
   hostId: string,
   threadId: string,
   filePath: string,
-  options: { turns?: number; cwd?: string | null } = {},
+  options: { turns?: number; cwd?: string | null; signal?: AbortSignal } = {},
 ): Promise<RolloutLoadResult> {
+  options.signal?.throwIfAborted();
   const key = `${hostId}:${threadId}`;
   const cwd = options.cwd ?? null;
   const turns = Math.min(Math.max(Number(options.turns || 80), 1), MAX_REQUESTED_TURNS);
   const flightKey = `${key}\0${filePath}\0${cwd ?? ""}\0${turns}`;
   const existingFlight = inFlightLoads.get(flightKey);
-  if (existingFlight) return existingFlight;
+  if (existingFlight) return await abortableRollout(existingFlight, options.signal);
 
-  const task = loadRolloutUncached(connection, key, hostId, threadId, filePath, cwd, turns).finally(
+  const task = loadRolloutUncached(
+    connection,
+    key,
+    hostId,
+    threadId,
+    filePath,
+    cwd,
+    turns,
+    options.signal,
+  ).finally(
     () => {
       if (inFlightLoads.get(flightKey) === task) inFlightLoads.delete(flightKey);
     },
   );
   inFlightLoads.set(flightKey, task);
-  return task;
+  return await abortableRollout(task, options.signal);
 }
 
 async function loadRolloutUncached(
@@ -622,7 +675,9 @@ async function loadRolloutUncached(
   filePath: string,
   cwd: string | null,
   turns: number,
+  signal?: AbortSignal,
 ): Promise<RolloutLoadResult> {
+  signal?.throwIfAborted();
   let entry: RolloutCacheEntry | null = cache.get(key) ?? null;
   if (entry && (entry.path !== filePath || entry.cwd !== cwd)) {
     cache.delete(key);
@@ -635,14 +690,14 @@ async function loadRolloutUncached(
       cache.delete(key);
       entry = null;
     }
-    return await loadTextWindow(connection, key, hostId, threadId, filePath, cwd, turns, entry);
+    return await loadTextWindow(connection, key, hostId, threadId, filePath, cwd, turns, entry, signal);
   }
   if (entry?.mode === "text") {
     cache.delete(key);
     entry = null;
   }
 
-  const identity = await statRollout(connection, filePath);
+  const identity = await statRollout(connection, filePath, signal);
   if (identity === "missing") {
     cache.delete(key);
     return missingResult("missing");
@@ -656,7 +711,7 @@ async function loadRolloutUncached(
       return resultOf(entry, false, true, "cached", 0);
     }
     if (connection.host.config.kind === "agent") {
-      return await loadTextWindow(connection, key, hostId, threadId, filePath, cwd, turns, entry);
+      return await loadTextWindow(connection, key, hostId, threadId, filePath, cwd, turns, entry, signal);
     }
     return missingResult("unavailable");
   }
@@ -678,9 +733,28 @@ async function loadRolloutUncached(
     identity.size > entry.offset &&
     identity.size - entry.offset <= MAX_INCREMENT_BYTES
   ) {
-    const appended = await appendParse(connection, entry, identity);
+    const appended = await appendParse(connection, entry, identity, signal);
     if (appended) return appended;
   }
 
-  return await fullParse(connection, key, hostId, threadId, filePath, cwd, turns, identity, entry);
+  return await fullParse(connection, key, hostId, threadId, filePath, cwd, turns, identity, entry, signal);
+}
+
+async function abortableRollout<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason ?? new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
