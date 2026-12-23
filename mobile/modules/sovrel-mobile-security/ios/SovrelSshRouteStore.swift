@@ -78,6 +78,23 @@ final class SovrelSshRouteStore {
     let route = try parseRoute(input["route"], algorithmValue: input["hostKeyAlgorithm"])
     let epoch = try readEpoch()
     let routeId = routeIdFor(route)
+    guard let rawRoute = input["route"] as? [String: Any] else {
+      throw sovrelError("ssh_policy_invalid")
+    }
+    for record in try indexRecords() {
+      guard
+        record["gatewayId"] as? String == gatewayId,
+        record["deviceId"] as? String == deviceId,
+        record["approvalStatus"] as? String == "pairing",
+        record["bootstrapDigest"] as? String != bootstrapDigest,
+        let storedRoute = record["route"] as? [String: Any]
+      else {
+        continue
+      }
+      if routeMatchesRaw(storedRoute, rawRoute) {
+        try revokeRecord(record, reason: "pairing_superseded", now: now)
+      }
+    }
     let approvalDigest = routeDigestFor(
       gatewayId: gatewayId,
       deviceId: deviceId,
@@ -86,11 +103,12 @@ final class SovrelSshRouteStore {
       bootstrapDigest: bootstrapDigest,
       epoch: epoch
     )
-    let pendingLookup = lookupName(
+    let pendingLookup = try lookupName(
       gatewayId: gatewayId,
       deviceId: deviceId,
       route: route,
-      revision: 0
+      revision: 0,
+      bootstrapDigest: bootstrapDigest
     )
     if let existingHandle = try readLookup(pendingLookup) {
       let existing = try requireRecord(existingHandle)
@@ -157,7 +175,7 @@ final class SovrelSshRouteStore {
     let epoch = try readEpoch()
     guard
       let handle = try readLookup(
-        lookupName(
+        try lookupName(
           gatewayId: gatewayId,
           deviceId: deviceId,
           route: route,
@@ -311,7 +329,7 @@ final class SovrelSshRouteStore {
       }
       try putIndexEntry(target)
       try writeLookup(
-        lookupName(
+        try lookupName(
           gatewayId: gatewayId,
           deviceId: deviceId,
           route: route,
@@ -321,11 +339,12 @@ final class SovrelSshRouteStore {
       )
       if let pending, let oldHandle = pending["routeHandle"] as? String {
         try? store.remove(
-          lookupName(
+          try lookupName(
             gatewayId: gatewayId,
             deviceId: deviceId,
             route: route,
-            revision: 0
+            revision: 0,
+            bootstrapDigest: pending["bootstrapDigest"] as? String
           )
         )
         try persistTombstone(
@@ -428,7 +447,7 @@ final class SovrelSshRouteStore {
       try store.write(routePrefix + newHandle, value: updated)
       try putIndexEntry(updated)
       try writeLookup(
-        lookupName(
+        try lookupName(
           gatewayId: record["gatewayId"] as? String ?? "",
           deviceId: record["deviceId"] as? String ?? "",
           route: try routeFromRecord(record),
@@ -693,8 +712,6 @@ final class SovrelSshRouteStore {
     now: Int64,
     epoch: Int64? = nil
   ) throws {
-    let routeTombstone = try store.read(tombstoneRoutePrefix + (record["routeHandle"] as? String ?? ""))
-    let keyTombstone = try store.read(tombstoneKeyPrefix + keyHandle)
     guard
       let routeHandle = record["routeHandle"] as? String,
       let keyHandle = record["keyHandle"] as? String,
@@ -711,17 +728,33 @@ final class SovrelSshRouteStore {
     } else {
       revocationEpoch = try readEpoch()
     }
-    let names = [
+    let pendingLookup = try lookupName(
+      gatewayId: gatewayId,
+      deviceId: deviceId,
+      route: route,
+      revision: 0,
+      bootstrapDigest: record["bootstrapDigest"] as? String
+    )
+    let approvedLookup = try lookupName(
+      gatewayId: gatewayId,
+      deviceId: deviceId,
+      route: route,
+      revision: (record["approvalRevision"] as? NSNumber)?.int64Value ?? 0,
+      bootstrapDigest: record["bootstrapDigest"] as? String
+    )
+    let lookupCandidates = pendingLookup == approvedLookup
+      ? [pendingLookup]
+      : [pendingLookup, approvedLookup]
+    var names = [
       seedPrefix + keyHandle,
       routePrefix + routeHandle,
-      lookupName(gatewayId: gatewayId, deviceId: deviceId, route: route, revision: 0),
-      lookupName(
-        gatewayId: gatewayId,
-        deviceId: deviceId,
-        route: route,
-        revision: (record["approvalRevision"] as? NSNumber)?.int64Value ?? 0
-      ),
     ]
+    for name in lookupCandidates {
+      let existing = try readLookup(name)
+      if existing == routeHandle {
+        names.append(name)
+      }
+    }
     try addJournalEntry(
       routeHandle,
       entry: [
@@ -1018,7 +1051,7 @@ final class SovrelSshRouteStore {
       (1...65_535).contains(port),
       port != 8_060,
       matches(usernamePattern, username),
-      username.lowercased().hasPrefix("sovrel-mobile-"),
+      username.hasPrefix("sovrel-mobile-"),
       !deniedAccounts.contains(username.lowercased()),
       allowedAlgorithms.contains(algorithm),
       matches(fingerprintPattern, fingerprint),
@@ -1133,21 +1166,31 @@ final class SovrelSshRouteStore {
     gatewayId: String,
     deviceId: String,
     route: RouteDescriptor,
-    revision: Int64
-  ) -> String {
-    lookupPrefix + sha256Hex(
-      [
-        gatewayId,
-        deviceId,
-        route.host,
-        String(route.port),
-        route.username,
-        route.algorithm,
-        route.fingerprint,
-        String(route.mobileProtocolPort),
-        String(revision),
-      ].joined(separator: "\u{0}")
-    )
+    revision: Int64,
+    bootstrapDigest: String? = nil
+  ) throws -> String {
+    var fields = [
+      gatewayId,
+      deviceId,
+      route.host,
+      String(route.port),
+      route.username,
+      route.algorithm,
+      route.fingerprint,
+      String(route.mobileProtocolPort),
+      String(revision),
+    ]
+    if revision == 0 {
+      guard
+        let digest = bootstrapDigest,
+        matches(digestPattern, digest)
+      else {
+        throw sovrelError("ssh_policy_invalid")
+      }
+      fields.append("pending-v1")
+      fields.append(digest)
+    }
+    return lookupPrefix + sha256Hex(fields.joined(separator: "\u{0}"))
   }
 
   private func sha256Hex(_ value: String) -> String {
@@ -1264,10 +1307,14 @@ final class SovrelSshRouteStore {
       record["promotionDigest"] as? String == promotionDigest,
       (record["revocationEpoch"] as? NSNumber)?.int64Value == epoch,
       let storedRoute = record["route"] as? [String: Any],
-      sameRoute(storedRoute, route),
-      routeTombstone == nil,
-      keyTombstone == nil
+      sameRoute(storedRoute, route)
     else {
+      throw sovrelError("ssh_key_provisioning_conflict")
+    }
+    guard try store.read(tombstoneRoutePrefix + routeHandle) == nil else {
+      throw sovrelError("ssh_key_provisioning_conflict")
+    }
+    guard try store.read(tombstoneKeyPrefix + keyHandle) == nil else {
       throw sovrelError("ssh_key_provisioning_conflict")
     }
   }

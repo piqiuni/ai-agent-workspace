@@ -60,6 +60,7 @@ export interface SshPairingAuthorizedKeyRequest extends SshAuthorizedKeyBindingI
   readonly nonce: string;
   readonly issuedAt: number;
   readonly signature: string;
+  readonly mutationSignature: string;
 }
 
 export interface SshDeviceAuthorizedKeyRequest extends SshAuthorizedKeyBindingInput {
@@ -134,6 +135,21 @@ export interface StoredAuthorizedKeyRow {
   readonly removed_at: number | null;
 }
 
+export interface StoredAuthorizedKeyRouteRevocationRow {
+  readonly gateway_id: string;
+  readonly device_id: string;
+  readonly user_id: string;
+  readonly route_id: string;
+  readonly route_handle: string;
+  readonly reason: string;
+  readonly revoked_by: string;
+  readonly revoked_at: number;
+  readonly operation_id: string | null;
+  readonly reauthorized_at: number | null;
+  readonly reauthorized_by: string | null;
+  readonly reauthorization_operation_id: string | null;
+}
+
 export interface ResolvedAuthorizedKeyBinding {
   readonly gatewayId: string;
   readonly deviceId: string;
@@ -185,6 +201,7 @@ CREATE TABLE IF NOT EXISTS mobile_ssh_authorized_key_audit (
   device_id TEXT,
   route_id TEXT,
   key_fingerprint TEXT,
+  key_handle TEXT,
   action TEXT NOT NULL CHECK (action IN ('upsert', 'remove', 'reconcile')),
   result TEXT NOT NULL,
   reason TEXT,
@@ -203,6 +220,37 @@ BEFORE DELETE ON mobile_ssh_authorized_key_audit
 BEGIN
   SELECT RAISE(ABORT, 'mobile_ssh_authorized_key_audit is append-only');
 END;
+
+CREATE TABLE IF NOT EXISTS mobile_ssh_authorized_key_revocations (
+  gateway_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  route_id TEXT NOT NULL,
+  route_handle TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  revoked_by TEXT NOT NULL,
+  revoked_at INTEGER NOT NULL,
+  operation_id TEXT,
+  reauthorized_at INTEGER,
+  reauthorized_by TEXT,
+  reauthorization_operation_id TEXT,
+  PRIMARY KEY (gateway_id, device_id, route_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mobile_ssh_authorized_key_revocations_active
+  ON mobile_ssh_authorized_key_revocations(gateway_id, device_id, route_id)
+  WHERE reauthorized_at IS NULL;
+`);
+  const auditColumns = database.prepare(
+    "PRAGMA table_info(mobile_ssh_authorized_key_audit)",
+  ).all() as Array<{ readonly name?: unknown }>;
+  if (!auditColumns.some((column) => column.name === "key_handle")) {
+    database.exec("ALTER TABLE mobile_ssh_authorized_key_audit ADD COLUMN key_handle TEXT");
+  }
+  database.exec(`
+CREATE INDEX IF NOT EXISTS idx_mobile_ssh_authorized_key_audit_binding
+  ON mobile_ssh_authorized_key_audit(
+    gateway_id, device_id, route_id, key_handle, action, result
+  );
 `);
 }
 

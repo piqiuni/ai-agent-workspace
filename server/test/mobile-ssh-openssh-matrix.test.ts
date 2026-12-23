@@ -36,9 +36,11 @@ import {
   attachSshDirectRuntimePolicy,
   createSshDirectPolicy,
   createSshDirectProtocolIngress,
+  ensureSshAuthorizedKeySchema,
   recordSshPairingBinding,
   renderRestrictedAuthorizedKey,
   renderWindowsOpenSshConfig,
+  sshAuthorizedKeyRouteId,
   sshDirectRestrictionEvidenceDigest,
   SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
   type SshDirectPolicy,
@@ -990,6 +992,28 @@ test(
           },
         ),
         true,
+      );
+      ensureSshAuthorizedKeySchema(database);
+      database.prepare(
+        `INSERT INTO mobile_ssh_authorized_keys (
+          gateway_id, device_id, user_id, intent_id, bootstrap_digest,
+          route_id, route_handle, key_handle, key_fingerprint, public_key,
+          route_json, status, removal_reason, created_at, updated_at, removed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, NULL)`,
+      ).run(
+        runtime.gateway.gatewayId,
+        device.bundle.deviceId,
+        OWNER,
+        bootstrap.intentId,
+        bootstrapDigest,
+        sshAuthorizedKeyRouteId(route, policy),
+        "sshroute:v1:11111111-1111-4111-8111-111111111111",
+        "sshkey:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        `SHA256:${"B".repeat(43)}`,
+        `ssh-ed25519 ${"A".repeat(68)}`,
+        JSON.stringify(route),
+        NOW,
+        NOW,
       );
 
       const commonSshArgs = [

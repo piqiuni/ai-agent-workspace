@@ -523,8 +523,11 @@ locally, while the Gateway enforces the effective custom port.
 The production provider creates `createGatewaySshAuthorizedKeyUploader()` by
 default. Pairing uploads use the signed enrollment proof over
 `/api/mobile/ssh/authorized-keys/pairing/upsert` and `/pairing/remove`;
-post-approval rotation/removal uses a device-key signature over the fixed
-`mobile-ssh-authorized-key` payload at `/device/upsert` and `/device/remove`.
+every pairing mutation also carries a device-signed, domain-separated
+`mobile-ssh-authorized-key` proof bound to the action, route, key handles and
+public key. Post-approval rotation/removal uses the same device-key payload at
+`/device/upsert` and `/device/remove`; failed rotation cleanup uses the
+non-revoking `/device/cleanup` path.
 The trusted Gateway HTTP origin comes from
 `SOVREL_MOBILE_GATEWAY_HTTP_ORIGIN` or is derived as HTTPS from the paired Route
 host and trusted Gateway port. Remote proof requests must use HTTPS; loopback
@@ -542,7 +545,12 @@ delete/upsert/remove routes require the authenticated owner session and CSRF;
 device/pairing proof routes are owner-scoped by the approved device or owner
 intent. Old keys are removed on rotation, route deletion, pairing failure,
 device revocation, authorization revocation, and failed cleanup is left
-durably pending for reconciliation.
+durably pending for idempotent reconciliation. Owner/device removal writes a
+persistent route tombstone and closes active SSH sessions; device upserts also
+re-check current active grants. A fresh owner-issued pairing bootstrap can
+reauthorize the same device/route, and re-pairing atomically replaces its Relay
+credential. A persistent ingress authorization check consults the active
+authorized-key ledger.
 
 When an active SSH session loses authorization, the Gateway sends the encrypted
 `mobile-protocol-v1` terminal frame

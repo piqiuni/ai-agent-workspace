@@ -155,7 +155,7 @@ function normalizeRestrictedPrincipal(value: unknown): string {
   if (DENIED_ACCOUNT_NAMES.has(value.toLowerCase())) {
     throw sshDirectPolicyError("ssh_account_not_restricted");
   }
-  if (!value.toLowerCase().startsWith("sovrel-mobile-")) {
+  if (!value.startsWith("sovrel-mobile-")) {
     throw sshDirectPolicyError("ssh_account_not_restricted");
   }
   return value;

@@ -54,6 +54,7 @@ const PAIRING_REQUEST: SshAuthorizedKeyInstallRequest = {
     nonce: 'n'.repeat(43),
     issuedAt: NOW,
     signature: 's'.repeat(86),
+    mutationSignature: 'm'.repeat(86),
   },
 };
 
@@ -105,6 +106,7 @@ test('default SSH authorized-key uploader sends pairing proof and device-signed 
   assert.equal(calls[0]?.url, 'https://gateway.example.test/api/mobile/ssh/authorized-keys/pairing/upsert');
   assert.deepEqual(calls[0]?.body.bootstrap, pairingAuthorization.bootstrap);
   assert.equal(calls[0]?.body.signature, 's'.repeat(86));
+  assert.equal(calls[0]?.body.mutationSignature, 'm'.repeat(86));
 
   const removal: SshAuthorizedKeyRemovalRequest = {
     gatewayId: PAIRING_REQUEST.gatewayId,
@@ -119,6 +121,7 @@ test('default SSH authorized-key uploader sends pairing proof and device-signed 
   };
   await uploader.remove?.(removal);
   assert.equal(calls[1]?.url, 'https://gateway.example.test/api/mobile/ssh/authorized-keys/pairing/remove');
+  assert.equal(calls[1]?.body.mutationSignature, 'm'.repeat(86));
 
   await uploader({
     ...PAIRING_REQUEST,
@@ -139,6 +142,13 @@ test('default SSH authorized-key uploader sends pairing proof and device-signed 
   });
   assert.equal(calls[3]?.url, 'https://gateway.example.test/api/mobile/ssh/authorized-keys/device/remove');
   assert.equal(signed[1]?.action, 'remove');
+
+  await uploader.cleanup?.({
+    ...removal,
+    authorization: undefined,
+  });
+  assert.equal(calls[4]?.url, 'https://gateway.example.test/api/mobile/ssh/authorized-keys/device/cleanup');
+  assert.equal(signed[2]?.action, 'remove');
 });
 
 test('default SSH authorized-key uploader fails closed on denial and fingerprint drift', async () => {

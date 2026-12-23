@@ -49,9 +49,12 @@ SSH route.
   fingerprint, binds gateway/device/route/key handles in SQLite, writes
   atomically, and records append-only audit. It exposes authenticated
   pairing/device proof routes for the default mobile uploader and owner-only
-  list/upsert/remove/delete routes. Rotation and revocation remove the old key;
-  failures leave a durable `removal_pending` row that startup reconciliation
-  completes.
+  list/upsert/remove/delete routes. Pairing mutations carry an additional
+  action/key/route-bound device signature; device upserts re-check active
+  grants and persistent route revocations. Owner/device removal tombstones and
+  closes live sessions; owner reauthorization or a fresh pairing bootstrap
+  restores the route. Rotation and revocation remove the old key; failures
+  leave durable pending rows that idempotent reconciliation completes.
 - `SshDirectProtocolIngress` sends an encrypted `terminal` signal with reason
   `authorization_revoked` and code `4012` before tearing down an active tunnel,
   and calls the provisioner cleanup callback. Ordinary peer closes do not send

@@ -41,6 +41,7 @@ import {
   type SshDirectPolicy,
   type SshRouteCredentialManager,
   type SshAuthorizedKeyInstallRequest,
+  type SshAuthorizedKeyRemovalRequest,
   formatSshAuthorizedKeysLine,
   validateSshCredentialPublicView,
 } from '../src/transport/ssh';
@@ -136,6 +137,9 @@ function fakeSshCredentials(approvalRevision = 0): SshRouteCredentialManager {
     },
     async revoke() {},
     async revokeGateway() {},
+    async signAuthorizedKeyMutation() {
+      return 'm'.repeat(86);
+    },
   };
 }
 
@@ -499,6 +503,25 @@ test('native SSH credential views require bounded public-only metadata', () => {
   );
 });
 
+test('SSH authorized-key routes require an exact lowercase sovrel-mobile prefix', () => {
+  for (const username of [
+    'SOVREL-mobile-test',
+    'Sovrel-mobile-test',
+    'sovrel-Mobile-test',
+  ]) {
+    assert.throws(
+      () =>
+        formatSshAuthorizedKeysLine(
+          { ...ROUTE, username },
+          TEST_PUBLIC_KEY,
+        ),
+      (error: unknown) =>
+        error instanceof SshDirectNativeError &&
+        error.code === 'ssh_credential_unavailable',
+    );
+  }
+});
+
 test('every supported host key algorithm is an explicit approved-route binding', () => {
   for (const algorithm of [
     'ssh-ed25519',
@@ -581,6 +604,9 @@ test('SSH-only pairing writes a real restrictive authorized_keys line before enr
     },
     async revoke() {},
     async revokeGateway() {},
+    async signAuthorizedKeyMutation() {
+      return 'm'.repeat(86);
+    },
   };
   const security = new FakeNativeSecurityAdapter(() => NOW);
   security.enrollmentTransportState = 'prepared_not_submitted';
@@ -659,6 +685,9 @@ test('SSH pairing provisioning failure removes the authorized key and revokes th
     async rotate() { return view; },
     async revoke() { revokes += 1; },
     async revokeGateway() {},
+    async signAuthorizedKeyMutation() {
+      return 'm'.repeat(86);
+    },
   };
   const uploader = Object.assign(
     async () => {
@@ -774,6 +803,45 @@ test('native and framed close failures propagate and degrade the SSH client', as
   );
   assert.equal(connection.state, 'degraded');
   assert.equal(client.getState(), 'degraded');
+});
+
+test('SSH framed channel retries failed cleanup and caches only successful close', async () => {
+  const stream = new FakeByteStream();
+  stream.closeFailure = new Error('stream cleanup failed');
+  let tunnelCloseCalls = 0;
+  let tunnelFailure = true;
+  const channel = new SshDirectFramedChannel({
+    stream,
+    closeTunnel: async () => {
+      tunnelCloseCalls += 1;
+      if (tunnelFailure) throw new Error('tunnel cleanup failed');
+    },
+    route: ROUTE,
+  });
+  const closeEvents: Array<{ readonly code: number; readonly reason: string }> = [];
+  channel.onClose((event) => closeEvents.push(event));
+
+  const first = channel.close();
+  const concurrent = channel.close();
+  await assert.rejects(first, /tunnel_close_failed/u);
+  await assert.rejects(concurrent, /tunnel_close_failed/u);
+  assert.equal(stream.closeCalls, 1);
+  assert.equal(tunnelCloseCalls, 1);
+  await assert.rejects(
+    channel.send(Uint8Array.of(0)),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_session_revoked',
+  );
+
+  stream.closeFailure = null;
+  tunnelFailure = false;
+  await channel.close();
+  assert.equal(stream.closeCalls, 2);
+  assert.equal(tunnelCloseCalls, 2);
+  await channel.close();
+  assert.equal(stream.closeCalls, 2);
+  assert.equal(tunnelCloseCalls, 2);
+  assert.deepEqual(closeEvents, [{ code: 1000, reason: 'closed' }]);
 });
 
 test('native bridge keeps an invalid-URL handle and surfaces its close failure', async () => {
@@ -1316,5 +1384,125 @@ test('pairing enrollment uses an SSH-only bootstrap without a Relay route', asyn
   assert.deepEqual(
     protocol.requests.map((request) => request.method),
     ['pairing.enroll', 'pairing.status'],
+  );
+});
+
+test('expired pairing cleans server/local SSH keys and a new bootstrap uses fresh handles', async () => {
+  let now = NOW;
+  let prepareCount = 0;
+  let enrollmentCount = 0;
+  let revokes = 0;
+  const signedPayloads: Array<Record<string, unknown>> = [];
+  const prepare = async (input: {
+    readonly route: SshRouteDescriptor;
+  }) => {
+    prepareCount += 1;
+    const view = {
+      ...credentialView(0),
+      route: input.route,
+      routeHandle:
+        prepareCount === 1
+          ? ROUTE_HANDLE
+          : 'sshroute:v1:22222222-2222-4222-8222-222222222222',
+      keyHandle:
+        prepareCount === 1
+          ? CREDENTIAL_HANDLE
+          : 'sshkey:v1:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    };
+    return {
+      view,
+      authorizedKeysLine: formatSshAuthorizedKeysLine(input.route, view.publicKey),
+    };
+  };
+  const credentials: SshRouteCredentialManager = {
+    prepare,
+    async authorize() { return (await prepare({ route: ROUTE })).view; },
+    async export() { return (await prepare({ route: ROUTE })).view; },
+    async rotate() { return (await prepare({ route: ROUTE })).view; },
+    async revoke() { revokes += 1; },
+    async revokeGateway() {},
+    async signAuthorizedKeyMutation(payload) {
+      signedPayloads.push(payload as unknown as Record<string, unknown>);
+      return 'm'.repeat(86);
+    },
+  };
+  const uploads: SshAuthorizedKeyInstallRequest[] = [];
+  const removals: SshAuthorizedKeyRemovalRequest[] = [];
+  const uploader = Object.assign(
+    async (request: SshAuthorizedKeyInstallRequest) => { uploads.push(request); },
+    {
+      async remove(request: SshAuthorizedKeyRemovalRequest) { removals.push(request); },
+    },
+  );
+  const security = new FakeNativeSecurityAdapter(() => now);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const originalBegin = security.beginPairingEnrollment.bind(security);
+  security.beginPairingEnrollment = async (input) => {
+    enrollmentCount += 1;
+    const receipt = await originalBegin(input);
+    return {
+      ...receipt,
+      requestId:
+        enrollmentCount === 1
+          ? REQUEST_ID
+          : 'mpr:v1:66666666-6666-4666-8666-666666666666',
+      bootstrapDigest: (enrollmentCount === 1 ? 'c' : 'd').repeat(64),
+    };
+  };
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    gatewayHttpPort: undefined,
+    now: () => now,
+    sshCredentials: credentials,
+    uploadSshAuthorizedKey: uploader,
+    enrollmentTransport: {
+      async submit() {},
+      async fetchDecision() { return null; },
+    },
+  });
+  const first = await coordinator.start(
+    JSON.stringify({ ...validBootstrap(NOW), routes: [ROUTE] }),
+  );
+  const firstUpload = uploads[0];
+  assert.equal(firstUpload?.authorization?.kind, 'pairing-enrollment');
+  if (firstUpload?.authorization?.kind === 'pairing-enrollment') {
+    assert.equal(firstUpload.authorization.mutationSignature, 'm'.repeat(86));
+  }
+  assert.equal(signedPayloads[0]?.action, 'upsert');
+  assert.equal(signedPayloads[0]?.keyHandle, CREDENTIAL_HANDLE);
+
+  now += 5 * 60_000 + 1;
+  await assert.rejects(
+    coordinator.probe(first),
+    (error: unknown) =>
+      error instanceof PairingFlowError && error.code === 'pairing_expired',
+  );
+  assert.equal(uploads.length, 1);
+  assert.equal(removals.length, 1);
+  assert.equal(signedPayloads[1]?.action, 'remove');
+  assert.equal(revokes, 1);
+
+  const second = await coordinator.start(
+    JSON.stringify({
+      ...validBootstrap(now),
+      pairingCode: 'C'.repeat(32),
+      routes: [ROUTE],
+    }),
+  );
+  assert.equal(uploads.length, 2);
+  assert.equal(
+    uploads[1]?.routeHandle,
+    'sshroute:v1:22222222-2222-4222-8222-222222222222',
+  );
+  assert.equal(uploads[1]?.keyHandle, 'sshkey:v1:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+  assert.notEqual(second.receipt.bootstrapDigest, first.receipt.bootstrapDigest);
+  await coordinator.cancel(second);
+  assert.equal(removals.length, 2);
+  assert.equal(revokes, 2);
+  assert.deepEqual(
+    signedPayloads.map((payload) => payload.action),
+    ['upsert', 'remove', 'upsert', 'remove'],
   );
 });

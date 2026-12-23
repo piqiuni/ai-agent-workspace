@@ -133,15 +133,19 @@ export class SshDirectFramedChannel implements SshDirectChannel {
   async close(code = 1000, reason = 'closed'): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
-    const normalized = normalizeClose(code, reason);
-    this.#closeEvent = Object.freeze(normalized);
+    this.#closeEvent ??= Object.freeze(normalizeClose(code, reason));
     this.#stopData?.();
     this.#stopClose?.();
     this.#stopData = null;
     this.#stopClose = null;
-    const task = this.#performClose(normalized);
+    const task = this.#performClose(this.#closeEvent);
     this.#closePromise = task;
-    await task;
+    try {
+      await task;
+    } catch (error) {
+      if (this.#closePromise === task) this.#closePromise = null;
+      throw error;
+    }
   }
 
   async invalidateAuthorization(): Promise<void> {

@@ -1016,7 +1016,7 @@ fn valid_username(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-        && value.to_ascii_lowercase().starts_with("sovrel-mobile-")
+        && value.starts_with("sovrel-mobile-")
         && !matches!(
             value.to_ascii_lowercase().as_str(),
             "administrator"
@@ -1532,6 +1532,9 @@ mod tests {
             "root",
             "sovrel-mobile",
             "sovrel-mobile-test",
+            "SOVREL-mobile-test",
+            "Sovrel-mobile-test",
+            "sovrel-Mobile-test",
         ] {
             assert_eq!(valid_username(username), username == "sovrel-mobile-test");
         }

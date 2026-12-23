@@ -10,6 +10,14 @@ export const AUTHORIZATION_REVOKED_TERMINAL: TerminalSignal = Object.freeze({
   safeToRetrySameOperation: false,
 });
 
+export function isAuthorizationRevokedFailure(error: unknown): boolean {
+  if (error instanceof Error && error.message === "ssh_authorization_changed") return true;
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as { readonly code?: unknown; readonly cause?: unknown };
+  return record.code === "authorization_revoked" ||
+    (record.cause !== undefined && isAuthorizationRevokedFailure(record.cause));
+}
+
 export function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let settled = false;

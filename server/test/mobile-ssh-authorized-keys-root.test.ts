@@ -45,6 +45,41 @@ const SSH_ROUTE_HANDLE_2 = "sshroute:v1:22222222-2222-4222-8222-222222222222";
 const SSH_KEY_HANDLE_1 = "sshkey:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SSH_KEY_HANDLE_2 = "sshkey:v1:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
+function signPairingKeyMutation(
+  device: Awaited<ReturnType<typeof deviceFixture>>,
+  input: {
+    readonly gatewayId: string;
+    readonly deviceId: string;
+    readonly bootstrapDigest: string;
+    readonly route: MobileRoute;
+    readonly routeHandle: string;
+    readonly keyHandle: string;
+    readonly publicKey: string;
+  },
+  action: "upsert" | "remove",
+  nonce: string,
+  issuedAt: number,
+): string {
+  return crypto.sign(
+    null,
+    sshAuthorizedKeyProofTranscript({
+      v: 1,
+      type: "mobile-ssh-authorized-key",
+      action,
+      gatewayId: input.gatewayId,
+      deviceId: input.deviceId,
+      bootstrapDigest: input.bootstrapDigest,
+      route: input.route,
+      routeHandle: input.routeHandle,
+      keyHandle: input.keyHandle,
+      publicKey: input.publicKey,
+      nonce,
+      issuedAt,
+    }),
+    device.privateKey,
+  ).toString("base64url");
+}
+
 function binding(
   runtime: ReturnType<typeof createProductionMobileGatewayRuntime>,
   device: Awaited<ReturnType<typeof deviceFixture>>,
@@ -190,10 +225,11 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
           device.privateKey,
         ).toString("base64url"),
     });
+    const removeUploadedKey = uploader.remove!.bind(uploader);
 
     assert.equal(readFileSync(authorizedKeys, "utf8"), "");
     const firstKey = sshPublicKeyFixture();
-    const installFirst = {
+    const firstBinding = {
       gatewayId: runtime.gateway.gatewayId,
       deviceId: device.bundle.deviceId,
       bootstrapDigest,
@@ -203,6 +239,9 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
       publicKey: firstKey.publicKey,
       keyFingerprint: firstKey.fingerprint,
       authorizedKeysLine: formatSshAuthorizedKeysLine(route, firstKey.publicKey),
+    };
+    const installFirst = {
+      ...firstBinding,
       authorization: {
         kind: "pairing-enrollment" as const,
         bootstrap,
@@ -211,6 +250,13 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
         nonce,
         issuedAt: NOW,
         signature: enrollmentSignature,
+        mutationSignature: signPairingKeyMutation(
+          device,
+          firstBinding,
+          "upsert",
+          nonce,
+          NOW,
+        ),
       },
     };
     const invalidProof = await fetch(
@@ -232,12 +278,80 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
           nonce,
           issuedAt: NOW,
           signature: "x".repeat(86),
+          mutationSignature: "x".repeat(86),
         }),
       },
     );
     assert.equal(invalidProof.status, 403);
     assert.equal(readFileSync(authorizedKeys, "utf8"), "");
+    const substitutedKey = sshPublicKeyFixture();
+    const substituted = await fetch(
+      `${http.url}/api/mobile/ssh/authorized-keys/pairing/upsert`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          gatewayId: installFirst.gatewayId,
+          deviceId: installFirst.deviceId,
+          bootstrapDigest: installFirst.bootstrapDigest,
+          route: installFirst.route,
+          routeHandle: installFirst.routeHandle,
+          keyHandle: installFirst.keyHandle,
+          publicKey: substitutedKey.publicKey,
+          bootstrap,
+          devicePublicBundle: device.bundle,
+          requestedGrants: grants,
+          nonce,
+          issuedAt: NOW,
+          signature: enrollmentSignature,
+          mutationSignature: installFirst.authorization.mutationSignature,
+        }),
+      },
+    );
+    assert.equal(substituted.status, 403);
+    const substitutedAction = await fetch(
+      `${http.url}/api/mobile/ssh/authorized-keys/pairing/remove`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          gatewayId: installFirst.gatewayId,
+          deviceId: installFirst.deviceId,
+          bootstrapDigest: installFirst.bootstrapDigest,
+          route: installFirst.route,
+          routeHandle: installFirst.routeHandle,
+          keyHandle: installFirst.keyHandle,
+          publicKey: installFirst.publicKey,
+          bootstrap,
+          devicePublicBundle: device.bundle,
+          requestedGrants: grants,
+          nonce,
+          issuedAt: NOW,
+          signature: enrollmentSignature,
+          mutationSignature: installFirst.authorization.mutationSignature,
+        }),
+      },
+    );
+    assert.equal(substitutedAction.status, 403);
+    assert.equal(readFileSync(authorizedKeys, "utf8"), "");
     await uploader(installFirst);
+    database.prepare(
+      `UPDATE mobile_ssh_authorized_keys SET status = 'upsert_pending'
+       WHERE device_id = ? AND key_handle = ?`,
+    ).run(device.bundle.deviceId, SSH_KEY_HANDLE_1);
+    writeFileSync(authorizedKeys, "", "utf8");
+    provisioner.reconcile();
+    provisioner.reconcile();
+    const repaired = database.prepare(
+      `SELECT status FROM mobile_ssh_authorized_keys
+       WHERE device_id = ? AND key_handle = ?`,
+    ).get(device.bundle.deviceId, SSH_KEY_HANDLE_1) as { readonly status?: string } | undefined;
+    assert.equal(repaired?.status, "active");
+    const upsertAuditCount = database.prepare(
+      `SELECT COUNT(*) AS count FROM mobile_ssh_authorized_key_audit
+       WHERE device_id = ? AND key_handle = ? AND action = 'upsert' AND result = 'active'`,
+    ).get(device.bundle.deviceId, SSH_KEY_HANDLE_1) as { readonly count?: number } | undefined;
+    assert.equal(Number(upsertAuditCount?.count ?? 0), 1);
     const provisioned = readFileSync(authorizedKeys, "utf8");
     assert.match(
       provisioned,
@@ -323,13 +437,16 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
     assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, secondKey.fingerprint), true);
     assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [secondKey.fingerprint]);
 
-    const terminalPromise = live.receive();
-    const revoked = runtime.identityService.revokeDevice({
-      deviceId: device.bundle.deviceId,
-      actorUserId: OWNER,
-    });
-    assert.equal(revoked.ok, true, revoked.ok ? "" : revoked.error.code);
-    const terminal = await terminalPromise;
+    const ownerTerminalPromise = live.receive();
+    const deleted = await fetch(
+      `${http.url}/api/mobile/ssh/authorized-keys/${SSH_ROUTE_HANDLE_2}`,
+      {
+        method: "DELETE",
+        headers: { "x-test-owner": OWNER, "x-test-csrf": "valid" },
+      },
+    );
+    assert.equal(deleted.status, 200, await deleted.text());
+    const terminal = await ownerTerminalPromise;
     assert.deepEqual(terminal, {
       v: 1,
       type: "terminal",
@@ -341,22 +458,245 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
     await live.waitClosed();
     assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, secondKey.fingerprint), false);
     assert.deepEqual(openSshKeyFingerprints(authorizedKeys), []);
+    await assert.rejects(PseudoNoiseClient.connect(mobilePort, approvedBinding, device.bundle));
+
     const thirdKey = sshPublicKeyFixture();
+    const thirdRouteHandle = "sshroute:v1:33333333-3333-4333-8333-333333333333";
+    const thirdKeyHandle = "sshkey:v1:cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     await assert.rejects(async () => {
       await uploader({
         gatewayId: runtime.gateway.gatewayId,
         deviceId: device.bundle.deviceId,
         bootstrapDigest,
         route,
-        routeHandle: "sshroute:v1:33333333-3333-4333-8333-333333333333",
-        keyHandle: "sshkey:v1:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        routeHandle: thirdRouteHandle,
+        keyHandle: thirdKeyHandle,
         publicKey: thirdKey.publicKey,
         keyFingerprint: thirdKey.fingerprint,
         authorizedKeysLine: formatSshAuthorizedKeysLine(route, thirdKey.publicKey),
       });
     }, /ssh_key_provisioning_failed/u);
     assert.deepEqual(openSshKeyFingerprints(authorizedKeys), []);
-    await assert.rejects(PseudoNoiseClient.connect(mobilePort, approvedBinding, device.bundle));
+
+    const ownerUpsert = await fetch(
+      `${http.url}/api/mobile/ssh/authorized-keys/owner/upsert`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-owner": OWNER,
+          "x-test-csrf": "valid",
+        },
+        body: JSON.stringify({
+          gatewayId: runtime.gateway.gatewayId,
+          deviceId: device.bundle.deviceId,
+          bootstrapDigest,
+          route,
+          routeHandle: thirdRouteHandle,
+          keyHandle: thirdKeyHandle,
+          publicKey: thirdKey.publicKey,
+        }),
+      },
+    );
+    assert.equal(ownerUpsert.status, 200, await ownerUpsert.text());
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [thirdKey.fingerprint]);
+
+    const fourthKey = sshPublicKeyFixture();
+    const fourthRequest = {
+      gatewayId: runtime.gateway.gatewayId,
+      deviceId: device.bundle.deviceId,
+      bootstrapDigest,
+      route,
+      routeHandle: "sshroute:v1:44444444-4444-4444-8444-444444444444",
+      keyHandle: "sshkey:v1:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      publicKey: fourthKey.publicKey,
+      keyFingerprint: fourthKey.fingerprint,
+      authorizedKeysLine: formatSshAuthorizedKeysLine(route, fourthKey.publicKey),
+    } as const;
+    await uploader(fourthRequest);
+    assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, thirdKey.fingerprint), false);
+    assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, fourthKey.fingerprint), true);
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [fourthKey.fingerprint]);
+
+    const stagedKey = sshPublicKeyFixture();
+    await uploader.cleanup!({
+      ...fourthRequest,
+      routeHandle: "sshroute:v1:88888888-8888-4888-8888-888888888888",
+      keyHandle: "sshkey:v1:34343434-3434-4434-8434-343434343434",
+      publicKey: stagedKey.publicKey,
+      keyFingerprint: stagedKey.fingerprint,
+    });
+    assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, fourthKey.fingerprint), true);
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [fourthKey.fingerprint]);
+    assert.ok(runtime.identityRepository.listActiveGrants(device.bundle.deviceId, OWNER).length > 0);
+    const stagedRevocations = database.prepare(
+      `SELECT COUNT(*) AS count FROM mobile_ssh_authorized_key_revocations
+       WHERE device_id = ? AND reauthorized_at IS NULL`,
+    ).get(device.bundle.deviceId) as { readonly count?: number } | undefined;
+    assert.equal(Number(stagedRevocations?.count ?? 0), 0);
+
+    await removeUploadedKey(fourthRequest);
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), []);
+    assert.equal(
+      runtime.identityRepository.listActiveGrants(device.bundle.deviceId, OWNER).length,
+      0,
+    );
+    const repairCode = Buffer.alloc(32, 0x45).toString("base64url");
+    const repairIntent = runtime.identityService.createPairingIntent({
+      userId: OWNER,
+      gatewayDisplayName: "SSH Root Gateway",
+      gatewayPublicBundle: runtime.gateway.publicBundle,
+      routes: [route],
+      requestedGrants: grants,
+      pairingCode: repairCode,
+      ttlMs: 5 * 60_000,
+    });
+    assert.equal(repairIntent.ok, true);
+    if (!repairIntent.ok) throw new Error("repair pairing intent failed");
+    const repairBootstrap = repairIntent.value.bootstrap;
+    const repairDigest = mobilePairingBootstrapDigest(repairBootstrap);
+    const repairNonce = Buffer.alloc(32, 9).toString("base64url");
+    const repairTranscript = buildMobilePairingTranscript({
+      gatewayId: repairBootstrap.gateway.id,
+      gatewayFingerprint: repairBootstrap.gateway.keyFingerprint,
+      intentId: repairBootstrap.intentId,
+      pairingCodeHash: hashMobilePairingCode(repairCode),
+      deviceBundle: device.bundle,
+      deviceFingerprint: deviceKeyFingerprint(device.bundle),
+      grants,
+      nonce: repairNonce,
+      issuedAt: NOW,
+    });
+    const repairSignature = crypto
+      .sign(null, repairTranscript, device.privateKey)
+      .toString("base64url");
+    const recoveryKey = sshPublicKeyFixture();
+    const recoveryBindingInput = {
+      gatewayId: runtime.gateway.gatewayId,
+      deviceId: device.bundle.deviceId,
+      bootstrapDigest: repairDigest,
+      route,
+      routeHandle: "sshroute:v1:66666666-6666-4666-8666-666666666666",
+      keyHandle: "sshkey:v1:ffffffff-ffff-4fff-8fff-ffffffffffff",
+      publicKey: recoveryKey.publicKey,
+    };
+    await uploader({
+      ...recoveryBindingInput,
+      keyFingerprint: recoveryKey.fingerprint,
+      authorizedKeysLine: formatSshAuthorizedKeysLine(route, recoveryKey.publicKey),
+      authorization: {
+        kind: "pairing-enrollment",
+        bootstrap: repairBootstrap,
+        devicePublicBundle: device.bundle,
+        requestedGrants: grants,
+        nonce: repairNonce,
+        issuedAt: NOW,
+        signature: repairSignature,
+        mutationSignature: signPairingKeyMutation(
+          device,
+          recoveryBindingInput,
+          "upsert",
+          repairNonce,
+          NOW,
+        ),
+      },
+    });
+    const repairRequestId = "mpr:v1:99999999-9999-4999-8999-999999999999";
+    const repairPending = await PseudoNoiseClient.connect(
+      mobilePort,
+      binding(runtime, device, mobileGrantSetDigest([]), repairDigest, route),
+      device.bundle,
+    );
+    clients.push(repairPending);
+    await repairPending.hello();
+    const repairEnroll = await repairPending.request(
+      "pairing.enroll",
+      {
+        requestId: repairRequestId,
+        bootstrap: repairBootstrap,
+        devicePublicBundle: device.bundle,
+        platform: "android",
+        displayLabel: "SSH Root Phone Repaired",
+        requestedGrants: grants,
+        nonce: repairNonce,
+        issuedAt: NOW,
+        signature: repairSignature,
+      },
+      repairRequestId.slice("mpr:v1:".length),
+    );
+    assert.equal(repairEnroll.ok, true, JSON.stringify(repairEnroll));
+    await repairPending.closeAndWait();
+    const repairApproved = runtime.identityService.approvePairingRequest({
+      requestId: repairRequestId,
+      actorUserId: OWNER,
+      approvedGrants: grants,
+    });
+    assert.equal(repairApproved.ok, true, repairApproved.ok ? "" : repairApproved.error.code);
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [recoveryKey.fingerprint]);
+    assert.equal(
+      provisioner.isFingerprintActive(device.bundle.deviceId, recoveryKey.fingerprint),
+      true,
+    );
+    const activeRevocations = database.prepare(
+      `SELECT COUNT(*) AS count FROM mobile_ssh_authorized_key_revocations
+       WHERE device_id = ? AND reauthorized_at IS NULL`,
+    ).get(device.bundle.deviceId) as { readonly count?: number } | undefined;
+    assert.equal(Number(activeRevocations?.count ?? 0), 0);
+    assert.ok(runtime.identityRepository.listActiveGrants(device.bundle.deviceId, OWNER).length > 0);
+
+    const seventhKey = sshPublicKeyFixture();
+    await uploader({
+      gatewayId: runtime.gateway.gatewayId,
+      deviceId: device.bundle.deviceId,
+      bootstrapDigest: repairDigest,
+      route,
+      routeHandle: "sshroute:v1:77777777-7777-4777-8777-777777777777",
+      keyHandle: "sshkey:v1:12121212-1212-4212-8212-121212121212",
+      publicKey: seventhKey.publicKey,
+      keyFingerprint: seventhKey.fingerprint,
+      authorizedKeysLine: formatSshAuthorizedKeysLine(route, seventhKey.publicKey),
+    });
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [seventhKey.fingerprint]);
+    const recoveryBinding = binding(
+      runtime,
+      device,
+      mobileGrantSetDigest(grants),
+      repairDigest,
+      route,
+    );
+    const liveAfterReauth = await PseudoNoiseClient.connect(
+      mobilePort,
+      recoveryBinding,
+      device.bundle,
+    );
+    clients.push(liveAfterReauth);
+    await liveAfterReauth.hello();
+    const deviceTerminalPromise = liveAfterReauth.receive();
+    const revoked = runtime.identityService.revokeDevice({
+      deviceId: device.bundle.deviceId,
+      actorUserId: OWNER,
+    });
+    assert.equal(revoked.ok, true, revoked.ok ? "" : revoked.error.code);
+    assert.deepEqual(await deviceTerminalPromise, terminal);
+    await liveAfterReauth.waitClosed();
+    assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, seventhKey.fingerprint), false);
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), []);
+    const fifthKey = sshPublicKeyFixture();
+    await assert.rejects(async () => {
+      await uploader({
+        gatewayId: runtime.gateway.gatewayId,
+        deviceId: device.bundle.deviceId,
+        bootstrapDigest: repairDigest,
+        route,
+        routeHandle: "sshroute:v1:55555555-5555-4555-8555-555555555555",
+        keyHandle: "sshkey:v1:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        publicKey: fifthKey.publicKey,
+        keyFingerprint: fifthKey.fingerprint,
+        authorizedKeysLine: formatSshAuthorizedKeysLine(route, fifthKey.publicKey),
+      });
+    }, /ssh_key_provisioning_failed/u);
+    assert.deepEqual(openSshKeyFingerprints(authorizedKeys), []);
+    await assert.rejects(PseudoNoiseClient.connect(mobilePort, recoveryBinding, device.bundle));
   } finally {
     for (const client of clients) await client.closeAndWait().catch(() => {});
     await ingress.close();
@@ -449,6 +789,21 @@ test("authorized_keys removal failure stays pending and reconciliation removes t
       nonce,
       issuedAt: NOW,
       signature,
+      mutationSignature: signPairingKeyMutation(
+        device,
+        {
+          gatewayId: runtime.gateway.gatewayId,
+          deviceId: device.bundle.deviceId,
+          bootstrapDigest,
+          route,
+          routeHandle: SSH_ROUTE_HANDLE_1,
+          keyHandle: SSH_KEY_HANDLE_1,
+          publicKey: key.publicKey,
+        },
+        "upsert",
+        nonce,
+        NOW,
+      ),
     });
     assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, key.fingerprint), true);
     const content = readFileSync(authorizedKeys, "utf8");

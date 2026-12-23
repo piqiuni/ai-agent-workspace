@@ -11,6 +11,10 @@ import {
 import { Platform } from 'react-native';
 import type { MobilePlatform } from '../../security/contracts';
 import { GatewayConnectionController } from './connectionController';
+import {
+  cleanupFailedSshRotation,
+  removeApprovedGatewayServerKeys,
+} from './connectionRemoval';
 import { initialConnectionState } from './connectionState';
 import {
   PairingCoordinator,
@@ -272,11 +276,12 @@ export function GatewayConnectionProvider({
   }, [busy, coordinator, pairingSession]);
 
   const clearPairing = useCallback(() => {
+    if (pairingSession) void coordinator.cancel(pairingSession).catch(() => {});
     setPairingSession(null);
     setPairingFailureView(null);
     setPairingError(null);
     setPairingStatus('idle');
-  }, []);
+  }, [coordinator, pairingSession]);
 
   const connect = useCallback(async (): Promise<void> => {
     if (controller) await controller.connect();
@@ -303,6 +308,11 @@ export function GatewayConnectionProvider({
     if (!selectedRecord) return;
     if (controller) await controller.disconnect();
     try {
+      await removeApprovedGatewayServerKeys({
+        record: selectedRecord,
+        sshCredentials: runtimeRef.current.sshCredentials,
+        authorizedKeyUploader,
+      });
       await runtimeRef.current.sshCredentials?.revokeGateway({
         gatewayId: selectedRecord.gateway.id,
         deviceId: selectedRecord.deviceId,
@@ -316,7 +326,7 @@ export function GatewayConnectionProvider({
     const remaining = records.filter((record) => record.recordId !== selectedRecord.recordId);
     setRecords(remaining);
     setSelectedRecordId(remaining[0]?.recordId ?? null);
-  }, [controller, records, selectedRecord]);
+  }, [authorizedKeyUploader, controller, records, selectedRecord]);
 
   const rotateSelectedSshRouteKey = useCallback(async (): Promise<void> => {
     if (!selectedRecord || !controller) return;
@@ -352,39 +362,13 @@ export function GatewayConnectionProvider({
         rotated.publicKey,
       ),
     } as const;
-    const remove = authorizedKeyUploader.remove?.bind(authorizedKeyUploader);
-    const currentRemoval = {
-      gatewayId: selectedRecord.gateway.id,
-      deviceId: selectedRecord.deviceId,
-      bootstrapDigest: selectedRecord.bootstrapDigest,
-      route,
-      routeHandle: current.routeHandle,
-      keyHandle: current.keyHandle,
-      publicKey: current.publicKey,
-      keyFingerprint: current.fingerprint,
-    } as const;
     try {
       await authorizedKeyUploader(nextRequest);
     } catch (error) {
-      try {
-        await remove?.(currentRemoval);
-      } catch {
-        // Gateway cleanup remains durable even when this attempt fails.
-      }
-      try {
-        await remove?.({
-        gatewayId: nextRequest.gatewayId,
-        deviceId: nextRequest.deviceId,
-        bootstrapDigest: nextRequest.bootstrapDigest,
-        route: nextRequest.route,
-        routeHandle: nextRequest.routeHandle,
-        keyHandle: nextRequest.keyHandle,
-        publicKey: nextRequest.publicKey,
-        keyFingerprint: nextRequest.keyFingerprint,
-        });
-      } catch {
-        // Keep the original provisioning failure.
-      }
+      await cleanupFailedSshRotation({
+        authorizedKeyUploader,
+        stagedRequest: nextRequest,
+      });
       throw error;
     }
   }, [authorizedKeyUploader, controller, selectedRecord]);

@@ -55,6 +55,7 @@ export interface SshPairingAuthorizedKeyAuthorization {
   readonly nonce: string;
   readonly issuedAt: number;
   readonly signature: string;
+  readonly mutationSignature: string;
 }
 
 export interface SshDeviceAuthorizedKeyAuthorization {
@@ -75,6 +76,7 @@ export type SshAuthorizedKeyUploadFunction = (
 
 export type SshAuthorizedKeyUploader = SshAuthorizedKeyUploadFunction & {
   readonly remove?: (request: SshAuthorizedKeyRemovalRequest) => Promise<void> | void;
+  readonly cleanup?: (request: SshAuthorizedKeyRemovalRequest) => Promise<void> | void;
 };
 
 export interface SshRouteCredentialManager {
@@ -126,7 +128,7 @@ export function formatSshAuthorizedKeysLine(
     route.mobileProtocolPort === 8_060 ||
     route.mobileProtocolPort === route.port ||
     typeof route.username !== 'string' ||
-    !route.username.toLowerCase().startsWith('sovrel-mobile-') ||
+    !route.username.startsWith('sovrel-mobile-') ||
     !PUBLIC_KEY.test(publicKey)
   ) {
     throw new NativeError('ssh_credential_unavailable');
@@ -141,7 +143,7 @@ function validateView(
   const view = validateSshCredentialPublicView(value, input.deviceId);
   if (
     !DEVICE_ID.test(input.deviceId) ||
-    !view.route.username.toLowerCase().startsWith('sovrel-mobile-') ||
+    !view.route.username.startsWith('sovrel-mobile-') ||
     (input.gatewayId !== undefined &&
       (!GATEWAY_ID.test(input.gatewayId) || view.gatewayId !== input.gatewayId))
   ) {

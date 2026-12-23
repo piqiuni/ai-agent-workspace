@@ -139,12 +139,16 @@ export function createGatewaySshAuthorizedKeyUploader(
   const provision = async (
     request: SshAuthorizedKeyInstallRequest | SshAuthorizedKeyRemovalRequest,
     action: 'upsert' | 'remove',
+    endpointAction: 'upsert' | 'remove' | 'cleanup' = action,
   ): Promise<void> => {
     validBindingRequest(request);
     const origin = originForRequest(configuredOrigin, options.gatewayHttpPort, request.route);
     let body: Record<string, unknown>;
     let channel: 'pairing' | 'device';
     if (request.authorization?.kind === 'pairing-enrollment') {
+      if (!/^[A-Za-z0-9_-]{86}$/.test(request.authorization.mutationSignature)) {
+        throw provisioningFailure();
+      }
       channel = 'pairing';
       body = {
         gatewayId: request.gatewayId,
@@ -160,6 +164,7 @@ export function createGatewaySshAuthorizedKeyUploader(
         nonce: request.authorization.nonce,
         issuedAt: request.authorization.issuedAt,
         signature: request.authorization.signature,
+        mutationSignature: request.authorization.mutationSignature,
       };
     } else {
       if (typeof options.signDeviceMutation !== 'function') throw provisioningFailure();
@@ -212,7 +217,7 @@ export function createGatewaySshAuthorizedKeyUploader(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetcher(
-        `${origin}/api/mobile/ssh/authorized-keys/${channel}/${action}`,
+        `${origin}/api/mobile/ssh/authorized-keys/${channel}/${endpointAction}`,
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -255,6 +260,10 @@ export function createGatewaySshAuthorizedKeyUploader(
     provision(request, 'upsert')) as SshAuthorizedKeyUploader;
   Object.defineProperty(uploader, 'remove', {
     value: (request: SshAuthorizedKeyRemovalRequest) => provision(request, 'remove'),
+    enumerable: true,
+  });
+  Object.defineProperty(uploader, 'cleanup', {
+    value: (request: SshAuthorizedKeyRemovalRequest) => provision(request, 'remove', 'cleanup'),
     enumerable: true,
   });
   return Object.freeze(uploader);

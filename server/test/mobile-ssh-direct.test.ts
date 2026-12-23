@@ -256,6 +256,9 @@ test("rejects privileged principals and injection-shaped route descriptors", () 
     "a",
     "sovrel-other",
     "sovrel-mobile",
+    "SOVREL-mobile-test",
+    "Sovrel-mobile-test",
+    "sovrel-Mobile-test",
   ]) {
     assert.throws(
       () =>

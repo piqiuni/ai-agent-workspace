@@ -9,7 +9,7 @@ import { normalizeMobileGrants } from "../../identity/capabilities.js";
 import { canonicalJson } from "../../identity/canonical.js";
 import { mobilePairingBootstrapDigest } from "../../identity/pairingProbe.js";
 import { buildMobilePairingTranscript } from "../../identity/transcript.js";
-import type { MobileRoute } from "../../identity/types.js";
+import type { MobileDeviceRecord, MobileRoute } from "../../identity/types.js";
 import {
   hashMobilePairingCode,
   mobilePairingCodeHashMatches,
@@ -51,6 +51,13 @@ export class SshAuthorizedKeyProvisioner {
   readonly #ledger: SshAuthorizedKeyLedger;
   readonly #now: () => number;
   readonly #randomUUID: () => string;
+  #authorizationRevokedHandler:
+    | ((input: {
+        readonly deviceId: string;
+        readonly route: Extract<MobileRoute, { readonly kind: "ssh" }>;
+        readonly cause: string;
+      }) => Promise<void> | void)
+    | null = null;
 
   constructor(options: SshAuthorizedKeyProvisionerOptions) {
     if (!options || typeof options !== "object") {
@@ -107,7 +114,10 @@ export class SshAuthorizedKeyProvisioner {
 
   upsertForPairing(input: SshPairingAuthorizedKeyRequest): SshAuthorizedKeyBindingView {
     const binding = this.#resolvePairingProof(input, "upsert");
-    return this.#ledger.upsert(binding, binding.intentId, binding.intentId);
+    return this.#ledger.upsert(binding, binding.intentId, binding.intentId, {
+      restoreRouteRevocation: true,
+      actorUserId: binding.userId,
+    });
   }
 
   removeForPairing(input: SshPairingAuthorizedKeyRequest): { readonly removed: number } {
@@ -128,7 +138,21 @@ export class SshAuthorizedKeyProvisioner {
       throw new SshAuthorizedKeyProvisionerError("invalid_request", "device remove action is invalid");
     }
     const binding = this.#resolveDeviceProof(input);
-    return this.#ledger.removeExact(binding, "revoked");
+    const result = this.#ledger.removeExact(binding, "revoked", undefined, {
+      revokeRoute: true,
+      actorUserId: binding.userId,
+    });
+    this.#options.repository.revokeAllGrants(binding.deviceId, binding.userId, this.#now());
+    this.#notifyAuthorizationRevoked(binding.deviceId, binding.route, "device_removed");
+    return result;
+  }
+
+  cleanupForDevice(input: SshDeviceAuthorizedKeyRequest): { readonly removed: number } {
+    if (input.action !== "remove") {
+      throw new SshAuthorizedKeyProvisionerError("invalid_request", "device cleanup action is invalid");
+    }
+    const binding = this.#resolveDeviceProof(input);
+    return this.#ledger.removeExact(binding, "staged_cleanup");
   }
 
   upsertForOwner(input: SshOwnerAuthorizedKeyRequest): SshAuthorizedKeyBindingView {
@@ -137,12 +161,21 @@ export class SshAuthorizedKeyProvisioner {
       binding,
       binding.intentId,
       input.operationId ?? `owner-upsert:${this.#randomUUID()}`,
+      {
+        restoreRouteRevocation: true,
+        actorUserId: input.actorUserId,
+      },
     );
   }
 
   removeForOwner(input: SshOwnerAuthorizedKeyRequest): { readonly removed: number } {
     const binding = this.#resolveOwnerBinding(input, false);
-    return this.#ledger.removeExact(binding, "owner_removed", input.operationId);
+    const result = this.#ledger.removeExact(binding, "owner_removed", input.operationId, {
+      revokeRoute: true,
+      actorUserId: input.actorUserId,
+    });
+    this.#notifyAuthorizationRevoked(binding.deviceId, binding.route, "owner_removed");
+    return result;
   }
 
   removeRouteForOwner(input: {
@@ -156,7 +189,23 @@ export class SshAuthorizedKeyProvisioner {
     if (!ROUTE_HANDLE.test(input.routeHandle)) {
       throw new SshAuthorizedKeyProvisionerError("invalid_request", "route handle is invalid");
     }
-    return this.#ledger.removeRouteForOwner(input);
+    const result = this.#ledger.removeRouteForOwner(input);
+    for (const revoked of result.revoked) {
+      this.#notifyAuthorizationRevoked(revoked.deviceId, revoked.route, "owner_removed");
+    }
+    return { removed: result.removed };
+  }
+
+  setAuthorizationRevokedHandler(
+    handler:
+      | ((input: {
+          readonly deviceId: string;
+          readonly route: Extract<MobileRoute, { readonly kind: "ssh" }>;
+          readonly cause: string;
+        }) => Promise<void> | void)
+      | null,
+  ): void {
+    this.#authorizationRevokedHandler = handler;
   }
 
   removeIntent(intentId: string, userId: string, reason = "pairing_closed"): number {
@@ -191,7 +240,7 @@ export class SshAuthorizedKeyProvisioner {
     const route = this.#validateBindingInput(input);
     const bootstrap = validateMobilePairingBootstrap(
       input.bootstrap,
-      now,
+      action === "upsert" ? now : undefined,
       this.#options.gatewayHttpPort,
     );
     if (
@@ -254,7 +303,10 @@ export class SshAuthorizedKeyProvisioner {
         { httpStatus: 409 },
       );
     }
-    if (action === "remove" && !["pending", "redeemed", "burned"].includes(intent.status)) {
+    if (
+      action === "remove" &&
+      !["pending", "redeemed", "burned", "denied", "expired"].includes(intent.status)
+    ) {
       throw new SshAuthorizedKeyProvisionerError(
         "forbidden",
         "pairing intent cannot remove this SSH key in its current state",
@@ -289,6 +341,40 @@ export class SshAuthorizedKeyProvisioner {
       throw new SshAuthorizedKeyProvisionerError(
         "forbidden",
         "pairing proof signature is invalid",
+        { httpStatus: 403 },
+      );
+    }
+    if (!SIGNATURE.test(input.mutationSignature)) {
+      throw new SshAuthorizedKeyProvisionerError(
+        "forbidden",
+        "pairing SSH key mutation proof is invalid",
+        { httpStatus: 403 },
+      );
+    }
+    const mutationPayload: SshAuthorizedKeyProofPayload = {
+      v: 1,
+      type: "mobile-ssh-authorized-key",
+      action,
+      gatewayId: input.gatewayId,
+      deviceId: input.deviceId,
+      bootstrapDigest: input.bootstrapDigest,
+      route,
+      routeHandle: input.routeHandle,
+      keyHandle: input.keyHandle,
+      publicKey: input.publicKey,
+      issuedAt: input.issuedAt,
+      nonce: input.nonce,
+    };
+    if (
+      !verifyEd25519Signature(
+        bundle.ed25519PublicKey,
+        sshAuthorizedKeyProofTranscript(mutationPayload),
+        input.mutationSignature,
+      )
+    ) {
+      throw new SshAuthorizedKeyProvisionerError(
+        "forbidden",
+        "pairing SSH key mutation proof does not match the request",
         { httpStatus: 403 },
       );
     }
@@ -354,14 +440,20 @@ export class SshAuthorizedKeyProvisioner {
         { httpStatus: 403 },
       );
     }
-    const approved = this.#approvedIntentForDevice(device.id, device.userId, route);
-    if (!approved || !this.#knownBootstrapDigest(device.id, input.bootstrapDigest)) {
+    const approved = this.#approvedIntentForDevice(
+      device.id,
+      device.userId,
+      route,
+      input.bootstrapDigest,
+    );
+    if (!approved) {
       throw new SshAuthorizedKeyProvisionerError(
         "forbidden",
         "device proof is not bound to an approved route and bootstrap",
         { httpStatus: 403 },
       );
     }
+    if (input.action === "upsert") this.#requireCurrentGrants(device);
     return this.#makeBinding(input, route, device.userId, approved.id, input.bootstrapDigest);
   }
 
@@ -386,14 +478,20 @@ export class SshAuthorizedKeyProvisioner {
         "mobile device is not active",
       );
     }
-    const approved = this.#approvedIntentForDevice(device.id, device.userId, route);
-    if (!approved || !this.#knownBootstrapDigest(device.id, input.bootstrapDigest)) {
+    const approved = this.#approvedIntentForDevice(
+      device.id,
+      device.userId,
+      route,
+      input.bootstrapDigest,
+    );
+    if (!approved) {
       throw new SshAuthorizedKeyProvisionerError(
         "forbidden",
         "route or bootstrap is not approved for this device",
         { httpStatus: 403 },
       );
     }
+    if (requireActive) this.#requireCurrentGrants(device);
     return this.#makeBinding(input, route, device.userId, approved.id, input.bootstrapDigest);
   }
 
@@ -401,6 +499,7 @@ export class SshAuthorizedKeyProvisioner {
     deviceId: string,
     userId: string,
     route: Extract<MobileRoute, { readonly kind: "ssh" }>,
+    bootstrapDigest: string,
   ): { readonly id: string } | null {
     const rows = this.#options.database.prepare(
       `SELECT request.intent_id
@@ -420,7 +519,8 @@ export class SshAuthorizedKeyProvisioner {
         intent.routes.some(
           (candidate) =>
             candidate.kind === "ssh" && canonicalJson(candidate) === canonicalJson(route),
-        )
+        ) &&
+        this.#knownBootstrapDigest(deviceId, userId, intent.id, route, bootstrapDigest)
       ) {
         return { id: intent.id };
       }
@@ -428,23 +528,71 @@ export class SshAuthorizedKeyProvisioner {
     return null;
   }
 
-  #knownBootstrapDigest(deviceId: string, digest: string): boolean {
+  #knownBootstrapDigest(
+    deviceId: string,
+    userId: string,
+    intentId: string,
+    route: Extract<MobileRoute, { readonly kind: "ssh" }>,
+    digest: string,
+  ): boolean {
+    const routeId = sshAuthorizedKeyRouteId(route, this.#options.policy);
     const row = this.#options.database.prepare(
       `SELECT 1 AS found FROM mobile_ssh_pairing_bindings
-       WHERE device_id = ? AND gateway_id = ? AND bootstrap_digest = ?
+       WHERE device_id = ? AND intent_id = ? AND user_id = ? AND gateway_id = ?
+         AND bootstrap_digest = ? AND host_key_fingerprint = ? AND mobile_protocol_port = ?
        UNION ALL
        SELECT 1 AS found FROM mobile_ssh_authorized_keys
-       WHERE device_id = ? AND gateway_id = ? AND bootstrap_digest = ?
+       WHERE device_id = ? AND user_id = ? AND intent_id = ? AND gateway_id = ?
+         AND route_id = ? AND bootstrap_digest = ?
          AND status IN ('upsert_pending', 'active') LIMIT 1`,
     ).get(
       deviceId,
+      intentId,
+      userId,
       this.#options.gatewayId,
       digest,
+      route.hostKeyFingerprint,
+      route.mobileProtocolPort,
       deviceId,
+      userId,
+      intentId,
       this.#options.gatewayId,
+      routeId,
       digest,
     );
     return Boolean(row);
+  }
+
+  #requireCurrentGrants(device: MobileDeviceRecord): void {
+    const now = this.#now();
+    const grants = this.#options.repository.listActiveGrants(device.id, device.userId);
+    if (
+      grants.length === 0 ||
+      !grants.some((grant) => {
+        const expiresAt = grant.constraints.expiresAt;
+        return expiresAt === undefined || expiresAt > now;
+      })
+    ) {
+      throw new SshAuthorizedKeyProvisionerError(
+        "forbidden",
+        "device has no current active grants",
+        { httpStatus: 403 },
+      );
+    }
+  }
+
+  #notifyAuthorizationRevoked(
+    deviceId: string,
+    route: Extract<MobileRoute, { readonly kind: "ssh" }>,
+    cause: string,
+  ): void {
+    const handler = this.#authorizationRevokedHandler;
+    if (!handler) return;
+    try {
+      void Promise.resolve(handler({ deviceId, route, cause })).catch(() => {});
+    } catch {
+      // The ledger retains the revocation even if live-session teardown fails.
+    }
   }
 
   #validateBindingInput(

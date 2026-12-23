@@ -22,18 +22,21 @@ import type {
 } from "../gateway/noiseTransport.js";
 import type { MobileIdentityRepository } from "../identity/repository.js";
 import type { MobileIdentityService } from "../identity/service.js";
+import type { MobileRoute } from "../identity/types.js";
 import type { MobileProtocolConnection } from "../protocol/connection.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import {
   authorizeSshNoiseConnection,
   ensureSshDirectBindingSchema,
   recordSshPairingBinding,
+  sameRoute,
   type SshNoiseAuthorization,
   type SshNoiseAuthorizationDependencies,
 } from "./authorization.js";
 import { assertVerifiedSshDirectPolicy } from "./policy.js";
 import {
   AUTHORIZATION_REVOKED_TERMINAL,
+  isAuthorizationRevokedFailure,
   TERMINAL_WRITE_TIMEOUT_MS,
   withTimeout,
 } from "./terminalSignal.js";
@@ -288,6 +291,17 @@ export class SshDirectProtocolIngress {
     );
   }
 
+  async revokeRoute(deviceId: string, route: MobileRoute, cause = "owner_removed"): Promise<void> {
+    const targets = [...this.#sessions.values()].filter(
+      (state) =>
+        state.authorization?.auth.deviceId === deviceId &&
+        sameRoute(route, state.authorization.route),
+    );
+    await Promise.all(
+      targets.map((state) => this.#revokeAuthorization(state, cause, true)),
+    );
+  }
+
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
@@ -348,7 +362,7 @@ export class SshDirectProtocolIngress {
       state.chain = state.chain
         .then(() => this.#handleChunk(state, chunk))
         .catch((error: unknown) =>
-          error instanceof Error && error.message === "ssh_authorization_changed"
+          isAuthorizationRevokedFailure(error)
             ? this.#revokeAuthorization(state, "authorization_changed", true)
             : this.#closeState(state, "protocol_error", true),
         )

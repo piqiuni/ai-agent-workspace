@@ -28,6 +28,19 @@ internal class SovrelSshRouteStore(
     val route = parseRoute(input["route"], input["hostKeyAlgorithm"])
     val epoch = readEpoch()
     val routeId = routeIdFor(route)
+    val rawRoute = input["route"] as? Map<*, *>
+      ?: throw SovrelSecurityException("ssh_policy_invalid")
+    for (record in indexRecords()) {
+      if (
+        record.getString("gatewayId") == gatewayId &&
+        record.getString("deviceId") == deviceId &&
+        record.getString("approvalStatus") == "pairing" &&
+        record.getString("bootstrapDigest") != bootstrapDigest &&
+        routeMatchesRaw(record.getJSONObject("route"), rawRoute)
+      ) {
+        revokeRecord(record, "pairing_superseded", now)
+      }
+    }
     val approvalDigest = routeDigestFor(
       gatewayId,
       deviceId,
@@ -36,7 +49,7 @@ internal class SovrelSshRouteStore(
       bootstrapDigest,
       epoch,
     )
-    val pendingLookup = lookupName(gatewayId, deviceId, route, 0)
+    val pendingLookup = lookupName(gatewayId, deviceId, route, 0, bootstrapDigest)
     val existingHandle = readLookup(pendingLookup)
     if (existingHandle != null) {
       val existing = requireRecord(existingHandle)
@@ -230,7 +243,15 @@ internal class SovrelSshRouteStore(
       if (pending != null) {
         val oldHandle = pending.getString("routeHandle")
         runCatching {
-          store.remove(lookupName(gatewayId, deviceId, route, 0))
+          store.remove(
+            lookupName(
+              gatewayId,
+              deviceId,
+              route,
+              0,
+              pending.getString("bootstrapDigest"),
+            ),
+          )
         }
         persistTombstone(
           TOMBSTONE_ROUTE_PREFIX + oldHandle,
@@ -591,22 +612,26 @@ internal class SovrelSshRouteStore(
   ) {
     val routeHandle = record.getString("routeHandle")
     val keyHandle = record.getString("keyHandle")
-    val names = listOf(
-      SEED_PREFIX + keyHandle,
-      ROUTE_PREFIX + routeHandle,
+    val lookupCandidates = listOf(
       lookupName(
         record.getString("gatewayId"),
         record.getString("deviceId"),
         routeFromRecord(record),
         0,
+        record.getString("bootstrapDigest"),
       ),
       lookupName(
         record.getString("gatewayId"),
         record.getString("deviceId"),
         routeFromRecord(record),
         record.getLong("approvalRevision"),
+        record.getString("bootstrapDigest"),
       ),
-    )
+    ).distinct()
+    val names = listOf(
+      SEED_PREFIX + keyHandle,
+      ROUTE_PREFIX + routeHandle,
+    ) + lookupCandidates.filter { name -> readLookup(name) == routeHandle }
     val journal = JSONObject()
       .put("routeHandle", routeHandle)
       .put("keyHandle", keyHandle)
@@ -885,7 +910,7 @@ internal class SovrelSshRouteStore(
       port !in 1..65_535 ||
       port == 8_060 ||
       !USERNAME.matches(username) ||
-      !username.lowercase().startsWith("sovrel-mobile-") ||
+      !username.startsWith("sovrel-mobile-") ||
       username.lowercase() in DENIED_ACCOUNTS ||
       algorithm !in ALLOWED_ALGORITHMS ||
       !FINGERPRINT.matches(fingerprint) ||
@@ -947,8 +972,9 @@ internal class SovrelSshRouteStore(
     deviceId: String,
     route: RouteDescriptor,
     revision: Long,
-  ): String = LOOKUP_PREFIX + sha256Hex(
-    listOf(
+    bootstrapDigest: String? = null,
+  ): String {
+    val fields = mutableListOf(
       gatewayId,
       deviceId,
       route.host,
@@ -958,8 +984,18 @@ internal class SovrelSshRouteStore(
       route.fingerprint,
       route.mobileProtocolPort.toString(),
       revision.toString(),
-    ).joinToString("\u0000"),
-  )
+    )
+    if (revision == 0L) {
+      val digest = bootstrapDigest
+        ?: throw SovrelSecurityException("ssh_policy_invalid")
+      if (!DIGEST.matches(digest)) {
+        throw SovrelSecurityException("ssh_policy_invalid")
+      }
+      fields.add("pending-v1")
+      fields.add(digest)
+    }
+    return LOOKUP_PREFIX + sha256Hex(fields.joinToString("\u0000"))
+  }
 
   private fun readLookup(name: String): String? =
     store.read(name)?.optString("routeHandle")?.takeIf { it.isNotEmpty() }

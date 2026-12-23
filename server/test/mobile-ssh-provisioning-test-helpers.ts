@@ -222,6 +222,10 @@ export class PseudoNoiseClient {
     this.#socket.write(outerFrame(xor(lengthPrefixedJson(message))));
   }
 
+  sendPlaintext(payload: Uint8Array): void {
+    this.#socket.write(outerFrame(xor(payload)));
+  }
+
   async receive(): Promise<Record<string, unknown>> {
     return parseLengthPrefixedJson(xor(splitOuterFrame(await this.#reader.next())));
   }

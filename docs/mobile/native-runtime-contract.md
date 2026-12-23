@@ -145,9 +145,13 @@ already-promoted record on retry, store approved Relay credentials before
 pruning stale entries, and persist terminal enrollment last. `recoverPending`
 runs whenever the secure store is reopened after process death. The Gateway
 `SshAuthorizedKeyProvisioner` is the sole writer for the explicitly configured
-`authorized_keys`; mobile default provisioning uses pairing/device-signed
-proofs and removes old keys on failure, rotation, route deletion, and device or
-authorization revocation.
+`authorized_keys`; pending lookups are bound to the pairing bootstrap digest,
+stale pending routes are superseded, and promotion deletes a lookup only when
+it still points at the revoked handle so same-revision reapproval remains
+usable. Mobile default provisioning uses pairing mutation proofs plus
+device-signed proofs, exact lowercase `sovrel-mobile-` principals, and removes
+old keys on failure, rotation, route deletion, and device or authorization
+revocation. Expired pairing cleanup uses the same authenticated mutation proof.
 
 When authorization is lost, the Gateway sends an authenticated encrypted
 `mobile-protocol-v1` `terminal` frame (`reason: "authorization_revoked"`,
@@ -166,6 +170,11 @@ entry before core revocation or deletion; startup retries incomplete cleanup
 and permanently blocks revoked handles. Device revocation shares the SSH
 lifecycle lock and advances a monotonic revocation epoch, which Rust checks
 atomically before registration and again after connect.
+
+The framed SSH channel retries unsuccessful stream/tunnel cleanup; only a
+successful close is cached, while the channel remains send-blocked after a
+failure. A failed rotation uses the non-revoking staged-key cleanup path so the
+working route and grants survive a transient upload failure.
 
 Revocation writes `revocation.v1.pending` before clearing core identity and
 secure storage. If core revocation fails, the module clears secrets, restores

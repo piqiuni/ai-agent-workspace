@@ -21,6 +21,7 @@ import {
   sshPublicKeyFingerprint,
   writeAuthorizedKeysFile,
 } from "./helpers.js";
+import { SshAuthorizedKeyRouteRevocationStore } from "./routeRevocations.js";
 
 export interface SshAuthorizedKeyLedgerOptions {
   readonly database: DatabaseSync;
@@ -44,6 +45,7 @@ export class SshAuthorizedKeyLedger {
   readonly #filePath: string;
   readonly #now: () => number;
   readonly #randomUUID: () => string;
+  readonly #revocations: SshAuthorizedKeyRouteRevocationStore;
 
   constructor(options: SshAuthorizedKeyLedgerOptions) {
     this.#database = options.database;
@@ -55,6 +57,7 @@ export class SshAuthorizedKeyLedger {
     this.#filePath = options.filePath;
     this.#now = options.now;
     this.#randomUUID = options.randomUUID;
+    this.#revocations = new SshAuthorizedKeyRouteRevocationStore(options.database);
   }
 
   reconcile(): void {
@@ -65,9 +68,22 @@ export class SshAuthorizedKeyLedger {
     binding: ResolvedAuthorizedKeyBinding,
     intentId: string,
     operationId: string,
+    options: {
+      readonly restoreRouteRevocation?: boolean;
+      readonly actorUserId?: string;
+    } = {},
   ): SshAuthorizedKeyBindingView {
     const now = this.#now();
     this.reconcileAt(now);
+    if (
+      options.restoreRouteRevocation !== true &&
+      this.#revocations.hasActive(this.#gatewayId, binding.deviceId, binding.routeId)
+    ) {
+      throw new SshAuthorizedKeyProvisionerError(
+        "ssh_key_revoked",
+        "the SSH route was revoked and requires owner reauthorization",
+      );
+    }
     const existing = this.#database.prepare(
       `SELECT status FROM mobile_ssh_authorized_keys
        WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?`,
@@ -101,7 +117,7 @@ export class SshAuthorizedKeyLedger {
            SET status = 'removal_pending', removal_reason = 'superseded', updated_at = ?
            WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?`,
         ).run(now, row.gateway_id, row.device_id, row.route_id, row.key_handle);
-        this.auditRow(row, "remove", "pending", {
+        this.auditRowIfMissing(row, "remove", "pending", {
           reason: "superseded",
           operationId,
           at: now,
@@ -140,6 +156,14 @@ export class SshAuthorizedKeyLedger {
         now,
         now,
       );
+      if (options.restoreRouteRevocation === true) {
+        this.#revocations.clearInTransaction(
+          binding,
+          options.actorUserId ?? binding.userId,
+          operationId,
+          now,
+        );
+      }
     });
     this.syncFile();
     this.transaction(() => {
@@ -149,12 +173,8 @@ export class SshAuthorizedKeyLedger {
          WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?
            AND status = 'upsert_pending'`,
       ).run(now, binding.gatewayId, binding.deviceId, binding.routeId, binding.keyHandle);
-      this.#database.prepare(
-        `UPDATE mobile_ssh_authorized_keys
-         SET status = 'removed', updated_at = ?, removed_at = ?
-         WHERE gateway_id = ? AND status = 'removal_pending'`,
-      ).run(now, now, binding.gatewayId);
     });
+    this.finalizeRemoved(binding.userId, "superseded", operationId);
     this.auditBinding(binding, "upsert", "active", null, operationId, now);
     return this.view(this.requireRow(binding));
   }
@@ -163,7 +183,23 @@ export class SshAuthorizedKeyLedger {
     binding: ResolvedAuthorizedKeyBinding,
     reason: string,
     operationId?: string,
+    options: { readonly revokeRoute?: boolean; readonly actorUserId?: string } = {},
   ): { readonly removed: number } {
+    if (options.revokeRoute === true) {
+      this.#revocations.record(
+        {
+          gatewayId: binding.gatewayId,
+          deviceId: binding.deviceId,
+          userId: binding.userId,
+          routeId: binding.routeId,
+          routeHandle: binding.routeHandle,
+          reason,
+          actorUserId: options.actorUserId ?? binding.userId,
+          operationId: operationId ?? null,
+        },
+        this.#now(),
+      );
+    }
     return this.queueRemoval(
       [[binding.gatewayId, binding.deviceId, binding.routeId, binding.keyHandle]],
       reason,
@@ -176,7 +212,13 @@ export class SshAuthorizedKeyLedger {
     readonly actorUserId: string;
     readonly routeHandle: string;
     readonly operationId?: string;
-  }): { readonly removed: number } {
+  }): {
+    readonly removed: number;
+    readonly revoked: readonly {
+      readonly deviceId: string;
+      readonly route: Extract<MobileRoute, { readonly kind: "ssh" }>;
+    }[];
+  } {
     const rows = this.#database.prepare(
       `SELECT * FROM mobile_ssh_authorized_keys
        WHERE gateway_id = ? AND route_handle = ? AND user_id = ?
@@ -185,12 +227,26 @@ export class SshAuthorizedKeyLedger {
     if (rows.length === 0) {
       throw new SshAuthorizedKeyProvisionerError("not_found", "authorized key route was not found");
     }
-    return this.queueRemoval(
+    this.#revocations.recordRows(
+      rows,
+      "route_deleted",
+      input.actorUserId,
+      input.operationId,
+      this.#now(),
+    );
+    const removed = this.queueRemoval(
       rows.map((row) => [row.gateway_id, row.device_id, row.route_id, row.key_handle] as const),
       "route_deleted",
       input.actorUserId,
       input.operationId,
     );
+    return {
+      ...removed,
+      revoked: rows.flatMap((row) => {
+        const route = this.#revocations.parseRoute(row.route_json);
+        return route ? [{ deviceId: row.device_id, route }] : [];
+      }),
+    };
   }
 
   removeIntent(intentId: string, userId: string, reason = "pairing_closed"): number {
@@ -220,6 +276,7 @@ export class SshAuthorizedKeyLedger {
              AND status IN ('upsert_pending', 'active')`,
         ).all(this.#gatewayId, deviceId)) as unknown as StoredAuthorizedKeyRow[];
     if (rows.length === 0) return 0;
+    this.#revocations.recordRows(rows, reason, rows[0]!.user_id, undefined, this.#now());
     return this.queueRemoval(
       rows.map((row) => [row.gateway_id, row.device_id, row.route_id, row.key_handle] as const),
       reason,
@@ -234,6 +291,22 @@ export class SshAuthorizedKeyLedger {
        WHERE gateway_id = ? AND device_id = ? AND route_id = ?
          AND status IN ('upsert_pending', 'active')`,
     ).all(this.#gatewayId, deviceId, routeId) as unknown as StoredAuthorizedKeyRow[];
+    const userId = rows[0]?.user_id ?? this.#repository.findDeviceById(deviceId)?.userId;
+    if (userId) {
+      this.#revocations.record(
+        {
+          gatewayId: this.#gatewayId,
+          deviceId,
+          userId,
+          routeId,
+          routeHandle: rows[0]?.route_handle ?? "",
+          reason,
+          actorUserId: userId,
+          operationId: null,
+        },
+        this.#now(),
+      );
+    }
     if (rows.length === 0) return 0;
     return this.queueRemoval(
       rows.map((row) => [row.gateway_id, row.device_id, row.route_id, row.key_handle] as const),
@@ -257,6 +330,7 @@ export class SshAuthorizedKeyLedger {
     for (const route of sshRoutes) {
       if (!sshRouteMatchesPolicy(route, this.#policy)) return false;
       const routeId = sshAuthorizedKeyRouteId(route, this.#policy);
+      if (this.#revocations.hasActive(this.#gatewayId, request.deviceId, routeId)) return false;
       const row = this.#database.prepare(
         `SELECT * FROM mobile_ssh_authorized_keys
          WHERE gateway_id = ? AND device_id = ? AND user_id = ? AND intent_id = ?
@@ -281,9 +355,17 @@ export class SshAuthorizedKeyLedger {
 
   isFingerprintActive(deviceId: string, keyFingerprint: string): boolean {
     const row = this.#database.prepare(
-      `SELECT 1 AS found FROM mobile_ssh_authorized_keys
-       WHERE gateway_id = ? AND device_id = ? AND key_fingerprint = ?
-         AND status = 'active' LIMIT 1`,
+      `SELECT 1 AS found FROM mobile_ssh_authorized_keys AS key
+       WHERE key.gateway_id = ? AND key.device_id = ? AND key.key_fingerprint = ?
+         AND key.status = 'active'
+         AND NOT EXISTS (
+           SELECT 1 FROM mobile_ssh_authorized_key_revocations AS revoked
+           WHERE revoked.gateway_id = key.gateway_id
+             AND revoked.device_id = key.device_id
+             AND revoked.route_id = key.route_id
+             AND revoked.reauthorized_at IS NULL
+         )
+       LIMIT 1`,
     ).get(this.#gatewayId, deviceId, keyFingerprint);
     return Boolean(row) && readAuthorizedKeysFile(this.#filePath).includes(` key=${keyFingerprint} `);
   }
@@ -312,7 +394,13 @@ export class SshAuthorizedKeyLedger {
              WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?`,
           ).run(reason, now, gatewayId, deviceId, routeId, keyHandle);
         }
-        this.auditRow(row, "remove", "pending", { reason, operationId, at: now }, actorUserId);
+        this.auditRowIfMissing(
+          row,
+          "remove",
+          "pending",
+          { reason, operationId, at: now },
+          actorUserId,
+        );
       }
     });
     if (matched === 0) return { removed: 0 };
@@ -323,52 +411,113 @@ export class SshAuthorizedKeyLedger {
 
   private finalizeRemoved(actorUserId: string, reason: string, operationId?: string): void {
     const now = this.#now();
-    const rows = this.#database.prepare(
+    const pending = this.#database.prepare(
       `SELECT * FROM mobile_ssh_authorized_keys
        WHERE gateway_id = ? AND status = 'removal_pending'`,
     ).all(this.#gatewayId) as unknown as StoredAuthorizedKeyRow[];
-    this.transaction(() => {
-      this.#database.prepare(
-        `UPDATE mobile_ssh_authorized_keys
-         SET status = 'removed', updated_at = ?, removed_at = ?
-         WHERE gateway_id = ? AND status = 'removal_pending'`,
-      ).run(now, now, this.#gatewayId);
-    });
-    for (const row of rows) {
-      this.auditRow(row, "remove", "removed", {
+    if (pending.length > 0) {
+      this.transaction(() => {
+        this.#database.prepare(
+          `UPDATE mobile_ssh_authorized_keys
+           SET status = 'removed', updated_at = ?, removed_at = ?
+           WHERE gateway_id = ? AND status = 'removal_pending'`,
+        ).run(now, now, this.#gatewayId);
+      });
+    }
+    for (const row of pending) {
+      this.auditRowIfMissing(row, "remove", "removed", {
         reason: row.removal_reason ?? reason,
         operationId,
         at: now,
       }, actorUserId);
     }
+    const missingAudit = this.#database.prepare(
+      `SELECT * FROM mobile_ssh_authorized_keys AS key
+       WHERE key.gateway_id = ? AND key.status = 'removed'
+         AND NOT EXISTS (
+           SELECT 1 FROM mobile_ssh_authorized_key_audit AS audit
+           WHERE audit.gateway_id = key.gateway_id
+             AND audit.device_id = key.device_id
+             AND audit.route_id = key.route_id
+             AND audit.key_handle = key.key_handle
+             AND audit.action = 'remove'
+             AND audit.result = 'removed'
+         )
+       ORDER BY key.removed_at, key.updated_at`,
+    ).all(this.#gatewayId) as unknown as StoredAuthorizedKeyRow[];
+    for (const row of missingAudit) {
+      this.auditRowIfMissing(row, "remove", "removed", {
+        reason: row.removal_reason,
+        at: row.removed_at ?? row.updated_at,
+      }, row.user_id);
+    }
   }
 
   private reconcileAt(now: number): void {
-    const rows = this.#database.prepare(
+    const live = this.#database.prepare(
       `SELECT * FROM mobile_ssh_authorized_keys
        WHERE gateway_id = ? AND status IN ('upsert_pending', 'active')`,
     ).all(this.#gatewayId) as unknown as StoredAuthorizedKeyRow[];
-    const stale: StoredAuthorizedKeyRow[] = [];
-    for (const row of rows) {
+    for (const row of live) {
       const reason = this.staleReason(row, now);
       if (!reason) continue;
-      stale.push(row);
       this.transaction(() => {
         this.#database.prepare(
           `UPDATE mobile_ssh_authorized_keys
            SET status = 'removal_pending', removal_reason = ?, updated_at = ?
            WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?`,
         ).run(reason, now, row.gateway_id, row.device_id, row.route_id, row.key_handle);
-        this.auditRow(row, "reconcile", "pending", { reason, at: now });
+        this.auditRowIfMissing(row, "reconcile", "pending", { reason, at: now });
       });
     }
     this.syncFile();
-    const pending = this.#database.prepare(
-      `SELECT COUNT(*) AS count FROM mobile_ssh_authorized_keys
-       WHERE gateway_id = ? AND status = 'removal_pending'`,
-    ).get(this.#gatewayId) as { readonly count?: number } | undefined;
-    if (Number(pending?.count ?? 0) > 0) {
-      this.finalizeRemoved(stale[0]?.user_id ?? rows[0]?.user_id ?? "system", "reconciled");
+    const pendingUpserts = this.#database.prepare(
+      `SELECT * FROM mobile_ssh_authorized_keys
+       WHERE gateway_id = ? AND status = 'upsert_pending'`,
+    ).all(this.#gatewayId) as unknown as StoredAuthorizedKeyRow[];
+    const file = readAuthorizedKeysFile(this.#filePath);
+    for (const row of pendingUpserts) {
+      if (!file.includes(`${this.lineForRow(row)}\n`)) continue;
+      this.transaction(() => {
+        this.#database.prepare(
+          `UPDATE mobile_ssh_authorized_keys
+           SET status = 'active', removal_reason = NULL, updated_at = ?
+           WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?
+             AND status = 'upsert_pending'`,
+        ).run(now, row.gateway_id, row.device_id, row.route_id, row.key_handle);
+      });
+      this.auditRowIfMissing(
+        row,
+        "upsert",
+        "active",
+        { at: row.updated_at, operationId: `reconcile-upsert:${row.key_handle}` },
+        row.user_id,
+      );
+    }
+    const active = this.#database.prepare(
+      `SELECT * FROM mobile_ssh_authorized_keys
+       WHERE gateway_id = ? AND status = 'active'`,
+    ).all(this.#gatewayId) as unknown as StoredAuthorizedKeyRow[];
+    const currentFile = readAuthorizedKeysFile(this.#filePath);
+    for (const row of active) {
+      if (currentFile.includes(`${this.lineForRow(row)}\n`)) {
+        this.auditRowIfMissing(
+          row,
+          "upsert",
+          "active",
+          { at: row.updated_at, operationId: `reconcile-upsert:${row.key_handle}` },
+          row.user_id,
+        );
+      }
+    }
+    const pendingRemoval = this.#database.prepare(
+      `SELECT * FROM mobile_ssh_authorized_keys
+       WHERE gateway_id = ? AND status = 'removal_pending' LIMIT 1`,
+    ).get(this.#gatewayId) as StoredAuthorizedKeyRow | undefined;
+    if (pendingRemoval) {
+      this.finalizeRemoved(pendingRemoval.user_id, "reconciled");
+    } else {
+      this.finalizeRemoved("system", "reconciled");
     }
   }
 
@@ -418,6 +567,9 @@ export class SshAuthorizedKeyLedger {
       row.route_id !== sshAuthorizedKeyRouteId(route, this.#policy)
     ) {
       return "binding_invalid";
+    }
+    if (this.#revocations.hasActive(this.#gatewayId, row.device_id, row.route_id)) {
+      return "route_revoked";
     }
     return null;
   }
@@ -481,15 +633,16 @@ export class SshAuthorizedKeyLedger {
   ): void {
     this.#database.prepare(
       `INSERT INTO mobile_ssh_authorized_key_audit (
-         user_id, gateway_id, device_id, route_id, key_fingerprint,
+         user_id, gateway_id, device_id, route_id, key_fingerprint, key_handle,
          action, result, reason, operation_id, at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       binding.userId,
       binding.gatewayId,
       binding.deviceId,
       binding.routeId,
       binding.keyFingerprint,
+      binding.keyHandle,
       action,
       result,
       reason,
@@ -507,21 +660,45 @@ export class SshAuthorizedKeyLedger {
   ): void {
     this.#database.prepare(
       `INSERT INTO mobile_ssh_authorized_key_audit (
-         user_id, gateway_id, device_id, route_id, key_fingerprint,
+         user_id, gateway_id, device_id, route_id, key_fingerprint, key_handle,
          action, result, reason, operation_id, at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       actorUserId,
       row.gateway_id,
       row.device_id,
       row.route_id,
       row.key_fingerprint,
+      row.key_handle,
       action,
       result,
       options.reason ?? null,
       options.operationId ?? null,
       options.at,
     );
+  }
+
+  private auditRowIfMissing(
+    row: StoredAuthorizedKeyRow,
+    action: "upsert" | "remove" | "reconcile",
+    result: string,
+    options: { readonly reason?: string | null; readonly operationId?: string; readonly at: number },
+    actorUserId = row.user_id,
+  ): void {
+    const existing = this.#database.prepare(
+      `SELECT 1 AS found FROM mobile_ssh_authorized_key_audit
+       WHERE gateway_id = ? AND device_id = ? AND route_id = ? AND key_handle = ?
+         AND action = ? AND result = ? LIMIT 1`,
+    ).get(
+      row.gateway_id,
+      row.device_id,
+      row.route_id,
+      row.key_handle,
+      action,
+      result,
+    );
+    if (existing) return;
+    this.auditRow(row, action, result, options, actorUserId);
   }
 
   private view(row: StoredAuthorizedKeyRow): SshAuthorizedKeyBindingView {

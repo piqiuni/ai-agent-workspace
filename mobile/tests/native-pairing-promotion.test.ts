@@ -35,6 +35,18 @@ const swiftRouteStore = readFileSync(
   new URL('../modules/sovrel-mobile-security/ios/SovrelSshRouteStore.swift', import.meta.url),
   'utf8',
 );
+const rustSsh = readFileSync(
+  new URL('../modules/sovrel-mobile-security/core/src/ssh.rs', import.meta.url),
+  'utf8',
+);
+const mobileRouteCredentials = readFileSync(
+  new URL('../src/transport/ssh/routeCredentials.ts', import.meta.url),
+  'utf8',
+);
+const serverPolicy = readFileSync(
+  new URL('../../server/src/mobile/ssh/policy.ts', import.meta.url),
+  'utf8',
+);
 
 test('Android and Swift promotion journals are ordered for crash recovery', () => {
   for (const [name, source, journalWriter, promote, storeRelay, persist, clear] of [
@@ -89,6 +101,87 @@ test('deterministic promotion handles and idempotence are present in both native
     assert.match(source, /approvalRevision/u);
     assert.match(source, /routeDigest/u);
   }
+  const swiftValidate = swiftRouteStore.slice(
+    swiftRouteStore.indexOf('private func validatePromotedRecord'),
+  );
+  assert.match(
+    swiftValidate,
+    /try store\.read\(tombstoneRoutePrefix \+ routeHandle\) == nil/u,
+    'Swift promotion validation must read the real route tombstone',
+  );
+  assert.match(
+    swiftValidate,
+    /try store\.read\(tombstoneKeyPrefix \+ keyHandle\) == nil/u,
+    'Swift promotion validation must read the real key tombstone',
+  );
+  const swiftRevoke = swiftRouteStore.slice(
+    swiftRouteStore.indexOf('private func revokeRecord'),
+    swiftRouteStore.indexOf('private func persistTombstone'),
+  );
+  assert.doesNotMatch(
+    swiftRevoke,
+    /let (?:routeTombstone|keyTombstone)\b/u,
+    'Swift revocation must not reference out-of-scope local tombstone values',
+  );
+});
+
+test('pending SSH lookups bind bootstrap digests and supersede stale pending routes', () => {
+  for (const [name, source] of [
+    ['Android', kotlinRouteStore],
+    ['iOS', swiftRouteStore],
+  ] as const) {
+    const lookup = source.slice(source.indexOf('lookupName('), source.indexOf('sha256Hex('));
+    assert.match(lookup, /bootstrapDigest/u, `${name} pending lookup must include bootstrap digest`);
+    assert.match(lookup, /pending-v1/u, `${name} pending lookup must use a digest-bound namespace`);
+    assert.match(source, /pairing_superseded/u, `${name} must revoke stale pending routes`);
+    const revokeStart = source.search(/private (?:fun|func) revokeRecord\(/u);
+    const revoke = source.slice(
+      revokeStart,
+      source.indexOf('persistTombstone(', revokeStart),
+    );
+    const pendingLookupCalls = [...revoke.matchAll(/lookupName\(/gu)].length;
+    const digestLookupCalls = name === 'Android'
+      ? [...revoke.matchAll(/record\.getString\("bootstrapDigest"\)/gu)].length
+      : [...revoke.matchAll(/record\["bootstrapDigest"\] as\? String/gu)].length;
+    assert.ok(
+      pendingLookupCalls >= 2 && digestLookupCalls >= 2,
+      `${name} pending revocation must pass the bootstrap digest to both lookup removals`,
+    );
+  }
+});
+
+test('mobile SSH account prefix is exact-lowercase across client, server, and native layers', () => {
+  assert.match(kotlinRouteStore, /!username\.startsWith\("sovrel-mobile-"\)/u);
+  assert.match(swiftRouteStore, /username\.hasPrefix\("sovrel-mobile-"\)/u);
+  assert.match(rustSsh, /value\.starts_with\("sovrel-mobile-"\)/u);
+  assert.match(mobileRouteCredentials, /!route\.username\.startsWith\('sovrel-mobile-'\)/u);
+  assert.match(serverPolicy, /!value\.startsWith\("sovrel-mobile-"\)/u);
+  assert.doesNotMatch(kotlinRouteStore, /lowercase\(\)\.startsWith\("sovrel-mobile-"\)/u);
+  assert.doesNotMatch(swiftRouteStore, /lowercased\(\)\.hasPrefix\("sovrel-mobile-"\)/u);
+  assert.doesNotMatch(rustSsh, /to_ascii_lowercase\(\)\.starts_with\("sovrel-mobile-"\)/u);
+  assert.doesNotMatch(mobileRouteCredentials, /toLowerCase\(\)\.startsWith\('sovrel-mobile-'\)/u);
+  assert.doesNotMatch(serverPolicy, /toLowerCase\(\)\.startsWith\("sovrel-mobile-"\)/u);
+});
+
+test('re-approval at the same grant revision preserves the newly promoted lookup', () => {
+  assert.match(
+    kotlinRouteStore,
+    /lookupCandidates\.filter \{ name -> readLookup\(name\) == routeHandle \}/u,
+  );
+  assert.match(
+    swiftRouteStore,
+    /let existing = try readLookup\(name\)[\s\S]{0,40}existing == routeHandle/u,
+  );
+  const lookups = new Map<string, string>([['route@rev1', 'old-approved-handle']]);
+  const revokeRecord = (routeHandle: string, revision: number): void => {
+    const key = `route@rev${revision}`;
+    if (lookups.get(key) === routeHandle) lookups.delete(key);
+  };
+  lookups.set('route@rev1', 'new-approved-handle');
+  revokeRecord('old-approved-handle', 1);
+  assert.equal(lookups.get('route@rev1'), 'new-approved-handle');
+  revokeRecord('new-approved-handle', 1);
+  assert.equal(lookups.has('route@rev1'), false);
 });
 
 type Stage = 'prepared' | 'ssh_promoted' | 'relay_stored' | 'enrollment_persisted';

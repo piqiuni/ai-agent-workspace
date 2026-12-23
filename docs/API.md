@@ -2283,10 +2283,11 @@ verified policy Route and restricted to
 
 | Endpoint | Authentication | Result |
 | --- | --- | --- |
-| `POST /api/mobile/ssh/authorized-keys/pairing/upsert` | signed owner pairing-enrollment proof | idempotent install/replace of one bound SSH public key |
-| `POST /api/mobile/ssh/authorized-keys/pairing/remove` | signed owner pairing-enrollment proof | idempotent removal after pairing failure/denial |
-| `POST /api/mobile/ssh/authorized-keys/device/upsert` | active device Ed25519 proof | rotation/install bound to gateway/device/route/key fingerprint |
-| `POST /api/mobile/ssh/authorized-keys/device/remove` | active device Ed25519 proof | idempotent key removal |
+| `POST /api/mobile/ssh/authorized-keys/pairing/upsert` | pairing-enrollment proof plus operation-bound mutation proof | idempotent install/replace of one bound SSH public key |
+| `POST /api/mobile/ssh/authorized-keys/pairing/remove` | pairing-enrollment proof plus operation-bound mutation proof (including expired cleanup) | idempotent removal after pairing failure/denial/expiry |
+| `POST /api/mobile/ssh/authorized-keys/device/upsert` | active device Ed25519 proof | rotation/install bound to gateway/device/route/key fingerprint and current active grants |
+| `POST /api/mobile/ssh/authorized-keys/device/remove` | active device Ed25519 proof | idempotent key removal, route tombstone, and device-grant removal |
+| `POST /api/mobile/ssh/authorized-keys/device/cleanup` | active device Ed25519 proof | non-revoking removal of only a staged key during failed rotation |
 | `GET /api/mobile/ssh/authorized-keys` | owner session | owner-scoped active/pending binding metadata |
 | `POST /api/mobile/ssh/authorized-keys/owner/upsert` | owner session + CSRF | owner-managed upsert |
 | `POST /api/mobile/ssh/authorized-keys/owner/remove` | owner session + CSRF | owner-managed removal |
@@ -2294,12 +2295,18 @@ verified policy Route and restricted to
 
 Proof routes require HTTPS for non-loopback clients. The server stores
 gateway/device/owner/intent/route/route-handle/key-handle/fingerprint/status in
-`mobile_ssh_authorized_keys`, appends immutable `mobile_ssh_authorized_key_audit`
-rows, and performs removal reconciliation on startup/owner operations. Device
-revocation, pairing deny/expiry, grant/authorization loss, and tunnel
-`authorization_revoked` paths remove the old key. Failed atomic writes leave
-`removal_pending`/`upsert_pending` state and retry without trusting client-
-supplied key options or fingerprints.
+`mobile_ssh_authorized_keys` and route-level revocations in
+`mobile_ssh_authorized_key_revocations`, appends immutable
+`mobile_ssh_authorized_key_audit` rows, and performs idempotent reconciliation on
+startup/owner operations. Device revocation, pairing deny/expiry,
+grant/authorization loss, owner removal, and tunnel `authorization_revoked`
+paths remove the old key and tombstone the route; device-signed upserts cannot
+resurrect it. Only a fresh owner-issued pairing bootstrap or owner reauthorization
+restores the route, and re-pairing replaces the device's Relay credential and
+grants atomically. Ingress authorization consults the active ledger row, failed
+atomic writes leave `removal_pending`/`upsert_pending` state, and pending writes
+are safely finalized after a crash without trusting client-supplied key options
+or fingerprints.
 
 ## Image Studio archive and metadata (#432)
 

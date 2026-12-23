@@ -405,6 +405,43 @@ export class SqliteMobileIdentityRepository implements MobileIdentityRepository 
     }
   }
 
+  upsertApprovedDevice(record: MobileDeviceRecord): void {
+    try {
+      this.database.prepare(
+        `INSERT INTO mobile_devices (
+          id, user_id, public_bundle_json, key_fingerprint, display_label,
+          status, created_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          user_id = excluded.user_id,
+          public_bundle_json = excluded.public_bundle_json,
+          key_fingerprint = excluded.key_fingerprint,
+          display_label = excluded.display_label,
+          status = excluded.status,
+          revoked_at = excluded.revoked_at`,
+      ).run(
+        record.id,
+        record.userId,
+        canonicalPublicBundleJson(record.publicBundle),
+        record.keyFingerprint,
+        record.displayLabel,
+        record.status,
+        record.createdAt,
+        record.revokedAt,
+      );
+    } catch (error) {
+      if (
+        isUniqueConflict(error, [
+          "mobile_devices.key_fingerprint",
+          "mobile_devices.id",
+        ])
+      ) {
+        throw new MobileIdentityRepositoryConflict("device_already_registered");
+      }
+      throw error;
+    }
+  }
+
   findActiveDeviceByFingerprint(
     userId: string,
     keyFingerprint: string,

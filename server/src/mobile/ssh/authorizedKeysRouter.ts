@@ -47,6 +47,7 @@ function pairingRequest(value: Record<string, unknown>): SshPairingAuthorizedKey
     nonce: value.nonce as string,
     issuedAt: value.issuedAt as number,
     signature: value.signature as string,
+    mutationSignature: value.mutationSignature as string,
   } as SshPairingAuthorizedKeyRequest;
 }
 
@@ -151,6 +152,9 @@ export function createSshAuthorizedKeyRouter(
   });
   router.post("/device/remove", requireProofTransport, (req, res) => {
     finish(res, () => options.provisioner.removeForDevice(deviceRequest(body(req), "remove")));
+  });
+  router.post("/device/cleanup", requireProofTransport, (req, res) => {
+    finish(res, () => options.provisioner.cleanupForDevice(deviceRequest(body(req), "remove")));
   });
 
   router.get("/", options.requireOwner, (req, res) => {
