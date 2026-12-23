@@ -1,6 +1,12 @@
-import type { SecureKeyValueStore } from '../../security/secureKeyValueStore';
+import {
+  createExpoSecureKeyValueStore,
+  type SecureKeyValueStore,
+} from '../../security/secureKeyValueStore';
 import { isOpaqueUserScope } from '../../transport/e2eeContracts';
 import { mobileRouteKey } from '../../transport/routes/routeSelection';
+import { loadComposerConnectionUnknownOperationIds } from '../composer/unknownWriteGuard';
+import { validRecoveredGuards } from '../inbox/inboxRecoveryValidation';
+import { loadSecureInboxRecoveryStore } from '../inbox/secureRecoveryStore';
 import {
   createOperationRecoveryJournal,
   operationRecoveryScopeKey,
@@ -92,20 +98,40 @@ export async function readConnectionRecovery(input: {
 }): Promise<ConnectionRecoveryReadResult> {
   const scope = authenticatedConnectionRecoveryScope(input.record, input.state);
   if (!scope) return { status: 'unscoped' };
-  const journal = createOperationRecoveryJournal(
-    scope,
-    input.storage ? { storage: input.storage } : {},
-  );
+  const storage = input.storage ?? createExpoSecureKeyValueStore();
+  const journal = createOperationRecoveryJournal(scope, { storage });
   let entries: Awaited<ReturnType<OperationRecoveryJournal['load']>>;
   try {
     entries = await journal.load();
   } catch {
     return { status: 'unavailable' };
   }
+  let composerOperationIds: readonly string[];
+  let inboxOperationIds: readonly string[];
+  try {
+    composerOperationIds = await loadComposerConnectionUnknownOperationIds(scope, storage);
+    const inbox = await loadSecureInboxRecoveryStore(
+      `real:scope:${operationRecoveryScopeKey(scope)}`,
+      storage,
+    );
+    const guards = validRecoveredGuards(inbox.read());
+    if (!guards) throw new Error('inbox_recovery_unavailable');
+    inboxOperationIds = Object.freeze(
+      guards
+        .filter((guard) => guard.status === 'outcome_unknown')
+        .map((guard) => guard.operationId),
+    );
+  } catch {
+    return { status: 'unavailable' };
+  }
   const unknownOperationIds = Object.freeze(
-    entries
-      .filter((entry) => entry.state === 'outcome_unknown')
-      .map((entry) => entry.operationId),
+    [...new Set([
+      ...entries
+        .filter((entry) => entry.state === 'outcome_unknown')
+        .map((entry) => entry.operationId),
+      ...composerOperationIds,
+      ...inboxOperationIds,
+    ])].sort(),
   );
   return {
     status: 'ready',
@@ -151,6 +177,8 @@ export async function recoverConnectionOnRoute(input: {
       routes: input.record.routes,
       routeKey: input.routeKey,
       journal: recovery.journal,
+      additionalUnknownOperationIds: recovery.unknownOperationIds,
+      recoveryRequired: recovery.unknownOperationIds.length > 0,
       dialer: {
         async connect(routeKey) {
           const connected = await input.controller.connectRoute(routeKey);

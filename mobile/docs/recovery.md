@@ -104,15 +104,26 @@ only after authoritative evidence.
 
 Production connection code now enters the same fence. After a connection has
 been authenticated, `GatewayConnectionProvider.recoverOnRoute(routeKey)` reads
-the durable journal for the server-derived gateway/device/`userScope` triple
-and fails closed when that scope is missing or the journal is unreadable. An
-explicit user action may disconnect the current channel and invoke the
+the Model `OperationRecoveryJournal`, the Composer connection-scope unknown
+write aggregate, and the exact-scope Inbox recovery store for the
+server-derived gateway/device/`userScope` triple. The union of outcome-unknown
+or pending operation IDs from any domain blocks automatic reconnect and default
+route selection; an unreadable or malformed store in any domain also fails
+closed. Composer keeps its per-session guards for local blocking while
+maintaining the connection-scope aggregate; Inbox scoped keys are validated
+before they can satisfy the fence. Every scope hash includes Gateway, device,
+and authenticated user, so a revoked or reassigned user cannot inherit another
+scope's unknowns.
+
+An explicit user action may disconnect the current channel and invoke the
 authorized-route recovery adapter; `GatewayConnectionController.connectRoute()`
 performs a fresh identity verification, E2EE handshake, protocol handshake, and
 #517 SSH credential/revocation path on the selected descriptor from the
 approved record. Unknown operation IDs remain active in the provider's
 automatic-connect callback, so automatic connect and transport retries stay
-blocked without overwriting the selected manual recovery path.
+blocked without overwriting the selected manual recovery path. Explicit
+recovery passes the three-domain union into the route fence and keeps the
+resulting read-only unknown-write state.
 
 The automatic-connect fence is never trusted as a stale in-memory snapshot.
 After transport failure the controller first records an offline failure, waits
@@ -175,7 +186,9 @@ Focused mobile coverage:
   `connectRoute` fresh handshakes, automatic reconnect blocking, unreadable
   journal fail-closed behavior, explicit authorized-route recovery through the
   durable journal adapter, an in-flight write promoted to unknown then
-  disconnect/retry attempt, and Connection screen route-action wiring.
+  disconnect/retry attempt, Composer/Inbox/Model union blocking each and
+  simultaneously with scope isolation and unreadable-store failure cases, and Connection
+  screen route-action wiring.
 - `tests/recovery-composer-route.test.ts`: route epoch clears the old snapshot
   and blocks send until the fresh authoritative snapshot completes; refresh
   also blocks send.

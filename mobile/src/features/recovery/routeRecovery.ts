@@ -1,4 +1,5 @@
 import { GatewayRouteManager as RouteManager } from '../../transport/routes/routeManager';
+import { isMobileOperationId } from '../../shared/mobileOperationIds';
 import type { RouteSwitchResult } from '../../transport/routes/types';
 import type { MobileRouteDescriptor } from '../../security/contracts';
 import type {
@@ -11,6 +12,8 @@ export async function recoverAuthorizedRouteWithJournal(input: {
   readonly journal: OperationRecoveryJournal;
   readonly routeKey: string;
   readonly strict?: boolean;
+  readonly additionalUnknownOperationIds?: readonly string[];
+  readonly recoveryRequired?: boolean;
 }): Promise<RouteSwitchResult> {
   let entries: readonly RecoveryJournalEntry[];
   try {
@@ -22,15 +25,21 @@ export async function recoverAuthorizedRouteWithJournal(input: {
       reason: 'all_routes_failed',
     });
   }
-  const unknownOperationIds = entries
-    .filter((entry) => entry.state === 'outcome_unknown')
-    .map((entry) => entry.operationId);
-  if (unknownOperationIds.length > 0) {
-    input.manager.restoreUnknownWrites(unknownOperationIds);
+  const unknownOperationIds = [
+    ...new Set([
+      ...entries
+        .filter((entry) => entry.state === 'outcome_unknown')
+        .map((entry) => entry.operationId),
+      ...(input.additionalUnknownOperationIds ?? []),
+    ]),
+  ];
+  const restorableOperationIds = unknownOperationIds.filter(isMobileOperationId).slice(0, 1_000);
+  if (restorableOperationIds.length > 0) {
+    input.manager.restoreUnknownWrites(restorableOperationIds);
   }
   return input.manager.switchTo(input.routeKey, {
     strict: input.strict ?? true,
-    recovery: unknownOperationIds.length > 0,
+    recovery: unknownOperationIds.length > 0 || input.recoveryRequired === true,
   });
 }
 
@@ -47,6 +56,8 @@ export async function recoverConnectedRoute(input: {
   readonly routeKey: string;
   readonly journal: OperationRecoveryJournal;
   readonly dialer: ConnectedRecoveryDialer;
+  readonly additionalUnknownOperationIds?: readonly string[];
+  readonly recoveryRequired?: boolean;
   readonly disposeTimeoutMs?: number;
 }): Promise<RouteSwitchResult> {
   const manager = new RouteManager({
@@ -85,5 +96,11 @@ export async function recoverConnectedRoute(input: {
     journal: input.journal,
     routeKey: input.routeKey,
     strict: true,
+    ...(input.additionalUnknownOperationIds
+      ? { additionalUnknownOperationIds: input.additionalUnknownOperationIds }
+      : {}),
+    ...(input.recoveryRequired === undefined
+      ? {}
+      : { recoveryRequired: input.recoveryRequired }),
   });
 }

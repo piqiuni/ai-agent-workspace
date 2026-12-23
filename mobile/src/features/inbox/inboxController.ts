@@ -5,6 +5,7 @@ import {
   validateInboxReceipt,
   validateInboxSnapshot,
 } from './inboxValidation';
+import { validRecoveredGuards } from './inboxRecoveryValidation';
 import {
   EMPTY_INBOX_STATE,
   type InboxAction,
@@ -37,8 +38,6 @@ interface InFlightIntent {
 
 type SnapshotReadResult = 'ready' | 'offline' | 'invalid' | 'stale';
 
-const GUARD_STATUSES = new Set(['resolved', 'expired', 'outcome_unknown']);
-const MAX_RECOVERED_GUARDS = 10_000;
 const MAX_TERMINAL_GUARDS = 500;
 
 function stableValue(value: unknown): string {
@@ -78,45 +77,6 @@ function readErrorCode(error: unknown): string {
   if (code === 'incompatible') return 'incompatible';
   if (code === 'not-ready' || code === 'no-gateway') return 'no_gateway';
   return 'inbox_unavailable';
-}
-
-function safeId(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length >= 1 &&
-    value.length <= 256 &&
-    !/[\u0000-\u001f\u007f]/.test(value)
-  );
-}
-
-function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null {
-  if (!Array.isArray(value) || value.length > MAX_RECOVERED_GUARDS) return null;
-  const itemIds = new Set<string>();
-  const guards: InboxItemGuard[] = [];
-  for (const entry of value) {
-    if (
-      !isRecord(entry) ||
-      !safeId(entry.itemId) ||
-      itemIds.has(entry.itemId) ||
-      !isInboxOperationId(entry.operationId) ||
-      typeof entry.revision !== 'number' ||
-      !Number.isSafeInteger(entry.revision) ||
-      entry.revision < 1 ||
-      !GUARD_STATUSES.has(entry.status as string)
-    ) {
-      return null;
-    }
-    itemIds.add(entry.itemId);
-    guards.push(
-      Object.freeze({
-        itemId: entry.itemId,
-        operationId: entry.operationId,
-        revision: entry.revision,
-        status: entry.status as InboxItemGuard['status'],
-      }),
-    );
-  }
-  return Object.freeze(guards);
 }
 
 function boundGuardMap(source: ReadonlyMap<string, InboxItemGuard>): Map<string, InboxItemGuard> {

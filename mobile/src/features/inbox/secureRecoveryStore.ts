@@ -3,6 +3,7 @@ import {
   type SecureKeyValueStore,
 } from '../../security/secureKeyValueStore';
 import type { InboxItemGuard, InboxRecoveryStore } from './types';
+import { validRecoveredGuards } from './inboxRecoveryValidation';
 
 class UnreadableInboxRecoveryStore implements InboxRecoveryStore {
   read(): readonly InboxItemGuard[] {
@@ -66,15 +67,15 @@ export async function loadSecureInboxRecoveryStore(
         const legacyKey = inboxRecoveryStorageKey(legacyPartition);
         const legacyRaw = await store.getItem(legacyKey);
         if (legacyRaw !== null) {
-          const parsedLegacy = JSON.parse(legacyRaw) as unknown;
-          if (!Array.isArray(parsedLegacy)) return new UnreadableInboxRecoveryStore();
+          const parsedLegacy = validRecoveredGuards(JSON.parse(legacyRaw) as unknown);
+          if (!parsedLegacy) return new UnreadableInboxRecoveryStore();
           try {
             await store.setItem(key, legacyRaw);
           } catch {
             return new SecureInboxRecoveryStore(
               store,
               legacyKey,
-              parsedLegacy as readonly InboxItemGuard[],
+              parsedLegacy,
             );
           }
           try {
@@ -82,18 +83,14 @@ export async function loadSecureInboxRecoveryStore(
           } catch {
             // The new scoped key is authoritative; a stale legacy copy cannot win on read.
           }
-          return new SecureInboxRecoveryStore(store, key, parsedLegacy as readonly InboxItemGuard[]);
+          return new SecureInboxRecoveryStore(store, key, parsedLegacy);
         }
       }
       return new SecureInboxRecoveryStore(store, key, []);
     }
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return new UnreadableInboxRecoveryStore();
-    return new SecureInboxRecoveryStore(
-      store,
-      key,
-      parsed as readonly InboxItemGuard[],
-    );
+    const parsed = validRecoveredGuards(JSON.parse(raw) as unknown);
+    if (!parsed) return new UnreadableInboxRecoveryStore();
+    return new SecureInboxRecoveryStore(store, key, parsed);
   } catch {
     return new UnreadableInboxRecoveryStore();
   }
