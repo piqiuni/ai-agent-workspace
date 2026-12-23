@@ -97,6 +97,24 @@ replays a write, and retains `write_outcome_unknown` as a read-only block:
 `reconcileUnknown(operationId, 'applied' | 'not_applied')` clears the block
 only after authoritative evidence.
 
+Production connection code now enters the same fence. After a connection has
+been authenticated, `GatewayConnectionProvider.recoverOnRoute(routeKey)` reads
+the durable journal for the server-derived gateway/device/`userScope` triple
+and fails closed when that scope is missing or the journal is unreadable. An
+explicit user action may disconnect the current channel and invoke the
+authorized-route recovery adapter; `GatewayConnectionController.connectRoute()`
+performs a fresh identity verification, E2EE handshake, protocol handshake, and
+#517 SSH credential/revocation path on the selected descriptor from the
+approved record. Unknown operation IDs remain active in the provider's
+automatic-connect callback, so automatic connect and transport retries stay
+blocked without overwriting the selected manual recovery path.
+
+The Connection screen exposes one recovery action for each route already stored
+in the approved record. Route descriptors are never synthesized from untrusted
+UI input. The server `operations.status` lookup also consumes an in-flight
+request slot and participates in `maxInFlightRequests`; it cannot bypass the
+per-connection active-request bound.
+
 On a direct ready-to-ready route switch, `useRealComposer` detects the new
 connection epoch, clears the old snapshot into phase `loading`, and keeps
 writes disabled until the fresh authoritative snapshot completes; manual
@@ -136,6 +154,11 @@ Focused mobile coverage:
 - `tests/recovery-route-switch.test.ts`: explicit recovery switch, blocked
   automatic switch, read-only write fence, restart restore and negative
   in-flight/invalid-ID cases, plus durable journal IDs wired to the route fence.
+- `tests/recovery-connection-route.test.ts` and
+  `tests/connection-controller.test.ts`: authenticated scope derivation,
+  `connectRoute` fresh handshakes, automatic reconnect blocking, unreadable
+  journal fail-closed behavior, explicit authorized-route recovery through the
+  durable journal adapter, and Connection screen route-action wiring.
 - `tests/recovery-composer-route.test.ts`: route epoch clears the old snapshot
   and blocks send until the fresh authoritative snapshot completes; refresh
   also blocks send.

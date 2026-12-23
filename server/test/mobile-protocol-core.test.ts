@@ -469,6 +469,13 @@ test("read cancellation, in-flight limits and protocol.cancel never cancel opera
   assert.equal(harness.connection.inFlightCount(), 1);
   const busy = await request(harness.connection, harness.requestIds, "sessions.list", {});
   assert.equal(failure(busy.response).error.code, "busy");
+  const statusBusy = await request(
+    harness.connection,
+    harness.requestIds,
+    "operations.status",
+    { operationId: OPERATION_1 },
+  );
+  assert.equal(failure(statusBusy.response).error.code, "busy");
 
   const cancel = await request(
     harness.connection,
@@ -502,6 +509,52 @@ test("read cancellation, in-flight limits and protocol.cancel never cancel opera
   release();
   await pendingOperation;
   assert.equal(success(findResponse(harness.delivered, opRequestId)).ok, true);
+});
+
+test("operations.status consumes an in-flight slot and supports bounded cancellation", async () => {
+  const harness = createTrackedHarness({ limits: { maxInFlightRequests: 1 } });
+  await sendHello(harness.connection);
+  let startedResolve!: () => void;
+  const started = new Promise<void>((resolve) => { startedResolve = resolve; });
+  let release!: () => void;
+  const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+  const originalGet = harness.ledger.get.bind(harness.ledger);
+  harness.ledger.get = async (...args) => {
+    startedResolve();
+    await releasePromise;
+    return originalGet(...args);
+  };
+
+  const statusRequestId = harness.requestIds.next();
+  const pendingStatus = harness.connection.receive({
+    v: 1,
+    type: "request",
+    requestId: statusRequestId,
+    method: "operations.status",
+    params: { operationId: OPERATION_1 },
+  });
+  await started;
+  assert.equal(harness.connection.inFlightCount(), 1);
+  const second = await request(
+    harness.connection,
+    harness.requestIds,
+    "operations.status",
+    { operationId: OPERATION_3 },
+  );
+  assert.equal(failure(second.response).error.code, "busy");
+  const cancel = await request(
+    harness.connection,
+    harness.requestIds,
+    "protocol.cancel",
+    { targetRequestId: statusRequestId },
+  );
+  assert.deepEqual(success(cancel.response).result, { cancelled: true });
+  release();
+  await pendingStatus;
+  const cancelled = failure(findResponse(harness.delivered, statusRequestId));
+  assert.equal(cancelled.error.code, "conflict");
+  assert.equal(cancelled.error.messageKey, "mobile.error.read_cancelled");
+  assert.equal(harness.connection.inFlightCount(), 0);
 });
 
 test("read deadlines abort the handler with deadline_exceeded and sanitized diagnostics", async () => {

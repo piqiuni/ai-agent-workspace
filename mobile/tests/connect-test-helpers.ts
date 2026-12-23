@@ -35,6 +35,7 @@ import { InMemoryConnectionMetadataStore } from '../src/features/connect/connect
 import { PairingCoordinator } from '../src/features/connect/pairingCoordinator';
 import type {
   ApprovedGatewayRecord,
+  AutomaticConnectionBlock,
   ConnectionScheduler,
   GatewayProtocolReady,
 } from '../src/features/connect/types';
@@ -648,6 +649,7 @@ export function controllerFor(
   store: InMemoryConnectionMetadataStore,
   onMetadataError?: () => void,
   sshRoute?: SshRouteDialer,
+  automaticConnectionBlock?: () => AutomaticConnectionBlock | null,
 ): GatewayConnectionController {
   return new GatewayConnectionController(record, {
     security,
@@ -663,5 +665,6 @@ export function controllerFor(
     handshakeTimeoutMs: 100,
     reconnectPolicy: { maxAttempts: 3, baseDelayMs: 700, maxDelayMs: 10_000 },
     onMetadataError,
+    automaticConnectionBlock,
   });
 }

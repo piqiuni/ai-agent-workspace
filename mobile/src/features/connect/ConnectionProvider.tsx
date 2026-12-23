@@ -17,6 +17,11 @@ import {
 } from './connectionRemoval';
 import { initialConnectionState } from './connectionState';
 import {
+  readConnectionRecovery,
+  recoverConnectionOnRoute,
+  type ConnectionRecoveryStatus,
+} from './connectionRecovery';
+import {
   PairingCoordinator,
   PairingFlowError,
   type PairingFlowErrorCode,
@@ -40,6 +45,7 @@ import {
 import {
   publicPairingView,
   type ApprovedGatewayRecord,
+  type AutomaticConnectionBlock,
   type ConnectionState,
   type PairingSession,
   type PairingSessionView,
@@ -59,11 +65,13 @@ export interface GatewayConnectionContextValue {
   readonly recordsLoaded: boolean;
   readonly pairingFailureView: PairingSessionView | null;
   readonly busy: boolean;
+  readonly recoveryStatus: ConnectionRecoveryStatus;
   beginPairing(rawPayload: string): Promise<boolean>;
   probePairing(): Promise<void>;
   clearPairing(): void;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
+  recoverOnRoute(routeKey: string): Promise<boolean>;
   retryMetadataStorage(): Promise<void>;
   selectRecord(recordId: string): Promise<void>;
   removeSelected(): Promise<void>;
@@ -143,6 +151,12 @@ export function GatewayConnectionProvider({
   const [busy, setBusy] = useState(false);
   const [controller, setController] = useState<GatewayConnectionController | null>(null);
   const [state, setState] = useState<ConnectionState>(initialConnectionState);
+  const [recoveryStatus, setRecoveryStatus] = useState<ConnectionRecoveryStatus>('idle');
+  const recoveryFenceRef = useRef<AutomaticConnectionBlock | null>(null);
+  const recoveryInFlightRef = useRef(false);
+  const recoveryRefreshRef = useRef(0);
+  const recoveryAttemptRef = useRef(0);
+  const activeControllerRef = useRef<GatewayConnectionController | null>(null);
 
   const selectedRecord =
     records.find((record) => record.recordId === selectedRecordId) ?? records[0] ?? null;
@@ -183,11 +197,18 @@ export function GatewayConnectionProvider({
   }, []);
 
   useEffect(() => {
+    recoveryFenceRef.current = null;
+    recoveryInFlightRef.current = false;
+    recoveryRefreshRef.current += 1;
+    recoveryAttemptRef.current += 1;
+    activeControllerRef.current = null;
+    setRecoveryStatus('idle');
     if (!selectedRecord) {
       setController(null);
       setState(initialConnectionState);
       return;
     }
+    let active = true;
     const next = new GatewayConnectionController(selectedRecord, {
       security: runtimeRef.current.security,
       relay: runtimeRef.current.relay,
@@ -196,6 +217,7 @@ export function GatewayConnectionProvider({
       protocol: runtimeRef.current.protocol,
       store: runtimeRef.current.store,
       platform,
+      automaticConnectionBlock: () => recoveryFenceRef.current,
       onMetadataError: () => setMetadataStorageState('unavailable'),
       onAuthorizationRevoked: runtimeRef.current.sshCredentials
         ? async () => {
@@ -206,10 +228,54 @@ export function GatewayConnectionProvider({
           }
         : undefined,
     });
+    const refreshRecoveryFence = async (): Promise<void> => {
+      const refreshId = ++recoveryRefreshRef.current;
+      recoveryFenceRef.current = 'recovery_unavailable';
+      setRecoveryStatus('checking');
+      const recovery = await readConnectionRecovery({
+        record: selectedRecord,
+        state: next.getState(),
+        ...(runtimeRef.current.recoveryStorage
+          ? { storage: runtimeRef.current.recoveryStorage }
+          : {}),
+      });
+      if (!active || refreshId !== recoveryRefreshRef.current) return;
+      if (recovery.status !== 'ready') {
+        recoveryFenceRef.current = 'recovery_unavailable';
+        setRecoveryStatus('unavailable');
+        return;
+      }
+      recoveryFenceRef.current = recovery.block;
+      setRecoveryStatus(
+        recovery.block === 'write_outcome_unknown'
+          ? 'required'
+          : recovery.block === 'recovery_unavailable'
+            ? 'unavailable'
+            : 'idle',
+      );
+    };
+    activeControllerRef.current = next;
     setController(next);
     setState(next.getState());
-    const unsubscribe = next.subscribe(setState);
+    const unsubscribe = next.subscribe((nextState) => {
+      setState(nextState);
+      if (nextState.phase === 'ready') {
+        void refreshRecoveryFence();
+      } else if (
+        nextState.phase === 'revoked' ||
+        nextState.phase === 'auth-rejected' ||
+        nextState.phase === 'incompatible' ||
+        nextState.phase === 'no-gateway'
+      ) {
+        recoveryRefreshRef.current += 1;
+        recoveryFenceRef.current = null;
+        setRecoveryStatus('idle');
+      }
+    });
     return () => {
+      active = false;
+      recoveryRefreshRef.current += 1;
+      if (activeControllerRef.current === next) activeControllerRef.current = null;
       unsubscribe();
       void next.dispose();
     };
@@ -290,6 +356,58 @@ export function GatewayConnectionProvider({
   const disconnect = useCallback(async (): Promise<void> => {
     if (controller) await controller.disconnect();
   }, [controller]);
+
+  const recoverOnRoute = useCallback(
+    async (routeKey: string): Promise<boolean> => {
+      if (!controller || !selectedRecord || recoveryInFlightRef.current) return false;
+      const targetController = controller;
+      const targetRecord = selectedRecord;
+      const attempt = ++recoveryAttemptRef.current;
+      recoveryInFlightRef.current = true;
+      recoveryFenceRef.current = 'recovery_unavailable';
+      setRecoveryStatus('recovering');
+      try {
+        const result = await recoverConnectionOnRoute({
+          record: targetRecord,
+          state: targetController.getState(),
+          routeKey,
+          controller: targetController,
+          ...(runtimeRef.current.recoveryStorage
+            ? { storage: runtimeRef.current.recoveryStorage }
+            : {}),
+        });
+        if (
+          activeControllerRef.current !== targetController ||
+          attempt !== recoveryAttemptRef.current
+        ) {
+          return false;
+        }
+        if (!result.ok) {
+          if (result.reason === 'unscoped' || result.reason === 'journal_unavailable') {
+            setRecoveryStatus('unavailable');
+          } else {
+            setRecoveryStatus('failed');
+          }
+          return false;
+        }
+        recoveryFenceRef.current = result.block;
+        setRecoveryStatus(
+          result.block === 'write_outcome_unknown'
+            ? 'required'
+            : result.block === 'recovery_unavailable'
+              ? 'unavailable'
+              : 'idle',
+        );
+        return true;
+      } catch {
+        setRecoveryStatus('failed');
+        return false;
+      } finally {
+        if (attempt === recoveryAttemptRef.current) recoveryInFlightRef.current = false;
+      }
+    },
+    [controller, selectedRecord],
+  );
 
   const retryMetadataStorage = useCallback(async (): Promise<void> => {
     try {
@@ -428,11 +546,13 @@ export function GatewayConnectionProvider({
       recordsLoaded,
       pairingFailureView,
       busy,
+      recoveryStatus,
       beginPairing,
       probePairing,
       clearPairing,
       connect,
       disconnect,
+      recoverOnRoute,
       retryMetadataStorage,
       selectRecord,
       removeSelected,
@@ -454,11 +574,13 @@ export function GatewayConnectionProvider({
       recordsLoaded,
       pairingFailureView,
       busy,
+      recoveryStatus,
       beginPairing,
       probePairing,
       clearPairing,
       connect,
       disconnect,
+      recoverOnRoute,
       retryMetadataStorage,
       selectRecord,
       removeSelected,

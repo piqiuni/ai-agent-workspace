@@ -8,6 +8,12 @@ export const englishConnectSourceCopy = {
   sourceUnavailableBody: 'No trusted Gateway session is available. Data access is closed.',
   rotateSshKey: 'Rotate SSH key',
   errorSshKeyProvisioning: 'SSH pairing needs the phone public key installed in the dedicated Windows account before connecting. Configure the authorized_keys uploader and retry.',
+  errorWriteOutcomeUnknown: 'A write has an unknown result. Automatic reconnect and replay stay blocked until the operation ledger is checked.',
+  errorRecoveryUnavailable: 'Recovery data is unavailable, so automatic and manual route recovery stay blocked.',
+  errorRecoveryFailed: 'Authorized route recovery did not complete. Check diagnostics and retry explicitly.',
+  recoverRelay: 'Recover via Relay',
+  recoverSsh: 'Recover via SSH',
+  recoveryInProgress: 'Recovering through the selected authorized route…',
 } as const;
 
 export const chineseConnectSourceCopy: Readonly<Record<keyof typeof englishConnectSourceCopy, string>> = {
@@ -20,6 +26,12 @@ export const chineseConnectSourceCopy: Readonly<Record<keyof typeof englishConne
   sourceUnavailableBody: '当前没有可信的网关会话，数据访问已关闭。',
   rotateSshKey: '轮换 SSH 密钥',
   errorSshKeyProvisioning: 'SSH 配对需要先将手机公钥安装到专用 Windows 账号，再发起连接。请配置 authorized_keys 上传器后重试。',
+  errorWriteOutcomeUnknown: '写入结果未知；核对操作账本前，自动重连与自动重放保持阻断。',
+  errorRecoveryUnavailable: '恢复数据不可用，自动与人工路由恢复都保持阻断。',
+  errorRecoveryFailed: '已授权路由恢复未完成；请检查诊断并显式重试。',
+  recoverRelay: '通过 Relay 恢复',
+  recoverSsh: '通过 SSH 恢复',
+  recoveryInProgress: '正在通过所选已授权路由恢复…',
 };
 
 export const englishMoreDataSourceCopy = {

@@ -103,6 +103,10 @@ export interface GatewayProtocolReady {
   readonly capabilities: readonly ProtocolCapabilityView[];
 }
 
+export type AutomaticConnectionBlock =
+  | 'write_outcome_unknown'
+  | 'recovery_unavailable';
+
 export type ConnectionFailureCode =
   | 'invalid_dependency'
   | 'native_security_unavailable'
@@ -126,6 +130,7 @@ export type ConnectionFailureCode =
   | 'device_revoked'
   | 'authorization_revoked'
   | 'ssh_tunnel_close_failed'
+  | AutomaticConnectionBlock
   | 'unknown';
 
 export interface ConnectionFailure {

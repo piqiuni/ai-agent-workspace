@@ -35,6 +35,7 @@ import {
 } from './bootstrap';
 import { useGatewayConnection } from './ConnectionProvider';
 import { useGatewaySource } from './GatewaySourceProvider';
+import { ConnectionRecoveryActions } from './ConnectionRecoveryActions';
 import type { PairingFlowErrorCode } from './pairingCoordinator';
 import {
   connectionPhaseCopyKey,
@@ -78,6 +79,8 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     clearPairing,
     connect,
     disconnect,
+    recoveryStatus,
+    recoverOnRoute,
     retryMetadataStorage,
     selectRecord,
     removeSelected,
@@ -131,6 +134,12 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     metadataStorageState === 'unavailable'
       ? copy.connect.runtimeMetadataUnavailable
       : null;
+  const automaticConnectBlocked =
+    recoveryStatus === 'checking' ||
+    recoveryStatus === 'required' ||
+    recoveryStatus === 'unavailable' ||
+    recoveryStatus === 'recovering' ||
+    recoveryStatus === 'failed';
 
   const validatePayload = useCallback((): boolean => {
     const result = parsePairingPayload(payload, Date.now(), { gatewayHttpPort });
@@ -164,7 +173,8 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
           blocked={
             state.phase === 'auth-rejected' ||
             state.phase === 'incompatible' ||
-            state.phase === 'revoked'
+            state.phase === 'revoked' ||
+            automaticConnectBlocked
           }
           onConnect={() => void connect()}
           onDisconnect={() => void disconnect()}
@@ -175,6 +185,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     [
       connect,
       disconnect,
+      automaticConnectBlocked,
       records.length,
       removeSelected,
       rotateSelectedSshRouteKey,
@@ -302,6 +313,16 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
         ) : null}
 
         {selectedRecordView}
+
+        {selectedRecord ? (
+          <ConnectionRecoveryActions
+            record={selectedRecord}
+            state={state}
+            recoveryStatus={recoveryStatus}
+            busy={busy}
+            onRecoverRoute={(routeKey) => void recoverOnRoute(routeKey)}
+          />
+        ) : null}
 
         {pairingStatus === 'pending' && pairingView ? (
           <PendingApproval
