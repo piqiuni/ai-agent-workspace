@@ -22,6 +22,19 @@
 
 ---
 
+## Mobile visual study (Issue #488)
+
+[`docs/ui/xecho-mobile-visual-study.md`](ui/xecho-mobile-visual-study.md) records the
+2026-12-23 Xecho mobile visual study and turns it into a Sovrel Mobile design
+baseline. It is reference-only: it does not authorize copying Xecho logos,
+mascots, artwork, copy, icon assets or pixel layout, and it does not replace
+[ADR 0037](adr/0037-mobile-companion-product-boundary-and-paseo-ia.md) or the
+four-destination single-focus mobile architecture. Existing semantic tokens,
+contrast gates, 44px touch minimums, safe-area/keyboard behavior and honest
+Gateway state semantics remain authoritative.
+
+---
+
 Stack: React 19 + Vite + TypeScript + plain CSS (no Tailwind). Icons from
 `lucide-react`. No router library; a tiny view state inside `App.tsx` is fine.
 
