@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { MAX_NOISE_OUTER_FRAME_BYTES } from "@sovrel/p2p-transport";
 
 import { encodeMobileNoisePreamble } from "../../mobile/src/transport/mobileNoisePreamble.js";
 import { deviceKeyFingerprint, type DevicePublicBundle } from "../src/deviceTranscript.js";
@@ -230,13 +231,14 @@ class FrameReader {
       this.#buffer = Buffer.concat([this.#buffer, chunk]);
       while (this.#buffer.byteLength >= 4) {
         const length = this.#buffer.readUInt32BE(0);
-        if (length <= 0 || length > 65_535) {
+        const total = 4 + length;
+        if (length <= 0 || total > MAX_NOISE_OUTER_FRAME_BYTES) {
           this.fail(new Error("frame_too_large"));
           return;
         }
-        if (this.#buffer.byteLength < 4 + length) break;
-        const frame = Uint8Array.from(this.#buffer.subarray(0, 4 + length));
-        this.#buffer = this.#buffer.subarray(4 + length);
+        if (this.#buffer.byteLength < total) break;
+        const frame = Uint8Array.from(this.#buffer.subarray(0, total));
+        this.#buffer = this.#buffer.subarray(total);
         const waiter = this.#waiters.shift();
         if (waiter) waiter.resolve(frame);
         else this.#frames.push(frame);

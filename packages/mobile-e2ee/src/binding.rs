@@ -3,6 +3,7 @@ use std::fmt;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const PROTOCOL_DOMAIN: &[u8] = b"SovrelMobileE2EE/v1\0";
+pub const P2P_PROTOCOL_DOMAIN: &[u8] = b"SovrelMobileE2EE/p2p/v1\0";
 pub const NOISE_PROTOCOL: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 pub const PRELUDE_MAGIC: &[u8; 4] = b"SME1";
 pub const PRELUDE_BYTES: usize = 40;
@@ -27,7 +28,9 @@ impl CipherSuite {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteBinding {
-    Relay { route_id: String },
+    Relay {
+        route_id: String,
+    },
     Ssh {
         host: String,
         port: u16,
@@ -35,9 +38,19 @@ pub enum RouteBinding {
         host_key_fingerprint: String,
         mobile_protocol_port: u16,
     },
+    P2p {
+        p2p_binding_digest: [u8; DIGEST_BYTES],
+    },
 }
 
 impl RouteBinding {
+    fn protocol_domain(&self) -> &'static [u8] {
+        match self {
+            Self::P2p { .. } => P2P_PROTOCOL_DOMAIN,
+            Self::Relay { .. } | Self::Ssh { .. } => PROTOCOL_DOMAIN,
+        }
+    }
+
     fn write_canonical(&self, output: &mut Vec<u8>) -> Result<()> {
         match self {
             Self::Relay { route_id } => {
@@ -63,17 +76,11 @@ impl RouteBinding {
                     || *mobile_protocol_port == 8060
                     || mobile_protocol_port == port
                 {
-                    return Err(E2eeError::InvalidParameter(
-                        "invalid SSH route binding",
-                    ));
+                    return Err(E2eeError::InvalidParameter("invalid SSH route binding"));
                 }
                 let canonical_host = host.to_ascii_lowercase();
                 output.push(2);
-                push_lp(
-                    output,
-                    canonical_host.as_bytes(),
-                    MAX_SSH_HOST_BYTES,
-                )?;
+                push_lp(output, canonical_host.as_bytes(), MAX_SSH_HOST_BYTES)?;
                 output.extend_from_slice(&port.to_be_bytes());
                 push_lp(output, username.as_bytes(), MAX_SSH_USERNAME_BYTES)?;
                 push_lp(
@@ -82,6 +89,13 @@ impl RouteBinding {
                     MAX_SSH_FINGERPRINT_BYTES,
                 )?;
                 output.extend_from_slice(&mobile_protocol_port.to_be_bytes());
+            }
+            Self::P2p { p2p_binding_digest } => {
+                if p2p_binding_digest.iter().all(|byte| *byte == 0) {
+                    return Err(E2eeError::InvalidParameter("invalid P2P route binding"));
+                }
+                output.push(3);
+                output.extend_from_slice(p2p_binding_digest);
             }
         }
         Ok(())
@@ -148,7 +162,7 @@ impl ChannelBinding {
 
     pub fn encode_prologue(&self) -> Result<Vec<u8>> {
         let mut output = Vec::with_capacity(512);
-        output.extend_from_slice(PROTOCOL_DOMAIN);
+        output.extend_from_slice(self.route.protocol_domain());
         output.extend_from_slice(&self.handshake_prelude());
         push_lp(&mut output, self.gateway_id.as_bytes(), MAX_ID_BYTES)?;
         push_lp(&mut output, self.device_id.as_bytes(), MAX_ID_BYTES)?;
@@ -227,8 +241,7 @@ fn valid_ssh_host(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_SSH_HOST_BYTES
         && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(byte, b'.' | b':' | b'[' | b']' | b'-')
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b':' | b'[' | b']' | b'-')
         })
 }
 

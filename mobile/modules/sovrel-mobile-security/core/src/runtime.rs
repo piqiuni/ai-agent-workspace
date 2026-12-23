@@ -645,6 +645,9 @@ fn e2ee_start(state: &mut CoreRuntime, object: &Map<String, Value>) -> Result<Va
                 host_key_fingerprint: text(route_object, "hostKeyFingerprint")?.to_owned(),
                 mobile_protocol_port: u16_port(route_object, "mobileProtocolPort")?,
             }),
+            "p2p" => Ok(RouteBinding::P2p {
+                p2p_binding_digest: decode_fixed::<32>(text(route_object, "p2pBindingDigest")?)?,
+            }),
             _ => Err(CoreError::new("invalid_binding")),
         }
     })()

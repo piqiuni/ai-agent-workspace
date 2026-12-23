@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import {
+  MAX_NOISE_MESSAGE_BYTES,
+  MAX_NOISE_OUTER_FRAME_BYTES,
+} from '@sovrel/p2p-transport';
 
 import { encodeMobileNoisePreamble } from '../src/transport/mobileNoisePreamble';
 import {
@@ -791,6 +795,41 @@ test('SSH channel rewrites the Noise preamble with full route identity and norma
   await waitFor(() => closes.length === 1, 'SSH revoke close');
   assert.deepEqual(closes[0], { code: 4012, reason: 'authorization_revoked' });
   assert.equal(stream.closeCalls, 1);
+});
+
+test('SSH framed channel accepts 65,539-byte outer frames and rejects 65,540 bytes', async () => {
+  const stream = new FakeByteStream();
+  const channel = new SshDirectFramedChannel({
+    stream,
+    closeTunnel: async () => {},
+  });
+  const frames: Uint8Array[] = [];
+  channel.onFrame((frame) => frames.push(frame));
+
+  const maxFrame = new Uint8Array(MAX_NOISE_OUTER_FRAME_BYTES);
+  new DataView(maxFrame.buffer).setUint32(0, MAX_NOISE_MESSAGE_BYTES, false);
+  stream.emit(maxFrame);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0]?.byteLength, MAX_NOISE_OUTER_FRAME_BYTES);
+
+  await channel.send(maxFrame);
+  assert.equal(stream.written.at(-1)?.byteLength, MAX_NOISE_OUTER_FRAME_BYTES);
+
+  const overFrame = new Uint8Array(MAX_NOISE_OUTER_FRAME_BYTES + 1);
+  new DataView(overFrame.buffer).setUint32(0, MAX_NOISE_MESSAGE_BYTES + 1, false);
+  const writtenBefore = stream.written.length;
+  await assert.rejects(
+    channel.send(overFrame),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_forward_rejected',
+  );
+  assert.equal(stream.written.length, writtenBefore);
+
+  const closes: Array<{ readonly code: number; readonly reason: string }> = [];
+  channel.onClose((event) => closes.push(event));
+  stream.emit(overFrame);
+  await waitFor(() => closes.length === 1, 'SSH over-limit frame close');
+  assert.deepEqual(closes[0], { code: 1002, reason: 'frame_invalid' });
 });
 
 test('routeDialer factory exports the #447 hook shape and normalizes channel closure', async () => {

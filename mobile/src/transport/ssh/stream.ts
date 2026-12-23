@@ -1,3 +1,4 @@
+import { MAX_NOISE_OUTER_FRAME_BYTES } from '@sovrel/p2p-transport';
 import type { SshRouteDescriptor } from '../../security/contracts';
 import {
   SshDirectClientError,
@@ -6,7 +7,6 @@ import {
   type SshDirectNativeByteStream,
 } from './contracts';
 
-const MAX_NOISE_FRAME_BYTES = 65_535;
 const MAX_PREAMBLE_BYTES = 4_096;
 const MAX_QUEUED_BYTES = 256 * 1024;
 const PREAMBLE_MAGIC = [0x53, 0x47, 0x50, 0x31] as const;
@@ -30,10 +30,10 @@ export class SshDirectOuterFrameDecoder {
         ((this.#buffer[1]! << 16) >>> 0) +
         (this.#buffer[2]! << 8) +
         this.#buffer[3]!;
-      if (length <= 0 || length > MAX_NOISE_FRAME_BYTES) {
+      const total = 4 + length;
+      if (length <= 0 || total > MAX_NOISE_OUTER_FRAME_BYTES) {
         throw sshDirectClientError('ssh_transport_unavailable');
       }
-      const total = 4 + length;
       if (this.#buffer.byteLength < total) break;
       frames.push(Uint8Array.from(this.#buffer.subarray(0, total)));
       this.#buffer = Uint8Array.from(this.#buffer.subarray(total));
@@ -102,7 +102,7 @@ export class SshDirectFramedChannel implements SshDirectChannel {
   async send(frame: Uint8Array): Promise<void> {
     if (this.#closed) throw sshDirectClientError('ssh_session_revoked');
     const copy = prepareFrame(Uint8Array.from(frame), this.#route);
-    if (copy.byteLength === 0 || copy.byteLength > MAX_NOISE_FRAME_BYTES + 8) {
+    if (copy.byteLength === 0 || copy.byteLength > MAX_NOISE_OUTER_FRAME_BYTES) {
       throw sshDirectClientError('ssh_forward_rejected');
     }
     const operation = this.#sendChain.then(async () => {

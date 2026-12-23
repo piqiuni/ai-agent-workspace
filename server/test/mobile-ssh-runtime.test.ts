@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import net from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { MAX_NOISE_OUTER_FRAME_BYTES } from "@sovrel/p2p-transport";
 
 import { encodeMobileNoisePreamble } from "../../mobile/src/transport/mobileNoisePreamble.js";
 import { deviceKeyFingerprint, type DevicePublicBundle } from "../src/deviceTranscript.js";
@@ -134,12 +135,15 @@ function parseLengthPrefixedJson(frame: Uint8Array): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+const openedPseudoNoiseFrameLengths: number[] = [];
+
 class PseudoNoiseSession implements GatewayNoiseSession {
   async seal(payload: Uint8Array): Promise<Uint8Array> {
     return outerFrame(xor(payload));
   }
 
   async open(frame: Uint8Array): Promise<Uint8Array> {
+    openedPseudoNoiseFrameLengths.push(frame.byteLength);
     return xor(splitOuterFrame(frame));
   }
 
@@ -188,13 +192,14 @@ class FrameReader {
       this.#buffer = Buffer.concat([this.#buffer, chunk]);
       while (this.#buffer.byteLength >= 4) {
         const length = this.#buffer.readUInt32BE(0);
-        if (length <= 0 || length > 65_535) {
+        const total = 4 + length;
+        if (length <= 0 || total > MAX_NOISE_OUTER_FRAME_BYTES) {
           this.fail(new Error("frame_too_large"));
           return;
         }
-        if (this.#buffer.byteLength < 4 + length) break;
-        const frame = Uint8Array.from(this.#buffer.subarray(0, 4 + length));
-        this.#buffer = this.#buffer.subarray(4 + length);
+        if (this.#buffer.byteLength < total) break;
+        const frame = Uint8Array.from(this.#buffer.subarray(0, total));
+        this.#buffer = this.#buffer.subarray(total);
         this.deliver(frame);
       }
     });
@@ -276,6 +281,10 @@ class PseudoNoiseClient {
 
   async send(message: Record<string, unknown>): Promise<void> {
     this.#socket.write(outerFrame(xor(lengthPrefixedJson(message))));
+  }
+
+  sendRaw(frame: Uint8Array): void {
+    this.#socket.write(frame);
   }
 
   async receive(): Promise<Record<string, unknown>> {
@@ -651,6 +660,43 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
     clientSockets.push(live);
     await live.hello();
     assert.equal((await live.request("capability.list", { pageSize: 32 })).ok, true);
+
+    stage = "max outer frame accepted";
+    const maxClient = await PseudoNoiseClient.connect(19_443, approvedBinding, device.bundle);
+    clientSockets.push(maxClient);
+    await maxClient.hello();
+    await maxClient.request("capability.list", { pageSize: 32 });
+    const maxOpenedBefore = openedPseudoNoiseFrameLengths.length;
+    const maxFrame = outerFrame(xor(new Uint8Array(MAX_NOISE_OUTER_FRAME_BYTES - 4)));
+    assert.equal(maxFrame.byteLength, MAX_NOISE_OUTER_FRAME_BYTES);
+    maxClient.sendRaw(maxFrame);
+    await waitFor(
+      () =>
+        openedPseudoNoiseFrameLengths
+          .slice(maxOpenedBefore)
+          .includes(MAX_NOISE_OUTER_FRAME_BYTES),
+      "max SSH outer frame reaches Noise session",
+    );
+    await maxClient.waitClosed();
+    await waitFor(() => ingress.stats().active === 1, "max frame cleanup");
+
+    stage = "over max outer frame rejected";
+    const overClient = await PseudoNoiseClient.connect(19_443, approvedBinding, device.bundle);
+    clientSockets.push(overClient);
+    await overClient.hello();
+    await overClient.request("capability.list", { pageSize: 32 });
+    const overOpenedBefore = openedPseudoNoiseFrameLengths.length;
+    const overFrame = outerFrame(xor(new Uint8Array(MAX_NOISE_OUTER_FRAME_BYTES - 3)));
+    assert.equal(overFrame.byteLength, MAX_NOISE_OUTER_FRAME_BYTES + 1);
+    overClient.sendRaw(overFrame);
+    await overClient.waitClosed();
+    await waitFor(() => ingress.stats().active === 1, "over max frame cleanup");
+    assert.equal(
+      openedPseudoNoiseFrameLengths
+        .slice(overOpenedBefore)
+        .includes(MAX_NOISE_OUTER_FRAME_BYTES + 1),
+      false,
+    );
 
     stage = "grant revision disconnect";
     database.prepare(

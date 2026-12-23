@@ -159,6 +159,14 @@ assert.match(appleAll, /SecureEnclave\.isAvailable/u);
 assert.match(appleAll, /os-keychain-software/u);
 assert.doesNotMatch(androidAll + appleAll, /console\.log|Log\.[dviwe]\(|print\(/u);
 assert.doesNotMatch(androidAll + appleAll, /issueRelayJoinCredential|storeRelayJoinCredential/u);
+for (const [name, source, p2pBranch] of [
+  ['Android', kotlin, /"p2p"\s*->/u],
+  ['iOS', swift, /case\s+"p2p"\s*:/u],
+]) {
+  assert.match(source, p2pBranch, `${name} E2EE route switch must handle P2P explicitly`);
+  assert.match(source, /p2pBindingDigest/u, `${name} must forward the P2P binding digest`);
+  assert.match(source, /p2p-binding-v1/u, `${name} must enforce the P2P binding version`);
+}
 for (const source of [androidAll, appleAll]) {
   assert.match(source, /verify_pairing_decision/u);
   assert.match(source, /hash_mobile_grants/u);

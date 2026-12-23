@@ -1,3 +1,4 @@
+import { MAX_NOISE_OUTER_FRAME_BYTES } from '@sovrel/p2p-transport';
 import {
   SshDirectNativeError,
   type SshDirectNativeAdapter,
@@ -9,7 +10,7 @@ import {
 import { assertSshDirectNativeRequest } from './nativeAdapter';
 
 const HANDLE_PATTERN = /^sshfwd:v1:[A-Za-z0-9_-]{8,96}$/;
-const MAX_POLL_BYTES = 65_535 + 8;
+const MAX_POLL_BYTES = MAX_NOISE_OUTER_FRAME_BYTES;
 const NATIVE_ERROR_CODES = new Set<SshDirectNativeFailureCode>([
   'ssh_host_key_mismatch',
   'ssh_credential_rejected',

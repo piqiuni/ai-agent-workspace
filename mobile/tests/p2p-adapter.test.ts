@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  MAX_APPLICATION_PAYLOAD_BYTES,
+  MAX_NOISE_MESSAGE_BYTES,
+  MAX_NOISE_OUTER_FRAME_BYTES,
+  P2P_NOISE_PROTOCOL_DOMAIN,
   PRIMARY_TRANSPORT_PROFILE,
   createP2pBindingMaterial,
   createSignalingPhaseBindingMaterial,
+  hexToBytes,
   parseCandidateDescriptor,
   parseCandidateTicket,
 } from '@sovrel/p2p-transport';
@@ -33,6 +38,10 @@ import {
   MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES,
   createNativeE2eeFactory,
 } from '../src/transport/nativeE2eeFactory';
+import {
+  MOBILE_E2EE_MAX_APPLICATION_PAYLOAD,
+  MOBILE_E2EE_MAX_OUTER_FRAME_BYTES,
+} from '../src/transport/e2eeContracts';
 import {
   FakeNoiseEngine,
   FakeNativeBridge,
@@ -230,6 +239,19 @@ function expectCode(error: unknown, code: string): true {
   return true;
 }
 
+test('shared Noise boundaries match native E2EE and mobile P2P limits', () => {
+  assert.equal(MAX_APPLICATION_PAYLOAD_BYTES, 65_507);
+  assert.equal(MAX_NOISE_MESSAGE_BYTES, 65_535);
+  assert.equal(MAX_NOISE_OUTER_FRAME_BYTES, 65_539);
+  assert.equal(P2P_NOISE_PROTOCOL_DOMAIN, 'SovrelMobileE2EE/p2p/v1\0');
+  assert.equal(MOBILE_E2EE_MAX_APPLICATION_PAYLOAD, MAX_APPLICATION_PAYLOAD_BYTES);
+  assert.equal(MOBILE_E2EE_MAX_OUTER_FRAME_BYTES, MAX_NOISE_OUTER_FRAME_BYTES);
+  assert.equal(MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD, MAX_APPLICATION_PAYLOAD_BYTES);
+  assert.equal(MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES, MAX_NOISE_OUTER_FRAME_BYTES);
+  assert.equal(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES, MAX_APPLICATION_PAYLOAD_BYTES);
+  assert.equal(MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES, MAX_NOISE_OUTER_FRAME_BYTES);
+});
+
 test('Expo Go and missing native modules report unavailable without throwing at import time', async () => {
   let optionalModuleTouched = false;
   const expoGo = resolveP2pNativeBinding({
@@ -359,7 +381,7 @@ test('strict data-only SDP and candidate parsing preserve shared contract descri
   assert.equal(parseCandidateString('candidate:f 2 TCP 1 192.0.2.1 9 typ host').component, 'rtcp');
 });
 
-test('happy path binds shared digests, runs real Noise handshake state, enforces 65535/65503 and cleans up', async () => {
+test('happy path binds shared digests, runs real Noise handshake state, enforces 65539/65507 and cleans up', async () => {
   const harness = createHarness({
     capabilities: androidCapabilities(37, 'not_determined'),
     runtime: { deferOffer: true },
@@ -463,7 +485,7 @@ test('happy path binds shared digests, runs real Noise handshake state, enforces
   await handle.sendApplicationPayload(maxPayload);
   const maxFrame = encodeFakeNoiseFrame(maxPayload);
   assert.equal(maxFrame.byteLength, MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES);
-  assert.equal(maxFrame.byteLength, 65_535);
+  assert.equal(maxFrame.byteLength, 65_539);
   assert.deepEqual(dc.sendCalls.at(-1), maxFrame);
   await assert.rejects(
     handle.sendApplicationPayload(new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1)),
@@ -745,8 +767,8 @@ test('Noise handshake state/result mismatches fail closed before application tra
   }
 });
 
-test('concatenated and over-65535 Noise frames fail closed without truncation', async () => {
-  for (const mode of ['concatenated', 'effective-65536', 'shared-65539'] as const) {
+test('concatenated and over-65539 Noise frames fail closed without truncation', async () => {
+  for (const mode of ['concatenated', 'application-65508', 'outer-65540'] as const) {
     const harness = createHarness();
     const { handle, pc, dc } = await harness.start();
     await connectAttempt(handle, pc, dc, harness.noiseEngine);
@@ -754,15 +776,15 @@ test('concatenated and over-65535 Noise frames fail closed without truncation', 
       const combined = new Uint8Array(4 + 100 + 1);
       combined.set(makeNoiseFrame(100));
       dc.emit('message', { data: combined.buffer });
-    } else if (mode === 'effective-65536') {
+    } else if (mode === 'application-65508') {
       const frame = encodeFakeNoiseFrame(
         new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1),
       );
-      assert.equal(frame.byteLength, 65_536);
+      assert.equal(frame.byteLength, 65_540);
       dc.emit('message', { data: frame.buffer });
     } else {
-      const frame = makeNoiseFrame(65_535);
-      assert.equal(frame.byteLength, 65_539);
+      const frame = makeNoiseFrame(MAX_NOISE_MESSAGE_BYTES + 1);
+      assert.equal(frame.byteLength, 65_540);
       dc.emit('message', { data: frame.buffer });
     }
     await waitForCleanup(handle);
@@ -1050,7 +1072,7 @@ function createFakeNoiseNativeBridge() {
   return { bridge, calls, state: () => state };
 }
 
-test('actual native Noise bridge adapter enforces handshake state and 65535/65503 boundary', async () => {
+test('actual native Noise bridge adapter enforces handshake state and 65539/65507 boundary', async () => {
   const native = createFakeNoiseNativeBridge();
   const keyHandle = {
     kind: 'opaque-key-handle' as const,
@@ -1103,13 +1125,16 @@ test('actual native Noise bridge adapter enforces handshake state and 65535/6550
   const maxPayload = new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES).fill(9);
   const sealed = await result.session.seal(maxPayload);
   assert.equal(sealed.byteLength, MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES);
+  assert.equal(sealed.byteLength, 65_539);
   assert.deepEqual(await result.session.open(sealed), maxPayload);
   await assert.rejects(
     result.session.seal(new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1)),
     (error) => expectCode(error, 'frame_too_large'),
   );
   await assert.rejects(
-    result.session.open(encodeFakeNoiseFrame(new Uint8Array(65_504))),
+    result.session.open(
+      encodeFakeNoiseFrame(new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1)),
+    ),
     (error) => expectCode(error, 'frame_invalid'),
   );
   await result.session.close();
@@ -1143,30 +1168,37 @@ test('native P2P Noise route rejection fails closed instead of substituting rela
   );
 });
 
-test('actual native E2EE factory rejects 65536-byte output and accepts 65535-byte output', async () => {
+test('actual native E2EE factory rejects 65540-byte output and accepts 65539-byte output', async () => {
   const native = createFakeNoiseNativeBridge();
-  const factory = createNativeE2eeFactory(native.bridge);
-  const handshake = await factory.startInitiator({
-    keyHandle: { kind: 'opaque-key-handle', id: 'keyh:v1:native-key-0001' },
-    gatewayX25519PublicKey: new Uint8Array(32).fill(7),
-    binding: {
-      protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
-      protocolVersion: 1,
-      gatewayId: 'gw:v1:00000000-0000-4000-8000-000000000001',
-      deviceId: 'dev:v1:00000000-0000-4000-8000-000000000002',
-      gatewayKeyEpoch: 1,
-      deviceKeyEpoch: 1,
-      capabilitySetDigest: new Uint8Array(32).fill(1),
-      route: { kind: 'relay', routeId: 'route-1234567890abcdef' },
-      bootstrapDigest: new Uint8Array(32).fill(2),
-      connectionNonce: new Uint8Array(32).fill(3),
-    },
-  });
-  await handshake.createInitiatorMessage();
-  await handshake.acceptResponderMessage(Uint8Array.of(1, 2, 3));
-  const channel = await handshake.finish(new Uint8Array(32).fill(7));
+  const binding = {
+    protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
+    protocolVersion: 1,
+    gatewayId: 'gw:v1:00000000-0000-4000-8000-000000000001',
+    deviceId: 'dev:v1:00000000-0000-4000-8000-000000000002',
+    gatewayKeyEpoch: 1,
+    deviceKeyEpoch: 1,
+    capabilitySetDigest: new Uint8Array(32).fill(1),
+    route: { kind: 'relay' as const, routeId: 'route-1234567890abcdef' },
+    bootstrapDigest: new Uint8Array(32).fill(2),
+    connectionNonce: new Uint8Array(32).fill(3),
+  } as const;
+  const startChannel = async (
+    bridge: Parameters<typeof createNativeE2eeFactory>[0],
+  ) => {
+    const handshake = await createNativeE2eeFactory(bridge).startInitiator({
+      keyHandle: { kind: 'opaque-key-handle', id: 'keyh:v1:native-key-0001' },
+      gatewayX25519PublicKey: new Uint8Array(32).fill(7),
+      binding,
+    });
+    await handshake.createInitiatorMessage();
+    await handshake.acceptResponderMessage(Uint8Array.of(1, 2, 3));
+    return handshake.finish(new Uint8Array(32).fill(7));
+  };
+  const channel = await startChannel(native.bridge);
+  assert.equal(MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD, 65_507);
+  assert.equal(MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES, 65_539);
   const accepted = await channel.seal(new Uint8Array(MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD));
-  assert.equal(accepted.byteLength, MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES);
+  assert.equal(accepted.byteLength, 65_539);
   await assert.rejects(
     channel.seal(new Uint8Array(MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD + 1)),
     (error: unknown) =>
@@ -1175,6 +1207,69 @@ test('actual native E2EE factory rejects 65536-byte output and accepts 65535-byt
       (error as { code?: unknown }).code === 'record_invalid',
   );
   await channel.close();
+
+  const oversizedNative = createFakeNoiseNativeBridge();
+  (
+    oversizedNative.bridge as unknown as {
+      e2eeSeal: () => Promise<Uint8Array>;
+    }
+  ).e2eeSeal = async () =>
+    encodeFakeNoiseFrame(new Uint8Array(MAX_APPLICATION_PAYLOAD_BYTES + 1));
+  const oversizedChannel = await startChannel(oversizedNative.bridge);
+  await assert.rejects(
+    oversizedChannel.seal(Uint8Array.of(4)),
+    (error: unknown) =>
+      typeof error === 'object' &&
+      error !== null &&
+      (error as { code?: unknown }).code === 'record_invalid',
+  );
+});
+
+test('native E2EE factory forwards P2P route binding without route substitution', async () => {
+  const native = createFakeNoiseNativeBridge();
+  const material = createP2pBindingMaterial(
+    GOLDEN_TICKET,
+    GOLDEN_OFFER,
+    GOLDEN_ANSWER,
+    PRIMARY_TRANSPORT_PROFILE,
+    sha256Bytes,
+  );
+  const p2p = createP2pNoiseBinding(GOLDEN_TICKET, material);
+  const route = {
+    kind: 'p2p' as const,
+    bindingVersion: p2p.bindingVersion,
+    grantRevision: p2p.grantRevision,
+    p2pPolicyRevision: p2p.p2pPolicyRevision,
+    killGeneration: p2p.killGeneration,
+    routeGeneration: p2p.routeGeneration,
+    p2pSessionId: p2p.p2pSessionId,
+    sessionScopeDigest: p2p.sessionScopeDigest,
+    offerDigest: p2p.offerDigest,
+    answerDigest: p2p.answerDigest,
+    transportProfileDigest: p2p.transportProfileDigest,
+    p2pBindingDigest: p2p.p2pBindingDigest,
+  };
+  const handshake = await createNativeE2eeFactory(native.bridge).startInitiator({
+    keyHandle: { kind: 'opaque-key-handle', id: 'keyh:v1:native-key-0001' },
+    gatewayX25519PublicKey: new Uint8Array(32).fill(7),
+    binding: {
+      protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
+      protocolVersion: 1,
+      gatewayId: p2p.gatewayId,
+      deviceId: p2p.deviceId,
+      gatewayKeyEpoch: p2p.gatewayKeyEpoch,
+      deviceKeyEpoch: p2p.deviceKeyEpoch,
+      capabilitySetDigest: hexToBytes(p2p.capabilitySetDigest),
+      route,
+      bootstrapDigest: hexToBytes(p2p.bootstrapDigest),
+      connectionNonce: hexToBytes(p2p.connectionNonce),
+    },
+  });
+  const input = native.calls[0]?.input as {
+    readonly binding: { readonly route: unknown };
+  };
+  assert.deepEqual(input.binding.route, route);
+  await handshake.abort();
 });
 
 test('transport authenticates only after the native auth adapter finishes the Noise handshake', async () => {
@@ -1233,7 +1328,7 @@ test('transport authenticates only after the native auth adapter finishes the No
   );
   const payload = new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES).fill(4);
   await handle.sendApplicationPayload(payload);
-  assert.equal(dc.sendCalls.at(-1)?.byteLength, 65_535);
+  assert.equal(dc.sendCalls.at(-1)?.byteLength, 65_539);
   await handle.close('normal');
   assert.equal(nativeNoise.state(), 'closed');
   assert.equal(payloads.length, 0);
