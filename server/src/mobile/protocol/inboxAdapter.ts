@@ -6,6 +6,7 @@ import { MobileProtocolError, protocolErrorFor } from "./errors.js";
 import type { MobileOperationHandlerResult } from "./types.js";
 
 const ITEM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/;
+const OPTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const FIELD_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,160}$/;
 const MAX_FORM_VALUE_BYTES = 48 * 1024;
 const MAX_FORM_KEYS = 32;
@@ -47,7 +48,8 @@ export function registerMobileInboxProtocol(
             {
               itemId: String(params.itemId),
               expectedRevision: Number(params.expectedRevision),
-              decision: params.decision as "approve" | "deny",
+              decision: params.decision as "approve" | "deny" | "select",
+              ...(typeof params.optionId === "string" ? { optionId: params.optionId } : {}),
             },
             context.auth,
             context.signal,
@@ -152,10 +154,24 @@ function validateSnapshotParams(params: JsonObject): void {
 }
 
 function validateDecisionParams(params: JsonObject): void {
-  rejectUnknownKeys(params, ["itemId", "expectedRevision", "decision"]);
+  rejectUnknownKeys(params, ["itemId", "expectedRevision", "decision", "optionId"]);
   validateItemAndRevision(params);
-  if (params.decision !== "approve" && params.decision !== "deny") {
+  if (
+    params.decision !== "approve" &&
+    params.decision !== "deny" &&
+    params.decision !== "select"
+  ) {
     throw invalid("mobile.error.inbox_invalid_decision");
+  }
+  if (params.decision === "select") {
+    if (
+      typeof params.optionId !== "string" ||
+      !OPTION_ID_PATTERN.test(params.optionId)
+    ) {
+      throw invalid("mobile.error.inbox_invalid_option");
+    }
+  } else if (params.optionId !== undefined) {
+    throw invalid("mobile.error.inbox_unexpected_params");
   }
 }
 

@@ -1,6 +1,6 @@
 import type { MobileAuthContext } from "../protocol/types.js";
 
-export type MobileInboxAction = "approve" | "deny" | "respond";
+export type MobileInboxAction = "approve" | "deny" | "respond" | "select";
 export type MobileInboxKind =
   | "approval"
   | "user-input"
@@ -12,6 +12,13 @@ export type MobileInboxStatus = "open" | "expired";
 export interface MobileInboxWireOption {
   readonly id: string;
   readonly label: string;
+}
+
+export interface MobileInboxPermissionOption {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly scope: "once" | "session" | "persistent" | "unknown";
 }
 
 export type MobileInboxWireField =
@@ -53,6 +60,7 @@ export interface MobileInboxWireItem {
   readonly revision: number;
   readonly status: MobileInboxStatus;
   readonly form: readonly MobileInboxWireField[];
+  readonly permissionOptions?: readonly MobileInboxPermissionOption[];
 }
 
 export interface MobileInboxSnapshot {
@@ -63,7 +71,8 @@ export interface MobileInboxSnapshot {
 export interface MobileInboxDecisionInput {
   readonly itemId: string;
   readonly expectedRevision: number;
-  readonly decision: "approve" | "deny";
+  readonly decision: "approve" | "deny" | "select";
+  readonly optionId?: string;
 }
 
 export interface MobileInboxRespondInput {

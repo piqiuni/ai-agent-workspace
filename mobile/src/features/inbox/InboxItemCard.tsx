@@ -50,7 +50,18 @@ function kindLabel(kind: MobileInboxItem['kind'], copy: ReturnType<typeof useApp
 function actionLabel(action: InboxAction, copy: ReturnType<typeof useAppShell>['copy']) {
   if (action === 'approve') return copy.inbox.approve;
   if (action === 'deny') return copy.inbox.deny;
+  if (action === 'select') return copy.inbox.sendSelection;
   return copy.inbox.respond;
+}
+
+function scopeLabel(
+  scope: NonNullable<MobileInboxItem['permissionOptions']>[number]['scope'],
+  copy: ReturnType<typeof useAppShell>['copy'],
+): string {
+  if (scope === 'once') return copy.inbox.permissionOnce;
+  if (scope === 'session') return copy.inbox.permissionSession;
+  if (scope === 'persistent') return copy.inbox.permissionPersistent;
+  return copy.inbox.permissionUnknown;
 }
 
 function optionId(option: string | InboxSelectOption): string {
@@ -216,7 +227,9 @@ export function InboxItemCard({
   phase,
   values,
   actionActive,
+  selectedOptionId,
   onAction,
+  onOptionChange,
   onValueChange,
   onOpenSession,
 }: {
@@ -224,7 +237,9 @@ export function InboxItemCard({
   readonly phase: InboxPhase;
   readonly values: Readonly<Record<string, InboxFormValue>>;
   readonly actionActive: boolean;
+  readonly selectedOptionId: string;
   readonly onAction: (action: InboxAction) => void;
+  readonly onOptionChange: (optionId: string) => void;
   readonly onValueChange: (fieldId: string, value: InboxFormValue) => void;
   readonly onOpenSession: () => void;
 }) {
@@ -233,6 +248,12 @@ export function InboxItemCard({
   const actionable = item.status === 'open' && phase === 'ready' && !actionActive;
   const formValid = validateInboxForm(item.form, values);
   const allowed = item.allowedActions.map((action) => actionLabel(action, copy)).join(' · ');
+  const permissionOptions = item.permissionOptions ?? [];
+  const selectedPermissionOption = permissionOptions.some(
+    (option) => option.id === selectedOptionId,
+  )
+    ? selectedOptionId
+    : null;
   const iconColor =
     item.severity === 'danger'
       ? palette.danger
@@ -309,6 +330,55 @@ export function InboxItemCard({
           ))}
         </View>
       ) : null}
+      {permissionOptions.length > 0 && item.status === 'open' ? (
+        <View style={styles.field}>
+          <Text style={[styles.fieldLabel, { color: palette.text }]}>
+            {copy.inbox.permissionOptions}
+          </Text>
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel={copy.inbox.permissionOptions}
+            style={styles.optionRow}
+          >
+            {permissionOptions.map((option) => {
+              const selected = selectedPermissionOption === option.id;
+              const scope = scopeLabel(option.scope, copy);
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`${option.name}: ${scope}`}
+                  accessibilityState={{ checked: selected, disabled: !actionable }}
+                  disabled={!actionable}
+                  onPress={() => onOptionChange(option.id)}
+                  style={[
+                    styles.option,
+                    {
+                      borderColor: selected ? palette.accent : palette.border,
+                      backgroundColor: selected ? palette.accentSoft : palette.canvasMuted,
+                      opacity: actionable ? 1 : 0.5,
+                    },
+                  ]}
+                  testID={`inbox-option-${option.id}`}
+                >
+                  <Text
+                    style={[
+                      styles.optionLabel,
+                      { color: selected ? palette.accentText : palette.textSecondary },
+                    ]}
+                    maxFontSizeMultiplier={1.7}
+                  >
+                    {option.name}
+                  </Text>
+                  <Text style={[styles.scopeNote, { color: palette.muted }]}>
+                    {scope}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
 
       {item.allowedActions.length ? (
         <Text style={[styles.allowed, { color: palette.muted }]}>
@@ -348,6 +418,17 @@ export function InboxItemCard({
             disabled={!actionable || !formValid}
             onPress={() => onAction('respond')}
             testID={`inbox-respond-${item.id}`}
+          />
+        ) : null}
+        {item.allowedActions.includes('select') ? (
+          <ActionButton
+            label={copy.inbox.sendSelection}
+            icon={Send}
+            variant="primary"
+            compact
+            disabled={!actionable || selectedPermissionOption === null}
+            onPress={() => onAction('select')}
+            testID={`inbox-select-${item.id}`}
           />
         ) : null}
         {item.sessionId ? (
@@ -442,6 +523,10 @@ const styles = StyleSheet.create({
     fontSize: typeScale.bodySmall,
     lineHeight: 20,
     fontWeight: '600',
+  },
+  scopeNote: {
+    fontSize: typeScale.caption,
+    lineHeight: 17,
   },
   input: {
     minHeight: minimumTouchTarget,

@@ -1,6 +1,7 @@
 import {
   ACP_REQUEST_PREFIX,
   MAX_PERMISSION_OPTIONS,
+  acpPermissionOptionScope,
   type AcpPendingPermission,
   type JsonRpcMessage,
   fail,
@@ -28,18 +29,26 @@ function permissionOptions(params: Record<string, unknown>): Array<{
   optionId: string;
   name: string;
   kind: string;
+  scope: ReturnType<typeof acpPermissionOptionScope>;
 }> {
   const rawOptions = Array.isArray(params.options) ? params.options : [];
-  const options: Array<{ optionId: string; name: string; kind: string }> = [];
+  const options: Array<{
+    optionId: string;
+    name: string;
+    kind: string;
+    scope: ReturnType<typeof acpPermissionOptionScope>;
+  }> = [];
   for (const entry of rawOptions.slice(0, MAX_PERMISSION_OPTIONS)) {
     if (!entry || typeof entry !== "object") continue;
     const record = entry as Record<string, unknown>;
     const optionId = text(record.optionId);
     if (!optionId) continue;
+    const kind = text(record.kind) || "other";
     options.push({
       optionId,
       name: text(record.name) || optionId,
-      kind: text(record.kind) || "other",
+      kind,
+      scope: acpPermissionOptionScope(kind, record.scope),
     });
   }
   return options;
@@ -116,39 +125,73 @@ export function acpPermissionFor(
  * Decisions use the existing workbench vocabulary. ACP's remembered choices are
  * selected only when the agent offered the matching option kind.
  */
+export type AcpPermissionResponseOutcome = "ok" | "stale" | "outcome_unknown";
+
 export function respondAcpPermission(
   userId: string,
   hostId: string,
   requestId: string,
   decision: string,
   canonicalSessionId?: string,
-): "ok" | "stale" {
+): AcpPermissionResponseOutcome {
   const found = acpPermissionFor(userId, hostId, requestId, canonicalSessionId);
   if (!found) return "stale";
   const { state, pending } = found;
   if (decision === "abort") {
-    state.adapter.respond(pending.agentRequestId, {
+    return dispatchPermission(state, pending, requestId, {
       outcome: { outcome: "cancelled" },
     });
-  } else {
-    const preferred =
-      decision === "approved_for_session"
-        ? ["allow_always", "allow_once"]
-        : decision === "approved"
-          ? ["allow_once", "allow_always"]
-          : decision === "denied"
-            ? ["reject_once", "reject_always"]
-            : [];
-    const selected =
-      preferred
-        .map((kind) => pending.options.find((option) => option.kind === kind))
-        .find(Boolean) ?? null;
-    if (!selected) {
-      fail(409, "conflict", "ACP did not offer a compatible permission option");
-    }
-    state.adapter.respond(pending.agentRequestId, {
-      outcome: { outcome: "selected", optionId: selected.optionId },
-    });
+  }
+  const preferred =
+    decision === "approved_for_session"
+      ? ["allow_always"]
+      : decision === "approved"
+        ? ["allow_once"]
+        : decision === "denied"
+          ? ["reject_once"]
+          : [];
+  const selected =
+    preferred
+      .map((kind) => pending.options.find((option) => option.kind === kind))
+      .find(Boolean) ?? null;
+  if (!selected) {
+    fail(409, "conflict", "ACP did not offer a compatible permission option");
+  }
+  return dispatchPermission(state, pending, requestId, {
+    outcome: { outcome: "selected", optionId: selected.optionId },
+  });
+}
+
+export function respondAcpPermissionOption(
+  userId: string,
+  hostId: string,
+  requestId: string,
+  optionId: string,
+  canonicalSessionId?: string,
+): AcpPermissionResponseOutcome {
+  const found = acpPermissionFor(userId, hostId, requestId, canonicalSessionId);
+  if (!found) return "stale";
+  const { state, pending } = found;
+  if (typeof optionId !== "string" || optionId.length === 0 || optionId.length > 240) {
+    fail(400, "validation_failed", "ACP permission option is invalid");
+  }
+  const selected = pending.options.find((option) => option.optionId === optionId);
+  if (!selected) {
+    fail(409, "conflict", "ACP did not offer the requested permission option");
+  }
+  return dispatchPermission(state, pending, requestId, {
+    outcome: { outcome: "selected", optionId: selected.optionId },
+  });
+}
+
+function dispatchPermission(
+  state: AcpSessionState,
+  pending: AcpPendingPermission,
+  requestId: string,
+  result: unknown,
+): AcpPermissionResponseOutcome {
+  if (!state.adapter.respond(pending.agentRequestId, result)) {
+    return "outcome_unknown";
   }
   state.pendingPermissions.delete(requestId);
   state.updatedAt = Date.now();

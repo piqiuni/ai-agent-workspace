@@ -3,12 +3,13 @@ import type {
   InboxFormValue,
   InboxGatewayClient,
   InboxListSnapshot,
+  InboxPermissionOption,
   InboxReceipt,
   InboxSelectOption,
   MobileInboxItem,
 } from './types';
 
-const ACTIONS = new Set(['approve', 'deny', 'respond']);
+const ACTIONS = new Set(['approve', 'deny', 'respond', 'select']);
 const KINDS = new Set(['approval', 'user-input', 'failure', 'completion', 'unknown']);
 const STATUSES = new Set(['open', 'acting', 'resolved', 'expired', 'outcome_unknown']);
 const UUID_PATTERN =
@@ -56,6 +57,41 @@ function parseOption(value: unknown): string | InboxSelectOption | null {
     return null;
   }
   return Object.freeze({ id: value.id, label: value.label });
+}
+
+const PERMISSION_OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const PERMISSION_OPTION_KIND = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const PERMISSION_SCOPES = new Set(['once', 'session', 'persistent', 'unknown']);
+
+function parsePermissionOptions(value: unknown): readonly InboxPermissionOption[] | null {
+  if (!Array.isArray(value) || value.length > 20) return null;
+  const options: InboxPermissionOption[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      !exactKeys(entry, ['id', 'name', 'kind', 'scope']) ||
+      typeof entry.id !== 'string' ||
+      !PERMISSION_OPTION_ID.test(entry.id) ||
+      seen.has(entry.id) ||
+      !safeText(entry.name, 160) ||
+      typeof entry.kind !== 'string' ||
+      !PERMISSION_OPTION_KIND.test(entry.kind) ||
+      !PERMISSION_SCOPES.has(entry.scope as string)
+    ) {
+      return null;
+    }
+    seen.add(entry.id);
+    options.push(
+      Object.freeze({
+        id: entry.id,
+        name: entry.name,
+        kind: entry.kind,
+        scope: entry.scope as InboxPermissionOption['scope'],
+      }),
+    );
+  }
+  return Object.freeze(options);
 }
 
 function parseField(value: unknown): InboxFormField | null {
@@ -121,7 +157,7 @@ function parseField(value: unknown): InboxFormField | null {
 function parseItem(value: unknown): MobileInboxItem | null {
   if (
     !isRecord(value) ||
-    !exactKeys(value, [
+    !allowedKeys(value, [
       'id',
       'kind',
       'title',
@@ -137,7 +173,7 @@ function parseItem(value: unknown): MobileInboxItem | null {
       'revision',
       'status',
       'form',
-    ]) ||
+    ], ['permissionOptions']) ||
     !safeText(value.id) ||
     !KINDS.has(value.kind as string) ||
     !safeText(value.title, 300) ||
@@ -172,6 +208,11 @@ function parseItem(value: unknown): MobileInboxItem | null {
   if (form.some((field) => !field)) return null;
   const parsedForm = form as InboxFormField[];
   if (new Set(parsedForm.map((field) => field.id)).size !== parsedForm.length) return null;
+  const permissionOptions =
+    value.permissionOptions === undefined
+      ? []
+      : parsePermissionOptions(value.permissionOptions);
+  if (!permissionOptions) return null;
   return Object.freeze({
     id: value.id,
     kind: value.kind as MobileInboxItem['kind'],
@@ -188,6 +229,9 @@ function parseItem(value: unknown): MobileInboxItem | null {
     revision: value.revision,
     status: value.status as MobileInboxItem['status'],
     form: Object.freeze(parsedForm),
+    ...(permissionOptions.length > 0
+      ? { permissionOptions: Object.freeze(permissionOptions) }
+      : {}),
   });
 }
 
@@ -337,7 +381,6 @@ export function validateInboxForm(
     }
     if (field.type === 'boolean') {
       if (typeof value !== 'boolean') return false;
-      if (field.required && value !== true) return false;
       continue;
     }
     if (field.type === 'select') {

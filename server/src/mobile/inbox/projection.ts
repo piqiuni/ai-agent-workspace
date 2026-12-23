@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import type { AcpPendingPermission } from "../../providers/acp/types.js";
+import {
+  acpPermissionOptionScope,
+  type AcpPendingPermission,
+} from "../../providers/acp/types.js";
 import type { PendingRequest } from "../../rpc/host-connection.js";
 import { classifyServerRequest } from "../../requestInventory.js";
 import {
@@ -10,6 +13,7 @@ import { sanitizeProjectionText } from "../protocol/projectionSanitizer.js";
 import { gatewayAttentionId } from "../protocol/sessionProjection.js";
 import type {
   MobileInboxAction,
+  MobileInboxPermissionOption,
   MobileInboxWireField,
   MobileInboxWireItem,
   MobileInboxWireOption,
@@ -48,6 +52,8 @@ export type MobileInboxRawEntry =
       readonly createdAt: number;
       readonly threadId: string | null;
       readonly sessionId: string | null;
+      readonly conversationResourceIds: readonly string[];
+      readonly taskResourceIds: readonly string[];
       readonly workspaceLabel: string;
       readonly online: boolean;
       readonly request: PendingRequest;
@@ -61,6 +67,8 @@ export type MobileInboxRawEntry =
       readonly createdAt: number;
       readonly threadId: string | null;
       readonly sessionId: string | null;
+      readonly conversationResourceIds: readonly string[];
+      readonly taskResourceIds: readonly string[];
       readonly workspaceLabel: string;
       readonly online: boolean;
       readonly permission: AcpPendingPermission;
@@ -85,6 +93,7 @@ export function projectInboxEntry(
   const workspaceLabel = safeLabel(entry.workspaceLabel, MAX_LABEL, "Workspace");
   if (entry.source === "acp") {
     const title = safeLabel(entry.permission.title, MAX_TITLE, "Approval requested");
+    const permissionOptions = projectPermissionOptions(entry.permission.options);
     const item = freezeItem({
       id,
       kind: "approval",
@@ -100,11 +109,15 @@ export function projectInboxEntry(
       requiresConfirmation: true,
       status: "open",
       form: [],
+      ...(permissionOptions.length > 0 ? { permissionOptions } : {}),
     });
     return Object.freeze({
       entry,
       item,
-      supportedActions: Object.freeze(["approve", "deny"] satisfies MobileInboxAction[]),
+      supportedActions:
+        permissionOptions.length > 0
+          ? (Object.freeze(["select"]) as readonly MobileInboxAction[])
+          : Object.freeze([] as MobileInboxAction[]),
     });
   }
 
@@ -274,6 +287,32 @@ function projectOptions(
   return Object.freeze(output);
 }
 
+function projectPermissionOptions(
+  options: readonly {
+    readonly optionId: string;
+    readonly name: string;
+    readonly kind: string;
+    readonly scope?: unknown;
+  }[],
+): readonly MobileInboxPermissionOption[] {
+  const output: MobileInboxPermissionOption[] = [];
+  const seen = new Set<string>();
+  for (const option of options.slice(0, 20)) {
+    if (!WIRE_ID_PATTERN.test(option.optionId) || seen.has(option.optionId)) continue;
+    seen.add(option.optionId);
+    const kind = /^[A-Za-z0-9._:-]{1,64}$/.test(option.kind) ? option.kind : "other";
+    output.push(
+      Object.freeze({
+        id: option.optionId,
+        name: safeLabel(option.name, MAX_LABEL, option.optionId),
+        kind,
+        scope: acpPermissionOptionScope(kind, option.scope),
+      }),
+    );
+  }
+  return Object.freeze(output);
+}
+
 function freezeItem(
   item: Omit<MobileInboxWireItem, "revision">,
 ): MobileInboxWireItem {
@@ -306,6 +345,7 @@ function inboxRevision(item: Omit<MobileInboxWireItem, "revision">): number {
         requiresConfirmation: item.requiresConfirmation,
         status: item.status,
         form: item.form,
+        permissionOptions: item.permissionOptions ?? [],
       }),
       "utf8",
     )

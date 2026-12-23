@@ -51,6 +51,7 @@ export default function InboxScreen() {
   const [drafts, setDrafts] = useState<
     Record<string, Record<string, InboxFormValue>>
   >({});
+  const [permissionChoices, setPermissionChoices] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<Message | null>(null);
   const items = useMemo(
     () => filterAndSortInboxItems(state.items, filter),
@@ -132,6 +133,9 @@ export default function InboxScreen() {
       expectedRevision: item.revision,
       action,
       values: action === 'respond' ? drafts[item.id] ?? {} : {},
+      ...(action === 'select'
+        ? { optionId: permissionChoices[item.id] ?? '' }
+        : {}),
     });
     if (result.ok) {
       setMessage(
@@ -140,6 +144,11 @@ export default function InboxScreen() {
           : null,
       );
       setDrafts((current) => {
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      });
+      setPermissionChoices((current) => {
         const next = { ...current };
         delete next[item.id];
         return next;
@@ -351,7 +360,14 @@ export default function InboxScreen() {
                       state.actingItemId !== null ||
                       state.errorCode === 'inbox_recovery_unavailable'
                     }
+                    selectedOptionId={permissionChoices[item.id] ?? ''}
                     onAction={(action) => void submit(item, action)}
+                    onOptionChange={(optionId) =>
+                      setPermissionChoices((current) => ({
+                        ...current,
+                        [item.id]: optionId,
+                      }))
+                    }
                     onValueChange={(fieldId, value) => updateValue(item.id, fieldId, value)}
                     onOpenSession={() => {
                       if (item.sessionId) router.push(sessionRoute(item.sessionId));

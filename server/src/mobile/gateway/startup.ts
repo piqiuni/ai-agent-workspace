@@ -1,5 +1,6 @@
 import { GatewayMobileSessionReadModel } from "../protocol/gatewaySessionReadModel.js";
 import { createGatewayMobileInboxAuthority } from "../inbox/authority.js";
+import { createDatabaseMobileResourceAuthorizer } from "../identity/resourceAuthorizer.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import {
   createMobileGatewayRuntime,
@@ -16,6 +17,9 @@ export function createProductionMobileGatewayRuntime(
 ): MobileGatewayRuntime {
   const runtime = createMobileGatewayRuntime({
     ...options,
+    resourceAuthorizer:
+      options.resourceAuthorizer ??
+      createDatabaseMobileResourceAuthorizer(options.database),
     sessionReadModel:
       options.sessionReadModel ?? new GatewayMobileSessionReadModel(),
   });

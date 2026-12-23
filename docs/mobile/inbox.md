@@ -20,8 +20,10 @@ Production Inbox routes use the root `GatewaySource` from `features/connect`:
 The Gateway advertises `core.inbox` only when a real `MobileInboxAuthority` is
 wired. `createProductionMobileGatewayRuntime` constructs the authority over
 existing Gateway pending-request snapshots, ACP permissions, indexed sessions,
-and `MobileIdentityRepository` grants; the plain `createMobileGatewayRuntime`
-remains fail closed unless a caller supplies an authority.
+and `MobileIdentityRepository` grants; it also wires the production
+`MobileResourceAuthorizer` so real pairing can approve conversation/task-scoped
+grants. The plain `createMobileGatewayRuntime` remains fail closed unless a
+caller supplies an authority.
 
 The capability exposes three version-1 methods:
 
@@ -31,21 +33,27 @@ The capability exposes three version-1 methods:
 | `inbox.decide` | operation | `approvals.decide` | Applies approve/deny to a Codex or ACP approval through the existing domain responders |
 | `inbox.respond` | operation | `user_input.respond` | Validates and submits declared user-input fields through `validateUserInputResponse` / `nativeUserInputResult` |
 
-The authority enforces the stored per-device resource grants in addition to the
-protocol capability grant. Reads require an `approvals.read` grant on the
-Gateway or on the item's conversation; writes require `approvals.decide` or
-`user_input.respond` on that conversation. Items without a matching conversation
-grant are shown read-only. Host state, ownership, and request existence are
-always rechecked by the Gateway before dispatch.
+The authority enforces the stored per-device resource grants (including
+constraint expiry) in addition to the protocol capability grant. Reads require
+an `approvals.read` grant on the Gateway or on the item's conversation/task;
+writes require `approvals.decide` or `user_input.respond` on that
+conversation/task. Items without a matching scope are shown read-only. The
+production authorizer proves ownership against real Host/conversation/task
+records before pairing approval; an unowned or expired grant is rejected. Host
+state, ownership, and request existence are always rechecked by the Gateway
+before dispatch.
 
 `authoritative` is `false` when any enabled Host cannot be proven online, when a
-source read is unavailable, or when the bounded snapshot had to drop items. The
-client shows cached/live items as read-only in that state. Snapshot item IDs use
-the same stable `attn:v1:` identity as Work attention, while revisions are
-deterministic hashes of the redacted projection so a changed item cannot reuse
-an old expected revision. Titles, host/workspace labels, and summaries are
-bounded and pass `sanitizeProjectionText`; raw commands, absolute paths, URLs,
-and credential assignments are not projected.
+source read is unavailable, when discovery returns warnings or throws, when a
+pending candidate cannot be mapped to its session, or when the bounded snapshot
+had to drop items. The client shows cached/live items as read-only in that
+state; an incomplete snapshot is never presented as an authoritative empty
+result. Snapshot item IDs use the same stable `attn:v1:` identity as Work
+attention, while revisions are deterministic hashes of the redacted projection
+so a changed item cannot reuse an old expected revision. Titles,
+host/workspace labels, and summaries are bounded and pass
+`sanitizeProjectionText`; raw commands, absolute paths, URLs, and credential
+assignments are not projected.
 
 ## Write boundary
 
@@ -57,8 +65,10 @@ and credential assignments are not projected.
 - `completed` / `accepted` receipts become `resolved`; `rejected` triggers an
   authoritative reload; `outcome_unknown` and `in_progress` remain unknown.
   Reusing an operation ID with different parameters returns
-  `operation_id_reused`; a new operation ID for an already consumed pending
-  request is rejected without a second dispatch.
+  `operation_id_reused`; an expired ledger history returns
+  `operation_history_expired` and remains locked as unknown rather than being
+  reinterpreted as a rejected no-op. A new operation ID for an already consumed
+  pending request is rejected without a second dispatch.
 - The operation receipt exposes only stable IDs, state, and sanitized error
   codes. User-input answers and confirmation evidence are never echoed in the
   receipt. Local confirmation remains a phone-side gate and never replaces
@@ -77,6 +87,10 @@ and credential assignments are not projected.
 - Terminal guard persistence is retried once. If it still fails, the accepted
   Gateway receipt is shown with an explicit local recovery warning and the older
   conservative guard remains fail closed.
+- Recovery guards are pruned only when an authoritative snapshot confirms a
+  terminal item or confirms that a resolved/expired item disappeared.
+  `outcome_unknown` guards are never evicted as cleanup; terminal guards are
+  capped at 500 and large restored sets do not brick the Inbox at >500.
 - Offline items are read-only. Dispatch failures and malformed receipts enter
   `outcome_unknown` after possible dispatch and are never automatically replayed.
 - Action results contain only stable IDs and reason codes. Inbox titles,
@@ -92,10 +106,21 @@ and display labels. Text inputs marked `secret` render with masked entry.
 Forms accept only declared field IDs. Required text must be non-empty, string
 inputs obey their declared maximum length, select/multiselect values must match
 Gateway option IDs (without duplicate multiselect entries), and required
-booleans must be affirmatively enabled. Extra fields are rejected; multiline
-text permits line breaks and tabs but rejects other control characters. The
-Gateway revalidates every answer against the live projected request before
-dispatching.
+booleans require an explicit boolean answer (`false` is valid; omission is
+rejected). Extra fields are rejected; multiline text permits line breaks and
+tabs but rejects other control characters. The Gateway revalidates every answer
+against the live projected request before dispatching.
+
+## ACP permission delivery
+
+ACP permission items expose the exact pending options and their derived/explicit
+scope (`once`, `session`, `persistent`, or `unknown`) rather than a generic
+approve shortcut. The phone must choose an offered option explicitly; an ACP
+decision without an option is rejected. Generic desktop `approved` mapping only
+selects `allow_once` and never silently falls back to persistent
+`allow_always`. Permission response delivery propagates the ACP adapter write
+result: a closed/dead adapter returns `outcome_unknown`, leaves the pending
+request intact, and never produces a completed/resolved receipt.
 
 ## Acceptance
 
@@ -115,6 +140,11 @@ resource-scoped authorization, stale/expired/offline behavior, duplicate and
 unknown operation idempotency across reconnect, redaction, and an in-process
 mobile Inbox -> real mobile protocol -> production authority -> SQLite ledger
 round trip using synthetic pending requests and isolated Host responders.
+`server/test/mobile-inbox-production-pairing.test.ts` exercises the real HTTP
+owner pairing approval route against the production startup runtime and proves
+that conversation/task decision and respond grants can be approved, expire, and
+drive Inbox actions. `server/test/mobile-inbox-acp-decision.test.ts` covers
+explicit ACP option scope and dead-adapter `outcome_unknown` behavior.
 
 These automated tests validate deterministic V2 unit/contract behavior and an
 in-process isolated mobile protocol composition with synthetic data. They do not

@@ -188,6 +188,14 @@ requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res:
         res.status(404).json({ error: "request is no longer pending" });
         return;
       }
+      if (outcome === "outcome_unknown") {
+        res.status(409).json({
+          error:
+            "permission was dispatched but its ACP outcome is unknown; it will not be replayed",
+          code: "operation_outcome_unknown",
+        });
+        return;
+      }
       res.json({ ok: true });
     } catch (error) {
       if (error instanceof AcpProviderError) {
@@ -249,6 +257,14 @@ requestsRouter.post(
         );
         if (outcome === "stale") {
           res.status(404).json({ error: "request is no longer pending" });
+          return;
+        }
+        if (outcome === "outcome_unknown") {
+          res.status(409).json({
+            error:
+              "permission was dispatched but its ACP outcome is unknown; it will not be replayed",
+            code: "operation_outcome_unknown",
+          });
           return;
         }
         res.json({ ok: true });

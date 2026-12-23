@@ -15,6 +15,7 @@ export type {
   AcpSessionSnapshot,
   AcpTransportOptions,
   AcpUsage,
+  AcpPermissionOptionScope,
 } from "./acp/types.js";
 export {
   ACP_PROVIDER_REGISTRY,
@@ -46,4 +47,5 @@ export {
   acpPermissionFor,
   pendingAcpPermissionsFor,
   respondAcpPermission,
+  respondAcpPermissionOption,
 } from "./acp/permissions.js";

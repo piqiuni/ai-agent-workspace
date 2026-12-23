@@ -220,7 +220,7 @@ function createHarness(
       );
       return "accepted";
     },
-    respondAcpPermission: () => "stale",
+    respondAcpPermissionOption: () => "stale",
     assertStructuredApprovalOwner: () => undefined,
   });
   registerMobileInboxProtocol(registry, authority);

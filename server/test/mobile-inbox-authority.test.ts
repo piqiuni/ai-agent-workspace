@@ -59,6 +59,7 @@ const OP_RESPOND = "00000000-0000-4000-8000-000000000103";
 const OP_RESPOND_INVALID = "00000000-0000-4000-8000-000000000104";
 const OP_UNKNOWN = "00000000-0000-4000-8000-000000000105";
 const OP_RESPOND_BLANK = "00000000-0000-4000-8000-000000000107";
+const OP_DECIDE_GENERIC = "00000000-0000-4000-8000-000000000108";
 const HELLO_ID = "00000000-0000-4000-8000-000000000200";
 
 const HOST: HostRow = {
@@ -148,6 +149,30 @@ function userInputRequest(overrides: {
   };
 }
 
+function mcpBooleanRequest(): PendingRequest {
+  return {
+    id: "req-mcp-boolean",
+    hostId: HOST_ID,
+    userId: USER_ID,
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId: CODEX_NATIVE,
+      turnId: "turn-mcp-boolean",
+      serverName: "fixture-server",
+      mode: "form",
+      message: "Confirm the reversible test action",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          confirm: { type: "boolean", title: "Confirm" },
+        },
+        required: ["confirm"],
+      },
+    },
+    at: NOW - 90,
+  };
+}
+
 function acpPermission(): AcpPendingPermission {
   return {
     requestId: ACP_REQUEST_ID,
@@ -158,8 +183,14 @@ function acpPermission(): AcpPendingPermission {
     title: "Approve synthetic ACP permission",
     toolCallId: "tool-1",
     options: [
-      { optionId: "allow-1", name: "Allow once", kind: "allow_once" },
-      { optionId: "reject-1", name: "Reject once", kind: "reject_once" },
+      { optionId: "allow-1", name: "Allow once", kind: "allow_once", scope: "once" },
+      {
+        optionId: "allow-always-1",
+        name: "Always allow",
+        kind: "allow_always",
+        scope: "persistent",
+      },
+      { optionId: "reject-1", name: "Reject once", kind: "reject_once", scope: "once" },
     ],
     at: NOW - 60,
   };
@@ -199,7 +230,12 @@ class Harness {
   connected: boolean;
   hostStatus: "online" | "offline" | "unknown" | "auth-required";
   dispatchOutcome: "accepted" | "stale" | "outcome_unknown";
-  acpOutcome: "ok" | "stale";
+  acpOutcome: "ok" | "stale" | "outcome_unknown";
+  pendingReadError: boolean;
+  acpReadError: boolean;
+  discoveryError: boolean;
+  discoveryWarnings: string[];
+  discoverySessions: boolean;
   readonly codexDispatches: Array<{
     requestId: string;
     result: unknown;
@@ -207,7 +243,7 @@ class Harness {
   }> = [];
   readonly acpDispatches: Array<{
     requestId: string;
-    decision: string;
+    optionId: string;
     canonicalSessionId: string | undefined;
   }> = [];
   readonly authority;
@@ -222,7 +258,12 @@ class Harness {
     readonly connected?: boolean;
     readonly hostStatus?: "online" | "offline" | "unknown" | "auth-required";
     readonly dispatchOutcome?: "accepted" | "stale" | "outcome_unknown";
-    readonly acpOutcome?: "ok" | "stale";
+    readonly acpOutcome?: "ok" | "stale" | "outcome_unknown";
+    readonly pendingReadError?: boolean;
+    readonly acpReadError?: boolean;
+    readonly discoveryError?: boolean;
+    readonly discoveryWarnings?: string[];
+    readonly discoverySessions?: boolean;
   } = {}) {
     this.grants = options.grants ?? defaultGrants();
     this.requests = [...(options.requests ?? [])];
@@ -231,6 +272,11 @@ class Harness {
     this.hostStatus = options.hostStatus ?? "online";
     this.dispatchOutcome = options.dispatchOutcome ?? "accepted";
     this.acpOutcome = options.acpOutcome ?? "ok";
+    this.pendingReadError = options.pendingReadError ?? false;
+    this.acpReadError = options.acpReadError ?? false;
+    this.discoveryError = options.discoveryError ?? false;
+    this.discoveryWarnings = options.discoveryWarnings ?? [];
+    this.discoverySessions = options.discoverySessions ?? true;
     this.ledger = new SqliteMobileOperationLedger(this.database);
     this.authority = createGatewayMobileInboxAuthority({
       identityRepository: {
@@ -241,44 +287,55 @@ class Harness {
       listHosts: () => [HOST],
       listWorkspaces: () => [WORKSPACE],
       listProjects: () => [],
-      discoverIndexedSessions: (async () => ({
-        sessions: [
-          {
-            hostId: HOST_ID,
-            workspaceId: WORKSPACE_ID,
-            provider: "codex",
-            nativeId: CODEX_NATIVE,
-            title: "Inbox fixture",
-            status: "waiting",
-            updatedAt: NOW,
-          },
-          {
-            hostId: HOST_ID,
-            workspaceId: WORKSPACE_ID,
-            provider: "agy",
-            nativeId: ACP_NATIVE,
-            title: "ACP fixture",
-            status: "waiting",
-            updatedAt: NOW,
-          },
-        ],
-        warnings: [],
-      })) as never,
-      pendingRequestsSnapshotFor: () => ({
-        requests: [...this.requests],
-        connected: this.connected,
-        hostStatus: this.hostStatus,
-      }),
-      pendingAcpPermissionsFor: () => [...this.acp],
+      discoverIndexedSessions: (async () => {
+        if (this.discoveryError) throw new Error("discovery unavailable");
+        return {
+          sessions: this.discoverySessions
+            ? [
+                {
+                  hostId: HOST_ID,
+                  workspaceId: WORKSPACE_ID,
+                  provider: "codex",
+                  nativeId: CODEX_NATIVE,
+                  title: "Inbox fixture",
+                  status: "waiting",
+                  updatedAt: NOW,
+                },
+                {
+                  hostId: HOST_ID,
+                  workspaceId: WORKSPACE_ID,
+                  provider: "agy",
+                  nativeId: ACP_NATIVE,
+                  title: "ACP fixture",
+                  status: "waiting",
+                  updatedAt: NOW,
+                },
+              ]
+            : [],
+          warnings: [...this.discoveryWarnings],
+        };
+      }) as never,
+      pendingRequestsSnapshotFor: () => {
+        if (this.pendingReadError) throw new Error("pending source unavailable");
+        return {
+          requests: [...this.requests],
+          connected: this.connected,
+          hostStatus: this.hostStatus,
+        };
+      },
+      pendingAcpPermissionsFor: () => {
+        if (this.acpReadError) throw new Error("ACP source unavailable");
+        return [...this.acp];
+      },
       respondToRequest: (_userId, _hostId, requestId, result, threadId) => {
         this.codexDispatches.push({ requestId, result, threadId });
         if (this.dispatchOutcome === "stale") return "stale";
         this.requests = this.requests.filter((request) => request.id !== requestId);
         return this.dispatchOutcome;
       },
-      respondAcpPermission: (_userId, _hostId, requestId, decision, canonicalSessionId) => {
-        this.acpDispatches.push({ requestId, decision, canonicalSessionId });
-        if (this.acpOutcome === "stale") return "stale";
+      respondAcpPermissionOption: (_userId, _hostId, requestId, optionId, canonicalSessionId) => {
+        this.acpDispatches.push({ requestId, optionId, canonicalSessionId });
+        if (this.acpOutcome !== "ok") return this.acpOutcome;
         this.acp = this.acp.filter((permission) => permission.requestId !== requestId);
         return "ok";
       },
@@ -424,7 +481,12 @@ test("inbox snapshot projects real pending requests with resource-scoped grants 
     assert.ok(acp);
     assert.ok(input);
     assert.deepEqual(approval.allowedActions, ["approve", "deny"]);
-    assert.deepEqual(acp.allowedActions, ["approve", "deny"]);
+    assert.deepEqual(acp.allowedActions, ["select"]);
+    assert.deepEqual(acp.permissionOptions?.map((option) => [option.id, option.scope]), [
+      ["allow-1", "once"],
+      ["allow-always-1", "persistent"],
+      ["reject-1", "once"],
+    ]);
     assert.deepEqual(input.allowedActions, ["respond"]);
     assert.deepEqual(input.form.map((field) => [field.id, field.type]), [
       ["scope", "select"],
@@ -461,7 +523,7 @@ test("inbox snapshot projects real pending requests with resource-scoped grants 
         (item) => item.kind === "approval" && item.sessionId === ACP_SESSION_ID,
       );
       assert.deepEqual(readOnlyApproval?.allowedActions, []);
-      assert.deepEqual(writableAcp?.allowedActions, ["approve", "deny"]);
+      assert.deepEqual(writableAcp?.allowedActions, ["select"]);
       await assert.rejects(
         () =>
           scoped.authority.decide(
@@ -614,8 +676,22 @@ test("ACP permission decisions use the real responder and remain idempotent", as
     const params = {
       itemId: item.id,
       expectedRevision: item.revision,
-      decision: "deny",
+      decision: "select",
+      optionId: "reject-1",
     };
+    const generic = successResult<{ state: string }>(
+      await client.request(
+        "inbox.decide",
+        {
+          itemId: item.id,
+          expectedRevision: item.revision,
+          decision: "approve",
+        },
+        OP_DECIDE_GENERIC,
+      ),
+    );
+    assert.equal(generic.state, "rejected");
+    assert.equal(harness.acpDispatches.length, 0);
     const first = successResult<{ state: string }>(
       await client.request("inbox.decide", params, OP_DECIDE),
     );
@@ -623,7 +699,7 @@ test("ACP permission decisions use the real responder and remain idempotent", as
     assert.deepEqual(harness.acpDispatches, [
       {
         requestId: ACP_REQUEST_ID,
-        decision: "denied",
+        optionId: "reject-1",
         canonicalSessionId: ACP_CANONICAL,
       },
     ]);
@@ -632,6 +708,125 @@ test("ACP permission decisions use the real responder and remain idempotent", as
     );
     assert.equal(replay.state, "completed");
     assert.equal(harness.acpDispatches.length, 1);
+  } finally {
+    await client.close();
+    harness.close();
+  }
+});
+
+test("required MCP boolean inputs accept an explicit false answer", async () => {
+  const harness = new Harness({ requests: [mcpBooleanRequest()] });
+  const client = harness.client();
+  try {
+    await client.hello();
+    const snapshot = successResult<{
+      items: Array<{
+        id: string;
+        revision: number;
+        form: Array<{ id: string; type: string; required: boolean }>;
+      }>;
+    }>(await client.request("inbox.snapshot"));
+    const item = snapshot.items[0]!;
+    assert.deepEqual(item.form, [
+      { id: "confirm", label: "Confirm", type: "boolean", required: true },
+    ]);
+    const result = successResult<{ state: string }>(
+      await client.request(
+        "inbox.respond",
+        {
+          itemId: item.id,
+          expectedRevision: item.revision,
+          values: { confirm: false },
+        },
+        OP_RESPOND,
+      ),
+    );
+    assert.equal(result.state, "completed");
+    assert.deepEqual(harness.codexDispatches[0]?.result, {
+      action: "accept",
+      content: { confirm: false },
+      _meta: null,
+    });
+  } finally {
+    await client.close();
+    harness.close();
+  }
+});
+
+test("ACP persistent option scope is surfaced and a dead delivery remains outcome_unknown", async () => {
+  const permission = acpPermission();
+  permission.options = [
+    {
+      optionId: "allow-always",
+      name: "Always allow",
+      kind: "allow_always",
+      scope: "persistent",
+    },
+  ];
+  const harness = new Harness({
+    acp: [permission],
+    acpOutcome: "outcome_unknown",
+  });
+  const client = harness.client();
+  try {
+    await client.hello();
+    const snapshot = successResult<{
+      items: Array<{
+        id: string;
+        revision: number;
+        allowedActions: string[];
+        permissionOptions?: Array<{ id: string; kind: string; scope: string }>;
+      }>;
+    }>(await client.request("inbox.snapshot"));
+    const item = snapshot.items[0]!;
+    assert.deepEqual(item.allowedActions, ["select"]);
+    assert.deepEqual(item.permissionOptions, [
+      {
+        id: "allow-always",
+        name: "Always allow",
+        kind: "allow_always",
+        scope: "persistent",
+      },
+    ]);
+    const generic = successResult<{ state: string }>(
+      await client.request(
+        "inbox.decide",
+        {
+          itemId: item.id,
+          expectedRevision: item.revision,
+          decision: "approve",
+        },
+        OP_DECIDE_GENERIC,
+      ),
+    );
+    assert.equal(generic.state, "rejected");
+    assert.equal(harness.acpDispatches.length, 0);
+
+    const unknown = successResult<{
+      state: string;
+      error?: { safeToRetrySameOperation: boolean };
+    }>(
+      await client.request(
+        "inbox.decide",
+        {
+          itemId: item.id,
+          expectedRevision: item.revision,
+          decision: "select",
+          optionId: "allow-always",
+        },
+        OP_DECIDE,
+      ),
+    );
+    assert.equal(unknown.state, "outcome_unknown");
+    assert.equal(unknown.error?.safeToRetrySameOperation, false);
+    assert.deepEqual(harness.acpDispatches, [
+      {
+        requestId: ACP_REQUEST_ID,
+        optionId: "allow-always",
+        canonicalSessionId: ACP_CANONICAL,
+      },
+    ]);
+    assert.equal(harness.acp.length, 1);
   } finally {
     await client.close();
     harness.close();
@@ -729,6 +924,69 @@ test("expired, stale, and offline items stay read-only and never dispatch", asyn
   } finally {
     await offlineClient.close();
     offlineHarness.close();
+  }
+});
+
+test("unavailable or incomplete inbox sources never report an authoritative snapshot", async () => {
+  const cases: Array<{
+    readonly label: string;
+    readonly options: ConstructorParameters<typeof Harness>[0];
+    readonly grants?: StoredMobileGrant[];
+  }> = [
+    {
+      label: "pending request source",
+      options: { requests: [approvalRequest()], pendingReadError: true },
+    },
+    {
+      label: "ACP source",
+      options: { requests: [approvalRequest()], acpReadError: true },
+    },
+    {
+      label: "discovery failure",
+      options: { requests: [approvalRequest()], discoveryError: true },
+    },
+    {
+      label: "discovery warnings",
+      options: {
+        requests: [approvalRequest()],
+        discoveryWarnings: ["provider discovery incomplete"],
+      },
+    },
+    {
+      label: "unmapped candidate",
+      options: { requests: [approvalRequest()], discoverySessions: false },
+    },
+    {
+      label: "conversation-only grant with unmapped candidate",
+      options: { requests: [approvalRequest()], discoverySessions: false },
+      grants: [
+        storedGrant("approvals.read", {
+          kind: "conversation",
+          id: CODEX_SESSION_ID,
+        }),
+      ],
+    },
+  ];
+  for (const entry of cases) {
+    const harness = new Harness(entry.options);
+    if (entry.grants) harness.grants = entry.grants;
+    try {
+      const snapshot = await harness.authority.readSnapshot(
+        harness.auth(),
+        AbortSignal.timeout(2_000),
+      );
+      assert.equal(snapshot.authoritative, false, entry.label);
+      if (entry.label === "unmapped candidate") {
+        assert.equal(snapshot.items.length, 1);
+        assert.equal(snapshot.items[0]?.sessionId, null);
+        assert.deepEqual(snapshot.items[0]?.allowedActions, []);
+      }
+      if (entry.label === "conversation-only grant with unmapped candidate") {
+        assert.equal(snapshot.items.length, 0);
+      }
+    } finally {
+      harness.close();
+    }
   }
 });
 

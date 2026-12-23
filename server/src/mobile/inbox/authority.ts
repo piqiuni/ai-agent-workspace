@@ -4,20 +4,21 @@ import {
   listWorkspaces,
   type WorkspaceRow,
 } from "../../db.js";
-import { PROVIDER_IDS } from "../../contracts.js";
+import { conversationIdentityKey, PROVIDER_IDS } from "../../contracts.js";
 import {
   assertStructuredApprovalOwner,
   InputWriteError,
 } from "../../codexInput.js";
 import {
   pendingAcpPermissionsFor,
-  respondAcpPermission,
+  respondAcpPermissionOption,
   AcpProviderError,
   type AcpPendingPermission,
 } from "../../providers/acp.js";
 import { pendingRequestsSnapshotFor, respondToRequest } from "../../hub.js";
 import { classifyServerRequest } from "../../requestInventory.js";
 import { discoverIndexedSessions } from "../../sessionIndex.js";
+import { taskIdFor } from "../../taskProjection.js";
 import {
   nativeUserInputResult,
   projectUserInputRequest,
@@ -30,8 +31,8 @@ import type { PendingRequest } from "../../rpc/host-connection.js";
 import type { MobileIdentityRepository } from "../identity/repository.js";
 import type {
   MobileCapability,
+  MobileGrantConstraints,
   MobileResourceRef,
-  StoredMobileGrant,
 } from "../identity/types.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import { gatewaySessionId } from "../protocol/sessionProjection.js";
@@ -71,7 +72,7 @@ export interface GatewayMobileInboxAuthorityOptions {
   readonly pendingRequestsSnapshotFor?: typeof pendingRequestsSnapshotFor;
   readonly pendingAcpPermissionsFor?: typeof pendingAcpPermissionsFor;
   readonly respondToRequest?: typeof respondToRequest;
-  readonly respondAcpPermission?: typeof respondAcpPermission;
+  readonly respondAcpPermissionOption?: typeof respondAcpPermissionOption;
   readonly assertStructuredApprovalOwner?: typeof assertStructuredApprovalOwner;
 }
 
@@ -94,6 +95,12 @@ interface RawPendingCandidate {
   readonly permission?: AcpPendingPermission;
 }
 
+interface EffectiveInboxGrant {
+  readonly capability: MobileCapability;
+  readonly resource: MobileResourceRef;
+  readonly constraints: MobileGrantConstraints;
+}
+
 export function createGatewayMobileInboxAuthority(
   options: GatewayMobileInboxAuthorityOptions,
 ): MobileInboxAuthority {
@@ -114,7 +121,7 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
   private readonly readPendingSnapshot: typeof pendingRequestsSnapshotFor;
   private readonly readAcpPermissions: typeof pendingAcpPermissionsFor;
   private readonly dispatchCodex: typeof respondToRequest;
-  private readonly dispatchAcp: typeof respondAcpPermission;
+  private readonly dispatchAcp: typeof respondAcpPermissionOption;
   private readonly assertApprovalOwner: typeof assertStructuredApprovalOwner;
 
   constructor(options: GatewayMobileInboxAuthorityOptions) {
@@ -128,7 +135,8 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
     this.readPendingSnapshot = options.pendingRequestsSnapshotFor ?? pendingRequestsSnapshotFor;
     this.readAcpPermissions = options.pendingAcpPermissionsFor ?? pendingAcpPermissionsFor;
     this.dispatchCodex = options.respondToRequest ?? respondToRequest;
-    this.dispatchAcp = options.respondAcpPermission ?? respondAcpPermission;
+    this.dispatchAcp =
+      options.respondAcpPermissionOption ?? respondAcpPermissionOption;
     this.assertApprovalOwner =
       options.assertStructuredApprovalOwner ?? assertStructuredApprovalOwner;
   }
@@ -155,6 +163,9 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
     signal.throwIfAborted();
     const entry = projected.entry;
     if (entry.source === "acp") {
+      if (input.decision !== "select" || typeof input.optionId !== "string") {
+        throw new MobileInboxAuthorityError("invalid_params");
+      }
       const pending = this.readAcpPermissions(auth.userId, entry.hostId).find(
         (candidate) =>
           candidate.requestId === entry.requestId &&
@@ -166,11 +177,17 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
           auth.userId,
           entry.hostId,
           entry.requestId,
-          input.decision === "approve" ? "approved" : "denied",
+          input.optionId,
           entry.threadId ?? undefined,
         );
-        if (outcome !== "ok") throw new MobileInboxAuthorityError("conflict");
-        return accepted(projected.item.id);
+        if (outcome === "ok") return accepted(projected.item.id);
+        if (outcome === "outcome_unknown") {
+          return Object.freeze({
+            kind: "outcome_unknown",
+            itemId: projected.item.id,
+          });
+        }
+        throw new MobileInboxAuthorityError("conflict");
       } catch (error) {
         if (error instanceof MobileInboxAuthorityError) throw error;
         if (error instanceof AcpProviderError) {
@@ -180,6 +197,9 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
       }
     }
 
+    if (input.decision === "select") {
+      throw new MobileInboxAuthorityError("unsupported");
+    }
     const fresh = this.readPendingSnapshot(auth.userId, entry.hostId);
     if (!fresh.connected || fresh.hostStatus !== "online") {
       throw new MobileInboxAuthorityError("host_offline");
@@ -287,15 +307,28 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
     signal.throwIfAborted();
     const now = this.now();
     const negotiatedGrants = new Set(auth.grants);
-    const grants = this.identityRepository
-      .listActiveGrants(auth.deviceId, auth.userId)
-      .filter(
-        (grant) =>
-          grant.userId === auth.userId &&
-          grant.deviceId === auth.deviceId &&
-          grant.revokedAt === null &&
-          negotiatedGrants.has(grant.capability),
-      );
+    const grants: EffectiveInboxGrant[] = auth.grantScopes
+      ? auth.grantScopes
+          .filter((scope) => negotiatedGrants.has(scope.capability))
+          .map((scope) => ({
+            capability: scope.capability,
+            resource: scope.resource,
+            constraints: scope.constraints,
+          }))
+      : this.identityRepository
+          .listActiveGrants(auth.deviceId, auth.userId)
+          .filter(
+            (grant) =>
+              grant.userId === auth.userId &&
+              grant.deviceId === auth.deviceId &&
+              grant.revokedAt === null &&
+              negotiatedGrants.has(grant.capability),
+          )
+          .map((grant) => ({
+            capability: grant.capability,
+            resource: grant.resource,
+            constraints: grant.constraints,
+          }));
     const hosts = this.readHosts(auth.userId).filter(
       (host) => host.userId === auth.userId && host.config.enabled !== false,
     );
@@ -314,12 +347,14 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
       try {
         pending = this.readPendingSnapshot(auth.userId, host.id);
       } catch {
+        authoritative = false;
         pending = { requests: [], connected: false, hostStatus: "unknown" as const };
       }
       let acp: AcpPendingPermission[] = [];
       try {
         acp = this.readAcpPermissions(auth.userId, host.id);
       } catch {
+        authoritative = false;
         acp = [];
       }
       const online =
@@ -380,9 +415,11 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
           }),
           signal,
         );
+        if (discovery.warnings.length > 0) authoritative = false;
         discoveredSessions = discovery.sessions;
       } catch (error) {
         if (signal.aborted) throw error;
+        authoritative = false;
       }
     }
 
@@ -398,12 +435,29 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
                 value.hostId === candidate.hostId &&
                 matchesThread(value.provider, value.nativeId, candidate.threadId!),
             );
+      if (!session) authoritative = false;
       const provider =
         session && MOBILE_PROVIDERS.has(session.provider) ? session.provider : null;
+      if (session && !provider) authoritative = false;
       const sessionId =
         session && provider && isMobileWireProvider(provider)
           ? gatewaySessionId(session.hostId, provider, session.nativeId)
           : null;
+      const conversationResourceIds =
+        session && provider && isMobileWireProvider(provider)
+          ? Object.freeze([
+              gatewaySessionId(session.hostId, provider, session.nativeId),
+              conversationIdentityKey({
+                providerId: provider,
+                hostId: session.hostId,
+                nativeId: session.nativeId,
+              }),
+            ])
+          : Object.freeze([]);
+      const taskResourceIds =
+        candidate.source === "codex" && candidate.threadId && candidate.request
+          ? Object.freeze(pendingTaskResources(candidate.hostId, candidate.threadId, candidate.request))
+          : Object.freeze([]);
       const workspace = session?.workspaceId
         ? workspaceById.get(session.workspaceId)
         : undefined;
@@ -418,6 +472,8 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
               createdAt: candidate.createdAt,
               threadId: candidate.threadId,
               sessionId,
+              conversationResourceIds,
+              taskResourceIds,
               workspaceLabel: workspaceLabel(workspace, projectNames),
               online: candidate.online,
               permission: candidate.permission!,
@@ -431,13 +487,18 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
               createdAt: candidate.createdAt,
               threadId: candidate.threadId,
               sessionId,
+              conversationResourceIds,
+              taskResourceIds,
               workspaceLabel: workspaceLabel(workspace, projectNames),
               online: candidate.online,
               request: candidate.request!,
             };
       const projected = projectInboxEntry(entry, now);
-      if (!projected) continue;
-      if (!canReadInboxItem(grants, projected.item, this.gatewayId, now)) continue;
+      if (!projected) {
+        authoritative = false;
+        continue;
+      }
+      if (!canReadInboxItem(grants, projected, this.gatewayId, now)) continue;
       const actions = allowedActionsFor(grants, projected, now);
       const item = withInboxActions(projected, actions);
       projectedEntries.push(Object.freeze({ ...projected, item }));
@@ -520,7 +581,7 @@ function buildUserInputAnswers(
   for (const [id, value] of Object.entries(values)) {
     const field = byId.get(id)!;
     if (field.kind === "confirm") {
-      if (typeof value !== "boolean" || (field.required && value !== true)) {
+      if (typeof value !== "boolean") {
         throw new MobileInboxAuthorityError("invalid_params");
       }
       answers[id] = { confirmed: value };
@@ -557,8 +618,8 @@ function buildUserInputAnswers(
 }
 
 function canReadInboxItem(
-  grants: readonly StoredMobileGrant[],
-  item: ProjectedMobileInboxEntry["item"],
+  grants: readonly EffectiveInboxGrant[],
+  projected: ProjectedMobileInboxEntry,
   gatewayId: string,
   now: number,
 ): boolean {
@@ -569,40 +630,32 @@ function canReadInboxItem(
   ) {
     return true;
   }
-  return (
-    item.sessionId !== null &&
-    grants.some((grant) =>
-      grantAllows(
-        grant,
-        "approvals.read",
-        { kind: "conversation", id: item.sessionId! },
-        now,
-      ),
-    )
+  return inboxResourcesFor(projected).some((resource) =>
+    grants.some((grant) => grantAllows(grant, "approvals.read", resource, now)),
   );
 }
 
 function allowedActionsFor(
-  grants: readonly StoredMobileGrant[],
+  grants: readonly EffectiveInboxGrant[],
   projected: ProjectedMobileInboxEntry,
   now: number,
 ): readonly MobileInboxAction[] {
   if (
     !projected.entry.online ||
-    projected.item.status !== "open" ||
-    projected.item.sessionId === null
+    projected.item.status !== "open"
   ) {
     return Object.freeze([]);
   }
-  const resource: MobileResourceRef = {
-    kind: "conversation",
-    id: projected.item.sessionId,
-  };
-  const approval = grants.some((grant) =>
-    grantAllows(grant, "approvals.decide", resource, now, true),
+  const resources = inboxResourcesFor(projected);
+  const approval = resources.some((resource) =>
+    grants.some((grant) =>
+      grantAllows(grant, "approvals.decide", resource, now, true),
+    ),
   );
-  const userInput = grants.some((grant) =>
-    grantAllows(grant, "user_input.respond", resource, now, true),
+  const userInput = resources.some((resource) =>
+    grants.some((grant) =>
+      grantAllows(grant, "user_input.respond", resource, now, true),
+    ),
   );
   return Object.freeze(
     projected.supportedActions.filter((action) =>
@@ -611,8 +664,39 @@ function allowedActionsFor(
   );
 }
 
+function inboxResourcesFor(projected: ProjectedMobileInboxEntry): MobileResourceRef[] {
+  return [
+    ...projected.entry.conversationResourceIds.map((id) => ({
+      kind: "conversation" as const,
+      id,
+    })),
+    ...projected.entry.taskResourceIds.map((id) => ({ kind: "task" as const, id })),
+  ];
+}
+
+function pendingTaskResources(
+  hostId: string,
+  threadId: string,
+  request: PendingRequest,
+): string[] {
+  const turnId = request.params.turnId;
+  if (
+    typeof turnId !== "string" ||
+    turnId.length === 0 ||
+    turnId.length > 500 ||
+    /[\u0000-\u001f\u007f]/.test(turnId)
+  ) {
+    return [];
+  }
+  try {
+    return [taskIdFor("turn", [hostId, threadId, turnId])];
+  } catch {
+    return [];
+  }
+}
+
 function grantAllows(
-  grant: StoredMobileGrant,
+  grant: EffectiveInboxGrant,
   capability: MobileCapability,
   resource: MobileResourceRef,
   now: number,

@@ -34,6 +34,8 @@ interface InFlightIntent {
 type SnapshotReadResult = 'ready' | 'offline' | 'invalid' | 'stale';
 
 const GUARD_STATUSES = new Set(['resolved', 'expired', 'outcome_unknown']);
+const MAX_RECOVERED_GUARDS = 10_000;
+const MAX_TERMINAL_GUARDS = 500;
 
 function stableValue(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -50,6 +52,7 @@ function operationFingerprint(input: {
   readonly expectedRevision: number;
   readonly action: InboxAction;
   readonly values: Readonly<Record<string, InboxFormValue>>;
+  readonly optionId: string | null;
 }): string {
   return stableValue(input);
 }
@@ -83,7 +86,7 @@ function safeId(value: unknown): value is string {
 }
 
 function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null {
-  if (!Array.isArray(value) || value.length > 500) return null;
+  if (!Array.isArray(value) || value.length > MAX_RECOVERED_GUARDS) return null;
   const itemIds = new Set<string>();
   const guards: InboxItemGuard[] = [];
   for (const entry of value) {
@@ -110,6 +113,21 @@ function validRecoveredGuards(value: unknown): readonly InboxItemGuard[] | null 
     );
   }
   return Object.freeze(guards);
+}
+
+function boundGuardMap(source: ReadonlyMap<string, InboxItemGuard>): Map<string, InboxItemGuard> {
+  const next = new Map(source);
+  let terminal = 0;
+  for (const guard of next.values()) {
+    if (guard.status !== 'outcome_unknown') terminal += 1;
+  }
+  while (terminal > MAX_TERMINAL_GUARDS) {
+    const oldest = [...next.entries()].find(([, guard]) => guard.status !== 'outcome_unknown');
+    if (!oldest) break;
+    next.delete(oldest[0]);
+    terminal -= 1;
+  }
+  return next;
 }
 
 export function createInboxOperationId(): string {
@@ -205,12 +223,14 @@ export class InboxController {
     readonly expectedRevision: number;
     readonly action: InboxAction;
     readonly values: Readonly<Record<string, InboxFormValue>>;
+    readonly optionId?: string;
   }): Promise<InboxActionResult> {
     if (this.isDisposed()) return this.result(false, input.itemId, 'item_not_open');
     if (!isInboxOperationId(input.operationId)) {
       return this.result(false, input.itemId, 'operation_conflict');
     }
-    const fingerprint = operationFingerprint(input);
+    const optionId = input.optionId ?? null;
+    const fingerprint = operationFingerprint({ ...input, optionId });
     const previous = this.operations.get(input.operationId);
     if (previous) return this.previousResult(previous, fingerprint, input.itemId);
     if (this.recoveryFailed) return this.result(false, input.itemId, 'recovery_unavailable');
@@ -230,6 +250,16 @@ export class InboxController {
     }
     if (!item.allowedActions.includes(input.action)) {
       return this.result(false, item.id, 'action_not_allowed');
+    }
+    if (input.action === 'select') {
+      if (
+        optionId === null ||
+        !(item.permissionOptions ?? []).some((option) => option.id === optionId)
+      ) {
+        return this.result(false, item.id, 'form_invalid');
+      }
+    } else if (optionId !== null) {
+      return this.result(false, item.id, 'form_invalid');
     }
     if (!isRecord(input.values)) return this.result(false, item.id, 'form_invalid');
     const values = Object.freeze({ ...input.values });
@@ -275,7 +305,7 @@ export class InboxController {
           this.endIntent(true);
           return this.result(false, item.id, 'offline');
         }
-        const checked = this.recheck(item.id, input);
+        const checked = this.recheck(item.id, { ...input, optionId });
         if (!checked.ok) {
           this.endIntent(false);
           return this.result(false, item.id, checked.reason);
@@ -325,6 +355,7 @@ export class InboxController {
             action: input.action,
             values,
             confirmationEvidence,
+            optionId,
           }),
           {
             operationId: input.operationId,
@@ -432,7 +463,7 @@ export class InboxController {
         return 'invalid';
       }
       const authoritative = snapshot.authoritative;
-      const guardedItems = await this.applyGuards(snapshot.items);
+      const guardedItems = await this.applyGuards(snapshot.items, authoritative);
       if (generation !== this.generation || this.isDisposed()) return 'stale';
       this.setState({
         ...this.state,
@@ -467,6 +498,7 @@ export class InboxController {
       readonly expectedRevision: number;
       readonly action: InboxAction;
       readonly values: Readonly<Record<string, InboxFormValue>>;
+      readonly optionId?: string | null;
     },
   ):
     | { readonly ok: true; readonly item: MobileInboxItem }
@@ -483,6 +515,16 @@ export class InboxController {
     if (!current.allowedActions.includes(input.action)) {
       return { ok: false, reason: 'action_not_allowed' };
     }
+    if (input.action === 'select') {
+      if (
+        !input.optionId ||
+        !(current.permissionOptions ?? []).some((option) => option.id === input.optionId)
+      ) {
+        return { ok: false, reason: 'form_invalid' };
+      }
+    } else if (input.optionId) {
+      return { ok: false, reason: 'form_invalid' };
+    }
     if (!this.valuesAllowed(current, input.action, input.values)) {
       return { ok: false, reason: 'form_invalid' };
     }
@@ -494,15 +536,15 @@ export class InboxController {
     action: InboxAction,
     values: Readonly<Record<string, InboxFormValue>>,
   ): boolean {
-    return action === 'respond'
-      ? validateInboxForm(item.form, values)
-      : Object.keys(values).length === 0;
+    if (action === 'respond') return validateInboxForm(item.form, values);
+    return Object.keys(values).length === 0;
   }
 
   private async applyGuards(
     items: readonly MobileInboxItem[],
+    authoritative: boolean,
   ): Promise<readonly MobileInboxItem[]> {
-    const nextGuards = new Map(this.guards);
+    let nextGuards = new Map(this.guards);
     const now = this.now();
     const output = items.map((item) => {
       const expired =
@@ -524,6 +566,15 @@ export class InboxController {
         revision: Math.max(expired.revision, guard.revision),
       });
     });
+    if (authoritative) {
+      const liveIds = new Set(items.map((item) => item.id));
+      for (const [itemId, guard] of nextGuards) {
+        if (!liveIds.has(itemId) && guard.status !== 'outcome_unknown') {
+          nextGuards.delete(itemId);
+        }
+      }
+    }
+    nextGuards = boundGuardMap(nextGuards);
     if (nextGuards.size !== this.guards.size) {
       try {
         await this.commitGuards(nextGuards);
@@ -576,8 +627,9 @@ export class InboxController {
 
   private async commitGuards(next: ReadonlyMap<string, InboxItemGuard>): Promise<void> {
     if (this.recoveryFailed) throw new Error('inbox_recovery_unavailable');
-    await this.recovery.write([...next.values()]);
-    this.guards = new Map(next);
+    const bounded = boundGuardMap(next);
+    await this.recovery.write([...bounded.values()]);
+    this.guards = bounded;
   }
 
   private previousResult(

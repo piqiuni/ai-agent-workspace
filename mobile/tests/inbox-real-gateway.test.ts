@@ -21,6 +21,7 @@ import type {
   InboxGatewayClient,
   MobileInboxItem,
 } from '../src/features/inbox/types';
+import { ProtocolAdapterError } from '../src/transport/e2eeContracts';
 
 const NOW = 1_800_000_000_000;
 const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -396,6 +397,16 @@ test('Inbox validation accepts Gateway option objects, multiselect, and masked s
     validateInboxSnapshot({ items: [approvalItem()], authoritative: 'yes' }),
     null,
   );
+  const booleanField = [
+    {
+      id: 'confirm',
+      label: 'Confirm',
+      type: 'boolean' as const,
+      required: true,
+    },
+  ];
+  assert.equal(validateInboxForm(booleanField, { confirm: false }), true);
+  assert.equal(validateInboxForm(booleanField, {}), false);
 });
 
 test('Inbox screen consumes the real Gateway hook and renders secure/multiselect controls', () => {
@@ -416,6 +427,8 @@ test('Inbox screen consumes the real Gateway hook and renders secure/multiselect
   assert.match(hook, /real-not-ready/);
   assert.match(card, /secureTextEntry=\{field\.secret === true\}/);
   assert.match(card, /accessibilityRole="checkbox"/);
+  assert.match(card, /item\.permissionOptions/);
+  assert.match(card, /inbox\.sendSelection/);
 });
 
 test('InboxController never retries a client-reported unknown write with a new operation ID', async () => {
@@ -560,4 +573,153 @@ test('Inbox recovery guards persist in secure storage and fail closed when stora
   });
   assert.equal(corruptController.getState().errorCode, 'inbox_recovery_unavailable');
   await corruptController.dispose();
+});
+
+test('expired operation history remains unknown and locked instead of becoming a rejected no-op', async () => {
+  const item = approvalItem({ requiresConfirmation: false });
+  const { source, calls } = fakeRealSource(async (method) => {
+    if (method === 'inbox.snapshot') return { items: [item], authoritative: true };
+    throw new ProtocolAdapterError('protocol_failed', {
+      protocolCode: 'operation_history_expired',
+      safeToRetrySameOperation: false,
+    });
+  });
+  const controller = new InboxController({
+    client: createRealInboxGatewayClient(source as never),
+    confirmation,
+    recovery: new MemoryInboxRecoveryStore(),
+    now: () => NOW,
+  });
+  await controller.load();
+  const result = await controller.submit({
+    operationId: OP_UNKNOWN,
+    itemId: item.id,
+    expectedRevision: item.revision,
+    action: 'approve',
+    values: {},
+  });
+  assert.equal(result.reason, 'outcome_unknown');
+  assert.equal(controller.getState().items[0]?.status, 'outcome_unknown');
+  await controller.refresh();
+  assert.equal(controller.getState().items[0]?.status, 'outcome_unknown');
+  const blocked = await controller.submit({
+    operationId: OP_RESPOND,
+    itemId: item.id,
+    expectedRevision: item.revision,
+    action: 'approve',
+    values: {},
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(calls.filter((call) => call.method === 'inbox.decide').length, 1);
+  await controller.dispose();
+});
+
+test('ACP permission options are explicitly selected and carry their scope', async () => {
+  const item = approvalItem({
+    kind: 'approval',
+    title: 'ACP permission requested',
+    allowedActions: ['select'],
+    permissionOptions: [
+      { id: 'allow-once', name: 'Allow once', kind: 'allow_once', scope: 'once' },
+      {
+        id: 'allow-always',
+        name: 'Always allow',
+        kind: 'allow_always',
+        scope: 'persistent',
+      },
+    ],
+  });
+  const { source, calls } = fakeRealSource(async (method, params, options) => {
+    if (method === 'inbox.snapshot') return { items: [item], authoritative: true };
+    if (method === 'inbox.decide') {
+      return operationReceipt(
+        options!.operationId!,
+        'inbox.decide',
+        String(params.itemId),
+        'completed',
+      );
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  const controller = new InboxController({
+    client: createRealInboxGatewayClient(source as never),
+    confirmation,
+    now: () => NOW,
+  });
+  await controller.load();
+  const generic = await controller.submit({
+    operationId: OP_APPROVE,
+    itemId: item.id,
+    expectedRevision: item.revision,
+    action: 'approve',
+    values: {},
+  });
+  assert.equal(generic.reason, 'action_not_allowed');
+  const selected = await controller.submit({
+    operationId: OP_RESPOND,
+    itemId: item.id,
+    expectedRevision: item.revision,
+    action: 'select',
+    values: {},
+    optionId: 'allow-always',
+  });
+  assert.equal(selected.ok, true);
+  assert.deepEqual(calls.at(-1), {
+    method: 'inbox.decide',
+    params: {
+      itemId: item.id,
+      expectedRevision: item.revision,
+      decision: 'select',
+      optionId: 'allow-always',
+    },
+    operationId: OP_RESPOND,
+  });
+  assert.equal(controller.getState().items[0]?.status, 'resolved');
+  await controller.dispose();
+});
+
+test('recovery guards are bounded without dropping unresolved unknowns or bricking above 500', async () => {
+  const terminalGuards = Array.from({ length: 501 }, (_, index) => ({
+    itemId: `attn:v1:${index.toString(16).padStart(24, '0')}`,
+    operationId: `30000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`,
+    revision: 1,
+    status: 'resolved' as const,
+  }));
+  const unresolved = {
+    itemId: 'attn:v1:ffffffffffffffffffffffff',
+    operationId: OP_UNKNOWN,
+    revision: 1,
+    status: 'outcome_unknown' as const,
+  };
+  const recovery = new MemoryInboxRecoveryStore();
+  recovery.write([...terminalGuards, unresolved]);
+  let authoritative = false;
+  const controller = new InboxController({
+    client: {
+      list: async () => ({ items: [], authoritative }),
+      submit: async () => {
+        throw new Error('must not submit');
+      },
+    },
+    confirmation,
+    recovery,
+    now: () => NOW,
+  });
+  await controller.load();
+  assert.equal(controller.getState().errorCode, 'inbox_offline');
+  assert.equal(recovery.read().length, 501);
+  assert.equal(
+    recovery.read().some(
+      (guard) => guard.itemId === unresolved.itemId && guard.status === 'outcome_unknown',
+    ),
+    true,
+  );
+  assert.equal(
+    recovery.read().filter((guard) => guard.status !== 'outcome_unknown').length,
+    500,
+  );
+  authoritative = true;
+  await controller.refresh();
+  assert.deepEqual(recovery.read(), [unresolved]);
+  await controller.dispose();
 });

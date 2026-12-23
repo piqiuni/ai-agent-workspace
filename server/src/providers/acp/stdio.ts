@@ -89,16 +89,16 @@ export class AcpStdioClient {
     return () => this.listeners.delete(listener);
   }
 
-  notify(method: string, params: Record<string, unknown>): void {
-    this.write({ jsonrpc: "2.0", method, params });
+  notify(method: string, params: Record<string, unknown>): boolean {
+    return this.write({ jsonrpc: "2.0", method, params });
   }
 
-  respond(id: number | string, result: unknown): void {
-    this.write({ jsonrpc: "2.0", id, result });
+  respond(id: number | string, result: unknown): boolean {
+    return this.write({ jsonrpc: "2.0", id, result });
   }
 
-  respondError(id: number | string, code: number, message: string): void {
-    this.write({ jsonrpc: "2.0", id, error: { code, message } });
+  respondError(id: number | string, code: number, message: string): boolean {
+    return this.write({ jsonrpc: "2.0", id, error: { code, message } });
   }
 
   request(
@@ -139,12 +139,22 @@ export class AcpStdioClient {
     }
   }
 
-  private write(message: JsonRpcMessage): void {
-    if (!this.alive) return;
+  private write(message: JsonRpcMessage): boolean {
+    if (!this.alive) return false;
+    if (
+      this.child.stdin.destroyed ||
+      this.child.stdin.writableEnded ||
+      !this.child.stdin.writable
+    ) {
+      this.fail(new Error("ACP stdin is not writable"));
+      return false;
+    }
     try {
       this.child.stdin.write(`${JSON.stringify(message)}\n`);
+      return true;
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error("ACP stdin write failed"));
+      return false;
     }
   }
 

@@ -68,8 +68,31 @@ export interface AcpPendingPermission {
   hostId: string;
   title: string;
   toolCallId: string | null;
-  options: Array<{ optionId: string; name: string; kind: string }>;
+  options: Array<{
+    optionId: string;
+    name: string;
+    kind: string;
+    scope?: AcpPermissionOptionScope;
+  }>;
   at: number;
+}
+
+export type AcpPermissionOptionScope =
+  | "once"
+  | "session"
+  | "persistent"
+  | "unknown";
+
+export function acpPermissionOptionScope(
+  kind: string,
+  rawScope?: unknown,
+): AcpPermissionOptionScope {
+  if (rawScope === "once" || rawScope === "session" || rawScope === "persistent") {
+    return rawScope;
+  }
+  if (kind === "allow_once" || kind === "reject_once") return "once";
+  if (kind === "allow_always" || kind === "reject_always") return "persistent";
+  return "unknown";
 }
 
 export interface AcpSessionSnapshot {

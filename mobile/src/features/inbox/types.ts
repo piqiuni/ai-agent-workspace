@@ -12,7 +12,14 @@ export type InboxItemStatus =
   | 'expired'
   | 'outcome_unknown';
 
-export type InboxAction = 'approve' | 'deny' | 'respond';
+export type InboxAction = 'approve' | 'deny' | 'respond' | 'select';
+
+export interface InboxPermissionOption {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly scope: 'once' | 'session' | 'persistent' | 'unknown';
+}
 
 export interface InboxSelectOption {
   readonly id: string;
@@ -58,6 +65,7 @@ export interface MobileInboxItem {
   readonly revision: number;
   readonly status: InboxItemStatus;
   readonly form: readonly InboxFormField[];
+  readonly permissionOptions?: readonly InboxPermissionOption[];
 }
 
 export type InboxFormValue = string | boolean | readonly string[];
@@ -69,6 +77,7 @@ export interface InboxSubmission {
   readonly action: InboxAction;
   readonly values: Readonly<Record<string, InboxFormValue>>;
   readonly confirmationEvidence: string | null;
+  readonly optionId: string | null;
 }
 
 export interface InboxReceipt {

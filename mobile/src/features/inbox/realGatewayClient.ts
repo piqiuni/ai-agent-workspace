@@ -87,7 +87,6 @@ const PRE_DISPATCH_PROTOCOL_CODES: ReadonlySet<string> = new Set([
   'forbidden',
   'invalid_params',
   'not_found',
-  'operation_history_expired',
   'operation_id_reused',
   'unsupported_capability',
 ]);
@@ -131,6 +130,13 @@ export function createRealInboxGatewayClient(source: unknown): InboxGatewayClien
               expectedRevision: input.expectedRevision,
               values: input.values,
             }
+          : input.action === 'select'
+            ? {
+                itemId: input.itemId,
+                expectedRevision: input.expectedRevision,
+                decision: 'select',
+                optionId: input.optionId,
+              }
           : {
               itemId: input.itemId,
               expectedRevision: input.expectedRevision,

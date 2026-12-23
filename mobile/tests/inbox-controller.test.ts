@@ -234,7 +234,6 @@ test('InboxController validates form values, allowed actions, stale revisions an
         values: {
           environment: 'staging',
           note: 'ready',
-          confirm: false,
         },
       })
     ).reason,
