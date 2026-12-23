@@ -107,11 +107,20 @@ paths remain Windows-only.
 The three feature directories export controllers, validators, projections,
 fixture-only hooks for explicit demo builds, and mobile views. The More tab
 opens direct Expo routes for usage (`/usage`), templates (`/templates`), and
-light settings (`/settings`). In the production build, Usage and Templates show
-an explicit unavailable state tied back to `#414` because no production mobile
-protocol adapter exists for them; no fixture or empty/success result is shown.
-Services and Diagnostics remain disabled, pending, outside the current `#414`
-scope.
+light settings (`/settings`). Issue `#526` wires production Usage to the
+Gateway: `resolveUsageGatewayEntry` / `useGatewayUsage` negotiate `core.usage`
+and the read-only `usage.overview` method (grant `usage.read`) from the active
+`GatewaySource` handle, then `createRealUsageGatewayClient` drives the existing
+`MobileUsageController` and `UsageSummaryView`. Real-ready with an unsupported,
+unauthorized, missing, unknown, or incompatible capability remains an explicit
+unavailable state; empty data, offline, permission-denied, unsupported,
+unknown, and generic errors stay distinct, and no fixture or `demoData` is
+loaded. `app/usage.tsx` still uses `demoRuntime.useDemoUsage` only when the
+explicit `SOVREL_MOBILE_DEMO_PREVIEW=1` demo path is active.
+
+Templates still shows an explicit unavailable state tied back to `#414` in the
+production build; Services and Diagnostics remain disabled, pending, outside
+the current `#414` scope.
 
 Each route renders its existing `ScreenContainer` view with the shared back
 action. Settings uses `expo-secure-store` device-local storage and passes
@@ -135,6 +144,10 @@ The test suites are:
 - `mobile/tests/usage-summary.test.ts`: read-only client shape, honest cost
   projection, unpriced/unknown sentinels, phase matrix, stale refresh,
   malformed projection negatives, range mismatch, and deterministic formatting.
+- `mobile/tests/usage-real-gateway.test.ts`: negotiated `core.usage` /
+  `usage.overview` Gateway client wiring, allowlisted response handling,
+  empty/invalid/permission/unsupported/unknown/generic-error/offline states,
+  capability negotiation failures, and the inert production demo runtime.
 - `mobile/tests/template-catalog.test.ts`: draft-only selection, sorting and
   filtering, credential/path sanitization, extra-field/duplicate/size negatives,
   and failure state mapping.

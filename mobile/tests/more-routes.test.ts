@@ -77,12 +77,15 @@ test('Expo routes gate development fixtures and preserve production state bounda
   assert.match(usageRoute, /useGatewaySource\(\)/);
   assert.match(usageRoute, /classifyProductionEntryCondition\(source, demoPreviewAvailable\)/);
   assert.match(usageRoute, /demoRuntime\.useDemoUsage\(demoEnabled, scenarioId\)/);
+  assert.match(usageRoute, /useGatewayUsage\(source, !demoEnabled\)/);
   assert.match(usageRoute, /<ProductionEntryState/);
-  assert.match(usageRoute, /trackingIssue="#414"/);
+  assert.doesNotMatch(usageRoute, /trackingIssue="#414"/);
   assert.doesNotMatch(usageRoute, /useFixtureUsage|fixtureGateway/);
   assert.match(usageRoute, /<UsageSummaryView/);
-  assert.match(usageRoute, /onLoad=\{\(range\) => reload\(range\)\}/);
-  assert.match(usageRoute, /onRefresh=\{\(\) => reload\(\)\}/);
+  assert.match(usageRoute, /onLoad=\{\(range\) => demo\.reload\(range\)\}/);
+  assert.match(usageRoute, /onLoad=\{\(range\) => real\.reload\(range\)\}/);
+  assert.match(usageRoute, /onRefresh=\{\(\) => demo\.reload\(\)\}/);
+  assert.match(usageRoute, /onRefresh=\{\(\) => real\.reload\(\)\}/);
   assert.match(usageRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
 
   const templatesRoute = source('app/templates.tsx');
