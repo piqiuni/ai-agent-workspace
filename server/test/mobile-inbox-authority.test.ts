@@ -333,7 +333,7 @@ class Harness {
         this.requests = this.requests.filter((request) => request.id !== requestId);
         return this.dispatchOutcome;
       },
-      respondAcpPermissionOption: (_userId, _hostId, requestId, optionId, canonicalSessionId) => {
+      respondAcpPermissionOption: async (_userId, _hostId, requestId, optionId, canonicalSessionId) => {
         this.acpDispatches.push({ requestId, optionId, canonicalSessionId });
         if (this.acpOutcome !== "ok") return this.acpOutcome;
         this.acp = this.acp.filter((permission) => permission.requestId !== requestId);

@@ -13,6 +13,8 @@ import {
 } from "./sessionStore.js";
 import { notify, updateStatus } from "./projection.js";
 
+const responsesInFlight = new WeakMap<AcpSessionState, Set<string>>();
+
 function permissionTitle(params: Record<string, unknown>): string {
   const toolCall =
     params.toolCall && typeof params.toolCall === "object"
@@ -127,13 +129,13 @@ export function acpPermissionFor(
  */
 export type AcpPermissionResponseOutcome = "ok" | "stale" | "outcome_unknown";
 
-export function respondAcpPermission(
+export async function respondAcpPermission(
   userId: string,
   hostId: string,
   requestId: string,
   decision: string,
   canonicalSessionId?: string,
-): AcpPermissionResponseOutcome {
+): Promise<AcpPermissionResponseOutcome> {
   const found = acpPermissionFor(userId, hostId, requestId, canonicalSessionId);
   if (!found) return "stale";
   const { state, pending } = found;
@@ -162,13 +164,13 @@ export function respondAcpPermission(
   });
 }
 
-export function respondAcpPermissionOption(
+export async function respondAcpPermissionOption(
   userId: string,
   hostId: string,
   requestId: string,
   optionId: string,
   canonicalSessionId?: string,
-): AcpPermissionResponseOutcome {
+): Promise<AcpPermissionResponseOutcome> {
   const found = acpPermissionFor(userId, hostId, requestId, canonicalSessionId);
   if (!found) return "stale";
   const { state, pending } = found;
@@ -184,20 +186,31 @@ export function respondAcpPermissionOption(
   });
 }
 
-function dispatchPermission(
+async function dispatchPermission(
   state: AcpSessionState,
   pending: AcpPendingPermission,
   requestId: string,
   result: unknown,
-): AcpPermissionResponseOutcome {
-  if (!state.adapter.respond(pending.agentRequestId, result)) {
-    return "outcome_unknown";
+): Promise<AcpPermissionResponseOutcome> {
+  const active = responsesInFlight.get(state) ?? new Set<string>();
+  if (active.has(requestId)) return "outcome_unknown";
+  active.add(requestId);
+  responsesInFlight.set(state, active);
+  try {
+    if (!(await state.adapter.respond(pending.agentRequestId, result))) {
+      return "outcome_unknown";
+    }
+    state.pendingPermissions.delete(requestId);
+    state.updatedAt = Date.now();
+    notify(state, "request-invalidated", { id: requestId });
+    if (state.pendingPermissions.size === 0 && state.status === "waiting") {
+      updateStatus(state, "running");
+    }
+    return "ok";
+  } finally {
+    active.delete(requestId);
+    if (active.size === 0 && responsesInFlight.get(state) === active) {
+      responsesInFlight.delete(state);
+    }
   }
-  state.pendingPermissions.delete(requestId);
-  state.updatedAt = Date.now();
-  notify(state, "request-invalidated", { id: requestId });
-  if (state.pendingPermissions.size === 0 && state.status === "waiting") {
-    updateStatus(state, "running");
-  }
-  return "ok";
 }

@@ -115,7 +115,7 @@ try {
   }
   const pending = pendingAcpPermissionsFor(userId, host.id)[0];
   assert.equal(
-    respondAcpPermission(userId, host.id, pending.requestId, "approved"),
+    await respondAcpPermission(userId, host.id, pending.requestId, "approved"),
     "ok",
   );
   await waitFor(

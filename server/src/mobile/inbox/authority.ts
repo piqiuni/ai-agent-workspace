@@ -173,7 +173,7 @@ class GatewayMobileInboxAuthority implements MobileInboxAuthority {
       );
       if (!pending) throw new MobileInboxAuthorityError("conflict");
       try {
-        const outcome = this.dispatchAcp(
+        const outcome = await this.dispatchAcp(
           auth.userId,
           entry.hostId,
           entry.requestId,

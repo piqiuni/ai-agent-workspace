@@ -26,7 +26,7 @@ function fixture(options: Array<{
   name: string;
   kind: string;
   scope: AcpPermissionOptionScope;
-}>, respondResult: boolean) {
+}>, respond: () => boolean | Promise<boolean>) {
   const calls: Array<{ id: number | string; result: unknown }> = [];
   let invalidated = 0;
   const state = {
@@ -52,9 +52,9 @@ function fixture(options: Array<{
       },
     ]),
     adapter: {
-      respond(id: number | string, result: unknown) {
+      respond(id: number | string, result: unknown): boolean | Promise<boolean> {
         calls.push({ id, result });
-        return respondResult;
+        return respond();
       },
     },
     turnCounter: 0,
@@ -89,7 +89,7 @@ function fixture(options: Array<{
   };
 }
 
-test("generic ACP approval never silently selects persistent allow_always", () => {
+test("generic ACP approval never silently selects persistent allow_always", async () => {
   const harness = fixture([
     {
       optionId: "allow-always",
@@ -97,17 +97,16 @@ test("generic ACP approval never silently selects persistent allow_always", () =
       kind: "allow_always",
       scope: "persistent",
     },
-  ], true);
+  ], () => true);
   try {
-    assert.throws(
-      () =>
-        respondAcpPermission(
-          USER,
-          HOST,
-          "acp-permission-option",
-          "approved",
-          CANONICAL,
-        ),
+    await assert.rejects(
+      respondAcpPermission(
+        USER,
+        HOST,
+        "acp-permission-option",
+        "approved",
+        CANONICAL,
+      ),
       (error: unknown) =>
         error instanceof AcpProviderError && error.status === 409,
     );
@@ -115,7 +114,7 @@ test("generic ACP approval never silently selects persistent allow_always", () =
     assert.equal(harness.state.pendingPermissions.size, 1);
 
     assert.equal(
-      respondAcpPermissionOption(
+      await respondAcpPermissionOption(
         USER,
         HOST,
         "acp-permission-option",
@@ -137,7 +136,7 @@ test("generic ACP approval never silently selects persistent allow_always", () =
   }
 });
 
-test("dead ACP stdin leaves permission pending and reports outcome_unknown", () => {
+test("dead ACP stdin leaves permission pending and reports outcome_unknown", async () => {
   const harness = fixture([
     {
       optionId: "allow-once",
@@ -145,10 +144,10 @@ test("dead ACP stdin leaves permission pending and reports outcome_unknown", () 
       kind: "allow_once",
       scope: "once",
     },
-  ], false);
+  ], () => false);
   try {
     assert.equal(
-      respondAcpPermissionOption(
+      await respondAcpPermissionOption(
         USER,
         HOST,
         "acp-permission-option",
@@ -162,7 +161,7 @@ test("dead ACP stdin leaves permission pending and reports outcome_unknown", () 
     assert.equal(harness.invalidated(), 0);
 
     assert.equal(
-      respondAcpPermission(
+      await respondAcpPermission(
         USER,
         HOST,
         "acp-permission-option",
@@ -177,7 +176,105 @@ test("dead ACP stdin leaves permission pending and reports outcome_unknown", () 
   }
 });
 
-test("closed AcpStdioClient refuses permission responses instead of silently succeeding", () => {
+test("permission pending state waits for async write confirmation", async () => {
+  const writes: Array<(success: boolean) => void> = [];
+  const harness = fixture([
+    {
+      optionId: "allow-once",
+      name: "Allow once",
+      kind: "allow_once",
+      scope: "once",
+    },
+  ], () =>
+    new Promise<boolean>((resolve) => {
+      writes.push(resolve);
+    }),
+  );
+  try {
+    let settled = false;
+    const failed = respondAcpPermissionOption(
+      USER,
+      HOST,
+      "acp-permission-option",
+      "allow-once",
+      CANONICAL,
+    ).then((outcome) => {
+      settled = true;
+      return outcome;
+    });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    assert.equal(harness.state.pendingPermissions.size, 1);
+    assert.equal(harness.invalidated(), 0);
+
+    writes.shift()!(false);
+    assert.equal(await failed, "outcome_unknown");
+    assert.equal(harness.state.pendingPermissions.size, 1);
+    assert.equal(harness.invalidated(), 0);
+
+    const succeeded = respondAcpPermissionOption(
+      USER,
+      HOST,
+      "acp-permission-option",
+      "allow-once",
+      CANONICAL,
+    );
+    await Promise.resolve();
+    assert.equal(harness.state.pendingPermissions.size, 1);
+    writes.shift()!(true);
+    assert.equal(await succeeded, "ok");
+    assert.equal(harness.state.pendingPermissions.size, 0);
+    assert.equal(harness.invalidated(), 1);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("concurrent permission responses never dispatch a second ACP write", async () => {
+  const writes: Array<(success: boolean) => void> = [];
+  const harness = fixture([
+    {
+      optionId: "allow-once",
+      name: "Allow once",
+      kind: "allow_once",
+      scope: "once",
+    },
+  ], () =>
+    new Promise<boolean>((resolve) => {
+      writes.push(resolve);
+    }),
+  );
+  try {
+    const first = respondAcpPermissionOption(
+      USER,
+      HOST,
+      "acp-permission-option",
+      "allow-once",
+      CANONICAL,
+    );
+    const second = respondAcpPermissionOption(
+      USER,
+      HOST,
+      "acp-permission-option",
+      "allow-once",
+      CANONICAL,
+    );
+    assert.equal(await second, "outcome_unknown");
+    assert.equal(writes.length, 1);
+    assert.equal(harness.calls.length, 1);
+    assert.equal(harness.state.pendingPermissions.size, 1);
+
+    writes.shift()!(true);
+    assert.equal(await first, "ok");
+    assert.equal(harness.calls.length, 1);
+    assert.equal(harness.state.pendingPermissions.size, 0);
+    assert.equal(harness.invalidated(), 1);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("closed AcpStdioClient refuses permission responses instead of silently succeeding", async () => {
   const client = new AcpStdioClient({
     host: { name: "closed fixture", kind: "local", enabled: true },
     command: process.execPath,
@@ -186,7 +283,7 @@ test("closed AcpStdioClient refuses permission responses instead of silently suc
   try {
     client.close();
     assert.equal(client.alive, false);
-    assert.equal(client.respond(1, { outcome: { outcome: "selected" } }), false);
+    assert.equal(await client.respond(1, { outcome: { outcome: "selected" } }), false);
     assert.equal(client.respondError(2, -32601, "closed"), false);
     assert.equal(client.notify("session/cancel", {}), false);
   } finally {

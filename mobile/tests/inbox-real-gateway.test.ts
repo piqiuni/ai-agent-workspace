@@ -8,6 +8,7 @@ import {
   createRealInboxGatewayClient,
   createUnavailableInboxGatewayClient,
 } from '../src/features/inbox/realGatewayClient';
+import { GatewaySourceError } from '../src/features/connect/gatewaySourceErrors';
 import {
   inboxRecoveryStorageKey,
   loadSecureInboxRecoveryStore,
@@ -17,8 +18,11 @@ import {
   validateInboxSnapshot,
 } from '../src/features/inbox/inboxValidation';
 import type {
+  InboxAction,
   InboxConfirmationProvider,
+  InboxFormValue,
   InboxGatewayClient,
+  InboxReceipt,
   MobileInboxItem,
 } from '../src/features/inbox/types';
 import { ProtocolAdapterError } from '../src/transport/e2eeContracts';
@@ -612,6 +616,126 @@ test('expired operation history remains unknown and locked instead of becoming a
   assert.equal(blocked.ok, false);
   assert.equal(calls.filter((call) => call.method === 'inbox.decide').length, 1);
   await controller.dispose();
+});
+
+test('authorization revocation during inbox.decide and inbox.respond remains outcome_unknown across refresh and reconstruction', async () => {
+  const scenarios: ReadonlyArray<{
+    readonly method: 'inbox.decide' | 'inbox.respond';
+    readonly item: MobileInboxItem;
+    readonly action: InboxAction;
+    readonly values: Readonly<Record<string, InboxFormValue>>;
+    readonly error: () => unknown;
+  }> = [
+    {
+      method: 'inbox.decide',
+      item: approvalItem({ requiresConfirmation: false }),
+      action: 'approve',
+      values: {},
+      error: () =>
+        new ProtocolAdapterError('authorization_revoked', {
+          protocolCode: 'authorization_revoked',
+          safeToRetrySameOperation: false,
+        }),
+    },
+    {
+      method: 'inbox.respond',
+      item: inputItem(),
+      action: 'respond',
+      values: {
+        scope: 'host',
+        regions: ['eu', 'us'],
+        note: 'synthetic private answer',
+      },
+      error: () =>
+        new GatewaySourceError({
+          code: 'revoked',
+          safeToRetrySameOperation: false,
+        }),
+    },
+  ];
+
+  for (const [index, scenario] of scenarios.entries()) {
+    let writeStarted!: () => void;
+    let rejectWrite!: (reason?: unknown) => void;
+    const started = new Promise<void>((resolve) => {
+      writeStarted = resolve;
+    });
+    const { source, calls } = fakeRealSource((method) => {
+      if (method === 'inbox.snapshot') {
+        return Promise.resolve({ items: [scenario.item], authoritative: true });
+      }
+      if (method === scenario.method) {
+        writeStarted();
+        return new Promise<unknown>((_resolve, reject) => {
+          rejectWrite = reject;
+        });
+      }
+      throw new Error(`unexpected ${method}`);
+    });
+    const rawClient = createRealInboxGatewayClient(source as never);
+    const receipts: InboxReceipt[] = [];
+    const client: InboxGatewayClient = {
+      list: (input) => rawClient.list(input),
+      async submit(input) {
+        const receipt = await rawClient.submit(input);
+        receipts.push(receipt);
+        return receipt;
+      },
+    };
+    const firstOperationId = `40000000-0000-4000-8000-00000000000${index + 1}`;
+    const secondOperationId = `50000000-0000-4000-8000-00000000000${index + 1}`;
+    const recovery = new MemoryInboxRecoveryStore();
+    const controller = new InboxController({
+      client,
+      confirmation,
+      recovery,
+      now: () => NOW,
+    });
+    await controller.load();
+    const submission = controller.submit({
+      operationId: firstOperationId,
+      itemId: scenario.item.id,
+      expectedRevision: scenario.item.revision,
+      action: scenario.action,
+      values: scenario.values,
+    });
+    await started;
+    assert.equal(controller.getState().actingItemId, scenario.item.id);
+    rejectWrite(scenario.error());
+    const result = await submission;
+
+    assert.equal(result.reason, 'outcome_unknown');
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0]?.operationId, firstOperationId);
+    assert.equal(receipts[0]?.status, 'outcome_unknown');
+    assert.equal(controller.getState().items[0]?.status, 'outcome_unknown');
+    assert.equal(calls.filter((call) => call.method === scenario.method).length, 1);
+
+    await controller.refresh();
+    assert.equal(controller.getState().items[0]?.status, 'outcome_unknown');
+    await controller.dispose();
+
+    const restored = new InboxController({
+      client,
+      confirmation,
+      recovery,
+      now: () => NOW,
+    });
+    await restored.load();
+    assert.equal(restored.getState().items[0]?.status, 'outcome_unknown');
+    const blocked = await restored.submit({
+      operationId: secondOperationId,
+      itemId: scenario.item.id,
+      expectedRevision: scenario.item.revision,
+      action: scenario.action,
+      values: scenario.values,
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.reason, 'item_not_open');
+    assert.equal(receipts.length, 1);
+    assert.equal(calls.filter((call) => call.method === scenario.method).length, 1);
+    await restored.dispose();
+  }
 });
 
 test('ACP permission options are explicitly selected and carry their scope', async () => {

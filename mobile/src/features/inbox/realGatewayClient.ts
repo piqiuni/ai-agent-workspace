@@ -76,7 +76,6 @@ const PRE_DISPATCH_CODES: ReadonlySet<GatewaySourceErrorCode> = new Set([
   'permission-denied',
   'rate-limited',
   'busy',
-  'revoked',
   'transport-unavailable',
   'unsupported-capability',
   'unsupported-method',

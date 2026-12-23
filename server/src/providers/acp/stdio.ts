@@ -21,6 +21,7 @@ interface PendingRequest {
 export class AcpStdioClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<number, PendingRequest>();
+  private readonly pendingResponseWrites = new Set<(success: boolean) => void>();
   private readonly listeners = new Set<(message: JsonRpcMessage) => void>();
   private nextRequestId = 1;
   private stdoutBuffer = "";
@@ -73,6 +74,14 @@ export class AcpStdioClient {
         ),
       );
     });
+    this.child.on("close", (code, signal) => {
+      if (this.closed) return;
+      this.fail(
+        new Error(
+          `ACP agent closed (${signal ? `signal ${signal}` : `code ${code ?? "unknown"}`})`,
+        ),
+      );
+    });
   }
 
   get alive(): boolean {
@@ -93,8 +102,8 @@ export class AcpStdioClient {
     return this.write({ jsonrpc: "2.0", method, params });
   }
 
-  respond(id: number | string, result: unknown): boolean {
-    return this.write({ jsonrpc: "2.0", id, result });
+  respond(id: number | string, result: unknown): Promise<boolean> {
+    return this.writeAndConfirm({ jsonrpc: "2.0", id, result });
   }
 
   respondError(id: number | string, code: number, message: string): boolean {
@@ -126,6 +135,7 @@ export class AcpStdioClient {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.settleResponseWrites(false);
     this.rejectPending(new Error("ACP connection closed"));
     try {
       this.child.stdin.end();
@@ -156,6 +166,46 @@ export class AcpStdioClient {
       this.fail(error instanceof Error ? error : new Error("ACP stdin write failed"));
       return false;
     }
+  }
+
+  private writeAndConfirm(message: JsonRpcMessage): Promise<boolean> {
+    if (!this.alive) return Promise.resolve(false);
+    if (
+      this.child.stdin.destroyed ||
+      this.child.stdin.writableEnded ||
+      !this.child.stdin.writable
+    ) {
+      this.fail(new Error("ACP stdin is not writable"));
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const settle = (success: boolean): void => {
+        if (settled) return;
+        settled = true;
+        this.pendingResponseWrites.delete(settle);
+        resolve(success);
+      };
+      this.pendingResponseWrites.add(settle);
+      try {
+        this.child.stdin.write(
+          `${JSON.stringify(message)}\n`,
+          (error?: Error | null) => {
+            if (error) {
+              this.fail(
+                error instanceof Error ? error : new Error("ACP stdin write failed"),
+              );
+              settle(false);
+              return;
+            }
+            settle(true);
+          },
+        );
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error("ACP stdin write failed"));
+        settle(false);
+      }
+    });
   }
 
   private readStdout(chunk: string): void {
@@ -219,6 +269,7 @@ export class AcpStdioClient {
   private fail(error: Error): void {
     if (this.fatalError || this.closed) return;
     this.fatalError = error;
+    this.settleResponseWrites(false);
     this.rejectPending(error);
     try {
       this.child.kill();
@@ -233,5 +284,11 @@ export class AcpStdioClient {
       pending.reject(error);
     }
     this.pending.clear();
+  }
+
+  private settleResponseWrites(success: boolean): void {
+    const pending = [...this.pendingResponseWrites];
+    this.pendingResponseWrites.clear();
+    for (const settle of pending) settle(success);
   }
 }

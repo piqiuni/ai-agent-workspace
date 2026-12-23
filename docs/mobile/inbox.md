@@ -91,8 +91,10 @@ assignments are not projected.
   terminal item or confirms that a resolved/expired item disappeared.
   `outcome_unknown` guards are never evicted as cleanup; terminal guards are
   capped at 500 and large restored sets do not brick the Inbox at >500.
-- Offline items are read-only. Dispatch failures and malformed receipts enter
-  `outcome_unknown` after possible dispatch and are never automatically replayed.
+- Offline items are read-only. Dispatch failures (including
+  `authorization_revoked`/`revoked`) and malformed receipts enter
+  `outcome_unknown` after possible dispatch and are never automatically
+  replayed.
 - Action results contain only stable IDs and reason codes. Inbox titles,
   summaries, forms, confirmation evidence, submitted answers, and Gateway errors
   are not logged by this layer.
@@ -118,8 +120,9 @@ scope (`once`, `session`, `persistent`, or `unknown`) rather than a generic
 approve shortcut. The phone must choose an offered option explicitly; an ACP
 decision without an option is rejected. Generic desktop `approved` mapping only
 selects `allow_once` and never silently falls back to persistent
-`allow_always`. Permission response delivery propagates the ACP adapter write
-result: a closed/dead adapter returns `outcome_unknown`, leaves the pending
+`allow_always`. Permission response delivery waits for the ACP stdin write
+callback and propagates its result: a failed write, closed/dead adapter, or
+concurrent duplicate delivery returns `outcome_unknown`, leaves the pending
 request intact, and never produces a completed/resolved receipt.
 
 ## Acceptance
@@ -144,7 +147,8 @@ round trip using synthetic pending requests and isolated Host responders.
 owner pairing approval route against the production startup runtime and proves
 that conversation/task decision and respond grants can be approved, expire, and
 drive Inbox actions. `server/test/mobile-inbox-acp-decision.test.ts` covers
-explicit ACP option scope and dead-adapter `outcome_unknown` behavior.
+explicit ACP option scope, callback-confirmed writes, concurrent delivery, and
+dead-adapter `outcome_unknown` behavior.
 
 These automated tests validate deterministic V2 unit/contract behavior and an
 in-process isolated mobile protocol composition with synthetic data. They do not

@@ -167,7 +167,7 @@ requestsRouter.post(
   },
 );
 
-requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res: Response) => {
+requestsRouter.post("/:id/requests/:requestId", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
@@ -178,7 +178,7 @@ requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res:
   const acpDecision = String(result.decision ?? "");
   if (acpPermissionFor(user.id, host.id, String(req.params.requestId))) {
     try {
-      const outcome = respondAcpPermission(
+      const outcome = await respondAcpPermission(
         user.id,
         host.id,
         String(req.params.requestId),
@@ -229,7 +229,7 @@ requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res:
 requestsRouter.post(
   "/:id/sessions/:sid/approvals/:requestId",
   requireUser,
-  (req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
     const user = (req as AuthenticatedRequest).user!;
     const host = getHost(user.id, String(req.params.id));
     if (!host) {
@@ -248,7 +248,7 @@ requestsRouter.post(
       acpPermissionFor(user.id, host.id, requestId, threadId)
     ) {
       try {
-        const outcome = respondAcpPermission(
+        const outcome = await respondAcpPermission(
           user.id,
           host.id,
           requestId,
