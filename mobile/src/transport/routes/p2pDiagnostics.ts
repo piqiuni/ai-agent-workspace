@@ -38,7 +38,16 @@ const RTT_BUCKET_SET = new Set<string>(P2P_RTT_BUCKETS);
 const THROUGHPUT_BUCKET_SET = new Set<string>(P2P_THROUGHPUT_BUCKETS);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function readRequiredEnumValue<T extends string>(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+): T | null {
+  return typeof value === 'string' && allowed.has(value) ? (value as T) : null;
 }
 
 function readEnumValue<T extends string>(
@@ -65,47 +74,80 @@ function readNonNegativeSafeInt(value: unknown): number | null {
  */
 export function sanitizeDiagnosticInput(raw: unknown): P2pDiagnosticEntry | null {
   if (!isPlainRecord(raw)) return null;
-  const at = readNonNegativeSafeInt(raw.at);
-  const attemptSequence = readNonNegativeSafeInt(raw.attemptSequence);
+  // Capture each property once so getters cannot swap values between check and copy.
+  const rawAt = raw.at;
+  const rawAttemptSequence = raw.attemptSequence;
+  const rawEvent = raw.event;
+  const rawCandidateState = raw.candidateState;
+  const rawIceState = raw.iceState;
+  const rawAuthState = raw.authState;
+  const rawQualityState = raw.qualityState;
+  const rawSwitchState = raw.switchState;
+  const rawEffectivePath = raw.effectivePath;
+  const rawReason = raw.reason;
+  const rawCode = raw.code;
+  const rawRttBucket = raw.rttBucket;
+  const rawThroughputBucket = raw.throughputBucket;
+  const rawRetryable = raw.retryable;
+
+  const at = readNonNegativeSafeInt(rawAt);
+  const attemptSequence = readNonNegativeSafeInt(rawAttemptSequence);
   if (at === null || attemptSequence === null) return null;
-  if (typeof raw.event !== 'string' || !EVENT_SET.has(raw.event)) return null;
-  if (typeof raw.candidateState !== 'string' || !CANDIDATE_SET.has(raw.candidateState)) {
-    return null;
-  }
-  if (typeof raw.iceState !== 'string' || !ICE_SET.has(raw.iceState)) return null;
-  if (typeof raw.authState !== 'string' || !AUTH_SET.has(raw.authState)) return null;
-  if (typeof raw.qualityState !== 'string' || !QUALITY_SET.has(raw.qualityState)) {
-    return null;
-  }
-  if (typeof raw.switchState !== 'string' || !SWITCH_SET.has(raw.switchState)) return null;
-  if (typeof raw.effectivePath !== 'string' || !PATH_SET.has(raw.effectivePath)) {
+
+  const event = readRequiredEnumValue<P2pDiagnosticEvent>(rawEvent, EVENT_SET);
+  const candidateState = readRequiredEnumValue<P2pDiagnosticEntry['candidateState']>(
+    rawCandidateState,
+    CANDIDATE_SET,
+  );
+  const iceState = readRequiredEnumValue<P2pDiagnosticEntry['iceState']>(rawIceState, ICE_SET);
+  const authState = readRequiredEnumValue<P2pDiagnosticEntry['authState']>(rawAuthState, AUTH_SET);
+  const qualityState = readRequiredEnumValue<P2pDiagnosticEntry['qualityState']>(
+    rawQualityState,
+    QUALITY_SET,
+  );
+  const switchState = readRequiredEnumValue<P2pDiagnosticEntry['switchState']>(
+    rawSwitchState,
+    SWITCH_SET,
+  );
+  const effectivePath = readRequiredEnumValue<P2pDiagnosticEntry['effectivePath']>(
+    rawEffectivePath,
+    PATH_SET,
+  );
+  if (
+    event === null ||
+    candidateState === null ||
+    iceState === null ||
+    authState === null ||
+    qualityState === null ||
+    switchState === null ||
+    effectivePath === null
+  ) {
     return null;
   }
 
-  const event = raw.event as P2pDiagnosticEvent;
   const reason = readEnumValue<P2pStayOnRelayReason>(
-    raw.reason,
+    rawReason,
     REASON_SET,
     'direct_not_attempted',
   );
-  const code = readEnumValue<P2pDiagnosticCode>(raw.code, CODE_SET, 'unknown_error');
-  const rttBucket = readEnumValue<P2pRttBucket>(raw.rttBucket, RTT_BUCKET_SET, 'none');
+  const code = readEnumValue<P2pDiagnosticCode>(rawCode, CODE_SET, 'unknown_error');
+  const rttBucket = readEnumValue<P2pRttBucket>(rawRttBucket, RTT_BUCKET_SET, 'none');
   const throughputBucket = readEnumValue<P2pThroughputBucket>(
-    raw.throughputBucket,
+    rawThroughputBucket,
     THROUGHPUT_BUCKET_SET,
     'none',
   );
-  const retryable = typeof raw.retryable === 'boolean' ? raw.retryable : false;
+  const retryable = typeof rawRetryable === 'boolean' ? rawRetryable : false;
 
   return Object.freeze({
     at,
     event,
-    candidateState: raw.candidateState as P2pDiagnosticEntry['candidateState'],
-    iceState: raw.iceState as P2pDiagnosticEntry['iceState'],
-    authState: raw.authState as P2pDiagnosticEntry['authState'],
-    qualityState: raw.qualityState as P2pDiagnosticEntry['qualityState'],
-    switchState: raw.switchState as P2pDiagnosticEntry['switchState'],
-    effectivePath: raw.effectivePath as P2pDiagnosticEntry['effectivePath'],
+    candidateState,
+    iceState,
+    authState,
+    qualityState,
+    switchState,
+    effectivePath,
     reason,
     code,
     attemptSequence,

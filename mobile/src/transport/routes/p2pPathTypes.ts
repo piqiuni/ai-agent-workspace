@@ -334,10 +334,6 @@ export interface P2pStartAttemptInput {
   readonly callbacks: P2pStartAttemptCallbacks;
 }
 
-export interface P2pRelaySignalingTransport {
-  sendFrame(frame: Uint8Array): Promise<void>;
-}
-
 export interface P2pDiagnosticsSink {
   record(input: unknown): P2pDiagnosticEntry | null;
   snapshot(): readonly P2pDiagnosticEntry[];
@@ -410,7 +406,6 @@ export interface P2pPathControllerOptions {
     signal: AbortSignal,
   ) => Promise<unknown>;
   readonly startAttempt?: (input: P2pStartAttemptInput) => Promise<P2pAttemptHandleContract>;
-  readonly relaySignaling?: P2pRelaySignalingTransport;
   readonly handoffCoordinator?: P2pHandoffCoordinator;
   readonly diagnostics?: P2pDiagnosticsSink;
   readonly maxDiagnostics?: number;
@@ -466,125 +461,4 @@ export const NON_RETRYABLE_P2P_REASONS: ReadonlySet<P2pStayOnRelayReason> =
     'policy_disabled', 'policy_unavailable', 'kill_switched', 'platform_unsupported',
     'permission_denied', 'strict_route_preference', 'cleanup_blocked', 'handoff_disabled',
   ]);
-
-export function boundedPositiveInt(value: number | undefined, fallback: number, max: number): number {
-  const resolved = value ?? fallback;
-  if (!Number.isSafeInteger(resolved) || resolved < 1 || resolved > max) {
-    throw new RangeError('p2p_path_controller_option_out_of_range');
-  }
-  return resolved;
-}
-
-export function computeP2pBackoffDelayMs(
-  consecutiveFailures: number,
-  baseMs: number,
-  maxMs: number,
-  randomValue: number,
-): number {
-  const exponent = Math.max(0, Math.min(20, consecutiveFailures - 1));
-  const raw = Math.min(maxMs, baseMs * 2 ** exponent);
-  const clamped = Number.isFinite(randomValue) ? Math.max(0, Math.min(1, randomValue)) : 0.5;
-  return Math.max(1, Math.round(raw * (0.8 + clamped * 0.4)));
-}
-
-export function mapCapabilityFailure(
-  reason: P2pCapabilityUnavailableCode,
-): Readonly<{ reason: P2pStayOnRelayReason; code: P2pDiagnosticCode }> {
-  if (reason === 'permission_denied') return { reason: 'permission_denied', code: 'permission_denied' };
-  if (reason === 'udp_unavailable') return { reason: 'direct_unavailable', code: 'udp_unavailable' };
-  return { reason: 'platform_unsupported', code: reason };
-}
-
-export function reasonForP2pErrorCode(code: P2pDiagnosticCode): P2pStayOnRelayReason {
-  if (code === 'permission_denied') return 'permission_denied';
-  if (code === 'revoked') return 'auth_invalidated';
-  if (code === 'kill_switched') return 'kill_switched';
-  if (code === 'policy_disabled') return 'policy_disabled';
-  if (code === 'cleanup_failed') return 'cleanup_blocked';
-  return 'direct_unavailable';
-}
-
-export function extractKillGeneration(input: unknown): number | null {
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return null;
-  const value = (input as { killGeneration?: unknown }).killGeneration;
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-export function relayContextAuthorityChanged(prev: P2pRelayContext, next: P2pRelayContext): boolean {
-  return (
-    prev.gatewayId !== next.gatewayId || prev.deviceId !== next.deviceId ||
-    prev.gatewayKeyEpoch !== next.gatewayKeyEpoch || prev.deviceKeyEpoch !== next.deviceKeyEpoch ||
-    prev.grantRevision !== next.grantRevision || prev.routeGeneration !== next.routeGeneration ||
-    prev.capabilitySetDigest !== next.capabilitySetDigest || prev.routeKind !== next.routeKind
-  );
-}
-
-export function mergeAuthorityPatch(
-  prev: P2pRelayContext,
-  patch: Partial<P2pAuthoritySnapshot>,
-): Readonly<{ next: P2pRelayContext; changed: boolean; revoked: boolean; code: P2pDiagnosticCode }> {
-  const revoked = patch.revoked === true || prev.revoked === true;
-  const next: P2pRelayContext = Object.freeze({
-    ...prev,
-    revoked,
-    gatewayKeyEpoch: patch.gatewayKeyEpoch ?? prev.gatewayKeyEpoch,
-    deviceKeyEpoch: patch.deviceKeyEpoch ?? prev.deviceKeyEpoch,
-    grantRevision: patch.grantRevision ?? prev.grantRevision,
-    routeGeneration: patch.routeGeneration ?? prev.routeGeneration,
-    capabilitySetDigest: patch.capabilitySetDigest ?? prev.capabilitySetDigest,
-    relayHealthy: patch.relayHealthy ?? prev.relayHealthy,
-  });
-  const changed = revoked || next.gatewayKeyEpoch !== prev.gatewayKeyEpoch ||
-    next.deviceKeyEpoch !== prev.deviceKeyEpoch || next.grantRevision !== prev.grantRevision ||
-    next.routeGeneration !== prev.routeGeneration || next.capabilitySetDigest !== prev.capabilitySetDigest ||
-    next.relayHealthy !== prev.relayHealthy;
-  const code: P2pDiagnosticCode = revoked ? 'revoked'
-    : next.routeGeneration !== prev.routeGeneration ? 'route_generation_changed'
-    : next.capabilitySetDigest !== prev.capabilitySetDigest ? 'capability_digest_changed'
-    : 'authority_changed';
-  return { next, changed, revoked, code };
-}
-
-export function checkP2pStartBarred(input: Readonly<{
-  cleanupPoisoned: boolean;
-  revoked: boolean;
-  backgrounded: boolean;
-  relayReady: boolean;
-  context: P2pRelayContext | null;
-  policy: ValidatedP2pAttemptPolicy | null;
-  policyBlockReason: P2pStayOnRelayReason;
-  policyBlockCode: P2pDiagnosticCode;
-  killBlockedUntilAbove: number;
-  now: number;
-  consecutiveFailures: number;
-  maxConsecutiveFailures: number;
-  backoffUntil: number | null;
-  qualityCooldownActive: boolean;
-  hasRuntimeHooks: boolean;
-}>): Readonly<{ reason: P2pStayOnRelayReason; code: P2pDiagnosticCode; expirePolicy?: boolean }> | null {
-  const { context: ctx, policy } = input;
-  if (input.cleanupPoisoned) return { reason: 'cleanup_blocked', code: 'cleanup_failed' };
-  if (input.revoked || ctx?.revoked === true) return { reason: 'auth_invalidated', code: 'revoked' };
-  if (input.backgrounded) return { reason: 'app_backgrounded', code: 'app_backgrounded' };
-  if (ctx === null || !input.relayReady || ctx.relayHealthy === false) return { reason: 'direct_not_attempted', code: 'relay_not_ready' };
-  if (ctx.routeKind === 'ssh') return { reason: 'strict_route_preference', code: 'ssh_route_active' };
-  if (ctx.strictRoutePreference === 'ssh-only' || ctx.strictRoutePreference === 'relay-only') return { reason: 'strict_route_preference', code: 'strict_route_preference' };
-  if (ctx.failureCooldownActive === true) return { reason: 'backoff_cooling', code: 'failure_cooldown' };
-  if (policy === null) return { reason: input.policyBlockReason, code: input.policyBlockCode };
-  if (policy.killGeneration <= input.killBlockedUntilAbove) return { reason: 'kill_switched', code: 'kill_switched' };
-  if (input.now >= policy.expiresAt || (policy.issuedAt !== undefined && input.now < policy.issuedAt)) {
-    return { reason: 'policy_unavailable', code: 'policy_expired', expirePolicy: true };
-  }
-  if (policy.allowedPlatforms !== undefined && ctx.platform !== undefined && !policy.allowedPlatforms.includes(ctx.platform)) {
-    return { reason: 'platform_unsupported', code: 'platform_unsupported' };
-  }
-  if (policy.minProtocolVersion !== undefined && ctx.protocolVersion !== undefined && ctx.protocolVersion < policy.minProtocolVersion) {
-    return { reason: 'policy_unavailable', code: 'protocol_incompatible' };
-  }
-  if (input.consecutiveFailures >= input.maxConsecutiveFailures) return { reason: 'attempt_limit_reached', code: 'attempt_limit_reached' };
-  if (input.backoffUntil !== null && input.now < input.backoffUntil) return { reason: 'backoff_cooling', code: 'backoff_scheduled' };
-  if (input.qualityCooldownActive) return { reason: 'backoff_cooling', code: 'quality_cooldown' };
-  if (!input.hasRuntimeHooks) return { reason: 'platform_unsupported', code: 'native_module_missing' };
-  return null;
-}
 

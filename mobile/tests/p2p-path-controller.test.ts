@@ -438,7 +438,14 @@ test('exponential backoff, ±20% jitter, 6-failure cap, reset triggers, and non-
   assert.equal(h.startCalls, 6);
   assert.equal(h.controller.getSnapshot().stayOnRelayReason, 'attempt_limit_reached');
 
-  // Reset via foreground, network change, Relay reauth, and newer policyRevision.
+  // Repeated onAppForegrounded() while already foreground does NOT reset consecutiveFailures.
+  h.controller.onAppForegrounded();
+  await h.timers.flush(0);
+  assert.equal(h.startCalls, 6);
+  assert.equal(h.controller.getSnapshot().consecutiveFailures, 6);
+
+  // Reset via true background -> foreground cycle, Relay reauth, and newer policyRevision.
+  h.controller.onAppBackgrounded();
   h.controller.onAppForegrounded();
   await h.timers.flush(0);
   assert.equal(h.startCalls, 7);
@@ -519,7 +526,8 @@ test('killGeneration monotonicity, authority invalidation, background, network c
     await h.timers.flush(0);
     assert.equal(h.controller.getSnapshot().attemptId, null);
     assert.equal(h.controller.getSnapshot().stayOnRelayReason, 'auth_invalidated');
-    // Re-trigger via foreground for next check.
+    // Re-trigger via background -> foreground for next check.
+    h.controller.onAppBackgrounded();
     h.controller.onAppForegrounded();
     await h.timers.flush(0);
     assert.equal(h.startCalls, prevStarts + 1);
@@ -528,6 +536,7 @@ test('killGeneration monotonicity, authority invalidation, background, network c
   // Revocation blocks all further attempts until explicit reauth.
   const startsBeforeRevoke = h.startCalls;
   h.controller.updateAuthority({ revoked: true });
+  h.controller.onAppBackgrounded();
   h.controller.onAppForegrounded();
   await h.timers.flush(60_000);
   assert.equal(h.startCalls, startsBeforeRevoke);
@@ -989,4 +998,344 @@ test('diagnostics buffer strictly allowlists fields and drops IPs, SDP, tokens, 
     buffer.record({ ...poisonedInput, at: 1_800_000_000_000 + i, code: 'ice_failed' });
   }
   assert.equal(buffer.snapshot().length, 12);
+
+  // Reject non-plain prototypes and prevent getter TOCTOU swaps between check and copy.
+  class CustomEntry {
+    at = 1_800_000_000_000;
+    attemptSequence = 1;
+    event = 'attempt_failed';
+    candidateState = 'complete';
+    iceState = 'failed';
+    authState = 'not_started';
+    qualityState = 'not_started';
+    switchState = 'blocked';
+    effectivePath = 'relay';
+  }
+  assert.equal(sanitizeDiagnosticInput(new CustomEntry()), null);
+
+  let eventReads = 0;
+  const toctou = {
+    at: 1_800_000_000_000,
+    attemptSequence: 1,
+    get event() {
+      eventReads += 1;
+      return eventReads === 1 ? 'attempt_failed' : '192.168.1.42:51820';
+    },
+    candidateState: 'complete',
+    iceState: 'failed',
+    authState: 'not_started',
+    qualityState: 'not_started',
+    switchState: 'blocked',
+    effectivePath: 'relay',
+    reason: 'direct_unavailable',
+    code: 'ice_failed',
+    rttBucket: 'none',
+    throughputBucket: 'none',
+    retryable: true,
+  };
+  const captured = sanitizeDiagnosticInput(toctou);
+  assert.equal(eventReads, 1);
+  assert.equal(captured?.event, 'attempt_failed');
+});
+
+test('review regressions: relayLost cleanup, direct stale fallback, noise timer, handoff guards, policy rollback, signaling pinning', async () => {
+  // #1: onRelayLost cancels active handle, falls back direct, and poisons cleanup if cancel throws.
+  let fallbacks = 0;
+  const lost = makeHarness({
+    handoffCoordinator: {
+      enabled: true,
+      async prepare() { return { ok: true, connectionEpoch: 'p2p-1', prepareToken: 'tok-1' }; },
+      async commit() { return { ok: true, connectionEpoch: 'p2p-1' }; },
+      async rollback() {},
+      async fallbackToRelay() { fallbacks += 1; },
+    },
+    onCancel: async () => { throw new Error('cancel boom'); },
+  });
+  lost.controller.onRelayReady(makeRelayContext());
+  await lost.timers.flush(0);
+  const ls = lost.starts[0]!;
+  advanceToAuthenticated(ls);
+  for (let i = 0; i < 3; i += 1) {
+    lost.timers.now += 5_000;
+    ls.callbacks.onQualityPair(ls.attemptId, makeReportPair({ windowIndex: i, now: lost.timers.now }));
+  }
+  await lost.timers.flush(0);
+  assert.equal(lost.controller.getSnapshot().effectivePath, 'direct');
+  lost.controller.onRelayLost();
+  assert.equal(ls.signal.aborted, true);
+  await lost.timers.flush(0);
+  assert.equal(lost.cancelled.length, 1);
+  assert.equal(fallbacks, 1);
+  assert.equal(lost.controller.getSnapshot().stayOnRelayReason, 'cleanup_blocked');
+  await lost.controller.dispose();
+
+  // #2: stale quality window while direct immediately falls back without retry.
+  let staleFallbacks = 0;
+  const stale = makeHarness({
+    handoffCoordinator: {
+      enabled: true,
+      async prepare() { return { ok: true, connectionEpoch: 'p2p-s', prepareToken: 'tok-s' }; },
+      async commit() { return { ok: true, connectionEpoch: 'p2p-s' }; },
+      async rollback() {},
+      async fallbackToRelay() { staleFallbacks += 1; },
+    },
+  });
+  stale.controller.onRelayReady(makeRelayContext());
+  await stale.timers.flush(0);
+  const ss = stale.starts[0]!;
+  advanceToAuthenticated(ss);
+  for (let i = 0; i < 3; i += 1) {
+    stale.timers.now += 5_000;
+    ss.callbacks.onQualityPair(ss.attemptId, makeReportPair({ windowIndex: i, now: stale.timers.now }));
+  }
+  await stale.timers.flush(0);
+  assert.equal(stale.controller.getSnapshot().effectivePath, 'direct');
+  stale.timers.now += 60_000;
+  ss.callbacks.onQualityPair(ss.attemptId, makeReportPair({ windowIndex: 3, now: stale.timers.now - 30_000 }));
+  await stale.timers.flush(60_000);
+  assert.equal(staleFallbacks, 1);
+  assert.equal(stale.controller.getSnapshot().effectivePath, 'relay');
+  assert.equal(stale.controller.getSnapshot().switchState, 'fallback_only');
+  assert.equal(stale.startCalls, 1);
+  await stale.controller.dispose();
+
+  // #3: iceState=connected starts 5s Noise timer immediately and repeated handshaking does not extend it.
+  const noise = makeHarness();
+  noise.controller.onRelayReady(makeRelayContext());
+  await noise.timers.flush(0);
+  const ns = noise.starts[0]!;
+  ns.callbacks.onCandidateState(ns.attemptId, 'complete');
+  ns.callbacks.onIceState(ns.attemptId, 'checking');
+  await noise.timers.flush(2_000);
+  ns.callbacks.onIceState(ns.attemptId, 'checking');
+  ns.callbacks.onIceState(ns.attemptId, 'connected');
+  await noise.timers.flush(3_000);
+  ns.callbacks.onAuthState(ns.attemptId, 'handshaking');
+  await noise.timers.flush(1_999);
+  assert.equal(noise.controller.getSnapshot().attemptId, ns.attemptId);
+  await noise.timers.flush(1);
+  assert.equal(noise.controller.getSnapshot().attemptId, null);
+  await noise.controller.dispose();
+
+  // #4: duplicate/rejected quality window after passed while relay does NOT call prepare().
+  let prepareCalls = 0;
+  const dupQ = makeHarness({
+    handoffCoordinator: {
+      enabled: true,
+      async prepare() { prepareCalls += 1; return { ok: false, reason: 'direct_unavailable' }; },
+      async commit() { return { ok: true, connectionEpoch: 'x' }; },
+      async rollback() {},
+      async fallbackToRelay() {},
+    },
+  });
+  dupQ.controller.onRelayReady(makeRelayContext());
+  await dupQ.timers.flush(0);
+  const dq = dupQ.starts[0]!;
+  advanceToAuthenticated(dq);
+  for (let i = 0; i < 3; i += 1) {
+    dupQ.timers.now += 5_000;
+    dq.callbacks.onQualityPair(dq.attemptId, makeReportPair({ windowIndex: i, now: dupQ.timers.now }));
+  }
+  await dupQ.timers.flush(0);
+  assert.equal(prepareCalls, 1);
+  dq.callbacks.onQualityPair(dq.attemptId, makeReportPair({ windowIndex: 2, now: dupQ.timers.now }));
+  await dupQ.timers.flush(0);
+  assert.equal(prepareCalls, 1);
+  await dupQ.controller.dispose();
+
+  // #5: regression guards, onAuthState('not_started'), and lowercase hex digest check.
+  const reg = makeHarness();
+  reg.controller.onRelayReady(makeRelayContext());
+  await reg.timers.flush(0);
+  const rs = reg.starts[0]!;
+  rs.callbacks.onCandidateState(rs.attemptId, 'complete');
+  rs.callbacks.onCandidateState(rs.attemptId, 'gathering');
+  assert.equal(reg.controller.getSnapshot().candidateState, 'complete');
+  rs.callbacks.onIceState(rs.attemptId, 'connected');
+  rs.callbacks.onIceState(rs.attemptId, 'checking');
+  assert.equal(reg.controller.getSnapshot().iceState, 'connected');
+  rs.callbacks.onAuthState(rs.attemptId, 'not_started');
+  assert.equal(reg.controller.getSnapshot().authState, 'not_started');
+  rs.callbacks.onAuthState(rs.attemptId, 'authenticated', { p2pBindingDigest: 'B'.repeat(64) });
+  await reg.timers.flush(0);
+  assert.equal(reg.controller.getSnapshot().attemptId, null);
+  await reg.controller.dispose();
+
+  const authMismatch = makeHarness();
+  authMismatch.controller.onRelayReady(makeRelayContext());
+  await authMismatch.timers.flush(0);
+  const am = authMismatch.starts[0]!;
+  advanceToAuthenticated(am);
+  am.callbacks.onAuthState(am.attemptId, 'not_started');
+  assert.equal(authMismatch.controller.getSnapshot().authState, 'authenticated');
+  am.callbacks.onAuthState(am.attemptId, 'authenticated', { p2pBindingDigest: 'e'.repeat(64) });
+  await authMismatch.timers.flush(0);
+  assert.equal(authMismatch.controller.getSnapshot().attemptId, null);
+  await authMismatch.controller.dispose();
+
+  // #6: post-degrade fallback respects >= 30s quality cooldown and then resumes auto-retry.
+  const deg = makeHarness({
+    policy: makeAttemptPolicy(1_800_000_000_000, { expiresAt: 1_800_003_600_000 }),
+    handoffCoordinator: {
+      enabled: true,
+      async prepare() { return { ok: true, connectionEpoch: 'p2p-d', prepareToken: 'tok-d' }; },
+      async commit() { return { ok: true, connectionEpoch: 'p2p-d' }; },
+      async rollback() {},
+      async fallbackToRelay() {},
+    },
+  });
+  deg.controller.onRelayReady(makeRelayContext());
+  await deg.timers.flush(0);
+  const ds = deg.starts[0]!;
+  advanceToAuthenticated(ds);
+  for (let i = 0; i < 3; i += 1) {
+    deg.timers.now += 5_000;
+    ds.callbacks.onQualityPair(ds.attemptId, makeReportPair({ windowIndex: i, now: deg.timers.now }));
+  }
+  await deg.timers.flush(0);
+  for (let i = 0; i < 3; i += 1) {
+    deg.timers.now += 5_000;
+    ds.callbacks.onQualityPair(ds.attemptId, makeReportPair({
+      windowIndex: 3 + i, now: deg.timers.now,
+      directRttP50Micros: 250_000, directRttP95Micros: 350_000, directThroughput: 100_000,
+    }));
+  }
+  await deg.timers.flush(0);
+  assert.equal(deg.startCalls, 1);
+  await deg.timers.flush(MIN_RETRY_COOLDOWN_MS - 1);
+  assert.equal(deg.startCalls, 1);
+  await deg.timers.flush(1);
+  assert.equal(deg.startCalls, 2);
+  await deg.controller.dispose();
+
+  // #7: poisonCleanup aborts & calls fallbackToRelay when direct.
+  let poisonFallback = 0;
+  const pz = makeHarness({
+    handoffCoordinator: {
+      enabled: true,
+      async prepare() { return { ok: true, connectionEpoch: 'p2p-p', prepareToken: 'tok-p' }; },
+      async commit() { return { ok: true, connectionEpoch: 'p2p-p' }; },
+      async rollback() {},
+      async fallbackToRelay() { poisonFallback += 1; },
+    },
+  });
+  pz.controller.onRelayReady(makeRelayContext());
+  await pz.timers.flush(0);
+  const ps = pz.starts[0]!;
+  advanceToAuthenticated(ps);
+  for (let i = 0; i < 3; i += 1) {
+    pz.timers.now += 5_000;
+    ps.callbacks.onQualityPair(ps.attemptId, makeReportPair({ windowIndex: i, now: pz.timers.now }));
+  }
+  await pz.timers.flush(0);
+  ps.callbacks.onClosed(ps.attemptId, { cleanup: 'failed' });
+  await pz.timers.flush(0);
+  assert.equal(ps.signal.aborted, true);
+  assert.equal(poisonFallback, 1);
+  assert.equal(pz.controller.getSnapshot().stayOnRelayReason, 'cleanup_blocked');
+  await pz.controller.dispose();
+
+  // #7b: late-startAttempt handle whose cancel throws poisons cleanup and publishes snapshot.
+  let releaseLateStart!: () => void;
+  const lateCancelGate = new Promise<void>((resolve) => { releaseLateStart = resolve; });
+  const lateSnapshots: P2pPathStatusSnapshot[] = [];
+  const lateTimers = new FakeTimers();
+  const lateCtrl = new P2pPathController({
+    timers: lateTimers,
+    now: () => lateTimers.now,
+    policy: makeAttemptPolicy(lateTimers.now),
+    checkCapability: async () => ({ available: true }),
+    requestTicket: async () => ({ p2pSessionId: SESSION_ID }),
+    startAttempt: async (input) => {
+      await lateCancelGate;
+      return {
+        attemptId: input.attemptId,
+        ticketSessionId: SESSION_ID,
+        cancel: async () => { throw new Error('late cancel boom'); },
+        close: async () => {},
+      };
+    },
+    onStateChange: (s) => lateSnapshots.push(s),
+  });
+  lateCtrl.onRelayReady(makeRelayContext());
+  await lateTimers.flush(0);
+  lateCtrl.onAppBackgrounded();
+  releaseLateStart();
+  await lateTimers.flush(0);
+  assert.equal(lateCtrl.getSnapshot().stayOnRelayReason, 'cleanup_blocked');
+  assert.equal(lateSnapshots[lateSnapshots.length - 1]?.stayOnRelayReason, 'cleanup_blocked');
+  await lateCtrl.dispose();
+
+  // #8: post-prepare abort passes prepareToken and re-checks canContinue after barrier and committing.
+  const { runP2pHandoffSequence } = await import('../src/transport/routes/p2pHandoffContract');
+  for (const abortPhase of ['barrier', 'committing'] as const) {
+    let valid = true;
+    const seqTokens: (string | undefined)[] = [];
+    let seqCommits = 0;
+    const seqOut = await runP2pHandoffSequence({
+      coordinator: {
+        enabled: true,
+        async prepare() { return { ok: true, connectionEpoch: 'e', prepareToken: `tok-${abortPhase}` }; },
+        async commit() { seqCommits += 1; return { ok: true, connectionEpoch: 'e' }; },
+        async rollback(input) { seqTokens.push(input.prepareToken); },
+        async fallbackToRelay() {},
+      },
+      timers: new FakeTimers(),
+      attemptId: 'a-1',
+      p2pSessionId: SESSION_ID,
+      routeGeneration: 1,
+      p2pBindingDigest: BINDING_HEX,
+      relayConnectionEpoch: 'r-1',
+      signal: new AbortController().signal,
+      prepareTimeoutMs: 5_000,
+      commitTimeoutMs: 5_000,
+      canContinue: () => valid,
+      onSwitchPhase: (phase) => { if (phase === abortPhase) valid = false; },
+    });
+    assert.equal(seqOut.status, 'aborted', abortPhase);
+    assert.equal(seqCommits, 0, abortPhase);
+    assert.deepEqual(seqTokens, [`tok-${abortPhase}`], abortPhase);
+  }
+
+  // Note: relayHealthy flip triggers authority change cancellation.
+  const { relayContextAuthorityChanged } = await import('../src/transport/routes/p2pPathGuards');
+  assert.equal(
+    relayContextAuthorityChanged(makeRelayContext({ relayHealthy: true }), makeRelayContext({ relayHealthy: false })),
+    true,
+  );
+
+  // #9: setPolicy rejects revision rollback at same killGeneration and ignores invalid/expired killGeneration bumps.
+  const pol = makeHarness({ policy: makeAttemptPolicy(1_800_000_000_000, { policyRevision: 5, killGeneration: 1 }) });
+  pol.controller.setPolicy(makeAttemptPolicy(pol.timers.now, { policyRevision: 4, killGeneration: 1 }));
+  assert.equal(pol.controller.getSnapshot().policyRevision, 5);
+  pol.controller.setPolicy({
+    ...makeAttemptPolicy(pol.timers.now, { policyRevision: 6, killGeneration: 99 }),
+    qualityPolicy: { invalid: true },
+  });
+  assert.equal(pol.controller.getSnapshot().killGeneration, 1);
+  pol.controller.setPolicy(makeAttemptPolicy(pol.timers.now, {
+    policyRevision: 7, killGeneration: 88, expiresAt: pol.timers.now - 1,
+  }));
+  assert.equal(pol.controller.getSnapshot().killGeneration, 1);
+  // Fail-closed when allowedPlatforms / minProtocolVersion set and context omits them.
+  assert.equal(parseAttemptPolicy(makeAttemptPolicy(pol.timers.now, { allowedPlatforms: ['ios'] }), { now: pol.timers.now }).ok, false);
+  assert.equal(parseAttemptPolicy(makeAttemptPolicy(pol.timers.now, { minProtocolVersion: 2 }), { now: pol.timers.now }).ok, false);
+  await pol.controller.dispose();
+
+  // #11: roleToByte rejects invalid roles; tracker pins p2pSessionId without verification.
+  assert.throws(() => encodeRelayP2pSignalingEnvelope('relay' as never, new Uint8Array([1])), RangeError);
+  assert.throws(() => encodeRelayP2pSignalingReject('relay' as never, RelayP2pSignalingRejectCode.InvalidFrame), RangeError);
+  const pinTracker = new P2pRelaySignalingSessionTracker();
+  const phase = createSignalingPhaseBindingMaterial(GOLDEN_TICKET, GOLDEN_OFFER, sha256Bytes);
+  assert.equal(pinTracker.recordInbound({
+    v: 1, type: 'close', p2pSessionId: GOLDEN_TICKET.p2pSessionId, senderRole: 'gateway', seq: 1,
+    nonce: 'a'.repeat(64), sentAt: GOLDEN_TICKET.issuedAt + 100, expiresAt: GOLDEN_TICKET.expiresAt,
+    sessionScopeDigest: phase.sessionScopeDigest, signalingBindingDigest: phase.signalingBindingDigest, reason: 'normal',
+  }).ok, true);
+  const wrongSession = pinTracker.recordInbound({
+    v: 1, type: 'close', p2pSessionId: '22222222-2222-4222-8222-222222222222', senderRole: 'gateway', seq: 2,
+    nonce: 'b'.repeat(64), sentAt: GOLDEN_TICKET.issuedAt + 100, expiresAt: GOLDEN_TICKET.expiresAt,
+    sessionScopeDigest: phase.sessionScopeDigest, signalingBindingDigest: phase.signalingBindingDigest, reason: 'normal',
+  });
+  assert.deepEqual(wrongSession, { ok: false, code: 'signaling_invalid' });
 });

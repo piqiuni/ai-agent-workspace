@@ -161,8 +161,7 @@ export function parseAttemptPolicy(
   }
   if (
     allowedPlatforms !== undefined &&
-    options.platform !== undefined &&
-    !allowedPlatforms.includes(options.platform)
+    (options.platform === undefined || !allowedPlatforms.includes(options.platform))
   ) {
     return Object.freeze({
       ok: false,
@@ -175,8 +174,7 @@ export function parseAttemptPolicy(
   }
   if (
     minProtocolVersion !== undefined &&
-    options.protocolVersion !== undefined &&
-    options.protocolVersion < minProtocolVersion
+    (options.protocolVersion === undefined || options.protocolVersion < minProtocolVersion)
   ) {
     return Object.freeze({
       ok: false,

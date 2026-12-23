@@ -14,6 +14,22 @@ import {
   withP2pTimeout,
 } from './p2pHandoffContract';
 import {
+  boundedPositiveInt,
+  checkP2pStartBarred,
+  computeP2pBackoffDelayMs,
+  decidePolicyUpdate,
+  extractKillGeneration,
+  extractTicketSessionId,
+  isAuthTransitionAllowed,
+  isCandidateTransitionAllowed,
+  isIceTransitionAllowed,
+  isLowercaseSha256Hex,
+  mapCapabilityFailure,
+  mergeAuthorityPatch,
+  reasonForP2pErrorCode,
+  relayContextAuthorityChanged,
+} from './p2pPathGuards';
+import {
   DEFAULT_P2P_MAX_BACKOFF_MS,
   DEFAULT_P2P_MAX_CONSECUTIVE_FAILURES,
   DEFAULT_P2P_PATH_TIMEOUTS,
@@ -21,14 +37,6 @@ import {
   INITIAL_P2P_PATH_STATUS,
   NON_RETRYABLE_P2P_CODES,
   NON_RETRYABLE_P2P_REASONS,
-  boundedPositiveInt,
-  checkP2pStartBarred,
-  computeP2pBackoffDelayMs,
-  extractKillGeneration,
-  mapCapabilityFailure,
-  mergeAuthorityPatch,
-  reasonForP2pErrorCode,
-  relayContextAuthorityChanged,
   type P2pAttemptCancelReason,
   type P2pAttemptHandleContract,
   type P2pAttemptPolicyInput,
@@ -152,43 +160,34 @@ export class P2pPathController {
 
   setPolicy(input: P2pAttemptPolicyInput | null): void {
     if (this.#disposed) return;
-    if (input === null) {
-      this.#clearPolicy('policy_unavailable', 'policy_missing');
-      return;
-    }
+    if (input === null) { this.#clearPolicy('policy_unavailable', 'policy_missing'); return; }
     const incomingKill = extractKillGeneration(input);
     if (incomingKill !== null && incomingKill < this.#highestKillGeneration) {
-      this.#emit('policy_rejected', 'kill_switched', 'kill_generation_stale', false);
-      return;
+      this.#emit('policy_rejected', 'kill_switched', 'kill_generation_stale', false); return;
     }
     const parsed = parseAttemptPolicy(input, {
-      now: this.#now(),
-      platform: this.#relayContext?.platform,
-      protocolVersion: this.#relayContext?.protocolVersion,
+      now: this.#now(), platform: this.#relayContext?.platform, protocolVersion: this.#relayContext?.protocolVersion,
     });
-    if (!parsed.ok) {
-      if (parsed.envelopeValid && parsed.killGeneration !== undefined) {
-        this.#highestKillGeneration = Math.max(this.#highestKillGeneration, parsed.killGeneration);
-      }
-      const killed = parsed.killGeneration !== undefined && parsed.killGeneration <= this.#killBlockedUntilAbove;
-      this.#clearPolicy(killed ? 'kill_switched' : parsed.reason, killed ? 'kill_switched' : parsed.code);
-      return;
+    const decision = decidePolicyUpdate({
+      raw: input, parsed, highestKillGeneration: this.#highestKillGeneration,
+      killBlockedUntilAbove: this.#killBlockedUntilAbove,
+      lastAcceptedPolicyRevision: this.#lastAcceptedPolicyRevision,
+      currentPolicyRevision: this.#policy?.policyRevision ?? null,
+    });
+    if (decision.kind === 'ignore_stale') {
+      this.#emit('policy_rejected', this.#stayOnRelayReason, decision.code, false); return;
     }
-    if (parsed.policy.killGeneration <= this.#killBlockedUntilAbove) {
-      this.#clearPolicy('kill_switched', 'kill_switched');
-      return;
+    if (decision.kind === 'clear') {
+      this.#clearPolicy(decision.reason, decision.code); return;
     }
-    const previousRevision = this.#policy?.policyRevision ?? null;
-    this.#highestKillGeneration = Math.max(this.#highestKillGeneration, parsed.policy.killGeneration);
-    this.#policy = parsed.policy;
-    this.#policyBlockReason = 'none';
-    this.#policyBlockCode = 'none';
-    this.#quality.setPolicy(parsed.policy.qualityPolicy);
-    if (this.#lastAcceptedPolicyRevision === null || parsed.policy.policyRevision > this.#lastAcceptedPolicyRevision) {
-      this.#lastAcceptedPolicyRevision = parsed.policy.policyRevision;
+    this.#highestKillGeneration = decision.nextHighestKill;
+    this.#policy = decision.policy; this.#policyBlockReason = 'none'; this.#policyBlockCode = 'none';
+    this.#quality.setPolicy(decision.policy.qualityPolicy);
+    if (decision.resetRetryBudget) {
+      this.#lastAcceptedPolicyRevision = decision.policy.policyRevision;
       this.#resetRetryBudget('policy_updated');
     }
-    if (previousRevision !== null && previousRevision !== parsed.policy.policyRevision) {
+    if (decision.abortExisting) {
       this.#trackCancel(this.#abortActiveOrFallback('policy_changed', 'direct_not_attempted', 'policy_updated'));
     }
     this.#emit('policy_updated', this.#stayOnRelayReason, 'policy_updated', false);
@@ -198,18 +197,13 @@ export class P2pPathController {
   applyKillGeneration(killGeneration: number): void {
     if (this.#disposed || !Number.isSafeInteger(killGeneration) || killGeneration < 0) return;
     if (killGeneration < this.#highestKillGeneration) {
-      this.#emit('policy_rejected', 'kill_switched', 'kill_generation_stale', false);
-      return;
+      this.#emit('policy_rejected', 'kill_switched', 'kill_generation_stale', false); return;
     }
     this.#highestKillGeneration = killGeneration;
     this.#killBlockedUntilAbove = Math.max(this.#killBlockedUntilAbove, killGeneration);
-    this.#clearTimer('schedule');
-    this.#clearTimer('retry');
-    this.#policy = null;
-    this.#policyBlockReason = 'kill_switched';
-    this.#policyBlockCode = 'kill_switched';
-    this.#quality.setPolicy(null);
-    this.#stayOnRelayReason = 'kill_switched';
+    this.#clearTimer('schedule'); this.#clearTimer('retry');
+    this.#policy = null; this.#policyBlockReason = 'kill_switched'; this.#policyBlockCode = 'kill_switched';
+    this.#quality.setPolicy(null); this.#stayOnRelayReason = 'kill_switched';
     this.#record('kill_switched', 'kill_switched', 'kill_switched', false);
     this.#trackCancel(this.#abortActiveOrFallback('policy_changed', 'kill_switched', 'kill_switched'));
     this.#publishSnapshot(this.#now());
@@ -220,33 +214,22 @@ export class P2pPathController {
     const changed = this.#relayContext !== null && relayContextAuthorityChanged(this.#relayContext, context);
     this.#relayContext = Object.freeze({ ...context });
     if (context.revoked === true) {
-      this.#revoked = true;
-      this.#relayReady = context.routeKind === 'relay';
-      this.#effectivePath = this.#relayReady ? 'relay' : 'none';
-      this.#stayOnRelayReason = 'auth_invalidated';
+      this.#revoked = true; this.#relayReady = context.routeKind === 'relay';
+      this.#effectivePath = this.#relayReady ? 'relay' : 'none'; this.#stayOnRelayReason = 'auth_invalidated';
       this.#trackCancel(this.#abortActiveOrFallback('revoked', 'auth_invalidated', 'revoked'));
-      this.#publishSnapshot(this.#now());
-      return;
+      this.#publishSnapshot(this.#now()); return;
     }
     if (changed) {
       this.#quality.resetWindows('not_started');
       this.#trackCancel(this.#abortActiveOrFallback('policy_changed', 'auth_invalidated', 'authority_changed'));
     }
     if (context.routeKind !== 'relay') {
-      this.#relayReady = false;
-      this.#effectivePath = 'none';
-      this.#switchState = 'blocked';
-      this.#stayOnRelayReason = 'strict_route_preference';
-      this.#clearTimer('schedule');
-      this.#clearTimer('retry');
-      this.#emit('attempt_skipped', 'strict_route_preference', 'ssh_route_active', false);
-      return;
+      this.#relayReady = false; this.#effectivePath = 'none'; this.#switchState = 'blocked';
+      this.#stayOnRelayReason = 'strict_route_preference'; this.#clearTimer('schedule'); this.#clearTimer('retry');
+      this.#emit('attempt_skipped', 'strict_route_preference', 'ssh_route_active', false); return;
     }
     this.#relayReady = context.relayHealthy !== false;
-    if (this.#effectivePath !== 'direct') {
-      this.#effectivePath = this.#relayReady ? 'relay' : 'none';
-      this.#switchState = 'blocked';
-    }
+    if (this.#effectivePath !== 'direct') { this.#effectivePath = this.#relayReady ? 'relay' : 'none'; this.#switchState = 'blocked'; }
     this.#emit('relay_ready', this.#stayOnRelayReason, 'relay_ready', false);
     this.#scheduleBackgroundAttempt();
   }
@@ -266,19 +249,20 @@ export class P2pPathController {
 
   onRelayLost(): void {
     if (this.#disposed) return;
-    this.#relayReady = false;
-    this.#clearTimer('schedule');
-    this.#clearTimer('retry');
+    this.#relayReady = false; this.#clearTimer('schedule'); this.#clearTimer('retry');
     const wasDirect = this.#effectivePath === 'direct';
+    const handle = this.#activeHandle; const abort = this.#activeAbort;
     const prev = { attemptId: this.#activeAttemptId, p2pSessionId: this.#activeSessionId, routeGeneration: this.#relayContext?.routeGeneration ?? null };
-    this.#clearActiveAttemptState();
-    this.#quality.resetWindows('not_started');
-    this.#effectivePath = 'none';
-    this.#switchState = 'blocked';
-    this.#stayOnRelayReason = 'direct_not_attempted';
+    this.#clearActiveAttemptState(); this.#quality.resetWindows('not_started');
+    this.#effectivePath = 'none'; this.#switchState = 'blocked'; this.#stayOnRelayReason = 'direct_not_attempted';
     this.#record('relay_lost', 'direct_not_attempted', 'relay_not_ready', false);
-    if (wasDirect) {
-      void this.#handoffCoordinator.fallbackToRelay({ ...prev, reason: 'direct_unavailable', code: 'relay_not_ready' }).catch(() => undefined);
+    abort?.abort();
+    if (handle !== null || wasDirect) {
+      this.#trackCancel((async () => {
+        if (handle !== null) await this.#safeCancelHandle(handle, 'cancelled');
+        if (wasDirect) await this.#handoffCoordinator.fallbackToRelay({ ...prev, reason: 'direct_unavailable', code: 'relay_not_ready' }).catch(() => undefined);
+        if (!this.#disposed && this.#cleanupPoisoned) this.#publishSnapshot(this.#now());
+      })());
     }
     this.#publishSnapshot(this.#now());
   }
@@ -309,7 +293,7 @@ export class P2pPathController {
   }
 
   onAppForegrounded(): void {
-    if (this.#disposed) return;
+    if (this.#disposed || !this.#backgrounded) return;
     this.#backgrounded = false;
     this.#resetRetryBudget('none');
     this.#publishSnapshot(this.#now());
@@ -333,11 +317,7 @@ export class P2pPathController {
     this.#clearAllTimers();
     const handle = this.#activeHandle;
     const abort = this.#activeAbort;
-    this.#activeHandle = null;
-    this.#activeAbort = null;
-    this.#activeAttemptId = null;
-    this.#activeSessionId = null;
-    this.#activeBindingDigest = null;
+    this.#clearActiveAttemptState();
     abort?.abort();
     if (handle !== null) await handle.cancel('cancelled').catch(() => undefined);
   }
@@ -386,23 +366,34 @@ export class P2pPathController {
       hasRuntimeHooks: Boolean(this.#checkCapability && this.#requestTicket && this.#startAttempt),
     });
     if (res?.expirePolicy) {
-      this.#policy = null;
-      this.#policyBlockReason = 'policy_unavailable';
-      this.#policyBlockCode = 'policy_expired';
-      this.#quality.setPolicy(null);
+      this.#policy = null; this.#policyBlockReason = 'policy_unavailable';
+      this.#policyBlockCode = 'policy_expired'; this.#quality.setPolicy(null);
     }
     return res ? { reason: res.reason, code: res.code } : null;
   }
 
+  #scheduleCooldownResume(): void {
+    if (this.#handles.retry !== null || this.#quality.cooldownUntil === null) return;
+    if (this.#disposed || this.#cleanupPoisoned || this.#revoked || this.#backgrounded) return;
+    if (this.#consecutiveFailures >= this.#maxConsecutiveFailures) return;
+    const waitMs = Math.max(1, this.#quality.cooldownUntil - this.#now());
+    this.#backoffUntil = this.#now() + waitMs;
+    this.#handles.retry = this.#timers.setTimeout(() => {
+      this.#handles.retry = null; this.#backoffUntil = null;
+      void this.#maybeStartBackgroundAttempt();
+    }, waitMs);
+  }
+
   async #maybeStartBackgroundAttempt(): Promise<void> {
     if (this.#disposed || this.#activeAttemptId !== null) return;
-    if (this.#pendingCancel !== null) {
+    while (this.#pendingCancel !== null) {
       await this.#pendingCancel;
       if (this.#disposed || this.#activeAttemptId !== null) return;
     }
     const barred = this.#checkBarredReason();
     if (barred !== null) {
       this.#stayOnRelayReason = barred.reason;
+      if (barred.code === 'quality_cooldown') this.#scheduleCooldownResume();
       this.#emit('attempt_skipped', barred.reason, barred.code, false);
       return;
     }
@@ -419,24 +410,19 @@ export class P2pPathController {
     const postCapBar = this.#checkBarredReason();
     if (postCapBar !== null) {
       this.#stayOnRelayReason = postCapBar.reason;
+      if (postCapBar.code === 'quality_cooldown') this.#scheduleCooldownResume();
       this.#emit('attempt_skipped', postCapBar.reason, postCapBar.code, false);
       return;
     }
-    const ctx = this.#relayContext!;
-    const policy = this.#policy!;
+    const ctx = this.#relayContext!; const policy = this.#policy!;
     this.#attemptSequence += 1;
     const attemptId = `p2p-${ctx.routeGeneration}-${this.#attemptSequence}`;
     const abort = new AbortController();
-    this.#activeAttemptId = attemptId;
-    this.#activeAbort = abort;
-    this.#candidateState = 'gathering';
-    this.#iceState = 'not_started';
-    this.#authState = 'not_started';
-    this.#qualityState = 'not_started';
-    this.#switchState = 'blocked';
-    this.#effectivePath = this.#relayReady ? 'relay' : 'none';
-    this.#stayOnRelayReason = 'checking_direct';
-    this.#quality.resetWindows('not_started');
+    this.#activeAttemptId = attemptId; this.#activeAbort = abort;
+    this.#candidateState = 'gathering'; this.#iceState = 'not_started';
+    this.#authState = 'not_started'; this.#qualityState = 'not_started';
+    this.#switchState = 'blocked'; this.#effectivePath = this.#relayReady ? 'relay' : 'none';
+    this.#stayOnRelayReason = 'checking_direct'; this.#quality.resetWindows('not_started');
     this.#emit('attempt_started', 'checking_direct', 'none', false);
     this.#startStageTimer('signaling', attemptId, this.#timeouts.signalingMs, 'direct_unavailable', 'signaling_timeout');
 
@@ -459,25 +445,22 @@ export class P2pPathController {
       return;
     }
     if (!this.#isActiveAttempt(attemptId)) return;
-    this.#activeSessionId = typeof ticket === 'object' && ticket !== null &&
-      typeof (ticket as { p2pSessionId?: unknown }).p2pSessionId === 'string'
-      ? (ticket as { p2pSessionId: string }).p2pSessionId : null;
+    this.#activeSessionId = extractTicketSessionId(ticket);
     let handle: P2pAttemptHandleContract;
     try {
       handle = await this.#startAttempt!({ attemptId, ticket, signal: abort.signal, callbacks: this.#createAttemptCallbacks(attemptId) });
     } catch {
       if (!this.#isActiveAttempt(attemptId)) return;
-      await this.#failActiveAttempt(attemptId, 'direct_unavailable', 'unknown_error', true);
-      return;
+      await this.#failActiveAttempt(attemptId, 'direct_unavailable', 'unknown_error', true); return;
     }
     if (!this.#isActiveAttempt(attemptId)) {
+      const wasPoisoned = this.#cleanupPoisoned;
       await this.#safeCancelHandle(handle, 'cancelled');
+      if (!wasPoisoned && this.#cleanupPoisoned && !this.#disposed) this.#publishSnapshot(this.#now());
       return;
     }
     this.#activeHandle = handle;
-    if (this.#activeSessionId === null && typeof handle.ticketSessionId === 'string') {
-      this.#activeSessionId = handle.ticketSessionId;
-    }
+    if (this.#activeSessionId === null) this.#activeSessionId = extractTicketSessionId(null, handle.ticketSessionId);
   }
 
   #createAttemptCallbacks(boundAttemptId: string): P2pStartAttemptCallbacks {
@@ -489,6 +472,9 @@ export class P2pPathController {
     const callbacks: P2pStartAttemptCallbacks = {
       onCandidateState: (attemptId: string, state: CandidateState) => {
         if (!isCurrent(attemptId)) return;
+        if (!isCandidateTransitionAllowed(this.#candidateState, state)) {
+          this.#record('candidate_state', this.#stayOnRelayReason, 'stale_attempt_ignored', false); return;
+        }
         this.#candidateState = state;
         this.#record('candidate_state', this.#stayOnRelayReason, 'none', false);
         if (state === 'failed') void this.#failActiveAttempt(boundAttemptId, 'direct_unavailable', 'ice_failed', true);
@@ -496,7 +482,7 @@ export class P2pPathController {
       },
       onIceState: (attemptId: string, state: IceState) => {
         if (!isCurrent(attemptId)) return;
-        if (state !== 'not_started' && this.#candidateState !== 'complete') {
+        if ((state !== 'not_started' && this.#candidateState !== 'complete') || !isIceTransitionAllowed(this.#iceState, state)) {
           this.#record('ice_state', this.#stayOnRelayReason, 'stale_attempt_ignored', false); return;
         }
         this.#iceState = state;
@@ -505,6 +491,8 @@ export class P2pPathController {
           this.#startStageTimer('ice', boundAttemptId, this.#timeouts.iceMs, 'direct_unavailable', 'ice_timeout');
         } else if (state === 'connected') {
           this.#clearTimer('signaling'); this.#clearTimer('ice');
+          // ADR 0041 §4.3.2: 5s Noise handshake deadline starts once ICE/DataChannel opens.
+          this.#startStageTimer('noise', boundAttemptId, this.#timeouts.noiseMs, 'auth_invalidated', 'noise_timeout');
         }
         this.#record('ice_state', this.#stayOnRelayReason, 'none', false);
         if (state === 'failed' || state === 'closed') void this.#failActiveAttempt(boundAttemptId, 'direct_unavailable', 'ice_failed', true);
@@ -512,7 +500,11 @@ export class P2pPathController {
       },
       onAuthState: (attemptId: string, state: AuthState, meta?: Readonly<{ p2pBindingDigest?: string; leaseValid?: boolean }>) => {
         if (!isCurrent(attemptId)) return;
-        if (state !== 'not_started' && this.#iceState !== 'connected') {
+        if (state === 'not_started') {
+          if (this.#authState !== 'not_started') this.#record('auth_state', this.#stayOnRelayReason, 'stale_attempt_ignored', false);
+          return;
+        }
+        if (this.#iceState !== 'connected' || !isAuthTransitionAllowed(this.#authState, state)) {
           this.#record('auth_state', this.#stayOnRelayReason, 'stale_attempt_ignored', false); return;
         }
         if (state === 'handshaking') {
@@ -522,8 +514,14 @@ export class P2pPathController {
         }
         this.#clearTimer('noise');
         if (state === 'authenticated') {
-          if (typeof meta?.p2pBindingDigest !== 'string' || meta.p2pBindingDigest.length !== 64 || meta.leaseValid === false) {
+          if (!isLowercaseSha256Hex(meta?.p2pBindingDigest) || meta?.leaseValid === false) {
             void this.#failActiveAttempt(boundAttemptId, 'auth_invalidated', 'noise_failed', false); return;
+          }
+          if (this.#authState === 'authenticated') {
+            if (this.#activeBindingDigest !== meta.p2pBindingDigest) {
+              void this.#failActiveAttempt(boundAttemptId, 'auth_invalidated', 'noise_failed', false);
+            }
+            return;
           }
           this.#authState = 'authenticated'; this.#activeBindingDigest = meta.p2pBindingDigest;
           this.#emit('auth_state', this.#stayOnRelayReason, 'none', false); return;
@@ -547,11 +545,11 @@ export class P2pPathController {
         });
         this.#qualityState = res.qualityState;
         this.#record('quality_evaluated', res.reason, res.code, false, res.rttBucket, res.throughputBucket);
-        if (res.qualityState === 'passed' && this.#effectivePath === 'relay') {
-          this.#publishSnapshot(now); void this.#runHandoff(boundAttemptId); return;
+        if (this.#effectivePath === 'direct' && res.qualityState !== 'passed') {
+          void this.#fallbackFromDirect(boundAttemptId, res.reason, res.code, res.qualityState === 'degraded'); return;
         }
-        if (res.qualityState === 'degraded' && this.#effectivePath === 'direct') {
-          void this.#fallbackFromDirect(boundAttemptId, 'quality_not_better', 'quality_degraded', true); return;
+        if (res.accepted && res.code === 'quality_accepted' && res.qualityState === 'passed' && this.#effectivePath === 'relay') {
+          this.#publishSnapshot(now); void this.#runHandoff(boundAttemptId); return;
         }
         if (this.#effectivePath === 'relay' && !res.accepted) this.#stayOnRelayReason = res.reason;
         this.#publishSnapshot(now);
@@ -597,13 +595,11 @@ export class P2pPathController {
       if (outcome.status === 'aborted') return;
       if (outcome.status === 'disabled') {
         this.#switchState = 'blocked'; this.#effectivePath = 'relay'; this.#stayOnRelayReason = 'handoff_disabled';
-        this.#emit('handoff_prepare', 'handoff_disabled', 'handoff_disabled', false);
-        return;
+        this.#emit('handoff_prepare', 'handoff_disabled', 'handoff_disabled', false); return;
       }
       if (outcome.status === 'rolled_back') {
         this.#switchState = 'rolled_back'; this.#effectivePath = 'relay'; this.#stayOnRelayReason = outcome.reason;
-        this.#emit('handoff_rollback', outcome.reason, outcome.code, outcome.retryable);
-        return;
+        this.#emit('handoff_rollback', outcome.reason, outcome.code, outcome.retryable); return;
       }
       this.#switchState = 'committed'; this.#effectivePath = 'direct'; this.#stayOnRelayReason = 'none';
       this.#consecutiveFailures = 0; this.#backoffUntil = null;
@@ -635,26 +631,29 @@ export class P2pPathController {
     if (!this.#isActiveAttempt(attemptId)) return;
     const handle = this.#activeHandle;
     const abort = this.#activeAbort;
-    const p2pSessionId = this.#activeSessionId;
-    const routeGeneration = this.#relayContext?.routeGeneration ?? null;
+    const prev = { attemptId, p2pSessionId: this.#activeSessionId, routeGeneration: this.#relayContext?.routeGeneration ?? null };
     this.#clearActiveAttemptState();
     this.#effectivePath = this.#relayReady ? 'relay' : 'none';
     this.#switchState = 'fallback_only';
     this.#stayOnRelayReason = reason;
     this.#record('fallback_to_relay', reason, code, scheduleRetry);
     abort?.abort();
-    if (handle !== null) await this.#safeCancelHandle(handle, 'cancelled');
-    await this.#handoffCoordinator.fallbackToRelay({ attemptId, p2pSessionId, routeGeneration, reason, code }).catch(() => undefined);
-    if (scheduleRetry) this.#scheduleRetryOrExhaust(reason);
+    const cancelTask = (async () => {
+      if (handle !== null) await this.#safeCancelHandle(handle, 'cancelled');
+      await this.#handoffCoordinator.fallbackToRelay({ ...prev, reason, code }).catch(() => undefined);
+      if (scheduleRetry) this.#scheduleRetryOrExhaust(reason);
+      if (!this.#disposed) this.#publishSnapshot(this.#now());
+    })();
+    this.#trackCancel(cancelTask);
     this.#publishSnapshot(this.#now());
+    await cancelTask;
   }
 
   async #failActiveAttempt(attemptId: string, reason: P2pStayOnRelayReason, code: P2pDiagnosticCode, retryable: boolean): Promise<void> {
     if (!this.#isActiveAttempt(attemptId)) return;
     const isRetryable = retryable && !NON_RETRYABLE_P2P_CODES.has(code) && !NON_RETRYABLE_P2P_REASONS.has(reason);
     if (this.#effectivePath === 'direct') {
-      await this.#fallbackFromDirect(attemptId, reason, code, isRetryable);
-      return;
+      await this.#fallbackFromDirect(attemptId, reason, code, isRetryable); return;
     }
     const handle = this.#activeHandle;
     const abort = this.#activeAbort;
@@ -664,7 +663,11 @@ export class P2pPathController {
     this.#stayOnRelayReason = reason;
     this.#record('attempt_failed', reason, code, isRetryable);
     abort?.abort();
-    if (handle !== null) await this.#safeCancelHandle(handle, 'cancelled');
+    if (handle !== null) {
+      const cancelTask = this.#safeCancelHandle(handle, 'cancelled');
+      this.#trackCancel(cancelTask);
+      await cancelTask;
+    }
     if (isRetryable && !this.#cleanupPoisoned) this.#scheduleRetryOrExhaust(reason);
     this.#publishSnapshot(this.#now());
   }
@@ -673,32 +676,41 @@ export class P2pPathController {
     if (this.#disposed || this.#cleanupPoisoned || this.#revoked || this.#backgrounded) return;
     this.#consecutiveFailures += 1;
     if (this.#consecutiveFailures >= this.#maxConsecutiveFailures) {
-      this.#backoffUntil = null;
-      this.#clearTimer('retry');
+      this.#backoffUntil = null; this.#clearTimer('retry');
       this.#stayOnRelayReason = 'attempt_limit_reached';
       this.#record('backoff_exhausted', 'attempt_limit_reached', 'attempt_limit_reached', false);
       return;
     }
-    const delayMs = computeP2pBackoffDelayMs(this.#consecutiveFailures, this.#retryBaseMs, this.#maxBackoffMs, this.#random());
-    this.#backoffUntil = this.#now() + delayMs;
+    const now = this.#now();
+    const backoffDelay = computeP2pBackoffDelayMs(this.#consecutiveFailures, this.#retryBaseMs, this.#maxBackoffMs, this.#random());
+    const cooldownRemaining = this.#quality.cooldownUntil === null ? 0 : Math.max(0, this.#quality.cooldownUntil - now);
+    const delayMs = Math.max(backoffDelay, cooldownRemaining);
+    this.#backoffUntil = now + delayMs;
     this.#stayOnRelayReason = reason === 'direct_unavailable' ? 'backoff_cooling' : reason;
     this.#record('backoff_scheduled', this.#stayOnRelayReason, 'backoff_scheduled', true);
     this.#clearTimer('retry');
     this.#handles.retry = this.#timers.setTimeout(() => {
-      this.#handles.retry = null;
-      this.#backoffUntil = null;
+      this.#handles.retry = null; this.#backoffUntil = null;
       void this.#maybeStartBackgroundAttempt();
     }, delayMs);
   }
 
   #poisonCleanup(attemptId: string): void {
     if (!this.#isActiveAttempt(attemptId) && this.#cleanupPoisoned) return;
+    const wasDirect = this.#effectivePath === 'direct';
+    const abort = this.#activeAbort;
+    const prev = { attemptId: this.#activeAttemptId, p2pSessionId: this.#activeSessionId, routeGeneration: this.#relayContext?.routeGeneration ?? null };
     this.#cleanupPoisoned = true;
     this.#clearAllTimers();
     this.#clearActiveAttemptState();
     this.#effectivePath = this.#relayReady ? 'relay' : 'none';
-    this.#switchState = 'blocked';
+    this.#switchState = wasDirect ? 'fallback_only' : 'blocked';
     this.#stayOnRelayReason = 'cleanup_blocked';
+    abort?.abort();
+    if (wasDirect) {
+      this.#record('fallback_to_relay', 'cleanup_blocked', 'cleanup_failed', false);
+      this.#trackCancel(this.#handoffCoordinator.fallbackToRelay({ ...prev, reason: 'cleanup_blocked', code: 'cleanup_failed' }).catch(() => undefined));
+    }
     this.#emit('cleanup_poisoned', 'cleanup_blocked', 'cleanup_failed', false);
   }
 
@@ -709,15 +721,13 @@ export class P2pPathController {
     } catch {
       // Fall through to poison cleanup state while keeping Relay healthy.
     }
-    this.#cleanupPoisoned = true;
-    this.#clearTimer('schedule');
-    this.#clearTimer('retry');
+    this.#cleanupPoisoned = true; this.#clearTimer('schedule'); this.#clearTimer('retry');
     this.#stayOnRelayReason = 'cleanup_blocked';
     this.#record('cleanup_poisoned', 'cleanup_blocked', 'cleanup_failed', false);
   }
 
   #startStageTimer(kind: 'signaling' | 'ice' | 'noise', attemptId: string, ms: number, reason: P2pStayOnRelayReason, code: P2pDiagnosticCode): void {
-    this.#clearTimer(kind);
+    if (this.#handles[kind] !== null) return;
     this.#handles[kind] = this.#timers.setTimeout(() => {
       this.#handles[kind] = null;
       if (this.#isActiveAttempt(attemptId)) void this.#failActiveAttempt(attemptId, reason, code, true);
@@ -727,8 +737,7 @@ export class P2pPathController {
   #clearTimer(kind: TimerKind): void {
     const handle = this.#handles[kind];
     if (handle === null) return;
-    this.#timers.clearTimeout(handle);
-    this.#handles[kind] = null;
+    this.#timers.clearTimeout(handle); this.#handles[kind] = null;
   }
 
   #clearAllTimers(): void {

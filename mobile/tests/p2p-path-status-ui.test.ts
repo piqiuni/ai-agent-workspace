@@ -107,11 +107,15 @@ test('P2P UI and route modules remain strictly read-only, RN-safe, and free of d
   const provider = read('src/features/connect/ConnectionProvider.tsx');
   assert.match(provider, /disabledP2pHandoffCoordinator/);
   assert.match(provider, /policy:\s*null/);
+  assert.match(provider, /AppState\.currentState/);
   assert.match(provider, /AppState\.addEventListener/);
+  assert.match(provider, /onRelayReauthenticated\(relayContext\)/);
+  assert.match(provider, /genuinelyRevoked/);
   assert.match(provider, /p2pPathStatus,/);
 
   const routeFiles = [
     'src/transport/routes/p2pPathTypes.ts',
+    'src/transport/routes/p2pPathGuards.ts',
     'src/transport/routes/p2pDiagnostics.ts',
     'src/transport/routes/p2pRelaySignaling.ts',
     'src/transport/routes/p2pQualityEvaluator.ts',

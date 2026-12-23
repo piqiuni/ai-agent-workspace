@@ -61,7 +61,9 @@ export type RelayP2pSignalingDecodeResult =
   | Readonly<{ kind: 'reject'; role: P2pRole; code: RelayP2pSignalingRejectCodeValue }>;
 
 function roleToByte(role: P2pRole): number {
-  return role === 'gateway' ? 1 : 2;
+  if (role === 'gateway') return 1;
+  if (role === 'mobile') return 2;
+  throw new RangeError('relay_p2p_signaling_role_invalid');
 }
 
 function byteToRole(value: number): P2pRole | null {
@@ -251,7 +253,11 @@ function mapContractErrorCode(error: unknown): P2pDiagnosticCode {
 /**
  * Tracks one mobile P2P signaling session over SRP1 frames. Outbound envelopes
  * are strictly `mobile`, inbound envelopes are strictly `gateway`, nonces are
- * unique across both roles, and idempotent duplicates never consume quota.
+ * unique across both roles, `p2pSessionId` is pinned on first acceptance, and
+ * idempotent duplicates never consume quota.
+ *
+ * Production signaling callers (#469) MUST pass `verification` so every
+ * envelope is verified against the active ticket, binding material, and clock.
  */
 export class P2pRelaySignalingSessionTracker {
   readonly #accepted: Record<P2pRole, Map<number, SignalingEnvelope>> = {
@@ -267,6 +273,7 @@ export class P2pRelaySignalingSessionTracker {
     mobile: 0,
     gateway: 0,
   };
+  #sessionId: string | null = null;
   #envelopeCount = 0;
   #totalCiphertextBytes = 0;
 
@@ -359,6 +366,7 @@ export class P2pRelaySignalingSessionTracker {
     this.#seenNonces.clear();
     this.#candidateCounts.mobile = 0;
     this.#candidateCounts.gateway = 0;
+    this.#sessionId = null;
     this.#envelopeCount = 0;
     this.#totalCiphertextBytes = 0;
   }
@@ -379,6 +387,9 @@ export class P2pRelaySignalingSessionTracker {
     }
     if (parsed.senderRole !== expectedRole) {
       return Object.freeze({ ok: false, code: 'signaling_role_mismatch' });
+    }
+    if (this.#sessionId !== null && parsed.p2pSessionId !== this.#sessionId) {
+      return Object.freeze({ ok: false, code: 'signaling_invalid' });
     }
 
     const byteLength =
@@ -475,6 +486,7 @@ export class P2pRelaySignalingSessionTracker {
       this.#accepted[expectedRole].set(parsed.seq, parsed);
       this.#lastSeq[expectedRole] = parsed.seq;
       this.#seenNonces.add(parsed.nonce);
+      this.#sessionId = parsed.p2pSessionId;
       this.#envelopeCount = nextCount;
       this.#totalCiphertextBytes = nextTotalBytes;
       this.#candidateCounts.mobile = nextCandidateCounts.mobile;

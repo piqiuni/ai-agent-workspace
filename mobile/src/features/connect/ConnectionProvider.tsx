@@ -232,10 +232,15 @@ export function GatewayConnectionProvider({
         if (active) setP2pPathStatus(snapshot);
       },
     });
+    if (AppState.currentState === 'background' || AppState.currentState === 'inactive') {
+      p2pController.onAppBackgrounded();
+    }
     const appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') p2pController.onAppForegrounded();
       else p2pController.onAppBackgrounded();
     });
+    let authRejected = false;
+    let genuinelyRevoked = false;
     p2pLastEpochRef.current = null;
     setP2pPathStatus(p2pController.getSnapshot());
     const refreshRecoveryFence = async (): Promise<AutomaticConnectionBlock | null> => {
@@ -315,9 +320,10 @@ export function GatewayConnectionProvider({
           p2pLastEpochRef.current = epoch;
           p2pRouteGenerationRef.current += 1;
         }
-        p2pController.onRelayReady({
-          routeKind: nextState.route?.kind === 'ssh' ? 'ssh' : 'relay',
-          strictRoutePreference: nextState.route?.kind === 'ssh' ? 'ssh-only' : 'auto',
+        const relayContext = {
+          routeKind: nextState.route?.kind === 'ssh' ? ('ssh' as const) : ('relay' as const),
+          strictRoutePreference:
+            nextState.route?.kind === 'ssh' ? ('ssh-only' as const) : ('auto' as const),
           gatewayId: selectedRecord.gateway.id,
           deviceId: selectedRecord.deviceId,
           gatewayKeyEpoch: selectedRecord.gateway.publicBundle.keyEpoch,
@@ -330,14 +336,25 @@ export function GatewayConnectionProvider({
           platform,
           relayHealthy: true,
           connectionEpoch: epoch,
-        });
+        };
+        if (authRejected && !genuinelyRevoked) {
+          authRejected = false;
+          p2pController.onRelayReauthenticated(relayContext);
+        } else {
+          p2pController.onRelayReady(relayContext);
+        }
       } else if (
         nextState.phase === 'revoked' ||
         nextState.phase === 'auth-rejected' ||
         nextState.phase === 'incompatible' ||
         nextState.phase === 'no-gateway'
       ) {
-        if (nextState.phase === 'revoked' || nextState.phase === 'auth-rejected') {
+        if (nextState.phase === 'revoked') {
+          genuinelyRevoked = true;
+          authRejected = false;
+          p2pController.updateAuthority({ revoked: true });
+        } else if (nextState.phase === 'auth-rejected') {
+          if (!genuinelyRevoked) authRejected = true;
           p2pController.updateAuthority({ revoked: true });
         } else {
           p2pController.onRelayLost();

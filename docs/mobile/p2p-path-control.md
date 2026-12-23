@@ -23,6 +23,7 @@ All new production modules live under `mobile/src/transport/routes/` and `mobile
 | File | Responsibility |
 | --- | --- |
 | `mobile/src/transport/routes/p2pPathTypes.ts` | Orthogonal 6-axis states, `P2pStayOnRelayReason`, immutable `P2pPathStatusSnapshot`, policy/authority/controller contracts |
+| `mobile/src/transport/routes/p2pPathGuards.ts` | Pure orthogonal transition guards, SHA-256 hex digest validator, authority merge/diff helpers, backoff and start-bar checks |
 | `mobile/src/transport/routes/p2pDiagnostics.ts` | Strictly allowlisted, redacted, bounded ring buffer (default 64, clamped 10..200) |
 | `mobile/src/transport/routes/p2pRelaySignaling.ts` | Hermes/RN-safe `Uint8Array` + `DataView` 12-byte `SRP1` codec (byte-exact parity with `relay/src/p2p/channelFrame.ts` and `server/src/mobile/p2p/relaySignalingFrame.ts`) + bounded `P2pRelaySignalingSessionTracker` |
 | `mobile/src/transport/routes/p2pQualityEvaluator.ts` | Fail-closed policy parsing and hysteresis quality evaluator over `@sovrel/p2p-transport` (`MIN_PASS_WINDOWS = 3`, `MIN_DEGRADE_WINDOWS = 3`, `MIN_RETRY_COOLDOWN_MS = 30_000`) |
@@ -97,6 +98,6 @@ Deterministic local verification run on `feat/issue-468-p2p-path-control`:
 - V1: TypeScript typecheck (`npm run typecheck`)
 - V2: Deterministic unit & parity tests (`mobile/tests/p2p-path-controller.test.ts`, `mobile/tests/p2p-path-status-ui.test.ts`, plus full `npm test`)
 - V3: Source line limit checks (`npm run check:lines`, `<= 800` lines per file) and i18n check (`npm run check:i18n`)
-- V4: Negative redaction, SRP1 byte-parity against `relay` and `server` codecs, read-only UI static invariants, and `Buffer`/`node:*` absence check
+- V4: Negative redaction, SRP1 byte-parity (`relay/src/p2p/channelFrame.ts` imported directly; `server/src/mobile/p2p/relaySignalingFrame.ts` parity asserted via raw 12-byte header vectors), read-only UI static invariants, and `Buffer`/`node:*` absence check
 
 No V5 physical-device, cross-NAT, cellular, VPN/proxy, or real Windows Gateway performance claims are made here.

@@ -135,6 +135,10 @@ export async function runP2pHandoffSequence(input: Readonly<{
   let prepareToken: string | undefined;
   try {
     input.onSwitchPhase('preparing');
+    if (!input.canContinue()) {
+      await rollback('auth_invalidated');
+      return Object.freeze({ status: 'aborted' });
+    }
     const prepared = await withP2pTimeout(
       input.timers,
       input.coordinator.prepare({
@@ -148,11 +152,11 @@ export async function runP2pHandoffSequence(input: Readonly<{
       input.prepareTimeoutMs,
       'handoff_prepare_timeout',
     );
-    if (!input.canContinue()) {
-      await rollback('auth_invalidated');
-      return Object.freeze({ status: 'aborted' });
-    }
     if (!prepared.ok) {
+      if (!input.canContinue()) {
+        await rollback('auth_invalidated');
+        return Object.freeze({ status: 'aborted' });
+      }
       await rollback(prepared.reason);
       return Object.freeze({
         status: 'rolled_back',
@@ -162,9 +166,21 @@ export async function runP2pHandoffSequence(input: Readonly<{
       });
     }
     prepareToken = prepared.prepareToken;
+    if (!input.canContinue()) {
+      await rollback('auth_invalidated', prepareToken);
+      return Object.freeze({ status: 'aborted' });
+    }
     input.onSwitchPhase('barrier');
+    if (!input.canContinue()) {
+      await rollback('auth_invalidated', prepareToken);
+      return Object.freeze({ status: 'aborted' });
+    }
     phase = 'committing';
     input.onSwitchPhase('committing');
+    if (!input.canContinue()) {
+      await rollback('auth_invalidated', prepareToken);
+      return Object.freeze({ status: 'aborted' });
+    }
     const committed = await withP2pTimeout(
       input.timers,
       input.coordinator.commit({
