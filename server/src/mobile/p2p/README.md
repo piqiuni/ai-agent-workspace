@@ -1,0 +1,58 @@
+# Gateway P2P Adapter
+
+This directory is the Windows Gateway boundary for ADR 0041. It is deliberately
+separate from Relay signaling, SSH ingress, and the mobile client.
+
+## Module Map
+
+- `adapter.ts`: attempt registry, one-attempt-per-device isolation, four
+  concurrent attempts, eight active direct sessions, revocation, and shutdown.
+- `attempt.ts` / `attemptPeer.ts`: Offer/Answer handling, candidate exchange,
+  DataChannel lifecycle, authority re-checks, and local resource cleanup.
+- `attemptProtocol.ts`: reuse of the existing `mobile-protocol-v1` connection
+  and operation ledger, including staged write fencing.
+- `attemptSignaling.ts` / `signaling.ts`: authenticated ticket projections,
+  digest-bound Offer/Answer/candidate envelopes, quotas, and replay-safe output.
+- `frameBridge.ts`: one DataChannel binary message per Noise frame, Noise_IK
+  handshake timeout, `p2p-payload-v1` fragmentation/reassembly, and the exact
+  65,507 / 65,535 / 65,539-byte boundaries.
+- `nodeRuntime.ts`: lazy `node-datachannel@0.33.7` loading with a strict
+  `libdatachannel 0.24.6` native-version check.
+- `sdp.ts` / `ice.ts`: SDP and candidate validation, UDP-only policy, and
+  explicit self-hosted STUN configuration. Default configuration uses
+  `iceServers: []`, disables ICE/TCP, and never enables TURN or public STUN.
+- `runtimeAuthority.ts`: live Gateway device/grant/route checks used by the
+  opt-in `MobileGatewayRuntime` hook.
+
+## Lifecycle Rules
+
+- `GatewayP2pAdapter.openAttempt()` only accepts a projection marked
+  authenticated by the upstream Relay signaling exchange. The ticket signature,
+  canonical digests, current device key epoch, grant revision, capability
+  digest, route generation, policy revision, kill generation, and bootstrap
+  digest are still recomputed and re-queried before any native resource is used.
+- Every asynchronous boundary re-queries authority. Revocation and stale
+  generations close the affected session without affecting Relay or other
+  devices.
+- A new ticket supersedes only an unfinished attempt for the same device. An
+  active direct session requires an explicit close or revocation before another
+  attempt is allowed.
+- `DataChannel` must be the single `sovrel-p2p-v1`, reliable/ordered binary
+  channel with an empty protocol. The negotiated `maxMessageSize` must support
+  the primary 262,144-byte transport profile.
+- Local peer connections, channels, Noise handles, and protocol connections are
+  closed per attempt. `node-datachannel.cleanup()` is called only when the
+  Gateway adapter itself closes. A failed native cleanup blocks later attempts.
+- Staged P2P connections cannot dispatch `operation` requests. Confirmation
+  requires both an authenticated Noise session and zero in-flight or
+  `outcome_unknown` writes; the adapter never replays a write when changing
+  transport.
+- Default STUN/TURN, VPN, firewall, proxy, and router configuration is absent.
+  Deployments may explicitly pass self-hosted `stun:` URLs only when the signed
+  ticket allows the matching `stunServiceId`.
+
+## Verification
+
+See `docs/mobile/gateway-p2p-runtime.md` for dependency, SBOM, test, and
+cross-end evidence boundaries.
+

@@ -50,6 +50,9 @@ import {
   createWebSocketGatewayRelaySocketFactory,
   type GatewayRelaySocketFactory,
 } from "./relaySocketFactory.js";
+import { GatewayP2pAdapter } from "../p2p/adapter.js";
+import { createGatewayP2pRuntimeAuthority } from "../p2p/runtimeAuthority.js";
+import type { GatewayP2pRuntimeConfiguration } from "../p2p/types.js";
 
 export interface MobileGatewayRuntimeOptions {
   readonly database: DatabaseSync;
@@ -70,6 +73,7 @@ export interface MobileGatewayRuntimeOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly relayRetryPolicy?: GatewayRelayRetryPolicy;
   readonly relayTimer?: GatewayRelayTimer;
+  readonly p2p?: GatewayP2pRuntimeConfiguration;
 }
 
 export interface MobileSshIngressControl {
@@ -112,6 +116,7 @@ export class MobileGatewayRuntime {
   readonly operationLedger: SqliteMobileOperationLedger;
   readonly noiseTransport: ReturnType<typeof createGatewayNoiseTransport>;
   readonly relayIngress: GatewayRelayConnectionManager;
+  readonly p2p: GatewayP2pAdapter | null;
   readonly enabled: boolean;
   readonly gatewayVersion: string;
   readonly noiseExecutablePath: string | null;
@@ -173,6 +178,7 @@ export class MobileGatewayRuntime {
       onDeviceRevoked: (deviceId) => {
         void relayIngress?.revokeDevice(deviceId).catch(() => {});
         void this.#sshIngress?.revokeDevice(deviceId).catch(() => {});
+        void this.p2p?.revokeDevice(deviceId).catch(() => {});
       },
     });
     this.pairingAdapter = new DatabaseMobilePairingAdapter({
@@ -222,6 +228,9 @@ export class MobileGatewayRuntime {
       timer: options.relayTimer,
     });
     this.relayIngress = relayIngress;
+    this.p2p = options.p2p?.enabled === true
+      ? this.#createP2pAdapter(options.p2p)
+      : null;
     if (this.enabled) {
       queueMicrotask(() => {
         if (this.disposed) return;
@@ -369,6 +378,7 @@ export class MobileGatewayRuntime {
   async close(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    await this.p2p?.close().catch(() => {});
     await this.relayIngress.close();
     await this.#sshIngress?.close().catch(() => {});
     await this.noiseTransport.close();
@@ -383,6 +393,48 @@ export class MobileGatewayRuntime {
   async validateNoiseStartup(): Promise<void> {
     if (!this.enabled || this.noiseExecutablePath === null) return;
     await probeMobileNoiseBinary(this.noiseExecutablePath);
+  }
+
+  #createP2pAdapter(configuration: GatewayP2pRuntimeConfiguration): GatewayP2pAdapter {
+    if (!configuration.authority || !configuration.noiseEngine) {
+      throw new Error("gateway_p2p_configuration_invalid");
+    }
+    const authority = createGatewayP2pRuntimeAuthority({
+      enabled: () => this.enabled,
+      gateway: this.gateway,
+      identityRepository: this.identityRepository,
+      identityService: this.identityService,
+      relayCredentials: this.relayCredentials,
+      policy: configuration.authority,
+      now: this.now,
+    });
+    return new GatewayP2pAdapter({
+      enabled: true,
+      now: this.now,
+      ...(configuration.randomBytes === undefined
+        ? {}
+        : { randomBytes: configuration.randomBytes }),
+      ...(configuration.timers === undefined
+        ? {}
+        : { timers: configuration.timers }),
+      ...(configuration.runtimeFactory === undefined
+        ? {}
+        : { runtimeFactory: configuration.runtimeFactory }),
+      ...(configuration.stunServers === undefined
+        ? {}
+        : { stunServers: configuration.stunServers }),
+      ...(configuration.writeGate === undefined
+        ? {}
+        : { writeGate: configuration.writeGate }),
+      noiseEngine: configuration.noiseEngine,
+      verifyTicket: (ticket, canonicalBytes) =>
+        authority.verifyTicket(ticket, canonicalBytes),
+      authorize: (input) => authority.authorize(input),
+      createProtocolConnection: (input) => this.createProtocolConnection(input),
+      classifyRequest: (auth, method) =>
+        this.registry.resolve(auth).methods.get(method)?.registration.safety ?? null,
+      gatewayX25519PrivateKey: () => Uint8Array.from(this.gateway.x25519Seed),
+    });
   }
 }
 

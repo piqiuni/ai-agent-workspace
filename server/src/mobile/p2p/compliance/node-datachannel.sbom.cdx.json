@@ -1,0 +1,163 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:46700000-0000-4000-8000-000000000467",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-23T00:00:00.000Z",
+    "lifecycles": [
+      {
+        "phase": "build"
+      }
+    ],
+    "tools": [
+      {
+        "vendor": "OpenAI",
+        "name": "Codex",
+        "version": "GPT-5"
+      }
+    ],
+    "component": {
+      "bom-ref": "ai-agent-workspace-gateway-p2p@0.1.73",
+      "type": "library",
+      "name": "ai-agent-workspace-gateway-p2p",
+      "version": "0.1.73",
+      "scope": "required",
+      "purl": "pkg:npm/ai-agent-workspace-gateway-p2p@0.1.73"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "node-datachannel@0.33.7",
+      "type": "library",
+      "name": "node-datachannel",
+      "version": "0.33.7",
+      "scope": "required",
+      "description": "Node.js bindings for libdatachannel",
+      "purl": "pkg:npm/node-datachannel@0.33.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "ac8c5bb1460201c2f39c59d659279b050ceba9a31f99093f237b68f396e9f4847b862151a4772d261a2f2035a5d2024873bc1025ba629e73162c9c0a95ef54f6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/node-datachannel/-/node-datachannel-0.33.7.tgz"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/murat-dogan/node-datachannel/tree/e572f9232c3b7d9525eff9a981192efd25690a7f"
+        }
+      ]
+    },
+    {
+      "bom-ref": "@node-datachannel/win32-x64-msvc@0.33.7",
+      "type": "library",
+      "name": "@node-datachannel/win32-x64-msvc",
+      "version": "0.33.7",
+      "scope": "optional",
+      "description": "Prebuilt Windows x64 addon for node-datachannel",
+      "purl": "pkg:npm/%40node-datachannel/win32-x64-msvc@0.33.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "6865aa746eedaaeab9cacfafdd2a72f19554ed889095bfdd589bb56dfb0d51047bcf3b7d02909d0a9e433de6db29f3451c507b73c907c42029409e9ca2a201a0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@node-datachannel/win32-x64-msvc/-/win32-x64-msvc-0.33.7.tgz"
+        }
+      ]
+    },
+    {
+      "bom-ref": "detect-libc@2.1.2",
+      "type": "library",
+      "name": "detect-libc",
+      "version": "2.1.2",
+      "scope": "required",
+      "purl": "pkg:npm/detect-libc@2.1.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "06d8f604e38ef37a375b21f9f5ef0c817b3111055c6ab9143a9118aee6c1d2eaf09cdd74c90dfae2bb22072535d67665a966199b4e62fe87fb8a8e26ce2841b5"
+        }
+      ]
+    },
+    {
+      "bom-ref": "libdatachannel@0.24.6",
+      "type": "library",
+      "name": "libdatachannel",
+      "version": "0.24.6",
+      "scope": "required",
+      "purl": "pkg:github/paullouisageneau/libdatachannel@v0.24.6",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/paullouisageneau/libdatachannel/tree/v0.24.6"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "ai-agent-workspace-gateway-p2p@0.1.73",
+      "dependsOn": [
+        "node-datachannel@0.33.7"
+      ]
+    },
+    {
+      "ref": "node-datachannel@0.33.7",
+      "dependsOn": [
+        "detect-libc@2.1.2",
+        "@node-datachannel/win32-x64-msvc@0.33.7",
+        "libdatachannel@0.24.6"
+      ]
+    },
+    {
+      "ref": "@node-datachannel/win32-x64-msvc@0.33.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "detect-libc@2.1.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "libdatachannel@0.24.6",
+      "dependsOn": []
+    }
+  ]
+}
+
