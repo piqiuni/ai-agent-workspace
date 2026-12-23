@@ -691,8 +691,41 @@ export function offlinePartitionForGatewaySource(
       userId: source.cacheScope.userScope,
     });
   }
+  const nonce = doNotPersistSourceNonce(source);
+  const gatewayContext = [
+    source.mode,
+    source.gateway?.id ?? '',
+    source.instanceMarker,
+    String(nonce),
+  ].join('\u0000');
+  const identityContext = [
+    gatewayContext,
+    source.deviceId ?? '',
+  ].join('\u0000');
   return Object.freeze({
-    gatewayId: 'do-not-persist',
-    userId: 'do-not-persist',
+    gatewayId: `do-not-persist-${trustScopeDigest(gatewayContext)}`,
+    userId: `do-not-persist-${trustScopeDigest(identityContext)}`,
   });
+}
+
+const doNotPersistSourceNonces = new WeakMap<GatewaySource, number>();
+let nextDoNotPersistSourceNonce = 0;
+
+function doNotPersistSourceNonce(source: GatewaySource): number {
+  const existing = doNotPersistSourceNonces.get(source);
+  if (existing !== undefined) return existing;
+  nextDoNotPersistSourceNonce += 1;
+  doNotPersistSourceNonces.set(source, nextDoNotPersistSourceNonce);
+  return nextDoNotPersistSourceNonce;
+}
+
+function trustScopeDigest(value: string): string {
+  let left = 0x811c9dc5;
+  let right = 0x9e3779b9;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    left = Math.imul(left ^ code, 0x01000193) >>> 0;
+    right = Math.imul(right ^ (code + index), 0x85ebca6b) >>> 0;
+  }
+  return `${left.toString(16).padStart(8, '0')}${right.toString(16).padStart(8, '0')}`;
 }

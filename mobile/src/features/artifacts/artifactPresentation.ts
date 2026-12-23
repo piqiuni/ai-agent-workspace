@@ -69,6 +69,17 @@ export function artifactKindText(
   return copy.previewUnavailable;
 }
 
+export function artifactStateErrorTitle(
+  errorCode: string | null,
+  copy: ArtifactsCopy,
+): string {
+  if (errorCode === 'artifacts_permission_denied') {
+    return copy.artifactPermissionDenied;
+  }
+  if (errorCode === 'artifacts_unsupported') return copy.artifactUnsupported;
+  return copy.errorTitle;
+}
+
 export function serviceFailureText(
   service: ProjectedService,
   copy: ArtifactsCopy,

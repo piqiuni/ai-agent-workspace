@@ -296,6 +296,8 @@ export function projectRunsSnapshot(snapshot: RunsGatewaySnapshot): RunsProjecti
     tasks,
     delegations,
     swarms,
+    truncated: snapshot.truncated,
+    omitted: snapshot.omitted,
   });
 }
 
@@ -303,7 +305,8 @@ export function projectHasContent(projection: RunsProjection): boolean {
   return (
     projection.tasks.length > 0 ||
     projection.delegations.length > 0 ||
-    projection.swarms.length > 0
+    projection.swarms.length > 0 ||
+    projection.truncated
   );
 }
 

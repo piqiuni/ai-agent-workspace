@@ -110,6 +110,7 @@ export const chinese: AppCopy = {
     cachedLabel: '缓存快照 · 只读',
     cachedAtLabel: '缓存于 {value} · 只读',
     resyncingLabel: '正在刷新只读投影',
+    truncated: '为满足协议上限，部分运行项已省略。',
     unsupportedTitle: '当前网关不支持运行投影',
     unsupportedBody: '网关已明确声明不提供任务投影。',
     capabilityUnknownTitle: '运行能力未知',

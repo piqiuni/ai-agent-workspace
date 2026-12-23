@@ -162,6 +162,7 @@ export interface ArtifactSnapshot {
   readonly artifacts: readonly ProjectedArtifact[];
   readonly services: readonly ProjectedService[];
   readonly truncated: boolean;
+  readonly omittedChanges: number;
   readonly omittedArtifacts: number;
   readonly omittedServices: number;
 }

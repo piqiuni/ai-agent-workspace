@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -25,6 +25,7 @@ import {
   StateView,
 } from '../../components/common';
 import { sessionRoute } from '../../domain/navigation';
+import { useGatewaySource } from '../connect';
 import { useAppShell } from '../../state/AppShellContext';
 import { layout, radius, spacing, touchTarget, typeScale } from '../../theme/tokens';
 import { DelegationSection } from './DelegationSection';
@@ -37,18 +38,74 @@ import {
   type RunsTaskFilter,
 } from './projection';
 import { RunDetailModal } from './RunDetailModal';
+import { createRunsGatewaySource } from './connectGatewaySource';
+import { buildRunsScreenModel } from './runsScreenModel';
 import { SwarmSection } from './SwarmSection';
 import { TaskCard } from './TaskCard';
 import {
   INITIAL_RUNS_STATE,
   type RunsTaskItem,
 } from './types';
-import { useFixtureRuns } from './useFixtureRuns';
+import {
+  useRunsController,
+  type RunsCacheMode,
+} from './useRunsController';
+import type { GatewayIdentity } from '../work/gatewayIdentity';
 
 export function RunsScreen() {
   const router = useRouter();
   const { palette, copy, scenarioId } = useAppShell();
-  const { state, refresh, reconnect } = useFixtureRuns(scenarioId);
+  const connectSource = useGatewaySource();
+  const lastIdentityRef = useRef<GatewayIdentity | null>(null);
+  const source = useMemo(
+    () => createRunsGatewaySource(connectSource, scenarioId),
+    [connectSource, scenarioId],
+  );
+  const trustedCacheScope = useMemo(
+    () =>
+      connectSource.cacheScope.kind === 'trusted-read-only'
+        ? Object.freeze({
+            gatewayId: connectSource.cacheScope.gatewayId,
+            userId: connectSource.cacheScope.userScope,
+          })
+        : null,
+    [connectSource.cacheScope],
+  );
+  const ready = source.state === 'ready' ? source : null;
+  const identity = ready ? ready.identity : lastIdentityRef.current;
+  const cacheMode: RunsCacheMode = ready
+    ? ready.fixtureControls
+      ? 'none'
+      : trustedCacheScope
+        ? 'read-write'
+        : 'none'
+    : source.state === 'not-ready' &&
+        (source.reason === 'offline' || source.reason === 'suspended') &&
+        trustedCacheScope
+      ? 'read-only'
+      : source.state === 'not-ready' &&
+          (source.reason === 'revoked' ||
+            source.reason === 'auth-rejected' ||
+            source.reason === 'permission-denied')
+        ? 'clear'
+        : 'none';
+  const {
+    state,
+    refresh,
+    reconnect,
+    disconnect,
+    revoke,
+  } = useRunsController(
+    ready?.runs ?? null,
+    identity,
+    cacheMode,
+    trustedCacheScope,
+    connectSource.deviceId,
+  );
+  const model = useMemo(
+    () => buildRunsScreenModel(source, state),
+    [source, state],
+  );
   const [filter, setFilter] = useState<RunsTaskFilter>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const projection = state.projection ?? INITIAL_RUNS_STATE.projection;
@@ -63,12 +120,51 @@ export function RunsScreen() {
   const selectedTask =
     tasks.find((task) => task.id === selectedTaskId) ?? null;
   const busy =
+    model.phase === 'loading' ||
+    model.resyncing ||
     state.phase === 'loading' ||
     state.phase === 'resyncing' ||
     state.phase === 'disposed';
 
+  useEffect(() => {
+    if (ready) {
+      lastIdentityRef.current = ready.identity;
+    } else if (
+      source.state === 'not-ready' &&
+      (source.reason === 'revoked' || source.reason === 'auth-rejected')
+    ) {
+      lastIdentityRef.current = null;
+    }
+  }, [ready, source]);
+
+  useEffect(() => {
+    if (source.state === 'not-ready') {
+      if (source.reason === 'revoked' || source.reason === 'auth-rejected') {
+        revoke();
+      } else {
+        disconnect();
+      }
+      return undefined;
+    }
+    if (!ready?.subscribeInvalidation) return undefined;
+    return ready.subscribeInvalidation((event) => {
+      if (
+        event.reason === 'revoked' ||
+        event.reason === 'auth-rejected' ||
+        event.reason === 'switched' ||
+        event.reason === 'replaced'
+      ) {
+        revoke();
+      } else {
+        disconnect();
+      }
+    });
+  }, [disconnect, ready, revoke, source]);
+
   const reconnectNow = () => {
-    if (state.phase === 'offline' || state.phase === 'stale') {
+    if (!ready) {
+      router.push('/connect');
+    } else if (state.phase === 'offline' || state.phase === 'stale') {
       void reconnect();
     } else {
       void refresh();
@@ -86,16 +182,11 @@ export function RunsScreen() {
   };
 
   const taskCapability = projection?.capabilities.tasks ?? 'unsupported';
-  const showList = Boolean(
-    projection &&
-      !['idle', 'loading', 'empty', 'error', 'unsupported', 'unknown', 'permission-denied'].includes(
-        state.phase,
-      ),
-  );
+  const showList = Boolean(projection && model.phase === 'ready');
 
   const listHeader = projection ? (
     <>
-      {state.cached ? (
+      {model.cached ? (
         <View style={styles.bannerRow}>
           <InlineNotice
             text={
@@ -122,9 +213,14 @@ export function RunsScreen() {
           />
         </View>
       ) : null}
-      {state.phase === 'resyncing' ? (
+      {model.resyncing ? (
         <View style={styles.singleNotice}>
           <InlineNotice text={copy.runs.resyncingLabel} tone="info" />
+        </View>
+      ) : null}
+      {projection.truncated ? (
+        <View style={styles.singleNotice}>
+          <InlineNotice text={copy.runs.truncated} tone="warning" />
         </View>
       ) : null}
 
@@ -245,43 +341,77 @@ export function RunsScreen() {
         }
       />
 
-      {state.phase === 'idle' || (state.phase === 'loading' && !projection) ? (
+      {model.phase === 'loading' ? (
         <StateView
           kind="loading"
           title={copy.runs.loadingTitle}
           body={copy.runs.loadingBody}
         />
-      ) : state.phase === 'unsupported' ? (
+      ) : model.phase === 'unsupported' ? (
         <StateView
           kind="error"
           title={copy.runs.unsupportedTitle}
           body={copy.runs.unsupportedBody}
         />
-      ) : state.phase === 'unknown' ? (
+      ) : model.phase === 'revoked' ? (
         <StateView
           kind="error"
-          title={copy.runs.capabilityUnknownTitle}
-          body={copy.runs.capabilityUnknownBody}
-          action={
-            <ActionButton
-              label={copy.runs.reload}
-              onPress={reconnectNow}
-              variant="secondary"
-              compact
-            />
-          }
+          title={copy.work.revokedTitle}
+          body={copy.work.revokedBody}
         />
-      ) : state.phase === 'permission-denied' ? (
+      ) : model.phase === 'permission-denied' ? (
         <StateView
           kind="error"
           title={copy.runs.permissionTitle}
           body={copy.runs.permissionBody}
         />
-      ) : state.phase === 'error' ? (
+      ) : model.phase === 'incompatible' ? (
         <StateView
           kind="error"
-          title={copy.runs.errorTitle}
-          body={copy.runs.errorBody}
+          title={copy.work.incompatibleTitle}
+          body={copy.work.incompatibleBody}
+        />
+      ) : model.phase === 'no-gateway' ? (
+        <StateView
+          kind="empty"
+          title={copy.work.noGatewayTitle}
+          body={copy.work.noGatewayBody}
+          action={
+            <ActionButton
+              label={copy.connect.retry}
+              onPress={reconnectNow}
+              variant="secondary"
+              compact
+            />
+          }
+        />
+      ) : model.phase === 'offline' ? (
+        <StateView
+          kind="offline"
+          title={copy.work.offlineTitle}
+          body={copy.work.offlineBody}
+          action={
+            <ActionButton
+              label={copy.connect.retry}
+              onPress={reconnectNow}
+              variant="secondary"
+              compact
+            />
+          }
+        />
+      ) : model.phase === 'error' ? (
+        <StateView
+          kind="error"
+          title={
+            model.errorCode === 'capability_unknown'
+              ? copy.runs.capabilityUnknownTitle
+              : copy.runs.errorTitle
+          }
+          body={
+            model.errorCode === 'capability_unknown'
+              ? copy.runs.capabilityUnknownBody
+              : copy.runs.errorBody
+          }
           action={
             <ActionButton
               label={copy.runs.reload}
@@ -291,7 +421,7 @@ export function RunsScreen() {
             />
           }
         />
-      ) : state.phase === 'empty' ? (
+      ) : model.phase === 'empty' ? (
         <StateView
           kind="empty"
           title={copy.runs.emptyTitle}
@@ -339,6 +469,7 @@ export function RunsScreen() {
         onClose={closeDetails}
         onOpenSession={openSession}
         onOpenApprovalInbox={openInbox}
+        artifactClientForTask={ready?.artifactsForTask ?? null}
       />
     </ScreenContainer>
   );

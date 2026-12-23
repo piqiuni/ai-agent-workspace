@@ -133,6 +133,12 @@ class Gateway implements ArtifactGatewayClient {
         url: 'https://evil.example/?token=secret',
       },
     ],
+    truncated: false,
+    omitted: {
+      changes: 0,
+      artifacts: 0,
+      services: 0,
+    },
   };
   fail = false;
 

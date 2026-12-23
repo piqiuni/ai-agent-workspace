@@ -1,3 +1,5 @@
+import type { GatewayIdentity } from '../work/gatewayIdentity';
+
 export const RUNS_CAPABILITY_STATES = ['supported', 'unsupported', 'unknown'] as const;
 export type RunsCapabilityState = (typeof RUNS_CAPABILITY_STATES)[number];
 
@@ -220,6 +222,13 @@ export interface RunsCapabilities {
   readonly cancelDelegation: RunsCapabilityState;
 }
 
+export interface RunsOmittedCounts {
+  readonly tasks: number;
+  readonly delegations: number;
+  readonly swarms: number;
+  readonly members: number;
+}
+
 export interface RunsCursor {
   readonly epoch: string;
   readonly sequence: number;
@@ -233,6 +242,8 @@ export interface RunsGatewaySnapshot {
   readonly tasks: readonly RunsTaskItem[];
   readonly delegations: readonly RunsDelegationRecord[];
   readonly swarms: readonly RunsSwarmRecord[];
+  readonly truncated: boolean;
+  readonly omitted: RunsOmittedCounts;
 }
 
 export interface RunsProjection extends RunsCursor {
@@ -241,6 +252,8 @@ export interface RunsProjection extends RunsCursor {
   readonly tasks: readonly RunsTaskItem[];
   readonly delegations: readonly RunsDelegationItem[];
   readonly swarms: readonly RunsSwarmSummary[];
+  readonly truncated: boolean;
+  readonly omitted: RunsOmittedCounts;
 }
 
 export type RunsGatewayEvent =
@@ -284,15 +297,25 @@ export type ParsedRunsGatewayEvent =
     };
 
 export interface RunsGatewaySubscription {
+  ack?(cursor: RunsCursor): void | Promise<void>;
   close(): void | Promise<void>;
 }
+
+export type RunsResyncReason =
+  | 'epoch_changed'
+  | 'cursor_expired'
+  | 'cursor_ahead'
+  | 'buffer_overrun'
+  | 'schema_changed'
+  | 'server_reset';
 
 export interface RunsGatewayClient {
   fetchSnapshot(input: { readonly cursor: RunsCursor | null }): Promise<unknown>;
   subscribe(input: {
     readonly cursor: RunsCursor;
     readonly onEvent: (event: unknown) => void;
-    readonly onDisconnect: () => void;
+    readonly onDisconnect: (cause?: unknown) => void;
+    readonly onResync?: (reason: RunsResyncReason) => void;
   }): Promise<RunsGatewaySubscription>;
 }
 
@@ -303,6 +326,7 @@ export type RunsPhase =
   | 'empty'
   | 'offline'
   | 'stale'
+  | 'revoked'
   | 'resyncing'
   | 'error'
   | 'unsupported'
@@ -316,6 +340,8 @@ export type RunsErrorCode =
   | 'malformed_snapshot'
   | 'capability_unknown'
   | 'permission_denied'
+  | 'server_resync'
+  | 'ack_failed'
   | 'event_gap'
   | 'event_epoch_mismatch'
   | 'event_invalid';
@@ -324,6 +350,8 @@ export interface RunsState {
   readonly phase: RunsPhase;
   readonly projection: RunsProjection | null;
   readonly cursor: RunsCursor | null;
+  readonly identity: GatewayIdentity | null;
+  readonly scopeKey: string | null;
   readonly cached: boolean;
   readonly cachedAt: number | null;
   readonly errorCode: RunsErrorCode | null;
@@ -334,6 +362,8 @@ export const INITIAL_RUNS_STATE: RunsState = Object.freeze({
   phase: 'idle',
   projection: null,
   cursor: null,
+  identity: null,
+  scopeKey: null,
   cached: false,
   cachedAt: null,
   errorCode: null,

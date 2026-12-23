@@ -301,6 +301,13 @@ export function createFixtureRunsSnapshot(now = Date.now()): unknown {
         members: [],
       },
     ],
+    truncated: false,
+    omitted: {
+      tasks: 0,
+      delegations: 0,
+      swarms: 0,
+      members: 0,
+    },
   };
 }
 
@@ -318,6 +325,13 @@ function emptySnapshot(now: number): RunsGatewaySnapshot {
     tasks: [],
     delegations: [],
     swarms: [],
+    truncated: false,
+    omitted: {
+      tasks: 0,
+      delegations: 0,
+      swarms: 0,
+      members: 0,
+    },
   };
 }
 

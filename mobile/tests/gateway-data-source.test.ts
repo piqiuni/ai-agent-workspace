@@ -129,10 +129,9 @@ test('unpaired idle is real-not-ready and demo requires explicit user selection'
   assert.deepEqual(source.cacheScope, { kind: 'do-not-persist', readOnly: true });
   assert.equal('request' in source, false);
   assert.equal('openStream' in source, false);
-  assert.deepEqual(offlinePartitionForGatewaySource(source), {
-    gatewayId: 'do-not-persist',
-    userId: 'do-not-persist',
-  });
+  const demoPartition = offlinePartitionForGatewaySource(source);
+  assert.match(demoPartition.gatewayId, /^do-not-persist-[0-9a-f]{16}$/);
+  assert.match(demoPartition.userId, /^do-not-persist-[0-9a-f]{16}$/);
 
   const loading = deriveGatewaySource(projection({ recordsLoaded: false }), OPERATIONS);
   assert.equal(loading.mode, 'real-not-ready');
@@ -587,10 +586,28 @@ test('trusted cache partitions use authenticated userScope and isolate reassigne
   assert.equal(withoutScope.mode, 'real-ready');
   if (withoutScope.mode === 'real-ready') {
     assert.equal(withoutScope.cacheScope.kind, 'do-not-persist');
-    assert.deepEqual(offlinePartitionForGatewaySource(withoutScope), {
-      gatewayId: 'do-not-persist',
-      userId: 'do-not-persist',
+    const partitionA = offlinePartitionForGatewaySource(withoutScope);
+    assert.match(partitionA.gatewayId, /^do-not-persist-[0-9a-f]{16}$/);
+    assert.match(partitionA.userId, /^do-not-persist-[0-9a-f]{16}$/);
+    const partitionClone = offlinePartitionForGatewaySource({ ...withoutScope });
+    assert.notDeepEqual(
+      partitionA,
+      partitionClone,
+      'untrusted source instances must not share a process-memory partition',
+    );
+    assert.deepEqual(
+      offlinePartitionForGatewaySource(withoutScope),
+      partitionA,
+      'a stable source object keeps one partition for its component lifetime',
+    );
+    const partitionB = offlinePartitionForGatewaySource({
+      ...withoutScope,
+      deviceId: 'dev:v1:other-device',
+      instanceMarker: 'gw-other/dev-other',
     });
+    assert.notDeepEqual(partitionA, partitionB);
+    assert.notEqual(partitionA.gatewayId, partitionB.gatewayId);
+    assert.notEqual(partitionA.userId, partitionB.userId);
   }
   const invalidScope = deriveGatewaySource(
     readyProjection(stack.record, { ...state, userScope: 'raw-user-id' }),

@@ -24,6 +24,7 @@ import { useAppShell } from '../../state/AppShellContext';
 import { layout, minimumTouchTarget, radius, spacing, typeScale } from '../../theme/tokens';
 import type { ArtifactController } from './artifactController';
 import {
+  artifactStateErrorTitle,
   diffNoticeText,
   diffStatusText,
   formatTemplate,
@@ -53,12 +54,20 @@ export function ArtifactChangesPanel({
   const snapshot = state.snapshot;
 
   if (!snapshot) {
-    if (state.phase === 'error' || state.phase === 'disposed') {
+    if (
+      state.phase === 'error' ||
+      state.phase === 'offline' ||
+      state.phase === 'disposed'
+    ) {
       return (
         <StateView
-          kind="error"
-          title={copy.artifacts.errorTitle}
-          body={copy.artifacts.errorBody}
+          kind={state.phase === 'offline' ? 'offline' : 'error'}
+          title={artifactStateErrorTitle(state.errorCode, copy.artifacts)}
+          body={
+            state.phase === 'offline'
+              ? copy.artifacts.offline
+              : copy.artifacts.errorBody
+          }
         />
       );
     }
@@ -72,6 +81,13 @@ export function ArtifactChangesPanel({
   }
 
   if (snapshot.diff.files.length === 0) {
+    if (snapshot.truncated) {
+      return (
+        <View style={styles.container} testID="artifact-changes-panel">
+          <InlineNotice text={copy.artifacts.truncated} tone="warning" />
+        </View>
+      );
+    }
     return (
       <StateView
         kind="empty"
@@ -188,6 +204,9 @@ export function ArtifactChangesPanel({
     <View style={styles.container} testID="artifact-changes-panel">
       {state.phase === 'offline' ? (
         <InlineNotice text={copy.artifacts.offline} tone="warning" />
+      ) : null}
+      {snapshot.truncated ? (
+        <InlineNotice text={copy.artifacts.truncated} tone="warning" />
       ) : null}
       <Text style={[styles.sectionLabel, { color: palette.muted }]} maxFontSizeMultiplier={1.6}>
         {copy.artifacts.files}

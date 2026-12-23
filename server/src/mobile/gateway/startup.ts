@@ -5,6 +5,7 @@ import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { loadGatewayP2pRuntimeConfiguration } from "../p2p/config.js";
 import { GatewayMobileComposerModel } from "../composer/gatewayComposerModel.js";
 import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
+import { GatewayMobileRunsReadModel } from "../runs/readModel.js";
 import {
   createMobileGatewayRuntime,
   type MobileGatewayRuntime,
@@ -29,6 +30,8 @@ export function createProductionMobileGatewayRuntime(
       createDatabaseMobileResourceAuthorizer(options.database),
     sessionReadModel:
       options.sessionReadModel ?? new GatewayMobileSessionReadModel(),
+    runsReadModel:
+      options.runsReadModel ?? new GatewayMobileRunsReadModel(),
   });
   if (!options.inboxAuthority) {
     registerMobileInboxProtocol(

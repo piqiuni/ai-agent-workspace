@@ -28,6 +28,7 @@ import {
   type RunsDelegationRoundState,
   type RunsDelegationSummaryStatus,
   type RunsGatewaySnapshot,
+  type RunsOmittedCounts,
   type RunsProviderId,
   type RunsSafeActionId,
   type RunsSourceFreshness,
@@ -240,7 +241,9 @@ function normalizePermission(value: unknown): RunsDelegationPermission | null | 
 function normalizeSwarmSessionStatus(value: unknown): RunsSwarmSessionStatus | null {
   if (typeof value !== 'string' || !value || value.length > 64) return null;
   if (includesValue(RUNS_SWARM_SESSION_STATUSES, value)) return value;
-  if (value === 'completed' || value === 'failed' || value === 'outcome-unknown') return 'error';
+  if (value === 'completed') return 'idle';
+  if (value === 'failed') return 'error';
+  if (value === 'outcome-unknown' || value === 'outcome_unknown') return 'unknown';
   return 'unknown';
 }
 
@@ -278,6 +281,25 @@ function parseCapabilities(value: unknown): RunsCapabilities | null {
   const cancelDelegation = normalizeCapability(value.cancelDelegation);
   if (!tasks || !delegations || !swarms || !cancelDelegation) return null;
   return Object.freeze({ tasks, delegations, swarms, cancelDelegation });
+}
+
+function parseOmittedCounts(value: unknown): RunsOmittedCounts | null {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ['tasks', 'delegations', 'swarms', 'members']) ||
+    !isBoundedCount(value.tasks) ||
+    !isBoundedCount(value.delegations) ||
+    !isBoundedCount(value.swarms) ||
+    !isBoundedCount(value.members)
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    tasks: value.tasks,
+    delegations: value.delegations,
+    swarms: value.swarms,
+    members: value.members,
+  });
 }
 
 function parseAllowedActionId(entry: unknown): RunsSafeActionId | null {
@@ -626,6 +648,8 @@ export function parseRunsSnapshot(value: unknown): RunsGatewaySnapshot | null {
       'tasks',
       'delegations',
       'swarms',
+      'truncated',
+      'omitted',
     ]) ||
     !isSafeId(value.epoch, 128) ||
     !isBoundedCount(value.sequence, Number.MAX_SAFE_INTEGER) ||
@@ -635,16 +659,19 @@ export function parseRunsSnapshot(value: unknown): RunsGatewaySnapshot | null {
     !Array.isArray(value.delegations) ||
     value.delegations.length > MAX_DELEGATIONS ||
     !Array.isArray(value.swarms) ||
-    value.swarms.length > MAX_SWARMS
+    value.swarms.length > MAX_SWARMS ||
+    typeof value.truncated !== 'boolean'
   ) {
     return null;
   }
   const capabilities = parseCapabilities(value.capabilities);
+  const omitted = parseOmittedCounts(value.omitted);
   const tasks = value.tasks.map(parseRunsTask);
   const delegations = value.delegations.map(parseRunsDelegation);
   const swarms = value.swarms.map(parseRunsSwarm);
   if (
     !capabilities ||
+    !omitted ||
     tasks.some((task) => !task) ||
     delegations.some((delegation) => !delegation) ||
     swarms.some((swarm) => !swarm)
@@ -670,6 +697,8 @@ export function parseRunsSnapshot(value: unknown): RunsGatewaySnapshot | null {
     tasks: Object.freeze(parsedTasks),
     delegations: Object.freeze(parsedDelegations),
     swarms: Object.freeze(parsedSwarms),
+    truncated: value.truncated,
+    omitted,
   });
 }
 

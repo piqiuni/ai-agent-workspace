@@ -17,7 +17,9 @@ read-only snapshot with exactly these fields:
   workspaceLabel,
   changes,
   artifacts,
-  services
+  services,
+  truncated,
+  omitted: { changes, artifacts, services }
 }
 ```
 
@@ -28,9 +30,11 @@ strings, cookies, model keys, or SSH material. Unknown fields such as `url`,
 placeholders instead of being forwarded to UI state. Duplicate IDs also fail
 closed.
 
-`ArtifactController` keeps the last valid snapshot cached for read-only viewing.
-An offline or failed refresh never replaces that snapshot with an empty result;
-downloads, share intents, embedded previews, and service opens return `offline`
+`ArtifactController` keeps the last valid snapshot cached for read-only viewing
+across offline or failed refreshes. Permission-denied, forbidden, revoked,
+authorization-revoked, and unsupported responses clear the snapshot and all
+selections, so cached content cannot be serialized into an intent afterward.
+Downloads, share intents, embedded previews, and service opens remain disabled
 until a new authoritative snapshot is ready.
 
 ## Diff And File Tree
@@ -99,6 +103,11 @@ characters. Images and videos retain bounded dimensions; audio and video retain
 optional duration. Failure placeholders preserve the original kind and reserved
 aspect ratio so layout does not jump after a media load failure.
 
+The optional document `textTruncated` flag lets a Gateway report that it bounded
+inline text before transport. It is boolean-validated and is combined with the
+mobile projection's own character limit, so truncated document previews retain
+the visible truncation notice.
+
 ## Links, Embedding, And Services
 
 The link and embed policy is intentionally fail-closed:
@@ -163,8 +172,29 @@ the Gateway, and enforce the platform confirmation boundary.
   isolated service embeds, confirmation gates, opaque download intents, and
   receipt-verified share intents.
 
-Real Gateway service resolution, native WebView/PDF/media rendering, OS
-download/share handlers, transport authentication, and device UI acceptance are
-handled by their own M13 issues and acceptance gates. The repository has no
-mobile app build script; this issue is verified with mobile `typecheck` and
-unit tests plus the root line, i18n, and build gates.
+Issue #451 adds the real Gateway read boundary for Runs and task-scoped
+artifacts (`core.runs` in `server/src/mobile/runs/`). It reads persisted task,
+delegation, transcript, verified media-reference, and registered-service
+metadata through `GatewaySource`; the phone still never resolves a Host path or
+opens a URL automatically. Native WebView/PDF/media rendering, OS download/share
+handlers, binary transfer execution, and physical-device acceptance remain
+external V4/V5 gates. Deterministic verification covers the server read model
+and projection, mobile real-source binding, controller ACK/resync, artifact
+projection, typecheck, line limits, and i18n.
+
+Runs responses carry explicit `truncated`/`omitted` metadata and must be bounded
+below the shared 16 KiB JSON string limit and 64 KiB control-frame limit. The
+real-ready binding requires the negotiated `core.runs` capability and exact
+method revisions/safety before sending any request; `runs.snapshot` and
+`runs.follow` are required, while `runs.artifacts` is validated only when
+advertised. Runs use the existing `OfflineDataProvider` gateway/user partition
+and include gateway/user/device trust context in every cache key. `suspended`
+restores a snapshot only while the same process/provider instance still holds
+it, without becoming a generic error; revocation tombstones the last trusted
+scope, and switches cannot read another partition.
+
+Production startup does **not** wire cross-process encrypted Runs persistence:
+the JS-shell provider uses `do-not-persist` process memory. Cache restoration
+after a killed/restarted process is not claimed or verified; an encrypted
+`NativeEncryptedStorage` adapter would have to be wired by a separate native
+device acceptance change before making that claim.

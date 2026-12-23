@@ -66,7 +66,7 @@ export class ArtifactController {
 
   async load(sessionId: string): Promise<void> {
     if (this.isDisposed()) return;
-    if (!isSafeText(sessionId, 256)) {
+    if (!isSafeText(sessionId, 2_048)) {
       this.update({ phase: 'error', errorCode: 'invalid_session' });
       return;
     }
@@ -104,11 +104,47 @@ export class ArtifactController {
         selectedArtifactId: currentArtifact?.id ?? snapshot.artifacts[0]?.id ?? null,
         errorCode: null,
       });
-    } catch {
+    } catch (cause) {
       if (generation !== this.generation || this.isDisposed()) return;
+      const code =
+        cause && typeof cause === 'object'
+          ? (cause as { readonly code?: unknown }).code
+          : null;
+      const permissionFailure =
+        code === 'permission-denied' ||
+        code === 'permission_denied' ||
+        code === 'forbidden' ||
+        code === 'revoked' ||
+        code === 'authorization_revoked';
+      const unsupportedFailure =
+        code === 'unsupported-capability' || code === 'unsupported-method';
+      if (permissionFailure) {
+        this.update({
+          phase: 'error',
+          snapshot: null,
+          selectedFileId: null,
+          selectedArtifactId: null,
+          errorCode: 'artifacts_permission_denied',
+        });
+        return;
+      }
+      if (unsupportedFailure) {
+        this.update({
+          phase: 'error',
+          snapshot: null,
+          selectedFileId: null,
+          selectedArtifactId: null,
+          errorCode: 'artifacts_unsupported',
+        });
+        return;
+      }
+      const offline =
+        code === 'offline' || code === 'transport-unavailable';
+      const errorCode =
+        offline ? 'artifacts_offline' : 'artifacts_unavailable';
       this.update({
-        phase: this.state.snapshot ? 'offline' : 'error',
-        errorCode: 'artifacts_unavailable',
+        phase: this.state.snapshot || offline ? 'offline' : 'error',
+        errorCode,
       });
     }
   }

@@ -27,6 +27,10 @@ import {
   type MobileSessionReadModel,
 } from "../protocol/sessionAdapter.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
+import {
+  registerMobileRunsReadModel,
+  type MobileRunsReadModel,
+} from "../runs/index.js";
 import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import type { MobileInboxAuthority } from "../inbox/types.js";
@@ -73,6 +77,7 @@ export interface MobileGatewayRuntimeOptions {
   readonly resourceAuthorizer?: MobileResourceAuthorizer;
   readonly sessionReadModel?: MobileSessionReadModel;
   readonly inboxAuthority?: MobileInboxAuthority;
+  readonly runsReadModel?: MobileRunsReadModel;
   readonly gatewayHttpPort?: number;
   readonly sshMobileProtocolPort?: number;
   readonly noiseEngine?: GatewayNoiseEngine;
@@ -218,6 +223,9 @@ export class MobileGatewayRuntime {
     if (options.inboxAuthority) {
       registerMobileInboxProtocol(this.registry, options.inboxAuthority);
     }
+    if (options.runsReadModel) {
+      registerMobileRunsReadModel(this.registry, options.runsReadModel);
+    }
     this.operationLedger = new SqliteMobileOperationLedger(options.database, {
       retentionMs: options.operationRetentionMs,
     });
@@ -357,8 +365,12 @@ export class MobileGatewayRuntime {
       ) {
         return null;
       }
-      const auth = this.identityService.authContextForDevice(device.userId, device.id);
-      if (!auth) return null;
+      const deviceAuth = this.identityService.authContextForDevice(device.userId, device.id);
+      if (!deviceAuth) return null;
+      const auth = Object.freeze({
+        ...deviceAuth,
+        gatewayId: this.gateway.gatewayId,
+      });
       const grants = this.identityRepository.listActiveGrants(device.id, device.userId);
       const digest = Buffer.from(
         mobileGrantSetDigest(
@@ -389,6 +401,7 @@ export class MobileGatewayRuntime {
       auth: {
         userId: context.pending.userId,
         deviceId: binding.deviceId,
+        gatewayId: this.gateway.gatewayId,
         grantRevision: "0",
         grants: [],
       },

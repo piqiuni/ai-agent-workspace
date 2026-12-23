@@ -28,6 +28,7 @@ import type { ArtifactController } from './artifactController';
 import {
   artifactFailureText,
   artifactKindText,
+  artifactStateErrorTitle,
   formatDuration,
   formatTemplate,
   intentDenyText,
@@ -65,12 +66,20 @@ export function ArtifactPreviewPanel({
   const snapshot = state.snapshot;
 
   if (!snapshot) {
-    if (state.phase === 'error' || state.phase === 'disposed') {
+    if (
+      state.phase === 'error' ||
+      state.phase === 'offline' ||
+      state.phase === 'disposed'
+    ) {
       return (
         <StateView
-          kind="error"
-          title={copy.artifacts.errorTitle}
-          body={copy.artifacts.errorBody}
+          kind={state.phase === 'offline' ? 'offline' : 'error'}
+          title={artifactStateErrorTitle(state.errorCode, copy.artifacts)}
+          body={
+            state.phase === 'offline'
+              ? copy.artifacts.offline
+              : copy.artifacts.errorBody
+          }
         />
       );
     }
@@ -84,6 +93,13 @@ export function ArtifactPreviewPanel({
   }
 
   if (snapshot.artifacts.length === 0 && snapshot.services.length === 0) {
+    if (snapshot.truncated) {
+      return (
+        <View style={styles.container} testID="artifact-preview-panel">
+          <InlineNotice text={copy.artifacts.truncated} tone="warning" />
+        </View>
+      );
+    }
     return (
       <StateView
         kind="empty"

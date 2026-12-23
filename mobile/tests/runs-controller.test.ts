@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { availableTaskActions } from '../src/features/runs/projection';
 import { RunsController } from '../src/features/runs/runsController';
+import { buildRunsScreenModel } from '../src/features/runs/runsScreenModel';
+import type { RunsCapabilities } from '../src/features/runs/types';
 import {
   NOW,
   FakeRunsClient,
@@ -339,5 +341,158 @@ test('RunsController retains long deterministic task lists without inventing ter
   assert.equal(tasks[0]?.state, 'outcome_unknown');
   assert.equal(tasks.at(-1)?.id, 'task:399');
   assert.equal(tasks.at(-1)?.state, 'failed');
+  await controller.dispose();
+});
+
+test('subscription and disconnect causes fail closed for permission and unsupported errors', async () => {
+  for (const [code, expectedPhase] of [
+    ['permission-denied', 'permission-denied'],
+    ['forbidden', 'permission-denied'],
+    ['authorization_revoked', 'permission-denied'],
+    ['unsupported-capability', 'unsupported'],
+    ['unsupported-method', 'unsupported'],
+  ] as const) {
+    const client = new FakeRunsClient();
+    client.snapshots.push(snapshot());
+    client.subscriptionError = Object.assign(new Error(code), { code });
+    let snapshotsCached = 0;
+    let authorizationCleared = 0;
+    const controller = new RunsController(client, null, {
+      onSnapshot: () => {
+        snapshotsCached += 1;
+      },
+      onAuthorizationCleared: () => {
+        authorizationCleared += 1;
+      },
+    });
+    await controller.start();
+    const state = controller.getState();
+    assert.equal(state.phase, expectedPhase, code);
+    assert.equal(state.projection, null, code);
+    assert.equal(state.cursor, null, code);
+    assert.equal(state.cached, false, code);
+    assert.equal(snapshotsCached, 0, "failed subscriptions must not populate derived cache");
+    assert.equal(authorizationCleared, 1, code);
+    await controller.dispose();
+  }
+
+  const client = new FakeRunsClient();
+  client.snapshots.push(snapshot());
+  const controller = new RunsController(client);
+  await controller.start();
+  assert.equal(controller.getState().phase, 'ready');
+  client.onDisconnect?.({ code: 'authorization_revoked' });
+  assert.equal(controller.getState().phase, 'permission-denied');
+  assert.equal(controller.getState().projection, null);
+  await controller.dispose();
+});
+
+test('screen model keeps mixed capability warnings visible instead of showing a global empty state', () => {
+  const source = {
+    state: 'ready' as const,
+    identity: {
+      mode: 'fixture' as const,
+      gatewayId: 'gw:v1:fixture',
+      connectionEpoch: 'epoch',
+      capabilityDigest: 'digest',
+    },
+    runs: new FakeRunsClient(),
+    artifactsForTask: () => ({ readSnapshot: async () => null }),
+    fixtureControls: true,
+    capabilities: [],
+  };
+  const mixed = Object.freeze({
+    phase: 'ready' as const,
+    projection: Object.freeze({
+      epoch: 'epoch-1',
+      sequence: 0,
+      capturedAt: NOW,
+      capabilities: capabilities({
+        tasks: 'supported',
+        delegations: 'supported',
+        swarms: 'unknown',
+      }) as unknown as RunsCapabilities,
+      tasks: [],
+      delegations: [],
+      swarms: [],
+      truncated: false,
+      omitted: { tasks: 0, delegations: 0, swarms: 0, members: 0 },
+    }),
+    cursor: { epoch: 'epoch-1', sequence: 0 },
+    identity: source.identity,
+    scopeKey: null,
+    cached: false,
+    cachedAt: null,
+    errorCode: null,
+    revision: 1,
+  });
+  assert.equal(buildRunsScreenModel(source, mixed).phase, 'ready');
+
+  const unsupported = Object.freeze({
+    ...mixed,
+    projection: Object.freeze({
+      ...mixed.projection,
+      capabilities: capabilities({
+        tasks: 'supported',
+        delegations: 'unsupported',
+        swarms: 'supported',
+      }) as unknown as RunsCapabilities,
+    }),
+  });
+  assert.equal(buildRunsScreenModel(source, unsupported).phase, 'ready');
+
+  const empty = Object.freeze({
+    ...mixed,
+    phase: 'empty' as const,
+    projection: Object.freeze({
+      ...mixed.projection,
+      capabilities: capabilities({
+        tasks: 'supported',
+        delegations: 'supported',
+        swarms: 'supported',
+      }) as unknown as RunsCapabilities,
+    }),
+  });
+  assert.equal(buildRunsScreenModel(source, empty).phase, 'empty');
+
+  const truncated = Object.freeze({
+    ...mixed,
+    phase: 'ready' as const,
+    projection: Object.freeze({
+      ...mixed.projection,
+      capabilities: capabilities({
+        tasks: 'supported',
+        delegations: 'supported',
+        swarms: 'supported',
+      }) as unknown as RunsCapabilities,
+      truncated: true,
+      omitted: { tasks: 25, delegations: 0, swarms: 0, members: 0 },
+    }),
+  });
+  assert.equal(buildRunsScreenModel(source, truncated).phase, 'ready');
+});
+
+test('cached snapshot seeds show read-only content while a ready source revalidates', async () => {
+  const oldSnapshot = snapshot({ tasks: [task({ title: 'Cached old title' })] });
+  const parsedSeed = (await import('../src/features/runs/validation')).parseRunsSnapshot(
+    oldSnapshot,
+  );
+  assert.ok(parsedSeed);
+  const client = new FakeRunsClient();
+  client.snapshots.push(snapshot({ tasks: [task({ title: 'Fresh title' })] }));
+  let persisted = 0;
+  const controller = new RunsController(client, null, {
+    seed: { snapshot: parsedSeed, cachedAt: NOW - 5_000 },
+    onSnapshot: () => {
+      persisted += 1;
+    },
+  });
+  assert.equal(controller.getState().cached, true);
+  assert.equal(controller.getState().projection?.tasks[0]?.title, 'Cached old title');
+  await controller.start();
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().cached, false);
+  assert.equal(controller.getState().projection?.tasks[0]?.title, 'Fresh title');
+  assert.equal(persisted, 1);
   await controller.dispose();
 });

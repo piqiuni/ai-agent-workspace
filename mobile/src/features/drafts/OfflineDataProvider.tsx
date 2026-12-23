@@ -9,10 +9,13 @@ import {
   type PropsWithChildren,
 } from 'react';
 import {
+  type CachedReadModel,
   DO_NOT_PERSIST_POLICY,
   OfflineFoundationError,
   type OfflineDraft,
   type OfflineScope,
+  type GetReadModelInput,
+  type PutReadModelInput,
 } from '../cache';
 import {
   createOfflineDataController,
@@ -43,6 +46,20 @@ export interface OfflineDataContextValue {
   readonly errorCode: string | null;
   saveDraft(input: Omit<SaveDraftInput, 'scope'>): Promise<OfflineDraft>;
   getDraft(input: Omit<GetDraftInput, 'scope'>): Promise<OfflineDraft | null>;
+  putReadModel(
+    input: Omit<PutReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel>;
+  getReadModel(
+    input: Omit<GetReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel | null>;
+  putReadModelForScope(
+    targetScope: OfflineScope,
+    input: Omit<PutReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel>;
+  getReadModelForScope(
+    targetScope: OfflineScope,
+    input: Omit<GetReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel | null>;
   clearOfflineData(): Promise<void>;
   refresh(): Promise<void>;
 }
@@ -61,6 +78,8 @@ export function OfflineDataProvider({
   if (!controllerRef.current) {
     controllerRef.current =
       controller ??
+      // Production JS-shell startup intentionally uses process-memory only.
+      // Cross-process persistence requires a separately wired native adapter.
       createOfflineDataController({
         policy: DO_NOT_PERSIST_POLICY,
         clock: { now: () => Date.now() },
@@ -142,6 +161,36 @@ export function OfflineDataProvider({
     [activeController, gatewayId, userId],
   );
 
+  const putReadModel = useCallback(
+    (input: Omit<PutReadModelInput, 'scope'>): Promise<CachedReadModel> =>
+      activeController.putReadModel({ gatewayId, userId }, input),
+    [activeController, gatewayId, userId],
+  );
+
+  const getReadModel = useCallback(
+    (input: Omit<GetReadModelInput, 'scope'>): Promise<CachedReadModel | null> =>
+      activeController.getReadModel({ gatewayId, userId }, input),
+    [activeController, gatewayId, userId],
+  );
+
+  const putReadModelForScope = useCallback(
+    (
+      targetScope: OfflineScope,
+      input: Omit<PutReadModelInput, 'scope'>,
+    ): Promise<CachedReadModel> =>
+      activeController.putReadModel(targetScope, input),
+    [activeController],
+  );
+
+  const getReadModelForScope = useCallback(
+    (
+      targetScope: OfflineScope,
+      input: Omit<GetReadModelInput, 'scope'>,
+    ): Promise<CachedReadModel | null> =>
+      activeController.getReadModel(targetScope, input),
+    [activeController],
+  );
+
   const value = useMemo<OfflineDataContextValue>(
     () => ({
       view,
@@ -151,10 +200,26 @@ export function OfflineDataProvider({
       errorCode,
       saveDraft,
       getDraft,
+      putReadModel,
+      getReadModel,
+      putReadModelForScope,
+      getReadModelForScope,
       clearOfflineData,
       refresh,
     }),
-    [busy, clearOfflineData, errorCode, getDraft, refresh, saveDraft, view],
+    [
+      busy,
+      clearOfflineData,
+      errorCode,
+      getDraft,
+      getReadModel,
+      getReadModelForScope,
+      putReadModel,
+      putReadModelForScope,
+      refresh,
+      saveDraft,
+      view,
+    ],
   );
 
   return <OfflineDataContext.Provider value={value}>{children}</OfflineDataContext.Provider>;

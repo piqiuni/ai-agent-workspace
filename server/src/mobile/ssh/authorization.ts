@@ -265,8 +265,12 @@ function authorizeApprovedDevice(
     })),
   );
   if (capabilityDigest !== bytesToHex(binding.capabilitySetDigest)) return null;
-  const auth = dependencies.identityService.authContextForDevice(device.userId, device.id);
-  if (!auth) return null;
+  const deviceAuth = dependencies.identityService.authContextForDevice(device.userId, device.id);
+  if (!deviceAuth) return null;
+  const auth = Object.freeze({
+    ...deviceAuth,
+    gatewayId: dependencies.gatewayId,
+  });
   return {
     auth,
     expectedDeviceX25519PublicKey: expectedKey,
@@ -330,6 +334,7 @@ function authorizeApprovedPairingStatus(
     auth: Object.freeze({
       userId: device.userId,
       deviceId: device.id,
+      gatewayId: dependencies.gatewayId,
       grantRevision: "0",
       grants: Object.freeze([]),
     }),
@@ -384,6 +389,7 @@ function authorizePendingDevice(
     auth: Object.freeze({
       userId: intent.userId,
       deviceId: binding.deviceId,
+      gatewayId: dependencies.gatewayId,
       grantRevision: "0",
       grants: Object.freeze([]),
     }),

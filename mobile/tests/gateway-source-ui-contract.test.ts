@@ -15,9 +15,11 @@ test('root layout provides GatewaySource and never uses a preview cache scope', 
   assert.match(layout, /<GatewaySourceProvider>/);
   assert.match(layout, /offlinePartitionForGatewaySource\(source\)/);
   assert.match(layout, /<ScopedOfflineDataProvider>/);
+  assert.doesNotMatch(layout, /encrypted-at-rest|NativeEncryptedStorage|controller=/);
   const offlineProvider = source('src/features/drafts/OfflineDataProvider.tsx');
   assert.doesNotMatch(offlineProvider, /gw:v1:preview|preview-user|PREVIEW_SCOPE/);
-  assert.match(offlineProvider, /do-not-persist/);
+  assert.match(offlineProvider, /DO_NOT_PERSIST_POLICY/);
+  assert.match(offlineProvider, /policy: DO_NOT_PERSIST_POLICY/);
 });
 
 test('connection surfaces explicitly distinguish demo simulation from the real Gateway', () => {

@@ -70,7 +70,7 @@ resync on a gap, epoch change, or malformed event.
   the Gateway explicitly supports cancellation, the action appears in
   `allowedActions`, and evidence is fresh. The mobile projection drops HTTP
   paths, marks the action as requiring confirmation, and never renders it in the
-  read-only fixture UI. Failed, stopped, offline, stale, and unknown rows expose
+  read-only detail sheet. Failed, stopped, offline, stale, and unknown rows expose
   no retry or cancel action.
 - Delegation summaries derive the same task semantics from plan, queue, and
   runtime evidence. They contain no prompt, filesystem root, diff, or mutation
@@ -81,6 +81,14 @@ resync on a gap, epoch change, or malformed event.
 - Snapshots distinguish `unsupported`, `unknown`, non-authoritative empty, and
   authoritative empty capability results. Offline or failed refreshes keep only
   a clearly labeled cached read-only snapshot; authorization loss clears it.
+
+Issue `#451` binds `RunsScreen` to the authenticated `GatewaySource`: only an
+explicit demo selection uses fixtures, while real mode calls `runs.snapshot`,
+`runs.follow`, and `runs.artifacts` through the negotiated protocol handle.
+Task details reuse the controlled `ArtifactChangesPanel` and
+`ArtifactPreviewPanel` for the same task, with explicit feedback for large,
+binary, expired, unavailable, or out-of-scope content and no automatic open or
+generic retry. See `docs/runs-artifacts.md`.
 
 ## Offline Data And Reconnect
 
@@ -182,9 +190,12 @@ The deterministic tests cover:
   phone-viewport geometry contracts;
 - Runs snapshot validation, task/delegation/Swarm projection semantics, safe
   action gating, unknown-state handling, cursor resync, cached offline recovery,
-  and capability/error states;
+  capability/error states, and real Gateway `runs.snapshot` / `runs.follow`
+  plus optional advertised `runs.artifacts` binding with task-scoped controlled
+  previews;
 - dark/light contrast gates and absence of unsafe local retry semantics;
-- offline partitions, restart persistence, encryption boundary, resync,
+- offline partitions, injected encrypted-storage persistence, encryption
+  boundary, resync,
   cache/draft limits, scoped clearing, manual recovery, and no-auto-send flows.
 
 Read-only usage/quota projection, sanitized template selection, and allowlisted

@@ -17,6 +17,7 @@ import {
   type AgySwarmSummary,
   type CollectAgySwarmDeps,
 } from "./agySwarm/index.js";
+import { selectCachedAgySwarmCandidates } from "./agySwarm/cacheCandidates.js";
 
 export interface AgyConversation {
   id: string;
@@ -75,6 +76,11 @@ const states = new Map<string, AgyState>();
 const listCache = new BoundedCache<string, { at: number; conversations: AgyConversation[] }>({
   maxEntries: 128,
 });
+const swarmListCache = new BoundedCache<
+  string,
+  { at: number; conversations: readonly AgyConversation[]; totalCandidates: number }
+>({ maxEntries: 128 });
+export const AGY_LIST_CACHE_TTL_MS = 30_000;
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const AGY_ID_PREFIX = "agy:";
@@ -99,6 +105,26 @@ export function hostSupportsAgy(host: HostRow): boolean {
     Array.isArray(host.config.providers) &&
     host.config.providers.includes("agy")
   );
+}
+
+export function cachedAgyConversations(
+  userId: string,
+  hostId: string,
+  now = Date.now(),
+): {
+  readonly conversations: readonly AgyConversation[];
+  readonly cachedAt: number;
+  readonly fresh: boolean;
+  readonly totalCandidates: number;
+} | null {
+  const cached = swarmListCache.get(`${userId}:${hostId}`);
+  if (!cached) return null;
+  return Object.freeze({
+    conversations: cached.conversations,
+    cachedAt: cached.at,
+    fresh: now - cached.at >= 0 && now - cached.at < AGY_LIST_CACHE_TTL_MS,
+    totalCandidates: cached.totalCandidates,
+  });
 }
 
 function stateKey(userId: string, hostId: string, conversationId: string): string {
@@ -227,7 +253,12 @@ export async function listAgyConversations(
   const cacheKey = `${userId}:${host.id}`;
   const cached = listCache.get(cacheKey);
   const search = options.search?.trim().toLowerCase() ?? "";
-  if (!options.force && !search && cached && Date.now() - cached.at < 30_000) {
+  if (
+    !options.force &&
+    !search &&
+    cached &&
+    Date.now() - cached.at < AGY_LIST_CACHE_TTL_MS
+  ) {
     return { conversations: cached.conversations, warning: null };
   }
   try {
@@ -252,7 +283,14 @@ export async function listAgyConversations(
           (options.includeInternal || !row.internal) &&
           (options.includeEmpty || row.numSteps > 0),
       );
-    if (!search) listCache.set(cacheKey, { at: Date.now(), conversations });
+    if (!search) {
+      const at = Date.now();
+      listCache.set(cacheKey, { at, conversations });
+      swarmListCache.set(cacheKey, {
+        at,
+        ...selectCachedAgySwarmCandidates(conversations),
+      });
+    }
     const filtered = search
       ? conversations.filter(
           (row) =>
@@ -687,6 +725,7 @@ export async function sendAgyMessage(
       30_000,
     );
     listCache.delete(`${userId}:${host.id}`);
+    swarmListCache.delete(`${userId}:${host.id}`);
   } catch (error) {
     state.running = false;
     state.pendingText = state.pendingText.filter((entry) => entry !== trimmed);

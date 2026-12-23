@@ -43,6 +43,8 @@ Gateway 身份，`userId` 必须是已认证的 Gateway 用户；两者都只允
 当前 `OfflineDataProvider` 在纯 JavaScript 壳中使用 `do-not-persist`，因此
 离线草稿可在一个进程生命周期内保存和清除，但不会伪装成加密持久化。真实
 iOS/Android Keychain/Keystore 适配器与真机杀进程验收仍由设备验收 Issue 覆盖。
+Runs 在 `suspended` 下只复用当前进程内仍存活的只读缓存；生产入口没有注入
+持久化 `NativeEncryptedStorage` 控制器，因此不宣称杀进程/冷启动后的恢复。
 根布局不再使用固定的 `gw:v1:preview` / `preview-user` 预览分区。只有
 `GatewaySource` 的 `cacheScope` 为 `trusted-read-only` 时，才使用已认证的
 `gatewayId` 与服务端从认证绑定派生的不透明 `userScope` 建立 `OfflineScope`

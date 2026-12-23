@@ -33,6 +33,7 @@ export interface MobileAuthGrantScope {
 export interface MobileAuthContext {
   readonly userId: string;
   readonly deviceId: string;
+  readonly gatewayId?: string;
   readonly grantRevision: string;
   readonly grants: readonly string[];
   readonly grantScopes?: readonly MobileAuthGrantScope[];

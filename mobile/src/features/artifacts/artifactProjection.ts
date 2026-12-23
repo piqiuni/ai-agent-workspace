@@ -315,6 +315,18 @@ function projectDocument(
       previousKind: 'document',
     });
   }
+  if (
+    record.textTruncated !== undefined &&
+    typeof record.textTruncated !== 'boolean'
+  ) {
+    return createArtifactFailurePlaceholder({
+      id,
+      title,
+      reason: 'invalid',
+      detailCode: 'artifact_text_invalid',
+      previousKind: 'document',
+    });
+  }
   const preview =
     typeof record.text === 'string'
       ? sanitizePreviewText(record.text, limits.maxInlineTextCharacters)
@@ -328,7 +340,7 @@ function projectDocument(
     resource,
     presentation,
     previewText: preview.text,
-    textTruncated: preview.truncated,
+    textTruncated: preview.truncated || record.textTruncated === true,
     requiresIsolatedViewer: false,
     state: 'ready',
   });
@@ -488,7 +500,7 @@ export function projectArtifact(
     kind === 'image' || kind === 'video'
       ? ['width', 'height', ...(kind === 'video' ? ['durationMs'] : [])]
       : kind === 'document'
-        ? ['text']
+        ? ['text', 'textTruncated']
         : ['durationMs'];
   if (
     !hasAllowedKeys(raw, READY_BASE_KEYS, optionalKeys) ||

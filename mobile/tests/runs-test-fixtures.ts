@@ -106,6 +106,13 @@ export function snapshot(
     tasks: [task()],
     delegations: [delegation()],
     swarms: [swarm()],
+    truncated: false,
+    omitted: {
+      tasks: 0,
+      delegations: 0,
+      swarms: 0,
+      members: 0,
+    },
     ...overrides,
   };
 }
@@ -114,10 +121,11 @@ export class FakeRunsClient implements RunsGatewayClient {
   readonly snapshots: Array<unknown | Error> = [];
   readonly fetchCalls: Array<RunsCursor | null> = [];
   readonly subscribeCursors: RunsCursor[] = [];
+  readonly acks: RunsCursor[] = [];
   subscriptionCloseCalls = 0;
   subscriptionError: Error | null = null;
   onEvent: ((event: unknown) => void) | null = null;
-  onDisconnect: (() => void) | null = null;
+  onDisconnect: ((cause?: unknown) => void) | null = null;
 
   async fetchSnapshot(input: {
     readonly cursor: RunsCursor | null;
@@ -139,6 +147,9 @@ export class FakeRunsClient implements RunsGatewayClient {
     this.onEvent = input.onEvent;
     this.onDisconnect = input.onDisconnect;
     return {
+      ack: (cursor) => {
+        this.acks.push(cursor);
+      },
       close: () => {
         this.subscriptionCloseCalls += 1;
       },
