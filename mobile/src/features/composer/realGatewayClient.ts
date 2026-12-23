@@ -1,5 +1,6 @@
 import {
   encodeBinaryTransferFrame,
+  validateOperationLookup,
   validateOperationReceipt,
   type OperationReceipt,
 } from '@sovrel/mobile-contracts';
@@ -263,6 +264,53 @@ export function createRealComposerGatewayClient(
         { sessionId: input.sessionId },
         input.operationId,
       );
+    },
+
+    async resolveOperation(input) {
+      let raw: unknown;
+      try {
+        raw = await transport.request('operations.status', {
+          operationId: input.operationId,
+        });
+      } catch (error) {
+        const deterministic = deterministicProtocolCode(error);
+        if (deterministic) {
+          throw new ComposerGatewayError({
+            code: deterministic,
+            outcomeUnknown: false,
+            operationId: input.operationId,
+          });
+        }
+        throw new ComposerGatewayError({
+          code: 'operation_outcome_unknown',
+          outcomeUnknown: true,
+          operationId: input.operationId,
+        });
+      }
+      const validation = validateOperationLookup(raw);
+      const lookup = validation.ok ? validation.value : null;
+      if (!lookup || lookup.operationId !== input.operationId) {
+        throw new ComposerGatewayError({
+          code: 'operation_receipt_invalid',
+          outcomeUnknown: true,
+          operationId: input.operationId,
+        });
+      }
+      if (lookup.state === 'not_seen') {
+        return {
+          operationId: input.operationId,
+          state: 'not_seen' as const,
+          errorCode: null,
+        };
+      }
+      return {
+        operationId: input.operationId,
+        state: lookup.state,
+        errorCode:
+          lookup.state === 'rejected' || lookup.state === 'outcome_unknown'
+            ? lookup.error?.code ?? 'operation_outcome_unknown'
+            : null,
+      };
     },
 
     async cancelPending(input: ComposerCancelInput): Promise<ComposerCancelReceipt> {

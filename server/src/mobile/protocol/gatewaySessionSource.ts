@@ -43,7 +43,11 @@ export interface GatewayTranscriptSourceResult {
 }
 
 export interface GatewayMobileSessionSource {
-  listWork(userId: string, signal: AbortSignal): Promise<GatewayWorkSourceData>;
+  listWork(
+    userId: string,
+    signal: AbortSignal,
+    options?: { readonly fresh?: boolean },
+  ): Promise<GatewayWorkSourceData>;
   readTranscript(
     userId: string,
     sessionId: string,
@@ -85,6 +89,7 @@ export function createGatewayMobileSessionSource(
   const listWork = async (
     userId: string,
     signal: AbortSignal,
+    options: { readonly fresh?: boolean } = {},
   ): Promise<GatewayWorkSourceData> => {
     signal.throwIfAborted();
     const hosts = readHosts(userId).filter((host) => host.config.enabled !== false);
@@ -104,6 +109,7 @@ export function createGatewayMobileSessionSource(
         projectFilter: "",
         ephemeralFilter: "exclude",
         limit: MAX_DISCOVERY_LIMIT,
+        fresh: options.fresh === true,
         signal,
       }),
       signal,

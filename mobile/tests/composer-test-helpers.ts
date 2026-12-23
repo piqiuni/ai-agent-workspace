@@ -4,6 +4,7 @@ import type {
   ComposerCancelReceipt,
   ComposerGatewayClient,
   ComposerInterruptInput,
+  ComposerOperationResolution,
   ComposerOperationReceipt,
   ComposerPlatformAdapter,
   ComposerRecordedAudio,
@@ -140,6 +141,9 @@ export class FakeComposerClient implements ComposerGatewayClient {
     acceptedReceipt(input.operationId);
   interruptHandler: (input: ComposerInterruptInput) => Promise<ComposerOperationReceipt> =
     async (input) => acceptedReceipt(input.operationId);
+  resolveOperationHandler:
+    | ((input: { readonly operationId: string }) => Promise<ComposerOperationResolution>)
+    | null = null;
   cancelHandler: (input: ComposerCancelInput) => Promise<ComposerCancelReceipt> = async (input) => ({
     operationId: input.operationId,
     state: 'canceled',
@@ -177,6 +181,15 @@ export class FakeComposerClient implements ComposerGatewayClient {
   interrupt(input: ComposerInterruptInput): Promise<ComposerOperationReceipt> {
     this.interruptCalls.push(input);
     return this.interruptHandler(input);
+  }
+
+  resolveOperation(input: {
+    readonly operationId: string;
+  }): Promise<ComposerOperationResolution> {
+    if (!this.resolveOperationHandler) {
+      return Promise.reject(new Error('operation status unavailable'));
+    }
+    return this.resolveOperationHandler(input);
   }
 
   cancelPending(input: ComposerCancelInput): Promise<ComposerCancelReceipt> {

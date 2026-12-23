@@ -894,7 +894,9 @@ test('persistent unknown write guards survive controller recreation and fail clo
   assert.equal(await first.send(), false);
   await settle();
   assert.equal(first.getState().unknownOperationIds.includes(makeOperationId(61)), true);
-  const [storageKey, storedValue] = [...values.entries()][0]!;
+  const [storageKey, storedValue] = [...values.entries()].find(([key]) =>
+    key.startsWith('sovrel.composer.unknown-writes.v1.'),
+  )!;
   assert.match(storageKey, /^sovrel\.composer\.unknown-writes\.v1\.[0-9a-f]{64}$/);
   assert.equal(storageKey.includes(scope.gatewayId), false);
   assert.equal(JSON.parse(storedValue).includes(makeOperationId(61)), true);

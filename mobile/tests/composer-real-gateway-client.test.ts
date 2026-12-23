@@ -95,6 +95,7 @@ class FakeComposerTransport {
   forceSendDeterministic = false;
   forceSendUnknown = false;
   forceSendRevoked = false;
+  operationStatusResponse: unknown = null;
   snapshotOverride: Partial<ComposerSnapshot> | null = null;
 
   async request(
@@ -183,6 +184,12 @@ class FakeComposerTransport {
         kind: 'upload',
         id: UPLOAD_ID,
       });
+    }
+    if (method === 'operations.status') {
+      if (this.operationStatusResponse === null) {
+        throw new Error('operation status unavailable');
+      }
+      return this.operationStatusResponse;
     }
     throw new Error(`unexpected method ${method}`);
   }
@@ -342,4 +349,47 @@ test('real composer client maps deterministic rejection and locks unknown finali
   assert.equal(revoked.getState().draft, 'possible dispatch before revocation');
   assert.equal(revoked.getState().unknownOperationIds.length, 1);
   await revoked.dispose();
+});
+
+test('real composer client validates authoritative operation status lookups', async () => {
+  const transport = new FakeComposerTransport();
+  const client = createRealComposerGatewayClient(transport, {
+    sessionId: SESSION_ID,
+    platform: platform(),
+  });
+  const operationId = makeOperationId(201);
+  transport.operationStatusResponse = receipt(
+    operationId,
+    'sessions.send',
+    'accepted',
+  );
+  assert.deepEqual(await client.resolveOperation?.({ operationId }), {
+    operationId,
+    state: 'accepted',
+    errorCode: null,
+  });
+
+  transport.operationStatusResponse = {
+    operationId,
+    state: 'not_seen',
+    safeToResendSameOperationId: true,
+  };
+  assert.deepEqual(await client.resolveOperation?.({ operationId }), {
+    operationId,
+    state: 'not_seen',
+    errorCode: null,
+  });
+
+  transport.operationStatusResponse = receipt(
+    makeOperationId(202),
+    'sessions.send',
+    'accepted',
+  );
+  await assert.rejects(
+    client.resolveOperation?.({ operationId }) ?? Promise.resolve(null),
+    (error: unknown) =>
+      error instanceof Error &&
+      'code' in error &&
+      (error as { code?: string }).code === 'operation_receipt_invalid',
+  );
 });

@@ -19,6 +19,7 @@ export interface GatewayMobileComposerSessionResolver {
     userId: string,
     sessionId: string,
     signal: AbortSignal,
+    options?: { readonly fresh?: boolean },
   ): Promise<ResolvedComposerSession>;
 }
 
@@ -38,9 +39,11 @@ export function createGatewayMobileComposerSessionResolver(
   const source = options.source ?? createGatewayMobileSessionSource();
   const readHosts = options.listHosts ?? listHosts;
   return {
-    async resolve(userId, sessionId, signal) {
+    async resolve(userId, sessionId, signal, options) {
       signal.throwIfAborted();
-      const work = await source.listWork(userId, signal);
+      const work = await source.listWork(userId, signal, {
+        fresh: options?.fresh === true,
+      });
       signal.throwIfAborted();
       const session = work.sessions.find(
         (candidate) =>

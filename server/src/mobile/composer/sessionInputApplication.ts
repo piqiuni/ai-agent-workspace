@@ -630,8 +630,14 @@ function isQueueMethodUnsupported(error: unknown): boolean {
   );
 }
 
+export interface SessionInterruptRuntime {
+  readonly interruptLocalAgy?: typeof interruptLocalAgyResume;
+  readonly interruptAgyConversation?: typeof interruptAgyConversation;
+}
+
 export async function executeSessionInterruptInput(
   input: SessionInterruptInput,
+  runtime: SessionInterruptRuntime = {},
 ): Promise<SessionInputExecutionResult> {
   const { userId, host, target, body } = input;
   const { provider, nativeId, threadId } = target;
@@ -661,6 +667,9 @@ export async function executeSessionInterruptInput(
         nativeId,
         body,
       });
+      if (payload.ok === false) {
+        return interruptNotApplied("Claude Code");
+      }
       return { ok: true, payload };
     } catch (error) {
       return inputFailure(error);
@@ -683,13 +692,19 @@ export async function executeSessionInterruptInput(
       return { ok: true, payload: canceled };
     }
     if (host.config.kind === "local") {
-      return { ok: true, payload: interruptLocalAgyResume(cid) };
+      const payload = (runtime.interruptLocalAgy ?? interruptLocalAgyResume)(cid);
+      if (!payload.ok) return interruptNotApplied("AGY");
+      return { ok: true, payload };
     }
     if (host.config.kind === "agent" && hostSupportsAgy(host)) {
       try {
+        const payload = await (
+          runtime.interruptAgyConversation ?? interruptAgyConversation
+        )(userId, host, cid);
+        if (payload.ok === false) return interruptNotApplied("AGY");
         return {
           ok: true,
-          payload: await interruptAgyConversation(userId, host, cid),
+          payload,
         };
       } catch (error) {
         return inputFailure(error);
@@ -759,6 +774,17 @@ export async function executeSessionInterruptInput(
   } catch (error) {
     return inputFailure(error);
   }
+}
+
+function interruptNotApplied(providerLabel: string): SessionInputFailure {
+  return failure(
+    {
+      status: 409,
+      error: `${providerLabel} did not interrupt an active turn`,
+      code: "conflict",
+    },
+    { protocolCode: "conflict" },
+  );
 }
 
 export function projectSessionContext(

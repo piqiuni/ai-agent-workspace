@@ -162,6 +162,7 @@ function identityRepository(grants = AUTH.grants) {
 
 function harness(options: {
   readonly session?: ResolvedComposerSession;
+  readonly resolver?: GatewayMobileComposerSessionResolver;
   readonly uploads?: MobileAttachmentUploadStore;
   readonly executeMessage?: () => Promise<{ ok: true; payload: Record<string, unknown> }>;
   readonly grants?: readonly string[];
@@ -213,7 +214,7 @@ function harness(options: {
   const sentTargets: SessionMessageInput["target"][] = [];
   const interruptTargets: SessionInterruptInput["target"][] = [];
   const model = new GatewayMobileComposerModel({
-    resolver: resolverFor(options.session),
+    resolver: options.resolver ?? resolverFor(options.session),
     uploads,
     identityRepository: identityRepository(options.grants ?? AUTH.grants),
     getMediaRef: (token) => mediaRefs.get(token) ?? null,
@@ -801,6 +802,40 @@ test("composer passes typed Provider targets for real discovery bare session ids
     });
     running.dispose();
   }
+});
+
+test("accepted send refreshes authority before an immediate interrupt", async () => {
+  let status = "idle";
+  const freshCalls: boolean[] = [];
+  const base = resolvedSession("codex", "idle");
+  const h = harness({
+    resolver: {
+      async resolve(_userId, _sessionId, signal, options) {
+        signal.throwIfAborted();
+        freshCalls.push(options?.fresh === true);
+        return { ...base, session: { ...base.session, status } };
+      },
+    },
+    executeMessage: async () => {
+      status = "running";
+      return { ok: true, payload: { ok: true, mode: "start" } };
+    },
+  });
+  await h.ready();
+  const sent = operationReceipt(
+    await h.request(
+      "sessions.send",
+      { sessionId: SESSION_ID, text: "start now", attachmentIds: [] },
+      uuid(1000),
+    ),
+  );
+  assert.equal(sent.state, "accepted");
+  const interrupted = operationReceipt(
+    await h.request("sessions.interrupt", { sessionId: SESSION_ID }, uuid(1001)),
+  );
+  assert.equal(interrupted.state, "accepted");
+  assert.deepEqual(freshCalls, [true, true]);
+  h.dispose();
 });
 
 test("composer only advertises Provider actions backed by production handlers", async () => {

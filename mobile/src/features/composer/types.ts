@@ -135,6 +135,17 @@ export type ComposerReceiptState =
   | 'rejected'
   | 'outcome_unknown';
 
+export type ComposerOperationResolutionState =
+  | 'not_seen'
+  | 'in_progress'
+  | ComposerReceiptState;
+
+export interface ComposerOperationResolution {
+  readonly operationId: string;
+  readonly state: ComposerOperationResolutionState;
+  readonly errorCode: string | null;
+}
+
 export interface ComposerOperationReceipt {
   readonly operationId: string;
   readonly state: ComposerReceiptState;
@@ -208,6 +219,9 @@ export interface ComposerGatewayClient {
   loadSnapshot(sessionId: string): Promise<ComposerSnapshot>;
   send(input: ComposerSendInput): Promise<ComposerOperationReceipt>;
   interrupt(input: ComposerInterruptInput): Promise<ComposerOperationReceipt>;
+  resolveOperation?(input: {
+    readonly operationId: string;
+  }): Promise<ComposerOperationResolution>;
   cancelPending(input: ComposerCancelInput): Promise<ComposerCancelReceipt>;
   uploadAttachment(
     input: ComposerUploadInput,

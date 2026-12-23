@@ -1,11 +1,13 @@
 import {
   attachmentBlockCode as attachmentGuard,
+  composerPhaseForConnection,
   interruptBlockCode,
   isPendingOperationPhase,
   isActiveVoicePhase,
   localMutationBlock as localMutationGuard,
   modelOverride as modelOverrideGuard,
   permissionOverride as permissionOverrideGuard,
+  rejectedOperationErrorCode,
   sendBlockCode,
   UNCERTAIN_RECEIPT_CODES,
   voiceBlockCode as voiceBlockGuard,
@@ -16,7 +18,6 @@ import {
 } from './composerInputActions';
 import {
   composerTextError,
-  isSafeErrorCode,
   isSafeOpaqueId,
   validateCancelReceipt,
   validateOperationReceipt,
@@ -24,7 +25,7 @@ import {
 import { ComposerOperationIdAllocator } from './composerOperationIds';
 import { ComposerSnapshotRuntime } from './composerSnapshotRuntime';
 import { isMediaRefToken } from './mediaRefToken';
-import type { ComposerUnknownWriteGuard } from './unknownWriteGuard';
+import { ComposerPendingJournal } from './composerPendingJournal';
 import {
   INITIAL_COMPOSER_STATE,
   type ComposerAttachmentKind,
@@ -44,16 +45,13 @@ import {
 
 export { mergeVoiceTranscriptIntoDraft } from './composerGuards';
 
-const PERSISTENT_GUARD_UNREADABLE = 'persistent-guard-unreadable';
-
 export class ComposerController {
   private readonly client: ComposerGatewayClient;
   private readonly platform: ComposerPlatformAdapter;
   private readonly sessionId: string;
   private readonly localIdFactory: () => string;
   private readonly listeners = new Set<(state: ComposerState) => void>();
-  private readonly unknownOperationIds = new Set<string>();
-  private readonly unknownWriteGuard?: ComposerUnknownWriteGuard;
+  private readonly pendingJournal: ComposerPendingJournal;
   private readonly operationIds: ComposerOperationIdAllocator;
   private readonly snapshots: ComposerSnapshotRuntime;
   private readonly attachmentRuntime: ComposerAttachmentRuntime;
@@ -74,8 +72,16 @@ export class ComposerController {
     this.client = client;
     this.platform = platform;
     this.sessionId = sessionId;
-    this.unknownWriteGuard = options.unknownWriteGuard;
     this.connection = options.connection ?? 'ready';
+    this.pendingJournal = new ComposerPendingJournal(
+      this.client,
+      options.unknownWriteGuard,
+      {
+        getState: () => this.state,
+        setState: (next) => this.setState(next),
+        rejectedErrorCode: rejectedOperationErrorCode,
+      },
+    );
     this.operationIds = new ComposerOperationIdAllocator(options.createOperationId);
     this.localIdFactory =
       options.createLocalId ??
@@ -88,7 +94,8 @@ export class ComposerController {
       getConnection: () => this.connection,
       isDisposed: () => this.disposed,
       hasPendingOperation: () => isPendingOperationPhase(this.state.operation.state),
-      phaseForConnection: () => this.phaseForConnection(),
+      phaseForConnection: () =>
+        composerPhaseForConnection(this.state, this.connection),
     });
 
     this.attachmentRuntime = new ComposerAttachmentRuntime({
@@ -134,7 +141,7 @@ export class ComposerController {
       phase: this.connection === 'offline' ? 'offline' : 'loading',
       errorCode: null,
     });
-    await this.loadUnknownWriteGuard();
+    await this.pendingJournal.restore();
     if (this.disposed) return;
     const outcome = await this.snapshots.load();
     if (this.disposed) return;
@@ -146,15 +153,23 @@ export class ComposerController {
       });
       return;
     }
+    await this.pendingJournal.reconcile();
+    if (this.disposed) return;
     this.setState({
       ...this.state,
-      phase: this.phaseForConnection(),
-      errorCode: this.state.unknownOperationIds.length > 0 ? this.state.errorCode : null,
+      phase: composerPhaseForConnection(this.state, this.connection),
+      errorCode:
+        this.state.unknownOperationIds.length > 0 ||
+        this.state.operation.state === 'rejected'
+          ? this.state.errorCode
+          : null,
     });
   }
 
   async refreshSession(): Promise<boolean> {
-    return this.snapshots.refresh();
+    const refreshed = await this.snapshots.refresh();
+    if (refreshed) await this.pendingJournal.reconcile();
+    return refreshed;
   }
 
   requestRefresh(): Promise<boolean> {
@@ -164,8 +179,11 @@ export class ComposerController {
   async retryConnection(): Promise<boolean> {
     if (this.disposed) return false;
     if (this.connection !== 'ready') this.setConnectionState('ready');
-    if (!this.state.snapshot) return this.snapshots.recover();
-    return this.snapshots.requestRefresh();
+    const recovered = !this.state.snapshot
+      ? await this.snapshots.recover()
+      : await this.snapshots.requestRefresh();
+    if (recovered) await this.pendingJournal.reconcile();
+    return recovered;
   }
 
   reconnect(): Promise<boolean> {
@@ -197,7 +215,7 @@ export class ComposerController {
       if (lostVoice) voice = lostVoice;
       this.attachmentRuntime.onConnectionLost();
     }
-    const phase = this.phaseForConnection();
+    const phase = composerPhaseForConnection(this.state, this.connection);
     if (losingTransport && pending) {
       this.markUnknown(run, 'operation_outcome_unknown', { phase, voice });
       return;
@@ -338,6 +356,22 @@ export class ComposerController {
       permissionId: this.permissionOverride(snapshot),
     };
     this.beginOperation('send', operationId);
+    const journaled = await this.pendingJournal.begin(
+      'send',
+      operationId,
+      this.sessionId,
+      {
+        attachmentIds: [...input.attachmentIds],
+        modelId: input.modelId,
+        permissionId: input.permissionId,
+        text: input.text,
+      },
+    );
+    if (!journaled) return false;
+    if (this.disposed || run !== this.operationRun) {
+      await this.pendingJournal.settle(operationId);
+      return false;
+    }
     let raw: ComposerOperationReceipt;
     try {
       const pending = this.client.send(input);
@@ -353,6 +387,9 @@ export class ComposerController {
       this.markUnknown(run, 'operation_receipt_invalid');
       return false;
     }
+    if (receipt.state !== 'outcome_unknown' && !this.isUncertainRejected(receipt)) {
+      await this.pendingJournal.settle(operationId);
+    }
     return this.applySendReceipt(run, operationId, receipt);
   }
 
@@ -367,6 +404,17 @@ export class ComposerController {
     if (!operationId) return false;
     const run = ++this.operationRun;
     this.beginOperation('interrupt', operationId);
+    const journaled = await this.pendingJournal.begin(
+      'interrupt',
+      operationId,
+      this.sessionId,
+      {},
+    );
+    if (!journaled) return false;
+    if (this.disposed || run !== this.operationRun) {
+      await this.pendingJournal.settle(operationId);
+      return false;
+    }
     let raw: ComposerOperationReceipt;
     try {
       const pending = this.client.interrupt({ operationId, sessionId: this.sessionId });
@@ -381,6 +429,9 @@ export class ComposerController {
     if (!receipt) {
       this.markUnknown(run, 'operation_receipt_invalid');
       return false;
+    }
+    if (receipt.state !== 'outcome_unknown' && !this.isUncertainRejected(receipt)) {
+      await this.pendingJournal.settle(operationId);
     }
     return this.applyInterruptReceipt(run, operationId, receipt);
   }
@@ -432,6 +483,7 @@ export class ComposerController {
       return false;
     }
     if (receipt.state === 'canceled') {
+      await this.pendingJournal.settle(operation.operationId);
       this.operationRun += 1;
       this.setState({
         ...this.state,
@@ -465,27 +517,10 @@ export class ComposerController {
     return this.attachmentRuntime.cancelUpload(uploadId);
   }
 
-  private async loadUnknownWriteGuard(): Promise<void> {
-    if (!this.unknownWriteGuard) return;
-    try {
-      const ids = await this.unknownWriteGuard.load();
-      for (const id of ids) this.unknownOperationIds.add(id);
-    } catch {
-      this.unknownOperationIds.add(PERSISTENT_GUARD_UNREADABLE);
-    }
-    if (this.unknownOperationIds.size === 0) return;
-    this.setState({
-      ...this.state,
-      unknownOperationIds: [...this.unknownOperationIds],
-      errorCode: 'unknown_write_blocked',
-    });
-  }
-
   private markUploadUnknown(uploadId: string, operationId: string | null): void {
     if (this.disposed) return;
     const writeId = operationId ?? 'upload-outcome-unknown';
-    this.unknownOperationIds.add(writeId);
-    this.persistUnknownWrite(writeId);
+    this.pendingJournal.recordUnknown(writeId);
     this.snapshots.fence();
     this.operationRun += 1;
     const current = this.state;
@@ -507,7 +542,7 @@ export class ComposerController {
         errorCode: 'operation_outcome_unknown',
       },
       errorCode: 'operation_outcome_unknown',
-      unknownOperationIds: [...this.unknownOperationIds],
+      unknownOperationIds: this.pendingJournal.unknownOperationIds(),
     });
   }
 
@@ -567,7 +602,7 @@ export class ComposerController {
     }
     if (receipt.state === 'rejected') {
       this.snapshots.fence();
-      const errorCode = this.rejectedErrorCode('send', receipt.errorCode);
+      const errorCode = rejectedOperationErrorCode('send', receipt.errorCode);
       this.setState({
         ...this.state,
         operation: { kind: 'send', operationId, state: 'rejected', errorCode },
@@ -613,7 +648,7 @@ export class ComposerController {
     }
     if (receipt.state === 'rejected') {
       this.snapshots.fence();
-      const errorCode = this.rejectedErrorCode('interrupt', receipt.errorCode);
+      const errorCode = rejectedOperationErrorCode('interrupt', receipt.errorCode);
       this.setState({
         ...this.state,
         operation: { kind: 'interrupt', operationId, state: 'rejected', errorCode },
@@ -646,10 +681,7 @@ export class ComposerController {
     if (this.disposed || run !== this.operationRun) return;
     this.snapshots.fence();
     const operationId = this.state.operation.operationId;
-    if (operationId) {
-      this.unknownOperationIds.add(operationId);
-      this.persistUnknownWrite(operationId);
-    }
+    if (operationId) this.pendingJournal.recordUnknown(operationId);
     this.operationRun += 1;
     this.setState({
       ...this.state,
@@ -658,7 +690,7 @@ export class ComposerController {
       operation: { ...this.state.operation, state: 'outcome_unknown', errorCode },
       errorCode,
       noticeCode: null,
-      unknownOperationIds: [...this.unknownOperationIds],
+      unknownOperationIds: this.pendingJournal.unknownOperationIds(),
     });
   }
 
@@ -668,15 +700,6 @@ export class ComposerController {
       operation: { kind, operationId, state: 'submitting', errorCode: null },
       errorCode: null,
       noticeCode: null,
-    });
-  }
-
-  private persistUnknownWrite(operationId: string): void {
-    if (!this.unknownWriteGuard) return;
-    void this.unknownWriteGuard.record(operationId).catch(() => {
-      if (this.disposed) return;
-      this.unknownOperationIds.add(PERSISTENT_GUARD_UNREADABLE);
-      this.setError('unknown_write_blocked');
     });
   }
 
@@ -702,21 +725,6 @@ export class ComposerController {
       receipt.errorCode !== null &&
       UNCERTAIN_RECEIPT_CODES.has(receipt.errorCode)
     );
-  }
-
-  private rejectedErrorCode(
-    kind: 'send' | 'interrupt',
-    rawCode: string | null,
-  ): ComposerErrorCode {
-    const code = rawCode?.toLocaleLowerCase();
-    if (code === 'session_busy') return 'session_running';
-    if (code === 'provider_unsupported' || code === 'unsupported_capability') {
-      return kind === 'send' ? 'send_unsupported' : 'interrupt_unsupported';
-    }
-    if (!code || !isSafeErrorCode(code)) {
-      return kind === 'send' ? 'send_rejected' : 'interrupt_rejected';
-    }
-    return kind === 'send' ? 'send_rejected' : 'interrupt_rejected';
   }
 
   private sendBlockCode(): ComposerErrorCode | null {
@@ -772,13 +780,6 @@ export class ComposerController {
       this.setError('operation_id_unavailable');
       return null;
     }
-  }
-
-  private phaseForConnection(): ComposerPhase {
-    if (this.connection === 'offline') return 'offline';
-    if (this.connection === 'loading') return 'loading';
-    if (this.connection === 'error') return 'error';
-    return this.state.snapshot ? 'ready' : 'loading';
   }
 
   private setState(next: ComposerState): void {

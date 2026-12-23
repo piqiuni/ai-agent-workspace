@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { createMobileOperationId } from '../../shared/mobileOperationIds';
+import type { SecureKeyValueStore } from '../../security/secureKeyValueStore';
+import type { GatewayIdentity } from '../work/gatewayIdentity';
 import type {
   GatewaySource,
   ReadyGatewayComposerTransport,
@@ -14,6 +16,7 @@ import {
 import {
   createPersistentUnknownWriteGuard,
   unavailableUnknownWriteGuard,
+  type ComposerUnknownWriteGuard,
 } from './unknownWriteGuard';
 import {
   INITIAL_COMPOSER_STATE,
@@ -39,6 +42,33 @@ function connectionForSource(source: GatewaySource): ComposerConnectionState {
     return 'offline';
   }
   return 'error';
+}
+
+export function composerIdentityReuseKey(identity: GatewayIdentity | null): string | null {
+  if (!identity) return null;
+  return JSON.stringify([
+    identity.mode,
+    identity.gatewayId,
+    identity.deviceId ?? null,
+    identity.userScope ?? null,
+  ]);
+}
+
+export function createComposerIdentityGuard(
+  identity: GatewayIdentity | null,
+  sessionId: string,
+  storage?: SecureKeyValueStore,
+): ComposerUnknownWriteGuard {
+  const { deviceId, userScope } = identity ?? {};
+  if (!identity || !deviceId || !userScope) return unavailableUnknownWriteGuard;
+  try {
+    return createPersistentUnknownWriteGuard(
+      { gatewayId: identity.gatewayId, deviceId, userScope, sessionId },
+      storage ? { storage } : {},
+    );
+  } catch {
+    return unavailableUnknownWriteGuard;
+  }
 }
 
 export function useRealComposer(
@@ -71,9 +101,7 @@ export function useRealComposer(
       : source.state === 'not-ready'
         ? source.previousIdentity
         : null;
-  const stableKey = identity
-    ? `${identity.mode}:${identity.gatewayId}`
-    : null;
+  const stableKey = composerIdentityReuseKey(identity);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -144,18 +172,7 @@ export function useRealComposer(
           createOperationId: createMobileOperationId,
           createLocalId: () =>
             `local-${Date.now().toString(36)}-${++localCounter.current}`,
-          unknownWriteGuard: (() => {
-            try {
-              return createPersistentUnknownWriteGuard({
-                gatewayId: identity?.gatewayId ?? '',
-                deviceId: identity?.deviceId ?? '',
-                userScope: identity?.userScope ?? '',
-                sessionId,
-              });
-            } catch {
-              return unavailableUnknownWriteGuard;
-            }
-          })(),
+          unknownWriteGuard: createComposerIdentityGuard(identity, sessionId),
         },
       );
       controllerRef.current = controller;
@@ -191,7 +208,11 @@ export function useRealComposer(
     source.state,
     source.state === 'not-ready' ? source.reason : null,
     source.state === 'not-ready' ? source.previousIdentity?.gatewayId : null,
+    source.state === 'not-ready' ? source.previousIdentity?.deviceId : null,
+    source.state === 'not-ready' ? source.previousIdentity?.userScope : null,
     source.state === 'ready' ? source.identity.gatewayId : null,
+    source.state === 'ready' ? source.identity.deviceId : null,
+    source.state === 'ready' ? source.identity.userScope : null,
     source.state === 'ready' ? source.composerTransport : null,
   ]);
 

@@ -8,6 +8,7 @@ import type {
 import type { ProviderId } from "../../contracts.js";
 import { getMediaRef } from "../../db.js";
 import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
+import { invalidateSessionIndexSnapshots } from "../../sessionIndex.js";
 import { MobileProtocolError } from "../protocol/errors.js";
 import { sanitizeProjectionText } from "../protocol/projectionSanitizer.js";
 import type {
@@ -137,9 +138,7 @@ export class GatewayMobileComposerModel {
   ): Promise<MobileOperationHandlerResult> {
     try {
       const resolved = await this.resolve(
-        input.sessionId,
-        context.auth.userId,
-        context.signal,
+        input.sessionId, context.auth.userId, context.signal, { fresh: true },
       );
       if (
         !this.hasActiveGrant(
@@ -196,6 +195,7 @@ export class GatewayMobileComposerModel {
         signal: context.signal,
       });
       if (!result.ok) return operationResultFromFailure(result);
+      invalidateSessionIndexSnapshots(context.auth.userId);
       return {
         state: "accepted",
         resultRef: { kind: "session", id: input.sessionId },
@@ -211,9 +211,7 @@ export class GatewayMobileComposerModel {
   ): Promise<MobileOperationHandlerResult> {
     try {
       const resolved = await this.resolve(
-        input.sessionId,
-        context.auth.userId,
-        context.signal,
+        input.sessionId, context.auth.userId, context.signal, { fresh: true },
       );
       if (
         !this.hasActiveGrant(
@@ -435,8 +433,9 @@ export class GatewayMobileComposerModel {
     sessionId: string,
     userId: string,
     signal: AbortSignal,
+    options?: { readonly fresh?: boolean },
   ): Promise<ResolvedComposerSession> {
-    return this.resolver.resolve(userId, sessionId, signal);
+    return this.resolver.resolve(userId, sessionId, signal, options);
   }
 
   private async ensureResolvedAuthorization(
