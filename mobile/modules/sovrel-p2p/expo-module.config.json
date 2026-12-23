@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["SovrelP2pModule"]
+  },
+  "android": {
+    "modules": ["com.sovrel.mobile.p2p.SovrelP2pModule"]
+  }
+}
