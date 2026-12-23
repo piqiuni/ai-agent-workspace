@@ -119,10 +119,10 @@ export function createRealRunsGatewayClient(source: unknown): RunsGatewayClient 
             else input.onDisconnect();
             return undefined;
           }
-          input.onDisconnect();
+          input.onDisconnect({ code: event.reason });
           return undefined;
         },
-        onInvalidated: () => input.onDisconnect(),
+        onInvalidated: (error) => input.onDisconnect(error),
       });
       deliverEvent = (event) => {
         if (closed) return undefined;

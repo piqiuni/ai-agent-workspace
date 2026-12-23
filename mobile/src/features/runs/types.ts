@@ -222,6 +222,13 @@ export interface RunsCapabilities {
   readonly cancelDelegation: RunsCapabilityState;
 }
 
+export interface RunsOmittedCounts {
+  readonly tasks: number;
+  readonly delegations: number;
+  readonly swarms: number;
+  readonly members: number;
+}
+
 export interface RunsCursor {
   readonly epoch: string;
   readonly sequence: number;
@@ -235,6 +242,8 @@ export interface RunsGatewaySnapshot {
   readonly tasks: readonly RunsTaskItem[];
   readonly delegations: readonly RunsDelegationRecord[];
   readonly swarms: readonly RunsSwarmRecord[];
+  readonly truncated: boolean;
+  readonly omitted: RunsOmittedCounts;
 }
 
 export interface RunsProjection extends RunsCursor {
@@ -243,6 +252,8 @@ export interface RunsProjection extends RunsCursor {
   readonly tasks: readonly RunsTaskItem[];
   readonly delegations: readonly RunsDelegationItem[];
   readonly swarms: readonly RunsSwarmSummary[];
+  readonly truncated: boolean;
+  readonly omitted: RunsOmittedCounts;
 }
 
 export type RunsGatewayEvent =
@@ -303,7 +314,7 @@ export interface RunsGatewayClient {
   subscribe(input: {
     readonly cursor: RunsCursor;
     readonly onEvent: (event: unknown) => void;
-    readonly onDisconnect: () => void;
+    readonly onDisconnect: (cause?: unknown) => void;
     readonly onResync?: (reason: RunsResyncReason) => void;
   }): Promise<RunsGatewaySubscription>;
 }

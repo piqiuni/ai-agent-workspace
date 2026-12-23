@@ -24,6 +24,7 @@ export type RunsGatewayNotReadyReason =
   | 'reconnecting'
   | 'pairing-pending'
   | 'offline'
+  | 'suspended'
   | 'auth-rejected'
   | 'revoked'
   | 'incompatible'
@@ -99,6 +100,7 @@ function mapNotReady(
   if (errorCode === 'offline' || errorCode === 'transport-unavailable') {
     return notReady('offline', errorCode);
   }
+  if (errorCode === 'suspended') return notReady('suspended', errorCode);
   const reason = source.reason;
   if (
     reason === 'initializing' ||
@@ -110,6 +112,7 @@ function mapNotReady(
     return notReady(reason, errorCode);
   }
   if (reason === 'offline') return notReady('offline', errorCode);
+  if (reason === 'suspended') return notReady('suspended', errorCode);
   if (reason === 'no-gateway') return notReady('no-gateway', errorCode);
   if (reason === 'revoked' || reason === 'auth-rejected' || reason === 'incompatible') {
     return notReady(reason, errorCode);
@@ -195,6 +198,57 @@ function readyIdentity(
   return identity;
 }
 
+const REQUIRED_RUNS_METHODS = Object.freeze({
+  'runs.artifacts': 'read',
+  'runs.follow': 'stream',
+  'runs.snapshot': 'read',
+} as const);
+
+function validateRunsCapability(
+  capabilities: unknown,
+):
+  | { readonly ok: true; readonly capabilities: readonly GatewaySourceCapability[] }
+  | {
+      readonly ok: false;
+      readonly reason: 'unsupported' | 'incompatible';
+      readonly errorCode: string;
+    } {
+  if (!Array.isArray(capabilities)) {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  const capability = capabilities.find(
+    (entry): entry is Record<string, unknown> =>
+      isRecord(entry) && entry.id === 'core.runs',
+  );
+  if (!capability) {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  if (capability.support !== 'supported') {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  if (capability.revision !== 1) {
+    return { ok: false, reason: 'incompatible', errorCode: 'incompatible' };
+  }
+  if (!Array.isArray(capability.methods)) {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-method' };
+  }
+  for (const [name, safety] of Object.entries(REQUIRED_RUNS_METHODS)) {
+    const method = capability.methods.find(
+      (entry): entry is Record<string, unknown> => isRecord(entry) && entry.name === name,
+    );
+    if (!method) {
+      return { ok: false, reason: 'unsupported', errorCode: 'unsupported-method' };
+    }
+    if (method.revision !== 1 || method.safety !== safety) {
+      return { ok: false, reason: 'incompatible', errorCode: 'incompatible' };
+    }
+  }
+  return {
+    ok: true,
+    capabilities: capabilities as readonly GatewaySourceCapability[],
+  };
+}
+
 export function createRunsGatewaySource(
   source: unknown,
   scenarioId: ScenarioId,
@@ -222,9 +276,13 @@ export function createRunsGatewaySource(
         previousIdentity: parsed ?? null,
       });
     }
-    const capabilities = Array.isArray(source.capabilities)
-      ? (source.capabilities as GatewaySourceCapability[])
-      : [];
+    const negotiated = validateRunsCapability(source.capabilities);
+    if (!negotiated.ok) {
+      return Object.freeze({
+        ...notReady(negotiated.reason, negotiated.errorCode),
+        previousIdentity: parsed,
+      });
+    }
     return Object.freeze({
       state: 'ready',
       identity: parsed,
@@ -232,7 +290,7 @@ export function createRunsGatewaySource(
       artifactsForTask: (task: RunsTaskItem) =>
         createRealRunsArtifactGatewayClient(source, task.id),
       fixtureControls: false,
-      capabilities,
+      capabilities: negotiated.capabilities,
       subscribeInvalidation: bindInvalidation(source.subscribeInvalidation, source),
     });
   }

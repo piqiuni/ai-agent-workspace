@@ -106,11 +106,11 @@ import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishWorkStateCo
     cachedLabel: 'Cached snapshot · read-only',
     cachedAtLabel: 'Cached {value} · read-only',
     resyncingLabel: 'Refreshing the read-only projection',
+    truncated: 'Some runs were omitted to keep this view within protocol limits.',
     unsupportedTitle: 'Runs are unavailable',
     unsupportedBody: 'This Gateway explicitly does not expose task projections.',
     capabilityUnknownTitle: 'Run capabilities are unknown',
-    capabilityUnknownBody:
-      'This Gateway has not provided enough capability evidence. Nothing is assumed complete or actionable.',
+    capabilityUnknownBody: 'This Gateway has not provided enough capability evidence. Nothing is assumed complete or actionable.',
     permissionTitle: 'Runs access is no longer allowed',
     permissionBody: 'The Gateway rejected access. Cached run details were cleared.',
     taskCapabilityUnsupported: 'Task projections are not exposed by this Gateway.',

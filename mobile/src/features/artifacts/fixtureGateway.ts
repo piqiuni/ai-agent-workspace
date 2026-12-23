@@ -156,6 +156,12 @@ function rawFixture(sessionId: string): Record<string, unknown> {
         embedSecurity: 'unavailable',
       },
     ],
+    truncated: false,
+    omitted: {
+      changes: 0,
+      artifacts: 0,
+      services: 0,
+    },
   };
 }
 
@@ -196,6 +202,12 @@ export function createFixtureArtifactGateway(
           changes: [],
           artifacts: [],
           services: [],
+          truncated: false,
+          omitted: {
+            changes: 0,
+            artifacts: 0,
+            services: 0,
+          },
         });
       }
       return Promise.resolve(rawFixture(sessionId));

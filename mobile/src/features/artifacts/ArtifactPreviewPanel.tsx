@@ -93,6 +93,13 @@ export function ArtifactPreviewPanel({
   }
 
   if (snapshot.artifacts.length === 0 && snapshot.services.length === 0) {
+    if (snapshot.truncated) {
+      return (
+        <View style={styles.container} testID="artifact-preview-panel">
+          <InlineNotice text={copy.artifacts.truncated} tone="warning" />
+        </View>
+      );
+    }
     return (
       <StateView
         kind="empty"

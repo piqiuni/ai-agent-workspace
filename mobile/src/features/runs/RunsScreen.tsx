@@ -46,7 +46,10 @@ import {
   INITIAL_RUNS_STATE,
   type RunsTaskItem,
 } from './types';
-import { useRunsController } from './useRunsController';
+import {
+  useRunsController,
+  type RunsCacheMode,
+} from './useRunsController';
 import type { GatewayIdentity } from '../work/gatewayIdentity';
 
 export function RunsScreen() {
@@ -60,13 +63,26 @@ export function RunsScreen() {
   );
   const ready = source.state === 'ready' ? source : null;
   const identity = ready ? ready.identity : lastIdentityRef.current;
+  const cacheMode: RunsCacheMode = ready
+    ? ready.fixtureControls
+      ? 'none'
+      : 'read-write'
+    : source.state === 'not-ready' &&
+        (source.reason === 'offline' || source.reason === 'suspended')
+      ? 'read-only'
+      : source.state === 'not-ready' &&
+          (source.reason === 'revoked' ||
+            source.reason === 'auth-rejected' ||
+            source.reason === 'permission-denied')
+        ? 'clear'
+        : 'none';
   const {
     state,
     refresh,
     reconnect,
     disconnect,
     revoke,
-  } = useRunsController(ready?.runs ?? null, identity);
+  } = useRunsController(ready?.runs ?? null, identity, cacheMode);
   const model = useMemo(
     () => buildRunsScreenModel(source, state),
     [source, state],
@@ -181,6 +197,11 @@ export function RunsScreen() {
       {model.resyncing ? (
         <View style={styles.singleNotice}>
           <InlineNotice text={copy.runs.resyncingLabel} tone="info" />
+        </View>
+      ) : null}
+      {projection.truncated ? (
+        <View style={styles.singleNotice}>
+          <InlineNotice text={copy.runs.truncated} tone="warning" />
         </View>
       ) : null}
 

@@ -87,6 +87,12 @@ function validSnapshot(sessionId = 'session-1'): Record<string, unknown> {
     changes: [],
     artifacts: [imageRaw()],
     services: [serviceRaw()],
+    truncated: false,
+    omitted: {
+      changes: 0,
+      artifacts: 0,
+      services: 0,
+    },
   };
 }
 
@@ -380,6 +386,12 @@ test('controller reports empty, invalid, and wrong-session snapshots honestly', 
     changes: [],
     artifacts: [],
     services: [],
+    truncated: false,
+    omitted: {
+      changes: 0,
+      artifacts: 0,
+      services: 0,
+    },
   };
   const empty = new ArtifactController({ client: gateway });
   await empty.load('session-1');
@@ -399,4 +411,86 @@ test('controller reports empty, invalid, and wrong-session snapshots honestly', 
   assert.equal(wrongSession.getState().phase, 'error');
   assert.equal(wrongSession.getState().errorCode, 'artifacts_invalid');
   await wrongSession.dispose();
+});
+
+test('explicit service failures are projected before resource requirements', () => {
+  for (const [state, reason] of [
+    ['permission-denied', 'permission-denied'],
+    ['expired', 'expired'],
+    ['unavailable', 'unavailable'],
+  ] as const) {
+    const service = projectService({
+      id: `service-${state}`,
+      label: 'Preview',
+      hostLabel: 'Studio PC',
+      state,
+    });
+    assert.equal(service.state, state);
+    assert.equal(service.resource, null);
+    assert.equal(service.failure?.reason, reason);
+    assert.notEqual(service.failure?.code, 'service_invalid');
+  }
+  const missingResource = projectService({
+    id: 'service-missing-resource',
+    label: 'Preview',
+    hostLabel: 'Studio PC',
+    state: 'available',
+    modes: ['host-browser'],
+    embedSecurity: 'unavailable',
+  });
+  assert.equal(missingResource.state, 'unavailable');
+  assert.equal(missingResource.resource, null);
+  assert.equal(missingResource.failure?.code, 'service_invalid');
+});
+
+test('server truncation and omission metadata remain explicit through mobile projection', () => {
+  const snapshot = projectArtifactSnapshot({
+    ...validSnapshot(),
+    artifacts: [imageRaw({ id: 'first' }), imageRaw({ id: 'second' })],
+    truncated: true,
+    omitted: { changes: 5, artifacts: 2, services: 1 },
+  }, { maxArtifacts: 1 });
+  assert.ok(snapshot);
+  assert.equal(snapshot.truncated, true);
+  assert.equal(snapshot.omittedChanges, 5);
+  assert.equal(snapshot.omittedArtifacts, 3);
+  assert.equal(snapshot.omittedServices, 1);
+  assert.equal(snapshot.artifacts.length, 1);
+});
+
+test('controller clears cached artifacts and intents after permission, revocation and unsupported failures', async () => {
+  const gateway = new FakeGateway();
+  const controller = new ArtifactController({ client: gateway });
+  for (const code of [
+    'permission-denied',
+    'forbidden',
+    'revoked',
+    'authorization_revoked',
+    'unsupported-capability',
+    'unsupported-method',
+  ]) {
+    gateway.error = null;
+    await controller.load('session-1');
+    assert.ok(controller.getState().snapshot);
+    gateway.error = Object.assign(new Error(code), { code });
+    await controller.refresh();
+    const state = controller.getState();
+    assert.equal(state.phase, 'error', code);
+    assert.equal(state.snapshot, null, code);
+    assert.equal(state.selectedFileId, null, code);
+    assert.equal(state.selectedArtifactId, null, code);
+    assert.equal(
+      controller.createDownloadIntent('artifact-image', { userInitiated: true }).ok,
+      false,
+    );
+    assert.equal(
+      controller.createServiceOpenIntent('service-preview', {
+        mode: 'host-browser',
+        userInitiated: true,
+        confirmed: true,
+      }).ok,
+      false,
+    );
+  }
+  await controller.dispose();
 });

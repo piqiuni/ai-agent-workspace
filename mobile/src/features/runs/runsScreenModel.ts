@@ -36,7 +36,18 @@ function hasContent(state: RunsState): boolean {
     projection &&
       (projection.tasks.length > 0 ||
         projection.delegations.length > 0 ||
-        projection.swarms.length > 0),
+        projection.swarms.length > 0 ||
+        projection.truncated),
+  );
+}
+
+function allCapabilitiesSupported(state: RunsState): boolean {
+  const capabilities = state.projection?.capabilities;
+  return Boolean(
+    capabilities &&
+      capabilities.tasks === 'supported' &&
+      capabilities.delegations === 'supported' &&
+      capabilities.swarms === 'supported',
   );
 }
 
@@ -46,9 +57,9 @@ export function buildRunsScreenModel(
 ): RunsScreenModel {
   if (source.state === 'not-ready') {
     if (
-      source.reason === 'offline' &&
+      (source.reason === 'offline' || source.reason === 'suspended') &&
       via.cached &&
-      hasContent(via)
+      via.projection !== null
     ) {
       return Object.freeze({
         phase: 'ready',
@@ -62,7 +73,7 @@ export function buildRunsScreenModel(
     const phase: RunsScreenPhase =
       LOADING_REASONS.has(source.reason)
         ? 'loading'
-        : source.reason === 'offline'
+        : source.reason === 'offline' || source.reason === 'suspended'
           ? 'offline'
           : source.reason === 'revoked' ||
               source.reason === 'auth-rejected'
@@ -87,6 +98,7 @@ export function buildRunsScreenModel(
   }
 
   const content = hasContent(via);
+  const projected = via.projection !== null;
   if (via.phase === 'revoked') {
     return Object.freeze({
       phase: 'revoked',
@@ -99,8 +111,8 @@ export function buildRunsScreenModel(
   }
   if (via.phase === 'offline') {
     return Object.freeze({
-      phase: content ? 'ready' : 'offline',
-      cached: content,
+      phase: projected ? 'ready' : 'offline',
+      cached: projected,
       resyncing: false,
       errorCode: via.errorCode,
       sourceReason: null,
@@ -109,9 +121,9 @@ export function buildRunsScreenModel(
   }
   if (via.phase === 'resyncing') {
     return Object.freeze({
-      phase: content ? 'ready' : 'loading',
-      cached: content,
-      resyncing: content,
+      phase: projected ? 'ready' : 'loading',
+      cached: projected,
+      resyncing: projected,
       errorCode: via.errorCode,
       sourceReason: null,
       sourceErrorCode: null,
@@ -119,8 +131,8 @@ export function buildRunsScreenModel(
   }
   if (via.phase === 'stale') {
     return Object.freeze({
-      phase: content ? 'ready' : 'error',
-      cached: content,
+      phase: projected ? 'ready' : 'error',
+      cached: projected,
       resyncing: false,
       errorCode: via.errorCode,
       sourceReason: null,
@@ -169,7 +181,7 @@ export function buildRunsScreenModel(
   }
   if (via.phase === 'empty') {
     return Object.freeze({
-      phase: 'empty',
+      phase: allCapabilitiesSupported(via) ? 'empty' : 'ready',
       cached: false,
       resyncing: false,
       errorCode: null,
@@ -179,7 +191,8 @@ export function buildRunsScreenModel(
   }
   if (via.phase === 'ready') {
     return Object.freeze({
-      phase: content ? 'ready' : 'empty',
+      phase:
+        content || !allCapabilitiesSupported(via) ? 'ready' : 'empty',
       cached: false,
       resyncing: false,
       errorCode: null,

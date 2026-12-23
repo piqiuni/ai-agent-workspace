@@ -9,6 +9,7 @@ import {
   type RunsCursor,
   type RunsErrorCode,
   type RunsGatewayClient,
+  type RunsGatewaySnapshot,
   type RunsGatewaySubscription,
   type RunsProjection,
   type RunsResyncReason,
@@ -38,6 +39,7 @@ function isPermissionFailure(cause: unknown): boolean {
   return (
     code === 'permission-denied' ||
     code === 'permission_denied' ||
+    code === 'forbidden' ||
     code === 'authorization_revoked' ||
     code === 'revoked'
   );
@@ -53,22 +55,56 @@ function contentPhase(projection: RunsProjection): 'ready' | 'empty' {
   return areAllCapabilitiesSupported(projection.capabilities) ? 'empty' : 'ready';
 }
 
+export interface RunsSnapshotSeed {
+  readonly snapshot: RunsGatewaySnapshot;
+  readonly cachedAt: number;
+}
+
+export interface RunsControllerOptions {
+  readonly seed?: RunsSnapshotSeed;
+  readonly onSnapshot?: (snapshot: RunsGatewaySnapshot) => void;
+  readonly onAuthorizationCleared?: () => void;
+}
+
 export class RunsController {
   private readonly client: RunsGatewayClient;
   private readonly identity: GatewayIdentity | null;
   private readonly scopeKey: string | null;
+  private readonly onSnapshot: RunsControllerOptions['onSnapshot'];
+  private readonly onAuthorizationCleared: RunsControllerOptions['onAuthorizationCleared'];
   private readonly listeners = new Set<(state: RunsState) => void>();
   private state: RunsState;
   private generation = 0;
   private subscription: RunsGatewaySubscription | null = null;
   private resyncPromise: Promise<void> | null = null;
 
-  constructor(client: RunsGatewayClient, identity: GatewayIdentity | null = null) {
+  constructor(
+    client: RunsGatewayClient,
+    identity: GatewayIdentity | null = null,
+    options: RunsControllerOptions = {},
+  ) {
     this.client = client;
     this.identity = identity;
     this.scopeKey = gatewayIdentityKey(identity);
+    this.onSnapshot = options.onSnapshot;
+    this.onAuthorizationCleared = options.onAuthorizationCleared;
+    const projection = options.seed
+      ? projectRunsSnapshot(options.seed.snapshot)
+      : null;
     this.state = Object.freeze({
       ...INITIAL_RUNS_STATE,
+      ...(options.seed && projection
+        ? {
+            phase: 'offline' as const,
+            projection,
+            cursor: Object.freeze({
+              epoch: options.seed.snapshot.epoch,
+              sequence: options.seed.snapshot.sequence,
+            }),
+            cached: true,
+            cachedAt: options.seed.cachedAt,
+          }
+        : {}),
       identity,
       scopeKey: this.scopeKey,
     });
@@ -84,8 +120,8 @@ export class RunsController {
   }
 
   async start(): Promise<void> {
-    if (this.state.phase !== 'idle') return;
-    await this.load('loading');
+    if (this.state.phase !== 'idle' && this.state.phase !== 'offline') return;
+    await this.load(this.state.projection ? 'resyncing' : 'loading');
   }
 
   async refresh(): Promise<void> {
@@ -146,6 +182,7 @@ export class RunsController {
       errorCode: 'permission_denied',
       revision: this.state.revision + 1,
     });
+    this.clearDerivedCache();
   }
 
   async dispose(): Promise<void> {
@@ -182,16 +219,7 @@ export class RunsController {
         return;
       }
       if (isUnsupportedFailure(cause)) {
-        this.setState({
-          ...this.state,
-          phase: 'unsupported',
-          projection: null,
-          cursor: null,
-          cached: false,
-          cachedAt: null,
-          errorCode: null,
-          revision: this.state.revision + 1,
-        });
+        this.clearForUnsupportedFailure();
         return;
       }
       this.setFailure('snapshot_failed');
@@ -205,25 +233,24 @@ export class RunsController {
       return;
     }
     const projection = projectRunsSnapshot(snapshot);
+    const persistSnapshot = (): void => {
+      try {
+        this.onSnapshot?.(snapshot);
+      } catch {
+        // Cache persistence is a best-effort copy of a valid snapshot.
+      }
+    };
     const capabilityStates = [
       projection.capabilities.tasks,
       projection.capabilities.delegations,
       projection.capabilities.swarms,
     ];
     if (capabilityStates.every((state) => state === 'unsupported')) {
-      this.setState({
-        ...this.state,
-        phase: 'unsupported',
-        projection: null,
-        cursor: null,
-        cached: false,
-        cachedAt: null,
-        errorCode: null,
-        revision: this.state.revision + 1,
-      });
+      this.clearForUnsupportedFailure();
       return;
     }
     if (!capabilityStates.some((state) => state === 'supported')) {
+      this.clearDerivedCache();
       this.setState({
         ...this.state,
         phase: 'unknown',
@@ -256,7 +283,7 @@ export class RunsController {
       const subscription = await this.client.subscribe({
         cursor,
         onEvent: (event) => this.handleEvent(generation, event),
-        onDisconnect: () => this.handleDisconnect(generation),
+        onDisconnect: (cause) => this.handleDisconnect(generation, cause),
         onResync: (reason) => this.handleResync(generation, reason),
       });
       if (generation !== this.generation || this.isDisposed()) {
@@ -264,8 +291,18 @@ export class RunsController {
         return;
       }
       this.subscription = subscription;
-    } catch {
+      persistSnapshot();
+    } catch (cause) {
       if (generation !== this.generation || this.isDisposed()) return;
+      if (isPermissionFailure(cause)) {
+        this.clearForPermissionFailure();
+        return;
+      }
+      if (isUnsupportedFailure(cause)) {
+        this.clearForUnsupportedFailure();
+        return;
+      }
+      persistSnapshot();
       this.setState({
         ...this.state,
         phase: 'offline',
@@ -335,14 +372,17 @@ export class RunsController {
     });
   }
 
-  private handleDisconnect(generation: number): void {
-    if (
-      generation !== this.generation ||
-      this.isDisposed() ||
-      this.state.phase === 'offline'
-    ) {
+  private handleDisconnect(generation: number, cause?: unknown): void {
+    if (generation !== this.generation || this.isDisposed()) return;
+    if (isPermissionFailure(cause)) {
+      this.clearForPermissionFailure();
       return;
     }
+    if (isUnsupportedFailure(cause)) {
+      this.clearForUnsupportedFailure();
+      return;
+    }
+    if (this.state.phase === 'offline') return;
     this.subscription = null;
     const projection = this.state.projection;
     this.setState({
@@ -431,7 +471,15 @@ export class RunsController {
 
   private clearForPermissionFailure(): void {
     this.generation += 1;
+    const subscription = this.subscription;
     this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // The failed authorization already fences this controller.
+      }
+    }
     this.setState({
       ...this.state,
       phase: 'permission-denied',
@@ -442,6 +490,39 @@ export class RunsController {
       errorCode: 'permission_denied',
       revision: this.state.revision + 1,
     });
+    this.clearDerivedCache();
+  }
+
+  private clearForUnsupportedFailure(): void {
+    this.generation += 1;
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // The unsupported result already fences this controller.
+      }
+    }
+    this.setState({
+      ...this.state,
+      phase: 'unsupported',
+      projection: null,
+      cursor: null,
+      cached: false,
+      cachedAt: null,
+      errorCode: null,
+      revision: this.state.revision + 1,
+    });
+    this.clearDerivedCache();
+  }
+
+  private clearDerivedCache(): void {
+    try {
+      this.onAuthorizationCleared?.();
+    } catch {
+      // Clearing the derived cache is best effort; memory is already fenced.
+    }
   }
 
   private async closeSubscription(): Promise<boolean> {

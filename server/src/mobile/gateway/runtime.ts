@@ -365,8 +365,12 @@ export class MobileGatewayRuntime {
       ) {
         return null;
       }
-      const auth = this.identityService.authContextForDevice(device.userId, device.id);
-      if (!auth) return null;
+      const deviceAuth = this.identityService.authContextForDevice(device.userId, device.id);
+      if (!deviceAuth) return null;
+      const auth = Object.freeze({
+        ...deviceAuth,
+        gatewayId: this.gateway.gatewayId,
+      });
       const grants = this.identityRepository.listActiveGrants(device.id, device.userId);
       const digest = Buffer.from(
         mobileGrantSetDigest(
@@ -397,6 +401,7 @@ export class MobileGatewayRuntime {
       auth: {
         userId: context.pending.userId,
         deviceId: binding.deviceId,
+        gatewayId: this.gateway.gatewayId,
         grantRevision: "0",
         grants: [],
       },

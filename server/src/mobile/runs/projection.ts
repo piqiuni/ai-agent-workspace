@@ -9,6 +9,7 @@ import { gatewaySessionId } from "../protocol/sessionProjection.js";
 import type {
   MobileRunsCapabilities,
   MobileRunsDelegation,
+  MobileRunsOmittedCounts,
   MobileRunsSourceData,
   MobileRunsSourceDelegation,
   MobileRunsSourceSwarm,
@@ -22,6 +23,8 @@ export interface MobileRunsSnapshotBody {
   readonly tasks: readonly MobileRunsTask[];
   readonly delegations: readonly MobileRunsDelegation[];
   readonly swarms: readonly MobileRunsSwarm[];
+  readonly truncated: boolean;
+  readonly omitted: MobileRunsOmittedCounts;
 }
 
 const MAX_TASKS = 500;
@@ -32,9 +35,9 @@ export const MAX_CHANGES = 400;
 export const MAX_ARTIFACTS = 200;
 export const MAX_SERVICES = 100;
 export const MAX_PAGE_BYTES = 48 * 1024;
-export const MAX_PATCH_PER_FILE_BYTES = 32 * 1024;
-export const MAX_PATCH_TOTAL_BYTES = 160 * 1024;
-export const MAX_INLINE_TEXT_BYTES = 32 * 1024;
+export const MAX_PATCH_PER_FILE_BYTES = 12 * 1024;
+export const MAX_PATCH_TOTAL_BYTES = 48 * 1024;
+export const MAX_INLINE_TEXT_BYTES = 12 * 1024;
 const MAX_TIMESTAMP = 8_640_000_000_000_000;
 export const SAFE_TOKEN = /^[A-Za-z0-9_-]{12,128}$/;
 const SAFE_ERROR_CODE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -67,6 +70,8 @@ const SENSITIVE_SEGMENTS = new Set([
   "password",
   "passwd",
 ]);
+const SENSITIVE_FILE_REFERENCE =
+  /[A-Za-z0-9_.~@]+(?:[\\/][A-Za-z0-9_.~@+-]+)*/g;
 const TASK_KINDS = new Set([
   "turn",
   "queued_message",
@@ -183,9 +188,43 @@ export function truncateBytes(
   return { text, truncated: true };
 }
 
+function isSensitiveFileName(segment: string): boolean {
+  return (
+    segment === ".env" ||
+    segment.startsWith(".env.") ||
+    /^\.(?:bash|zsh|python|node_repl)_history$/.test(segment) ||
+    /^secrets?\.(?:json|ya?ml|toml|ini|conf|env|txt|properties)$/.test(segment) ||
+    /\.(?:pem|key|p12|pfx)$/.test(segment) ||
+    /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.[^.]+)?$/.test(segment) ||
+    segment === ".netrc" ||
+    segment === ".npmrc" ||
+    segment === ".pypirc" ||
+    segment === ".git-credentials"
+  );
+}
+
+function isSensitiveSegment(segment: string): boolean {
+  return SENSITIVE_SEGMENTS.has(segment) || isSensitiveFileName(segment);
+}
+
+function isSensitivePathToken(token: string): boolean {
+  const segments = token.split(/[\\/]+/).filter(Boolean);
+  if (segments.length === 0) return false;
+  if (segments.length === 1) return isSensitiveFileName(segments[0]!);
+  return segments.some(isSensitiveSegment);
+}
+
+function redactSensitiveFileReferences(value: string): string {
+  return value.replace(SENSITIVE_FILE_REFERENCE, (token) =>
+    isSensitivePathToken(token) ? "[redacted path]" : token,
+  );
+}
+
 export function cleanRunsText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
-  const sanitized = sanitizeProjectionText(replaceLoneSurrogates(value))
+  const sanitized = sanitizeProjectionText(
+    redactSensitiveFileReferences(replaceLoneSurrogates(value)),
+  )
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -195,7 +234,9 @@ export function cleanRunsText(value: unknown, max: number): string | null {
 
 export function cleanPatch(value: unknown, maxBytes: number): { patch: string | null; truncated: boolean } {
   if (typeof value !== "string") return { patch: null, truncated: false };
-  const sanitized = sanitizeProjectionText(replaceLoneSurrogates(value))
+  const sanitized = sanitizeProjectionText(
+    redactSensitiveFileReferences(replaceLoneSurrogates(value)),
+  )
     .replace(ANSI_PATTERN, "")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
   const bounded = truncateBytes(sanitized, maxBytes);
@@ -256,7 +297,7 @@ export function safeRelativePath(value: string): string | null {
       decoded.includes("\\") ||
       decoded.includes("..") ||
       /[\u0000-\u001f\u007f-\u009f]/.test(decoded) ||
-      SENSITIVE_SEGMENTS.has(decoded)
+      isSensitiveSegment(decoded)
     ) {
       return null;
     }
@@ -395,10 +436,16 @@ function projectDelegation(value: MobileRunsSourceDelegation): MobileRunsDelegat
   });
 }
 
-function projectSwarm(value: MobileRunsSourceSwarm): MobileRunsSwarm | null {
+interface ProjectedSwarmEntry {
+  readonly swarm: MobileRunsSwarm;
+  readonly omittedMembers: number;
+}
+
+function projectSwarm(value: MobileRunsSourceSwarm): ProjectedSwarmEntry | null {
   const conversationId = safeId(value.conversationId);
   if (!conversationId) return null;
-  const memberRows = Array.isArray(value.members) ? value.members.slice(0, MAX_SWARM_MEMBERS) : [];
+  const allMemberRows = Array.isArray(value.members) ? value.members : [];
+  const memberRows = allMemberRows.slice(0, MAX_SWARM_MEMBERS);
   const members = memberRows.map((member, index) =>
     Object.freeze({
       name: cleanRunsText(member.name, 80) ?? `member-${index + 1}`,
@@ -414,24 +461,34 @@ function projectSwarm(value: MobileRunsSourceSwarm): MobileRunsSwarm | null {
   const planDone = Math.min(safeCount(value.planDone, 100) ?? 0, planTotal);
   const updatedAt = value.updatedAt === null ? null : safeTimestamp(value.updatedAt);
   return Object.freeze({
-    conversationId,
-    sessionStatus: (SWARM_STATUSES.has(value.sessionStatus)
-      ? value.sessionStatus
-      : "unknown") as MobileRunsSwarm["sessionStatus"],
-    title: cleanRunsText(value.title, 160),
-    hostName: cleanRunsText(value.hostName, 160) ?? "Host",
-    workspaceLabel: cleanRunsText(value.workspaceLabel, 160) ?? "Workspace",
-    activeCount: safeCount(value.activeCount, MAX_SWARM_MEMBERS) ?? 0,
-    waitingCount: safeCount(value.waitingCount, MAX_SWARM_MEMBERS) ?? 0,
-    stoppedCount: safeCount(value.stoppedCount, MAX_SWARM_MEMBERS) ?? 0,
-    killedCount: safeCount(value.killedCount, MAX_SWARM_MEMBERS) ?? 0,
-    totalMembers: safeCount(value.totalMembers, MAX_SWARM_MEMBERS) ?? members.length,
-    boardHeadSeq: safeCount(value.boardHeadSeq, 1_000_000_000) ?? 0,
-    planDone,
-    planTotal,
-    updatedAt,
-    members: Object.freeze(members),
+    swarm: Object.freeze({
+      conversationId,
+      sessionStatus: normalizeSwarmStatus(value.sessionStatus),
+      title: cleanRunsText(value.title, 160),
+      hostName: cleanRunsText(value.hostName, 160) ?? "Host",
+      workspaceLabel: cleanRunsText(value.workspaceLabel, 160) ?? "Workspace",
+      activeCount: safeCount(value.activeCount, MAX_SWARM_MEMBERS) ?? 0,
+      waitingCount: safeCount(value.waitingCount, MAX_SWARM_MEMBERS) ?? 0,
+      stoppedCount: safeCount(value.stoppedCount, MAX_SWARM_MEMBERS) ?? 0,
+      killedCount: safeCount(value.killedCount, MAX_SWARM_MEMBERS) ?? 0,
+      totalMembers: safeCount(value.totalMembers, MAX_SWARM_MEMBERS) ?? members.length,
+      boardHeadSeq: safeCount(value.boardHeadSeq, 1_000_000_000) ?? 0,
+      planDone,
+      planTotal,
+      updatedAt,
+      members: Object.freeze(members),
+    }),
+    omittedMembers: Math.max(0, allMemberRows.length - members.length),
   });
+}
+
+function normalizeSwarmStatus(value: string): MobileRunsSwarm["sessionStatus"] {
+  if (value === "completed") return "idle";
+  if (value === "failed") return "error";
+  if (value === "outcome-unknown" || value === "outcome_unknown") return "unknown";
+  return SWARM_STATUSES.has(value)
+    ? (value as MobileRunsSwarm["sessionStatus"])
+    : "unknown";
 }
 
 function uniqueById<T extends { readonly id: string }>(
@@ -450,14 +507,14 @@ function uniqueById<T extends { readonly id: string }>(
 }
 
 function uniqueSwarms(
-  values: readonly MobileRunsSwarm[],
+  values: readonly ProjectedSwarmEntry[],
   max: number,
-): readonly MobileRunsSwarm[] {
+): readonly ProjectedSwarmEntry[] {
   const seen = new Set<string>();
-  const output: MobileRunsSwarm[] = [];
+  const output: ProjectedSwarmEntry[] = [];
   for (const value of values) {
-    if (seen.has(value.conversationId)) continue;
-    seen.add(value.conversationId);
+    if (seen.has(value.swarm.conversationId)) continue;
+    seen.add(value.swarm.conversationId);
     output.push(value);
     if (output.length >= max) break;
   }
@@ -500,45 +557,98 @@ export function projectRunsSourceData(
         MAX_DELEGATIONS,
       )
     : Object.freeze([] as MobileRunsDelegation[]);
-  const swarms = capabilities.swarms === "supported"
-    ? uniqueSwarms(
-        data.swarms
-          .map(projectSwarm)
-          .filter((item): item is MobileRunsSwarm => item !== null)
-          .sort((left, right) =>
-            (right.updatedAt ?? -1) - (left.updatedAt ?? -1) ||
-            left.conversationId.localeCompare(right.conversationId),
-          ),
-        MAX_SWARMS,
-      )
-    : Object.freeze([] as MobileRunsSwarm[]);
+  const allSwarms = capabilities.swarms === "supported"
+    ? data.swarms
+        .map(projectSwarm)
+        .filter((item): item is ProjectedSwarmEntry => item !== null)
+        .sort((left, right) =>
+          (right.swarm.updatedAt ?? -1) - (left.swarm.updatedAt ?? -1) ||
+          left.swarm.conversationId.localeCompare(right.swarm.conversationId),
+        )
+    : Object.freeze([] as ProjectedSwarmEntry[]);
+  const swarmEntries = capabilities.swarms === "supported"
+    ? uniqueSwarms(allSwarms, MAX_SWARMS)
+    : Object.freeze([] as ProjectedSwarmEntry[]);
+  const keptSwarmIds = new Set(swarmEntries.map((entry) => entry.swarm.conversationId));
+  const swarms = Object.freeze(swarmEntries.map((entry) => entry.swarm));
+  let omittedMembers = 0;
+  for (const entry of allSwarms) {
+    if (keptSwarmIds.has(entry.swarm.conversationId)) {
+      omittedMembers += entry.omittedMembers;
+    } else {
+      omittedMembers += entry.omittedMembers + entry.swarm.members.length;
+    }
+  }
+  const omitted: MobileRunsOmittedCounts = Object.freeze({
+    tasks: capabilities.tasks === "supported"
+      ? Math.max(0, data.tasks.length - tasks.length)
+      : 0,
+    delegations: capabilities.delegations === "supported"
+      ? Math.max(0, data.delegations.length - delegations.length)
+      : 0,
+    swarms: capabilities.swarms === "supported"
+      ? Math.max(0, data.swarms.length - swarms.length)
+      : 0,
+    members: omittedMembers,
+  });
   const body: MobileRunsSnapshotBody = Object.freeze({
     capturedAt: safeTimestamp(now) ?? Date.now(),
     capabilities,
     tasks,
     delegations,
     swarms,
+    truncated:
+      omitted.tasks > 0 ||
+      omitted.delegations > 0 ||
+      omitted.swarms > 0 ||
+      omitted.members > 0,
+    omitted,
   });
-  return fitRunsSnapshot(body);
+  return fitRunsSnapshot(body, swarmEntries);
 }
 
-function fitRunsSnapshot(snapshot: MobileRunsSnapshotBody): MobileRunsSnapshotBody {
+function fitRunsSnapshot(
+  snapshot: MobileRunsSnapshotBody,
+  swarmEntries: readonly ProjectedSwarmEntry[],
+): MobileRunsSnapshotBody {
   let tasks = [...snapshot.tasks];
   let delegations = [...snapshot.delegations];
   let swarms = [...snapshot.swarms];
+  let omitted = { ...snapshot.omitted };
+  const membersBySwarm = new Map(
+    swarmEntries.map((entry) => [entry.swarm.conversationId, entry.swarm.members.length]),
+  );
   const current = (): MobileRunsSnapshotBody =>
     Object.freeze({
       ...snapshot,
       tasks: Object.freeze(tasks),
       delegations: Object.freeze(delegations),
       swarms: Object.freeze(swarms),
+      truncated:
+        snapshot.truncated ||
+        omitted.tasks > 0 ||
+        omitted.delegations > 0 ||
+        omitted.swarms > 0 ||
+        omitted.members > 0,
+      omitted: Object.freeze({ ...omitted }),
     });
   let value = current();
   while (jsonBytes(value) > MAX_PAGE_BYTES) {
-    if (swarms.length > 0) swarms = swarms.slice(0, -1);
-    else if (delegations.length > 0) delegations = delegations.slice(0, -1);
-    else if (tasks.length > 0) tasks = tasks.slice(0, -1);
-    else break;
+    if (swarms.length > 0) {
+      const dropped = swarms.at(-1)!;
+      swarms = swarms.slice(0, -1);
+      omitted = {
+        ...omitted,
+        swarms: omitted.swarms + 1,
+        members: omitted.members + (membersBySwarm.get(dropped.conversationId) ?? 0),
+      };
+    } else if (delegations.length > 0) {
+      delegations = delegations.slice(0, -1);
+      omitted = { ...omitted, delegations: omitted.delegations + 1 };
+    } else if (tasks.length > 0) {
+      tasks = tasks.slice(0, -1);
+      omitted = { ...omitted, tasks: omitted.tasks + 1 };
+    } else break;
     value = current();
   }
   return value;

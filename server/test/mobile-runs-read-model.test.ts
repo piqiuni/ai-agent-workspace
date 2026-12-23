@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { validateResponse } from "@sovrel/mobile-contracts";
 
 import {
   conversationIdentityKey,
@@ -29,8 +30,26 @@ const USER_ID = "runs-route-user";
 const AUTH = Object.freeze({
   userId: USER_ID,
   deviceId: "dev:v1:44444444-4444-4444-8444-444444444444",
+  gatewayId: "gw:v1:runs-test",
   grantRevision: "1",
-  grants: Object.freeze(["tasks.read", "transcripts.read"]),
+  grants: Object.freeze(["tasks.read", "transcripts.read", "services.open"]),
+  grantScopes: Object.freeze([
+    Object.freeze({
+      capability: "tasks.read",
+      resource: Object.freeze({ kind: "gateway", id: "gw:v1:runs-test" }),
+      constraints: Object.freeze({}),
+    }),
+    Object.freeze({
+      capability: "transcripts.read",
+      resource: Object.freeze({ kind: "gateway", id: "gw:v1:runs-test" }),
+      constraints: Object.freeze({}),
+    }),
+    Object.freeze({
+      capability: "services.open",
+      resource: Object.freeze({ kind: "service", id: "service-123456" }),
+      constraints: Object.freeze({}),
+    }),
+  ]),
 });
 const SESSION_ID = gatewaySessionId("host-1", "codex", "thread-1");
 
@@ -234,6 +253,7 @@ function fakeSource(initial = runsData()): {
   setRuns(value: MobileRunsSourceData): void;
   setArtifacts(value: MobileRunsSourceArtifacts): void;
   failWith(error: Error): void;
+  clearFailure(): void;
 } {
   let runs = initial;
   let artifacts = artifactsData();
@@ -260,6 +280,9 @@ function fakeSource(initial = runsData()): {
     failWith(error) {
       failure = error;
     },
+    clearFailure() {
+      failure = null;
+    },
   };
 }
 
@@ -285,6 +308,25 @@ test("runs snapshot projects Task Center semantics, redaction and fail-closed ac
   assert.equal(JSON.stringify(snapshot).includes("supersecret"), false);
   assert.equal(snapshot.delegations[0]?.allowedActions.length, 0);
   assert.equal(snapshot.swarms[0]?.members.length, 1);
+});
+
+test("session status aliases map to non-destructive Swarm states", async () => {
+  const base = runsData().swarms[0]!;
+  const fake = fakeSource(runsData({
+    swarms: [
+      { ...base, conversationId: gatewaySessionId("host-1", "agy", "completed"), sessionStatus: "completed" },
+      { ...base, conversationId: gatewaySessionId("host-1", "agy", "failed"), sessionStatus: "failed" },
+      { ...base, conversationId: gatewaySessionId("host-1", "agy", "unknown"), sessionStatus: "outcome-unknown" },
+    ],
+  }));
+  const model = new GatewayMobileRunsReadModel({ source: fake.source, now: () => NOW });
+  const snapshot = await model.readRunsSnapshot(AUTH, new AbortController().signal);
+  const statusByNative = new Map(
+    snapshot.swarms.map((entry) => [entry.conversationId, entry.sessionStatus]),
+  );
+  assert.equal(statusByNative.get(gatewaySessionId("host-1", "agy", "completed")), "idle");
+  assert.equal(statusByNative.get(gatewaySessionId("host-1", "agy", "failed")), "error");
+  assert.equal(statusByNative.get(gatewaySessionId("host-1", "agy", "unknown")), "unknown");
 });
 
 test("artifact snapshot redacts paths/secrets, bounds large patches and keeps explicit failure states", async () => {
@@ -333,6 +375,392 @@ test("artifact snapshot redacts paths/secrets, bounds large patches and keeps ex
   assert.equal(serialized.includes("file:///"), false);
   assert.equal(serialized.includes("secret.internal.invalid"), false);
   assert.ok(Buffer.byteLength(serialized, "utf8") <= 48 * 1024);
+});
+
+test("grant scopes, expiry and service resource ownership fail closed", async () => {
+  const fake = fakeSource();
+  const model = new GatewayMobileRunsReadModel({
+    source: fake.source,
+    now: () => NOW,
+  });
+  const taskId = task().id;
+  const taskScoped = {
+    ...AUTH,
+    grants: ["tasks.read"],
+    grantScopes: [{
+      capability: "tasks.read",
+      resource: { kind: "task", id: taskId },
+      constraints: {},
+    }],
+  };
+  const scoped = await model.readRunsSnapshot(taskScoped, new AbortController().signal);
+  assert.deepEqual(scoped.tasks.map((entry) => entry.id), [taskId]);
+  assert.equal(scoped.delegations.length, 0);
+  assert.equal(scoped.swarms.length, 0);
+  assert.equal(scoped.capabilities.delegations, "unsupported");
+  assert.equal(scoped.capabilities.swarms, "unsupported");
+
+  const expired = {
+    ...AUTH,
+    grants: ["tasks.read"],
+    grantScopes: [{
+      capability: "tasks.read",
+      resource: { kind: "gateway", id: AUTH.gatewayId },
+      constraints: { expiresAt: NOW },
+    }],
+  };
+  await assert.rejects(
+    model.readRunsSnapshot(expired, new AbortController().signal),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "forbidden",
+  );
+  await assert.rejects(
+    model.readRunsSnapshot(
+      {
+        ...AUTH,
+        grantScopes: [{
+          capability: "tasks.read",
+          resource: { kind: "gateway", id: "gw:v1:other" },
+          constraints: {},
+        }],
+      },
+      new AbortController().signal,
+    ),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "forbidden",
+  );
+
+  const wrongService = {
+    ...AUTH,
+    grantScopes: AUTH.grantScopes.map((scope) =>
+      scope.capability === "services.open"
+        ? {
+            ...scope,
+            resource: { kind: "service" as const, id: "service-other" },
+          }
+        : scope,
+    ),
+  };
+  const artifacts = await model.readRunArtifacts(
+    { taskId, sessionId: SESSION_ID },
+    wrongService,
+    new AbortController().signal,
+  );
+  assert.equal(artifacts.services[0]?.state, "permission-denied");
+  assert.equal("resource" in (artifacts.services[0] ?? {}), false);
+});
+
+test("stream cache keys isolate device, grant revision and scope; authorization changes invalidate old streams", async () => {
+  const fake = fakeSource();
+  let uuid = 0;
+  const model = new GatewayMobileRunsReadModel({
+    source: fake.source,
+    now: () => NOW,
+    randomUUID: () => {
+      uuid += 1;
+      return `11111111-1111-4111-8111-${String(uuid).padStart(12, "0")}`;
+    },
+  });
+  const first = await model.readRunsSnapshot(AUTH, new AbortController().signal);
+  const streamA = await model.openRunsStream(
+    { topic: MOBILE_RUNS_OVERVIEW_TOPIC, pageLimit: 50 },
+    AUTH,
+    new AbortController().signal,
+  );
+  const firstCursor = { ...streamA.currentCursor() };
+  const firstPage = streamA.snapshotPages()[0] as { tasks?: Array<{ title?: string }> };
+
+  fake.setRuns(runsData({ tasks: [task({ title: "Second device only" })] }));
+  const secondDevice = { ...AUTH, deviceId: "dev:v1:66666666-6666-4666-8666-666666666666" };
+  const second = await model.readRunsSnapshot(secondDevice, new AbortController().signal);
+  assert.notEqual(second.epoch, first.epoch);
+  const pageAfter = streamA.snapshotPages()[0] as { tasks?: Array<{ title?: string }> };
+  assert.equal(pageAfter.tasks?.[0]?.title, firstPage.tasks?.[0]?.title);
+  assert.deepEqual(streamA.currentCursor(), firstCursor);
+
+  const changed = await model.readRunsSnapshot(
+    { ...AUTH, grantRevision: "2" },
+    new AbortController().signal,
+  );
+  assert.notEqual(changed.epoch, first.epoch);
+  assert.notEqual(
+    streamA.resolveResume(firstCursor).kind,
+    "replay_then_live",
+    "a grant revision change must resync the old stream",
+  );
+  await assert.rejects(
+    model.readRunsSnapshot(AUTH, new AbortController().signal),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "forbidden",
+  );
+});
+
+test("poll failures degrade to an epoch resync and never return the old snapshot as live", async () => {
+  const fake = fakeSource();
+  let uuid = 0;
+  const model = new GatewayMobileRunsReadModel({
+    source: fake.source,
+    now: () => NOW,
+    refreshMs: 5,
+    randomUUID: () => {
+      uuid += 1;
+      return `22222222-2222-4222-8222-${String(uuid).padStart(12, "0")}`;
+    },
+  });
+  const stream = await model.openRunsStream(
+    { topic: MOBILE_RUNS_OVERVIEW_TOPIC, pageLimit: 50 },
+    AUTH,
+    new AbortController().signal,
+  );
+  const before = { ...stream.currentCursor() };
+  const unsubscribe = stream.subscribe(() => undefined);
+  fake.failWith(new Error("poll unavailable"));
+  const deadline = Date.now() + 250;
+  while (
+    Date.now() < deadline &&
+    stream.resolveResume(before).kind === "replay_then_live"
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  unsubscribe();
+  assert.notEqual(stream.resolveResume(before).kind, "replay_then_live");
+  await assert.rejects(
+    model.readRunsSnapshot(AUTH, new AbortController().signal),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "upstream_failed",
+  );
+  fake.clearFailure();
+  fake.setRuns(runsData({ tasks: [task({ title: "Recovered after poll failure" })] }));
+  const recovered = await model.readRunsSnapshot(AUTH, new AbortController().signal);
+  assert.notEqual(recovered.epoch, before.epoch);
+  assert.equal(recovered.tasks[0]?.title, "Recovered after poll failure");
+});
+
+test("48 KiB clipping and member/card limits expose explicit truncation metadata", async () => {
+  const largeTasks = Array.from({ length: 500 }, (_, index) =>
+    task({
+      id: `task:v1:turn:${String(index).padStart(4, "0")}`,
+      nativeId: `turn-${index}`,
+      title: `Task ${index} ${"x".repeat(180)}`,
+      updatedAt: NOW - index,
+    }),
+  );
+  const members = Array.from({ length: 70 }, (_, index) => ({
+    name: `member-${index}`,
+    role: "worker" as const,
+    model: "model",
+    state: "working" as const,
+    workspaceMode: "share" as const,
+  }));
+  const largeSwarm = {
+    conversationId: gatewaySessionId("host-1", "agy", "swarm-many-members"),
+    sessionStatus: "running",
+    title: "Large swarm",
+    hostName: "Studio PC",
+    workspaceLabel: "sovrel",
+    activeCount: 70,
+    waitingCount: 0,
+    stoppedCount: 0,
+    killedCount: 0,
+    totalMembers: 70,
+    boardHeadSeq: 1,
+    planDone: 0,
+    planTotal: 1,
+    updatedAt: NOW,
+    members,
+  };
+  const fake = fakeSource(runsData({
+    tasks: [],
+    delegations: [],
+    swarms: [largeSwarm],
+  }));
+  const model = new GatewayMobileRunsReadModel({
+    source: fake.source,
+    now: () => NOW,
+  });
+  const memberCapped = await model.readRunsSnapshot(AUTH, new AbortController().signal);
+  assert.equal(memberCapped.truncated, true);
+  assert.equal(memberCapped.omitted.members, 6);
+
+  fake.setRuns(runsData({
+    tasks: largeTasks,
+    delegations: [],
+    swarms: [largeSwarm],
+  }));
+  const snapshot = await model.readRunsSnapshot(AUTH, new AbortController().signal);
+  assert.equal(snapshot.truncated, true);
+  assert.ok(snapshot.omitted.tasks > 0);
+  assert.ok(snapshot.omitted.members >= 6);
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshot), "utf8") <= 48 * 1024);
+  const snapshotEnvelope = {
+    v: 1,
+    type: "response",
+    replyTo: "44444444-4444-4444-8444-444444444444",
+    ok: true,
+    result: snapshot,
+  };
+  assert.equal(validateResponse(snapshotEnvelope).ok, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshotEnvelope), "utf8") <= 64 * 1024);
+
+  const manyChanges = Array.from({ length: 500 }, (_, index) => ({
+    id: `change-${index}`,
+    path: `src/file-${index}.ts`,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    binary: false,
+    truncated: false,
+    patch: `@@ -1 +1 @@\n-old-${index}\n+new-${index}`,
+  }));
+  const manyArtifacts = Array.from({ length: 205 }, (_, index) => ({
+    id: `artifact-${index}`,
+    kind: "document",
+    title: `a-${index}.txt`,
+    mimeType: "text/plain",
+    byteLength: 10,
+    resource: `artifact:v1:DocumentToken${String(index).padStart(8, "0")}`,
+    state: "ready",
+    text: "x",
+  }));
+  const manyServices = Array.from({ length: 105 }, (_, index) => ({
+    id: `service-${String(index).padStart(4, "0")}`,
+    label: `Service ${index}`,
+    hostLabel: "Studio PC",
+    resource: `service:v1:ServiceToken${String(index).padStart(8, "0")}`,
+    state: "confirmation-required",
+    modes: ["host-browser"],
+    embedSecurity: "unavailable",
+  }));
+  fake.setArtifacts({
+    revision: 1,
+    workspaceLabel: "sovrel",
+    changes: manyChanges,
+    artifacts: manyArtifacts,
+    services: manyServices,
+  });
+  const artifacts = await model.readRunArtifacts(
+    { taskId: task().id, sessionId: SESSION_ID },
+    AUTH,
+    new AbortController().signal,
+  );
+  assert.equal(artifacts.truncated, true);
+  assert.ok(artifacts.omitted.changes > 0);
+  assert.ok(artifacts.omitted.artifacts > 0);
+  assert.ok(artifacts.omitted.services > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(artifacts), "utf8") <= 48 * 1024);
+});
+
+test("sensitive file names are redacted from paths, titles and patch metadata", async () => {
+  const fake = fakeSource(runsData({
+    tasks: [task({
+      title: "Rotate .env.local and config/secrets.json then inspect certs/server.pem",
+    })],
+  }));
+  fake.setArtifacts({
+    revision: 2,
+    workspaceLabel: "sovrel",
+    changes: [
+      {
+        id: "env-local",
+        path: "config/.env.local",
+        patch: "+OPENAI_API_KEY=not-real",
+      },
+      { id: "bash-history", path: ".bash_history", patch: "+history" },
+      { id: "secrets-json", path: "secrets.json", patch: "+secret" },
+      { id: "pem", path: "certs/server.pem", patch: "+certificate" },
+      { id: "key", path: "private.key", patch: "+private" },
+      {
+        id: "normal-code",
+        path: "src/load.ts",
+        patch: '+const file = "secrets.json";\n+const key = "private.key";',
+      },
+    ],
+    artifacts: [],
+    services: [],
+  });
+  const model = new GatewayMobileRunsReadModel({
+    source: fake.source,
+    now: () => NOW,
+  });
+  const runs = await model.readRunsSnapshot(AUTH, new AbortController().signal);
+  const artifacts = await model.readRunArtifacts(
+    { taskId: task().id, sessionId: SESSION_ID },
+    AUTH,
+    new AbortController().signal,
+  );
+  for (const change of artifacts.changes.slice(0, 5)) {
+    assert.equal(change.path, "[redacted path]");
+    assert.equal(change.patch, null);
+  }
+  const normal = artifacts.changes[5];
+  assert.equal(normal?.path, "src/load.ts");
+  assert.equal(normal?.patch?.includes("secrets.json"), false);
+  assert.equal(normal?.patch?.includes("private.key"), false);
+  const serialized = JSON.stringify({ runs, artifacts });
+  for (const sensitive of [
+    ".env.local",
+    ".bash_history",
+    "secrets.json",
+    "server.pem",
+    "private.key",
+  ]) {
+    assert.equal(serialized.includes(sensitive), false, sensitive);
+  }
+  assert.equal(runs.tasks[0]?.title?.includes("[redacted path]"), true);
+});
+
+test("long emoji patches and inline text satisfy the real 16 KiB JSON string contract", async () => {
+  const fake = fakeSource();
+  fake.setArtifacts({
+    revision: 3,
+    workspaceLabel: "sovrel",
+    changes: [{
+      id: "emoji-patch",
+      path: "src/emoji.ts",
+      status: "modified",
+      patch: `+${"😀".repeat(20_000)}`,
+    }],
+    artifacts: [{
+      id: "emoji-doc",
+      kind: "document",
+      title: "emoji.txt",
+      mimeType: "text/plain",
+      byteLength: 10,
+      resource: "artifact:v1:EmojiArtifactToken123",
+      state: "ready",
+      text: "😀".repeat(20_000),
+    }],
+    services: [],
+  });
+  const model = new GatewayMobileRunsReadModel({
+    source: fake.source,
+    now: () => NOW,
+  });
+  const artifacts = await model.readRunArtifacts(
+    { taskId: task().id, sessionId: SESSION_ID },
+    AUTH,
+    new AbortController().signal,
+  );
+  assert.equal(artifacts.truncated, true);
+  assert.equal(artifacts.changes[0]?.truncated, true);
+  assert.ok((artifacts.changes[0]?.patch?.length ?? 0) < 16 * 1024);
+  const document = artifacts.artifacts[0];
+  assert.equal(document?.state, "ready");
+  if (document?.state === "ready" && document.kind === "document") {
+    assert.equal(document.textTruncated, true);
+    assert.ok((document.text?.length ?? 0) < 16 * 1024);
+  }
+  const envelope = {
+    v: 1,
+    type: "response",
+    replyTo: "33333333-3333-4333-8333-333333333333",
+    ok: true,
+    result: artifacts,
+  };
+  assert.equal(validateResponse(envelope).ok, true);
+  const serialized = JSON.stringify(envelope);
+  assert.equal(/[\ud800-\udfff]/.test(serialized.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "")), false);
+  assert.ok(Buffer.byteLength(serialized, "utf8") <= 64 * 1024);
 });
 
 test("runs stream replays ordered upserts and resets on removals", async () => {

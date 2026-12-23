@@ -75,6 +75,7 @@ const states = new Map<string, AgyState>();
 const listCache = new BoundedCache<string, { at: number; conversations: AgyConversation[] }>({
   maxEntries: 128,
 });
+export const AGY_LIST_CACHE_TTL_MS = 30_000;
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const AGY_ID_PREFIX = "agy:";
@@ -99,6 +100,24 @@ export function hostSupportsAgy(host: HostRow): boolean {
     Array.isArray(host.config.providers) &&
     host.config.providers.includes("agy")
   );
+}
+
+export function cachedAgyConversations(
+  userId: string,
+  hostId: string,
+  now = Date.now(),
+): {
+  readonly conversations: readonly AgyConversation[];
+  readonly cachedAt: number;
+  readonly fresh: boolean;
+} | null {
+  const cached = listCache.get(`${userId}:${hostId}`);
+  if (!cached) return null;
+  return Object.freeze({
+    conversations: cached.conversations,
+    cachedAt: cached.at,
+    fresh: now - cached.at >= 0 && now - cached.at < AGY_LIST_CACHE_TTL_MS,
+  });
 }
 
 function stateKey(userId: string, hostId: string, conversationId: string): string {
@@ -227,7 +246,12 @@ export async function listAgyConversations(
   const cacheKey = `${userId}:${host.id}`;
   const cached = listCache.get(cacheKey);
   const search = options.search?.trim().toLowerCase() ?? "";
-  if (!options.force && !search && cached && Date.now() - cached.at < 30_000) {
+  if (
+    !options.force &&
+    !search &&
+    cached &&
+    Date.now() - cached.at < AGY_LIST_CACHE_TTL_MS
+  ) {
     return { conversations: cached.conversations, warning: null };
   }
   try {

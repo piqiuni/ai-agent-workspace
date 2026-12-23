@@ -4,10 +4,12 @@ import {
   ReadOnlyCacheReconnectCoordinator,
   type AuthenticatedResyncInput,
   type CachedReadModel,
+  type GetReadModelInput,
   type OfflineCacheLimits,
   type OfflineClock,
   type OfflinePersistencePolicy,
   type OfflineScope,
+  type PutReadModelInput,
   type UnknownWriteRecoveryRecord,
 } from '../cache';
 import { assertOfflineScope } from '../cache/validation';
@@ -86,6 +88,22 @@ export class OfflineDataController {
 
   getDraft(input: GetDraftInput): Promise<OfflineDraft | null> {
     return this.#drafts.getDraft(input);
+  }
+
+  putReadModel(
+    scopeInput: OfflineScope,
+    input: Omit<PutReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel> {
+    const scope = assertOfflineScope(scopeInput);
+    return this.#cache.putReadModel({ ...input, scope });
+  }
+
+  getReadModel(
+    scopeInput: OfflineScope,
+    input: Omit<GetReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel | null> {
+    const scope = assertOfflineScope(scopeInput);
+    return this.#cache.getReadModel({ ...input, scope });
   }
 
   deleteDraft(input: GetDraftInput): Promise<boolean> {

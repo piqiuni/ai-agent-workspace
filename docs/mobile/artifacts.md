@@ -17,7 +17,9 @@ read-only snapshot with exactly these fields:
   workspaceLabel,
   changes,
   artifacts,
-  services
+  services,
+  truncated,
+  omitted: { changes, artifacts, services }
 }
 ```
 
@@ -28,9 +30,11 @@ strings, cookies, model keys, or SSH material. Unknown fields such as `url`,
 placeholders instead of being forwarded to UI state. Duplicate IDs also fail
 closed.
 
-`ArtifactController` keeps the last valid snapshot cached for read-only viewing.
-An offline or failed refresh never replaces that snapshot with an empty result;
-downloads, share intents, embedded previews, and service opens return `offline`
+`ArtifactController` keeps the last valid snapshot cached for read-only viewing
+across offline or failed refreshes. Permission-denied, forbidden, revoked,
+authorization-revoked, and unsupported responses clear the snapshot and all
+selections, so cached content cannot be serialized into an intent afterward.
+Downloads, share intents, embedded previews, and service opens remain disabled
 until a new authoritative snapshot is ready.
 
 ## Diff And File Tree
@@ -177,3 +181,13 @@ handlers, binary transfer execution, and physical-device acceptance remain
 external V4/V5 gates. Deterministic verification covers the server read model
 and projection, mobile real-source binding, controller ACK/resync, artifact
 projection, typecheck, line limits, and i18n.
+
+Runs responses carry explicit `truncated`/`omitted` metadata and must be bounded
+below the shared 16 KiB JSON string limit and 64 KiB control-frame limit. The
+real-ready binding requires the negotiated `core.runs` capability and exact
+method revisions/safety before sending any request. Runs use the existing
+`OfflineDataProvider` gateway/user partition for a read-only cached snapshot;
+`suspended` restores that snapshot without becoming a generic error, while
+revocation writes a tombstone and switches cannot read another partition. The
+default JS-shell provider policy remains memory-only; cross-process persistence
+exists only when the offline infrastructure injects encrypted storage.

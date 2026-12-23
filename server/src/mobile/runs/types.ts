@@ -9,6 +9,13 @@ export interface MobileRunsCapabilities {
   readonly cancelDelegation: MobileRunsCapabilityState;
 }
 
+export interface MobileRunsOmittedCounts {
+  readonly tasks: number;
+  readonly delegations: number;
+  readonly swarms: number;
+  readonly members: number;
+}
+
 export interface MobileRunsAllowedAction {
   readonly id: "cancel_delegation_runtime";
   readonly requiresConfirmation: true;
@@ -128,6 +135,8 @@ export interface MobileRunsSnapshot {
   readonly tasks: readonly MobileRunsTask[];
   readonly delegations: readonly MobileRunsDelegation[];
   readonly swarms: readonly MobileRunsSwarm[];
+  readonly truncated: boolean;
+  readonly omitted: MobileRunsOmittedCounts;
 }
 
 export interface MobileRunsDiffChange {
@@ -170,7 +179,7 @@ export interface MobileRunsService {
   readonly id: string;
   readonly label: string;
   readonly hostLabel: string;
-  readonly resource: string;
+  readonly resource?: string;
   readonly state:
     | "available"
     | "confirmation-required"
@@ -189,6 +198,14 @@ export interface MobileRunsArtifactSnapshot {
   readonly changes: readonly MobileRunsDiffChange[];
   readonly artifacts: readonly MobileRunsArtifact[];
   readonly services: readonly MobileRunsService[];
+  readonly truncated: boolean;
+  readonly omitted: MobileRunsArtifactOmittedCounts;
+}
+
+export interface MobileRunsArtifactOmittedCounts {
+  readonly changes: number;
+  readonly artifacts: number;
+  readonly services: number;
 }
 
 export interface MobileRunsSourceDelegation {
@@ -283,22 +300,33 @@ export interface MobileRunsSourceArtifacts {
   readonly services: readonly MobileRunsSourceService[];
 }
 
+export interface MobileRunsAccess {
+  readonly gatewayTaskScope: boolean;
+  readonly taskIds: readonly string[];
+  readonly artifactGatewayScope: boolean;
+  readonly workspaceIds: readonly string[];
+  readonly conversationIds: readonly string[];
+  readonly serviceIds: readonly string[];
+}
+
 export interface MobileRunsSource {
   readRuns(
     userId: string,
     grants: readonly string[],
     signal: AbortSignal,
+    access: MobileRunsAccess,
   ): Promise<MobileRunsSourceData>;
   readArtifacts(
     userId: string,
     input: { readonly taskId: string; readonly sessionId: string },
     grants: readonly string[],
     signal: AbortSignal,
+    access: MobileRunsAccess,
   ): Promise<MobileRunsSourceArtifacts>;
 }
 
 export class GatewayMobileRunsSourceError extends Error {
-  readonly code: "not_found" | "invalid" | "conflict" | "unavailable";
+  readonly code: "not_found" | "invalid" | "conflict" | "unavailable" | "forbidden";
 
   constructor(code: GatewayMobileRunsSourceError["code"]) {
     super(code);

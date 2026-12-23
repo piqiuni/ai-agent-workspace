@@ -17,13 +17,21 @@ import {
 } from "./projection.js";
 import { projectArtifactSourceData } from "./artifactProjection.js";
 import {
+  mobileRunsScopeDigest,
+  resolveArtifactsReadAccess,
+  resolveTasksReadAccess,
+} from "./access.js";
+import {
   createGatewayMobileRunsSource,
 } from "./source.js";
 import {
   GatewayMobileRunsSourceError,
   type MobileRunsArtifactSnapshot,
+  type MobileRunsAccess,
   type MobileRunsDelegation,
   type MobileRunsSnapshot,
+  type MobileRunsSourceArtifacts,
+  type MobileRunsSourceData,
   type MobileRunsSource,
   type MobileRunsSwarm,
   type MobileRunsTask,
@@ -54,13 +62,18 @@ export interface MobileRunsReadModel {
 }
 
 interface RunsStreamState {
+  readonly key: string;
   readonly userId: string;
+  readonly auth: MobileAuthContext;
+  readonly scopeDigest: string;
   readonly stream: BoundedReplayStream;
   exposed: PersistentReplayStream;
   latest: MobileRunsSnapshotBody;
   lastRefreshedAt: number;
   lastUsedAt: number;
   refreshPromise: Promise<void> | null;
+  degraded: boolean;
+  invalidated: boolean;
 }
 
 export interface GatewayMobileRunsReadModelOptions {
@@ -99,7 +112,7 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     signal: AbortSignal,
   ): Promise<MobileRunsSnapshot> {
     assertAuth(auth, signal);
-    assertGrant(auth, "tasks.read");
+    resolveTasksReadAccess(auth, this.now());
     const state = await this.refreshState(auth, signal, true);
     return snapshotFromState(state);
   }
@@ -110,7 +123,7 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     signal: AbortSignal,
   ): Promise<PersistentReplayStream> {
     assertAuth(auth, signal);
-    assertGrant(auth, "tasks.read");
+    resolveTasksReadAccess(auth, this.now());
     if (params.topic !== MOBILE_RUNS_OVERVIEW_TOPIC) {
       throw conflict("mobile.error.unsupported_stream_topic");
     }
@@ -124,16 +137,21 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     signal: AbortSignal,
   ): Promise<MobileRunsArtifactSnapshot> {
     assertAuth(auth, signal);
-    assertGrant(auth, "transcripts.read");
+    this.invalidateChangedAuthorization(auth, null);
+    const access = resolveArtifactsReadAccess(auth, this.now());
     try {
       const raw = await this.source.readArtifacts(
         auth.userId,
         input,
         auth.grants,
         signal,
+        access,
       );
       signal.throwIfAborted();
-      return projectArtifactSourceData(raw, input.sessionId);
+      return projectArtifactSourceData(
+        authorizeArtifactSourceData(raw, access),
+        input.sessionId,
+      );
     } catch (error) {
       if (signal.aborted) throw deadlineExceeded();
       throw mapSourceError(error);
@@ -142,12 +160,21 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
 
   private async loadRuns(
     auth: MobileAuthContext,
+    access: MobileRunsAccess,
     signal: AbortSignal,
   ): Promise<MobileRunsSnapshotBody> {
     try {
-      const raw = await this.source.readRuns(auth.userId, auth.grants, signal);
+      const raw = await this.source.readRuns(
+        auth.userId,
+        auth.grants,
+        signal,
+        access,
+      );
       signal.throwIfAborted();
-      return projectRunsSourceData(raw, this.now());
+      return projectRunsSourceData(
+        authorizeRunsSourceData(raw, access),
+        this.now(),
+      );
     } catch (error) {
       if (signal.aborted) throw deadlineExceeded();
       throw mapSourceError(error);
@@ -159,51 +186,90 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     signal: AbortSignal,
     force: boolean,
   ): Promise<RunsStreamState> {
-    let state = this.streams.get(auth.userId);
+    const key = runsStreamCacheKey(auth);
+    this.invalidateChangedAuthorization(auth, key);
+    let state = this.streams.get(key);
     if (state) {
       const current = state;
       current.lastUsedAt = this.now();
-      if (!force && this.now() - current.lastRefreshedAt < this.refreshMs) return current;
+      if (current.invalidated) {
+        throw new MobileProtocolError({
+          code: "forbidden",
+          messageKey: "mobile.error.forbidden",
+          safeToRetrySameOperation: false,
+        });
+      }
+      if (current.scopeDigest !== mobileRunsScopeDigest(auth)) {
+        throw new MobileProtocolError({
+          code: "forbidden",
+          messageKey: "mobile.error.forbidden",
+          safeToRetrySameOperation: false,
+        });
+      }
+      if (
+        !force &&
+        !current.degraded &&
+        this.now() - current.lastRefreshedAt < this.refreshMs
+      ) {
+        return current;
+      }
       if (current.refreshPromise) {
         await current.refreshPromise;
         return current;
       }
-      current.refreshPromise = this.applyRefresh(current, auth, signal).finally(() => {
-        current.refreshPromise = null;
-      });
+      const access = resolveTasksReadAccess(auth, this.now());
+      current.refreshPromise = this.applyRefresh(current, auth, access, signal)
+        .catch((error) => {
+          this.degradeState(current);
+          throw error;
+        })
+        .finally(() => {
+          current.refreshPromise = null;
+        });
       await current.refreshPromise;
       return current;
     }
-    const latest = await this.loadRuns(auth, signal);
+    const storedAuth = freezeAuth(auth);
+    const scopeDigest = mobileRunsScopeDigest(storedAuth);
+    const access = resolveTasksReadAccess(storedAuth, this.now());
+    const latest = await this.loadRuns(storedAuth, access, signal);
     const stream = this.createStream([latest as unknown as JsonValue]);
     state = {
-      userId: auth.userId,
+      key,
+      userId: storedAuth.userId,
+      auth: storedAuth,
+      scopeDigest,
       stream,
       exposed: undefined as unknown as PersistentReplayStream,
       latest,
       lastRefreshedAt: this.now(),
       lastUsedAt: this.now(),
       refreshPromise: null,
+      degraded: false,
+      invalidated: false,
     };
+    const created = state;
     state.exposed = this.withPolling(
       stream,
       () => this.refreshState(
-        { ...auth, grants: Object.freeze([...auth.grants]) },
+        created.auth,
         new AbortController().signal,
         true,
       ).then(() => undefined),
       this.refreshMs,
+      () => this.degradeState(created),
     );
-    this.rememberStream(auth.userId, state);
+    this.rememberStream(key, state);
     return state;
   }
 
   private async applyRefresh(
     state: RunsStreamState,
     auth: MobileAuthContext,
+    access: MobileRunsAccess,
     signal: AbortSignal,
   ): Promise<void> {
-    const next = await this.loadRuns(auth, signal);
+    const next = await this.loadRuns(auth, access, signal);
     const previousTasks = new Map(state.latest.tasks.map((task) => [task.id, task]));
     const nextTasks = new Map(next.tasks.map((task) => [task.id, task]));
     const previousDelegations = new Map(
@@ -222,6 +288,7 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     if (resetRequired) {
       state.stream.resetSnapshot([next as unknown as JsonValue]);
       state.latest = next;
+      state.degraded = false;
       state.lastRefreshedAt = this.now();
       return;
     }
@@ -259,7 +326,38 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
       for (const delta of deltas) state.stream.appendDelta(delta);
     }
     state.latest = next;
+    state.degraded = false;
     state.lastRefreshedAt = this.now();
+  }
+
+  private degradeState(state: RunsStreamState): void {
+    if (state.degraded) return;
+    state.degraded = true;
+    state.lastRefreshedAt = 0;
+    state.stream.resetSnapshot([state.latest as unknown as JsonValue]);
+  }
+
+  private invalidateChangedAuthorization(
+    auth: MobileAuthContext,
+    currentKey: string | null,
+  ): void {
+    for (const [key, state] of this.streams) {
+      if (key === currentKey) continue;
+      if (
+        state.auth.userId !== auth.userId ||
+        state.auth.deviceId !== auth.deviceId ||
+        (state.auth.gatewayId ?? "") !== (auth.gatewayId ?? "")
+      ) {
+        continue;
+      }
+      if (
+        state.auth.grantRevision !== auth.grantRevision ||
+        state.scopeDigest !== mobileRunsScopeDigest(auth)
+      ) {
+        state.invalidated = true;
+        this.degradeState(state);
+      }
+    }
   }
 
   private createStream(snapshotPages: readonly JsonValue[]): BoundedReplayStream {
@@ -276,6 +374,7 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     stream: BoundedReplayStream,
     refresh: () => Promise<void>,
     intervalMs: number,
+    onFailure: () => void,
   ): PersistentReplayStream {
     let listenerCount = 0;
     let timer: NodeJS.Timeout | null = null;
@@ -290,9 +389,13 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
       timer = setInterval(() => {
         if (inFlight) return;
         inFlight = true;
-        void refresh().catch(() => {}).finally(() => {
-          inFlight = false;
-        });
+        void refresh()
+          .catch(() => {
+            onFailure();
+          })
+          .finally(() => {
+            inFlight = false;
+          });
       }, intervalMs);
       timer.unref?.();
     };
@@ -329,8 +432,8 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
     };
   }
 
-  private rememberStream(userId: string, state: RunsStreamState): void {
-    this.streams.set(userId, state);
+  private rememberStream(key: string, state: RunsStreamState): void {
+    this.streams.set(key, state);
     while (this.streams.size > this.maxCachedStreams) {
       const oldest = [...this.streams.entries()].sort(
         (left, right) => left[1].lastUsedAt - right[1].lastUsedAt,
@@ -339,6 +442,46 @@ export class GatewayMobileRunsReadModel implements MobileRunsReadModel {
       this.streams.delete(oldest[0]);
     }
   }
+}
+
+function authorizeRunsSourceData(
+  data: MobileRunsSourceData,
+  access: MobileRunsAccess,
+): MobileRunsSourceData {
+  if (access.gatewayTaskScope) return data;
+  const taskIds = new Set(access.taskIds);
+  return {
+    ...data,
+    tasks: data.tasks.filter((task) => taskIds.has(task.id)),
+    delegations: [],
+    swarms: [],
+    capabilities: {
+      ...data.capabilities,
+      delegations: "unsupported",
+      swarms: "unsupported",
+    },
+  };
+}
+
+function authorizeArtifactSourceData(
+  data: MobileRunsSourceArtifacts,
+  access: MobileRunsAccess,
+): MobileRunsSourceArtifacts {
+  const serviceIds = new Set(access.serviceIds);
+  return {
+    ...data,
+    services: data.services.map((service) => {
+      if (serviceIds.has(service.id)) return service;
+      return {
+        ...service,
+        resource: undefined,
+        state:
+          service.state === "unavailable" || service.state === "expired"
+            ? service.state
+            : "permission-denied",
+      };
+    }),
+  };
 }
 
 function snapshotFromState(state: RunsStreamState): MobileRunsSnapshot {
@@ -365,18 +508,16 @@ function assertAuth(auth: MobileAuthContext, signal: AbortSignal): void {
   }
 }
 
-function assertGrant(auth: MobileAuthContext, capability: string): void {
-  if (auth.grants.includes(capability)) return;
-  throw new MobileProtocolError({
-    code: "forbidden",
-    messageKey: "mobile.error.forbidden",
-    safeToRetrySameOperation: false,
-  });
-}
-
 function mapSourceError(error: unknown): MobileProtocolError {
   if (error instanceof MobileProtocolError) return error;
   if (error instanceof GatewayMobileRunsSourceError) {
+    if (error.code === "forbidden") {
+      return new MobileProtocolError({
+        code: "forbidden",
+        messageKey: "mobile.error.forbidden",
+        safeToRetrySameOperation: false,
+      });
+    }
     if (error.code === "not_found") return notFound();
     if (error.code === "invalid") {
       return new MobileProtocolError({
@@ -395,6 +536,36 @@ function mapSourceError(error: unknown): MobileProtocolError {
     messageKey: "mobile.error.upstream_failed",
     safeToRetrySameOperation: false,
   });
+}
+
+function freezeAuth(auth: MobileAuthContext): MobileAuthContext {
+  return Object.freeze({
+    ...auth,
+    grants: Object.freeze([...auth.grants]),
+    ...(auth.grantScopes
+      ? {
+          grantScopes: Object.freeze(
+            auth.grantScopes.map((scope) =>
+              Object.freeze({
+                capability: scope.capability,
+                resource: Object.freeze({ ...scope.resource }),
+                constraints: Object.freeze({ ...scope.constraints }),
+              }),
+            ),
+          ),
+        }
+      : {}),
+  });
+}
+
+function runsStreamCacheKey(auth: MobileAuthContext): string {
+  return [
+    auth.userId,
+    auth.deviceId,
+    auth.gatewayId ?? "",
+    auth.grantRevision,
+    mobileRunsScopeDigest(auth),
+  ].join("\u0000");
 }
 
 function deadlineExceeded(): MobileProtocolError {

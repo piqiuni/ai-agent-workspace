@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import { after, test } from "node:test";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-mobile-runs-source-"));
 process.env.CODEX_HUB_DATA = dataDir;
@@ -30,6 +30,11 @@ const USER_ID = "mobile-runs-source-user";
 const HOST_ID = "mobile-runs-source-host";
 const MEDIA_TOKEN = "mediaToken1234567890";
 const SERVICE_ID = "service-1234567890";
+
+after(() => {
+  dbModule.db.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 
 test("production runs source reads isolated Task Center, transcript artifacts and services without fixtures", async () => {
   const { db } = dbModule;
@@ -127,6 +132,7 @@ test("production runs source reads isolated Task Center, transcript artifacts an
     const source = sourceModule.createGatewayMobileRunsSource({
       sessionSource,
       now: () => NOW,
+      hostAvailability: () => ({ availability: "reachable", freshness: "live" }),
     });
     const model = new readModelModule.GatewayMobileRunsReadModel({
       source,
@@ -136,15 +142,33 @@ test("production runs source reads isolated Task Center, transcript artifacts an
     const auth = {
       userId: USER_ID,
       deviceId: "dev:v1:44444444-4444-4444-8444-444444444444",
+      gatewayId: "gw:v1:runs-source",
       grantRevision: "1",
       grants: ["tasks.read", "transcripts.read", "services.open"],
+      grantScopes: [
+        {
+          capability: "tasks.read",
+          resource: { kind: "gateway", id: "gw:v1:runs-source" },
+          constraints: {},
+        },
+        {
+          capability: "transcripts.read",
+          resource: { kind: "gateway", id: "gw:v1:runs-source" },
+          constraints: {},
+        },
+        {
+          capability: "services.open",
+          resource: { kind: "service", id: SERVICE_ID },
+          constraints: {},
+        },
+      ],
     };
     const snapshot = await model.readRunsSnapshot(auth, new AbortController().signal);
     assert.equal(snapshot.tasks.length, 1);
     const task = snapshot.tasks[0]!;
     assert.equal(task.hostId, HOST_ID);
     assert.equal(task.state, "running");
-    assert.equal(task.availability, "unknown");
+    assert.equal(task.availability, "reachable");
     assert.ok(task.conversationId?.startsWith("sess:v1:"));
 
     const artifacts = await model.readRunArtifacts(
@@ -179,7 +203,377 @@ test("production runs source reads isolated Task Center, transcript artifacts an
       `service:v1:${SERVICE_ID}`,
     );
   } finally {
-    db.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    // Shared fixture cleanup runs after all tests in this file.
+  }
+});
+
+function scopedAuth(input: {
+  readonly gatewayId?: string;
+  readonly grantScopes: readonly Record<string, unknown>[];
+  readonly grants?: readonly string[];
+}): {
+  readonly userId: string;
+  readonly deviceId: string;
+  readonly gatewayId: string;
+  readonly grantRevision: string;
+  readonly grants: readonly string[];
+  readonly grantScopes: readonly Record<string, unknown>[];
+} {
+  return {
+    userId: USER_ID,
+    deviceId: "dev:v1:55555555-5555-4555-8555-555555555555",
+    gatewayId: input.gatewayId ?? "gw:v1:runs-scope",
+    grantRevision: "2",
+    grants:
+      input.grants ??
+      [...new Set(input.grantScopes.map((scope) => String(scope.capability)))],
+    grantScopes: input.grantScopes,
+  };
+}
+
+test("disabled Host history, task-scope filtering, conversation scope and service scope stay explicit", async () => {
+  const { db } = dbModule;
+  const disabledHostId = "mobile-runs-disabled-host";
+  hostModule.insertHost(USER_ID, disabledHostId, {
+    name: "Archive PC",
+    kind: "local",
+    enabled: false,
+  });
+  turnModule.recordTurnActivity({
+    userId: USER_ID,
+    hostId: disabledHostId,
+    threadId: "thread-disabled",
+    turnId: "turn-disabled",
+    status: "completed",
+    at: NOW - 1_000,
+  });
+
+  const gatewayScopes = [
+    {
+      capability: "tasks.read",
+      resource: { kind: "gateway", id: "gw:v1:runs-scope" },
+      constraints: {},
+    },
+    {
+      capability: "transcripts.read",
+      resource: { kind: "gateway", id: "gw:v1:runs-scope" },
+      constraints: {},
+    },
+  ];
+  const sessionCalls = { count: 0 };
+  const sessionSource = {
+    async listWork() {
+      return { hosts: [], workspaces: [], sessions: [], attention: [] };
+    },
+    async readTranscript() {
+      sessionCalls.count += 1;
+      return { hasOlder: false, turns: [] };
+    },
+  };
+  const source = sourceModule.createGatewayMobileRunsSource({
+    sessionSource,
+    now: () => NOW,
+  });
+  const model = new readModelModule.GatewayMobileRunsReadModel({
+    source,
+    now: () => NOW,
+  });
+  const gatewayAuth = scopedAuth({ grantScopes: gatewayScopes });
+  const all = await model.readRunsSnapshot(gatewayAuth, new AbortController().signal);
+  const disabledTask = all.tasks.find((task) => task.hostId === disabledHostId);
+  assert.ok(disabledTask, "disabled Host history must remain visible");
+  assert.equal(disabledTask.availability, "unknown");
+  assert.equal(disabledTask.sourceFreshness, "unknown");
+
+  const taskAuth = scopedAuth({
+    grantScopes: [{
+      capability: "tasks.read",
+      resource: { kind: "task", id: disabledTask.id },
+      constraints: {},
+    }],
+    grants: ["tasks.read"],
+  });
+  const scoped = await model.readRunsSnapshot(taskAuth, new AbortController().signal);
+  assert.deepEqual(scoped.tasks.map((task) => task.id), [disabledTask.id]);
+  assert.equal(scoped.delegations.length, 0);
+  assert.equal(scoped.swarms.length, 0);
+  assert.equal(scoped.capabilities.delegations, "unsupported");
+  assert.equal(scoped.capabilities.swarms, "unsupported");
+
+  const expiredAuth = scopedAuth({
+    grantScopes: [{
+      capability: "tasks.read",
+      resource: { kind: "task", id: disabledTask.id },
+      constraints: { expiresAt: NOW },
+    }],
+    grants: ["tasks.read"],
+  });
+  await assert.rejects(
+    model.readRunsSnapshot(expiredAuth, new AbortController().signal),
+    (error: unknown) =>
+      error instanceof Error && "code" in error && error.code === "forbidden",
+  );
+
+  const targetTask = all.tasks.find((task) => task.hostId === HOST_ID)!;
+  const workspaceId = "mobile-runs-workspace-scope";
+  dbModule.insertWorkspace({
+    id: workspaceId,
+    userId: USER_ID,
+    projectId: null,
+    hostId: HOST_ID,
+    cwd: "/fixture/mobile-runs-workspace",
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const { rememberSummary } = await import("../src/sessions/cache.js");
+  rememberSummary(HOST_ID, "thread-1", {
+    cwd: "/fixture/mobile-runs-workspace",
+  } as never);
+  const wrongConversationAuth = scopedAuth({
+    grantScopes: [{
+      capability: "transcripts.read",
+      resource: { kind: "conversation", id: "thread-other" },
+      constraints: {},
+    }],
+    grants: ["transcripts.read"],
+  });
+  await assert.rejects(
+    model.readRunArtifacts(
+      { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+      wrongConversationAuth,
+      new AbortController().signal,
+    ),
+    (error: unknown) =>
+      error instanceof Error && "code" in error && error.code === "forbidden",
+  );
+  assert.equal(sessionCalls.count, 0, "out-of-scope artifact reads must not touch transcripts");
+
+  const nativeConversationAuth = scopedAuth({
+    grantScopes: [{
+      capability: "transcripts.read",
+      resource: { kind: "conversation", id: "thread-1" },
+      constraints: {},
+    }],
+    grants: ["transcripts.read"],
+  });
+  const scopedArtifacts = await model.readRunArtifacts(
+    { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+    nativeConversationAuth,
+    new AbortController().signal,
+  );
+  assert.equal(scopedArtifacts.sessionId, targetTask.conversationId);
+  assert.equal(sessionCalls.count, 1);
+
+  const wrongWorkspaceAuth = scopedAuth({
+    grantScopes: [{
+      capability: "transcripts.read",
+      resource: { kind: "workspace", id: "workspace-not-this-one" },
+      constraints: {},
+    }],
+    grants: ["transcripts.read"],
+  });
+  await assert.rejects(
+    model.readRunArtifacts(
+      { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+      wrongWorkspaceAuth,
+      new AbortController().signal,
+    ),
+    (error: unknown) =>
+      error instanceof Error && "code" in error && error.code === "forbidden",
+  );
+  const workspaceAuth = scopedAuth({
+    grantScopes: [{
+      capability: "transcripts.read",
+      resource: { kind: "workspace", id: workspaceId },
+      constraints: {},
+    }],
+    grants: ["transcripts.read"],
+  });
+  const workspaceArtifacts = await model.readRunArtifacts(
+    { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+    workspaceAuth,
+    new AbortController().signal,
+  );
+  assert.equal(workspaceArtifacts.sessionId, targetTask.conversationId);
+  const unknownHostArtifacts = await model.readRunArtifacts(
+    { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+    gatewayAuth,
+    new AbortController().signal,
+  );
+  assert.equal(unknownHostArtifacts.services[0]?.state, "unavailable");
+  assert.equal("resource" in (unknownHostArtifacts.services[0] ?? {}), false);
+
+  const reachableSource = sourceModule.createGatewayMobileRunsSource({
+    sessionSource,
+    now: () => NOW,
+    hostAvailability: () => ({ availability: "reachable", freshness: "live" }),
+  });
+  const reachableModel = new readModelModule.GatewayMobileRunsReadModel({
+    source: reachableSource,
+    now: () => NOW,
+  });
+  const wrongServiceAuth = scopedAuth({
+    grantScopes: [
+      ...gatewayScopes,
+      {
+        capability: "services.open",
+        resource: { kind: "service", id: "service-not-the-one" },
+        constraints: {},
+      },
+    ],
+  });
+  const deniedService = await reachableModel.readRunArtifacts(
+    { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+    wrongServiceAuth,
+    new AbortController().signal,
+  );
+  assert.equal(deniedService.services[0]?.state, "permission-denied");
+  assert.equal("resource" in (deniedService.services[0] ?? {}), false);
+
+  const expiredServiceAuth = scopedAuth({
+    grantScopes: [
+      ...gatewayScopes,
+      {
+        capability: "services.open",
+        resource: { kind: "service", id: SERVICE_ID },
+        constraints: { expiresAt: NOW },
+      },
+    ],
+  });
+  const expiredService = await reachableModel.readRunArtifacts(
+    { taskId: targetTask.id, sessionId: targetTask.conversationId! },
+    expiredServiceAuth,
+    new AbortController().signal,
+  );
+  assert.equal(expiredService.services[0]?.state, "permission-denied");
+  assert.equal("resource" in (expiredService.services[0] ?? {}), false);
+  db.prepare("SELECT 1").get();
+});
+
+test("runs.snapshot reads no live AGY RPC and reports unknown when no cache exists", async () => {
+  const crypto = await import("node:crypto");
+  const agents = await import("../src/agents.js");
+  const agentId = crypto.randomUUID();
+  const token = crypto.randomBytes(20).toString("base64url");
+  const instanceId = `runs-cache-only-${crypto.randomUUID()}`;
+  dbModule.insertAgent(
+    USER_ID,
+    agentId,
+    "Runs cache fixture agent",
+    agents.agentTokenHash(token),
+  );
+  const registered = agents.pollAgentFrames(token, instanceId);
+  assert.ok(registered);
+  agents.handleAgentFrame(registered.session, {
+    t: "hello",
+    instanceId,
+    hosts: [{
+      alias: "agy-cache-only",
+      label: "AGY Cache Host",
+      providers: ["agy"],
+      platform: "posix",
+      state: "online",
+    }],
+  });
+  const hostId = agents.hostIdForAlias(agentId, "agy-cache-only");
+  dbModule.insertWorkspace({
+    id: "workspace-agy-cache-only",
+    userId: USER_ID,
+    projectId: null,
+    hostId,
+    cwd: dataDir,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  agents.pollAgentFrames(token, instanceId);
+
+  try {
+    const agyModule = await import("../src/agy.js");
+    const cachedNow = Date.now();
+    const source = sourceModule.createGatewayMobileRunsSource({
+      now: () => Date.now(),
+    });
+    const model = new readModelModule.GatewayMobileRunsReadModel({
+      source,
+      now: () => Date.now(),
+    });
+    const auth = scopedAuth({
+      grantScopes: [{
+        capability: "tasks.read",
+        resource: { kind: "gateway", id: "gw:v1:runs-scope" },
+        constraints: {},
+      }],
+      grants: ["tasks.read"],
+    });
+    const snapshot = await model.readRunsSnapshot(auth, new AbortController().signal);
+    assert.equal(snapshot.capabilities.swarms, "unknown");
+    assert.deepEqual(snapshot.swarms, []);
+    const frames = agents.pollAgentFrames(token, instanceId)?.frames ?? [];
+    assert.equal(
+      frames.some((frame) => frame.t === "rpc" || frame.t === "agy"),
+      false,
+      "runs.snapshot must not fan out an AGY list RPC",
+    );
+
+    const host = dbModule.getHost(USER_ID, hostId);
+    assert.ok(host);
+    const listing = agyModule.listAgyConversations(USER_ID, host);
+    let rpcFrame: Record<string, unknown> | undefined;
+    const rpcDeadline = Date.now() + 500;
+    while (!rpcFrame && Date.now() < rpcDeadline) {
+      const pendingFrames = agents.pollAgentFrames(token, instanceId)?.frames ?? [];
+      rpcFrame = pendingFrames.find((frame) => frame.t === "agy") as
+        | Record<string, unknown>
+        | undefined;
+      if (!rpcFrame) await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(rpcFrame, "the explicit cache warmer should issue an AGY list request");
+    agents.handleAgentFrame(registered.session, {
+      t: "agyResult",
+      hostId,
+      id: rpcFrame.id,
+      result: {
+        conversations: [{
+          id: "77777777-7777-4777-8777-777777777777",
+          title: "Cached swarm",
+          preview: "Swarm cached without a live read",
+          workspace: dataDir,
+          workspaces: [dataDir],
+          updatedAt: cachedNow,
+          numSteps: 4,
+          internal: false,
+          archived: false,
+          running: true,
+          swarmSummary: {
+            hasSwarm: true,
+            title: "Cached swarm",
+            activeCount: 1,
+            waitingCount: 0,
+            stoppedCount: 0,
+            killedCount: 0,
+            totalMembers: 1,
+            boardHeadSeq: 3,
+            planDone: 0,
+            planTotal: 1,
+          },
+        }],
+      },
+    });
+    const warmed = await listing;
+    assert.equal(warmed.conversations.length, 1);
+    agents.pollAgentFrames(token, instanceId);
+    const cached = await model.readRunsSnapshot(auth, new AbortController().signal);
+    assert.equal(cached.capabilities.swarms, "supported");
+    assert.equal(cached.swarms[0]?.title, "Cached swarm");
+    const afterCachedRead = agents.pollAgentFrames(token, instanceId)?.frames ?? [];
+    assert.equal(
+      afterCachedRead.some((frame) => frame.t === "rpc" || frame.t === "agy"),
+      false,
+      "runs.snapshot must only read the process-local AGY cache",
+    );
+  } finally {
+    agents.dropAgentSocket(agentId, registered.session);
   }
 });

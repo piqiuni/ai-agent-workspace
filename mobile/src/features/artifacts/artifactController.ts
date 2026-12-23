@@ -110,18 +110,38 @@ export class ArtifactController {
         cause && typeof cause === 'object'
           ? (cause as { readonly code?: unknown }).code
           : null;
+      const permissionFailure =
+        code === 'permission-denied' ||
+        code === 'permission_denied' ||
+        code === 'forbidden' ||
+        code === 'revoked' ||
+        code === 'authorization_revoked';
+      const unsupportedFailure =
+        code === 'unsupported-capability' || code === 'unsupported-method';
+      if (permissionFailure) {
+        this.update({
+          phase: 'error',
+          snapshot: null,
+          selectedFileId: null,
+          selectedArtifactId: null,
+          errorCode: 'artifacts_permission_denied',
+        });
+        return;
+      }
+      if (unsupportedFailure) {
+        this.update({
+          phase: 'error',
+          snapshot: null,
+          selectedFileId: null,
+          selectedArtifactId: null,
+          errorCode: 'artifacts_unsupported',
+        });
+        return;
+      }
       const offline =
         code === 'offline' || code === 'transport-unavailable';
       const errorCode =
-        code === 'permission-denied' ||
-        code === 'forbidden' ||
-        code === 'revoked'
-          ? 'artifacts_permission_denied'
-          : code === 'unsupported-capability' || code === 'unsupported-method'
-            ? 'artifacts_unsupported'
-            : offline
-              ? 'artifacts_offline'
-              : 'artifacts_unavailable';
+        offline ? 'artifacts_offline' : 'artifacts_unavailable';
       this.update({
         phase: this.state.snapshot || offline ? 'offline' : 'error',
         errorCode,

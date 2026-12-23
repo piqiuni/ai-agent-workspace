@@ -50,7 +50,7 @@ function normalizeDiffStatus(value: unknown): MobileRunsDiffChange["status"] {
 
 function projectChanges(
   changes: readonly MobileRunsSourceChange[],
-): readonly MobileRunsDiffChange[] {
+): { readonly changes: readonly MobileRunsDiffChange[]; readonly omitted: number } {
   const output: MobileRunsDiffChange[] = [];
   const seenIds = new Set<string>();
   let patchBudget = MAX_PATCH_TOTAL_BYTES;
@@ -88,7 +88,10 @@ function projectChanges(
       patch,
     }));
   }
-  return Object.freeze(output);
+  return Object.freeze({
+    changes: Object.freeze(output),
+    omitted: Math.max(0, changes.length - output.length),
+  });
 }
 
 function artifactKind(raw: MobileRunsSourceArtifact): string {
@@ -124,7 +127,7 @@ function failureArtifact(
 
 function projectArtifacts(
   artifacts: readonly MobileRunsSourceArtifact[],
-): readonly MobileRunsArtifact[] {
+): { readonly artifacts: readonly MobileRunsArtifact[]; readonly omitted: number } {
   const output: MobileRunsArtifact[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < artifacts.length && output.length < MAX_ARTIFACTS; index += 1) {
@@ -202,12 +205,15 @@ function projectArtifacts(
     }
     output.push(Object.freeze(ready as unknown as MobileRunsArtifact));
   }
-  return Object.freeze(output);
+  return Object.freeze({
+    artifacts: Object.freeze(output),
+    omitted: Math.max(0, artifacts.length - output.length),
+  });
 }
 
 function projectServices(
   services: readonly MobileRunsSourceService[],
-): readonly MobileRunsService[] {
+): { readonly services: readonly MobileRunsService[]; readonly omitted: number } {
   const output: MobileRunsService[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < services.length && output.length < MAX_SERVICES; index += 1) {
@@ -222,7 +228,9 @@ function projectServices(
       /^service:v1:/.test(raw.resource) &&
       SAFE_TOKEN.test(raw.resource.slice("service:v1:".length))
       ? raw.resource
-      : `service:v1:${hash(`${id}:${index}`, 24)}`;
+      : null;
+    const usableState = state === "available" || state === "confirmation-required";
+    const effectiveState = usableState && resource === null ? "unavailable" : state;
     const modes = [...new Set(raw.modes.filter((mode) => SERVICE_MODES.has(mode)))]
       .slice(0, 2) as MobileRunsService["modes"][number][];
     if (modes.length === 0) modes.push("host-browser");
@@ -230,16 +238,22 @@ function projectServices(
       id,
       label: cleanRunsText(raw.label, 200) ?? "Service",
       hostLabel: cleanRunsText(raw.hostLabel, 200) ?? "Host",
-      resource,
-      state,
+      ...(effectiveState === "available" || effectiveState === "confirmation-required"
+        ? { resource: resource! }
+        : {}),
+      state: effectiveState,
       modes: Object.freeze(modes),
       embedSecurity:
-        raw.embedSecurity === "isolated-origin" && state === "confirmation-required"
+        raw.embedSecurity === "isolated-origin" &&
+        effectiveState === "confirmation-required"
           ? "isolated-origin"
           : "unavailable",
     }));
   }
-  return Object.freeze(output);
+  return Object.freeze({
+    services: Object.freeze(output),
+    omitted: Math.max(0, services.length - output.length),
+  });
 }
 
 export function projectArtifactSourceData(
@@ -247,13 +261,35 @@ export function projectArtifactSourceData(
   sessionId: string,
 ): MobileRunsArtifactSnapshot {
   const revision = safeCount(data.revision, Number.MAX_SAFE_INTEGER);
+  const changes = projectChanges(data.changes);
+  const artifacts = projectArtifacts(data.artifacts);
+  const services = projectServices(data.services);
+  const omitted = Object.freeze({
+    changes: changes.omitted,
+    artifacts: artifacts.omitted,
+    services: services.omitted,
+  });
+  const hasTruncatedChange = changes.changes.some((change) => change.truncated);
+  const hasTruncatedText = artifacts.artifacts.some(
+    (artifact) =>
+      artifact.state === "ready" &&
+      artifact.kind === "document" &&
+      artifact.textTruncated === true,
+  );
   const snapshot: MobileRunsArtifactSnapshot = Object.freeze({
     sessionId,
     revision: revision !== null && revision > 0 ? revision : 1,
     workspaceLabel: cleanRunsText(data.workspaceLabel, 200) ?? "Workspace",
-    changes: projectChanges(data.changes),
-    artifacts: projectArtifacts(data.artifacts),
-    services: projectServices(data.services),
+    changes: changes.changes,
+    artifacts: artifacts.artifacts,
+    services: services.services,
+    truncated:
+      hasTruncatedChange ||
+      hasTruncatedText ||
+      omitted.changes > 0 ||
+      omitted.artifacts > 0 ||
+      omitted.services > 0,
+    omitted,
   });
   return fitArtifactSnapshot(snapshot);
 }
@@ -262,28 +298,50 @@ function fitArtifactSnapshot(snapshot: MobileRunsArtifactSnapshot): MobileRunsAr
   let changes = [...snapshot.changes];
   let artifacts = [...snapshot.artifacts];
   let services = [...snapshot.services];
+  let omitted = { ...snapshot.omitted };
+  let truncated = snapshot.truncated;
   const current = (): MobileRunsArtifactSnapshot => ({
     ...snapshot,
     changes,
     artifacts,
     services,
+    truncated:
+      truncated ||
+      omitted.changes > 0 ||
+      omitted.artifacts > 0 ||
+      omitted.services > 0,
+    omitted: Object.freeze({ ...omitted }),
   });
   let value = current();
   for (let index = changes.length - 1; index >= 0 && jsonBytes(value) > MAX_PAGE_BYTES; index -= 1) {
     const change = changes[index]!;
     if (change.patch !== null) {
-      changes[index] = Object.freeze({ ...change, patch: change.patch.slice(0, 4_096), truncated: true });
+      const bounded = truncateBytes(change.patch, 4_096);
+      changes[index] = Object.freeze({
+        ...change,
+        patch: bounded.text,
+        truncated: true,
+      });
+      truncated = true;
       value = current();
     } else if (change.additions === 0 && change.deletions === 0) {
       changes[index] = Object.freeze({ ...change, additions: 1, truncated: true });
+      truncated = true;
       value = current();
     }
   }
   while (jsonBytes(value) > MAX_PAGE_BYTES) {
-    if (services.length > 0) services = services.slice(0, -1);
-    else if (artifacts.length > 0) artifacts = artifacts.slice(0, -1);
-    else if (changes.length > 0) changes = changes.slice(0, -1);
-    else break;
+    if (services.length > 0) {
+      services = services.slice(0, -1);
+      omitted = { ...omitted, services: omitted.services + 1 };
+    } else if (artifacts.length > 0) {
+      artifacts = artifacts.slice(0, -1);
+      omitted = { ...omitted, artifacts: omitted.artifacts + 1 };
+    } else if (changes.length > 0) {
+      changes = changes.slice(0, -1);
+      omitted = { ...omitted, changes: omitted.changes + 1 };
+      truncated = true;
+    } else break;
     value = current();
   }
   return Object.freeze({
@@ -291,5 +349,10 @@ function fitArtifactSnapshot(snapshot: MobileRunsArtifactSnapshot): MobileRunsAr
     changes: Object.freeze(changes),
     artifacts: Object.freeze(artifacts),
     services: Object.freeze(services),
+    truncated: truncated ||
+      omitted.changes > 0 ||
+      omitted.artifacts > 0 ||
+      omitted.services > 0,
+    omitted: Object.freeze({ ...omitted }),
   });
 }

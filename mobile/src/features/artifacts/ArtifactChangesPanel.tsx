@@ -81,6 +81,13 @@ export function ArtifactChangesPanel({
   }
 
   if (snapshot.diff.files.length === 0) {
+    if (snapshot.truncated) {
+      return (
+        <View style={styles.container} testID="artifact-changes-panel">
+          <InlineNotice text={copy.artifacts.truncated} tone="warning" />
+        </View>
+      );
+    }
     return (
       <StateView
         kind="empty"
@@ -197,6 +204,9 @@ export function ArtifactChangesPanel({
     <View style={styles.container} testID="artifact-changes-panel">
       {state.phase === 'offline' ? (
         <InlineNotice text={copy.artifacts.offline} tone="warning" />
+      ) : null}
+      {snapshot.truncated ? (
+        <InlineNotice text={copy.artifacts.truncated} tone="warning" />
       ) : null}
       <Text style={[styles.sectionLabel, { color: palette.muted }]} maxFontSizeMultiplier={1.6}>
         {copy.artifacts.files}

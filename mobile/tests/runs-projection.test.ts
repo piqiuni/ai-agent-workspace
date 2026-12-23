@@ -443,6 +443,47 @@ test('swarm summaries follow session lifecycle and never infer completion', () =
   assert.equal(swarmMemberStateTone('unknown'), 'warning');
 });
 
+test('swarm status aliases and explicit truncation metadata stay non-destructive', () => {
+  const parsed = parseRunsSnapshot(
+    snapshot({
+      tasks: [],
+      delegations: [],
+      swarms: [
+        swarm({ conversationId: 'completed', sessionStatus: 'completed' }),
+        swarm({ conversationId: 'failed', sessionStatus: 'failed' }),
+        swarm({ conversationId: 'unknown', sessionStatus: 'outcome-unknown' }),
+      ],
+      truncated: true,
+      omitted: { tasks: 1, delegations: 2, swarms: 3, members: 4 },
+    }),
+  );
+  assert.ok(parsed);
+  const projection = projectRunsSnapshot(parsed);
+  assert.equal(
+    projection.swarms.find((entry) => entry.conversationId === 'completed')?.sessionStatus,
+    'idle',
+  );
+  assert.equal(
+    projection.swarms.find((entry) => entry.conversationId === 'failed')?.sessionStatus,
+    'error',
+  );
+  assert.equal(
+    projection.swarms.find((entry) => entry.conversationId === 'unknown')?.sessionStatus,
+    'unknown',
+  );
+  assert.equal(projection.truncated, true);
+  assert.deepEqual(projection.omitted, {
+    tasks: 1,
+    delegations: 2,
+    swarms: 3,
+    members: 4,
+  });
+  assert.equal(
+    parseRunsSnapshot(snapshot({ omitted: { tasks: -1, delegations: 0, swarms: 0, members: 0 } })),
+    null,
+  );
+});
+
 test('unsupported or unknown capability domains never surface projected content', () => {
   const parsed = parseRunsSnapshot(
     snapshot({

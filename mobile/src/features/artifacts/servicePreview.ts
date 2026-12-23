@@ -27,12 +27,14 @@ const SERVICE_REQUIRED_KEYS = [
   'id',
   'label',
   'hostLabel',
-  'resource',
   'state',
+] as const;
+const SERVICE_OPTIONAL_KEYS = [
+  'resource',
   'modes',
   'embedSecurity',
+  'originLabel',
 ] as const;
-const SERVICE_OPTIONAL_KEYS = ['originLabel'] as const;
 
 function unsafeService(
   index: number,
@@ -73,8 +75,30 @@ export function projectService(
     !isSafeIdentifier(raw.id, 128) ||
     !isSafeText(raw.label, 200) ||
     !isSafeText(raw.hostLabel, 200) ||
+    !SERVICE_STATES.has(raw.state as ServiceState)
+  ) {
+    return unsafeService(index, raw, 'invalid', 'service_invalid');
+  }
+
+  const state = raw.state as ServiceState;
+  if (state === 'expired') {
+    return unsafeService(index, raw, 'expired', 'service_expired', 'expired');
+  }
+  if (state === 'permission-denied') {
+    return unsafeService(
+      index,
+      raw,
+      'permission-denied',
+      'service_permission_denied',
+      'permission-denied',
+    );
+  }
+  if (state === 'unavailable') {
+    return unsafeService(index, raw, 'unavailable', 'service_unavailable', 'unavailable');
+  }
+
+  if (
     !isOpaqueServiceResource(raw.resource) ||
-    !SERVICE_STATES.has(raw.state as ServiceState) ||
     !Array.isArray(raw.modes) ||
     raw.modes.length < 1 ||
     raw.modes.length > 2 ||
@@ -96,23 +120,6 @@ export function projectService(
       return unsafeService(index, raw, 'invalid', 'service_origin_invalid');
     }
     originLabel = normalized;
-  }
-
-  const state = raw.state as ServiceState;
-  if (state === 'expired') {
-    return unsafeService(index, raw, 'expired', 'service_expired', 'expired');
-  }
-  if (state === 'permission-denied') {
-    return unsafeService(
-      index,
-      raw,
-      'permission-denied',
-      'service_permission_denied',
-      'permission-denied',
-    );
-  }
-  if (state === 'unavailable') {
-    return unsafeService(index, raw, 'unavailable', 'service_unavailable', 'unavailable');
   }
 
   const modes = Object.freeze([...(raw.modes as ServiceOpenMode[])]);

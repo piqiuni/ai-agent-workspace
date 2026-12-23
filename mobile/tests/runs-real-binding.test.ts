@@ -107,6 +107,12 @@ function artifactSnapshot(sessionId: string) {
       modes: ['host-browser'],
       embedSecurity: 'unavailable',
     }],
+    truncated: false,
+    omitted: {
+      changes: 0,
+      artifacts: 0,
+      services: 0,
+    },
   };
 }
 
@@ -272,9 +278,165 @@ test('real-ready Runs and artifacts use negotiated protocol methods, ACK, resync
   await controller.dispose();
 });
 
+test('real-ready source requires negotiated runs capability and method revision/safety before any call', () => {
+  const calls = { request: 0, openStream: 0 };
+  const baseSource = (capabilities: unknown) => ({
+    mode: 'real-ready',
+    connection: {
+      gatewayId: IDENTITY.gatewayId,
+      deviceId: 'dev:v1:test',
+      connectionId: 'connection-1',
+      connectionEpoch: IDENTITY.connectionEpoch,
+      capabilitySetDigest: IDENTITY.capabilityDigest,
+      protocolVersion: 1,
+      gatewayVersion: '0.1.73',
+      routeKind: 'relay',
+      authenticatedAt: 100,
+    },
+    capabilities,
+    request: async () => {
+      calls.request += 1;
+      return {};
+    },
+    openStream: async () => {
+      calls.openStream += 1;
+      return {
+        subscriptionId: SUBSCRIPTION_ID,
+        ack: async () => undefined,
+        close: async () => undefined,
+      };
+    },
+    subscribeInvalidation: () => () => undefined,
+  });
+  const methods = [
+    { name: 'runs.artifacts', revision: 1, safety: 'read' },
+    { name: 'runs.follow', revision: 1, safety: 'stream' },
+    { name: 'runs.snapshot', revision: 1, safety: 'read' },
+  ];
+  const cases: Array<{
+    readonly capabilities: unknown;
+    readonly reason: string;
+  }> = [
+    { capabilities: [], reason: 'unsupported' },
+    {
+      capabilities: [{ id: 'core.runs', revision: 1, support: 'unknown', methods }],
+      reason: 'unsupported',
+    },
+    {
+      capabilities: [{ id: 'core.runs', revision: 2, support: 'supported', methods }],
+      reason: 'incompatible',
+    },
+    {
+      capabilities: [{
+        id: 'core.runs',
+        revision: 1,
+        support: 'supported',
+        methods: methods.filter((method) => method.name !== 'runs.follow'),
+      }],
+      reason: 'unsupported',
+    },
+    {
+      capabilities: [{
+        id: 'core.runs',
+        revision: 1,
+        support: 'supported',
+        methods: methods.map((method) =>
+          method.name === 'runs.snapshot' ? { ...method, revision: 2 } : method,
+        ),
+      }],
+      reason: 'incompatible',
+    },
+    {
+      capabilities: [{
+        id: 'core.runs',
+        revision: 1,
+        support: 'supported',
+        methods: methods.map((method) =>
+          method.name === 'runs.follow' ? { ...method, safety: 'read' } : method,
+        ),
+      }],
+      reason: 'incompatible',
+    },
+  ];
+  for (const entry of cases) {
+    const source = createRunsGatewaySource(baseSource(entry.capabilities), 'ready');
+    assert.equal(source.state, 'not-ready');
+    if (source.state === 'not-ready') {
+      assert.equal(source.reason, entry.reason);
+      assert.equal(source.previousIdentity?.gatewayId, IDENTITY.gatewayId);
+    }
+  }
+  assert.deepEqual(calls, { request: 0, openStream: 0 });
+});
+
+test('real stream invalidation and closed reasons reach controller permission and unsupported states', async () => {
+  const hooks: {
+    onInvalidated?: (error: unknown) => void;
+    onEvent?: (event: unknown) => void | Promise<void>;
+  } = {};
+  const connectSource = {
+    mode: 'real-ready',
+    connection: {
+      gatewayId: IDENTITY.gatewayId,
+      deviceId: 'dev:v1:test',
+      connectionId: 'connection-1',
+      connectionEpoch: IDENTITY.connectionEpoch,
+      capabilitySetDigest: IDENTITY.capabilityDigest,
+      protocolVersion: 1,
+      gatewayVersion: '0.1.73',
+      routeKind: 'relay',
+      authenticatedAt: 100,
+    },
+    capabilities: [{
+      id: 'core.runs',
+      revision: 1,
+      support: 'supported',
+      methods: [
+        { name: 'runs.artifacts', revision: 1, safety: 'read' },
+        { name: 'runs.follow', revision: 1, safety: 'stream' },
+        { name: 'runs.snapshot', revision: 1, safety: 'read' },
+      ],
+    }],
+    request: async () => runsSnapshot(1, [realTask()]),
+    openStream: async (input: {
+      onEvent: (event: unknown) => void | Promise<void>;
+      onInvalidated?: (error: unknown) => void;
+    }) => {
+      hooks.onEvent = input.onEvent;
+      hooks.onInvalidated = input.onInvalidated;
+      return {
+        subscriptionId: SUBSCRIPTION_ID,
+        ack: async () => undefined,
+        close: async () => undefined,
+      };
+    },
+    subscribeInvalidation: () => () => undefined,
+  };
+
+  const source = createRunsGatewaySource(connectSource, 'ready');
+  assert.equal(source.state, 'ready');
+  if (source.state !== 'ready') return;
+  const first = new RunsController(source.runs, source.identity);
+  await first.start();
+  assert.equal(first.getState().phase, 'ready');
+  hooks.onInvalidated?.({ code: 'authorization_revoked' });
+  assert.equal(first.getState().phase, 'permission-denied');
+  assert.equal(first.getState().projection, null);
+  await first.dispose();
+
+  const second = new RunsController(source.runs, source.identity);
+  await second.start();
+  assert.equal(second.getState().phase, 'ready');
+  await hooks.onEvent?.({ kind: 'closed', reason: 'unsupported-method' });
+  assert.equal(second.getState().phase, 'unsupported');
+  assert.equal(second.getState().projection, null);
+  await second.dispose();
+});
+
 test('real-not-ready never falls back to fixtures and offline cache remains read-only', async () => {
   for (const [reason, errorCode, expected] of [
     ['offline', 'offline', 'offline'],
+    ['suspended', 'not-ready', 'suspended'],
     ['revoked', 'revoked', 'revoked'],
     ['auth-rejected', 'auth-rejected', 'auth-rejected'],
     ['incompatible', 'incompatible', 'incompatible'],
@@ -316,6 +478,27 @@ test('real-not-ready never falls back to fixtures and offline cache remains read
   if (demo.state === 'ready') assert.equal(demo.fixtureControls, true);
   const malformed = createRunsGatewaySource(null, 'ready');
   assert.equal(malformed.state, 'not-ready');
+
+  const suspendedNoCache = buildRunsScreenModel(
+    {
+      state: 'not-ready',
+      reason: 'suspended',
+      errorCode: 'not-ready',
+      previousIdentity: null,
+    },
+    {
+      phase: 'idle',
+      projection: null,
+      cursor: null,
+      identity: null,
+      scopeKey: null,
+      cached: false,
+      cachedAt: null,
+      errorCode: null,
+      revision: 0,
+    },
+  );
+  assert.equal(suspendedNoCache.phase, 'offline');
 
   const client = new FakeRunsClient();
   client.snapshots.push(runsSnapshot(4, [realTask()]));
@@ -414,7 +597,11 @@ test('Runs route and detail are wired through real sources and controlled artifa
   );
   assert.match(screen, /useGatewaySource\(\)/);
   assert.match(screen, /createRunsGatewaySource\(connectSource, scenarioId\)/);
-  assert.match(screen, /useRunsController\(ready\?\.runs \?\? null, identity\)/);
+  assert.match(screen, /useRunsController\(ready\?\.runs \?\? null, identity, cacheMode\)/);
+  assert.match(screen, /'read-write'/);
+  assert.match(screen, /'read-only'/);
+  assert.match(screen, /copy\.runs\.truncated/);
+  assert.match(screen, /SwarmSection[\s\S]*capability=\{projection\.capabilities\.swarms\}/);
   assert.match(screen, /artifactClientForTask=\{ready\?\.artifactsForTask \?\? null\}/);
   assert.doesNotMatch(screen, /useFixtureRuns/);
 
@@ -428,6 +615,29 @@ test('Runs route and detail are wired through real sources and controlled artifa
   assert.match(detail, /onNotice=\{setNotice\}/);
   assert.doesNotMatch(detail, /allowedActions/);
   assert.doesNotMatch(detail, /retry/i);
+
+  const hook = fs.readFileSync(
+    path.join(mobileRoot, 'src/features/runs/useRunsController.ts'),
+    'utf8',
+  );
+  assert.match(hook, /useOfflineData\(\)/);
+  assert.match(hook, /getReadModel\(/);
+  assert.match(hook, /putReadModel\(/);
+  assert.match(hook, /runsStateFromCachedSnapshot/);
+  assert.match(hook, /runsCacheTombstone/);
+
+  const changesPanel = fs.readFileSync(
+    path.join(mobileRoot, 'src/features/artifacts/ArtifactChangesPanel.tsx'),
+    'utf8',
+  );
+  assert.match(changesPanel, /snapshot\.truncated/);
+  assert.match(changesPanel, /copy\.artifacts\.truncated/);
+  const previewPanel = fs.readFileSync(
+    path.join(mobileRoot, 'src/features/artifacts/ArtifactPreviewPanel.tsx'),
+    'utf8',
+  );
+  assert.match(previewPanel, /snapshot\.truncated/);
+  assert.match(previewPanel, /copy\.artifacts\.truncated/);
 
   const route = fs.readFileSync(
     path.join(mobileRoot, 'app/(tabs)/runs.tsx'),

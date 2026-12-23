@@ -73,8 +73,12 @@ export function createGatewayP2pRuntimeAuthority(
     ) {
       return null;
     }
-    const auth = options.identityService.authContextForDevice(device.userId, device.id);
-    if (!auth) return null;
+    const deviceAuth = options.identityService.authContextForDevice(device.userId, device.id);
+    if (!deviceAuth) return null;
+    const auth = Object.freeze({
+      ...deviceAuth,
+      gatewayId: options.gateway.gatewayId,
+    });
     const grantRevision = Number(auth.grantRevision);
     if (!Number.isSafeInteger(grantRevision) || grantRevision !== ticket.grantRevision) {
       return null;

@@ -106,6 +106,13 @@ export function snapshot(
     tasks: [task()],
     delegations: [delegation()],
     swarms: [swarm()],
+    truncated: false,
+    omitted: {
+      tasks: 0,
+      delegations: 0,
+      swarms: 0,
+      members: 0,
+    },
     ...overrides,
   };
 }
@@ -118,7 +125,7 @@ export class FakeRunsClient implements RunsGatewayClient {
   subscriptionCloseCalls = 0;
   subscriptionError: Error | null = null;
   onEvent: ((event: unknown) => void) | null = null;
-  onDisconnect: (() => void) | null = null;
+  onDisconnect: ((cause?: unknown) => void) | null = null;
 
   async fetchSnapshot(input: {
     readonly cursor: RunsCursor | null;

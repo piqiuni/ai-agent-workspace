@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOfflineData } from '../drafts/OfflineDataProvider';
 import {
   gatewayIdentityKey,
   type GatewayIdentity,
 } from '../work/gatewayIdentity';
 import { RunsController } from './runsController';
 import {
+  parseRunsCacheValue,
+  RUNS_CACHE_KEY,
+  RUNS_CACHE_NAMESPACE,
+  runsCacheTombstone,
+  runsStateFromCachedSnapshot,
+  serializeRunsCache,
+} from './runsCache';
+import {
   INITIAL_RUNS_STATE,
   type RunsGatewayClient,
+  type RunsGatewaySnapshot,
   type RunsState,
 } from './types';
 
@@ -18,9 +28,12 @@ function initialState(identity: GatewayIdentity | null): RunsState {
   });
 }
 
+export type RunsCacheMode = 'none' | 'read-only' | 'read-write' | 'clear';
+
 export function useRunsController(
   client: RunsGatewayClient | null,
   identity: GatewayIdentity | null,
+  cacheMode: RunsCacheMode = 'none',
 ): {
   readonly state: RunsState;
   reconnect: () => Promise<void>;
@@ -29,6 +42,7 @@ export function useRunsController(
   revoke: () => void;
 } {
   const scopeKey = gatewayIdentityKey(identity);
+  const { getReadModel, putReadModel } = useOfflineData();
   const [state, setState] = useState<RunsState>(() => initialState(identity));
   const controllerRef = useRef<{
     scopeKey: string | null;
@@ -38,14 +52,31 @@ export function useRunsController(
   } | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const current = controllerRef.current;
     if (client && current?.client === client && current.scopeKey === scopeKey) {
       return;
     }
+    if (cacheMode === 'clear') {
+      void putReadModel({
+        namespace: RUNS_CACHE_NAMESPACE,
+        key: RUNS_CACHE_KEY,
+        value: runsCacheTombstone(),
+      }).catch(() => undefined);
+      if (current) {
+        current.unsubscribe();
+        void current.controller.dispose();
+        controllerRef.current = null;
+      }
+      setState(initialState(identity));
+      return () => {
+        cancelled = true;
+      };
+    }
     if (!client) {
       if (current && current.scopeKey === scopeKey) {
         current.controller.disconnect();
-        return;
+        return undefined;
       }
       if (current) {
         current.unsubscribe();
@@ -53,18 +84,91 @@ export function useRunsController(
         controllerRef.current = null;
       }
       setState(initialState(identity));
-      return;
+      if (cacheMode === 'read-only') {
+        void getReadModel({
+          namespace: RUNS_CACHE_NAMESPACE,
+          key: RUNS_CACHE_KEY,
+        })
+          .then((entry) => {
+            if (cancelled) return;
+            const snapshot = entry ? parseRunsCacheValue(entry.value) : null;
+            setState(
+              snapshot
+                ? runsStateFromCachedSnapshot(snapshot, identity, entry!.updatedAt)
+                : initialState(identity),
+            );
+          })
+          .catch(() => {
+            if (!cancelled) setState(initialState(identity));
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
     }
     if (current) {
       current.unsubscribe();
       void current.controller.dispose();
     }
-    const controller = new RunsController(client, identity);
-    const unsubscribe = controller.subscribe(setState);
-    controllerRef.current = { scopeKey, client, controller, unsubscribe };
-    setState(controller.getState());
-    void controller.start();
-  }, [client, scopeKey]);
+    setState(initialState(identity));
+    const startController = (seed?: {
+      snapshot: RunsGatewaySnapshot;
+      cachedAt: number;
+    }) => {
+      if (cancelled) return;
+      const cachedSnapshot = seed?.snapshot ?? null;
+      const controller = new RunsController(client, identity, {
+        ...(cachedSnapshot && seed
+          ? { seed: { snapshot: cachedSnapshot, cachedAt: seed.cachedAt } }
+          : {}),
+        ...(cacheMode === 'read-write'
+          ? {
+              onSnapshot: (snapshot: RunsGatewaySnapshot) => {
+                void putReadModel({
+                  namespace: RUNS_CACHE_NAMESPACE,
+                  key: RUNS_CACHE_KEY,
+                  value: serializeRunsCache(snapshot),
+                }).catch(() => undefined);
+              },
+              onAuthorizationCleared: () => {
+                void putReadModel({
+                  namespace: RUNS_CACHE_NAMESPACE,
+                  key: RUNS_CACHE_KEY,
+                  value: runsCacheTombstone(),
+                }).catch(() => undefined);
+              },
+            }
+          : {}),
+      });
+      const unsubscribe = controller.subscribe(setState);
+      controllerRef.current = { scopeKey, client, controller, unsubscribe };
+      setState(controller.getState());
+      void controller.start();
+    };
+    if (cacheMode === 'read-write') {
+      void getReadModel({
+        namespace: RUNS_CACHE_NAMESPACE,
+        key: RUNS_CACHE_KEY,
+      })
+        .then((entry) => {
+          if (cancelled) return;
+          const snapshot = entry ? parseRunsCacheValue(entry.value) : null;
+          startController(
+            snapshot && entry
+              ? { snapshot, cachedAt: entry.updatedAt }
+              : undefined,
+          );
+        })
+        .catch(() => {
+          startController();
+        });
+    } else {
+      startController();
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheMode, client, getReadModel, putReadModel, scopeKey]);
 
   useEffect(
     () => () => {
@@ -108,7 +212,14 @@ export function useRunsController(
     if (controllerRef.current?.scopeKey === scopeKey) {
       controllerRef.current.controller.revoke();
     }
-  }, [scopeKey]);
+    if (cacheMode !== 'none') {
+      void putReadModel({
+        namespace: RUNS_CACHE_NAMESPACE,
+        key: RUNS_CACHE_KEY,
+        value: runsCacheTombstone(),
+      }).catch(() => undefined);
+    }
+  }, [cacheMode, putReadModel, scopeKey]);
 
   return {
     state: effectiveState,
