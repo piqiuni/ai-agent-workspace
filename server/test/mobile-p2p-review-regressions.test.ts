@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   P2P_WIRE_VERSION,
@@ -14,6 +15,7 @@ import type {
   GatewayP2pProtocolConnection,
   GatewayP2pWriteSnapshot,
 } from "../src/mobile/p2p/index.js";
+import { toCandidateLine } from "../src/mobile/p2p/sdp.js";
 import { createGatewayP2pGlobalWriteGate } from "../src/mobile/p2p/writeGate.js";
 import {
   createP2pHarness,
@@ -426,6 +428,86 @@ test("candidate replay is idempotent while nonce reuse and sequence gaps fail cl
   await nonceHarness.adapter.close();
 });
 
+test("outbound Answer and candidate nonces share the two-way replay set", async () => {
+  const answerHarness = createP2pHarness({
+    randomBytes: () => Uint8Array.from(Buffer.alloc(32, 0x44)),
+  });
+  const answerHandle = await answerHarness.adapter.openAttempt({
+    projection: answerHarness.projection(),
+  });
+  const offer = makeOffer({
+    fixture: answerHarness.fixture(),
+    sentAt: answerHarness.clock.now,
+  });
+  await assert.rejects(
+    () => answerHandle.acceptOffer(offer.envelope),
+    (error) => codeOf(error) === "p2p_binding_mismatch",
+  );
+  await waitFor(
+    () => answerHandle.getSnapshot().cleanupState === "complete",
+    "Answer nonce replay rejection",
+  );
+  await answerHarness.adapter.close();
+
+  let randomCall = 0;
+  const candidateHarness = createP2pHarness({
+    randomBytes: (size) => {
+      randomCall += 1;
+      return Uint8Array.from(Buffer.alloc(size, randomCall === 1 ? 0x55 : 0x44));
+    },
+  });
+  const errors: GatewayP2pError[] = [];
+  const candidateHandle = await candidateHarness.adapter.openAttempt({
+    projection: candidateHarness.projection(),
+    callbacks: { onError: (error) => errors.push(error) },
+  });
+  await candidateHandle.acceptOffer(
+    makeOffer({
+      fixture: candidateHarness.fixture(),
+      sentAt: candidateHarness.clock.now,
+    }).envelope,
+  );
+  candidateHarness.runtime.peers[0]!.emitCandidate(toCandidateLine(hostCandidate()));
+  await waitFor(
+    () => candidateHandle.getSnapshot().cleanupState === "complete",
+    "candidate nonce replay rejection",
+  );
+  assert.equal(errors[0]?.code, "p2p_binding_mismatch");
+  assert.equal(
+    candidateHandle.drainLocalSignaling().some((envelope) => envelope.type === "candidate-batch"),
+    false,
+  );
+  await candidateHarness.adapter.close();
+
+  const inboundHarness = createP2pHarness({
+    randomBytes: () => Uint8Array.from(Buffer.alloc(32, 0x55)),
+  });
+  const inboundHandle = await inboundHarness.adapter.openAttempt({
+    projection: inboundHarness.projection(),
+  });
+  await inboundHandle.acceptOffer(
+    makeOffer({
+      fixture: inboundHarness.fixture(),
+      sentAt: inboundHarness.clock.now,
+    }).envelope,
+  );
+  await assert.rejects(
+    () =>
+      inboundHandle.acceptCandidateBatch(
+        makeCandidateBatchForMobile({
+          fixture: inboundHarness.fixture(),
+          material: inboundHandle.getBindingMaterial(),
+          seq: 2,
+          nonceByte: 0x55,
+          sentAt: inboundHarness.clock.now,
+          candidates: [{ index: 0, candidate: hostCandidate() }],
+        }),
+      ),
+    (error) => codeOf(error) === "p2p_binding_mismatch",
+  );
+  await inboundHarness.adapter.close();
+});
+
 test("lease is required, bounded and renewal cancels and reschedules expiry", async () => {
   const missingLease = createP2pHarness();
   missingLease.setAuthority(
@@ -452,6 +534,18 @@ test("lease is required, bounded and renewal cancels and reschedules expiry", as
       sessionStartedAt: ISSUED_AT,
       issuedAt: ISSUED_AT,
       expiresAt: ISSUED_AT + 60_000,
+      absoluteExpiresAt: ISSUED_AT + 8 * 60 * 60 * 1_000 + 1,
+    },
+    {
+      sessionStartedAt: ISSUED_AT,
+      issuedAt: ISSUED_AT + 1,
+      expiresAt: ISSUED_AT + 60_000,
+      absoluteExpiresAt: ISSUED_AT + 8 * 60 * 60 * 1_000,
+    },
+    {
+      sessionStartedAt: ISSUED_AT + 1,
+      issuedAt: ISSUED_AT + 1,
+      expiresAt: ISSUED_AT + 60_001,
       absoluteExpiresAt: ISSUED_AT + 8 * 60 * 60 * 1_000 + 1,
     },
   ]) {
@@ -865,6 +959,57 @@ test("staged quarantine allows hello and explicit shadow resync only", async () 
   await waitFor(() => allowedOpened.protocol.received.length === 2, "shadow ack");
   assert.equal(allowedOpened.handle.getSnapshot().authState, "authenticated");
   await allowed.adapter.close();
+});
+
+test("compliance evidence records embedded OpenSSL and native addon dependencies", () => {
+  interface SbomComponent {
+    readonly "bom-ref": string;
+    readonly name: string;
+    readonly version: string;
+    readonly licenses?: readonly { readonly license?: { readonly id?: string } }[];
+    readonly properties?: readonly { readonly name: string; readonly value: string }[];
+  }
+  interface Sbom {
+    readonly components: readonly SbomComponent[];
+    readonly dependencies: readonly {
+      readonly ref: string;
+      readonly dependsOn: readonly string[];
+    }[];
+  }
+  const base = new URL("../src/mobile/p2p/compliance/", import.meta.url);
+  const sbom = JSON.parse(
+    readFileSync(new URL("node-datachannel.sbom.cdx.json", base), "utf8"),
+  ) as Sbom;
+  const openssl = sbom.components.find((component) => component.name === "OpenSSL");
+  assert.ok(openssl);
+  assert.equal(openssl.version, "3.6.5");
+  assert.equal(openssl.licenses?.[0]?.license?.id, "Apache-2.0");
+  assert.equal(
+    openssl.properties?.find((property) => property.name === "sovrel:commit")?.value,
+    "c8bd5a57108599ac650bbae77fcabe3109dab2e8",
+  );
+  const dependencies = new Map(
+    sbom.dependencies.map((entry) => [entry.ref, entry.dependsOn]),
+  );
+  assert.deepEqual(
+    dependencies.get("libdatachannel@0.24.6")?.includes("openssl@3.6.5"),
+    true,
+  );
+  const nativeAddons = sbom.components.filter((component) =>
+    component.name.startsWith("@node-datachannel/"),
+  );
+  assert.equal(nativeAddons.length, 9);
+  for (const addon of nativeAddons) {
+    const refs = dependencies.get(addon["bom-ref"]) ?? [];
+    assert.equal(refs.includes("libdatachannel@0.24.6"), true, addon.name);
+    assert.equal(refs.includes("openssl@3.6.5"), true, addon.name);
+  }
+  const notices = readFileSync(new URL("THIRD_PARTY_NOTICES.md", base), "utf8");
+  assert.match(notices, /OpenSSL 3\.6\.5/);
+  assert.match(notices, /c8bd5a57108599ac650bbae77fcabe3109dab2e8/);
+  const disclosure = readFileSync(new URL("SOURCE-DISCLOSURE.md", base), "utf8");
+  assert.match(disclosure, /OpenSSL 3\.6\.5/);
+  assert.match(disclosure, /c8bd5a57108599ac650bbae77fcabe3109dab2e8/);
 });
 
 function harnessDeviceId(): string {

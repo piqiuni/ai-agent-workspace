@@ -36,18 +36,36 @@ CMake configuration. The prebuilt Windows addon statically includes
 | `libsrtp` | `24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5` | BSD-3-Clause | <https://github.com/cisco/libsrtp/tree/24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5> |
 | `plog` | `94899e0b926ac1b0f4750bfbd495167b4a6ae9ef` | MIT | <https://github.com/SergiusTheBest/plog/tree/94899e0b926ac1b0f4750bfbd495167b4a6ae9ef> |
 | `nlohmann/json` | `55f93686c01528224f448c19128836e7df245f72` | MIT | <https://github.com/nlohmann/json/tree/55f93686c01528224f448c19128836e7df245f72> |
+| `OpenSSL` | `c8bd5a57108599ac650bbae77fcabe3109dab2e8` | Apache-2.0 | <https://github.com/openssl/openssl/tree/c8bd5a57108599ac650bbae77fcabe3109dab2e8> |
 
 Any redistribution must keep the MPL notices and make the covered source
 available as required by MPL-2.0 section 3.2. See
 `SOURCE-DISCLOSURE.md`. `MIT.txt`, `BSD-3-Clause.txt`, and `Apache-2.0.txt`
 provide the full texts for the other licenses referenced by the native graph.
 
+## OpenSSL 3.6.5
+
+- Project: `openssl/openssl`
+- Version: `3.6.5`
+- Embedded version string: `OpenSSL 3.6.5 29 Sep 2026`
+- License: `Apache-2.0`
+- Release tag: `openssl-3.6.5`
+- Release tag object: `f93be98fe7c796e92fc999dd1a21a5212d4e4f8e`
+- Release tag commit: `c8bd5a57108599ac650bbae77fcabe3109dab2e8`
+- Source: <https://github.com/openssl/openssl/tree/c8bd5a57108599ac650bbae77fcabe3109dab2e8>
+- Source archive: <https://github.com/openssl/openssl/archive/refs/tags/openssl-3.6.5.tar.gz>
+
+The Windows x64 `node-datachannel` addon statically includes OpenSSL 3.6.5.
+The full Apache License 2.0 text is included in `Apache-2.0.txt`.
+
 ## Optional Prebuilt Platform Packages
 
 `node-datachannel@0.33.7` declares exact optional packages at version `0.33.7`
 for Android, Darwin, Linux, and Windows architectures. Each package declares
 `MPL-2.0`, has the same npm `gitHead` as the wrapper, and records its registry
-integrity in `package-lock.json` and the CycloneDX SBOM:
+integrity in `package-lock.json` and the CycloneDX SBOM. The SBOM connects
+every prebuilt native addon package to the statically embedded
+`libdatachannel` and `OpenSSL` components:
 
 - `@node-datachannel/android-arm64`
 - `@node-datachannel/darwin-arm64`

@@ -5,21 +5,29 @@ import {
 
 import { GatewayP2pError } from "./errors.js";
 
-interface StoredInboundEnvelope {
+interface StoredEnvelope {
   readonly nonce: string;
   readonly bytes: Uint8Array;
 }
 
+interface RoleSequenceState {
+  readonly bySeq: Map<number, StoredEnvelope>;
+  lastSeq: number;
+}
+
 export type GatewayP2pReplayDisposition = "fresh" | "idempotent";
 
-export class GatewayP2pInboundReplay {
-  readonly #bySeq = new Map<number, StoredInboundEnvelope>();
+export class GatewayP2pSignalingReplay {
+  readonly #roles: Record<SignalingEnvelope["senderRole"], RoleSequenceState> = {
+    mobile: { bySeq: new Map(), lastSeq: 0 },
+    gateway: { bySeq: new Map(), lastSeq: 0 },
+  };
   readonly #nonces = new Set<string>();
-  #lastSeq = 0;
 
   claim(envelope: SignalingEnvelope): GatewayP2pReplayDisposition {
+    const state = this.#roles[envelope.senderRole];
     const bytes = canonicalSignalingEnvelopeBytes(envelope);
-    const existing = this.#bySeq.get(envelope.seq);
+    const existing = state.bySeq.get(envelope.seq);
     if (existing) {
       if (
         existing.nonce === envelope.nonce &&
@@ -39,18 +47,20 @@ export class GatewayP2pInboundReplay {
         "Signaling nonce was reused for another sequence",
       );
     }
-    if (envelope.seq !== this.#lastSeq + 1) {
+    if (envelope.seq !== state.lastSeq + 1) {
       throw new GatewayP2pError(
         "p2p_binding_mismatch",
         "Signaling sequence is not contiguous",
       );
     }
-    this.#bySeq.set(envelope.seq, {
+    state.bySeq.set(envelope.seq, {
       nonce: envelope.nonce,
       bytes: Uint8Array.from(bytes),
     });
     this.#nonces.add(envelope.nonce);
-    this.#lastSeq = envelope.seq;
+    state.lastSeq = envelope.seq;
     return "fresh";
   }
 }
+
+export { GatewayP2pSignalingReplay as GatewayP2pInboundReplay };

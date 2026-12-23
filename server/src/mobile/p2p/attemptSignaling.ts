@@ -29,6 +29,7 @@ export interface GatewayP2pAttemptSignalingOptions {
   readonly onEnvelope?: (envelope: SignalingEnvelope) => Promise<void> | void;
   readonly onFlushError: (error: GatewayP2pError) => void;
   readonly fence?: () => boolean;
+  readonly reserveOutbound?: (envelope: SignalingEnvelope) => void;
 }
 
 export class GatewayP2pAttemptSignaling {
@@ -38,6 +39,7 @@ export class GatewayP2pAttemptSignaling {
   readonly #onEnvelope: GatewayP2pAttemptSignalingOptions["onEnvelope"];
   readonly #onFlushError: GatewayP2pAttemptSignalingOptions["onFlushError"];
   readonly #fence: (() => boolean) | undefined;
+  readonly #reserveOutbound: ((envelope: SignalingEnvelope) => void) | undefined;
   #phaseMaterial: SignalingPhaseBindingMaterial | null = null;
   #finalMaterial: P2pBindingMaterial | null = null;
   #noiseBinding: GatewayP2pNoiseBinding | null = null;
@@ -59,6 +61,7 @@ export class GatewayP2pAttemptSignaling {
     this.#onEnvelope = options.onEnvelope;
     this.#onFlushError = options.onFlushError;
     this.#fence = options.fence;
+    this.#reserveOutbound = options.reserveOutbound;
   }
 
   get phaseMaterial(): SignalingPhaseBindingMaterial | null {
@@ -246,6 +249,7 @@ export class GatewayP2pAttemptSignaling {
       this.#ticket,
       this.#now(),
     );
+    this.#reserveOutbound?.(envelope);
     this.account(envelope);
     this.#outbound.push(envelope);
     if (!this.#onEnvelope) return;

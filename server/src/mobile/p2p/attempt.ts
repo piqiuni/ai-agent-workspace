@@ -29,7 +29,7 @@ import {
 } from "./errors.js";
 import { resolveGatewayP2pRtcConfig } from "./ice.js";
 import { GatewayP2pLeaseController } from "./lease.js";
-import { GatewayP2pInboundReplay } from "./replay.js";
+import { GatewayP2pSignalingReplay } from "./replay.js";
 import { GatewayP2pPeerLifecycle } from "./attemptPeer.js";
 import { GatewayP2pProtocolBridge } from "./attemptProtocol.js";
 import { GatewayP2pAttemptSignaling } from "./attemptSignaling.js";
@@ -78,7 +78,7 @@ export class GatewayP2pAttempt implements GatewayP2pAttemptHandle {
   readonly #callbacks: GatewayP2pAttemptCallbacks;
   readonly #signaling: GatewayP2pAttemptSignaling;
   readonly #protocol: GatewayP2pProtocolBridge;
-  readonly #replay = new GatewayP2pInboundReplay();
+  readonly #replay = new GatewayP2pSignalingReplay();
   readonly #lease: GatewayP2pLeaseController;
   #phase: import("./types.js").GatewayP2pAttemptPhase = "ticketed";
   #candidateState: GatewayP2pCandidateState = "not_requested";
@@ -130,6 +130,9 @@ export class GatewayP2pAttempt implements GatewayP2pAttemptHandle {
       now: this.#context.now,
       randomBytes: this.#context.randomBytes,
       fence: () => this.isOpen(),
+      reserveOutbound: (envelope) => {
+        this.#replay.claim(envelope);
+      },
       ...(this.#callbacks.onSignalingEnvelope === undefined
         ? {}
         : { onEnvelope: this.#callbacks.onSignalingEnvelope }),
@@ -393,6 +396,7 @@ export class GatewayP2pAttempt implements GatewayP2pAttemptHandle {
       });
       assertSignalingSender(answerEnvelope, "gateway");
       verifyGatewayP2pSignaling(answerEnvelope, finalMaterial, this.#ticket, now);
+      this.#replay.claim(answerEnvelope);
       this.#signaling.account(answerEnvelope);
       await this.#authorize("final", finalMaterial);
       this.#assertOpen();

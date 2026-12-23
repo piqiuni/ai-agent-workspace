@@ -449,23 +449,14 @@ export class GatewayRelayConnectionManager {
   }
 
   async #resetSession(state: RouteState): Promise<void> {
-    const previousDeviceId = state.auth?.deviceId;
     state.generation += 1;
     state.candidate = null;
     state.candidateDeviceId = null;
+    this.#retireWriteConnection(state);
     state.auth = null;
     const connection = state.connection;
     state.connection = null;
     if (connection) {
-      if (previousDeviceId) {
-        try {
-          if (connection.inFlightCount() > 0) {
-            this.#retiredWriteConnections.push({ deviceId: previousDeviceId, connection });
-          }
-        } catch {
-          this.#retiredWriteConnections.push({ deviceId: previousDeviceId, connection });
-        }
-      }
       await connection.close("gateway_session_reset").catch(() => {});
     }
     const session = state.session;
@@ -512,9 +503,23 @@ export class GatewayRelayConnectionManager {
     state.generation += 1;
     state.candidate = null;
     state.candidateDeviceId = null;
+    this.#retireWriteConnection(state);
     await state.socket.close(code, reason).catch(() => {});
     if (reconnect) this.#scheduleRetry(state.routeId);
     void this.#resetSession(state).catch(() => {});
+  }
+
+  #retireWriteConnection(state: RouteState): void {
+    const deviceId = state.auth?.deviceId;
+    const connection = state.connection;
+    if (
+      !deviceId ||
+      !connection ||
+      this.#retiredWriteConnections.some((entry) => entry.connection === connection)
+    ) {
+      return;
+    }
+    this.#retiredWriteConnections.push({ deviceId, connection });
   }
 
   #scheduleRetry(routeId: string): void {

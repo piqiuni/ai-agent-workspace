@@ -3,7 +3,7 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
   "serialNumber": "urn:uuid:46700000-0000-4000-8000-000000000467",
-  "version": 2,
+  "version": 3,
   "metadata": {
     "timestamp": "2026-12-23T00:00:00.000Z",
     "lifecycles": [{ "phase": "build" }],
@@ -178,6 +178,26 @@
       ]
     },
     {
+      "bom-ref": "openssl@3.6.5",
+      "type": "library",
+      "name": "OpenSSL",
+      "version": "3.6.5",
+      "scope": "required",
+      "description": "Cryptography and TLS library statically embedded in the prebuilt native addon",
+      "purl": "pkg:github/openssl/openssl@openssl-3.6.5",
+      "licenses": [{ "license": { "id": "Apache-2.0" } }],
+      "properties": [
+        { "name": "sovrel:embeddedVersion", "value": "OpenSSL 3.6.5 29 Sep 2026" },
+        { "name": "sovrel:releaseTag", "value": "openssl-3.6.5" },
+        { "name": "sovrel:tagObject", "value": "f93be98fe7c796e92fc999dd1a21a5212d4e4f8e" },
+        { "name": "sovrel:commit", "value": "c8bd5a57108599ac650bbae77fcabe3109dab2e8" }
+      ],
+      "externalReferences": [
+        { "type": "distribution", "url": "https://github.com/openssl/openssl/archive/refs/tags/openssl-3.6.5.tar.gz" },
+        { "type": "vcs", "url": "https://github.com/openssl/openssl/tree/c8bd5a57108599ac650bbae77fcabe3109dab2e8" }
+      ]
+    },
+    {
       "bom-ref": "libjuice@b89c792e3612faf2f12cf35bcc56857313a06be3",
       "type": "library",
       "name": "libjuice",
@@ -266,19 +286,48 @@
         "usrsctp@fec583d54493f879d2ae44a743423bf8a04371ab",
         "libsrtp@24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
         "plog@94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
-        "nlohmann-json@55f93686c01528224f448c19128836e7df245f72"
+        "nlohmann-json@55f93686c01528224f448c19128836e7df245f72",
+        "openssl@3.6.5"
       ]
     },
     { "ref": "detect-libc@2.1.2", "dependsOn": [] },
-    { "ref": "@node-datachannel/android-arm64@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/darwin-arm64@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/darwin-x64@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/linux-arm64-gnu@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/linux-arm64-musl@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/linux-x64-gnu@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/linux-x64-musl@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/win32-arm64-msvc@0.33.7", "dependsOn": [] },
-    { "ref": "@node-datachannel/win32-x64-msvc@0.33.7", "dependsOn": [] },
+    { "ref": "openssl@3.6.5", "dependsOn": [] },
+    {
+      "ref": "@node-datachannel/android-arm64@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/darwin-arm64@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/darwin-x64@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/linux-arm64-gnu@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/linux-arm64-musl@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/linux-x64-gnu@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/linux-x64-musl@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/win32-arm64-msvc@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
+    {
+      "ref": "@node-datachannel/win32-x64-msvc@0.33.7",
+      "dependsOn": ["libdatachannel@0.24.6", "openssl@3.6.5"]
+    },
     { "ref": "libjuice@b89c792e3612faf2f12cf35bcc56857313a06be3", "dependsOn": [] },
     { "ref": "usrsctp@fec583d54493f879d2ae44a743423bf8a04371ab", "dependsOn": [] },
     { "ref": "libsrtp@24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5", "dependsOn": [] },

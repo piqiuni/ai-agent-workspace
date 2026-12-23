@@ -26,6 +26,8 @@ export function validateGatewayP2pLease(
     !isNonNegativeSafeInteger(lease.issuedAt) ||
     !isNonNegativeSafeInteger(lease.expiresAt) ||
     !isNonNegativeSafeInteger(lease.absoluteExpiresAt) ||
+    lease.sessionStartedAt > now ||
+    lease.issuedAt > now ||
     lease.issuedAt < lease.sessionStartedAt ||
     lease.expiresAt <= lease.issuedAt ||
     lease.expiresAt <= now ||

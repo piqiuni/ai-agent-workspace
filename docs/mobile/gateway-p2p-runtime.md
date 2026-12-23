@@ -19,6 +19,7 @@ production policy, DNS, deployment, or release publishing.
 | --- | --- | --- | --- |
 | `node-datachannel` | `0.33.7` | MPL-2.0 | Root `package.json`/`package-lock.json`, CycloneDX SBOM, third-party notice |
 | Native `libdatachannel` | `0.24.6` | MPL-2.0 | Checked at runtime by `getLibraryVersion()`; pinned by `node-datachannel@0.33.7` |
+| Embedded OpenSSL | `3.6.5` | Apache-2.0 | Native addon version string, source disclosure, notices, and SBOM |
 | Windows x64 addon | `@node-datachannel/win32-x64-msvc@0.33.7` | MPL-2.0 | Lockfile integrity and SBOM hash |
 | Transitive helper | `detect-libc@2.1.2` | Apache-2.0 | Lockfile integrity and SBOM hash |
 | Supported Node | `>=18.20.0` for the addon; repository root requires `>=22.2` | n/a | Package manifests |
@@ -30,7 +31,10 @@ Source identity is recorded explicitly: npm publish `gitHead`
 `ebaa2ac6d42ac6054022902ce07b3e6323fd808c`, `v0.33.7` tag commit
 `e572f9232c3b7d9525eff9a981192efd25690a7f`, and `libdatachannel v0.24.6`
 commit `6b1e2e620f1e37f0eafeee702eaea0043cb305fd` (tag object
-`d9617a53201615ef729e99dc39ad6736982d0346`).
+`d9617a53201615ef729e99dc39ad6736982d0346`). The embedded Windows addon
+reports `OpenSSL 3.6.5 29 Sep 2026`; its source is tag `openssl-3.6.5`
+(tag object `f93be98fe7c796e92fc999dd1a21a5212d4e4f8e`, commit
+`c8bd5a57108599ac650bbae77fcabe3109dab2e8`).
 
 Evidence files:
 
@@ -58,6 +62,8 @@ release.
   changed bytes, nonce reuse, and sequence gaps fail closed. One Offer produces
   one Answer/PeerConnection, one Confirm produces one result/fence, and closed
   `p2pSessionId` tickets remain tombstoned until their 15-second TTL expires.
+  Gateway Answer and candidate nonces are reserved in the same shared set as
+  inbound mobile nonces, preventing cross-role replay.
 - **Live authorization:** the runtime hook resolves the current device, active
   grants, capability digest, grant revision, approved Relay route/bootstrap
   binding, device key epoch, route generation, policy revision, kill generation,
@@ -106,7 +112,8 @@ release.
   durable `outcome_unknown` ledger rows. Confirmation re-authorizes after the
   asynchronous check and performs a final synchronous fence; unreadable write
   state has no zero fallback. Transport closure never replays a write and
-  invalidates authorization on revocation.
+  invalidates authorization on revocation. Durable `in_progress` rows left by a
+  restart are reconciled to `outcome_unknown` at ledger startup.
 - **Limits and lifecycle:** one unfinished attempt per `(gatewayId, deviceId)`,
   four concurrent attempts, eight active direct sessions, expiry eviction before
   limits, bounded tickets/candidates/signaling, five-second Noise handshake
@@ -135,28 +142,32 @@ release.
   message. This is loopback adapter evidence only; it is not mobile Noise_IK or
   cellular/NAT evidence.
 - `server/test/mobile-p2p-runtime-hook.test.ts`: default-disabled Gateway
-  runtime wiring, policy-inspect revocation race, and durable unknown-write
-  state.
+  runtime wiring, policy-inspect revocation race, durable unknown-write state,
+  and begin-only `in_progress` crash recovery.
+- `server/test/mobile-gateway-revoke-race.test.ts`: Relay retired-write state
+  remains visible while the socket close await is pending.
 - `server/test/mobile-p2p-review-regressions.test.ts`: close/revoke races after
   every await, single-flight Offer/Confirm, replay/nonce/sequence and consumed
-  ticket tombstones, required/renewed leases, Offer-embedded candidate quota,
-  global Relay+P2P write gate, staged quarantine/shadow path, and unverifiable
-  DataChannel reliability.
+  ticket tombstones, two-way nonce reservation, required/renewed and
+  non-future-dated leases, Offer-embedded candidate quota, global Relay+P2P
+  write gate, staged quarantine/shadow path, unverifiable DataChannel
+  reliability, and OpenSSL/native-addon SBOM attribution.
 
 Local verification on 2026-12-23:
 
-- New Gateway P2P suite: **35/35 passed** across adapter, lifecycle, loopback,
+- New Gateway P2P suite: **38/38 passed** across adapter, lifecycle, loopback,
   runtime-hook, and review-regression tests.
 - Shared `@sovrel/p2p-transport` suite and package typecheck: **89/89 passed**.
-- Existing Gateway Runtime/Relay/protocol regression selection: **24/24 passed**.
+- Existing Gateway Runtime/Relay/protocol regression selection: **25/25 passed**.
 - `check-source-lines.mjs`: passed (800-line ceiling, highest changed source is
-  `attempt.ts` at 790 lines).
+  `attempt.ts` at 794 lines).
 - `i18n-audit.mjs --strict`: 0 unmigrated strings.
 - `git diff --check`, package-lock JSON, and CycloneDX SBOM JSON: passed.
 - Server TypeScript check: no errors in `server/src/mobile/p2p/**`,
   `runtime.ts`, or the new tests. The whole-repository invocation remains red
   only because this disk-constrained workspace intentionally skipped installing
-  unrelated `jsonc-parser` and `node-pty` dependencies.
+  unrelated `jsonc-parser` and `node-pty` dependencies; `npm test` stops at
+  `build:server` for those same two unresolved modules before running tests.
 
 The loopback test supplies `verifyChannelReliability` to
 `createNodeDataChannelRuntime` to attest the controlled initiator's

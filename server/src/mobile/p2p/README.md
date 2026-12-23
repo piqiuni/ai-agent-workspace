@@ -15,7 +15,8 @@ separate from Relay signaling, SSH ingress, and the mobile client.
   and operation ledger, staged quarantine (hello/welcome and explicitly allowed
   shadow resync only), and global write fencing.
 - `lease.ts` / `replay.ts` / `writeGate.ts`: bounded lease renewal, inbound
-  Offer/candidate/confirm replay tracking, and Relay+P2P+ledger write state.
+  Offer/candidate/confirm replay tracking, a shared two-role nonce set, and
+  Relay+P2P+ledger write state.
 - `attemptSignaling.ts` / `signaling.ts`: authenticated ticket projections,
   digest-bound Offer/Answer/candidate envelopes, quotas, and replay-safe output.
 - `frameBridge.ts`: one DataChannel binary message per Noise frame, Noise_IK
@@ -40,7 +41,8 @@ separate from Relay signaling, SSH ingress, and the mobile client.
 - Every asynchronous boundary re-queries authority. Revocation and stale
   generations close the affected session without affecting Relay or other
   devices. Active sessions require a lease bounded to 60 seconds per renewal and
-  8 hours absolute; renewal reschedules the timer.
+  8 hours absolute; future-dated lease timestamps are rejected and renewal
+  reschedules the timer.
 - A new ticket supersedes only an unfinished attempt for the same device. An
   active direct session requires an explicit close or revocation before another
   attempt is allowed.
@@ -57,7 +59,8 @@ separate from Relay signaling, SSH ingress, and the mobile client.
   Business reads, streams, operations, and opaque logical messages are blocked.
   Confirmation requires an authenticated Noise session and a global Relay+P2P
   `inFlightCount` plus durable `outcome_unknown` fence; the adapter never
-  replays a write when changing transport.
+  replays a write when changing transport. Durable rows left `in_progress` by a
+  restart are recovered as `outcome_unknown` and keep blocking writes.
 - Default STUN/TURN, VPN, firewall, proxy, and router configuration is absent.
   Deployments may explicitly pass self-hosted `stun:` URLs only when the signed
   ticket allows the matching `stunServiceId`, the host is present in the

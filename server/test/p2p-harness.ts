@@ -48,6 +48,7 @@ export interface P2pHarnessOptions {
   readonly noise?: MockNoiseEngine;
   readonly timers?: ManualTimers;
   readonly now?: number;
+  readonly randomBytes?: (size: number) => Uint8Array;
   readonly stunServers?: readonly GatewayP2pStunServer[];
   readonly stunAllowedHosts?: readonly string[];
   readonly writeGate?: GatewayP2pWriteGate;
@@ -95,14 +96,16 @@ export function createP2pHarness(options: P2pHarnessOptions = {}) {
   const adapter = new GatewayP2pAdapter({
     enabled: true,
     now: () => clock.now,
-    randomBytes: (size) => {
-      randomCounter += 1;
-      const digest = crypto
-        .createHash("sha256")
-        .update(`issue-467-nonce-${randomCounter}`)
-        .digest();
-      return Uint8Array.from(digest.subarray(0, size));
-    },
+    randomBytes:
+      options.randomBytes ??
+      ((size) => {
+        randomCounter += 1;
+        const digest = crypto
+          .createHash("sha256")
+          .update(`issue-467-nonce-${randomCounter}`)
+          .digest();
+        return Uint8Array.from(digest.subarray(0, size));
+      }),
     timers,
     runtimeFactory: new ManualRuntimeFactory(runtime),
     noiseEngine: noise,

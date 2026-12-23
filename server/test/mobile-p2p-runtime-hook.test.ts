@@ -283,3 +283,50 @@ test("MobileProtocolConnection exposes durable outcome_unknown state without a z
   }
 });
 
+test("durable begin-only rows recover as outcome_unknown after restart", async () => {
+  const database = new DatabaseSync(":memory:");
+  const operationId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const registration = {
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    operationId,
+    method: "p2p.write",
+    capabilityId: "p2p.write",
+    methodRevision: 1,
+    fingerprint: "sha256:crash-recovery",
+    createdAt: ISSUED_AT,
+  };
+  try {
+    const first = new SqliteMobileOperationLedger(database);
+    const begun = await first.begin(registration);
+    assert.equal(begun.kind, "new");
+    assert.equal(
+      first.countOutcomeUnknown({ userId: USER_ID, deviceId: DEVICE_ID }, ISSUED_AT),
+      1,
+    );
+
+    const recovered = new SqliteMobileOperationLedger(database);
+    const status = await recovered.get(
+      { userId: USER_ID, deviceId: DEVICE_ID, operationId },
+      ISSUED_AT + 10,
+    );
+    assert.equal(status.state, "outcome_unknown");
+    assert.equal(
+      (status as { readonly error?: { readonly code?: string } }).error?.code,
+      "internal_error",
+    );
+    const replay = await recovered.begin(registration);
+    assert.equal(replay.kind, "existing");
+    if (replay.kind === "existing") {
+      assert.equal(replay.receipt.state, "outcome_unknown");
+      assert.equal(replay.receipt.safeToResendSameOperationId, false);
+    }
+    assert.equal(
+      recovered.countOutcomeUnknown({ userId: USER_ID, deviceId: DEVICE_ID }, ISSUED_AT + 20),
+      1,
+    );
+  } finally {
+    database.close();
+  }
+});
+
