@@ -66,3 +66,6 @@ jobs:
 
       - name: Bundle iOS JavaScript
         run: npx expo export --platform ios --output-dir dist-ci/ios
+
+      - name: Verify production bundles exclude demo fixtures
+        run: npm run check:production-bundle -- dist-ci/android dist-ci/ios

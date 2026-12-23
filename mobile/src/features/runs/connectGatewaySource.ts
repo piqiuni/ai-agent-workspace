@@ -3,19 +3,17 @@ import type {
   GatewaySourceCapability,
 } from '../connect';
 import type { ArtifactGatewayClient } from '../artifacts/types';
-import { createFixtureArtifactGateway } from '../artifacts/fixtureGateway';
 import {
-  FIXTURE_GATEWAY_IDENTITY,
   gatewayIdentityKey,
   parseGatewayIdentity,
   type GatewayIdentity,
 } from '../work/gatewayIdentity';
-import { createFixtureRunsGateway } from './fixtureGateway';
 import {
   createRealRunsArtifactGatewayClient,
   createRealRunsGatewayClient,
 } from './realGatewayClient';
 import type { RunsGatewayClient, RunsTaskItem } from './types';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 export type RunsGatewayNotReadyReason =
   | 'initializing'
@@ -270,14 +268,21 @@ function validateRunsCapability(
 export function createRunsGatewaySource(
   source: unknown,
   scenarioId: ScenarioId,
+  createDemoSource: (scenario: ScenarioId) => {
+    readonly identity: GatewayIdentity;
+    readonly runs: RunsGatewayClient;
+    readonly artifactsForTask: ((task: RunsTaskItem) => ArtifactGatewayClient) | null;
+  } | null = demoRuntime.createRunsSource,
 ): RunsGatewaySource {
   if (!isRecord(source)) return notReady('unknown', 'not-ready');
   if (source.mode === 'demo') {
+    const demo = createDemoSource(scenarioId);
+    if (!demo) return notReady('unsupported', 'demo-disabled');
     return Object.freeze({
       state: 'ready',
-      identity: FIXTURE_GATEWAY_IDENTITY,
-      runs: createFixtureRunsGateway(scenarioId),
-      artifactsForTask: () => createFixtureArtifactGateway(scenarioId),
+      identity: demo.identity,
+      runs: demo.runs,
+      artifactsForTask: demo.artifactsForTask,
       fixtureControls: true,
       capabilities: Object.freeze([]),
     });

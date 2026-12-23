@@ -11,6 +11,7 @@ export type WorkScreenPhase =
   | 'permission-denied'
   | 'unsupported'
   | 'incompatible'
+  | 'unknown'
   | 'no-gateway';
 
 export interface WorkScreenModel {
@@ -64,6 +65,8 @@ export function buildWorkScreenModel(
                 ? 'unsupported'
                 : source.reason === 'incompatible'
                   ? 'incompatible'
+                  : source.reason === 'unknown'
+                    ? 'unknown'
                   : source.reason === 'no-gateway'
                     ? 'no-gateway'
                     : 'error';
@@ -109,8 +112,18 @@ export function buildWorkScreenModel(
     });
   }
   if (workState.phase === 'error') {
+    const phase: WorkScreenPhase =
+      workState.errorCode === 'permission_denied'
+        ? 'permission-denied'
+        : workState.errorCode === 'unsupported'
+          ? 'unsupported'
+          : workState.errorCode === 'incompatible'
+            ? 'incompatible'
+            : workState.errorCode === 'unknown_result'
+              ? 'unknown'
+              : 'error';
     return Object.freeze({
-      phase: 'error',
+      phase,
       cached: hasCachedContent,
       resyncing: false,
       errorCode: workState.errorCode,

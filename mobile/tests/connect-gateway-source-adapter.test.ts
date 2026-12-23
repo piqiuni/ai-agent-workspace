@@ -5,7 +5,7 @@ import type { ReadyGatewaySource } from '../src/features/session/gatewaySource';
 import { createFixtureSessionGateway } from '../src/features/session/fixtureGateway';
 import type { SessionStageGatewayClient } from '../src/features/session/types';
 import { createFixtureWorkGateway } from '../src/features/work/fixtureGateway';
-import { FIXTURE_GATEWAY_IDENTITY } from '../src/features/work/gatewayIdentity';
+import { FIXTURE_GATEWAY_IDENTITY } from '../src/demo/fixtureIdentity';
 import type { WorkGatewayClient } from '../src/features/work/types';
 
 const FIXTURE: ReadyGatewaySource = {
@@ -15,6 +15,24 @@ const FIXTURE: ReadyGatewaySource = {
   session: createFixtureSessionGateway('ready'),
   fixtureControls: true,
 };
+
+const REAL_CAPABILITIES = [
+  {
+    id: 'core.sessions',
+    revision: 1,
+    support: 'supported',
+    methods: [
+      { name: 'sessions.work.snapshot', revision: 1, safety: 'read' },
+      { name: 'sessions.work.follow', revision: 1, safety: 'stream' },
+      { name: 'sessions.snapshot', revision: 1, safety: 'read' },
+      { name: 'sessions.history', revision: 1, safety: 'read' },
+      { name: 'sessions.follow', revision: 1, safety: 'stream' },
+      { name: 'sessions.input.snapshot', revision: 1, safety: 'read' },
+      { name: 'sessions.send', revision: 1, safety: 'operation' },
+      { name: 'sessions.interrupt', revision: 1, safety: 'operation' },
+    ],
+  },
+] as const;
 
 function connection(overrides: Record<string, unknown> = {}) {
   return {
@@ -150,6 +168,7 @@ test('adapter maps real-ready identity and keeps fixture controls disabled', () 
   const source = {
     mode: 'real-ready',
     connection: connection(),
+    capabilities: REAL_CAPABILITIES,
     request: async () => ({}),
     openStream: async () => ({}),
     subscribeInvalidation: () => () => undefined,
@@ -230,6 +249,7 @@ test('adapter forwards invalidation reasons and previous connection identity', (
   const source = {
     mode: 'real-ready',
     connection: connection(),
+    capabilities: REAL_CAPABILITIES,
     request: async () => ({}),
     openStream: async () => ({}),
     subscribeInvalidation(callback: (event: unknown) => void) {
@@ -311,6 +331,7 @@ test('adapter exposes the negotiated binary transport to the real Composer', asy
   const source = {
     mode: 'real-ready',
     connection: connection(),
+    capabilities: REAL_CAPABILITIES,
     request: async (
       method: string,
       params: Readonly<Record<string, unknown>>,

@@ -399,19 +399,33 @@ export function RunsScreen() {
             />
           }
         />
-      ) : model.phase === 'error' ? (
+      ) : model.phase === 'unknown' ? (
         <StateView
           kind="error"
           title={
             model.errorCode === 'capability_unknown'
               ? copy.runs.capabilityUnknownTitle
-              : copy.runs.errorTitle
+              : copy.common.sourceUnknownTitle
           }
           body={
             model.errorCode === 'capability_unknown'
               ? copy.runs.capabilityUnknownBody
-              : copy.runs.errorBody
+              : copy.common.sourceUnknownBody
           }
+          action={
+            <ActionButton
+              label={copy.runs.reload}
+              onPress={reconnectNow}
+              variant="secondary"
+              compact
+            />
+          }
+        />
+      ) : model.phase === 'error' ? (
+        <StateView
+          kind="error"
+          title={copy.runs.errorTitle}
+          body={copy.runs.errorBody}
           action={
             <ActionButton
               label={copy.runs.reload}

@@ -29,6 +29,9 @@ export const sessionStageEnglish = {
   permissionBody: 'This device cannot read the selected session transcript.',
   sourceUnavailableTitle: 'Session source unavailable',
   sourceUnavailableBody: 'The real Gateway source is not ready. Fixture data is not shown in real mode.',
+  unknownTitle: 'Session result is unknown',
+  unknownBody:
+    'The real Gateway did not confirm this transcript. No fixture data was substituted and the result is not treated as empty.',
   emptyTitle: 'No messages yet',
   emptyBody: 'The Gateway returned an authoritative empty transcript for this session.',
   offlineNotice: 'Cached transcript · read-only until reconnect',
@@ -105,6 +108,8 @@ export const sessionStageChinese: SessionStageCopy = {
   permissionBody: '此设备无法读取所选会话的对话。',
   sourceUnavailableTitle: '会话数据源不可用',
   sourceUnavailableBody: '真实网关数据源尚未就绪；真实模式不会回退到模拟数据。',
+  unknownTitle: '会话结果未知',
+  unknownBody: '真实网关未确认该对话；未替换为模拟数据，也不会把它视为空对话。',
   emptyTitle: '还没有消息',
   emptyBody: '网关已返回当前会话权威的空对话结果。',
   offlineNotice: '缓存对话 · 重连前只读',

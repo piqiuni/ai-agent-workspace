@@ -60,26 +60,37 @@ test('More exposes direct Usage, Templates, and Settings routes while keeping la
     assert.match(row, /detail=\{copy\.more\.pendingShell\}/, title);
     assert.doesNotMatch(row, /\bonPress=/, title);
     assert.doesNotMatch(row, /testID=/, title);
+    assert.match(row, /\bunavailable\b/, title);
   }
   assert.match(more, /accessibilityRole="button"/);
+  assert.match(more, /accessibilityState=\{unavailable \? \{ disabled: true \} : undefined\}/);
   assert.match(more, /<ChevronRight/);
 });
 
-test('Expo routes consume the existing fixture hooks and preserve the ScreenContainer/back pattern', () => {
+test('Expo routes gate development fixtures and preserve production state boundaries', () => {
   const layout = source('app/_layout.tsx');
   for (const route of ['usage', 'templates', 'settings']) {
     assert.match(layout, new RegExp(`<Stack\\.Screen name="${route}"`));
   }
 
   const usageRoute = source('app/usage.tsx');
-  assert.match(usageRoute, /useFixtureUsage\(scenarioId\)/);
+  assert.match(usageRoute, /useGatewaySource\(\)/);
+  assert.match(usageRoute, /classifyProductionEntryCondition\(source, demoPreviewAvailable\)/);
+  assert.match(usageRoute, /demoRuntime\.useDemoUsage\(demoEnabled, scenarioId\)/);
+  assert.match(usageRoute, /<ProductionEntryState/);
+  assert.match(usageRoute, /trackingIssue="#414"/);
+  assert.doesNotMatch(usageRoute, /useFixtureUsage|fixtureGateway/);
   assert.match(usageRoute, /<UsageSummaryView/);
   assert.match(usageRoute, /onLoad=\{\(range\) => reload\(range\)\}/);
   assert.match(usageRoute, /onRefresh=\{\(\) => reload\(\)\}/);
   assert.match(usageRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
 
   const templatesRoute = source('app/templates.tsx');
-  assert.match(templatesRoute, /useFixtureTemplates\(scenarioId\)/);
+  assert.match(templatesRoute, /useGatewaySource\(\)/);
+  assert.match(templatesRoute, /demoRuntime\.useDemoTemplates\(/);
+  assert.match(templatesRoute, /<ProductionEntryState/);
+  assert.match(templatesRoute, /trackingIssue="#414"/);
+  assert.doesNotMatch(templatesRoute, /demoData|useFixtureTemplates|fixtureGateway/);
   assert.match(templatesRoute, /useOfflineData\(\)/);
   assert.match(templatesRoute, /<TemplateCatalogView/);
   assert.match(templatesRoute, /onRefresh=\{refresh\}/);
@@ -88,13 +99,16 @@ test('Expo routes consume the existing fixture hooks and preserve the ScreenCont
   assert.match(templatesRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
 
   const settingsRoute = source('app/settings.tsx');
-  assert.match(settingsRoute, /useFixtureSettings\(\{/);
+  assert.match(settingsRoute, /demoRuntime\.useDemoSettings\(/);
+  assert.match(settingsRoute, /useDeviceSettings\(!demoEnabled\)/);
+  assert.match(settingsRoute, /useGatewaySource\(\)/);
+  assert.doesNotMatch(settingsRoute, /useFixtureSettings|fixtureStorage/);
   assert.match(settingsRoute, /useGatewayConnection\(\)/);
   assert.match(settingsRoute, /<LightSettingsView/);
   assert.match(settingsRoute, /gateways=\{gateways\}/);
   assert.match(settingsRoute, /onUpdate=\{handleUpdate\}/);
   assert.match(settingsRoute, /onReset=\{handleReset\}/);
-  assert.match(settingsRoute, /onReload=\{reload\}/);
+  assert.match(settingsRoute, /onReload=\{active\.reload\}/);
   assert.match(settingsRoute, /setThemePreference\(/);
   assert.match(settingsRoute, /setLanguagePreference\(/);
   assert.match(settingsRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);

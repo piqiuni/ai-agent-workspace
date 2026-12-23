@@ -19,7 +19,9 @@ installExpoCryptoRuntime();
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <AppShellProvider>
+      <AppShellProvider
+        demoPreviewAvailable={MOBILE_RUNTIME_CONFIG.demoPreviewEnabled}
+      >
         <GatewayConnectionProvider
           gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}
           gatewayHttpOrigin={MOBILE_RUNTIME_CONFIG.gatewayHttpOrigin}

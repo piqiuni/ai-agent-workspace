@@ -106,6 +106,12 @@ export default function WorkScreen() {
                       title: copy.work.incompatibleTitle,
                       body: copy.work.incompatibleBody,
                     }
+                  : model.phase === 'unknown'
+                    ? {
+                        kind: 'error' as const,
+                        title: copy.common.sourceUnknownTitle,
+                        body: copy.common.sourceUnknownBody,
+                      }
                   : model.phase === 'no-gateway'
                     ? {
                         kind: 'empty' as const,

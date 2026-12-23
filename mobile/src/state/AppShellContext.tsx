@@ -1,5 +1,7 @@
 import {
+  useCallback,
   createContext,
+  useEffect,
   useContext,
   useMemo,
   useState,
@@ -22,6 +24,7 @@ interface AppShellContextValue {
   setLanguagePreference: (mode: MobileLanguagePreference) => void;
   scenarioId: ScenarioId;
   setScenarioId: (scenario: ScenarioId) => void;
+  demoPreviewAvailable: boolean;
   demoPreviewEnabled: boolean;
   setDemoPreviewEnabled: (enabled: boolean) => void;
   locale: AppLocale;
@@ -30,13 +33,27 @@ interface AppShellContextValue {
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
 
-export function AppShellProvider({ children }: PropsWithChildren) {
+export function AppShellProvider({
+  children,
+  demoPreviewAvailable = false,
+}: PropsWithChildren<{ readonly demoPreviewAvailable?: boolean }>) {
   const systemScheme = useColorScheme();
   const [themePreference, setThemePreference] = useState<ThemePreference>('system');
   const [languagePreference, setLanguagePreference] =
     useState<MobileLanguagePreference>('system');
   const [scenarioId, setScenarioId] = useState<ScenarioId>('loading');
-  const [demoPreviewEnabled, setDemoPreviewEnabled] = useState(false);
+  const [demoPreviewEnabled, setDemoPreviewEnabledState] = useState(false);
+  const setDemoPreviewEnabled = useCallback(
+    (enabled: boolean) => {
+      setDemoPreviewEnabledState(enabled && demoPreviewAvailable);
+    },
+    [demoPreviewAvailable],
+  );
+  useEffect(() => {
+    if (!demoPreviewAvailable && demoPreviewEnabled) {
+      setDemoPreviewEnabledState(false);
+    }
+  }, [demoPreviewAvailable, demoPreviewEnabled]);
   const appearance: AppearanceMode =
     themePreference === 'system'
       ? systemScheme === 'light'
@@ -55,6 +72,7 @@ export function AppShellProvider({ children }: PropsWithChildren) {
       setLanguagePreference,
       scenarioId,
       setScenarioId,
+      demoPreviewAvailable,
       demoPreviewEnabled,
       setDemoPreviewEnabled,
       locale,
@@ -62,6 +80,7 @@ export function AppShellProvider({ children }: PropsWithChildren) {
     }),
     [
       appearance,
+      demoPreviewAvailable,
       demoPreviewEnabled,
       languagePreference,
       locale,

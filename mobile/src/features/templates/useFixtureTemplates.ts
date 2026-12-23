@@ -7,7 +7,10 @@ import {
   type MobileTemplateState,
 } from './types';
 
-export function useFixtureTemplates(scenarioId: ScenarioId): {
+export function useFixtureTemplates(
+  scenarioId: ScenarioId,
+  enabled = true,
+): {
   readonly state: MobileTemplateState;
   readonly controller: MobileTemplateController | null;
   refresh: () => Promise<void>;
@@ -16,6 +19,11 @@ export function useFixtureTemplates(scenarioId: ScenarioId): {
   const controllerRef = useRef<MobileTemplateController | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      controllerRef.current = null;
+      setState(INITIAL_MOBILE_TEMPLATE_STATE);
+      return undefined;
+    }
     const controller = new MobileTemplateController(createFixtureTemplateGateway(scenarioId));
     controllerRef.current = controller;
     setState(controller.getState());
@@ -28,7 +36,7 @@ export function useFixtureTemplates(scenarioId: ScenarioId): {
       controllerRef.current = null;
       void controller.dispose();
     };
-  }, [scenarioId]);
+  }, [enabled, scenarioId]);
 
   return {
     state,

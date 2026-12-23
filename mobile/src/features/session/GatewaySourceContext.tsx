@@ -5,14 +5,11 @@ import {
   type PropsWithChildren,
 } from 'react';
 import type { ScenarioId } from '../../domain/types';
-import { createFixtureWorkGateway } from '../work/fixtureGateway';
-import { FIXTURE_GATEWAY_IDENTITY } from '../work/gatewayIdentity';
-import { createFixtureSessionGateway } from './fixtureGateway';
 import type {
   GatewaySource,
   NotReadyGatewaySource,
-  ReadyGatewaySource,
 } from './gatewaySource';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 const GatewaySourceContext = createContext<GatewaySource | null>(null);
 
@@ -44,15 +41,15 @@ export function useInjectedGatewaySource(): GatewaySource | null {
   return useContext(GatewaySourceContext);
 }
 
-export function useFixtureGatewaySource(scenarioId: ScenarioId): ReadyGatewaySource {
+export function useFixtureGatewaySource(scenarioId: ScenarioId): GatewaySource {
   return useMemo(
-    () => ({
-      state: 'ready',
-      identity: FIXTURE_GATEWAY_IDENTITY,
-      work: createFixtureWorkGateway(scenarioId),
-      session: createFixtureSessionGateway(scenarioId),
-      fixtureControls: true,
-    }),
+    () =>
+      demoRuntime.createGatewaySource(scenarioId) ?? {
+        state: 'not-ready',
+        reason: 'unsupported',
+        errorCode: 'demo-disabled',
+        previousIdentity: null,
+      },
     [scenarioId],
   );
 }

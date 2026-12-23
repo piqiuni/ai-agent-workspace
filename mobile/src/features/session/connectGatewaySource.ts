@@ -1,13 +1,10 @@
 import {
-  FIXTURE_GATEWAY_IDENTITY,
   gatewayIdentityKey,
   parseGatewayIdentity,
   type GatewayIdentity,
 } from '../work/gatewayIdentity';
-import { createFixtureWorkGateway } from '../work/fixtureGateway';
 import { createRealWorkGatewayClient } from '../work/realGatewayClient';
 import type { ScenarioId } from '../../domain/types';
-import { createFixtureSessionGateway } from './fixtureGateway';
 import { createRealSessionGatewayClient } from './realGatewayClient';
 import type { WorkGatewayClient } from '../work/types';
 import type {
@@ -17,10 +14,67 @@ import type {
   ReadyGatewaySource,
 } from './gatewaySource';
 import type { SessionStageGatewayClient } from './types';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 export interface ConnectGatewaySourceAdapterFactories {
   createWorkClient(source: unknown): WorkGatewayClient;
   createSessionClient(source: unknown): SessionStageGatewayClient;
+}
+
+const REQUIRED_WORK_SESSION_METHODS = Object.freeze({
+  'sessions.work.snapshot': 'read',
+  'sessions.work.follow': 'stream',
+  'sessions.snapshot': 'read',
+  'sessions.history': 'read',
+  'sessions.follow': 'stream',
+} as const);
+
+const REQUIRED_COMPOSER_METHODS = Object.freeze({
+  'sessions.input.snapshot': 'read',
+  'sessions.send': 'operation',
+  'sessions.interrupt': 'operation',
+} as const);
+
+type CapabilityCheck =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: 'unsupported' | 'incompatible';
+      readonly errorCode: string;
+    };
+
+function checkRealCapabilities(
+  rawCapabilities: unknown,
+  requiredMethods: Readonly<Record<string, 'read' | 'stream' | 'operation'>>,
+): CapabilityCheck {
+  if (!Array.isArray(rawCapabilities)) {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  const capabilities = rawCapabilities.filter(isRecord);
+  const sessions = capabilities.filter((entry) => entry.id === 'core.sessions');
+  if (sessions.length === 0) {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  const supported = sessions.filter((entry) => entry.support === 'supported');
+  if (supported.length === 0) {
+    return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  if (supported.some((entry) => entry.revision !== 1)) {
+    return { ok: false, reason: 'incompatible', errorCode: 'incompatible' };
+  }
+  const methods = supported.flatMap((entry) =>
+    Array.isArray(entry.methods) ? entry.methods.filter(isRecord) : [],
+  );
+  for (const [name, safety] of Object.entries(requiredMethods)) {
+    const method = methods.find((entry) => entry.name === name);
+    if (!method) {
+      return { ok: false, reason: 'unsupported', errorCode: 'unsupported-method' };
+    }
+    if (method.revision !== 1 || method.safety !== safety) {
+      return { ok: false, reason: 'incompatible', errorCode: 'incompatible' };
+    }
+  }
+  return { ok: true };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -145,6 +199,18 @@ function adaptRealReady(
       previousIdentity: null,
     };
   }
+  const capabilityCheck = checkRealCapabilities(
+    source.capabilities,
+    REQUIRED_WORK_SESSION_METHODS,
+  );
+  if (!capabilityCheck.ok) {
+    return {
+      state: 'not-ready',
+      reason: capabilityCheck.reason,
+      errorCode: capabilityCheck.errorCode,
+      previousIdentity: identity,
+    };
+  }
   if (
     typeof source.request !== 'function' ||
     typeof source.openStream !== 'function'
@@ -156,27 +222,35 @@ function adaptRealReady(
       previousIdentity: identity,
     };
   }
+  const composerSupported = checkRealCapabilities(
+    source.capabilities,
+    REQUIRED_COMPOSER_METHODS,
+  ).ok;
   return {
     state: 'ready',
     identity,
     work: factories.createWorkClient(source),
     session: factories.createSessionClient(source),
-    composerTransport: {
-      request: (method, params, options) =>
-        (source.request as (...args: unknown[]) => Promise<unknown>)(
-          method,
-          params,
-          options,
-        ),
-      ...(typeof source.sendBinary === 'function'
-        ? {
-            sendBinary: (payload: Uint8Array) =>
-              (source.sendBinary as (input: Uint8Array) => Promise<void>)(
-                payload,
+    ...(composerSupported
+      ? {
+          composerTransport: {
+            request: (method, params, options) =>
+              (source.request as (...args: unknown[]) => Promise<unknown>)(
+                method,
+                params,
+                options,
               ),
-          }
-        : {}),
-    },
+            ...(typeof source.sendBinary === 'function'
+              ? {
+                  sendBinary: (payload: Uint8Array) =>
+                    (source.sendBinary as (input: Uint8Array) => Promise<void>)(
+                      payload,
+                    ),
+                }
+              : {}),
+          },
+        }
+      : {}),
     fixtureControls: false,
     subscribeInvalidation: bindInvalidation(source.subscribeInvalidation, source),
   };
@@ -190,7 +264,7 @@ function adaptRealReady(
  */
 export function adaptConnectGatewaySource(
   source: unknown,
-  fixture: ReadyGatewaySource,
+  fixture: ReadyGatewaySource | null,
   factories: ConnectGatewaySourceAdapterFactories,
 ): GatewaySource {
   if (!isRecord(source)) {
@@ -201,7 +275,16 @@ export function adaptConnectGatewaySource(
       previousIdentity: null,
     };
   }
-  if (source.mode === 'demo') return fixture;
+  if (source.mode === 'demo') {
+    return (
+      fixture ?? {
+        state: 'not-ready',
+        reason: 'unsupported',
+        errorCode: 'demo-disabled',
+        previousIdentity: null,
+      }
+    );
+  }
   if (source.mode === 'real-ready') {
     return adaptRealReady(source, factories);
   }
@@ -233,14 +316,10 @@ export function adaptConnectGatewaySource(
 export function createMobileGatewaySource(
   source: unknown,
   scenarioId: ScenarioId,
+  createDemoSource: (scenario: ScenarioId) => ReadyGatewaySource | null =
+    demoRuntime.createGatewaySource,
 ): GatewaySource {
-  const fixture: ReadyGatewaySource = {
-    state: 'ready',
-    identity: FIXTURE_GATEWAY_IDENTITY,
-    work: createFixtureWorkGateway(scenarioId),
-    session: createFixtureSessionGateway(scenarioId),
-    fixtureControls: true,
-  };
+  const fixture = createDemoSource(scenarioId);
   return adaptConnectGatewaySource(source, fixture, {
     createWorkClient: createRealWorkGatewayClient,
     createSessionClient: createRealSessionGatewayClient,

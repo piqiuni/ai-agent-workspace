@@ -30,6 +30,32 @@
 
 ## 最近进度
 
+- 2026-12-24 Issue #454 M14 T12 生产入口禁止静默回退演示数据（Refs #454）：
+  - 新增显式构建门禁：`SOVREL_MOBILE_DEMO_PREVIEW` 默认关闭且只接受精确 `1`；
+    生产 Metro alias 固定解析到无 fixture 的 `productionRuntime.ts` /
+    `uiProductionRuntime.ts`，仅显式开发演示构建解析到 fixture runtime，缺失或
+    非法值不会启用演示数据。
+  - 提交覆盖 Connect、Work、Session、Composer、Inbox、Runs、产物、Direct
+    Assistant、More、Usage、Templates、Settings、Compose、Services 与
+    Diagnostics 的可执行 production entry matrix；生产应用 import graph 不再
+    引用 `demoData` 或 fixture 模块。Work/Session/Inbox/Runs/Direct Assistant
+    对 permission-denied、unsupported、offline、incompatible、unknown 与 generic
+    error 保持分离；缺 userScope 继续 `do-not-persist`；#517/#521/#522/#524
+    的写栅栏与恢复边界保持不变。
+  - 生产真实模式中 Usage/Templates/Compose 显示显式不可用状态（Usage/Templates
+    回指 #414），Services/Diagnostics 保持禁用占位；Settings 改用
+    `expo-secure-store` 设备本地存储；More 的 demo 选择器仅在显式开发演示构建
+    可见。
+  - 验证：mobile `typecheck`、`npm test` 662/662、`test:release` 19/19、
+    `check:lines`（287 文件，max 800）、`check:i18n`；Android/iOS 生产 Expo
+    export 分别为 3719/3724 modules，真实导出 53 个产物文件经
+    `check:production-bundle` 扫描无 demo/fixture 标记；Expo public config
+    默认 `demoPreviewEnabled=false`，显式 `SOVREL_MOBILE_DEMO_PREVIEW=1` 时为
+    `true`。根仓 `typecheck`、`check:lines`（1485 文件）、`check:i18n`、
+    `build` 与完整 `npm test`（479 文件、2543 项：2539 pass、4 skipped、
+    0 fail）通过。隔离 Gateway 与受控 Host/Provider 替身测试覆盖上述入口与状态；
+    真机、签名安装包、真实付费 Provider、真实 Host 与部署仍属独立 V5 验收。
+
 - 2026-12-23 Issue #449 M14 T07 真实移动 Composer 发送、附件与打断（Refs #449）：
   - 新增生产 `GatewayMobileComposerModel` 与 `composerAdapter`，注册
     `sessions.input.snapshot`、`sessions.send`、`sessions.interrupt` 和

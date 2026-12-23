@@ -17,18 +17,18 @@ import {
   X,
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { IconButton } from '../../components/common';
-import { ArtifactChangesPanel } from '../artifacts/ArtifactChangesPanel';
-import { ArtifactPreviewPanel } from '../artifacts/ArtifactPreviewPanel';
-import { fixtureDownloadReceipts } from '../artifacts/fixtureGateway';
-import { useFixtureArtifacts } from '../artifacts/useFixtureArtifacts';
-import type { ScenarioId } from '../../domain/types';
+import { IconButton } from '../components/common';
+import { ArtifactChangesPanel } from '../features/artifacts/ArtifactChangesPanel';
+import { ArtifactPreviewPanel } from '../features/artifacts/ArtifactPreviewPanel';
+import { fixtureDownloadReceipts } from '../features/artifacts/fixtureGateway';
+import { useFixtureArtifacts } from '../features/artifacts/useFixtureArtifacts';
+import type { SessionInspectorSheetProps } from '../features/session/SessionInspectorContract';
 import {
   fixtureOrchestration,
   fixtureTerminalLines,
-} from '../../fixtures/inspectors';
-import { useAppShell } from '../../state/AppShellContext';
-import { layout, radius, spacing, typeScale } from '../../theme/tokens';
+} from '../fixtures/inspectors';
+import { useAppShell } from '../state/AppShellContext';
+import { layout, radius, spacing, typeScale } from '../theme/tokens';
 
 type InspectorTab = 'changes' | 'terminal' | 'preview' | 'orchestration';
 
@@ -38,13 +38,7 @@ export function SessionInspectorSheet({
   scenarioId,
   onNotice,
   onClose,
-}: {
-  readonly visible: boolean;
-  readonly sessionId: string;
-  readonly scenarioId: ScenarioId;
-  readonly onNotice: (message: string | null) => void;
-  readonly onClose: () => void;
-}) {
+}: SessionInspectorSheetProps) {
   const { palette, copy } = useAppShell();
   const [tab, setTab] = useState<InspectorTab>('changes');
   const { state: artifactState, controller: artifactController } = useFixtureArtifacts(

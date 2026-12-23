@@ -81,3 +81,28 @@ export const chineseWorkStateCopy: Readonly<
   noGatewayBody: '请先配对或连接 Windows 网关以载入真实工作内容。',
   resyncLabel: '正在刷新权威工作快照',
 };
+
+export const englishProductionEntryCopy = {
+  sourceUnknownTitle: 'Gateway result is unknown',
+  sourceUnknownBody:
+    'The real Gateway did not confirm this view. No sample data was substituted and the result is not assumed empty.',
+  demoPreviewDisabledTitle: 'Demo preview is disabled',
+  demoPreviewDisabledBody:
+    'This build only accepts real Gateway data. Demo fixtures require an explicit development demo build.',
+  entryNotConnectedTitle: 'This entry is not connected in production',
+  entryNotConnectedBody:
+    'No production mobile adapter exists for this entry yet. No sample data is shown; the gap remains tracked by its original issue.',
+  trackedBy: 'Tracked by {issue}',
+} as const;
+
+export const chineseProductionEntryCopy: Readonly<
+  Record<keyof typeof englishProductionEntryCopy, string>
+> = {
+  sourceUnknownTitle: '网关结果未知',
+  sourceUnknownBody: '真实网关未确认此视图；未替换为样例数据，也不会把它视为空结果。',
+  demoPreviewDisabledTitle: '演示预览已禁用',
+  demoPreviewDisabledBody: '此构建只接受真实网关数据；演示夹具仅在显式开发演示构建中启用。',
+  entryNotConnectedTitle: '该入口尚未接入生产实现',
+  entryNotConnectedBody: '当前尚无生产移动协议适配器，不展示样例数据；缺口仍由原 Issue 跟踪。',
+  trackedBy: '由 {issue} 跟踪',
+};

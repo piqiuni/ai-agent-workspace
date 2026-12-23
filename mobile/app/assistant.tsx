@@ -60,6 +60,7 @@ export default function DirectAssistantScreen() {
   const screen = buildDirectAssistantScreenModel({
     sourceMode: source.mode,
     sourceReason: source.mode === 'real-not-ready' ? source.reason : null,
+    sourceErrorCode: source.mode === 'real-not-ready' ? source.error?.code ?? null : null,
     phase: state.phase,
     attemptState: attempt?.state ?? null,
     errorCode: state.errorCode,
@@ -68,7 +69,8 @@ export default function DirectAssistantScreen() {
     draft,
   });
   const { busy, canSend } = screen;
-  const sourceUnavailable = source.mode !== 'demo' && controller === null;
+  const guidance = screen.sourceGuidance ?? screen.terminalGuidance;
+  const sourceBlocked = controller === null && guidance !== null;
 
   useEffect(() => {
     if (!pendingSubmission) return;
@@ -77,7 +79,60 @@ export default function DirectAssistantScreen() {
     setPendingSubmission(null);
   }, [draft, pendingSubmission, state.confirmedSendOperationId]);
 
-  if (sourceUnavailable || screen.terminalGuidance !== null) {
+  if (sourceBlocked || screen.terminalGuidance !== null) {
+    const guidanceKind =
+      guidance === 'loading'
+        ? 'loading'
+        : guidance === 'offline'
+          ? 'offline'
+          : guidance === 'noGateway'
+            ? 'empty'
+            : 'error';
+    const guidanceTitle =
+      guidance === 'revoked'
+        ? copy.models.revoked
+        : guidance === 'authRejected'
+          ? copy.models.authRejected
+          : guidance === 'incompatible'
+            ? copy.models.incompatible
+            : guidance === 'permission'
+              ? copy.work.permissionTitle
+              : guidance === 'unsupported'
+                ? copy.work.unsupportedTitle
+                : guidance === 'unknown'
+                  ? copy.common.sourceUnknownTitle
+                  : guidance === 'offline'
+                    ? copy.work.offlineTitle
+                    : guidance === 'loading'
+                      ? copy.work.loadingTitle
+                      : guidance === 'noGateway'
+                        ? copy.work.noGatewayTitle
+                        : copy.models.unavailable;
+    const guidanceBody =
+      guidance === 'revoked'
+        ? copy.models.revoked
+        : guidance === 'authRejected'
+          ? copy.models.authRejected
+          : guidance === 'incompatible'
+            ? copy.models.incompatible
+            : guidance === 'permission'
+              ? copy.work.permissionBody
+              : guidance === 'unsupported'
+                ? copy.work.unsupportedBody
+                : guidance === 'unknown'
+                  ? copy.common.sourceUnknownBody
+                  : guidance === 'offline'
+                    ? copy.work.offlineBody
+                    : guidance === 'loading'
+                      ? copy.work.loadingBody
+                      : guidance === 'noGateway'
+                        ? copy.work.noGatewayBody
+                        : copy.models.unavailable;
+    const reconnectable =
+      guidance === 'offline' ||
+      guidance === 'noGateway' ||
+      guidance === 'unknown' ||
+      guidance === 'error';
     return (
       <ScreenContainer edges={['top', 'bottom']}>
         <ScreenHeader
@@ -86,16 +141,20 @@ export default function DirectAssistantScreen() {
           backAction={{ label: copy.common.back, onPress: () => router.back() }}
         />
         <StateView
-          kind="empty"
-          title={copy.models.title}
-          body={
-            screen.terminalGuidance === 'revoked'
-              ? copy.models.revoked
-              : screen.terminalGuidance === 'authRejected'
-                ? copy.models.authRejected
-                : screen.terminalGuidance === 'incompatible'
-                  ? copy.models.incompatible
-                  : copy.models.unavailable
+          kind={guidanceKind}
+          title={guidanceTitle}
+          body={guidanceBody}
+          action={
+            reconnectable ? (
+              <ActionButton
+                label={copy.connect.retry}
+                icon={RefreshCw}
+                compact
+                variant="secondary"
+                onPress={() => router.push('/connect')}
+                testID="reconnect-direct-assistant"
+              />
+            ) : undefined
           }
         />
       </ScreenContainer>
@@ -270,9 +329,19 @@ export default function DirectAssistantScreen() {
                       ? copy.models.inProgress
                       : screen.errorNotice === 'outcomeUnknown'
                         ? copy.models.outcomeUnknown
-                        : screen.errorNotice === 'unavailable'
-                          ? copy.models.unavailable
-                          : copy.models.invalid
+                      : screen.errorNotice === 'permission'
+                        ? copy.work.permissionBody
+                        : screen.errorNotice === 'unsupported'
+                          ? copy.work.unsupportedBody
+                          : screen.errorNotice === 'incompatible'
+                            ? copy.models.incompatible
+                            : screen.errorNotice === 'offline'
+                              ? copy.work.offlineBody
+                              : screen.errorNotice === 'unknown'
+                                ? copy.common.sourceUnknownBody
+                                : screen.errorNotice === 'unavailable'
+                                  ? copy.models.unavailable
+                                  : copy.models.invalid
                 }
                 tone="danger"
                 style={styles.notice}

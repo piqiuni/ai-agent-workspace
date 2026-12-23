@@ -7,7 +7,7 @@ import type {
   SessionStageState,
   SessionTranscriptItem,
 } from '../src/features/session/types';
-import { FIXTURE_GATEWAY_IDENTITY } from '../src/features/work/gatewayIdentity';
+import { FIXTURE_GATEWAY_IDENTITY } from '../src/demo/fixtureIdentity';
 import { detectLocale } from '../src/i18n/copy';
 
 const SAFE_AREA_SHIM = `

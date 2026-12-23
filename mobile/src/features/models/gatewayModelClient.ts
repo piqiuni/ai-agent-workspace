@@ -105,6 +105,49 @@ function supportsDirectChat(source: GatewaySourceRealReady): boolean {
   );
 }
 
+function catalogCapabilityFailure(
+  source: GatewaySourceRealReady,
+): string | null {
+  if (supportsMethod(source, CATALOG_METHOD, 'read', CATALOG_METHOD_REVISION)) {
+    return null;
+  }
+  const modelsCapabilities = source.capabilities.filter(
+    (capability) => capability.id === 'core.models',
+  );
+  if (modelsCapabilities.some((capability) => capability.support === 'unknown')) {
+    return 'model_catalog_unknown';
+  }
+  const methods = source.capabilities.flatMap((capability) => capability.methods);
+  const matching = methods.find((method) => method.name === CATALOG_METHOD);
+  if (
+    matching &&
+    (matching.revision !== CATALOG_METHOD_REVISION || matching.safety !== 'read')
+  ) {
+    return 'model_catalog_incompatible';
+  }
+  return 'model_catalog_unsupported';
+}
+
+function catalogRequestFailure(error: unknown): string {
+  if (error instanceof GatewaySourceError) {
+    if (error.code === 'permission-denied') return 'model_catalog_permission_denied';
+    if (error.code === 'unsupported-capability' || error.code === 'unsupported-method') {
+      return 'model_catalog_unsupported';
+    }
+    if (error.code === 'incompatible') return 'model_catalog_incompatible';
+    if (error.code === 'offline' || error.code === 'transport-unavailable') {
+      return 'model_catalog_offline';
+    }
+    if (error.code === 'unknown' || error.code === 'not-ready') {
+      return 'model_catalog_unknown';
+    }
+  }
+  const message = error instanceof Error ? error.message : '';
+  return message.startsWith('model_catalog_')
+    ? message
+    : 'model_catalog_unavailable';
+}
+
 function operationResultRef(value: unknown, expectedKind: string): string {
   if (!isRecord(value)) throw new Error('model_operation_receipt_invalid');
   if (value.state === 'rejected') {
@@ -307,18 +350,22 @@ export function createGatewayModelClient(
   source: GatewaySourceRealReady,
 ): MobileModelGatewayClient {
   async function getCatalog(): Promise<PublicModelCatalog> {
-    if (!supportsMethod(source, CATALOG_METHOD, 'read', CATALOG_METHOD_REVISION)) {
-      throw new Error('model_catalog_unavailable');
-    }
+    const capabilityFailure = catalogCapabilityFailure(source);
+    if (capabilityFailure) throw new Error(capabilityFailure);
     const models: unknown[] = [];
     const assistants: unknown[] = [];
     const seenTokens = new Set<string>();
     let pageToken: string | null = null;
     for (let pageIndex = 0; pageIndex < MOBILE_MODEL_CATALOG_MAX_PAGES; pageIndex += 1) {
-      const raw = await source.request(
-        CATALOG_METHOD,
-        pageToken === null ? {} : { pageToken },
-      );
+      let raw: unknown;
+      try {
+        raw = await source.request(
+          CATALOG_METHOD,
+          pageToken === null ? {} : { pageToken },
+        );
+      } catch (error) {
+        throw new Error(catalogRequestFailure(error));
+      }
       if (
         !isRecord(raw) ||
         !exactKeys(raw, ['models', 'assistants', 'nextPageToken']) ||

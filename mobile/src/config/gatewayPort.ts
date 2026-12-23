@@ -54,3 +54,11 @@ export function parseConfiguredGatewayHttpOrigin(value: unknown): string | undef
   }
   return url.origin;
 }
+
+export function parseDemoPreviewEnabled(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (typeof value !== 'boolean') {
+    throw new RangeError('demoPreviewEnabled must be a boolean');
+  }
+  return value;
+}

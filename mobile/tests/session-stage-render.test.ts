@@ -16,7 +16,7 @@ import {
 } from '../src/features/session/sessionState';
 import { parseSessionSnapshot } from '../src/features/session/validation';
 import { createFixtureWorkGateway } from '../src/features/work/fixtureGateway';
-import { FIXTURE_GATEWAY_IDENTITY } from '../src/features/work/gatewayIdentity';
+import { FIXTURE_GATEWAY_IDENTITY } from '../src/demo/fixtureIdentity';
 import { WorkController } from '../src/features/work/workController';
 import { detectLocale } from '../src/i18n/copy';
 

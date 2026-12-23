@@ -35,6 +35,7 @@ export default function MoreScreen() {
     copy,
     scenarioId,
     setScenarioId,
+    demoPreviewAvailable,
     demoPreviewEnabled,
     setDemoPreviewEnabled,
     themePreference,
@@ -82,10 +83,11 @@ export default function MoreScreen() {
     { id: 'light', label: copy.more.light },
   ];
   const canChooseDemo =
-    gatewaySource.mode === 'demo' ||
-    (gatewaySource.mode === 'real-not-ready' &&
-      gatewaySource.reason === 'no-gateway' &&
-      gatewaySource.gateway === null);
+    demoPreviewAvailable &&
+    (gatewaySource.mode === 'demo' ||
+      (gatewaySource.mode === 'real-not-ready' &&
+        gatewaySource.reason === 'no-gateway' &&
+        gatewaySource.gateway === null));
   return (
     <ScreenContainer>
       <ScreenHeader title={copy.more.title} subtitle={copy.more.subtitle} />
@@ -226,11 +228,13 @@ export default function MoreScreen() {
             icon={Braces}
             title={copy.more.services}
             detail={copy.more.pendingShell}
+            unavailable
           />
           <InfoRow
             icon={Activity}
             title={copy.more.diagnostics}
             detail={copy.more.pendingShell}
+            unavailable
             last
           />
         </View>
@@ -301,6 +305,7 @@ function InfoRow({
   last = false,
   onPress,
   testID,
+  unavailable = false,
 }: {
   icon: typeof Server;
   title: string;
@@ -308,6 +313,7 @@ function InfoRow({
   last?: boolean;
   onPress?: () => void;
   testID?: string;
+  unavailable?: boolean;
 }) {
   const { palette } = useAppShell();
   const content = (
@@ -340,6 +346,9 @@ function InfoRow({
   if (!onPress) {
     return (
       <View
+        accessible={unavailable}
+        accessibilityLabel={unavailable ? `${title}. ${detail}` : undefined}
+        accessibilityState={unavailable ? { disabled: true } : undefined}
         style={[
           styles.infoRow,
           !last && { borderBottomColor: palette.border, borderBottomWidth: layout.hairline },

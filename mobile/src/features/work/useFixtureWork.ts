@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { ScenarioId } from '../../domain/types';
 import { createFixtureWorkGateway } from './fixtureGateway';
-import { FIXTURE_GATEWAY_IDENTITY } from './gatewayIdentity';
+import { FIXTURE_GATEWAY_IDENTITY } from '../../demo/fixtureIdentity';
 import { useWorkController } from './useWorkController';
 import type { WorkState } from './types';
 

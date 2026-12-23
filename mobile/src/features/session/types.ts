@@ -119,6 +119,10 @@ export type SessionStageErrorCode =
   | 'history_limit_reached'
   | 'history_no_progress'
   | 'authorization_revoked'
+  | 'permission_denied'
+  | 'unsupported'
+  | 'incompatible'
+  | 'unknown_result'
   | 'source_unavailable';
 
 export interface SessionGatewaySubscription {

@@ -14,17 +14,17 @@ import {
   COMPOSER_KEYBOARD_CONTRACT,
   keyboardDismissModeFor,
 } from '../../src/features/composer/keyboardContract';
-import { useFixtureComposer } from '../../src/features/composer/useFixtureComposer';
 import { useRealComposer } from '../../src/features/composer/useRealComposer';
 import { useGatewaySource } from '../../src/features/connect';
 import { createMobileGatewaySource } from '../../src/features/session/connectGatewaySource';
 import { sessionStageCopyFor } from '../../src/features/session/sessionCopy';
 import { buildSessionStageScreenModel } from '../../src/features/session/sessionScreenModel';
-import { SessionInspectorSheet } from '../../src/features/session/SessionInspectorSheet';
 import { SessionStageView } from '../../src/features/session/SessionStageView';
 import { SessionTranscriptView } from '../../src/features/session/SessionTranscriptView';
 import { useSessionStageSource } from '../../src/features/session/useSessionStageSource';
 import { spacing } from '../../src/theme/tokens';
+import { demoRuntime } from '@sovrel-mobile-demo/runtime';
+import { DemoSessionInspectorSheet } from '@sovrel-mobile-demo/ui';
 
 export default function SessionScreen() {
   const router = useRouter();
@@ -56,10 +56,12 @@ export default function SessionScreen() {
   );
   const fixtureControls =
     model.fixtureControls && model.phase === 'ready' && session !== null;
-  const { state: composerState, controller: composerController } = useFixtureComposer(
-    fixtureControls ? session : null,
-    scenarioId,
-  );
+  const { state: composerState, controller: composerController } =
+    demoRuntime.useDemoComposer(
+      fixtureControls,
+      fixtureControls ? session : null,
+      scenarioId,
+    );
   const {
     state: realComposerState,
     controller: realComposerController,
@@ -140,7 +142,7 @@ export default function SessionScreen() {
         {stageFrame}
       </SessionStageView>
       {fixtureControls && session ? (
-        <SessionInspectorSheet
+        <DemoSessionInspectorSheet
           visible={inspectorOpen}
           sessionId={session.id}
           scenarioId={scenarioId}

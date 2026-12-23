@@ -86,6 +86,15 @@ function resolveSshHostKeyAlgorithm(raw) {
   return value;
 }
 
+function resolveDemoPreviewEnabled(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return false;
+  const value = String(raw).trim();
+  if (value !== "1") {
+    throw new Error("SOVREL_MOBILE_DEMO_PREVIEW must be unset or exactly 1");
+  }
+  return true;
+}
+
 module.exports = ({ config }) => {
   if (String(appJson.expo?.version ?? "") !== packageJson.version) {
     throw new Error(
@@ -105,6 +114,9 @@ module.exports = ({ config }) => {
   );
   const sshHostKeyAlgorithm = resolveSshHostKeyAlgorithm(
     process.env.SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM,
+  );
+  const demoPreviewEnabled = resolveDemoPreviewEnabled(
+    process.env.SOVREL_MOBILE_DEMO_PREVIEW,
   );
   const plugins = [...(base.plugins || [])];
   if (!plugins.some((plugin) => plugin === "./plugins/withAndroidReleaseSigning")) {
@@ -127,6 +139,7 @@ module.exports = ({ config }) => {
       ...(gatewayHttpPort === undefined ? {} : { gatewayHttpPort }),
       ...(gatewayHttpOrigin === undefined ? {} : { gatewayHttpOrigin }),
       ...(sshHostKeyAlgorithm === undefined ? {} : { sshHostKeyAlgorithm }),
+      demoPreviewEnabled,
     },
     plugins,
   };
@@ -137,3 +150,4 @@ module.exports.resolveVersion = resolveVersion;
 module.exports.resolveGatewayHttpPort = resolveGatewayHttpPort;
 module.exports.resolveGatewayHttpOrigin = resolveGatewayHttpOrigin;
 module.exports.resolveSshHostKeyAlgorithm = resolveSshHostKeyAlgorithm;
+module.exports.resolveDemoPreviewEnabled = resolveDemoPreviewEnabled;

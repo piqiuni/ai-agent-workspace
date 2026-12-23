@@ -64,7 +64,26 @@ export function sessionRouteStateCopy(
     return { title: copy.noSourceTitle, body: copy.noSourceBody };
   }
   if (model.sourceReason === 'unknown') {
-    return { title: copy.sourceUnavailableTitle, body: copy.sourceUnavailableBody };
+    return { title: copy.unknownTitle, body: copy.unknownBody };
+  }
+  return { title: copy.errorTitle, body: copy.errorBody };
+}
+
+export function sessionTranscriptErrorCopy(
+  copy: SessionStageCopy,
+  errorCode: SessionStageErrorCode | null,
+): { readonly title: string; readonly body: string } {
+  if (errorCode === 'permission_denied') {
+    return { title: copy.permissionTitle, body: copy.permissionBody };
+  }
+  if (errorCode === 'unsupported') {
+    return { title: copy.unsupportedTitle, body: copy.unsupportedBody };
+  }
+  if (errorCode === 'incompatible') {
+    return { title: copy.incompatibleTitle, body: copy.incompatibleBody };
+  }
+  if (errorCode === 'unknown_result' || errorCode === 'source_unavailable') {
+    return { title: copy.unknownTitle, body: copy.unknownBody };
   }
   return { title: copy.errorTitle, body: copy.errorBody };
 }
