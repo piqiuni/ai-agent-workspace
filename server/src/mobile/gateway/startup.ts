@@ -1,4 +1,6 @@
 import { GatewayMobileSessionReadModel } from "../protocol/gatewaySessionReadModel.js";
+import { createGatewayMobileInboxAuthority } from "../inbox/authority.js";
+import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import {
   createMobileGatewayRuntime,
   type MobileGatewayRuntime,
@@ -12,9 +14,19 @@ import {
 export function createProductionMobileGatewayRuntime(
   options: MobileGatewayRuntimeOptions,
 ): MobileGatewayRuntime {
-  return createMobileGatewayRuntime({
+  const runtime = createMobileGatewayRuntime({
     ...options,
     sessionReadModel:
       options.sessionReadModel ?? new GatewayMobileSessionReadModel(),
   });
+  if (!options.inboxAuthority) {
+    registerMobileInboxProtocol(
+      runtime.registry,
+      createGatewayMobileInboxAuthority({
+        identityRepository: runtime.identityRepository,
+        gatewayId: runtime.gateway.gatewayId,
+      }),
+    );
+  }
+  return runtime;
 }

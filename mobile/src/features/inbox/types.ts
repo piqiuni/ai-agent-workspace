@@ -14,6 +14,11 @@ export type InboxItemStatus =
 
 export type InboxAction = 'approve' | 'deny' | 'respond';
 
+export interface InboxSelectOption {
+  readonly id: string;
+  readonly label: string;
+}
+
 export type InboxFormField =
   | {
       readonly id: string;
@@ -21,13 +26,14 @@ export type InboxFormField =
       readonly type: 'text' | 'textarea';
       readonly required: boolean;
       readonly maxLength: number;
+      readonly secret?: boolean;
     }
   | {
       readonly id: string;
       readonly label: string;
-      readonly type: 'select';
+      readonly type: 'select' | 'multiselect';
       readonly required: boolean;
-      readonly options: readonly string[];
+      readonly options: readonly (string | InboxSelectOption)[];
     }
   | {
       readonly id: string;
@@ -54,7 +60,7 @@ export interface MobileInboxItem {
   readonly form: readonly InboxFormField[];
 }
 
-export type InboxFormValue = string | boolean;
+export type InboxFormValue = string | boolean | readonly string[];
 
 export interface InboxSubmission {
   readonly operationId: string;
@@ -88,9 +94,16 @@ export interface InboxConfirmationProvider {
 }
 
 export interface InboxGatewayClient {
-  list(input: { readonly now: number }): Promise<readonly MobileInboxItem[]>;
+  list(input: { readonly now: number }): Promise<InboxListResult>;
   submit(input: InboxSubmission): Promise<InboxReceipt>;
 }
+
+export interface InboxListSnapshot {
+  readonly items: readonly MobileInboxItem[];
+  readonly authoritative: boolean;
+}
+
+export type InboxListResult = readonly MobileInboxItem[] | InboxListSnapshot;
 
 export type InboxPhase =
   | 'idle'
@@ -119,7 +132,7 @@ export interface InboxItemGuard {
 
 export interface InboxRecoveryStore {
   read(): readonly InboxItemGuard[];
-  write(guards: readonly InboxItemGuard[]): void;
+  write(guards: readonly InboxItemGuard[]): void | Promise<void>;
 }
 
 export interface InboxActionResult {

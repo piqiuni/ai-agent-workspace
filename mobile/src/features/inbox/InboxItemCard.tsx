@@ -26,6 +26,7 @@ import type {
   InboxFormField,
   InboxFormValue,
   InboxPhase,
+  InboxSelectOption,
   MobileInboxItem,
 } from './types';
 import { validateInboxForm } from './inboxValidation';
@@ -50,6 +51,14 @@ function actionLabel(action: InboxAction, copy: ReturnType<typeof useAppShell>['
   if (action === 'approve') return copy.inbox.approve;
   if (action === 'deny') return copy.inbox.deny;
   return copy.inbox.respond;
+}
+
+function optionId(option: string | InboxSelectOption): string {
+  return typeof option === 'string' ? option : option.id;
+}
+
+function optionLabel(option: string | InboxSelectOption): string {
+  return typeof option === 'string' ? option : option.label;
 }
 
 function FormField({
@@ -85,15 +94,16 @@ function FormField({
         <Text style={[styles.fieldLabel, { color: palette.text }]}>{field.label}</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel={field.label} style={styles.optionRow}>
           {field.options.map((option) => {
-            const selected = value === option;
+            const id = optionId(option);
+            const selected = value === id;
             return (
               <Pressable
-                key={option}
+                key={id}
                 accessibilityRole="radio"
-                accessibilityLabel={`${field.label}: ${option}`}
+                accessibilityLabel={`${field.label}: ${optionLabel(option)}`}
                 accessibilityState={{ checked: selected, disabled }}
                 disabled={disabled}
-                onPress={() => onChange(option)}
+                onPress={() => onChange(id)}
                 style={[
                   styles.option,
                   {
@@ -109,7 +119,7 @@ function FormField({
                     { color: selected ? palette.accentText : palette.textSecondary },
                   ]}
                 >
-                  {option}
+                  {optionLabel(option)}
                 </Text>
               </Pressable>
             );
@@ -118,6 +128,61 @@ function FormField({
       </View>
     );
   }
+  if (field.type === 'multiselect') {
+    const selectedValues = Array.isArray(value)
+      ? value.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    return (
+      <View style={styles.field}>
+        <Text style={[styles.fieldLabel, { color: palette.text }]}>{field.label}</Text>
+        <View
+          accessibilityRole="group"
+          accessibilityLabel={field.label}
+          style={styles.optionRow}
+        >
+          {field.options.map((option) => {
+            const id = optionId(option);
+            const selected = selectedValues.includes(id);
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="checkbox"
+                accessibilityLabel={`${field.label}: ${optionLabel(option)}`}
+                accessibilityState={{ checked: selected, disabled }}
+                disabled={disabled}
+                onPress={() =>
+                  onChange(
+                    selected
+                      ? selectedValues.filter((entry) => entry !== id)
+                      : [...selectedValues, id],
+                  )
+                }
+                style={[
+                  styles.option,
+                  {
+                    borderColor: selected ? palette.accent : palette.border,
+                    backgroundColor: selected ? palette.accentSoft : palette.canvasMuted,
+                    opacity: disabled ? 0.5 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.optionLabel,
+                    { color: selected ? palette.accentText : palette.textSecondary },
+                  ]}
+                  maxFontSizeMultiplier={1.7}
+                >
+                  {optionLabel(option)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    );
+  }
+  if (field.type !== 'text' && field.type !== 'textarea') return null;
   return (
     <View style={styles.field}>
       <Text style={[styles.fieldLabel, { color: palette.text }]}>{field.label}</Text>
@@ -128,6 +193,7 @@ function FormField({
         editable={!disabled}
         multiline={field.type === 'textarea'}
         maxLength={field.maxLength}
+        secureTextEntry={field.secret === true}
         textAlignVertical={field.type === 'textarea' ? 'top' : 'center'}
         placeholderTextColor={palette.faint}
         style={[

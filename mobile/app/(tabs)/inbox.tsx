@@ -19,6 +19,7 @@ import {
 } from '../../src/components/common';
 import { sessionRoute } from '../../src/domain/navigation';
 import { useAppShell } from '../../src/state/AppShellContext';
+import { useGatewaySource } from '../../src/features/connect';
 import { InboxItemCard } from '../../src/features/inbox/InboxItemCard';
 import { createInboxConfirmationProvider } from '../../src/features/inbox/confirmation';
 import { createInboxOperationId } from '../../src/features/inbox/inboxController';
@@ -28,7 +29,7 @@ import type {
   InboxFormValue,
   MobileInboxItem,
 } from '../../src/features/inbox/types';
-import { useFixtureInbox } from '../../src/features/inbox/useFixtureInbox';
+import { useGatewayInbox } from '../../src/features/inbox/useGatewayInbox';
 import { layout, radius, spacing, typeScale } from '../../src/theme/tokens';
 
 type Message = {
@@ -40,7 +41,12 @@ export default function InboxScreen() {
   const router = useRouter();
   const { palette, copy, scenarioId } = useAppShell();
   const confirmation = useMemo(() => createInboxConfirmationProvider(copy), [copy]);
-  const { state, controller, refresh } = useFixtureInbox(scenarioId, confirmation);
+  const connectSource = useGatewaySource();
+  const { state, controller, refresh } = useGatewayInbox(
+    connectSource,
+    scenarioId,
+    confirmation,
+  );
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [drafts, setDrafts] = useState<
     Record<string, Record<string, InboxFormValue>>
@@ -61,12 +67,54 @@ export default function InboxScreen() {
   const offline = state.phase === 'offline';
   const initiallyLoading =
     state.items.length === 0 && (state.phase === 'idle' || state.phase === 'loading');
+  const initiallyOffline = state.items.length === 0 && offline;
   const initiallyFailed = state.items.length === 0 && state.phase === 'error';
 
   const reconnect = async () => {
     setMessage(null);
+    if (connectSource.mode === 'real-not-ready') {
+      router.push('/connect');
+      return;
+    }
     await refresh();
   };
+
+  const errorPresentation =
+    state.errorCode === 'permission_denied'
+      ? {
+          kind: 'error' as const,
+          title: copy.work.permissionTitle,
+          body: copy.work.permissionBody,
+        }
+      : state.errorCode === 'revoked' || state.errorCode === 'auth_rejected'
+        ? {
+            kind: 'error' as const,
+            title: copy.work.revokedTitle,
+            body: copy.work.revokedBody,
+          }
+        : state.errorCode === 'unsupported'
+          ? {
+              kind: 'error' as const,
+              title: copy.work.unsupportedTitle,
+              body: copy.work.unsupportedBody,
+            }
+          : state.errorCode === 'incompatible'
+            ? {
+                kind: 'error' as const,
+                title: copy.work.incompatibleTitle,
+                body: copy.work.incompatibleBody,
+              }
+            : state.errorCode === 'no_gateway'
+              ? {
+                  kind: 'empty' as const,
+                  title: copy.work.noGatewayTitle,
+                  body: copy.work.noGatewayBody,
+                }
+              : {
+                  kind: 'error' as const,
+                  title: copy.inbox.errorTitle,
+                  body: copy.inbox.errorBody,
+                };
 
   const submit = async (item: MobileInboxItem, action: InboxAction) => {
     if (!controller) return;
@@ -159,11 +207,25 @@ export default function InboxScreen() {
           title={copy.inbox.loadingTitle}
           body={copy.inbox.loadingBody}
         />
+      ) : initiallyOffline ? (
+        <StateView
+          kind="offline"
+          title={copy.work.offlineTitle}
+          body={copy.work.offlineBody}
+          action={
+            <ActionButton
+              label={copy.connect.retry}
+              icon={RefreshCw}
+              onPress={() => void reconnect()}
+              testID="reconnect-inbox"
+            />
+          }
+        />
       ) : initiallyFailed ? (
         <StateView
-          kind="error"
-          title={copy.inbox.errorTitle}
-          body={copy.inbox.errorBody}
+          kind={errorPresentation.kind}
+          title={errorPresentation.title}
+          body={errorPresentation.body}
           action={
             <ActionButton
               label={copy.connect.retry}
@@ -285,7 +347,10 @@ export default function InboxScreen() {
                     item={item}
                     phase={state.phase}
                     values={drafts[item.id] ?? {}}
-                    actionActive={state.actingItemId !== null}
+                    actionActive={
+                      state.actingItemId !== null ||
+                      state.errorCode === 'inbox_recovery_unavailable'
+                    }
                     onAction={(action) => void submit(item, action)}
                     onValueChange={(fieldId, value) => updateValue(item.id, fieldId, value)}
                     onOpenSession={() => {

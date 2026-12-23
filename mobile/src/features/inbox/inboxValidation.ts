@@ -2,7 +2,9 @@ import type {
   InboxFormField,
   InboxFormValue,
   InboxGatewayClient,
+  InboxListSnapshot,
   InboxReceipt,
+  InboxSelectOption,
   MobileInboxItem,
 } from './types';
 
@@ -21,6 +23,19 @@ function exactKeys(value: Record<string, unknown>, allowed: readonly string[]): 
   return keys.length === allowed.length && keys.every((key) => allowed.includes(key));
 }
 
+function allowedKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): boolean {
+  const keys = Object.keys(value);
+  const allowed = new Set([...required, ...optional]);
+  return (
+    required.every((key) => Object.hasOwn(value, key)) &&
+    keys.every((key) => allowed.has(key))
+  );
+}
+
 function safeText(value: unknown, max = 256): value is string {
   return (
     typeof value === 'string' &&
@@ -30,16 +45,34 @@ function safeText(value: unknown, max = 256): value is string {
   );
 }
 
+function parseOption(value: unknown): string | InboxSelectOption | null {
+  if (safeText(value, 120)) return value;
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, ['id', 'label']) ||
+    !safeText(value.id, 160) ||
+    !safeText(value.label, 160)
+  ) {
+    return null;
+  }
+  return Object.freeze({ id: value.id, label: value.label });
+}
+
 function parseField(value: unknown): InboxFormField | null {
-  if (!isRecord(value) || !safeText(value.id, 80) || !safeText(value.label, 160)) return null;
+  if (!isRecord(value) || !safeText(value.id, 160) || !safeText(value.label, 160)) return null;
   if (typeof value.required !== 'boolean') return null;
   if (value.type === 'text' || value.type === 'textarea') {
     if (
-      !exactKeys(value, ['id', 'label', 'type', 'required', 'maxLength']) ||
+      !allowedKeys(
+        value,
+        ['id', 'label', 'type', 'required', 'maxLength'],
+        ['secret'],
+      ) ||
       typeof value.maxLength !== 'number' ||
       !Number.isSafeInteger(value.maxLength) ||
       value.maxLength < 1 ||
-      value.maxLength > 20_000
+      value.maxLength > 20_000 ||
+      (value.secret !== undefined && typeof value.secret !== 'boolean')
     ) {
       return null;
     }
@@ -49,24 +82,28 @@ function parseField(value: unknown): InboxFormField | null {
       type: value.type,
       required: value.required,
       maxLength: value.maxLength,
+      ...(value.secret === true ? { secret: true } : {}),
     });
   }
-  if (value.type === 'select') {
+  if (value.type === 'select' || value.type === 'multiselect') {
     if (
       !exactKeys(value, ['id', 'label', 'type', 'required', 'options']) ||
       !Array.isArray(value.options) ||
       value.options.length < 1 ||
       value.options.length > 100 ||
-      value.options.some((entry) => !safeText(entry, 120))
+      value.options.some((entry) => !parseOption(entry))
     ) {
       return null;
     }
+    const options = value.options.map(parseOption) as Array<string | InboxSelectOption>;
+    const ids = options.map((option) => (typeof option === 'string' ? option : option.id));
+    if (new Set(ids).size !== ids.length) return null;
     return Object.freeze({
       id: value.id,
       label: value.label,
       type: value.type,
       required: value.required,
-      options: Object.freeze([...(value.options as string[])]),
+      options: Object.freeze(options),
     });
   }
   if (value.type === 'boolean') {
@@ -163,6 +200,20 @@ export function validateInboxItems(value: unknown): readonly MobileInboxItem[] |
   return Object.freeze(parsed);
 }
 
+export function validateInboxSnapshot(value: unknown): InboxListSnapshot | null {
+  if (
+    isRecord(value) &&
+    exactKeys(value, ['items', 'authoritative']) &&
+    typeof value.authoritative === 'boolean'
+  ) {
+    const items = validateInboxItems(value.items);
+    if (!items) return null;
+    return Object.freeze({ items, authoritative: value.authoritative });
+  }
+  const items = validateInboxItems(value);
+  return items ? Object.freeze({ items, authoritative: true }) : null;
+}
+
 export function validateInboxReceipt(value: unknown, expected: {
   readonly operationId: string;
   readonly itemId: string;
@@ -188,6 +239,90 @@ export function validateInboxReceipt(value: unknown, expected: {
   });
 }
 
+const OPERATION_RECEIPT_KEYS = [
+  'operationId',
+  'method',
+  'state',
+  'fingerprintMatched',
+  'safeToResendSameOperationId',
+  'resultRef',
+  'error',
+  'settledAt',
+] as const;
+
+export function validateInboxOperationReceipt(
+  value: unknown,
+  expected: {
+    readonly operationId: string;
+    readonly method: 'inbox.decide' | 'inbox.respond';
+    readonly itemId: string;
+    readonly expectedRevision: number;
+  },
+): InboxReceipt | null {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => !(OPERATION_RECEIPT_KEYS as readonly string[]).includes(key)) ||
+    value.operationId !== expected.operationId ||
+    value.method !== expected.method ||
+    value.fingerprintMatched !== true ||
+    value.safeToResendSameOperationId !== false ||
+    !['accepted', 'completed', 'rejected', 'outcome_unknown', 'in_progress'].includes(
+      value.state as string,
+    ) ||
+    (value.settledAt !== undefined &&
+      (typeof value.settledAt !== 'number' ||
+        !Number.isSafeInteger(value.settledAt) ||
+        value.settledAt < 1))
+  ) {
+    return null;
+  }
+  if (
+    value.resultRef !== undefined &&
+    (!isRecord(value.resultRef) ||
+      !exactKeys(value.resultRef, ['kind', 'id']) ||
+      value.resultRef.kind !== 'inbox-item' ||
+      value.resultRef.id !== expected.itemId)
+  ) {
+    return null;
+  }
+  if (value.error !== undefined && !isRecord(value.error)) return null;
+  const state = value.state as string;
+  if (state === 'completed' || state === 'accepted') {
+    if (value.resultRef === undefined || value.error !== undefined) return null;
+    return Object.freeze({
+      operationId: expected.operationId,
+      itemId: expected.itemId,
+      revision: expected.expectedRevision,
+      status: 'resolved',
+    });
+  }
+  if (state === 'rejected') {
+    return Object.freeze({
+      operationId: expected.operationId,
+      itemId: expected.itemId,
+      revision: expected.expectedRevision,
+      status: 'rejected',
+    });
+  }
+  if (
+    state === 'outcome_unknown' &&
+    isRecord(value.error) &&
+    value.error.safeToRetrySameOperation === true
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    operationId: expected.operationId,
+    itemId: expected.itemId,
+    revision: expected.expectedRevision,
+    status: 'outcome_unknown',
+  });
+}
+
+function optionIds(field: Extract<InboxFormField, { readonly options: unknown }>): string[] {
+  return field.options.map((option) => (typeof option === 'string' ? option : option.id));
+}
+
 export function validateInboxForm(
   fields: readonly InboxFormField[],
   values: Readonly<Record<string, InboxFormValue>>,
@@ -205,11 +340,25 @@ export function validateInboxForm(
       if (field.required && value !== true) return false;
       continue;
     }
-    if (typeof value !== 'string') return false;
     if (field.type === 'select') {
-      if (!field.options.includes(value)) return false;
+      if (typeof value !== 'string' || !optionIds(field).includes(value)) return false;
       continue;
     }
+    if (field.type === 'multiselect') {
+      if (
+        !Array.isArray(value) ||
+        value.some((entry) => typeof entry !== 'string') ||
+        new Set(value).size !== value.length
+      ) {
+        return false;
+      }
+      const allowed = new Set(optionIds(field));
+      if (value.some((entry) => !allowed.has(entry))) return false;
+      if (field.required && value.length === 0) return false;
+      continue;
+    }
+    if (field.type !== 'text' && field.type !== 'textarea') return false;
+    if (typeof value !== 'string') return false;
     if (value.length > field.maxLength) return false;
     if (field.required && value.trim().length === 0) return false;
     if (field.type === 'text' && /[\u0000-\u001f\u007f]/.test(value)) return false;
