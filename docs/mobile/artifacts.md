@@ -185,9 +185,16 @@ projection, typecheck, line limits, and i18n.
 Runs responses carry explicit `truncated`/`omitted` metadata and must be bounded
 below the shared 16 KiB JSON string limit and 64 KiB control-frame limit. The
 real-ready binding requires the negotiated `core.runs` capability and exact
-method revisions/safety before sending any request. Runs use the existing
-`OfflineDataProvider` gateway/user partition for a read-only cached snapshot;
-`suspended` restores that snapshot without becoming a generic error, while
-revocation writes a tombstone and switches cannot read another partition. The
-default JS-shell provider policy remains memory-only; cross-process persistence
-exists only when the offline infrastructure injects encrypted storage.
+method revisions/safety before sending any request; `runs.snapshot` and
+`runs.follow` are required, while `runs.artifacts` is validated only when
+advertised. Runs use the existing `OfflineDataProvider` gateway/user partition
+and include gateway/user/device trust context in every cache key. `suspended`
+restores a snapshot only while the same process/provider instance still holds
+it, without becoming a generic error; revocation tombstones the last trusted
+scope, and switches cannot read another partition.
+
+Production startup does **not** wire cross-process encrypted Runs persistence:
+the JS-shell provider uses `do-not-persist` process memory. Cache restoration
+after a killed/restarted process is not claimed or verified; an encrypted
+`NativeEncryptedStorage` adapter would have to be wired by a separate native
+device acceptance change before making that claim.

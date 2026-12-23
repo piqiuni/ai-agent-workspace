@@ -1,5 +1,4 @@
 import {
-  getDelegation,
   listDelegationQueueExecutionStatuses,
   listDelegations,
   listDelegationRuns,
@@ -19,7 +18,7 @@ import {
   pendingRequestsSnapshotFor,
 } from "../../hub.js";
 import { classifyServerRequest } from "../../requestInventory.js";
-import { cachedSummary } from "../../sessions.js";
+import { cachedSummary as cachedSessionTitle } from "../../sessions.js";
 import { projectDelegationSources } from "../../sessionRelations.js";
 import {
   cachedAgyConversations,
@@ -32,16 +31,11 @@ import {
   parseConversationIdentityKey,
 } from "../../contracts.js";
 import {
-  parseTaskId,
   projectTasks,
   type HostAvailabilityEvidence,
   type TaskItem,
   type TaskPendingApproval,
 } from "../../taskProjection.js";
-import {
-  createGatewayMobileSessionSource,
-  type GatewayMobileSessionSource,
-} from "../protocol/gatewaySessionSource.js";
 import {
   gatewaySessionId,
   mobileSessionStatus,
@@ -52,6 +46,16 @@ import {
   hash,
   turnArtifactCandidates,
 } from "./sourceArtifacts.js";
+import {
+  createDirectRunsTranscriptReader,
+  type MobileRunsTranscriptProvider,
+  type MobileRunsTranscriptReader,
+} from "./sourceTranscript.js";
+import { resolvePersistedTaskWorkspace } from "./sourceWorkspaces.js";
+import {
+  selectBoundedAgyCandidates,
+  type CachedAgySource,
+} from "./sourceSwarms.js";
 import {
   GatewayMobileRunsSourceError,
   type MobileRunsAccess,
@@ -83,45 +87,6 @@ function workspaceLabel(
 
 function normalizePathForMatch(value: string): string {
   return value.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-}
-
-function workspaceForTask(
-  userId: string,
-  task: TaskItem,
-  workspaces: readonly WorkspaceRow[],
-  projects: ReadonlyMap<string, string>,
-): WorkspaceRow | undefined {
-  const conversation = parseConversationIdentityKey(
-    task.conversationId ?? task.sourceConversationId ?? "",
-  );
-  if (conversation) {
-    const summary = cachedSummary(conversation.hostId, conversation.nativeId);
-    if (summary?.cwd) {
-      const normalized = normalizePathForMatch(summary.cwd);
-      const match = workspaces.find(
-        (workspace) =>
-          workspace.hostId === conversation.hostId &&
-          normalizePathForMatch(workspace.cwd) === normalized,
-      );
-      if (match) return match;
-    }
-  }
-  if (task.kind === "delegation_run") {
-    const parsed = parseTaskId(task.id);
-    const delegationId = parsed?.parts[1];
-    if (delegationId) {
-      const delegation = getDelegation(userId, delegationId);
-      const target = delegation
-        ? workspaces.find(
-            (workspace) =>
-              workspace.hostId === delegation.targetHostId &&
-              workspace.id === delegation.targetWorkspaceId,
-          )
-        : undefined;
-      if (target) return target;
-    }
-  }
-  return undefined;
 }
 
 function collectTaskItems(
@@ -177,7 +142,8 @@ function collectTaskItems(
       listDelegations(userId),
       hostMap,
     ),
-    titleForThread: (hostId, threadId) => cachedSummary(hostId, threadId)?.title ?? null,
+    titleForThread: (hostId, threadId) =>
+      cachedSessionTitle(hostId, threadId)?.title ?? null,
   });
 }
 
@@ -285,51 +251,58 @@ function collectSwarms(
 ): {
   readonly swarms: readonly MobileRunsSourceSwarm[];
   readonly capability: "supported" | "unsupported" | "unknown";
+  readonly omittedSwarms: number;
 } {
   if (!access.gatewayTaskScope) {
-    return { swarms: Object.freeze([]), capability: "unsupported" };
+    return { swarms: Object.freeze([]), capability: "unsupported", omittedSwarms: 0 };
   }
   const agyHosts = hosts.filter(
     (host) => host.config.enabled !== false && hostSupportsAgy(host),
   );
   if (agyHosts.length === 0 || workspaces.length === 0) {
-    return { swarms: Object.freeze([]), capability: "supported" };
+    return { swarms: Object.freeze([]), capability: "supported", omittedSwarms: 0 };
   }
   let capability: "supported" | "unknown" = "supported";
-  const swarms: MobileRunsSourceSwarm[] = [];
+  const cachedSources: CachedAgySource[] = [];
   for (const host of agyHosts) {
     const cached = cachedAgyConversations(userId, host.id, now);
     if (!cached?.fresh) {
       capability = "unknown";
       continue;
     }
-    for (const conversation of cached.conversations) {
-      if (conversation.internal || conversation.numSteps <= 0) continue;
-      const rawSummary = conversation.swarmSummary;
-      const summary = sanitizeAgySwarmSummary(rawSummary);
-      if (!summary) continue;
-      const workspace = agyWorkspaceFor(conversation, host, workspaces);
-      if (!workspace) continue;
-      swarms.push({
-        conversationId: gatewaySessionId(host.id, "agy", conversation.conversationId),
-        sessionStatus: swarmStatus(conversation.status),
-        title: summary.title,
-        hostName: host.config.name,
-        workspaceLabel: workspaceLabel(workspace, projects, "Workspace"),
-        activeCount: summary.activeCount,
-        waitingCount: summary.waitingCount,
-        stoppedCount: summary.stoppedCount,
-        killedCount: summary.killedCount,
-        totalMembers: summary.totalMembers,
-        boardHeadSeq: summary.boardHeadSeq,
-        planDone: summary.planDone,
-        planTotal: summary.planTotal,
-        updatedAt: summary.updatedAt,
-        members: Object.freeze([]),
-      });
-    }
+    cachedSources.push({ host, conversations: cached.conversations });
   }
-  return { swarms: Object.freeze(swarms), capability };
+  const selected = selectBoundedAgyCandidates(cachedSources);
+  const swarms: MobileRunsSourceSwarm[] = [];
+  for (const { host, conversation } of selected.candidates) {
+    const rawSummary = conversation.swarmSummary;
+    const summary = sanitizeAgySwarmSummary(rawSummary);
+    if (!summary) continue;
+    const workspace = agyWorkspaceFor(conversation, host, workspaces);
+    if (!workspace) continue;
+    swarms.push({
+      conversationId: gatewaySessionId(host.id, "agy", conversation.conversationId),
+      sessionStatus: swarmStatus(conversation.status),
+      title: summary.title,
+      hostName: host.config.name,
+      workspaceLabel: workspaceLabel(workspace, projects, "Workspace"),
+      activeCount: summary.activeCount,
+      waitingCount: summary.waitingCount,
+      stoppedCount: summary.stoppedCount,
+      killedCount: summary.killedCount,
+      totalMembers: summary.totalMembers,
+      boardHeadSeq: summary.boardHeadSeq,
+      planDone: summary.planDone,
+      planTotal: summary.planTotal,
+      updatedAt: summary.updatedAt,
+      members: Object.freeze([]),
+    });
+  }
+  return {
+    swarms: Object.freeze(swarms),
+    capability,
+    omittedSwarms: selected.omitted,
+  };
 }
 
 function serviceCandidates(
@@ -389,7 +362,7 @@ function artifactScopeAllows(
 }
 
 export interface GatewayMobileRunsSourceOptions {
-  readonly sessionSource?: GatewayMobileSessionSource;
+  readonly transcriptReader?: MobileRunsTranscriptReader;
   readonly now?: () => number;
   readonly hostAvailability?: (
     userId: string,
@@ -401,7 +374,8 @@ export interface GatewayMobileRunsSourceOptions {
 export function createGatewayMobileRunsSource(
   options: GatewayMobileRunsSourceOptions = {},
 ): MobileRunsSource {
-  const sessionSource = options.sessionSource ?? createGatewayMobileSessionSource();
+  const transcriptReader =
+    options.transcriptReader ?? createDirectRunsTranscriptReader();
   const now = options.now ?? Date.now;
   const readAvailability = options.hostAvailability ?? availabilityForHost;
 
@@ -433,6 +407,9 @@ export function createGatewayMobileRunsSource(
         tasks,
         delegations,
         swarms: swarmResult.swarms,
+        omitted: {
+          swarms: swarmResult.omittedSwarms,
+        },
         capabilities: {
           tasks: "supported",
           delegations: access.gatewayTaskScope ? "supported" : "unsupported",
@@ -464,7 +441,7 @@ export function createGatewayMobileRunsSource(
       if (!wireTask || expectedScope !== input.sessionId) {
         throw new GatewayMobileRunsSourceError("conflict");
       }
-      const workspace = workspaceForTask(userId, task, workspaces, projects);
+      const workspace = resolvePersistedTaskWorkspace(userId, task, workspaces);
       if (!artifactScopeAllows(task, wireTask, input.sessionId, workspace, access)) {
         throw new GatewayMobileRunsSourceError("forbidden");
       }
@@ -476,9 +453,25 @@ export function createGatewayMobileRunsSource(
         ({ changes, artifacts } = delegationArtifactCandidates(userId, task));
       } else if (wireTask.conversationId) {
         try {
-          const transcript = await sessionSource.readTranscript(
+          const conversation = parseConversationIdentityKey(
+            task.conversationId ?? task.sourceConversationId ?? "",
+          );
+          if (
+            !conversation ||
+            conversation.hostId !== task.hostId ||
+            !isMobileTranscriptProvider(conversation.providerId) ||
+            (task.provider !== null && task.provider !== conversation.providerId)
+          ) {
+            throw new GatewayMobileRunsSourceError("unavailable");
+          }
+          const transcript = await transcriptReader.readTranscript(
             userId,
-            wireTask.conversationId,
+            {
+              host,
+              provider: conversation.providerId,
+              nativeId: conversation.nativeId,
+              conversationId: task.conversationId ?? task.sourceConversationId ?? "",
+            },
             { turns: MAX_TRANSCRIPT_TURNS, signal },
           );
           ({ changes, artifacts } = turnArtifactCandidates(transcript.turns, task, {
@@ -506,4 +499,10 @@ export function createGatewayMobileRunsSource(
       };
     },
   };
+}
+
+function isMobileTranscriptProvider(
+  value: string,
+): value is MobileRunsTranscriptProvider {
+  return value === "codex" || value === "claude-code" || value === "agy";
 }

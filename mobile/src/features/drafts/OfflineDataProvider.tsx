@@ -52,6 +52,14 @@ export interface OfflineDataContextValue {
   getReadModel(
     input: Omit<GetReadModelInput, 'scope'>,
   ): Promise<CachedReadModel | null>;
+  putReadModelForScope(
+    targetScope: OfflineScope,
+    input: Omit<PutReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel>;
+  getReadModelForScope(
+    targetScope: OfflineScope,
+    input: Omit<GetReadModelInput, 'scope'>,
+  ): Promise<CachedReadModel | null>;
   clearOfflineData(): Promise<void>;
   refresh(): Promise<void>;
 }
@@ -70,6 +78,8 @@ export function OfflineDataProvider({
   if (!controllerRef.current) {
     controllerRef.current =
       controller ??
+      // Production JS-shell startup intentionally uses process-memory only.
+      // Cross-process persistence requires a separately wired native adapter.
       createOfflineDataController({
         policy: DO_NOT_PERSIST_POLICY,
         clock: { now: () => Date.now() },
@@ -163,6 +173,24 @@ export function OfflineDataProvider({
     [activeController, gatewayId, userId],
   );
 
+  const putReadModelForScope = useCallback(
+    (
+      targetScope: OfflineScope,
+      input: Omit<PutReadModelInput, 'scope'>,
+    ): Promise<CachedReadModel> =>
+      activeController.putReadModel(targetScope, input),
+    [activeController],
+  );
+
+  const getReadModelForScope = useCallback(
+    (
+      targetScope: OfflineScope,
+      input: Omit<GetReadModelInput, 'scope'>,
+    ): Promise<CachedReadModel | null> =>
+      activeController.getReadModel(targetScope, input),
+    [activeController],
+  );
+
   const value = useMemo<OfflineDataContextValue>(
     () => ({
       view,
@@ -174,6 +202,8 @@ export function OfflineDataProvider({
       getDraft,
       putReadModel,
       getReadModel,
+      putReadModelForScope,
+      getReadModelForScope,
       clearOfflineData,
       refresh,
     }),
@@ -183,7 +213,9 @@ export function OfflineDataProvider({
       errorCode,
       getDraft,
       getReadModel,
+      getReadModelForScope,
       putReadModel,
+      putReadModelForScope,
       refresh,
       saveDraft,
       view,

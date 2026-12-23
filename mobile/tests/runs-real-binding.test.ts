@@ -260,6 +260,7 @@ test('real-ready Runs and artifacts use negotiated protocol methods, ACK, resync
   const selected = controller.getState().projection!.tasks[0]!;
   const scopeId = runArtifactScopeId(selected);
   assert.equal(scopeId, SESSION_ID);
+  assert.ok(source.artifactsForTask);
   const artifacts = new ArtifactController({
     client: source.artifactsForTask(selected),
   });
@@ -278,7 +279,7 @@ test('real-ready Runs and artifacts use negotiated protocol methods, ACK, resync
   await controller.dispose();
 });
 
-test('real-ready source requires negotiated runs capability and method revision/safety before any call', () => {
+test('real-ready source requires negotiated runs capability and method revision/safety before any call', async () => {
   const calls = { request: 0, openStream: 0 };
   const baseSource = (capabilities: unknown) => ({
     mode: 'real-ready',
@@ -294,14 +295,22 @@ test('real-ready source requires negotiated runs capability and method revision/
       authenticatedAt: 100,
     },
     capabilities,
-    request: async () => {
+    request: async (method: string) => {
       calls.request += 1;
-      return {};
+      if (method === 'runs.snapshot') return runsSnapshot(1, [realTask()]);
+      throw new Error(`unexpected request ${method}`);
     },
-    openStream: async () => {
+    openStream: async (input: {
+      method: string;
+      params: Record<string, unknown>;
+      onEvent: (event: unknown) => void | Promise<void>;
+    }) => {
       calls.openStream += 1;
       return {
         subscriptionId: SUBSCRIPTION_ID,
+        topic: String(input.params.topic),
+        mode: 'replay_then_live',
+        closed: false,
         ack: async () => undefined,
         close: async () => undefined,
       };
@@ -357,6 +366,28 @@ test('real-ready source requires negotiated runs capability and method revision/
       }],
       reason: 'incompatible',
     },
+    {
+      capabilities: [{
+        id: 'core.runs',
+        revision: 1,
+        support: 'supported',
+        methods: methods.map((method) =>
+          method.name === 'runs.artifacts' ? { ...method, revision: 2 } : method,
+        ),
+      }],
+      reason: 'incompatible',
+    },
+    {
+      capabilities: [{
+        id: 'core.runs',
+        revision: 1,
+        support: 'supported',
+        methods: methods.map((method) =>
+          method.name === 'runs.artifacts' ? { ...method, safety: 'stream' } : method,
+        ),
+      }],
+      reason: 'incompatible',
+    },
   ];
   for (const entry of cases) {
     const source = createRunsGatewaySource(baseSource(entry.capabilities), 'ready');
@@ -367,6 +398,27 @@ test('real-ready source requires negotiated runs capability and method revision/
     }
   }
   assert.deepEqual(calls, { request: 0, openStream: 0 });
+
+  const taskScoped = createRunsGatewaySource(
+    baseSource([{
+      id: 'core.runs',
+      revision: 1,
+      support: 'supported',
+      methods: methods.filter((method) => method.name !== 'runs.artifacts'),
+    }]),
+    'ready',
+  );
+  assert.equal(taskScoped.state, 'ready');
+  if (taskScoped.state === 'ready') {
+    assert.equal(taskScoped.artifactsForTask, null);
+    const controller = new RunsController(taskScoped.runs, taskScoped.identity);
+    await controller.start();
+    assert.equal(controller.getState().phase, 'ready');
+    assert.equal(controller.getState().projection?.tasks.length, 1);
+    assert.equal(calls.request, 1);
+    assert.equal(calls.openStream, 1);
+    await controller.dispose();
+  }
 });
 
 test('real stream invalidation and closed reasons reach controller permission and unsupported states', async () => {
@@ -597,7 +649,10 @@ test('Runs route and detail are wired through real sources and controlled artifa
   );
   assert.match(screen, /useGatewaySource\(\)/);
   assert.match(screen, /createRunsGatewaySource\(connectSource, scenarioId\)/);
-  assert.match(screen, /useRunsController\(ready\?\.runs \?\? null, identity, cacheMode\)/);
+  assert.match(
+    screen,
+    /useRunsController\(\s*ready\?\.runs \?\? null,\s*identity,\s*cacheMode,\s*trustedCacheScope,\s*connectSource\.deviceId,?\s*\)/s,
+  );
   assert.match(screen, /'read-write'/);
   assert.match(screen, /'read-only'/);
   assert.match(screen, /copy\.runs\.truncated/);
@@ -621,8 +676,10 @@ test('Runs route and detail are wired through real sources and controlled artifa
     'utf8',
   );
   assert.match(hook, /useOfflineData\(\)/);
-  assert.match(hook, /getReadModel\(/);
-  assert.match(hook, /putReadModel\(/);
+  assert.match(hook, /getReadModelForScope\(/);
+  assert.match(hook, /putReadModelForScope\(/);
+  assert.match(hook, /lastTrustedCacheRef/);
+  assert.match(hook, /runsCacheKey/);
   assert.match(hook, /runsStateFromCachedSnapshot/);
   assert.match(hook, /runsCacheTombstone/);
 

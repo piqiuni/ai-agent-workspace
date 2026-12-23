@@ -61,14 +61,27 @@ export function RunsScreen() {
     () => createRunsGatewaySource(connectSource, scenarioId),
     [connectSource, scenarioId],
   );
+  const trustedCacheScope = useMemo(
+    () =>
+      connectSource.cacheScope.kind === 'trusted-read-only'
+        ? Object.freeze({
+            gatewayId: connectSource.cacheScope.gatewayId,
+            userId: connectSource.cacheScope.userScope,
+          })
+        : null,
+    [connectSource.cacheScope],
+  );
   const ready = source.state === 'ready' ? source : null;
   const identity = ready ? ready.identity : lastIdentityRef.current;
   const cacheMode: RunsCacheMode = ready
     ? ready.fixtureControls
       ? 'none'
-      : 'read-write'
+      : trustedCacheScope
+        ? 'read-write'
+        : 'none'
     : source.state === 'not-ready' &&
-        (source.reason === 'offline' || source.reason === 'suspended')
+        (source.reason === 'offline' || source.reason === 'suspended') &&
+        trustedCacheScope
       ? 'read-only'
       : source.state === 'not-ready' &&
           (source.reason === 'revoked' ||
@@ -82,7 +95,13 @@ export function RunsScreen() {
     reconnect,
     disconnect,
     revoke,
-  } = useRunsController(ready?.runs ?? null, identity, cacheMode);
+  } = useRunsController(
+    ready?.runs ?? null,
+    identity,
+    cacheMode,
+    trustedCacheScope,
+    connectSource.deviceId,
+  );
   const model = useMemo(
     () => buildRunsScreenModel(source, state),
     [source, state],

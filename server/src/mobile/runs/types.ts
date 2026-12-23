@@ -253,6 +253,7 @@ export interface MobileRunsSourceData {
   readonly delegations: readonly MobileRunsSourceDelegation[];
   readonly swarms: readonly MobileRunsSourceSwarm[];
   readonly capabilities?: Partial<MobileRunsCapabilities>;
+  readonly omitted?: Partial<MobileRunsOmittedCounts>;
 }
 
 export interface MobileRunsSourceChange {

@@ -190,10 +190,12 @@ The deterministic tests cover:
   phone-viewport geometry contracts;
 - Runs snapshot validation, task/delegation/Swarm projection semantics, safe
   action gating, unknown-state handling, cursor resync, cached offline recovery,
-  capability/error states, and real Gateway `runs.snapshot` / `runs.follow` /
-  `runs.artifacts` binding with task-scoped controlled previews;
+  capability/error states, and real Gateway `runs.snapshot` / `runs.follow`
+  plus optional advertised `runs.artifacts` binding with task-scoped controlled
+  previews;
 - dark/light contrast gates and absence of unsafe local retry semantics;
-- offline partitions, restart persistence, encryption boundary, resync,
+- offline partitions, injected encrypted-storage persistence, encryption
+  boundary, resync,
   cache/draft limits, scoped clearing, manual recovery, and no-auto-send flows.
 
 Read-only usage/quota projection, sanitized template selection, and allowlisted

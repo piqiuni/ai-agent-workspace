@@ -653,7 +653,9 @@ test("48 KiB clipping and member/card limits expose explicit truncation metadata
 test("sensitive file names are redacted from paths, titles and patch metadata", async () => {
   const fake = fakeSource(runsData({
     tasks: [task({
-      title: "Rotate .env.local and config/secrets.json then inspect certs/server.pem",
+      title:
+        "Rotate .env.local, SECRETS.JSON, secrets\u001b[0m.json, " +
+        "PRIVATE.KEY and certs/server.pem",
     })],
   }));
   fake.setArtifacts({
@@ -667,12 +669,22 @@ test("sensitive file names are redacted from paths, titles and patch metadata", 
       },
       { id: "bash-history", path: ".bash_history", patch: "+history" },
       { id: "secrets-json", path: "secrets.json", patch: "+secret" },
+      { id: "secrets-upper", path: "SECRETS.JSON", patch: "+UPPERCASE" },
+      {
+        id: "secrets-ansi",
+        path: "secrets\u001b[0m.json",
+        patch: "+ANSI_OBFUSCATED",
+      },
       { id: "pem", path: "certs/server.pem", patch: "+certificate" },
       { id: "key", path: "private.key", patch: "+private" },
       {
         id: "normal-code",
         path: "src/load.ts",
-        patch: '+const file = "secrets.json";\n+const key = "private.key";',
+        patch:
+          '+const a = "secrets.json";\n' +
+          '+const b = "SECRETS.JSON";\n' +
+          '+const c = "secrets\u001b[0m.json";\n' +
+          '+const d = "PRIVATE.KEY";',
       },
     ],
     artifacts: [],
@@ -688,21 +700,28 @@ test("sensitive file names are redacted from paths, titles and patch metadata", 
     AUTH,
     new AbortController().signal,
   );
-  for (const change of artifacts.changes.slice(0, 5)) {
+  for (const change of artifacts.changes.slice(0, 7)) {
     assert.equal(change.path, "[redacted path]");
     assert.equal(change.patch, null);
   }
-  const normal = artifacts.changes[5];
+  const normal = artifacts.changes[7];
   assert.equal(normal?.path, "src/load.ts");
   assert.equal(normal?.patch?.includes("secrets.json"), false);
-  assert.equal(normal?.patch?.includes("private.key"), false);
+  assert.equal(normal?.patch?.toLowerCase().includes("secrets.json"), false);
+  assert.equal(normal?.patch?.toLowerCase().includes("private.key"), false);
+  assert.equal(normal?.patch?.includes("\u001b"), false);
+  assert.equal(normal?.patch?.includes("[redacted path]"), true);
   const serialized = JSON.stringify({ runs, artifacts });
   for (const sensitive of [
     ".env.local",
     ".bash_history",
     "secrets.json",
+    "SECRETS.JSON",
     "server.pem",
     "private.key",
+    "PRIVATE.KEY",
+    "\u001b",
+    "\\u001b",
   ]) {
     assert.equal(serialized.includes(sensitive), false, sensitive);
   }

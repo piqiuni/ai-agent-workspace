@@ -43,6 +43,8 @@ export const SAFE_TOKEN = /^[A-Za-z0-9_-]{12,128}$/;
 const SAFE_ERROR_CODE = /^[A-Za-z0-9._-]{1,128}$/;
 export const SAFE_FAILURE_CODE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 export const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\))/g;
+const FORMAT_CONTROL_PATTERN = /[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+const PATCH_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 const SENSITIVE_SEGMENTS = new Set([
   ".env",
   ".git",
@@ -71,7 +73,7 @@ const SENSITIVE_SEGMENTS = new Set([
   "passwd",
 ]);
 const SENSITIVE_FILE_REFERENCE =
-  /[A-Za-z0-9_.~@]+(?:[\\/][A-Za-z0-9_.~@+-]+)*/g;
+  /[A-Za-z0-9_.~@-]+(?:[\\/][A-Za-z0-9_.~@+-]+)*/g;
 const TASK_KINDS = new Set([
   "turn",
   "queued_message",
@@ -189,26 +191,31 @@ export function truncateBytes(
 }
 
 function isSensitiveFileName(segment: string): boolean {
+  const normalized = segment.toLowerCase();
   return (
-    segment === ".env" ||
-    segment.startsWith(".env.") ||
-    /^\.(?:bash|zsh|python|node_repl)_history$/.test(segment) ||
-    /^secrets?\.(?:json|ya?ml|toml|ini|conf|env|txt|properties)$/.test(segment) ||
-    /\.(?:pem|key|p12|pfx)$/.test(segment) ||
-    /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.[^.]+)?$/.test(segment) ||
-    segment === ".netrc" ||
-    segment === ".npmrc" ||
-    segment === ".pypirc" ||
-    segment === ".git-credentials"
+    normalized === ".env" ||
+    normalized.startsWith(".env.") ||
+    /^\.(?:bash|zsh|python|node_repl)_history$/.test(normalized) ||
+    /^secrets?\.(?:json|ya?ml|toml|ini|conf|env|txt|properties)$/.test(normalized) ||
+    /\.(?:pem|key|p12|pfx)$/.test(normalized) ||
+    /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.[^.]+)?$/.test(normalized) ||
+    normalized === ".netrc" ||
+    normalized === ".npmrc" ||
+    normalized === ".pypirc" ||
+    normalized === ".git-credentials" ||
+    normalized === "private-key" ||
+    normalized === "private_key"
   );
 }
 
 function isSensitiveSegment(segment: string): boolean {
-  return SENSITIVE_SEGMENTS.has(segment) || isSensitiveFileName(segment);
+  return SENSITIVE_SEGMENTS.has(segment.toLowerCase()) || isSensitiveFileName(segment);
 }
 
 function isSensitivePathToken(token: string): boolean {
-  const segments = token.split(/[\\/]+/).filter(Boolean);
+  const segments = token.split(/[\\/]+/).filter(Boolean).map((segment) =>
+    segment.toLowerCase()
+  );
   if (segments.length === 0) return false;
   if (segments.length === 1) return isSensitiveFileName(segments[0]!);
   return segments.some(isSensitiveSegment);
@@ -220,12 +227,31 @@ function redactSensitiveFileReferences(value: string): string {
   );
 }
 
+function canonicalTextForRedaction(value: string): string {
+  return replaceLoneSurrogates(value)
+    .replace(ANSI_PATTERN, "")
+    .replace(FORMAT_CONTROL_PATTERN, "")
+    .replace(/[\t\n\r\f\u000b]/g, " ")
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/g, "");
+}
+
+function sanitizeRunsTextSegment(
+  value: string,
+  patch: boolean,
+): string {
+  const canonical = patch
+    ? replaceLoneSurrogates(value)
+        .replace(ANSI_PATTERN, "")
+        .replace(FORMAT_CONTROL_PATTERN, "")
+        .replace(PATCH_CONTROL_PATTERN, "")
+    : canonicalTextForRedaction(value);
+  const redacted = redactSensitiveFileReferences(canonical);
+  return redactSensitiveFileReferences(sanitizeProjectionText(redacted));
+}
+
 export function cleanRunsText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
-  const sanitized = sanitizeProjectionText(
-    redactSensitiveFileReferences(replaceLoneSurrogates(value)),
-  )
-    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+  const sanitized = sanitizeRunsTextSegment(value, false)
     .replace(/\s+/g, " ")
     .trim();
   if (!sanitized) return null;
@@ -234,11 +260,14 @@ export function cleanRunsText(value: unknown, max: number): string | null {
 
 export function cleanPatch(value: unknown, maxBytes: number): { patch: string | null; truncated: boolean } {
   if (typeof value !== "string") return { patch: null, truncated: false };
-  const sanitized = sanitizeProjectionText(
-    redactSensitiveFileReferences(replaceLoneSurrogates(value)),
-  )
-    .replace(ANSI_PATTERN, "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const sanitized = replaceLoneSurrogates(value)
+    .split(/(\r\n|\r|\n)/)
+    .map((part) =>
+      /^(?:\r\n|\r|\n)$/.test(part)
+        ? part
+        : sanitizeRunsTextSegment(part, true)
+    )
+    .join("");
   const bounded = truncateBytes(sanitized, maxBytes);
   return { patch: bounded.text, truncated: bounded.truncated };
 }
@@ -579,17 +608,23 @@ export function projectRunsSourceData(
       omittedMembers += entry.omittedMembers + entry.swarm.members.length;
     }
   }
+  const sourceOmitted = {
+    tasks: safeCount(data.omitted?.tasks, 1_000_000) ?? 0,
+    delegations: safeCount(data.omitted?.delegations, 1_000_000) ?? 0,
+    swarms: safeCount(data.omitted?.swarms, 1_000_000) ?? 0,
+    members: safeCount(data.omitted?.members, 1_000_000) ?? 0,
+  };
   const omitted: MobileRunsOmittedCounts = Object.freeze({
-    tasks: capabilities.tasks === "supported"
+    tasks: sourceOmitted.tasks + (capabilities.tasks === "supported"
       ? Math.max(0, data.tasks.length - tasks.length)
-      : 0,
-    delegations: capabilities.delegations === "supported"
+      : 0),
+    delegations: sourceOmitted.delegations + (capabilities.delegations === "supported"
       ? Math.max(0, data.delegations.length - delegations.length)
-      : 0,
-    swarms: capabilities.swarms === "supported"
+      : 0),
+    swarms: sourceOmitted.swarms + (capabilities.swarms === "supported"
       ? Math.max(0, data.swarms.length - swarms.length)
-      : 0,
-    members: omittedMembers,
+      : 0),
+    members: sourceOmitted.members + omittedMembers,
   });
   const body: MobileRunsSnapshotBody = Object.freeze({
     capturedAt: safeTimestamp(now) ?? Date.now(),
@@ -653,4 +688,3 @@ function fitRunsSnapshot(
   }
   return value;
 }
-

@@ -51,7 +51,7 @@ export interface ReadyRunsGatewaySource {
   readonly state: 'ready';
   readonly identity: GatewayIdentity;
   readonly runs: RunsGatewayClient;
-  readonly artifactsForTask: (task: RunsTaskItem) => ArtifactGatewayClient;
+  readonly artifactsForTask: ((task: RunsTaskItem) => ArtifactGatewayClient) | null;
   readonly fixtureControls: boolean;
   readonly capabilities: readonly GatewaySourceCapability[];
   subscribeInvalidation?(
@@ -199,15 +199,21 @@ function readyIdentity(
 }
 
 const REQUIRED_RUNS_METHODS = Object.freeze({
-  'runs.artifacts': 'read',
   'runs.follow': 'stream',
   'runs.snapshot': 'read',
+} as const);
+const OPTIONAL_RUNS_METHODS = Object.freeze({
+  'runs.artifacts': 'read',
 } as const);
 
 function validateRunsCapability(
   capabilities: unknown,
 ):
-  | { readonly ok: true; readonly capabilities: readonly GatewaySourceCapability[] }
+  | {
+      readonly ok: true;
+      readonly capabilities: readonly GatewaySourceCapability[];
+      readonly hasArtifacts: boolean;
+    }
   | {
       readonly ok: false;
       readonly reason: 'unsupported' | 'incompatible';
@@ -243,9 +249,21 @@ function validateRunsCapability(
       return { ok: false, reason: 'incompatible', errorCode: 'incompatible' };
     }
   }
+  let hasArtifacts = false;
+  for (const [name, safety] of Object.entries(OPTIONAL_RUNS_METHODS)) {
+    const method = capability.methods.find(
+      (entry): entry is Record<string, unknown> => isRecord(entry) && entry.name === name,
+    );
+    if (!method) continue;
+    if (method.revision !== 1 || method.safety !== safety) {
+      return { ok: false, reason: 'incompatible', errorCode: 'incompatible' };
+    }
+    hasArtifacts = true;
+  }
   return {
     ok: true,
     capabilities: capabilities as readonly GatewaySourceCapability[],
+    hasArtifacts,
   };
 }
 
@@ -287,8 +305,10 @@ export function createRunsGatewaySource(
       state: 'ready',
       identity: parsed,
       runs: createRealRunsGatewayClient(source),
-      artifactsForTask: (task: RunsTaskItem) =>
-        createRealRunsArtifactGatewayClient(source, task.id),
+      artifactsForTask: negotiated.hasArtifacts
+        ? (task: RunsTaskItem) =>
+            createRealRunsArtifactGatewayClient(source, task.id)
+        : null,
       fixtureControls: false,
       capabilities: negotiated.capabilities,
       subscribeInvalidation: bindInvalidation(source.subscribeInvalidation, source),
@@ -297,4 +317,3 @@ export function createRunsGatewaySource(
   if (source.mode === 'real-not-ready') return Object.freeze(mapNotReady(source));
   return notReady('unknown', 'not-ready');
 }
-

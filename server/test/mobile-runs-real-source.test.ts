@@ -81,11 +81,30 @@ test("production runs source reads isolated Task Center, transcript artifacts an
       NOW + 60_000,
     );
 
-    const sessionSource = {
-      async listWork() {
-        return { hosts: [], workspaces: [], sessions: [], attention: [] };
-      },
-      async readTranscript() {
+    const directReads: Array<{
+      readonly userId: string;
+      readonly hostId: string;
+      readonly provider: string;
+      readonly nativeId: string;
+      readonly turns: number;
+    }> = [];
+    const transcriptReader = {
+      async readTranscript(
+        userId: string,
+        target: {
+          readonly host: { readonly id: string };
+          readonly provider: string;
+          readonly nativeId: string;
+        },
+        options: { readonly turns: number },
+      ) {
+        directReads.push({
+          userId,
+          hostId: target.host.id,
+          provider: target.provider,
+          nativeId: target.nativeId,
+          turns: options.turns,
+        });
         return {
           hasOlder: false,
           turns: [{
@@ -130,7 +149,7 @@ test("production runs source reads isolated Task Center, transcript artifacts an
       },
     };
     const source = sourceModule.createGatewayMobileRunsSource({
-      sessionSource,
+      transcriptReader,
       now: () => NOW,
       hostAvailability: () => ({ availability: "reachable", freshness: "live" }),
     });
@@ -188,6 +207,13 @@ test("production runs source reads isolated Task Center, transcript artifacts an
     }
     assert.equal(artifacts.services[0]?.state, "confirmation-required");
     assert.equal(artifacts.services[0]?.resource, `service:v1:${SERVICE_ID}`);
+    assert.deepEqual(directReads, [{
+      userId: USER_ID,
+      hostId: HOST_ID,
+      provider: "codex",
+      nativeId: "thread-1",
+      turns: 500,
+    }]);
     const serialized = JSON.stringify(artifacts);
     assert.equal(serialized.includes("/home/private"), false);
     assert.equal(serialized.includes("service-token-must-not-leave"), false);
@@ -261,17 +287,14 @@ test("disabled Host history, task-scope filtering, conversation scope and servic
     },
   ];
   const sessionCalls = { count: 0 };
-  const sessionSource = {
-    async listWork() {
-      return { hosts: [], workspaces: [], sessions: [], attention: [] };
-    },
+  const transcriptReader = {
     async readTranscript() {
       sessionCalls.count += 1;
       return { hasOlder: false, turns: [] };
     },
   };
   const source = sourceModule.createGatewayMobileRunsSource({
-    sessionSource,
+    transcriptReader,
     now: () => NOW,
   });
   const model = new readModelModule.GatewayMobileRunsReadModel({
@@ -326,10 +349,25 @@ test("disabled Host history, task-scope filtering, conversation scope and servic
     kind: "checkout",
     parentWorkspaceId: null,
   });
-  const { rememberSummary } = await import("../src/sessions/cache.js");
-  rememberSummary(HOST_ID, "thread-1", {
-    cwd: "/fixture/mobile-runs-workspace",
-  } as never);
+  const { cachedSummary } = await import("../src/sessions.js");
+  assert.equal(
+    cachedSummary(HOST_ID, "thread-1"),
+    null,
+    "cold-start workspace authorization must not depend on an in-process summary cache",
+  );
+  const taskWorkspaces = await import("../src/db/taskWorkspaces.js");
+  taskWorkspaces.createTaskWorkspace({
+    id: "task-workspace-mobile-runs-scope",
+    userId: USER_ID,
+    hostId: HOST_ID,
+    projectCwd: "/fixture/mobile-runs-workspace",
+    title: "Cold-start workspace binding",
+    initialSessions: [{
+      hostId: HOST_ID,
+      sessionId: "thread-1",
+      provider: "codex",
+    }],
+  });
   const wrongConversationAuth = scopedAuth({
     grantScopes: [{
       capability: "transcripts.read",
@@ -405,7 +443,7 @@ test("disabled Host history, task-scope filtering, conversation scope and servic
   assert.equal("resource" in (unknownHostArtifacts.services[0] ?? {}), false);
 
   const reachableSource = sourceModule.createGatewayMobileRunsSource({
-    sessionSource,
+    transcriptReader,
     now: () => NOW,
     hostAvailability: () => ({ availability: "reachable", freshness: "live" }),
   });
@@ -530,43 +568,49 @@ test("runs.snapshot reads no live AGY RPC and reports unknown when no cache exis
       if (!rpcFrame) await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.ok(rpcFrame, "the explicit cache warmer should issue an AGY list request");
+    const cachedConversations = Array.from({ length: 70 }, (_, index) => ({
+      id: `77777777-7777-4777-8777-${String(index + 1).padStart(12, "0")}`,
+      title: `Cached swarm ${index}`,
+      preview: "Swarm cached without a live read",
+      workspace: dataDir,
+      workspaces: [dataDir],
+      updatedAt: cachedNow,
+      numSteps: 4,
+      internal: false,
+      archived: false,
+      running: true,
+      swarmSummary: {
+        hasSwarm: true,
+        title: `Cached swarm ${index}`,
+        activeCount: 1,
+        waitingCount: 0,
+        stoppedCount: 0,
+        killedCount: 0,
+        totalMembers: 1,
+        boardHeadSeq: 3,
+        planDone: 0,
+        planTotal: 1,
+      },
+    }));
     agents.handleAgentFrame(registered.session, {
       t: "agyResult",
       hostId,
       id: rpcFrame.id,
       result: {
-        conversations: [{
-          id: "77777777-7777-4777-8777-777777777777",
-          title: "Cached swarm",
-          preview: "Swarm cached without a live read",
-          workspace: dataDir,
-          workspaces: [dataDir],
-          updatedAt: cachedNow,
-          numSteps: 4,
-          internal: false,
-          archived: false,
-          running: true,
-          swarmSummary: {
-            hasSwarm: true,
-            title: "Cached swarm",
-            activeCount: 1,
-            waitingCount: 0,
-            stoppedCount: 0,
-            killedCount: 0,
-            totalMembers: 1,
-            boardHeadSeq: 3,
-            planDone: 0,
-            planTotal: 1,
-          },
-        }],
+        conversations: cachedConversations,
       },
     });
     const warmed = await listing;
-    assert.equal(warmed.conversations.length, 1);
+    assert.equal(warmed.conversations.length, 70);
     agents.pollAgentFrames(token, instanceId);
     const cached = await model.readRunsSnapshot(auth, new AbortController().signal);
     assert.equal(cached.capabilities.swarms, "supported");
-    assert.equal(cached.swarms[0]?.title, "Cached swarm");
+    assert.equal(cached.swarms.length, 64);
+    assert.equal(cached.omitted.swarms, 6);
+    assert.equal(
+      cached.swarms.some((swarm) => swarm.title === "Cached swarm 0"),
+      true,
+    );
     const afterCachedRead = agents.pollAgentFrames(token, instanceId)?.frames ?? [];
     assert.equal(
       afterCachedRead.some((frame) => frame.t === "rpc" || frame.t === "agy"),
@@ -576,4 +620,70 @@ test("runs.snapshot reads no live AGY RPC and reports unknown when no cache exis
   } finally {
     agents.dropAgentSocket(agentId, registered.session);
   }
+});
+
+test("runs artifact reader uses direct bounded provider reads with no discovery path", () => {
+  const sourceText = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/mobile/runs/source.ts"),
+    "utf8",
+  );
+  const readerText = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/mobile/runs/sourceTranscript.ts"),
+    "utf8",
+  );
+  for (const text of [sourceText, readerText]) {
+    assert.doesNotMatch(
+      text,
+      /gatewaySessionSource|createGatewayMobileSessionSource|discoverIndexedSessions|sessionIndex|listAgyConversations|agentAgy/,
+    );
+  }
+  assert.match(sourceText, /createDirectRunsTranscriptReader\(\)/);
+  assert.match(readerText, /readSession\(/);
+  assert.match(readerText, /readClaudeTranscript\(/);
+  assert.match(readerText, /readLocalAgySessionTranscript\(/);
+  assert.match(readerText, /readRemoteAgySessionTranscript\(/);
+});
+
+test("cached AGY selection applies count and byte budgets before summary mapping", async () => {
+  const { selectBoundedAgyCandidates } = await import(
+    "../src/mobile/runs/sourceSwarms.js"
+  );
+  const conversations = Array.from({ length: 65 }, (_, index) => {
+    const conversation: Record<string, unknown> = {
+      internal: false,
+      numSteps: 1,
+      title: `Swarm ${index}`,
+      workspace: "/workspace",
+      workspaces: ["/workspace"],
+    };
+    if (index === 64) {
+      Object.defineProperty(conversation, "swarmSummary", {
+        enumerable: true,
+        get() {
+          throw new Error("summary mapped past the pre-budget cap");
+        },
+      });
+    }
+    return conversation;
+  });
+  const countBounded = selectBoundedAgyCandidates([{
+    host: { id: "host-1" },
+    conversations,
+  }] as never);
+  assert.equal(countBounded.candidates.length, 64);
+  assert.equal(countBounded.omitted, 1);
+
+  const byteHeavy = Array.from({ length: 8 }, (_, index) => ({
+    internal: false,
+    numSteps: 1,
+    title: `${index}:${"x".repeat(4_000)}`,
+    workspace: "/workspace",
+    workspaces: ["/workspace"],
+  }));
+  const byteBounded = selectBoundedAgyCandidates([{
+    host: { id: "host-1" },
+    conversations: byteHeavy,
+  }] as never, { maxBytes: 1_500 });
+  assert.ok(byteBounded.candidates.length < byteHeavy.length);
+  assert.ok(byteBounded.omitted > 0);
 });

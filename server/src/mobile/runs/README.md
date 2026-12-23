@@ -29,9 +29,11 @@ replaced with demo data.
 - delegation summaries use persisted plans, queue posture, and runtime results;
 - Swarm summaries read only the process-local, fresh AGY list cache and never
   issue an Agent/Provider RPC during `runs.snapshot`; a missing or stale cache
-  keeps the Swarm capability `unknown`;
+  keeps the Swarm capability `unknown`, and count/byte budgets are applied to
+  raw cached candidates before summary mapping or sorting;
 - task artifacts use persisted delegation results or the existing bounded
-  transcript reader. Media is exposed only when an existing `media_refs` row
+  direct transcript reader for the task's authoritative Host, Provider, and
+  native conversation identity (no session discovery or AGY list RPC). Media is exposed only when an existing `media_refs` row
   matches the authenticated user, Host, and expiry; path-only transcript media
   is reported as out of scope rather than converted into a file URL;
 - host services are listed only for the task Host. The opaque service resource
@@ -43,7 +45,10 @@ All lookups are scoped by the authenticated `userId`. Active grant scopes and
 expiry are enforced: `tasks.read` accepts the current Gateway or exact task
 scope, `transcripts.read` accepts the current Gateway, resolved Workspace, or
 raw/mobile conversation identity, and `services.open` requires an exact service
-scope. Task-scoped reads omit delegation and Swarm summaries. Stream state is
+scope. Workspace resolution uses persisted `conversation_state`,
+`task_workspace_sessions`, and conversation-fork bindings, so cold starts do
+not depend on an in-process session summary cache. Task-scoped reads omit
+delegation and Swarm summaries. Stream state is
 isolated by user, device, Gateway, grant revision, and a digest of active scope
 constraints, so one device cannot reuse another device's stream cache.
 

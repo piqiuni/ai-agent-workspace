@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { OfflineScope } from '../cache';
 import { useOfflineData } from '../drafts/OfflineDataProvider';
 import {
   gatewayIdentityKey,
@@ -7,8 +8,8 @@ import {
 import { RunsController } from './runsController';
 import {
   parseRunsCacheValue,
-  RUNS_CACHE_KEY,
   RUNS_CACHE_NAMESPACE,
+  runsCacheKey,
   runsCacheTombstone,
   runsStateFromCachedSnapshot,
   serializeRunsCache,
@@ -34,6 +35,8 @@ export function useRunsController(
   client: RunsGatewayClient | null,
   identity: GatewayIdentity | null,
   cacheMode: RunsCacheMode = 'none',
+  cacheScope: OfflineScope | null = null,
+  deviceId: string | null = null,
 ): {
   readonly state: RunsState;
   reconnect: () => Promise<void>;
@@ -42,7 +45,12 @@ export function useRunsController(
   revoke: () => void;
 } {
   const scopeKey = gatewayIdentityKey(identity);
-  const { getReadModel, putReadModel } = useOfflineData();
+  const cacheKey = cacheScope ? runsCacheKey(cacheScope, deviceId) : null;
+  const { getReadModelForScope, putReadModelForScope } = useOfflineData();
+  const lastTrustedCacheRef = useRef<{
+    scope: OfflineScope;
+    key: string;
+  } | null>(null);
   const [state, setState] = useState<RunsState>(() => initialState(identity));
   const controllerRef = useRef<{
     scopeKey: string | null;
@@ -52,17 +60,45 @@ export function useRunsController(
   } | null>(null);
 
   useEffect(() => {
+    if (!cacheScope || !cacheKey) return;
+    const previous = lastTrustedCacheRef.current;
+    if (
+      previous &&
+      (previous.scope.gatewayId !== cacheScope.gatewayId ||
+        previous.scope.userId !== cacheScope.userId ||
+        previous.key !== cacheKey)
+    ) {
+      void putReadModelForScope(previous.scope, {
+        namespace: RUNS_CACHE_NAMESPACE,
+        key: previous.key,
+        value: runsCacheTombstone(),
+      }).catch(() => undefined);
+    }
+    lastTrustedCacheRef.current = { scope: cacheScope, key: cacheKey };
+  }, [
+    cacheKey,
+    cacheScope?.gatewayId,
+    cacheScope?.userId,
+    putReadModelForScope,
+  ]);
+
+  useEffect(() => {
     let cancelled = false;
     const current = controllerRef.current;
     if (client && current?.client === client && current.scopeKey === scopeKey) {
       return;
     }
     if (cacheMode === 'clear') {
-      void putReadModel({
-        namespace: RUNS_CACHE_NAMESPACE,
-        key: RUNS_CACHE_KEY,
-        value: runsCacheTombstone(),
-      }).catch(() => undefined);
+      const clearTarget =
+        lastTrustedCacheRef.current ??
+        (cacheScope && cacheKey ? { scope: cacheScope, key: cacheKey } : null);
+      if (clearTarget) {
+        void putReadModelForScope(clearTarget.scope, {
+          namespace: RUNS_CACHE_NAMESPACE,
+          key: clearTarget.key,
+          value: runsCacheTombstone(),
+        }).catch(() => undefined);
+      }
       if (current) {
         current.unsubscribe();
         void current.controller.dispose();
@@ -84,10 +120,10 @@ export function useRunsController(
         controllerRef.current = null;
       }
       setState(initialState(identity));
-      if (cacheMode === 'read-only') {
-        void getReadModel({
+      if (cacheMode === 'read-only' && cacheScope && cacheKey) {
+        void getReadModelForScope(cacheScope, {
           namespace: RUNS_CACHE_NAMESPACE,
-          key: RUNS_CACHE_KEY,
+          key: cacheKey,
         })
           .then((entry) => {
             if (cancelled) return;
@@ -124,16 +160,18 @@ export function useRunsController(
         ...(cacheMode === 'read-write'
           ? {
               onSnapshot: (snapshot: RunsGatewaySnapshot) => {
-                void putReadModel({
+                if (!cacheScope || !cacheKey) return;
+                void putReadModelForScope(cacheScope, {
                   namespace: RUNS_CACHE_NAMESPACE,
-                  key: RUNS_CACHE_KEY,
+                  key: cacheKey,
                   value: serializeRunsCache(snapshot),
                 }).catch(() => undefined);
               },
               onAuthorizationCleared: () => {
-                void putReadModel({
+                if (!cacheScope || !cacheKey) return;
+                void putReadModelForScope(cacheScope, {
                   namespace: RUNS_CACHE_NAMESPACE,
-                  key: RUNS_CACHE_KEY,
+                  key: cacheKey,
                   value: runsCacheTombstone(),
                 }).catch(() => undefined);
               },
@@ -145,10 +183,10 @@ export function useRunsController(
       setState(controller.getState());
       void controller.start();
     };
-    if (cacheMode === 'read-write') {
-      void getReadModel({
+    if (cacheMode === 'read-write' && cacheScope && cacheKey) {
+      void getReadModelForScope(cacheScope, {
         namespace: RUNS_CACHE_NAMESPACE,
-        key: RUNS_CACHE_KEY,
+        key: cacheKey,
       })
         .then((entry) => {
           if (cancelled) return;
@@ -168,7 +206,16 @@ export function useRunsController(
     return () => {
       cancelled = true;
     };
-  }, [cacheMode, client, getReadModel, putReadModel, scopeKey]);
+  }, [
+    cacheKey,
+    cacheMode,
+    cacheScope?.gatewayId,
+    cacheScope?.userId,
+    client,
+    getReadModelForScope,
+    putReadModelForScope,
+    scopeKey,
+  ]);
 
   useEffect(
     () => () => {
@@ -212,14 +259,23 @@ export function useRunsController(
     if (controllerRef.current?.scopeKey === scopeKey) {
       controllerRef.current.controller.revoke();
     }
-    if (cacheMode !== 'none') {
-      void putReadModel({
+    const clearTarget =
+      lastTrustedCacheRef.current ??
+      (cacheScope && cacheKey ? { scope: cacheScope, key: cacheKey } : null);
+    if (clearTarget) {
+      void putReadModelForScope(clearTarget.scope, {
         namespace: RUNS_CACHE_NAMESPACE,
-        key: RUNS_CACHE_KEY,
+        key: clearTarget.key,
         value: runsCacheTombstone(),
       }).catch(() => undefined);
     }
-  }, [cacheMode, putReadModel, scopeKey]);
+  }, [
+    cacheKey,
+    cacheScope?.gatewayId,
+    cacheScope?.userId,
+    putReadModelForScope,
+    scopeKey,
+  ]);
 
   return {
     state: effectiveState,
