@@ -456,8 +456,10 @@ Revoke in both places; either action alone is incomplete:
   automatic retry or fallback to public Gateway HTTP.
 - `ssh_tunnel_url_invalid`: native result was not a plain ephemeral
   `http://127.0.0.1:<port>` listener; it is closed immediately.
-- `ssh_tunnel_close_failed`: cleanup could not be proven, so the session is
-  marked `degraded` and cannot reconnect until resolved.
+- `ssh_tunnel_close_failed`: cleanup could not be proven; the session and its
+  retained native handle are marked `degraded` and quarantined by the dialer,
+  so new dials cannot open another native tunnel until `dialer.close()` or the
+  next dial retries cleanup successfully.
 
 ## Pre-release route compatibility
 

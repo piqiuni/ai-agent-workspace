@@ -115,6 +115,8 @@ export interface SshDirectDialInput {
 
 export interface SshDirectDialer {
   dial(input: Readonly<SshDirectDialInput>): Promise<SshDirectChannel>;
+  /** Retries cleanup for a quarantined degraded native handle. */
+  close?(): Promise<void>;
 }
 
 /**

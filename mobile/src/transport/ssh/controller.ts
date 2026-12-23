@@ -1,4 +1,5 @@
 import {
+  SshDirectClientError,
   sshDirectClientError,
   SshDirectNativeError,
   type SshDirectClientState,
@@ -63,6 +64,7 @@ function validateAuthorizationContext(
 export class SshDirectClient {
   private state: SshDirectClientState = 'disconnected';
   private tunnel: SshDirectNativeTunnel | null = null;
+  private connectTask: Promise<SshDirectConnection> | null = null;
   private localUrl: string | null = null;
   private revoked = false;
   private authorizationContext: SshDirectAuthorizationContext | null = null;
@@ -100,12 +102,28 @@ export class SshDirectClient {
       throw sshDirectClientError('ssh_tunnel_close_failed');
     }
     if (this.revoked) throw sshDirectClientError('ssh_session_revoked');
-    if (this.state === 'connecting' || this.tunnel) {
+    if (this.connectTask || this.state === 'connecting' || this.tunnel) {
       throw sshDirectClientError('ssh_session_already_active');
     }
+    const task = this.connectInternal(policy, credentialHandle, authorization);
+    this.connectTask = task;
+    try {
+      return await task;
+    } finally {
+      if (this.connectTask === task) this.connectTask = null;
+    }
+  }
+
+  private async connectInternal(
+    policy: SshDirectPolicy,
+    credentialHandle: string,
+    authorization: SshDirectAuthorizationContext,
+  ): Promise<SshDirectConnection> {
     const context = validateAuthorizationContext(authorization);
     const request = buildSshDirectNativeRequest(policy, credentialHandle);
-    if (!(await this.isAuthorized(context))) {
+    const authorizedBeforeAttach = await this.isAuthorized(context);
+    if (this.revoked) throw sshDirectClientError('ssh_session_revoked');
+    if (!authorizedBeforeAttach) {
       this.state = 'blocked';
       throw sshDirectClientError('ssh_authorization_rejected');
     }
@@ -194,6 +212,19 @@ export class SshDirectClient {
 
   async revoke(): Promise<void> {
     this.revoked = true;
+    const pending = this.connectTask;
+    if (pending) {
+      try {
+        await pending;
+      } catch (error) {
+        if (
+          error instanceof SshDirectClientError &&
+          error.code === 'ssh_tunnel_close_failed'
+        ) {
+          throw error;
+        }
+      }
+    }
     await this.close();
     if (this.state !== 'degraded') this.state = 'revoked';
   }

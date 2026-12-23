@@ -133,7 +133,12 @@ class NativeSshTunnel implements SshDirectNativeTunnel {
       ? stream.close()
       : Promise.resolve().then(() => this.#bridge.sshClose(this.#handleId));
     this.#closePromise = task;
-    await task;
+    try {
+      await task;
+    } catch (error) {
+      if (this.#closePromise === task) this.#closePromise = null;
+      throw error;
+    }
   }
 }
 
@@ -181,6 +186,9 @@ class NativeSshByteStream implements SshDirectNativeByteStream {
     this.#closePromise = task;
     try {
       await task;
+    } catch (error) {
+      if (this.#closePromise === task) this.#closePromise = null;
+      throw error;
     } finally {
       const listeners = [...this.#closeListeners];
       this.#dataListeners.clear();

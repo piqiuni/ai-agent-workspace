@@ -99,6 +99,14 @@ function authorizer(results: boolean[]) {
   };
 }
 
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`);
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 test('native request contains an opaque handle and only the fixed loopback target', () => {
   const adapter = new FakeAdapter();
   const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
@@ -321,17 +329,28 @@ test('revocation during the second authorization check cannot attach a late tunn
   adapter.failClose = true;
   let checks = 0;
   let client: SshDirectClient;
+  let revoking: Promise<void> | null = null;
   client = new SshDirectClient(adapter, {
     async isAuthorized() {
       checks += 1;
-      if (checks === 2) await client.revoke();
+      if (checks === 2) {
+        revoking = client.revoke();
+        void revoking.catch(() => {});
+      }
       return true;
     },
   });
-  await assert.rejects(
+  const connectResult = assert.rejects(
     client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_tunnel_close_failed',
   );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(revoking, 'second authorization check must trigger revocation');
+  const revokeResult = assert.rejects(
+    revoking,
+    (error) => code(error) === 'ssh_tunnel_close_failed',
+  );
+  await Promise.all([connectResult, revokeResult]);
   assert.equal(checks, 2);
   assert.equal(adapter.closeCalls, 1);
   assert.equal(client.getState(), 'degraded');
@@ -391,14 +410,15 @@ test('revocation during a pending native connect closes the late tunnel', async 
   };
   const client = new SshDirectClient(adapter, authorizer([true]));
   const pending = client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
-  await Promise.resolve();
-  await client.revoke();
+  await waitFor(() => resolveConnect !== undefined, 'pending native connect');
+  const revoking = client.revoke();
   resolveConnect?.({
     localGatewayUrl: 'http://127.0.0.1:54322',
     async close() {
       closeCalls += 1;
     },
   });
+  await revoking;
   await assert.rejects(
     pending,
     (error) => code(error) === 'ssh_authorization_revoked',
@@ -423,24 +443,33 @@ test('failed late-tunnel cleanup after revocation keeps the handle and blocks re
   };
   const client = new SshDirectClient(adapter, authorizer([true]));
   const pending = client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
-  await Promise.resolve();
-  await client.revoke();
+  await waitFor(() => resolveConnect !== undefined, 'pending native connect');
+  const revoking = client.revoke();
   resolveConnect?.({
     localGatewayUrl: 'http://127.0.0.1:54322',
     async close() {
       closeCalls += 1;
-      throw new Error('late close failed');
+      if (closeCalls === 1) throw new Error('late close failed');
     },
   });
-  await assert.rejects(
-    pending,
-    (error) => code(error) === 'ssh_tunnel_close_failed',
-  );
+  await Promise.all([
+    assert.rejects(
+      pending,
+      (error) => code(error) === 'ssh_tunnel_close_failed',
+    ),
+    assert.rejects(
+      revoking,
+      (error) => code(error) === 'ssh_tunnel_close_failed',
+    ),
+  ]);
   assert.equal(closeCalls, 1);
   assert.equal(client.getState(), 'degraded');
+  await client.close();
+  assert.equal(closeCalls, 2);
+  assert.equal(client.getState(), 'revoked');
   await assert.rejects(
     client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
-    (error) => code(error) === 'ssh_tunnel_close_failed',
+    (error) => code(error) === 'ssh_session_revoked',
   );
   assert.equal(connectCalls, 1);
 });
