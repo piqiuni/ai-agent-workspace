@@ -123,9 +123,10 @@ const modelChatService = registerMobileModelGateway(mobileRuntime, { database: d
 app.use("/api/model-gateway", createModelGatewayRouter({ chatService: modelChatService }));
 ```
 
-Production startup (`server/src/index.ts` and mobile `gateway/runtime.ts`) is owned by #409 PR
-#508. Until that branch merges and the minimal startup call above is present, this slice claims
-the tested registration hook only, not production registration completion.
+`server/src/index.ts` performs that call immediately after constructing the production mobile
+runtime and passes the returned service to the owner HTTP router, so both mobile protocol methods
+and loopback owner routes share one `ModelChatService` and event hub. `gateway/runtime.ts` needs no
+additional model-specific branch.
 
 The substitute boundary is an injected `DirectModelAdapter` in the server tests. It yields fixed
 reasoning, text, usage, finish, and abort behavior inside the process; tests install a failing

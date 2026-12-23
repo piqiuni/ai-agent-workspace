@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { ProtocolMessage, Request, Response, SuccessResponse } from "@sovrel/mobile-contracts";
@@ -143,6 +144,22 @@ test('production model registration hook creates one service for HTTP and mobile
     await runtime.close();
     database.close();
   }
+});
+
+test('server startup wires the model registration hook and shares its service with the HTTP router', () => {
+  const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  assert.match(
+    index,
+    /import \{ registerMobileModelGateway \} from "\.\/mobile\/models\/index\.js";/,
+  );
+  assert.match(
+    index,
+    /const modelChatService = registerMobileModelGateway\(mobileRuntime, \{ database: db \}\);/,
+  );
+  assert.match(
+    index,
+    /createModelGatewayRouter\(\{ chatService: modelChatService \}\)/,
+  );
 });
 
 test('server identity accepts the pairing models.read plus models.chat grant shape and rejects unknown caps', () => {

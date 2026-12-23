@@ -122,6 +122,7 @@ import { initializeDelegationCapabilities } from "./delegationCapability.js";
 import { ensureProfilesSchema } from "./db/profiles.js";
 import { ensureSecretBundleSchema } from "./db/secretBundles.js";
 import { createProductionMobileGatewayRuntime } from "./mobile/gateway/startup.js";
+import { registerMobileModelGateway } from "./mobile/models/index.js";
 import {
   loadSshDirectPolicyConfig,
   readSshDirectListenerConfig,
@@ -173,6 +174,7 @@ const mobileRuntimeOptions = {
     : SSH_DIRECT_MOBILE_PROTOCOL_PORT,
 };
 const mobileRuntime = createProductionMobileGatewayRuntime(mobileRuntimeOptions);
+const modelChatService = registerMobileModelGateway(mobileRuntime, { database: db });
 if (sshDirectConfig.enabled && sshDirectPolicy) {
   attachSshDirectRuntimePolicy(mobileRuntime, sshDirectPolicy, {
     gatewayHttpPort: env.port,
@@ -384,7 +386,7 @@ app.use(
     enabled: () => mobileRuntime.enabled,
   }),
 );
-app.use("/api/model-gateway", createModelGatewayRouter({ database: db }));
+app.use("/api/model-gateway", createModelGatewayRouter({ chatService: modelChatService }));
 app.use("/api/quick-window", quickWindowRouter);
 app.use("/api/projects/:id/pm", pmRouter);
 app.use("/api/hosts", mediaRouter);

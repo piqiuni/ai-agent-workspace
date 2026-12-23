@@ -98,6 +98,7 @@ exposing the raw user identifier. Live session-read-model/server startup and
 device consumers remain external to this slice. Tests use simulated
 Gateway/transport doubles only; physical-device and live-provider behavior
 remain V4/V5 acceptance work.
+
 ## Work and Session Binding
 
 The Work and Session routes read the root connection slice directly through
