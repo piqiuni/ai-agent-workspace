@@ -53,6 +53,9 @@ import {
   type GatewayRelaySocketFactory,
 } from "./relaySocketFactory.js";
 import { GatewayP2pAdapter } from "../p2p/adapter.js";
+import { createGatewayP2pProductionRoutePolicyProvider } from "../p2p/productionPolicy.js";
+import { createRustP2pNoiseResponderEngine } from "../p2p/rustNoiseEngine.js";
+import { SqliteGatewayP2pRouteGenerations } from "../p2p/routeState.js";
 import { createGatewayP2pRuntimeAuthority } from "../p2p/runtimeAuthority.js";
 import type { GatewayP2pRuntimeConfiguration } from "../p2p/types.js";
 import { createGatewayP2pGlobalWriteGate } from "../p2p/writeGate.js";
@@ -220,6 +223,10 @@ export class MobileGatewayRuntime {
       throw new Error("gateway_noise_engine_unavailable");
     }
     this.noiseTransport = createGatewayNoiseTransport(noiseEngine);
+    const p2pRouteGenerations =
+      options.p2p?.enabled === true
+        ? new SqliteGatewayP2pRouteGenerations(options.database, this.now)
+        : null;
     relayIngress = new GatewayRelayConnectionManager({
       runtime: {
         authorizeNoiseConnection: (input) => this.authorizeNoiseConnection(input),
@@ -236,10 +243,14 @@ export class MobileGatewayRuntime {
         }),
       retryPolicy: options.relayRetryPolicy,
       timer: options.relayTimer,
+      now: this.now,
+      ...(p2pRouteGenerations === null
+        ? {}
+        : { nextRouteGeneration: (routeId: string, deviceId: string) => p2pRouteGenerations.next(routeId) }),
     });
     this.relayIngress = relayIngress;
     this.p2p = options.p2p?.enabled === true
-      ? this.#createP2pAdapter(options.p2p)
+      ? this.#createP2pAdapter(options.p2p, noiseEngine)
       : null;
     if (this.enabled) {
       queueMicrotask(() => {
@@ -417,11 +428,30 @@ export class MobileGatewayRuntime {
 
   async validateNoiseStartup(): Promise<void> {
     if (!this.enabled || this.noiseExecutablePath === null) return;
-    await probeMobileNoiseBinary(this.noiseExecutablePath);
+    await probeMobileNoiseBinary(this.noiseExecutablePath, {
+      requireP2pBinding: this.p2p !== null,
+    });
   }
 
-  #createP2pAdapter(configuration: GatewayP2pRuntimeConfiguration): GatewayP2pAdapter {
-    if (!configuration.authority || !configuration.noiseEngine) {
+  #createP2pAdapter(
+    configuration: GatewayP2pRuntimeConfiguration,
+    sharedNoiseEngine: GatewayNoiseEngine,
+  ): GatewayP2pAdapter {
+    const routePolicy =
+      configuration.authority ??
+      (configuration.productionPolicy
+        ? createGatewayP2pProductionRoutePolicyProvider(
+            this.relayIngress,
+            configuration.productionPolicy,
+            this.now,
+          )
+        : null);
+    const p2pNoiseEngine =
+      configuration.noiseEngine ??
+      (sharedNoiseEngine instanceof RustNoiseResponderEngine
+        ? createRustP2pNoiseResponderEngine(sharedNoiseEngine)
+        : null);
+    if (!routePolicy || !p2pNoiseEngine) {
       throw new Error("gateway_p2p_configuration_invalid");
     }
     const authority = createGatewayP2pRuntimeAuthority({
@@ -430,7 +460,7 @@ export class MobileGatewayRuntime {
       identityRepository: this.identityRepository,
       identityService: this.identityService,
       relayCredentials: this.relayCredentials,
-      policy: configuration.authority,
+      policy: routePolicy,
       now: this.now,
     });
     const writeGate = createGatewayP2pGlobalWriteGate({
@@ -475,7 +505,7 @@ export class MobileGatewayRuntime {
         ? {}
         : { allowStagedRequest: configuration.allowStagedRequest }),
       writeGate,
-      noiseEngine: configuration.noiseEngine,
+      noiseEngine: p2pNoiseEngine,
       verifyTicket: (ticket, canonicalBytes) =>
         authority.verifyTicket(ticket, canonicalBytes),
       authorize: (input) => authority.authorize(input),

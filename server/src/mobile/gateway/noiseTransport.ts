@@ -127,17 +127,26 @@ export class RustNoiseResponderEngine implements GatewayNoiseEngine {
     readonly binding: GatewayNoiseBinding;
     readonly gatewayX25519PrivateKey: Uint8Array;
   }): Promise<GatewayNoiseHandshake> {
-    if (input.gatewayX25519PrivateKey.byteLength !== 32) {
+    const handleId = await this.beginBoundResponder(
+      serializeBinding(input.binding),
+      input.gatewayX25519PrivateKey,
+    );
+    return new RustNoiseHandshake(this, handleId);
+  }
+
+  async beginBoundResponder(
+    binding: Record<string, unknown>,
+    gatewayPrivateKey: Uint8Array,
+  ): Promise<string> {
+    if (gatewayPrivateKey.byteLength !== 32) {
       throw new Error("gateway_noise_key_invalid");
     }
-    const binding = serializeBinding(input.binding);
     const response = await this.#request({
       op: "begin",
-      gatewayPrivateKey: toHex(input.gatewayX25519PrivateKey),
+      gatewayPrivateKey: toHex(gatewayPrivateKey),
       binding,
     });
-    const handleId = requireString(response, "handleId");
-    return new RustNoiseHandshake(this, handleId);
+    return requireString(response, "handleId");
   }
 
   async requestForHandle(

@@ -29,7 +29,10 @@ import {
   sha256Hex,
   verifyCandidateTicketSignature,
 } from "../src/mobile/p2p/binding.js";
-import { createNodeDataChannelRuntime } from "../src/mobile/p2p/nodeRuntime.js";
+import {
+  createNodeDataChannelRuntime,
+  verifyNodeDataChannelReliability,
+} from "../src/mobile/p2p/nodeRuntime.js";
 import {
   parseCandidateLine,
   offerDescriptionFromSdp,
@@ -43,6 +46,7 @@ import { InMemoryOperationLedger } from "../src/mobile/protocol/operationLedger.
 import type {
   GatewayP2pAuthoritySnapshot,
   GatewayP2pAttemptHandle,
+  GatewayP2pDataChannel,
   GatewayP2pRtcConfig,
 } from "../src/mobile/p2p/types.js";
 import {
@@ -83,6 +87,7 @@ interface NativePeerConnection {
 
 interface NativeModule {
   PeerConnection: new (name: string, config: GatewayP2pRtcConfig) => NativePeerConnection;
+  cleanup(): void;
 }
 
 const nativeModule = createRequire(import.meta.url)("node-datachannel") as NativeModule;
@@ -92,19 +97,79 @@ function uuidFromCounter(counter: number): string {
   return `10000000-0000-4000-8000-${hex}`;
 }
 
+test("production node-datachannel reliability verifier rejects profile drift", () => {
+  const channel = {
+    getLabel: () => "sovrel-p2p-v1",
+    getProtocol: () => "",
+    isOpen: () => true,
+    maxMessageSize: () => 262_144,
+    sendMessageBinary: () => true,
+    close: () => {},
+    onOpen: () => {},
+    onClosed: () => {},
+    onError: () => {},
+    onMessage: () => {},
+  } satisfies GatewayP2pDataChannel;
+  assert.deepEqual(verifyNodeDataChannelReliability(channel), {
+    ordered: true,
+    reliable: true,
+  });
+  assert.equal(
+    verifyNodeDataChannelReliability({ ...channel, getLabel: () => "wrong" }),
+    null,
+  );
+  assert.equal(
+    verifyNodeDataChannelReliability({ ...channel, getProtocol: () => "wrong" }),
+    null,
+  );
+  assert.equal(
+    verifyNodeDataChannelReliability({ ...channel, maxMessageSize: () => 262_143 }),
+    null,
+  );
+  assert.equal(
+    verifyNodeDataChannelReliability({
+      ...channel,
+      getLabel: () => {
+        throw new Error("closed");
+      },
+    }),
+    null,
+  );
+});
+
+test("production node-datachannel verifier rejects a real wrong-label channel", () => {
+  const config: GatewayP2pRtcConfig = {
+    iceServers: [],
+    enableIceTcp: false,
+    disableAutoNegotiation: true,
+    forceMediaTransport: false,
+    iceTransportPolicy: "all",
+    maxMessageSize: 262_144,
+    disableFingerprintVerification: false,
+    disableAutoGathering: false,
+  };
+  const peer = new nativeModule.PeerConnection("verifier-offerer", config);
+  const rawChannel = peer.createDataChannel("wrong-label", { ordered: true });
+  try {
+    const channel = rawChannel as unknown as GatewayP2pDataChannel;
+    assert.equal(channel.getLabel(), "wrong-label");
+    assert.equal(channel.getProtocol(), "");
+    assert.equal(verifyNodeDataChannelReliability(channel), null);
+  } finally {
+    rawChannel.close();
+    peer.close();
+    nativeModule.cleanup();
+  }
+});
+
 test(
-  "node-datachannel loopback uses controlled-peer DCEP attestation and mock Noise framing",
+  "node-datachannel loopback uses the fixed-profile verifier and mock Noise framing",
   { timeout: 20_000 },
   async () => {
     const fixture = makeTicketFixture();
     const ticket = fixture.ticket;
     const clock = { now: fixture.issuedAt };
-    const runtime = createNodeDataChannelRuntime({
-      verifyChannelReliability: (channel) =>
-        channel.getLabel() === PRIMARY_TRANSPORT_PROFILE.dataChannelLabel
-          ? { ordered: true, reliable: true }
-          : null,
-    });
+    const runtime = createNodeDataChannelRuntime();
     const noise = new MockNoiseEngine();
     const registry = new MobileProtocolRegistry();
     registry.declareCapability({ id: "p2p.echo", revision: 1, support: "supported" });

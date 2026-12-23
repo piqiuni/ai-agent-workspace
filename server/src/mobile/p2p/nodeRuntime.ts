@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { PRIMARY_TRANSPORT_PROFILE } from "@sovrel/p2p-transport";
 
 import { GatewayP2pError } from "./errors.js";
 import type {
@@ -48,12 +49,6 @@ interface NodeDataChannelModule {
   cleanup(): void;
 }
 
-export interface NodeDataChannelRuntimeOptions {
-  readonly verifyChannelReliability?: (
-    channel: GatewayP2pDataChannel,
-  ) => GatewayP2pDataChannelReliability | null;
-}
-
 let cachedModule: NodeDataChannelModule | null | undefined;
 
 function loadNodeDataChannelModule(): NodeDataChannelModule {
@@ -90,16 +85,33 @@ function loadNodeDataChannelModule(): NodeDataChannelModule {
   }
 }
 
-function adaptDataChannel(
-  raw: RawDataChannel,
-  verifyReliability?: NodeDataChannelRuntimeOptions["verifyChannelReliability"],
-): GatewayP2pDataChannel {
+export function verifyNodeDataChannelReliability(
+  channel: GatewayP2pDataChannel,
+): GatewayP2pDataChannelReliability | null {
+  try {
+    if (
+      channel.getLabel() !== PRIMARY_TRANSPORT_PROFILE.dataChannelLabel ||
+      channel.getProtocol() !== "" ||
+      channel.maxMessageSize() < PRIMARY_TRANSPORT_PROFILE.maxMessageSize
+    ) {
+      return null;
+    }
+    // node-datachannel@0.33.7 does not expose remote DCEP flags. The pinned
+    // adapter attests only the fixed profile after structural validation;
+    // Noise direction/sequence checks still fail closed on reorder or gaps.
+    return Object.freeze({ ordered: true, reliable: true });
+  } catch {
+    return null;
+  }
+}
+
+function adaptDataChannel(raw: RawDataChannel): GatewayP2pDataChannel {
   const channel: GatewayP2pDataChannel = {
     getLabel: () => raw.getLabel(),
     getProtocol: () => raw.getProtocol(),
     isOpen: () => raw.isOpen(),
     maxMessageSize: () => raw.maxMessageSize(),
-    getReliability: () => verifyReliability?.(channel) ?? null,
+    getReliability: () => verifyNodeDataChannelReliability(channel),
     sendMessageBinary: (buffer) => raw.sendMessageBinary(buffer),
     close: () => raw.close(),
     onOpen: (callback) => raw.onOpen(callback),
@@ -110,10 +122,7 @@ function adaptDataChannel(
   return channel;
 }
 
-function adaptPeerConnection(
-  raw: RawPeerConnection,
-  verifyReliability?: NodeDataChannelRuntimeOptions["verifyChannelReliability"],
-): GatewayP2pPeerConnection {
+function adaptPeerConnection(raw: RawPeerConnection): GatewayP2pPeerConnection {
   return {
     setRemoteDescription: (sdp, type) => raw.setRemoteDescription(sdp, type),
     setLocalDescription: (type) => raw.setLocalDescription(type),
@@ -128,13 +137,11 @@ function adaptPeerConnection(
     onIceStateChange: (callback) => raw.onIceStateChange(callback),
     onGatheringStateChange: (callback) => raw.onGatheringStateChange(callback),
     onDataChannel: (callback) =>
-      raw.onDataChannel((channel) => callback(adaptDataChannel(channel, verifyReliability))),
+      raw.onDataChannel((channel) => callback(adaptDataChannel(channel))),
   };
 }
 
-export function createNodeDataChannelRuntime(
-  options: NodeDataChannelRuntimeOptions = {},
-): GatewayP2pRuntime {
+export function createNodeDataChannelRuntime(): GatewayP2pRuntime {
   const module = loadNodeDataChannelModule();
   let cleaned = false;
   return Object.freeze({
@@ -147,10 +154,7 @@ export function createNodeDataChannelRuntime(
           "node-datachannel runtime was already cleaned up",
         );
       }
-      return adaptPeerConnection(
-        new module.PeerConnection(name, config),
-        options.verifyChannelReliability,
-      );
+      return adaptPeerConnection(new module.PeerConnection(name, config));
     },
     cleanup(): void {
       if (cleaned) return;

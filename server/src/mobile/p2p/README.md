@@ -17,14 +17,19 @@ separate from Relay signaling, SSH ingress, and the mobile client.
 - `lease.ts` / `replay.ts` / `writeGate.ts`: bounded lease renewal, inbound
   Offer/candidate/confirm replay tracking, a shared two-role nonce set, and
   Relay+P2P+ledger write state.
+- `config.ts` / `productionPolicy.ts` / `routeState.ts`: explicit startup
+  opt-in, bounded deployment policy, live Relay-session lease derivation, and
+  durable per-route generation persistence.
 - `attemptSignaling.ts` / `signaling.ts`: authenticated ticket projections,
   digest-bound Offer/Answer/candidate envelopes, quotas, and replay-safe output.
 - `frameBridge.ts`: one DataChannel binary message per Noise frame, Noise_IK
   handshake timeout, `p2p-payload-v1` fragmentation/reassembly, and the exact
   65,507 / 65,535 / 65,539-byte boundaries.
 - `nodeRuntime.ts`: lazy `node-datachannel@0.33.7` loading with a strict
-  `libdatachannel 0.24.6` native-version check and an explicit optional
-  reliability-attestation hook for controlled tests.
+  `libdatachannel 0.24.6` native-version check and production fixed-profile
+  channel verification.
+- `rustNoiseEngine.ts`: adapter from `GatewayP2pNoiseEngine` to the shared Rust
+  `noise_gateway` sidecar using the ADR 0041 P2P domain and RouteBinding digest.
 - `sdp.ts` / `ice.ts`: SDP and candidate validation, UDP-only policy, and
   explicit self-hosted STUN configuration. Default configuration uses
   `iceServers: []`, disables ICE/TCP, and never enables TURN or public STUN.
@@ -47,10 +52,11 @@ separate from Relay signaling, SSH ingress, and the mobile client.
   active direct session requires an explicit close or revocation before another
   attempt is allowed.
 - `DataChannel` must be the single `sovrel-p2p-v1`, reliable/ordered binary
-  channel with an empty protocol and verified ordered/reliable semantics. The
-  negotiated `maxMessageSize` must support the 262,144-byte primary profile.
-  The pinned native API does not expose remote DCEP flags, so an unverified
-  channel fails closed.
+  channel with an empty protocol. The negotiated `maxMessageSize` must support
+  the 262,144-byte primary profile. The pinned native API does not expose
+  remote DCEP flags, so the production verifier validates structure and attests
+  the fixed profile; Noise direction/sequence checks fail closed on reorder or
+  gaps.
 - Local peer connections, channels, Noise handles, and protocol connections are
   closed per attempt. `node-datachannel.cleanup()` is called only when the
   Gateway adapter itself closes. A failed native cleanup blocks later attempts.

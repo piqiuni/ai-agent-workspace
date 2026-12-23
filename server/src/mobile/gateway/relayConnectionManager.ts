@@ -46,6 +46,7 @@ export interface GatewayRelayProtocolRuntime {
 }
 
 type RouteStage = "await-preamble" | "await-initiator" | "session";
+const SAFE_ROUTE_SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 interface RouteState {
   readonly routeId: string;
@@ -62,6 +63,8 @@ interface RouteState {
   generation: number;
   session: GatewayNoiseSession | null;
   connection: MobileProtocolConnection | null;
+  sessionStartedAt: number | null;
+  p2pRouteGeneration: number | null;
   closed: boolean;
 }
 
@@ -108,6 +111,10 @@ export class GatewayRelayConnectionManager {
   }> = [];
   readonly #retryPolicy: GatewayRelayRetryPolicy;
   readonly #timer: GatewayRelayTimer;
+  readonly #now: () => number;
+  readonly #nextRouteGeneration:
+    | ((routeId: string, deviceId: string) => number)
+    | undefined;
   #closed = false;
 
   constructor(options: {
@@ -115,6 +122,11 @@ export class GatewayRelayConnectionManager {
     readonly socketFactory: GatewayRelaySocketFactory;
     readonly retryPolicy?: GatewayRelayRetryPolicy;
     readonly timer?: GatewayRelayTimer;
+    readonly now?: () => number;
+    readonly nextRouteGeneration?: (
+      routeId: string,
+      deviceId: string,
+    ) => number;
   }) {
     this.#runtime = options.runtime;
     this.#socketFactory = options.socketFactory;
@@ -129,6 +141,8 @@ export class GatewayRelayConnectionManager {
     }
     this.#retryPolicy = policy;
     this.#timer = options.timer ?? systemRelayTimer;
+    this.#now = options.now ?? Date.now;
+    this.#nextRouteGeneration = options.nextRouteGeneration;
   }
 
   ensureRoute(routeId: string): Promise<void> {
@@ -200,6 +214,48 @@ export class GatewayRelayConnectionManager {
       return { inspectable: false, connections: 0, inFlightWrites: 0 };
     }
     return { inspectable: true, connections, inFlightWrites };
+  }
+
+  inspectP2pRoute(routeId: string, deviceId: string): {
+    readonly relayRouteId: string;
+    readonly relaySessionId: string;
+    readonly routeGeneration: number;
+    readonly sessionStartedAt: number;
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly relayHealthy: true;
+  } | null {
+    const state = this.#routes.get(routeId);
+    if (
+      !state ||
+      state.closed ||
+      state.stage !== "session" ||
+      !state.auth ||
+      state.auth.deviceId !== deviceId ||
+      !state.connection ||
+      !state.session ||
+      state.sessionStartedAt === null ||
+      state.p2pRouteGeneration === null
+    ) {
+      return null;
+    }
+    const current = this.#currentSessionAuthorization(state);
+    if (
+      !current ||
+      current.auth.deviceId !== deviceId ||
+      !SAFE_ROUTE_SESSION_ID.test(state.socket.accepted.connectionId)
+    ) {
+      return null;
+    }
+    return Object.freeze({
+      relayRouteId: routeId,
+      relaySessionId: state.socket.accepted.connectionId,
+      routeGeneration: state.p2pRouteGeneration,
+      sessionStartedAt: state.sessionStartedAt,
+      userId: current.auth.userId,
+      deviceId,
+      relayHealthy: true as const,
+    });
   }
 
   async revokeDevice(deviceId: string): Promise<void> {
@@ -285,6 +341,8 @@ export class GatewayRelayConnectionManager {
       generation: 0,
       session: null,
       connection: null,
+      sessionStartedAt: null,
+      p2pRouteGeneration: null,
       closed: false,
     };
     this.#routes.set(routeId, state);
@@ -366,6 +424,11 @@ export class GatewayRelayConnectionManager {
       state.expectedDeviceKey = null;
       state.session = finished.session;
       state.auth = current.auth;
+      state.sessionStartedAt = this.#now();
+      state.p2pRouteGeneration = this.#allocateP2pRouteGeneration(
+        state.routeId,
+        current.auth.deviceId,
+      );
       state.connection = this.#runtime.createProtocolConnection({
         auth: state.auth,
         send: (message) => this.#sendProtocol(state, message),
@@ -456,6 +519,8 @@ export class GatewayRelayConnectionManager {
     state.auth = null;
     const connection = state.connection;
     state.connection = null;
+    state.sessionStartedAt = null;
+    state.p2pRouteGeneration = null;
     if (connection) {
       await connection.close("gateway_session_reset").catch(() => {});
     }
@@ -520,6 +585,16 @@ export class GatewayRelayConnectionManager {
       return;
     }
     this.#retiredWriteConnections.push({ deviceId, connection });
+  }
+
+  #allocateP2pRouteGeneration(routeId: string, deviceId: string): number | null {
+    if (!this.#nextRouteGeneration) return null;
+    try {
+      const generation = this.#nextRouteGeneration(routeId, deviceId);
+      return Number.isSafeInteger(generation) && generation >= 1 ? generation : null;
+    } catch {
+      return null;
+    }
   }
 
   #scheduleRetry(routeId: string): void {

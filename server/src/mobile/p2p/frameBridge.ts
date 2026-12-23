@@ -110,42 +110,44 @@ export class GatewayP2pNoiseChannel {
         this.#fail(new GatewayP2pError("p2p_timeout", "P2P Noise handshake timed out"));
       },
     );
-    const rawKey = this.#options.gatewayX25519PrivateKey();
-    if (!(rawKey instanceof Uint8Array) || rawKey.byteLength !== 32) {
-      this.#fail(new GatewayP2pError("p2p_noise_protocol_error", "Gateway Noise key is invalid"));
-      return;
-    }
-    const key = Uint8Array.from(rawKey);
-    let promise: Promise<GatewayP2pNoiseHandshake>;
-    try {
-      promise = this.#options.noiseEngine.startResponder({
-        binding: this.#options.binding,
-        gatewayX25519PrivateKey: key,
-      });
-    } catch (error) {
-      key.fill(0);
-      this.#fail(
-        new GatewayP2pError("p2p_noise_unavailable", "P2P Noise responder failed", {
-          cause: error,
-        }),
-      );
-      return;
-    }
-    this.#handshakePromise = promise
-      .then((handshake) => {
-        key.fill(0);
+    this.#handshakePromise = (async () => {
+      this.#assertOpen();
+      await this.#options.authorize();
+      this.#assertOpen();
+      const rawKey = this.#options.gatewayX25519PrivateKey();
+      if (!(rawKey instanceof Uint8Array) || rawKey.byteLength !== 32) {
+        throw new GatewayP2pError(
+          "p2p_noise_protocol_error",
+          "Gateway Noise key is invalid",
+        );
+      }
+      const key = Uint8Array.from(rawKey);
+      try {
+        const handshake = await this.#options.noiseEngine.startResponder({
+          binding: this.#options.binding,
+          gatewayX25519PrivateKey: key,
+        });
         if (this.#closed || this.#failed) {
-          void handshake.abort().catch(() => {});
+          await handshake.abort().catch(() => {});
           throw this.#failureOrClosed();
         }
         this.#handshake = handshake;
         return handshake;
+      } finally {
+        key.fill(0);
+      }
+    })()
+      .then((handshake) => {
+        if (this.#closed || this.#failed) {
+          void handshake.abort().catch(() => {});
+          throw this.#failureOrClosed();
+        }
+        return handshake;
       })
       .catch((error) => {
-        key.fill(0);
         const normalized = error instanceof GatewayP2pError
           ? error
-          : new GatewayP2pError("p2p_noise_protocol_error", "P2P Noise responder failed", {
+          : new GatewayP2pError("p2p_noise_unavailable", "P2P Noise responder failed", {
               cause: error,
             });
         if (!this.#closed && !this.#failed) this.#fail(normalized);

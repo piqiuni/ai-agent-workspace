@@ -238,6 +238,13 @@ export interface GatewayP2pRoutePolicyProvider {
   }): GatewayP2pRoutePolicy | null | Promise<GatewayP2pRoutePolicy | null>;
 }
 
+export interface GatewayP2pProductionPolicy {
+  readonly p2pPolicyRevision: number;
+  readonly killGeneration: number;
+  readonly leaseDurationMs: number;
+  readonly maxSessionDurationMs: number;
+}
+
 export interface GatewayP2pAdapterOptions {
   readonly enabled?: boolean;
   readonly now?: () => number;
@@ -269,6 +276,7 @@ export interface GatewayP2pAdapterOptions {
 export interface GatewayP2pRuntimeConfiguration {
   readonly enabled?: boolean;
   readonly authority?: GatewayP2pRoutePolicyProvider;
+  readonly productionPolicy?: GatewayP2pProductionPolicy;
   readonly noiseEngine?: GatewayP2pNoiseEngine;
   readonly runtimeFactory?: GatewayP2pRuntimeFactory;
   readonly stunServers?: readonly GatewayP2pStunServer[];

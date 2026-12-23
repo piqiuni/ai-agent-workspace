@@ -167,6 +167,59 @@ test("oversized handshake and concatenated Noise frames close the P2P session", 
   await frameHarness.adapter.close();
 });
 
+test("reordered Noise records fail closed instead of silently trusting channel order", async () => {
+  const harness = createP2pHarness();
+  const errors: GatewayP2pError[] = [];
+  const opened = await harness.authenticate(0, {
+    onError: (error) => errors.push(error),
+  });
+  const mobileSession = new MockNoiseSession(1);
+  await mobileSession.seal(Uint8Array.of(1, 2));
+  const second = await mobileSession.seal(Uint8Array.of(3, 4));
+  opened.dataChannel.emitMessage(Buffer.from(second));
+  await waitFor(
+    () => opened.handle.getSnapshot().cleanupState === "complete",
+    "reordered Noise record cleanup",
+  );
+  assert.equal(errors[0]?.code, "p2p_noise_protocol_error");
+  assert.equal(opened.peer.closeCalls, 1);
+  assert.equal(opened.protocol.received.length, 0);
+  await harness.adapter.close();
+});
+
+test("revocation during pre-Noise authorization prevents responder allocation", async () => {
+  const started = deferred<void>();
+  const hold = deferred<void>();
+  let finalCalls = 0;
+  const harness = createP2pHarness({
+    authorizeHook: async (input, next) => {
+      if (input.stage === "final") {
+        finalCalls += 1;
+        if (finalCalls === 2) {
+          started.resolve();
+          await hold.promise;
+        }
+      }
+      return next();
+    },
+  });
+  const errors: GatewayP2pError[] = [];
+  const opened = await harness.openToDataChannel(0, {
+    onError: (error) => errors.push(error),
+  });
+  await started.promise;
+  assert.equal(harness.noise.starts.length, 0);
+  await harness.adapter.revokeDevice(harness.fixture().ticket.deviceId);
+  hold.resolve();
+  await waitFor(
+    () => opened.handle.getSnapshot().cleanupState === "complete",
+    "pre-Noise authorization cleanup",
+  );
+  assert.equal(harness.noise.starts.length, 0);
+  assert.equal(errors[0]?.code, "p2p_identity_revoked");
+  await harness.adapter.close();
+});
+
 test("fragments logical messages inside Noise and carries the exact 65,539-byte outer frame", async () => {
   const harness = createP2pHarness();
   const opaqueMessages: Array<{ readonly kind: string; readonly bytes: Uint8Array }> = [];

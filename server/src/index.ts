@@ -168,6 +168,7 @@ const mobileRuntimeOptions = {
   masterSecret: loadSecret(),
   gatewayVersion: PRODUCT_VERSION,
   enabled: mobileEnabled,
+  env: process.env,
   gatewayHttpPort: env.port,
   sshMobileProtocolPort: sshDirectConfig.enabled
     ? sshDirectConfig.port
