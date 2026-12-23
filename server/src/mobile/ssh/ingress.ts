@@ -8,6 +8,7 @@ import {
   type JsonValue,
   type ProtocolMessage,
 } from "@sovrel/mobile-contracts";
+import { MAX_NOISE_OUTER_FRAME_BYTES } from "@sovrel/p2p-transport";
 
 import type { DevicePublicBundle } from "../../deviceTranscript.js";
 import {
@@ -40,7 +41,6 @@ import {
 } from "./types.js";
 
 const MAX_PREAMBLE_BYTES = 4_096;
-const MAX_NOISE_FRAME_BYTES = 65_535;
 const MAX_QUEUED_BYTES = 256 * 1024;
 const PREAMBLE_MAGIC = Buffer.from("SGP1", "ascii");
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 15_000;
@@ -635,10 +635,10 @@ function extractOuterFrame(buffer: Buffer): {
   readonly invalid: boolean;
 } {
   const length = buffer.readUInt32BE(0);
-  if (length <= 0 || length > MAX_NOISE_FRAME_BYTES) {
+  const total = 4 + length;
+  if (length <= 0 || total > MAX_NOISE_OUTER_FRAME_BYTES) {
     return { frame: null, rest: buffer, invalid: true };
   }
-  const total = 4 + length;
   if (buffer.byteLength < total) {
     return { frame: null, rest: buffer, invalid: false };
   }

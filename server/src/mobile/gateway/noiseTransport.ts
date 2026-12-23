@@ -2,6 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+  MAX_APPLICATION_PAYLOAD_BYTES,
+  MAX_NOISE_OUTER_FRAME_BYTES,
+} from "@sovrel/p2p-transport";
+import {
   resolveMobileNoiseBinary,
   validateMobileNoiseExecutable,
 } from "./noiseBinary.js";
@@ -79,6 +83,7 @@ export interface RustNoiseResponderEngineOptions {
   readonly executablePath?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly requestTimeoutMs?: number;
+  readonly spawnImpl?: typeof spawn;
 }
 
 interface SidecarResponse {
@@ -91,6 +96,7 @@ interface SidecarResponse {
 export class RustNoiseResponderEngine implements GatewayNoiseEngine {
   readonly #executablePath: string | null;
   readonly #timeoutMs: number;
+  readonly #spawn: typeof spawn;
   #process: ChildProcessWithoutNullStreams | null = null;
   #buffer = "";
   #nextId = 0;
@@ -110,6 +116,7 @@ export class RustNoiseResponderEngine implements GatewayNoiseEngine {
       throw new RangeError("requestTimeoutMs must be a positive safe integer");
     }
     this.#timeoutMs = timeoutMs;
+    this.#spawn = options.spawnImpl ?? spawn;
   }
 
   get executablePath(): string | null {
@@ -173,10 +180,14 @@ export class RustNoiseResponderEngine implements GatewayNoiseEngine {
     if (!this.#executablePath || !existsSync(this.#executablePath)) {
       throw new Error("gateway_noise_engine_unavailable");
     }
-    const child = spawn(this.#executablePath, [], {
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const child = this.#spawn(
+      this.#executablePath,
+      [],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      },
+    ) as ChildProcessWithoutNullStreams;
     this.#process = child;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => this.#consume(chunk));
@@ -260,7 +271,7 @@ class RustNoiseHandshake implements GatewayNoiseHandshake {
     if (this.#finished || this.#closed) {
       throw new Error("gateway_noise_handshake_failed");
     }
-    if (frame.byteLength === 0 || frame.byteLength > 65_535) {
+    if (frame.byteLength === 0 || frame.byteLength > MAX_NOISE_OUTER_FRAME_BYTES) {
       throw new Error("gateway_noise_handshake_frame_invalid");
     }
     const result = await this.#engine.requestForHandle(this.#handleId, {
@@ -318,7 +329,7 @@ class RustNoiseSession implements GatewayNoiseSession {
   }
 
   async seal(payload: Uint8Array): Promise<Uint8Array> {
-    if (this.#closed || payload.byteLength > 65_507) {
+    if (this.#closed || payload.byteLength > MAX_APPLICATION_PAYLOAD_BYTES) {
       throw new Error("gateway_noise_session_closed");
     }
     const result = await this.#engine.requestForHandle(this.#handleId, {
@@ -329,7 +340,11 @@ class RustNoiseSession implements GatewayNoiseSession {
   }
 
   async open(frame: Uint8Array): Promise<Uint8Array> {
-    if (this.#closed || frame.byteLength === 0 || frame.byteLength > 65_535) {
+    if (
+      this.#closed ||
+      frame.byteLength === 0 ||
+      frame.byteLength > MAX_NOISE_OUTER_FRAME_BYTES
+    ) {
       this.#closed = true;
       throw new Error("gateway_noise_record_invalid");
     }
