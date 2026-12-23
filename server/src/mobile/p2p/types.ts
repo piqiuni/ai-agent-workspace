@@ -236,6 +236,7 @@ export interface GatewayP2pRoutePolicyProvider {
     readonly gatewayId: string;
     readonly userId: string;
     readonly deviceId: string;
+    readonly ticketIssuedAt?: number;
   }): GatewayP2pRoutePolicy | null | Promise<GatewayP2pRoutePolicy | null>;
 }
 

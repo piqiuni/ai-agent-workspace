@@ -31,7 +31,8 @@ separate from Relay signaling, SSH ingress, and the mobile client.
   only a controlled test peer may inject an explicit test attestation.
 - `productionSignaling.ts` / `ticketIssuer.ts` / `relaySignalingFrame.ts`:
   authenticated Relay `SRP1` dispatch, signed ticket issuance, `openAttempt`
-  wiring, signaling routing, and bounded lease renewal.
+  wiring, signaling routing, and bounded flat `LeaseReport` renewal parsed and
+  verified with the shared contract.
 - `rustNoiseEngine.ts`: adapter from `GatewayP2pNoiseEngine` to the shared Rust
   `noise_gateway` sidecar using the ADR 0041 P2P domain and RouteBinding digest.
 - `sdp.ts` / `ice.ts`: SDP and candidate validation, UDP-only policy, and
@@ -50,8 +51,10 @@ separate from Relay signaling, SSH ingress, and the mobile client.
 - Every asynchronous boundary re-queries authority. Revocation and stale
   generations close the affected session without affecting Relay or other
   devices. Active sessions require a lease bounded to 60 seconds per renewal and
-  8 hours absolute; future-dated lease timestamps are rejected and renewal
-  reschedules the timer.
+  8 hours absolute; `sessionStartedAt` derives from the ticket/attempt epoch so
+  it never predates ticket issuance, future-dated lease timestamps are
+  rejected, and renewal reschedules the timer. Lease updates use the shared
+  flat `LeaseReport` contract rather than an operation wrapper.
 - A new ticket supersedes only an unfinished attempt for the same device. An
   active direct session requires an explicit close or revocation before another
   attempt is allowed.
@@ -65,8 +68,11 @@ separate from Relay signaling, SSH ingress, and the mobile client.
   closed per attempt. `node-datachannel.cleanup()` is called only when the
   Gateway adapter itself closes. A failed native cleanup blocks later attempts.
 - `GatewayP2pNoiseChannel.close()` aborts and awaits an in-progress responder;
-  failed sidecar close/abort calls propagate and retain the handle for
-  retry/quarantine instead of reporting cleanup complete.
+  if abort races an accepted `begin`, the engine returns that late handle to
+  the owning channel. Failed sidecar close/abort calls propagate and retain the
+  handle for retry/quarantine instead of reporting cleanup complete.
+- Terminal P2P errors are queued with closed-session delivery permitted so
+  `onClosed` cleanup cannot race ahead and drop the last `p2p.error`.
 - Before Confirm, staged P2P permits only `hello`/`welcome` and requests
   explicitly admitted as shadow resync, including their stream acknowledgements.
   Business reads, streams, operations, and opaque logical messages are blocked.

@@ -144,6 +144,7 @@ export function createGatewayP2pRuntimeAuthority(
           gatewayId: options.gateway.gatewayId,
           userId: before.userId,
           deviceId: before.deviceId,
+          ticketIssuedAt: input.ticket.issuedAt,
         });
       } catch {
         return null;

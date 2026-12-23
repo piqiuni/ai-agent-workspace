@@ -45,11 +45,13 @@ import { InMemoryOperationLedger } from "../src/mobile/protocol/operationLedger.
 import type {
   GatewayP2pAuthoritySnapshot,
   GatewayP2pAttemptHandle,
+  GatewayP2pDataChannel,
   GatewayP2pRtcConfig,
 } from "../src/mobile/p2p/types.js";
 import {
   MockNoiseEngine,
   MockNoiseSession,
+  deferred,
   makeAuthority,
   makeProjection,
   makeTicketFixture,
@@ -73,6 +75,7 @@ interface NativePeerConnection {
   onDataChannel(callback: (channel: NativeDataChannel) => void): void;
   onIceStateChange(callback: (state: string) => void): void;
   onGatheringStateChange(callback: (state: string) => void): void;
+  onStateChange(callback: (state: string) => void): void;
   setLocalDescription(type?: "offer" | "answer"): void;
   setRemoteDescription(sdp: string, type: "offer" | "answer"): void;
   addRemoteCandidate(candidate: string, mid: string): void;
@@ -94,6 +97,96 @@ function uuidFromCounter(counter: number): string {
   const hex = counter.toString(16).padStart(12, "0");
   return `10000000-0000-4000-8000-${hex}`;
 }
+
+test(
+  "production node-datachannel runtime without options rejects a real channel reliability proof",
+  { timeout: 20_000 },
+  async () => {
+    const config: GatewayP2pRtcConfig = {
+      iceServers: [],
+      enableIceTcp: false,
+      disableAutoNegotiation: true,
+      forceMediaTransport: false,
+      iceTransportPolicy: "all",
+      maxMessageSize: 262_144,
+      disableFingerprintVerification: false,
+      disableAutoGathering: false,
+    };
+    const runtime = createNodeDataChannelRuntime();
+    const answerer = runtime.createPeerConnection("production-answerer", config);
+    const offerer = new nativeModule.PeerConnection("production-offerer", config);
+    const localChannel = offerer.createDataChannel("sovrel-p2p-v1", { ordered: true });
+    const offerDescription = deferred<string>();
+    const answerDescription = deferred<string>();
+    const offerGathered = deferred<void>();
+    const answerGathered = deferred<void>();
+    const remoteChannel = deferred<GatewayP2pDataChannel>();
+    const offererCandidates: Array<{ readonly candidate: string; readonly mid: string }> = [];
+    const answererCandidates: Array<{ readonly candidate: string; readonly mid: string }> = [];
+    localChannel.onOpen(() => {});
+    localChannel.onClosed(() => {});
+    localChannel.onError(() => {});
+    localChannel.onMessage(() => {});
+    try {
+      offerer.onLocalDescription((sdp, type) => {
+        if (type === "offer") offerDescription.resolve(sdp);
+      });
+      answerer.onLocalDescription((sdp, type) => {
+        if (type === "answer") answerDescription.resolve(sdp);
+      });
+      offerer.onGatheringStateChange((state) => {
+        if (state === "complete") offerGathered.resolve();
+      });
+      answerer.onGatheringStateChange((state) => {
+        if (state === "complete") answerGathered.resolve();
+      });
+      offerer.onLocalCandidate((candidate, mid) => {
+        offererCandidates.push({ candidate, mid });
+      });
+      answerer.onLocalCandidate((candidate, mid) => {
+        answererCandidates.push({ candidate, mid });
+      });
+      offerer.onIceStateChange(() => {});
+      answerer.onIceStateChange(() => {});
+      offerer.onStateChange(() => {});
+      answerer.onStateChange(() => {});
+      answerer.onDataChannel((channel) => remoteChannel.resolve(channel));
+      offerer.setLocalDescription("offer");
+      const offerSdp = await offerDescription.promise;
+      answerer.setRemoteDescription(offerSdp, "offer");
+      answerer.setLocalDescription("answer");
+      const [answerSdp] = await Promise.all([
+        answerDescription.promise,
+        answerGathered.promise,
+      ]);
+      offerer.setRemoteDescription(answerSdp, "answer");
+      await offerGathered.promise;
+      for (const candidate of offererCandidates) {
+        answerer.addRemoteCandidate(candidate.candidate, candidate.mid);
+      }
+      for (const candidate of answererCandidates) {
+        offerer.addRemoteCandidate(candidate.candidate, candidate.mid);
+      }
+      const channel = await Promise.race([
+        remoteChannel.promise,
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(() => reject(new Error("production channel timeout")), 5_000);
+          timer.unref?.();
+        }),
+      ]);
+      assert.equal(channel.getLabel(), "sovrel-p2p-v1");
+      assert.equal(channel.getProtocol(), "");
+      assert.ok(channel.maxMessageSize() >= 262_144);
+      assert.equal(channel.getReliability?.(), null);
+      channel.close();
+    } finally {
+      localChannel.close();
+      answerer.close();
+      offerer.close();
+      runtime.cleanup?.();
+    }
+  },
+);
 
 test(
   "controlled-peer loopback uses a test attestation; production remains fail-closed",

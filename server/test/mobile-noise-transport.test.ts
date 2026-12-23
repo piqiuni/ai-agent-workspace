@@ -20,8 +20,16 @@ function outerFrame(noiseMessage: Uint8Array): Uint8Array {
   return output;
 }
 
-function createFakeNoiseSidecar() {
+function createFakeNoiseSidecar(options: {
+  readonly beginGate?: Promise<void>;
+  readonly closeFailures?: number;
+} = {}) {
   const requests: Array<Record<string, unknown>> = [];
+  let resolveBeginSeen!: () => void;
+  const beginSeen = new Promise<void>((resolve) => {
+    resolveBeginSeen = resolve;
+  });
+  let closeFailures = options.closeFailures ?? 0;
   const child = new EventEmitter() as EventEmitter & {
     stdin: PassThrough;
     stdout: PassThrough;
@@ -40,6 +48,9 @@ function createFakeNoiseSidecar() {
   const reply = (id: number, result: Record<string, unknown>): void => {
     child.stdout.write(`${JSON.stringify({ id, ok: true, result })}\n`);
   };
+  const reject = (id: number, error: string): void => {
+    child.stdout.write(`${JSON.stringify({ id, ok: false, error })}\n`);
+  };
 
   child.stdin.on("data", (chunk: Buffer | string) => {
     input += chunk.toString();
@@ -54,7 +65,12 @@ function createFakeNoiseSidecar() {
       const id = request.id as number;
       switch (request.op) {
         case "begin":
-          reply(id, { handleId: "noise-1" });
+          resolveBeginSeen();
+          if (options.beginGate) {
+            void options.beginGate.then(() => reply(id, { handleId: "noise-1" }));
+          } else {
+            reply(id, { handleId: "noise-1" });
+          }
           break;
         case "readHandshake":
           reply(id, { payload: "" });
@@ -72,7 +88,12 @@ function createFakeNoiseSidecar() {
           reply(id, { payload: "6869" });
           break;
         case "close":
-          reply(id, {});
+          if (closeFailures > 0) {
+            closeFailures -= 1;
+            reject(id, "close_failed");
+          } else {
+            reply(id, {});
+          }
           break;
         default:
           child.stdout.write(
@@ -86,7 +107,7 @@ function createFakeNoiseSidecar() {
     ConstructorParameters<typeof RustNoiseResponderEngine>[0]
   >;
   const spawnImpl = (() => child) as unknown as NonNullable<EngineOptions["spawnImpl"]>;
-  return { spawnImpl, requests };
+  return { spawnImpl, requests, beginSeen };
 }
 
 function bindingFor(route: GatewayNoiseRoute): GatewayNoiseBinding {
@@ -172,5 +193,44 @@ test("Gateway Rust Noise sessions accept 65,539 outer frames and reject 65,540 f
     } finally {
       await engine.close();
     }
+  }
+});
+
+test("Rust Noise begin retains a late handle when abort races and close fails first", async () => {
+  let releaseBegin!: () => void;
+  const beginGate = new Promise<void>((resolve) => {
+    releaseBegin = resolve;
+  });
+  const sidecar = createFakeNoiseSidecar({
+    beginGate,
+    closeFailures: 1,
+  });
+  const engine = new RustNoiseResponderEngine({
+    executablePath: process.execPath,
+    requestTimeoutMs: 1_000,
+    spawnImpl: sidecar.spawnImpl,
+  });
+  try {
+    const controller = new AbortController();
+    const pending = engine.beginBoundResponder(
+      {
+        route: { kind: "relay", routeId: "route_1234567890abcdef" },
+      },
+      new Uint8Array(32).fill(7),
+      controller.signal,
+    );
+    await sidecar.beginSeen;
+    controller.abort();
+    releaseBegin();
+    const handleId = await pending;
+    assert.equal(handleId, "noise-1");
+    await assert.rejects(
+      () => engine.requestForHandle(handleId, { op: "close" }),
+      /close_failed/u,
+    );
+    await engine.requestForHandle(handleId, { op: "close" });
+    assert.equal(sidecar.requests.filter((request) => request.op === "close").length, 2);
+  } finally {
+    await engine.close();
   }
 });

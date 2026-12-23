@@ -1,5 +1,8 @@
 import {
   P2P_WIRE_VERSION,
+  parseLeaseReport,
+  verifyLeaseReport,
+  type CandidateTicket,
   type SignalingEnvelope,
 } from "@sovrel/p2p-transport";
 
@@ -81,6 +84,7 @@ interface AttemptEntry {
   readonly routeId: string;
   readonly userId: string;
   readonly deviceId: string;
+  readonly ticket: CandidateTicket;
   readonly handle: GatewayP2pAttemptHandle;
   readonly send: (message: unknown) => Promise<void>;
   sendChain: Promise<void>;
@@ -186,15 +190,16 @@ export class GatewayP2pProductionSignaling
     if (!this.#options.adapter.enabled) {
       throw new GatewayP2pError("p2p_disabled", "Gateway P2P is disabled");
     }
+    const now = this.#options.now();
     const policy = await this.#options.policyProvider.inspect({
       connectionId: context.connectionId,
       routeId: context.routeId,
       gatewayId: this.#options.gateway.gatewayId,
       userId: context.userId,
       deviceId: context.deviceId,
+      ticketIssuedAt: now,
     });
     const normalizedPolicy = requireLivePolicy(policy, context, this.#options.gateway);
-    const now = this.#options.now();
     try {
       validateGatewayP2pLease(normalizedPolicy.lease, now);
     } catch {
@@ -316,12 +321,16 @@ export class GatewayP2pProductionSignaling
       onError: (error) => {
         const entry = entryRef.current;
         if (!entry || entry.closed) return;
-        void this.#enqueueSend(entry, {
-          v: P2P_WIRE_VERSION,
-          op: "p2p.error",
-          p2pSessionId: entry.sessionId,
-          code: error.code,
-        }).catch(() => {});
+        void this.#enqueueSend(
+          entry,
+          {
+            v: P2P_WIRE_VERSION,
+            op: "p2p.error",
+            p2pSessionId: entry.sessionId,
+            code: error.code,
+          },
+          { allowClosed: true },
+        ).catch(() => {});
       },
       onClosed: (event) => {
         this.#clearSession(event.p2pSessionId);
@@ -334,6 +343,7 @@ export class GatewayP2pProductionSignaling
       routeId: context.routeId,
       userId: context.userId,
       deviceId: context.deviceId,
+      ticket,
       handle,
       send,
       sendChain: Promise.resolve(),
@@ -434,12 +444,22 @@ export class GatewayP2pProductionSignaling
 
   async #sendLease(entry: AttemptEntry): Promise<void> {
     const lease = requireLease(entry.handle.getLeaseState());
-    await this.#enqueueSend(entry, {
+    const binding = entry.handle.getBindingMaterial();
+    const report = parseLeaseReport({
       v: P2P_WIRE_VERSION,
-      op: "p2p.lease",
       p2pSessionId: entry.sessionId,
-      lease,
+      routeGeneration: entry.ticket.routeGeneration,
+      grantRevision: entry.ticket.grantRevision,
+      p2pPolicyRevision: entry.ticket.p2pPolicyRevision,
+      killGeneration: entry.ticket.killGeneration,
+      p2pBindingDigest: binding.p2pBindingDigest,
+      sessionStartedAt: lease.sessionStartedAt,
+      issuedAt: lease.issuedAt,
+      expiresAt: lease.expiresAt,
+      absoluteExpiresAt: lease.absoluteExpiresAt,
     });
+    verifyLeaseReport(report, entry.ticket, binding, this.#options.now());
+    await this.#enqueueSend(entry, report);
   }
 
   #scheduleRenewal(entry: AttemptEntry): void {
@@ -469,9 +489,13 @@ export class GatewayP2pProductionSignaling
     entry.renewalTimer = null;
   }
 
-  #enqueueSend(entry: AttemptEntry, message: unknown): Promise<void> {
+  #enqueueSend(
+    entry: AttemptEntry,
+    message: unknown,
+    options: { readonly allowClosed?: boolean } = {},
+  ): Promise<void> {
     const operation = entry.sendChain.then(async () => {
-      if (entry.closed) {
+      if (entry.closed && options.allowClosed !== true) {
         throw new GatewayP2pError("p2p_closed", "P2P Relay signaling is closed");
       }
       await entry.send(message);

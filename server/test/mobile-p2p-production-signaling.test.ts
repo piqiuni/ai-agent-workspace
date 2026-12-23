@@ -3,7 +3,9 @@ import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
+  parseLeaseReport,
   parseSignalingEnvelope,
+  verifyLeaseReport,
   verifySignalingEnvelope,
   encodeCandidateTicketDigestInput,
   PRIMARY_TRANSPORT_PROFILE,
@@ -57,6 +59,7 @@ import {
 } from "./p2p-test-helpers.js";
 
 const NOW = 1_800_000_000_000;
+const RELAY_START = NOW - 60_000;
 const OWNER = "64b000000000000000000001";
 const REQUEST_ID = "mpr:v1:77777777-7777-4777-8777-777777777777";
 const ROUTE_ID = "route_production_p2p_01";
@@ -167,7 +170,7 @@ function deviceFixture() {
     signingAlgorithm: "Ed25519",
     encryptionAlgorithm: "X25519",
     keyEpoch: 3,
-    createdAt: NOW - 500,
+    createdAt: RELAY_START - 500,
   };
   return { bundle, signingPrivateKey: signing.privateKey };
 }
@@ -217,7 +220,7 @@ function decodeGatewayRelayFrame(frame: Uint8Array): Record<string, unknown> | n
 test("production Relay signaling issues tickets, opens attempts, routes offers, and renews leases", async () => {
   const database = new DatabaseSync(":memory:");
   database.exec("PRAGMA foreign_keys = ON");
-  const clock = { now: NOW };
+  const clock = { now: RELAY_START };
   const sockets: ManualRelaySocket[] = [];
   const socketFactory: GatewayRelaySocketFactory = {
     async open() {
@@ -292,7 +295,7 @@ test("production Relay signaling issues tickets, opens attempts, routes offers, 
       deviceFingerprint: deviceKeyFingerprint(device.bundle),
       grants,
       nonce,
-      issuedAt: NOW,
+      issuedAt: RELAY_START,
     });
     const redeemed = runtime.identityService.redeemPairingRequest({
       requestId: REQUEST_ID,
@@ -302,7 +305,7 @@ test("production Relay signaling issues tickets, opens attempts, routes offers, 
       displayLabel: "Production Phone",
       requestedGrants: grants,
       nonce,
-      issuedAt: NOW,
+      issuedAt: RELAY_START,
       signature: crypto.sign(null, transcript, device.signingPrivateKey).toString("base64url"),
     });
     assert.equal(redeemed.ok, true);
@@ -329,6 +332,7 @@ test("production Relay signaling issues tickets, opens attempts, routes offers, 
       ) !== null,
       "Relay Noise session transition",
     );
+    clock.now = NOW;
     const pendingMessages: Record<string, unknown>[] = [];
     const drainGatewayMessages = () => {
       for (const frame of socket.sent.splice(0)) {
@@ -445,11 +449,37 @@ test("production Relay signaling issues tickets, opens attempts, routes offers, 
       "P2P Noise authentication",
     );
     const initialLeaseMessage = await nextGatewayMessage();
-    assert.equal(initialLeaseMessage.op, "p2p.lease");
-    assert.equal(initialLeaseMessage.p2pSessionId, ticket.p2pSessionId);
-    assert.equal(
-      (initialLeaseMessage.lease as { readonly expiresAt: number }).expiresAt,
-      NOW + 30_000,
+    const initialLease = parseLeaseReport(initialLeaseMessage);
+    verifyLeaseReport(initialLease, ticket, finalMaterial, clock.now);
+    assert.deepEqual(initialLease, {
+      v: 1,
+      p2pSessionId: ticket.p2pSessionId,
+      routeGeneration: ticket.routeGeneration,
+      grantRevision: ticket.grantRevision,
+      p2pPolicyRevision: ticket.p2pPolicyRevision,
+      killGeneration: ticket.killGeneration,
+      p2pBindingDigest: finalMaterial.p2pBindingDigest,
+      sessionStartedAt: ticket.issuedAt,
+      issuedAt: NOW,
+      expiresAt: NOW + 30_000,
+      absoluteExpiresAt: NOW + 120_000,
+    });
+    assert.throws(
+      () => parseLeaseReport({ ...initialLease, op: "p2p.lease" }),
+      (error: unknown) => (error as { readonly code?: string }).code === "unknown_field",
+    );
+    assert.throws(
+      () =>
+        verifyLeaseReport(
+          parseLeaseReport({
+            ...initialLease,
+            killGeneration: initialLease.killGeneration + 1,
+          }),
+          ticket,
+          finalMaterial,
+          clock.now,
+        ),
+      (error: unknown) => (error as { readonly code?: string }).code === "digest_mismatch",
     );
 
     p2pTimers.advance(1);
@@ -459,23 +489,28 @@ test("production Relay signaling issues tickets, opens attempts, routes offers, 
     clock.now = NOW + 15_000;
     p2pTimers.advance(14_999);
     const renewedLeaseMessage = await nextGatewayMessage();
-    assert.equal(renewedLeaseMessage.op, "p2p.lease");
-    assert.equal(
-      (renewedLeaseMessage.lease as { readonly issuedAt: number }).issuedAt,
-      NOW + 15_000,
-    );
-    assert.equal(
-      (renewedLeaseMessage.lease as { readonly expiresAt: number }).expiresAt,
-      NOW + 45_000,
+    const renewedLease = parseLeaseReport(renewedLeaseMessage);
+    verifyLeaseReport(renewedLease, ticket, finalMaterial, clock.now);
+    assert.equal(renewedLease.sessionStartedAt, ticket.issuedAt);
+    assert.equal(renewedLease.issuedAt, NOW + 15_000);
+    assert.equal(renewedLease.expiresAt, NOW + 45_000);
+    assert.equal(renewedLease.absoluteExpiresAt, NOW + 120_000);
+
+    dataChannel.emitError("datachannel_failure");
+    const terminalError = await nextGatewayMessage();
+    assert.deepEqual(terminalError, {
+      v: 1,
+      op: "p2p.error",
+      p2pSessionId: ticket.p2pSessionId,
+      code: "p2p_webrtc_failed",
+    });
+    await waitFor(
+      () => runtime.p2p?.stats().activeSessions === 0,
+      "DataChannel failure cleanup",
     );
 
     socket.serverClose();
-    await waitFor(
-      () =>
-        runtime.p2p?.stats().activeSessions === 0 &&
-        p2pNoise.sessions[0]?.closed === true,
-      "Relay close P2P cleanup",
-    );
+    await waitFor(() => p2pNoise.sessions[0]?.closed === true, "Relay close P2P cleanup");
     assert.equal(p2pTimers.activeCount(), 0);
   } finally {
     await runtime?.close().catch(() => {});

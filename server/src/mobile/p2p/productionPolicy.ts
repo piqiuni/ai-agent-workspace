@@ -73,15 +73,24 @@ export function createGatewayP2pProductionRoutePolicyProvider(
         return null;
       }
       const issuedAt = now();
+      const ticketIssuedAt = input.ticketIssuedAt ?? route.sessionStartedAt;
+      if (
+        !Number.isSafeInteger(ticketIssuedAt) ||
+        ticketIssuedAt < 0 ||
+        !Number.isSafeInteger(route.sessionStartedAt)
+      ) {
+        return null;
+      }
+      const sessionStartedAt = Math.max(route.sessionStartedAt, ticketIssuedAt);
       const absoluteExpiresAt =
-        route.sessionStartedAt + frozenPolicy.maxSessionDurationMs;
+        sessionStartedAt + frozenPolicy.maxSessionDurationMs;
       const expiresAt = Math.min(
         issuedAt + frozenPolicy.leaseDurationMs,
         absoluteExpiresAt,
       );
       if (
         !Number.isSafeInteger(issuedAt) ||
-        issuedAt < route.sessionStartedAt ||
+        issuedAt < sessionStartedAt ||
         expiresAt <= issuedAt
       ) {
         return null;
@@ -94,7 +103,7 @@ export function createGatewayP2pProductionRoutePolicyProvider(
         killGeneration: frozenPolicy.killGeneration,
         relayHealthy: true,
         lease: Object.freeze({
-          sessionStartedAt: route.sessionStartedAt,
+          sessionStartedAt,
           issuedAt,
           expiresAt,
           absoluteExpiresAt,

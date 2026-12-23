@@ -118,13 +118,17 @@ release.
   `p2p_signaling` frames carry one Relay Noise outer frame each. The decrypted
   plaintext is strict UTF-8 JSON: either a `p2p-signaling-v1` envelope or one
   of the Gateway control messages `p2p.ticket.request`, `p2p.ticket.issued`,
-  `p2p.lease.renew`, `p2p.lease`, `p2p.confirmed`, and `p2p.error`. The
-  Gateway issues short-lived signed `CandidateTicket` values, computes the
-  ticket/session digests, calls `GatewayP2pAdapter.openAttempt()`, and routes
+  `p2p.lease.renew`, `p2p.confirmed`, and `p2p.error`. Lease updates are flat
+  shared `LeaseReport` objects parsed and verified with `parseLeaseReport()` and
+  `verifyLeaseReport()`; their `sessionStartedAt` is derived from the attempt's
+  ticket epoch so it never predates ticket issuance. The Gateway issues
+  short-lived signed `CandidateTicket` values, computes the ticket/session
+  digests, calls `GatewayP2pAdapter.openAttempt()`, and routes
   Offer/Answer/candidates/close/confirm envelopes to the active handle. It
-  renews leases on authenticated sessions and on mobile request. The signaling
-  plaintext limit is 65,504 bytes so one Relay Noise outer frame fits the
-  Relay's 65,536-byte ciphertext cap.
+  renews leases on authenticated sessions and on mobile request. Terminal
+  errors remain ordered in the outbound queue even if session cleanup marks the
+  entry closed first. The signaling plaintext limit is 65,504 bytes so one
+  Relay Noise outer frame fits the Relay's 65,536-byte ciphertext cap.
 - **Staged quarantine:** before Confirm, only `hello`/`welcome`, requests
   explicitly admitted by `allowStagedRequest` for shadow resync, and their
   response/stream/ack traffic are allowed. Business reads, streams, and
@@ -146,8 +150,10 @@ release.
   protocol, DataChannel, and PeerConnection in order.
   `node-datachannel.cleanup()` runs only when the adapter closes, never per
   attempt. `GatewayP2pNoiseChannel.close()` cancels and awaits an in-progress
-  responder, and retains its sidecar handle if close fails. A cleanup failure
-  propagates, blocks new attempts, and stays quarantined until process restart.
+  responder. If abort races an accepted `begin`, the engine returns the late
+  handle to the owning channel, which closes and retains it for retry if close
+  fails. A cleanup failure propagates, blocks new attempts, and stays
+  quarantined until process restart.
 
 ## Deterministic and Loopback Evidence
 
@@ -160,22 +166,24 @@ release.
   cancellation/revocation races, cleanup failure blocking, write fences,
   staged-operation rejection, ticket expiry, and lease expiry.
 - `server/test/mobile-p2p-loopback.test.ts`: real `node-datachannel@0.33.7`
-  loopback between an initiator peer and the Gateway adapter through shared
-  ticket/Offer/Answer/candidate contracts, real host candidates, a real
-  DataChannel opened by the test-controlled initiator with `ordered: true`, the
-  test-only controlled-peer reliability attestation, a deterministic test Noise
-  framing transform, the existing `mobile-protocol-v1` `hello/welcome` and read
-  request path, and a 200,000-byte opaque logical message. This is loopback
-  adapter evidence only; it is not mobile Noise_IK or cellular/NAT evidence.
+  production-runtime no-options channel check proving `getReliability()`
+  returns `null`, plus controlled-peer loopback between an initiator peer and
+  the Gateway adapter through shared ticket/Offer/Answer/candidate contracts,
+  real host candidates, a test-opened `ordered: true` DataChannel, the test-only
+  reliability attestation, a deterministic test Noise framing transform, the
+  existing `mobile-protocol-v1` `hello/welcome` and read request path, and a
+  200,000-byte opaque logical message. This is loopback adapter evidence only;
+  it is not mobile Noise_IK or cellular/NAT evidence.
 - `server/test/mobile-p2p-noise-sidecar.test.ts`: host V2/V3 Rust Noise sidecar
   probe, production-startup sidecar validation, close-failure handle retention,
   and complete P2P IK domain handshake with encrypted records using #519's
   `SovrelMobileE2EE/p2p/v1\0` domain and 65,539-byte outer-frame bound.
 - `server/test/mobile-p2p-production-signaling.test.ts`: authenticated Relay
   `SRP1` dispatch, ticket issuance and Ed25519 verification, production
-  `openAttempt`, Offer/Answer routing, Noise authentication, lease renewal,
-  unknown-session rejection, malformed-message isolation, and Relay-close
-  cleanup.
+  `openAttempt`, Offer/Answer routing, Noise authentication, shared
+  `LeaseReport` parsing/verification and renewal, terminal DataChannel error
+  delivery, unknown-session rejection, malformed-message isolation, and
+  Relay-close cleanup.
 - `server/test/mobile-p2p-relay-frame.test.ts`: Relay `SRP1` header validation,
   role separation, malformed-frame rejection, and the 65,536-byte ciphertext
   boundary.
@@ -194,15 +202,20 @@ release.
   non-future-dated leases, Offer-embedded candidate quota, global Relay+P2P
   write gate, staged quarantine/shadow path, unverifiable DataChannel
   reliability, and OpenSSL/native-addon SBOM attribution.
+- `server/test/mobile-noise-transport.test.ts`: Rust Noise sidecar protocol and
+  frame limits, including an abort racing an accepted `begin` with a failed
+  first close and successful retained-handle retry.
 
 Local verification on 2026-12-23:
 
-- Gateway P2P and production-wiring suite: **57/57 passed** across adapter,
+- Gateway P2P and production-wiring suite: **58/58 passed** across adapter,
   lifecycle, loopback, runtime-hook, review-regression, production-signaling,
   relay-frame, production-startup, and host Rust Noise sidecar tests.
 - Existing Gateway Runtime/Relay/protocol/noise regression selection:
-  **33/33 passed**.
+  **36/36 passed**.
 - Shared `@sovrel/p2p-transport` suite: **89/89 passed**.
+- Exact CI `npm run test:mobile-p2p-gateway` command with the real Windows
+  sidecar and `SOVREL_REQUIRE_MOBILE_E2EE_TESTS=1`: **10/10 passed**.
 - `check-source-lines.mjs`: passed (800-line ceiling).
 - `i18n-audit.mjs --strict`: 0 unmigrated strings.
 - `git diff --check` passed.

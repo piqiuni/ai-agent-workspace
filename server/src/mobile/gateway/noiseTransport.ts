@@ -154,10 +154,8 @@ export class RustNoiseResponderEngine implements GatewayNoiseEngine {
       binding,
     });
     const handleId = requireString(response, "handleId");
-    if (signal?.aborted) {
-      await this.requestForHandle(handleId, { op: "close" });
-      throw new Error("gateway_noise_transport_aborted");
-    }
+    // If abort arrives after begin was accepted, return the handle so the
+    // caller that owns the channel can close and retain it for retry.
     return handleId;
   }
 

@@ -217,6 +217,15 @@ test("production route policy binds the live Relay lease and fails closed at its
       absoluteExpiresAt: 280_900,
     },
   });
+  assert.deepEqual(
+    provider.inspect({ ...input, ticketIssuedAt: 1_000 })?.lease,
+    {
+      sessionStartedAt: 1_000,
+      issuedAt: 1_000,
+      expiresAt: 61_000,
+      absoluteExpiresAt: 281_000,
+    },
+  );
   now = 280_850;
   assert.equal(provider.inspect(input)?.lease.expiresAt, 280_900);
   assert.equal(
