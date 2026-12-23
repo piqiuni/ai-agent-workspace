@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(fileURLToPath(import.meta.url), "..", "..");
 
 const SCOPE_PATTERNS = [
+  { dir: "packages", pattern: /^packages\/[^/]+\/test\/.*\.test\.ts$/ },
   { dir: "server/test", pattern: /^server\/test\/.*\.test\.ts$/ },
   { dir: "web/test", pattern: /^web\/test\/.*\.test\.ts$/ },
   { dir: "scripts", pattern: /^scripts\/.*\.test\.mjs$/ },
@@ -45,6 +46,7 @@ function discoverTests() {
 }
 
 function scopeOf(file) {
+  if (file.startsWith("packages/")) return `packages/${file.split("/")[1] ?? "unknown"}`;
   return file.startsWith("server/test/") ? "server/test" : file.startsWith("web/test/") ? "web/test" : "scripts";
 }
 

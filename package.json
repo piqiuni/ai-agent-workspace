@@ -8,7 +8,8 @@
     "node": ">=22.2"
   },
   "workspaces": [
-    "packages/mobile-contracts"
+    "packages/mobile-contracts",
+    "packages/p2p-transport"
   ],
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
@@ -16,7 +17,10 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build": "npm run build:web && npm run build:server",
     "build:web": "vite build --config web/vite.config.ts",
-    "build:contracts": "npm run build --workspace @sovrel/mobile-contracts",
+    "build:contracts": "npm run build --workspace @sovrel/mobile-contracts && npm run build --workspace @sovrel/p2p-transport",
+    "build:p2p-transport": "npm run build --workspace @sovrel/p2p-transport",
+    "test:p2p-transport": "npm test --workspace @sovrel/p2p-transport",
+    "typecheck:p2p-transport": "npm run typecheck --workspace @sovrel/p2p-transport",
     "build:server": "npm run build:contracts && tsc -p server/tsconfig.json",
     "build:relay": "npm --prefix relay run build",
     "build:mobile-noise": "node scripts/build-mobile-noise.mjs",
@@ -71,7 +75,7 @@
     "plugin:validate": "node scripts/validate-plugin.mjs",
     "check:lines": "node scripts/check-source-lines.mjs",
     "check:i18n": "node scripts/i18n-audit.mjs --strict",
-    "typecheck": "npm run build:contracts && tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "typecheck": "npm run build:contracts && npm run typecheck:p2p-transport && tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "pretest": "npm run build:contracts",
     "test": "node scripts/run-tests.mjs"
   },

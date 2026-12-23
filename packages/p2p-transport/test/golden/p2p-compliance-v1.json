@@ -1,0 +1,1625 @@
+{
+  "version": "p2p-compliance-golden-v1",
+  "patchSemantics": "RFC 7386 merge patch: objects merge recursively, null deletes, arrays replace",
+  "derived": {
+    "stagePreAnswer": "pre-answer",
+    "stageFinal": "final",
+    "candidateTicketDigest": "e2e99ead52da7dbdffc19e4be0c6e7f42f865f82c21b0adf28ac232e24e1069a",
+    "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+    "offerDigest": "62dd67f0b2f5630e9bc526541a296ec506c8ee208db0a5a4135038981fcff4e0",
+    "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+    "answerDigest": "136374507c16b76dd546f50027ce2863897c2b1cec5aaac37b9289c8058a5ed0",
+    "transportProfileDigest": "a71e9ae9982e49503e40bfa1f0d27033c4f673ce85a6b32a66cafd5c96a8645e",
+    "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+    "commitTokenDigest": "fc9c489908d481aaa161d12147e2f334b1128b3164aa8f19dca7db86df37b4f1"
+  },
+  "base": {
+    "ticket": {
+      "v": 1,
+      "bindingVersion": "p2p-binding-v1",
+      "protocolVersion": "mobile-protocol-v1",
+      "transportVersion": "p2p-transport-v1",
+      "signalingVersion": "p2p-signaling-v1",
+      "gatewayId": "gateway.fixture-1",
+      "deviceId": "device.fixture-1",
+      "gatewayKeyEpoch": 7,
+      "deviceKeyEpoch": 9,
+      "grantRevision": 12,
+      "capabilitySetDigest": "0101010101010101010101010101010101010101010101010101010101010101",
+      "p2pPolicyRevision": 4,
+      "killGeneration": 3,
+      "routeGeneration": 42,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "bootstrapDigest": "0202020202020202020202020202020202020202020202020202020202020202",
+      "connectionNonce": "1111111111111111111111111111111111111111111111111111111111111111",
+      "offererRole": "mobile",
+      "answererRole": "gateway",
+      "allowedIceProfiles": [
+        {
+          "id": "p2p.ice-udp",
+          "transport": "udp",
+          "stunMode": "self-hosted",
+          "stunServiceId": "stun.fixture-1",
+          "turnEnabled": false,
+          "publicStunEnabled": false
+        }
+      ],
+      "candidatePolicy": {
+        "gatherHost": true,
+        "gatherSrflx": true,
+        "gatherRelay": false,
+        "trickle": true,
+        "maxCandidatesPerEnd": 32
+      },
+      "limits": {
+        "maxCandidatesPerEnd": 32,
+        "maxSignalingEnvelopes": 32,
+        "maxEnvelopeBytes": 65536,
+        "maxTotalCiphertextBytes": 262144,
+        "maxLogicalMessageBytes": 524288,
+        "maxFragments": 16
+      },
+      "issuedAt": 1800000000000,
+      "expiresAt": 1800000015000,
+      "authContext": {
+        "authority": "gateway",
+        "algorithm": "ed25519",
+        "signerKeyEpoch": 7,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "extensions": {
+        "sovrel.example": "compat-v1"
+      }
+    },
+    "offer": {
+      "descriptionType": "offer",
+      "sdp": "v=0\r\na=ice-ufrag:fixtureUfrag\r\na=ice-pwd:fixtureCredential01\r\n",
+      "iceUfrag": "fixtureUfrag",
+      "icePassword": "fixtureCredential01",
+      "dtlsRole": "actpass",
+      "dtlsFingerprints": [
+        {
+          "algorithm": "sha-256",
+          "value": "AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA"
+        }
+      ],
+      "candidatePolicy": {
+        "gatherHost": true,
+        "gatherSrflx": true,
+        "gatherRelay": false,
+        "trickle": true,
+        "maxCandidatesPerEnd": 32
+      }
+    },
+    "answer": {
+      "descriptionType": "answer",
+      "sdp": "v=0\r\na=ice-ufrag:answerUfrag\r\na=ice-pwd:answerCredential01\r\n",
+      "iceUfrag": "answerUfrag",
+      "icePassword": "answerCredential01",
+      "dtlsRole": "active",
+      "dtlsFingerprints": [
+        {
+          "algorithm": "sha-256",
+          "value": "AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA"
+        }
+      ],
+      "candidatePolicy": {
+        "gatherHost": true,
+        "gatherSrflx": true,
+        "gatherRelay": false,
+        "trickle": true,
+        "maxCandidatesPerEnd": 32
+      }
+    },
+    "transportProfile": {
+      "version": "p2p-transport-profile-v1",
+      "kind": "primary-v1",
+      "dataChannelLabel": "sovrel-p2p-v1",
+      "reliable": true,
+      "ordered": true,
+      "binary": true,
+      "payloadVersion": "p2p-payload-v1",
+      "maxMessageSize": 262144,
+      "maxNoiseOuterFrameBytes": 65539,
+      "maxNoiseApplicationPayloadBytes": 65507,
+      "maxFragmentCount": 16,
+      "maxLogicalMessageBytes": 524288
+    },
+    "offerEnvelope": {
+      "v": 1,
+      "type": "offer",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "seq": 1,
+      "nonce": "1111111111111111111111111111111111111111111111111111111111111111",
+      "sentAt": 1800000001000,
+      "expiresAt": 1800000010000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "offerDigest": "62dd67f0b2f5630e9bc526541a296ec506c8ee208db0a5a4135038981fcff4e0",
+      "webrtcDescription": {
+        "descriptionType": "offer",
+        "sdp": "v=0\r\na=ice-ufrag:fixtureUfrag\r\na=ice-pwd:fixtureCredential01\r\n",
+        "iceUfrag": "fixtureUfrag",
+        "icePassword": "fixtureCredential01",
+        "dtlsRole": "actpass",
+        "dtlsFingerprints": [
+          {
+            "algorithm": "sha-256",
+            "value": "AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA"
+          }
+        ],
+        "candidatePolicy": {
+          "gatherHost": true,
+          "gatherSrflx": true,
+          "gatherRelay": false,
+          "trickle": true,
+          "maxCandidatesPerEnd": 32
+        }
+      }
+    },
+    "answerEnvelope": {
+      "v": 1,
+      "type": "answer",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "gateway",
+      "seq": 1,
+      "nonce": "2222222222222222222222222222222222222222222222222222222222222222",
+      "sentAt": 1800000002000,
+      "expiresAt": 1800000011000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "answerDigest": "136374507c16b76dd546f50027ce2863897c2b1cec5aaac37b9289c8058a5ed0",
+      "transportProfileDigest": "a71e9ae9982e49503e40bfa1f0d27033c4f673ce85a6b32a66cafd5c96a8645e",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "webrtcDescription": {
+        "descriptionType": "answer",
+        "sdp": "v=0\r\na=ice-ufrag:answerUfrag\r\na=ice-pwd:answerCredential01\r\n",
+        "iceUfrag": "answerUfrag",
+        "icePassword": "answerCredential01",
+        "dtlsRole": "active",
+        "dtlsFingerprints": [
+          {
+            "algorithm": "sha-256",
+            "value": "AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA"
+          }
+        ],
+        "candidatePolicy": {
+          "gatherHost": true,
+          "gatherSrflx": true,
+          "gatherRelay": false,
+          "trickle": true,
+          "maxCandidatesPerEnd": 32
+        }
+      }
+    },
+    "phaseCandidate": {
+      "v": 1,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "candidateIndex": 0,
+      "candidate": {
+        "foundation": "fixtureF",
+        "component": "rtp",
+        "transport": "udp",
+        "address": "192.0.2.10",
+        "port": 49160,
+        "priority": 2122260223,
+        "type": "host"
+      },
+      "candidateDigest": "30a9d89789d8ed467a3b1ad79e974cb2f2b0f3f873d36fdf746e791c253df5a9"
+    },
+    "finalCandidate": {
+      "v": 1,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "candidateIndex": 0,
+      "candidate": {
+        "foundation": "fixtureF",
+        "component": "rtp",
+        "transport": "udp",
+        "address": "192.0.2.10",
+        "port": 49160,
+        "priority": 2122260223,
+        "type": "host"
+      },
+      "candidateDigest": "3305cf9cb6aaac52004a582eca709e7072821d94292b9c325cb3fad5351ab94e"
+    },
+    "phaseCandidateBatch": {
+      "v": 1,
+      "type": "candidate-batch",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "seq": 2,
+      "nonce": "3333333333333333333333333333333333333333333333333333333333333333",
+      "sentAt": 1800000003000,
+      "expiresAt": 1800000012000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "candidates": [
+        {
+          "v": 1,
+          "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+          "senderRole": "mobile",
+          "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+          "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+          "candidateIndex": 0,
+          "candidate": {
+            "foundation": "fixtureF",
+            "component": "rtp",
+            "transport": "udp",
+            "address": "192.0.2.10",
+            "port": 49160,
+            "priority": 2122260223,
+            "type": "host"
+          },
+          "candidateDigest": "30a9d89789d8ed467a3b1ad79e974cb2f2b0f3f873d36fdf746e791c253df5a9"
+        }
+      ]
+    },
+    "finalCandidateBatch": {
+      "v": 1,
+      "type": "candidate-batch",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "seq": 2,
+      "nonce": "3333333333333333333333333333333333333333333333333333333333333333",
+      "sentAt": 1800000003000,
+      "expiresAt": 1800000012000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "candidates": [
+        {
+          "v": 1,
+          "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+          "senderRole": "mobile",
+          "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+          "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+          "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+          "candidateIndex": 0,
+          "candidate": {
+            "foundation": "fixtureF",
+            "component": "rtp",
+            "transport": "udp",
+            "address": "192.0.2.10",
+            "port": 49160,
+            "priority": 2122260223,
+            "type": "host"
+          },
+          "candidateDigest": "3305cf9cb6aaac52004a582eca709e7072821d94292b9c325cb3fad5351ab94e"
+        }
+      ]
+    },
+    "finalEndOfCandidates": {
+      "v": 1,
+      "type": "end-of-candidates",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "seq": 2,
+      "nonce": "7777777777777777777777777777777777777777777777777777777777777777",
+      "sentAt": 1800000003000,
+      "expiresAt": 1800000012000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "candidateCount": 1
+    },
+    "finalClose": {
+      "v": 1,
+      "type": "close",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "mobile",
+      "seq": 2,
+      "nonce": "7777777777777777777777777777777777777777777777777777777777777777",
+      "sentAt": 1800000003000,
+      "expiresAt": 1800000012000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "reason": "normal"
+    },
+    "confirmEnvelope": {
+      "v": 1,
+      "type": "confirm",
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "senderRole": "gateway",
+      "seq": 1,
+      "nonce": "5555555555555555555555555555555555555555555555555555555555555555",
+      "sentAt": 1800000004000,
+      "expiresAt": 1800000012000,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "connectionEpoch": 3,
+      "commitTokenDigest": "fc9c489908d481aaa161d12147e2f334b1128b3164aa8f19dca7db86df37b4f1"
+    },
+    "leaseReport": {
+      "v": 1,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "routeGeneration": 42,
+      "grantRevision": 12,
+      "p2pPolicyRevision": 4,
+      "killGeneration": 3,
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "sessionStartedAt": 1800000001000,
+      "issuedAt": 1800000003000,
+      "expiresAt": 1800000063000,
+      "absoluteExpiresAt": 1800028801000
+    },
+    "qualityPolicy": {
+      "v": 1,
+      "policyVersion": "p2p-quality-policy-v1",
+      "policyRevision": 4,
+      "killGeneration": 3,
+      "minRelayValidSamples": 40,
+      "minDirectValidSamples": 40,
+      "windowDurationMs": 5000,
+      "minRttImprovementBps": 1500,
+      "minThroughputGainBps": 2000,
+      "maxP95RegressionBps": 1000,
+      "maxFailureRatioBps": 500,
+      "consecutivePassWindows": 3,
+      "consecutiveDegradeWindows": 3,
+      "retryCooldownMs": 30000
+    },
+    "relayQuality": {
+      "v": 1,
+      "policyVersion": "p2p-quality-policy-v1",
+      "policyRevision": 4,
+      "killGeneration": 3,
+      "routeGeneration": 42,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "p2pBindingDigest": "0303030303030303030303030303030303030303030303030303030303030303",
+      "path": "relay",
+      "windowIndex": 0,
+      "comparedNetworkStateDigest": "0101010101010101010101010101010101010101010101010101010101010101",
+      "probeVersion": "p2p-quality-probe-v1",
+      "windowStartedAt": 1800000020000,
+      "windowEndedAt": 1800000025000,
+      "completeWindow": true,
+      "validSamples": 50,
+      "failedSamples": 2,
+      "timeoutSamples": 0,
+      "rttP50Micros": 10000,
+      "rttP95Micros": 16000,
+      "throughputBytesPerSecond": 2000000
+    },
+    "directQuality": {
+      "v": 1,
+      "policyVersion": "p2p-quality-policy-v1",
+      "policyRevision": 4,
+      "killGeneration": 3,
+      "routeGeneration": 42,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "p2pBindingDigest": "0303030303030303030303030303030303030303030303030303030303030303",
+      "path": "direct",
+      "windowIndex": 0,
+      "comparedNetworkStateDigest": "0101010101010101010101010101010101010101010101010101010101010101",
+      "probeVersion": "p2p-quality-probe-v1",
+      "windowStartedAt": 1800000020000,
+      "windowEndedAt": 1800000025000,
+      "completeWindow": true,
+      "validSamples": 50,
+      "failedSamples": 1,
+      "timeoutSamples": 0,
+      "rttP50Micros": 7000,
+      "rttP95Micros": 15000,
+      "throughputBytesPerSecond": 3000000
+    },
+    "snapshotRelayPreparing": {
+      "v": 1,
+      "p2pSessionId": "11111111-2222-4333-8444-555555555555",
+      "routeGeneration": 42,
+      "sessionScopeDigest": "24b3cc407311de08a8d9831450c686e7b4d8988efbaaf6bf151a7aad26232f98",
+      "signalingBindingDigest": "093a61c447c1991109622b6a2a72175b3a520c67f1b8c41798c6fe32448c64a2",
+      "p2pBindingDigest": "e26f1b9f0432c99b2fc167718917649e20e4e066dca73a638d844257eee4571a",
+      "candidateState": "complete",
+      "iceState": "connected",
+      "authState": "authenticated",
+      "qualityState": "passed",
+      "switchState": "preparing",
+      "effectivePath": "relay",
+      "updatedAt": 1800000005000,
+      "evidence": {
+        "finalBindingVerified": true,
+        "qualityPolicyAccepted": true,
+        "routeGenerationCurrent": true,
+        "leaseValid": true,
+        "policyCurrent": true,
+        "relayHealthy": true,
+        "noInFlightWrites": true,
+        "noOutcomeUnknownWrites": true,
+        "newConnectionEpochPrepared": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "offerAcceptedPreAnswer",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.offerEnvelope"
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "answerAcceptedFinal",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.answerEnvelope"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "answerBeforeFinalMaterialRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.answerEnvelope"
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "digest_mismatch"
+      }
+    },
+    {
+      "name": "offerRoleSwapRejected",
+      "operation": "parseSignalingEnvelope",
+      "input": {
+        "ref": "base.offerEnvelope",
+        "patch": {
+          "senderRole": "gateway"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "role_mismatch"
+      }
+    },
+    {
+      "name": "answerRoleSwapRejected",
+      "operation": "parseSignalingEnvelope",
+      "input": {
+        "ref": "base.answerEnvelope",
+        "patch": {
+          "senderRole": "mobile"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "role_mismatch"
+      }
+    },
+    {
+      "name": "offerTamperRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.offerEnvelope",
+        "patch": {
+          "webrtcDescription": {
+            "sdp": "tampered"
+          }
+        }
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "digest_mismatch"
+      }
+    },
+    {
+      "name": "phaseCandidateAccepted",
+      "operation": "verifyCandidateEnvelope",
+      "input": {
+        "ref": "base.phaseCandidate"
+      },
+      "context": {
+        "material": "pre-answer"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalCandidateAccepted",
+      "operation": "verifyCandidateEnvelope",
+      "input": {
+        "ref": "base.finalCandidate"
+      },
+      "context": {
+        "material": "final"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalCandidateMissingFinalRejected",
+      "operation": "verifyCandidateEnvelope",
+      "input": {
+        "ref": "base.phaseCandidate"
+      },
+      "context": {
+        "material": "final"
+      },
+      "expected": {
+        "ok": false,
+        "code": "missing_field"
+      }
+    },
+    {
+      "name": "phaseCandidateWithFinalRejected",
+      "operation": "verifyCandidateEnvelope",
+      "input": {
+        "ref": "base.finalCandidate"
+      },
+      "context": {
+        "material": "pre-answer"
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "candidateTamperRejected",
+      "operation": "verifyCandidateEnvelope",
+      "input": {
+        "ref": "base.finalCandidate",
+        "patch": {
+          "candidate": {
+            "address": "192.0.2.99"
+          }
+        }
+      },
+      "context": {
+        "material": "final"
+      },
+      "expected": {
+        "ok": false,
+        "code": "digest_mismatch"
+      }
+    },
+    {
+      "name": "phaseCandidateBatchAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.phaseCandidateBatch"
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalCandidateBatchAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalCandidateBatch"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalCandidateBatchMissingFinalRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.phaseCandidateBatch"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "missing_field"
+      }
+    },
+    {
+      "name": "phaseCandidateBatchWithFinalRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalCandidateBatch"
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "phaseEndOfCandidatesAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalEndOfCandidates",
+        "patch": {
+          "p2pBindingDigest": null
+        }
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalEndOfCandidatesAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalEndOfCandidates"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalEndOfCandidatesMissingFinalRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalEndOfCandidates",
+        "patch": {
+          "p2pBindingDigest": null
+        }
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "missing_field"
+      }
+    },
+    {
+      "name": "phaseEndOfCandidatesWithFinalRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalEndOfCandidates"
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "phaseCloseAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalClose",
+        "patch": {
+          "p2pBindingDigest": null
+        }
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalCloseAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalClose"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "finalCloseMissingFinalRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalClose",
+        "patch": {
+          "p2pBindingDigest": null
+        }
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "missing_field"
+      }
+    },
+    {
+      "name": "phaseCloseWithFinalRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.finalClose"
+      },
+      "context": {
+        "material": "pre-answer",
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "identicalDuplicateIsIdempotent",
+      "operation": "classifySignalingReplay",
+      "input": {
+        "ref": "base.offerEnvelope"
+      },
+      "input2": {
+        "ref": "base.offerEnvelope"
+      },
+      "expected": {
+        "ok": true,
+        "result": "idempotent"
+      }
+    },
+    {
+      "name": "sameSeqDifferentNonceConflicts",
+      "operation": "classifySignalingReplay",
+      "input": {
+        "ref": "base.offerEnvelope"
+      },
+      "input2": {
+        "ref": "base.offerEnvelope",
+        "patch": {
+          "nonce": "9999999999999999999999999999999999999999999999999999999999999999"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "replay_conflict"
+      }
+    },
+    {
+      "name": "sameNonceNextSeqRejected",
+      "operation": "classifySignalingReplay",
+      "input": {
+        "ref": "base.finalCandidateBatch"
+      },
+      "input2": {
+        "ref": "base.finalCandidateBatch",
+        "patch": {
+          "seq": 3
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "nonce_reuse"
+      }
+    },
+    {
+      "name": "crossRoleNonceReplayRejected",
+      "operation": "classifySignalingReplay",
+      "input": {
+        "ref": "base.offerEnvelope"
+      },
+      "input2": {
+        "ref": "base.answerEnvelope",
+        "patch": {
+          "nonce": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "replay_conflict"
+      }
+    },
+    {
+      "name": "nextSequenceAccepted",
+      "operation": "assertNextSignalingSequence",
+      "input": {
+        "ref": "base.finalCandidateBatch"
+      },
+      "context": {
+        "previousSeq": 1
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "sequenceGapRejected",
+      "operation": "assertNextSignalingSequence",
+      "input": {
+        "ref": "base.finalCandidateBatch",
+        "patch": {
+          "seq": 4
+        }
+      },
+      "context": {
+        "previousSeq": 1
+      },
+      "expected": {
+        "ok": false,
+        "code": "sequence_out_of_order"
+      }
+    },
+    {
+      "name": "confirmWithWriteFenceAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000,
+        "options": {
+          "writeFenceGeneration": 7
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "confirmWithExpectedDigestAccepted",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000,
+        "options": {
+          "expectedCommitTokenDigest": "fc9c489908d481aaa161d12147e2f334b1128b3164aa8f19dca7db86df37b4f1"
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "confirmWithoutExpectationRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000,
+        "options": {}
+      },
+      "expected": {
+        "ok": false,
+        "code": "missing_field"
+      }
+    },
+    {
+      "name": "confirmWrongExpectedDigestRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000,
+        "options": {
+          "expectedCommitTokenDigest": "0101010101010101010101010101010101010101010101010101010101010101"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "digest_mismatch"
+      }
+    },
+    {
+      "name": "confirmDisagreeingExpectationsRejected",
+      "operation": "verifySignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope"
+      },
+      "context": {
+        "material": "final",
+        "now": 1800000004000,
+        "options": {
+          "writeFenceGeneration": 7,
+          "expectedCommitTokenDigest": "0101010101010101010101010101010101010101010101010101010101010101"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "digest_mismatch"
+      }
+    },
+    {
+      "name": "confirmInvalidDigestFormatRejected",
+      "operation": "parseSignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope",
+        "patch": {
+          "commitTokenDigest": "secret"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "invalid_format"
+      }
+    },
+    {
+      "name": "confirmExtensionBypassRejected",
+      "operation": "parseSignalingEnvelope",
+      "input": {
+        "ref": "base.confirmEnvelope",
+        "patch": {
+          "extensions": {
+            "sovrel.committokendigest": "0101010101010101010101010101010101010101010101010101010101010101"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "sensitive_field"
+      }
+    },
+    {
+      "name": "leaseAccepted",
+      "operation": "verifyLeaseReport",
+      "input": {
+        "ref": "base.leaseReport"
+      },
+      "context": {
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "leaseExpiredRejected",
+      "operation": "verifyLeaseReport",
+      "input": {
+        "ref": "base.leaseReport"
+      },
+      "context": {
+        "now": 1800000063000
+      },
+      "expected": {
+        "ok": false,
+        "code": "expired"
+      }
+    },
+    {
+      "name": "leaseKillGenerationMismatchRejected",
+      "operation": "verifyLeaseReport",
+      "input": {
+        "ref": "base.leaseReport",
+        "patch": {
+          "killGeneration": 2
+        }
+      },
+      "context": {
+        "now": 1800000004000
+      },
+      "expected": {
+        "ok": false,
+        "code": "digest_mismatch"
+      }
+    },
+    {
+      "name": "leaseOver60SecondsRejected",
+      "operation": "parseLeaseReport",
+      "input": {
+        "ref": "base.leaseReport",
+        "patch": {
+          "expiresAt": 1800000064000
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "out_of_range"
+      }
+    },
+    {
+      "name": "leaseAbsoluteCapExceededRejected",
+      "operation": "parseLeaseReport",
+      "input": {
+        "ref": "base.leaseReport",
+        "patch": {
+          "absoluteExpiresAt": 1800028801001
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "out_of_range"
+      }
+    },
+    {
+      "name": "qualityAccepted",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": true,
+          "reason": "accepted",
+          "rttImprovementBps": 3000,
+          "throughputGainBps": 5000,
+          "p95RegressionBps": 0,
+          "relayFailureRatioBps": 384,
+          "directFailureRatioBps": 196
+        }
+      }
+    },
+    {
+      "name": "qualityP95RegressionRejected",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality",
+          "patch": {
+            "rttP95Micros": 18000
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": false,
+          "reason": "p95_regression",
+          "rttImprovementBps": 3000,
+          "throughputGainBps": 5000,
+          "p95RegressionBps": 1250,
+          "relayFailureRatioBps": 384,
+          "directFailureRatioBps": 196
+        }
+      }
+    },
+    {
+      "name": "qualityFailureRatioRejected",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality",
+          "patch": {
+            "failedSamples": 10
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": false,
+          "reason": "failure_ratio_exceeded",
+          "rttImprovementBps": 3000,
+          "throughputGainBps": 5000,
+          "p95RegressionBps": 0,
+          "relayFailureRatioBps": 384,
+          "directFailureRatioBps": 1666
+        }
+      }
+    },
+    {
+      "name": "qualityNotImprovedRejected",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality",
+          "patch": {
+            "rttP50Micros": 9900,
+            "rttP95Micros": 16000,
+            "throughputBytesPerSecond": 2010000
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": false,
+          "reason": "not_improved",
+          "rttImprovementBps": 100,
+          "throughputGainBps": 50,
+          "p95RegressionBps": 0,
+          "relayFailureRatioBps": 384,
+          "directFailureRatioBps": 196
+        }
+      }
+    },
+    {
+      "name": "qualityInsufficientSamplesRejected",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality",
+          "patch": {
+            "validSamples": 39
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": false,
+          "reason": "insufficient_samples",
+          "rttImprovementBps": 0,
+          "throughputGainBps": 0,
+          "p95RegressionBps": 0,
+          "relayFailureRatioBps": 0,
+          "directFailureRatioBps": 0
+        }
+      }
+    },
+    {
+      "name": "qualityNetworkMismatchRejected",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality",
+          "patch": {
+            "comparedNetworkStateDigest": "0202020202020202020202020202020202020202020202020202020202020202"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": false,
+          "reason": "network_mismatch",
+          "rttImprovementBps": 0,
+          "throughputGainBps": 0,
+          "p95RegressionBps": 0,
+          "relayFailureRatioBps": 0,
+          "directFailureRatioBps": 0
+        }
+      }
+    },
+    {
+      "name": "qualityPolicyMismatchRejected",
+      "operation": "evaluateQualityPair",
+      "input": {
+        "policy": {
+          "ref": "base.qualityPolicy"
+        },
+        "relay": {
+          "ref": "base.relayQuality"
+        },
+        "direct": {
+          "ref": "base.directQuality",
+          "patch": {
+            "policyRevision": 5
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "accepted": false,
+          "reason": "policy_mismatch",
+          "rttImprovementBps": 0,
+          "throughputGainBps": 0,
+          "p95RegressionBps": 0,
+          "relayFailureRatioBps": 0,
+          "directFailureRatioBps": 0
+        }
+      }
+    },
+    {
+      "name": "candidateAvailableOnly",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "iceState": "checking",
+          "authState": "not_started",
+          "qualityState": "not_started",
+          "switchState": "blocked",
+          "evidence": {
+            "finalBindingVerified": false,
+            "qualityPolicyAccepted": false
+          }
+        }
+      },
+      "context": {
+        "raw": false
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": false,
+          "authenticated": false,
+          "qualityAccepted": false,
+          "switchAllowed": false,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "iceConnectedNotAuthenticated",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "authState": "handshaking",
+          "qualityState": "not_started",
+          "switchState": "blocked",
+          "evidence": {
+            "finalBindingVerified": false,
+            "qualityPolicyAccepted": false
+          }
+        }
+      },
+      "context": {
+        "raw": false
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": true,
+          "authenticated": false,
+          "qualityAccepted": false,
+          "switchAllowed": false,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "authenticatedNotQualityAccepted",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "qualityState": "not_started",
+          "switchState": "blocked",
+          "evidence": {
+            "qualityPolicyAccepted": false
+          }
+        }
+      },
+      "context": {
+        "raw": false
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": true,
+          "authenticated": true,
+          "qualityAccepted": false,
+          "switchAllowed": false,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "qualityAcceptedButWriteFenceBlocksSwitch",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "switchState": "blocked",
+          "evidence": {
+            "noInFlightWrites": false
+          }
+        }
+      },
+      "context": {
+        "raw": false
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": true,
+          "authenticated": true,
+          "qualityAccepted": true,
+          "switchAllowed": false,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "relayPreparingSwitchAllowed",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing"
+      },
+      "context": {
+        "raw": false
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": true,
+          "authenticated": true,
+          "qualityAccepted": true,
+          "switchAllowed": true,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "directCommittedEffective",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "switchState": "committed",
+          "effectivePath": "direct"
+        }
+      },
+      "context": {
+        "raw": false
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": true,
+          "authenticated": true,
+          "qualityAccepted": true,
+          "switchAllowed": false,
+          "directEffective": true
+        }
+      }
+    },
+    {
+      "name": "effectivePathNoneRelayHealthyCannotEnableSwitch",
+      "operation": "deriveP2pStages",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "effectivePath": "none"
+        }
+      },
+      "context": {
+        "raw": true
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": false,
+          "iceConnected": false,
+          "authenticated": false,
+          "qualityAccepted": false,
+          "switchAllowed": false,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "effectivePathNoneRelayHealthySnapshotRejected",
+      "operation": "parseP2pSessionSnapshot",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "effectivePath": "none"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "attemptWithoutRelayRejected",
+      "operation": "parseP2pSessionSnapshot",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "effectivePath": "none"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "preparingWithDirectEffectivePathRejected",
+      "operation": "parseP2pSessionSnapshot",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "effectivePath": "direct"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "authenticationBeforeIceConnectedRejected",
+      "operation": "parseP2pSessionSnapshot",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "iceState": "checking",
+          "authState": "authenticated",
+          "qualityState": "not_started",
+          "switchState": "blocked"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    },
+    {
+      "name": "effectivePathNoneInitialAccepted",
+      "operation": "parseP2pSessionSnapshot",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "candidateState": "not_requested",
+          "iceState": "not_started",
+          "authState": "not_started",
+          "qualityState": "not_started",
+          "switchState": "blocked",
+          "effectivePath": "none",
+          "evidence": {
+            "finalBindingVerified": false,
+            "qualityPolicyAccepted": false,
+            "routeGenerationCurrent": false,
+            "leaseValid": false,
+            "policyCurrent": false,
+            "relayHealthy": false,
+            "noInFlightWrites": false,
+            "noOutcomeUnknownWrites": false,
+            "newConnectionEpochPrepared": false
+          },
+          "signalingBindingDigest": null,
+          "p2pBindingDigest": null
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "assertSwitchAllowedRelayAccepted",
+      "operation": "assertSwitchAllowed",
+      "input": {
+        "ref": "base.snapshotRelayPreparing"
+      },
+      "expected": {
+        "ok": true,
+        "result": {
+          "candidateAvailable": true,
+          "iceConnected": true,
+          "authenticated": true,
+          "qualityAccepted": true,
+          "switchAllowed": true,
+          "directEffective": false
+        }
+      }
+    },
+    {
+      "name": "assertSwitchAllowedDirectRejected",
+      "operation": "assertSwitchAllowed",
+      "input": {
+        "ref": "base.snapshotRelayPreparing",
+        "patch": {
+          "switchState": "committed",
+          "effectivePath": "direct"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "switch_blocked"
+      }
+    },
+    {
+      "name": "noneOnlyTicketRejectsSrflxGatherPolicy",
+      "operation": "parseCandidateTicket",
+      "input": {
+        "ref": "base.ticket",
+        "patch": {
+          "candidatePolicy": {
+            "gatherHost": true,
+            "gatherSrflx": true,
+            "gatherRelay": false,
+            "trickle": true,
+            "maxCandidatesPerEnd": 32
+          },
+          "allowedIceProfiles": [
+            {
+              "id": "p2p.ice-udp",
+              "transport": "udp",
+              "stunMode": "none",
+              "turnEnabled": false,
+              "publicStunEnabled": false
+            }
+          ]
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protocol_invariant"
+      }
+    }
+  ]
+}

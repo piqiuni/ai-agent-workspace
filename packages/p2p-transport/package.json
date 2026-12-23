@@ -1,0 +1,33 @@
+{
+  "name": "@sovrel/p2p-transport",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dependency-free P2P signaling, binding, transport, fragmentation and quality contracts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "golden:compliance": "node --import tsx test/golden/generate-compliance.ts",
+    "test": "node --import tsx --test test/*.test.ts",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
