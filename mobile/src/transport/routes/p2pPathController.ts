@@ -178,6 +178,8 @@ export class P2pPathController {
       this.#emit('policy_rejected', this.#stayOnRelayReason, decision.code, false); return;
     }
     if (decision.kind === 'clear') {
+      if (decision.nextHighestKill !== undefined) this.#highestKillGeneration = Math.max(this.#highestKillGeneration, decision.nextHighestKill);
+      if (decision.nextLastAcceptedPolicyRevision !== undefined) this.#lastAcceptedPolicyRevision = decision.nextLastAcceptedPolicyRevision;
       this.#clearPolicy(decision.reason, decision.code); return;
     }
     this.#highestKillGeneration = decision.nextHighestKill;
@@ -485,14 +487,17 @@ export class P2pPathController {
         if ((state !== 'not_started' && this.#candidateState !== 'complete') || !isIceTransitionAllowed(this.#iceState, state)) {
           this.#record('ice_state', this.#stayOnRelayReason, 'stale_attempt_ignored', false); return;
         }
+        const prevIceState = this.#iceState;
         this.#iceState = state;
         if (state === 'checking') {
           this.#clearTimer('signaling');
           this.#startStageTimer('ice', boundAttemptId, this.#timeouts.iceMs, 'direct_unavailable', 'ice_timeout');
         } else if (state === 'connected') {
           this.#clearTimer('signaling'); this.#clearTimer('ice');
-          // ADR 0041 §4.3.2: 5s Noise handshake deadline starts once ICE/DataChannel opens.
-          this.#startStageTimer('noise', boundAttemptId, this.#timeouts.noiseMs, 'auth_invalidated', 'noise_timeout');
+          // ADR 0041 §4.3.2: start the 5s Noise timer only on the first connected transition before auth completes.
+          if (prevIceState !== 'connected' && (this.#authState === 'not_started' || this.#authState === 'handshaking')) {
+            this.#startStageTimer('noise', boundAttemptId, this.#timeouts.noiseMs, 'auth_invalidated', 'noise_timeout');
+          }
         }
         this.#record('ice_state', this.#stayOnRelayReason, 'none', false);
         if (state === 'failed' || state === 'closed') void this.#failActiveAttempt(boundAttemptId, 'direct_unavailable', 'ice_failed', true);

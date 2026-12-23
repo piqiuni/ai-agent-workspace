@@ -1322,6 +1322,84 @@ test('review regressions: relayLost cleanup, direct stale fallback, noise timer,
   assert.equal(parseAttemptPolicy(makeAttemptPolicy(pol.timers.now, { minProtocolVersion: 2 }), { now: pol.timers.now }).ok, false);
   await pol.controller.dispose();
 
+  // #9b: valid policy_disabled with higher killGeneration advances floor and rejects older enabled policies.
+  const dis = makeHarness({ policy: makeAttemptPolicy(1_800_000_000_000, { policyRevision: 1, killGeneration: 1 }) });
+  dis.controller.onRelayReady(makeRelayContext());
+  await dis.timers.flush(0);
+  assert.equal(dis.startCalls, 1);
+  dis.controller.setPolicy(makeAttemptPolicy(dis.timers.now, { enabled: false, policyRevision: 2, killGeneration: 2 }));
+  await dis.timers.flush(0);
+  assert.equal(dis.controller.getSnapshot().killGeneration, 2);
+  assert.equal(dis.controller.getSnapshot().policyRevision, null);
+  assert.equal(dis.controller.getSnapshot().stayOnRelayReason, 'policy_disabled');
+  // Cached lower killGeneration and same-generation older policyRevision are both rejected.
+  dis.controller.setPolicy(makeAttemptPolicy(dis.timers.now, { enabled: true, policyRevision: 1, killGeneration: 1 }));
+  assert.equal(dis.controller.getSnapshot().policyRevision, null);
+  dis.controller.setPolicy(makeAttemptPolicy(dis.timers.now, { enabled: true, policyRevision: 1, killGeneration: 2 }));
+  assert.equal(dis.controller.getSnapshot().policyRevision, null);
+  // Malformed or expired envelopes with kill=999 still do NOT advance killGeneration.
+  dis.controller.setPolicy({ ...makeAttemptPolicy(dis.timers.now, { policyRevision: 9, killGeneration: 999 }), qualityPolicy: { invalid: true } });
+  dis.controller.setPolicy(makeAttemptPolicy(dis.timers.now, { policyRevision: 9, killGeneration: 999, expiresAt: dis.timers.now - 1 }));
+  assert.equal(dis.controller.getSnapshot().killGeneration, 2);
+  // Fresh strictly higher generation is accepted and aborts cleanly on future killAdvance.
+  dis.controller.setPolicy(makeAttemptPolicy(dis.timers.now, { enabled: true, policyRevision: 3, killGeneration: 3 }));
+  await dis.timers.flush(0);
+  assert.equal(dis.controller.getSnapshot().policyRevision, 3);
+  assert.equal(dis.controller.getSnapshot().killGeneration, 3);
+  assert.equal(dis.startCalls, 2);
+  // Same policyRevision with strictly higher killGeneration aborts active attempt.
+  dis.controller.setPolicy(makeAttemptPolicy(dis.timers.now, { enabled: true, policyRevision: 3, killGeneration: 4 }));
+  await dis.timers.flush(0);
+  assert.equal(dis.controller.getSnapshot().killGeneration, 4);
+  assert.equal(dis.startCalls, 3);
+  await dis.controller.dispose();
+
+  // #9c: stale disabled envelope with lower killGeneration must not clear a newer active policy.
+  const staleDis = makeHarness({ policy: makeAttemptPolicy(1_800_000_000_000, { enabled: true, policyRevision: 1, killGeneration: 2 }) });
+  staleDis.controller.setPolicy(makeAttemptPolicy(staleDis.timers.now, { enabled: false, policyRevision: 1, killGeneration: 1 }));
+  assert.equal(staleDis.controller.getSnapshot().policyRevision, 1);
+  assert.equal(staleDis.controller.getSnapshot().killGeneration, 2);
+  await staleDis.controller.dispose();
+
+  // #10b: duplicate onIceState('connected') after authenticated must NOT re-arm Noise timer on relay or direct.
+  const dupIceRelay = makeHarness();
+  dupIceRelay.controller.onRelayReady(makeRelayContext());
+  await dupIceRelay.timers.flush(0);
+  const dir = dupIceRelay.starts[0]!;
+  advanceToAuthenticated(dir);
+  dir.callbacks.onIceState(dir.attemptId, 'connected');
+  await dupIceRelay.timers.flush(15_000);
+  assert.equal(dupIceRelay.controller.getSnapshot().attemptId, dir.attemptId);
+  assert.equal(dupIceRelay.controller.getSnapshot().authState, 'authenticated');
+  assert.equal(dupIceRelay.controller.getSnapshot().diagnostics.some((d) => d.code === 'noise_timeout'), false);
+  await dupIceRelay.controller.dispose();
+
+  const dupIceDirect = makeHarness({
+    handoffCoordinator: {
+      enabled: true,
+      async prepare() { return { ok: true, connectionEpoch: 'p2p-dup', prepareToken: 'tok-dup' }; },
+      async commit() { return { ok: true, connectionEpoch: 'p2p-dup' }; },
+      async rollback() {},
+      async fallbackToRelay() {},
+    },
+  });
+  dupIceDirect.controller.onRelayReady(makeRelayContext());
+  await dupIceDirect.timers.flush(0);
+  const did = dupIceDirect.starts[0]!;
+  advanceToAuthenticated(did);
+  for (let i = 0; i < 3; i += 1) {
+    dupIceDirect.timers.now += 5_000;
+    did.callbacks.onQualityPair(did.attemptId, makeReportPair({ windowIndex: i, now: dupIceDirect.timers.now }));
+  }
+  await dupIceDirect.timers.flush(0);
+  assert.equal(dupIceDirect.controller.getSnapshot().effectivePath, 'direct');
+  did.callbacks.onIceState(did.attemptId, 'connected');
+  await dupIceDirect.timers.flush(15_000);
+  assert.equal(dupIceDirect.controller.getSnapshot().effectivePath, 'direct');
+  assert.equal(dupIceDirect.controller.getSnapshot().authState, 'authenticated');
+  assert.equal(dupIceDirect.controller.getSnapshot().diagnostics.some((d) => d.code === 'noise_timeout'), false);
+  await dupIceDirect.controller.dispose();
+
   // #11: roleToByte rejects invalid roles; tracker pins p2pSessionId without verification.
   assert.throws(() => encodeRelayP2pSignalingEnvelope('relay' as never, new Uint8Array([1])), RangeError);
   assert.throws(() => encodeRelayP2pSignalingReject('relay' as never, RelayP2pSignalingRejectCode.InvalidFrame), RangeError);

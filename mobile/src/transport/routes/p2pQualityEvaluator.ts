@@ -59,6 +59,7 @@ export type ParsedAttemptPolicyResult =
       reason: P2pStayOnRelayReason;
       code: P2pDiagnosticCode;
       envelopeValid: boolean;
+      policyRevision?: number;
       killGeneration?: number;
       enabled?: boolean;
     }>;
@@ -155,6 +156,7 @@ export function parseAttemptPolicy(
       reason: 'policy_disabled',
       code: 'policy_disabled',
       envelopeValid: true,
+      policyRevision,
       killGeneration,
       enabled: false,
     });

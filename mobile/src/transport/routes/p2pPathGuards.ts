@@ -214,7 +214,13 @@ export function extractTicketSessionId(ticket: unknown, fallback?: string): stri
 
 export type PolicyUpdateDecision =
   | Readonly<{ kind: 'ignore_stale'; code: 'kill_generation_stale' | 'policy_invalid' }>
-  | Readonly<{ kind: 'clear'; reason: P2pStayOnRelayReason; code: P2pDiagnosticCode }>
+  | Readonly<{
+      kind: 'clear';
+      reason: P2pStayOnRelayReason;
+      code: P2pDiagnosticCode;
+      nextHighestKill?: number;
+      nextLastAcceptedPolicyRevision?: number;
+    }>
   | Readonly<{
       kind: 'accept';
       policy: ValidatedP2pAttemptPolicy;
@@ -227,7 +233,14 @@ export function decidePolicyUpdate(input: Readonly<{
   raw: P2pAttemptPolicyInput | null;
   parsed:
     | Readonly<{ ok: true; policy: ValidatedP2pAttemptPolicy }>
-    | Readonly<{ ok: false; reason: P2pStayOnRelayReason; code: P2pDiagnosticCode; killGeneration?: number }>;
+    | Readonly<{
+        ok: false;
+        reason: P2pStayOnRelayReason;
+        code: P2pDiagnosticCode;
+        envelopeValid?: boolean;
+        policyRevision?: number;
+        killGeneration?: number;
+      }>;
   highestKillGeneration: number;
   killBlockedUntilAbove: number;
   lastAcceptedPolicyRevision: number | null;
@@ -235,6 +248,39 @@ export function decidePolicyUpdate(input: Readonly<{
 }>): PolicyUpdateDecision {
   if (input.raw === null) return { kind: 'clear', reason: 'policy_unavailable', code: 'policy_missing' };
   if (!input.parsed.ok) {
+    if (
+      input.parsed.code === 'policy_disabled' &&
+      input.parsed.envelopeValid === true &&
+      input.parsed.killGeneration !== undefined
+    ) {
+      if (input.parsed.killGeneration < input.highestKillGeneration) {
+        return { kind: 'ignore_stale', code: 'kill_generation_stale' };
+      }
+      if (
+        input.parsed.killGeneration === input.highestKillGeneration &&
+        input.parsed.policyRevision !== undefined &&
+        input.lastAcceptedPolicyRevision !== null &&
+        input.parsed.policyRevision < input.lastAcceptedPolicyRevision
+      ) {
+        return { kind: 'ignore_stale', code: 'policy_invalid' };
+      }
+      const killAdvanced = input.parsed.killGeneration > input.highestKillGeneration;
+      const nextHighestKill = Math.max(input.highestKillGeneration, input.parsed.killGeneration);
+      const nextLastAcceptedPolicyRevision =
+        input.parsed.policyRevision === undefined
+          ? undefined
+          : killAdvanced
+            ? input.parsed.policyRevision
+            : Math.max(input.lastAcceptedPolicyRevision ?? -1, input.parsed.policyRevision);
+      const killed = input.parsed.killGeneration <= input.killBlockedUntilAbove;
+      return {
+        kind: 'clear',
+        reason: killed ? 'kill_switched' : 'policy_disabled',
+        code: killed ? 'kill_switched' : 'policy_disabled',
+        nextHighestKill,
+        ...(nextLastAcceptedPolicyRevision === undefined ? {} : { nextLastAcceptedPolicyRevision }),
+      };
+    }
     const killed = input.parsed.killGeneration !== undefined && input.parsed.killGeneration <= input.killBlockedUntilAbove;
     return { kind: 'clear', reason: killed ? 'kill_switched' : input.parsed.reason, code: killed ? 'kill_switched' : input.parsed.code };
   }
@@ -258,6 +304,8 @@ export function decidePolicyUpdate(input: Readonly<{
       input.lastAcceptedPolicyRevision === null ||
       killAdvanced ||
       next.policyRevision > input.lastAcceptedPolicyRevision,
-    abortExisting: input.currentPolicyRevision !== null && input.currentPolicyRevision !== next.policyRevision,
+    abortExisting:
+      (input.currentPolicyRevision !== null && input.currentPolicyRevision !== next.policyRevision) ||
+      killAdvanced,
   };
 }
