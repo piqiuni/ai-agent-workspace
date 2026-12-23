@@ -451,6 +451,7 @@ class FakeProtocolClient implements MobileProtocolClient {
   readonly #transport: PlaintextFrameTransport;
   readonly #error: Error | null;
   readonly #request: (request: FakeProtocolRequest) => unknown;
+  readonly #sendBinary: (payload: Uint8Array) => Promise<void>;
   readonly #handshakeOverride: FakeProtocolHandshake | null;
   #unsubscribe: (() => void) | null = null;
 
@@ -458,12 +459,14 @@ class FakeProtocolClient implements MobileProtocolClient {
     transport: PlaintextFrameTransport,
     error: Error | null,
     request: (request: FakeProtocolRequest) => unknown,
+    sendBinary: (payload: Uint8Array) => Promise<void>,
     openStream: (input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>,
     handshakeOverride: FakeProtocolHandshake | null,
   ) {
     this.#transport = transport;
     this.#error = error;
     this.#request = request;
+    this.#sendBinary = sendBinary;
     this.#openStream = openStream;
     this.#handshakeOverride = handshakeOverride;
   }
@@ -498,6 +501,11 @@ class FakeProtocolClient implements MobileProtocolClient {
     return this.#request({ method, params, options });
   }
 
+  async sendBinary(payload: Uint8Array): Promise<void> {
+    if (this.#error) throw this.#error;
+    await this.#sendBinary(payload);
+  }
+
   async openStream(
     input: MobileProtocolStreamOpenInput,
   ): Promise<MobileProtocolSubscription> {
@@ -521,9 +529,11 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
     readonly platform?: 'ios' | 'android';
   }> = [];
   readonly requests: FakeProtocolRequest[] = [];
+  readonly binaryPayloads: Uint8Array[] = [];
   readonly failureHandlers: Array<(error: ProtocolAdapterError) => void> = [];
   handshakeHandler: FakeProtocolHandshake | null = null;
   requestHandler: ((request: FakeProtocolRequest) => unknown) | null = null;
+  binaryHandler: ((payload: Uint8Array) => Promise<void> | void) | null = null;
   streamHandler:
     | ((input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>)
     | null = null;
@@ -550,6 +560,10 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
       (request) => {
         this.requests.push(request);
         return this.requestHandler ? this.requestHandler(request) : Object.freeze({});
+      },
+      async (payload) => {
+        this.binaryPayloads.push(Uint8Array.from(payload));
+        if (this.binaryHandler) await this.binaryHandler(payload);
       },
       async (streamInput) => {
         if (!this.streamHandler) {

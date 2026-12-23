@@ -3,6 +3,8 @@ import { createGatewayMobileInboxAuthority } from "../inbox/authority.js";
 import { createDatabaseMobileResourceAuthorizer } from "../identity/resourceAuthorizer.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { loadGatewayP2pRuntimeConfiguration } from "../p2p/config.js";
+import { GatewayMobileComposerModel } from "../composer/gatewayComposerModel.js";
+import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
 import {
   createMobileGatewayRuntime,
   type MobileGatewayRuntime,
@@ -16,6 +18,7 @@ import {
 export function createProductionMobileGatewayRuntime(
   options: MobileGatewayRuntimeOptions,
 ): MobileGatewayRuntime {
+  let composerModel: GatewayMobileComposerModel | null = null;
   const p2p =
     options.p2p ?? loadGatewayP2pRuntimeConfiguration(options.env ?? process.env);
   const runtime = createMobileGatewayRuntime({
@@ -36,5 +39,10 @@ export function createProductionMobileGatewayRuntime(
       }),
     );
   }
+  composerModel = new GatewayMobileComposerModel({
+    identityRepository: runtime.identityRepository,
+  });
+  registerMobileComposerProtocol(runtime.registry, composerModel);
+  runtime.registerDisposer(() => composerModel?.dispose());
   return runtime;
 }

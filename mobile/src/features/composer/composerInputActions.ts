@@ -22,6 +22,7 @@ import type {
   ComposerVoiceView,
   PickedComposerAttachment,
 } from './types';
+import { ComposerGatewayError } from './types';
 
 function cancelVoiceHandle(
   handle: Pick<ComposerVoiceRecordingHandle, 'cancel'> | null | undefined,
@@ -345,7 +346,36 @@ export class ComposerAttachmentRuntime {
         errorCode: state.errorCode === 'attachment_upload_failed' ? null : state.errorCode,
       });
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof ComposerGatewayError && error.outcomeUnknown) {
+        const current = this.host.getState();
+        const attachments = current.attachments.map((item) =>
+          item.uploadId === uploadId
+            ? Object.freeze({
+                ...item,
+                uploadState: 'failed' as const,
+                errorCode: 'attachment_upload_failed' as const,
+              })
+            : item,
+        );
+        const unknownOperationIds =
+          error.operationId && !current.unknownOperationIds.includes(error.operationId)
+            ? [...current.unknownOperationIds, error.operationId]
+            : current.unknownOperationIds;
+        this.host.setState({
+          ...current,
+          attachments,
+          operation: {
+            kind: null,
+            operationId: null,
+            state: 'outcome_unknown',
+            errorCode: 'operation_outcome_unknown',
+          },
+          errorCode: 'operation_outcome_unknown',
+          unknownOperationIds,
+        });
+        return false;
+      }
       if (!signal.aborted && !this.host.isDisposed() && this.host.isReady()) {
         this.failAttachment(uploadId, 'attachment_upload_failed');
       }

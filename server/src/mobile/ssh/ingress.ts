@@ -3,7 +3,6 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   LengthPrefixedMessageDecoder,
   encodeLengthPrefixedMessage,
-  parseStrictJson,
   stringifyJson,
   type JsonValue,
   type ProtocolMessage,
@@ -11,6 +10,7 @@ import {
 import { MAX_NOISE_OUTER_FRAME_BYTES } from "@sovrel/p2p-transport";
 
 import type { DevicePublicBundle } from "../../deviceTranscript.js";
+import { dispatchMobileProtocolPlaintext } from "../composer/binaryDispatch.js";
 import {
   decodeGatewayNoisePreamble,
   type DecodedGatewayNoisePreamble,
@@ -455,20 +455,27 @@ export class SshDirectProtocolIngress {
     this.#assertStillAuthorized(state);
     const plaintext = await state.session.open(frame);
     this.#assertStillAuthorized(state);
-    for (const payload of state.decoder.push(plaintext)) {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
-      const message = parseStrictJson(text);
-      if (typeof message !== "object" || message === null || Array.isArray(message)) {
-        throw new Error("ssh_protocol_message_invalid");
-      }
-      if (!this.#allowProtocolMessage(state, message as Record<string, unknown>)) {
-        throw new Error("ssh_protocol_method_rejected");
-      }
-      await state.connection.receive(message);
-      if (state.connection.phase() === "closed") {
-        throw new Error("ssh_protocol_closed");
-      }
-    }
+    const connection = state.connection;
+    await dispatchMobileProtocolPlaintext({
+      connection,
+      decoder: state.decoder,
+      plaintext,
+      acceptBinary: () => {
+        this.#assertStillAuthorized(state);
+        if (state.authorization?.pending) {
+          throw new Error("ssh_protocol_method_rejected");
+        }
+      },
+      acceptJson: async (message) => {
+        if (!this.#allowProtocolMessage(state, message)) {
+          throw new Error("ssh_protocol_method_rejected");
+        }
+        await connection.receive(message);
+        if (connection.phase() === "closed") {
+          throw new Error("ssh_protocol_closed");
+        }
+      },
+    });
   }
 
   #allowProtocolMessage(

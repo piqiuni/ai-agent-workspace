@@ -35,11 +35,13 @@ fixture data.
 
 `ReadyGatewaySource` exposes typed Work and session clients plus
 `fixtureControls`. `fixtureControls` is forced off when
-`identity.mode === "real"`. Real mode therefore renders a read-only transcript
-and disables the fixture Composer, Inspector, artifacts, and terminal until a
-real implementation exists. `subscribeInvalidation` carries disconnect,
-switch, replacement, and revocation events. Revocation clears cached state;
-disconnect keeps cached state visible read-only.
+`identity.mode === "real"`. Real-ready sources also expose
+`composerTransport` (negotiated JSON request plus optional binary upload send).
+`#449` uses that transport to render the real Composer, while fixture-only
+Inspector/artifact/terminal controls remain hidden in real mode.
+`subscribeInvalidation` carries disconnect, switch, replacement, and revocation
+events. Revocation clears cached state; disconnect keeps cached state visible
+read-only while Composer writes remain disabled without an offline queue.
 
 The connection slice's public `GatewaySource` is intended to be adapted into
 this narrow consumer contract at the route boundary through
@@ -48,16 +50,15 @@ this narrow consumer contract at the route boundary through
 `real-ready` maps
 `connection.gatewayId`, `connectionEpoch`, and `capabilitySetDigest` into the
 identity tuple with `fixtureControls: false`. Real Work snapshots use the
-Gateway read models when available; the connection slice currently registers
-`sessions.list` and `sessions.follow`, while a complete Host/Workspace work
-projection still needs its own contract. Session follow uses
-`sessions.follow`/`session.transcript` and its `openStream` subscription,
-`ack(cursor)`, and `close()` methods. Invalidation reasons map `revoked` and
-`auth-rejected` to cache clearing and other disconnects/switches to cached
-read-only state. The #404 branch stays self-contained until the public
-connection source lands, so no connection or transport module is imported here.
-No-error transitional #447 source states stay progress/loading instead of
-becoming `unknown` errors.
+authoritative Gateway read models (`sessions.work.*`, `sessions.snapshot`,
+`sessions.history`, and `sessions.follow`). Session follow uses the
+`openStream` subscription, `ack(cursor)`, and `close()` methods. Invalidation
+reasons map `revoked` and `auth-rejected` to cache clearing and other
+disconnects/switches to cached read-only state. The route and feature modules do
+not import connection or low-level transport implementations; binary upload is
+forwarded only through the source's narrow transport contract. No-error
+transitional #447 source states stay progress/loading instead of becoming
+`unknown` errors.
 
 ## Controllers And Cursors
 
@@ -163,13 +164,14 @@ Deterministic coverage lives in:
 - `mobile/tests/session-validation.test.ts`: strict snapshot, history, delta,
   rich-block, and stream-event validation;
 - `mobile/tests/session-fixture.test.ts`: fixture Gateway integration, source
-  identity, real-mode control lockout, notices, and bilingual copy parity;
+  identity, demo/real separation, notices, and bilingual copy parity;
 - `mobile/tests/connect-gateway-source-adapter.test.ts`: structural mapping
   from the connection slice's `demo`/`real-not-ready`/`real-ready` union,
-  identity projection, fixture-control lockout, and invalidation forwarding;
+  identity projection, composer transport passthrough, fixture-control lockout,
+  and invalidation forwarding;
 - `mobile/tests/session-stage-render.test.ts`: actual component rendering with
-  React, collapsed/expanded tools, cached/empty/resync/revoked states, real-mode
-  read-only behavior, and virtualized long-session props.
+  React, collapsed/expanded tools, cached/empty/resync/revoked states, real-ready
+  Composer wiring, read-only fallback, and virtualized long-session props.
 - `mobile/tests/session-long-session-render.test.ts`: real `react-native-web`
   `FlatList` rendering over 400 items, proving only a bounded initial window is
   emitted while earlier history remains reachable.

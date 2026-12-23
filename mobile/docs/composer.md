@@ -1,10 +1,17 @@
 # Mobile Session Composer
 
-Issue `#405` adds the guarded session Composer under
-`mobile/src/features/composer/` and wires it into `app/session/[sessionId].tsx`.
-It follows ADR 0022, ADR 0037, and ADR 0038. The implementation is deterministic
-and fixture-backed; the native picker, microphone, share sheet, and mobile
-protocol binding remain explicit adapter boundaries.
+Issue `#405` added the guarded session Composer under
+`mobile/src/features/composer/` and wired it into `app/session/[sessionId].tsx`.
+Issue `#449` binds that controller to the real Gateway mobile protocol while
+retaining deterministic fixtures for explicit demo mode only. It follows ADR
+0022, ADR 0037, and ADR 0038.
+
+Real-ready sessions render the Composer through `useRealComposer`; fixture
+controls remain limited to an explicitly selected demo source. The real client
+loads `sessions.input.snapshot`, sends through `sessions.send`, interrupts
+through `sessions.interrupt`, and uploads attachments through the ADR 0038
+staged binary transfer flow. Native picker/share/microphone implementations and
+physical-device behavior remain under `#418/#419`.
 
 ## Controller Contract
 
@@ -126,6 +133,51 @@ Operation receipts contain `operationId`, terminal `state`, safe `errorCode`,
 fingerprints, request IDs, and operation-ledger storage remain Gateway-owned
 per ADR 0038.
 
+### Real Gateway binding
+
+`createRealComposerGatewayClient` uses the negotiated transport exposed by the
+real-ready `GatewaySource`:
+
+```text
+sessions.input.snapshot              -> capability, model, permission, limits
+sessions.send(operationId)            -> accepted | rejected | outcome_unknown
+sessions.interrupt(operationId)       -> accepted | rejected | outcome_unknown
+attachments.upload.begin(operationId) -> server-issued uploadId ticket
+attachments.upload.status             -> committed bytes / ranges / state
+binary upload frame(s)                -> ADR 0038 64-byte header + chunk
+attachments.upload.complete(opId)     -> opaque attachment media token
+attachments.upload.cancel(opId)       -> discard staged ticket
+```
+
+Gateway capability truth, not UI defaults, controls each action:
+
+- `send` and `interrupt` require the matching device grant and the live
+  Provider/Host capability.
+- `attachments` is `supported` only when the selected Host is local or SSH, the
+  real Provider reports `imageInput: supported`, and `files.upload` is active.
+  Otherwise it is `unsupported` or `unknown`; the UI never guesses support.
+- `cancelPending` is unsupported for real dispatched operations because the
+  mobile protocol cannot safely cancel a write after dispatch. A pending send
+  or interrupt settles only through its authoritative receipt.
+- Model/permission selection and voice remain unsupported in this slice and are
+  shown as such; current values and defaults come from Gateway authority.
+
+Each upload ticket is bound to the authenticated user/device, connection ID and
+epoch, session, Host/Workspace, and the operation that created it. The server
+issues opaque staging paths and enforces the grant's bounded attachment size,
+non-negative safe-integer offsets, monotonic chunk offsets, per-chunk SHA-256, total SHA-256,
+exact final size, timeout, and cancellation/revocation. Received chunks use the
+fixed ADR 0038 `BinaryTransferFrame`; no arbitrary binary bytes or local paths
+pass through the protocol. The ticket's 60 KiB chunk size is below the Noise
+application-frame limit while the protocol still enforces the ADR 512 KiB hard
+frame limit.
+
+Attachment IDs included in `sessions.send` must resolve to upload-scoped media
+owned by the same user and Host; workspace paths and arbitrary tokens are
+rejected. An `outcome_unknown` finalize response (or lost receipt) locks the
+Composer and is never replayed, including after reconnect or refresh. A new
+explicit upload starts with new operation IDs.
+
 ## Keyboard and Safe Area
 
 `ComposerKeyboardFrame` wraps the transcript and Composer with
@@ -172,16 +224,22 @@ limits/upload/share/cancel and connection-loss abort, operation-ID no-reuse
 fallbacks, voice boundaries and draft-only transcription, shared URL/path/secret
 draft rules, expanded label filtering, i18n parity, keyboard/safe-area geometry,
 accessibility/static UI wiring, and the 800-line redline.
+`composer-real-gateway-client.test.ts` additionally covers the real snapshot,
+send/interrupt receipts, incremental SHA-256, binary chunk upload, status/range
+verification, deterministic rejection mapping, and unknown-finalize lockout
+without replay.
 
 ## Remaining Device Boundaries
 
 - Native Expo modules for photo/file pickers, OS share intake/out, microphone
   recording, and permission dialogs are not bundled in this issue. The
-  deterministic fixture adapters exercise controller/UI semantics only.
-- Real Gateway transport wiring for `sessions.send`, `sessions.interrupt`,
-  staged attachment upload, and voice transcription belongs to the native
-  protocol integration. This change keeps the strict client seam and receipts
-  ready for it.
+  real-mode device adapter fails pick/share/voice explicitly until `#418/#419`;
+  tests inject a deterministic attachment source to prove the real Gateway
+  binary path without pretending those native controls exist.
+- Physical-device picker/share/microphone, background suspension, dynamic type,
+  screen readers, and Android IME behavior remain `#418/#419` acceptance items.
+- Real external Provider credentials, paid model calls, and production
+  deployment are intentionally out of scope.
 - Persistent offline drafts/cache recovery belong to M13.21 (`#407`); this
   controller keeps draft input in memory only without creating a send queue or
   claiming device persistence.

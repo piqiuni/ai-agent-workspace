@@ -80,6 +80,7 @@ export function GatewaySourceProvider({ children }: PropsWithChildren) {
         {
           invalidation: invalidationRef.current,
           request: connection.requestGateway,
+          sendBinary: connection.sendGatewayBinary,
           openStream,
         },
       ),
@@ -92,6 +93,7 @@ export function GatewaySourceProvider({ children }: PropsWithChildren) {
       connection.pairingView,
       connection.recordsLoaded,
       connection.requestGateway,
+      connection.sendGatewayBinary,
       connection.selectedRecord,
       connection.state,
       demoPreviewEnabled,

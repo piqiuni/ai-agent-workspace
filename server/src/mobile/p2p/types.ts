@@ -136,6 +136,7 @@ export interface GatewayP2pNoiseEngine {
 
 export interface GatewayP2pProtocolConnection {
   receive(input: unknown): Promise<void>;
+  receiveBinary?(input: Uint8Array): Promise<void>;
   close(reason?: string): Promise<void>;
   invalidateAuthorization(): Promise<void>;
   inFlightCount(): number;

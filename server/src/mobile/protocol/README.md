@@ -117,3 +117,39 @@ acceptance work.
 
 The deterministic contract suite lives in
 `server/test/mobile-protocol-core.test.ts`.
+
+## Real Composer and attachment transfer
+
+`createProductionMobileGatewayRuntime` also registers
+`server/src/mobile/protocol/composerAdapter.ts` with the real
+`GatewayMobileComposerModel`. The adapter advertises:
+
+- `sessions.input.snapshot` (`sessions.read`) with truthful per-session
+  Provider/Host capabilities and limits;
+- `sessions.send` (`sessions.send`) and `sessions.interrupt`
+  (`sessions.interrupt`) as operations over the same shared Codex, Claude Code,
+  and AGY input application service used by the HTTP routes;
+- `core.attachments` (`files.upload`) with `attachments.upload.begin`,
+  `attachments.upload.status`, `attachments.upload.complete`, and
+  `attachments.upload.cancel`.
+
+The registry also installs one binary transfer handler. Relay, SSH, and P2P
+plaintext adapters all call the shared `mobile/composer/binaryDispatch.ts`
+bridge, which accepts only ADR 0038 binary transfer frames and forwards them to
+`MobileProtocolConnection.receiveBinary`. The connection enforces the 512 KiB
+chunk limit and dispatches to the registered handler; no generic binary
+pass-through exists.
+
+`MobileAttachmentUploadStore` issues server-random opaque upload IDs bound to
+the authenticated user/device, connection ID/epoch, session, Host/Workspace,
+and begin operation. It writes only under `CODEX_HUB_DATA/mobile-uploads`,
+validates monotonic offsets, chunk/total SHA-256, exact size, total cap, expiry,
+cancellation, and current authorization. Completion materializes the file on
+the selected local Host or configured SSH Host and records an upload-scoped
+media reference. Only those verified opaque media tokens can be sent by
+`sessions.send`. Unknown finalize results remain in the durable operation ledger
+as `outcome_unknown` and are never replayed.
+
+The focused suites are
+`server/test/mobile-composer-protocol.test.ts` and
+`server/test/mobile-composer-binary-dispatch.test.ts`.

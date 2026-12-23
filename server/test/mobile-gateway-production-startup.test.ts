@@ -34,7 +34,13 @@ test("production Gateway composition injects the real mobile session read model 
       userId: "64b000000000000000000001",
       deviceId: "dev:v1:44444444-4444-4444-8444-444444444444",
       grantRevision: "1",
-      grants: ["sessions.read", "transcripts.read"],
+      grants: [
+        "sessions.read",
+        "transcripts.read",
+        "sessions.send",
+        "sessions.interrupt",
+        "files.upload",
+      ],
     });
     const sessions = capabilities.capabilities.find(
       (capability) => capability.id === "core.sessions",
@@ -45,12 +51,29 @@ test("production Gateway composition injects the real mobile session read model 
       [
         "sessions.follow",
         "sessions.history",
+        "sessions.input.snapshot",
+        "sessions.interrupt",
         "sessions.list",
+        "sessions.send",
         "sessions.snapshot",
         "sessions.work.follow",
         "sessions.work.snapshot",
       ],
     );
+    const attachments = capabilities.capabilities.find(
+      (capability) => capability.id === "core.attachments",
+    );
+    assert.equal(attachments?.support, "supported");
+    assert.deepEqual(
+      attachments?.methods.map((method) => method.name),
+      [
+        "attachments.upload.begin",
+        "attachments.upload.cancel",
+        "attachments.upload.complete",
+        "attachments.upload.status",
+      ],
+    );
+    assert.equal(typeof runtime.registry.getBinaryTransferHandler(), "function");
   } finally {
     await runtime.close();
     database.close();

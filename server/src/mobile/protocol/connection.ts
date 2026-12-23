@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  BINARY_TRANSFER_FRAME_HEADER_BYTES,
   UUID_PATTERN,
+  decodeBinaryTransferFrame,
   parseProtocolMessage,
   parseStrictJson,
   selectProtocolVersion,
@@ -176,6 +178,65 @@ export class MobileProtocolConnection {
       await this.sendError(replyTo, protocolErrorFor("unexpected_message"));
     }
     await this.close("unexpected_message");
+  }
+
+  async receiveBinary(input: Uint8Array): Promise<void> {
+    if (this.state === "closed") return;
+    if (this.state !== "ready") {
+      await this.close("not_ready");
+      return;
+    }
+    try {
+      if (!(input instanceof Uint8Array)) {
+        throw new MobileProtocolError({
+          code: "protocol_violation",
+          messageKey: "mobile.error.protocol_violation",
+          safeToRetrySameOperation: false,
+        });
+      }
+      if (
+        input.byteLength >
+        BINARY_TRANSFER_FRAME_HEADER_BYTES + this.limits.maxBinaryFrameBytes
+      ) {
+        throw new MobileProtocolError({
+          code: "message_too_large",
+          messageKey: "mobile.error.message_too_large",
+          safeToRetrySameOperation: false,
+        });
+      }
+      const frame = decodeBinaryTransferFrame(input, {
+        maxPayloadBytes: this.limits.maxBinaryFrameBytes,
+      });
+      if (frame.kind !== "upload") {
+        throw new MobileProtocolError({
+          code: "protocol_violation",
+          messageKey: "mobile.error.binary_kind_unsupported",
+          safeToRetrySameOperation: false,
+        });
+      }
+      const handler = this.registry.getBinaryTransferHandler();
+      if (!handler) {
+        throw new MobileProtocolError({
+          code: "unsupported_capability",
+          messageKey: "mobile.error.unsupported_capability",
+          safeToRetrySameOperation: false,
+        });
+      }
+      await handler({
+        frame,
+        auth: this.auth,
+        connectionId: this.connectionId,
+        connectionEpoch: this.connectionEpoch,
+      });
+    } catch (error) {
+      const protocolError = normalizeProtocolError(error);
+      if (protocolError.code === "authorization_revoked") {
+        await this.invalidateAuthorization();
+      } else {
+        await this.close(`binary_${protocolError.code}`);
+      }
+      throw protocolError;
+    }
   }
 
   async flush(): Promise<void> {
@@ -599,6 +660,8 @@ export class MobileProtocolConnection {
       method,
       signal,
       now: this.now(),
+      connectionId: this.connectionId,
+      connectionEpoch: this.connectionEpoch,
     };
   }
 

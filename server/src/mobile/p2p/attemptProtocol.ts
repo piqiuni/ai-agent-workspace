@@ -1,12 +1,16 @@
 import {
   LengthPrefixedMessageDecoder,
   encodeLengthPrefixedMessage,
-  parseStrictJson,
   stringifyJson,
   type JsonValue,
   type ProtocolMessage,
   type Request,
 } from "@sovrel/mobile-contracts";
+import {
+  dispatchMobileProtocolBinary,
+  isBinaryTransferPlaintext,
+  validateP2pJsonLogicalFrame,
+} from "../composer/binaryDispatch.js";
 import type {
   FragmentKind,
   ReassembledMessage,
@@ -97,6 +101,33 @@ export class GatewayP2pProtocolBridge {
           "Opaque logical messages are blocked before P2P confirm",
         );
       }
+      if (
+        message.kind === "binary" &&
+        typeof this.#connection?.receiveBinary === "function" &&
+        isBinaryTransferPlaintext(message.logicalMessage)
+      ) {
+        const connection = this.#connection;
+        if (!connection) {
+          throw new GatewayP2pError(
+            "p2p_noise_protocol_error",
+            "Gateway mobile protocol connection is unavailable",
+          );
+        }
+        const writes = this.inspectWriteSafetySync();
+        if (writes.outcomeUnknownWrites > 0) {
+          throw new GatewayP2pError(
+            "p2p_write_hazard",
+            "New writes are blocked while an operation outcome is unknown",
+          );
+        }
+        await dispatchMobileProtocolBinary({
+          connection,
+          frame: message.logicalMessage,
+        });
+        await this.#options.authorize();
+        this.#assertOpen();
+        return;
+      }
       if (!this.#options.onOpaqueLogicalMessage) {
         throw new GatewayP2pError(
           "p2p_fragment_protocol_error",
@@ -111,13 +142,7 @@ export class GatewayP2pProtocolBridge {
     let parsed: unknown;
     try {
       const decoder = new LengthPrefixedMessageDecoder();
-      const frames = decoder.push(message.logicalMessage);
-      decoder.finish();
-      if (frames.length !== 1) {
-        throw new Error("one logical P2P message must contain one protocol frame");
-      }
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(frames[0]);
-      parsed = parseStrictJson(text);
+      parsed = validateP2pJsonLogicalFrame(decoder, message.logicalMessage);
     } catch (error) {
       throw new GatewayP2pError(
         "p2p_fragment_protocol_error",

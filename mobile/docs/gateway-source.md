@@ -17,7 +17,8 @@ controllers, Relay dialers, E2EE adapters, or the low-level protocol client.
   incompatibility, or revocation. It never becomes `demo`, and exposes no data
   operations.
 - `real-ready(connection)`: the authenticated, protocol-v1, capability-
-  negotiated handle. Only this branch exposes `request` and `openStream`.
+  negotiated handle. Only this branch exposes `request`, `openStream`, and the
+  optional validated binary send used by staged attachment upload.
 
 The ready connection carries the trusted `gatewayId`, `deviceId`,
 `connectionId`, `connectionEpoch`, `capabilitySetDigest`, protocol and Gateway
@@ -43,6 +44,12 @@ checked before dispatch. A deterministic pre-dispatch rejection remains
 have been dispatched, a lost connection becomes
 `operation-outcome-unknown` with `safeToRetrySameOperation: false` and is never
 retried as a retry-safe transport error.
+`real-ready.sendBinary` accepts only an ADR 0038 binary transfer frame after the
+negotiated `attachments.upload.begin` operation is supported. It validates the
+64-byte header, kind, and 512 KiB ceiling before forwarding bytes to the
+encrypted transport; arbitrary payloads and server-to-client binary frames fail
+closed. The real-ready session source exposes the same narrow request/binary
+pair as `composerTransport` for `#449`; demo sources never expose it.
 `real-ready.openStream` accepts a negotiated stream method plus handlers and
 returns a subscription with `ack(cursor)` and `close()`. Stream cursors carry
 `streamId`, `epoch`, and `seq`. Snapshot and delta events are delivered in
@@ -110,7 +117,8 @@ maps that source once:
 - `real-ready` creates `createRealWorkGatewayClient` and
   `createRealSessionGatewayClient`, which call the negotiated
   `sessions.work.snapshot`, `sessions.work.follow`, `sessions.snapshot`,
-  `sessions.history`, and `sessions.follow` methods.
+  `sessions.history`, and `sessions.follow` methods, and forwards the negotiated
+  Composer JSON/binary transport without importing transport internals.
 
 `WorkController` consumes Host -> Workspace -> Session snapshots, ordered
 session/attention deltas, ACK, cursor gaps, epoch replacement, and server

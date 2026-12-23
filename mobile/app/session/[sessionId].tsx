@@ -15,6 +15,7 @@ import {
   keyboardDismissModeFor,
 } from '../../src/features/composer/keyboardContract';
 import { useFixtureComposer } from '../../src/features/composer/useFixtureComposer';
+import { useRealComposer } from '../../src/features/composer/useRealComposer';
 import { useGatewaySource } from '../../src/features/connect';
 import { createMobileGatewaySource } from '../../src/features/session/connectGatewaySource';
 import { sessionStageCopyFor } from '../../src/features/session/sessionCopy';
@@ -59,6 +60,27 @@ export default function SessionScreen() {
     fixtureControls ? session : null,
     scenarioId,
   );
+  const {
+    state: realComposerState,
+    controller: realComposerController,
+  } = useRealComposer(source, sessionId);
+  const realComposerReady =
+    model.phase === 'ready' &&
+    session !== null &&
+    source.state === 'ready' &&
+    !source.fixtureControls &&
+    source.composerTransport !== undefined;
+  const activeComposerState = realComposerReady
+    ? realComposerState
+    : fixtureControls
+      ? composerState
+      : null;
+  const activeComposerController = realComposerReady
+    ? realComposerController
+    : fixtureControls
+      ? composerController
+      : null;
+  const composerAvailable = Boolean(activeComposerState && activeComposerController);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const stageCopy = sessionStageCopyFor(locale);
@@ -71,10 +93,10 @@ export default function SessionScreen() {
     model.phase === 'ready' && session ? (
       <ComposerKeyboardFrame
         composer={
-          fixtureControls ? (
+          composerAvailable && activeComposerState ? (
             <ComposerPanel
-              controller={composerController}
-              state={composerState}
+              controller={activeComposerController}
+              state={activeComposerState}
               onOpenNewTask={() => router.push('/compose')}
             />
           ) : (
@@ -104,6 +126,7 @@ export default function SessionScreen() {
         onBack={() => router.back()}
         onReconnect={reconnect}
         notice={notice}
+        transcriptReadOnly={!composerAvailable}
         inspectorAction={
           fixtureControls ? (
             <IconButton

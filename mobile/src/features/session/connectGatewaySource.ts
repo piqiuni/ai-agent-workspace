@@ -157,6 +157,22 @@ function adaptRealReady(
     identity,
     work: factories.createWorkClient(source),
     session: factories.createSessionClient(source),
+    composerTransport: {
+      request: (method, params, options) =>
+        (source.request as (...args: unknown[]) => Promise<unknown>)(
+          method,
+          params,
+          options,
+        ),
+      ...(typeof source.sendBinary === 'function'
+        ? {
+            sendBinary: (payload: Uint8Array) =>
+              (source.sendBinary as (input: Uint8Array) => Promise<void>)(
+                payload,
+              ),
+          }
+        : {}),
+    },
     fixtureControls: false,
     subscribeInvalidation: bindInvalidation(source.subscribeInvalidation, source),
   };

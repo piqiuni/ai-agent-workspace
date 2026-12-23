@@ -184,6 +184,7 @@ export interface GatewaySourceRealReady extends GatewaySourceCommon {
     params: Readonly<Record<string, unknown>>,
     options?: { readonly operationId?: string },
   ): Promise<unknown>;
+  sendBinary?(payload: Uint8Array): Promise<void>;
   openStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription>;
 }
 
@@ -211,6 +212,7 @@ export interface GatewaySourceRequestOperations {
     params: Readonly<Record<string, unknown>>,
     options?: { readonly operationId?: string },
   ): Promise<unknown>;
+  readonly sendBinary?: (payload: Uint8Array) => Promise<void>;
   openStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription>;
 }
 
@@ -330,6 +332,22 @@ export function deriveGatewaySource(
           throw normalizeGatewaySourceError(error);
         }
       },
+      ...(operations.sendBinary
+        ? {
+            sendBinary: async (payload: Uint8Array) => {
+              assertSupportedMethod(
+                capabilities,
+                'attachments.upload.begin',
+                ['operation'],
+              );
+              try {
+                await operations.sendBinary!(payload);
+              } catch (error) {
+                throw normalizeGatewaySourceError(error);
+              }
+            },
+          }
+        : {}),
       openStream: async (streamInput: GatewayStreamOpenInput) => {
         assertSupportedMethod(capabilities, streamInput.method, ['stream']);
         try {

@@ -27,7 +27,6 @@ import {
   AttemptCancelled,
   AttemptTimeout,
   adaptGatewayStreamSubscription,
-  assertOperationId,
   classifyConnectionFailure,
   defaultRandomBytes,
   fatalProtocolError,
@@ -42,6 +41,10 @@ import {
   GatewaySourceError as GatewaySourceErrorClass,
   normalizeGatewaySourceError,
 } from './gatewaySource';
+import {
+  requestGatewayOperation,
+  sendGatewayBinaryFrame,
+} from './connectionGatewayRequests';
 import {
   classifyRouteCloseEvent,
   selectGatewayRoute,
@@ -152,22 +155,18 @@ export class GatewayConnectionController {
     params: Readonly<Record<string, unknown>>,
     options?: { readonly operationId?: string },
   ): Promise<unknown> {
-    const protocol = this.#requireReadyProtocol();
-    const descriptor = findSupportedMethod(this.#state.capabilities, method);
-    if (!descriptor || descriptor.safety === 'stream') {
-      throw new GatewaySourceErrorClass({
-        code: 'unsupported-method',
-        safeToRetrySameOperation: false,
-        protocolCode: descriptor ? 'method_is_stream' : 'unsupported_capability',
-      });
-    }
-    if (descriptor.safety === 'operation') assertOperationId(options?.operationId);
-    try {
-      return await protocol.request(method, params, options);
-    } catch (error) {
-      this.#observeProtocolError(error);
-      throw error;
-    }
+    return requestGatewayOperation({
+      protocol: this.#requireReadyProtocol(), capabilities: this.#state.capabilities, method, params,
+      ...(options ? { options } : {}),
+      observeError: (error) => this.#observeProtocolError(error),
+    });
+  }
+
+  async sendBinary(payload: Uint8Array): Promise<void> {
+    return sendGatewayBinaryFrame({
+      protocol: this.#requireReadyProtocol(), capabilities: this.#state.capabilities, payload,
+      observeError: (error) => this.#observeProtocolError(error),
+    });
   }
 
   async openStream(input: GatewayStreamOpenInput): Promise<GatewayStreamSubscription> {

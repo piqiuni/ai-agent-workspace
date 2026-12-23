@@ -529,6 +529,33 @@ test('session stage route consumes the #447 GatewaySource and Work/Session contr
   assert.equal(sessionStageCopyFor('en').realModeUnavailable.includes('Read-only'), true);
 });
 
+test('real-ready session route wires the real Composer and removes the read-only transcript pill', async () => {
+  const fixture = await readyFixtureStates();
+  const html = render(
+    React.createElement(
+      SessionStageView,
+      {
+        model: { ...fixture.model, fixtureControls: false },
+        stageState: fixture.stageState,
+        transcriptReadOnly: false,
+        onBack: () => undefined,
+        onReconnect: () => undefined,
+      },
+      transcript(fixture.stageState),
+    ),
+  );
+  assert.equal(html.includes(renderedStageCopy.readOnly), false);
+  const route = fs.readFileSync(
+    path.join(mobileRoot, 'app', 'session', '[sessionId].tsx'),
+    'utf8',
+  );
+  assert.match(route, /useRealComposer\(source, sessionId\)/);
+  assert.match(route, /source\.composerTransport/);
+  assert.match(route, /transcriptReadOnly=\{!composerAvailable\}/);
+  assert.match(route, /<ComposerPanel/);
+  await fixture.work.dispose();
+});
+
 test('work route consumes the #447 GatewaySource without fixture fallback or demoData', () => {
   const route = fs.readFileSync(
     path.join(mobileRoot, 'app', '(tabs)', 'index.tsx'),

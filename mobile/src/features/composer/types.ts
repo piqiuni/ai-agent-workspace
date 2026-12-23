@@ -222,6 +222,33 @@ export interface ComposerRecordedAudio {
   readonly sizeBytes: number;
 }
 
+export interface ComposerAttachmentSource {
+  read(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array>;
+  close(): void | Promise<void>;
+}
+
+export class ComposerGatewayError extends Error {
+  readonly code: string;
+  readonly outcomeUnknown: boolean;
+  readonly operationId: string | null;
+
+  constructor(input: {
+    readonly code: string;
+    readonly outcomeUnknown?: boolean;
+    readonly operationId?: string | null;
+  }) {
+    super(input.code);
+    this.name = 'ComposerGatewayError';
+    this.code = input.code;
+    this.outcomeUnknown = input.outcomeUnknown === true;
+    this.operationId = input.operationId ?? null;
+  }
+}
+
 export interface ComposerVoiceRecordingHandle {
   stop(): Promise<ComposerRecordedAudio>;
   cancel(): void | Promise<void>;
@@ -244,6 +271,10 @@ export interface ComposerPlatformAdapter {
   startVoiceRecording(input: {
     readonly maxDurationMs: number;
   }): Promise<ComposerVoiceRecordingHandle>;
+  openAttachmentSource?(input: {
+    readonly sourceToken: string;
+    readonly sizeBytes: number;
+  }): Promise<ComposerAttachmentSource>;
 }
 
 export type ComposerConnectionState = 'ready' | 'loading' | 'offline' | 'error';
