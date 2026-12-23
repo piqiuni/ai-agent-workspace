@@ -5,6 +5,7 @@ import { GatewayMobileComposerModel } from "../composer/gatewayComposerModel.js"
 import { loadGatewayP2pRuntimeConfiguration } from "../p2p/config.js";
 import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
 import { GatewayMobileRunsReadModel } from "../runs/readModel.js";
+import { GatewayMobileUsageReadModel } from "../usage/readModel.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
 import { attachSshAuthorizedKeyProvisioner } from "../ssh/authorizedKeysIntegration.js";
@@ -36,6 +37,11 @@ export function createProductionMobileGatewayRuntime(
       options.sessionReadModel ?? new GatewayMobileSessionReadModel(),
     runsReadModel:
       options.runsReadModel ?? new GatewayMobileRunsReadModel(),
+    usageReadModel:
+      options.usageReadModel ??
+      new GatewayMobileUsageReadModel(
+        options.now === undefined ? {} : { now: options.now },
+      ),
   });
   if (!options.inboxAuthority) {
     registerMobileInboxProtocol(

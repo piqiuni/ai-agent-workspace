@@ -153,3 +153,36 @@ as `outcome_unknown` and are never replayed.
 The focused suites are
 `server/test/mobile-composer-protocol.test.ts` and
 `server/test/mobile-composer-binary-dispatch.test.ts`.
+
+## Real usage read-only projection
+
+`server/src/mobile/usage` wraps the existing read-only usage aggregation
+(`buildUsageOverviewAsync`) for mobile. `createProductionMobileGatewayRuntime`
+registers `server/src/mobile/protocol/usageAdapter.ts` with the default
+`GatewayMobileUsageReadModel`, advertising:
+
+- capability `core.usage` (revision 1, `supported`);
+- read-only method `usage.overview` (revision 1, safety `read`, 15 s read
+  timeout) requiring the `usage.read` grant. The handler also checks an active
+  `usage.read` grant scope bound to the authenticated Gateway when grant scopes
+  are present; missing, expired, or out-of-scope grants fail with `forbidden`.
+- request params are exactly `{ range: "today" | "7d" | "30d" | "all" }`;
+  unknown/invalid params fail with `invalid_params`.
+
+Responses are strictly projected into the mobile `MobileUsageOverview`
+allowlist before crossing the protocol boundary: owner/settings fields,
+timezone, daily series, subscription windows, pricing metadata, raw errors,
+workspace paths, session titles, URLs, and secret-shaped labels never leave the
+Gateway. Host/model/quota text is bounded and sanitized, unsafe opaque IDs are
+replaced with deterministic opaque IDs, and the response passes the mobile
+validator contract (exact keys, bounded arrays, consistent cost/budget/quota
+math). Unpriced models remain `costSource: "unpriced"` with zero known cost;
+unknown cache-hit rates remain `null`; real errors map to a generic
+`internal_error` with fixed `mobile.error.usage_unavailable` and no owner error
+detail, while a range mismatch or invalid owner overview fails closed instead
+of returning empty or zero data.
+
+The focused suites are `server/test/mobile-usage-projection.test.ts`,
+`server/test/mobile-usage-gateway.test.ts`, and
+`server/test/mobile-usage-source.test.ts` (synthetic isolated ledger; no real
+provider, credential, or user data).
