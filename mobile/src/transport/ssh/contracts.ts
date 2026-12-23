@@ -118,9 +118,10 @@ export interface SshDirectDialer {
 }
 
 /**
- * Narrow native boundary. Implementations may use russh/Nitro or the vetted
- * prototype, but must expose no generic exec, PTY, SFTP, SOCKS, remote-forward
- * or arbitrary forward method.
+ * Narrow native boundary. The default runtime does not ship a production
+ * implementation; any platform bridge must keep this fixed-forward-only surface
+ * and expose no exec, PTY, SFTP, SOCKS, remote-forward or arbitrary forward
+ * method.
  */
 export interface SshDirectNativeAdapter {
   connectFixedForward(

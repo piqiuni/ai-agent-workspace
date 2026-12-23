@@ -657,7 +657,11 @@ public final class SovrelMobileSecurityModule: Module {
     } else {
       coreBinding["route"] = [
         "kind": "ssh",
+        "host": route["host"] as? String ?? "",
+        "port": route["port"] ?? 0,
+        "username": route["username"] as? String ?? "",
         "hostKeyFingerprint": route["hostKeyFingerprint"] as? String ?? "",
+        "mobileProtocolPort": route["mobileProtocolPort"] ?? 0,
       ]
     }
     let result = try core([

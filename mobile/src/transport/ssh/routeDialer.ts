@@ -84,6 +84,11 @@ export function createSshRouteDialer(options: SshDirectDialerOptions): SshRouteD
   });
 }
 
+/**
+ * Returns no dialer unless the application explicitly configures one. No
+ * production native SSH bridge is included, so SSH routes stay unavailable by
+ * default while Relay selection remains unchanged.
+ */
 export function createDefaultSshRouteDialer(): SshRouteDialer | undefined {
   return configuredDefaultFactory ? configuredDefaultFactory() : undefined;
 }

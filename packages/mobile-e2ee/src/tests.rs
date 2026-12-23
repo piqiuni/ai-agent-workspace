@@ -28,6 +28,33 @@ fn binding(connection_nonce: [u8; 32]) -> ChannelBinding {
     .expect("valid binding")
 }
 
+fn ssh_binding(
+    connection_nonce: [u8; 32],
+    host: &str,
+    port: u16,
+    username: &str,
+    host_key_fingerprint: &str,
+    mobile_protocol_port: u16,
+) -> ChannelBinding {
+    ChannelBinding::new(
+        GATEWAY_ID.to_string(),
+        DEVICE_ID.to_string(),
+        7,
+        11,
+        [0x31; DIGEST_BYTES],
+        RouteBinding::Ssh {
+            host: host.to_string(),
+            port,
+            username: username.to_string(),
+            host_key_fingerprint: host_key_fingerprint.to_string(),
+            mobile_protocol_port,
+        },
+        [0x52; DIGEST_BYTES],
+        connection_nonce,
+    )
+    .expect("valid SSH binding")
+}
+
 fn keypair(byte: u8) -> StaticKeypair {
     StaticKeypair::from_private_bytes([byte; 32]).expect("valid fixed key")
 }
@@ -161,6 +188,108 @@ fn handshake_rejects_tamper_wrong_identity_and_binding_drift() {
         responder.read_frame(&first),
         Err(E2eeError::HandshakeState)
     ));
+}
+
+#[test]
+fn ssh_route_binding_binds_full_route_identity() {
+    let mobile_keys = keypair(0x11);
+    let gateway_keys = keypair(0x22);
+    let fingerprint = format!("SHA256:{}", "A".repeat(43));
+    let base = ssh_binding(
+        [0x66; 32],
+        "win-gw.example.test",
+        22_222,
+        "sovrel-mobile",
+        &fingerprint,
+        19_443,
+    );
+    let canonical_case = ssh_binding(
+        [0x66; 32],
+        "WIN-GW.EXAMPLE.TEST",
+        22_222,
+        "sovrel-mobile",
+        &fingerprint,
+        19_443,
+    );
+    assert_eq!(
+        base.encode_prologue().expect("base prologue"),
+        canonical_case.encode_prologue().expect("canonical prologue")
+    );
+
+    let variants = [
+        ssh_binding(
+            [0x66; 32],
+            "other-gw.example.test",
+            22_222,
+            "sovrel-mobile",
+            &fingerprint,
+            19_443,
+        ),
+        ssh_binding(
+            [0x66; 32],
+            "win-gw.example.test",
+            22_223,
+            "sovrel-mobile",
+            &fingerprint,
+            19_443,
+        ),
+        ssh_binding(
+            [0x66; 32],
+            "win-gw.example.test",
+            22_222,
+            "sovrel-other",
+            &fingerprint,
+            19_443,
+        ),
+        ssh_binding(
+            [0x66; 32],
+            "win-gw.example.test",
+            22_222,
+            "sovrel-mobile",
+            &format!("SHA256:{}", "B".repeat(43)),
+            19_443,
+        ),
+        ssh_binding(
+            [0x66; 32],
+            "win-gw.example.test",
+            22_222,
+            "sovrel-mobile",
+            &fingerprint,
+            19_444,
+        ),
+    ];
+    for changed in variants {
+        let mut initiator =
+            InitiatorHandshake::start(&base, &mobile_keys, &gateway_keys.public_key())
+                .expect("initiator");
+        let mut responder =
+            ResponderHandshake::start(&changed, &gateway_keys).expect("responder");
+        let first = initiator.write_frame(b"").expect("initiator frame");
+        assert!(matches!(
+            responder.read_frame(&first),
+            Err(E2eeError::HandshakeState)
+        ));
+    }
+
+    assert!(
+        ChannelBinding::new(
+            GATEWAY_ID.to_string(),
+            DEVICE_ID.to_string(),
+            7,
+            11,
+            [0x31; DIGEST_BYTES],
+            RouteBinding::Ssh {
+                host: "win-gw.example.test".to_string(),
+                port: 22_222,
+                username: "sovrel-mobile".to_string(),
+                host_key_fingerprint: fingerprint,
+                mobile_protocol_port: 8060,
+            },
+            [0x52; DIGEST_BYTES],
+            [0x66; 32],
+        )
+        .is_err()
+    );
 }
 
 #[test]

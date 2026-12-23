@@ -56,6 +56,7 @@ export class SshDirectFramedChannel implements SshDirectChannel {
   #sendChain: Promise<void> = Promise.resolve();
   #closed = false;
   #closeEvent: { readonly code: number; readonly reason: string } | null = null;
+  #closePromise: Promise<void> | null = null;
   #stopData: (() => void) | null = null;
   #stopClose: (() => void) | null = null;
 
@@ -76,21 +77,21 @@ export class SshDirectFramedChannel implements SshDirectChannel {
           this.#deliverFrame(frame);
         }
       } catch {
-        void this.close(1002, 'frame_invalid');
+        void this.close(1002, 'frame_invalid').catch(() => {});
       }
     });
     this.#stopClose = input.stream.onClose((event) => {
       const close = normalizeClose(1006, event.code);
-      void this.close(close.code, close.reason);
+      void this.close(close.code, close.reason).catch(() => {});
     });
     if (input.signal) {
       if (input.signal.aborted) {
-        void this.close(1006, 'aborted');
+        void this.close(1006, 'aborted').catch(() => {});
       } else {
         input.signal.addEventListener(
           'abort',
           () => {
-            void this.close(1006, 'aborted');
+            void this.close(1006, 'aborted').catch(() => {});
           },
           { once: true },
         );
@@ -127,7 +128,7 @@ export class SshDirectFramedChannel implements SshDirectChannel {
   }
 
   async close(code = 1000, reason = 'closed'): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
     const normalized = normalizeClose(code, reason);
     this.#closeEvent = Object.freeze(normalized);
@@ -135,20 +136,42 @@ export class SshDirectFramedChannel implements SshDirectChannel {
     this.#stopClose?.();
     this.#stopData = null;
     this.#stopClose = null;
+    const task = this.#performClose(normalized);
+    this.#closePromise = task;
+    await task;
+  }
+
+  async #performClose(closeEvent: {
+    readonly code: number;
+    readonly reason: string;
+  }): Promise<void> {
+    let failure: unknown = null;
     try {
       await this.#stream.close();
-    } catch {
-      // A broken native stream must not prevent the SSH tunnel from closing.
+    } catch (error) {
+      failure = error;
     }
     try {
       await this.#closeTunnel();
-    } catch {
-      // The channel is already closed from the caller's perspective.
+    } catch (error) {
+      if (failure === null) failure = error;
     }
-    for (const listener of [...this.#closeListeners]) listener(this.#closeEvent);
+    for (const listener of [...this.#closeListeners]) {
+      try {
+        listener(closeEvent);
+      } catch {
+        // A listener cannot block native cleanup or hide the close failure.
+      }
+    }
     this.#frameListeners.clear();
     this.#closeListeners.clear();
     this.#queued.length = 0;
+    if (failure !== null) {
+      throw failure instanceof SshDirectClientError &&
+        failure.code === 'ssh_tunnel_close_failed'
+        ? failure
+        : sshDirectClientError('ssh_tunnel_close_failed');
+    }
   }
 
   #deliverFrame(frame: Uint8Array): void {

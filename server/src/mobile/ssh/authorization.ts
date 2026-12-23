@@ -24,7 +24,12 @@ import {
 } from "../identity/validation.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import {
+  assertVerifiedSshDirectPolicy,
+  sshRouteMatchesPolicy,
+} from "./policy.js";
+import {
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
+  type SshDirectPolicy,
 } from "./types.js";
 
 const EMPTY_GRANT_SET_DIGEST = mobileGrantSetDigest([]);
@@ -38,6 +43,7 @@ export interface SshNoiseAuthorizationDependencies {
   readonly gatewayPublicBundle: GatewayPublicBundle;
   readonly gatewayHttpPort: number;
   readonly mobileProtocolPort: number;
+  readonly policy?: SshDirectPolicy;
   readonly identityService: Pick<MobileIdentityService, "authContextForDevice">;
   readonly identityRepository: Pick<
     MobileIdentityRepository,
@@ -90,6 +96,7 @@ export function authorizeSshNoiseConnection(
     input.binding.gatewayId !== dependencies.gatewayId ||
     input.binding.gatewayKeyEpoch !== dependencies.gatewayKeyEpoch ||
     !validGatewayHttpPort(dependencies.gatewayHttpPort) ||
+    !routeAllowedByPolicy(dependencies, route) ||
     !validRuntimeSshRoute(
       route,
       dependencies.gatewayHttpPort,
@@ -133,6 +140,7 @@ export function recordSshPairingBinding(
   const route = input.binding.route;
   if (
     route.kind !== "ssh" ||
+    !routeAllowedByPolicy(dependencies, route) ||
     !validRuntimeSshRoute(
       route,
       dependencies.gatewayHttpPort,
@@ -540,6 +548,23 @@ function validRuntimeSshRoute(
     route.mobileProtocolPort !== gatewayHttpPort &&
     route.port !== route.mobileProtocolPort
   );
+}
+
+function routeAllowedByPolicy(
+  dependencies: SshNoiseAuthorizationDependencies,
+  route: SshGatewayNoiseRoute,
+): boolean {
+  const policy = dependencies.policy;
+  if (!policy) return false;
+  try {
+    assertVerifiedSshDirectPolicy(policy, {
+      gatewayHttpPort: dependencies.gatewayHttpPort,
+      mobileProtocolPort: dependencies.mobileProtocolPort,
+    });
+    return sshRouteMatchesPolicy(route, policy);
+  } catch {
+    return false;
+  }
 }
 
 function validGatewayHttpPort(value: number): boolean {

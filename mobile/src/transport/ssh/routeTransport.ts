@@ -1,4 +1,5 @@
 import type { MobileRouteDescriptor } from '../../security/contracts';
+import type { SshRouteDescriptor } from '../../security/contracts';
 import type { E2eeChannelBinding } from '../e2eeContracts';
 import type { RelayDialer } from '../relay/relayTransport';
 import type { ConnectionFailureCode } from '../../features/connect/types';
@@ -7,6 +8,19 @@ import {
   type SshDirectChannel,
   type SshDirectDialer,
 } from './contracts';
+
+export interface SshE2eeRouteBinding {
+  readonly kind: 'ssh';
+  readonly host: string;
+  readonly port: number;
+  readonly username: string;
+  readonly hostKeyFingerprint: string;
+  readonly mobileProtocolPort: number;
+}
+
+export type FullE2eeRouteBinding =
+  | Extract<E2eeChannelBinding['route'], { readonly kind: 'relay' }>
+  | SshE2eeRouteBinding;
 
 export type ConnectionChannel = Pick<
   SshDirectChannel,
@@ -45,7 +59,7 @@ export function startRouteDial(input: RouteDialInput): Promise<ConnectionChannel
 
 export function e2eeRouteBindingFor(
   route: MobileRouteDescriptor,
-): E2eeChannelBinding['route'] {
+): FullE2eeRouteBinding {
   if (route.kind === 'relay') return { kind: 'relay', routeId: route.routeId };
   const binding = {
     kind: 'ssh' as const,
@@ -56,6 +70,42 @@ export function e2eeRouteBindingFor(
     mobileProtocolPort: route.mobileProtocolPort,
   };
   return binding;
+}
+
+export function createSshE2eeRouteBinding(
+  route: SshRouteDescriptor,
+): Readonly<SshE2eeRouteBinding> {
+  if (
+    !route ||
+    route.kind !== 'ssh' ||
+    typeof route.host !== 'string' ||
+    route.host.length < 1 ||
+    route.host.length > 253 ||
+    /[\u0000-\u0020\u007f]/.test(route.host) ||
+    !Number.isSafeInteger(route.port) ||
+    route.port < 1 ||
+    route.port > 65_535 ||
+    route.port === 8060 ||
+    typeof route.username !== 'string' ||
+    !/^[A-Za-z0-9._-]{1,64}$/.test(route.username) ||
+    typeof route.hostKeyFingerprint !== 'string' ||
+    !/^(?:SHA256:)?[A-Za-z0-9+/=_-]{32,128}$/.test(route.hostKeyFingerprint) ||
+    !Number.isSafeInteger(route.mobileProtocolPort) ||
+    route.mobileProtocolPort < 1024 ||
+    route.mobileProtocolPort > 65_535 ||
+    route.mobileProtocolPort === 8060 ||
+    route.mobileProtocolPort === route.port
+  ) {
+    throw new SshDirectClientError('ssh_policy_invalid');
+  }
+  return Object.freeze({
+    kind: 'ssh',
+    host: route.host,
+    port: route.port,
+    username: route.username,
+    hostKeyFingerprint: route.hostKeyFingerprint,
+    mobileProtocolPort: route.mobileProtocolPort,
+  });
 }
 
 export function sshConnectionFailureCode(error: unknown): ConnectionFailureCode | null {

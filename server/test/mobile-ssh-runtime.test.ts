@@ -18,10 +18,15 @@ import { buildMobilePairingTranscript } from "../src/mobile/identity/transcript.
 import type { MobileGrant, MobileRoute } from "../src/mobile/identity/types.js";
 import { hashMobilePairingCode } from "../src/mobile/identity/validation.js";
 import {
+  attachSshDirectIngress,
+  createSshDirectPolicy,
   createSshDirectProtocolIngress,
   readSshDirectListenerConfig,
   renderRestrictedAuthorizedKey,
   renderWindowsOpenSshConfig,
+  sshDirectRestrictionEvidenceDigest,
+  SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
+  type SshDirectPolicy,
   type SshDirectProtocolIngress,
 } from "../src/mobile/ssh/index.js";
 
@@ -38,6 +43,43 @@ const ROUTE: MobileRoute = {
   hostKeyFingerprint: FINGERPRINT,
   mobileProtocolPort: 19_443,
 };
+
+function sshPolicy(
+  route: MobileRoute = ROUTE,
+  gatewayHttpPort = 8060,
+): SshDirectPolicy {
+  if (route.kind !== "ssh") throw new Error("SSH test route required");
+  const binding = {
+    version: "ssh-direct-restriction-binding-v1" as const,
+    sshEndpointHost: route.host,
+    sshEndpointPort: route.port,
+    sshUsername: route.username,
+    mobileProtocolPort: route.mobileProtocolPort,
+  };
+  const baseEvidence = {
+    version: "windows-openssh-restrictions-v1" as const,
+    status: "verified" as const,
+    opensshVersion: "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2",
+    accountKind: "dedicated-non-admin" as const,
+    binding,
+    checks: Object.fromEntries(
+      SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS.map((name) => [name, true]),
+    ),
+    verifiedAt: NOW,
+  };
+  return createSshDirectPolicy(
+    {
+      route,
+      hostKeyAlgorithm: "ssh-ed25519",
+      evidence: {
+        ...baseEvidence,
+        evidenceDigest: sshDirectRestrictionEvidenceDigest(baseEvidence),
+      },
+      maxConnections: 4,
+    },
+    { gatewayHttpPort, now: NOW },
+  );
+}
 
 function outerFrame(payload: Uint8Array): Uint8Array {
   const output = new Uint8Array(4 + payload.byteLength);
@@ -382,6 +424,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
     denyCommandPath: "C:\\temp\\bundle\\deny-command.cmd",
     pidFile: "C:\\temp\\bundle\\sshd.pid",
     mobileProtocolPort: 19_443,
+    gatewayHttpPort: 8060,
   });
   assert.match(config, /^ListenAddress 127\.0\.0\.1$/m);
   assert.match(config, /^PermitOpen 127\.0\.0\.1:19443$/m);
@@ -391,6 +434,31 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
   assert.doesNotMatch(config, /^Subsystem\s+sftp/im);
   assert.throws(() =>
     renderRestrictedAuthorizedKey(publicKey, 8060),
+  );
+  assert.throws(() => renderRestrictedAuthorizedKey(publicKey, 20_443, 20_443));
+  const customHttpConfig = renderWindowsOpenSshConfig({
+    accountName: "sovrel-mobile-verify",
+    sshPort: 22222,
+    hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
+    authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
+    denyCommandPath: "C:\\temp\\bundle\\deny-command.cmd",
+    pidFile: "C:\\temp\\bundle\\sshd.pid",
+    mobileProtocolPort: 19_443,
+    gatewayHttpPort: 18_060,
+  });
+  assert.match(customHttpConfig, /^PermitOpen 127\.0\.0\.1:19443$/m);
+  assert.throws(() => renderRestrictedAuthorizedKey(publicKey, 18_060, 18_060));
+  assert.throws(() =>
+    renderWindowsOpenSshConfig({
+      accountName: "sovrel-mobile-verify",
+      sshPort: 22222,
+      hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
+      authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
+      denyCommandPath: "C:\\temp\\bundle\\deny-command.cmd",
+      pidFile: "C:\\temp\\bundle\\sshd.pid",
+      mobileProtocolPort: 20_443,
+      gatewayHttpPort: 20_443,
+    }),
   );
   for (const invalidPath of [
     "relative\\ssh_host_ed25519_key",
@@ -406,6 +474,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
           denyCommandPath: "C:\\temp\\bundle\\deny-command.cmd",
           pidFile: "C:\\temp\\bundle\\sshd.pid",
           mobileProtocolPort: 19_443,
+          gatewayHttpPort: 8060,
         }),
       /openssh_path_invalid/,
     );
@@ -425,6 +494,7 @@ test("SSH ingress bounds channels and closes incomplete handshakes", async () =>
   const ingress = createSshDirectProtocolIngress(runtime, {
     database,
     gatewayHttpPort: 8060,
+    policy: sshPolicy({ ...ROUTE, mobileProtocolPort: 20_443 }),
     port: 20_443,
     maxConnections: 1,
     handshakeTimeoutMs: 80,
@@ -469,9 +539,18 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
   const ingress: SshDirectProtocolIngress = createSshDirectProtocolIngress(runtime, {
     database,
     gatewayHttpPort: 8060,
+    policy: sshPolicy(ROUTE),
     port: 19_443,
     handshakeTimeoutMs: 1_000,
     revalidateIntervalMs: 20,
+  });
+  let revocationCallbacks = 0;
+  attachSshDirectIngress(runtime, {
+    async revokeDevice(deviceId) {
+      revocationCallbacks += 1;
+      await ingress.revokeDevice(deviceId);
+    },
+    close: () => ingress.close(),
   });
   const clientSockets: PseudoNoiseClient[] = [];
   let stage = "listen";
@@ -594,6 +673,7 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
       actorUserId: OWNER,
     });
     assert.equal(revoked.ok, true);
+    assert.equal(revocationCallbacks, 1);
     await second.waitClosed();
     await waitFor(() => ingress.stats().active === 0, "device revocation disconnect");
 
@@ -624,7 +704,32 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
         device.bundle,
       ),
     );
-    await waitFor(() => ingress.stats().rejected >= rejectedBefore + 2, "rejected preamble");
+    const routeDrift: MobileRoute[] = [
+      { ...ROUTE, host: "other-gw.example.test" },
+      { ...ROUTE, port: 22_223 },
+      { ...ROUTE, username: "sovrel-other" },
+      { ...ROUTE, hostKeyFingerprint: `SHA256:${"B".repeat(43)}` },
+      { ...ROUTE, mobileProtocolPort: 19_444 },
+    ];
+    for (const changedRoute of routeDrift) {
+      await assert.rejects(
+        PseudoNoiseClient.connect(
+          19_443,
+          bindingFor(
+            runtime,
+            device.bundle,
+            mobileGrantSetDigest(grants),
+            bootstrapDigest,
+            changedRoute,
+          ),
+          device.bundle,
+        ),
+      );
+    }
+    await waitFor(
+      () => ingress.stats().rejected >= rejectedBefore + 2 + routeDrift.length,
+      "rejected preamble",
+    );
 
     const httpSocket = net.connect({ host: "127.0.0.1", port: 19_443 });
     await new Promise<void>((resolve, reject) => {
@@ -641,6 +746,7 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
       createSshDirectProtocolIngress(runtime, {
         database,
         gatewayHttpPort: 8060,
+        policy: sshPolicy(),
         host: "0.0.0.0" as "127.0.0.1",
       }),
     );
@@ -648,6 +754,7 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
       createSshDirectProtocolIngress(runtime, {
         database,
         gatewayHttpPort: 8060,
+        policy: sshPolicy(),
         port: 8060,
       }),
     );
@@ -655,6 +762,7 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
       createSshDirectProtocolIngress(runtime, {
         database,
         gatewayHttpPort: 19_443,
+        policy: sshPolicy(),
       }),
     );
   } catch (error) {

@@ -17,6 +17,7 @@ export interface WindowsOpenSshConfigInput {
   readonly denyCommandPath: string;
   readonly pidFile: string;
   readonly mobileProtocolPort?: number;
+  readonly gatewayHttpPort: number;
 }
 
 export function validateRestrictedSshAccount(value: unknown): string {
@@ -29,14 +30,23 @@ export function validateRestrictedSshAccount(value: unknown): string {
 export function validateMobileProtocolPort(
   value: unknown,
   sshPort = 22,
+  gatewayHttpPort: number = SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
 ): number {
+  if (
+    !Number.isSafeInteger(gatewayHttpPort) ||
+    gatewayHttpPort < 1 ||
+    gatewayHttpPort > 65_535
+  ) {
+    throw new Error("gateway_http_port_invalid");
+  }
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||
     value < 1024 ||
     value > 65_535 ||
     value === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
-    value === sshPort
+    value === sshPort ||
+    value === gatewayHttpPort
   ) {
     throw new Error("mobile_protocol_port_invalid");
   }
@@ -46,6 +56,7 @@ export function validateMobileProtocolPort(
 export function renderRestrictedAuthorizedKey(
   publicKey: string,
   mobileProtocolPort: number = SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+  gatewayHttpPort: number = SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
 ): string {
   if (
     typeof publicKey !== "string" ||
@@ -55,7 +66,7 @@ export function renderRestrictedAuthorizedKey(
   ) {
     throw new Error("ssh_public_key_invalid");
   }
-  const port = validateMobileProtocolPort(mobileProtocolPort);
+  const port = validateMobileProtocolPort(mobileProtocolPort, 22, gatewayHttpPort);
   return `restrict,port-forwarding,permitopen="${SSH_DIRECT_LOOPBACK_HOST}:${port}" ${publicKey}`;
 }
 
@@ -66,13 +77,15 @@ export function renderWindowsOpenSshConfig(input: WindowsOpenSshConfigInput): st
     input.sshPort < 1024 ||
     input.sshPort > 65_535 ||
     input.sshPort === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
-    input.sshPort === SSH_DIRECT_MOBILE_PROTOCOL_PORT
+    input.sshPort === SSH_DIRECT_MOBILE_PROTOCOL_PORT ||
+    input.sshPort === input.gatewayHttpPort
   ) {
     throw new Error("isolated_sshd_port_invalid");
   }
   const mobileProtocolPort = validateMobileProtocolPort(
     input.mobileProtocolPort ?? SSH_DIRECT_MOBILE_PROTOCOL_PORT,
     input.sshPort,
+    input.gatewayHttpPort,
   );
   const quoted = (value: string): string => {
     if (

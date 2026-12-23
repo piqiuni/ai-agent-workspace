@@ -30,11 +30,13 @@ import {
   type SshNoiseAuthorization,
   type SshNoiseAuthorizationDependencies,
 } from "./authorization.js";
+import { assertVerifiedSshDirectPolicy } from "./policy.js";
 import {
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
   SSH_DIRECT_LOOPBACK_HOST,
   SSH_DIRECT_MAX_CONNECTIONS,
   SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+  type SshDirectPolicy,
 } from "./types.js";
 
 const MAX_PREAMBLE_BYTES = 4_096;
@@ -72,6 +74,7 @@ export interface SshDirectIngressRuntime {
 export interface SshDirectIngressOptions {
   readonly database: DatabaseSync;
   readonly gatewayHttpPort: number;
+  readonly policy: SshDirectPolicy;
   readonly host?: typeof SSH_DIRECT_LOOPBACK_HOST;
   readonly port?: number;
   readonly maxConnections?: number;
@@ -149,6 +152,10 @@ export class SshDirectProtocolIngress {
     ) {
       throw new RangeError("ssh_mobile_protocol_port_invalid");
     }
+    assertVerifiedSshDirectPolicy(options.policy, {
+      gatewayHttpPort: options.gatewayHttpPort,
+      mobileProtocolPort: port,
+    });
     const maxConnections = options.maxConnections ?? SSH_DIRECT_MAX_CONNECTIONS;
     if (
       !Number.isSafeInteger(maxConnections) ||
@@ -188,6 +195,7 @@ export class SshDirectProtocolIngress {
       gatewayPublicBundle: runtime.gateway.publicBundle,
       gatewayHttpPort: options.gatewayHttpPort,
       mobileProtocolPort: port,
+      policy: options.policy,
       identityService: runtime.identityService,
       identityRepository: runtime.identityRepository,
       now: options.now ?? Date.now,

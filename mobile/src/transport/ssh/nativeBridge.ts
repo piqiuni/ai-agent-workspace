@@ -1,10 +1,4 @@
 import {
-  SSH_DIRECT_CONNECT_TIMEOUT_MS,
-  SSH_DIRECT_HOST_KEY_ALGORITHMS,
-  SSH_DIRECT_LOOPBACK_HOST,
-  SSH_DIRECT_MAX_CONNECTIONS,
-  SSH_DIRECT_MIN_LOOPBACK_PORT,
-  SSH_DIRECT_POLICY_VERSION,
   SshDirectNativeError,
   type SshDirectNativeAdapter,
   type SshDirectNativeByteStream,
@@ -13,7 +7,7 @@ import {
   type SshDirectNativeTunnel,
 } from './contracts';
 import {
-  isOpaqueSshCredentialHandle,
+  assertSshDirectNativeRequest,
   normalizeLocalSshGatewayUrl,
 } from './nativeAdapter';
 
@@ -44,8 +38,10 @@ export type NativeSshPollResult =
   | { readonly kind: 'closed'; readonly code?: string };
 
 /**
- * Narrow native boundary for the production SSH module. It has no generic
- * shell, exec, PTY, SFTP, SOCKS or caller-selected forwarding method.
+ * Narrow boundary a production SSH native module must implement. This branch
+ * ships no native SSH bridge or JavaScript fallback, so the default production
+ * runtime remains unavailable until a platform implementation and credential
+ * lifecycle are supplied.
  */
 export interface SshDirectNativeBridge {
   readonly contractVersion: 1;
@@ -77,7 +73,11 @@ export function createNativeSshDirectAdapter(
   }
   return Object.freeze({
     async connectFixedForward(request: Readonly<SshDirectNativeRequest>) {
-      assertNativeRequest(request);
+      try {
+        assertSshDirectNativeRequest(request);
+      } catch {
+        throw new SshDirectNativeError('ssh_native_connect_failed');
+      }
       let opened: NativeSshOpenResult;
       try {
         opened = await bridge.sshOpenFixedForward(request);
@@ -140,7 +140,7 @@ class NativeSshTunnel implements SshDirectNativeTunnel {
     this.#stream = null;
     const task = stream
       ? stream.close()
-      : this.#bridge.sshClose(this.#handleId).catch(() => {});
+      : Promise.resolve().then(() => this.#bridge.sshClose(this.#handleId));
     this.#closePromise = task;
     await task;
   }
@@ -186,12 +186,22 @@ class NativeSshByteStream implements SshDirectNativeByteStream {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
     this.#polling = false;
-    const task = this.#bridge.sshClose(this.#handleId).catch(() => {});
+    const task = Promise.resolve().then(() => this.#bridge.sshClose(this.#handleId));
     this.#closePromise = task;
-    await task;
-    for (const listener of [...this.#closeListeners]) listener({ code });
-    this.#dataListeners.clear();
-    this.#closeListeners.clear();
+    try {
+      await task;
+    } finally {
+      const listeners = [...this.#closeListeners];
+      this.#dataListeners.clear();
+      this.#closeListeners.clear();
+      for (const listener of listeners) {
+        try {
+          listener({ code });
+        } catch {
+          // A listener cannot suppress a native close failure.
+        }
+      }
+    }
   }
 
   #ensurePolling(): void {
@@ -206,7 +216,7 @@ class NativeSshByteStream implements SshDirectNativeByteStream {
       try {
         result = await this.#bridge.sshPoll(this.#handleId, 250);
       } catch (error) {
-        await this.close(translateNativeError(error).code);
+        await this.close(translateNativeError(error).code).catch(() => {});
         return;
       }
       if (this.#closed || !this.#polling) return;
@@ -215,47 +225,16 @@ class NativeSshByteStream implements SshDirectNativeByteStream {
         continue;
       }
       if (result.kind === 'closed') {
-        await this.close(result.code ?? 'closed');
+        await this.close(result.code ?? 'closed').catch(() => {});
         return;
       }
       const chunk = copyNativeBytes(result.bytes);
       if (!chunk) {
-        await this.close('invalid_frame');
+        await this.close('invalid_frame').catch(() => {});
         return;
       }
       for (const listener of [...this.#dataListeners]) listener(chunk);
     }
-  }
-}
-
-function assertNativeRequest(request: Readonly<SshDirectNativeRequest>): void {
-  if (
-    !request ||
-    request.policyVersion !== SSH_DIRECT_POLICY_VERSION ||
-    !isOpaqueSshCredentialHandle(request.credentialHandle) ||
-    typeof request.endpoint?.host !== 'string' ||
-    request.endpoint.host.length < 1 ||
-    request.endpoint.host.length > 253 ||
-    !Number.isSafeInteger(request.endpoint.port) ||
-    request.endpoint.port < 1 ||
-    request.endpoint.port > 65_535 ||
-    typeof request.endpoint.username !== 'string' ||
-    !/^[A-Za-z][A-Za-z0-9._-]{2,63}$/.test(request.endpoint.username) ||
-    !(SSH_DIRECT_HOST_KEY_ALGORITHMS as readonly string[]).includes(
-      request.hostKey?.algorithm,
-    ) ||
-    typeof request.hostKey.fingerprint !== 'string' ||
-    request.forward?.mode !== 'direct-tcpip-fixed' ||
-    request.forward.destinationHost !== SSH_DIRECT_LOOPBACK_HOST ||
-    request.forward.destinationPort < SSH_DIRECT_MIN_LOOPBACK_PORT ||
-    request.forward.destinationPort > 65_535 ||
-    request.forward.destinationPort === 8060 ||
-    request.forward.destinationPort === request.endpoint.port ||
-    request.forward.maxConnections < 1 ||
-    request.forward.maxConnections > SSH_DIRECT_MAX_CONNECTIONS ||
-    request.connectTimeoutMs !== SSH_DIRECT_CONNECT_TIMEOUT_MS
-  ) {
-    throw new SshDirectNativeError('ssh_native_connect_failed');
   }
 }
 

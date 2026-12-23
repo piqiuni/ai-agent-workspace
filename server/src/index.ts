@@ -122,8 +122,15 @@ import { initializeDelegationCapabilities } from "./delegationCapability.js";
 import { ensureProfilesSchema } from "./db/profiles.js";
 import { ensureSecretBundleSchema } from "./db/secretBundles.js";
 import { createMobileGatewayRuntime } from "./mobile/gateway/runtime.js";
-import { readSshDirectListenerConfig } from "./mobile/ssh/config.js";
+import {
+  loadSshDirectPolicyConfig,
+  readSshDirectListenerConfig,
+} from "./mobile/ssh/config.js";
 import { startSshDirectProtocolIngress } from "./mobile/ssh/ingress.js";
+import {
+  attachSshDirectIngress,
+  attachSshDirectRuntimePolicy,
+} from "./mobile/ssh/runtimeIntegration.js";
 import { SSH_DIRECT_MOBILE_PROTOCOL_PORT } from "./mobile/ssh/types.js";
 import {
   createMobileRelayControlRouter,
@@ -149,6 +156,12 @@ const sshDirectConfig = readSshDirectListenerConfig(process.env, env.port);
 if (sshDirectConfig.enabled && !mobileEnabled) {
   throw new Error("mobile_ssh_direct_requires_mobile_protocol");
 }
+const sshDirectPolicy = sshDirectConfig.enabled
+  ? loadSshDirectPolicyConfig(process.env, {
+      gatewayHttpPort: env.port,
+      mobileProtocolPort: sshDirectConfig.port,
+    })
+  : null;
 const mobileRuntimeOptions = {
   database: db,
   masterSecret: loadSecret(),
@@ -160,6 +173,12 @@ const mobileRuntimeOptions = {
     : SSH_DIRECT_MOBILE_PROTOCOL_PORT,
 };
 const mobileRuntime = createMobileGatewayRuntime(mobileRuntimeOptions);
+if (sshDirectConfig.enabled && sshDirectPolicy) {
+  attachSshDirectRuntimePolicy(mobileRuntime, sshDirectPolicy, {
+    gatewayHttpPort: env.port,
+    mobileProtocolPort: sshDirectConfig.port,
+  });
+}
 let mobileSshIngress:
   | Awaited<ReturnType<typeof startSshDirectProtocolIngress>>["ingress"]
   | null = null;
@@ -177,24 +196,18 @@ if (mobileRuntime.enabled) {
     event: "mobile_gateway_noise_sidecar_ready",
     executable: mobileRuntime.noiseExecutablePath === null ? "unavailable" : "redacted",
   })}\n`);
-  if (sshDirectConfig.enabled) {
+  if (sshDirectConfig.enabled && sshDirectPolicy) {
     try {
       const started = await startSshDirectProtocolIngress(mobileRuntime, {
         database: db,
         gatewayHttpPort: env.port,
+        policy: sshDirectPolicy,
         host: sshDirectConfig.host,
         port: sshDirectConfig.port,
         maxConnections: sshDirectConfig.maxConnections,
       });
       mobileSshIngress = started.ingress;
-      const attachSshIngress = (
-        mobileRuntime as unknown as {
-          readonly attachSshIngress?: (
-            ingress: typeof started.ingress,
-          ) => void;
-        }
-      ).attachSshIngress;
-      attachSshIngress?.call(mobileRuntime, started.ingress);
+      attachSshDirectIngress(mobileRuntime, started.ingress);
       process.stderr.write(`${JSON.stringify({
         event: "mobile_gateway_ssh_listener_ready",
         host: started.address.address,

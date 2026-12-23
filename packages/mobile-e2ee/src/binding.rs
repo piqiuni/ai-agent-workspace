@@ -8,6 +8,9 @@ pub const PRELUDE_MAGIC: &[u8; 4] = b"SME1";
 pub const PRELUDE_BYTES: usize = 40;
 pub const MAX_ID_BYTES: usize = 72;
 pub const MAX_ROUTE_BYTES: usize = 256;
+pub const MAX_SSH_HOST_BYTES: usize = 253;
+pub const MAX_SSH_USERNAME_BYTES: usize = 64;
+pub const MAX_SSH_FINGERPRINT_BYTES: usize = 256;
 pub const DIGEST_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +28,13 @@ impl CipherSuite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteBinding {
     Relay { route_id: String },
-    Ssh { host_key_fingerprint: String },
+    Ssh {
+        host: String,
+        port: u16,
+        username: String,
+        host_key_fingerprint: String,
+        mobile_protocol_port: u16,
+    },
 }
 
 impl RouteBinding {
@@ -39,19 +48,40 @@ impl RouteBinding {
                 push_lp(output, route_id.as_bytes(), MAX_ROUTE_BYTES)?;
             }
             Self::Ssh {
+                host,
+                port,
+                username,
                 host_key_fingerprint,
+                mobile_protocol_port,
             } => {
-                let bytes = host_key_fingerprint.as_bytes();
-                if bytes.is_empty()
-                    || bytes.len() > MAX_ROUTE_BYTES
-                    || bytes.iter().any(|byte| !(0x21..=0x7e).contains(byte))
+                if !valid_ssh_host(host)
+                    || *port == 0
+                    || *port == 8060
+                    || !valid_ssh_username(username)
+                    || !valid_ssh_fingerprint(host_key_fingerprint)
+                    || *mobile_protocol_port < 1024
+                    || *mobile_protocol_port == 8060
+                    || mobile_protocol_port == port
                 {
                     return Err(E2eeError::InvalidParameter(
-                        "invalid SSH host-key fingerprint",
+                        "invalid SSH route binding",
                     ));
                 }
+                let canonical_host = host.to_ascii_lowercase();
                 output.push(2);
-                push_lp(output, bytes, MAX_ROUTE_BYTES)?;
+                push_lp(
+                    output,
+                    canonical_host.as_bytes(),
+                    MAX_SSH_HOST_BYTES,
+                )?;
+                output.extend_from_slice(&port.to_be_bytes());
+                push_lp(output, username.as_bytes(), MAX_SSH_USERNAME_BYTES)?;
+                push_lp(
+                    output,
+                    host_key_fingerprint.as_bytes(),
+                    MAX_SSH_FINGERPRINT_BYTES,
+                )?;
+                output.extend_from_slice(&mobile_protocol_port.to_be_bytes());
             }
         }
         Ok(())
@@ -191,6 +221,29 @@ fn valid_relay_route_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn valid_ssh_host(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SSH_HOST_BYTES
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'.' | b':' | b'[' | b']' | b'-')
+        })
+}
+
+fn valid_ssh_username(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SSH_USERNAME_BYTES
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn valid_ssh_fingerprint(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SSH_FINGERPRINT_BYTES
+        && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
 fn validate_scoped_id(value: &str, prefix: &str) -> Result<()> {

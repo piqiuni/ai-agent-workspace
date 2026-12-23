@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { encodeMobileNoisePreamble } from '../src/transport/mobileNoisePreamble';
@@ -6,6 +7,7 @@ import {
   createDefaultSshRouteDialer,
   createNativeSshDirectAdapter,
   createSshDirectDialer,
+  createSshE2eeRouteBinding,
   createSshRouteDialer,
   configureDefaultSshRouteDialer,
   SshDirectClient,
@@ -109,6 +111,7 @@ class FakeByteStream implements SshDirectNativeByteStream {
   readonly #data = new Set<(chunk: Uint8Array) => void>();
   readonly #close = new Set<(event: { readonly code: string }) => void>();
   closeCalls = 0;
+  closeFailure: unknown = null;
   #closed = false;
 
   async write(bytes: Uint8Array): Promise<void> {
@@ -128,6 +131,7 @@ class FakeByteStream implements SshDirectNativeByteStream {
 
   async close(): Promise<void> {
     this.closeCalls += 1;
+    if (this.closeFailure) throw this.closeFailure;
     if (this.#closed) return;
     this.#closed = true;
     for (const listener of [...this.#close]) listener({ code: 'closed' });
@@ -151,6 +155,7 @@ class FakeBridge implements SshDirectNativeBridge {
   closeCalls = 0;
   poll: NativeSshPollResult[] = [];
   openFailure: unknown = null;
+  closeFailure: unknown = null;
 
   async sshOpenFixedForward(request: Readonly<SshDirectNativeRequest>) {
     this.requests.push(request);
@@ -168,6 +173,7 @@ class FakeBridge implements SshDirectNativeBridge {
 
   async sshClose(): Promise<void> {
     this.closeCalls += 1;
+    if (this.closeFailure) throw this.closeFailure;
   }
 }
 
@@ -227,7 +233,159 @@ test('native SSH bridge enforces fixed loopback target and maps host-key failure
   assert.equal(createDefaultSshRouteDialer(), undefined);
 });
 
+test('iOS and Android native e2ee bridges forward the full SSH route binding', () => {
+  const android = readFileSync(
+    new URL(
+      '../modules/sovrel-mobile-security/android/src/main/java/com/sovrel/mobile/security/SovrelMobileSecurityModule.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const ios = readFileSync(
+    new URL(
+      '../modules/sovrel-mobile-security/ios/SovrelMobileSecurityModule.swift',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.match(
+    android,
+    /\.put\("kind", "ssh"\)[\s\S]{0,600}\.put\("host", route\["host"\]\)[\s\S]{0,300}\.put\("port", route\["port"\]\)[\s\S]{0,300}\.put\("username", route\["username"\]\)[\s\S]{0,300}\.put\("hostKeyFingerprint", route\["hostKeyFingerprint"\]\)[\s\S]{0,300}\.put\("mobileProtocolPort", route\["mobileProtocolPort"\]\)/,
+  );
+  assert.match(
+    ios,
+    /"kind": "ssh",[\s\S]{0,400}"host": route\["host"\][\s\S]{0,200}"port": route\["port"\][\s\S]{0,200}"username": route\["username"\][\s\S]{0,250}"hostKeyFingerprint": route\["hostKeyFingerprint"\][\s\S]{0,200}"mobileProtocolPort": route\["mobileProtocolPort"\]/,
+  );
+});
+
+test('native SSH bridge rejects malformed requests before calling the bridge', async () => {
+  const bridge = new FakeBridge();
+  const adapter = createNativeSshDirectAdapter(bridge);
+  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  const malformed: unknown[] = [
+    { ...request, credentialHandle: '-----BEGIN OPENSSH PRIVATE KEY-----' },
+    { ...request, policyVersion: 'ssh-direct-policy-v0' },
+    { ...request, endpoint: { ...request.endpoint, host: '127.0.0.1' } },
+    { ...request, endpoint: { ...request.endpoint, port: 8060 } },
+    {
+      ...request,
+      endpoint: { ...request.endpoint, username: 'Administrator' },
+    },
+    {
+      ...request,
+      hostKey: { ...request.hostKey, algorithm: 'ssh-dss' },
+    },
+    {
+      ...request,
+      hostKey: { ...request.hostKey, fingerprint: 'MD5:aa:bb:cc' },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, destinationHost: '127.0.0.2' },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, destinationPort: 8060 },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, destinationPort: request.endpoint.port },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, maxConnections: 5 },
+    },
+    { ...request, connectTimeoutMs: 9999 },
+  ];
+  for (const candidate of malformed) {
+    await assert.rejects(
+      adapter.connectFixedForward(candidate as SshDirectNativeRequest),
+      (error: unknown) =>
+        error instanceof SshDirectNativeError &&
+        error.code === 'ssh_native_connect_failed',
+    );
+  }
+  assert.equal(bridge.requests.length, 0);
+});
+
+test('native and framed close failures propagate and degrade the SSH client', async () => {
+  const bridge = new FakeBridge();
+  const adapter = createNativeSshDirectAdapter(bridge);
+  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+
+  const tunnel = await adapter.connectFixedForward(request);
+  bridge.closeFailure = new Error('bridge close failed');
+  await assert.rejects(tunnel.close(), /bridge close failed/);
+  assert.equal(bridge.closeCalls, 1);
+
+  const streamBridge = new FakeBridge();
+  const streamAdapter = createNativeSshDirectAdapter(streamBridge);
+  const streamTunnel = await streamAdapter.connectFixedForward(request);
+  const stream = await streamTunnel.openMobileProtocolStream!();
+  const streamCloseEvents: string[] = [];
+  stream.onClose((event) => streamCloseEvents.push(event.code));
+  streamBridge.closeFailure = new Error('stream close failed');
+  await assert.rejects(stream.close(), /stream close failed/);
+  assert.equal(streamBridge.closeCalls, 1);
+  assert.deepEqual(streamCloseEvents, ['closed']);
+
+  const failingStream = new FakeByteStream();
+  failingStream.closeFailure = new Error('stream cleanup failed');
+  let tunnelCloseCalls = 0;
+  const channel = new SshDirectFramedChannel({
+    stream: failingStream,
+    closeTunnel: async () => {
+      tunnelCloseCalls += 1;
+      throw new Error('tunnel cleanup failed');
+    },
+    route: ROUTE,
+  });
+  const closeEvents: Array<{ readonly code: number; readonly reason: string }> = [];
+  channel.onClose((event) => closeEvents.push(event));
+  await assert.rejects(
+    channel.close(),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(failingStream.closeCalls, 1);
+  assert.equal(tunnelCloseCalls, 1);
+  assert.deepEqual(closeEvents, [{ code: 1000, reason: 'closed' }]);
+
+  const degradedBridge = new FakeBridge();
+  const client = new SshDirectClient(createNativeSshDirectAdapter(degradedBridge), {
+    async isAuthorized() {
+      return true;
+    },
+  });
+  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    deviceId: DEVICE_ID,
+    grantRevision: 1,
+  });
+  await connection.openMobileProtocolStream!();
+  degradedBridge.closeFailure = new Error('bridge close failed');
+  await assert.rejects(
+    connection.close(),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(connection.state, 'degraded');
+  assert.equal(client.getState(), 'degraded');
+});
+
 test('SSH channel rewrites the Noise preamble with full route identity and normalizes revocation', async () => {
+  assert.deepEqual(createSshE2eeRouteBinding(ROUTE), {
+    kind: 'ssh',
+    host: ROUTE.host,
+    port: ROUTE.port,
+    username: ROUTE.username,
+    hostKeyFingerprint: ROUTE.hostKeyFingerprint,
+    mobileProtocolPort: ROUTE.mobileProtocolPort,
+  });
+  assert.throws(() =>
+    createSshE2eeRouteBinding({ ...ROUTE, mobileProtocolPort: 8060 }),
+  );
   const stream = new FakeByteStream();
   const channel = new SshDirectFramedChannel({
     stream,
@@ -244,6 +402,9 @@ test('SSH channel rewrites the Noise preamble with full route identity and norma
     capabilitySetDigest: new Uint8Array(32).fill(1),
     route: {
       kind: 'ssh' as const,
+      host: ROUTE.host,
+      port: ROUTE.port,
+      username: ROUTE.username,
       hostKeyFingerprint: ROUTE.hostKeyFingerprint,
       mobileProtocolPort: ROUTE.mobileProtocolPort,
     },

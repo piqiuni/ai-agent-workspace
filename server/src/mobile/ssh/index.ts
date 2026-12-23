@@ -6,4 +6,5 @@ export * from "./fingerprint.js";
 export * from "./ingress.js";
 export * from "./opensshConfig.js";
 export * from "./policy.js";
+export * from "./runtimeIntegration.js";
 export * from "./types.js";
