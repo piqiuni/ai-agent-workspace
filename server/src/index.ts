@@ -124,10 +124,12 @@ import { ensureSecretBundleSchema } from "./db/secretBundles.js";
 import { createProductionMobileGatewayRuntime } from "./mobile/gateway/startup.js";
 import { registerMobileModelGateway } from "./mobile/models/index.js";
 import {
+  loadSshDirectAuthorizedKeysPath,
   loadSshDirectPolicyConfig,
   readSshDirectListenerConfig,
 } from "./mobile/ssh/config.js";
 import { startSshDirectProtocolIngress } from "./mobile/ssh/ingress.js";
+import { createSshAuthorizedKeyRouter } from "./mobile/ssh/authorizedKeysRouter.js";
 import {
   attachSshDirectIngress,
   attachSshDirectRuntimePolicy,
@@ -163,6 +165,9 @@ const sshDirectPolicy = sshDirectConfig.enabled
       mobileProtocolPort: sshDirectConfig.port,
     })
   : null;
+const sshDirectAuthorizedKeysPath = sshDirectConfig.enabled
+  ? loadSshDirectAuthorizedKeysPath(process.env)
+  : null;
 const mobileRuntimeOptions = {
   database: db,
   masterSecret: loadSecret(),
@@ -173,6 +178,16 @@ const mobileRuntimeOptions = {
   sshMobileProtocolPort: sshDirectConfig.enabled
     ? sshDirectConfig.port
     : SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+  ...(sshDirectConfig.enabled && sshDirectPolicy && sshDirectAuthorizedKeysPath
+    ? {
+        sshAuthorizedKeyProvisioning: {
+          authorizedKeysPath: sshDirectAuthorizedKeysPath,
+          policy: sshDirectPolicy,
+          gatewayHttpPort: env.port,
+          mobileProtocolPort: sshDirectConfig.port,
+        },
+      }
+    : {}),
 };
 const mobileRuntime = createProductionMobileGatewayRuntime(mobileRuntimeOptions);
 const modelChatService = registerMobileModelGateway(mobileRuntime, { database: db });
@@ -208,6 +223,13 @@ if (mobileRuntime.enabled) {
         host: sshDirectConfig.host,
         port: sshDirectConfig.port,
         maxConnections: sshDirectConfig.maxConnections,
+        onAuthorizationRevoked: ({ deviceId, route }) => {
+          mobileRuntime.sshAuthorizedKeyProvisioner?.removeDeviceRoute(
+            deviceId,
+            route,
+            "authorization_revoked",
+          );
+        },
       });
       mobileSshIngress = started.ingress;
       attachSshDirectIngress(mobileRuntime, started.ingress);
@@ -377,6 +399,16 @@ app.use("/api/hosts", deviceStorageRouter);
 app.use("/api/settings", voiceSettingsRouter);
 app.use("/api/voice", voiceRouter);
 app.use("/api/image-studio", imageStudioRouter);
+if (mobileRuntime.sshAuthorizedKeyProvisioner) {
+  app.use(
+    "/api/mobile/ssh/authorized-keys",
+    createSshAuthorizedKeyRouter({
+      provisioner: mobileRuntime.sshAuthorizedKeyProvisioner,
+      requireOwner: requireUser,
+      csrfProtection,
+    }),
+  );
+}
 app.use(
   "/api/mobile",
   createMobileIdentityRouter({

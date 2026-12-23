@@ -21,7 +21,7 @@ import type {
   GatewayStreamSubscription,
 } from './gatewaySource';
 import { GatewaySourceError } from './gatewaySourceErrors';
-import type { SshRouteDialer } from './routeDialer';
+import type { GatewayRouteChannel, SshRouteDialer } from './routeDialer';
 import { RelayTransportError } from '../../transport/relay/relayTransport';
 import type {
   ConnectionScheduler,
@@ -319,6 +319,21 @@ function withControllerTimeout<T>(
   });
 }
 
+function closeChannelWithTimeout(
+  channel: GatewayRouteChannel,
+  code: number,
+  reason: string,
+  timeoutMs: number,
+  scheduler: ConnectionScheduler,
+): Promise<void> {
+  return withControllerTimeout(
+    channel.close(code, reason),
+    timeoutMs,
+    scheduler,
+    () => new Error('ssh_tunnel_close_failed'),
+  );
+}
+
 function connectionFailureEvent(code: ConnectionFailureCode, at: number): ConnectionEvent {
   return {
     type: 'failed',
@@ -418,4 +433,5 @@ export {
   uuidFromRandomBytes,
   validateProtocolReady,
   withControllerTimeout,
+  closeChannelWithTimeout,
 };

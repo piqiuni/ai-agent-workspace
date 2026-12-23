@@ -1,12 +1,13 @@
 # SSH Direct to Windows Gateway
 
 Status: the server policy, Gateway loopback ingress, isolated Windows OpenSSH
-matrix, native Rust SSH client, and iOS/Android `sshkey:v1` credential
-lifecycle are implemented. A compatible Development Build with the
-SovrelMobileSecurity module now binds the fixed-forward SSH bridge into the
-default runtime and pairing provider; missing or incompatible native modules
-still fail closed for SSH routes. Full `#409` remains open until cross-compiled
-iOS/Android builds and physical-device acceptance evidence are available.
+matrix, native Rust SSH client, server authorized-key provisioner, and
+iOS/Android `sshkey:v1` credential lifecycle are implemented. A compatible
+Development Build with the SovrelMobileSecurity module binds the fixed-forward
+SSH bridge and the default authenticated `sshAuthorizedKeyUploader` into the
+production provider; missing or incompatible native modules still fail closed
+for SSH routes. Full `#409` remains open until cross-compiled iOS/Android builds
+and physical-device acceptance evidence are available.
 
 ## Target topology
 
@@ -318,6 +319,7 @@ loopback ingress only when explicitly configured:
 $env:SOVREL_MOBILE_PROTOCOL = "1"
 $env:SOVREL_MOBILE_SSH_DIRECT = "1"
 $env:SOVREL_MOBILE_SSH_DIRECT_POLICY_FILE = "C:\sovrel\ssh-direct-policy.json"
+$env:SOVREL_MOBILE_SSH_DIRECT_AUTHORIZED_KEYS_FILE = "C:\Users\sovrel-mobile-prod\.ssh\authorized_keys"
 # Optional trusted overrides; default 19443 and 4.
 # $env:SOVREL_MOBILE_SSH_DIRECT_PORT = "19443"
 # $env:SOVREL_MOBILE_SSH_DIRECT_MAX_CONNECTIONS = "4"
@@ -516,6 +518,39 @@ fallback. When that trusted value is absent, the app records “server
 authoritative” (`gatewayHttpPort: undefined`) and still rejects literal `8060`
 locally, while the Gateway enforces the effective custom port.
 
+## Production authorized_key uploader
+
+The production provider creates `createGatewaySshAuthorizedKeyUploader()` by
+default. Pairing uploads use the signed enrollment proof over
+`/api/mobile/ssh/authorized-keys/pairing/upsert` and `/pairing/remove`;
+post-approval rotation/removal uses a device-key signature over the fixed
+`mobile-ssh-authorized-key` payload at `/device/upsert` and `/device/remove`.
+The trusted Gateway HTTP origin comes from
+`SOVREL_MOBILE_GATEWAY_HTTP_ORIGIN` or is derived as HTTPS from the paired Route
+host and trusted Gateway port. Remote proof requests must use HTTPS; loopback
+HTTP is accepted only for local development and tests.
+
+The Gateway requires `SOVREL_MOBILE_SSH_DIRECT_AUTHORIZED_KEYS_FILE` whenever
+`SOVREL_MOBILE_SSH_DIRECT=1`. The path must be an absolute regular
+`authorized_keys` file (or missing beneath an existing directory, where it is
+created `0600`). The production provisioner re-renders the restrictive
+`restrict,port-forwarding,permitopen="127.0.0.1:<mobileProtocolPort>"` line,
+computes the OpenSSH SHA-256 key fingerprint itself, binds
+gateway/device/route/route-handle/key-handle/fingerprint in the line and
+SQLite ledger, writes atomically, and appends audit rows. Owner-only list and
+delete/upsert/remove routes require the authenticated owner session and CSRF;
+device/pairing proof routes are owner-scoped by the approved device or owner
+intent. Old keys are removed on rotation, route deletion, pairing failure,
+device revocation, authorization revocation, and failed cleanup is left
+durably pending for reconciliation.
+
+When an active SSH session loses authorization, the Gateway sends the encrypted
+`mobile-protocol-v1` terminal frame
+`{"type":"terminal","reason":"authorization_revoked","closeCode":4012}` inside
+the Noise session, then closes the tunnel. The client maps that signal to
+native route/key revocation and never reconnects with the old credential;
+ordinary `peer_closed` remains a retryable transport loss.
+
 ## Remaining release gates
 
 The isolated matrix establishes local Windows account/OpenSSH configuration
@@ -526,6 +561,3 @@ firewall/ACL acceptance. This Windows workspace also lacks the iOS toolchain,
 Android JDK/NDK, `cargo-ndk`, and a physical device for the module's Kotlin,
 Swift, and cross-target Rust compile. Those remain `#391` S1-S6 and the
 platform Acceptance Issues; do not treat static checks as device evidence.
-The application must also supply its real authorized-key upload channel through
-`GatewayConnectionProvider.sshAuthorizedKeyUploader`; without it SSH pairing is
-intentionally refused rather than dialing with an uninstalled public key.

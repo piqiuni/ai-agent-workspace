@@ -5,6 +5,10 @@ import {
   createSshDirectPolicy,
   assertVerifiedSshDirectPolicy,
 } from "./policy.js";
+import {
+  SSH_DIRECT_AUTHORIZED_KEYS_FILE_ENV,
+  validateAuthorizedKeysPath,
+} from "./authorizedKeys.js";
 import type { SshDirectPolicy, SshDirectPolicyInput } from "./types.js";
 import {
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
@@ -184,6 +188,14 @@ export function loadSshDirectPolicyConfig(
     if (descriptor !== null) fs.closeSync(descriptor);
   }
   return loadSshDirectPolicyConfigFromText(text, options);
+}
+
+export function loadSshDirectAuthorizedKeysPath(env: NodeJS.ProcessEnv = process.env): string {
+  const rawPath = env[SSH_DIRECT_AUTHORIZED_KEYS_FILE_ENV];
+  if (typeof rawPath !== "string" || rawPath.trim() === "") {
+    throw new Error("mobile_ssh_direct_authorized_keys_file_required");
+  }
+  return validateAuthorizedKeysPath(rawPath.trim());
 }
 
 function parseInteger(value: string, code: string): number {

@@ -43,6 +43,30 @@ function resolveGatewayHttpPort(raw) {
   return port;
 }
 
+function resolveGatewayHttpOrigin(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return undefined;
+  const value = String(raw).trim();
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("SOVREL_MOBILE_GATEWAY_HTTP_ORIGIN must be an https URL or loopback http origin");
+  }
+  const loopback = url.hostname === "127.0.0.1" || url.hostname === "::1" || url.hostname === "[::1]";
+  if (
+    !url.hostname ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname !== "/" && url.pathname !== "")
+  ) {
+    throw new Error("SOVREL_MOBILE_GATEWAY_HTTP_ORIGIN must be an https URL or loopback http origin");
+  }
+  return url.origin;
+}
+
 const SSH_HOST_KEY_ALGORITHMS = new Set([
   "ssh-ed25519",
   "ecdsa-sha2-nistp256",
@@ -76,6 +100,9 @@ module.exports = ({ config }) => {
   const gatewayHttpPort = resolveGatewayHttpPort(
     process.env.SOVREL_MOBILE_GATEWAY_HTTP_PORT,
   );
+  const gatewayHttpOrigin = resolveGatewayHttpOrigin(
+    process.env.SOVREL_MOBILE_GATEWAY_HTTP_ORIGIN,
+  );
   const sshHostKeyAlgorithm = resolveSshHostKeyAlgorithm(
     process.env.SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM,
   );
@@ -98,6 +125,7 @@ module.exports = ({ config }) => {
     extra: {
       ...(base.extra || {}),
       ...(gatewayHttpPort === undefined ? {} : { gatewayHttpPort }),
+      ...(gatewayHttpOrigin === undefined ? {} : { gatewayHttpOrigin }),
       ...(sshHostKeyAlgorithm === undefined ? {} : { sshHostKeyAlgorithm }),
     },
     plugins,
@@ -107,4 +135,5 @@ module.exports = ({ config }) => {
 module.exports.resolveBuildNumber = resolveBuildNumber;
 module.exports.resolveVersion = resolveVersion;
 module.exports.resolveGatewayHttpPort = resolveGatewayHttpPort;
+module.exports.resolveGatewayHttpOrigin = resolveGatewayHttpOrigin;
 module.exports.resolveSshHostKeyAlgorithm = resolveSshHostKeyAlgorithm;

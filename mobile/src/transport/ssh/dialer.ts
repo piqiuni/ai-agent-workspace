@@ -27,6 +27,7 @@ export interface ResolvedSshDirectDial {
   isAuthorized?(
     context: Readonly<SshDirectAuthorizationContext>,
   ): Promise<boolean> | boolean;
+  invalidateAuthorization?(): Promise<void>;
 }
 
 export interface SshDirectDialerOptions {
@@ -174,6 +175,15 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
           },
           signal: input.signal,
           route: input.route,
+          invalidateAuthorization: resolved.invalidateAuthorization
+            ? async () => {
+                try {
+                  await resolved.invalidateAuthorization?.();
+                } finally {
+                  await activeClient.revoke();
+                }
+              }
+            : undefined,
         });
       } catch (error) {
         quarantine(client);

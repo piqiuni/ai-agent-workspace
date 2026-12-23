@@ -341,7 +341,11 @@ function validateWelcomeInto(
 
 import { validateCapabilityMethodInto, validateCapabilityDescriptorInto, validateCapabilityListPageInto } from "./validation-capabilities.js";
 import { validateProtocolErrorValue } from "./validation-protocol-errors.js";
-import { validateRequestInto, validateResponseInto } from "./validation-messages.js";
+import {
+  validateRequestInto,
+  validateResponseInto,
+  validateTerminalSignalInto,
+} from "./validation-messages.js";
 import { validateStreamCursorValue, validateStreamEventInto, validateStreamAckInto } from "./validation-stream.js";
 import { validateOperationReceiptInto, validateOperationLookupInto, validateSubscribeParamsInto, validateSubscribeResultInto } from "./validation-operations.js";
 import { readVersionAndType } from "./validation-version.js";
@@ -460,6 +464,7 @@ export function validateProtocolMessage(value: unknown, options?: ValidationOpti
   else if (type === "response") parsed = validateResponseInto(context, record, "$");
   else if (type === "stream") parsed = validateStreamEventInto(context, record, "$");
   else if (type === "stream.ack") parsed = validateStreamAckInto(context, record, "$");
+  else if (type === "terminal") parsed = validateTerminalSignalInto(context, record, "$");
   else {
     addIssue(context, "$.type", "unknown_message_type", "Unknown protocol message type");
   }

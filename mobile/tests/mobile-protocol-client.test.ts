@@ -726,6 +726,49 @@ async function settleStream(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
+test('authenticated terminal authorization_revoked is distinct from ordinary peer close', async () => {
+  const transport = new ProtocolTestTransport();
+  transport.responder = (message) => {
+    if (message.type === 'hello') return welcome(message);
+    if (message.type === 'request' && message.method === 'capability.list') {
+      return {
+        v: 1,
+        type: 'response',
+        replyTo: message.requestId,
+        ok: true,
+        result: { capabilities: [], capabilitySetDigest: DIGEST },
+      };
+    }
+    return null;
+  };
+  const failures: ProtocolAdapterError[] = [];
+  const client = testClient(transport, (error) => failures.push(error));
+  await client.handshake();
+  transport.emit({
+    v: 1,
+    type: 'terminal',
+    reason: 'authorization_revoked',
+    closeCode: 4012,
+    messageKey: 'mobile.error.authorization_revoked',
+    safeToRetrySameOperation: false,
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]?.code, 'authorization_revoked');
+  assert.equal(failures[0]?.protocolCode, 'authorization_revoked');
+  await assert.rejects(client.request('sessions.list', {}), ProtocolAdapterError);
+
+  const peerTransport = new ProtocolTestTransport();
+  peerTransport.responder = transport.responder;
+  const peerFailures: ProtocolAdapterError[] = [];
+  const peerClient = testClient(peerTransport, (error) => peerFailures.push(error));
+  await peerClient.handshake();
+  await peerTransport.close();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(peerFailures[0]?.code, 'protocol_connection_lost');
+  assert.notEqual(peerFailures[0]?.code, 'authorization_revoked');
+});
+
 test('Welcome cache userScope is strictly parsed and invalid extensions degrade to do-not-persist', async () => {
   for (const [extensions, expected] of [
     [{ 'sovrel.cache': { v: 1, userScope: TEST_USER_SCOPE } }, TEST_USER_SCOPE],

@@ -228,7 +228,7 @@ mod tests {
     use super::call_json;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
-    use ed25519_dalek::{Signer, SigningKey};
+    use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
     use serde_json::{json, Value};
     use sovrel_mobile_e2ee::{
         ChannelBinding, ResponderHandshake, RouteBinding, StaticKeypair, StaticPublicKey,
@@ -909,6 +909,88 @@ mod tests {
                 .decode(opened["bytes"].as_str().unwrap())
                 .unwrap(),
             b"p2p-gateway-to-mobile"
+        );
+    }
+
+    #[test]
+    fn ssh_authorized_key_proof_signer_is_domain_separated_and_device_bound() {
+        let _guard = state_test_guard();
+        let identity = result(call(json!({
+            "op": "register_identity",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "rootSeed": seed(),
+            "deviceId": "dev:v1:00000000-0000-4000-8000-000000000001",
+            "keyEpoch": 1,
+            "createdAt": 1_700_000_000_000_u64
+        })));
+        let payload = json!({
+            "v": 1,
+            "type": "mobile-ssh-authorized-key",
+            "action": "upsert",
+            "gatewayId": "gw:v1:00000000-0000-4000-8000-000000000002",
+            "deviceId": "dev:v1:00000000-0000-4000-8000-000000000001",
+            "bootstrapDigest": "a".repeat(64),
+            "route": {
+                "kind": "ssh",
+                "host": "win-gw.example.test",
+                "port": 22222,
+                "username": "sovrel-mobile-test",
+                "hostKeyFingerprint": format!("SHA256:{}", "A".repeat(43)),
+                "mobileProtocolPort": 19443
+            },
+            "routeHandle": "sshroute:v1:11111111-1111-4111-8111-111111111111",
+            "keyHandle": "sshkey:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "publicKey": format!("ssh-ed25519 {}", "A".repeat(68)),
+            "issuedAt": 1_800_000_000_000_u64,
+            "nonce": URL_SAFE_NO_PAD.encode([7_u8; 32])
+        });
+        let response = result(call(json!({
+            "op": "sign_ssh_authorized_key_mutation",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "payload": payload.clone()
+        })));
+        let public_bytes: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(
+                identity["publicBundle"]["ed25519PublicKey"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let signature_bytes: [u8; 64] = URL_SAFE_NO_PAD
+            .decode(response["signature"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let mut transcript =
+            b"ai-agent-workspace/mobile-ssh-authorized-key/v1\0".to_vec();
+        transcript.extend_from_slice(crate::identity::canonical_json(&payload).as_bytes());
+        VerifyingKey::from_bytes(&public_bytes)
+            .unwrap()
+            .verify(&transcript, &Signature::from_bytes(&signature_bytes))
+            .unwrap();
+
+        let mut wrong_device = json!({
+            "op": "sign_ssh_authorized_key_mutation",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "payload": payload.clone()
+        });
+        wrong_device["payload"]["deviceId"] =
+            json!("dev:v1:00000000-0000-4000-8000-000000000009");
+        assert_eq!(
+            call(wrong_device)["error"]["code"],
+            "invalid_ssh_authorized_key_proof"
+        );
+        let mut extra_field = json!({
+            "op": "sign_ssh_authorized_key_mutation",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "payload": payload.clone()
+        });
+        extra_field["payload"]["unexpected"] = json!("rejected");
+        assert_eq!(
+            call(extra_field)["error"]["code"],
+            "invalid_ssh_authorized_key_proof"
         );
     }
 }

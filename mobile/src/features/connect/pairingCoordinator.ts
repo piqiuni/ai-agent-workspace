@@ -26,6 +26,7 @@ import type {
 } from './types';
 import type {
   SshAuthorizedKeyUploader,
+  SshAuthorizedKeyInstallRequest,
   SshRouteCredentialManager,
 } from '../../transport/ssh/routeCredentials';
 
@@ -248,17 +249,26 @@ export class PairingCoordinator {
       ) {
         throw new PairingFlowError('pairing_invalid_response');
       }
+      let preparedSshRoutes: SshAuthorizedKeyInstallRequest[] = [];
       let session: PairingSession = Object.freeze({
         bootstrap,
         identity,
         receipt,
         requestedGrants,
+        preparedSshRoutes,
       });
-      await this.#prepareSshRoutes(
-        bootstrap,
-        identity.deviceId,
-        receipt.bootstrapDigest,
-      );
+      try {
+        preparedSshRoutes = await this.#prepareSshRoutes(
+          bootstrap,
+          identity,
+          receipt,
+          requestedGrants,
+        );
+        session = Object.freeze({ ...session, preparedSshRoutes });
+      } catch (error) {
+        await this.#cleanupPreparedSshRoutes(preparedSshRoutes);
+        throw error;
+      }
       if (receipt.transportState === 'prepared_not_submitted') {
         if (!this.#enrollment) {
           throw new PairingFlowError('enrollment_transport_unavailable');
@@ -266,11 +276,13 @@ export class PairingCoordinator {
         try {
           await this.#enrollment.submit(session);
         } catch {
+          await this.#cleanupPreparedSshRoutes(preparedSshRoutes);
           throw new PairingFlowError('enrollment_transport_failed');
         }
         try {
           await this.#security.markPairingSubmitted(receipt.requestId);
         } catch (error) {
+          await this.#cleanupPreparedSshRoutes(preparedSshRoutes);
           throw mapNativeSecurityError(error);
         }
         receipt = Object.freeze({
@@ -288,42 +300,84 @@ export class PairingCoordinator {
 
   async #prepareSshRoutes(
     bootstrap: PairingSession['bootstrap'],
-    deviceId: string,
-    bootstrapDigest: string,
-  ): Promise<void> {
+    identity: PairingSession['identity'],
+    receipt: PairingSession['receipt'],
+    requestedGrants: readonly MobileGrant[],
+  ): Promise<SshAuthorizedKeyInstallRequest[]> {
     const sshRoutes = bootstrap.routes.filter(
       (route): route is SshRouteDescriptor => route.kind === 'ssh',
     );
-    if (sshRoutes.length === 0) return;
+    if (sshRoutes.length === 0) return [];
     if (!this.#sshCredentials || !this.#uploadSshAuthorizedKey) {
       throw new PairingFlowError('ssh_key_provisioning_required');
     }
+    const prepared: SshAuthorizedKeyInstallRequest[] = [];
     for (const route of sshRoutes) {
-      let prepared;
+      let credential;
       try {
-        prepared = await this.#sshCredentials.prepare({
+        credential = await this.#sshCredentials.prepare({
           gatewayId: bootstrap.gateway.id,
-          deviceId,
-          bootstrapDigest,
+          deviceId: identity.deviceId,
+          bootstrapDigest: receipt.bootstrapDigest,
           route,
         });
       } catch {
         throw new PairingFlowError('ssh_key_provisioning_failed');
       }
+      const request: SshAuthorizedKeyInstallRequest = {
+        gatewayId: bootstrap.gateway.id,
+        deviceId: identity.deviceId,
+        bootstrapDigest: receipt.bootstrapDigest,
+        route,
+        routeHandle: credential.view.routeHandle,
+        keyHandle: credential.view.keyHandle,
+        publicKey: credential.view.publicKey,
+        keyFingerprint: credential.view.fingerprint,
+        authorizedKeysLine: credential.authorizedKeysLine,
+        authorization: {
+          kind: 'pairing-enrollment',
+          bootstrap,
+          devicePublicBundle: identity.publicBundle,
+          requestedGrants,
+          nonce: receipt.nonce,
+          issuedAt: receipt.submittedAt,
+          signature: receipt.enrollmentSignature,
+        },
+      };
       try {
-        await this.#uploadSshAuthorizedKey({
-          gatewayId: bootstrap.gateway.id,
-          deviceId,
-          bootstrapDigest,
-          route,
-          routeHandle: prepared.view.routeHandle,
-          keyHandle: prepared.view.keyHandle,
-          publicKey: prepared.view.publicKey,
-          authorizedKeysLine: prepared.authorizedKeysLine,
-        });
+        await this.#uploadSshAuthorizedKey(request);
       } catch {
+        await this.#cleanupPreparedSshRoutes([...prepared, request]);
         throw new PairingFlowError('ssh_key_provisioning_failed');
       }
+      prepared.push(request);
+    }
+    return prepared;
+  }
+
+  async #cleanupPreparedSshRoutes(
+    requests: readonly SshAuthorizedKeyInstallRequest[],
+  ): Promise<void> {
+    for (const request of requests) {
+      try {
+        await this.#uploadSshAuthorizedKey?.remove?.({
+          gatewayId: request.gatewayId,
+          deviceId: request.deviceId,
+          bootstrapDigest: request.bootstrapDigest,
+          route: request.route,
+          routeHandle: request.routeHandle,
+          keyHandle: request.keyHandle,
+          publicKey: request.publicKey,
+          keyFingerprint: request.keyFingerprint,
+          authorization: request.authorization,
+        });
+      } catch {
+        // Pairing cleanup is best effort; the Gateway ledger keeps removal pending.
+      }
+      await this.#sshCredentials?.revoke({
+        routeHandle: request.routeHandle,
+        keyHandle: request.keyHandle,
+      }).catch(() => {});
     }
   }
 
@@ -368,11 +422,16 @@ export class PairingCoordinator {
     if (result.status === 'pending_owner_confirmation') {
       return Object.freeze({ status: 'pending', session });
     }
-    if (result.status === 'denied') throw new PairingFlowError('pairing_denied');
+    if (result.status === 'denied') {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
+      throw new PairingFlowError('pairing_denied');
+    }
     if (result.status === 'expired' || result.status === 'burned') {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
       throw new PairingFlowError('pairing_expired');
     }
     if (result.status === 'revoked') {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
       try {
         await this.#security.revokeDevice({ deviceId: session.identity.deviceId });
       } catch (error) {

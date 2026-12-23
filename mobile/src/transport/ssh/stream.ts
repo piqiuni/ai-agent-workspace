@@ -47,6 +47,7 @@ export class SshDirectFramedChannel implements SshDirectChannel {
   readonly #closeTunnel: () => Promise<void>;
   readonly #signal?: AbortSignal;
   readonly #route?: SshRouteDescriptor;
+  readonly #invalidateAuthorization?: () => Promise<void>;
   readonly #decoder = new SshDirectOuterFrameDecoder();
   readonly #frameListeners = new Set<(frame: Uint8Array) => void>();
   readonly #closeListeners = new Set<
@@ -65,11 +66,13 @@ export class SshDirectFramedChannel implements SshDirectChannel {
     readonly closeTunnel: () => Promise<void>;
     readonly signal?: AbortSignal;
     readonly route?: SshRouteDescriptor;
+    readonly invalidateAuthorization?: () => Promise<void>;
   }) {
     this.#stream = input.stream;
     this.#closeTunnel = input.closeTunnel;
     this.#signal = input.signal;
     this.#route = input.route;
+    this.#invalidateAuthorization = input.invalidateAuthorization;
     this.#stopData = input.stream.onData((chunk) => {
       if (this.#closed) return;
       try {
@@ -139,6 +142,19 @@ export class SshDirectFramedChannel implements SshDirectChannel {
     const task = this.#performClose(normalized);
     this.#closePromise = task;
     await task;
+  }
+
+  async invalidateAuthorization(): Promise<void> {
+    let failure: unknown = null;
+    try {
+      await this.#invalidateAuthorization?.();
+    } catch (error) {
+      failure = error;
+    }
+    await this.close(4012, 'authorization_revoked').catch((error) => {
+      if (failure === null) failure = error;
+    });
+    if (failure !== null) throw failure;
   }
 
   async #performClose(closeEvent: {

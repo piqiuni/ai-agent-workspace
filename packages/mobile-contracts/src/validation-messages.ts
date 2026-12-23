@@ -39,6 +39,7 @@ import {
   type SubscribeParams,
   type SubscribeResult,
   type SuccessResponse,
+  type TerminalSignal,
   type Welcome,
 } from "./protocol.js";
 import {
@@ -183,4 +184,39 @@ export function validateResponseInto(
     error,
     ...(extensions === undefined ? {} : { extensions }),
   };
+}
+
+export function validateTerminalSignalInto(
+  context: ValidationContext,
+  value: unknown,
+  path: string,
+): TerminalSignal | undefined {
+  const record = readRecord(context, value, path);
+  if (!record) return undefined;
+  checkObjectKeys(
+    context,
+    record,
+    path,
+    [
+      "v",
+      "type",
+      "reason",
+      "closeCode",
+      "messageKey",
+      "safeToRetrySameOperation",
+    ],
+    [],
+  );
+  if (!readVersionAndType(context, record, path)) return undefined;
+  if (
+    record.type !== "terminal" ||
+    record.reason !== "authorization_revoked" ||
+    record.closeCode !== 4012 ||
+    record.messageKey !== "mobile.error.authorization_revoked" ||
+    record.safeToRetrySameOperation !== false
+  ) {
+    addIssue(context, path, "invalid_value", "Invalid terminal signal");
+    return undefined;
+  }
+  return record as unknown as TerminalSignal;
 }

@@ -25,6 +25,7 @@ export interface GatewayRouteChannel {
   onFrame(listener: (frame: Uint8Array) => void): () => void;
   onClose(listener: (event: SshRouteCloseEvent) => void): () => void;
   close(code?: number, reason?: string): Promise<void>;
+  invalidateAuthorization?(): Promise<void>;
 }
 
 /**

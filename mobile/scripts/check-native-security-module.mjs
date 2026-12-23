@@ -94,6 +94,18 @@ const androidAll = [
     'security',
     'SovrelSshRuntime.kt',
   ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelPairingPromotion.kt',
+  ),
 ].map(read).join('\n');
 const appleAll = [
   iosSource,
@@ -103,6 +115,7 @@ const appleAll = [
   path.join(moduleRoot, 'ios', 'SovrelRelayCredentialStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelSshRouteStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelSshRuntime.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelPairingPromotion.swift'),
 ].map(read).join('\n');
 const expectedMethods = [
   'getCapabilities',
@@ -132,6 +145,7 @@ const expectedMethods = [
   'sshKeyExport',
   'sshKeyRotate',
   'sshKeyRevoke',
+  'signSshAuthorizedKeyMutation',
   'sshOpenFixedForward',
   'sshPoll',
   'sshSend',
@@ -318,28 +332,82 @@ assert.match(
   /ssh_tunnel_close_failed/u,
   'Connection controller must preserve SSH close failure state',
 );
-for (const [name, source, start, end] of [
-  [
-    'Android',
-    kotlin,
-    'if (status == "approved")',
-    'credentialStore.storeApprovedCredentials',
-  ],
-  [
-    'iOS',
-    swift,
-    'if status == "approved"',
-    'credentialStore.storeApprovedCredentials',
-  ],
+const androidPromotion = read(
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelPairingPromotion.kt',
+  ),
+);
+const applePromotion = read(path.join(moduleRoot, 'ios', 'SovrelPairingPromotion.swift'));
+for (const [name, source] of [
+  ['Android', androidPromotion],
+  ['iOS', applePromotion],
 ]) {
-  const approvalStart = source.indexOf(start);
-  const removeAt = source.indexOf('removeCredentials', approvalStart);
-  const storeAt = source.indexOf('storeApprovedCredentials', approvalStart);
+  assert.match(source, /pairing\.v1\.promotion\.journal/u);
+  assert.match(source, /recoverPending/u);
+  assert.match(source, /promoteApproved/u);
+  assert.match(source, /storeApprovedCredentials/u);
+  assert.match(source, /removeStaleCredentials/u);
+  assert.match(source, /persistEnrollment/u);
+  const promoteAt = source.indexOf('promoteApproved');
+  const storeAt = source.indexOf('storeApprovedCredentials');
+  const staleAt = source.indexOf('removeStaleCredentials');
   assert.ok(
-    approvalStart >= 0 && removeAt >= 0 && storeAt >= 0 && removeAt < storeAt,
-    `${name} approval must purge pre-approval credentials before storing approved ones`,
+    promoteAt >= 0 && storeAt > promoteAt && staleAt > storeAt,
+    `${name} promotion must be replayable in route -> relay-store -> stale-prune order`,
+  );
+  assert.ok(
+    source.indexOf('put("verifiedAt"') >= 0 || source.indexOf('"verifiedAt": now') >= 0,
+    `${name} promotion journal must retain the verification time for restart recovery`,
   );
 }
+for (const [name, source] of [
+  ['Android', kotlin],
+  ['iOS', swift],
+]) {
+  assert.match(
+    source,
+    /SovrelPairingPromotion\.recoverPending/u,
+    `${name} secure store open must reconcile pending pairing promotions`,
+  );
+}
+for (const source of [androidAll, appleAll]) {
+  assert.match(source, /promotionHandleFor/u, 'promotion target handles must be deterministic');
+  assert.match(source, /promotionDigestFor/u, 'promotion records must be digest-bound');
+  assert.match(source, /alreadyPromoted/u, 'promotion retries must recognize an existing promotion');
+  assert.match(source, /ssh_key_provisioning_conflict/u);
+}
+const provisioningUploader = read(
+  path.join(mobileRoot, 'src', 'transport', 'ssh', 'authorizedKeyProvisioning.ts'),
+);
+assert.match(
+  provisioningUploader,
+  /createGatewaySshAuthorizedKeyUploader/u,
+  'Production mobile must ship a default authorized_keys uploader',
+);
+assert.match(
+  connectionProvider,
+  /createGatewaySshAuthorizedKeyUploader\(/u,
+  'GatewayConnectionProvider must wire the default uploader when no test override is supplied',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'transport', 'mobileProtocolClient.ts')),
+  /parsed\.type === 'terminal'[\s\S]{0,900}authorization_revoked/u,
+  'Mobile protocol must preserve authenticated authorization_revoked terminal signals',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'features', 'connect', 'connectionController.ts')),
+  /cleanupReason === 'authorization_revoked'[\s\S]{0,180}#invalidateAuthorization/u,
+  'Connection controller must distinguish authorization revocation from ordinary peer close',
+);
 const androidRevoke = androidAll.slice(androidAll.indexOf('private fun revokeDevice'));
 assert.ok(
   androidRevoke.indexOf('PENDING_REVOKE_KEY') <

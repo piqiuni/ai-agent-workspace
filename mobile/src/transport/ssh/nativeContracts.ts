@@ -67,3 +67,18 @@ export interface SshRoutesRevokeInput {
   readonly gatewayId: string;
   readonly deviceId: string;
 }
+
+export interface SshAuthorizedKeyProofPayload {
+  readonly v: 1;
+  readonly type: 'mobile-ssh-authorized-key';
+  readonly action: 'upsert' | 'remove';
+  readonly gatewayId: string;
+  readonly deviceId: string;
+  readonly bootstrapDigest: string;
+  readonly route: SshRouteDescriptor;
+  readonly routeHandle: string;
+  readonly keyHandle: string;
+  readonly publicKey: string;
+  readonly issuedAt: number;
+  readonly nonce: string;
+}

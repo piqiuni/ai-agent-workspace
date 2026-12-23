@@ -60,6 +60,8 @@ export function createNativeSshDirectDialer(
       if (typeof input.gatewayId !== 'string' || input.gatewayId.length === 0) {
         throw sshDirectClientError('ssh_policy_invalid');
       }
+      const gatewayId = input.gatewayId;
+      const deviceId = input.deviceId;
       let view;
       try {
         if (input.pairing) {
@@ -113,6 +115,26 @@ export function createNativeSshDirectDialer(
         credentialHandle: view.keyHandle,
         isAuthorized(context: { readonly deviceId: string }): boolean {
           return context.deviceId === view.deviceId;
+        },
+        async invalidateAuthorization(): Promise<void> {
+          let failure: unknown = null;
+          try {
+            await bridge.sshKeyRevoke({
+              routeHandle: view.routeHandle,
+              keyHandle: view.keyHandle,
+            });
+          } catch (error) {
+            failure = error;
+          }
+          try {
+            await bridge.sshRoutesRevoke({
+              gatewayId,
+              deviceId,
+            });
+          } catch (error) {
+            if (failure === null) failure = error;
+          }
+          if (failure !== null) throw failure;
         },
       });
     },

@@ -17,6 +17,7 @@ import type {
   NativeSshOpenResult,
   NativeSshPollResult,
   SshCredentialPublicView,
+  SshAuthorizedKeyProofPayload,
   SshRouteAuthorizeInput,
   SshRoutePrepareInput,
   SshRoutesRevokeInput,
@@ -172,6 +173,9 @@ export interface SovrelMobileRuntimeNativeBridge {
     readonly routeHandle: string;
     readonly keyHandle?: string;
   }): Promise<void>;
+  signSshAuthorizedKeyMutation?(
+    input: Readonly<SshAuthorizedKeyProofPayload>,
+  ): Promise<{ readonly signature: string }>;
   sshOpenFixedForward?(
     request: Readonly<SshDirectNativeRequest>,
   ): Promise<NativeSshOpenResult>;

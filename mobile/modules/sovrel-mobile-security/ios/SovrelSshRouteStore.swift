@@ -192,38 +192,42 @@ final class SovrelSshRouteStore {
       throw sovrelError("device_identity_mismatch")
     }
     for raw in approvedRoutes where (raw["kind"] as? String) == "ssh" {
-      guard let pending = try findPendingRecord(
+      let pending = try findPendingRecord(
         gatewayId: gatewayId,
         deviceId: deviceId,
         bootstrapDigest: bootstrapDigest,
         rawRoute: raw
-      ) else {
-        throw sovrelError("ssh_key_provisioning_required")
-      }
-      let route = try routeFromRecord(pending)
-      let epoch = try readEpoch()
-      guard (pending["revocationEpoch"] as? NSNumber)?.int64Value == epoch else {
-        throw sovrelError("ssh_session_revoked")
-      }
-      for existing in try matchingRecords(
+      )
+      let approved = try matchingRecords(
         gatewayId: gatewayId,
         deviceId: deviceId,
         rawRoute: raw
-      ) where (existing["routeHandle"] as? String) != (pending["routeHandle"] as? String) {
-        try revokeRecord(existing, reason: "approval_superseded", now: now)
+      )
+      let epoch = try readEpoch()
+      if let pending,
+        (pending["revocationEpoch"] as? NSNumber)?.int64Value != epoch
+      {
+        throw sovrelError("ssh_session_revoked")
       }
-      guard let oldHandle = pending["routeHandle"] as? String else {
+      let source: [String: Any]
+      if let pending {
+        source = pending
+      } else if let existing = approved.first(where: {
+        (($0["approvalRevision"] as? NSNumber)?.int64Value == grantRevision) &&
+          $0["bootstrapDigest"] as? String == bootstrapDigest
+      }) {
+        source = existing
+      } else {
+        throw sovrelError("ssh_key_provisioning_required")
+      }
+      let route = try routeFromRecord(source)
+      guard
+        let routeId = source["routeId"] as? String,
+        let sourceKeyHandle = (pending?["keyHandle"] as? String) ?? source["keyHandle"] as? String
+      else {
         throw sovrelError("ssh_credential_unavailable")
       }
-      let newHandle = "sshroute:v1:\(UUID().uuidString.lowercased())"
-      var updated = pending
-      updated["routeHandle"] = newHandle
-      updated["approvalStatus"] = "approved"
-      updated["approvalRevision"] = grantRevision
-      guard let routeId = updated["routeId"] as? String else {
-        throw sovrelError("ssh_credential_unavailable")
-      }
-      updated["routeDigest"] = routeDigestFor(
+      let expectedDigest = routeDigestFor(
         gatewayId: gatewayId,
         deviceId: deviceId,
         routeId: routeId,
@@ -231,9 +235,81 @@ final class SovrelSshRouteStore {
         bootstrapDigest: bootstrapDigest,
         epoch: epoch
       )
-      // Rust route handles are immutable; each approved revision gets a fresh handle.
-      try store.write(routePrefix + newHandle, value: updated)
-      try putIndexEntry(updated)
+      let alreadyPromoted = approved.first(where: {
+        (($0["approvalRevision"] as? NSNumber)?.int64Value == grantRevision) &&
+          $0["bootstrapDigest"] as? String == bootstrapDigest &&
+          $0["routeDigest"] as? String == expectedDigest &&
+          $0["keyHandle"] as? String == sourceKeyHandle
+      })
+      if let handle = alreadyPromoted?["routeHandle"] as? String {
+        let existingTombstone = try store.read(tombstoneRoutePrefix + handle)
+        if existingTombstone != nil {
+          throw sovrelError("ssh_session_revoked")
+        }
+      }
+      let deterministicHandle = promotionHandleFor(
+        gatewayId: gatewayId,
+        deviceId: deviceId,
+        routeId: routeId,
+        keyHandle: sourceKeyHandle,
+        grantRevision: grantRevision,
+        bootstrapDigest: bootstrapDigest,
+        routeDigest: expectedDigest,
+        epoch: epoch
+      )
+      let targetHandle: String
+      if let existingHandle = alreadyPromoted?["routeHandle"] as? String {
+        targetHandle = existingHandle
+      } else if pending != nil {
+        targetHandle = deterministicHandle
+      } else {
+        throw sovrelError("ssh_key_provisioning_required")
+      }
+      let targetTombstone = try store.read(tombstoneRoutePrefix + targetHandle)
+      if targetTombstone != nil {
+        throw sovrelError("ssh_session_revoked")
+      }
+      let diskTarget = try store.read(routePrefix + targetHandle)
+      var target: [String: Any]
+      if let alreadyPromoted {
+        target = alreadyPromoted
+      } else if let diskTarget {
+        target = diskTarget
+      } else if let pending {
+        target = pending
+        target["routeHandle"] = targetHandle
+        target["approvalStatus"] = "approved"
+        target["approvalRevision"] = grantRevision
+        target["routeDigest"] = expectedDigest
+      } else {
+        throw sovrelError("ssh_key_provisioning_required")
+      }
+      let promotionDigest = promotionDigestFor(
+        gatewayId: gatewayId,
+        deviceId: deviceId,
+        routeId: routeId,
+        keyHandle: sourceKeyHandle,
+        routeDigest: expectedDigest,
+        grantRevision: grantRevision
+      )
+      target["promotionDigest"] = promotionDigest
+      try validatePromotedRecord(
+        target,
+        gatewayId: gatewayId,
+        deviceId: deviceId,
+        route: route,
+        bootstrapDigest: bootstrapDigest,
+        grantRevision: grantRevision,
+        routeDigest: expectedDigest,
+        epoch: epoch,
+        keyHandle: sourceKeyHandle,
+        promotionDigest: promotionDigest
+      )
+      let storedPromotionDigest = diskTarget?["promotionDigest"] as? String
+      if diskTarget == nil || storedPromotionDigest != promotionDigest {
+        try store.write(routePrefix + targetHandle, value: target)
+      }
+      try putIndexEntry(target)
       try writeLookup(
         lookupName(
           gatewayId: gatewayId,
@@ -241,22 +317,38 @@ final class SovrelSshRouteStore {
           route: route,
           revision: grantRevision
         ),
-        routeHandle: newHandle
+        routeHandle: targetHandle
       )
-      try? store.remove(
-        lookupName(
-          gatewayId: gatewayId,
-          deviceId: deviceId,
-          route: route,
-          revision: 0
+      if let pending, let oldHandle = pending["routeHandle"] as? String {
+        try? store.remove(
+          lookupName(
+            gatewayId: gatewayId,
+            deviceId: deviceId,
+            route: route,
+            revision: 0
+          )
         )
-      )
-      try persistTombstone(
-        tombstoneRoutePrefix + oldHandle,
-        routeTombstone(pending, reason: "approval_promoted", now: now, epoch: epoch)
-      )
-      try? store.remove(routePrefix + oldHandle)
-      try? removeIndexEntry(oldHandle)
+        try persistTombstone(
+          tombstoneRoutePrefix + oldHandle,
+          routeTombstone(pending, reason: "approval_promoted", now: now, epoch: epoch)
+        )
+        try? store.remove(routePrefix + oldHandle)
+        try? removeIndexEntry(oldHandle)
+      }
+      for existing in approved where
+        (existing["routeHandle"] as? String) != targetHandle
+      {
+        try revokeRecord(existing, reason: "approval_superseded", now: now)
+      }
+      guard
+        let verifiedTarget = try store.read(routePrefix + targetHandle),
+        verifiedTarget["approvalStatus"] as? String == "approved",
+        (verifiedTarget["approvalRevision"] as? NSNumber)?.int64Value == grantRevision,
+        verifiedTarget["routeDigest"] as? String == expectedDigest,
+        verifiedTarget["promotionDigest"] as? String == promotionDigest
+      else {
+        throw sovrelError("keystore_unavailable")
+      }
     }
   }
 
@@ -601,6 +693,8 @@ final class SovrelSshRouteStore {
     now: Int64,
     epoch: Int64? = nil
   ) throws {
+    let routeTombstone = try store.read(tombstoneRoutePrefix + (record["routeHandle"] as? String ?? ""))
+    let keyTombstone = try store.read(tombstoneKeyPrefix + keyHandle)
     guard
       let routeHandle = record["routeHandle"] as? String,
       let keyHandle = record["keyHandle"] as? String,
@@ -1093,6 +1187,89 @@ final class SovrelSshRouteStore {
         String(epoch),
       ].joined(separator: "\u{0}")
     )
+  }
+
+  private func promotionDigestFor(
+    gatewayId: String,
+    deviceId: String,
+    routeId: String,
+    keyHandle: String,
+    routeDigest: String,
+    grantRevision: Int64
+  ) -> String {
+    sha256Hex(
+      [
+        "ssh-route-promotion-v1",
+        gatewayId,
+        deviceId,
+        routeId,
+        keyHandle,
+        routeDigest,
+        String(grantRevision),
+      ].joined(separator: "\u{0}")
+    )
+  }
+
+  private func promotionHandleFor(
+    gatewayId: String,
+    deviceId: String,
+    routeId: String,
+    keyHandle: String,
+    grantRevision: Int64,
+    bootstrapDigest: String,
+    routeDigest: String,
+    epoch: Int64
+  ) -> String {
+    let joined = [
+      "ssh-route-promotion-handle-v1",
+      gatewayId,
+      deviceId,
+      routeId,
+      keyHandle,
+      String(grantRevision),
+      bootstrapDigest,
+      routeDigest,
+      String(epoch),
+    ].joined(separator: "\u{0}")
+    var bytes = Array(SHA256.hash(data: Data(joined.utf8)).prefix(16))
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    let hex = bytes.map { String(format: "%02x", $0) }.joined()
+    return "sshroute:v1:\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20))"
+  }
+
+  private func validatePromotedRecord(
+    _ record: [String: Any],
+    gatewayId: String,
+    deviceId: String,
+    route: RouteDescriptor,
+    bootstrapDigest: String,
+    grantRevision: Int64,
+    routeDigest: String,
+    epoch: Int64,
+    keyHandle: String,
+    promotionDigest: String
+  ) throws {
+    guard
+      let routeHandle = record["routeHandle"] as? String,
+      matches(routeHandlePattern, routeHandle),
+      (record["v"] as? NSNumber)?.intValue == 1,
+      record["gatewayId"] as? String == gatewayId,
+      record["deviceId"] as? String == deviceId,
+      record["bootstrapDigest"] as? String == bootstrapDigest,
+      record["keyHandle"] as? String == keyHandle,
+      record["approvalStatus"] as? String == "approved",
+      (record["approvalRevision"] as? NSNumber)?.int64Value == grantRevision,
+      record["routeDigest"] as? String == routeDigest,
+      record["promotionDigest"] as? String == promotionDigest,
+      (record["revocationEpoch"] as? NSNumber)?.int64Value == epoch,
+      let storedRoute = record["route"] as? [String: Any],
+      sameRoute(storedRoute, route),
+      routeTombstone == nil,
+      keyTombstone == nil
+    else {
+      throw sovrelError("ssh_key_provisioning_conflict")
+    }
   }
 
   private func readEpoch() throws -> Int64 {

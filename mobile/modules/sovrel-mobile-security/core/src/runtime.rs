@@ -109,6 +109,7 @@ fn execute(request: &Value) -> Result<Value> {
         "derive_relay_credential" => derive_relay_credential_op(object),
         "derive_relay_epoch_credential" => derive_relay_epoch_credential_op(object),
         "sign_mobile_pairing_enrollment" => sign_mobile_pairing_enrollment(&state, object),
+        "sign_ssh_authorized_key_mutation" => sign_ssh_authorized_key_mutation(&state, object),
         "verify_pairing_decision" => verify_pairing_decision_op(object),
         "verify_relay_credential_refresh" => verify_relay_credential_refresh_op(object),
         "sign_payload" => sign_payload(&state, object),
@@ -614,6 +615,83 @@ fn sign_payload(state: &CoreRuntime, object: &Map<String, Value>) -> Result<Valu
         .ok_or_else(|| CoreError::new("identity_unavailable"))?;
     let payload = decode_bytes(text(object, "payload")?)?;
     let signature = sign_device_payload(&identity.signing_seed, &payload);
+    Ok(json!({ "signature": URL_SAFE_NO_PAD.encode(signature) }))
+}
+
+fn sign_ssh_authorized_key_mutation(
+    state: &CoreRuntime,
+    object: &Map<String, Value>,
+) -> Result<Value> {
+    const DOMAIN: &str = "ai-agent-workspace/mobile-ssh-authorized-key/v1\0";
+    let handle = text(object, "handleId")?;
+    ensure_handle(handle, "keyh:v1:")?;
+    let identity = state
+        .identities
+        .get(handle)
+        .ok_or_else(|| CoreError::new("identity_unavailable"))?;
+    let payload = record(field(object, "payload")?)?;
+    let allowed = [
+        "v",
+        "type",
+        "action",
+        "gatewayId",
+        "deviceId",
+        "bootstrapDigest",
+        "route",
+        "routeHandle",
+        "keyHandle",
+        "publicKey",
+        "issuedAt",
+        "nonce",
+    ];
+    if payload.keys().any(|key| !allowed.contains(&key.as_str()))
+        || !allowed.iter().all(|key| payload.contains_key(*key))
+        || payload.get("v").and_then(Value::as_u64) != Some(1)
+        || text(payload, "type")? != "mobile-ssh-authorized-key"
+        || !matches!(text(payload, "action")?, "upsert" | "remove")
+        || !text(payload, "gatewayId")?.starts_with("gw:v1:")
+        || text(payload, "deviceId")? != identity.device_id
+        || !identity.device_id.starts_with("dev:v1:")
+        || !valid_digest(text(payload, "bootstrapDigest")?)
+        || !text(payload, "routeHandle")?.starts_with("sshroute:v1:")
+        || !text(payload, "keyHandle")?.starts_with("sshkey:v1:")
+        || !text(payload, "publicKey")?.starts_with("ssh-ed25519 ")
+        || text(payload, "publicKey")?.len() > 4096
+        || integer(payload, "issuedAt")? == 0
+        || !text(payload, "nonce")?
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        || text(payload, "nonce")?.len() != 43
+    {
+        return Err(CoreError::new("invalid_ssh_authorized_key_proof"));
+    }
+    let route = record(field(payload, "route")?)?;
+    let route_keys = [
+        "kind",
+        "host",
+        "port",
+        "username",
+        "hostKeyFingerprint",
+        "mobileProtocolPort",
+    ];
+    if route.keys().any(|key| !route_keys.contains(&key.as_str()))
+        || !route_keys.iter().all(|key| route.contains_key(*key))
+        || text(route, "kind")? != "ssh"
+        || text(route, "host")?.is_empty()
+        || text(route, "host")?.len() > 253
+        || text(route, "username")?.is_empty()
+        || !text(route, "username")?.starts_with("sovrel-mobile-")
+        || !text(route, "hostKeyFingerprint")?.starts_with("SHA256:")
+        || !(1..=65_535).contains(&integer(route, "port")?)
+        || !(1_024..=65_535).contains(&integer(route, "mobileProtocolPort")?)
+    {
+        return Err(CoreError::new("invalid_ssh_authorized_key_proof"));
+    }
+    let canonical = canonical_json(&Value::Object(payload.clone()));
+    let mut transcript = Vec::with_capacity(DOMAIN.len() + canonical.len());
+    transcript.extend_from_slice(DOMAIN.as_bytes());
+    transcript.extend_from_slice(canonical.as_bytes());
+    let signature = sign_device_payload(&identity.signing_seed, &transcript);
     Ok(json!({ "signature": URL_SAFE_NO_PAD.encode(signature) }))
 }
 

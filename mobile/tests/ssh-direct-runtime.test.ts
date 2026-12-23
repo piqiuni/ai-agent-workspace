@@ -642,6 +642,63 @@ test('SSH-only pairing writes a real restrictive authorized_keys line before enr
   }
 });
 
+test('SSH pairing provisioning failure removes the authorized key and revokes the prepared credential', async () => {
+  const view = credentialView(0);
+  let uploads = 0;
+  let removals = 0;
+  let revokes = 0;
+  const credentials: SshRouteCredentialManager = {
+    async prepare() {
+      return {
+        view,
+        authorizedKeysLine: formatSshAuthorizedKeysLine(ROUTE, view.publicKey),
+      };
+    },
+    async authorize() { return view; },
+    async export() { return view; },
+    async rotate() { return view; },
+    async revoke() { revokes += 1; },
+    async revokeGateway() {},
+  };
+  const uploader = Object.assign(
+    async () => {
+      uploads += 1;
+    },
+    {
+      async remove() {
+        removals += 1;
+      },
+    },
+  );
+  const security = new FakeNativeSecurityAdapter(() => NOW);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    gatewayHttpPort: undefined,
+    now: () => NOW,
+    sshCredentials: credentials,
+    uploadSshAuthorizedKey: uploader,
+    enrollmentTransport: {
+      async submit() {
+        throw new Error('relay down');
+      },
+      async fetchDecision() {
+        return null;
+      },
+    },
+  });
+  await assert.rejects(
+    coordinator.start(JSON.stringify({ ...validBootstrap(NOW), routes: [ROUTE] })),
+    (error: unknown) =>
+      error instanceof PairingFlowError && error.code === 'enrollment_transport_failed',
+  );
+  assert.equal(uploads, 1);
+  assert.equal(removals, 1);
+  assert.equal(revokes, 1);
+});
+
 test('native credential manager requires an explicit host key algorithm', () => {
   assert.throws(
     () =>

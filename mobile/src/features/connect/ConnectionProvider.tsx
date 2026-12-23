@@ -28,6 +28,7 @@ import {
   type MobileNativeRuntimeState,
   type MobileConnectionRuntime,
 } from './runtime';
+import { createGatewaySshAuthorizedKeyUploader } from '../../transport/ssh/authorizedKeyProvisioning';
 import {
   formatSshAuthorizedKeysLine,
   type SshAuthorizedKeyUploader,
@@ -82,16 +83,30 @@ export function GatewayConnectionProvider({
   children,
   runtime,
   gatewayHttpPort,
+  gatewayHttpOrigin,
   sshAuthorizedKeyUploader,
 }: PropsWithChildren<{
   readonly runtime?: MobileConnectionRuntime;
   readonly gatewayHttpPort: number | undefined;
+  readonly gatewayHttpOrigin?: string;
   readonly sshAuthorizedKeyUploader?: SshAuthorizedKeyUploader;
 }>) {
   const runtimeRef = useRef<MobileConnectionRuntime>(
     runtime ?? createDefaultMobileConnectionRuntime(),
   );
   const platform = platformForRuntime();
+  const authorizedKeyUploader = useMemo(
+    () =>
+      sshAuthorizedKeyUploader ??
+      createGatewaySshAuthorizedKeyUploader({
+        gatewayHttpOrigin,
+        gatewayHttpPort,
+        signDeviceMutation: runtimeRef.current.sshCredentials?.signAuthorizedKeyMutation?.bind(
+          runtimeRef.current.sshCredentials,
+        ),
+      }),
+    [gatewayHttpOrigin, gatewayHttpPort, sshAuthorizedKeyUploader],
+  );
   const coordinator = useMemo(
     () =>
       new PairingCoordinator({
@@ -100,7 +115,7 @@ export function GatewayConnectionProvider({
         platform,
         gatewayHttpPort,
         sshCredentials: runtimeRef.current.sshCredentials,
-        uploadSshAuthorizedKey: sshAuthorizedKeyUploader,
+        uploadSshAuthorizedKey: authorizedKeyUploader,
         enrollmentTransport: createPairingEnrollmentTransport({
           relay: runtimeRef.current.relay,
           ssh: runtimeRef.current.ssh,
@@ -109,7 +124,7 @@ export function GatewayConnectionProvider({
           platform,
         }),
       }),
-    [gatewayHttpPort, platform, sshAuthorizedKeyUploader],
+    [authorizedKeyUploader, gatewayHttpPort, platform],
   );
   const [records, setRecords] = useState<readonly ApprovedGatewayRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -309,7 +324,7 @@ export function GatewayConnectionProvider({
       (candidate) => candidate.kind === 'ssh',
     );
     const credentials = runtimeRef.current.sshCredentials;
-    if (!route || route.kind !== 'ssh' || !credentials || !sshAuthorizedKeyUploader) {
+    if (!route || route.kind !== 'ssh' || !credentials) {
       return;
     }
     await controller.disconnect();
@@ -323,7 +338,7 @@ export function GatewayConnectionProvider({
       deviceId: selectedRecord.deviceId,
       routeHandle: current.routeHandle,
     });
-    await sshAuthorizedKeyUploader({
+    const nextRequest = {
       gatewayId: selectedRecord.gateway.id,
       deviceId: selectedRecord.deviceId,
       bootstrapDigest: selectedRecord.bootstrapDigest,
@@ -331,12 +346,48 @@ export function GatewayConnectionProvider({
       routeHandle: rotated.routeHandle,
       keyHandle: rotated.keyHandle,
       publicKey: rotated.publicKey,
+      keyFingerprint: rotated.fingerprint,
       authorizedKeysLine: formatSshAuthorizedKeysLine(
         rotated.route,
         rotated.publicKey,
       ),
-    });
-  }, [controller, selectedRecord, sshAuthorizedKeyUploader]);
+    } as const;
+    const remove = authorizedKeyUploader.remove?.bind(authorizedKeyUploader);
+    const currentRemoval = {
+      gatewayId: selectedRecord.gateway.id,
+      deviceId: selectedRecord.deviceId,
+      bootstrapDigest: selectedRecord.bootstrapDigest,
+      route,
+      routeHandle: current.routeHandle,
+      keyHandle: current.keyHandle,
+      publicKey: current.publicKey,
+      keyFingerprint: current.fingerprint,
+    } as const;
+    try {
+      await authorizedKeyUploader(nextRequest);
+    } catch (error) {
+      try {
+        await remove?.(currentRemoval);
+      } catch {
+        // Gateway cleanup remains durable even when this attempt fails.
+      }
+      try {
+        await remove?.({
+        gatewayId: nextRequest.gatewayId,
+        deviceId: nextRequest.deviceId,
+        bootstrapDigest: nextRequest.bootstrapDigest,
+        route: nextRequest.route,
+        routeHandle: nextRequest.routeHandle,
+        keyHandle: nextRequest.keyHandle,
+        publicKey: nextRequest.publicKey,
+        keyFingerprint: nextRequest.keyFingerprint,
+        });
+      } catch {
+        // Keep the original provisioning failure.
+      }
+      throw error;
+    }
+  }, [authorizedKeyUploader, controller, selectedRecord]);
 
   const requestGateway = useCallback(
     async (

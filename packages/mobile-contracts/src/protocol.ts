@@ -216,13 +216,23 @@ export interface StreamAck {
   readonly extensions?: Extensions;
 }
 
+export interface TerminalSignal {
+  readonly v: 1;
+  readonly type: "terminal";
+  readonly reason: "authorization_revoked";
+  readonly closeCode: 4012;
+  readonly messageKey: "mobile.error.authorization_revoked";
+  readonly safeToRetrySameOperation: false;
+}
+
 export type ProtocolMessage =
   | Hello
   | Welcome
   | Request
   | Response
   | StreamEvent
-  | StreamAck;
+  | StreamAck
+  | TerminalSignal;
 
 export type BinaryTransferKind = "upload" | "download";
 

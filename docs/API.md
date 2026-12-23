@@ -2272,6 +2272,35 @@ Signaling failures return a bounded signaling reject frame and never close a
 healthy Relay data connection. Existing revocation and authorization failure
 semantics remain `4012 access_revoked` and `4011 control_unavailable`.
 
+## Mobile SSH authorized_keys provisioning
+
+Enabled only when `SOVREL_MOBILE_SSH_DIRECT=1` and
+`SOVREL_MOBILE_SSH_DIRECT_AUTHORIZED_KEYS_FILE` points to the trusted absolute
+`authorized_keys` file. No request may supply a filesystem path, username,
+forward destination, or public-key options. Every line is re-rendered from the
+verified policy Route and restricted to
+`direct-tcpip` to `127.0.0.1:<mobileProtocolPort>`.
+
+| Endpoint | Authentication | Result |
+| --- | --- | --- |
+| `POST /api/mobile/ssh/authorized-keys/pairing/upsert` | signed owner pairing-enrollment proof | idempotent install/replace of one bound SSH public key |
+| `POST /api/mobile/ssh/authorized-keys/pairing/remove` | signed owner pairing-enrollment proof | idempotent removal after pairing failure/denial |
+| `POST /api/mobile/ssh/authorized-keys/device/upsert` | active device Ed25519 proof | rotation/install bound to gateway/device/route/key fingerprint |
+| `POST /api/mobile/ssh/authorized-keys/device/remove` | active device Ed25519 proof | idempotent key removal |
+| `GET /api/mobile/ssh/authorized-keys` | owner session | owner-scoped active/pending binding metadata |
+| `POST /api/mobile/ssh/authorized-keys/owner/upsert` | owner session + CSRF | owner-managed upsert |
+| `POST /api/mobile/ssh/authorized-keys/owner/remove` | owner session + CSRF | owner-managed removal |
+| `DELETE /api/mobile/ssh/authorized-keys/:routeHandle` | owner session + CSRF | route deletion removes its public key |
+
+Proof routes require HTTPS for non-loopback clients. The server stores
+gateway/device/owner/intent/route/route-handle/key-handle/fingerprint/status in
+`mobile_ssh_authorized_keys`, appends immutable `mobile_ssh_authorized_key_audit`
+rows, and performs removal reconciliation on startup/owner operations. Device
+revocation, pairing deny/expiry, grant/authorization loss, and tunnel
+`authorization_revoked` paths remove the old key. Failed atomic writes leave
+`removal_pending`/`upsert_pending` state and retry without trusting client-
+supplied key options or fingerprints.
+
 ## Image Studio archive and metadata (#432)
 
 All routes require the authenticated user. Image files remain user-scoped under

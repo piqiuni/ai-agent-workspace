@@ -116,6 +116,7 @@ export interface SshDirectChannel {
   onFrame(listener: (frame: Uint8Array) => void): () => void;
   onClose(listener: (event: { readonly code: number; readonly reason: string }) => void): () => void;
   close(code?: number, reason?: string): Promise<void>;
+  invalidateAuthorization?(): Promise<void>;
 }
 
 export interface SshDirectDialInput {

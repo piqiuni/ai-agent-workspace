@@ -1,4 +1,5 @@
 export * from './contracts';
+export * from './authorizedKeyProvisioning';
 export * from './controller';
 export * from './dialer';
 export * from './nativeAdapter';

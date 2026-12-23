@@ -29,6 +29,7 @@ export interface GatewayRouteChannel {
   onFrame(listener: (frame: Uint8Array) => void): () => void;
   onClose(listener: (event: SshRouteCloseEvent) => void): () => void;
   close(code?: number, reason?: string): Promise<void>;
+  invalidateAuthorization?(): Promise<void>;
 }
 
 export interface SshRouteDialer {
@@ -88,6 +89,9 @@ export function createSshRouteDialerFromDialer(
         onClose: (listener: (event: SshRouteCloseEvent) => void) =>
           channel.onClose((event) => listener(normalizeCloseEvent(event))),
         close: (code?: number, reason?: string) => channel.close(code, reason),
+        ...(channel.invalidateAuthorization
+          ? { invalidateAuthorization: () => channel.invalidateAuthorization!() }
+          : {}),
       });
     },
   });

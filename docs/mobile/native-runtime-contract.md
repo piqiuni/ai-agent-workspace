@@ -44,6 +44,9 @@ The module contract is declared in
   `sshRouteAuthorize`, `sshRoutesRevoke`, `sshKeyExport`, `sshKeyRotate`,
   `sshKeyRevoke`) plus fixed-forward tunnel handles (`sshOpenFixedForward`,
   `sshPoll`, `sshSend`, `sshClose`);
+- `signSshAuthorizedKeyMutation` signs only the fixed, domain-separated
+  `mobile-ssh-authorized-key` proof object with the device Ed25519 identity so
+  post-approval rotation/removal can authenticate without exposing keys;
 - device/state revocation;
 - opaque Noise IK handle creation, initiator/responder messages, finish, seal,
   open, and close.
@@ -133,6 +136,24 @@ channel before enrollment. Native open compares every caller-supplied endpoint,
 Host Key, forward port, and connection limit against the stored approval and
 installs only that approved route into Rust; Rust opens only registered route
 handles and exact credential/revision/epoch bindings.
+
+Native pairing promotion is replayable. Android `SovrelPairingPromotion` and
+the Swift equivalent write `pairing.v1.promotion.journal` before side effects,
+store the original verification time, derive the approved route handle
+deterministically from the signed approval digest/revision/epoch, recognize an
+already-promoted record on retry, store approved Relay credentials before
+pruning stale entries, and persist terminal enrollment last. `recoverPending`
+runs whenever the secure store is reopened after process death. The Gateway
+`SshAuthorizedKeyProvisioner` is the sole writer for the explicitly configured
+`authorized_keys`; mobile default provisioning uses pairing/device-signed
+proofs and removes old keys on failure, rotation, route deletion, and device or
+authorization revocation.
+
+When authorization is lost, the Gateway sends an authenticated encrypted
+`mobile-protocol-v1` `terminal` frame (`reason: "authorization_revoked"`,
+`closeCode: 4012`) before teardown. Only that terminal signal or an explicit
+4012 close maps to `authorization_revoked` and native route/key revocation;
+ordinary `peer_closed` remains retryable transport loss.
 
 Private seeds are stored only as raw encrypted bytes in the iOS
 data-protection Keychain or AndroidKeystore AES-GCM record. They never pass
@@ -311,11 +332,12 @@ identity derivation, cross-language Gateway fingerprint and pairing-enrollment
 transcript vectors, Relay HKDF vector, Gateway-signed decision binding/scope/
 one-way-transition checks, refresh-signature vectors, Noise handshake/record
 test, Rust SSH fixed-forward/host-key/route-approval/revocation-epoch checks,
-and revocation state. The native-module check verifies 31 matching methods,
+and revocation state. The native-module check verifies 32 matching methods,
 native-only JOIN
 ownership, pending-revoke journaling, secure-store primitives, config-plugin
 wiring, SSH private-key-free JavaScript contracts, fixed direct-tcpip target
-guards, and Android/iOS autolinking.
+guards, promotion journal ordering, default authorized-key provisioning, and
+Android/iOS autolinking.
 
 This Windows workspace has no iOS toolchain, Android JDK/NDK, or
 `cargo-ndk`; Swift/Kotlin compilation and physical-device execution have not

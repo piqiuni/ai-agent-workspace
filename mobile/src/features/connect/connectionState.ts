@@ -39,7 +39,11 @@ export type ConnectionEvent =
       readonly at: number;
     }
   | { readonly type: 'disconnected'; readonly mode: 'manual' | 'suspended'; readonly at: number }
-  | { readonly type: 'revoked'; readonly at: number }
+  | {
+      readonly type: 'revoked';
+      readonly failureCode?: 'authorization_revoked' | 'device_revoked';
+      readonly at: number;
+    }
   | { readonly type: 'reset'; readonly at: number };
 
 export const initialConnectionState: ConnectionState = Object.freeze({
@@ -269,6 +273,8 @@ export function reduceConnectionState(
       });
 
     case 'revoked':
+      {
+        const failureCode = event.failureCode ?? 'device_revoked';
       return Object.freeze({
         ...state,
         phase: 'revoked',
@@ -280,15 +286,16 @@ export function reduceConnectionState(
         deviceStatus: 'revoked',
         nextReconnectAt: undefined,
         failure: Object.freeze({
-          code: 'device_revoked',
+          code: failureCode,
           retryable: false,
           at: event.at,
         }),
         diagnostics: appendDiagnostic(
           state.diagnostics,
-          diagnostic(event.at, 'device_revoked', 'closed', state.route?.kind),
+          diagnostic(event.at, failureCode, 'closed', state.route?.kind),
         ),
       });
+      }
 
     case 'reset':
       return Object.freeze({

@@ -1,9 +1,17 @@
 import type { SovrelSshRuntimeNativeBridge } from '../../security/nativeRuntimeBridge';
-import type { SshRouteDescriptor } from '../../security/contracts';
+import type {
+  DevicePublicBundle,
+  MobileGrant,
+  MobilePairingBootstrap,
+  SshRouteDescriptor,
+} from '../../security/contracts';
 import type { SshDirectHostKeyAlgorithm } from './contracts';
 import { SshDirectNativeError as NativeError } from './contracts';
 import { validateSshCredentialPublicView } from './nativeBridge';
-import type { SshCredentialPublicView } from './nativeContracts';
+import type {
+  SshAuthorizedKeyProofPayload,
+  SshCredentialPublicView,
+} from './nativeContracts';
 
 const DEVICE_ID = /^dev:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const GATEWAY_ID = /^gw:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -22,12 +30,52 @@ export interface SshAuthorizedKeyInstallRequest {
   readonly routeHandle: string;
   readonly keyHandle: string;
   readonly publicKey: string;
+  readonly keyFingerprint?: string;
   readonly authorizedKeysLine: string;
+  readonly authorization?: SshAuthorizedKeyAuthorization;
 }
 
-export type SshAuthorizedKeyUploader = (
+export interface SshAuthorizedKeyRemovalRequest {
+  readonly gatewayId: string;
+  readonly deviceId: string;
+  readonly bootstrapDigest: string;
+  readonly route: SshRouteDescriptor;
+  readonly routeHandle: string;
+  readonly keyHandle: string;
+  readonly publicKey: string;
+  readonly keyFingerprint?: string;
+  readonly authorization?: SshAuthorizedKeyAuthorization;
+}
+
+export interface SshPairingAuthorizedKeyAuthorization {
+  readonly kind: 'pairing-enrollment';
+  readonly bootstrap: MobilePairingBootstrap;
+  readonly devicePublicBundle: DevicePublicBundle;
+  readonly requestedGrants: readonly MobileGrant[];
+  readonly nonce: string;
+  readonly issuedAt: number;
+  readonly signature: string;
+}
+
+export interface SshDeviceAuthorizedKeyAuthorization {
+  readonly kind: 'device';
+  readonly action: 'upsert' | 'remove';
+  readonly nonce: string;
+  readonly issuedAt: number;
+  readonly signature: string;
+}
+
+export type SshAuthorizedKeyAuthorization =
+  | SshPairingAuthorizedKeyAuthorization
+  | SshDeviceAuthorizedKeyAuthorization;
+
+export type SshAuthorizedKeyUploadFunction = (
   request: SshAuthorizedKeyInstallRequest,
 ) => Promise<void> | void;
+
+export type SshAuthorizedKeyUploader = SshAuthorizedKeyUploadFunction & {
+  readonly remove?: (request: SshAuthorizedKeyRemovalRequest) => Promise<void> | void;
+};
 
 export interface SshRouteCredentialManager {
   prepare(input: {
@@ -60,6 +108,9 @@ export interface SshRouteCredentialManager {
     readonly gatewayId: string;
     readonly deviceId: string;
   }): Promise<void>;
+  signAuthorizedKeyMutation?(
+    input: Readonly<SshAuthorizedKeyProofPayload>,
+  ): Promise<string>;
 }
 
 export function formatSshAuthorizedKeysLine(
@@ -175,6 +226,21 @@ export function createNativeSshCredentialManager(
     async revokeGateway(input) {
       await bridge.sshRoutesRevoke(input);
     },
+    ...(typeof bridge.signSshAuthorizedKeyMutation === 'function'
+      ? {
+          async signAuthorizedKeyMutation(input: Readonly<SshAuthorizedKeyProofPayload>) {
+            const result = await bridge.signSshAuthorizedKeyMutation!(input);
+            if (
+              !result ||
+              typeof result.signature !== 'string' ||
+              !/^[A-Za-z0-9_-]{86}$/.test(result.signature)
+            ) {
+              throw new NativeError('ssh_credential_unavailable');
+            }
+            return result.signature;
+          },
+        }
+      : {}),
   };
   return Object.freeze(manager);
 }

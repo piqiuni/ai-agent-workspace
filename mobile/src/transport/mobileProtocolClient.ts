@@ -466,6 +466,25 @@ export function createMobileProtocolClientFactory(
               current.resolve(validated);
               continue;
             }
+            if (parsed.type === 'terminal') {
+              if (
+                Object.keys(parsed).sort().join(',') !==
+                  'closeCode,messageKey,reason,safeToRetrySameOperation,type,v' ||
+                parsed.v !== 1 ||
+                parsed.reason !== 'authorization_revoked' ||
+                parsed.closeCode !== 4012 ||
+                parsed.messageKey !== 'mobile.error.authorization_revoked' ||
+                parsed.safeToRetrySameOperation !== false
+              ) {
+                incompatible();
+              }
+              fail(new ProtocolAdapterError('authorization_revoked', {
+                protocolCode: 'authorization_revoked',
+                messageKey: 'mobile.error.authorization_revoked',
+                safeToRetrySameOperation: false,
+              }));
+              return;
+            }
             if (parsed.type === 'stream') {
               if (!streamRegistry || !streamRegistry.accept(parsed)) incompatible();
               continue;

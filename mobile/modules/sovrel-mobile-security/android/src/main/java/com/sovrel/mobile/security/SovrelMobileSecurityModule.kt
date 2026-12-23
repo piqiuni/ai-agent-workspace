@@ -20,6 +20,7 @@ class SovrelMobileSecurityModule : Module() {
       )
       recoverPendingRevocation(nativeStore)
       SovrelSshRouteStore(nativeStore).retryPendingRevocations(System.currentTimeMillis())
+      SovrelPairingPromotion.recoverPending(nativeStore, System.currentTimeMillis())
       return nativeStore
     }
 
@@ -234,6 +235,21 @@ class SovrelMobileSecurityModule : Module() {
         SovrelSshRuntime(store).keyRevoke(input, System.currentTimeMillis())
       }
       null
+    }
+
+    AsyncFunction("signSshAuthorizedKeyMutation") { input: Map<String, Any?> ->
+      val nativeStore = store
+      val identity = nativeStore.read(IDENTITY_KEY)
+        ?: throw SovrelSecurityException("identity_unavailable")
+      val handleId = identity.optString("keyHandle")
+      if (handleId.isEmpty()) throw SovrelSecurityException("identity_unavailable")
+      val result = core(
+        JSONObject()
+          .put("op", "sign_ssh_authorized_key_mutation")
+          .put("handleId", handleId)
+          .put("payload", jsonValue(input)),
+      )
+      mapOf("signature" to result.getString("signature"))
     }
 
     AsyncFunction("sshOpenFixedForward") { input: Map<String, Any?> ->
@@ -467,90 +483,17 @@ class SovrelMobileSecurityModule : Module() {
   private fun applyPairingDecision(input: Map<String, Any?>): Map<String, Any?> {
     val requestId = input["requestId"] as? String
       ?: throw SovrelSecurityException("enrollment_rejected")
-    val nativeStore = store
-    val record = nativeStore.read(ENROLLMENT_PREFIX + requestId)
-      ?: throw SovrelSecurityException("enrollment_rejected")
     val decision = input["decision"] as? Map<*, *>
       ?: throw SovrelSecurityException("enrollment_rejected")
     val signature = input["signature"] as? String
       ?: throw SovrelSecurityException("enrollment_rejected")
-    val decisionJson = jsonValue(decision) as JSONObject
-    if (
-      decisionJson.optString("requestId") != requestId ||
-      decisionJson.optString("gatewayId") != record.optString("gatewayId") ||
-      decisionJson.optString("bootstrapDigest") != record.optString("bootstrapDigest") ||
-      decisionJson.optString("deviceId") != record.optString("deviceId") ||
-      decisionJson.optLong("deviceKeyEpoch") != record.optLong("deviceKeyEpoch")
-    ) {
-      throw SovrelSecurityException("enrollment_rejected")
-    }
-    val verified = try {
-      core(
-        JSONObject()
-          .put("op", "verify_pairing_decision")
-          .put("gatewayEd25519PublicKey", record.getString("gatewayEd25519PublicKey"))
-          .put("decision", decisionJson)
-          .put("signature", signature)
-          .put("currentStatus", record.getString("status"))
-          .put("requestedGrants", record.getJSONArray("requestedGrants"))
-          .put("requestedRoutes", record.getJSONArray("requestedRoutes"))
-          .put("expectedGatewayId", record.getString("gatewayId"))
-          .put("expectedRequestId", requestId)
-          .put("expectedBootstrapDigest", record.getString("bootstrapDigest"))
-          .put("expectedDeviceId", record.getString("deviceId"))
-          .put("expectedDeviceKeyEpoch", record.getLong("deviceKeyEpoch"))
-          .put("now", System.currentTimeMillis()),
-      )
-    } catch (_: Throwable) {
-      throw SovrelSecurityException("enrollment_rejected")
-    }
-    if (verified.optBoolean("idempotent")) {
-      if (
-        record.optString("lastDecisionDigest") !=
-        verified.getString("decisionDigest")
-      ) {
-        throw SovrelSecurityException("enrollment_rejected")
-      }
-      return mapOf("requestId" to requestId, "status" to record.getString("status"))
-    }
-    val status = verified.getString("status")
-    if (status == "approved") {
-      val now = System.currentTimeMillis()
-      SovrelSshRouteStore(nativeStore).promoteApproved(
-        record.getString("deviceId"),
-        record.getString("gatewayId"),
-        record.getString("deviceId"),
-        record.getString("bootstrapDigest"),
-        SovrelCoreNative.kotlinValue(decisionJson.getJSONArray("approvedRoutes")) as? List<*> ?: emptyList<Any>(),
-        decisionJson.getLong("grantRevision"),
-        now,
-      )
-      val credentialStore = SovrelRelayCredentialStore(nativeStore)
-      credentialStore.removeCredentials(record)
-      val approvedRoutes = decisionJson.getJSONArray("approvedRoutes")
-      credentialStore.storeApprovedCredentials(record, decisionJson, approvedRoutes)
-      record.put("approvedGrants", decisionJson.getJSONArray("approvedGrants"))
-      record.put("approvedRoutes", approvedRoutes)
-      record.put("grantRevision", decisionJson.getLong("grantRevision"))
-      record.put("capabilitySetDigest", decisionJson.getString("capabilitySetDigest"))
-      record.put("decidedAt", decisionJson.getLong("issuedAt"))
-      record.put("credentialExpiresAt", expiresAt)
-    } else {
-      SovrelSshRouteStore(nativeStore).revokePendingForPairing(
-        record.getString("deviceId"),
-        record.getString("gatewayId"),
-        record.getString("deviceId"),
-        record.getString("bootstrapDigest"),
-        System.currentTimeMillis(),
-      )
-      SovrelRelayCredentialStore(nativeStore).removeCredentials(record)
-    }
-    record.put("status", status)
-    record.put("transportState", status)
-    record.put("lastDecisionDigest", verified.getString("decisionDigest"))
-    record.remove("pairingCode")
-    persistEnrollment(nativeStore, requestId, record)
-    return mapOf("requestId" to requestId, "status" to status)
+    return SovrelPairingPromotion.apply(
+      store,
+      requestId,
+      decision,
+      signature,
+      System.currentTimeMillis(),
+    )
   }
 
   private fun persistEnrollment(

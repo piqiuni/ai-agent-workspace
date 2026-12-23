@@ -173,6 +173,62 @@ test('controller selects an SSH route through the #409 fixed-port dialer hook', 
   await controller.dispose();
 });
 
+test('SSH peer_closed reconnects without native revocation while authorization_revoked revokes the route', async () => {
+  const descriptor = Object.freeze({
+    kind: 'ssh' as const,
+    host: 'studio.example.com',
+    port: 22,
+    username: 'sovrel-mobile-test',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 19_443,
+  });
+  const run = async (close: { code: number; reason: string }) => {
+    const stack = await readyStack();
+    await stack.controller.dispose();
+    const record = Object.freeze({ ...stack.record, routes: Object.freeze([descriptor]) });
+    let invalidations = 0;
+    const channel = new FakeRelayChannel();
+    Object.assign(channel, {
+      async invalidateAuthorization() {
+        invalidations += 1;
+        channel.serverClose({ code: 4012, reason: 'authorization_revoked' });
+      },
+    });
+    const ssh: SshRouteDialer = {
+      async dial() {
+        return channel as GatewayRouteChannel;
+      },
+    };
+    const controller = controllerFor(
+      record,
+      stack.security,
+      new FakeRelayDialer(),
+      new FakeE2eeFactory(),
+      new FakeProtocolFactory(),
+      new FakeScheduler(stack.clock),
+      stack.clock,
+      stack.store,
+      undefined,
+      ssh,
+    );
+    assert.equal((await controller.connect()).phase, 'ready');
+    channel.serverClose(close);
+    await settle();
+    return { controller, invalidations, state: controller.getState() };
+  };
+
+  const peer = await run({ code: 1006, reason: 'peer_closed' });
+  assert.equal(peer.invalidations, 0);
+  assert.equal(peer.state.phase, 'reconnecting');
+  await peer.controller.dispose();
+
+  const revoked = await run({ code: 4012, reason: 'authorization_revoked' });
+  assert.equal(revoked.invalidations, 1);
+  assert.equal(revoked.state.phase, 'revoked');
+  assert.equal(revoked.state.failure?.code, 'authorization_revoked');
+  await revoked.controller.dispose();
+});
+
 test('SSH hook authorization errors map to terminal revoked/auth-rejected states', async () => {
   for (const [code, phase, failure] of [
     ['ssh_authorization_revoked', 'revoked', 'authorization_revoked'],

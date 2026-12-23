@@ -126,48 +126,134 @@ internal class SovrelSshRouteStore(
       val raw = candidate as? Map<*, *> ?: continue
       if (raw["kind"] != "ssh") continue
       val pending = findPendingRecord(gatewayId, deviceId, bootstrapDigest, raw)
-        ?: throw SovrelSecurityException("ssh_key_provisioning_required")
-      val route = routeFromRecord(pending)
+      val approved = matchingRecords(gatewayId, deviceId, raw)
       val epoch = readEpoch()
-      if (pending.getLong("revocationEpoch") != epoch) {
+      if (pending != null && pending.getLong("revocationEpoch") != epoch) {
         throw SovrelSecurityException("ssh_session_revoked")
       }
-      for (entry in matchingRecords(gatewayId, deviceId, raw)) {
-        if (entry.getString("routeHandle") != pending.getString("routeHandle")) {
+      val source = pending
+        ?: approved.firstOrNull {
+          it.optLong("approvalRevision") == grantRevision &&
+            it.optString("bootstrapDigest") == bootstrapDigest
+        }
+        ?: throw SovrelSecurityException("ssh_key_provisioning_required")
+      val route = routeFromRecord(source)
+      val routeId = source.getString("routeId")
+      val expectedDigest = routeDigestFor(
+        gatewayId,
+        deviceId,
+        routeId,
+        grantRevision,
+        bootstrapDigest,
+        epoch,
+      )
+      val sourceKeyHandle = pending?.optString("keyHandle") ?: source.getString("keyHandle")
+      val alreadyPromoted = approved.firstOrNull {
+        it.optLong("approvalRevision") == grantRevision &&
+          it.optString("bootstrapDigest") == bootstrapDigest &&
+          it.optString("routeDigest") == expectedDigest &&
+          it.optString("keyHandle") == sourceKeyHandle
+      }
+      if (alreadyPromoted != null && store.read(TOMBSTONE_ROUTE_PREFIX + alreadyPromoted.getString("routeHandle")) != null) {
+        throw SovrelSecurityException("ssh_session_revoked")
+      }
+      val deterministicHandle = promotionHandleFor(
+        gatewayId,
+        deviceId,
+        routeId,
+        sourceKeyHandle,
+        grantRevision,
+        bootstrapDigest,
+        expectedDigest,
+        epoch,
+      )
+      val targetHandle = alreadyPromoted?.getString("routeHandle")
+        ?: pending?.let { deterministicHandle }
+        ?: throw SovrelSecurityException("ssh_key_provisioning_required")
+      if (store.read(TOMBSTONE_ROUTE_PREFIX + targetHandle) != null) {
+        throw SovrelSecurityException("ssh_session_revoked")
+      }
+      val diskTarget = store.read(ROUTE_PREFIX + targetHandle)
+      val target = alreadyPromoted ?: diskTarget ?: if (pending != null) {
+        JSONObject(pending.toString())
+          .put("routeHandle", targetHandle)
+          .put("approvalStatus", "approved")
+          .put("approvalRevision", grantRevision)
+          .put(
+            "routeDigest",
+            expectedDigest,
+          )
+          .put(
+            "promotionDigest",
+            promotionDigestFor(
+              gatewayId,
+              deviceId,
+              routeId,
+              sourceKeyHandle,
+              expectedDigest,
+              grantRevision,
+            ),
+          )
+      } else {
+        throw SovrelSecurityException("ssh_key_provisioning_required")
+      }
+      val promotionDigest = promotionDigestFor(
+        gatewayId,
+        deviceId,
+        routeId,
+        sourceKeyHandle,
+        expectedDigest,
+        grantRevision,
+      )
+      val targetWithDigest = JSONObject(target.toString())
+        .put("promotionDigest", promotionDigest)
+      validatePromotedRecord(
+        targetWithDigest,
+        gatewayId,
+        deviceId,
+        route,
+        bootstrapDigest,
+        grantRevision,
+        expectedDigest,
+        epoch,
+        sourceKeyHandle,
+        promotionDigest,
+      )
+      if (diskTarget == null || diskTarget.optString("promotionDigest") != promotionDigest) {
+        store.write(ROUTE_PREFIX + targetHandle, targetWithDigest)
+      }
+      putIndexEntry(targetWithDigest)
+      writeLookup(
+        lookupName(gatewayId, deviceId, route, grantRevision),
+        targetHandle,
+      )
+      if (pending != null) {
+        val oldHandle = pending.getString("routeHandle")
+        runCatching {
+          store.remove(lookupName(gatewayId, deviceId, route, 0))
+        }
+        persistTombstone(
+          TOMBSTONE_ROUTE_PREFIX + oldHandle,
+          routeTombstone(pending, "approval_promoted", now, epoch),
+        )
+        runCatching { store.remove(ROUTE_PREFIX + oldHandle) }
+        runCatching { removeIndexEntry(oldHandle) }
+      }
+      for (entry in approved) {
+        if (entry.getString("routeHandle") != targetHandle) {
           revokeRecord(entry, "approval_superseded", now)
         }
       }
-      val oldHandle = pending.getString("routeHandle")
-      val newHandle = "sshroute:v1:${UUID.randomUUID()}"
-      val updated = JSONObject(pending.toString())
-        .put("routeHandle", newHandle)
-        .put("approvalStatus", "approved")
-        .put("approvalRevision", grantRevision)
-        .put(
-          "routeDigest",
-          routeDigestFor(
-            gatewayId,
-            deviceId,
-            pending.getString("routeId"),
-            grantRevision,
-            bootstrapDigest,
-            epoch,
-          ),
-        )
-      // Rust route handles are immutable; each approved revision gets a fresh handle.
-      store.write(ROUTE_PREFIX + newHandle, updated)
-      putIndexEntry(updated)
-      writeLookup(
-        lookupName(gatewayId, deviceId, route, grantRevision),
-        newHandle,
-      )
-      runCatching { store.remove(lookupName(gatewayId, deviceId, route, 0)) }
-      persistTombstone(
-        TOMBSTONE_ROUTE_PREFIX + oldHandle,
-        routeTombstone(pending, "approval_promoted", now, epoch),
-      )
-      runCatching { store.remove(ROUTE_PREFIX + oldHandle) }
-      runCatching { removeIndexEntry(oldHandle) }
+      val verifiedTarget = store.read(ROUTE_PREFIX + targetHandle)
+        ?: throw SovrelSecurityException("keystore_unavailable")
+      if (
+        verifiedTarget.getString("approvalStatus") != "approved" ||
+        verifiedTarget.getLong("approvalRevision") != grantRevision ||
+        verifiedTarget.getString("routeDigest") != expectedDigest ||
+        verifiedTarget.optString("promotionDigest") != promotionDigest
+      ) {
+        throw SovrelSecurityException("keystore_unavailable")
+      }
     }
   }
 
@@ -1028,6 +1114,89 @@ internal class SovrelSshRouteStore(
       epoch.toString(),
     ).joinToString("\u0000"),
   )
+
+  private fun promotionDigestFor(
+    gatewayId: String,
+    deviceId: String,
+    routeId: String,
+    keyHandle: String,
+    routeDigest: String,
+    grantRevision: Long,
+  ): String = sha256Hex(
+    listOf(
+      "ssh-route-promotion-v1",
+      gatewayId,
+      deviceId,
+      routeId,
+      keyHandle,
+      routeDigest,
+      grantRevision.toString(),
+    ).joinToString("\u0000"),
+  )
+
+  private fun promotionHandleFor(
+    gatewayId: String,
+    deviceId: String,
+    routeId: String,
+    keyHandle: String,
+    grantRevision: Long,
+    bootstrapDigest: String,
+    routeDigest: String,
+    epoch: Long,
+  ): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+      .digest(
+        listOf(
+          "ssh-route-promotion-handle-v1",
+          gatewayId,
+          deviceId,
+          routeId,
+          keyHandle,
+          grantRevision.toString(),
+          bootstrapDigest,
+          routeDigest,
+          epoch.toString(),
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8),
+      )
+      .copyOfRange(0, 16)
+    digest[6] = ((digest[6].toInt() and 0x0f) or 0x40).toByte()
+    digest[8] = ((digest[8].toInt() and 0x3f) or 0x80).toByte()
+    val hex = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    return "sshroute:v1:${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}"
+  }
+
+  private fun validatePromotedRecord(
+    record: JSONObject,
+    gatewayId: String,
+    deviceId: String,
+    route: RouteDescriptor,
+    bootstrapDigest: String,
+    grantRevision: Long,
+    routeDigest: String,
+    epoch: Long,
+    keyHandle: String,
+    promotionDigest: String,
+  ) {
+    val routeHandle = record.optString("routeHandle")
+    if (
+      record.optInt("v") != 1 ||
+      !ROUTE_HANDLE.matches(routeHandle) ||
+      record.optString("gatewayId") != gatewayId ||
+      record.optString("deviceId") != deviceId ||
+      record.optString("bootstrapDigest") != bootstrapDigest ||
+      record.optString("keyHandle") != keyHandle ||
+      record.optString("approvalStatus") != "approved" ||
+      record.optLong("approvalRevision") != grantRevision ||
+      record.optString("routeDigest") != routeDigest ||
+      record.optString("promotionDigest") != promotionDigest ||
+      record.optLong("revocationEpoch") != epoch ||
+      !sameRoute(record.getJSONObject("route"), route) ||
+      store.read(TOMBSTONE_ROUTE_PREFIX + routeHandle) != null ||
+      store.read(TOMBSTONE_KEY_PREFIX + keyHandle) != null
+    ) {
+      throw SovrelSecurityException("ssh_key_provisioning_conflict")
+    }
+  }
 
   private fun readEpoch(): Long {
     val record = store.read(REVOCATION_EPOCH_KEY)

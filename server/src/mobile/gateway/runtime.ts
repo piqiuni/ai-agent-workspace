@@ -65,6 +65,7 @@ import { createGatewayP2pRuntimeAuthority } from "../p2p/runtimeAuthority.js";
 import { systemGatewayP2pTimers } from "../p2p/timers.js";
 import type { GatewayP2pRuntimeConfiguration } from "../p2p/types.js";
 import { createGatewayP2pGlobalWriteGate } from "../p2p/writeGate.js";
+import type { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
 
 export interface MobileGatewayRuntimeOptions {
   readonly database: DatabaseSync;
@@ -143,6 +144,7 @@ export class MobileGatewayRuntime {
   readonly #randomBytes: (size: number) => Uint8Array;
   readonly #disposers: Array<() => void> = [];
   #sshIngress: MobileSshIngressControl | null = null;
+  sshAuthorizedKeyProvisioner: SshAuthorizedKeyProvisioner | null = null;
   private disposed = false;
 
   constructor(options: MobileGatewayRuntimeOptions) {
@@ -454,6 +456,10 @@ export class MobileGatewayRuntime {
 
   attachSshIngress(ingress: MobileSshIngressControl): void {
     this.#sshIngress = ingress;
+  }
+
+  attachSshAuthorizedKeyProvisioner(provisioner: SshAuthorizedKeyProvisioner): void {
+    this.sshAuthorizedKeyProvisioner = provisioner;
   }
 
   async validateNoiseStartup(): Promise<void> {

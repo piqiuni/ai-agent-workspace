@@ -205,6 +205,26 @@ public final class SovrelMobileSecurityModule: Module {
       )
     }
 
+    AsyncFunction("signSshAuthorizedKeyMutation") { (input: [String: Any]) -> [String: Any] in
+      let store = try self.secureStore()
+      guard
+        let identity = try store.read(self.identityKey),
+        let handleId = identity["keyHandle"] as? String,
+        !handleId.isEmpty
+      else {
+        throw sovrelError("identity_unavailable")
+      }
+      let result = try self.core([
+        "op": "sign_ssh_authorized_key_mutation",
+        "handleId": handleId,
+        "payload": input,
+      ])
+      guard let signature = result["signature"] as? String else {
+        throw sovrelError("ssh_credential_unavailable")
+      }
+      return ["signature": signature]
+    }
+
     AsyncFunction("sshOpenFixedForward") { (input: [String: Any]) -> [String: Any] in
       self.sshLock.lock()
       defer { self.sshLock.unlock() }
@@ -254,6 +274,10 @@ public final class SovrelMobileSecurityModule: Module {
       }
     }
     try SovrelSshRouteStore(store: store).retryPendingRevocations(
+      now: Int64(Date().timeIntervalSince1970 * 1000)
+    )
+    try SovrelPairingPromotion.recoverPending(
+      store: store,
       now: Int64(Date().timeIntervalSince1970 * 1000)
     )
     return store
@@ -509,112 +533,20 @@ public final class SovrelMobileSecurityModule: Module {
   }
 
   private func applyPairingDecision(_ input: [String: Any]) throws {
-    let store = try secureStore()
     guard
       let requestId = input["requestId"] as? String,
       let decision = input["decision"] as? [String: Any],
-      let signature = input["signature"] as? String,
-      var record = try store.read(enrollmentPrefix + requestId)
+      let signature = input["signature"] as? String
     else {
       throw sovrelError("enrollment_rejected")
     }
-    guard
-      let gatewayPublicKey = record["gatewayEd25519PublicKey"] as? String,
-      let currentStatus = record["status"] as? String,
-      let requestedGrants = record["requestedGrants"] as? [Any],
-      let requestedRoutes = record["requestedRoutes"] as? [Any],
-      let gatewayId = record["gatewayId"] as? String,
-      let bootstrapDigest = record["bootstrapDigest"] as? String,
-      let deviceId = record["deviceId"] as? String,
-      let deviceKeyEpoch = record["deviceKeyEpoch"] as? NSNumber
-    else {
-      throw sovrelError("enrollment_rejected")
-    }
-    let verified: [String: Any]
-    do {
-      verified = try core([
-        "op": "verify_pairing_decision",
-        "gatewayEd25519PublicKey": gatewayPublicKey,
-        "decision": decision,
-        "signature": signature,
-        "currentStatus": currentStatus,
-        "requestedGrants": requestedGrants,
-        "requestedRoutes": requestedRoutes,
-        "expectedGatewayId": gatewayId,
-        "expectedRequestId": requestId,
-        "expectedBootstrapDigest": bootstrapDigest,
-        "expectedDeviceId": deviceId,
-        "expectedDeviceKeyEpoch": deviceKeyEpoch,
-        "now": Int(Date().timeIntervalSince1970 * 1000),
-      ])
-    } catch {
-      throw sovrelError("enrollment_rejected")
-    }
-    guard
-      let decisionDigest = verified["decisionDigest"] as? String,
-      let status = verified["status"] as? String
-    else {
-      throw sovrelError("enrollment_rejected")
-    }
-    if verified["idempotent"] as? Bool == true {
-      guard record["lastDecisionDigest"] as? String == decisionDigest else {
-        throw sovrelError("enrollment_rejected")
-      }
-      return
-    }
-    if status == "approved" {
-      guard
-        let approvedRoutes = decision["approvedRoutes"] as? [[String: Any]],
-        let grantRevision = decision["grantRevision"] as? NSNumber
-      else {
-        throw sovrelError("pairing_decision_invalid")
-      }
-      let now = Int64(Date().timeIntervalSince1970 * 1000)
-      try SovrelSshRouteStore(store: store).promoteApproved(
-        identityDeviceId: deviceId,
-        gatewayId: gatewayId,
-        deviceId: deviceId,
-        bootstrapDigest: bootstrapDigest,
-        approvedRoutes: approvedRoutes,
-        grantRevision: grantRevision.int64Value,
-        now: now
-      )
-      let credentialStore = SovrelRelayCredentialStore(store: store)
-      try credentialStore.removeCredentials(record: record)
-      guard
-        let approvedGrants = decision["approvedGrants"] as? [Any],
-        let capabilityDigest = decision["capabilitySetDigest"] as? String,
-        let credentialExpiry = decision["credentialExpiresAt"] as? NSNumber,
-        let issuedAt = decision["issuedAt"] as? NSNumber
-      else {
-        throw sovrelError("pairing_decision_invalid")
-      }
-      try credentialStore.storeApprovedCredentials(
-        enrollment: record,
-        decision: decision,
-        approvedRoutes: approvedRoutes
-      )
-      record["approvedGrants"] = approvedGrants
-      record["approvedRoutes"] = approvedRoutes
-      record["grantRevision"] = grantRevision
-      record["capabilitySetDigest"] = capabilityDigest
-      record["decidedAt"] = issuedAt
-      record["credentialExpiresAt"] = credentialExpiry
-    } else {
-      try SovrelSshRouteStore(store: store).revokePendingForPairing(
-        identityDeviceId: deviceId,
-        gatewayId: gatewayId,
-        deviceId: deviceId,
-        bootstrapDigest: bootstrapDigest,
-        now: Int64(Date().timeIntervalSince1970 * 1000)
-      )
-      try SovrelRelayCredentialStore(store: store).removeCredentials(record: record)
-    }
-    record["status"] = status
-    record["transportState"] = status
-    record["lastDecisionDigest"] = decisionDigest
-    record.removeValue(forKey: "pairingCode")
-    try persistEnrollment(store: store, requestId: requestId, record: record)
+    _ = try SovrelPairingPromotion.apply(
+      store: try secureStore(),
+      requestId: requestId,
+      decision: decision,
+      signature: signature,
+      now: Int64(Date().timeIntervalSince1970 * 1000)
+    )
   }
 
   private func persistEnrollment(

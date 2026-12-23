@@ -1,11 +1,15 @@
 import { GatewayMobileSessionReadModel } from "../protocol/gatewaySessionReadModel.js";
 import { createGatewayMobileInboxAuthority } from "../inbox/authority.js";
 import { createDatabaseMobileResourceAuthorizer } from "../identity/resourceAuthorizer.js";
-import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
-import { loadGatewayP2pRuntimeConfiguration } from "../p2p/config.js";
 import { GatewayMobileComposerModel } from "../composer/gatewayComposerModel.js";
+import { loadGatewayP2pRuntimeConfiguration } from "../p2p/config.js";
 import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
 import { GatewayMobileRunsReadModel } from "../runs/readModel.js";
+import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
+import { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
+import { attachSshAuthorizedKeyProvisioner } from "../ssh/authorizedKeysIntegration.js";
+import { attachSshDirectRuntimePolicy } from "../ssh/runtimeIntegration.js";
+import type { SshDirectPolicy } from "../ssh/types.js";
 import {
   createMobileGatewayRuntime,
   type MobileGatewayRuntime,
@@ -17,7 +21,7 @@ import {
  * attached to the runtime used by the server entry point.
  */
 export function createProductionMobileGatewayRuntime(
-  options: MobileGatewayRuntimeOptions,
+  options: ProductionMobileGatewayRuntimeOptions,
 ): MobileGatewayRuntime {
   let composerModel: GatewayMobileComposerModel | null = null;
   const p2p =
@@ -47,5 +51,40 @@ export function createProductionMobileGatewayRuntime(
   });
   registerMobileComposerProtocol(runtime.registry, composerModel);
   runtime.registerDisposer(() => composerModel?.dispose());
-  return runtime;
+  const provisioning = options.sshAuthorizedKeyProvisioning;
+  if (!provisioning) return runtime;
+  try {
+    attachSshDirectRuntimePolicy(runtime, provisioning.policy, {
+      gatewayHttpPort: provisioning.gatewayHttpPort,
+      mobileProtocolPort: provisioning.mobileProtocolPort,
+    });
+    const provisioner = new SshAuthorizedKeyProvisioner({
+      database: options.database,
+      repository: runtime.identityRepository,
+      gatewayId: runtime.gateway.gatewayId,
+      gatewayPublicBundle: runtime.gateway.publicBundle,
+      gatewayKeyEpoch: runtime.gateway.keyEpoch,
+      gatewayHttpPort: provisioning.gatewayHttpPort,
+      mobileProtocolPort: provisioning.mobileProtocolPort,
+      policy: provisioning.policy,
+      authorizedKeysPath: provisioning.authorizedKeysPath,
+      now: options.now,
+    });
+    provisioner.reconcile();
+    attachSshAuthorizedKeyProvisioner(runtime, provisioner);
+    runtime.attachSshAuthorizedKeyProvisioner(provisioner);
+    return runtime;
+  } catch (error) {
+    void runtime.close().catch(() => {});
+    throw error;
+  }
+}
+
+export interface ProductionMobileGatewayRuntimeOptions extends MobileGatewayRuntimeOptions {
+  readonly sshAuthorizedKeyProvisioning?: {
+    readonly authorizedKeysPath: string;
+    readonly policy: SshDirectPolicy;
+    readonly gatewayHttpPort: number;
+    readonly mobileProtocolPort: number;
+  };
 }

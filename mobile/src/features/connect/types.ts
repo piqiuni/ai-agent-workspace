@@ -7,6 +7,7 @@ import type {
   MobileRouteDescriptor,
   PairingEnrollmentReceipt,
 } from '../../security/contracts';
+import type { SshAuthorizedKeyInstallRequest } from '../../transport/ssh/routeCredentials';
 
 export type ConnectionPhase =
   | 'no-gateway'
@@ -57,6 +58,7 @@ export interface PairingSession {
   readonly identity: MobileDeviceIdentityView;
   readonly receipt: PairingEnrollmentReceipt;
   readonly requestedGrants: readonly MobileGrant[];
+  readonly preparedSshRoutes?: readonly SshAuthorizedKeyInstallRequest[];
 }
 
 export interface PairingSessionView {

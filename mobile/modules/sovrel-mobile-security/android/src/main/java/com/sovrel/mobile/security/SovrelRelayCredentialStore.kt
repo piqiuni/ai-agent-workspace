@@ -18,6 +18,24 @@ internal class SovrelRelayCredentialStore(
     }
   }
 
+  fun removeStaleCredentials(enrollment: JSONObject, approvedRoutes: JSONArray) {
+    val requested = enrollment.optJSONArray("requestedRoutes") ?: return
+    val approved = mutableSetOf<String>()
+    for (index in 0 until approvedRoutes.length()) {
+      val route = approvedRoutes.optJSONObject(index) ?: continue
+      if (route.optString("kind") == "relay") approved.add(route.optString("routeId"))
+    }
+    val deviceId = enrollment.optString("deviceId")
+    for (index in 0 until requested.length()) {
+      val route = requested.optJSONObject(index) ?: continue
+      if (route.optString("kind") != "relay") continue
+      val routeId = route.optString("routeId")
+      if (routeId !in approved) {
+        store.remove(CREDENTIAL_PREFIX + routeId + "." + deviceId)
+      }
+    }
+  }
+
   fun storeApprovedCredentials(
     enrollment: JSONObject,
     decision: JSONObject,
