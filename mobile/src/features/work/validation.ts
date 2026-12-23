@@ -297,9 +297,10 @@ function parseHosts(value: unknown, tracker: SnapshotTracker): HostGroup[] | nul
 export function parseWorkGatewaySnapshot(value: unknown): WorkGatewaySnapshot | null {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ['epoch', 'sequence', 'hosts', 'attention']) ||
+    !hasOnlyKeys(value, ['streamId', 'epoch', 'seq', 'hosts', 'attention']) ||
+    !isSafeId(value.streamId) ||
     !isSafeId(value.epoch) ||
-    !isBoundedInteger(value.sequence, 0, Number.MAX_SAFE_INTEGER) ||
+    !isBoundedInteger(value.seq, 1, Number.MAX_SAFE_INTEGER) ||
     !Array.isArray(value.attention) ||
     value.attention.length > MAX_ATTENTION
   ) {
@@ -322,8 +323,9 @@ export function parseWorkGatewaySnapshot(value: unknown): WorkGatewaySnapshot | 
     attention.push(item);
   }
   return {
+    streamId: value.streamId,
     epoch: value.epoch,
-    sequence: value.sequence,
+    seq: value.seq,
     hosts,
     attention,
   };
@@ -332,12 +334,13 @@ export function parseWorkGatewaySnapshot(value: unknown): WorkGatewaySnapshot | 
 export function parseWorkEventEnvelope(value: unknown): WorkEventEnvelope | null {
   if (
     !isRecord(value) ||
+    !isSafeId(value.streamId) ||
     !isSafeId(value.epoch) ||
-    !isBoundedInteger(value.sequence, 1, Number.MAX_SAFE_INTEGER)
+    !isBoundedInteger(value.seq, 1, Number.MAX_SAFE_INTEGER)
   ) {
     return null;
   }
-  return { epoch: value.epoch, sequence: value.sequence };
+  return { streamId: value.streamId, epoch: value.epoch, seq: value.seq };
 }
 
 export function parseWorkGatewayEvent(value: unknown): WorkGatewayEvent | null {
@@ -347,8 +350,9 @@ export function parseWorkGatewayEvent(value: unknown): WorkGatewayEvent | null {
     if (
       !hasOnlyKeys(value, [
         'type',
+        'streamId',
         'epoch',
-        'sequence',
+        'seq',
         'hostId',
         'workspaceId',
         'session',
@@ -365,7 +369,7 @@ export function parseWorkGatewayEvent(value: unknown): WorkGatewayEvent | null {
   }
   if (value.type === 'session.remove') {
     if (
-      !hasOnlyKeys(value, ['type', 'epoch', 'sequence', 'sessionId']) ||
+      !hasOnlyKeys(value, ['type', 'streamId', 'epoch', 'seq', 'sessionId']) ||
       !isSafeId(value.sessionId)
     ) {
       return null;
@@ -374,7 +378,7 @@ export function parseWorkGatewayEvent(value: unknown): WorkGatewayEvent | null {
   }
   if (value.type === 'attention.upsert') {
     if (
-      !hasOnlyKeys(value, ['type', 'epoch', 'sequence', 'item'])
+      !hasOnlyKeys(value, ['type', 'streamId', 'epoch', 'seq', 'item'])
     ) {
       return null;
     }
@@ -383,7 +387,7 @@ export function parseWorkGatewayEvent(value: unknown): WorkGatewayEvent | null {
   }
   if (value.type === 'attention.remove') {
     if (
-      !hasOnlyKeys(value, ['type', 'epoch', 'sequence', 'attentionId']) ||
+      !hasOnlyKeys(value, ['type', 'streamId', 'epoch', 'seq', 'attentionId']) ||
       !isSafeId(value.attentionId)
     ) {
       return null;

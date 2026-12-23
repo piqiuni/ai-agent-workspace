@@ -1,33 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import type { ScenarioId } from '../../domain/types';
 import { createFixtureWorkGateway } from './fixtureGateway';
-import { WorkController } from './workController';
-import { INITIAL_WORK_STATE, type WorkState } from './types';
+import { FIXTURE_GATEWAY_IDENTITY } from './gatewayIdentity';
+import { useWorkController } from './useWorkController';
+import type { WorkState } from './types';
 
 export function useFixtureWork(scenarioId: ScenarioId): {
   readonly state: WorkState;
   reconnect: () => Promise<void>;
   refresh: () => Promise<void>;
 } {
-  const [state, setState] = useState<WorkState>(INITIAL_WORK_STATE);
-  const controllerRef = useRef<WorkController | null>(null);
-
-  useEffect(() => {
-    const controller = new WorkController(createFixtureWorkGateway(scenarioId));
-    controllerRef.current = controller;
-    setState(controller.getState());
-    const unsubscribe = controller.subscribe(setState);
-    void controller.start();
-    return () => {
-      unsubscribe();
-      controllerRef.current = null;
-      void controller.dispose();
-    };
-  }, [scenarioId]);
+  const client = useMemo(() => createFixtureWorkGateway(scenarioId), [scenarioId]);
+  const controller = useWorkController(client, FIXTURE_GATEWAY_IDENTITY);
 
   return {
-    state,
-    reconnect: () => controllerRef.current?.reconnect() ?? Promise.resolve(),
-    refresh: () => controllerRef.current?.refresh() ?? Promise.resolve(),
+    state: controller.state,
+    reconnect: controller.reconnect,
+    refresh: controller.refresh,
   };
 }
