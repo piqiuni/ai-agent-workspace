@@ -25,7 +25,8 @@ type SlotKind = 'active' | 'staged' | 'standby';
 interface TrackedSessionSlot {
   readonly session: P2pProtocolSessionHandle;
   mode: P2pSessionMode;
-  lastAcceptedSequence: number;
+  lastControlSequence: number;
+  lastBusinessSequence: number;
 }
 
 export interface P2pSessionCloseDispatchOutcome {
@@ -125,20 +126,34 @@ export class P2pSessionMultiplexer {
     this.#fenced = fenced;
   }
 
+  hasKnownSessionId(sessionId: string): boolean {
+    return (
+      this.#retiredSessionIds.has(sessionId) ||
+      this.#findSlotBySessionId(sessionId) !== null
+    );
+  }
+
   installActive(
     session: P2pProtocolSessionHandle,
     mode: 'active' | 'read_only_reconciliation' = 'active',
   ): P2pProtocolSessionHandle | null {
     assertValidSessionHandle(session);
+    if (this.#retiredSessionIds.has(session.sessionId)) {
+      throw new P2pMultiplexerError('closed_session', 'retired_session_id');
+    }
+    const collided = this.#findSlotKindBySessionId(session.sessionId);
+    if (collided !== null && collided !== 'active') {
+      throw new P2pMultiplexerError('inactive_session', 'session_id_collision');
+    }
     const previous = this.#active?.session ?? null;
     if (previous !== null && previous.sessionId !== session.sessionId) {
       this.#retireSessionId(previous.sessionId);
     }
-    this.#retiredSessionIds.delete(session.sessionId);
     this.#active = {
       session,
       mode,
-      lastAcceptedSequence: 0,
+      lastControlSequence: 0,
+      lastBusinessSequence: 0,
     };
     return previous;
   }
@@ -153,8 +168,15 @@ export class P2pSessionMultiplexer {
     if (session.role !== 'direct') {
       throw new P2pMultiplexerError('inactive_session', 'staged_requires_direct');
     }
-    if (this.#active === null) {
+    if (this.#active === null || this.#active.session.role !== 'relay') {
       throw new P2pMultiplexerError('inactive_session', 'staged_requires_active_relay');
+    }
+    if (this.#retiredSessionIds.has(session.sessionId)) {
+      throw new P2pMultiplexerError('closed_session', 'retired_session_id');
+    }
+    const collided = this.#findSlotKindBySessionId(session.sessionId);
+    if (collided !== null && collided !== 'staged') {
+      throw new P2pMultiplexerError('inactive_session', 'session_id_collision');
     }
     if (session.connectionEpoch === this.#active.session.connectionEpoch) {
       throw new P2pMultiplexerError('stale_epoch', 'staged_epoch_matches_active');
@@ -163,11 +185,11 @@ export class P2pSessionMultiplexer {
     if (previous !== null && previous.sessionId !== session.sessionId) {
       this.#retireSessionId(previous.sessionId);
     }
-    this.#retiredSessionIds.delete(session.sessionId);
     this.#staged = {
       session,
       mode: 'staged_quarantined',
-      lastAcceptedSequence: 0,
+      lastControlSequence: 0,
+      lastBusinessSequence: 0,
     };
     return previous;
   }
@@ -176,31 +198,37 @@ export class P2pSessionMultiplexer {
     if (this.#staged === null) {
       throw new P2pMultiplexerError('inactive_session', 'no_staged_session');
     }
-    const promoted = this.#staged.session;
-    const previousActive = this.#active?.session ?? null;
+    if (this.#active === null || this.#active.session.role !== 'relay') {
+      throw new P2pMultiplexerError('inactive_session', 'no_active_relay');
+    }
+    if (this.#active.mode === 'read_only_reconciliation') {
+      throw new P2pMultiplexerError('inactive_session', 'read_only_reconciliation');
+    }
+    const promotedSlot = this.#staged;
+    const previousActiveSlot = this.#active;
     const previousStandby = this.#standby?.session ?? null;
-    if (previousStandby !== null && previousStandby.sessionId !== previousActive?.sessionId) {
+    if (previousStandby !== null && previousStandby.sessionId !== previousActiveSlot.session.sessionId) {
       this.#retireSessionId(previousStandby.sessionId);
     }
     this.#staged = null;
     this.#active = {
-      session: promoted,
+      session: promotedSlot.session,
       mode: 'active',
-      lastAcceptedSequence: 0,
+      // Preserve control sequence across promotion to block control replay;
+      // business sequence starts at 0 because staged quarantined all business frames.
+      lastControlSequence: promotedSlot.lastControlSequence,
+      lastBusinessSequence: 0,
     };
-    if (previousActive !== null && previousActive.role === 'relay') {
-      this.#standby = {
-        session: previousActive,
-        mode: 'standby_control',
-        lastAcceptedSequence: 0,
-      };
-    } else {
-      if (previousActive !== null) this.#retireSessionId(previousActive.sessionId);
-      this.#standby = null;
-    }
+    // Preserve demoted Relay's sequence counters so prior control frames are rejected as duplicates.
+    this.#standby = {
+      session: previousActiveSlot.session,
+      mode: 'standby_control',
+      lastControlSequence: previousActiveSlot.lastControlSequence,
+      lastBusinessSequence: previousActiveSlot.lastBusinessSequence,
+    };
     return Object.freeze({
-      activated: promoted,
-      demoted: this.#standby?.session ?? null,
+      activated: promotedSlot.session,
+      demoted: this.#standby.session,
     });
   }
 
@@ -300,11 +328,7 @@ export class P2pSessionMultiplexer {
     if (slot.mode === 'closed') {
       return Object.freeze({ status: 'rejected', reason: 'closed_session' });
     }
-    if (
-      slot.mode === 'read_only_reconciliation' &&
-      frame.isBusinessFrame &&
-      !frame.isControlFrame
-    ) {
+    if (slot.mode === 'read_only_reconciliation' && (frame.isBusinessFrame || !frame.isControlFrame)) {
       return Object.freeze({ status: 'rejected', reason: 'inactive_session' });
     }
     return this.#checkEpochAndSequence(slot, frame);
@@ -362,14 +386,16 @@ export class P2pSessionMultiplexer {
     if (!Number.isSafeInteger(frame.sequence) || frame.sequence < 1) {
       return Object.freeze({ status: 'rejected', reason: 'invalid_sequence' });
     }
-    if (frame.sequence <= slot.lastAcceptedSequence) {
+    const isControlOnly = frame.isControlFrame && !frame.isBusinessFrame;
+    const lastSequence = isControlOnly ? slot.lastControlSequence : slot.lastBusinessSequence;
+    if (frame.sequence <= lastSequence) {
       return Object.freeze({
         status: 'duplicate',
         sequence: frame.sequence,
         sessionRole: frame.role,
       });
     }
-    const expectedSequence = slot.lastAcceptedSequence + 1;
+    const expectedSequence = lastSequence + 1;
     if (frame.sequence > expectedSequence) {
       return Object.freeze({
         status: 'resync_required',
@@ -378,7 +404,8 @@ export class P2pSessionMultiplexer {
         receivedSequence: frame.sequence,
       });
     }
-    slot.lastAcceptedSequence = frame.sequence;
+    if (isControlOnly) slot.lastControlSequence = frame.sequence;
+    else slot.lastBusinessSequence = frame.sequence;
     return Object.freeze({
       status: 'accepted',
       sequence: frame.sequence,

@@ -1,14 +1,25 @@
 import type { EffectivePath, Sha256Function } from '@sovrel/p2p-transport';
 import type {
-  NewRecoveryJournalEntry,
-  OperationRecoveryJournal,
-} from '../../features/recovery/operationJournal';
-import type {
   P2pDiagnosticCode,
   P2pPathTimers,
   P2pStayOnRelayReason,
   P2pStrictRoutePreference,
 } from './p2pPathTypes';
+export {
+  captureAuthorityBaseline,
+  checkHandoffAuthority,
+  createJournalWriteFenceLedger,
+  isValidFallbackRelaySession,
+  isValidOperationQueryStatus,
+  isValidWriteResponseStatus,
+  linkHandoffAbortSignals,
+  safeNotify,
+  validateStagedProtocolSession,
+  validateUnknownOperationIds,
+  type P2pAuthorityBaseline,
+  type P2pHandoffAbortMapping,
+  type P2pJournalWriteFenceLedgerOptions,
+} from './p2pHandoffSupport';
 
 export type P2pSessionRole = 'relay' | 'direct';
 
@@ -309,49 +320,6 @@ export interface P2pSafeHandoffOptions {
   ) => void;
 }
 
-export interface P2pJournalWriteFenceLedgerOptions {
-  readonly additionalUnknownOperationIds?: () => Promise<readonly string[]>;
-  readonly buildJournalEntry?: (entry: P2pHandoffWriteEntry) => NewRecoveryJournalEntry;
-  readonly settleOnResolvedWrite?: boolean;
-}
-
-export function createJournalWriteFenceLedger(
-  journal: OperationRecoveryJournal,
-  options: P2pJournalWriteFenceLedgerOptions = {},
-): P2pWriteFenceLedger {
-  const settleOnResolvedWrite = options.settleOnResolvedWrite ?? true;
-  return Object.freeze({
-    async loadUnknownOperationIds(): Promise<readonly string[]> {
-      const entries = await journal.load();
-      const extra = options.additionalUnknownOperationIds
-        ? await options.additionalUnknownOperationIds()
-        : [];
-      const ids = new Set<string>();
-      for (const entry of entries) {
-        if (entry.state === 'outcome_unknown') ids.add(entry.operationId);
-      }
-      for (const id of extra) {
-        if (typeof id === 'string' && id.length > 0) ids.add(id);
-      }
-      return Object.freeze([...ids].sort());
-    },
-    async markOutcomeUnknown(operationId: string): Promise<boolean> {
-      return journal.markOutcomeUnknown(operationId);
-    },
-    ...(options.buildJournalEntry
-      ? {
-          async recordWriteDispatch(entry: P2pHandoffWriteEntry): Promise<void> {
-            await journal.begin(options.buildJournalEntry!(entry));
-          },
-        }
-      : {}),
-    async settleWrite(operationId: string): Promise<void> {
-      if (!settleOnResolvedWrite) return;
-      await journal.settle(operationId);
-    },
-  });
-}
-
 export function mapFallbackInputToReason(input: Readonly<{
   reason: P2pStayOnRelayReason;
   code: P2pDiagnosticCode;
@@ -385,107 +353,4 @@ export function mapFallbackInputToReason(input: Readonly<{
 
 export function isPlannedFallbackReason(reason: P2pFallbackReason): boolean {
   return reason === 'quality_degraded' || reason === 'kill_generation';
-}
-
-export interface P2pAuthorityBaseline {
-  readonly routeGeneration: number;
-  readonly grantRevision: number;
-  readonly gatewayKeyEpoch: number;
-  readonly deviceKeyEpoch: number;
-  readonly capabilitySetDigest: string;
-  readonly policyRevision: number;
-  readonly killGeneration: number;
-}
-
-export interface P2pHandoffAbortMapping {
-  readonly abortReason: P2pHandoffAbortReason;
-  readonly reason: P2pStayOnRelayReason;
-  readonly code: P2pDiagnosticCode;
-}
-
-const LOWERCASE_SHA256 = /^[0-9a-f]{64}$/;
-
-export function linkHandoffAbortSignals(
-  external: AbortSignal,
-  internal: AbortSignal,
-): Readonly<{ signal: AbortSignal; dispose: () => void }> {
-  const controller = new AbortController();
-  const abort = (): void => controller.abort();
-  if (external.aborted || internal.aborted) {
-    controller.abort();
-    return Object.freeze({ signal: controller.signal, dispose: () => undefined });
-  }
-  external.addEventListener('abort', abort, { once: true });
-  internal.addEventListener('abort', abort, { once: true });
-  return Object.freeze({
-    signal: controller.signal,
-    dispose: () => {
-      external.removeEventListener('abort', abort);
-      internal.removeEventListener('abort', abort);
-    },
-  });
-}
-
-export function captureAuthorityBaseline(auth: P2pHandoffAuthorityState): P2pAuthorityBaseline {
-  return Object.freeze({
-    routeGeneration: auth.routeGeneration,
-    grantRevision: auth.grantRevision,
-    gatewayKeyEpoch: auth.gatewayKeyEpoch,
-    deviceKeyEpoch: auth.deviceKeyEpoch,
-    capabilitySetDigest: auth.capabilitySetDigest,
-    policyRevision: auth.policyRevision,
-    killGeneration: auth.killGeneration,
-  });
-}
-
-export function checkHandoffAuthority(
-  auth: P2pHandoffAuthorityState,
-  expectedRouteGeneration: number,
-  baseline: P2pAuthorityBaseline | null,
-  isCommit: boolean,
-): P2pHandoffAbortMapping | null {
-  const failCode: P2pDiagnosticCode = isCommit ? 'handoff_commit_failed' : 'handoff_prepare_failed';
-  if (auth.revoked) return { abortReason: 'revoked', reason: 'auth_invalidated', code: 'revoked' };
-  if (!auth.leaseValid) return { abortReason: 'lease_expired', reason: 'auth_invalidated', code: 'authority_changed' };
-  if (auth.strictRoutePreference !== 'auto') return { abortReason: 'strict_route_preference', reason: 'strict_route_preference', code: 'strict_route_preference' };
-  if (auth.failureCooldownActive) return { abortReason: 'failure_cooldown', reason: 'backoff_cooling', code: 'failure_cooldown' };
-  if (!auth.relayHealthy) return { abortReason: 'relay_unhealthy', reason: 'direct_not_attempted', code: 'relay_not_ready' };
-  if (auth.routeGeneration !== expectedRouteGeneration) return { abortReason: 'authority_changed', reason: 'auth_invalidated', code: 'route_generation_changed' };
-  if (baseline !== null) {
-    if (auth.killGeneration !== baseline.killGeneration) return { abortReason: 'kill_generation', reason: 'kill_switched', code: 'kill_switched' };
-    if (auth.capabilitySetDigest !== baseline.capabilitySetDigest) return { abortReason: 'capability_mismatch', reason: 'auth_invalidated', code: 'capability_digest_changed' };
-    if (auth.grantRevision !== baseline.grantRevision || auth.gatewayKeyEpoch !== baseline.gatewayKeyEpoch || auth.deviceKeyEpoch !== baseline.deviceKeyEpoch || auth.policyRevision !== baseline.policyRevision) {
-      return { abortReason: 'authority_changed', reason: 'auth_invalidated', code: 'authority_changed' };
-    }
-  }
-  if (!LOWERCASE_SHA256.test(auth.capabilitySetDigest)) return { abortReason: 'capability_mismatch', reason: 'auth_invalidated', code: failCode };
-  return null;
-}
-
-export function validateStagedProtocolSession(
-  staged: P2pProtocolSessionHandle,
-  expectedRouteGeneration: number,
-  relayEpoch: string,
-  baseline: P2pAuthorityBaseline,
-  seenEpochs: ReadonlySet<string>,
-  seenCommitEpochs: ReadonlySet<number>,
-): P2pHandoffAbortReason | null {
-  if (
-    staged.role !== 'direct' ||
-    staged.protocolVersion !== 1 ||
-    typeof staged.sessionId !== 'string' ||
-    staged.sessionId.length === 0 ||
-    staged.routeGeneration !== expectedRouteGeneration
-  ) return 'invalid_session';
-  if (staged.capabilitySetDigest !== baseline.capabilitySetDigest) return 'capability_mismatch';
-  if (
-    typeof staged.connectionEpoch !== 'string' ||
-    staged.connectionEpoch.length === 0 ||
-    staged.connectionEpoch === relayEpoch ||
-    seenEpochs.has(staged.connectionEpoch) ||
-    !Number.isSafeInteger(staged.commitConnectionEpoch) ||
-    staged.commitConnectionEpoch < 1 ||
-    seenCommitEpochs.has(staged.commitConnectionEpoch)
-  ) return 'epoch_reused';
-  return null;
 }

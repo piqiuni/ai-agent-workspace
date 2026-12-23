@@ -1146,6 +1146,9 @@ test('13. end-to-end integration: P2pPathController + P2pSafeHandoffCoordinator 
   const relay2 = h.relaySessions[1]!;
   assert.notEqual(relay2.connectionEpoch, h.initialRelay.connectionEpoch);
 
+  // Sync the controller with the fresh Relay connectionEpoch produced by fallback.
+  controller.onRelayReady({ ...relayCtx, connectionEpoch: relay2.connectionEpoch });
+
   // Re-establish Direct after cooldown, leave a Direct write unsettled, and fire onNetworkChanged().
   await h.timers.flush(MIN_RETRY_COOLDOWN_MS);
   await drainMicrotasks(20);
@@ -1173,4 +1176,485 @@ test('13. end-to-end integration: P2pPathController + P2pSafeHandoffCoordinator 
   assert.equal(h.coordinator.getSnapshot().writeStatuses[OP_3], 'outcome_unknown');
   assert.equal((await h.journal.load()).find((e) => e.operationId === OP_3)?.state, 'outcome_unknown');
   await controller.dispose();
+});
+
+test('15. [P1 #1] late sendBusinessWrite resolve, recordWriteDispatch unwind, and settleWrite guard never erase durable outcome_unknown', async () => {
+  // Late sendBusinessWrite resolve after drain timeout keeps outcome_unknown everywhere.
+  const h1 = makeHarness({ plannedDrainTimeoutMs: 5_000 });
+  await runFullHandoff(h1);
+  const direct1 = h1.stagedSessions[0]!;
+  const lateWrite = deferred<{ status: 'accepted' | 'rejected' }>();
+  direct1.writeImpl = () => lateWrite.promise;
+  const writePromise = h1.coordinator.dispatchWrite(OP_1, new Uint8Array([1]));
+  await drainMicrotasks(20);
+  const fb = h1.coordinator.triggerFallback('quality_degraded');
+  await h1.timers.flush(5_000);
+  await fb;
+  lateWrite.resolve({ status: 'accepted' });
+  const writeOutcome = await writePromise;
+  assert.equal(writeOutcome.ok, false);
+  assert.equal(writeOutcome.status, 'outcome_unknown');
+  assert.equal(h1.coordinator.getSnapshot().writeStatuses[OP_1], 'outcome_unknown');
+  assert.equal((await h1.journal.load()).find((e) => e.operationId === OP_1)?.state, 'outcome_unknown');
+
+  // Direct createJournalWriteFenceLedger().settleWrite() refuses to delete outcome_unknown.
+  await h1.ledger.settleWrite?.(OP_1, 'accepted');
+  assert.equal((await h1.journal.load()).find((e) => e.operationId === OP_1)?.state, 'outcome_unknown');
+
+  // Also test fresh unhydrated ledger refuses to delete pre-existing outcome_unknown.
+  const store2 = new MemorySecureStore();
+  const journal2 = createOperationRecoveryJournal(RECOVERY_SCOPE, { storage: store2 });
+  await journal2.begin(makeJournalEntry(OP_2, 1_800_000_000_000));
+  assert.equal(await journal2.markOutcomeUnknown(OP_2), true);
+  const unhydratedLedger = createJournalWriteFenceLedger(journal2);
+  await unhydratedLedger.settleWrite?.(OP_2, 'rejected');
+  assert.equal((await journal2.load()).find((e) => e.operationId === OP_2)?.state, 'outcome_unknown');
+
+  // Fallback during recordWriteDispatch + subsequent throw keeps outcome_unknown without deleting.
+  const recGate = deferred<void>();
+  let recordCalls = 0;
+  const h3 = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return []; },
+      async markOutcomeUnknown() { return true; },
+      async recordWriteDispatch() {
+        recordCalls += 1;
+        await recGate.promise;
+        throw new Error('write_outcome_unknown');
+      },
+      async settleWrite() { throw new Error('must_not_settle_unknown'); },
+    },
+  });
+  await runFullHandoff(h3);
+  const w3 = h3.coordinator.dispatchWrite(OP_3, new Uint8Array([3]));
+  await drainMicrotasks(10);
+  const fb3 = h3.coordinator.triggerFallback('ice_failed');
+  await drainMicrotasks(10);
+  recGate.resolve();
+  const res3 = await w3;
+  await fb3;
+  assert.equal(recordCalls, 1);
+  assert.equal(res3.ok, false);
+  assert.equal(res3.status, 'outcome_unknown');
+  assert.equal(h3.coordinator.getSnapshot().writeStatuses[OP_3], 'outcome_unknown');
+});
+
+test('16. [P1 #2] fresh coordinator hydrates durable outcome_unknown before first dispatchWrite and fails closed if unreadable', async () => {
+  const sharedStore = new MemorySecureStore();
+  const existingJournal = createOperationRecoveryJournal(RECOVERY_SCOPE, { storage: sharedStore });
+  await existingJournal.begin(makeJournalEntry(OP_1, 1_800_000_000_000));
+  await existingJournal.markOutcomeUnknown(OP_1);
+
+  const ledger = createJournalWriteFenceLedger(existingJournal, {
+    buildJournalEntry: (entry) => makeJournalEntry(entry.operationId, entry.dispatchedAt),
+  });
+  const relay = makeFakeSession({ sessionId: 'r-hyd', role: 'relay', connectionEpoch: 're-hyd', commitConnectionEpoch: 1 });
+  const timers = new FakeTimers();
+  const coord = new P2pSafeHandoffCoordinator({
+    initialRelaySession: relay,
+    sessionFactory: {
+      async openStagedP2pSession() { throw new Error('unexpected'); },
+      async openFreshRelaySession() { throw new Error('unexpected'); },
+    },
+    writeFenceLedger: ledger,
+    getAuthority: () => makeAuthority(),
+    sha256: sha256Bytes,
+    timers,
+    now: () => timers.now,
+  });
+
+  // Concurrent first writes share hydration and both fail closed without dispatching.
+  const [r1, r2] = await Promise.all([
+    coord.dispatchWrite(OP_1, new Uint8Array([1])),
+    coord.dispatchWrite(OP_2, new Uint8Array([2])),
+  ]);
+  assert.deepEqual(r1, { ok: false, operationId: OP_1, status: 'outcome_unknown', reason: 'already_unknown' });
+  assert.deepEqual(r2, { ok: false, operationId: OP_2, status: 'rejected', reason: 'read_only_reconciliation' });
+  assert.equal(relay.writes.length, 0);
+  assert.equal(coord.getSnapshot().phase, 'read_only_reconciliation');
+
+  // Unreadable store on fresh coordinator fails closed with zero dispatch.
+  const hUnreadable = makeHarness();
+  hUnreadable.store.failReads = true;
+  const blocked = await hUnreadable.coordinator.dispatchWrite(OP_1, new Uint8Array([9]));
+  assert.deepEqual(blocked, { ok: false, operationId: OP_1, status: 'rejected', reason: 'read_only_reconciliation' });
+  assert.equal(hUnreadable.initialRelay.writes.length, 0);
+  assert.equal(hUnreadable.coordinator.getSnapshot().lastAbortReason, 'recovery_unavailable');
+});
+
+test('17. [P1 #3] settleWrite failure enters read_only_reconciliation / Direct fallback; post-recordWriteDispatch re-checks state and authority', async () => {
+  // Relay settleWrite failure -> read_only_reconciliation.
+  const markedRelay: string[] = [];
+  const hRelay = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return []; },
+      async markOutcomeUnknown(id) { markedRelay.push(id); return true; },
+      async settleWrite() { throw new Error('settle_boom'); },
+    },
+  });
+  const sr = await hRelay.coordinator.dispatchWrite(OP_1, new Uint8Array([1]));
+  assert.deepEqual(sr, { ok: false, operationId: OP_1, status: 'outcome_unknown', reason: 'ledger_failed' });
+  assert.deepEqual(markedRelay, [OP_1]);
+  assert.equal(hRelay.coordinator.getSnapshot().phase, 'read_only_reconciliation');
+  assert.equal((await hRelay.coordinator.dispatchWrite(OP_2, new Uint8Array([2]))).ok, false);
+
+  // Direct settleWrite failure -> hard fallback to Relay in read_only_reconciliation.
+  const hDirect = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return []; },
+      async markOutcomeUnknown() { return true; },
+      async settleWrite() { throw new Error('direct_settle_boom'); },
+    },
+  });
+  await runFullHandoff(hDirect);
+  const sd = await hDirect.coordinator.dispatchWrite(OP_1, new Uint8Array([1]));
+  await drainMicrotasks(30);
+  assert.deepEqual(sd, { ok: false, operationId: OP_1, status: 'outcome_unknown', reason: 'ledger_failed' });
+  assert.equal(hDirect.coordinator.getSnapshot().phase, 'read_only_reconciliation');
+  assert.equal(hDirect.coordinator.getSnapshot().effectivePath, 'relay');
+
+  // Concurrent Relay write entering read_only_reconciliation while recordWriteDispatch is suspended blocks resuming write.
+  const gate1 = deferred<void>();
+  let calls = 0;
+  const hConc = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return []; },
+      async markOutcomeUnknown() { return true; },
+      async recordWriteDispatch() {
+        calls += 1;
+        if (calls === 1) await gate1.promise;
+      },
+      async settleWrite() {},
+    },
+  });
+  hConc.initialRelay.writeImpl = async (args) => {
+    if (args.operationId === OP_2) throw new Error('relay_ambiguous');
+    return { status: 'accepted' };
+  };
+  const first = hConc.coordinator.dispatchWrite(OP_1, new Uint8Array([1]));
+  await drainMicrotasks(10);
+  const second = await hConc.coordinator.dispatchWrite(OP_2, new Uint8Array([2]));
+  assert.equal(second.status, 'outcome_unknown');
+  assert.equal(hConc.coordinator.getSnapshot().phase, 'read_only_reconciliation');
+  gate1.resolve();
+  const firstRes = await first;
+  assert.deepEqual(firstRes, { ok: false, operationId: OP_1, status: 'rejected', reason: 'read_only_reconciliation' });
+  assert.equal(hConc.initialRelay.writes.filter((w) => w.operationId === OP_1).length, 0);
+});
+
+test('18. [P1 #4] revoked during openFreshRelaySession revokes instead of installing freshRelay; Relay revoke fences synchronously and blocks writes', async () => {
+  const openGate = deferred<P2pProtocolSessionHandle>();
+  let lateRelay: FakeSession | null = null;
+  const h = makeHarness({
+    async openFreshRelay() { return openGate.promise; },
+  });
+  await runFullHandoff(h);
+  const fb = h.coordinator.triggerFallback('ice_failed');
+  await drainMicrotasks(20);
+  const rev = h.coordinator.triggerFallback('revoked');
+  lateRelay = makeFakeSession({ sessionId: 'late-relay', role: 'relay', connectionEpoch: 're-late', commitConnectionEpoch: 99 });
+  openGate.resolve(lateRelay);
+  await Promise.all([fb, rev]);
+  assert.equal(h.coordinator.getSnapshot().phase, 'revoked');
+  assert.equal(h.coordinator.getSnapshot().effectivePath, 'none');
+  assert.equal(lateRelay.closedCount, 1);
+
+  // Relay revocation checks authority.revoked and fences synchronously before awaiting markOutcomeUnknown.
+  const markGate = deferred<boolean>();
+  const hRel = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return []; },
+      async markOutcomeUnknown() { return markGate.promise; },
+    },
+  });
+  hRel.setAuthority({ revoked: true });
+  const blocked = await hRel.coordinator.dispatchWrite(OP_1, new Uint8Array([1]));
+  assert.deepEqual(blocked, { ok: false, operationId: OP_1, status: 'rejected', reason: 'revoked' });
+  assert.equal(hRel.coordinator.getSnapshot().phase, 'revoked');
+  assert.equal(hRel.initialRelay.closedCount, 1);
+  markGate.resolve(true);
+
+  // Concurrent Relay revocations serialize and close initialRelay exactly once.
+  const hSer = makeHarness();
+  await Promise.all([hSer.coordinator.triggerFallback('revoked'), hSer.coordinator.triggerFallback('revoked')]);
+  assert.equal(hSer.initialRelay.closedCount, 1);
+});
+
+test('19. [P1 #5] concurrent prepare, prepare across revoke, detached close gate, and Relay death mid-Commit all fail closed', async () => {
+  // Concurrent prepare() rejected while first prepare awaits ledger scan.
+  const ledgerGate = deferred<readonly string[]>();
+  const hConc = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return ledgerGate.promise; },
+      async markOutcomeUnknown() { return true; },
+    },
+  });
+  const p1 = hConc.coordinator.prepare({
+    attemptId: 'a1', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  const p2 = await hConc.coordinator.prepare({
+    attemptId: 'a2', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.equal(p2.ok, false);
+  ledgerGate.resolve([]);
+  assert.equal((await p1).ok, true);
+
+  // Revoke during openStagedP2pSession preserves lastAbortReason='revoked' and never installs staged.
+  const stageGate = deferred<P2pProtocolSessionHandle>();
+  const hRev = makeHarness({ openStaged: () => stageGate.promise });
+  const pRev = hRev.coordinator.prepare({
+    attemptId: 'a-rev', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  await drainMicrotasks(10);
+  const revTask = hRev.coordinator.triggerFallback('revoked');
+  const lateStaged = makeFakeSession({ sessionId: 'late-st', role: 'direct', connectionEpoch: 'de-late', commitConnectionEpoch: 8 });
+  stageGate.resolve(lateStaged);
+  const pRevRes = await pRev;
+  await revTask;
+  assert.equal(pRevRes.ok, false);
+  assert.equal(hRev.coordinator.getSnapshot().phase, 'revoked');
+  assert.equal(hRev.coordinator.getSnapshot().lastAbortReason, 'revoked');
+  assert.equal(lateStaged.closedCount, 1);
+
+  // Relay dying mid-Commit prevents Direct promotion.
+  const hDie = makeHarness();
+  const prepDie = await hDie.coordinator.prepare({
+    attemptId: 'a-die', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.ok(prepDie.ok);
+  const stagedDie = hDie.stagedSessions[0]!;
+  stagedDie.commitImpl = async (args) => {
+    hDie.coordinator.handleSessionClosed(hDie.initialRelay.sessionId, { ok: true });
+    return { confirmed: true, commitTokenDigest: args.commitTokenDigest };
+  };
+  const commitDie = await hDie.coordinator.commit({
+    attemptId: 'a-die', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, connectionEpoch: prepDie.connectionEpoch,
+    prepareToken: prepDie.prepareToken, signal: new AbortController().signal,
+  });
+  assert.equal(commitDie.ok, false);
+  assert.notEqual(hDie.coordinator.getSnapshot().phase, 'direct_active');
+  assert.equal(stagedDie.closedCount, 1);
+
+  // Detached close still in progress blocks overlapping second prepare().
+  const closeGate = deferred<P2pSessionCloseResult>();
+  const hClose = makeHarness();
+  const prepC = await hClose.coordinator.prepare({
+    attemptId: 'a-cl', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.ok(prepC.ok);
+  hClose.stagedSessions[0]!.closeWithResult = () => closeGate.promise;
+  const rb = hClose.coordinator.rollback({ attemptId: 'a-cl', p2pSessionId: SESSION_ID, routeGeneration: 1, reason: 'direct_unavailable', prepareToken: prepC.prepareToken });
+  await drainMicrotasks(5);
+  const overlapping = await hClose.coordinator.prepare({
+    attemptId: 'a-cl2', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.equal(overlapping.ok, false);
+  assert.equal(hClose.stagedSessions.length, 1);
+  closeGate.resolve({ ok: true });
+  await rb;
+});
+
+test('20. [P2 #6 & #7] cleanup not_started fails closed; drain close escalates immediately; clean standby close updates relayMode; staged close aborts pending', async () => {
+  const notStarted = await closeAttemptHandleWithResult({
+    async close() {},
+    getSnapshot: () => ({
+      attemptId: 'a-ns', p2pSessionId: SESSION_ID, phase: 'closing',
+      candidateState: 'complete', iceState: 'connected', authState: 'authenticated',
+      dataChannelState: 'open', cleanup: 'not_started', localCandidateCount: 0, remoteCandidateCount: 0,
+    }),
+  });
+  assert.equal(notStarted.ok, false);
+
+  // Active Direct close during planned drain escalates immediately without waiting 5_000ms.
+  const hDrain = makeHarness({ plannedDrainTimeoutMs: 5_000 });
+  await runFullHandoff(hDrain);
+  const d = hDrain.stagedSessions[0]!;
+  d.writeImpl = () => new Promise(() => {});
+  void hDrain.coordinator.dispatchWrite(OP_1, new Uint8Array([1]));
+  await drainMicrotasks(15);
+  const fb = hDrain.coordinator.triggerFallback('quality_degraded');
+  await drainMicrotasks(10);
+  hDrain.coordinator.handleSessionClosed(d.sessionId, { ok: false, error: new Error('mid_drain_boom') });
+  await fb;
+  assert.equal(hDrain.coordinator.getSnapshot().phase, 'read_only_reconciliation');
+  assert.equal(hDrain.coordinator.getSnapshot().cleanupPoisoned, true);
+  assert.equal(hDrain.coordinator.getSnapshot().closeFailures.length, 1);
+
+  // Clean standby Relay close updates relayMode and publishes snapshot.
+  const hStandby = makeHarness();
+  await runFullHandoff(hStandby);
+  const beforeCount = hStandby.snapshots.length;
+  const stOutcome = hStandby.coordinator.handleSessionClosed(hStandby.initialRelay.sessionId, { ok: true });
+  assert.equal(stOutcome.matched, true);
+  assert.equal(hStandby.coordinator.getSnapshot().relayMode, 'closed');
+  assert.ok(hStandby.snapshots.length > beforeCount);
+
+  // Unexpected staged close aborts pending handoff immediately.
+  const hSt = makeHarness();
+  const prepSt = await hSt.coordinator.prepare({
+    attemptId: 'a-st', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.ok(prepSt.ok);
+  const st = hSt.stagedSessions[0]!;
+  hSt.coordinator.handleSessionClosed(st.sessionId, { ok: true });
+  await drainMicrotasks(10);
+  assert.equal(hSt.coordinator.getSnapshot().directMode, 'closed');
+  assert.equal((await hSt.coordinator.commit({
+    attemptId: 'a-st', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, connectionEpoch: prepSt.connectionEpoch,
+    prepareToken: prepSt.prepareToken, signal: new AbortController().signal,
+  })).ok, false);
+});
+
+test('21. [P2 #8] demoted Relay preserves control sequence, Direct isolates control vs business sequence, and read_only_reconciliation gates frames and promotion', () => {
+  const mux = new P2pSessionMultiplexer();
+  const relay = makeFakeSession({ sessionId: 'r-seq', role: 'relay', connectionEpoch: 're-s', commitConnectionEpoch: 1, routeGeneration: 1 });
+  const direct = makeFakeSession({ sessionId: 'd-seq', role: 'direct', connectionEpoch: 'de-s', commitConnectionEpoch: 2, routeGeneration: 1 });
+  mux.installActive(relay);
+  mux.installStaged(direct);
+  // Control seq 1 on Relay and Direct before promotion.
+  assert.equal(mux.classifyFrame({ sessionId: 'r-seq', role: 'relay', connectionEpoch: 're-s', routeGeneration: 1, sequence: 1, isBusinessFrame: false, isControlFrame: true }).status, 'accepted');
+  assert.equal(mux.classifyFrame({ sessionId: 'd-seq', role: 'direct', connectionEpoch: 'de-s', routeGeneration: 1, sequence: 1, isBusinessFrame: false, isControlFrame: true }).status, 'accepted');
+
+  mux.promoteStagedToActive();
+  // Replay of control seq 1 on demoted Relay AND promoted Direct must return duplicate.
+  assert.equal(mux.classifyFrame({ sessionId: 'r-seq', role: 'relay', connectionEpoch: 're-s', routeGeneration: 1, sequence: 1, isBusinessFrame: false, isControlFrame: true }).status, 'duplicate');
+  assert.equal(mux.classifyFrame({ sessionId: 'd-seq', role: 'direct', connectionEpoch: 'de-s', routeGeneration: 1, sequence: 1, isBusinessFrame: false, isControlFrame: true }).status, 'duplicate');
+  // Business seq 1 on promoted Direct is accepted; replaying it returns duplicate.
+  assert.equal(mux.classifyFrame({ sessionId: 'd-seq', role: 'direct', connectionEpoch: 'de-s', routeGeneration: 1, sequence: 1, isBusinessFrame: true, isControlFrame: false }).status, 'accepted');
+  assert.equal(mux.classifyFrame({ sessionId: 'd-seq', role: 'direct', connectionEpoch: 'de-s', routeGeneration: 1, sequence: 1, isBusinessFrame: true, isControlFrame: false }).status, 'duplicate');
+
+  // read_only_reconciliation rejects {true,true} and {false,false}, and blocks promoteStagedToActive().
+  const roMux = new P2pSessionMultiplexer();
+  const roRelay = makeFakeSession({ sessionId: 'ro-r', role: 'relay', connectionEpoch: 'ro-re', commitConnectionEpoch: 1, routeGeneration: 1 });
+  const roDirect = makeFakeSession({ sessionId: 'ro-d', role: 'direct', connectionEpoch: 'ro-de', commitConnectionEpoch: 2, routeGeneration: 1 });
+  roMux.installActive(roRelay, 'read_only_reconciliation');
+  roMux.installStaged(roDirect);
+  assert.deepEqual(roMux.classifyFrame({ sessionId: 'ro-r', role: 'relay', connectionEpoch: 'ro-re', routeGeneration: 1, sequence: 1, isBusinessFrame: true, isControlFrame: true }), { status: 'rejected', reason: 'inactive_session' });
+  assert.deepEqual(roMux.classifyFrame({ sessionId: 'ro-r', role: 'relay', connectionEpoch: 'ro-re', routeGeneration: 1, sequence: 1, isBusinessFrame: false, isControlFrame: false }), { status: 'rejected', reason: 'inactive_session' });
+  assert.throws(() => roMux.promoteStagedToActive(), /read_only_reconciliation/);
+  // Retired sessionId cannot be reinstalled.
+  roMux.clearStaged();
+  assert.throws(() => roMux.installStaged(roDirect), /retired_session_id/);
+});
+
+test('22. [P2 #9] invalid ledger return, fallback timeout late close, duplicate commit, stale attempt rollback, observer throw, and reused sessionId', async () => {
+  // Invalid ledger return fails closed.
+  const hBad = makeHarness({
+    ledger: {
+      async loadUnknownOperationIds() { return 'not-an-array' as unknown as readonly string[]; },
+      async markOutcomeUnknown() { return true; },
+    },
+  });
+  const badRes = await hBad.coordinator.prepare({
+    attemptId: 'a-bad', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.equal(badRes.ok, false);
+  assert.equal(hBad.coordinator.getSnapshot().lastAbortReason, 'recovery_unavailable');
+
+  // Reused sessionId rejected by validateStagedProtocolSession.
+  const hReuse = makeHarness({
+    openStaged: async () => makeFakeSession({ sessionId: 'relay-initial', role: 'direct', connectionEpoch: 'de-new', commitConnectionEpoch: 5 }),
+  });
+  const reuseRes = await hReuse.coordinator.prepare({
+    attemptId: 'a-reuse', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.equal(reuseRes.ok, false);
+  assert.equal(hReuse.coordinator.getSnapshot().lastAbortReason, 'invalid_session');
+
+  // Fallback timeout aborts signal and closes late-resolving fresh Relay handle.
+  const lateOpen = deferred<P2pProtocolSessionHandle>();
+  const openSignals: AbortSignal[] = [];
+  const hTo = makeHarness({
+    openFreshRelay: async (input) => { openSignals.push(input.signal); return lateOpen.promise; },
+  });
+  await runFullHandoff(hTo);
+  const fbTo = hTo.coordinator.triggerFallback('ice_failed');
+  await drainMicrotasks(20);
+  await hTo.timers.flush(5_000);
+  await fbTo;
+  assert.equal(openSignals[0]?.aborted, true);
+  const lateRelay = makeFakeSession({ sessionId: 'late-fb-relay', role: 'relay', connectionEpoch: 're-late-fb', commitConnectionEpoch: 77 });
+  lateOpen.resolve(lateRelay);
+  await drainMicrotasks(20);
+  assert.equal(lateRelay.closedCount, 1);
+
+  // Duplicate concurrent commit rejected without double sendCommit; stale attemptId rollback ignored.
+  const hDup = makeHarness();
+  const prepDup = await hDup.coordinator.prepare({
+    attemptId: 'a-dup', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 'relay-epoch-1', signal: new AbortController().signal,
+  });
+  assert.ok(prepDup.ok);
+  await hDup.coordinator.rollback({ attemptId: 'wrong-attempt', p2pSessionId: SESSION_ID, routeGeneration: 1, reason: 'direct_unavailable' });
+  assert.equal(hDup.coordinator.getSnapshot().phase, 'preparing');
+  const commitGate = deferred<{ confirmed: boolean; commitTokenDigest: string }>();
+  const stagedDup = hDup.stagedSessions[0]!;
+  stagedDup.commitImpl = () => commitGate.promise;
+  const c1 = hDup.coordinator.commit({
+    attemptId: 'a-dup', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, connectionEpoch: prepDup.connectionEpoch,
+    prepareToken: prepDup.prepareToken, signal: new AbortController().signal,
+  });
+  await drainMicrotasks(10);
+  const c2 = await hDup.coordinator.commit({
+    attemptId: 'a-dup', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, connectionEpoch: prepDup.connectionEpoch,
+    prepareToken: prepDup.prepareToken, signal: new AbortController().signal,
+  });
+  assert.equal(c2.ok, false);
+  assert.equal(stagedDup.commitCalls.length, 1);
+  commitGate.resolve({ confirmed: true, commitTokenDigest: stagedDup.commitCalls[0]!.commitTokenDigest });
+  assert.equal((await c1).ok, true);
+
+  // Throwing onSnapshot / onFallbackComplete never rolls back committed Activate or fallback.
+  const timers = new FakeTimers();
+  const store = new MemorySecureStore();
+  const journal = createOperationRecoveryJournal(RECOVERY_SCOPE, { storage: store });
+  const relayObs = makeFakeSession({ sessionId: 'r-obs', role: 'relay', connectionEpoch: 're-obs', commitConnectionEpoch: 1 });
+  let obsSeq = 2;
+  const coordObs = new P2pSafeHandoffCoordinator({
+    initialRelaySession: relayObs,
+    sessionFactory: {
+      async openStagedP2pSession(input) {
+        const s = obsSeq++;
+        return makeFakeSession({ sessionId: `d-obs-${s}`, role: 'direct', connectionEpoch: `de-obs-${s}`, commitConnectionEpoch: s, routeGeneration: input.routeGeneration });
+      },
+      async openFreshRelaySession() {
+        const s = obsSeq++;
+        return makeFakeSession({ sessionId: `r-obs-${s}`, role: 'relay', connectionEpoch: `re-obs-${s}`, commitConnectionEpoch: s });
+      },
+    },
+    writeFenceLedger: createJournalWriteFenceLedger(journal),
+    getAuthority: () => makeAuthority(),
+    sha256: sha256Bytes,
+    timers,
+    now: () => timers.now,
+    onSnapshot() { throw new Error('observer_boom'); },
+    onFallbackComplete() { throw new Error('fallback_observer_boom'); },
+  });
+  const obsPrep = await coordObs.prepare({
+    attemptId: 'a-obs', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, relayConnectionEpoch: 're-obs', signal: new AbortController().signal,
+  });
+  assert.ok(obsPrep.ok);
+  const obsCom = await coordObs.commit({
+    attemptId: 'a-obs', p2pSessionId: SESSION_ID, routeGeneration: 1,
+    p2pBindingDigest: BINDING_DIGEST, connectionEpoch: obsPrep.connectionEpoch,
+    prepareToken: obsPrep.prepareToken, signal: new AbortController().signal,
+  });
+  assert.equal(obsCom.ok, true);
+  assert.equal(coordObs.getSnapshot().phase, 'direct_active');
+  await coordObs.triggerFallback('ice_failed');
+  assert.equal(coordObs.getSnapshot().phase, 'relay_active');
 });

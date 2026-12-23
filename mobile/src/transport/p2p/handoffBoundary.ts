@@ -25,10 +25,10 @@ export async function closeAttemptHandleWithResult(
   try {
     await handle.close(reason);
     const snapshot = handle.getSnapshot();
-    if (snapshot.cleanup === 'failed') {
+    if (snapshot.cleanup !== 'complete') {
       return Object.freeze({
         ok: false,
-        error: new Error(`p2p_attempt_cleanup_failed:${reason}`),
+        error: new Error(`p2p_attempt_cleanup_failed:${reason}:${snapshot.cleanup}`),
       });
     }
     return Object.freeze({ ok: true });
