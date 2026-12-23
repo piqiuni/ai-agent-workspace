@@ -1,5 +1,7 @@
 import {
   E2eeAdapterError,
+  MOBILE_E2EE_MAX_APPLICATION_PAYLOAD,
+  MOBILE_E2EE_MAX_OUTER_FRAME_BYTES,
   type E2eeChannelBinding,
   type E2eeAdapterErrorCode,
   type MobileE2eeFactory,
@@ -13,9 +15,9 @@ import type {
 } from '../security/nativeRuntimeBridge';
 
 const E2EE_HANDLE = /^e2ee:v1:[A-Za-z0-9_-]{12,96}$/;
-export const MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES = 65_535;
+export const MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES = MOBILE_E2EE_MAX_OUTER_FRAME_BYTES;
 export const MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD =
-  MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES - 4 - 12 - 16;
+  MOBILE_E2EE_MAX_APPLICATION_PAYLOAD;
 const MAX_NOISE_FRAME_BYTES = MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES;
 const E2EE_ERROR_CODES = new Set<E2eeAdapterErrorCode>([
   'native_e2ee_unavailable',

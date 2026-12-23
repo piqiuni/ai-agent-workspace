@@ -613,6 +613,25 @@ class SovrelMobileSecurityModule : Module() {
       ?: throw SovrelSecurityException("invalid_binding")
     val connectionNonce = byteInput(binding["connectionNonce"])
       ?: throw SovrelSecurityException("invalid_binding")
+    val coreRoute = when (route["kind"] as? String) {
+      "relay" -> JSONObject().put("kind", "relay").put("routeId", route["routeId"])
+      "ssh" -> JSONObject()
+        .put("kind", "ssh")
+        .put("host", route["host"])
+        .put("port", route["port"])
+        .put("username", route["username"])
+        .put("hostKeyFingerprint", route["hostKeyFingerprint"])
+        .put("mobileProtocolPort", route["mobileProtocolPort"])
+      "p2p" -> {
+        if (route["bindingVersion"] != "p2p-binding-v1") {
+          throw SovrelSecurityException("invalid_binding")
+        }
+        val digest = hexDigestInput(route["p2pBindingDigest"])
+          ?: throw SovrelSecurityException("invalid_binding")
+        JSONObject().put("kind", "p2p").put("p2pBindingDigest", base64(digest))
+      }
+      else -> throw SovrelSecurityException("invalid_binding")
+    }
     val coreBinding = JSONObject()
       .put("protocol", binding["protocol"])
       .put("protocolVersion", binding["protocolVersion"])
@@ -623,20 +642,7 @@ class SovrelMobileSecurityModule : Module() {
       .put("capabilitySetDigest", base64(capabilityDigest))
       .put("bootstrapDigest", base64(bootstrapDigest))
       .put("connectionNonce", base64(connectionNonce))
-      .put(
-        "route",
-        if (route["kind"] == "relay") {
-          JSONObject().put("kind", "relay").put("routeId", route["routeId"])
-        } else {
-          JSONObject()
-            .put("kind", "ssh")
-            .put("host", route["host"])
-            .put("port", route["port"])
-            .put("username", route["username"])
-            .put("hostKeyFingerprint", route["hostKeyFingerprint"])
-            .put("mobileProtocolPort", route["mobileProtocolPort"])
-        },
-      )
+      .put("route", coreRoute)
     return core(
       JSONObject()
         .put("op", "e2ee_start")
@@ -691,6 +697,23 @@ class SovrelMobileSecurityModule : Module() {
     is Array<*> -> value.map { (it as Number).toInt().toByte() }.toByteArray()
     is List<*> -> value.map { (it as Number).toInt().toByte() }.toByteArray()
     else -> null
+  }
+
+  private fun hexDigestInput(value: Any?): ByteArray? {
+    val text = value as? String ?: return null
+    if (text.length != 64) return null
+    fun nibble(character: Char): Int? = when (character) {
+      in '0'..'9' -> character - '0'
+      in 'a'..'f' -> character - 'a' + 10
+      else -> null
+    }
+    val bytes = ByteArray(32)
+    for (index in bytes.indices) {
+      val high = nibble(text[index * 2]) ?: return null
+      val low = nibble(text[index * 2 + 1]) ?: return null
+      bytes[index] = ((high shl 4) or low).toByte()
+    }
+    return if (bytes.any { it != 0.toByte() }) bytes else null
   }
 
   private fun jsonValue(value: Any?): Any = when (value) {

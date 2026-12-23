@@ -649,12 +649,16 @@ public final class SovrelMobileSecurityModule: Module {
     coreBinding["capabilitySetDigest"] = base64(capabilityDigest)
     coreBinding["bootstrapDigest"] = base64(bootstrapDigest)
     coreBinding["connectionNonce"] = base64(connectionNonce)
-    if route["kind"] as? String == "relay" {
+    guard let routeKind = route["kind"] as? String else {
+      throw sovrelError("invalid_binding")
+    }
+    switch routeKind {
+    case "relay":
       coreBinding["route"] = [
         "kind": "relay",
         "routeId": route["routeId"] as? String ?? "",
       ]
-    } else {
+    case "ssh":
       coreBinding["route"] = [
         "kind": "ssh",
         "host": route["host"] as? String ?? "",
@@ -663,6 +667,20 @@ public final class SovrelMobileSecurityModule: Module {
         "hostKeyFingerprint": route["hostKeyFingerprint"] as? String ?? "",
         "mobileProtocolPort": route["mobileProtocolPort"] ?? 0,
       ]
+    case "p2p":
+      guard
+        let bindingVersion = route["bindingVersion"] as? String,
+        bindingVersion == "p2p-binding-v1",
+        let digest = lowercaseHexDigest(route["p2pBindingDigest"])
+      else {
+        throw sovrelError("invalid_binding")
+      }
+      coreBinding["route"] = [
+        "kind": "p2p",
+        "p2pBindingDigest": base64(digest),
+      ]
+    default:
+      throw sovrelError("invalid_binding")
     }
     let result = try core([
       "op": "e2ee_start",
@@ -718,6 +736,27 @@ public final class SovrelMobileSecurityModule: Module {
       output.append(UInt8(number))
     }
     return output
+  }
+
+  private func lowercaseHexDigest(_ value: Any?) -> [UInt8]? {
+    guard let text = value as? String else { return nil }
+    let bytes = Array(text.utf8)
+    guard bytes.count == 64 else { return nil }
+    func nibble(_ byte: UInt8) -> UInt8? {
+      switch byte {
+      case 48...57: return byte - 48
+      case 97...102: return byte - 87
+      default: return nil
+      }
+    }
+    var output: [UInt8] = []
+    for index in stride(from: 0, to: 64, by: 2) {
+      guard let high = nibble(bytes[index]), let low = nibble(bytes[index + 1]) else {
+        return nil
+      }
+      output.append((high << 4) | low)
+    }
+    return output.contains(where: { $0 != 0 }) ? output : nil
   }
 
   private func base64(_ bytes: [UInt8]) -> String {

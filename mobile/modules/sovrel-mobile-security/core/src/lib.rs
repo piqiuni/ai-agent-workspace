@@ -642,4 +642,126 @@ mod tests {
             b"native-only-secret-frame"
         );
     }
+
+    #[test]
+    fn native_p2p_noise_route_completes_ik_and_transfers_both_directions() {
+        let _guard = state_test_guard();
+        let identity = result(call(json!({
+            "op": "register_identity",
+            "handleId": "keyh:v1:noisep2pprototype",
+            "rootSeed": seed(),
+            "deviceId": "dev:v1:00000000-0000-4000-8000-000000000001",
+            "keyEpoch": 1,
+            "createdAt": 1_700_000_000_000_u64
+        })));
+        let mobile_x25519 = URL_SAFE_NO_PAD
+            .decode(
+                identity["publicBundle"]["x25519PublicKey"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap();
+        let gateway = StaticKeypair::generate().unwrap();
+        let digest = [0xa5_u8; 32];
+        let binding = ChannelBinding::new(
+            "gw:v1:00000000-0000-4000-8000-000000000002".to_owned(),
+            "dev:v1:00000000-0000-4000-8000-000000000001".to_owned(),
+            1,
+            1,
+            [3_u8; 32],
+            RouteBinding::P2p {
+                p2p_binding_digest: digest,
+            },
+            [4_u8; 32],
+            [5_u8; 32],
+        )
+        .unwrap();
+        let start_request = |route: Value| {
+            json!({
+                "op": "e2ee_start",
+                "keyHandle": "keyh:v1:noisep2pprototype",
+                "gatewayX25519PublicKey": URL_SAFE_NO_PAD.encode(gateway.public_key().as_bytes()),
+                "binding": {
+                    "protocol": "Noise_IK_25519_ChaChaPoly_BLAKE2s",
+                    "protocolVersion": 1,
+                    "gatewayId": binding.gateway_id,
+                    "deviceId": binding.device_id,
+                    "gatewayKeyEpoch": binding.gateway_key_epoch,
+                    "deviceKeyEpoch": binding.device_key_epoch,
+                    "capabilitySetDigest": URL_SAFE_NO_PAD.encode(binding.capability_set_digest),
+                    "route": route,
+                    "bootstrapDigest": URL_SAFE_NO_PAD.encode(binding.bootstrap_digest),
+                    "connectionNonce": URL_SAFE_NO_PAD.encode(binding.connection_nonce)
+                }
+            })
+        };
+
+        for invalid_route in [
+            json!({ "kind": "p2p" }),
+            json!({ "kind": "p2p", "p2pBindingDigest": "not-base64" }),
+            json!({
+                "kind": "p2p",
+                "p2pBindingDigest": URL_SAFE_NO_PAD.encode([0_u8; 32])
+            }),
+            json!({ "kind": "unsupported" }),
+        ] {
+            let response = call(start_request(invalid_route));
+            assert_eq!(response["ok"], false);
+            assert_eq!(response["error"]["code"], "invalid_binding");
+        }
+
+        let started = result(call(start_request(json!({
+            "kind": "p2p",
+            "p2pBindingDigest": URL_SAFE_NO_PAD.encode(digest)
+        }))));
+        let handle = started["handleId"].as_str().unwrap();
+        let m1 = result(call(json!({
+            "op": "e2ee_create_initiator_message",
+            "handleId": handle
+        })));
+        let mut responder = ResponderHandshake::start(&binding, &gateway).unwrap();
+        responder
+            .read_frame(
+                &URL_SAFE_NO_PAD
+                    .decode(m1["bytes"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+        let m2 = responder.write_frame(&[]).unwrap();
+        result(call(json!({
+            "op": "e2ee_accept_responder_message",
+            "handleId": handle,
+            "frame": URL_SAFE_NO_PAD.encode(m2)
+        })));
+        result(call(json!({ "op": "e2ee_finish", "handleId": handle })));
+        let mut responder_session = responder
+            .finish(&StaticPublicKey::from_bytes(mobile_x25519.try_into().unwrap()).unwrap())
+            .unwrap();
+
+        let sealed = result(call(json!({
+            "op": "e2ee_seal",
+            "handleId": handle,
+            "payload": URL_SAFE_NO_PAD.encode(b"p2p-mobile-to-gateway")
+        })));
+        let ciphertext = URL_SAFE_NO_PAD
+            .decode(sealed["bytes"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            responder_session.open(&ciphertext).unwrap(),
+            b"p2p-mobile-to-gateway"
+        );
+
+        let reply = responder_session.seal(b"p2p-gateway-to-mobile").unwrap();
+        let opened = result(call(json!({
+            "op": "e2ee_open",
+            "handleId": handle,
+            "frame": URL_SAFE_NO_PAD.encode(reply)
+        })));
+        assert_eq!(
+            URL_SAFE_NO_PAD
+                .decode(opened["bytes"].as_str().unwrap())
+                .unwrap(),
+            b"p2p-gateway-to-mobile"
+        );
+    }
 }

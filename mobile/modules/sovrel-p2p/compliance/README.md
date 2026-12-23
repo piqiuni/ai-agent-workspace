@@ -11,11 +11,11 @@
 - Transport contracts: `@sovrel/p2p-transport` from `packages/p2p-transport`.
 - Noise authentication adapter: `createNativeP2pNoiseAuthAdapter` drives the
   native E2EE initiator state machine with an explicit `route.kind=p2p` binding.
-  It never substitutes relay/ssh routing; native implementations that do not
-  yet accept the P2P binding fail closed as `noise_auth_unavailable`.
-- Mobile P2P effective Noise boundary: 65,535 outer bytes / 65,503 application
-  bytes, matching `nativeE2eeFactory`; 65,539-byte frames are rejected without
-  truncation.
+  It never substitutes relay/ssh routing; unsupported or malformed P2P bindings
+  fail closed as `noise_auth_unavailable`.
+- Mobile P2P Noise boundary: 65,539 outer bytes / 65,507 application bytes,
+  matching `nativeE2eeFactory` and the shared primary profile; 65,540-byte
+  frames are rejected without truncation.
 
 ## Permissions
 

@@ -23,9 +23,9 @@ binding, candidate and Noise-frame contracts.
    secure session.
 6. After authentication, the transport seals/opens through that Noise session.
    Each DataChannel binary message is exactly one complete Noise outer frame.
-   Because the current mobile native E2EE bridge caps frames at 65,535 bytes,
-   mobile P2P uses an effective 65,535-byte outer frame / 65,503-byte payload
-   limit and rejects 65,539-byte frames without truncation.
+   Mobile P2P uses the shared primary profile's exact 65,539-byte outer frame /
+   65,507-byte payload boundary and rejects 65,540-byte frames without
+   truncation.
 
 `cancel`, `close`, `notifyAppBackgrounded`, `notifyNetworkChanged`, native
 lifecycle events and attempt timeouts all remove listeners, clear timers,

@@ -1,9 +1,14 @@
+import {
+  MAX_APPLICATION_PAYLOAD_BYTES,
+  MAX_NOISE_OUTER_FRAME_BYTES,
+} from '@sovrel/p2p-transport';
 import type { OpaqueKeyHandle } from '../security/contracts';
 
 export const MOBILE_E2EE_PROTOCOL = 'Noise_IK_25519_ChaChaPoly_BLAKE2s' as const;
 export const MOBILE_E2EE_PROTOCOL_VERSION = 1 as const;
 export const MOBILE_E2EE_PRELUDE_BYTES = 40;
-export const MOBILE_E2EE_MAX_APPLICATION_PAYLOAD = 65_507;
+export const MOBILE_E2EE_MAX_APPLICATION_PAYLOAD = MAX_APPLICATION_PAYLOAD_BYTES;
+export const MOBILE_E2EE_MAX_OUTER_FRAME_BYTES = MAX_NOISE_OUTER_FRAME_BYTES;
 
 export type E2eeRouteBinding =
   | { readonly kind: 'relay'; readonly routeId: string }
@@ -14,6 +19,20 @@ export type E2eeRouteBinding =
       readonly username: string;
       readonly hostKeyFingerprint: string;
       readonly mobileProtocolPort: number;
+    }
+  | {
+      readonly kind: 'p2p';
+      readonly bindingVersion: 'p2p-binding-v1';
+      readonly grantRevision: number;
+      readonly p2pPolicyRevision: number;
+      readonly killGeneration: number;
+      readonly routeGeneration: number;
+      readonly p2pSessionId: string;
+      readonly sessionScopeDigest: string;
+      readonly offerDigest: string;
+      readonly answerDigest: string;
+      readonly transportProfileDigest: string;
+      readonly p2pBindingDigest: string;
     };
 
 export interface E2eeChannelBinding {

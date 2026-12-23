@@ -217,6 +217,9 @@ fn parse_binding(value: &Value) -> Result<ChannelBinding, String> {
                 host_key_fingerprint: text(route, "hostKeyFingerprint")?.to_owned(),
                 mobile_protocol_port: u16_port(route, "mobileProtocolPort")?,
             }),
+            "p2p" => Ok(RouteBinding::P2p {
+                p2p_binding_digest: decode_hex_fixed::<32>(text(route, "p2pBindingDigest")?)?,
+            }),
             _ => Err("invalid_binding".to_owned()),
         }
     })()
@@ -294,4 +297,60 @@ fn encode_hex(bytes: &[u8]) -> String {
         output.push(HEX[(byte & 0x0f) as usize] as char);
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_binding;
+    use serde_json::{Value, json};
+    use sovrel_mobile_e2ee::{P2P_PROTOCOL_DOMAIN, RouteBinding};
+
+    fn binding_value(route: Value) -> Value {
+        json!({
+            "gatewayId": "gw:v1:11111111-1111-4111-8111-111111111111",
+            "deviceId": "dev:v1:22222222-2222-4222-8222-222222222222",
+            "gatewayKeyEpoch": 7,
+            "deviceKeyEpoch": 11,
+            "capabilitySetDigest": "31".repeat(32),
+            "route": route,
+            "bootstrapDigest": "52".repeat(32),
+            "connectionNonce": "66".repeat(32)
+        })
+    }
+
+    #[test]
+    fn parse_binding_accepts_p2p_domain_and_digest() {
+        let parsed = parse_binding(&binding_value(json!({
+            "kind": "p2p",
+            "p2pBindingDigest": "ab".repeat(32)
+        })))
+        .expect("valid P2P binding");
+        assert_eq!(
+            parsed.route,
+            RouteBinding::P2p {
+                p2p_binding_digest: [0xab; 32]
+            }
+        );
+        assert!(
+            parsed
+                .encode_prologue()
+                .expect("P2P prologue")
+                .starts_with(P2P_PROTOCOL_DOMAIN)
+        );
+    }
+
+    #[test]
+    fn parse_binding_rejects_invalid_p2p_routes() {
+        for route in [
+            json!({ "kind": "p2p" }),
+            json!({ "kind": "p2p", "p2pBindingDigest": "zz".repeat(32) }),
+            json!({ "kind": "p2p", "p2pBindingDigest": "00".repeat(32) }),
+            json!({ "kind": "unsupported" }),
+        ] {
+            assert_eq!(
+                parse_binding(&binding_value(route)),
+                Err("invalid_binding".to_owned())
+            );
+        }
+    }
 }

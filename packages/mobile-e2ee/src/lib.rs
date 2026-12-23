@@ -11,8 +11,9 @@ mod session;
 mod tests;
 
 pub use binding::{
-    ChannelBinding, CipherSuite, DIGEST_BYTES, HandshakePrelude, NOISE_PROTOCOL, PRELUDE_BYTES,
-    PROTOCOL_DOMAIN, PROTOCOL_VERSION, RouteBinding, decode_handshake_prelude,
+    ChannelBinding, CipherSuite, DIGEST_BYTES, HandshakePrelude, NOISE_PROTOCOL,
+    P2P_PROTOCOL_DOMAIN, PRELUDE_BYTES, PROTOCOL_DOMAIN, PROTOCOL_VERSION, RouteBinding,
+    decode_handshake_prelude,
 };
 pub use error::{E2eeError, Result};
 pub use framing::{
