@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
 const KEY_HANDLE_PREFIX: &str = "sshkey:v1:";
+const ROUTE_HANDLE_PREFIX: &str = "sshroute:v1:";
 const TUNNEL_HANDLE_PREFIX: &str = "sshfwd:v1:";
 const POLICY_VERSION: &str = "ssh-direct-policy-v1";
 const MAX_FRAME_BYTES: usize = 65_535;
@@ -127,9 +128,28 @@ impl InboundQueue {
 }
 
 struct SshTunnel {
+    route_handle: String,
     credential_handle: String,
     control_tx: mpsc::Sender<SshCommand>,
     inbound: Arc<InboundQueue>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ApprovedRoute {
+    gateway_id: String,
+    device_id: String,
+    route_id: String,
+    route_digest: String,
+    host: String,
+    port: u16,
+    username: String,
+    host_key_algorithm: String,
+    host_key_fingerprint: String,
+    mobile_protocol_port: u16,
+    credential_handle: String,
+    grant_revision: u64,
+    purpose: String,
+    revocation_epoch: u64,
 }
 
 enum SshCommand {
@@ -142,6 +162,9 @@ struct SshRegistry {
     tunnels: HashMap<String, Arc<SshTunnel>>,
     opening: HashMap<String, usize>,
     revoked_handles: HashSet<String>,
+    routes: HashMap<String, ApprovedRoute>,
+    revoked_routes: HashSet<String>,
+    revocation_epoch: u64,
 }
 
 static SSH_REGISTRY: OnceLock<Mutex<SshRegistry>> = OnceLock::new();
@@ -196,87 +219,146 @@ impl client::Handler for PinnedHostKeyHandler {
     }
 }
 
-pub(crate) fn issue_key(object: &Map<String, Value>) -> SshResult<Value> {
-    let mut seed_bytes = [0_u8; 32];
-    getrandom::fill(&mut seed_bytes).map_err(|_| "random_source_unavailable")?;
-    let seed = Zeroizing::new(seed_bytes);
-    seed_bytes.zeroize();
+pub(crate) fn inspect_seed(seed_bytes: &[u8]) -> SshResult<Value> {
+    let seed = decode_seed_bytes(seed_bytes)?;
     let (_private, algorithm, public_key, fingerprint) = key_material(&seed)?;
-    let handle = match object.get("handleId") {
-        Some(value) => {
-            let handle = value.as_str().ok_or("invalid_opaque_handle")?;
-            validate_key_handle(handle)?;
-            handle.to_owned()
+    Ok(json!({
+        "algorithm": algorithm,
+        "publicKey": public_key,
+        "fingerprint": fingerprint,
+    }))
+}
+
+fn parse_route(object: &Map<String, Value>) -> SshResult<ApprovedRoute> {
+    let gateway_id = text(object, "gatewayId")?.to_owned();
+    let device_id = text(object, "deviceId")?.to_owned();
+    if !valid_gateway_id(&gateway_id) || !valid_device_id(&device_id) {
+        return Err("ssh_policy_invalid");
+    }
+    let credential_handle = text(object, "credentialHandle")?.to_owned();
+    validate_key_handle(&credential_handle)?;
+    let route_id = text(object, "routeId")?.to_owned();
+    let route_digest = text(object, "routeDigest")?.to_owned();
+    if !valid_digest(&route_id) || !valid_digest(&route_digest) {
+        return Err("ssh_policy_invalid");
+    }
+    let purpose = text(object, "purpose")?.to_owned();
+    let grant_revision = u64_field_allow_zero(object, "grantRevision")?;
+    let revocation_epoch = u64_field_allow_zero(object, "revocationEpoch")?;
+    if !matches!(purpose.as_str(), "pairing" | "approved")
+        || (purpose == "pairing" && grant_revision != 0)
+        || (purpose == "approved" && grant_revision == 0)
+    {
+        return Err("ssh_policy_invalid");
+    }
+    let route = object_field(object, "route")?;
+    let host = text(route, "host")?.to_owned();
+    let port = u16_field(route, "port")?;
+    let username = text(route, "username")?.to_owned();
+    let host_key_algorithm = text(route, "hostKeyAlgorithm")?.to_owned();
+    let host_key_fingerprint = normalize_fingerprint(text(route, "hostKeyFingerprint")?)?;
+    let mobile_protocol_port = u16_field(route, "mobileProtocolPort")?;
+    if !valid_endpoint_host(&host)
+        || port == 0
+        || port == MOBILE_PROTOCOL_PORT_DENYLIST as u16
+        || !valid_username(&username)
+        || preferred_host_key_algorithms(&host_key_algorithm).is_err()
+        || mobile_protocol_port < 1_024
+        || mobile_protocol_port == MOBILE_PROTOCOL_PORT_DENYLIST as u16
+        || mobile_protocol_port == port
+    {
+        return Err("ssh_policy_invalid");
+    }
+    Ok(ApprovedRoute {
+        gateway_id,
+        device_id,
+        route_id,
+        route_digest,
+        host,
+        port,
+        username,
+        host_key_algorithm,
+        host_key_fingerprint,
+        mobile_protocol_port,
+        credential_handle,
+        grant_revision,
+        purpose,
+        revocation_epoch,
+    })
+}
+
+pub(crate) fn install_route(object: &Map<String, Value>) -> SshResult<Value> {
+    let route_handle = text(object, "routeHandle")?;
+    validate_route_handle(route_handle)?;
+    let route = parse_route(object)?;
+    let mut state = registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.revoked_routes.contains(route_handle)
+        || state.revoked_handles.contains(&route.credential_handle)
+    {
+        return Err("ssh_credential_unavailable");
+    }
+    if route.revocation_epoch < state.revocation_epoch {
+        return Err("ssh_session_revoked");
+    }
+    state.revocation_epoch = route.revocation_epoch;
+    match state.routes.get(route_handle) {
+        Some(existing) if existing != &route => Err("ssh_policy_invalid"),
+        Some(_) => Ok(json!({ "installed": true })),
+        None => {
+            state.routes.insert(route_handle.to_owned(), route);
+            Ok(json!({ "installed": true }))
         }
-        None => format!("{KEY_HANDLE_PREFIX}{}", random_uuid()?),
-    };
-    Ok(json!({
-        "handleId": handle,
-        "algorithm": algorithm,
-        "publicKey": public_key,
-        "fingerprint": fingerprint,
-        "privateSeed": URL_SAFE_NO_PAD.encode(seed.as_slice()),
-    }))
+    }
 }
 
-pub(crate) fn inspect_key(object: &Map<String, Value>) -> SshResult<Value> {
-    let seed = decode_seed(text(object, "privateSeed")?)?;
-    let (_private, algorithm, public_key, fingerprint) = key_material(&seed)?;
-    Ok(json!({
-        "algorithm": algorithm,
-        "publicKey": public_key,
-        "fingerprint": fingerprint,
-    }))
-}
-
-pub(crate) fn open(object: &Map<String, Value>) -> SshResult<Value> {
+pub(crate) fn open_with_seed(object: &Map<String, Value>, seed_bytes: &[u8]) -> SshResult<Value> {
     if text(object, "policyVersion")? != POLICY_VERSION {
         return Err("ssh_policy_invalid");
     }
+    let route_handle = text(object, "routeHandle")?;
+    validate_route_handle(route_handle)?;
     let credential_handle = text(object, "handleId")?;
     validate_key_handle(credential_handle)?;
-    let seed = decode_seed(text(object, "privateSeed")?)?;
-    let endpoint = object_field(object, "endpoint")?;
-    let endpoint_host = text(endpoint, "host")?;
-    let endpoint_port = u16_field(endpoint, "port")?;
-    let username = text(endpoint, "username")?;
-    if !valid_endpoint_host(endpoint_host)
-        || endpoint_port == 0
-        || endpoint_port == MOBILE_PROTOCOL_PORT_DENYLIST as u16
-        || !valid_username(username)
-    {
-        return Err("ssh_policy_invalid");
-    }
-
-    let host_key = object_field(object, "hostKey")?;
-    let expected_algorithm = text(host_key, "algorithm")?;
-    let expected_fingerprint = normalize_fingerprint(text(host_key, "fingerprint")?)?;
-    let preferred_keys = preferred_host_key_algorithms(expected_algorithm)?;
-
-    let forward = object_field(object, "forward")?;
-    let destination_port = u16_field(forward, "destinationPort")?;
-    let max_connections = u64_field(forward, "maxConnections")?;
-    if text(forward, "mode")? != "direct-tcpip-fixed"
-        || text(forward, "destinationHost")? != "127.0.0.1"
-        || destination_port < 1_024
-        || destination_port == MOBILE_PROTOCOL_PORT_DENYLIST as u16
-        || destination_port == endpoint_port
-        || !(1..=MAX_CHANNELS).contains(&max_connections)
-    {
-        return Err("ssh_forward_rejected");
-    }
+    let route_id = text(object, "routeId")?;
+    let route_digest = text(object, "routeDigest")?;
+    let purpose = text(object, "purpose")?;
+    let grant_revision = u64_field_allow_zero(object, "grantRevision")?;
+    let expected_epoch = u64_field_allow_zero(object, "revocationEpoch")?;
     let connect_timeout_ms = u64_field(object, "connectTimeoutMs")?;
     if connect_timeout_ms != EXPECTED_CONNECT_TIMEOUT_MS {
         return Err("ssh_policy_invalid");
     }
+    let seed = decode_seed_bytes(seed_bytes)?;
 
     let tunnel_handle = format!("{TUNNEL_HANDLE_PREFIX}{}", random_uuid()?);
-    {
+    let (route, task_epoch) = {
         let mut state = registry()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.revoked_handles.contains(credential_handle) {
+        if state.revoked_routes.contains(route_handle)
+            || state.revoked_handles.contains(credential_handle)
+        {
             return Err("ssh_credential_unavailable");
+        }
+        let route = state
+            .routes
+            .get(route_handle)
+            .cloned()
+            .ok_or("ssh_route_not_approved")?;
+        if expected_epoch < state.revocation_epoch
+            || route.revocation_epoch != state.revocation_epoch
+        {
+            return Err("ssh_session_revoked");
+        }
+        if route.credential_handle != credential_handle
+            || route.route_id != route_id
+            || route.route_digest != route_digest
+            || route.purpose != purpose
+            || route.grant_revision != grant_revision
+        {
+            return Err("ssh_policy_invalid");
         }
         let active = state
             .tunnels
@@ -284,14 +366,16 @@ pub(crate) fn open(object: &Map<String, Value>) -> SshResult<Value> {
             .filter(|tunnel| tunnel.credential_handle == credential_handle)
             .count()
             + state.opening.get(credential_handle).copied().unwrap_or(0);
-        if active >= max_connections as usize {
+        if active >= MAX_CHANNELS as usize {
             return Err("ssh_forward_rejected");
         }
         *state
             .opening
             .entry(credential_handle.to_owned())
             .or_default() += 1;
-    }
+        (route, state.revocation_epoch)
+    };
+    let preferred_keys = preferred_host_key_algorithms(&route.host_key_algorithm)?;
 
     let (initial_tx, initial_rx) = std::sync::mpsc::sync_channel(1);
     let (control_tx, control_rx) = mpsc::channel(MAX_CONTROL_QUEUE);
@@ -299,22 +383,20 @@ pub(crate) fn open(object: &Map<String, Value>) -> SshResult<Value> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let task_handle = tunnel_handle.clone();
     let task_credential = credential_handle.to_owned();
+    let task_route = route_handle.to_owned();
     let task_cancelled = Arc::clone(&cancelled);
     let connect_timeout = Duration::from_millis(connect_timeout_ms);
-    let endpoint_host_owned = endpoint_host.to_owned();
-    let username_owned = username.to_owned();
-    let expected_algorithm_owned = expected_algorithm.to_owned();
 
     ssh_runtime().spawn(async move {
         let opened = open_connection(
             &seed,
-            &endpoint_host_owned,
-            endpoint_port,
-            &username_owned,
-            &expected_algorithm_owned,
+            &route.host,
+            route.port,
+            &route.username,
+            &route.host_key_algorithm,
             preferred_keys,
-            &expected_fingerprint,
-            destination_port,
+            &route.host_key_fingerprint,
+            route.mobile_protocol_port,
             connect_timeout,
         )
         .await;
@@ -322,6 +404,7 @@ pub(crate) fn open(object: &Map<String, Value>) -> SshResult<Value> {
             Ok((session, channel)) => {
                 let (mut read_half, write_half) = channel.split();
                 let tunnel = Arc::new(SshTunnel {
+                    route_handle: task_route.clone(),
                     credential_handle: task_credential.clone(),
                     control_tx,
                     inbound: Arc::clone(&inbound),
@@ -332,6 +415,8 @@ pub(crate) fn open(object: &Map<String, Value>) -> SshResult<Value> {
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     release_opening(&mut state, &task_credential);
                     if state.revoked_handles.contains(&task_credential)
+                        || state.revoked_routes.contains(&task_route)
+                        || state.revocation_epoch != task_epoch
                         || task_cancelled.load(Ordering::SeqCst)
                     {
                         true
@@ -582,8 +667,34 @@ pub(crate) fn revoke_credential(object: &Map<String, Value>) -> SshResult<Value>
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.revoked_handles.insert(credential.to_owned());
+        let routes = state
+            .routes
+            .iter()
+            .filter(|(_, route)| route.credential_handle == credential)
+            .map(|(handle, _)| handle.clone())
+            .collect::<Vec<_>>();
+        state.revoked_routes.extend(routes);
     }
     let closed = close_credential_tunnels(credential, "credential_revoked")?;
+    Ok(json!({ "closed": closed }))
+}
+
+pub(crate) fn revoke_route(object: &Map<String, Value>) -> SshResult<Value> {
+    let route_handle = text(object, "routeHandle")?;
+    let credential = text(object, "keyHandle")?;
+    validate_route_handle(route_handle)?;
+    validate_key_handle(credential)?;
+    {
+        let mut state = registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.revoked_routes.insert(route_handle.to_owned());
+        state.revoked_handles.insert(credential.to_owned());
+        state.routes.retain(|handle, route| {
+            handle != route_handle && route.credential_handle != credential
+        });
+    }
+    let closed = close_route_tunnels(route_handle, credential, "route_revoked")?;
     Ok(json!({ "closed": closed }))
 }
 
@@ -606,6 +717,9 @@ pub(crate) fn revoke_all() -> SshResult<Value> {
             .chain(state.opening.keys().cloned())
             .collect::<HashSet<_>>();
         state.revoked_handles.extend(credentials.iter().cloned());
+        state.revocation_epoch = state.revocation_epoch.saturating_add(1);
+        let routes = state.routes.keys().cloned().collect::<Vec<_>>();
+        state.revoked_routes.extend(routes);
         credentials
     };
     let mut closed = 0;
@@ -647,6 +761,7 @@ pub(crate) fn drop_all_sessions() {
     let mut state = registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.revocation_epoch = state.revocation_epoch.saturating_add(1);
     let credentials = state
         .tunnels
         .values()
@@ -654,14 +769,28 @@ pub(crate) fn drop_all_sessions() {
         .chain(state.opening.keys().cloned())
         .collect::<Vec<_>>();
     state.revoked_handles.extend(credentials);
+    let routes = state.routes.keys().cloned().collect::<Vec<_>>();
+    state.revoked_routes.extend(routes);
     for tunnel in state.tunnels.values() {
         tunnel.inbound.close("credential_revoked");
     }
     state.tunnels.clear();
     state.opening.clear();
+    state.routes.clear();
 }
 
 fn close_credential_tunnels(credential: &str, reason: &str) -> SshResult<usize> {
+    close_matching_tunnels(|tunnel| tunnel.credential_handle == credential, reason)
+}
+
+fn close_route_tunnels(route_handle: &str, credential: &str, reason: &str) -> SshResult<usize> {
+    close_matching_tunnels(
+        |tunnel| tunnel.route_handle == route_handle || tunnel.credential_handle == credential,
+        reason,
+    )
+}
+
+fn close_matching_tunnels(matches: impl Fn(&SshTunnel) -> bool, reason: &str) -> SshResult<usize> {
     let handles = {
         let state = registry()
             .lock()
@@ -669,7 +798,7 @@ fn close_credential_tunnels(credential: &str, reason: &str) -> SshResult<usize> 
         state
             .tunnels
             .iter()
-            .filter(|(_, tunnel)| tunnel.credential_handle == credential)
+            .filter(|(_, tunnel)| matches(tunnel))
             .map(|(handle, tunnel)| {
                 tunnel.inbound.close(reason);
                 handle.clone()
@@ -887,6 +1016,7 @@ fn valid_username(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        && value.to_ascii_lowercase().starts_with("sovrel-mobile-")
         && !matches!(
             value.to_ascii_lowercase().as_str(),
             "administrator"
@@ -908,6 +1038,32 @@ fn validate_key_handle(value: &str) -> SshResult<()> {
     } else {
         Err("invalid_opaque_handle")
     }
+}
+
+fn validate_route_handle(value: &str) -> SshResult<()> {
+    let suffix = value
+        .strip_prefix(ROUTE_HANDLE_PREFIX)
+        .ok_or("invalid_opaque_handle")?;
+    if valid_uuid(suffix) {
+        Ok(())
+    } else {
+        Err("invalid_opaque_handle")
+    }
+}
+
+fn valid_gateway_id(value: &str) -> bool {
+    value.strip_prefix("gw:v1:").is_some_and(valid_uuid)
+}
+
+fn valid_device_id(value: &str) -> bool {
+    value.strip_prefix("dev:v1:").is_some_and(valid_uuid)
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn validate_tunnel_handle(value: &str) -> SshResult<()> {
@@ -938,22 +1094,14 @@ fn valid_uuid(value: &str) -> bool {
         })
 }
 
-fn decode_seed(value: &str) -> SshResult<Zeroizing<[u8; 32]>> {
-    let mut decoded = Zeroizing::new(
-        URL_SAFE_NO_PAD
-            .decode(value)
-            .map_err(|_| "ssh_credential_rejected")?,
-    );
-    if decoded.len() != 32 || decoded.iter().all(|byte| *byte == 0) {
+fn decode_seed_bytes(value: &[u8]) -> SshResult<Zeroizing<[u8; 32]>> {
+    if value.len() != 32 || value.iter().all(|byte| *byte == 0) {
         return Err("ssh_credential_rejected");
     }
-    let seed = decoded
-        .as_slice()
+    value
         .try_into()
         .map(Zeroizing::new)
-        .map_err(|_| "ssh_credential_rejected")?;
-    decoded.zeroize();
-    Ok(seed)
+        .map_err(|_| "ssh_credential_rejected")
 }
 
 fn decode_bytes(value: &str) -> SshResult<Vec<u8>> {
@@ -1000,6 +1148,10 @@ fn u64_field(object: &Map<String, Value>, key: &str) -> SshResult<u64> {
         .ok_or("invalid_parameter")
 }
 
+fn u64_field_allow_zero(object: &Map<String, Value>, key: &str) -> SshResult<u64> {
+    field(object, key)?.as_u64().ok_or("invalid_parameter")
+}
+
 fn u16_field(object: &Map<String, Value>, key: &str) -> SshResult<u16> {
     let value = u64_field(object, key)?;
     u16::try_from(value).map_err(|_| "ssh_policy_invalid")
@@ -1009,32 +1161,120 @@ fn u16_field(object: &Map<String, Value>, key: &str) -> SshResult<u16> {
 mod tests {
     use super::*;
     use russh::client::Handler as _;
+    use std::sync::{Mutex, MutexGuard};
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn test_guard() -> MutexGuard<'static, ()> {
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn current_epoch() -> u64 {
+        registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .revocation_epoch
+    }
 
     fn seed() -> Zeroizing<[u8; 32]> {
         Zeroizing::new([7_u8; 32])
     }
 
+    fn route_handles() -> (String, String) {
+        (
+            format!(
+                "{ROUTE_HANDLE_PREFIX}{}",
+                random_uuid().expect("route uuid")
+            ),
+            format!("{KEY_HANDLE_PREFIX}{}", random_uuid().expect("key uuid")),
+        )
+    }
+
+    fn approved_route(
+        route_handle: &str,
+        credential_handle: &str,
+        purpose: &str,
+        grant_revision: u64,
+    ) -> Value {
+        json!({
+            "routeHandle": route_handle,
+            "gatewayId": "gw:v1:22222222-2222-4222-8222-222222222222",
+            "deviceId": "dev:v1:11111111-1111-4111-8111-111111111111",
+            "credentialHandle": credential_handle,
+            "routeId": "a".repeat(64),
+            "routeDigest": "b".repeat(64),
+            "purpose": purpose,
+            "revocationEpoch": current_epoch(),
+            "grantRevision": grant_revision,
+            "route": {
+                "host": "gateway.example.test",
+                "port": 22222,
+                "username": "sovrel-mobile-test",
+                "hostKeyAlgorithm": "ssh-ed25519",
+                "hostKeyFingerprint": format!("SHA256:{}", "A".repeat(43)),
+                "mobileProtocolPort": 19443
+            }
+        })
+    }
+
+    fn open_request(
+        route_handle: &str,
+        credential_handle: &str,
+        purpose: &str,
+        grant_revision: u64,
+    ) -> Map<String, Value> {
+        json!({
+            "policyVersion": POLICY_VERSION,
+            "routeHandle": route_handle,
+            "handleId": credential_handle,
+            "routeId": "a".repeat(64),
+            "routeDigest": "b".repeat(64),
+            "purpose": purpose,
+            "revocationEpoch": current_epoch(),
+            "grantRevision": grant_revision,
+            "connectTimeoutMs": 15000
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
     #[test]
-    fn key_issue_export_and_inspect_are_bound_and_consistent() {
-        let issued = issue_key(&Map::new()).expect("issue key");
-        assert!(issued["handleId"]
-            .as_str()
-            .is_some_and(|value| validate_key_handle(value).is_ok()));
-        assert_eq!(issued["algorithm"], "ssh-ed25519");
-        assert!(issued["publicKey"]
+    fn inspect_seed_is_public_only_and_deterministic() {
+        let first = inspect_seed(&[7_u8; 32]).expect("inspect");
+        let second = inspect_seed(&[7_u8; 32]).expect("inspect again");
+        assert_eq!(first["algorithm"], "ssh-ed25519");
+        assert_eq!(first, second);
+        assert!(first["publicKey"]
             .as_str()
             .is_some_and(|key| key.starts_with("ssh-ed25519 ")));
-        assert!(issued["fingerprint"]
+        assert!(first["fingerprint"]
             .as_str()
             .is_some_and(|value| value.starts_with("SHA256:")));
-        let inspected = inspect_key(&Map::from_iter([(
-            "privateSeed".to_owned(),
-            issued["privateSeed"].clone(),
-        )]))
-        .expect("inspect");
-        assert_eq!(inspected["publicKey"], issued["publicKey"]);
-        assert_eq!(inspected["fingerprint"], issued["fingerprint"]);
-        assert_eq!(inspected["algorithm"], issued["algorithm"]);
+        assert!(first.get("privateSeed").is_none());
+        assert_eq!(inspect_seed(&[0_u8; 32]), Err("ssh_credential_rejected"));
+    }
+
+    #[test]
+    fn host_key_algorithm_allowlist_matches_the_route_contract() {
+        for algorithm in [
+            "ssh-ed25519",
+            "ecdsa-sha2-nistp256",
+            "ecdsa-sha2-nistp384",
+            "rsa-sha2-512",
+            "rsa-sha2-256",
+        ] {
+            assert!(
+                preferred_host_key_algorithms(algorithm).is_ok(),
+                "{algorithm}"
+            );
+        }
+        assert_eq!(
+            preferred_host_key_algorithms("rsa-sha1"),
+            Err("ssh_host_key_algorithm_unsupported")
+        );
     }
 
     #[test]
@@ -1083,127 +1323,181 @@ mod tests {
     }
 
     #[test]
-    fn open_rejects_bad_target_and_revoked_handle_before_network() {
-        let issued = issue_key(&Map::new()).expect("issue");
-        let handle = issued["handleId"].as_str().unwrap();
-        let request = json!({
-            "op": "ssh_open",
-            "policyVersion": POLICY_VERSION,
-            "handleId": handle,
-            "privateSeed": issued["privateSeed"],
-            "endpoint": { "host": "gateway.example.test", "port": 22222, "username": "sovrel-mobile" },
-            "hostKey": { "algorithm": "ssh-ed25519", "fingerprint": issued["fingerprint"] },
-            "forward": {
-                "mode": "direct-tcpip-fixed",
-                "destinationHost": "127.0.0.1",
-                "destinationPort": 8060,
-                "maxConnections": 4
-            },
-            "connectTimeoutMs": 15000
-        });
-        let object = request.as_object().unwrap();
-        assert_eq!(open(object), Err("ssh_forward_rejected"));
-        forget_key(&Map::from_iter([(
-            "keyHandle".to_owned(),
-            Value::String(handle.to_owned()),
-        )]))
-        .expect("forget");
-        let mut fixed = object.clone();
-        fixed.insert(
-            "forward".to_owned(),
-            json!({
-                "mode": "direct-tcpip-fixed",
-                "destinationHost": "127.0.0.1",
-                "destinationPort": 19443,
-                "maxConnections": 4
-            }),
-        );
-        assert_eq!(open(&fixed), Err("ssh_credential_unavailable"));
-    }
-
-    #[test]
-    fn opening_revalidates_policy_version_route_fields_and_timeout() {
-        let issued = issue_key(&Map::new()).expect("issue");
-        let base = json!({
-            "op": "ssh_open",
-            "policyVersion": POLICY_VERSION,
-            "handleId": issued["handleId"],
-            "privateSeed": issued["privateSeed"],
-            "endpoint": { "host": "gateway.example.test", "port": 22222, "username": "sovrel-mobile" },
-            "hostKey": { "algorithm": "ssh-ed25519", "fingerprint": issued["fingerprint"] },
-            "forward": {
-                "mode": "direct-tcpip-fixed",
-                "destinationHost": "127.0.0.1",
-                "destinationPort": 19443,
-                "maxConnections": 4
-            },
-            "connectTimeoutMs": 15000
-        });
-        let object = base.as_object().unwrap();
-
-        let mut wrong_policy = object.clone();
-        wrong_policy.insert("policyVersion".to_owned(), json!("v2"));
-        assert_eq!(open(&wrong_policy), Err("ssh_policy_invalid"));
-
-        let mut wrong_endpoint = object.clone();
-        wrong_endpoint
-            .get_mut("endpoint")
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("host".to_owned(), json!("127.0.0.1"));
-        assert_eq!(open(&wrong_endpoint), Err("ssh_policy_invalid"));
-
-        let mut wrong_username = object.clone();
-        wrong_username
-            .get_mut("endpoint")
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("username".to_owned(), json!("admin"));
-        assert_eq!(open(&wrong_username), Err("ssh_policy_invalid"));
-
-        let mut wrong_timeout = object.clone();
-        wrong_timeout.insert("connectTimeoutMs".to_owned(), json!(30000));
-        assert_eq!(open(&wrong_timeout), Err("ssh_policy_invalid"));
-    }
-
-    #[test]
-    fn rotation_can_reuse_handle_while_revoke_permanently_blocks_it() {
-        let issued = issue_key(&Map::new()).expect("issue");
-        let handle = issued["handleId"].as_str().unwrap();
-        let rotated = issue_key(&Map::from_iter([(
-            "handleId".to_owned(),
-            Value::String(handle.to_owned()),
-        )]))
-        .expect("rotate key");
-        assert_eq!(rotated["handleId"], handle);
-        assert_ne!(rotated["publicKey"], issued["publicKey"]);
-
-        let key_handle =
-            Map::from_iter([("keyHandle".to_owned(), Value::String(handle.to_owned()))]);
+    fn route_install_rejects_invalid_target_and_immutable_mismatch() {
+        let _guard = test_guard();
+        let (route_handle, credential_handle) = route_handles();
+        let valid = approved_route(&route_handle, &credential_handle, "approved", 1);
         assert_eq!(
-            quiesce_credential(&key_handle).expect("quiesce")["closed"],
-            0
+            install_route(valid.as_object().unwrap()).expect("install")["installed"],
+            true
         );
-        assert!(!registry().lock().unwrap().revoked_handles.contains(handle));
-        assert_eq!(revoke_credential(&key_handle).expect("revoke")["closed"], 0);
-        assert!(registry().lock().unwrap().revoked_handles.contains(handle));
+        let mut changed = valid.clone();
+        changed["route"]["mobileProtocolPort"] = json!(20000);
+        assert_eq!(
+            install_route(changed.as_object().unwrap()),
+            Err("ssh_policy_invalid")
+        );
+        for field in [
+            "host",
+            "port",
+            "username",
+            "hostKeyAlgorithm",
+            "hostKeyFingerprint",
+        ] {
+            let mut changed = valid.clone();
+            changed["route"][field] = json!("invalid");
+            assert!(
+                install_route(changed.as_object().unwrap()).is_err(),
+                "{field}"
+            );
+        }
+        let mut bad_port = valid.clone();
+        bad_port["route"]["mobileProtocolPort"] = json!(8060);
+        assert_eq!(
+            install_route(bad_port.as_object().unwrap()),
+            Err("ssh_policy_invalid")
+        );
+    }
+
+    #[test]
+    fn open_binds_exact_route_credential_revision_and_purpose_before_network() {
+        let _guard = test_guard();
+        let (route_handle, credential_handle) = route_handles();
+        let install = approved_route(&route_handle, &credential_handle, "approved", 7);
+        install_route(install.as_object().unwrap()).expect("install");
+        let seed = [7_u8; 32];
+
+        let uninstalled = format!("{ROUTE_HANDLE_PREFIX}{}", random_uuid().unwrap());
+        assert_eq!(
+            open_with_seed(
+                &open_request(&uninstalled, &credential_handle, "approved", 7),
+                &seed
+            ),
+            Err("ssh_route_not_approved")
+        );
+        assert_eq!(
+            open_with_seed(
+                &open_request(&route_handle, &credential_handle, "pairing", 7),
+                &seed
+            ),
+            Err("ssh_policy_invalid")
+        );
+        assert_eq!(
+            open_with_seed(
+                &open_request(&route_handle, &credential_handle, "approved", 8),
+                &seed
+            ),
+            Err("ssh_policy_invalid")
+        );
+        let other_credential = format!("{KEY_HANDLE_PREFIX}{}", random_uuid().unwrap());
+        assert_eq!(
+            open_with_seed(
+                &open_request(&route_handle, &other_credential, "approved", 7),
+                &seed
+            ),
+            Err("ssh_policy_invalid")
+        );
+        let mut wrong_timeout = open_request(&route_handle, &credential_handle, "approved", 7);
+        wrong_timeout.insert("connectTimeoutMs".to_owned(), json!(30000));
+        assert_eq!(
+            open_with_seed(&wrong_timeout, &seed),
+            Err("ssh_policy_invalid")
+        );
+        let mut wrong_digest = open_request(&route_handle, &credential_handle, "approved", 7);
+        wrong_digest.insert("routeDigest".to_owned(), json!("c".repeat(64)));
+        assert_eq!(
+            open_with_seed(&wrong_digest, &seed),
+            Err("ssh_policy_invalid")
+        );
+        assert_eq!(
+            open_with_seed(
+                &open_request(&route_handle, &credential_handle, "approved", 7),
+                &[0_u8; 32]
+            ),
+            Err("ssh_credential_rejected")
+        );
+    }
+
+    #[test]
+    fn revoke_route_permanently_blocks_reinstall_and_open() {
+        let _guard = test_guard();
+        let (route_handle, credential_handle) = route_handles();
+        let install = approved_route(&route_handle, &credential_handle, "approved", 3);
+        install_route(install.as_object().unwrap()).expect("install");
+        let revoke = Map::from_iter([
+            ("routeHandle".to_owned(), json!(route_handle)),
+            ("keyHandle".to_owned(), json!(credential_handle)),
+        ]);
+        assert_eq!(revoke_route(&revoke).expect("revoke")["closed"], 0);
+        assert_eq!(
+            install_route(install.as_object().unwrap()),
+            Err("ssh_credential_unavailable")
+        );
+        assert_eq!(
+            open_with_seed(
+                &open_request(&route_handle, &credential_handle, "approved", 3),
+                &[7_u8; 32]
+            ),
+            Err("ssh_credential_unavailable")
+        );
     }
 
     #[test]
     fn device_revocation_revokes_inflight_openings() {
-        let issued = issue_key(&Map::new()).expect("issue");
-        let handle = issued["handleId"].as_str().unwrap();
+        let _guard = test_guard();
+        let (route_handle, credential_handle) = route_handles();
+        let install = approved_route(&route_handle, &credential_handle, "approved", 1);
+        install_route(install.as_object().unwrap()).expect("install");
         registry()
             .lock()
             .unwrap()
             .opening
-            .insert(handle.to_owned(), 1);
+            .insert(credential_handle.clone(), 1);
         drop_all_sessions();
         let state = registry().lock().unwrap();
-        assert!(state.revoked_handles.contains(handle));
-        assert!(!state.opening.contains_key(handle));
+        assert!(state.revoked_handles.contains(&credential_handle));
+        assert!(state.revoked_routes.contains(&route_handle));
+        assert!(!state.opening.contains_key(&credential_handle));
+    }
+
+    #[test]
+    fn revocation_epoch_fences_seed_read_to_registry_insert_race() {
+        let _guard = test_guard();
+        let (route_handle, credential_handle) = route_handles();
+        let install = approved_route(&route_handle, &credential_handle, "approved", 1);
+        install_route(install.as_object().unwrap()).expect("install");
+        let request = open_request(&route_handle, &credential_handle, "approved", 1);
+        let seed = [7_u8; 32];
+
+        {
+            let mut state = registry().lock().unwrap();
+            state.revocation_epoch = state.revocation_epoch.saturating_add(1);
+        }
+        assert_eq!(
+            open_with_seed(&request, &seed),
+            Err("ssh_session_revoked")
+        );
+        assert_eq!(
+            install_route(install.as_object().unwrap()),
+            Err("ssh_session_revoked")
+        );
+    }
+
+    #[test]
+    fn revocation_epoch_rejects_stale_open_after_new_install() {
+        let _guard = test_guard();
+        drop_all_sessions();
+
+        let (fresh_route, fresh_key) = route_handles();
+        let fresh = approved_route(&fresh_route, &fresh_key, "approved", 1);
+        install_route(fresh.as_object().unwrap()).expect("fresh install");
+        let mut stale_request =
+            open_request(&fresh_route, &fresh_key, "approved", 1);
+        stale_request.insert("revocationEpoch".to_owned(), json!(0_u64));
+        assert_eq!(
+            open_with_seed(&stale_request, &[7_u8; 32]),
+            Err("ssh_session_revoked")
+        );
     }
 
     #[test]
@@ -1230,8 +1524,16 @@ mod tests {
         ] {
             assert!(valid_endpoint_host(host), "{host}");
         }
-        for username in ["a", "1bad", ".bad", "admin", "root", "sovrel-mobile"] {
-            assert_eq!(valid_username(username), username == "sovrel-mobile");
+        for username in [
+            "a",
+            "1bad",
+            ".bad",
+            "admin",
+            "root",
+            "sovrel-mobile",
+            "sovrel-mobile-test",
+        ] {
+            assert_eq!(valid_username(username), username == "sovrel-mobile-test");
         }
     }
 

@@ -80,7 +80,7 @@ const androidAll = [
     'sovrel',
     'mobile',
     'security',
-    'SovrelSshCredentialStore.kt',
+    'SovrelSshRouteStore.kt',
   ),
   path.join(
     moduleRoot,
@@ -101,7 +101,7 @@ const appleAll = [
   path.join(moduleRoot, 'ios', 'SovrelKeychainStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayTransport.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayCredentialStore.swift'),
-  path.join(moduleRoot, 'ios', 'SovrelSshCredentialStore.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelSshRouteStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelSshRuntime.swift'),
 ].map(read).join('\n');
 const expectedMethods = [
@@ -126,7 +126,9 @@ const expectedMethods = [
   'e2eeSeal',
   'e2eeOpen',
   'e2eeClose',
-  'sshKeyEnsure',
+  'sshRoutePrepare',
+  'sshRouteAuthorize',
+  'sshRoutesRevoke',
   'sshKeyExport',
   'sshKeyRotate',
   'sshKeyRevoke',
@@ -217,15 +219,37 @@ assert.match(androidAll, /followRedirects\(false\)/u);
 assert.match(androidAll, /4011 -> "control_unavailable"/u);
 assert.match(appleAll, /maxQueuedBytes/u);
 for (const [name, source] of [['Android', androidAll], ['iOS', appleAll]]) {
-  assert.match(source, /ssh\.v1\.credential/u, `${name} SSH credential storage missing`);
+  assert.match(source, /ssh\.v1\.seed\./u, `${name} raw SSH seed storage missing`);
+  assert.match(source, /ssh\.v1\.route\.index/u, `${name} SSH route index missing`);
+  assert.match(source, /ssh\.v1\.revocation\.journal/u, `${name} durable revocation journal missing`);
+  assert.match(source, /ssh\.v1\.revocation\.epoch/u, `${name} revocation epoch missing`);
   assert.match(source, /ssh_quiesce_credential/u, `${name} SSH rotation quiesce missing`);
   assert.match(source, /ssh_revoke_credential/u, `${name} SSH credential revocation missing`);
+  assert.match(source, /ssh_route_install/u, `${name} SSH route approval install missing`);
+  assert.match(source, /ssh_route_revoke/u, `${name} SSH route revocation missing`);
+  assert.match(source, /beginDeviceRevocation/u, `${name} device revocation fence missing`);
+  assert.match(source, /retryPendingRevocations/u, `${name} revocation recovery missing`);
+  assert.doesNotMatch(
+    source,
+    /privateSeed/u,
+    `${name} must not materialize SSH private seed JSON/string fields`,
+  );
   assert.doesNotMatch(
     source,
     /AsyncFunction\("(?:sshExec|sshShell|sshPty|sshSftp|sshSocks|sshLocalForward|sshRemoteForward|sshAgentForward)"\)/u,
     `${name} native SSH bridge must expose only the fixed direct-tcpip lifecycle`,
   );
 }
+assert.match(
+  kotlin,
+  /AsyncFunction\("revokeDevice"\)\s*\{[\s\S]{0,120}synchronized\(sshLock\)/u,
+  'Android device revocation must share the SSH lifecycle lock',
+);
+assert.match(
+  swift,
+  /AsyncFunction\("revokeDevice"\)\s*\{[\s\S]{0,160}sshLock\.lock\(\)/u,
+  'iOS device revocation must share the SSH lifecycle lock',
+);
 const sshNativeContract = read(
   path.join(mobileRoot, 'src', 'transport', 'ssh', 'nativeContracts.ts'),
 );
@@ -234,6 +258,11 @@ assert.doesNotMatch(
   sshNativeContract,
   /sshExec|sshShell|sshPty|sshSftp|sshSocks|sshLocalForward|sshRemoteForward|sshAgentForward/u,
   'TypeScript SSH bridge contract must not expose shell, PTY, SFTP, SOCKS or arbitrary forwarding',
+);
+assert.doesNotMatch(
+  sshNativeContract,
+  /privateSeed/u,
+  'TypeScript SSH bridge must never carry private seed fields',
 );
 const connectionProvider = read(
   path.join(mobileRoot, 'src', 'features', 'connect', 'ConnectionProvider.tsx'),
@@ -250,6 +279,44 @@ assert.match(
   connectionRuntime,
   /createNativeSshDirectDialer\(nativeBridge\.bridge/u,
   'Default runtime must bind a compatible native SSH bridge',
+);
+assert.match(
+  connectionRuntime,
+  /sshHostKeyAlgorithm !== undefined/u,
+  'SSH native bridge must require explicit Host Key algorithm configuration',
+);
+assert.match(
+  connectionProvider,
+  /sshCredentials\?\.revokeGateway\(/u,
+  'Gateway removal must revoke native SSH route credentials',
+);
+assert.match(
+  connectionProvider,
+  /rotateSelectedSshRouteKey/u,
+  'The production provider must expose SSH key rotation',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'features', 'connect', 'ConnectionScreen.tsx')),
+  /testID="rotate-ssh-key"/u,
+  'The connection UI must expose the production SSH key rotation caller',
+);
+const pairingCoordinator = read(
+  path.join(mobileRoot, 'src', 'features', 'connect', 'pairingCoordinator.ts'),
+);
+assert.match(
+  pairingCoordinator,
+  /sshCredentials\.prepare\(/u,
+  'Pairing must prepare a route credential before SSH enrollment',
+);
+assert.match(
+  pairingCoordinator,
+  /uploadSshAuthorizedKey/u,
+  'Pairing must upload the restrictive authorized_keys line before dialing',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'features', 'connect', 'connectionController.ts')),
+  /ssh_tunnel_close_failed/u,
+  'Connection controller must preserve SSH close failure state',
 );
 for (const [name, source, start, end] of [
   [
@@ -311,9 +378,25 @@ const rustManifest = read(path.join(moduleRoot, 'core', 'Cargo.toml'));
 assert.match(rustManifest, /russh = \{ version = "=0\.67\.1"/u);
 assert.match(rustSsh, /PinnedHostKeyHandler/u);
 assert.match(rustSsh, /channel_open_direct_tcpip\("127\.0\.0\.1"/u);
-assert.match(rustSsh, /"direct-tcpip-fixed"/u);
+assert.match(rustSsh, /fn validate_route_handle/u);
+assert.match(rustSsh, /mobileProtocolPort/u);
+assert.match(rustSsh, /ssh_route_not_approved/u);
 assert.match(rustSsh, /fn quiesce_credential/u);
 assert.match(rustSsh, /credential_revoked/u);
+assert.match(rustSsh, /fn install_route/u);
+assert.match(rustSsh, /fn revoke_route/u);
+assert.match(rustSsh, /open_with_seed/u);
+assert.match(rustSsh, /revocation_epoch/u);
+assert.match(
+  read(path.join(repoRoot, 'server', 'src', 'mobile', 'ssh', 'policy.ts')),
+  /startsWith\("sovrel-mobile-"\)/u,
+  'Server SSH policy must require the sovrel-mobile- dedicated account prefix',
+);
+assert.doesNotMatch(
+  rustCore,
+  /"ssh_key_issue"|"ssh_key_inspect"|"ssh_open"/u,
+  'Rust JSON dispatch must not expose private-seed lifecycle operations',
+);
 assert.match(gradle, /build-android-core\.mjs/u);
 assert.match(podspec, /build-ios-core\.mjs/u);
 assert.match(podspec, /lsovrel_mobile_security_core/u);

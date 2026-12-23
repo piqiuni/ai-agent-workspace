@@ -52,7 +52,7 @@ const ROUTE: MobileRoute = {
   kind: "ssh",
   host: "win-gw.example.test",
   port: 22_222,
-  username: "sovrel-mobile",
+  username: "sovrel-mobile-test",
   hostKeyFingerprint: FINGERPRINT,
   mobileProtocolPort: 19_443,
 };

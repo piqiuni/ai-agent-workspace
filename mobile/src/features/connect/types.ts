@@ -123,6 +123,7 @@ export type ConnectionFailureCode =
   | 'protocol_auth_rejected'
   | 'device_revoked'
   | 'authorization_revoked'
+  | 'ssh_tunnel_close_failed'
   | 'unknown';
 
 export interface ConnectionFailure {

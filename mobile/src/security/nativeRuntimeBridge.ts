@@ -17,6 +17,9 @@ import type {
   NativeSshOpenResult,
   NativeSshPollResult,
   SshCredentialPublicView,
+  SshRouteAuthorizeInput,
+  SshRoutePrepareInput,
+  SshRoutesRevokeInput,
 } from '../transport/ssh/nativeContracts';
 
 export const SOVREL_NATIVE_MODULE_NAME = 'SovrelMobileSecurity';
@@ -156,18 +159,19 @@ export interface SovrelMobileRuntimeNativeBridge {
   e2eeSeal(handleId: string, payload: NativeBytePayload): Promise<NativeBytePayload>;
   e2eeOpen(handleId: string, ciphertext: NativeBytePayload): Promise<NativeBytePayload>;
   e2eeClose(handleId: string): Promise<void>;
-  sshKeyEnsure?(input: {
-    readonly deviceId: string;
-  }): Promise<SshCredentialPublicView>;
+  sshRoutePrepare?(input: SshRoutePrepareInput): Promise<SshCredentialPublicView>;
+  sshRouteAuthorize?(input: SshRouteAuthorizeInput): Promise<SshCredentialPublicView>;
+  sshRoutesRevoke?(input: SshRoutesRevokeInput): Promise<void>;
   sshKeyExport?(input: {
-    readonly keyHandle: string;
+    readonly routeHandle: string;
   }): Promise<SshCredentialPublicView>;
   sshKeyRotate?(input: {
-    readonly keyHandle: string;
+    readonly routeHandle: string;
   }): Promise<SshCredentialPublicView>;
   sshKeyRevoke?(input: {
-    readonly keyHandle: string;
-  }): Promise<{ readonly revoked: true }>;
+    readonly routeHandle: string;
+    readonly keyHandle?: string;
+  }): Promise<void>;
   sshOpenFixedForward?(
     request: Readonly<SshDirectNativeRequest>,
   ): Promise<NativeSshOpenResult>;
@@ -177,18 +181,23 @@ export interface SovrelMobileRuntimeNativeBridge {
 }
 
 export type SovrelSshRuntimeNativeBridge = SovrelMobileRuntimeNativeBridge & {
-  readonly sshKeyEnsure: (input: {
-    readonly deviceId: string;
-  }) => Promise<SshCredentialPublicView>;
+  readonly sshRoutePrepare: (
+    input: SshRoutePrepareInput,
+  ) => Promise<SshCredentialPublicView>;
+  readonly sshRouteAuthorize: (
+    input: SshRouteAuthorizeInput,
+  ) => Promise<SshCredentialPublicView>;
+  readonly sshRoutesRevoke: (input: SshRoutesRevokeInput) => Promise<void>;
   readonly sshKeyExport: (input: {
-    readonly keyHandle: string;
+    readonly routeHandle: string;
   }) => Promise<SshCredentialPublicView>;
   readonly sshKeyRotate: (input: {
-    readonly keyHandle: string;
+    readonly routeHandle: string;
   }) => Promise<SshCredentialPublicView>;
   readonly sshKeyRevoke: (input: {
-    readonly keyHandle: string;
-  }) => Promise<{ readonly revoked: true }>;
+    readonly routeHandle: string;
+    readonly keyHandle?: string;
+  }) => Promise<void>;
   readonly sshOpenFixedForward: (
     request: Readonly<SshDirectNativeRequest>,
   ) => Promise<NativeSshOpenResult>;
@@ -204,7 +213,9 @@ export function isSshRuntimeNativeBridge(
   value: SovrelMobileRuntimeNativeBridge,
 ): value is SovrelSshRuntimeNativeBridge {
   return (
-    typeof value.sshKeyEnsure === 'function' &&
+    typeof value.sshRoutePrepare === 'function' &&
+    typeof value.sshRouteAuthorize === 'function' &&
+    typeof value.sshRoutesRevoke === 'function' &&
     typeof value.sshKeyExport === 'function' &&
     typeof value.sshKeyRotate === 'function' &&
     typeof value.sshKeyRevoke === 'function' &&

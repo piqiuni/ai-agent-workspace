@@ -16,6 +16,10 @@ import {
 } from '../../transport/e2eeContracts';
 import { encodeMobileNoisePreamble } from '../../transport/mobileNoisePreamble';
 import { RelayTransportError, type RelayDialer } from '../../transport/relay/relayTransport';
+import {
+  SshDirectClientError,
+  sshDirectClientError,
+} from '../../transport/ssh/contracts';
 import { SecureFrameTransport } from '../../transport/secureFrameTransport';
 import { decodeCanonicalPublicKey } from './bootstrap';
 import {
@@ -57,6 +61,7 @@ import {
   reconnectDelayMs,
   systemConnectionScheduler,
   type ApprovedGatewayRecord,
+  type ConnectionFailure,
   type ConnectionScheduler,
   type ConnectionState,
   type ReconnectPolicy,
@@ -76,6 +81,7 @@ export interface ConnectionControllerDependencies {
   readonly reconnectPolicy?: ReconnectPolicy;
   readonly handshakeTimeoutMs?: number;
   readonly onMetadataError?: () => void;
+  readonly onAuthorizationRevoked?: () => Promise<void> | void;
 }
 
 const CREDENTIAL_REFRESH_LEAD_MS = 5 * 60_000;
@@ -96,11 +102,14 @@ export class GatewayConnectionController {
   readonly #policy: ReconnectPolicy;
   readonly #handshakeTimeoutMs: number;
   readonly #onMetadataError?: () => void;
+  readonly #onAuthorizationRevoked?: () => Promise<void> | void;
   readonly #listeners = new Set<(state: ConnectionState) => void>();
   #state: ConnectionState = initialConnectionState;
   #generation = 0;
   #disposed = false;
   #channel: GatewayRouteChannel | null = null;
+  #sshClosePending: GatewayRouteChannel | null = null;
+  #closingChannel: GatewayRouteChannel | null = null;
   #handshake: MobileE2eeHandshake | null = null;
   #secureChannel: SecureChannel | null = null;
   #secureTransport: SecureFrameTransport | null = null;
@@ -130,6 +139,7 @@ export class GatewayConnectionController {
     this.#policy = dependencies.reconnectPolicy ?? DEFAULT_RECONNECT_POLICY;
     this.#handshakeTimeoutMs = dependencies.handshakeTimeoutMs ?? 10_000;
     this.#onMetadataError = dependencies.onMetadataError;
+    this.#onAuthorizationRevoked = dependencies.onAuthorizationRevoked;
     this.#dispatch({
       type: 'gateway_selected',
       gateway: record.gateway,
@@ -202,6 +212,7 @@ export class GatewayConnectionController {
 
   async connect(): Promise<ConnectionState> {
     if (this.#disposed || this.#record.gateway.id.length === 0) return this.#state;
+    if (!(await this.#retryPendingSshClose())) return this.#state;
     if (
       this.#state.phase === 'connecting' ||
       this.#state.phase === 'authenticating' ||
@@ -223,7 +234,7 @@ export class GatewayConnectionController {
     this.#abortAttempt?.(new AttemptCancelled());
     this.#abortAttempt = null;
     this.#attemptInProgress = false;
-    await this.#cleanupAttempt('client_disconnect');
+    if (!(await this.#runCleanup('client_disconnect'))) return;
     this.#dispatch({ type: 'disconnected', mode: 'manual', at: this.#now() });
   }
 
@@ -235,7 +246,7 @@ export class GatewayConnectionController {
     this.#abortAttempt?.(new AttemptCancelled());
     this.#abortAttempt = null;
     this.#attemptInProgress = false;
-    await this.#cleanupAttempt('app_suspended');
+    if (!(await this.#runCleanup('app_suspended'))) return;
     this.#dispatch({ type: 'disconnected', mode: 'suspended', at: this.#now() });
   }
 
@@ -246,12 +257,13 @@ export class GatewayConnectionController {
     this.#clearCredentialRefreshTimer();
     this.#abortAttempt?.(new AttemptCancelled());
     this.#abortAttempt = null;
-    await this.#cleanupAttempt('controller_disposed');
+    if (!(await this.#runCleanup('controller_disposed'))) return;
     this.#disposed = true;
     this.#listeners.clear();
   }
 
   async #connectAttempt(attempt: number): Promise<void> {
+    if (!(await this.#retryPendingSshClose())) return;
     const route = selectGatewayRoute(this.#record.routes, this.#sshRoute);
     const generation = ++this.#generation;
     if (!route) {
@@ -402,7 +414,7 @@ export class GatewayConnectionController {
         }
       });
       const stopClose = channel.onClose((event) => {
-        if (generation !== this.#generation) return;
+        if (generation !== this.#generation || this.#closingChannel === channel) return;
         const close = classifyRouteCloseEvent(event);
         const error = new RelayTransportError(
           close.errorCode,
@@ -412,7 +424,7 @@ export class GatewayConnectionController {
           return;
         }
         void (async () => {
-          await this.#cleanupAttempt(close.cleanupReason);
+          if (!(await this.#runCleanup(close.cleanupReason))) return;
           await this.#handleFailure(error, 1, generation);
         })();
       });
@@ -495,7 +507,7 @@ export class GatewayConnectionController {
       }
       this.#attemptInProgress = false;
       this.#abortAttempt = null;
-      await this.#cleanupAttempt('connect_failed');
+      if (!(await this.#runCleanup('connect_failed'))) return;
       await this.#handleFailure(error, attempt, generation);
     }
   }
@@ -529,9 +541,30 @@ export class GatewayConnectionController {
 
   async #cleanupAttempt(reason: string): Promise<void> {
     this.#clearCredentialRefreshTimer();
-    const stopChannelListeners = this.#stopChannelListeners;
-    this.#stopChannelListeners = null;
-    stopChannelListeners?.();
+    const channel = this.#channel;
+    if (channel) {
+      this.#closingChannel = channel;
+      try {
+        await this.#closeChannelWithTimeout(channel, 1000, reason);
+      } catch (error) {
+        this.#sshClosePending = channel;
+        if (
+          error instanceof SshDirectClientError &&
+          error.code === 'ssh_tunnel_close_failed'
+        ) {
+          throw error;
+        }
+        throw sshDirectClientError('ssh_tunnel_close_failed');
+      } finally {
+        if (this.#closingChannel === channel) this.#closingChannel = null;
+      }
+      if (this.#channel === channel) this.#channel = null;
+      this.#sshClosePending = null;
+      this.#clearChannelListeners();
+    } else {
+      this.#clearChannelListeners();
+      this.#sshClosePending = null;
+    }
     const protocol = this.#protocol;
     this.#protocol = null;
     if (protocol) await protocol.close(reason).catch(() => {});
@@ -544,9 +577,73 @@ export class GatewayConnectionController {
     const handshake = this.#handshake;
     this.#handshake = null;
     if (handshake) await handshake.abort().catch(() => {});
-    const channel = this.#channel;
-    this.#channel = null;
-    if (channel) await channel.close(1000, reason).catch(() => {});
+  }
+
+  #clearChannelListeners(): void {
+    const stopChannelListeners = this.#stopChannelListeners;
+    this.#stopChannelListeners = null;
+    stopChannelListeners?.();
+  }
+
+  #closeChannelWithTimeout(
+    channel: GatewayRouteChannel,
+    code: number,
+    reason: string,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = this.#scheduler.schedule(() => {
+        if (settled) return;
+        settled = true;
+        reject(sshDirectClientError('ssh_tunnel_close_failed'));
+      }, this.#handshakeTimeoutMs);
+      channel.close(code, reason).then(
+        () => {
+          if (settled) return;
+          settled = true;
+          this.#scheduler.cancel(timer);
+          resolve();
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          this.#scheduler.cancel(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  async #runCleanup(reason: string): Promise<boolean> {
+    try {
+      await this.#cleanupAttempt(reason);
+      return true;
+    } catch {
+      this.#reportSshCloseFailure();
+      return false;
+    }
+  }
+
+  async #retryPendingSshClose(): Promise<boolean> {
+    if (!this.#sshClosePending) return true;
+    return this.#runCleanup('retry_ssh_close');
+  }
+
+  #reportSshCloseFailure(): void {
+    this.#reportFailure('ssh_tunnel_close_failed');
+  }
+
+  #reportFailure(code: ConnectionFailure['code']): void {
+    const at = this.#now();
+    this.#dispatch({
+      type: 'failed',
+      failure: Object.freeze({
+        code,
+        retryable: false,
+        at,
+      }),
+      at,
+    });
   }
 
   #withTimeout<T>(promise: Promise<T>, domain: 'e2ee' | 'protocol'): Promise<T> {
@@ -659,7 +756,7 @@ export class GatewayConnectionController {
         );
         return;
       }
-      await this.#cleanupAttempt('credential_refresh_failed');
+      if (!(await this.#runCleanup('credential_refresh_failed'))) return;
       await this.#handleFailure(error, 1, generation);
     }
   }
@@ -773,9 +870,15 @@ export class GatewayConnectionController {
       at,
     });
     void (async () => {
-      await this.#cleanupAttempt(
-        fatalError.code === 'authorization_revoked' ? 'authorization_revoked' : 'protocol_failure',
-      );
+      if (
+        !(await this.#runCleanup(
+          fatalError.code === 'authorization_revoked'
+            ? 'authorization_revoked'
+            : 'protocol_failure',
+        ))
+      ) {
+        return;
+      }
       if (this.#disposed) return;
       if (fatalError.code === 'authorization_revoked') {
         return;
@@ -792,7 +895,14 @@ export class GatewayConnectionController {
     this.#abortAttempt?.(new ProtocolAdapterError('authorization_revoked'));
     this.#abortAttempt = null;
     this.#attemptInProgress = false;
+    const cleaned = await this.#runCleanup('authorization_revoked');
+    try {
+      await this.#onAuthorizationRevoked?.();
+    } catch {
+      this.#reportFailure('native_security_unavailable');
+      return;
+    }
+    if (!cleaned) return;
     this.#dispatch({ type: 'revoked', at: this.#now() });
-    await this.#cleanupAttempt('authorization_revoked');
   }
 }

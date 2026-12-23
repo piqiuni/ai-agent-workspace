@@ -14,11 +14,15 @@ import {
   type SshDirectAuthorizationContext,
   type SshDirectAuthorizer,
 } from './controller';
-import { assertSshDirectPolicyMatchesRoute } from './nativeAdapter';
+import {
+  assertOpaqueSshRouteHandle,
+  assertSshDirectPolicyMatchesRoute,
+} from './nativeAdapter';
 import { SshDirectFramedChannel } from './stream';
 
 export interface ResolvedSshDirectDial {
   readonly policy: SshDirectPolicy;
+  readonly routeHandle: string;
   readonly credentialHandle: string;
   isAuthorized?(
     context: Readonly<SshDirectAuthorizationContext>,
@@ -80,6 +84,7 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
           input.route,
           input.gatewayId,
         );
+        assertOpaqueSshRouteHandle(resolved.routeHandle);
         if (
           input.pairing &&
           resolved.policy.descriptor.mobileProtocolPort !== input.route.mobileProtocolPort
@@ -118,7 +123,12 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
         const activeClient = client;
         throwIfAborted(input.signal);
         const connection = await withAbort(
-          activeClient.connect(resolved.policy, resolved.credentialHandle, context),
+          activeClient.connect(
+            resolved.policy,
+            resolved.routeHandle,
+            resolved.credentialHandle,
+            context,
+          ),
           input.signal,
           () => activeClient.revoke(),
         );

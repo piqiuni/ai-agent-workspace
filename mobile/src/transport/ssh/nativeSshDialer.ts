@@ -14,7 +14,7 @@ import {
 import { createSshRouteDialerFromDialer, type SshRouteDialer } from './routeDialer';
 
 export interface NativeSshDialerOptions {
-  readonly hostKeyAlgorithm?: SshDirectHostKeyAlgorithm;
+  readonly hostKeyAlgorithm: SshDirectHostKeyAlgorithm;
 }
 
 function translateCredentialError(error: unknown): SshDirectClientError {
@@ -22,11 +22,38 @@ function translateCredentialError(error: unknown): SshDirectClientError {
   return sshDirectClientError('ssh_credential_unavailable');
 }
 
+function assertNativeRouteMatches(
+  view: ReturnType<typeof validateSshCredentialPublicView>,
+  route: {
+    readonly host: string;
+    readonly port: number;
+    readonly username: string;
+    readonly hostKeyFingerprint: string;
+    readonly mobileProtocolPort: number;
+  },
+  hostKeyAlgorithm: SshDirectHostKeyAlgorithm,
+): void {
+  if (
+    view.hostKeyAlgorithm !== hostKeyAlgorithm ||
+    view.route.host !== route.host ||
+    view.route.port !== route.port ||
+    view.route.username !== route.username ||
+    view.route.hostKeyFingerprint !== route.hostKeyFingerprint ||
+    view.route.mobileProtocolPort !== route.mobileProtocolPort
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+}
+
 export function createNativeSshDirectDialer(
   bridge: SovrelSshRuntimeNativeBridge,
-  options: NativeSshDialerOptions = {},
+  options: NativeSshDialerOptions,
 ): SshDirectDialer {
+  if (!options.hostKeyAlgorithm) {
+    throw new TypeError('ssh_host_key_algorithm_required');
+  }
   const adapter = createNativeSshDirectAdapter(bridge);
+  const hostKeyAlgorithm = options.hostKeyAlgorithm;
   return createSshDirectDialer({
     adapter,
     async resolveDial(input) {
@@ -35,20 +62,54 @@ export function createNativeSshDirectDialer(
       }
       let view;
       try {
-        view = validateSshCredentialPublicView(
-          await bridge.sshKeyEnsure({ deviceId: input.deviceId }),
-          input.deviceId,
-        );
+        if (input.pairing) {
+          if (
+            typeof input.bootstrapDigest !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(input.bootstrapDigest)
+          ) {
+            throw sshDirectClientError('ssh_policy_invalid');
+          }
+          view = validateSshCredentialPublicView(
+            await bridge.sshRoutePrepare({
+              gatewayId: input.gatewayId,
+              deviceId: input.deviceId,
+              bootstrapDigest: input.bootstrapDigest,
+              route: input.route,
+              hostKeyAlgorithm,
+            }),
+            input.deviceId,
+          );
+          if (view.approvalRevision !== 0) {
+            throw sshDirectClientError('ssh_policy_invalid');
+          }
+          assertNativeRouteMatches(view, input.route, hostKeyAlgorithm);
+        } else {
+          view = validateSshCredentialPublicView(
+            await bridge.sshRouteAuthorize({
+              gatewayId: input.gatewayId,
+              deviceId: input.deviceId,
+              route: input.route,
+              hostKeyAlgorithm,
+              grantRevision: input.grantRevision,
+            }),
+            input.deviceId,
+          );
+          if (view.approvalRevision !== input.grantRevision) {
+            throw sshDirectClientError('ssh_policy_invalid');
+          }
+          assertNativeRouteMatches(view, input.route, hostKeyAlgorithm);
+        }
       } catch (error) {
         throw translateCredentialError(error);
       }
       const policy = createGatewayApprovedSshDirectPolicy(
-        input.route,
+        view.route,
         input.gatewayId,
-        options.hostKeyAlgorithm,
+        view.hostKeyAlgorithm,
       );
       return Object.freeze({
         policy,
+        routeHandle: view.routeHandle,
         credentialHandle: view.keyHandle,
         isAuthorized(context: { readonly deviceId: string }): boolean {
           return context.deviceId === view.deviceId;
@@ -60,7 +121,7 @@ export function createNativeSshDirectDialer(
 
 export function createNativeSshRouteDialer(
   bridge: SovrelSshRuntimeNativeBridge,
-  options: NativeSshDialerOptions = {},
+  options: NativeSshDialerOptions,
 ): SshRouteDialer {
   return createSshRouteDialerFromDialer(createNativeSshDirectDialer(bridge, options));
 }

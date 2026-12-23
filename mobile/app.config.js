@@ -43,6 +43,25 @@ function resolveGatewayHttpPort(raw) {
   return port;
 }
 
+const SSH_HOST_KEY_ALGORITHMS = new Set([
+  "ssh-ed25519",
+  "ecdsa-sha2-nistp256",
+  "ecdsa-sha2-nistp384",
+  "rsa-sha2-512",
+  "rsa-sha2-256",
+]);
+
+function resolveSshHostKeyAlgorithm(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return undefined;
+  const value = String(raw).trim();
+  if (!SSH_HOST_KEY_ALGORITHMS.has(value)) {
+    throw new Error(
+      "SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM must be a supported SSH Host Key algorithm",
+    );
+  }
+  return value;
+}
+
 module.exports = ({ config }) => {
   if (String(appJson.expo?.version ?? "") !== packageJson.version) {
     throw new Error(
@@ -56,6 +75,9 @@ module.exports = ({ config }) => {
   );
   const gatewayHttpPort = resolveGatewayHttpPort(
     process.env.SOVREL_MOBILE_GATEWAY_HTTP_PORT,
+  );
+  const sshHostKeyAlgorithm = resolveSshHostKeyAlgorithm(
+    process.env.SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM,
   );
   const plugins = [...(base.plugins || [])];
   if (!plugins.some((plugin) => plugin === "./plugins/withAndroidReleaseSigning")) {
@@ -76,6 +98,7 @@ module.exports = ({ config }) => {
     extra: {
       ...(base.extra || {}),
       ...(gatewayHttpPort === undefined ? {} : { gatewayHttpPort }),
+      ...(sshHostKeyAlgorithm === undefined ? {} : { sshHostKeyAlgorithm }),
     },
     plugins,
   };
@@ -84,3 +107,4 @@ module.exports = ({ config }) => {
 module.exports.resolveBuildNumber = resolveBuildNumber;
 module.exports.resolveVersion = resolveVersion;
 module.exports.resolveGatewayHttpPort = resolveGatewayHttpPort;
+module.exports.resolveSshHostKeyAlgorithm = resolveSshHostKeyAlgorithm;

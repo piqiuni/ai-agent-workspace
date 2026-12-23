@@ -62,6 +62,8 @@ public final class SovrelMobileSecurityModule: Module {
     }
 
     AsyncFunction("applyPairingDecision") { (input: [String: Any]) -> Void in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
       try self.applyPairingDecision(input)
     }
 
@@ -74,6 +76,8 @@ public final class SovrelMobileSecurityModule: Module {
     }
 
     AsyncFunction("revokeDevice") { (input: [String: Any]) -> Void in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
       try self.revokeDevice(input)
     }
 
@@ -153,10 +157,25 @@ public final class SovrelMobileSecurityModule: Module {
       ])
     }
 
-    AsyncFunction("sshKeyEnsure") { (input: [String: Any]) -> [String: Any] in
+    AsyncFunction("sshRoutePrepare") { (input: [String: Any]) -> [String: Any] in
       self.sshLock.lock()
       defer { self.sshLock.unlock() }
-      return try SovrelSshRuntime(keychain: try self.secureStore()).keyEnsure(
+      return try SovrelSshRuntime(keychain: try self.secureStore()).routePrepare(
+        input,
+        now: Int64(Date().timeIntervalSince1970 * 1000)
+      )
+    }
+
+    AsyncFunction("sshRouteAuthorize") { (input: [String: Any]) -> [String: Any] in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      return try SovrelSshRuntime(keychain: try self.secureStore()).routeAuthorize(input)
+    }
+
+    AsyncFunction("sshRoutesRevoke") { (input: [String: Any]) -> Void in
+      self.sshLock.lock()
+      defer { self.sshLock.unlock() }
+      try SovrelSshRuntime(keychain: try self.secureStore()).routesRevoke(
         input,
         now: Int64(Date().timeIntervalSince1970 * 1000)
       )
@@ -177,10 +196,13 @@ public final class SovrelMobileSecurityModule: Module {
       )
     }
 
-    AsyncFunction("sshKeyRevoke") { (input: [String: Any]) -> [String: Any] in
+    AsyncFunction("sshKeyRevoke") { (input: [String: Any]) -> Void in
       self.sshLock.lock()
       defer { self.sshLock.unlock() }
-      return try SovrelSshRuntime(keychain: try self.secureStore()).keyRevoke(input)
+      try SovrelSshRuntime(keychain: try self.secureStore()).keyRevoke(
+        input,
+        now: Int64(Date().timeIntervalSince1970 * 1000)
+      )
     }
 
     AsyncFunction("sshOpenFixedForward") { (input: [String: Any]) -> [String: Any] in
@@ -207,6 +229,7 @@ public final class SovrelMobileSecurityModule: Module {
   private func secureStore() throws -> SovrelKeychainStore {
     let store = keychain
     if let marker = try store.read(pendingRevokeKey) {
+      let pendingEpoch = (marker["revocationEpoch"] as? NSNumber)?.int64Value
       var coreError: Error?
       do {
         _ = try core(["op": "revoke_identity"])
@@ -215,6 +238,9 @@ public final class SovrelMobileSecurityModule: Module {
       }
       do {
         try store.clear()
+        if let pendingEpoch {
+          try SovrelSshRouteStore(store: store).restoreRevocationEpoch(pendingEpoch)
+        }
       } catch {
         throw sovrelError("keystore_unavailable")
       }
@@ -227,6 +253,9 @@ public final class SovrelMobileSecurityModule: Module {
         throw coreError
       }
     }
+    try SovrelSshRouteStore(store: store).retryPendingRevocations(
+      now: Int64(Date().timeIntervalSince1970 * 1000)
+    )
     return store
   }
 
@@ -534,12 +563,26 @@ public final class SovrelMobileSecurityModule: Module {
       return
     }
     if status == "approved" {
+      guard
+        let approvedRoutes = decision["approvedRoutes"] as? [[String: Any]],
+        let grantRevision = decision["grantRevision"] as? NSNumber
+      else {
+        throw sovrelError("pairing_decision_invalid")
+      }
+      let now = Int64(Date().timeIntervalSince1970 * 1000)
+      try SovrelSshRouteStore(store: store).promoteApproved(
+        identityDeviceId: deviceId,
+        gatewayId: gatewayId,
+        deviceId: deviceId,
+        bootstrapDigest: bootstrapDigest,
+        approvedRoutes: approvedRoutes,
+        grantRevision: grantRevision.int64Value,
+        now: now
+      )
       let credentialStore = SovrelRelayCredentialStore(store: store)
       try credentialStore.removeCredentials(record: record)
       guard
-        let approvedRoutes = decision["approvedRoutes"] as? [[String: Any]],
         let approvedGrants = decision["approvedGrants"] as? [Any],
-        let grantRevision = decision["grantRevision"] as? NSNumber,
         let capabilityDigest = decision["capabilitySetDigest"] as? String,
         let credentialExpiry = decision["credentialExpiresAt"] as? NSNumber,
         let issuedAt = decision["issuedAt"] as? NSNumber
@@ -558,6 +601,13 @@ public final class SovrelMobileSecurityModule: Module {
       record["decidedAt"] = issuedAt
       record["credentialExpiresAt"] = credentialExpiry
     } else {
+      try SovrelSshRouteStore(store: store).revokePendingForPairing(
+        identityDeviceId: deviceId,
+        gatewayId: gatewayId,
+        deviceId: deviceId,
+        bootstrapDigest: bootstrapDigest,
+        now: Int64(Date().timeIntervalSince1970 * 1000)
+      )
       try SovrelRelayCredentialStore(store: store).removeCredentials(record: record)
     }
     record["status"] = status
@@ -647,9 +697,23 @@ public final class SovrelMobileSecurityModule: Module {
         throw sovrelError("device_identity_mismatch")
       }
     }
-    let marker: [String: Any] = ["deviceId": current?["deviceId"] as? String ?? requested ?? ""]
+    var marker: [String: Any] = ["deviceId": current?["deviceId"] as? String ?? requested ?? ""]
     var storeFailure: Error?
     var coreFailure: Error?
+    var revocationEpoch: Int64?
+    if let sshDeviceId = current?["deviceId"] as? String ?? requested, !sshDeviceId.isEmpty {
+      do {
+        revocationEpoch = try SovrelSshRouteStore(store: store).beginDeviceRevocation(
+          identityDeviceId: sshDeviceId,
+          now: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+      } catch {
+        storeFailure = error
+      }
+    }
+    if let revocationEpoch {
+      marker["revocationEpoch"] = revocationEpoch
+    }
     do {
       try store.write(pendingRevokeKey, value: marker)
     } catch {
@@ -662,6 +726,9 @@ public final class SovrelMobileSecurityModule: Module {
     }
     do {
       try store.clear()
+      if let revocationEpoch {
+        try SovrelSshRouteStore(store: store).restoreRevocationEpoch(revocationEpoch)
+      }
     } catch {
       if storeFailure == nil { storeFailure = error }
     }

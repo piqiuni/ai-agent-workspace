@@ -127,6 +127,7 @@ function classifyConnectionFailure(error: unknown, at: number): ConnectionFailur
       case 'ssh_tunnel_url_invalid':
         return make('invalid_dependency', false);
       case 'ssh_tunnel_close_failed':
+        return make('ssh_tunnel_close_failed', false);
       case 'ssh_session_already_active':
       default:
         return make('route_unavailable', false);

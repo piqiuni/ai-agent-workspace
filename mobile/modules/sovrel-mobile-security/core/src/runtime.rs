@@ -77,9 +77,8 @@ fn execute(request: &Value) -> Result<Value> {
     let object = record(request)?;
     let operation = text(object, "op")?;
     match operation {
-        "ssh_key_issue" => return crate::ssh::issue_key(object).map_err(CoreError::new),
-        "ssh_key_inspect" => return crate::ssh::inspect_key(object).map_err(CoreError::new),
-        "ssh_open" => return crate::ssh::open(object).map_err(CoreError::new),
+        "ssh_route_install" => return crate::ssh::install_route(object).map_err(CoreError::new),
+        "ssh_route_revoke" => return crate::ssh::revoke_route(object).map_err(CoreError::new),
         "ssh_poll" => return crate::ssh::poll(object).map_err(CoreError::new),
         "ssh_send" => return crate::ssh::send(object).map_err(CoreError::new),
         "ssh_close" => return crate::ssh::close(object).map_err(CoreError::new),

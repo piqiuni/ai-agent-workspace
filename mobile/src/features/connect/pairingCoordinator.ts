@@ -7,6 +7,7 @@ import {
   type MobilePlatform,
   type MobileRouteDescriptor,
   type NativeSecurityAdapter,
+  type SshRouteDescriptor,
 } from '../../security/contracts';
 import {
   isKnownCapability,
@@ -23,10 +24,16 @@ import type {
   PairingProbeOutcome,
   PairingSession,
 } from './types';
+import type {
+  SshAuthorizedKeyUploader,
+  SshRouteCredentialManager,
+} from '../../transport/ssh/routeCredentials';
 
 export type PairingFlowErrorCode =
   | PairingBootstrapErrorCode
   | 'relay_route_unavailable'
+  | 'ssh_key_provisioning_required'
+  | 'ssh_key_provisioning_failed'
   | 'native_security_unavailable'
   | 'identity_unavailable'
   | 'enrollment_transport_unavailable'
@@ -64,6 +71,8 @@ function mapNativeSecurityError(error: unknown): PairingFlowError {
     case 'device_identity_mismatch':
     case 'invalid_opaque_handle':
       return new PairingFlowError('identity_unavailable');
+    case 'ssh_key_provisioning_required':
+      return new PairingFlowError('ssh_key_provisioning_required');
     case 'gateway_verification_failed':
       return new PairingFlowError('gateway_fingerprint_mismatch');
     case 'enrollment_rejected':
@@ -155,6 +164,8 @@ export class PairingCoordinator {
   readonly #gatewayHttpPort: number | undefined;
   readonly #requestedGrants?: readonly MobileGrant[];
   readonly #enrollment?: PairingEnrollmentTransport;
+  readonly #sshCredentials?: SshRouteCredentialManager;
+  readonly #uploadSshAuthorizedKey?: SshAuthorizedKeyUploader;
 
   constructor(input: {
     readonly security: NativeSecurityAdapter;
@@ -164,6 +175,8 @@ export class PairingCoordinator {
     readonly now?: () => number;
     readonly requestedGrants?: readonly MobileGrant[];
     readonly enrollmentTransport?: PairingEnrollmentTransport;
+    readonly sshCredentials?: SshRouteCredentialManager;
+    readonly uploadSshAuthorizedKey?: SshAuthorizedKeyUploader;
   }) {
     this.#security = input.security;
     this.#store = input.store;
@@ -184,6 +197,8 @@ export class PairingCoordinator {
     }
     this.#requestedGrants = input.requestedGrants;
     this.#enrollment = input.enrollmentTransport;
+    this.#sshCredentials = input.sshCredentials;
+    this.#uploadSshAuthorizedKey = input.uploadSshAuthorizedKey;
   }
 
   async start(rawPayload: string): Promise<PairingSession> {
@@ -239,6 +254,11 @@ export class PairingCoordinator {
         receipt,
         requestedGrants,
       });
+      await this.#prepareSshRoutes(
+        bootstrap,
+        identity.deviceId,
+        receipt.bootstrapDigest,
+      );
       if (receipt.transportState === 'prepared_not_submitted') {
         if (!this.#enrollment) {
           throw new PairingFlowError('enrollment_transport_unavailable');
@@ -263,6 +283,47 @@ export class PairingCoordinator {
     } catch (error) {
       if (error instanceof PairingFlowError) throw error;
       throw mapNativeSecurityError(error);
+    }
+  }
+
+  async #prepareSshRoutes(
+    bootstrap: PairingSession['bootstrap'],
+    deviceId: string,
+    bootstrapDigest: string,
+  ): Promise<void> {
+    const sshRoutes = bootstrap.routes.filter(
+      (route): route is SshRouteDescriptor => route.kind === 'ssh',
+    );
+    if (sshRoutes.length === 0) return;
+    if (!this.#sshCredentials || !this.#uploadSshAuthorizedKey) {
+      throw new PairingFlowError('ssh_key_provisioning_required');
+    }
+    for (const route of sshRoutes) {
+      let prepared;
+      try {
+        prepared = await this.#sshCredentials.prepare({
+          gatewayId: bootstrap.gateway.id,
+          deviceId,
+          bootstrapDigest,
+          route,
+        });
+      } catch {
+        throw new PairingFlowError('ssh_key_provisioning_failed');
+      }
+      try {
+        await this.#uploadSshAuthorizedKey({
+          gatewayId: bootstrap.gateway.id,
+          deviceId,
+          bootstrapDigest,
+          route,
+          routeHandle: prepared.view.routeHandle,
+          keyHandle: prepared.view.keyHandle,
+          publicKey: prepared.view.publicKey,
+          authorizedKeysLine: prepared.authorizedKeysLine,
+        });
+      } catch {
+        throw new PairingFlowError('ssh_key_provisioning_failed');
+      }
     }
   }
 

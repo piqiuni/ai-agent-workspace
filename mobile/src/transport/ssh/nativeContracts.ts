@@ -1,4 +1,8 @@
-import type { SshDirectNativeRequest } from './contracts';
+import type { SshRouteDescriptor } from '../../security/contracts';
+import type {
+  SshDirectHostKeyAlgorithm,
+  SshDirectNativeRequest,
+} from './contracts';
 
 export type NativeSshBytePayload =
   | ArrayBuffer
@@ -26,12 +30,40 @@ export interface SshDirectNativeBridge {
 }
 
 export interface SshCredentialPublicView {
+  readonly routeHandle: string;
   readonly keyHandle: string;
+  readonly gatewayId: string;
   readonly deviceId: string;
+  readonly routeId: string;
+  readonly routeDigest: string;
+  readonly hostKeyAlgorithm: SshDirectHostKeyAlgorithm;
+  readonly route: SshRouteDescriptor;
   readonly algorithm: 'ssh-ed25519';
   readonly publicKey: string;
   readonly fingerprint: string;
   readonly revision: number;
+  readonly approvalRevision: number;
   readonly createdAt: number;
   readonly rotatedAt?: number;
+}
+
+export interface SshRoutePrepareInput {
+  readonly gatewayId: string;
+  readonly deviceId: string;
+  readonly bootstrapDigest: string;
+  readonly route: SshRouteDescriptor;
+  readonly hostKeyAlgorithm?: SshDirectHostKeyAlgorithm;
+}
+
+export interface SshRouteAuthorizeInput {
+  readonly gatewayId: string;
+  readonly deviceId: string;
+  readonly route: SshRouteDescriptor;
+  readonly hostKeyAlgorithm?: SshDirectHostKeyAlgorithm;
+  readonly grantRevision: number;
+}
+
+export interface SshRoutesRevokeInput {
+  readonly gatewayId: string;
+  readonly deviceId: string;
 }

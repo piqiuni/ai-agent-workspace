@@ -29,6 +29,10 @@ import {
   type MobileConnectionRuntime,
 } from './runtime';
 import {
+  formatSshAuthorizedKeysLine,
+  type SshAuthorizedKeyUploader,
+} from '../../transport/ssh/routeCredentials';
+import {
   publicPairingView,
   type ApprovedGatewayRecord,
   type ConnectionState,
@@ -58,6 +62,7 @@ export interface GatewayConnectionContextValue {
   retryMetadataStorage(): Promise<void>;
   selectRecord(recordId: string): Promise<void>;
   removeSelected(): Promise<void>;
+  rotateSelectedSshRouteKey(): Promise<void>;
   requestGateway(
     method: string,
     params: Readonly<Record<string, unknown>>,
@@ -77,9 +82,11 @@ export function GatewayConnectionProvider({
   children,
   runtime,
   gatewayHttpPort,
+  sshAuthorizedKeyUploader,
 }: PropsWithChildren<{
   readonly runtime?: MobileConnectionRuntime;
   readonly gatewayHttpPort: number | undefined;
+  readonly sshAuthorizedKeyUploader?: SshAuthorizedKeyUploader;
 }>) {
   const runtimeRef = useRef<MobileConnectionRuntime>(
     runtime ?? createDefaultMobileConnectionRuntime(),
@@ -98,9 +105,11 @@ export function GatewayConnectionProvider({
           e2ee: runtimeRef.current.e2ee,
           protocol: runtimeRef.current.protocol,
           platform,
+          sshCredentials: runtimeRef.current.sshCredentials,
+          uploadSshAuthorizedKey: sshAuthorizedKeyUploader,
         }),
       }),
-    [gatewayHttpPort, platform],
+    [gatewayHttpPort, platform, sshAuthorizedKeyUploader],
   );
   const [records, setRecords] = useState<readonly ApprovedGatewayRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -169,6 +178,14 @@ export function GatewayConnectionProvider({
       store: runtimeRef.current.store,
       platform,
       onMetadataError: () => setMetadataStorageState('unavailable'),
+      onAuthorizationRevoked: runtimeRef.current.sshCredentials
+        ? async () => {
+            await runtimeRef.current.sshCredentials!.revokeGateway({
+              gatewayId: selectedRecord.gateway.id,
+              deviceId: selectedRecord.deviceId,
+            });
+          }
+        : undefined,
     });
     setController(next);
     setState(next.getState());
@@ -271,6 +288,10 @@ export function GatewayConnectionProvider({
     if (!selectedRecord) return;
     if (controller) await controller.disconnect();
     try {
+      await runtimeRef.current.sshCredentials?.revokeGateway({
+        gatewayId: selectedRecord.gateway.id,
+        deviceId: selectedRecord.deviceId,
+      });
       await runtimeRef.current.store.remove(selectedRecord.recordId);
       setMetadataStorageState('ready');
     } catch {
@@ -281,6 +302,41 @@ export function GatewayConnectionProvider({
     setRecords(remaining);
     setSelectedRecordId(remaining[0]?.recordId ?? null);
   }, [controller, records, selectedRecord]);
+
+  const rotateSelectedSshRouteKey = useCallback(async (): Promise<void> => {
+    if (!selectedRecord || !controller) return;
+    const route = selectedRecord.routes.find(
+      (candidate) => candidate.kind === 'ssh',
+    );
+    const credentials = runtimeRef.current.sshCredentials;
+    if (!route || route.kind !== 'ssh' || !credentials || !sshAuthorizedKeyUploader) {
+      return;
+    }
+    await controller.disconnect();
+    const current = await credentials.authorize({
+      gatewayId: selectedRecord.gateway.id,
+      deviceId: selectedRecord.deviceId,
+      route,
+      grantRevision: selectedRecord.grantRevision,
+    });
+    const rotated = await credentials.rotate({
+      deviceId: selectedRecord.deviceId,
+      routeHandle: current.routeHandle,
+    });
+    await sshAuthorizedKeyUploader({
+      gatewayId: selectedRecord.gateway.id,
+      deviceId: selectedRecord.deviceId,
+      bootstrapDigest: selectedRecord.bootstrapDigest,
+      route: rotated.route,
+      routeHandle: rotated.routeHandle,
+      keyHandle: rotated.keyHandle,
+      publicKey: rotated.publicKey,
+      authorizedKeysLine: formatSshAuthorizedKeysLine(
+        rotated.route,
+        rotated.publicKey,
+      ),
+    });
+  }, [controller, selectedRecord, sshAuthorizedKeyUploader]);
 
   const requestGateway = useCallback(
     async (
@@ -343,6 +399,7 @@ export function GatewayConnectionProvider({
       retryMetadataStorage,
       selectRecord,
       removeSelected,
+      rotateSelectedSshRouteKey,
       requestGateway,
       sendGatewayBinary,
       openGatewayStream,
@@ -368,6 +425,7 @@ export function GatewayConnectionProvider({
       retryMetadataStorage,
       selectRecord,
       removeSelected,
+      rotateSelectedSshRouteKey,
       requestGateway,
       sendGatewayBinary,
       openGatewayStream,

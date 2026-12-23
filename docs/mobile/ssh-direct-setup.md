@@ -56,31 +56,50 @@ when the module exports the complete SSH method set; otherwise it reports
 `ssh_transport_unavailable`.
 
 The native bridge keeps the fixed-forward-only surface. It pins the exact Host
-Key algorithm and full SHA-256 fingerprint, reads the private key only through
-an opaque `sshkey:v1:<uuid>` handle backed by Keychain/Keystore, opens only a
-`direct-tcpip` channel to literal `127.0.0.1:<mobileProtocolPort>`, exposes no
-exec/PTY/SFTP/SOCKS/remote-forward method, and propagates `sshClose` failure so
-the controller can enter `degraded`. The default mobile route resolver pins an
-Ed25519 Host Key, matching the generated verification bundle; callers that
-deploy another supported Host Key algorithm must configure the native dialer
-explicitly with that algorithm.
+Key algorithm and full SHA-256 fingerprint from an approved route record,
+opens only a `direct-tcpip` channel to literal
+`127.0.0.1:<mobileProtocolPort>`, exposes no exec/PTY/SFTP/SOCKS/remote-forward
+method, and propagates `sshClose` failure so the controller enters an offline
+`ssh_tunnel_close_failed` state and retries cleanup before dialing again.
 
-The native credential lifecycle has four operations:
+There is no silent Ed25519 production fallback. Set
+`SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM` at build time to one of the policy
+allowlist values (`ssh-ed25519`, `ecdsa-sha2-nistp256`,
+`ecdsa-sha2-nistp384`, `rsa-sha2-512`, `rsa-sha2-256`). The same explicit
+algorithm is stored in the native approval record, exposed to policy
+construction, and checked against the negotiated Host Key.
 
-- `sshKeyEnsure({deviceId})` creates or reloads the current Ed25519 key.
-- `sshKeyExport({keyHandle})` re-derives and returns only the public key,
-  fingerprint, algorithm, revision, and timestamps for `authorized_keys`.
-- `sshKeyRotate({keyHandle})` closes any tunnel using the old material, issues
-  replacement key material under the same handle, increments `revision`, and
-  records `rotatedAt`; a failed encrypted write preserves the previous record.
-- `sshKeyRevoke({keyHandle})` marks the handle unusable in the Rust core,
-  attempts to close all of its tunnels, and removes the encrypted record.
+The native route/credential lifecycle is isolated by
+`(gatewayId, deviceId, routeId, grantRevision, routeDigest)`:
 
-Private seeds are stored only in the Keychain/Keystore-backed record and never
-cross into JavaScript. Secret-bearing Rust/Java/Foundation FFI transport
-buffers and native store plaintext/ciphertext buffers are cleared after use,
-and device revocation clears all SSH credential material with the rest of the
-module state.
+- `sshRoutePrepare({gatewayId, deviceId, bootstrapDigest, route,
+  hostKeyAlgorithm})` creates a pending pairing route and a per-route
+  `sshkey:v1:<uuid>` credential before the first SSH connection, returning
+  public metadata plus the exact restricted `authorized_keys` line.
+- The pairing flow must upload that line to the dedicated Windows account
+  before `pairing.enroll` is submitted. A missing uploader fails closed with
+  `ssh_key_provisioning_required`.
+- `sshRouteAuthorize({gatewayId, deviceId, route, hostKeyAlgorithm,
+  grantRevision})` resolves only a matching approved route.
+- `sshOpenFixedForward` accepts an opaque `sshroute:v1:<uuid>` handle; native
+  code derives endpoint, Host Key, destination port, and limits from the stored
+  approval and rejects any caller mismatch. Rust opens only a route installed
+  from that approval state.
+- `sshKeyExport({routeHandle})`, `sshKeyRotate({routeHandle})`, and
+  `sshKeyRevoke({routeHandle})` operate on that route's isolated credential.
+  Gateway removal, approval revision changes, `authorization_revoked`, and
+  device revocation call the revoke/rotate path; the UI also exposes SSH key
+  rotation.
+
+Private seeds never appear in JSON, Kotlin/Swift strings, or JavaScript. They
+move only through dedicated raw-byte FFI/JNI buffers into ephemeral zeroizing
+Rust arrays and encrypted raw Keychain/Keystore blobs. Revocation writes a
+durable tombstone and journal entry before core revocation or deletion; startup
+retries incomplete cleanup, and a tombstone makes the handle permanently
+unusable even if deletion failed. Device revocation advances a monotonic
+revocation epoch under the same lock as every SSH lifecycle operation, and
+Rust fences stale install/open operations before registration and after
+connect.
 
 ## Generate an isolated verification bundle
 
@@ -507,3 +526,6 @@ firewall/ACL acceptance. This Windows workspace also lacks the iOS toolchain,
 Android JDK/NDK, `cargo-ndk`, and a physical device for the module's Kotlin,
 Swift, and cross-target Rust compile. Those remain `#391` S1-S6 and the
 platform Acceptance Issues; do not treat static checks as device evidence.
+The application must also supply its real authorized-key upload channel through
+`GatewayConnectionProvider.sshAuthorizedKeyUploader`; without it SSH pairing is
+intentionally refused rather than dialing with an uninstalled public key.

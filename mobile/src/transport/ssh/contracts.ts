@@ -77,12 +77,14 @@ export interface SshDirectPolicy {
  */
 export interface SshDirectNativeRequest {
   readonly policyVersion: typeof SSH_DIRECT_POLICY_VERSION;
+  readonly routeHandle: string;
   readonly endpoint: {
     readonly host: string;
     readonly port: number;
     readonly username: string;
   };
   readonly credentialHandle: string;
+  readonly purpose: 'pairing' | 'gateway';
   readonly hostKey: {
     readonly algorithm: SshDirectHostKeyAlgorithm;
     readonly fingerprint: string;
@@ -119,6 +121,7 @@ export interface SshDirectChannel {
 export interface SshDirectDialInput {
   readonly route: SshRouteDescriptor;
   readonly gatewayId?: string;
+  readonly bootstrapDigest?: string;
   readonly deviceId: string;
   readonly grantRevision: number;
   readonly pairing: boolean;

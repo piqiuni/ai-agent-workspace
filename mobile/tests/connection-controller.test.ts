@@ -113,7 +113,7 @@ test('controller selects an SSH route through the #409 fixed-port dialer hook', 
     kind: 'ssh' as const,
     host: 'studio.example.com',
     port: 22,
-    username: 'sovrel-mobile',
+    username: 'sovrel-mobile-test',
     hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
     mobileProtocolPort: 19_443,
   });
@@ -186,7 +186,7 @@ test('SSH hook authorization errors map to terminal revoked/auth-rejected states
         kind: 'ssh' as const,
         host: 'studio.example.com',
         port: 22,
-        username: 'sovrel-mobile',
+        username: 'sovrel-mobile-test',
         hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
         mobileProtocolPort: 19_443,
       }]),
@@ -223,7 +223,7 @@ test('relay route remains preferred when an SSH dialer hook and both routes exis
     kind: 'ssh' as const,
     host: 'studio.example.com',
     port: 22,
-    username: 'sovrel-mobile',
+    username: 'sovrel-mobile-test',
     hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
     mobileProtocolPort: 19_443,
   });
@@ -268,7 +268,7 @@ test('SSH-only record fails closed when no configured SSH dialer is available', 
       kind: 'ssh' as const,
       host: 'studio.example.com',
       port: 22,
-      username: 'sovrel-mobile',
+      username: 'sovrel-mobile-test',
       hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
       mobileProtocolPort: 19_443,
     }]),
@@ -657,8 +657,8 @@ test('controller exposes ready request/stream operations and revokes on authoriz
       error instanceof ProtocolAdapterError &&
       error.code === 'authorization_revoked',
   );
-  assert.equal(stack.controller.getState().phase, 'revoked');
   await settle();
+  assert.equal(stack.controller.getState().phase, 'revoked');
   assert.equal(stack.controller.getState().deviceStatus, 'revoked');
   await stack.controller.dispose();
   assert.equal(cursor.seq, 1);
@@ -800,5 +800,51 @@ test('fatal protocol failure during handshake fences a late success before ready
   await settle();
   assert.equal(stack.controller.getState().phase, 'ready');
   assert.equal(stack.protocol.creates, 2);
+  await stack.controller.dispose();
+});
+
+test('SSH channel close failure preserves degraded state and retries before dialing again', async () => {
+  const stack = await readyStack();
+  await stack.controller.connect();
+  const channel = stack.relay.channels[0]!;
+  channel.closeFailure = new Error('native sshClose failed');
+
+  await stack.controller.disconnect();
+  let state = stack.controller.getState();
+  assert.equal(state.phase, 'offline');
+  assert.equal(state.failure?.code, 'ssh_tunnel_close_failed');
+  assert.equal(state.authenticated, false);
+  assert.equal(stack.relay.dialCalls, 1);
+
+  state = await stack.controller.connect();
+  assert.equal(state.failure?.code, 'ssh_tunnel_close_failed');
+  assert.equal(stack.relay.dialCalls, 1);
+
+  channel.closeFailure = null;
+  state = await stack.controller.connect();
+  assert.equal(state.phase, 'ready');
+  assert.equal(state.failure, undefined);
+  assert.equal(stack.relay.dialCalls, 2);
+  await stack.controller.dispose();
+});
+
+test('bounded SSH channel close timeout fails closed and recovers on a later connect', async () => {
+  const stack = await readyStack();
+  await stack.controller.connect();
+  const channel = stack.relay.channels[0]!;
+  channel.hangingClose = true;
+
+  const disconnecting = stack.controller.disconnect();
+  await settle();
+  assert.equal(stack.scheduler.runNext(), true);
+  await disconnecting;
+  assert.equal(stack.controller.getState().phase, 'offline');
+  assert.equal(stack.controller.getState().failure?.code, 'ssh_tunnel_close_failed');
+  assert.equal(stack.relay.dialCalls, 1);
+
+  channel.hangingClose = false;
+  const recovered = await stack.controller.connect();
+  assert.equal(recovered.phase, 'ready');
+  assert.equal(stack.relay.dialCalls, 2);
   await stack.controller.dispose();
 });

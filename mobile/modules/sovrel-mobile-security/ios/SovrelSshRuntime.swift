@@ -1,8 +1,8 @@
 import Foundation
 
 final class SovrelSshRuntime {
-  private let credentials: SovrelSshCredentialStore
   private let identityDeviceId: String
+  private let routes: SovrelSshRouteStore
   private static let deviceIdPattern =
     "^dev:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
@@ -15,50 +15,64 @@ final class SovrelSshRuntime {
       throw sovrelError("identity_unavailable")
     }
     self.identityDeviceId = deviceId
-    self.credentials = SovrelSshCredentialStore(store: keychain)
+    self.routes = SovrelSshRouteStore(store: keychain)
   }
 
-  func keyEnsure(_ input: [String: Any], now: Int64) throws -> [String: Any] {
+  func routePrepare(_ input: [String: Any], now: Int64) throws -> [String: Any] {
+    try routes.prepare(identityDeviceId: identityDeviceId, input: input, now: now)
+  }
+
+  func routeAuthorize(_ input: [String: Any]) throws -> [String: Any] {
+    try routes.authorize(identityDeviceId: identityDeviceId, input: input)
+  }
+
+  func routesRevoke(_ input: [String: Any], now: Int64) throws {
     guard
-      let deviceId = input["deviceId"] as? String,
-      SovrelSshRuntime.matches(SovrelSshRuntime.deviceIdPattern, deviceId)
+      let gatewayId = input["gatewayId"] as? String,
+      let deviceId = input["deviceId"] as? String
     else {
-      throw sovrelError("device_identity_mismatch")
+      throw sovrelError("ssh_policy_invalid")
     }
-    return try credentials.ensure(
+    try routes.revokeGateway(
       identityDeviceId: identityDeviceId,
-      requestedDeviceId: deviceId,
+      gatewayId: gatewayId,
+      deviceId: deviceId,
       now: now
     )
   }
 
   func keyExport(_ input: [String: Any]) throws -> [String: Any] {
-    guard let keyHandle = input["keyHandle"] as? String else {
+    guard let routeHandle = input["routeHandle"] as? String else {
       throw sovrelError("invalid_opaque_handle")
     }
-    return try credentials.export(identityDeviceId: identityDeviceId, keyHandle: keyHandle)
+    return try routes.export(identityDeviceId: identityDeviceId, routeHandle: routeHandle)
   }
 
   func keyRotate(_ input: [String: Any], now: Int64) throws -> [String: Any] {
-    guard let keyHandle = input["keyHandle"] as? String else {
+    guard let routeHandle = input["routeHandle"] as? String else {
       throw sovrelError("invalid_opaque_handle")
     }
-    return try credentials.rotate(
+    return try routes.rotate(
       identityDeviceId: identityDeviceId,
-      keyHandle: keyHandle,
+      routeHandle: routeHandle,
       now: now
     )
   }
 
-  func keyRevoke(_ input: [String: Any]) throws -> [String: Any] {
-    guard let keyHandle = input["keyHandle"] as? String else {
+  func keyRevoke(_ input: [String: Any], now: Int64) throws {
+    guard let routeHandle = input["routeHandle"] as? String else {
       throw sovrelError("invalid_opaque_handle")
     }
-    return try credentials.revoke(identityDeviceId: identityDeviceId, keyHandle: keyHandle)
+    try routes.revoke(
+      identityDeviceId: identityDeviceId,
+      routeHandle: routeHandle,
+      expectedKeyHandle: input["keyHandle"] as? String,
+      now: now
+    )
   }
 
   func openFixedForward(_ input: [String: Any]) throws -> [String: Any] {
-    try credentials.openFixedForward(identityDeviceId: identityDeviceId, request: input)
+    try routes.openFixedForward(identityDeviceId: identityDeviceId, input: input)
   }
 
   static func poll(handleId: String, timeoutMs: Int) throws -> [String: Any] {

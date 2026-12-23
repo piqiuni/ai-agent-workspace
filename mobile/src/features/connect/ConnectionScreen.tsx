@@ -81,6 +81,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     retryMetadataStorage,
     selectRecord,
     removeSelected,
+    rotateSelectedSshRouteKey,
   } = connection;
 
   const phaseLabel = copy.connect[connectionPhaseCopyKey[state.phase]];
@@ -168,6 +169,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
           onConnect={() => void connect()}
           onDisconnect={() => void disconnect()}
           onRemove={() => void removeSelected()}
+          onRotateSshKey={() => void rotateSelectedSshRouteKey()}
         />
       ) : null,
     [
@@ -175,6 +177,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
       disconnect,
       records.length,
       removeSelected,
+      rotateSelectedSshRouteKey,
       selectedRecord,
       state.phase,
     ],
@@ -393,6 +396,7 @@ function ApprovedGatewayCard({
   onConnect,
   onDisconnect,
   onRemove,
+  onRotateSshKey,
 }: {
   readonly record: ApprovedGatewayRecord;
   readonly multipleRecords: boolean;
@@ -403,6 +407,7 @@ function ApprovedGatewayCard({
   readonly onConnect: () => void;
   readonly onDisconnect: () => void;
   readonly onRemove: () => void;
+  readonly onRotateSshKey: () => void;
 }) {
   const { palette, copy } = useAppShell();
   const relay = record.routes.find((route) => route.kind === 'relay');
@@ -489,6 +494,16 @@ function ApprovedGatewayCard({
           disabled={connecting}
           testID="remove-gateway"
         />
+        {record.routes.some((route) => route.kind === 'ssh') ? (
+          <ActionButton
+            label={copy.connect.rotateSshKey}
+            icon={RefreshCw}
+            variant="secondary"
+            onPress={onRotateSshKey}
+            disabled={connecting}
+            testID="rotate-ssh-key"
+          />
+        ) : null}
       </View>
     </View>
   );

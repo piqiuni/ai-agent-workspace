@@ -113,6 +113,7 @@ export function createPairingEnrollmentTransport(
       channel = await options.ssh.dial({
         route,
         gatewayId: session.bootstrap.gateway.id,
+        bootstrapDigest: session.receipt.bootstrapDigest,
         deviceId: session.identity.deviceId,
         grantRevision: 0,
         pairing: true,

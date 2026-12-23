@@ -95,11 +95,71 @@ internal class SovrelNativeStore(
   }
 
   @Synchronized
+  fun readBytes(name: String): ByteArray? {
+    val sealedRaw = preferences.getString(PREFIX + name, null) ?: return null
+    return try {
+      val sealed = JSONObject(sealedRaw)
+      if (
+        sealed.keys().asSequence().toSet() != setOf("v", "iv", "ciphertext") ||
+        sealed.optInt("v") != 1
+      ) {
+        throw SovrelSecurityException("keystore_unavailable")
+      }
+      val iv = Base64.decode(sealed.getString("iv"), Base64.NO_WRAP)
+      val ciphertext = Base64.decode(sealed.getString("ciphertext"), Base64.NO_WRAP)
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(
+        Cipher.DECRYPT_MODE,
+        getOrCreateWrappingKey(),
+        GCMParameterSpec(128, iv),
+      )
+      cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+      try {
+        cipher.doFinal(ciphertext)
+      } finally {
+        ciphertext.fill(0)
+      }
+    } catch (error: SovrelSecurityException) {
+      throw error
+    } catch (_: Exception) {
+      throw SovrelSecurityException("keystore_unavailable")
+    }
+  }
+
+  @Synchronized
+  fun writeBytes(name: String, value: ByteArray) {
+    try {
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateWrappingKey())
+      cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+      val ciphertext = cipher.doFinal(value)
+      try {
+        val sealed = JSONObject()
+          .put("v", 1)
+          .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+          .put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+        if (!preferences.edit().putString(PREFIX + name, sealed.toString()).commit()) {
+          throw SovrelSecurityException("keystore_unavailable")
+        }
+      } finally {
+        ciphertext.fill(0)
+      }
+    } catch (error: SovrelSecurityException) {
+      throw error
+    } catch (_: Exception) {
+      throw SovrelSecurityException("keystore_unavailable")
+    }
+  }
+
+  @Synchronized
   fun remove(name: String) {
     if (!preferences.edit().remove(PREFIX + name).commit()) {
       throw SovrelSecurityException("keystore_unavailable")
     }
   }
+
+  @Synchronized
+  fun has(name: String): Boolean = preferences.contains(PREFIX + name)
 
   @Synchronized
   fun removeByPrefix(prefix: String) {

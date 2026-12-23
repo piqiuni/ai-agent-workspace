@@ -7,36 +7,43 @@ internal class SovrelSshRuntime(
   private val nativeStore: SovrelNativeStore,
 ) {
   private val identityDeviceId = requireIdentityDeviceId(nativeStore)
+  private val routes = SovrelSshRouteStore(nativeStore)
 
-  fun keyEnsure(input: Map<String, Any?>, now: Long): Map<String, Any?> {
+  fun routePrepare(input: Map<String, Any?>, now: Long): Map<String, Any?> =
+    routes.prepare(identityDeviceId, input, now)
+
+  fun routeAuthorize(input: Map<String, Any?>): Map<String, Any?> =
+    routes.authorize(identityDeviceId, input)
+
+  fun routesRevoke(input: Map<String, Any?>, now: Long) {
+    val gatewayId = input["gatewayId"] as? String
+      ?: throw SovrelSecurityException("ssh_policy_invalid")
     val deviceId = input["deviceId"] as? String
-      ?: throw SovrelSecurityException("device_identity_mismatch")
-    if (!DEVICE_ID.matches(deviceId)) {
-      throw SovrelSecurityException("device_identity_mismatch")
-    }
-    return SovrelSshCredentialStore(nativeStore).ensure(identityDeviceId, deviceId, now)
+      ?: throw SovrelSecurityException("ssh_policy_invalid")
+    routes.revokeGateway(identityDeviceId, gatewayId, deviceId, now)
   }
 
   fun keyExport(input: Map<String, Any?>): Map<String, Any?> {
-    val keyHandle = input["keyHandle"] as? String
+    val routeHandle = input["routeHandle"] as? String
       ?: throw SovrelSecurityException("invalid_opaque_handle")
-    return SovrelSshCredentialStore(nativeStore).export(identityDeviceId, keyHandle)
+    return routes.export(identityDeviceId, routeHandle)
   }
 
   fun keyRotate(input: Map<String, Any?>, now: Long): Map<String, Any?> {
-    val keyHandle = input["keyHandle"] as? String
+    val routeHandle = input["routeHandle"] as? String
       ?: throw SovrelSecurityException("invalid_opaque_handle")
-    return SovrelSshCredentialStore(nativeStore).rotate(identityDeviceId, keyHandle, now)
+    return routes.rotate(identityDeviceId, routeHandle, now)
   }
 
-  fun keyRevoke(input: Map<String, Any?>): Map<String, Any?> {
-    val keyHandle = input["keyHandle"] as? String
+  fun keyRevoke(input: Map<String, Any?>, now: Long) {
+    val routeHandle = input["routeHandle"] as? String
       ?: throw SovrelSecurityException("invalid_opaque_handle")
-    return SovrelSshCredentialStore(nativeStore).revoke(identityDeviceId, keyHandle)
+    val keyHandle = input["keyHandle"] as? String
+    routes.revoke(identityDeviceId, routeHandle, keyHandle, now)
   }
 
   fun openFixedForward(input: Map<String, Any?>): Map<String, Any?> =
-    SovrelSshCredentialStore(nativeStore).openFixedForward(identityDeviceId, input)
+    routes.openFixedForward(identityDeviceId, input)
 
   companion object {
     private val DEVICE_ID =

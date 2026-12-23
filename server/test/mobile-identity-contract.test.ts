@@ -116,7 +116,7 @@ test("mobile pairing bootstrap needs matching fingerprint and WSS relay", () => 
         kind: "ssh",
         host: "studio.example",
         port: 22,
-        username: "sovrel-mobile",
+        username: "sovrel-mobile-test",
         hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
         mobileProtocolPort: 18443,
       },
@@ -179,7 +179,7 @@ test("SSH route validation uses the trusted effective HTTP port and rejects lega
     kind: "ssh" as const,
     host: "studio.example",
     port: 22222,
-    username: "sovrel-mobile",
+    username: "sovrel-mobile-test",
     hostKeyFingerprint: "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH12345",
     mobileProtocolPort: 19000,
   };

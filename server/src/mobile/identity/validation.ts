@@ -203,6 +203,7 @@ function parseMobileRoute(
       input.port > 65_535 ||
       typeof input.username !== "string" ||
       !SSH_USER_PATTERN.test(input.username) ||
+      !input.username.toLowerCase().startsWith("sovrel-mobile-") ||
       typeof input.hostKeyFingerprint !== "string" ||
       !HOST_FINGERPRINT_PATTERN.test(input.hostKeyFingerprint) ||
       !safePositiveInteger(input.mobileProtocolPort)

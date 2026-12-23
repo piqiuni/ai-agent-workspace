@@ -13,6 +13,7 @@ import { copyFor } from '../src/i18n/copy';
 const require = createRequire(import.meta.url);
 const appConfig = require('../app.config.js') as {
   resolveGatewayHttpPort(value: unknown): number | undefined;
+  resolveSshHostKeyAlgorithm(value: unknown): string | undefined;
 };
 
 test('trusted Gateway HTTP port comes from build config without an 8060 fallback', () => {
@@ -29,6 +30,21 @@ test('trusted Gateway HTTP port comes from build config without an 8060 fallback
   assert.deepEqual(createMobileRuntimeConfig({ gatewayHttpPort: '19000' }), {
     gatewayHttpPort: 19_000,
   });
+});
+
+test('SSH Host Key algorithm is explicit trusted build config', () => {
+  assert.equal(appConfig.resolveSshHostKeyAlgorithm(undefined), undefined);
+  assert.equal(appConfig.resolveSshHostKeyAlgorithm(''), undefined);
+  for (const algorithm of [
+    'ssh-ed25519',
+    'ecdsa-sha2-nistp256',
+    'ecdsa-sha2-nistp384',
+    'rsa-sha2-512',
+    'rsa-sha2-256',
+  ]) {
+    assert.equal(appConfig.resolveSshHostKeyAlgorithm(algorithm), algorithm);
+  }
+  assert.throws(() => appConfig.resolveSshHostKeyAlgorithm('rsa-sha1'));
 });
 
 test('pairing port strategy requires explicit config and distinguishes local vs server-only validation', () => {

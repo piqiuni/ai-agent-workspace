@@ -270,6 +270,8 @@ export class FakeRelayChannel implements RelayChannel {
   readonly accepted = ACCEPTED;
   readonly sent: Uint8Array[] = [];
   readonly closeCalls: Array<{ code: number; reason: string }> = [];
+  closeFailure: Error | null = null;
+  hangingClose = false;
   readonly #frameListeners = new Set<(frame: Uint8Array) => void>();
   readonly #closeListeners = new Set<(event: RelayCloseEvent) => void>();
   #closed = false;
@@ -300,6 +302,8 @@ export class FakeRelayChannel implements RelayChannel {
 
   async close(code = 1000, reason = 'client_close'): Promise<void> {
     this.closeCalls.push({ code, reason });
+    if (this.hangingClose) return new Promise<void>(() => {});
+    if (this.closeFailure) throw this.closeFailure;
     this.serverClose({ code, reason });
   }
 

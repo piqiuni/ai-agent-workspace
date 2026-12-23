@@ -8,7 +8,7 @@ import {
   SSH_DIRECT_MAX_CONNECTIONS,
   SSH_DIRECT_POLICY_VERSION,
   SSH_DIRECT_ROUTE_VERSION,
-  buildSshDirectNativeRequest,
+  buildSshDirectNativeRequest as buildNativeRequest,
   normalizeLocalSshGatewayUrl,
   type SshDirectNativeAdapter,
   type SshDirectNativeRequest,
@@ -22,6 +22,8 @@ const EVIDENCE_DIGEST =
   '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const CREDENTIAL_HANDLE =
   'sshkey:v1:11111111-1111-4111-8111-111111111111';
+const ROUTE_HANDLE =
+  'sshroute:v1:33333333-3333-4333-8333-333333333333';
 const AUTHORIZATION = {
   deviceId: 'dev:v1:22222222-2222-4222-8222-222222222222',
   grantRevision: 3,
@@ -34,7 +36,7 @@ function validPolicy(): SshDirectPolicy {
       version: SSH_DIRECT_ROUTE_VERSION,
       host: 'win-gw.example.test',
       port: 22222,
-      username: 'sovrel-mobile',
+      username: 'sovrel-mobile-test',
       hostKeyAlgorithm: 'ssh-ed25519',
       hostKeyFingerprint: FINGERPRINT,
       mobileProtocolPort: 18443,
@@ -53,7 +55,7 @@ function validPolicy(): SshDirectPolicy {
         version: 'ssh-direct-restriction-binding-v1',
         sshEndpointHost: 'win-gw.example.test',
         sshEndpointPort: 22222,
-        sshUsername: 'sovrel-mobile',
+        sshUsername: 'sovrel-mobile-test',
         mobileProtocolPort: 18443,
       },
       evidenceDigest: EVIDENCE_DIGEST,
@@ -61,6 +63,13 @@ function validPolicy(): SshDirectPolicy {
       restrictionsVerified: true,
     },
   };
+}
+
+function buildRequest(
+  policy: SshDirectPolicy,
+  credentialHandle: unknown = CREDENTIAL_HANDLE,
+) {
+  return buildNativeRequest(policy, credentialHandle, ROUTE_HANDLE, 'gateway');
 }
 
 function code(error: unknown): string | null {
@@ -109,7 +118,7 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
 
 test('native request contains an opaque handle and only the fixed loopback target', () => {
   const adapter = new FakeAdapter();
-  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  const request = buildRequest(validPolicy(), CREDENTIAL_HANDLE);
   assert.deepEqual(request.forward, {
     mode: 'direct-tcpip-fixed',
     destinationHost: '127.0.0.1',
@@ -133,7 +142,7 @@ test('requires a dynamic dedicated port and rejects the HTTP/UI port', () => {
     policy.descriptor.mobileProtocolPort = mobileProtocolPort;
     policy.descriptor.forward.destinationPort = mobileProtocolPort;
     assert.throws(
-      () => buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE),
+      () => buildRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE),
       (error) => code(error) === 'ssh_policy_invalid',
     );
   }
@@ -149,7 +158,7 @@ test('policy evidence must bind the exact SSH endpoint and mobile protocol port'
   replayed.descriptor.mobileProtocolPort = 20_000;
   replayed.descriptor.forward.destinationPort = 20_000;
   assert.throws(
-    () => buildSshDirectNativeRequest(replayed as SshDirectPolicy, CREDENTIAL_HANDLE),
+    () => buildRequest(replayed as SshDirectPolicy, CREDENTIAL_HANDLE),
     (error) => code(error) === 'ssh_policy_invalid',
   );
 
@@ -158,7 +167,7 @@ test('policy evidence must bind the exact SSH endpoint and mobile protocol port'
   };
   wrongBinding.evidence.binding.sshEndpointHost = 'other-gw.example.test';
   assert.throws(
-    () => buildSshDirectNativeRequest(wrongBinding as SshDirectPolicy, CREDENTIAL_HANDLE),
+    () => buildRequest(wrongBinding as SshDirectPolicy, CREDENTIAL_HANDLE),
     (error) => code(error) === 'ssh_policy_invalid',
   );
 });
@@ -183,7 +192,7 @@ test('rejects decoded loopback, link-local and mapped IPv6 SSH hosts', () => {
     };
     policy.descriptor.host = host;
     assert.throws(
-      () => buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE),
+      () => buildRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE),
       (error) => code(error) === 'ssh_policy_invalid',
       host,
     );
@@ -196,7 +205,7 @@ test('rejects decoded loopback, link-local and mapped IPv6 SSH hosts', () => {
     policy.descriptor.host = host;
     policy.evidence.binding.sshEndpointHost = host;
     assert.equal(
-      buildSshDirectNativeRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE).endpoint.host,
+      buildRequest(policy as SshDirectPolicy, CREDENTIAL_HANDLE).endpoint.host,
       host,
     );
   }
@@ -205,7 +214,7 @@ test('rejects decoded loopback, link-local and mapped IPv6 SSH hosts', () => {
 test('controller connects once, normalizes the local URL and closes idempotently', async () => {
   const adapter = new FakeAdapter();
   const client = new SshDirectClient(adapter, authorizer([true, true]));
-  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
+  const connection = await client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION);
   assert.equal(connection.state, 'connected');
   assert.equal(connection.localGatewayUrl, 'http://127.0.0.1:54321');
   assert.equal(adapter.connectCalls, 1);
@@ -225,7 +234,7 @@ test('rejects PEM/raw secret-looking credential handles before native access', (
     CREDENTIAL_HANDLE.toUpperCase(),
   ]) {
     assert.throws(
-      () => buildSshDirectNativeRequest(validPolicy(), value),
+      () => buildRequest(validPolicy(), value),
       (error) => code(error) === 'ssh_credential_handle_invalid',
     );
   }
@@ -239,7 +248,7 @@ test('policy or local listener drift fails closed and closes the tunnel', async 
     }
   ).descriptor.forward.destinationPort = 8061;
   assert.throws(
-    () => buildSshDirectNativeRequest(tampered, CREDENTIAL_HANDLE),
+    () => buildRequest(tampered, CREDENTIAL_HANDLE),
     (error) => code(error) === 'ssh_policy_invalid',
   );
 
@@ -255,7 +264,7 @@ test('policy or local listener drift fails closed and closes the tunnel', async 
     adapter.resultUrl = resultUrl;
     const client = new SshDirectClient(adapter, authorizer([true, true]));
     await assert.rejects(
-      client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+      client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
       (error) => code(error) === 'ssh_tunnel_url_invalid',
     );
     assert.equal(adapter.closeCalls, 1);
@@ -268,14 +277,14 @@ test('grant is checked before and after attach; revocation closes and blocks rec
   const adapter = new FakeAdapter();
   const client = new SshDirectClient(adapter, authorizer([true, false]));
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_authorization_revoked',
   );
   assert.equal(adapter.connectCalls, 1);
   assert.equal(adapter.closeCalls, 1);
   assert.equal(client.getState(), 'revoked');
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_session_revoked',
   );
   assert.equal(adapter.connectCalls, 1);
@@ -309,14 +318,14 @@ test('connect cleanup failures degrade the client and retain the native handle f
     adapter.resultUrl = candidate.resultUrl;
     const client = new SshDirectClient(adapter, authorizer(candidate.authorization));
     await assert.rejects(
-      client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+      client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
       (error) => code(error) === 'ssh_tunnel_close_failed',
       candidate.name,
     );
     assert.equal(adapter.closeCalls, 1, candidate.name);
     assert.equal(client.getState(), 'degraded', candidate.name);
     await assert.rejects(
-      client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+      client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
       (error) => code(error) === 'ssh_tunnel_close_failed',
       candidate.name,
     );
@@ -341,7 +350,7 @@ test('revocation during the second authorization check cannot attach a late tunn
     },
   });
   const connectResult = assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_tunnel_close_failed',
   );
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -355,7 +364,7 @@ test('revocation during the second authorization check cannot attach a late tunn
   assert.equal(adapter.closeCalls, 1);
   assert.equal(client.getState(), 'degraded');
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_tunnel_close_failed',
   );
   assert.equal(adapter.connectCalls, 1);
@@ -366,7 +375,7 @@ test('native failure maps to one stable error and is never retried automatically
   adapter.failConnect = true;
   const client = new SshDirectClient(adapter, authorizer([true]));
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_native_connect_failed',
   );
   assert.equal(adapter.connectCalls, 1);
@@ -376,7 +385,7 @@ test('native failure maps to one stable error and is never retried automatically
 test('authorization refresh revokes an attached session and close failure is surfaced', async () => {
   const adapter = new FakeAdapter();
   const client = new SshDirectClient(adapter, authorizer([true, true, false]));
-  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
+  const connection = await client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION);
   assert.equal(await connection.refreshAuthorization(), false);
   assert.equal(connection.state, 'revoked');
   assert.equal(adapter.closeCalls, 1);
@@ -386,6 +395,7 @@ test('authorization refresh revokes an attached session and close failure is sur
   const brokenClient = new SshDirectClient(brokenAdapter, authorizer([true, true]));
   const brokenConnection = await brokenClient.connect(
     validPolicy(),
+    ROUTE_HANDLE,
     CREDENTIAL_HANDLE,
     AUTHORIZATION,
   );
@@ -409,7 +419,7 @@ test('revocation during a pending native connect closes the late tunnel', async 
     },
   };
   const client = new SshDirectClient(adapter, authorizer([true]));
-  const pending = client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
+  const pending = client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION);
   await waitFor(() => resolveConnect !== undefined, 'pending native connect');
   const revoking = client.revoke();
   resolveConnect?.({
@@ -442,7 +452,7 @@ test('failed late-tunnel cleanup after revocation keeps the handle and blocks re
     },
   };
   const client = new SshDirectClient(adapter, authorizer([true]));
-  const pending = client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
+  const pending = client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION);
   await waitFor(() => resolveConnect !== undefined, 'pending native connect');
   const revoking = client.revoke();
   resolveConnect?.({
@@ -468,7 +478,7 @@ test('failed late-tunnel cleanup after revocation keeps the handle and blocks re
   assert.equal(closeCalls, 2);
   assert.equal(client.getState(), 'revoked');
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, AUTHORIZATION),
     (error) => code(error) === 'ssh_session_revoked',
   );
   assert.equal(connectCalls, 1);

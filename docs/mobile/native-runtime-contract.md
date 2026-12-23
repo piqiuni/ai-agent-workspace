@@ -40,9 +40,10 @@ The module contract is declared in
 - native Relay dialing (`relayOpen`, `relaySend`, `relayPoll`, `relayClose`)
   with native credential derivation, JOIN construction, and expiry/device/route
   binding;
-- native SSH credential lifecycle (`sshKeyEnsure`, `sshKeyExport`,
-  `sshKeyRotate`, `sshKeyRevoke`) and fixed-forward tunnel handles
-  (`sshOpenFixedForward`, `sshPoll`, `sshSend`, `sshClose`);
+-  route-scoped SSH approval and credential lifecycle (`sshRoutePrepare`,
+  `sshRouteAuthorize`, `sshRoutesRevoke`, `sshKeyExport`, `sshKeyRotate`,
+  `sshKeyRevoke`) plus fixed-forward tunnel handles (`sshOpenFixedForward`,
+  `sshPoll`, `sshSend`, `sshClose`);
 - device/state revocation;
 - opaque Noise IK handle creation, initiator/responder messages, finish, seal,
   open, and close.
@@ -123,18 +124,27 @@ original expiry. Failed refreshes preserve a still-valid lease and retry after
 30 seconds; a missing/revoked lease fails closed. No bridge response returns
 seed or credential bytes.
 
-SSH credentials use one encrypted native record, `ssh.v1.credential`, stored
-through the same iOS data-protection Keychain or AndroidKeystore AES-GCM
-wrapping boundary. The record contains the `sshkey:v1:<uuid>` handle, device
-binding, revision, creation/rotation timestamps, and the Ed25519 private seed;
-public keys and fingerprints are re-derived by Rust before every export. JS
-never receives the seed. Rotation quiesces active tunnels for the handle,
-issues replacement material under the same handle, and replaces the record
-only after the new key is generated; revocation marks the handle unusable in
-Rust even when tunnel cleanup fails, removes the encrypted record, and surfaces
-cleanup failure so tunnel state stays `degraded` rather than silently
-reconnecting. Device revocation clears SSH records with the module store and
-marks every active or opening SSH credential revoked in the native core.
+SSH approvals are isolated per `(gatewayId, deviceId, routeId, grantRevision,
+routeDigest)` and keyed by opaque `sshroute:v1:<uuid>` route handles.
+`sshRoutePrepare` creates a pending pairing route and a distinct
+`sshkey:v1:<uuid>` credential before the first SSH connection; the restrictive
+`authorized_keys` line must be uploaded through the configured provisioning
+channel before enrollment. Native open compares every caller-supplied endpoint,
+Host Key, forward port, and connection limit against the stored approval and
+installs only that approved route into Rust; Rust opens only registered route
+handles and exact credential/revision/epoch bindings.
+
+Private seeds are stored only as raw encrypted bytes in the iOS
+data-protection Keychain or AndroidKeystore AES-GCM record. They never pass
+through JSON, Kotlin/Swift strings, or JavaScript: dedicated JNI/C FFI calls
+transfer zeroizing byte buffers directly into Rust. Public keys and fingerprints
+are re-derived by Rust before export. Rotation quiesces/revokes the old
+credential, issues a new key handle, and persists the new encrypted seed before
+updating the route record. Revocation writes a durable tombstone and journal
+entry before core revocation or deletion; startup retries incomplete cleanup
+and permanently blocks revoked handles. Device revocation shares the SSH
+lifecycle lock and advances a monotonic revocation epoch, which Rust checks
+atomically before registration and again after connect.
 
 Revocation writes `revocation.v1.pending` before clearing core identity and
 secure storage. If core revocation fails, the module clears secrets, restores
@@ -300,8 +310,8 @@ executes the native core's
 identity derivation, cross-language Gateway fingerprint and pairing-enrollment
 transcript vectors, Relay HKDF vector, Gateway-signed decision binding/scope/
 one-way-transition checks, refresh-signature vectors, Noise handshake/record
-test, Rust SSH fixed-forward/host-key/credential lifecycle checks, and
-revocation state. The native-module check verifies 29 matching methods,
+test, Rust SSH fixed-forward/host-key/route-approval/revocation-epoch checks,
+and revocation state. The native-module check verifies 31 matching methods,
 native-only JOIN
 ownership, pending-revoke journaling, secure-store primitives, config-plugin
 wiring, SSH private-key-free JavaScript contracts, fixed direct-tcpip target

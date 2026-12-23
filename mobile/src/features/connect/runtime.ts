@@ -24,11 +24,16 @@ import {
   createNativeRelayDialer,
   createUnavailableRelayDialer,
 } from '../../transport/relay/nativeRelayDialer';
-import type {
-  SshDirectDialer,
-  SshDirectHostKeyAlgorithm,
+import {
+  SSH_DIRECT_HOST_KEY_ALGORITHMS,
+  type SshDirectDialer,
+  type SshDirectHostKeyAlgorithm,
 } from '../../transport/ssh/contracts';
 import { createNativeSshDirectDialer } from '../../transport/ssh/nativeSshDialer';
+import {
+  createNativeSshCredentialManager,
+  type SshRouteCredentialManager,
+} from '../../transport/ssh/routeCredentials';
 import { createSshRouteDialerFromDialer } from '../../transport/ssh/routeDialer';
 import {
   type ConnectionMetadataStore,
@@ -48,6 +53,7 @@ export interface MobileConnectionRuntime {
   readonly protocol: MobileProtocolClientFactory;
   readonly store: ConnectionMetadataStore;
   readonly ssh?: SshDirectDialer;
+  readonly sshCredentials?: SshRouteCredentialManager;
   readonly sshRoute?: SshRouteDialer;
   readonly nativeState: MobileNativeRuntimeState;
   readonly metadataPersistence: 'expo-secure-store';
@@ -60,6 +66,7 @@ export interface MobileConnectionRuntimeOptions {
   readonly protocol?: MobileProtocolClientFactory;
   readonly ssh?: SshRouteDialer;
   readonly sshDirect?: SshDirectDialer;
+  readonly sshCredentials?: SshRouteCredentialManager;
   readonly sshHostKeyAlgorithm?: SshDirectHostKeyAlgorithm;
 }
 
@@ -75,6 +82,24 @@ function resolveMobileAppVersion(): string {
       : '0.1.0';
   } catch {
     return '0.1.0';
+  }
+}
+
+function resolveConfiguredSshHostKeyAlgorithm(): SshDirectHostKeyAlgorithm | undefined {
+  try {
+    const constants = require('expo-constants') as {
+      default?: { expoConfig?: { extra?: { sshHostKeyAlgorithm?: unknown } } };
+      expoConfig?: { extra?: { sshHostKeyAlgorithm?: unknown } };
+    };
+    const candidate =
+      constants.default?.expoConfig?.extra?.sshHostKeyAlgorithm ??
+      constants.expoConfig?.extra?.sshHostKeyAlgorithm;
+    return typeof candidate === 'string' &&
+      (SSH_DIRECT_HOST_KEY_ALGORITHMS as readonly string[]).includes(candidate)
+      ? (candidate as SshDirectHostKeyAlgorithm)
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -95,19 +120,24 @@ export function createMobileConnectionRuntime(
       ? createNativeRelayDialer(nativeBridge.bridge)
       : createUnavailableRelayDialer();
   let sshDirect: SshDirectDialer | undefined = options.sshDirect;
+  let sshCredentials: SshRouteCredentialManager | undefined = options.sshCredentials;
   let sshRoute = options.ssh ?? resolveDefaultSshRouteDialer();
+  const sshHostKeyAlgorithm =
+    options.sshHostKeyAlgorithm ?? resolveConfiguredSshHostKeyAlgorithm();
   if (sshDirect !== undefined && sshRoute === undefined) {
     sshRoute = createSshRouteDialerFromDialer(sshDirect);
   } else if (
     sshDirect === undefined &&
     sshRoute === undefined &&
     nativeBridge.status === 'available' &&
-    isSshRuntimeNativeBridge(nativeBridge.bridge)
+    isSshRuntimeNativeBridge(nativeBridge.bridge) &&
+    sshHostKeyAlgorithm !== undefined
   ) {
     sshDirect = createNativeSshDirectDialer(nativeBridge.bridge, {
-      ...(options.sshHostKeyAlgorithm === undefined
-        ? {}
-        : { hostKeyAlgorithm: options.sshHostKeyAlgorithm }),
+      hostKeyAlgorithm: sshHostKeyAlgorithm,
+    });
+    sshCredentials = createNativeSshCredentialManager(nativeBridge.bridge, {
+      hostKeyAlgorithm: sshHostKeyAlgorithm,
     });
     sshRoute = createSshRouteDialerFromDialer(sshDirect);
   }
@@ -121,6 +151,7 @@ export function createMobileConnectionRuntime(
       options.secureStorage ?? createExpoSecureKeyValueStore(),
     ),
     ...(sshDirect !== undefined ? { ssh: sshDirect } : {}),
+    ...(sshCredentials !== undefined ? { sshCredentials } : {}),
     ...(sshRoute !== undefined ? { sshRoute } : {}),
     nativeState:
       nativeBridge.status === 'available'

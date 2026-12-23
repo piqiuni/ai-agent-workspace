@@ -70,6 +70,7 @@ export function failureCopyKey(code: ConnectionFailureCode): ConnectCopyKey {
     case 'relay_control_unavailable':
     case 'route_unavailable':
     case 'transport_offline':
+    case 'ssh_tunnel_close_failed':
       return 'errorRelayUnavailable';
     case 'e2ee_handshake_failed':
       return 'errorE2ee';
@@ -104,6 +105,9 @@ export function pairingErrorCopyKey(code: PairingFlowErrorCode): ConnectCopyKey 
     case 'native_security_unavailable':
     case 'identity_unavailable':
       return 'errorNative';
+    case 'ssh_key_provisioning_required':
+    case 'ssh_key_provisioning_failed':
+      return 'errorSshKeyProvisioning';
     case 'enrollment_transport_unavailable':
       return 'errorEnrollmentTransport';
     case 'enrollment_transport_failed':

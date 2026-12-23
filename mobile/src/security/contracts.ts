@@ -193,7 +193,8 @@ export type NativeSecurityErrorCode =
   | 'gateway_verification_failed'
   | 'enrollment_rejected'
   | 'relay_credential_unavailable'
-  | 'invalid_opaque_handle';
+  | 'invalid_opaque_handle'
+  | 'ssh_key_provisioning_required';
 
 export class NativeSecurityError extends Error {
   readonly code: NativeSecurityErrorCode;

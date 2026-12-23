@@ -5,5 +5,6 @@ export * from './nativeAdapter';
 export * from './nativeBridge';
 export * from './nativeSshDialer';
 export * from './routeDialer';
+export * from './routeCredentials';
 export * from './routeTransport';
 export * from './stream';

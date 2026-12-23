@@ -6,6 +6,34 @@ use serde_json::{json, Value};
 use std::slice;
 use zeroize::Zeroize;
 
+fn ssh_envelope(result: ssh::SshResult<Value>) -> Vec<u8> {
+    let response = match result {
+        Ok(value) => json!({ "ok": true, "result": value }),
+        Err(code) => json!({ "ok": false, "error": { "code": code } }),
+    };
+    serde_json::to_vec(&response)
+        .unwrap_or_else(|_| br#"{"ok":false,"error":{"code":"serialization_failed"}}"#.to_vec())
+}
+
+fn call_ssh_inspect(seed: &[u8]) -> Vec<u8> {
+    ssh_envelope(ssh::inspect_seed(seed))
+}
+
+fn call_ssh_open(input: &[u8], seed: &[u8]) -> Vec<u8> {
+    let result = match serde_json::from_slice::<Value>(input) {
+        Ok(mut request) => {
+            let response = request
+                .as_object()
+                .ok_or("invalid_parameter")
+                .and_then(|object| ssh::open_with_seed(object, seed));
+            zeroize_json_value(&mut request);
+            response
+        }
+        Err(_) => Err("invalid_json"),
+    };
+    ssh_envelope(result)
+}
+
 pub fn call_json(input: &[u8]) -> Vec<u8> {
     let response = match serde_json::from_slice::<Value>(input) {
         Ok(mut request) => {
@@ -77,6 +105,53 @@ pub unsafe extern "C" fn sovrel_core_free(pointer: *mut u8, length: usize) {
     drop(Box::from_raw(slice as *mut [u8]));
 }
 
+/// # Safety
+/// `seed_ptr` must reference `seed_len` readable bytes. `output_ptr` and
+/// `output_len` must be valid writable pointers. The returned buffer must be
+/// freed with `sovrel_core_free`.
+#[no_mangle]
+pub unsafe extern "C" fn sovrel_core_ssh_inspect(
+    seed_ptr: *const u8,
+    seed_len: usize,
+    output_ptr: *mut *mut u8,
+    output_len: *mut usize,
+) -> i32 {
+    if seed_ptr.is_null() || output_ptr.is_null() || output_len.is_null() {
+        return 1;
+    }
+    let seed = slice::from_raw_parts(seed_ptr, seed_len);
+    let output = call_ssh_inspect(seed).into_boxed_slice();
+    let length = output.len();
+    output_ptr.write(Box::into_raw(output) as *mut u8);
+    output_len.write(length);
+    0
+}
+
+/// # Safety
+/// `input_ptr`/`input_len` and `seed_ptr`/`seed_len` must reference readable
+/// bytes. `output_ptr` and `output_len` must be valid writable pointers. The
+/// returned buffer must be freed with `sovrel_core_free`.
+#[no_mangle]
+pub unsafe extern "C" fn sovrel_core_ssh_open(
+    input_ptr: *const u8,
+    input_len: usize,
+    seed_ptr: *const u8,
+    seed_len: usize,
+    output_ptr: *mut *mut u8,
+    output_len: *mut usize,
+) -> i32 {
+    if input_ptr.is_null() || seed_ptr.is_null() || output_ptr.is_null() || output_len.is_null() {
+        return 1;
+    }
+    let input = slice::from_raw_parts(input_ptr, input_len);
+    let seed = slice::from_raw_parts(seed_ptr, seed_len);
+    let output = call_ssh_open(input, seed).into_boxed_slice();
+    let length = output.len();
+    output_ptr.write(Box::into_raw(output) as *mut u8);
+    output_len.write(length);
+    0
+}
+
 #[cfg(target_os = "android")]
 mod android_jni {
     use jni::objects::{JByteArray, JObject};
@@ -95,6 +170,50 @@ mod android_jni {
         };
         let mut response = crate::call_json(&bytes);
         bytes.zeroize();
+        let output = match env.byte_array_from_slice(&response) {
+            Ok(output) => output.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        };
+        response.zeroize();
+        output
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_sovrel_mobile_security_SovrelCoreNative_sshInspectNative(
+        mut env: JNIEnv,
+        _receiver: JObject,
+        seed: JByteArray,
+    ) -> jbyteArray {
+        let Ok(mut seed_bytes) = env.convert_byte_array(&seed) else {
+            return std::ptr::null_mut();
+        };
+        let mut response = crate::call_ssh_inspect(&seed_bytes);
+        seed_bytes.zeroize();
+        let output = match env.byte_array_from_slice(&response) {
+            Ok(output) => output.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        };
+        response.zeroize();
+        output
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_sovrel_mobile_security_SovrelCoreNative_sshOpenNative(
+        mut env: JNIEnv,
+        _receiver: JObject,
+        request: JByteArray,
+        seed: JByteArray,
+    ) -> jbyteArray {
+        let Ok(mut request_bytes) = env.convert_byte_array(&request) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(mut seed_bytes) = env.convert_byte_array(&seed) else {
+            request_bytes.zeroize();
+            return std::ptr::null_mut();
+        };
+        let mut response = crate::call_ssh_open(&request_bytes, &seed_bytes);
+        request_bytes.zeroize();
+        seed_bytes.zeroize();
         let output = match env.byte_array_from_slice(&response) {
             Ok(output) => output.into_raw(),
             Err(_) => std::ptr::null_mut(),
@@ -579,7 +698,7 @@ mod tests {
             RouteBinding::Ssh {
                 host: "win-gw.example.test".to_owned(),
                 port: 22_222,
-                username: "sovrel-mobile".to_owned(),
+                username: "sovrel-mobile-test".to_owned(),
                 host_key_fingerprint: fingerprint.clone(),
                 mobile_protocol_port: 19_443,
             },
@@ -625,7 +744,7 @@ mod tests {
                     "kind": "ssh",
                     "host": "win-gw.example.test",
                     "port": 22_222,
-                    "username": "sovrel-mobile",
+                    "username": "sovrel-mobile-test",
                     "hostKeyFingerprint": fingerprint,
                     "mobileProtocolPort": 19_443
                 },

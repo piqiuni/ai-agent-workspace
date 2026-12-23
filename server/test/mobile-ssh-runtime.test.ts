@@ -40,7 +40,7 @@ const ROUTE: MobileRoute = {
   kind: "ssh",
   host: "win-gw.example.test",
   port: 22222,
-  username: "sovrel-mobile",
+  username: "sovrel-mobile-test",
   hostKeyFingerprint: FINGERPRINT,
   mobileProtocolPort: 19_443,
 };
@@ -426,7 +426,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
     `restrict,port-forwarding,permitopen="127.0.0.1:19443" ${publicKey}`,
   );
   const config = renderWindowsOpenSshConfig({
-    accountName: "sovrel-mobile-verify",
+    accountName: "sovrel-mobile-test-verify",
     sshPort: 22222,
     hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
     authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -446,7 +446,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
   );
   assert.throws(() => renderRestrictedAuthorizedKey(publicKey, 20_443, 20_443));
   const customHttpConfig = renderWindowsOpenSshConfig({
-    accountName: "sovrel-mobile-verify",
+    accountName: "sovrel-mobile-test-verify",
     sshPort: 22222,
     hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
     authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -459,7 +459,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
   assert.throws(() => renderRestrictedAuthorizedKey(publicKey, 18_060, 18_060));
   assert.throws(() =>
     renderWindowsOpenSshConfig({
-      accountName: "sovrel-mobile-verify",
+      accountName: "sovrel-mobile-test-verify",
       sshPort: 22222,
       hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
       authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -476,7 +476,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
     assert.throws(
       () =>
         renderWindowsOpenSshConfig({
-          accountName: "sovrel-mobile-verify",
+          accountName: "sovrel-mobile-test-verify",
           sshPort: 22222,
           hostKeyPath: invalidPath,
           authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",

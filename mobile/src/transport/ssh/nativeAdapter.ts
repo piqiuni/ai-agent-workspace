@@ -18,6 +18,8 @@ import { isDeniedSshGatewayIp } from './ipAddress';
 
 const CREDENTIAL_HANDLE_PATTERN =
   /^sshkey:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ROUTE_HANDLE_PATTERN =
+  /^sshroute:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{2,63}$/;
 const DENIED_ACCOUNTS = new Set([
@@ -88,6 +90,13 @@ export function assertOpaqueSshCredentialHandle(value: unknown): string {
   return value;
 }
 
+export function assertOpaqueSshRouteHandle(value: unknown): string {
+  if (typeof value !== 'string' || !ROUTE_HANDLE_PATTERN.test(value)) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  return value;
+}
+
 export function assertSshDirectNativeRequest(
   value: unknown,
 ): asserts value is SshDirectNativeRequest {
@@ -100,7 +109,10 @@ export function assertSshDirectNativeRequest(
   }
   if (
     value.policyVersion !== SSH_DIRECT_POLICY_VERSION ||
+    typeof value.routeHandle !== 'string' ||
+    !ROUTE_HANDLE_PATTERN.test(value.routeHandle) ||
     !isOpaqueSshCredentialHandle(value.credentialHandle) ||
+    (value.purpose !== 'pairing' && value.purpose !== 'gateway') ||
     !validPolicyHost(endpoint.host) ||
     typeof endpoint.port !== 'number' ||
     !Number.isSafeInteger(endpoint.port) ||
@@ -110,6 +122,7 @@ export function assertSshDirectNativeRequest(
     typeof endpoint.username !== 'string' ||
     !USERNAME_PATTERN.test(endpoint.username) ||
     DENIED_ACCOUNTS.has(endpoint.username.toLowerCase()) ||
+    !endpoint.username.toLowerCase().startsWith('sovrel-mobile-') ||
     !isHostKeyAlgorithm(hostKey.algorithm) ||
     typeof hostKey.fingerprint !== 'string' ||
     !FINGERPRINT_PATTERN.test(hostKey.fingerprint) ||
@@ -151,6 +164,7 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
     typeof descriptor.username !== 'string' ||
     !USERNAME_PATTERN.test(descriptor.username) ||
     DENIED_ACCOUNTS.has(descriptor.username.toLowerCase()) ||
+    !descriptor.username.toLowerCase().startsWith('sovrel-mobile-') ||
     !isHostKeyAlgorithm(descriptor.hostKeyAlgorithm) ||
     typeof descriptor.hostKeyFingerprint !== 'string' ||
     !FINGERPRINT_PATTERN.test(descriptor.hostKeyFingerprint) ||
@@ -241,7 +255,7 @@ export function assertSshDirectPolicyMatchesRoute(
 export function createGatewayApprovedSshDirectPolicy(
   route: SshRouteDescriptor,
   gatewayId: string,
-  hostKeyAlgorithm: SshDirectHostKeyAlgorithm = 'ssh-ed25519',
+  hostKeyAlgorithm: SshDirectHostKeyAlgorithm,
 ): SshDirectPolicy {
   if (!isRecord(route) || !GATEWAY_ID_PATTERN.test(gatewayId)) {
     throw sshDirectClientError('ssh_policy_invalid');
@@ -287,18 +301,26 @@ export function createGatewayApprovedSshDirectPolicy(
 export function buildSshDirectNativeRequest(
   policy: SshDirectPolicy,
   credentialHandle: unknown,
+  routeHandle: unknown,
+  purpose: SshDirectNativeRequest['purpose'],
 ): SshDirectNativeRequest {
   assertValidPolicy(policy);
   const handle = assertOpaqueSshCredentialHandle(credentialHandle);
+  const approvedRouteHandle = assertOpaqueSshRouteHandle(routeHandle);
+  if (purpose !== 'pairing' && purpose !== 'gateway') {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
   const descriptor = policy.descriptor;
   const request: SshDirectNativeRequest = {
     policyVersion: SSH_DIRECT_POLICY_VERSION,
+    routeHandle: approvedRouteHandle,
     endpoint: {
       host: descriptor.host,
       port: descriptor.port,
       username: descriptor.username,
     },
     credentialHandle: handle,
+    purpose,
     hostKey: {
       algorithm: descriptor.hostKeyAlgorithm,
       fingerprint: descriptor.hostKeyFingerprint,
