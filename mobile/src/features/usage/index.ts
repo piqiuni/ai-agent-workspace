@@ -22,7 +22,11 @@ export {
   MOBILE_USAGE_READ_METHOD,
   resolveMobileUsageCapability,
 } from './realGatewayClient';
-export { resolveUsageGatewayEntry, useGatewayUsage } from './useGatewayUsage';
+export {
+  GatewayUsageSession,
+  resolveUsageGatewayEntry,
+  useGatewayUsage,
+} from './useGatewayUsage';
 export { useFixtureUsage } from './useFixtureUsage';
 export { isMobileUsageRange, validateMobileUsageOverview } from './usageValidation';
 export * from './types';

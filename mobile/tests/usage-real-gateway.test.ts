@@ -13,10 +13,14 @@ import {
   MOBILE_USAGE_READ_METHOD,
   resolveMobileUsageCapability,
 } from '../src/features/usage/realGatewayClient';
-import { resolveUsageGatewayEntry } from '../src/features/usage/useGatewayUsage';
+import {
+  GatewayUsageSession,
+  resolveUsageGatewayEntry,
+} from '../src/features/usage/useGatewayUsage';
 import { MobileUsageController } from '../src/features/usage/usageController';
 import { INITIAL_MOBILE_USAGE_STATE } from '../src/features/usage/types';
 import type {
+  MobileUsageGatewayClient,
   MobileUsageOverview,
   MobileUsageRange,
 } from '../src/features/usage/types';
@@ -432,6 +436,106 @@ test('real usage client keeps empty, invalid, offline, permission, unsupported, 
   const offlineResolution = resolveUsageGatewayEntry(offlineSource, true);
   assert.deepEqual(offlineResolution, { kind: 'unavailable', condition: 'offline' });
   await stack.controller.dispose();
+});
+
+test('real usage client maps revoked, auth-rejected, incompatible, and deadline errors distinctly', async () => {
+  const cases: Array<{
+    readonly error: ProtocolAdapterError;
+    readonly phase: string;
+    readonly errorCode: string;
+  }> = [
+    {
+      error: new ProtocolAdapterError('authorization_revoked', {
+        protocolCode: 'authorization_revoked',
+        safeToRetrySameOperation: false,
+      }),
+      phase: 'revoked',
+      errorCode: 'usage_revoked',
+    },
+    {
+      error: new ProtocolAdapterError('protocol_auth_rejected', {
+        protocolCode: 'unauthenticated',
+        safeToRetrySameOperation: false,
+      }),
+      phase: 'auth-rejected',
+      errorCode: 'usage_auth_rejected',
+    },
+    {
+      error: new ProtocolAdapterError('protocol_incompatible', {
+        protocolCode: 'protocol_incompatible',
+        safeToRetrySameOperation: false,
+      }),
+      phase: 'incompatible',
+      errorCode: 'usage_incompatible',
+    },
+    {
+      error: new ProtocolAdapterError('protocol_failed', {
+        protocolCode: 'deadline_exceeded',
+        safeToRetrySameOperation: true,
+      }),
+      phase: 'timeout',
+      errorCode: 'usage_timeout',
+    },
+  ];
+  for (const entry of cases) {
+    const stack = await isolatedGateway();
+    assert.equal(stack.source.mode, 'real-ready');
+    if (stack.source.mode !== 'real-ready') return;
+    stack.protocol.requestHandler = () => {
+      throw entry.error;
+    };
+    const client = createRealUsageGatewayClient(stack.source);
+    const controller = new MobileUsageController(client);
+    await controller.load('7d');
+    assert.equal(controller.getState().phase, entry.phase);
+    assert.equal(controller.getState().errorCode, entry.errorCode);
+    assert.equal(controller.getState().summary, null);
+    await controller.dispose();
+    await stack.controller.dispose();
+  }
+});
+
+test('GatewayUsageSession fences out-of-order loads and stops after dispose', async () => {
+  const pending = new Map<MobileUsageRange, (value: unknown) => void>();
+  let calls = 0;
+  const client: MobileUsageGatewayClient = {
+    readOverview(input) {
+      calls += 1;
+      return new Promise<unknown>((resolve) => {
+        pending.set(input.range, resolve);
+      });
+    },
+  };
+  const session = new GatewayUsageSession(client, '7d');
+  const phases: string[] = [];
+  const unsubscribe = session.subscribe((state) => phases.push(state.phase));
+  assert.equal(session.getState().phase, 'idle');
+  assert.equal(session.getState().range, '7d');
+  const first = session.start();
+  assert.equal(session.getState().phase, 'loading');
+  const second = session.load('30d');
+  assert.equal(session.getState().range, '30d');
+  assert.equal(calls, 2);
+  pending.get('30d')!(controlledOverview('30d'));
+  await second;
+  assert.equal(session.getState().phase, 'ready');
+  assert.equal(session.getState().range, '30d');
+  pending.get('7d')!(controlledOverview('7d'));
+  await first;
+  assert.equal(session.getState().phase, 'ready');
+  assert.equal(session.getState().range, '30d');
+  assert.ok(phases.includes('loading') && phases.includes('ready'));
+
+  const late = session.load('today');
+  await session.dispose();
+  assert.equal(session.getState().phase, 'disposed');
+  pending.get('today')!(controlledOverview('today'));
+  await late;
+  assert.equal(session.getState().phase, 'disposed');
+  const callsBefore = calls;
+  await session.load('7d');
+  assert.equal(calls, callsBefore);
+  unsubscribe();
 });
 
 test('usage capability negotiation keeps missing, unknown, unsupported, unauthorized, and incompatible explicit', async () => {

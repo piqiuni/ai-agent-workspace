@@ -1,6 +1,10 @@
 import type { JsonObject, JsonValue } from "@sovrel/mobile-contracts";
 import type { MobileUsageReadModel } from "../usage/readModel.js";
-import { MOBILE_USAGE_RANGES, type MobileUsageRange } from "../usage/types.js";
+import {
+  MOBILE_USAGE_MAX_CONTROL_BYTES,
+  MOBILE_USAGE_RANGES,
+  type MobileUsageRange,
+} from "../usage/types.js";
 import type { MobileProtocolRegistry } from "./capabilities.js";
 import { MobileProtocolError, protocolErrorFor } from "./errors.js";
 
@@ -31,6 +35,23 @@ export function registerMobileUsageProtocol(
             context.signal,
           );
           context.signal.throwIfAborted();
+          const responseBytes = Buffer.byteLength(
+            JSON.stringify({
+              v: 1,
+              type: "response",
+              replyTo: context.requestId,
+              ok: true,
+              result: overview,
+            }),
+            "utf8",
+          );
+          if (responseBytes > MOBILE_USAGE_MAX_CONTROL_BYTES) {
+            throw new MobileProtocolError({
+              code: "internal_error",
+              messageKey: "mobile.error.usage_unavailable",
+              safeToRetrySameOperation: false,
+            });
+          }
           return overview as unknown as JsonValue;
         } catch (error) {
           if (error instanceof MobileProtocolError) throw error;

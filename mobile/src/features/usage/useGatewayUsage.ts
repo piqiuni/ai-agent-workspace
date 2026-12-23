@@ -83,6 +83,41 @@ export function resolveUsageGatewayEntry(
   };
 }
 
+export class GatewayUsageSession {
+  private readonly controller: MobileUsageController;
+  private readonly initialRange: MobileUsageRange;
+  private state: MobileUsageState;
+
+  constructor(client: MobileUsageGatewayClient, initialRange: MobileUsageRange = '7d') {
+    this.controller = new MobileUsageController(client);
+    this.initialRange = initialRange;
+    this.state = Object.freeze({ ...this.controller.getState(), range: initialRange });
+  }
+
+  getState(): MobileUsageState {
+    return this.state;
+  }
+
+  subscribe(listener: (state: MobileUsageState) => void): () => void {
+    return this.controller.subscribe((next) => {
+      this.state = next;
+      listener(next);
+    });
+  }
+
+  start(): Promise<void> {
+    return this.controller.load(this.initialRange);
+  }
+
+  load(range?: MobileUsageRange): Promise<void> {
+    return range === undefined ? this.controller.refresh() : this.controller.load(range);
+  }
+
+  async dispose(): Promise<void> {
+    await this.controller.dispose();
+  }
+}
+
 export type GatewayUsageEntry =
   | {
       readonly kind: 'view';
@@ -108,28 +143,28 @@ export function useGatewayUsage(
     ...INITIAL_MOBILE_USAGE_STATE,
     range: initialRange,
   }));
-  const controllerRef = useRef<MobileUsageController | null>(null);
+  const sessionRef = useRef<GatewayUsageSession | null>(null);
 
   useEffect(() => {
     if (!client) {
-      controllerRef.current = null;
+      sessionRef.current = null;
       setState({ ...INITIAL_MOBILE_USAGE_STATE, range: initialRange });
       return undefined;
     }
-    const controller = new MobileUsageController(client);
-    controllerRef.current = controller;
-    setState({ ...controller.getState(), range: initialRange });
-    const unsubscribe = controller.subscribe(setState);
-    void controller.load(initialRange);
+    const session = new GatewayUsageSession(client, initialRange);
+    sessionRef.current = session;
+    setState(session.getState());
+    const unsubscribe = session.subscribe(setState);
+    void session.start();
     return () => {
       unsubscribe();
-      if (controllerRef.current === controller) controllerRef.current = null;
-      void controller.dispose();
+      if (sessionRef.current === session) sessionRef.current = null;
+      void session.dispose();
     };
   }, [client, initialRange]);
 
   const reload = useCallback(
-    (range?: MobileUsageRange) => controllerRef.current?.load(range) ?? Promise.resolve(),
+    (range?: MobileUsageRange) => sessionRef.current?.load(range) ?? Promise.resolve(),
     [],
   );
 

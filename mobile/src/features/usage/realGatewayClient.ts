@@ -66,6 +66,14 @@ function mapGatewayError(error: unknown): MobileUsageGatewayErrorCode | null {
     case 'offline':
     case 'transport-unavailable':
       return 'offline';
+    case 'revoked':
+      return 'revoked';
+    case 'auth-rejected':
+      return 'auth-rejected';
+    case 'incompatible':
+      return 'incompatible';
+    case 'deadline-exceeded':
+      return 'timeout';
     case 'invalid-params':
       return 'invalid';
     case 'unknown':

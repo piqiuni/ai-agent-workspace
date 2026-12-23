@@ -11,7 +11,7 @@ export type MobileUsageProviderId = (typeof MOBILE_USAGE_PROVIDERS)[number];
 
 export type MobileUsageQuotaProviderId = Exclude<MobileUsageProviderId, 'delegation'>;
 export type MobileUsageBillingMode = 'api' | 'subscription';
-export type MobileUsageCostSource = 'native' | 'estimated' | 'unpriced';
+export type MobileUsageCostSource = 'native' | 'estimated' | 'unpriced' | 'mixed';
 export type MobileUsageBudgetScope = 'global' | MobileUsageProviderId;
 export type MobileUsageBudgetStatus = 'ok' | 'warn' | 'exceeded' | 'unconfigured';
 
@@ -142,7 +142,11 @@ export type MobileUsageGatewayErrorCode =
   | 'unsupported'
   | 'offline'
   | 'invalid'
-  | 'unknown';
+  | 'unknown'
+  | 'revoked'
+  | 'auth-rejected'
+  | 'incompatible'
+  | 'timeout';
 
 export class MobileUsageGatewayError extends Error {
   readonly code: MobileUsageGatewayErrorCode;
@@ -174,6 +178,10 @@ export type MobileUsagePhase =
   | 'error'
   | 'permission-denied'
   | 'unsupported'
+  | 'revoked'
+  | 'auth-rejected'
+  | 'incompatible'
+  | 'timeout'
   | 'disposed';
 
 export type MobileUsageErrorCode =
@@ -182,7 +190,11 @@ export type MobileUsageErrorCode =
   | 'usage_unknown'
   | 'usage_offline'
   | 'usage_permission_denied'
-  | 'usage_unsupported';
+  | 'usage_unsupported'
+  | 'usage_revoked'
+  | 'usage_auth_rejected'
+  | 'usage_incompatible'
+  | 'usage_timeout';
 
 export type MobileUsageTone = 'neutral' | 'success' | 'warning' | 'danger' | 'unknown';
 export type MobileUsageCostCoverage = 'none' | 'complete' | 'partial' | 'unpriced';
@@ -237,6 +249,7 @@ export interface MobileUsageSummaryProjection {
   readonly totals: MobileUsageTokenTotals;
   readonly cost: MobileUsageCostProjection;
   readonly unpricedModels: readonly string[];
+  readonly mixedModels: readonly string[];
   readonly unknownModelPresent: boolean;
   readonly models: readonly MobileUsageModelBreakdown[];
   readonly providers: readonly MobileUsageProviderBreakdown[];

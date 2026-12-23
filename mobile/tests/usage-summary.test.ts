@@ -157,6 +157,20 @@ test('usage phases keep error, unknown, empty, offline, unsupported, and permiss
   assert.equal(denied.getState().phase, 'permission-denied');
   assert.equal(denied.getState().errorCode, 'usage_permission_denied');
   await denied.dispose();
+
+  for (const [code, phase, errorCode] of [
+    ['revoked', 'revoked', 'usage_revoked'],
+    ['auth-rejected', 'auth-rejected', 'usage_auth_rejected'],
+    ['incompatible', 'incompatible', 'usage_incompatible'],
+    ['timeout', 'timeout', 'usage_timeout'],
+  ] as const) {
+    const controller = new MobileUsageController(rejectingClient(code));
+    await controller.load('7d');
+    assert.equal(controller.getState().phase, phase);
+    assert.equal(controller.getState().errorCode, errorCode);
+    assert.equal(controller.getState().summary, null);
+    await controller.dispose();
+  }
 });
 
 test('refresh failure preserves the last confirmed snapshot as explicitly stale', async () => {
@@ -218,6 +232,86 @@ test('usage validation rejects leaked paths, secret-shaped text, mismatched rang
   assert.equal(wrongRange.getState().phase, 'error');
   assert.equal(wrongRange.getState().errorCode, 'usage_invalid');
   await wrongRange.dispose();
+});
+
+test('usage validation rejects extended URL, path, identity, control, and hostile text variants', async () => {
+  const base = await readyRaw();
+  const variants = [
+    'ssh://alice:secret@prod-host',
+    'wss://user:pass@example.invalid/socket',
+    'git+ssh://alice@example.invalid/repo',
+    '/workspace/alice/secret',
+    '/projects/acme/private',
+    '/home/alice/.ssh/id_rsa',
+    '~/models/private',
+    '\\\\prod-host\\share\\secret',
+    'alice@example.com',
+    'alice@prod-host',
+    '@alice',
+    'control\u0007char',
+    'bidi\u202eoverride',
+  ];
+  for (const variant of variants) {
+    const host = clone(base);
+    host.quotas[0]!.hostName = variant;
+    assert.equal(validateMobileUsageOverview(host), null, `hostName ${variant}`);
+    const limit = clone(base);
+    limit.quotas[0]!.limitName = variant;
+    assert.equal(validateMobileUsageOverview(limit), null, `limitName ${variant}`);
+    const plan = clone(base);
+    plan.quotas[0]!.planType = variant;
+    assert.equal(validateMobileUsageOverview(plan), null, `planType ${variant}`);
+    const model = clone(base);
+    model.byModel[0]!.model = variant;
+    assert.equal(validateMobileUsageOverview(model), null, `model ${variant}`);
+    const hostId = clone(base);
+    hostId.quotas[0]!.hostId = variant;
+    assert.equal(validateMobileUsageOverview(hostId), null, `hostId ${variant}`);
+  }
+});
+
+test('mixed model cost source preserves native and estimated amounts without folding', async () => {
+  const raw = clone(await readyRaw());
+  raw.byModel[0]!.nativeCostUsd = 1.25;
+  raw.byModel[0]!.estimatedCostUsd = 0.25;
+  raw.byModel[0]!.totalKnownCostUsd = 1.5;
+  raw.byModel[0]!.costSource = 'mixed';
+  const validated = validateMobileUsageOverview(raw);
+  assert.ok(validated);
+  const summary = projectMobileUsage(validated);
+  assert.deepEqual([...summary.mixedModels], ['gpt-5.2']);
+  assert.equal(summary.models[0]?.nativeCostUsd, 1.25);
+  assert.equal(summary.models[0]?.estimatedCostUsd, 0.25);
+  assert.equal(summary.models[0]?.costSource, 'mixed');
+
+  const zeroEstimated = clone(raw);
+  zeroEstimated.byModel[0]!.estimatedCostUsd = 0;
+  zeroEstimated.byModel[0]!.totalKnownCostUsd = 1.25;
+  assert.equal(validateMobileUsageOverview(zeroEstimated), null);
+
+  const foldedNative = clone(await readyRaw());
+  foldedNative.byModel[0]!.estimatedCostUsd = 0.25;
+  foldedNative.byModel[0]!.totalKnownCostUsd = 1.5;
+  assert.equal(validateMobileUsageOverview(foldedNative), null);
+});
+
+test('usage validation rejects inconsistent budget math and contradictory sync metadata', async () => {
+  const base = await readyRaw();
+  const mutations: Array<(raw: MutableDeep<MobileUsageOverview>) => void> = [
+    (raw) => { raw.budgets[0]!.remainingUsd = 0.5; },
+    (raw) => { raw.budgets[0]!.usdUsedPercent = 50; },
+    (raw) => { raw.budgets[0]!.remainingTokens = 250_000; },
+    (raw) => { raw.budgets[0]!.tokenUsedPercent = 50; },
+    (raw) => { raw.budgets[0]!.status = 'ok'; },
+    (raw) => { raw.budgets[1]!.remainingTokens = 100_000; },
+    (raw) => { raw.budgets[1]!.tokenUsedPercent = 10; },
+    (raw) => { raw.syncMeta.hostsSynced = 2; raw.syncMeta.hostsTotal = 1; },
+  ];
+  for (const mutate of mutations) {
+    const raw = clone(base);
+    mutate(raw);
+    assert.equal(validateMobileUsageOverview(raw), null);
+  }
 });
 
 test('usage formatting is deterministic and preserves unknown sentinels', () => {

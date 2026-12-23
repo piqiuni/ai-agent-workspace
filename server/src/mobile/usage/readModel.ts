@@ -115,18 +115,18 @@ function assertNotAborted(signal: AbortSignal): void {
 
 function authorizeUsageRead(auth: MobileAuthContext, now: number): void {
   if (!auth.grants.includes("usage.read")) forbidden();
-  if (!auth.grantScopes) return;
-  const active = auth.grantScopes.filter(
+  const gatewayId = typeof auth.gatewayId === "string" ? auth.gatewayId.trim() : "";
+  if (gatewayId.length === 0) forbidden();
+  const active = (auth.grantScopes ?? []).filter(
     (scope) =>
       scope.capability === "usage.read" &&
       (scope.constraints.expiresAt === undefined || scope.constraints.expiresAt > now),
   );
   if (active.length === 0) forbidden();
-  const gatewayId = typeof auth.gatewayId === "string" ? auth.gatewayId.trim() : "";
   const allowed = active.some(
     (scope) =>
-      scope.resource.kind === "gateway" &&
-      (gatewayId.length === 0 || scope.resource.id === gatewayId),
+      (scope.resource.kind === "gateway" && scope.resource.id === gatewayId) ||
+      (scope.resource.kind === "usage" && scope.resource.id.length > 0),
   );
   if (!allowed) forbidden();
 }

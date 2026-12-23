@@ -18,7 +18,7 @@ import {
   type MobileUsageTokenTotals,
 } from './types';
 
-const COST_SOURCES: readonly MobileUsageCostSource[] = ['native', 'estimated', 'unpriced'];
+const COST_SOURCES: readonly MobileUsageCostSource[] = ['native', 'estimated', 'unpriced', 'mixed'];
 const BUDGET_STATUSES: readonly MobileUsageBudgetStatus[] = [
   'ok',
   'warn',
@@ -30,10 +30,15 @@ const BUDGET_SCOPES: readonly MobileUsageBudgetScope[] = ['global', ...MOBILE_US
 const BILLING_MODES = ['api', 'subscription'] as const;
 
 const SECRET_TEXT =
-  /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret|cookie|authorization)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,})/i;
+  /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|client[_-]?key|app[_-]?key|ssh[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|passphrase|secret|cookie|cookies|set-cookie|authorization|credential|credentials|clientSecret|apiKey)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
 const ABSOLUTE_PATH =
-  /(?:^|[\s"'`=(])(?:[A-Za-z]:[\\/]|\\\\[^\\s]+\\|\/(?:Users|home|root|tmp|var|etc|opt|mnt|private|Volumes|srv|usr|bin|Applications|Library)(?:\/|$)|\/Volumes\/|file:\/\/)/i;
-const URL_TEXT = /\b(?:https?|wss?):\/\//i;
+  /(?:^|[^A-Za-z0-9_.-])(?:[A-Za-z]:[\\/]|\\\\[^\s\\]+\\|\/(?:actions-runner|app|applications|apps|bin|boot|build|builds|code|data|dev|etc|github|home|lib|lib32|lib64|library|media|mnt|nix|opt|private|proc|project|projects|repo|repos|root|run|sbin|sdcard|share|snap|srv|storage|sys|system|tmp|users|usr|var|volumes|work|workspace|workspaces|www)(?:\/|$)|~[\\/]|\/Volumes\/|file:\/\/)/i;
+const URL_TEXT = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]*/i;
+const IDENTITY_TEXT =
+  /(?:^|[\s"'`=(:,;])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|@[A-Za-z0-9_][A-Za-z0-9_.-]{1,})/i;
+const USERINFO_TEXT = /[A-Za-z0-9._%+-]+:[^\s@/]+@[A-Za-z0-9.-]+/;
+const CONTROL_TEXT =
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MONTH_UTC = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -46,17 +51,21 @@ function exactKeys(value: Record<string, unknown>, expected: readonly string[]):
   return keys.length === expected.length && keys.every((key) => expected.includes(key));
 }
 
+export function isUnsafeMobileUsageText(value: string): boolean {
+  return (
+    CONTROL_TEXT.test(value) ||
+    SECRET_TEXT.test(value) ||
+    ABSOLUTE_PATH.test(value) ||
+    URL_TEXT.test(value) ||
+    IDENTITY_TEXT.test(value) ||
+    USERINFO_TEXT.test(value)
+  );
+}
+
 function safeText(value: unknown, max = 160): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (
-    trimmed.length === 0 ||
-    trimmed.length > max ||
-    /[\u0000-\u001f\u007f]/.test(trimmed) ||
-    SECRET_TEXT.test(trimmed) ||
-    ABSOLUTE_PATH.test(trimmed) ||
-    URL_TEXT.test(trimmed)
-  ) {
+  if (trimmed.length === 0 || trimmed.length > max || isUnsafeMobileUsageText(trimmed)) {
     return null;
   }
   return trimmed;
@@ -70,7 +79,13 @@ function optionalText(value: unknown, max = 160): string | null | undefined {
 
 function safeId(value: unknown, max = 128): string | null {
   if (typeof value !== 'string' || value.length > max) return null;
-  if (!SAFE_ID.test(value) || value.includes('..') || SECRET_TEXT.test(value)) return null;
+  if (
+    !SAFE_ID.test(value) ||
+    value.includes('..') ||
+    isUnsafeMobileUsageText(value)
+  ) {
+    return null;
+  }
   return value;
 }
 
@@ -124,6 +139,14 @@ function nullablePositiveInt(value: unknown): number | null | undefined {
 
 function closeEnough(left: number, right: number): boolean {
   return Math.abs(left - right) <= 1e-6 * Math.max(1, Math.abs(left), Math.abs(right));
+}
+
+function budgetUsdClose(left: number, right: number): boolean {
+  return Math.abs(left - right) <= 1e-5 * Math.max(1, Math.abs(left), Math.abs(right));
+}
+
+function budgetPercentClose(left: number, right: number): boolean {
+  return Math.abs(left - right) <= 0.011;
 }
 
 function parseCacheHitRate(value: unknown): number | null | undefined {
@@ -315,7 +338,8 @@ function parseModelBreakdown(value: unknown): MobileUsageModelBreakdown | null {
   if (
     (costSource === 'native' && estimatedCostUsd !== 0) ||
     (costSource === 'estimated' && nativeCostUsd !== 0) ||
-    (costSource === 'unpriced' && totalKnownCostUsd !== 0)
+    (costSource === 'unpriced' && totalKnownCostUsd !== 0) ||
+    (costSource === 'mixed' && (nativeCostUsd === 0 || estimatedCostUsd === 0))
   ) {
     return null;
   }
@@ -608,6 +632,27 @@ function parseBudget(value: unknown): MobileUsageBudget | null {
     (monthlyTokenLimit !== null && (remainingTokens === null || tokenUsedPercent === null))
   ) {
     return null;
+  }
+  if (
+    monthlyUsdLimit !== null &&
+    remainingUsd !== null &&
+    usdUsedPercent !== null
+  ) {
+    const expectedRemaining = Math.max(0, monthlyUsdLimit - usedUsd);
+    const expectedPercent = Math.round((usedUsd / monthlyUsdLimit) * 10_000) / 100;
+    if (!budgetUsdClose(remainingUsd, expectedRemaining)) return null;
+    if (!budgetPercentClose(usdUsedPercent, expectedPercent)) return null;
+  }
+  if (
+    monthlyTokenLimit !== null &&
+    remainingTokens !== null &&
+    tokenUsedPercent !== null
+  ) {
+    const expectedRemaining = Math.max(0, monthlyTokenLimit - usedTokens);
+    const expectedPercent =
+      Math.round((usedTokens / monthlyTokenLimit) * 10_000) / 100;
+    if (remainingTokens !== expectedRemaining) return null;
+    if (!budgetPercentClose(tokenUsedPercent, expectedPercent)) return null;
   }
   if (
     expectedBudgetStatus(usdUsedPercent, tokenUsedPercent, warnThresholdPercent) !== status

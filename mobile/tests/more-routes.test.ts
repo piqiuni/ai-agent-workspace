@@ -221,11 +221,18 @@ test('wired feature states keep empty, error, offline, and unavailable outcomes 
     'loadingTitle',
     'permissionTitle',
     'unsupportedTitle',
+    'revokedTitle',
+    'authRejectedTitle',
+    'incompatibleTitle',
+    'timeoutTitle',
     'offlineTitle',
     'errorTitle',
     'unknownTitle',
     'emptyTitle',
     'staleNotice',
+    'mixedModels',
+    'noMixedModels',
+    'mixedModelNotice',
   ]) {
     assert.match(usageView, new RegExp(`copy\\.usage\\.${key}`), key);
   }

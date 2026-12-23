@@ -1,5 +1,6 @@
 export const MOBILE_USAGE_RANGES = ["today", "7d", "30d", "all"] as const;
 export type MobileUsageRange = (typeof MOBILE_USAGE_RANGES)[number];
+export const MOBILE_USAGE_MAX_CONTROL_BYTES = 64 * 1024;
 
 export const MOBILE_USAGE_PROVIDERS = [
   "codex",
@@ -11,7 +12,7 @@ export type MobileUsageProviderId = (typeof MOBILE_USAGE_PROVIDERS)[number];
 
 export type MobileUsageQuotaProviderId = Exclude<MobileUsageProviderId, "delegation">;
 export type MobileUsageBillingMode = "api" | "subscription";
-export type MobileUsageCostSource = "native" | "estimated" | "unpriced";
+export type MobileUsageCostSource = "native" | "estimated" | "unpriced" | "mixed";
 export type MobileUsageBudgetScope = "global" | MobileUsageProviderId;
 export type MobileUsageBudgetStatus = "ok" | "warn" | "exceeded" | "unconfigured";
 

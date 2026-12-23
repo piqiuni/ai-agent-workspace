@@ -157,6 +157,38 @@ export class MobileUsageController {
         });
         return;
       }
+      if (error.code === 'revoked') {
+        this.setState({
+          phase: 'revoked',
+          cached: hasCachedOverview,
+          errorCode: 'usage_revoked',
+        });
+        return;
+      }
+      if (error.code === 'auth-rejected') {
+        this.setState({
+          phase: 'auth-rejected',
+          cached: hasCachedOverview,
+          errorCode: 'usage_auth_rejected',
+        });
+        return;
+      }
+      if (error.code === 'incompatible') {
+        this.setState({
+          phase: 'incompatible',
+          cached: hasCachedOverview,
+          errorCode: 'usage_incompatible',
+        });
+        return;
+      }
+      if (error.code === 'timeout') {
+        this.setState({
+          phase: 'timeout',
+          cached: hasCachedOverview,
+          errorCode: 'usage_timeout',
+        });
+        return;
+      }
       if (error.code === 'invalid') {
         this.setUnknownLoadFailure('usage_invalid', hasCachedOverview);
         return;

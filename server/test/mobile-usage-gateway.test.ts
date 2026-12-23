@@ -321,7 +321,7 @@ export function mobileUsageOverviewFixture(): UsageOverviewResponse {
     syncMeta: {
       lastSyncedAt: now - 60_000,
       hostsSynced: 2,
-      hostsTotal: 1,
+      hostsTotal: 3,
       stale: false,
       pricingFetchedAt: now - 30_000,
       pricingStale: false,
@@ -657,9 +657,36 @@ test("direct usage read model checks grants, expiry, gateway scope, and aborts",
     (error: unknown) => error instanceof MobileProtocolError && error.code === "forbidden",
   );
 
-  const compatible = usageAuth({ grantScopes: undefined });
+  const missingScopes = usageAuth({ grantScopes: undefined });
+  await assert.rejects(
+    () => model.readOverview(missingScopes, { range: "7d" }, new AbortController().signal),
+    (error: unknown) => error instanceof MobileProtocolError && error.code === "forbidden",
+  );
+  const emptyGateway = usageAuth({
+    gatewayId: "",
+    grantScopes: [
+      {
+        capability: MOBILE_USAGE_READ_GRANT,
+        resource: { kind: "usage", id: "usage:user-usage-1" },
+        constraints: { readOnly: true },
+      },
+    ],
+  });
+  await assert.rejects(
+    () => model.readOverview(emptyGateway, { range: "7d" }, new AbortController().signal),
+    (error: unknown) => error instanceof MobileProtocolError && error.code === "forbidden",
+  );
+  const usageScoped = usageAuth({
+    grantScopes: [
+      {
+        capability: MOBILE_USAGE_READ_GRANT,
+        resource: { kind: "usage", id: "usage:user-usage-1" },
+        constraints: { readOnly: true },
+      },
+    ],
+  });
   const overview = await model.readOverview(
-    compatible,
+    usageScoped,
     { range: "today" },
     new AbortController().signal,
   );

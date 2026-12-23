@@ -120,6 +120,46 @@ export function UsageSummaryView({
         body={copy.usage.unsupportedBody}
       />
     );
+  } else if (state.phase === 'revoked') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.revokedTitle}
+        body={copy.usage.revokedBody}
+      />
+    );
+  } else if (state.phase === 'auth-rejected') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.authRejectedTitle}
+        body={copy.usage.authRejectedBody}
+      />
+    );
+  } else if (state.phase === 'incompatible') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.incompatibleTitle}
+        body={copy.usage.incompatibleBody}
+      />
+    );
+  } else if (state.phase === 'timeout') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.timeoutTitle}
+        body={copy.usage.timeoutBody}
+        action={
+          <ActionButton
+            label={copy.usage.retry}
+            icon={RefreshCw}
+            onPress={() => void onRefresh()}
+            testID="retry-usage-timeout"
+          />
+        }
+      />
+    );
   } else if (initialOffline) {
     body = (
       <StateView
@@ -326,6 +366,19 @@ export function UsageSummaryView({
                 ...summary.unpricedModels,
                 ...(summary.unknownModelPresent ? [copy.usage.unknownModel] : []),
               ].join(' · ')}
+            </Text>
+          )}
+        </View>
+
+        <SectionHeader title={copy.usage.mixedModels} />
+        <View style={[styles.breakdown, { borderColor: palette.border, backgroundColor: palette.surface }]}>
+          {summary.mixedModels.length === 0 ? (
+            <Text style={[styles.rowDetail, { color: palette.success }]}>
+              {copy.usage.noMixedModels}
+            </Text>
+          ) : (
+            <Text style={[styles.rowDetail, { color: palette.warning }]} maxFontSizeMultiplier={1.8}>
+              {`${summary.mixedModels.join(' · ')} · ${copy.usage.mixedModelNotice}`}
             </Text>
           )}
         </View>

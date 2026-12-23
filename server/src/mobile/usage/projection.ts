@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { roundUsd, sanitizeUsageText } from "../../usage/pricing.js";
+import { sanitizeProjectionText } from "../protocol/projectionSanitizer.js";
 import type {
   UsageBudgetStatus,
   UsageCostBreakdown,
@@ -12,6 +13,7 @@ import type {
   UsageTokenTotals,
 } from "../../usage/types.js";
 import {
+  MOBILE_USAGE_MAX_CONTROL_BYTES,
   MOBILE_USAGE_PROVIDERS,
   MOBILE_USAGE_RANGES,
   MobileUsageProjectionError,
@@ -34,16 +36,45 @@ import {
 
 const QUOTA_PROVIDERS: readonly MobileUsageQuotaProviderId[] = ["codex", "claude-code", "agy"];
 const BUDGET_SCOPES: readonly MobileUsageBudgetScope[] = ["global", ...MOBILE_USAGE_PROVIDERS];
+const BUDGET_STATUSES: readonly MobileUsageBudgetStatus[] = [
+  "ok",
+  "warn",
+  "exceeded",
+  "unconfigured",
+];
 const BILLING_MODES = ["api", "subscription"] as const;
-const COST_SOURCES: readonly MobileUsageCostSource[] = ["native", "estimated", "unpriced"];
+const COST_SOURCES: readonly MobileUsageCostSource[] = [
+  "native",
+  "estimated",
+  "unpriced",
+  "mixed",
+];
 const MAX_MODELS = 500;
 const MAX_QUOTAS = 256;
+const RESPONSE_ENVELOPE_OVERHEAD_BYTES =
+  Buffer.byteLength(
+    JSON.stringify({
+      v: 1,
+      type: "response",
+      replyTo: "00000000-0000-4000-8000-000000000000",
+      ok: true,
+      result: null,
+    }),
+    "utf8",
+  ) - 4;
+export const MOBILE_USAGE_MAX_RESULT_BYTES =
+  MOBILE_USAGE_MAX_CONTROL_BYTES - RESPONSE_ENVELOPE_OVERHEAD_BYTES;
 
 const SECRET_TEXT =
-  /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret|cookie|authorization)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,})/i;
+  /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|client[_-]?key|app[_-]?key|ssh[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|passphrase|secret|cookie|cookies|set-cookie|authorization|credential|credentials|clientSecret|apiKey)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
 const ABSOLUTE_PATH =
-  /(?:^|[\s"'`=(])(?:[A-Za-z]:[\\/]|\\\\[^\\s]+\\|\/(?:Users|home|root|tmp|var|etc|opt|mnt|private|Volumes|srv|usr|bin|Applications|Library)(?:\/|$)|\/Volumes\/|file:\/\/)/i;
-const URL_TEXT = /\b(?:https?|wss?):\/\//i;
+  /(?:^|[^A-Za-z0-9_.-])(?:[A-Za-z]:[\\/]|\\\\[^\s\\]+\\|\/(?:actions-runner|app|applications|apps|bin|boot|build|builds|code|data|dev|etc|github|home|lib|lib32|lib64|library|media|mnt|nix|opt|private|proc|project|projects|repo|repos|root|run|sbin|sdcard|share|snap|srv|storage|sys|system|tmp|users|usr|var|volumes|work|workspace|workspaces|www)(?:\/|$)|~[\\/]|\/Volumes\/|file:\/\/)/i;
+const URL_TEXT = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]*/i;
+const IDENTITY_TEXT =
+  /(?:^|[\s"'`=(:,;])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|@[A-Za-z0-9_][A-Za-z0-9_.-]{1,})/i;
+const USERINFO_TEXT = /[A-Za-z0-9._%+-]+:[^\s@/]+@[A-Za-z0-9.-]+/;
+const CONTROL_TEXT =
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MONTH_UTC = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -110,9 +141,47 @@ function hashSuffix(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex").slice(0, 12);
 }
 
+function isUnsafeMobileText(value: string): boolean {
+  return (
+    CONTROL_TEXT.test(value) ||
+    SECRET_TEXT.test(value) ||
+    ABSOLUTE_PATH.test(value) ||
+    URL_TEXT.test(value) ||
+    IDENTITY_TEXT.test(value) ||
+    USERINFO_TEXT.test(value)
+  );
+}
+
+function sanitizeMobileText(value: string, max: number): string | null {
+  if (CONTROL_TEXT.test(value)) return null;
+  const withoutUrls = value.replace(
+    /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]+/gi,
+    "[redacted-url]",
+  );
+  const sanitized = sanitizeProjectionText(withoutUrls)
+    .replace(/\s+/g, " ")
+    .trim();
+  if (sanitized.length === 0) return null;
+  const clipped = sanitizeUsageText(sanitized, max);
+  if (
+    clipped.length === 0 ||
+    clipped.length > max ||
+    isUnsafeMobileText(clipped)
+  ) {
+    return null;
+  }
+  return clipped;
+}
+
 function safeMobileId(value: unknown, prefix: "host" | "limit"): string {
   if (typeof value !== "string" || value.length === 0) invalid();
-  if (SAFE_ID.test(value) && !value.includes("..") && !SECRET_TEXT.test(value)) return value;
+  if (
+    SAFE_ID.test(value) &&
+    !value.includes("..") &&
+    !isUnsafeMobileText(value)
+  ) {
+    return value;
+  }
   return `${prefix}-${hashSuffix(value)}`;
 }
 
@@ -121,40 +190,16 @@ function safeMobileText(
   max: number,
   fallback: string,
 ): string {
-  const fallbackText = sanitizeUsageText(fallback, max) || "unknown";
+  const fallbackText = sanitizeMobileText(fallback, max) ?? "unknown";
   if (typeof value !== "string" || value.trim().length === 0) return fallbackText;
-  const withoutUrls = value.replace(/\b(?:https?|wss?):\/\/\S+/gi, " [url-redacted] ");
-  const sanitized = sanitizeUsageText(withoutUrls, max).trim();
-  if (
-    sanitized.length === 0 ||
-    sanitized.length > max ||
-    /[\u0000-\u001f\u007f]/.test(sanitized) ||
-    SECRET_TEXT.test(sanitized) ||
-    ABSOLUTE_PATH.test(sanitized) ||
-    URL_TEXT.test(sanitized)
-  ) {
-    return fallbackText;
-  }
-  return sanitized;
+  return sanitizeMobileText(value, max) ?? fallbackText;
 }
 
 function optionalMobileText(value: unknown, max: number): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") invalid();
   if (value.trim().length === 0) return null;
-  const withoutUrls = value.replace(/\b(?:https?|wss?):\/\/\S+/gi, " [url-redacted] ");
-  const sanitized = sanitizeUsageText(withoutUrls, max).trim();
-  if (
-    sanitized.length === 0 ||
-    sanitized.length > max ||
-    /[\u0000-\u001f\u007f]/.test(sanitized) ||
-    SECRET_TEXT.test(sanitized) ||
-    ABSOLUTE_PATH.test(sanitized) ||
-    URL_TEXT.test(sanitized)
-  ) {
-    return null;
-  }
-  return sanitized;
+  return sanitizeMobileText(value, max);
 }
 
 function projectRange(value: unknown): MobileUsageRange {
@@ -263,15 +308,19 @@ function projectModel(
   const nativeCostUsd = roundUsd(nonNegativeNumber(source.nativeCostUsd));
   const estimatedCostUsd = roundUsd(nonNegativeNumber(source.estimatedCostUsd));
   const totalKnownCostUsd = roundUsd(nativeCostUsd + estimatedCostUsd);
-  let costSource = projectCostSource(source.costSource);
-  if (costSource === "unpriced" && totalKnownCostUsd !== 0) {
-    costSource = nativeCostUsd > 0 ? "native" : "estimated";
+  const declaredSource = projectCostSource(source.costSource);
+  let costSource: MobileUsageCostSource;
+  if (nativeCostUsd > 0 && estimatedCostUsd > 0) {
+    costSource = "mixed";
+  } else if (nativeCostUsd > 0) {
+    costSource = "native";
+  } else if (estimatedCostUsd > 0) {
+    costSource = "estimated";
+  } else if (declaredSource === "native" || declaredSource === "estimated") {
+    costSource = declaredSource;
+  } else {
+    costSource = "unpriced";
   }
-  // The mobile contract allows one cost source label per model row. The owner
-  // aggregation labels any mixed row as the stronger source (native first),
-  // so keep its label and total while keeping the row self-consistent.
-  const nativeProjected = costSource === "native" ? totalKnownCostUsd : 0;
-  const estimatedProjected = costSource === "estimated" ? totalKnownCostUsd : 0;
   return Object.freeze({
     model,
     provider,
@@ -283,9 +332,9 @@ function projectModel(
     outputTokens,
     reasoningTokens,
     cacheHitRate: rateOrNull(source.cacheHitRate),
-    nativeCostUsd: nativeProjected,
-    estimatedCostUsd: estimatedProjected,
-    totalKnownCostUsd: roundUsd(nativeProjected + estimatedProjected),
+    nativeCostUsd,
+    estimatedCostUsd,
+    totalKnownCostUsd,
     costSource,
   });
 }
@@ -397,6 +446,14 @@ function projectQuota(source: UsageQuotaItem): MobileUsageQuota | null {
   });
 }
 
+function budgetUsdClose(left: number, right: number): boolean {
+  return Math.abs(left - right) <= 1e-5 * Math.max(1, Math.abs(left), Math.abs(right));
+}
+
+function budgetPercentClose(left: number, right: number): boolean {
+  return Math.abs(left - right) <= 0.011;
+}
+
 function expectedBudgetStatus(
   usdPercent: number | null,
   tokenPercent: number | null,
@@ -415,6 +472,12 @@ function projectBudget(source: UsageBudgetStatus): MobileUsageBudget {
   if (typeof source.monthUtc !== "string" || !MONTH_UTC.test(source.monthUtc)) invalid();
   const billingModes = [...BILLING_MODES, "mixed"] as const;
   if (!billingModes.includes(source.billingMode)) invalid();
+  let declaredStatus: MobileUsageBudgetStatus;
+  if (BUDGET_STATUSES.includes(source.status)) {
+    declaredStatus = source.status;
+  } else {
+    invalid();
+  }
   const monthlyUsdLimit = nullablePositiveNumber(source.monthlyUsdLimit);
   const monthlyTokenLimit = nullablePositiveInt(source.monthlyTokenLimit);
   const warnThresholdPercent = positiveInt(source.warnThresholdPercent);
@@ -433,7 +496,20 @@ function projectBudget(source: UsageBudgetStatus): MobileUsageBudget {
   ) {
     invalid();
   }
+  if (monthlyUsdLimit !== null && remainingUsd !== null && usdUsedPercent !== null) {
+    const expectedRemaining = Math.max(0, monthlyUsdLimit - usedUsd);
+    const expectedPercent = round2((usedUsd / monthlyUsdLimit) * 100);
+    if (!budgetUsdClose(remainingUsd, expectedRemaining)) invalid();
+    if (!budgetPercentClose(usdUsedPercent, expectedPercent)) invalid();
+  }
+  if (monthlyTokenLimit !== null && remainingTokens !== null && tokenUsedPercent !== null) {
+    const expectedRemaining = Math.max(0, monthlyTokenLimit - usedTokens);
+    const expectedPercent = round2((usedTokens / monthlyTokenLimit) * 100);
+    if (remainingTokens !== expectedRemaining) invalid();
+    if (!budgetPercentClose(tokenUsedPercent, expectedPercent)) invalid();
+  }
   const status = expectedBudgetStatus(usdUsedPercent, tokenUsedPercent, warnThresholdPercent);
+  if (declaredStatus !== status) invalid();
   return Object.freeze({
     source: "user-budget",
     scope,
@@ -456,12 +532,36 @@ function projectSyncMeta(source: UsageOverviewResponse["syncMeta"]): MobileUsage
   if (typeof source.stale !== "boolean") invalid();
   const lastSyncedAt = nullableNonNegativeInt(source.lastSyncedAt);
   const hostsSynced = nonNegativeInt(source.hostsSynced);
-  const hostsTotal = Math.max(nonNegativeInt(source.hostsTotal), hostsSynced);
+  const hostsTotal = nonNegativeInt(source.hostsTotal);
+  if (hostsSynced > hostsTotal) invalid();
   return Object.freeze({ lastSyncedAt, hostsSynced, hostsTotal, stale: source.stale });
+}
+
+export interface MobileUsageProjectionOptions {
+  readonly maxResultBytes?: number;
+}
+
+function resultBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+function largestFittingCount(
+  length: number,
+  fits: (count: number) => boolean,
+): number {
+  let low = 0;
+  let high = length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 export function projectMobileUsageOverview(
   overview: UsageOverviewResponse,
+  options: MobileUsageProjectionOptions = {},
 ): MobileUsageOverview {
   if (!isRecord(overview)) invalid();
   const range = projectRange(overview.range);
@@ -510,17 +610,80 @@ export function projectMobileUsageOverview(
   ) {
     invalid();
   }
-
+  const syncMeta = projectSyncMeta(overview.syncMeta);
+  const requestedBudget = options.maxResultBytes ?? MOBILE_USAGE_MAX_RESULT_BYTES;
+  if (!Number.isSafeInteger(requestedBudget) || requestedBudget <= 0) invalid();
+  const maxResultBytes = Math.min(requestedBudget, MOBILE_USAGE_MAX_RESULT_BYTES);
+  const base = {
+    range,
+    generatedAt,
+    totals,
+    byModel,
+    byProvider,
+    byCost,
+    quotas,
+    budgets,
+    syncMeta,
+  };
+  let finalModels: readonly MobileUsageModelBreakdown[] = byModel;
+  let finalQuotas: readonly MobileUsageQuota[] = quotas;
+  if (resultBytes(base) > maxResultBytes) {
+    const minimal = {
+      ...base,
+      byModel: [] as MobileUsageModelBreakdown[],
+      quotas: [] as MobileUsageQuota[],
+    };
+    if (resultBytes(minimal) > maxResultBytes) invalid();
+    const tryTrimModels = (fixedQuotas: readonly MobileUsageQuota[]): boolean => {
+      if (resultBytes({ ...base, byModel: [], quotas: fixedQuotas }) > maxResultBytes) {
+        return false;
+      }
+      const count = largestFittingCount(
+        byModel.length,
+        (candidate) =>
+          resultBytes({
+            ...base,
+            byModel: byModel.slice(0, candidate),
+            quotas: fixedQuotas,
+          }) <= maxResultBytes,
+      );
+      finalModels = byModel.slice(0, count);
+      finalQuotas = fixedQuotas;
+      return true;
+    };
+    const tryTrimQuotas = (fixedModels: readonly MobileUsageModelBreakdown[]): boolean => {
+      if (resultBytes({ ...base, byModel: fixedModels, quotas: [] }) > maxResultBytes) {
+        return false;
+      }
+      const count = largestFittingCount(
+        quotas.length,
+        (candidate) =>
+          resultBytes({
+            ...base,
+            byModel: fixedModels,
+            quotas: quotas.slice(0, candidate),
+          }) <= maxResultBytes,
+      );
+      finalModels = fixedModels;
+      finalQuotas = quotas.slice(0, count);
+      return true;
+    };
+    if (resultBytes(byModel) >= resultBytes(quotas)) {
+      if (!tryTrimModels(quotas)) tryTrimQuotas([]);
+    } else if (!tryTrimQuotas(byModel)) {
+      tryTrimModels([]);
+    }
+  }
   return Object.freeze({
     range,
     generatedAt,
     totals,
-    byModel: Object.freeze(byModel),
+    byModel: Object.freeze(finalModels),
     byProvider: Object.freeze(byProvider),
     byCost,
-    quotas: Object.freeze(quotas),
+    quotas: Object.freeze(finalQuotas),
     budgets: Object.freeze(budgets),
-    syncMeta: projectSyncMeta(overview.syncMeta),
+    syncMeta,
   });
 }
 

@@ -30,7 +30,8 @@ const USER_ID = "mobile-usage-source-user";
 const EMPTY_USER_ID = "mobile-usage-empty-user";
 const HOST_ID = "mobile-usage-host";
 const GATEWAY_ID = "gw:v1:usage-source";
-const HOST_NAME = "Studio PC C:\\Users\\alice\\private https://example.invalid/host";
+const HOST_NAME =
+  "Studio PC C:\\Users\\alice\\private alice@example.com https://example.invalid/host";
 
 after(() => {
   dbModule.db.close();
@@ -120,6 +121,27 @@ test("real Gateway usage read model reuses aggregation with isolated synthetic l
       },
       {
         hostId: HOST_ID,
+        provider: "codex",
+        sessionId: "sess-estimated-codex-1",
+        hostName: HOST_NAME,
+        workspacePath: "C:\\Users\\alice\\private\\repo",
+        title: "Estimated codex session",
+        model: "gpt-5.2",
+        turnCount: 1,
+        inputTokens: 10_000,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 1_000,
+        reasoningTokens: 0,
+        totalTokens: 11_000,
+        nativeCostUsd: null,
+        startedAt: NOW - 4_000_000,
+        lastActivityAt: NOW - 900_000,
+        sourceMtimeMs: NOW,
+        sourceSize: 128,
+      },
+      {
+        hostId: HOST_ID,
         provider: "delegation",
         sessionId: "sess-unpriced-1",
         hostName: HOST_NAME,
@@ -174,20 +196,29 @@ test("real Gateway usage read model reuses aggregation with isolated synthetic l
   );
   assert.equal(overview.range, "7d");
   assert.equal(overview.generatedAt, NOW);
-  assert.equal(overview.totals.sessionsCount, 3);
+  assert.equal(overview.totals.sessionsCount, 4);
   assert.equal(overview.totals.unpricedSessions, 1);
   assert.equal(overview.totals.unpricedTokens, 50_000);
   assert.equal(overview.totals.nativeCostUsd, 1.25);
   assert.ok(overview.totals.estimatedCostUsd > 0);
-  assert.equal(
-    overview.totals.totalKnownCostUsd,
-    overview.byCost.nativeUsd +
-      overview.byCost.estimatedApiUsd +
-      overview.byCost.estimatedSubscriptionUsd,
+  assert.ok(
+    Math.abs(
+      overview.totals.totalKnownCostUsd -
+        (overview.byCost.nativeUsd +
+          overview.byCost.estimatedApiUsd +
+          overview.byCost.estimatedSubscriptionUsd),
+    ) < 1e-9,
   );
   const codexModel = overview.byModel.find((entry) => entry.model === "gpt-5.2");
-  assert.equal(codexModel?.costSource, "native");
+  assert.equal(codexModel?.costSource, "mixed");
   assert.equal(codexModel?.nativeCostUsd, 1.25);
+  assert.ok((codexModel?.estimatedCostUsd ?? 0) > 0);
+  assert.ok(
+    Math.abs(
+      (codexModel?.totalKnownCostUsd ?? 0) -
+        ((codexModel?.nativeCostUsd ?? 0) + (codexModel?.estimatedCostUsd ?? 0)),
+    ) < 1e-9,
+  );
   const unpricedModel = overview.byModel.find((entry) => entry.model === "unknown");
   assert.equal(unpricedModel?.provider, "delegation");
   assert.equal(unpricedModel?.costSource, "unpriced");
@@ -201,6 +232,7 @@ test("real Gateway usage read model reuses aggregation with isolated synthetic l
   const quota = overview.quotas[0]!;
   assert.equal(quota.provider, "codex");
   assert.equal(quota.hostId, HOST_ID);
+  assert.equal(quota.hostName, "Host");
   assert.equal(quota.primary?.usedPercent, 42.5);
   assert.equal(quota.primary?.remainingPercent, 57.5);
   assert.equal(quota.credits?.balance, 7.5);
@@ -215,6 +247,7 @@ test("real Gateway usage read model reuses aggregation with isolated synthetic l
   const serialized = JSON.stringify(overview);
   for (const forbidden of [
     "C:\\\\Users",
+    "alice@example.com",
     "alice",
     "private",
     "synthetic123456",
