@@ -85,21 +85,37 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
       const connection = await withAbort(
         client.connect(resolved.policy, resolved.credentialHandle, context),
         input.signal,
-        () => {
-          void client.revoke().catch(() => {});
-        },
+        () => client.revoke(),
       );
-      throwIfAborted(input.signal);
+      if (input.signal?.aborted) {
+        await client.revoke();
+        throw sshDirectClientError('ssh_session_revoked');
+      }
       if (!connection.openMobileProtocolStream) {
-        await connection.close().catch(() => {});
+        await connection.close();
         throw sshDirectClientError('ssh_transport_unavailable');
       }
       let stream;
       try {
-        stream = await connection.openMobileProtocolStream();
-      } catch {
-        await connection.close().catch(() => {});
+        stream = await withAbort(
+          connection.openMobileProtocolStream(),
+          input.signal,
+          () => client.revoke(),
+        );
+      } catch (error) {
+        if (
+          error instanceof SshDirectClientError &&
+          (error.code === 'ssh_session_revoked' ||
+            error.code === 'ssh_tunnel_close_failed')
+        ) {
+          throw error;
+        }
+        await connection.close();
         throw sshDirectClientError('ssh_transport_unavailable');
+      }
+      if (input.signal?.aborted) {
+        await client.revoke();
+        throw sshDirectClientError('ssh_session_revoked');
       }
       return new SshDirectFramedChannel({
         stream,
@@ -145,29 +161,57 @@ function throwIfAborted(signal?: AbortSignal): void {
 async function withAbort<T>(
   operation: Promise<T>,
   signal: AbortSignal | undefined,
-  onAbort: () => void,
+  onAbort: () => Promise<void>,
 ): Promise<T> {
   if (!signal) return operation;
   throwIfAborted(signal);
   return await new Promise<T>((resolve, reject) => {
-    const abort = (): void => {
-      onAbort();
-      reject(new SshDirectClientError('ssh_session_revoked'));
+    let settled = false;
+    let cleanup: Promise<SshDirectClientError> | null = null;
+    let onAbortEvent: () => void = () => {};
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbortEvent);
+      action();
     };
-    signal.addEventListener('abort', abort, { once: true });
+    const runAbortCleanup = (): void => {
+      cleanup ??= Promise.resolve()
+        .then(onAbort)
+        .then(
+          () => sshDirectClientError('ssh_session_revoked'),
+          (error: unknown) =>
+            error instanceof SshDirectClientError
+              ? error
+              : sshDirectClientError('ssh_tunnel_close_failed'),
+        );
+      void cleanup.then((error) => finish(() => reject(error)));
+    };
+    onAbortEvent = () => runAbortCleanup();
+    signal.addEventListener('abort', onAbortEvent, { once: true });
     operation.then(
       (value) => {
-        signal.removeEventListener('abort', abort);
         if (signal.aborted) {
-          onAbort();
-          reject(new SshDirectClientError('ssh_session_revoked'));
+          runAbortCleanup();
         } else {
-          resolve(value);
+          finish(() => resolve(value));
         }
       },
       (error) => {
-        signal.removeEventListener('abort', abort);
-        reject(error);
+        if (cleanup) {
+          void cleanup.then((cleanupError) =>
+            finish(() =>
+              reject(
+                error instanceof SshDirectClientError &&
+                  error.code === 'ssh_tunnel_close_failed'
+                  ? error
+                  : cleanupError,
+              ),
+            ),
+          );
+          return;
+        }
+        finish(() => reject(error));
       },
     );
   });

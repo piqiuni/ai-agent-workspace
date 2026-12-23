@@ -2,6 +2,7 @@ import type { MobilePlatform } from '../../security/contracts';
 import { hexDigestToBytes } from '../../security/contracts';
 import type {
   E2eeChannelBinding,
+  E2eeRouteBinding,
   MobileE2eeFactory,
   MobileE2eeHandshake,
   MobileProtocolClient,
@@ -26,19 +27,6 @@ import type { PairingSession } from './types';
 const EMPTY_CAPABILITY_SET_DIGEST = hexDigestToBytes(
   '7475358da9af9dd287db905d461c4665faac5267188781f7ffd0b7d8b187a154',
 );
-
-type FullSshRouteBinding = {
-  readonly kind: 'ssh';
-  readonly host: string;
-  readonly port: number;
-  readonly username: string;
-  readonly hostKeyFingerprint: string;
-  readonly mobileProtocolPort: number;
-};
-
-type RouteBindingWithFullSsh =
-  | Extract<E2eeChannelBinding['route'], { readonly kind: 'relay' }>
-  | FullSshRouteBinding;
 
 export interface PairingEnrollmentDecision {
   readonly decision: Readonly<Record<string, unknown>>;
@@ -150,7 +138,7 @@ export function createPairingEnrollmentTransport(
     try {
       const connectionNonce = randomBytes(32);
       if (connectionNonce.every((byte) => byte === 0)) throw new Error('secure_random_unavailable');
-      const routeBinding: RouteBindingWithFullSsh =
+      const routeBinding: E2eeRouteBinding =
         route.kind === 'relay'
           ? { kind: 'relay', routeId: route.routeId }
           : {

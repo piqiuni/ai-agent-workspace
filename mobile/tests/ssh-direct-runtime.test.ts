@@ -156,11 +156,12 @@ class FakeBridge implements SshDirectNativeBridge {
   poll: NativeSshPollResult[] = [];
   openFailure: unknown = null;
   closeFailure: unknown = null;
+  localGatewayUrl: string | null = null;
 
   async sshOpenFixedForward(request: Readonly<SshDirectNativeRequest>) {
     this.requests.push(request);
     if (this.openFailure) throw this.openFailure;
-    return { handleId: 'sshfwd:v1:abcdefgh', localGatewayUrl: null };
+    return { handleId: 'sshfwd:v1:abcdefgh', localGatewayUrl: this.localGatewayUrl };
   }
 
   async sshPoll(): Promise<NativeSshPollResult> {
@@ -372,6 +373,163 @@ test('native and framed close failures propagate and degrade the SSH client', as
   );
   assert.equal(connection.state, 'degraded');
   assert.equal(client.getState(), 'degraded');
+});
+
+test('native bridge keeps an invalid-URL handle and surfaces its close failure', async () => {
+  const bridge = new FakeBridge();
+  bridge.localGatewayUrl = 'http://0.0.0.0:54321';
+  bridge.closeFailure = new Error('invalid URL close failed');
+  const client = new SshDirectClient(createNativeSshDirectAdapter(bridge), {
+    async isAuthorized() {
+      return true;
+    },
+  });
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(bridge.closeCalls, 1);
+  assert.equal(client.getState(), 'degraded');
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(bridge.requests.length, 1);
+
+  const gracefulBridge = new FakeBridge();
+  gracefulBridge.localGatewayUrl = 'http://0.0.0.0:54321';
+  const gracefulClient = new SshDirectClient(
+    createNativeSshDirectAdapter(gracefulBridge),
+    {
+      async isAuthorized() {
+        return true;
+      },
+    },
+  );
+  await assert.rejects(
+    gracefulClient.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_url_invalid',
+  );
+  assert.equal(gracefulBridge.closeCalls, 1);
+  assert.equal(gracefulClient.getState(), 'blocked');
+});
+
+test('createSshDirectDialer propagates abort and stream-open cleanup failures', async () => {
+  const routeInput = {
+    route: ROUTE,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    grantRevision: 2,
+    pairing: false,
+  };
+
+  let streamOpenResolve:
+    | ((stream: SshDirectNativeByteStream) => void)
+    | undefined;
+  let abortCloseCalls = 0;
+  const abortController = new AbortController();
+  const abortDialer = createSshDirectDialer({
+    adapter: {
+      async connectFixedForward() {
+        return {
+          localGatewayUrl: null,
+          openMobileProtocolStream() {
+            return new Promise((resolve) => {
+              streamOpenResolve = resolve;
+            });
+          },
+          async close() {
+            abortCloseCalls += 1;
+            throw new Error('abort close failed');
+          },
+        };
+      },
+    },
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  const abortedDial = abortDialer.dial({
+    ...routeInput,
+    signal: abortController.signal,
+  });
+  await waitFor(() => streamOpenResolve !== undefined, 'pending stream open');
+  abortController.abort();
+  await assert.rejects(
+    abortedDial,
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(abortCloseCalls, 1);
+
+  let streamFailureCloseCalls = 0;
+  const failingStreamDialer = createSshDirectDialer({
+    adapter: {
+      async connectFixedForward() {
+        return {
+          localGatewayUrl: null,
+          async openMobileProtocolStream(): Promise<SshDirectNativeByteStream> {
+            throw new Error('stream open failed');
+          },
+          async close() {
+            streamFailureCloseCalls += 1;
+            throw new Error('stream-close failed');
+          },
+        };
+      },
+    },
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  await assert.rejects(
+    failingStreamDialer.dial({
+      ...routeInput,
+      signal: new AbortController().signal,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(streamFailureCloseCalls, 1);
+
+  let missingStreamCloseCalls = 0;
+  const missingStreamDialer = createSshDirectDialer({
+    adapter: {
+      async connectFixedForward() {
+        return {
+          localGatewayUrl: null,
+          async close() {
+            missingStreamCloseCalls += 1;
+            throw new Error('missing-stream close failed');
+          },
+        };
+      },
+    },
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  await assert.rejects(
+    missingStreamDialer.dial({
+      ...routeInput,
+      signal: new AbortController().signal,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(missingStreamCloseCalls, 1);
 });
 
 test('SSH channel rewrites the Noise preamble with full route identity and normalizes revocation', async () => {

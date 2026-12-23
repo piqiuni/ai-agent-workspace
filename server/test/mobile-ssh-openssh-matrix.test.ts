@@ -566,6 +566,35 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
   }
 }
 
+function readSshdPid(pidFile: string): number | null {
+  try {
+    const raw = readFileSync(pidFile, "utf8").trim();
+    if (!/^[0-9]{1,10}$/.test(raw)) return null;
+    const pid = Number(raw);
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+async function waitForProcessExit(pid: number, timeoutMs = 8_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processExists(pid)) return true;
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  return !processExists(pid);
+}
+
 function deviceFixture() {
   const signing = crypto.generateKeyPairSync("ed25519");
   const encryption = crypto.generateKeyPairSync("x25519");
@@ -636,6 +665,7 @@ test(
     const emptyConfig = path.join(bundle, "empty_ssh_config");
     const runSshd = path.join(bundle, "run-sshd.cmd");
     const sshdLog = path.join(bundle, "sshd-run.log");
+    const sshdPidFile = path.join(bundle, "sshd.pid");
     const taskName = `SovrelSshMatrix-${crypto.randomBytes(4).toString("hex")}`;
     let ingress: ReturnType<typeof createSshDirectProtocolIngress> | null = null;
     let runtime: ReturnType<typeof createMobileGatewayRuntime> | null = null;
@@ -645,6 +675,7 @@ test(
     let accountCreated = false;
     let taskCreated = false;
     let sshPort = 0;
+    let sshdPid: number | null = null;
     let matrixPassed = false;
     const completedChecks = new Set<MatrixCheck>();
 
@@ -757,7 +788,7 @@ test(
           hostKeyPath: hostKey,
           authorizedKeysPath: authorizedKeys,
           denyCommandPath: denyCommand,
-          pidFile: path.join(bundle, "sshd.pid"),
+          pidFile: sshdPidFile,
           mobileProtocolPort: MOBILE_PROTOCOL_PORT,
           gatewayHttpPort: HTTP_PORT,
         }),
@@ -829,6 +860,9 @@ test(
           { cause: error },
         );
       }
+      await waitFor(() => readSshdPid(sshdPidFile) !== null, "temporary sshd PID");
+      sshdPid = readSshdPid(sshdPidFile);
+      assert.ok(sshdPid !== null, "temporary sshd PID must be recorded");
 
       database = new DatabaseSync(":memory:");
       database.exec("PRAGMA foreign_keys = ON");
@@ -1400,18 +1434,31 @@ test(
       await ingress?.close().catch(() => {});
       await runtime?.close().catch(() => {});
       database?.close();
+      let sshdProcessExited = !taskCreated;
+      let sshdListenerClosed = !taskCreated;
       if (taskCreated) {
-        const pidFile = forwardSlashes(path.join(bundle, "sshd.pid"));
         runSync("pwsh.exe", [
           "-NoProfile",
           "-Command",
           [
             `Stop-ScheduledTask -TaskName '${taskName}' -ErrorAction SilentlyContinue`,
             `Unregister-ScheduledTask -TaskName '${taskName}' -Confirm:$false -ErrorAction SilentlyContinue`,
-            `if (Test-Path '${pidFile}') { $sshdPid = Get-Content '${pidFile}' -ErrorAction SilentlyContinue; if ($sshdPid) { Get-Process -Id $sshdPid -ErrorAction SilentlyContinue | Stop-Process -Force } }`,
+            ...(sshdPid === null
+              ? []
+              : [
+                  `if (Get-Process -Id ${sshdPid} -ErrorAction SilentlyContinue) { Stop-Process -Id ${sshdPid} -Force }`,
+                ]),
           ].join("; "),
         ]);
-        await new Promise<void>((resolve) => setTimeout(resolve, 200));
+        if (sshdPid !== null) {
+          sshdProcessExited = await waitForProcessExit(sshdPid, 8_000);
+        }
+        try {
+          await waitTcp(sshPort, false, 8_000);
+          sshdListenerClosed = true;
+        } catch {
+          sshdListenerClosed = false;
+        }
       }
       if (accountCreated) {
         runSync("pwsh.exe", [
@@ -1452,11 +1499,15 @@ test(
         temporaryAccountRemoved: accountRemoved,
         temporaryScheduledTaskRemoved: taskRemoved,
         temporaryBundleRemoved: !existsSync(bundle),
+        temporarySshdProcessExited: sshdProcessExited,
+        temporarySshdListenerClosed: sshdListenerClosed,
       };
       const cleanupPassed =
         cleanup.temporaryAccountRemoved &&
         cleanup.temporaryScheduledTaskRemoved &&
-        cleanup.temporaryBundleRemoved;
+        cleanup.temporaryBundleRemoved &&
+        cleanup.temporarySshdProcessExited &&
+        cleanup.temporarySshdListenerClosed;
       if (matrixPassed) {
         assert.equal(
           cleanupPassed,

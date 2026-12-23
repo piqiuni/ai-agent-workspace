@@ -1,6 +1,8 @@
-import type { MobileRouteDescriptor } from '../../security/contracts';
-import type { SshRouteDescriptor } from '../../security/contracts';
-import type { E2eeChannelBinding } from '../e2eeContracts';
+import type {
+  MobileRouteDescriptor,
+  SshRouteDescriptor,
+} from '../../security/contracts';
+import type { E2eeRouteBinding } from '../e2eeContracts';
 import type { RelayDialer } from '../relay/relayTransport';
 import type { ConnectionFailureCode } from '../../features/connect/types';
 import {
@@ -8,19 +10,6 @@ import {
   type SshDirectChannel,
   type SshDirectDialer,
 } from './contracts';
-
-export interface SshE2eeRouteBinding {
-  readonly kind: 'ssh';
-  readonly host: string;
-  readonly port: number;
-  readonly username: string;
-  readonly hostKeyFingerprint: string;
-  readonly mobileProtocolPort: number;
-}
-
-export type FullE2eeRouteBinding =
-  | Extract<E2eeChannelBinding['route'], { readonly kind: 'relay' }>
-  | SshE2eeRouteBinding;
 
 export type ConnectionChannel = Pick<
   SshDirectChannel,
@@ -59,7 +48,7 @@ export function startRouteDial(input: RouteDialInput): Promise<ConnectionChannel
 
 export function e2eeRouteBindingFor(
   route: MobileRouteDescriptor,
-): FullE2eeRouteBinding {
+): E2eeRouteBinding {
   if (route.kind === 'relay') return { kind: 'relay', routeId: route.routeId };
   const binding = {
     kind: 'ssh' as const,
@@ -74,7 +63,7 @@ export function e2eeRouteBindingFor(
 
 export function createSshE2eeRouteBinding(
   route: SshRouteDescriptor,
-): Readonly<SshE2eeRouteBinding> {
+): Readonly<Extract<E2eeRouteBinding, { readonly kind: 'ssh' }>> {
   if (
     !route ||
     route.kind !== 'ssh' ||

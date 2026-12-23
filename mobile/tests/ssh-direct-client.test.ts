@@ -71,7 +71,7 @@ class FakeAdapter implements SshDirectNativeAdapter {
   readonly requests: SshDirectNativeRequest[] = [];
   closeCalls = 0;
   connectCalls = 0;
-  resultUrl = 'http://127.0.0.1:54321/';
+  resultUrl: string | null = 'http://127.0.0.1:54321/';
   failConnect = false;
   failClose = false;
 
@@ -273,6 +273,75 @@ test('grant is checked before and after attach; revocation closes and blocks rec
   assert.equal(adapter.connectCalls, 1);
 });
 
+test('connect cleanup failures degrade the client and retain the native handle for every rejection path', async () => {
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly resultUrl: string | null;
+    readonly authorization: boolean[];
+  }> = [
+    {
+      name: 'authorization revoke after attach',
+      resultUrl: 'http://127.0.0.1:54321',
+      authorization: [true, false],
+    },
+    {
+      name: 'invalid local URL',
+      resultUrl: 'http://0.0.0.0:54321',
+      authorization: [true, true],
+    },
+    {
+      name: 'missing mobile protocol stream',
+      resultUrl: null,
+      authorization: [true, true],
+    },
+  ];
+  for (const candidate of cases) {
+    const adapter = new FakeAdapter();
+    adapter.failClose = true;
+    adapter.resultUrl = candidate.resultUrl;
+    const client = new SshDirectClient(adapter, authorizer(candidate.authorization));
+    await assert.rejects(
+      client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+      (error) => code(error) === 'ssh_tunnel_close_failed',
+      candidate.name,
+    );
+    assert.equal(adapter.closeCalls, 1, candidate.name);
+    assert.equal(client.getState(), 'degraded', candidate.name);
+    await assert.rejects(
+      client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+      (error) => code(error) === 'ssh_tunnel_close_failed',
+      candidate.name,
+    );
+    assert.equal(adapter.connectCalls, 1, candidate.name);
+  }
+});
+
+test('revocation during the second authorization check cannot attach a late tunnel', async () => {
+  const adapter = new FakeAdapter();
+  adapter.failClose = true;
+  let checks = 0;
+  let client: SshDirectClient;
+  client = new SshDirectClient(adapter, {
+    async isAuthorized() {
+      checks += 1;
+      if (checks === 2) await client.revoke();
+      return true;
+    },
+  });
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    (error) => code(error) === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(checks, 2);
+  assert.equal(adapter.closeCalls, 1);
+  assert.equal(client.getState(), 'degraded');
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    (error) => code(error) === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(adapter.connectCalls, 1);
+});
+
 test('native failure maps to one stable error and is never retried automatically', async () => {
   const adapter = new FakeAdapter();
   adapter.failConnect = true;
@@ -336,4 +405,42 @@ test('revocation during a pending native connect closes the late tunnel', async 
   );
   assert.equal(closeCalls, 1);
   assert.equal(client.getState(), 'revoked');
+});
+
+test('failed late-tunnel cleanup after revocation keeps the handle and blocks retry', async () => {
+  let resolveConnect:
+    | ((tunnel: SshDirectNativeTunnel) => void)
+    | undefined;
+  let connectCalls = 0;
+  let closeCalls = 0;
+  const adapter: SshDirectNativeAdapter = {
+    connectFixedForward() {
+      connectCalls += 1;
+      return new Promise((resolve) => {
+        resolveConnect = resolve;
+      });
+    },
+  };
+  const client = new SshDirectClient(adapter, authorizer([true]));
+  const pending = client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION);
+  await Promise.resolve();
+  await client.revoke();
+  resolveConnect?.({
+    localGatewayUrl: 'http://127.0.0.1:54322',
+    async close() {
+      closeCalls += 1;
+      throw new Error('late close failed');
+    },
+  });
+  await assert.rejects(
+    pending,
+    (error) => code(error) === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(closeCalls, 1);
+  assert.equal(client.getState(), 'degraded');
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, AUTHORIZATION),
+    (error) => code(error) === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(connectCalls, 1);
 });

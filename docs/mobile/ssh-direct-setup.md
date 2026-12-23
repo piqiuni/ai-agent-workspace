@@ -6,8 +6,10 @@ SSH Direct is not reachable from the default production mobile runtime: this
 branch ships no platform-native SSH bridge or protected SSH credential
 lifecycle, and `createDefaultSshRouteDialer()` returns `undefined` unless an
 application explicitly installs one. Mobile SSH acceptance stays blocked until
-a real iOS/Android bridge, the #447 connection wiring and physical-device
-tests are complete.
+a real iOS/Android bridge, the relay-only runtime/provider wiring and
+physical-device tests are complete. This server/contract hardening slice can
+merge independently; full `#409` remains open for those native and runtime
+layers.
 
 ## Target topology
 
@@ -53,8 +55,11 @@ default mobile bundle does not contain an implementation of
 `SshDirectNativeBridge`, and presenting a PEM key or a JavaScript/test tunnel
 is forbidden. `createDefaultSshRouteDialer()` therefore returns `undefined`;
 Relay routes remain selected when present and SSH-only routes remain
-unavailable. Do not substitute a test fake or claim that the isolated Windows
-matrix proves the mobile path.
+unavailable. `#447` now supplies canonical five-field `E2eeRouteBinding` /
+`NativeBoundE2eeStartInput` contracts and the controller SSH hook, but it does
+not supply a production native SSH implementation or key lifecycle. Do not
+substitute a test fake or claim that the isolated Windows matrix proves the
+mobile path.
 
 A future native bridge must keep the fixed-forward-only surface, pin the Host
 Key algorithm and full SHA-256 fingerprint, read the key only through an opaque
@@ -263,8 +268,13 @@ must contain all 14 keys from `SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS` set to
 
 Produce this file from your real Windows OpenSSH verification evidence and the
 trusted verifier/helper; never hand-edit it to turn a failed check into
-`true`. Host and account values in the file must match the approved mobile
-Route exactly.
+`true`. The policy file is trusted local operator configuration, not a signed
+remote attestation. Its `evidenceDigest` provides local provenance binding over
+the evidence tuple and Route fields, detects accidental edits or evidence
+replay, and does not prove who created the file or replace OS file protection;
+no additional policy signature is required by the current contract. Protect
+the file with OS permissions/ACL and keep its host and account values equal to
+the approved mobile Route.
 
 ## Runtime wiring
 
@@ -389,8 +399,10 @@ sanitized v2 JSON record containing:
   `buildTarget`;
 - the dynamically recorded `checks[]` (only added after assertions pass),
   `missingChecks[]`, mandatory `passwordSubcase`, and overall `passed`;
-- all cleanup flags plus `cleanupPassed`, which must be true for a passing
-  run; and
+- cleanup flags (`temporaryAccountRemoved`, `temporaryScheduledTaskRemoved`,
+  `temporaryBundleRemoved`, `temporarySshdProcessExited`,
+  `temporarySshdListenerClosed`) plus `cleanupPassed`, all of which must be
+  true for a passing run; and
 - commit SHA plus `workingTreeDirty`, `trackedFilesDirty`,
   `untrackedFilesPresent`, and `exactCommit` (true only when Git reports a
   clean worktree).
@@ -414,11 +426,12 @@ checking or rewrite the user's known_hosts entry.
 
 Cleanup is bounded to the temporary artifacts created by the test: the
 temporary account and SYSTEM scheduled task are removed, the isolated process
-is stopped, and the OS-temp bundle (including its test-only `known_hosts` and
-keys) is deleted. The test never writes `%ProgramData%\ssh\sshd_config`, never
-installs/replaces the system `sshd` service, and never reads or modifies
-`~/.ssh/known_hosts`. All three cleanup checks must be true; the test fails
-otherwise.
+is stopped, the test waits for the recorded temporary `sshd` PID to exit and
+its TCP listener to close, and the OS-temp bundle (including its test-only
+`known_hosts` and keys) is deleted. The test never writes
+`%ProgramData%\ssh\sshd_config`, never installs/replaces the system `sshd`
+service, and never reads or modifies `~/.ssh/known_hosts`. All five cleanup
+checks must be true; the test fails otherwise.
 
 ## Revocation and cleanup
 
@@ -473,7 +486,8 @@ locally, while the Gateway enforces the effective custom port.
 The isolated matrix establishes local Windows account/OpenSSH configuration
 behavior for the tested build. It does not establish iOS Secure Enclave or
 Android Keystore hardware behavior, cross-compiled native module stability,
-the missing production mobile SSH bridge and credential lifecycle, #447
-connection wiring, App Store/Google Play packaging, real background behavior or
-target-host firewall/ACL acceptance. Those remain `#391` S1–S6 and the platform
-Acceptance Issues.
+the missing production mobile SSH bridge and `sshkey:v1` issuance/storage/
+rotation/revocation/zeroization lifecycle, relay-only runtime/provider wiring,
+App Store/Google Play packaging, real background behavior or target-host
+firewall/ACL acceptance. Those remain `#391` S1–S6 and the platform Acceptance
+Issues.

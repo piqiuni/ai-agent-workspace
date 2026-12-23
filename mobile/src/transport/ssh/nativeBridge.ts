@@ -6,10 +6,7 @@ import {
   type SshDirectNativeRequest,
   type SshDirectNativeTunnel,
 } from './contracts';
-import {
-  assertSshDirectNativeRequest,
-  normalizeLocalSshGatewayUrl,
-} from './nativeAdapter';
+import { assertSshDirectNativeRequest } from './nativeAdapter';
 
 const HANDLE_PATTERN = /^sshfwd:v1:[A-Za-z0-9_-]{8,96}$/;
 const MAX_POLL_BYTES = 65_535 + 8;
@@ -85,21 +82,15 @@ export function createNativeSshDirectAdapter(
         throw translateNativeError(error);
       }
       if (!opened || typeof opened.handleId !== 'string' || !HANDLE_PATTERN.test(opened.handleId)) {
-        if (typeof opened?.handleId === 'string' && HANDLE_PATTERN.test(opened.handleId)) {
-          await bridge.sshClose(opened.handleId).catch(() => {});
-        }
         throw new SshDirectNativeError('ssh_native_connect_failed');
       }
-      let localGatewayUrl: string | null = null;
-      if (opened.localGatewayUrl !== undefined && opened.localGatewayUrl !== null) {
-        try {
-          localGatewayUrl = normalizeLocalSshGatewayUrl(opened.localGatewayUrl);
-        } catch {
-          await bridge.sshClose(opened.handleId).catch(() => {});
-          throw new SshDirectNativeError('ssh_native_connect_failed');
-        }
-      }
-      return new NativeSshTunnel(bridge, opened.handleId, localGatewayUrl);
+      // URL validation runs in SshDirectClient after handle ownership transfers.
+      // If it fails, the client can retain the handle when sshClose also fails.
+      return new NativeSshTunnel(
+        bridge,
+        opened.handleId,
+        opened.localGatewayUrl ?? null,
+      );
     },
   });
 }
