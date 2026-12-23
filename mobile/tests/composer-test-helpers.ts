@@ -23,6 +23,12 @@ export function makeOperationId(sequence: number): string {
   return `00000000-0000-4000-8000-${sequence.toString(16).padStart(12, '0')}`;
 }
 
+export function mediaToken(sequence: number): string {
+  return `${sequence % 2 === 1 ? '_-' : '--'}${sequence
+    .toString()
+    .padStart(30, '0')}`;
+}
+
 export function makeSnapshot(overrides: Partial<ComposerSnapshot> = {}): ComposerSnapshot {
   const base: ComposerSnapshot = {
     sessionId: 'session-test',
@@ -143,7 +149,7 @@ export class FakeComposerClient implements ComposerGatewayClient {
     input: ComposerUploadInput,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<ComposerAttachmentReceipt> = async (input) => ({
-    attachmentId: input.uploadId,
+    attachmentId: mediaToken(this.uploadCalls.length),
     name: input.attachment.name,
     kind: input.attachment.kind,
     mimeType: input.attachment.mimeType,

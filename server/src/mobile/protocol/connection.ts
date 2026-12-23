@@ -222,12 +222,20 @@ export class MobileProtocolConnection {
           safeToRetrySameOperation: false,
         });
       }
-      await handler({
-        frame,
-        auth: this.auth,
-        connectionId: this.connectionId,
-        connectionEpoch: this.connectionEpoch,
-      });
+      try {
+        await handler({
+          frame,
+          auth: this.auth,
+          connectionId: this.connectionId,
+          connectionEpoch: this.connectionEpoch,
+        });
+      } catch (error) {
+        const protocolError = normalizeProtocolError(error);
+        if (protocolError.code === "authorization_revoked") throw protocolError;
+        // Transfer-specific rejections fail only that upload. The caller polls
+        // its ticket state; unrelated operations keep their connection.
+        return;
+      }
     } catch (error) {
       const protocolError = normalizeProtocolError(error);
       if (protocolError.code === "authorization_revoked") {

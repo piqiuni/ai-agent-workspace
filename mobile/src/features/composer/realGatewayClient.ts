@@ -7,6 +7,7 @@ import {
 import { createMobileOperationId, isMobileOperationId } from '../../shared/mobileOperationIds';
 import { composerSha256, ComposerSha256 } from './composerSha256';
 import { validateComposerSnapshot } from './composerValidation';
+import { isMediaRefToken } from './mediaRefToken';
 import {
   ComposerGatewayError,
   type ComposerAttachmentReceipt,
@@ -33,8 +34,8 @@ const DETERMINISTIC_PROTOCOL_ERRORS = new Set([
   'forbidden',
   'not_found',
   'conflict',
+  'busy',
   'message_too_large',
-  'authorization_revoked',
 ]);
 
 export interface RealComposerTransport {
@@ -401,7 +402,7 @@ export function createRealComposerGatewayClient(
           });
         }
         const attachmentId = complete.resultRef.id;
-        if (!SAFE_ID.test(attachmentId)) {
+        if (!isMediaRefToken(attachmentId)) {
           throw new ComposerGatewayError({
             code: 'operation_receipt_invalid',
             outcomeUnknown: true,
@@ -486,7 +487,7 @@ function validateUploadStatus(raw: unknown, expectedUploadId: string): UploadSta
     raw.ranges.length > 1 ||
     !(
       raw.attachmentId === null ||
-      (typeof raw.attachmentId === 'string' && SAFE_ID.test(raw.attachmentId))
+      (isMediaRefToken(raw.attachmentId))
     )
   ) {
     return null;

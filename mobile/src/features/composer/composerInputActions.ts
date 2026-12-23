@@ -47,6 +47,7 @@ export interface ComposerAttachmentHost {
   nextLocalId(): string;
   isReady(): boolean;
   isDisposed(): boolean;
+  markUploadUnknown(uploadId: string, operationId: string | null): void;
 }
 
 export class ComposerAttachmentRuntime {
@@ -348,32 +349,7 @@ export class ComposerAttachmentRuntime {
       return true;
     } catch (error) {
       if (error instanceof ComposerGatewayError && error.outcomeUnknown) {
-        const current = this.host.getState();
-        const attachments = current.attachments.map((item) =>
-          item.uploadId === uploadId
-            ? Object.freeze({
-                ...item,
-                uploadState: 'failed' as const,
-                errorCode: 'attachment_upload_failed' as const,
-              })
-            : item,
-        );
-        const unknownOperationIds =
-          error.operationId && !current.unknownOperationIds.includes(error.operationId)
-            ? [...current.unknownOperationIds, error.operationId]
-            : current.unknownOperationIds;
-        this.host.setState({
-          ...current,
-          attachments,
-          operation: {
-            kind: null,
-            operationId: null,
-            state: 'outcome_unknown',
-            errorCode: 'operation_outcome_unknown',
-          },
-          errorCode: 'operation_outcome_unknown',
-          unknownOperationIds,
-        });
+        this.host.markUploadUnknown(uploadId, error.operationId);
         return false;
       }
       if (!signal.aborted && !this.host.isDisposed() && this.host.isReady()) {

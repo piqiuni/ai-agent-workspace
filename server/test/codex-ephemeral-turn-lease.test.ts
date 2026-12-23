@@ -17,7 +17,13 @@ const tempBase = await realpath(os.tmpdir());
 const tempDir = await mkdtemp(path.join(tempBase, "codex-ephemeral-turn-lease-"));
 process.env.CODEX_HUB_DATA = tempDir;
 
-const { db, createUser, insertHost, saveConversationState } = await import("../src/db.js");
+const {
+  db,
+  createUser,
+  insertHost,
+  saveConversationState,
+  setUserClaudeResumeMode,
+} = await import("../src/db.js");
 const { createSessionToken } = await import("../src/auth.js");
 const { conversationIdentityKey } = await import("../src/contracts.js");
 const { resolveGatewayCodexBinary } = await import("../src/codexTerminalPrereq.js");
@@ -732,13 +738,16 @@ test("input.ts and stream.ts guard paseo:/claude: boundaries and enrichCodexStre
     });
     assert.equal(paseoInt.status, 409);
 
-    // claude: blocked with 409 by default
+    // The built-in Claude handler enforces the pty-only mode before dispatch.
+    setUserClaudeResumeMode(userId, "pty-only");
     const claudeDefault = await fetch(`${base}/api/hosts/${localHost.id}/sessions/claude:sess-1/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: "hello" }),
     });
-    assert.equal(claudeDefault.status, 409);
+    const claudeDefaultBody = await claudeDefault.text();
+    assert.equal(claudeDefault.status, 409, claudeDefaultBody);
+    setUserClaudeResumeMode(userId, "turn-resume");
 
     // claude: invokes clean provider hook when registered without touching Codex RPC
     let hookCalledWith: string | null = null;

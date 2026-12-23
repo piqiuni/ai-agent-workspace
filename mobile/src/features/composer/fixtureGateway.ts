@@ -220,7 +220,7 @@ export function createFixtureComposerGateway(
     async uploadAttachment(input, options) {
       await delay(options?.signal);
       return {
-        attachmentId: input.uploadId,
+        attachmentId: '_-000000000000000000000000000001',
         name: input.attachment.name,
         kind: input.attachment.kind,
         mimeType: input.attachment.mimeType,

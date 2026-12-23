@@ -23,6 +23,8 @@ import {
 } from './composerValidation';
 import { ComposerOperationIdAllocator } from './composerOperationIds';
 import { ComposerSnapshotRuntime } from './composerSnapshotRuntime';
+import { isMediaRefToken } from './mediaRefToken';
+import type { ComposerUnknownWriteGuard } from './unknownWriteGuard';
 import {
   INITIAL_COMPOSER_STATE,
   type ComposerAttachmentKind,
@@ -42,6 +44,8 @@ import {
 
 export { mergeVoiceTranscriptIntoDraft } from './composerGuards';
 
+const PERSISTENT_GUARD_UNREADABLE = 'persistent-guard-unreadable';
+
 export class ComposerController {
   private readonly client: ComposerGatewayClient;
   private readonly platform: ComposerPlatformAdapter;
@@ -49,6 +53,7 @@ export class ComposerController {
   private readonly localIdFactory: () => string;
   private readonly listeners = new Set<(state: ComposerState) => void>();
   private readonly unknownOperationIds = new Set<string>();
+  private readonly unknownWriteGuard?: ComposerUnknownWriteGuard;
   private readonly operationIds: ComposerOperationIdAllocator;
   private readonly snapshots: ComposerSnapshotRuntime;
   private readonly attachmentRuntime: ComposerAttachmentRuntime;
@@ -69,6 +74,7 @@ export class ComposerController {
     this.client = client;
     this.platform = platform;
     this.sessionId = sessionId;
+    this.unknownWriteGuard = options.unknownWriteGuard;
     this.connection = options.connection ?? 'ready';
     this.operationIds = new ComposerOperationIdAllocator(options.createOperationId);
     this.localIdFactory =
@@ -97,6 +103,8 @@ export class ComposerController {
       nextLocalId: () => this.nextLocalId(),
       isReady: () => this.connection === 'ready',
       isDisposed: () => this.disposed,
+      markUploadUnknown: (uploadId, operationId) =>
+        this.markUploadUnknown(uploadId, operationId),
     });
     this.voiceRuntime = new ComposerVoiceRuntime({
       client: this.client,
@@ -126,6 +134,8 @@ export class ComposerController {
       phase: this.connection === 'offline' ? 'offline' : 'loading',
       errorCode: null,
     });
+    await this.loadUnknownWriteGuard();
+    if (this.disposed) return;
     const outcome = await this.snapshots.load();
     if (this.disposed) return;
     if (outcome === 'stale') return;
@@ -309,7 +319,7 @@ export class ComposerController {
       if (
         snapshot.capabilities.attachments !== 'supported' ||
         !entry.attachmentId ||
-        !isSafeOpaqueId(entry.attachmentId)
+        !isMediaRefToken(entry.attachmentId)
       ) {
         this.setError('attachment_not_ready');
         return false;
@@ -455,6 +465,52 @@ export class ComposerController {
     return this.attachmentRuntime.cancelUpload(uploadId);
   }
 
+  private async loadUnknownWriteGuard(): Promise<void> {
+    if (!this.unknownWriteGuard) return;
+    try {
+      const ids = await this.unknownWriteGuard.load();
+      for (const id of ids) this.unknownOperationIds.add(id);
+    } catch {
+      this.unknownOperationIds.add(PERSISTENT_GUARD_UNREADABLE);
+    }
+    if (this.unknownOperationIds.size === 0) return;
+    this.setState({
+      ...this.state,
+      unknownOperationIds: [...this.unknownOperationIds],
+      errorCode: 'unknown_write_blocked',
+    });
+  }
+
+  private markUploadUnknown(uploadId: string, operationId: string | null): void {
+    if (this.disposed) return;
+    const writeId = operationId ?? 'upload-outcome-unknown';
+    this.unknownOperationIds.add(writeId);
+    this.persistUnknownWrite(writeId);
+    this.snapshots.fence();
+    this.operationRun += 1;
+    const current = this.state;
+    this.setState({
+      ...current,
+      attachments: current.attachments.map((item) =>
+        item.uploadId === uploadId
+          ? Object.freeze({
+              ...item,
+              uploadState: 'failed' as const,
+              errorCode: 'attachment_upload_failed' as const,
+            })
+          : item,
+      ),
+      operation: {
+        kind: null,
+        operationId,
+        state: 'outcome_unknown',
+        errorCode: 'operation_outcome_unknown',
+      },
+      errorCode: 'operation_outcome_unknown',
+      unknownOperationIds: [...this.unknownOperationIds],
+    });
+  }
+
   removeAttachment(uploadId: string): boolean {
     return this.attachmentRuntime.removeAttachment(uploadId);
   }
@@ -590,7 +646,10 @@ export class ComposerController {
     if (this.disposed || run !== this.operationRun) return;
     this.snapshots.fence();
     const operationId = this.state.operation.operationId;
-    if (operationId) this.unknownOperationIds.add(operationId);
+    if (operationId) {
+      this.unknownOperationIds.add(operationId);
+      this.persistUnknownWrite(operationId);
+    }
     this.operationRun += 1;
     this.setState({
       ...this.state,
@@ -609,6 +668,15 @@ export class ComposerController {
       operation: { kind, operationId, state: 'submitting', errorCode: null },
       errorCode: null,
       noticeCode: null,
+    });
+  }
+
+  private persistUnknownWrite(operationId: string): void {
+    if (!this.unknownWriteGuard) return;
+    void this.unknownWriteGuard.record(operationId).catch(() => {
+      if (this.disposed) return;
+      this.unknownOperationIds.add(PERSISTENT_GUARD_UNREADABLE);
+      this.setError('unknown_write_blocked');
     });
   }
 

@@ -13,6 +13,7 @@ import { ensureModelGatewaySchema } from "./modelGatewaySchema.js";
 import { ensureModelGatewayChatSchema } from "../modelGateway/chat/schema.js";
 import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
 import { ensureAgentCapacitySchema } from "./agentCapacitySchema.js";
+import { ensureMediaRefSchema } from "./mediaRefSchema.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -571,6 +572,10 @@ CREATE TABLE IF NOT EXISTS media_refs (
   host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
   scope TEXT NOT NULL DEFAULT 'upload',
   workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  session_id TEXT,
+  device_id TEXT,
+  connection_id TEXT,
+  connection_epoch TEXT,
   path TEXT NOT NULL,
   cwd TEXT,
   kind TEXT NOT NULL,
@@ -685,21 +690,7 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
     `);
   }
 
-  // Legacy data directories already have `media_refs` without scope columns.
-  const mediaRefColumns = new Set(
-    (database.prepare("PRAGMA table_info(media_refs)").all() as Array<{ name: string }>)
-      .map((column) => column.name),
-  );
-  if (!mediaRefColumns.has("scope")) {
-    database.exec("ALTER TABLE media_refs ADD COLUMN scope TEXT NOT NULL DEFAULT 'upload'");
-    // Pre-scope tokens could point at arbitrary Host paths. They cannot be
-    // classified after the fact, so revoke the handles instead of grandfathering
-    // them into the trusted-upload scope. The underlying files are left alone.
-    database.exec("DELETE FROM media_refs");
-  }
-  if (!mediaRefColumns.has("workspace_id")) {
-    database.exec("ALTER TABLE media_refs ADD COLUMN workspace_id TEXT");
-  }
+  ensureMediaRefSchema(database);
 
   // Legacy data directories already have `delegation_runs` without cleanup
   // columns. Cleanup remains unrequested until an explicit POST arrives.

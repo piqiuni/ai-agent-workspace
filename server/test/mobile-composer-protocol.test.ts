@@ -28,24 +28,66 @@ import type {
   MobileAuthContext,
   MobileOperationHandlerResult,
 } from "../src/mobile/protocol/types.js";
+import type {
+  SessionInterruptInput,
+  SessionMessageInput,
+} from "../src/mobile/composer/sessionInputTypes.js";
 import type { GatewayWorkSessionRecord } from "../src/mobile/protocol/sessionProjection.js";
 
 const NOW = 1_800_000_000_000;
 const SESSION_ID = "sess:v1:0123456789abcdef0123456789abcdef";
+const AUTH_GRANTS = [
+  "sessions.read",
+  "sessions.send",
+  "sessions.interrupt",
+  "files.upload",
+] as const;
+
+function resourceFor(capability: string) {
+  return {
+    kind: capability === "files.upload" ? ("workspace" as const) : ("conversation" as const),
+    id: capability === "files.upload" ? "workspace-1" : SESSION_ID,
+  };
+}
+
+function constraintsFor(capability: string) {
+  return capability === "files.upload"
+    ? { maxAttachmentBytes: 2 * 1024 * 1024 }
+    : {};
+}
+
+function grantScopesFor(
+  grants: readonly string[],
+): NonNullable<MobileAuthContext["grantScopes"]> {
+  return grants.map((capability) => ({
+    capability,
+    resource: resourceFor(capability),
+    constraints: constraintsFor(capability),
+  })) as unknown as NonNullable<MobileAuthContext["grantScopes"]>;
+}
+
 const AUTH: MobileAuthContext = {
   userId: "user-1",
   deviceId: "dev:v1:test-device",
   grantRevision: "7",
-  grants: [
-    "sessions.read",
-    "sessions.send",
-    "sessions.interrupt",
-    "files.upload",
-  ],
+  grants: AUTH_GRANTS,
+  grantScopes: grantScopesFor(AUTH_GRANTS),
 };
 
 function uuid(sequence: number): string {
   return `00000000-0000-4000-8000-${sequence.toString(16).padStart(12, "0")}`;
+}
+
+function mediaToken(sequence: number): string {
+  return `${sequence % 2 === 1 ? "_-" : "--"}${sequence
+    .toString()
+    .padStart(30, "0")}`;
+}
+
+function pngPayload(size: number, fill = 0x61): Buffer {
+  const payload = Buffer.alloc(size, fill);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(payload);
+  return payload;
 }
 
 function host(kind: "local" | "ssh" | "agent" = "local"): HostRow {
@@ -70,7 +112,7 @@ function resolvedSession(
       hostId: "host-1",
       workspaceId: "workspace-1",
       provider,
-      nativeId: provider === "claude-code" ? "claude:native-1" : provider === "agy" ? "agy:native-1" : "native-1",
+      nativeId: "native-1",
       title: "Real session",
       model: "gpt-test",
       status,
@@ -108,15 +150,8 @@ function identityRepository(grants = AUTH.grants) {
             deviceId,
             userId,
             capability,
-            resource: {
-              kind: capability === "files.upload" ? "workspace" : "conversation",
-              id: capability === "files.upload" ? "workspace-1" : SESSION_ID,
-            },
-            constraints: {
-              ...(capability === "files.upload"
-                ? { maxAttachmentBytes: 2 * 1024 * 1024 }
-                : {}),
-            },
+            resource: resourceFor(capability),
+            constraints: constraintsFor(capability),
             grantRevision: 7,
             createdAt: NOW,
             revokedAt: null,
@@ -134,6 +169,7 @@ function harness(options: {
   const auth: MobileAuthContext = {
     ...AUTH,
     grants: options.grants ?? AUTH.grants,
+    grantScopes: grantScopesFor(options.grants ?? AUTH.grants),
   };
   const registry = new MobileProtocolRegistry();
   const uploadDirectory = fs.mkdtempSync(
@@ -148,13 +184,17 @@ function harness(options: {
       now: () => NOW,
       randomUUID: () => uuid(100),
       registerMediaRef: (input) => {
-        const token = `attach:v1:${mediaRefs.size + 1}`;
+        const token = mediaToken(mediaRefs.size + 1);
         const row: MediaRefRow = {
           token,
           userId: input.userId,
           hostId: input.hostId,
           scope: "upload",
-          workspaceId: null,
+          workspaceId: input.workspaceId ?? null,
+          sessionId: input.sessionId ?? null,
+          deviceId: input.deviceId ?? null,
+          connectionId: input.connectionId ?? null,
+          connectionEpoch: input.connectionEpoch ?? null,
           path: input.path,
           cwd: null,
           kind: input.kind,
@@ -170,6 +210,8 @@ function harness(options: {
     });
   let sendCalls = 0;
   const sentBodies: Record<string, unknown>[] = [];
+  const sentTargets: SessionMessageInput["target"][] = [];
+  const interruptTargets: SessionInterruptInput["target"][] = [];
   const model = new GatewayMobileComposerModel({
     resolver: resolverFor(options.session),
     uploads,
@@ -179,11 +221,15 @@ function harness(options: {
     executeMessage: async (input) => {
       sendCalls += 1;
       sentBodies.push(input.body);
+      sentTargets.push(input.target);
       return options.executeMessage
         ? options.executeMessage()
         : { ok: true, payload: { ok: true, mode: "start" } };
     },
-    executeInterrupt: async () => ({ ok: true, payload: { ok: true, turnId: "turn-1" } }),
+    executeInterrupt: async (input) => {
+      interruptTargets.push(input.target);
+      return { ok: true, payload: { ok: true, turnId: "turn-1" } };
+    },
   });
   registerMobileComposerProtocol(registry, model);
   const ledger = new InMemoryOperationLedger({ now: () => NOW });
@@ -243,6 +289,8 @@ function harness(options: {
     ready,
     request,
     sentBodies,
+    sentTargets,
+    interruptTargets,
     sendCalls: () => sendCalls,
     uploadDirectory,
     dispose: () => {
@@ -354,7 +402,7 @@ test("sessions.send and sessions.interrupt use the real operation ledger once pe
 test("staged upload uses binary frames, verifies ranges, finalizes once, and sends verified media", async () => {
   const h = harness();
   await h.ready();
-  const payload = Buffer.alloc(70_000, 0x61);
+  const payload = pngPayload(70_000);
   const begin = operationReceipt(
     await h.request(
       "attachments.upload.begin",
@@ -407,7 +455,23 @@ test("staged upload uses binary frames, verifies ranges, finalizes once, and sen
   );
   assert.equal(complete.state, "completed");
   const attachmentId = (complete.resultRef as { id: string }).id;
-  assert.match(attachmentId, /^attach:v1:1$/);
+  assert.equal(attachmentId, mediaToken(1));
+  assert.deepEqual(
+    {
+      sessionId: h.mediaRefs.get(attachmentId)?.sessionId,
+      workspaceId: h.mediaRefs.get(attachmentId)?.workspaceId,
+      deviceId: h.mediaRefs.get(attachmentId)?.deviceId,
+      connectionId: h.mediaRefs.get(attachmentId)?.connectionId,
+      connectionEpoch: h.mediaRefs.get(attachmentId)?.connectionEpoch,
+    },
+    {
+      sessionId: SESSION_ID,
+      workspaceId: "workspace-1",
+      deviceId: AUTH.deviceId,
+      connectionId: uuid(800),
+      connectionEpoch: "epoch-1",
+    },
+  );
 
   const send = operationReceipt(
     await h.request(
@@ -424,12 +488,17 @@ test("staged upload uses binary frames, verifies ranges, finalizes once, and sen
   assert.deepEqual(h.sentBodies[0]?.attachments, [
     { type: "localImage", media: attachmentId },
   ]);
-  h.mediaRefs.set("attach:v1:forged", {
-    token: "attach:v1:forged",
+  const forgedToken = mediaToken(99);
+  h.mediaRefs.set(forgedToken, {
+    token: forgedToken,
     userId: AUTH.userId,
     hostId: "host-1",
     scope: "workspace",
     workspaceId: "workspace-1",
+    sessionId: null,
+    deviceId: null,
+    connectionId: null,
+    connectionEpoch: null,
     path: "/untrusted/not-allowed.png",
     cwd: null,
     kind: "image",
@@ -445,7 +514,7 @@ test("staged upload uses binary frames, verifies ranges, finalizes once, and sen
       {
         sessionId: SESSION_ID,
         text: "",
-        attachmentIds: ["attach:v1:forged"],
+        attachmentIds: [forgedToken],
       },
       uuid(13),
     ),
@@ -484,14 +553,18 @@ test("binary transfer rejects tamper, out-of-order, oversize, cancel, and revoke
     sha256: crypto.createHash("sha256").update(Buffer.alloc(chunkSize, 0x63)).digest(),
     payload: chunk,
   });
-  await assert.rejects(h.connection.receiveBinary(tampered));
-  assert.equal(h.connection.phase(), "closed");
+  await h.connection.receiveBinary(tampered);
+  assert.equal(h.connection.phase(), "ready");
   const tamperStatus = await h.uploads.status(uploadId, {
     auth: AUTH,
     connectionId: uuid(800),
     connectionEpoch: "epoch-1",
   });
   assert.equal(tamperStatus.state, "failed");
+  const unrelated = acceptedResult(
+    await h.request("sessions.input.snapshot", { sessionId: SESSION_ID }),
+  );
+  assert.equal(unrelated.sessionId, SESSION_ID);
   h.dispose();
 
   const protocolLimit = harness();
@@ -627,7 +700,7 @@ test("unknown attachment finalization is stored once and never replayed", async 
     }),
   });
   await h.ready();
-  const payload = Buffer.from("image-bytes");
+  const payload = pngPayload(11);
   const begin = operationReceipt(
     await h.request(
       "attachments.upload.begin",
@@ -678,6 +751,318 @@ test("unknown attachment finalization is stored once and never replayed", async 
   fs.rmSync(h.uploadDirectory, { recursive: true, force: true });
   fs.rmSync(remoteStaging, { recursive: true, force: true });
   fs.rmSync(remoteFinal, { recursive: true, force: true });
+});
+
+test("composer passes typed Provider targets for real discovery bare session ids", async () => {
+  for (const [provider, prefix] of [
+    ["claude-code", "claude:"],
+    ["agy", "agy:"],
+  ] as const) {
+    const idle = harness({ session: resolvedSession(provider, "idle") });
+    const context = {
+      auth: idle.auth,
+      requestId: uuid(700),
+      method: "sessions.send",
+      signal: new AbortController().signal,
+      now: NOW,
+      connectionId: uuid(800),
+      connectionEpoch: "epoch-1",
+      operationId: uuid(701),
+      fingerprint: "fingerprint",
+    };
+    const sent = await idle.model.send(
+      {
+        sessionId: SESSION_ID,
+        text: "typed target",
+        attachmentIds: [],
+        modelId: null,
+        permissionId: null,
+      },
+      context,
+    );
+    assert.equal(sent.state, "accepted");
+    assert.deepEqual(idle.sentTargets[0], {
+      provider,
+      nativeId: "native-1",
+      threadId: `${prefix}native-1`,
+    });
+    idle.dispose();
+
+    const running = harness({ session: resolvedSession(provider, "running") });
+    const interrupted = await running.model.interrupt(
+      { sessionId: SESSION_ID },
+      { ...context, auth: running.auth, operationId: uuid(702) },
+    );
+    assert.equal(interrupted.state, "accepted");
+    assert.deepEqual(running.interruptTargets[0], {
+      provider,
+      nativeId: "native-1",
+      threadId: `${prefix}native-1`,
+    });
+    running.dispose();
+  }
+});
+
+test("composer only advertises Provider actions backed by production handlers", async () => {
+  const sshAgy = harness({
+    session: resolvedSession("agy", "idle", "ssh"),
+  });
+  const agySnapshot = await sshAgy.model.describe(
+    { sessionId: SESSION_ID },
+    sshAgy.auth,
+    new AbortController().signal,
+  );
+  assert.equal(agySnapshot.capabilities.send, "unsupported");
+  assert.equal(agySnapshot.capabilities.interrupt, "unsupported");
+  assert.equal(agySnapshot.capabilities.attachments, "unsupported");
+  const rejectedAgy = await sshAgy.model.send(
+    {
+      sessionId: SESSION_ID,
+      text: "must not reach provider",
+      attachmentIds: [],
+      modelId: null,
+      permissionId: null,
+    },
+    {
+      auth: sshAgy.auth,
+      requestId: uuid(710),
+      method: "sessions.send",
+      signal: new AbortController().signal,
+      now: NOW,
+      connectionId: uuid(800),
+      connectionEpoch: "epoch-1",
+      operationId: uuid(711),
+      fingerprint: "fingerprint",
+    },
+  );
+  assert.equal(rejectedAgy.state, "rejected");
+  assert.equal(sshAgy.sendCalls(), 0);
+  sshAgy.dispose();
+
+  const sshClaude = harness({
+    session: resolvedSession("claude-code", "idle", "ssh"),
+  });
+  const claudeSnapshot = await sshClaude.model.describe(
+    { sessionId: SESSION_ID },
+    sshClaude.auth,
+    new AbortController().signal,
+  );
+  assert.equal(claudeSnapshot.capabilities.send, "unsupported");
+  assert.equal(claudeSnapshot.capabilities.interrupt, "unsupported");
+  assert.equal(claudeSnapshot.capabilities.attachments, "unsupported");
+  sshClaude.dispose();
+
+  const agentSession = resolvedSession("agy", "idle", "agent");
+  agentSession.host.config.providers = ["agy"];
+  const agent = harness({ session: agentSession });
+  const agentSnapshot = await agent.model.describe(
+    { sessionId: SESSION_ID },
+    agent.auth,
+    new AbortController().signal,
+  );
+  assert.equal(agentSnapshot.capabilities.send, "supported");
+  assert.equal(agentSnapshot.capabilities.interrupt, "supported");
+  assert.equal(agentSnapshot.capabilities.attachments, "unsupported");
+  const agentSend = await agent.model.send(
+    {
+      sessionId: SESSION_ID,
+      text: "agent route",
+      attachmentIds: [],
+      modelId: null,
+      permissionId: null,
+    },
+    {
+      auth: agent.auth,
+      requestId: uuid(712),
+      method: "sessions.send",
+      signal: new AbortController().signal,
+      now: NOW,
+      connectionId: uuid(800),
+      connectionEpoch: "epoch-1",
+      operationId: uuid(713),
+      fingerprint: "fingerprint",
+    },
+  );
+  assert.equal(agentSend.state, "accepted");
+  assert.equal(agent.sendCalls(), 1);
+  agent.dispose();
+});
+
+test("unknown and error raw session states are never sendable", async () => {
+  for (const status of ["error", "unknown", "future-state", null]) {
+    const h = harness({
+      session: resolvedSession("codex", status as string),
+    });
+    const snapshot = await h.model.describe(
+      { sessionId: SESSION_ID },
+      h.auth,
+      new AbortController().signal,
+    );
+    assert.equal(snapshot.sessionState, "outcome-unknown");
+    const sent = await h.model.send(
+      {
+        sessionId: SESSION_ID,
+        text: "blocked",
+        attachmentIds: [],
+        modelId: null,
+        permissionId: null,
+      },
+      {
+        auth: h.auth,
+        requestId: uuid(720),
+        method: "sessions.send",
+        signal: new AbortController().signal,
+        now: NOW,
+        connectionId: uuid(800),
+        connectionEpoch: "epoch-1",
+        operationId: uuid(721),
+        fingerprint: "fingerprint",
+      },
+    );
+    assert.equal(sent.state, "rejected");
+    assert.equal(h.sendCalls(), 0);
+    h.dispose();
+  }
+
+  const failed = harness({
+    session: resolvedSession("codex", "failed"),
+  });
+  const failedSnapshot = await failed.model.describe(
+    { sessionId: SESSION_ID },
+    failed.auth,
+    new AbortController().signal,
+  );
+  assert.equal(failedSnapshot.sessionState, "failed");
+  const retried = await failed.model.send(
+    {
+      sessionId: SESSION_ID,
+      text: "retry",
+      attachmentIds: [],
+      modelId: null,
+      permissionId: null,
+    },
+    {
+      auth: failed.auth,
+      requestId: uuid(722),
+      method: "sessions.send",
+      signal: new AbortController().signal,
+      now: NOW,
+      connectionId: uuid(800),
+      connectionEpoch: "epoch-1",
+      operationId: uuid(723),
+      fingerprint: "fingerprint",
+    },
+  );
+  assert.equal(retried.state, "accepted");
+  assert.equal(failed.sendCalls(), 1);
+  failed.dispose();
+});
+
+test("media refs bind user, host, workspace, session, device, and connection", async () => {
+  const h = harness();
+  await h.ready();
+  const binding = {
+    userId: AUTH.userId,
+    hostId: "host-1",
+    scope: "upload" as const,
+    workspaceId: "workspace-1",
+    sessionId: SESSION_ID,
+    deviceId: AUTH.deviceId,
+    connectionId: uuid(800),
+    connectionEpoch: "epoch-1",
+    path: "/trusted/upload.png",
+    cwd: null,
+    kind: "image",
+    mime: "image/png",
+    name: "upload.png",
+    size: 128,
+    createdAt: NOW,
+    expiresAt: NOW + 60_000,
+  };
+  const cases: Array<{ name: string; patch: Partial<MediaRefRow>; accepted: boolean }> = [
+    { name: "matching underscore token", patch: {}, accepted: true },
+    { name: "leading dash token", patch: {}, accepted: true },
+    {
+      name: "legacy unbound ref",
+      patch: {
+        workspaceId: null,
+        sessionId: null,
+        deviceId: null,
+        connectionId: null,
+        connectionEpoch: null,
+      },
+      accepted: false,
+    },
+    { name: "cross-session", patch: { sessionId: "sess:v1:other" }, accepted: false },
+    { name: "cross-workspace", patch: { workspaceId: "workspace-other" }, accepted: false },
+    { name: "wrong-device", patch: { deviceId: "dev:v1:other" }, accepted: false },
+    { name: "wrong-connection", patch: { connectionId: uuid(801) }, accepted: false },
+    { name: "wrong-epoch", patch: { connectionEpoch: "epoch-2" }, accepted: false },
+  ];
+  for (let index = 0; index < cases.length; index += 1) {
+    const entry = cases[index]!;
+    const token = mediaToken(index + 1);
+    const ref: MediaRefRow = { token, ...binding, ...entry.patch };
+    h.mediaRefs.set(token, ref);
+    const receipt = operationReceipt(
+      await h.request(
+        "sessions.send",
+        { sessionId: SESSION_ID, text: "", attachmentIds: [token] },
+        uuid(730 + index),
+      ),
+    );
+    assert.equal(receipt.state, entry.accepted ? "accepted" : "rejected", entry.name);
+  }
+  h.dispose();
+});
+
+test("attachment finalization rejects spoofed image bytes and wrong magic", async () => {
+  for (const payload of [
+    Buffer.from("image-bytes"),
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]),
+  ]) {
+    const h = harness();
+    await h.ready();
+    const begin = operationReceipt(
+      await h.request(
+        "attachments.upload.begin",
+        {
+          sessionId: SESSION_ID,
+          kind: "image",
+          name: "spoofed.png",
+          mimeType: "image/png",
+          sizeBytes: payload.byteLength,
+        },
+        uuid(740),
+      ),
+    );
+    assert.equal(begin.state, "completed");
+    const uploadId = (begin.resultRef as { id: string }).id;
+    await h.connection.receiveBinary(
+      encodeBinaryTransferFrame({
+        transferId: uploadId,
+        kind: "upload",
+        offset: 0,
+        sha256: crypto.createHash("sha256").update(payload).digest(),
+        payload,
+      }),
+    );
+    const complete = operationReceipt(
+      await h.request(
+        "attachments.upload.complete",
+        {
+          uploadId,
+          totalBytes: payload.byteLength,
+          sha256: crypto.createHash("sha256").update(payload).digest("hex"),
+        },
+        uuid(741),
+      ),
+    );
+    assert.equal(complete.state, "rejected");
+    assert.equal((complete.error as { code?: string }).code, "invalid_params");
+    assert.equal(h.mediaRefs.size, 0);
+    h.dispose();
+  }
 });
 
 test("production composition registers real composer methods and binary transfer handler", () => {

@@ -18,6 +18,7 @@ import {
   registerClaudeSessionInputHandler,
   type ClaudeSessionInputContext,
   type ClaudeSessionInputHandler,
+  type SessionInputTarget,
 } from "../../mobile/composer/sessionInputApplication.js";
 import { hostOr404 } from "./shared.js";
 
@@ -111,6 +112,24 @@ function inputErrorResponse(error: unknown, res: Response): void {
   }
 }
 
+function legacySessionInputTarget(sessionId: string): SessionInputTarget {
+  if (sessionId.startsWith("claude:")) {
+    return {
+      provider: "claude-code",
+      nativeId: sessionId.slice("claude:".length),
+      threadId: sessionId,
+    };
+  }
+  if (sessionId.startsWith("agy:")) {
+    return {
+      provider: "agy",
+      nativeId: sessionId.slice("agy:".length),
+      threadId: sessionId,
+    };
+  }
+  return { provider: "codex", nativeId: sessionId, threadId: sessionId };
+}
+
 sessionInputRouter.post(
   "/:id/sessions/:sid/messages",
   requireUser,
@@ -120,7 +139,7 @@ sessionInputRouter.post(
     const result = await executeSessionMessageInput({
       userId: context.userId,
       host: context.host,
-      threadId: String(req.params.sid),
+      target: legacySessionInputTarget(String(req.params.sid)),
       body: (req.body ?? {}) as Record<string, unknown>,
       signal: requestAbortSignal(res),
     });
@@ -147,7 +166,7 @@ sessionInputRouter.post(
     const result = await executeSessionInterruptInput({
       userId: context.userId,
       host: context.host,
-      threadId: String(req.params.sid),
+      target: legacySessionInputTarget(String(req.params.sid)),
       body: (req.body ?? {}) as Record<string, unknown>,
     });
     if (!result.ok) {

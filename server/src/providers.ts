@@ -99,6 +99,7 @@ function adapterDescriptor(
 
   if (provider === "agy") {
     const acp = host.kind === "local" || host.kind === "ssh";
+    const agentNative = host.kind === "agent";
     return {
       provider,
       availability: "available",
@@ -108,8 +109,8 @@ function adapterDescriptor(
         discover: "supported",
         read: "supported",
         stream: "supported",
-        send: "supported",
-        interrupt: "supported",
+        send: acp || agentNative ? "supported" : "unsupported",
+        interrupt: acp || agentNative ? "supported" : "unsupported",
         imageInput: acp ? "unknown" : "unsupported",
         approval: acp ? "supported" : "unknown",
         fork: "unsupported",
@@ -223,6 +224,10 @@ export function providerCapabilityDescriptor(
     } else {
       // Local native resume and unloaded SSH sessions do not expose an ACP image path.
       descriptor.capabilities.imageInput = "unsupported";
+      if (host.config.kind === "ssh") {
+        descriptor.capabilities.send = "unsupported";
+        descriptor.capabilities.interrupt = "unsupported";
+      }
     }
   }
   if (descriptor.availability === "available" && provider === "codex" && host.config.kind === "agent") {

@@ -173,6 +173,7 @@ test('adapter maps real-ready identity and keeps fixture controls disabled', () 
       gatewayId: 'gw:v1:real',
       connectionEpoch: 'epoch-1',
       capabilityDigest: 'digest-1',
+      deviceId: 'device-1',
     });
     assert.equal(adapted.work, work);
     assert.equal(adapted.session, session);
@@ -272,6 +273,7 @@ test('adapter forwards invalidation reasons and previous connection identity', (
         gatewayId: 'gw:v1:real',
         connectionEpoch: 'epoch-1',
         capabilityDigest: 'digest-1',
+        deviceId: 'device-1',
       },
     },
     {
@@ -281,6 +283,7 @@ test('adapter forwards invalidation reasons and previous connection identity', (
         gatewayId: 'gw:v1:real',
         connectionEpoch: 'epoch-2',
         capabilityDigest: 'digest-1',
+        deviceId: 'device-1',
       },
     },
     {
@@ -290,6 +293,7 @@ test('adapter forwards invalidation reasons and previous connection identity', (
         gatewayId: 'gw:v1:other',
         connectionEpoch: 'epoch-1',
         capabilityDigest: 'digest-1',
+        deviceId: 'device-1',
       },
     },
   ]);

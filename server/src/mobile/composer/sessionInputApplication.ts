@@ -1,4 +1,4 @@
-import type { ProtocolErrorCode } from "@sovrel/mobile-contracts";
+import { hostSupportsAgy, interruptAgyConversation, sendAgyMessage } from "../../agy.js";
 import { agentQueueForConfig } from "../../agents.js";
 import { recordQueuedMessageIntent, type HostRow } from "../../db.js";
 import { env } from "../../env.js";
@@ -12,11 +12,10 @@ import {
 } from "../../providers/codex/ephemeralTurn.js";
 import {
   interruptLocalAgyResume,
-  LocalAgyResumeError,
   sendLocalAgyResumeMessage,
 } from "../../providers/agy/localResume.js";
+import { createLocalClaudeSessionInputHandler } from "../../providers/claude/sessionInputHandler.js";
 import {
-  AcpProviderError,
   acpSessionFor,
   cancelAcpPrompt,
   startAcpPrompt,
@@ -33,7 +32,6 @@ import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
 import { cachedSession } from "../../sessions.js";
 import {
   resolveSessionAttachments,
-  type ResolvedSessionAttachments,
 } from "../../sessions/inputAttachments.js";
 import {
   ImageAttachmentError,
@@ -42,7 +40,12 @@ import {
   type SessionImageAttachment,
 } from "../../sessions/imagePayload.js";
 import { isPaseoSessionId } from "../../sessions/localPaseoSessions.js";
-import { TurnLeaseBusyError } from "../../sessions/turnLease.js";
+import {
+  attachmentFailure,
+  failure,
+  inputFailure,
+  permissionPolicies,
+} from "./sessionInputErrors.js";
 import type {
   ClaudeSessionInputContext,
   ClaudeSessionInputHandler,
@@ -50,6 +53,7 @@ import type {
   SessionInputFailure,
   SessionInterruptInput,
   SessionMessageInput,
+  SessionInputTarget,
 } from "./sessionInputTypes.js";
 
 export type {
@@ -59,9 +63,11 @@ export type {
   SessionInputFailure,
   SessionInterruptInput,
   SessionMessageInput,
+  SessionInputTarget,
 } from "./sessionInputTypes.js";
 
-let claudeInputHandler: ClaudeSessionInputHandler | null = null;
+let claudeInputHandler: ClaudeSessionInputHandler | null =
+  createLocalClaudeSessionInputHandler();
 
 export function registerClaudeSessionInputHandler(
   handler: ClaudeSessionInputHandler | null,
@@ -71,104 +77,6 @@ export function registerClaudeSessionInputHandler(
 
 export function hasClaudeSessionInputHandler(): boolean {
   return claudeInputHandler !== null;
-}
-
-interface InputError {
-  readonly status: number;
-  readonly error: string;
-  readonly code: string;
-}
-
-function failure(
-  error: Omit<InputError, "ok">,
-  extra: {
-    readonly operationId?: string;
-    readonly protocolCode?: ProtocolErrorCode;
-    readonly protocolMessageKey?: string;
-    readonly responseBody?: Record<string, unknown>;
-  } = {},
-): SessionInputFailure {
-  return {
-    ok: false,
-    ...error,
-    ...(extra.operationId ? { operationId: extra.operationId } : {}),
-    ...(extra.protocolCode ? { protocolCode: extra.protocolCode } : {}),
-    ...(extra.protocolMessageKey
-      ? { protocolMessageKey: extra.protocolMessageKey }
-      : {}),
-    ...(extra.responseBody ? { responseBody: extra.responseBody } : {}),
-  };
-}
-
-function attachmentFailure(
-  error: ResolvedSessionAttachments["error"],
-): SessionInputFailure | null {
-  if (!error) return null;
-  const protocolCode: ProtocolErrorCode =
-    error.status === 404
-      ? "not_found"
-      : error.status === 409
-        ? "provider_unsupported"
-        : "invalid_params";
-  return failure(error, { protocolCode });
-}
-
-function inputFailure(error: unknown): SessionInputFailure {
-  if (error instanceof TurnLeaseBusyError) {
-    return failure(
-      {
-        status: error.status,
-        error: error.message,
-        code: error.code,
-      },
-      {
-        protocolCode: "conflict",
-        protocolMessageKey: "mobile.error.session_busy",
-        responseBody: error.toHttpBody() as unknown as Record<string, unknown>,
-      },
-    );
-  }
-  if (error instanceof InputWriteError) {
-    return failure(
-      {
-        status: 409,
-        error: error.message,
-        code: error.code,
-      },
-      {
-        ...(error.operationId ? { operationId: error.operationId } : {}),
-        protocolCode:
-          error.code === "operation_outcome_unknown"
-            ? "operation_outcome_unknown"
-            : "conflict",
-      },
-    );
-  }
-  if (error instanceof AcpProviderError) {
-    return failure(
-      { status: error.status, error: error.message, code: error.code },
-      { protocolCode: "upstream_failed" },
-    );
-  }
-  if (error instanceof LocalAgyResumeError) {
-    return failure(
-      { status: error.status, error: error.message, code: error.code },
-      {
-        protocolCode:
-          error.status === 400 || error.status === 404 || error.status === 409
-            ? "conflict"
-            : "upstream_failed",
-      },
-    );
-  }
-  return failure(
-    {
-      status: 502,
-      error: error instanceof Error ? error.message : "session input failed",
-      code: "upstream_failed",
-    },
-    { protocolCode: "upstream_failed" },
-  );
 }
 
 async function inputItems(
@@ -246,29 +154,11 @@ async function activeTurnId(
   }
 }
 
-function permissionPolicies(permission: string): {
-  approvalPolicy?: string;
-  sandboxPolicy?: Record<string, unknown>;
-} {
-  if (permission === "full") {
-    return { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } };
-  }
-  if (permission === "workspace") {
-    return {
-      approvalPolicy: "on-request",
-      sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
-    };
-  }
-  if (permission === "readonly") {
-    return { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } };
-  }
-  return {};
-}
-
 export async function executeSessionMessageInput(
   input: SessionMessageInput,
 ): Promise<SessionInputExecutionResult> {
-  const { userId, host, threadId, body, signal } = input;
+  const { userId, host, target, body, signal } = input;
+  const { provider, nativeId, threadId } = target;
   const runtimeDefaults = sessionRuntimeDefaults(userId, host.id, threadId);
   if (
     body.context !== undefined &&
@@ -282,7 +172,7 @@ export async function executeSessionMessageInput(
   const requestedContext = body.context as Record<string, unknown> | undefined;
   if (
     requestedContext?.projectSelection !== undefined &&
-    (threadId.startsWith("claude:") || threadId.startsWith("agy:"))
+    provider !== "codex"
   ) {
     return failure(
       {
@@ -299,7 +189,7 @@ export async function executeSessionMessageInput(
       { protocolCode: "provider_unsupported" },
     );
   }
-  if (threadId.startsWith("claude:")) {
+  if (provider === "claude-code") {
     const resolved = await resolveSessionAttachments(body, userId, host, {
       allowRemoteImageUrl: false,
     });
@@ -319,8 +209,9 @@ export async function executeSessionMessageInput(
       const payload = await claudeInputHandler.sendMessage({
         userId,
         host,
+        target,
         sessionId: threadId,
-        nativeId: threadId.slice("claude:".length),
+        nativeId,
         body: {
           ...body,
           model: body.model ?? runtimeDefaults?.model ?? undefined,
@@ -334,15 +225,50 @@ export async function executeSessionMessageInput(
       return inputFailure(error);
     }
   }
-  if (threadId.startsWith("agy:") && host.config.kind === "local") {
-    const cid = threadId.slice("agy:".length);
+  if (provider === "agy") {
+    const cid = nativeId;
     const text = String(body.text ?? "");
+    const isLocal = host.config.kind === "local";
+    const isAgent = host.config.kind === "agent" && hostSupportsAgy(host);
+    const agyAcp = acpSessionFor(userId, host.id, cid);
+    if (!isLocal && !isAgent && !agyAcp) {
+      return failure(
+        {
+          status: 409,
+          error: "This AGY session is not connected to a supported provider",
+          code: "provider_unsupported",
+        },
+        { protocolCode: "provider_unsupported" },
+      );
+    }
     const resolved = await resolveSessionAttachments(body, userId, host, {
       allowRemoteImageUrl: false,
     });
     const attachmentError = attachmentFailure(resolved.error);
     if (attachmentError) return attachmentError;
-    const agyAcp = acpSessionFor(userId, host.id, cid);
+    if (isAgent && !isLocal) {
+      if (resolved.images.length > 0) {
+        return failure(
+          {
+            status: 409,
+            error: "AGY agent transport does not accept image attachments",
+            code: "image_input_unsupported",
+          },
+          { protocolCode: "provider_unsupported" },
+        );
+      }
+      captureTurnCheckpointSafe({
+        cwd: typeof body.cwd === "string" ? body.cwd : null,
+        sessionId: threadId,
+        label: checkpointLabelFromText(text),
+      });
+      try {
+        const payload = await sendAgyMessage(userId, host, cid, text);
+        return { ok: true, payload };
+      } catch (error) {
+        return inputFailure(error);
+      }
+    }
     let preparedImages: PreparedImagePayload[] = [];
     if (agyAcp && resolved.images.length > 0) {
       try {
@@ -651,7 +577,7 @@ export async function executeSessionMessageInput(
   }
 }
 
-async function queueMessage(
+export async function queueMessage(
   connection: ReturnType<typeof connectionFor>,
   host: HostRow,
   threadId: string,
@@ -659,6 +585,7 @@ async function queueMessage(
   items: unknown[],
   text: string,
   allowLegacyText = true,
+  runLegacyQueue: typeof runRemote = runRemote,
 ): Promise<boolean> {
   const textOnly =
     allowLegacyText &&
@@ -667,24 +594,26 @@ async function queueMessage(
     try {
       const result = await agentQueueForConfig(host.config, threadId, text);
       if (result?.ok) return true;
-    } catch {
-      // Try the in-process queue below.
+    } catch (error) {
+      if (!/agent is not connected/i.test((error as Error).message)) throw error;
     }
   }
-  try {
-    await connection.request("thread/queue/add", {
-      threadId,
-      clientUserMessageId: clientId,
-      input: items,
-    });
-    return true;
-  } catch {
-    // Fall through to the CLI queue, which the desktop app drains too.
+  if (connection.connected) {
+    try {
+      await connection.request("thread/queue/add", {
+        threadId,
+        clientUserMessageId: clientId,
+        input: items,
+      });
+      return true;
+    } catch (error) {
+      if (!isQueueMethodUnsupported(error)) throw error;
+    }
   }
   if (!textOnly || !text.trim()) return false;
   if (host.config.kind === "agent") return false;
   const bin = host.config.codexBin || env.codexBin;
-  const result = runRemote(
+  const result = runLegacyQueue(
     host.config,
     [bin, "queue", "--thread", threadId, "--message", text, "--resume"],
     90_000,
@@ -692,17 +621,27 @@ async function queueMessage(
   return result.ok;
 }
 
+function isQueueMethodUnsupported(error: unknown): boolean {
+  return (
+    error instanceof RpcError &&
+    (error.code === -32601 ||
+      (error.code === -32600 &&
+        /method not found|unsupported|unknown method/i.test(error.message)))
+  );
+}
+
 export async function executeSessionInterruptInput(
   input: SessionInterruptInput,
 ): Promise<SessionInputExecutionResult> {
-  const { userId, host, threadId, body } = input;
+  const { userId, host, target, body } = input;
+  const { provider, nativeId, threadId } = target;
   if (isPaseoSessionId(threadId)) {
     return failure(
       { status: 409, error: "Paseo sessions are read-only mirrors", code: "conflict" },
       { protocolCode: "provider_unsupported" },
     );
   }
-  if (threadId.startsWith("claude:")) {
+  if (provider === "claude-code") {
     if (!claudeInputHandler?.interrupt) {
       return failure(
         {
@@ -717,8 +656,9 @@ export async function executeSessionInterruptInput(
       const payload = await claudeInputHandler.interrupt({
         userId,
         host,
+        target,
         sessionId: threadId,
-        nativeId: threadId.slice("claude:".length),
+        nativeId,
         body,
       });
       return { ok: true, payload };
@@ -726,12 +666,43 @@ export async function executeSessionInterruptInput(
       return inputFailure(error);
     }
   }
-  if (threadId.startsWith("agy:") && host.config.kind === "local") {
-    const cid = threadId.slice("agy:".length);
+  if (provider === "agy") {
+    const cid = nativeId;
     if (acpSessionFor(userId, host.id, cid)) {
-      return { ok: true, payload: cancelAcpPrompt(userId, host.id, cid) };
+      const canceled = cancelAcpPrompt(userId, host.id, cid);
+      if (!canceled.ok) {
+        return failure(
+          {
+            status: 502,
+            error: "AGY ACP did not confirm interrupt delivery",
+            code: "operation_outcome_unknown",
+          },
+          { protocolCode: "operation_outcome_unknown" },
+        );
+      }
+      return { ok: true, payload: canceled };
     }
-    return { ok: true, payload: interruptLocalAgyResume(cid) };
+    if (host.config.kind === "local") {
+      return { ok: true, payload: interruptLocalAgyResume(cid) };
+    }
+    if (host.config.kind === "agent" && hostSupportsAgy(host)) {
+      try {
+        return {
+          ok: true,
+          payload: await interruptAgyConversation(userId, host, cid),
+        };
+      } catch (error) {
+        return inputFailure(error);
+      }
+    }
+    return failure(
+      {
+        status: 409,
+        error: "This AGY session is not connected to a supported provider",
+        code: "provider_unsupported",
+      },
+      { protocolCode: "provider_unsupported" },
+    );
   }
   if (host.config.kind === "local") {
     try {

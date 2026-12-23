@@ -9,6 +9,7 @@ import {
   type MobileComposerSendInput,
   type MobileComposerUploadStatusInput,
 } from "../composer/gatewayComposerModel.js";
+import { isMediaRefToken } from "../composer/mediaToken.js";
 import { invalidParams } from "./sessionAdapter.js";
 import type { MobileProtocolRegistry } from "./capabilities.js";
 
@@ -122,7 +123,7 @@ function validateSend(params: JsonObject): void {
   if (!Array.isArray(params.attachmentIds) || params.attachmentIds.length > 6) {
     throw invalidParams("mobile.error.invalid_attachments");
   }
-  if (params.attachmentIds.some((id) => !isSafeId(id))) {
+  if (params.attachmentIds.some((id) => !isMediaRefToken(id))) {
     throw invalidParams("mobile.error.invalid_attachments");
   }
   if (

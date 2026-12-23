@@ -4,14 +4,19 @@ import path from "node:path";
 import type { BinaryTransferFrame, ProtocolError } from "@sovrel/mobile-contracts";
 import { ensureMediaRef, type HostRow } from "../../db.js";
 import { env } from "../../env.js";
-import { runRemoteInput } from "../../rpc/host-connection.js";
+import { sniffImageMime } from "../../sessions/imagePayload.js";
 import type { MobileAuthContext } from "../protocol/types.js";
+import { uploadRemoteFile } from "./remoteUpload.js";
 
 export const MOBILE_UPLOAD_CHUNK_BYTES = 60 * 1024;
 export const MOBILE_UPLOAD_TTL_MS = 15 * 60_000;
 export const MOBILE_UPLOAD_DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 export const MOBILE_UPLOAD_HARD_MAX_BYTES = 64 * 1024 * 1024;
 export const MOBILE_UPLOAD_MAX_FILES = 6;
+const DEFAULT_MAX_ACTIVE_UPLOADS_GLOBAL = 32;
+const DEFAULT_MAX_ACTIVE_UPLOADS_PER_DEVICE = 6;
+const DEFAULT_MAX_STAGING_BYTES_GLOBAL = 256 * 1024 * 1024;
+const DEFAULT_MAX_STAGING_BYTES_PER_DEVICE = 64 * 1024 * 1024;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -80,6 +85,7 @@ export type AttachmentUploadErrorCode =
   | "invalid_params"
   | "not_found"
   | "conflict"
+  | "busy"
   | "message_too_large"
   | "authorization_revoked"
   | "internal_error";
@@ -112,8 +118,12 @@ interface StoredUpload extends AttachmentUploadTicket {
 type RemoteWriter = (
   host: HostRow,
   remoteName: string,
-  data: Buffer,
-) => { readonly ok: boolean; readonly stdout: string };
+  filePath: string,
+  sizeBytes: number,
+  options?: { readonly signal?: AbortSignal },
+) =>
+  | Promise<{ readonly ok: boolean; readonly stdout: string }>
+  | { readonly ok: boolean; readonly stdout: string };
 
 export interface AttachmentUploadStoreOptions {
   readonly stagingRoot?: string;
@@ -121,6 +131,10 @@ export interface AttachmentUploadStoreOptions {
   readonly now?: () => number;
   readonly randomUUID?: () => string;
   readonly maxBytes?: number;
+  readonly maxActiveUploadsGlobal?: number;
+  readonly maxActiveUploadsPerDevice?: number;
+  readonly maxStagingBytesGlobal?: number;
+  readonly maxStagingBytesPerDevice?: number;
   readonly authorize?: (
     auth: MobileAuthContext,
     ticket: Pick<
@@ -139,6 +153,10 @@ export class MobileAttachmentUploadStore {
   private readonly now: () => number;
   private readonly randomUUID: () => string;
   private readonly maxBytes: number;
+  private readonly maxActiveUploadsGlobal: number;
+  private readonly maxActiveUploadsPerDevice: number;
+  private readonly maxStagingBytesGlobal: number;
+  private readonly maxStagingBytesPerDevice: number;
   private readonly authorize?: AttachmentUploadStoreOptions["authorize"];
   private readonly registerMediaRef: typeof ensureMediaRef;
   private readonly remoteWriter: RemoteWriter;
@@ -156,6 +174,14 @@ export class MobileAttachmentUploadStore {
     this.maxBytes = clampMaxBytes(
       options.maxBytes ?? MOBILE_UPLOAD_HARD_MAX_BYTES,
     );
+    this.maxActiveUploadsGlobal =
+      options.maxActiveUploadsGlobal ?? DEFAULT_MAX_ACTIVE_UPLOADS_GLOBAL;
+    this.maxActiveUploadsPerDevice =
+      options.maxActiveUploadsPerDevice ?? DEFAULT_MAX_ACTIVE_UPLOADS_PER_DEVICE;
+    this.maxStagingBytesGlobal =
+      options.maxStagingBytesGlobal ?? DEFAULT_MAX_STAGING_BYTES_GLOBAL;
+    this.maxStagingBytesPerDevice =
+      options.maxStagingBytesPerDevice ?? DEFAULT_MAX_STAGING_BYTES_PER_DEVICE;
     this.authorize = options.authorize;
     this.registerMediaRef = options.registerMediaRef ?? ensureMediaRef;
     this.remoteWriter = options.remoteWriter ?? defaultRemoteWriter;
@@ -204,6 +230,7 @@ export class MobileAttachmentUploadStore {
     if (input.host.config.kind !== "local" && input.host.config.kind !== "ssh") {
       throw new AttachmentUploadError("invalid_params", "attachment_host_unsupported");
     }
+    this.assertQuota(input.binding.auth.deviceId, input.sizeBytes);
 
     let uploadId = "";
     let partPath = "";
@@ -361,6 +388,7 @@ export class MobileAttachmentUploadStore {
     readonly operationId: string;
     readonly totalBytes: number;
     readonly sha256: string;
+    readonly signal?: AbortSignal;
   }): Promise<AttachmentUploadCompleteResult> {
     this.prune();
     const ticket = this.requireBound(input.uploadId, input.binding);
@@ -390,7 +418,7 @@ export class MobileAttachmentUploadStore {
     }
     let stat: fs.Stats;
     try {
-      stat = fs.statSync(ticket.partPath);
+      stat = await fs.promises.stat(ticket.partPath);
     } catch {
       this.failTicket(ticket);
       throw new AttachmentUploadError("not_found", "upload_file_missing");
@@ -404,11 +432,12 @@ export class MobileAttachmentUploadStore {
       this.failTicket(ticket);
       throw new AttachmentUploadError("conflict", "upload_total_digest_mismatch");
     }
+    await this.assertImageMime(ticket);
 
     ticket.state = "completing";
     ticket.lastAccessAt = this.now();
     try {
-      const materialized = this.materialize(ticket);
+      const materialized = await this.materialize(ticket, input.signal);
       ticket.attachmentId = materialized.attachmentId;
       ticket.finalSha256 = expectedHash;
       ticket.finalBytes = input.totalBytes;
@@ -438,18 +467,24 @@ export class MobileAttachmentUploadStore {
     this.prune();
     const ticket = this.requireBound(uploadId, binding);
     await this.ensureAuthorized(ticket, binding.auth);
-    if (ticket.state === "complete") {
-      throw new AttachmentUploadError("conflict", "upload_already_completed");
+    if (ticket.state !== "open") {
+      throw new AttachmentUploadError(
+        "conflict",
+        ticket.state === "complete"
+          ? "upload_already_completed"
+          : "upload_not_cancelable",
+      );
     }
-    if (ticket.state !== "canceled") {
-      ticket.state = "canceled";
-      ticket.lastAccessAt = this.now();
-      removeFile(ticket.partPath);
-    }
+    ticket.state = "canceled";
+    ticket.lastAccessAt = this.now();
+    removeFile(ticket.partPath);
     return publicStatus(ticket);
   }
 
-  private materialize(ticket: StoredUpload): { readonly attachmentId: string } {
+  private async materialize(
+    ticket: StoredUpload,
+    signal?: AbortSignal,
+  ): Promise<{ readonly attachmentId: string }> {
     let hostPath: string;
     if (ticket.host.config.kind === "local") {
       const finalName = `${ticket.uploadId.slice(0, 8)}-${ticket.name}`;
@@ -458,19 +493,24 @@ export class MobileAttachmentUploadStore {
         throw new Error("upload path escaped root");
       }
       try {
-        fs.renameSync(ticket.partPath, hostPath);
+        await fs.promises.rename(ticket.partPath, hostPath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-        fs.copyFileSync(ticket.partPath, hostPath);
-        fs.chmodSync(hostPath, 0o600);
+        await fs.promises.copyFile(ticket.partPath, hostPath);
+        await fs.promises.chmod(hostPath, 0o600);
       }
     } else if (ticket.host.config.kind === "ssh") {
-      const data = fs.readFileSync(ticket.partPath);
-      if (data.byteLength !== ticket.sizeBytes || data.byteLength > this.maxBytes) {
-        throw new Error("bounded remote upload read failed");
+      if (ticket.sizeBytes > this.maxBytes) {
+        throw new Error("bounded remote upload size failed");
       }
       const remoteName = `${ticket.uploadId.slice(0, 8)}-${ticket.name}`;
-      const written = this.remoteWriter(ticket.host, remoteName, data);
+      const written = await this.remoteWriter(
+        ticket.host,
+        remoteName,
+        ticket.partPath,
+        ticket.sizeBytes,
+        { signal },
+      );
       if (!written.ok || !path.posix.isAbsolute(written.stdout.trim())) {
         throw new Error("remote upload failed");
       }
@@ -482,6 +522,11 @@ export class MobileAttachmentUploadStore {
       userId: ticket.userId,
       hostId: ticket.hostId,
       scope: "upload",
+      workspaceId: ticket.workspaceId,
+      sessionId: ticket.sessionId,
+      deviceId: ticket.deviceId,
+      connectionId: ticket.connectionId,
+      connectionEpoch: ticket.connectionEpoch,
       path: hostPath,
       kind: "image",
       mime: ticket.mimeType,
@@ -538,7 +583,64 @@ export class MobileAttachmentUploadStore {
     }
   }
 
+  private async assertImageMime(ticket: StoredUpload): Promise<void> {
+    let handle: fs.promises.FileHandle;
+    try {
+      handle = await fs.promises.open(ticket.partPath, "r");
+    } catch {
+      this.failTicket(ticket);
+      throw new AttachmentUploadError("not_found", "upload_file_missing");
+    }
+    try {
+      const header = Buffer.alloc(16);
+      const { bytesRead } = await handle.read(header, 0, header.byteLength, 0);
+      const actual = sniffImageMime(header.subarray(0, bytesRead));
+      if (actual !== ticket.mimeType) {
+        this.failTicket(ticket);
+        throw new AttachmentUploadError("invalid_params", "invalid_image");
+      }
+    } catch (error) {
+      if (error instanceof AttachmentUploadError) throw error;
+      this.failTicket(ticket);
+      throw new AttachmentUploadError("invalid_params", "invalid_image");
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  }
+
+  private assertQuota(deviceId: string, sizeBytes: number): void {
+    const active = [...this.uploads.values()].filter(
+      (ticket) => ticket.state === "open" || ticket.state === "completing",
+    );
+    const device = active.filter((ticket) => ticket.deviceId === deviceId);
+    if (
+      active.length >= this.maxActiveUploadsGlobal ||
+      device.length >= this.maxActiveUploadsPerDevice
+    ) {
+      throw new AttachmentUploadError("busy", "upload_quota_exceeded");
+    }
+    const totalBytes = active.reduce((sum, ticket) => sum + ticket.sizeBytes, 0);
+    const deviceBytes = device.reduce(
+      (sum, ticket) => sum + ticket.sizeBytes,
+      0,
+    );
+    if (
+      totalBytes + sizeBytes > this.maxStagingBytesGlobal ||
+      deviceBytes + sizeBytes > this.maxStagingBytesPerDevice
+    ) {
+      throw new AttachmentUploadError("busy", "upload_quota_exceeded");
+    }
+  }
+
   private failTicket(ticket: StoredUpload): void {
+    if (
+      ticket.state === "complete" ||
+      ticket.state === "canceled" ||
+      ticket.state === "completing" ||
+      ticket.state === "outcome_unknown"
+    ) {
+      return;
+    }
     ticket.state = "failed";
     ticket.lastAccessAt = this.now();
     removeFile(ticket.partPath);
@@ -558,7 +660,7 @@ export class MobileAttachmentUploadStore {
   private prune(): void {
     const now = this.now();
     for (const [uploadId, ticket] of this.uploads) {
-      if (ticket.expiresAt > now) continue;
+      if (ticket.expiresAt > now || ticket.state === "completing") continue;
       removeFile(ticket.partPath);
       this.uploads.delete(uploadId);
     }
@@ -616,16 +718,20 @@ function protocolError(
   };
 }
 
-function defaultRemoteWriter(
+async function defaultRemoteWriter(
   host: HostRow,
   remoteName: string,
-  data: Buffer,
-): { readonly ok: boolean; readonly stdout: string } {
-  const pathArg = `$HOME/.codex-hub-uploads/${remoteName}`;
-  const script =
-    `mkdir -p "$HOME/.codex-hub-uploads" && cat > "${pathArg}" ` +
-    `&& chmod 600 "${pathArg}" && printf '%s' "${pathArg}"`;
-  const result = runRemoteInput(host.config, ["sh", "-c", script], data);
+  filePath: string,
+  sizeBytes: number,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<{ readonly ok: boolean; readonly stdout: string }> {
+  const result = await uploadRemoteFile({
+    host,
+    remoteName,
+    filePath,
+    sizeBytes,
+    options,
+  });
   return { ok: result.ok, stdout: result.stdout };
 }
 

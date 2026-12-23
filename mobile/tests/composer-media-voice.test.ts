@@ -14,6 +14,7 @@ import {
   FakeComposerPlatform,
   makeOperationId,
   makeSnapshot,
+  mediaToken,
   pickedFile,
   pickedImage,
 } from './composer-test-helpers';
@@ -47,14 +48,14 @@ test('attachments upload with opaque metadata, can be shared safely, and can com
   assert.equal(await controller.pickAttachments('image'), true);
   const uploaded = controller.getState().attachments[0]!;
   assert.equal(uploaded.uploadId, 'local-1');
-  assert.equal(uploaded.attachmentId, 'local-1');
+  assert.equal(uploaded.attachmentId, mediaToken(1));
   assert.equal(uploaded.uploadState, 'ready');
   assert.equal(uploaded.name, 'photo.png');
   assert.equal(client.uploadCalls[0]?.attachment.sourceToken, 'pick-token-1');
 
   assert.equal(await controller.shareAttachment('local-1'), true);
   assert.deepEqual(platform.shareCalls[0], {
-    attachmentId: 'local-1',
+    attachmentId: mediaToken(1),
     name: 'photo.png',
     mimeType: 'image/png',
   });
@@ -169,7 +170,7 @@ test('attachment upload failure is visible, blocks send, keeps draft, and has no
   assert.equal(controller.removeAttachment('local-1'), true);
   assert.equal(controller.getState().errorCode, null);
   client.uploadHandler = async (input) => ({
-    attachmentId: input.uploadId,
+    attachmentId: mediaToken(2),
     name: input.attachment.name,
     kind: input.attachment.kind,
     mimeType: input.attachment.mimeType,
@@ -177,7 +178,7 @@ test('attachment upload failure is visible, blocks send, keeps draft, and has no
   });
   assert.equal(await controller.attachPickedAttachments([pickedImage()]), true);
   assert.equal(await controller.send(), true);
-  assert.deepEqual(client.sendCalls[0]?.attachmentIds, ['local-2']);
+  assert.deepEqual(client.sendCalls[0]?.attachmentIds, [mediaToken(2)]);
   await controller.dispose();
 });
 

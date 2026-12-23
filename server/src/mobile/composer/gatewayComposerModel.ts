@@ -7,7 +7,6 @@ import type {
 
 import type { ProviderId } from "../../contracts.js";
 import { getMediaRef } from "../../db.js";
-import { providerCapabilityDescriptor } from "../../providers.js";
 import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
 import { MobileProtocolError } from "../protocol/errors.js";
 import { sanitizeProjectionText } from "../protocol/projectionSanitizer.js";
@@ -28,6 +27,10 @@ import {
   type AttachmentUploadCompleteResult,
   type AttachmentUploadStatus,
 } from "./attachmentUploads.js";
+import {
+  ComposerAuthorization,
+  type ComposerAuthorizationTarget,
+} from "./composerAuthorization.js";
 import {
   createGatewayMobileComposerSessionResolver,
   ComposerSessionResolutionError,
@@ -51,6 +54,14 @@ import {
   type SessionMessageInput,
   type SessionInterruptInput,
 } from "./sessionInputApplication.js";
+import { isMediaRefToken } from "./mediaToken.js";
+import {
+  authorizationTarget,
+  normalizeSessionState,
+  providerDescriptor,
+  sessionInputTarget,
+  wireProvider,
+} from "./gatewayComposerTargets.js";
 
 export type {
   GatewayMobileComposerModelOptions,
@@ -66,14 +77,6 @@ export type {
 const MAX_TEXT_LENGTH = 12_000;
 const MAX_ATTACHMENT_NAME_LENGTH = 80;
 const SAFE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,159}$/;
-const SESSION_STATES = new Set([
-  "running",
-  "waiting",
-  "completed",
-  "failed",
-  "idle",
-  "outcome-unknown",
-]);
 const PROVIDER_LABELS: Readonly<Record<ProviderId, string>> = {
   codex: "Codex",
   "claude-code": "Claude Code",
@@ -88,7 +91,7 @@ export class GatewayMobileComposerModel {
   private readonly executeInterrupt: (
     input: SessionInterruptInput,
   ) => Promise<SessionInputExecutionResult>;
-  private readonly identityRepository?: GatewayMobileComposerModelOptions["identityRepository"];
+  private readonly authorization: ComposerAuthorization;
   private readonly getMediaRef: typeof getMediaRef;
   private readonly now: () => number;
   private readonly uploads: MobileAttachmentUploadStore;
@@ -98,13 +101,20 @@ export class GatewayMobileComposerModel {
       options.resolver ?? createGatewayMobileComposerSessionResolver();
     this.executeMessage = options.executeMessage ?? executeSessionMessageInput;
     this.executeInterrupt = options.executeInterrupt ?? executeSessionInterruptInput;
-    this.identityRepository = options.identityRepository;
+    this.authorization = new ComposerAuthorization({
+      identityRepository: options.identityRepository,
+      now: options.now,
+    });
     this.getMediaRef = options.getMediaRef ?? getMediaRef;
     this.now = options.now ?? Date.now;
     this.uploads =
       options.uploads ??
       new MobileAttachmentUploadStore({
-        authorize: (auth) => this.hasActiveGrant(auth, "files.upload"),
+        authorize: (auth, ticket) =>
+          this.hasActiveGrant(auth, "files.upload", {
+            sessionId: ticket.sessionId,
+            workspaceId: ticket.workspaceId,
+          }),
       });
   }
 
@@ -131,7 +141,13 @@ export class GatewayMobileComposerModel {
         context.auth.userId,
         context.signal,
       );
-      if (!this.hasActiveGrant(context.auth, "sessions.send")) {
+      if (
+        !this.hasActiveGrant(
+          context.auth,
+          "sessions.send",
+          authorizationTarget(input.sessionId, resolved),
+        )
+      ) {
         return rejected("forbidden", "mobile.error.forbidden");
       }
       const descriptor = providerDescriptor(resolved);
@@ -156,8 +172,9 @@ export class GatewayMobileComposerModel {
       }
       const attachmentFailure = this.validateAttachments(
         input.attachmentIds,
-        context.auth,
+        context,
         resolved,
+        input.sessionId,
       );
       if (attachmentFailure) return attachmentFailure;
       const body: Record<string, unknown> = {
@@ -174,7 +191,7 @@ export class GatewayMobileComposerModel {
       const result = await this.executeMessage({
         userId: context.auth.userId,
         host: resolved.host,
-        threadId: resolved.session.nativeId,
+        target: sessionInputTarget(resolved),
         body,
         signal: context.signal,
       });
@@ -198,7 +215,13 @@ export class GatewayMobileComposerModel {
         context.auth.userId,
         context.signal,
       );
-      if (!this.hasActiveGrant(context.auth, "sessions.interrupt")) {
+      if (
+        !this.hasActiveGrant(
+          context.auth,
+          "sessions.interrupt",
+          authorizationTarget(input.sessionId, resolved),
+        )
+      ) {
         return rejected("forbidden", "mobile.error.forbidden");
       }
       const descriptor = providerDescriptor(resolved);
@@ -216,7 +239,7 @@ export class GatewayMobileComposerModel {
       const result = await this.executeInterrupt({
         userId: context.auth.userId,
         host: resolved.host,
-        threadId: resolved.session.nativeId,
+        target: sessionInputTarget(resolved),
         body: {},
       });
       if (!result.ok) return operationResultFromFailure(result);
@@ -243,6 +266,7 @@ export class GatewayMobileComposerModel {
       const attachmentCapability = this.attachmentCapability(
         resolved,
         context.auth,
+        input.sessionId,
       );
       if (attachmentCapability !== "supported") {
         return rejected(
@@ -252,7 +276,13 @@ export class GatewayMobileComposerModel {
           "mobile.error.attachments_unsupported",
         );
       }
-      if (!this.hasActiveGrant(context.auth, "files.upload")) {
+      if (
+        !this.hasActiveGrant(
+          context.auth,
+          "files.upload",
+          authorizationTarget(input.sessionId, resolved),
+        )
+      ) {
         return rejected("forbidden", "mobile.error.forbidden");
       }
       const ticket = this.uploads.begin({
@@ -265,7 +295,10 @@ export class GatewayMobileComposerModel {
         name: input.name,
         mimeType: input.mimeType,
         sizeBytes: input.sizeBytes,
-        maxBytes: this.uploadMaxBytes(context.auth),
+        maxBytes: this.uploadMaxBytes(
+          context.auth,
+          authorizationTarget(input.sessionId, resolved),
+        ),
       });
       return {
         state: "completed",
@@ -283,7 +316,11 @@ export class GatewayMobileComposerModel {
     try {
       const binding = bindingFromContext(context);
       const ticket = this.uploads.peekBinding(input.uploadId, binding);
-      if (!this.hasActiveGrant(context.auth, "files.upload")) {
+      const target = {
+        sessionId: ticket.sessionId,
+        workspaceId: ticket.workspaceId,
+      };
+      if (!this.hasActiveGrant(context.auth, "files.upload", target)) {
         throw new AttachmentUploadError("authorization_revoked");
       }
       await this.ensureResolvedAuthorization(
@@ -306,7 +343,11 @@ export class GatewayMobileComposerModel {
     try {
       const binding = bindingFromContext(context);
       const ticket = this.uploads.peekBinding(input.uploadId, binding);
-      if (!this.hasActiveGrant(context.auth, "files.upload")) {
+      const target = {
+        sessionId: ticket.sessionId,
+        workspaceId: ticket.workspaceId,
+      };
+      if (!this.hasActiveGrant(context.auth, "files.upload", target)) {
         return rejected("authorization_revoked", "mobile.error.authorization_revoked");
       }
       await this.ensureResolvedAuthorization(
@@ -322,6 +363,7 @@ export class GatewayMobileComposerModel {
         operationId: context.operationId,
         totalBytes: input.totalBytes,
         sha256: input.sha256,
+        signal: context.signal,
       });
       return handlerResultFromComplete(result);
     } catch (error) {
@@ -336,7 +378,11 @@ export class GatewayMobileComposerModel {
     try {
       const binding = bindingFromContext(context);
       const ticket = this.uploads.peekBinding(input.uploadId, binding);
-      if (!this.hasActiveGrant(context.auth, "files.upload")) {
+      const target = {
+        sessionId: ticket.sessionId,
+        workspaceId: ticket.workspaceId,
+      };
+      if (!this.hasActiveGrant(context.auth, "files.upload", target)) {
         return rejected("authorization_revoked", "mobile.error.authorization_revoked");
       }
       await this.ensureResolvedAuthorization(
@@ -364,7 +410,12 @@ export class GatewayMobileComposerModel {
         connectionEpoch: input.connectionEpoch,
       };
       const ticket = this.uploads.peekBinding(input.frame.transferId, binding);
-      if (!this.hasActiveGrant(input.auth, "files.upload")) {
+      if (
+        !this.hasActiveGrant(input.auth, "files.upload", {
+          sessionId: ticket.sessionId,
+          workspaceId: ticket.workspaceId,
+        })
+      ) {
         throw new AttachmentUploadError("authorization_revoked");
       }
       await this.ensureResolvedAuthorization(
@@ -399,10 +450,15 @@ export class GatewayMobileComposerModel {
     if (resolved.host.id !== hostId || resolved.workspaceId !== workspaceId) {
       throw new AttachmentUploadError("not_found", "upload_session_changed");
     }
-    if (!this.hasActiveGrant(auth, "files.upload")) {
+    if (
+      !this.hasActiveGrant(auth, "files.upload", {
+        sessionId,
+        workspaceId,
+      })
+    ) {
       throw new AttachmentUploadError("authorization_revoked");
     }
-    if (this.attachmentCapability(resolved, auth) !== "supported") {
+    if (this.attachmentCapability(resolved, auth, sessionId) !== "supported") {
       throw new AttachmentUploadError("authorization_revoked");
     }
   }
@@ -416,7 +472,7 @@ export class GatewayMobileComposerModel {
     const runtime = sessionRuntimeDefaults(
       auth.userId,
       resolved.host.id,
-      resolved.session.nativeId,
+      sessionInputTarget(resolved).threadId,
     );
     const provider = wireProvider(resolved.session.provider);
     const providerLabel = PROVIDER_LABELS[resolved.session.provider] ?? "Provider";
@@ -429,8 +485,13 @@ export class GatewayMobileComposerModel {
       SAFE_ID_PATTERN.test((runtime?.model ?? resolved.session.model) as string)
         ? String(runtime?.model ?? resolved.session.model)
         : `model:v1:${digest(modelLabel).slice(0, 42)}`;
-    const attachmentCapability = this.attachmentCapability(resolved, auth);
-    const maxAttachmentBytes = this.uploadMaxBytes(auth);
+    const attachmentCapability = this.attachmentCapability(
+      resolved,
+      auth,
+      sessionId,
+    );
+    const target = authorizationTarget(sessionId, resolved);
+    const maxAttachmentBytes = this.uploadMaxBytes(auth, target);
     return Object.freeze({
       sessionId,
       sessionState: normalizeSessionState(resolved.session.status),
@@ -447,10 +508,10 @@ export class GatewayMobileComposerModel {
         Object.freeze({ id: "default", label: "Default", detail: null }),
       ]),
       capabilities: Object.freeze({
-        send: this.hasActiveGrant(auth, "sessions.send")
+        send: this.hasActiveGrant(auth, "sessions.send", target)
           ? descriptor.capabilities.send
           : "unsupported",
-        interrupt: this.hasActiveGrant(auth, "sessions.interrupt")
+        interrupt: this.hasActiveGrant(auth, "sessions.interrupt", target)
           ? descriptor.capabilities.interrupt
           : "unsupported",
         cancelPending: "unsupported",
@@ -477,6 +538,7 @@ export class GatewayMobileComposerModel {
   private attachmentCapability(
     resolved: ResolvedComposerSession,
     auth: MobileAuthContext,
+    sessionId: string,
   ): "supported" | "unsupported" | "unknown" {
     if (
       resolved.host.config.kind !== "local" &&
@@ -484,64 +546,50 @@ export class GatewayMobileComposerModel {
     ) {
       return "unsupported";
     }
-    if (!this.hasActiveGrant(auth, "files.upload")) return "unsupported";
+    if (
+      !this.hasActiveGrant(
+        auth,
+        "files.upload",
+        authorizationTarget(sessionId, resolved),
+      )
+    ) {
+      return "unsupported";
+    }
     return providerDescriptor(resolved).capabilities.imageInput;
   }
 
-  private uploadMaxBytes(auth: MobileAuthContext): number {
-    if (!this.identityRepository) {
-      return MOBILE_UPLOAD_DEFAULT_MAX_BYTES;
-    }
-    const grants = this.identityRepository.listActiveGrants(
-      auth.deviceId,
-      auth.userId,
+  private uploadMaxBytes(
+    auth: MobileAuthContext,
+    target: ComposerAuthorizationTarget,
+  ): number {
+    const bytes = this.authorization.uploadMaxBytes(
+      auth,
+      target,
+      MOBILE_UPLOAD_DEFAULT_MAX_BYTES,
     );
-    const limits = grants
-      .filter((grant) => grant.capability === "files.upload")
-      .map(
-        (grant) =>
-          grant.constraints.maxAttachmentBytes ??
-          MOBILE_UPLOAD_DEFAULT_MAX_BYTES,
-      );
-    return Math.min(
-      MOBILE_UPLOAD_HARD_MAX_BYTES,
-      limits.length > 0 ? Math.min(...limits) : MOBILE_UPLOAD_DEFAULT_MAX_BYTES,
-    );
+    return Math.min(MOBILE_UPLOAD_HARD_MAX_BYTES, Math.max(0, bytes));
   }
 
-  private hasActiveGrant(auth: MobileAuthContext, capability: string): boolean {
-    if (!auth.grants.includes(capability)) return false;
-    if (!this.identityRepository) return true;
-    const device = this.identityRepository.findDeviceById(auth.deviceId);
-    if (
-      !device ||
-      device.userId !== auth.userId ||
-      device.status !== "active"
-    ) {
-      return false;
-    }
-    const now = this.now();
-    return this.identityRepository
-      .listActiveGrants(auth.deviceId, auth.userId)
-      .some(
-        (grant) =>
-          grant.capability === capability &&
-          grant.revokedAt === null &&
-          (grant.constraints.expiresAt === undefined ||
-            grant.constraints.expiresAt > now),
-      );
+  private hasActiveGrant(
+    auth: MobileAuthContext,
+    capability: "sessions.send" | "sessions.interrupt" | "files.upload",
+    target: ComposerAuthorizationTarget,
+  ): boolean {
+    return this.authorization.allows(auth, capability, target);
   }
 
   private validateAttachments(
     attachmentIds: readonly string[],
-    auth: MobileAuthContext,
+    context: MobileOperationCallContext,
     resolved: ResolvedComposerSession,
+    sessionId: string,
   ): MobileOperationHandlerResult | null {
+    const { auth } = context;
     if (!Array.isArray(attachmentIds) || attachmentIds.length > MOBILE_UPLOAD_MAX_FILES) {
       return rejected("invalid_params", "mobile.error.invalid_params");
     }
     if (attachmentIds.length === 0) return null;
-    if (this.attachmentCapability(resolved, auth) !== "supported") {
+    if (this.attachmentCapability(resolved, auth, sessionId) !== "supported") {
       return rejected(
         "provider_unsupported",
         "mobile.error.attachments_unsupported",
@@ -549,12 +597,15 @@ export class GatewayMobileComposerModel {
     }
     const unique = new Set<string>();
     let totalBytes = 0;
-    const limit = this.uploadMaxBytes(auth);
+    const limit = this.uploadMaxBytes(auth, authorizationTarget(sessionId, resolved));
+    if (!context.connectionId || !context.connectionEpoch) {
+      return rejected("invalid_params", "mobile.error.invalid_attachment");
+    }
     for (const attachmentId of attachmentIds) {
       if (
         typeof attachmentId !== "string" ||
         unique.has(attachmentId) ||
-        !SAFE_ID_PATTERN.test(attachmentId)
+        !isMediaRefToken(attachmentId)
       ) {
         return rejected("invalid_params", "mobile.error.invalid_attachment");
       }
@@ -564,17 +615,28 @@ export class GatewayMobileComposerModel {
         !ref ||
         ref.userId !== auth.userId ||
         ref.hostId !== resolved.host.id ||
+        ref.sessionId !== sessionId ||
+        ref.workspaceId !== resolved.workspaceId ||
+        ref.deviceId !== auth.deviceId ||
+        ref.connectionId !== context.connectionId ||
+        ref.connectionEpoch !== context.connectionEpoch ||
         ref.scope !== "upload" ||
         ref.kind !== "image" ||
-        !ref.mime?.toLowerCase().startsWith("image/") ||
+        !ref.mime ||
+        !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(
+          ref.mime.toLowerCase(),
+        ) ||
+        typeof ref.size !== "number" ||
+        !Number.isSafeInteger(ref.size) ||
+        ref.size < 1 ||
         ref.expiresAt <= this.now()
       ) {
         return rejected("not_found", "mobile.error.attachment_not_found");
       }
-      if ((ref.size ?? 0) > limit) {
+      if (ref.size > limit) {
         return rejected("message_too_large", "mobile.error.attachment_too_large");
       }
-      totalBytes += ref.size ?? 0;
+      totalBytes += ref.size;
       if (totalBytes > limit * MOBILE_UPLOAD_MAX_FILES) {
         return rejected("message_too_large", "mobile.error.attachment_too_large");
       }
@@ -596,30 +658,6 @@ function bindingFromContext(context: {
     connectionId: context.connectionId,
     connectionEpoch: context.connectionEpoch,
   };
-}
-
-function providerDescriptor(resolved: ResolvedComposerSession) {
-  const nativeId =
-    resolved.session.provider === "agy" &&
-    resolved.session.nativeId.startsWith("agy:")
-      ? resolved.session.nativeId.slice(4)
-      : resolved.session.nativeId;
-  return providerCapabilityDescriptor(resolved.host, resolved.session.provider, {
-    sessionId: nativeId,
-  });
-}
-
-function wireProvider(provider: ProviderId): "codex" | "claude" | "agy" {
-  return provider === "claude-code" ? "claude" : provider === "agy" ? "agy" : "codex";
-}
-
-function normalizeSessionState(
-  value: string | null | undefined,
-): MobileComposerSnapshot["sessionState"] {
-  const normalized = String(value ?? "idle").trim().replaceAll("_", "-");
-  return SESSION_STATES.has(normalized)
-    ? (normalized as MobileComposerSnapshot["sessionState"])
-    : "idle";
 }
 
 function safeLabel(value: unknown, fallback: string): string {
@@ -739,7 +777,8 @@ function protocolErrorFromUploadError(error: unknown): MobileProtocolError {
     const safeToRetry =
       error.code === "invalid_params" ||
       error.code === "message_too_large" ||
-      error.code === "not_found";
+      error.code === "not_found" ||
+      error.code === "busy";
     return new MobileProtocolError({
       code: error.code,
       messageKey: `mobile.error.${error.code}`,

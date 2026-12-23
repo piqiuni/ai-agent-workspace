@@ -90,6 +90,8 @@ function previousIdentity(value: unknown): GatewayIdentity | null {
     gatewayId: value.gatewayId,
     connectionEpoch: value.connectionEpoch,
     capabilityDigest: value.capabilitySetDigest,
+    deviceId: value.deviceId,
+    userScope: value.userScope,
   });
 }
 
@@ -132,6 +134,8 @@ function adaptRealReady(
     gatewayId: connection.gatewayId,
     connectionEpoch: connection.connectionEpoch,
     capabilityDigest: connection.capabilitySetDigest,
+    deviceId: connection.deviceId,
+    userScope: connection.userScope,
   });
   if (!identity || !gatewayIdentityKey(identity)) {
     return {

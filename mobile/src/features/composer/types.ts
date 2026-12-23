@@ -1,4 +1,5 @@
 import type { ProviderId, SessionStatus } from '../../domain/types';
+import type { ComposerUnknownWriteGuard } from './unknownWriteGuard';
 
 export type ComposerCapabilityState = 'supported' | 'unsupported' | 'unknown';
 export type ComposerAttachmentKind = 'image' | 'file';
@@ -332,6 +333,7 @@ export interface ComposerControllerOptions {
   readonly connection?: ComposerConnectionState;
   readonly createOperationId?: () => string;
   readonly createLocalId?: () => string;
+  readonly unknownWriteGuard?: ComposerUnknownWriteGuard;
 }
 
 export const INITIAL_COMPOSER_OPERATION: ComposerOperationView = Object.freeze({

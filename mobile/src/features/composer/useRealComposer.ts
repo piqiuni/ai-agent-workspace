@@ -12,6 +12,10 @@ import {
   type RealComposerTransport,
 } from './realGatewayClient';
 import {
+  createPersistentUnknownWriteGuard,
+  unavailableUnknownWriteGuard,
+} from './unknownWriteGuard';
+import {
   INITIAL_COMPOSER_STATE,
   type ComposerConnectionState,
   type ComposerPlatformAdapter,
@@ -140,6 +144,18 @@ export function useRealComposer(
           createOperationId: createMobileOperationId,
           createLocalId: () =>
             `local-${Date.now().toString(36)}-${++localCounter.current}`,
+          unknownWriteGuard: (() => {
+            try {
+              return createPersistentUnknownWriteGuard({
+                gatewayId: identity?.gatewayId ?? '',
+                deviceId: identity?.deviceId ?? '',
+                userScope: identity?.userScope ?? '',
+                sessionId,
+              });
+            } catch {
+              return unavailableUnknownWriteGuard;
+            }
+          })(),
         },
       );
       controllerRef.current = controller;

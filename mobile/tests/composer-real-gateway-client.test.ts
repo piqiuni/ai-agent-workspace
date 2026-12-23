@@ -10,11 +10,11 @@ import type {
   ComposerPlatformAdapter,
   ComposerSnapshot,
 } from '../src/features/composer/types';
-import { makeOperationId, pickedImage } from './composer-test-helpers';
+import { makeOperationId, mediaToken, pickedImage } from './composer-test-helpers';
 
 const SESSION_ID = 'sess:v1:0123456789abcdef0123456789abcdef';
 const UPLOAD_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const ATTACHMENT_ID = 'attach:v1:test';
+const ATTACHMENT_ID = mediaToken(1);
 const PAYLOAD = new Uint8Array(1024).map((_, index) => (index * 17) & 0xff);
 
 function snapshot(overrides: Partial<ComposerSnapshot> = {}): ComposerSnapshot {
@@ -94,6 +94,7 @@ class FakeComposerTransport {
   forceCompleteUnknown = false;
   forceSendDeterministic = false;
   forceSendUnknown = false;
+  forceSendRevoked = false;
   snapshotOverride: Partial<ComposerSnapshot> | null = null;
 
   async request(
@@ -111,6 +112,13 @@ class FakeComposerTransport {
       return snapshot(this.snapshotOverride ?? {});
     }
     if (method === 'sessions.send') {
+      if (this.forceSendRevoked) {
+        throw {
+          code: 'protocol_failed',
+          protocolCode: 'authorization_revoked',
+          safeToRetrySameOperation: false,
+        };
+      }
       if (this.forceSendDeterministic) {
         throw {
           code: 'protocol_failed',
@@ -323,4 +331,15 @@ test('real composer client maps deterministic rejection and locks unknown finali
   assert.equal(unknown.getState().operation.state, 'outcome_unknown');
   assert.equal(unknownTransport.completeCalls, 1);
   await unknown.dispose();
+
+  const revokedTransport = new FakeComposerTransport();
+  revokedTransport.forceSendRevoked = true;
+  const revoked = controller(revokedTransport);
+  await revoked.start();
+  revoked.setDraft('possible dispatch before revocation');
+  assert.equal(await revoked.send(), false);
+  assert.equal(revoked.getState().operation.state, 'outcome_unknown');
+  assert.equal(revoked.getState().draft, 'possible dispatch before revocation');
+  assert.equal(revoked.getState().unknownOperationIds.length, 1);
+  await revoked.dispose();
 });

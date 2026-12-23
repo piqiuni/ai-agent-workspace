@@ -14,6 +14,7 @@ import type {
   ComposerTranscriptionResult,
   PickedComposerAttachment,
 } from './types';
+import { isMediaRefToken } from './mediaRefToken';
 
 const MAX_ATTACHMENT_BYTES = 256 * 1024 * 1024;
 const PROVIDERS = ['codex', 'claude', 'agy', 'direct'] as const;
@@ -405,7 +406,7 @@ export function validateAttachmentReceipt(
   if (
     !isRecord(value) ||
     !exactKeys(value, ['attachmentId', 'name', 'kind', 'mimeType', 'sizeBytes']) ||
-    !isSafeOpaqueId(value.attachmentId) ||
+    !isMediaRefToken(value.attachmentId) ||
     !safeFileName(value.name) ||
     value.kind !== expected.kind ||
     !safeMimeType(value.mimeType) ||
