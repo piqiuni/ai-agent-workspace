@@ -80,7 +80,11 @@ test('controller connects Relay -> Noise -> mobile protocol and exposes grants/c
     { name: 'sessions.follow', revision: 1, safety: 'stream' },
     { name: 'sessions.send', revision: 1, safety: 'operation' },
   ]);
-  assert.ok(state.grants.every((grant) => grant.constraints?.readOnly === true));
+  assert.equal(
+    state.grants.find((grant) => grant.capability === 'models.read')?.constraints?.readOnly,
+    true,
+  );
+  assert.ok(state.grants.some((grant) => grant.capability === 'models.chat'));
   assert.equal(stack.relay.dialCalls, 1);
   assert.equal(stack.e2ee.starts, 1);
   assert.equal(stack.protocol.creates, 1);

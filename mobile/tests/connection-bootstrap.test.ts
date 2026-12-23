@@ -6,6 +6,7 @@ import {
   NativeSecurityError,
 } from '../src/security/contracts';
 import {
+  minimalPairingGrants,
   minimalReadOnlyGrants,
   parsePairingBootstrapValue,
   parsePairingPayload,
@@ -140,6 +141,29 @@ test('read-only grants are explicit, scoped and contain no wildcard', () => {
   assert.ok(grants.every((grant) => grant.resource.id === GATEWAY_ID));
   assert.ok(grants.every((grant) => grant.constraints?.readOnly === true));
   assert.equal(grants.some((grant) => grant.capability.includes('*')), false);
+});
+
+test('default pairing grants request models.read plus models.chat with valid constraints', () => {
+  const readOnly = minimalReadOnlyGrants(GATEWAY_ID);
+  const grants = minimalPairingGrants(GATEWAY_ID);
+  assert.ok(grants.every((grant) => grant.resource.kind === 'gateway'));
+  assert.ok(grants.every((grant) => grant.resource.id === GATEWAY_ID));
+  assert.equal(
+    readOnly.find((grant) => grant.capability === 'models.read')?.constraints?.readOnly,
+    true,
+  );
+  const modelChat = grants.filter((grant) => grant.capability === 'models.chat');
+  assert.equal(modelChat.length, 1);
+  assert.equal(modelChat[0]?.constraints?.readOnly, undefined);
+  assert.equal(
+    grants.some(
+      (grant) =>
+        grant.capability !== 'models.read' &&
+        grant.capability !== 'models.chat' &&
+        grant.capability.startsWith('model'),
+    ),
+    false,
+  );
 });
 
 test('opaque handles and persisted records reject secret-like material', () => {

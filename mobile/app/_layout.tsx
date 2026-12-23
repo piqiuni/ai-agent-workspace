@@ -11,6 +11,7 @@ import {
 } from '../src/features/connect';
 import { MOBILE_RUNTIME_CONFIG } from '../src/config/runtime';
 import { OfflineDataProvider } from '../src/features/drafts/OfflineDataProvider';
+import { DirectAssistantProvider } from '../src/features/models/DirectAssistantProvider';
 import { installExpoCryptoRuntime } from '../src/shared/expoCryptoRuntime';
 
 installExpoCryptoRuntime();
@@ -21,9 +22,11 @@ export default function RootLayout() {
       <AppShellProvider>
         <GatewayConnectionProvider gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}>
           <GatewaySourceProvider>
-            <ScopedOfflineDataProvider>
-              <RootNavigator />
-            </ScopedOfflineDataProvider>
+            <DirectAssistantProvider>
+              <ScopedOfflineDataProvider>
+                <RootNavigator />
+              </ScopedOfflineDataProvider>
+            </DirectAssistantProvider>
           </GatewaySourceProvider>
         </GatewayConnectionProvider>
       </AppShellProvider>

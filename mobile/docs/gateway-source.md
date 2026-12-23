@@ -140,3 +140,31 @@ Deterministic coverage lives in
 `tests/session-stage-render.test.ts`, and the existing Work/Session controller
 suites. It uses local in-memory Gateway doubles and never reads user data or a
 real provider.
+
+## Direct Assistant
+
+`app/assistant.tsx` consumes `useGatewaySource()` through `useDirectAssistant()`.
+Ownership lives in `DirectAssistantProvider` above the Expo Router stack, so
+navigating away from the route does not dispose an active attempt or its send
+journal. `DirectAssistantSession` keeps the controller, chat/attempt cursor, and
+send journal across `real-ready` <-> `real-not-ready`/reconnecting transitions
+for the same Gateway/device scope, swapping only the authenticated client
+binding.
+The send journal resolves ambiguous operations through `operations.status` and
+`models.chat.recover`; reconnect never automatically repeats a billable send.
+A first real-not-ready source renders the connection state without a client;
+only an explicitly selected `demo` source uses the local fixture.
+Terminal `revoked`, `auth-rejected`, and `incompatible` sources dispose the
+controller, stop recovery polling, and render terminal guidance without a
+Resume action.
+
+The phone sees public model/assistant names, opaque endpoint/model identifiers,
+availability, and capability states. It never receives endpoint URLs, auth
+configuration, credential material, system prompts, or raw upstream errors.
+Prompts and stream deltas are chunked, while catalog and recovery responses are
+paged, so every frame stays below the shared 16 KiB string and 64 KiB control
+limits. Replay streams have explicit active/listener capacity and resynchronize
+through recovery when their bounded window expires. Reconnect and resync use
+the original attempt plus `models.chat.recover`, never a replacement send. See
+`docs/mobile/direct-assistant.md` for the full method, replay, cancellation,
+and composition contract.

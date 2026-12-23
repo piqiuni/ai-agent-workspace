@@ -60,3 +60,35 @@ test('demo mode is explicit and the More preview selector is unavailable in real
   assert.match(more, /gatewaySource\.reason === 'no-gateway'/);
   assert.match(more, /demoPreviewEnabled \?/);
 });
+
+test('Direct Assistant consumes GatewaySource without a fixture fallback in real modes', () => {
+  const assistant = source('app/assistant.tsx');
+  const layout = source('app/_layout.tsx');
+  const hook = source('src/features/models/useDirectAssistant.ts');
+  const provider = source('src/features/models/DirectAssistantProvider.tsx');
+  const session = source('src/features/models/directAssistantSession.ts');
+  const selection = source('src/features/models/createDirectAssistantClient.ts');
+  assert.match(assistant, /useGatewaySource\(\)/);
+  assert.match(assistant, /useDirectAssistant\(\)/);
+  assert.match(assistant, /source\.mode === 'real-not-ready'/);
+  assert.doesNotMatch(assistant, /useFixtureAssistant|createFixtureModelGateway/);
+  assert.match(assistant, /buildDirectAssistantScreenModel\(/);
+  assert.match(assistant, /editable=\{screen\.editable\}/);
+  assert.match(assistant, /screen\.errorNotice/);
+  assert.match(assistant, /screen\.recoveryAction/);
+  assert.match(assistant, /screen\.terminalGuidance/);
+  assert.match(assistant, /copy\.models\.rejected/);
+  assert.match(assistant, /copy\.models\.checkStatus/);
+  assert.match(layout, /<DirectAssistantProvider>[\s\S]*<RootNavigator\s*\/>/);
+  assert.match(provider, /new DirectAssistantSession\(\)/);
+  assert.match(provider, /session\.sync\(source\)/);
+  assert.match(provider, /gateway_not_ready/);
+  assert.match(hook, /createContext<DirectAssistantScopeValue \| null>/);
+  assert.match(session, /GatewayModelClientBinding/);
+  assert.match(session, /connectionEpoch/);
+  assert.match(session, /\.resume\(\)/);
+  assert.match(session, /clearSource\(\)/);
+  assert.match(selection, /source\.mode === 'real-ready'[\s\S]*createGatewayModelClient/);
+  assert.match(selection, /source\.mode === 'demo'[\s\S]*createFixtureModelGateway/);
+  assert.match(selection, /return null;\s*\}/);
+});

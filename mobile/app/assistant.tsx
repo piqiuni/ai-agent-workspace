@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -21,7 +21,9 @@ import {
   StateView,
   StatusPill,
 } from '../src/components/common';
-import { useFixtureAssistant } from '../src/features/models/useFixtureAssistant';
+import { useGatewaySource } from '../src/features/connect';
+import { buildDirectAssistantScreenModel } from '../src/features/models/assistantScreenModel';
+import { useDirectAssistant } from '../src/features/models/useDirectAssistant';
 import type {
   MobileModelAttemptState,
   MobileModelMessage,
@@ -37,9 +39,14 @@ function activeState(state: MobileModelAttemptState): boolean {
 export default function DirectAssistantScreen() {
   const router = useRouter();
   const { palette, copy } = useAppShell();
-  const { state, controller } = useFixtureAssistant();
+  const source = useGatewaySource();
+  const { state, controller } = useDirectAssistant();
   const [draft, setDraft] = useState('');
   const [operationUnavailable, setOperationUnavailable] = useState(false);
+  const [pendingSubmission, setPendingSubmission] = useState<{
+    readonly operationId: string;
+    readonly content: string;
+  } | null>(null);
   const models = useMemo(
     () =>
       state.catalog.models.filter(
@@ -50,8 +57,50 @@ export default function DirectAssistantScreen() {
   const selectedModel =
     state.catalog.models.find((model) => model.key === state.selectedModelKey) ?? null;
   const attempt = state.attempt;
-  const busy = Boolean(attempt && activeState(attempt.state));
-  const canSend = state.phase === 'ready' && !busy && Boolean(selectedModel) && Boolean(draft.trim());
+  const screen = buildDirectAssistantScreenModel({
+    sourceMode: source.mode,
+    sourceReason: source.mode === 'real-not-ready' ? source.reason : null,
+    phase: state.phase,
+    attemptState: attempt?.state ?? null,
+    errorCode: state.errorCode,
+    pendingOperation: state.pendingOperation !== null,
+    hasSelectedModel: selectedModel !== null,
+    draft,
+  });
+  const { busy, canSend } = screen;
+  const sourceUnavailable = source.mode === 'real-not-ready' && controller === null;
+
+  useEffect(() => {
+    if (!pendingSubmission) return;
+    if (state.confirmedSendOperationId !== pendingSubmission.operationId) return;
+    if (draft === pendingSubmission.content) setDraft('');
+    setPendingSubmission(null);
+  }, [draft, pendingSubmission, state.confirmedSendOperationId]);
+
+  if (sourceUnavailable || screen.terminalGuidance !== null) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']}>
+        <ScreenHeader
+          title={copy.models.title}
+          subtitle={copy.models.subtitle}
+          backAction={{ label: copy.common.back, onPress: () => router.back() }}
+        />
+        <StateView
+          kind="empty"
+          title={copy.models.title}
+          body={
+            screen.terminalGuidance === 'revoked'
+              ? copy.models.revoked
+              : screen.terminalGuidance === 'authRejected'
+                ? copy.models.authRejected
+                : screen.terminalGuidance === 'incompatible'
+                  ? copy.models.incompatible
+                  : copy.models.unavailable
+          }
+        />
+      </ScreenContainer>
+    );
+  }
 
   const submit = async () => {
     if (!controller || !canSend) return;
@@ -63,8 +112,12 @@ export default function DirectAssistantScreen() {
       setOperationUnavailable(true);
       return;
     }
+    setPendingSubmission({ operationId, content: draft });
     const sent = await controller.send({ operationId, content: draft });
-    if (sent) setDraft('');
+    if (sent) {
+      setDraft('');
+      setPendingSubmission(null);
+    }
   };
 
   const statusLabel = attempt
@@ -162,11 +215,28 @@ export default function DirectAssistantScreen() {
               {copy.models.privacy}
             </Text>
 
-            {state.phase === 'offline' ? (
+            {source.mode === 'demo' ? (
+              <InlineNotice text={copy.models.demo} tone="warning" style={styles.notice} />
+            ) : null}
+
+            {controller !== null && screen.showRecovery ? (
               <View style={[styles.recovery, { borderColor: palette.warning }]}>
-                <InlineNotice text={copy.models.offline} tone="warning" />
+                <InlineNotice
+                  text={
+                    screen.recoveryNotice === 'inProgress'
+                      ? copy.models.inProgress
+                      : screen.recoveryNotice === 'outcomeUnknown'
+                        ? copy.models.outcomeUnknown
+                        : copy.models.offline
+                  }
+                  tone="warning"
+                />
                 <ActionButton
-                  label={copy.models.resume}
+                  label={
+                    screen.recoveryAction === 'checkStatus'
+                      ? copy.models.checkStatus
+                      : copy.models.resume
+                  }
                   icon={RefreshCw}
                   compact
                   onPress={() => void controller?.resume()}
@@ -191,12 +261,18 @@ export default function DirectAssistantScreen() {
               />
             ) : null}
 
-            {state.phase === 'error' ? (
+            {screen.errorNotice ? (
               <InlineNotice
                 text={
-                  state.errorCode === 'model_send_outcome_unknown'
-                    ? copy.models.outcomeUnknown
-                    : copy.models.invalid
+                  screen.errorNotice === 'rejected'
+                    ? copy.models.rejected
+                    : screen.errorNotice === 'inProgress'
+                      ? copy.models.inProgress
+                      : screen.errorNotice === 'outcomeUnknown'
+                        ? copy.models.outcomeUnknown
+                        : screen.errorNotice === 'unavailable'
+                          ? copy.models.unavailable
+                          : copy.models.invalid
                 }
                 tone="danger"
                 style={styles.notice}
@@ -256,7 +332,7 @@ export default function DirectAssistantScreen() {
                 accessibilityLabel={copy.models.placeholder}
                 value={draft}
                 onChangeText={setDraft}
-                editable={state.phase === 'ready' && !busy}
+                editable={screen.editable}
                 multiline
                 maxLength={64_000}
                 placeholder={copy.models.placeholder}

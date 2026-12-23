@@ -4,19 +4,38 @@ import {
   validateRecoverySnapshot,
 } from './modelValidation';
 import {
+  MOBILE_MODEL_PROMPT_MAX_CHARS,
+  splitModelText,
+} from './modelChunks';
+import {
   EMPTY_MODEL_CATALOG,
   INITIAL_MOBILE_MODEL_STATE,
   type MobileModelAttemptState,
   type MobileModelGatewayClient,
   type MobileModelMessage,
+  type MobileModelPendingOperation,
   type MobileModelState,
   type ModelAttemptView,
   type ModelCursor,
+  type ModelOperationResolution,
+  type ModelPromptChunk,
+  type ModelRecoverySnapshot,
   type ModelStreamEvent,
   type ModelStreamSubscription,
   type PublicModelOption,
 } from './types';
-import { isMobileOperationId } from '../../shared/mobileOperationIds';
+import {
+  createMobileOperationUuid,
+  isMobileOperationId,
+} from '../../shared/mobileOperationIds';
+import { isModelOperationRejectedError } from './modelOperationErrors';
+
+const DEFAULT_OPERATION_POLL_DELAYS_MS = Object.freeze([250, 500, 1_000, 2_000]);
+
+export interface MobileModelControllerOptions {
+  readonly pollDelaysMs?: readonly number[];
+  readonly sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>;
+}
 
 function activeAttempt(state: MobileModelAttemptState): boolean {
   return state === 'queued' || state === 'in_flight';
@@ -26,6 +45,40 @@ function nextCursor(cursor: ModelCursor, sequence: number): ModelCursor {
   return Object.freeze({ epoch: cursor.epoch, sequence });
 }
 
+function promptChunks(content: string): readonly ModelPromptChunk[] {
+  const chunks = splitModelText(content);
+  return Object.freeze(
+    chunks.map((text, index) =>
+      Object.freeze({
+        operationId: createMobileOperationUuid(),
+        index,
+        totalChunks: chunks.length,
+        content: text,
+      }),
+    ),
+  );
+}
+
+function createPendingOperation(
+  operationId: string,
+  content: string,
+  chatId: string | null,
+): MobileModelPendingOperation {
+  return Object.freeze({
+    operationId,
+    phase: 'prompt',
+    promptId: createMobileOperationUuid(),
+    promptChunks: promptChunks(content),
+    createOperationId: chatId ? null : createMobileOperationUuid(),
+    chatId,
+    attemptId: null,
+  });
+}
+
+function operationSucceeded(resolution: ModelOperationResolution): boolean {
+  return resolution.state === 'accepted' || resolution.state === 'completed';
+}
+
 export class MobileModelController {
   private readonly client: MobileModelGatewayClient;
   private readonly listeners = new Set<(state: MobileModelState) => void>();
@@ -33,9 +86,14 @@ export class MobileModelController {
   private generation = 0;
   private subscription: ModelStreamSubscription | null = null;
   private recoveryPromise: Promise<boolean> | null = null;
+  private pollAbort: AbortController | null = null;
+  private readonly pollDelaysMs: readonly number[];
+  private readonly sleep: (delayMs: number, signal: AbortSignal) => Promise<void>;
 
-  constructor(client: MobileModelGatewayClient) {
+  constructor(client: MobileModelGatewayClient, options: MobileModelControllerOptions = {}) {
     this.client = client;
+    this.pollDelaysMs = options.pollDelaysMs ?? DEFAULT_OPERATION_POLL_DELAYS_MS;
+    this.sleep = options.sleep ?? sleepWithSignal;
   }
 
   getState(): MobileModelState {
@@ -116,9 +174,10 @@ export class MobileModelController {
     if (
       this.state.phase !== 'ready' ||
       this.hasActiveAttempt() ||
+      this.state.pendingOperation !== null ||
       !isMobileOperationId(input.operationId) ||
       !input.content.trim() ||
-      input.content.length > 64_000
+      input.content.length > MOBILE_MODEL_PROMPT_MAX_CHARS
     ) {
       return false;
     }
@@ -129,53 +188,78 @@ export class MobileModelController {
       this.setError('model_not_streaming');
       return false;
     }
+    let journal: MobileModelPendingOperation;
+    try {
+      journal = createPendingOperation(
+        input.operationId,
+        input.content,
+        this.state.chatId,
+      );
+    } catch {
+      this.setState({
+        ...this.state,
+        phase: 'error',
+        errorCode: 'model_operation_unavailable',
+      });
+      return false;
+    }
     this.setState({
       ...this.state,
       phase: 'submitting',
       errorCode: null,
       recoveredFromCursor: null,
+      pendingOperation: journal,
+      confirmedSendOperationId: null,
     });
     try {
+      await this.client.preparePrompt({
+        promptId: journal.promptId,
+        chunks: journal.promptChunks,
+      });
       let chatId = this.state.chatId;
       if (!chatId) {
+        const createOperationId = journal.createOperationId;
+        if (!createOperationId) throw new Error('model_create_operation_missing');
+        journal = { ...journal, phase: 'create_chat' };
+        this.setState({ ...this.state, pendingOperation: journal });
         const created = await this.client.createChat({
           assistantId: this.state.selectedAssistantId,
+          operationId: createOperationId,
         });
         if (!created.chatId || created.chatId.length > 256) {
-          this.setError('chat_create_failed');
-          return false;
+          throw new Error('chat_create_failed');
         }
         chatId = created.chatId;
-        this.setState({ ...this.state, chatId });
+        journal = { ...journal, chatId };
+        this.setState({ ...this.state, chatId, pendingOperation: journal });
       }
-      const sent = validateRecoverySnapshot(
-        await this.client.send({
-          operationId: input.operationId,
-          chatId,
-          endpointId: model.endpointId,
-          modelId: model.modelId,
-          assistantId: this.state.selectedAssistantId,
-          content: input.content,
-        }),
+      journal = { ...journal, phase: 'send' };
+      this.setState({ ...this.state, pendingOperation: journal });
+      const dispatched = await this.client.dispatchSend({
+        operationId: input.operationId,
+        chatId,
+        endpointId: model.endpointId,
+        modelId: model.modelId,
+        assistantId: this.state.selectedAssistantId,
+        promptId: journal.promptId,
+      });
+      if (!dispatched.attemptId || dispatched.chatId !== chatId) {
+        throw new Error('model_send_receipt_invalid');
+      }
+      journal = { ...journal, attemptId: dispatched.attemptId };
+      this.setState({ ...this.state, pendingOperation: journal });
+      const sent = await this.recoverSnapshot(
+        chatId,
+        dispatched.attemptId,
+        { epoch: dispatched.attemptId, sequence: 0 },
       );
-      if (!sent || sent.chatId !== chatId) {
-        this.setError('model_send_invalid');
+      await this.applyConfirmedSnapshot(chatId, sent, input.operationId);
+      return true;
+    } catch (error) {
+      if (isModelOperationRejectedError(error)) {
+        this.rejectPendingSend();
         return false;
       }
-      this.setState({
-        ...this.state,
-        phase: activeAttempt(sent.attempt.state) ? 'streaming' : 'ready',
-        chatId,
-        messages: sent.messages,
-        attempt: sent.attempt,
-        cancelRequested: sent.attempt.cancelRequested,
-        errorCode: sent.attempt.errorCode,
-      });
-      if (activeAttempt(sent.attempt.state)) {
-        await this.openStream(chatId, sent.attempt);
-      }
-      return true;
-    } catch {
       this.setState({
         ...this.state,
         phase: 'error',
@@ -218,6 +302,13 @@ export class MobileModelController {
 
   async resume(): Promise<boolean> {
     if (this.isDisposed()) return false;
+    if (this.recoveryPromise) return this.recoveryPromise;
+    if (this.state.pendingOperation) {
+      this.recoveryPromise = this.resolvePendingOperation().finally(() => {
+        this.recoveryPromise = null;
+      });
+      return this.recoveryPromise;
+    }
     const attempt = this.state.attempt;
     if (!attempt || !this.state.chatId) {
       await this.start();
@@ -233,9 +324,209 @@ export class MobileModelController {
   async dispose(): Promise<void> {
     if (this.isDisposed()) return;
     this.generation += 1;
+    this.pollAbort?.abort();
+    this.pollAbort = null;
     await this.closeSubscription();
     this.setState({ ...this.state, phase: 'disposed' });
     this.listeners.clear();
+  }
+
+  private async resolvePendingOperation(): Promise<boolean> {
+    const journal = this.state.pendingOperation;
+    if (!journal) return false;
+    this.generation += 1;
+    const pollAbort = new AbortController();
+    this.pollAbort = pollAbort;
+    await this.closeSubscription();
+    this.setState({ ...this.state, phase: 'recovering', errorCode: null });
+    try {
+      if (journal.phase === 'prompt') {
+        for (const chunk of journal.promptChunks) {
+          const resolved = await this.resolveOperationWithPolling(
+            chunk.operationId,
+            pollAbort.signal,
+          );
+          if (resolved.state === 'in_progress') {
+            this.setState({
+              ...this.state,
+              phase: 'error',
+              errorCode: 'model_operation_in_progress',
+            });
+            return false;
+          }
+          if (resolved.state === 'outcome_unknown' || resolved.state === 'expired') {
+            this.setState({
+              ...this.state,
+              phase: 'error',
+              errorCode: 'model_operation_outcome_unknown',
+            });
+            return false;
+          }
+          if (resolved.state === 'rejected') {
+            this.rejectPendingSend();
+            return false;
+          }
+        }
+        this.setState({
+          ...this.state,
+          phase: 'ready',
+          pendingOperation: null,
+          errorCode: null,
+        });
+        return true;
+      }
+
+      let chatId = journal.chatId;
+      if (!chatId && journal.createOperationId) {
+        const resolution = await this.resolveOperationWithPolling(
+          journal.createOperationId,
+          pollAbort.signal,
+        );
+        if (
+          operationSucceeded(resolution) &&
+          resolution.resultRef?.kind === 'model_chat'
+        ) {
+          chatId = resolution.resultRef.id;
+          this.setState({
+            ...this.state,
+            chatId,
+            pendingOperation: { ...journal, chatId },
+          });
+          this.setState({
+            ...this.state,
+            phase: 'ready',
+            pendingOperation: null,
+            errorCode: null,
+          });
+          return true;
+        }
+        return this.handleUnresolvedOperation(resolution);
+      }
+
+      if (!chatId) throw new Error('model_chat_missing');
+      let attemptId = journal.attemptId;
+      if (!attemptId) {
+        const resolution = await this.resolveOperationWithPolling(
+          journal.operationId,
+          pollAbort.signal,
+        );
+        if (
+          operationSucceeded(resolution) &&
+          resolution.resultRef?.kind === 'model_attempt'
+        ) {
+          attemptId = resolution.resultRef.id;
+          this.setState({
+            ...this.state,
+            pendingOperation: { ...journal, attemptId },
+          });
+        } else {
+          return this.handleUnresolvedOperation(resolution);
+        }
+      }
+      const recovered = await this.recoverSnapshot(
+        chatId,
+        attemptId,
+        this.state.attempt?.attemptId === attemptId
+          ? this.state.attempt.cursor
+          : { epoch: attemptId, sequence: 0 },
+      );
+      await this.applyConfirmedSnapshot(chatId, recovered, journal.operationId);
+      return true;
+    } catch {
+      if (!this.isDisposed()) {
+        this.setState({
+          ...this.state,
+          phase: 'offline',
+          errorCode: 'model_recovery_failed',
+        });
+      }
+      return false;
+    } finally {
+      if (this.pollAbort === pollAbort) this.pollAbort = null;
+    }
+  }
+
+  private async handleUnresolvedOperation(
+    resolution: ModelOperationResolution,
+  ): Promise<boolean> {
+    if (resolution.state === 'not_seen') {
+      this.setState({
+        ...this.state,
+        phase: 'ready',
+        pendingOperation: null,
+        errorCode: null,
+      });
+      return true;
+    }
+    if (resolution.state === 'rejected') {
+      this.rejectPendingSend();
+      return false;
+    }
+    this.setState({
+      ...this.state,
+      phase: 'error',
+      errorCode:
+        resolution.state === 'in_progress'
+          ? 'model_operation_in_progress'
+          : 'model_operation_outcome_unknown',
+    });
+    return false;
+  }
+
+  private async resolveOperationWithPolling(
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<ModelOperationResolution> {
+    signal.throwIfAborted();
+    let resolution = await this.client.resolveOperation({ operationId });
+    for (const delayMs of this.pollDelaysMs) {
+      if (resolution.state !== 'in_progress') return resolution;
+      signal.throwIfAborted();
+      await this.sleep(delayMs, signal);
+      signal.throwIfAborted();
+      if (this.isDisposed()) throw new Error('model_controller_disposed');
+      resolution = await this.client.resolveOperation({ operationId });
+    }
+    return resolution;
+  }
+
+  private async recoverSnapshot(
+    chatId: string,
+    attemptId: string,
+    cursor: ModelCursor,
+  ): Promise<ModelRecoverySnapshot> {
+    const recovered = validateRecoverySnapshot(
+      await this.client.recover({ chatId, attemptId, cursor }),
+    );
+    if (
+      !recovered ||
+      recovered.chatId !== chatId ||
+      recovered.attempt.attemptId !== attemptId
+    ) {
+      throw new Error('model_recovery_invalid');
+    }
+    return recovered;
+  }
+
+  private async applyConfirmedSnapshot(
+    chatId: string,
+    recovered: ModelRecoverySnapshot,
+    operationId: string,
+  ): Promise<void> {
+    this.setState({
+      ...this.state,
+      phase: activeAttempt(recovered.attempt.state) ? 'streaming' : 'ready',
+      chatId,
+      messages: recovered.messages,
+      attempt: recovered.attempt,
+      cancelRequested: recovered.attempt.cancelRequested,
+      errorCode: recovered.attempt.errorCode,
+      pendingOperation: null,
+      confirmedSendOperationId: operationId,
+    });
+    if (activeAttempt(recovered.attempt.state)) {
+      await this.openStream(chatId, recovered.attempt);
+    }
   }
 
   private async openStream(chatId: string, attempt: ModelAttemptView): Promise<void> {
@@ -352,22 +643,11 @@ export class MobileModelController {
       await this.closeSubscription();
       this.setState({ ...this.state, phase: 'recovering', errorCode: null });
       try {
-        const recovered = validateRecoverySnapshot(
-          await this.client.recover({
-            chatId,
-            attemptId: attempt.attemptId,
-            cursor: priorCursor,
-          }),
+        const recovered = await this.recoverSnapshot(
+          chatId,
+          attempt.attemptId,
+          priorCursor,
         );
-        if (
-          !recovered ||
-          recovered.chatId !== chatId ||
-          recovered.attempt.attemptId !== attempt.attemptId ||
-          this.isDisposed()
-        ) {
-          this.setState({ ...this.state, phase: 'offline', errorCode: 'model_recovery_invalid' });
-          return false;
-        }
         this.setState({
           ...this.state,
           phase: activeAttempt(recovered.attempt.state) ? 'streaming' : 'ready',
@@ -407,6 +687,16 @@ export class MobileModelController {
     this.setState({ ...this.state, phase: 'error', errorCode: code });
   }
 
+  private rejectPendingSend(): void {
+    this.setState({
+      ...this.state,
+      phase: 'ready',
+      errorCode: 'model_send_rejected',
+      pendingOperation: null,
+      confirmedSendOperationId: null,
+    });
+  }
+
   private async closeSubscription(): Promise<void> {
     const subscription = this.subscription;
     this.subscription = null;
@@ -422,4 +712,20 @@ export class MobileModelController {
   private isDisposed(): boolean {
     return this.state.phase === 'disposed';
   }
+}
+
+function sleepWithSignal(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('model_poll_aborted'));
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.reason ?? new Error('model_poll_aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }

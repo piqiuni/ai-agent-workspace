@@ -445,6 +445,15 @@ test("mobile identity feature gate defaults closed and full pairing lifecycle gr
   assert.equal(deviceView.grants.length, 1);
   assert.equal(countRows(fixture.database, "mobile_devices"), 1);
   assert.equal(countRows(fixture.database, "mobile_device_grants"), 1);
+  const auth = fixture.service.authContextForDevice(fixture.owner, deviceView.id);
+  assert.deepEqual(auth?.grants, ["transcripts.read"]);
+  assert.deepEqual(auth?.grantScopes, [
+    {
+      capability: "transcripts.read",
+      resource: { kind: "conversation", id: "conv-1" },
+      constraints: {},
+    },
+  ]);
 
   const allowed = fixture.service.authorizeGrant({
     userId: fixture.owner,

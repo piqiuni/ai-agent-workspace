@@ -11,7 +11,7 @@ import {
 import {
   isKnownCapability,
   isKnownResourceKind,
-  minimalReadOnlyGrants,
+  minimalPairingGrants,
   parsePairingPayload,
   selectTransportRoute,
   type PairingBootstrapErrorCode,
@@ -197,7 +197,7 @@ export class PairingCoordinator {
       throw new PairingFlowError('relay_route_unavailable');
     }
     const requestedGrants =
-      this.#requestedGrants ?? minimalReadOnlyGrants(bootstrap.gateway.id);
+      this.#requestedGrants ?? minimalPairingGrants(bootstrap.gateway.id);
     if (!validGrants(requestedGrants)) {
       throw new PairingFlowError('pairing_request_rejected');
     }

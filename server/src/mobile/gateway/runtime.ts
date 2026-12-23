@@ -113,6 +113,7 @@ export class MobileGatewayRuntime {
   readonly signer: ReturnType<typeof createEd25519PairingSigner>;
   readonly pairingAdapter: DatabaseMobilePairingAdapter;
   readonly relayCredentialAdapter: DatabaseMobileRelayCredentialAdapter;
+  readonly resourceAuthorizer: MobileResourceAuthorizer | null;
   readonly registry: MobileProtocolRegistry;
   readonly operationLedger: SqliteMobileOperationLedger;
   readonly noiseTransport: ReturnType<typeof createGatewayNoiseTransport>;
@@ -125,6 +126,7 @@ export class MobileGatewayRuntime {
   readonly #gatewayHttpPort: number;
   readonly #sshMobileProtocolPort: number;
   private readonly now: () => number;
+  readonly #disposers: Array<() => void> = [];
   #sshIngress: MobileSshIngressControl | null = null;
   private disposed = false;
 
@@ -143,6 +145,7 @@ export class MobileGatewayRuntime {
       now: this.now,
       randomBytes: options.randomBytes,
     });
+    this.resourceAuthorizer = options.resourceAuthorizer ?? null;
     this.signer = createEd25519PairingSigner(this.gateway.ed25519Seed);
     this.relayCredentials = new MobileRelayCredentialService({
       database: options.database,
@@ -157,7 +160,7 @@ export class MobileGatewayRuntime {
     this.identityService = new MobileIdentityService({
       repository: this.identityRepository,
       clock: { now: this.now },
-      resourceAuthorizer: options.resourceAuthorizer,
+      resourceAuthorizer: this.resourceAuthorizer ?? undefined,
       featureEnabled: () => this.enabled,
       relayCredentials: {
         provisionIntent: (input) => {
@@ -376,15 +379,30 @@ export class MobileGatewayRuntime {
     });
   }
 
+  registerDisposer(dispose: () => void): void {
+    if (this.disposed) throw new Error("Mobile Gateway runtime is disposed");
+    if (typeof dispose !== "function") throw new TypeError("Disposer must be a function");
+    this.#disposers.push(dispose);
+  }
+
   async close(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
     await this.p2p?.close().catch(() => {});
+    let disposerError: unknown = null;
+    for (const dispose of this.#disposers.splice(0).reverse()) {
+      try {
+        dispose();
+      } catch (error) {
+        disposerError ??= error;
+      }
+    }
     await this.relayIngress.close();
     await this.#sshIngress?.close().catch(() => {});
     await this.noiseTransport.close();
     this.gateway.ed25519Seed.fill(0);
     this.gateway.x25519Seed.fill(0);
+    if (disposerError) throw disposerError;
   }
 
   attachSshIngress(ingress: MobileSshIngressControl): void {

@@ -11,6 +11,7 @@ import type {
   MobileOperationStatusResult,
   OperationLedgerIdentity,
 } from "./types.js";
+import { protocolErrorFor } from "./errors.js";
 
 interface StoredOperation {
   readonly fingerprint: string;
@@ -32,6 +33,7 @@ export interface InMemoryOperationLedgerOptions {
 export class InMemoryOperationLedger implements MobileOperationLedger {
   readonly durable = false;
   private readonly operations = new Map<string, StoredOperation>();
+  private readonly inFlight = new Set<string>();
   private readonly now: () => number;
   private readonly retentionMs: number;
 
@@ -50,6 +52,13 @@ export class InMemoryOperationLedger implements MobileOperationLedger {
     if (existing) {
       if (isExpired(existing, this.now(), this.retentionMs)) {
         return { kind: "expired" };
+      }
+      if (
+        existing.receipt.state === "in_progress" &&
+        !this.inFlight.has(key)
+      ) {
+        existing.receipt = outcomeUnknownReceipt(existing, this.now());
+        existing.updatedAt = this.now();
       }
       return {
         kind: "existing",
@@ -73,6 +82,7 @@ export class InMemoryOperationLedger implements MobileOperationLedger {
       updatedAt: registration.createdAt,
       receipt,
     });
+    this.inFlight.add(key);
     return { kind: "new" };
   }
 
@@ -86,27 +96,31 @@ export class InMemoryOperationLedger implements MobileOperationLedger {
     readonly settledAt: number;
   }): Promise<OperationReceipt> {
     const key = operationKey(input);
-    const stored = this.operations.get(key);
-    if (!stored) throw new Error("Operation ledger record is missing");
-    if (stored.receipt.state !== "in_progress") {
-      if (stored.receipt.state === input.state) return cloneReceipt(stored.receipt);
-      throw new Error("Operation ledger terminal transition is immutable");
+    try {
+      const stored = this.operations.get(key);
+      if (!stored) throw new Error("Operation ledger record is missing");
+      if (stored.receipt.state !== "in_progress") {
+        if (stored.receipt.state === input.state) return cloneReceipt(stored.receipt);
+        throw new Error("Operation ledger terminal transition is immutable");
+      }
+      const receipt: OperationReceipt = {
+        operationId: input.operationId,
+        method: stored.method,
+        state: input.state,
+        fingerprintMatched: true,
+        safeToResendSameOperationId: false,
+        ...(input.resultRef
+          ? { resultRef: { kind: input.resultRef.kind, id: input.resultRef.id } }
+          : {}),
+        ...(input.error ? { error: cloneProtocolError(input.error) } : {}),
+        settledAt: input.settledAt,
+      };
+      stored.receipt = receipt;
+      stored.updatedAt = input.settledAt;
+      return cloneReceipt(receipt);
+    } finally {
+      this.inFlight.delete(key);
     }
-    const receipt: OperationReceipt = {
-      operationId: input.operationId,
-      method: stored.method,
-      state: input.state,
-      fingerprintMatched: true,
-      safeToResendSameOperationId: false,
-      ...(input.resultRef
-        ? { resultRef: { kind: input.resultRef.kind, id: input.resultRef.id } }
-        : {}),
-      ...(input.error ? { error: cloneProtocolError(input.error) } : {}),
-      settledAt: input.settledAt,
-    };
-    stored.receipt = receipt;
-    stored.updatedAt = input.settledAt;
-    return cloneReceipt(receipt);
   }
 
   async get(identity: OperationLedgerIdentity, now: number): Promise<MobileOperationStatusResult> {
@@ -121,6 +135,10 @@ export class InMemoryOperationLedger implements MobileOperationLedger {
     }
     if (isExpired(stored, now, this.retentionMs)) {
       return { operationId: identity.operationId, state: "expired" };
+    }
+    if (stored.receipt.state === "in_progress" && !this.inFlight.has(operationKey(identity))) {
+      stored.receipt = outcomeUnknownReceipt(stored, now);
+      stored.updatedAt = now;
     }
     return cloneReceipt(stored.receipt);
   }
@@ -181,5 +199,17 @@ function cloneProtocolError(error: ProtocolError): ProtocolError {
   return {
     ...error,
     ...(error.resource ? { resource: { ...error.resource } } : {}),
+  };
+}
+
+function outcomeUnknownReceipt(stored: StoredOperation, settledAt: number): OperationReceipt {
+  return {
+    operationId: stored.receipt.operationId,
+    method: stored.method,
+    state: "outcome_unknown",
+    fingerprintMatched: true,
+    safeToResendSameOperationId: false,
+    error: protocolErrorFor("operation_outcome_unknown"),
+    settledAt,
   };
 }

@@ -14,12 +14,27 @@ import type {
   StreamCursor,
   SubscribeParams,
 } from "@sovrel/mobile-contracts";
+import type {
+  MobileCapability,
+  MobileGrantConstraints,
+  MobileResourceKind,
+} from "../identity/types.js";
+
+export interface MobileAuthGrantScope {
+  readonly capability: MobileCapability;
+  readonly resource: {
+    readonly kind: MobileResourceKind;
+    readonly id: string;
+  };
+  readonly constraints: MobileGrantConstraints;
+}
 
 export interface MobileAuthContext {
   readonly userId: string;
   readonly deviceId: string;
   readonly grantRevision: string;
   readonly grants: readonly string[];
+  readonly grantScopes?: readonly MobileAuthGrantScope[];
 }
 
 export interface MobileMethodCallContext {
