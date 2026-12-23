@@ -16,6 +16,7 @@ import {
 import {
   validatePublicModelCatalog,
 } from './modelValidation';
+import { ModelOperationRejectedError } from './modelOperationErrors';
 import {
   parseRecoveryPage,
   reassembleRecovery,
@@ -42,12 +43,19 @@ import type {
 } from './types';
 
 const CATALOG_METHOD = 'models.catalog';
+const CATALOG_METHOD_REVISION = 2;
 const PROMPT_METHOD = 'models.chat.prompt';
+const PROMPT_METHOD_REVISION = 1;
 const CHAT_CREATE_METHOD = 'models.chat.create';
+const CHAT_CREATE_METHOD_REVISION = 1;
 const CHAT_SEND_METHOD = 'models.chat.send';
+const CHAT_SEND_METHOD_REVISION = 2;
 const CHAT_CANCEL_METHOD = 'models.chat.cancel';
+const CHAT_CANCEL_METHOD_REVISION = 1;
 const CHAT_RECOVER_METHOD = 'models.chat.recover';
+const CHAT_RECOVER_METHOD_REVISION = 2;
 const CHAT_FOLLOW_METHOD = 'models.chat.follow';
+const CHAT_FOLLOW_METHOD_REVISION = 1;
 const OPERATIONS_STATUS_METHOD = 'operations.status';
 const MODEL_ATTEMPT_TOPIC = 'model.attempt';
 const MODEL_CONVERSATION_KIND = 'model.conversation';
@@ -72,27 +80,36 @@ function supportsMethod(
   source: GatewaySourceRealReady,
   name: string,
   safety: 'read' | 'stream' | 'operation',
+  revision: number,
 ): boolean {
   return source.capabilities.some(
     (capability) =>
       capability.support === 'supported' &&
-      capability.methods.some((method) => method.name === name && method.safety === safety),
+      capability.methods.some(
+        (method) =>
+          method.name === name &&
+          method.safety === safety &&
+          method.revision === revision,
+      ),
   );
 }
 
 function supportsDirectChat(source: GatewaySourceRealReady): boolean {
   return (
-    supportsMethod(source, PROMPT_METHOD, 'operation') &&
-    supportsMethod(source, CHAT_CREATE_METHOD, 'operation') &&
-    supportsMethod(source, CHAT_SEND_METHOD, 'operation') &&
-    supportsMethod(source, CHAT_CANCEL_METHOD, 'operation') &&
-    supportsMethod(source, CHAT_RECOVER_METHOD, 'read') &&
-    supportsMethod(source, CHAT_FOLLOW_METHOD, 'stream')
+    supportsMethod(source, PROMPT_METHOD, 'operation', PROMPT_METHOD_REVISION) &&
+    supportsMethod(source, CHAT_CREATE_METHOD, 'operation', CHAT_CREATE_METHOD_REVISION) &&
+    supportsMethod(source, CHAT_SEND_METHOD, 'operation', CHAT_SEND_METHOD_REVISION) &&
+    supportsMethod(source, CHAT_CANCEL_METHOD, 'operation', CHAT_CANCEL_METHOD_REVISION) &&
+    supportsMethod(source, CHAT_RECOVER_METHOD, 'read', CHAT_RECOVER_METHOD_REVISION) &&
+    supportsMethod(source, CHAT_FOLLOW_METHOD, 'stream', CHAT_FOLLOW_METHOD_REVISION)
   );
 }
 
 function operationResultRef(value: unknown, expectedKind: string): string {
   if (!isRecord(value)) throw new Error('model_operation_receipt_invalid');
+  if (value.state === 'rejected') {
+    throw new ModelOperationRejectedError(receiptErrorCode(value));
+  }
   if (value.state !== 'accepted' && value.state !== 'completed') {
     throw new Error('model_operation_not_accepted');
   }
@@ -114,12 +131,21 @@ function operationResultRef(value: unknown, expectedKind: string): string {
 
 function validateOperationSuccess(value: unknown): void {
   if (!isRecord(value)) throw new Error('model_operation_receipt_invalid');
+  if (value.state === 'rejected') {
+    throw new ModelOperationRejectedError(receiptErrorCode(value));
+  }
   if (value.state !== 'accepted' && value.state !== 'completed') {
     throw new Error('model_operation_not_accepted');
   }
   if (value.fingerprintMatched === false) {
     throw new Error('model_operation_receipt_mismatch');
   }
+}
+
+function receiptErrorCode(value: Record<string, unknown>): string {
+  return isRecord(value.error) && safeText(value.error.code, 64)
+    ? value.error.code
+    : 'model_operation_rejected';
 }
 
 function parseUsage(value: unknown): ModelUsage | null {
@@ -281,7 +307,7 @@ export function createGatewayModelClient(
   source: GatewaySourceRealReady,
 ): MobileModelGatewayClient {
   async function getCatalog(): Promise<PublicModelCatalog> {
-    if (!supportsMethod(source, CATALOG_METHOD, 'read')) {
+    if (!supportsMethod(source, CATALOG_METHOD, 'read', CATALOG_METHOD_REVISION)) {
       throw new Error('model_catalog_unavailable');
     }
     const models: unknown[] = [];

@@ -1,5 +1,6 @@
 import type { SubscribeParams } from "@sovrel/mobile-contracts";
 import type { ModelAttemptState } from "../../modelGateway/chat/types.js";
+import type { MobileResourceAuthorizer } from "../identity/repository.js";
 import type { PersistentReplayStream } from "../protocol/types.js";
 
 export const MOBILE_MODEL_ATTEMPT_TOPIC = "model.attempt";
@@ -170,6 +171,8 @@ export interface MobileStreamReplayLimits {
 }
 
 export interface MobileModelReadModelOptions {
+  readonly gatewayId?: string;
+  readonly resourceAuthorizer?: MobileResourceAuthorizer | null;
   readonly randomUUID?: () => string;
   readonly now?: () => number;
   readonly maxTrackedStreams?: number;

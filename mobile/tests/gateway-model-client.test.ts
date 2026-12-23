@@ -9,8 +9,12 @@ import type {
 } from '../src/features/connect';
 import { createDirectAssistantClient } from '../src/features/models/createDirectAssistantClient';
 import { createGatewayModelClient } from '../src/features/models/gatewayModelClient';
-import { splitModelText } from '../src/features/models/modelChunks';
+import {
+  MOBILE_MODEL_CHUNK_CHARS,
+  splitModelText,
+} from '../src/features/models/modelChunks';
 import { MobileModelController } from '../src/features/models/modelController';
+import { ModelOperationRejectedError } from '../src/features/models/modelOperationErrors';
 import type { MobileModelGatewayClient } from '../src/features/models/types';
 
 const OP_SEND = '11111111-1111-4111-8111-111111111111';
@@ -48,7 +52,7 @@ function fullCapabilities(): GatewaySourceCapability[] {
       id: 'core.models',
       revision: 1,
       support: 'supported',
-      methods: [{ name: 'models.catalog', revision: 1, safety: 'read' }],
+      methods: [{ name: 'models.catalog', revision: 2, safety: 'read' }],
     },
     {
       id: 'core.direct-chat',
@@ -57,9 +61,9 @@ function fullCapabilities(): GatewaySourceCapability[] {
       methods: [
         { name: 'models.chat.prompt', revision: 1, safety: 'operation' },
         { name: 'models.chat.create', revision: 1, safety: 'operation' },
-        { name: 'models.chat.send', revision: 1, safety: 'operation' },
+        { name: 'models.chat.send', revision: 2, safety: 'operation' },
         { name: 'models.chat.cancel', revision: 1, safety: 'operation' },
-        { name: 'models.chat.recover', revision: 1, safety: 'read' },
+        { name: 'models.chat.recover', revision: 2, safety: 'read' },
         { name: 'models.chat.follow', revision: 1, safety: 'stream' },
       ],
     },
@@ -256,6 +260,49 @@ test('real model catalog requires models.read and disables models without models
   assert.equal(requests, 0);
 });
 
+test('real model client requires the negotiated method revisions', async () => {
+  const oldSend = fullCapabilities().map((capability) =>
+    capability.id !== 'core.direct-chat'
+      ? capability
+      : {
+          ...capability,
+          methods: capability.methods.map((method) =>
+            method.name === 'models.chat.send' ? { ...method, revision: 1 } : method,
+          ),
+        },
+  );
+  const disabled = await createGatewayModelClient(
+    readySource({
+      capabilities: oldSend,
+      request: async () => catalogPage(),
+    }),
+  ).getCatalog();
+  assert.equal(disabled.models[0]?.available, false);
+
+  const oldCatalog = fullCapabilities().map((capability) =>
+    capability.id !== 'core.models'
+      ? capability
+      : {
+          ...capability,
+          methods: capability.methods.map((method) => ({ ...method, revision: 1 })),
+        },
+  );
+  let requests = 0;
+  await assert.rejects(
+    createGatewayModelClient(
+      readySource({
+        capabilities: oldCatalog,
+        request: async () => {
+          requests += 1;
+          return catalogPage();
+        },
+      }),
+    ).getCatalog(),
+    /model_catalog_unavailable/,
+  );
+  assert.equal(requests, 0);
+});
+
 test('paged model catalog is reassembled before public validation', async () => {
   const secondModel = {
     ...CATALOG.models[0],
@@ -383,6 +430,37 @@ test('real model client sends operation-backed chat lifecycle and recovers witho
   }
 });
 
+test('rejected operation receipts surface a deterministic no-side-effect error', async () => {
+  const source = readySource({
+    request: async (method) => {
+      if (method === 'models.chat.send') {
+        return {
+          operationId: OP_SEND,
+          method,
+          state: 'rejected',
+          fingerprintMatched: true,
+          safeToResendSameOperationId: false,
+          error: { code: 'conflict' },
+          settledAt: 1,
+        };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  await assert.rejects(
+    createGatewayModelClient(source).dispatchSend({
+      operationId: OP_SEND,
+      chatId: CHAT_ID,
+      endpointId: ENDPOINT_ID,
+      modelId: 'local-model',
+      assistantId: null,
+      promptId: '99999999-9999-4999-8999-999999999999',
+    }),
+    (error: unknown) =>
+      error instanceof ModelOperationRejectedError && error.errorCode === 'conflict',
+  );
+});
+
 test('model prompts and recovery pages stay below shared string and control-frame limits', async () => {
   const promptId = '12121212-1212-4121-8121-121212121212';
   const largeContent = '汉'.repeat(24_000);
@@ -448,7 +526,7 @@ test('model prompts and recovery pages stay below shared string and control-fram
       if (method === 'models.chat.prompt') {
         promptRequests.push(params);
         assert.equal(options?.operationId === undefined, false);
-        assert.ok(String(params.content).length <= 8_000);
+        assert.ok(String(params.content).length <= MOBILE_MODEL_CHUNK_CHARS);
         assert.ok(
           Buffer.byteLength(
             JSON.stringify({

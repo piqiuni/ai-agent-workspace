@@ -144,13 +144,19 @@ real provider.
 ## Direct Assistant
 
 `app/assistant.tsx` consumes `useGatewaySource()` through `useDirectAssistant()`.
-`DirectAssistantSession` keeps the controller, chat/attempt cursor, and send
-journal across `real-ready` <-> `real-not-ready`/reconnecting transitions for
-the same Gateway/device scope, swapping only the authenticated client binding.
+Ownership lives in `DirectAssistantProvider` above the Expo Router stack, so
+navigating away from the route does not dispose an active attempt or its send
+journal. `DirectAssistantSession` keeps the controller, chat/attempt cursor, and
+send journal across `real-ready` <-> `real-not-ready`/reconnecting transitions
+for the same Gateway/device scope, swapping only the authenticated client
+binding.
 The send journal resolves ambiguous operations through `operations.status` and
 `models.chat.recover`; reconnect never automatically repeats a billable send.
 A first real-not-ready source renders the connection state without a client;
 only an explicitly selected `demo` source uses the local fixture.
+Terminal `revoked`, `auth-rejected`, and `incompatible` sources dispose the
+controller, stop recovery polling, and render terminal guidance without a
+Resume action.
 
 The phone sees public model/assistant names, opaque endpoint/model identifiers,
 availability, and capability states. It never receives endpoint URLs, auth

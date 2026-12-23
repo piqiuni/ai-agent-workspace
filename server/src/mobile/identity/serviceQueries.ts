@@ -87,6 +87,18 @@ export function resolveMobileDeviceAuth(
     deviceId,
     grantRevision: String(grantRevision),
     grants: Object.freeze([...new Set(grants.map((grant) => grant.capability))]),
+    grantScopes: Object.freeze(
+      grants.map((grant) =>
+        Object.freeze({
+          capability: grant.capability,
+          resource: Object.freeze({
+            kind: grant.resource.kind,
+            id: grant.resource.id,
+          }),
+          constraints: Object.freeze({ ...grant.constraints }),
+        }),
+      ),
+    ),
   });
 }
 

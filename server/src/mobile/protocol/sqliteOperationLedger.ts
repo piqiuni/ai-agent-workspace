@@ -36,6 +36,7 @@ interface StoredRow {
   readonly method: string;
   readonly receipt_json: string;
   readonly created_at: number;
+  readonly updated_at: number;
 }
 
 export interface SqliteMobileOperationLedgerOptions {
@@ -46,6 +47,7 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
   readonly durable = true;
   readonly #database: DatabaseSync;
   readonly #retentionMs: number;
+  readonly #inFlight = new Set<string>();
 
   constructor(database: DatabaseSync, options: SqliteMobileOperationLedgerOptions = {}) {
     const retention = options.retentionMs ?? 30 * 24 * 60 * 60_000;
@@ -65,7 +67,12 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
       if (isExpired(existing, registration.createdAt, this.#retentionMs)) {
         return { kind: "expired" };
       }
-      const receipt = parseReceipt(existing.receipt_json);
+      const key = operationKey(registration);
+      const current = parseReceipt(existing.receipt_json);
+      const receipt =
+        current.state === "in_progress" && !this.#inFlight.has(key)
+          ? this.#settleStale(existing, registration)
+          : current;
       return {
         kind: "existing",
         receipt: {
@@ -96,6 +103,7 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
       registration.createdAt,
       registration.createdAt,
     );
+    this.#inFlight.add(operationKey(registration));
     return { kind: "new" };
   }
 
@@ -109,35 +117,30 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
     readonly settledAt: number;
   }): Promise<OperationReceipt> {
     assertIdentity(input);
-    const existing = this.#find(input);
-    if (!existing) throw new Error("Operation ledger record is missing");
-    const current = parseReceipt(existing.receipt_json);
-    if (current.state !== "in_progress") {
-      if (current.state === input.state) return cloneReceipt(current);
-      throw new Error("Operation ledger terminal transition is immutable");
+    const key = operationKey(input);
+    try {
+      const existing = this.#find(input);
+      if (!existing) throw new Error("Operation ledger record is missing");
+      const current = parseReceipt(existing.receipt_json);
+      if (current.state !== "in_progress") {
+        if (current.state === input.state) return cloneReceipt(current);
+        throw new Error("Operation ledger terminal transition is immutable");
+      }
+      const receipt: OperationReceipt = {
+        operationId: input.operationId,
+        method: existing.method,
+        state: input.state,
+        fingerprintMatched: true,
+        safeToResendSameOperationId: false,
+        ...(input.resultRef ? { resultRef: { ...input.resultRef } } : {}),
+        ...(input.error ? { error: cloneProtocolError(input.error) } : {}),
+        settledAt: input.settledAt,
+      };
+      this.#writeReceipt(input, receipt, input.settledAt);
+      return cloneReceipt(receipt);
+    } finally {
+      this.#inFlight.delete(key);
     }
-    const receipt: OperationReceipt = {
-      operationId: input.operationId,
-      method: existing.method,
-      state: input.state,
-      fingerprintMatched: true,
-      safeToResendSameOperationId: false,
-      ...(input.resultRef ? { resultRef: { ...input.resultRef } } : {}),
-      ...(input.error ? { error: cloneProtocolError(input.error) } : {}),
-      settledAt: input.settledAt,
-    };
-    this.#database.prepare(
-      `UPDATE mobile_protocol_operations
-       SET receipt_json = ?, updated_at = ?
-       WHERE user_id = ? AND device_id = ? AND operation_id = ?`,
-    ).run(
-      JSON.stringify(receipt),
-      input.settledAt,
-      input.userId,
-      input.deviceId,
-      input.operationId,
-    );
-    return cloneReceipt(receipt);
   }
 
   async get(identity: OperationLedgerIdentity, now: number): Promise<MobileOperationStatusResult> {
@@ -153,7 +156,11 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
     if (isExpired(existing, now, this.#retentionMs)) {
       return { operationId: identity.operationId, state: "expired" };
     }
-    return cloneReceipt(parseReceipt(existing.receipt_json));
+    const current = parseReceipt(existing.receipt_json);
+    if (current.state === "in_progress" && !this.#inFlight.has(operationKey(identity))) {
+      return cloneReceipt(this.#settleStale(existing, identity));
+    }
+    return cloneReceipt(current);
   }
 
   count(): number {
@@ -187,9 +194,43 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
     return count;
   }
 
+  #settleStale(
+    row: StoredRow,
+    identity: OperationLedgerIdentity,
+  ): OperationReceipt {
+    const current = parseReceipt(row.receipt_json);
+    if (current.state !== "in_progress") return current;
+    const receipt = recoveredOutcomeReceipt(
+      identity.operationId,
+      row.method,
+      current,
+      row.updated_at,
+    );
+    this.#writeReceipt(identity, receipt, row.updated_at);
+    return receipt;
+  }
+
+  #writeReceipt(
+    identity: OperationLedgerIdentity,
+    receipt: OperationReceipt,
+    settledAt: number,
+  ): void {
+    this.#database.prepare(
+      `UPDATE mobile_protocol_operations
+       SET receipt_json = ?, updated_at = ?
+       WHERE user_id = ? AND device_id = ? AND operation_id = ?`,
+    ).run(
+      JSON.stringify(receipt),
+      settledAt,
+      identity.userId,
+      identity.deviceId,
+      identity.operationId,
+    );
+  }
+
   #find(identity: OperationLedgerIdentity): StoredRow | undefined {
     return this.#database.prepare(
-      `SELECT fingerprint, method, receipt_json, created_at
+      `SELECT fingerprint, method, receipt_json, created_at, updated_at
        FROM mobile_protocol_operations
        WHERE user_id = ? AND device_id = ? AND operation_id = ?`,
     ).get(identity.userId, identity.deviceId, identity.operationId) as StoredRow | undefined;
@@ -208,34 +249,23 @@ export class SqliteMobileOperationLedger implements MobileOperationLedger {
       readonly receipt_json: string;
       readonly updated_at: number;
     }>;
-    const update = this.#database.prepare(
-      `UPDATE mobile_protocol_operations
-       SET receipt_json = ?, updated_at = ?
-       WHERE user_id = ? AND device_id = ? AND operation_id = ?`,
-    );
     for (const row of rows) {
       const current = parseReceipt(row.receipt_json);
       if (current.state !== "in_progress") continue;
-      const recovered: OperationReceipt = {
-        operationId: row.operation_id,
-        method: row.method,
-        state: "outcome_unknown",
-        fingerprintMatched: current.fingerprintMatched,
-        safeToResendSameOperationId: false,
-        error: {
-          code: "internal_error",
-          messageKey: "mobile.error.internal_error",
-          detail: "Gateway restarted before operation completion was recorded",
-          safeToRetrySameOperation: false,
-        },
-        settledAt: row.updated_at,
-      };
-      update.run(
-        JSON.stringify(recovered),
-        row.updated_at,
-        row.user_id,
-        row.device_id,
+      const recovered = recoveredOutcomeReceipt(
         row.operation_id,
+        row.method,
+        current,
+        row.updated_at,
+      );
+      this.#writeReceipt(
+        {
+          userId: row.user_id,
+          deviceId: row.device_id,
+          operationId: row.operation_id,
+        },
+        recovered,
+        row.updated_at,
       );
     }
   }
@@ -268,4 +298,30 @@ function cloneProtocolError(error: ProtocolError): ProtocolError {
     ...error,
     ...(error.resource ? { resource: { ...error.resource } } : {}),
   };
+}
+
+function recoveredOutcomeReceipt(
+  operationId: string,
+  method: string,
+  current: OperationReceipt,
+  settledAt: number,
+): OperationReceipt {
+  return {
+    operationId,
+    method,
+    state: "outcome_unknown",
+    fingerprintMatched: current.fingerprintMatched,
+    safeToResendSameOperationId: false,
+    error: {
+      code: "internal_error",
+      messageKey: "mobile.error.internal_error",
+      detail: "Gateway restarted before operation completion was recorded",
+      safeToRetrySameOperation: false,
+    },
+    settledAt,
+  };
+}
+
+function operationKey(identity: OperationLedgerIdentity): string {
+  return `${identity.userId}\u0000${identity.deviceId}\u0000${identity.operationId}`;
 }

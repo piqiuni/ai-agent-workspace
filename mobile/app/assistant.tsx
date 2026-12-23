@@ -22,6 +22,7 @@ import {
   StatusPill,
 } from '../src/components/common';
 import { useGatewaySource } from '../src/features/connect';
+import { buildDirectAssistantScreenModel } from '../src/features/models/assistantScreenModel';
 import { useDirectAssistant } from '../src/features/models/useDirectAssistant';
 import type {
   MobileModelAttemptState,
@@ -39,7 +40,7 @@ export default function DirectAssistantScreen() {
   const router = useRouter();
   const { palette, copy } = useAppShell();
   const source = useGatewaySource();
-  const { state, controller } = useDirectAssistant(source);
+  const { state, controller } = useDirectAssistant();
   const [draft, setDraft] = useState('');
   const [operationUnavailable, setOperationUnavailable] = useState(false);
   const [pendingSubmission, setPendingSubmission] = useState<{
@@ -56,21 +57,18 @@ export default function DirectAssistantScreen() {
   const selectedModel =
     state.catalog.models.find((model) => model.key === state.selectedModelKey) ?? null;
   const attempt = state.attempt;
-  const busy = Boolean(attempt && activeState(attempt.state));
-  const gatewayReady = source.mode === 'real-ready';
-  const canSend =
-    gatewayReady &&
-    state.phase === 'ready' &&
-    !busy &&
-    state.pendingOperation === null &&
-    Boolean(selectedModel) &&
-    Boolean(draft.trim());
+  const screen = buildDirectAssistantScreenModel({
+    sourceMode: source.mode,
+    sourceReason: source.mode === 'real-not-ready' ? source.reason : null,
+    phase: state.phase,
+    attemptState: attempt?.state ?? null,
+    errorCode: state.errorCode,
+    pendingOperation: state.pendingOperation !== null,
+    hasSelectedModel: selectedModel !== null,
+    draft,
+  });
+  const { busy, canSend } = screen;
   const sourceUnavailable = source.mode === 'real-not-ready' && controller === null;
-  const showRecovery =
-    controller !== null &&
-    (state.phase === 'offline' ||
-      source.mode === 'real-not-ready' ||
-      (state.phase === 'error' && state.pendingOperation !== null));
 
   useEffect(() => {
     if (!pendingSubmission) return;
@@ -79,7 +77,7 @@ export default function DirectAssistantScreen() {
     setPendingSubmission(null);
   }, [draft, pendingSubmission, state.confirmedSendOperationId]);
 
-  if (sourceUnavailable) {
+  if (sourceUnavailable || screen.terminalGuidance !== null) {
     return (
       <ScreenContainer edges={['top', 'bottom']}>
         <ScreenHeader
@@ -87,7 +85,19 @@ export default function DirectAssistantScreen() {
           subtitle={copy.models.subtitle}
           backAction={{ label: copy.common.back, onPress: () => router.back() }}
         />
-        <StateView kind="empty" title={copy.models.title} body={copy.models.unavailable} />
+        <StateView
+          kind="empty"
+          title={copy.models.title}
+          body={
+            screen.terminalGuidance === 'revoked'
+              ? copy.models.revoked
+              : screen.terminalGuidance === 'authRejected'
+                ? copy.models.authRejected
+                : screen.terminalGuidance === 'incompatible'
+                  ? copy.models.incompatible
+                  : copy.models.unavailable
+          }
+        />
       </ScreenContainer>
     );
   }
@@ -209,18 +219,24 @@ export default function DirectAssistantScreen() {
               <InlineNotice text={copy.models.demo} tone="warning" style={styles.notice} />
             ) : null}
 
-            {showRecovery ? (
+            {controller !== null && screen.showRecovery ? (
               <View style={[styles.recovery, { borderColor: palette.warning }]}>
                 <InlineNotice
                   text={
-                    state.pendingOperation && state.phase === 'error'
-                      ? copy.models.outcomeUnknown
-                      : copy.models.offline
+                    screen.recoveryNotice === 'inProgress'
+                      ? copy.models.inProgress
+                      : screen.recoveryNotice === 'outcomeUnknown'
+                        ? copy.models.outcomeUnknown
+                        : copy.models.offline
                   }
                   tone="warning"
                 />
                 <ActionButton
-                  label={copy.models.resume}
+                  label={
+                    screen.recoveryAction === 'checkStatus'
+                      ? copy.models.checkStatus
+                      : copy.models.resume
+                  }
                   icon={RefreshCw}
                   compact
                   onPress={() => void controller?.resume()}
@@ -245,14 +261,18 @@ export default function DirectAssistantScreen() {
               />
             ) : null}
 
-            {state.phase === 'error' ? (
+            {screen.errorNotice ? (
               <InlineNotice
                 text={
-                  state.errorCode === 'model_send_outcome_unknown'
-                    ? copy.models.outcomeUnknown
-                    : state.errorCode === 'model_catalog_unavailable'
-                      ? copy.models.unavailable
-                      : copy.models.invalid
+                  screen.errorNotice === 'rejected'
+                    ? copy.models.rejected
+                    : screen.errorNotice === 'inProgress'
+                      ? copy.models.inProgress
+                      : screen.errorNotice === 'outcomeUnknown'
+                        ? copy.models.outcomeUnknown
+                        : screen.errorNotice === 'unavailable'
+                          ? copy.models.unavailable
+                          : copy.models.invalid
                 }
                 tone="danger"
                 style={styles.notice}
@@ -312,7 +332,7 @@ export default function DirectAssistantScreen() {
                 accessibilityLabel={copy.models.placeholder}
                 value={draft}
                 onChangeText={setDraft}
-                editable={gatewayReady && state.phase === 'ready' && !busy}
+                editable={screen.editable}
                 multiline
                 maxLength={64_000}
                 placeholder={copy.models.placeholder}

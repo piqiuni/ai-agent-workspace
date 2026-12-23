@@ -28,6 +28,14 @@ import {
   createMobileOperationUuid,
   isMobileOperationId,
 } from '../../shared/mobileOperationIds';
+import { isModelOperationRejectedError } from './modelOperationErrors';
+
+const DEFAULT_OPERATION_POLL_DELAYS_MS = Object.freeze([250, 500, 1_000, 2_000]);
+
+export interface MobileModelControllerOptions {
+  readonly pollDelaysMs?: readonly number[];
+  readonly sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>;
+}
 
 function activeAttempt(state: MobileModelAttemptState): boolean {
   return state === 'queued' || state === 'in_flight';
@@ -78,9 +86,14 @@ export class MobileModelController {
   private generation = 0;
   private subscription: ModelStreamSubscription | null = null;
   private recoveryPromise: Promise<boolean> | null = null;
+  private pollAbort: AbortController | null = null;
+  private readonly pollDelaysMs: readonly number[];
+  private readonly sleep: (delayMs: number, signal: AbortSignal) => Promise<void>;
 
-  constructor(client: MobileModelGatewayClient) {
+  constructor(client: MobileModelGatewayClient, options: MobileModelControllerOptions = {}) {
     this.client = client;
+    this.pollDelaysMs = options.pollDelaysMs ?? DEFAULT_OPERATION_POLL_DELAYS_MS;
+    this.sleep = options.sleep ?? sleepWithSignal;
   }
 
   getState(): MobileModelState {
@@ -242,7 +255,11 @@ export class MobileModelController {
       );
       await this.applyConfirmedSnapshot(chatId, sent, input.operationId);
       return true;
-    } catch {
+    } catch (error) {
+      if (isModelOperationRejectedError(error)) {
+        this.rejectPendingSend();
+        return false;
+      }
       this.setState({
         ...this.state,
         phase: 'error',
@@ -307,6 +324,8 @@ export class MobileModelController {
   async dispose(): Promise<void> {
     if (this.isDisposed()) return;
     this.generation += 1;
+    this.pollAbort?.abort();
+    this.pollAbort = null;
     await this.closeSubscription();
     this.setState({ ...this.state, phase: 'disposed' });
     this.listeners.clear();
@@ -316,24 +335,35 @@ export class MobileModelController {
     const journal = this.state.pendingOperation;
     if (!journal) return false;
     this.generation += 1;
+    const pollAbort = new AbortController();
+    this.pollAbort = pollAbort;
     await this.closeSubscription();
     this.setState({ ...this.state, phase: 'recovering', errorCode: null });
     try {
       if (journal.phase === 'prompt') {
         for (const chunk of journal.promptChunks) {
-          const resolved = await this.client.resolveOperation({
-            operationId: chunk.operationId,
-          });
-          if (
-            resolved.state === 'in_progress' ||
-            resolved.state === 'outcome_unknown' ||
-            resolved.state === 'expired'
-          ) {
+          const resolved = await this.resolveOperationWithPolling(
+            chunk.operationId,
+            pollAbort.signal,
+          );
+          if (resolved.state === 'in_progress') {
+            this.setState({
+              ...this.state,
+              phase: 'error',
+              errorCode: 'model_operation_in_progress',
+            });
+            return false;
+          }
+          if (resolved.state === 'outcome_unknown' || resolved.state === 'expired') {
             this.setState({
               ...this.state,
               phase: 'error',
               errorCode: 'model_operation_outcome_unknown',
             });
+            return false;
+          }
+          if (resolved.state === 'rejected') {
+            this.rejectPendingSend();
             return false;
           }
         }
@@ -348,9 +378,10 @@ export class MobileModelController {
 
       let chatId = journal.chatId;
       if (!chatId && journal.createOperationId) {
-        const resolution = await this.client.resolveOperation({
-          operationId: journal.createOperationId,
-        });
+        const resolution = await this.resolveOperationWithPolling(
+          journal.createOperationId,
+          pollAbort.signal,
+        );
         if (
           operationSucceeded(resolution) &&
           resolution.resultRef?.kind === 'model_chat'
@@ -375,9 +406,10 @@ export class MobileModelController {
       if (!chatId) throw new Error('model_chat_missing');
       let attemptId = journal.attemptId;
       if (!attemptId) {
-        const resolution = await this.client.resolveOperation({
-          operationId: journal.operationId,
-        });
+        const resolution = await this.resolveOperationWithPolling(
+          journal.operationId,
+          pollAbort.signal,
+        );
         if (
           operationSucceeded(resolution) &&
           resolution.resultRef?.kind === 'model_attempt'
@@ -409,6 +441,8 @@ export class MobileModelController {
         });
       }
       return false;
+    } finally {
+      if (this.pollAbort === pollAbort) this.pollAbort = null;
     }
   }
 
@@ -425,23 +459,35 @@ export class MobileModelController {
       return true;
     }
     if (resolution.state === 'rejected') {
-      this.setState({
-        ...this.state,
-        phase: 'error',
-        pendingOperation: null,
-        errorCode: resolution.errorCode ?? 'model_send_rejected',
-      });
+      this.rejectPendingSend();
       return false;
     }
     this.setState({
       ...this.state,
-      phase: resolution.state === 'in_progress' ? 'recovering' : 'error',
+      phase: 'error',
       errorCode:
         resolution.state === 'in_progress'
           ? 'model_operation_in_progress'
           : 'model_operation_outcome_unknown',
     });
     return false;
+  }
+
+  private async resolveOperationWithPolling(
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<ModelOperationResolution> {
+    signal.throwIfAborted();
+    let resolution = await this.client.resolveOperation({ operationId });
+    for (const delayMs of this.pollDelaysMs) {
+      if (resolution.state !== 'in_progress') return resolution;
+      signal.throwIfAborted();
+      await this.sleep(delayMs, signal);
+      signal.throwIfAborted();
+      if (this.isDisposed()) throw new Error('model_controller_disposed');
+      resolution = await this.client.resolveOperation({ operationId });
+    }
+    return resolution;
   }
 
   private async recoverSnapshot(
@@ -641,6 +687,16 @@ export class MobileModelController {
     this.setState({ ...this.state, phase: 'error', errorCode: code });
   }
 
+  private rejectPendingSend(): void {
+    this.setState({
+      ...this.state,
+      phase: 'ready',
+      errorCode: 'model_send_rejected',
+      pendingOperation: null,
+      confirmedSendOperationId: null,
+    });
+  }
+
   private async closeSubscription(): Promise<void> {
     const subscription = this.subscription;
     this.subscription = null;
@@ -656,4 +712,20 @@ export class MobileModelController {
   private isDisposed(): boolean {
     return this.state.phase === 'disposed';
   }
+}
+
+function sleepWithSignal(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('model_poll_aborted'));
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.reason ?? new Error('model_poll_aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }

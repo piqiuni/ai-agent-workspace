@@ -25,6 +25,15 @@ function sourceScope(source: GatewaySource): string | null {
   return gatewayId && deviceId ? `real:${gatewayId}:${deviceId}` : null;
 }
 
+function isTerminalSource(source: GatewaySource): boolean {
+  return (
+    source.mode === 'real-not-ready' &&
+    (source.reason === 'revoked' ||
+      source.reason === 'auth-rejected' ||
+      source.reason === 'incompatible')
+  );
+}
+
 export class DirectAssistantSession {
   readonly #factories: DirectAssistantSessionFactories;
   #controller: MobileModelController | null = null;
@@ -47,6 +56,7 @@ export class DirectAssistantSession {
       }
       return this.#controller;
     }
+    if (isTerminalSource(source)) return this.#disposeCurrent();
 
     const scope = sourceScope(source);
     if (source.mode === 'real-ready') {

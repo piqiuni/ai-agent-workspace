@@ -12,6 +12,8 @@ import {
 import type { GatewayNoiseEngine, GatewayNoiseHandshake } from "../src/mobile/gateway/noiseTransport.js";
 import { normalizeMobileGrants } from "../src/mobile/identity/capabilities.js";
 import { registerMobileModelGateway } from "../src/mobile/models/index.js";
+import { InMemoryMobileModelPromptStore } from "../src/mobile/models/promptStore.js";
+import { MobileModelReadModelAdapter } from "../src/mobile/models/readModel.js";
 import type { MobileAuthContext } from "../src/mobile/protocol/types.js";
 
 const USER_ID = "64b000000000000000000452";
@@ -107,6 +109,18 @@ test('production model registration hook creates one service for HTTP and mobile
     deviceId: DEVICE_ID,
     grantRevision: "1",
     grants: ["models.read", "models.chat"],
+    grantScopes: [
+      {
+        capability: "models.read",
+        resource: { kind: "gateway", id: runtime.gateway.gatewayId },
+        constraints: { readOnly: true },
+      },
+      {
+        capability: "models.chat",
+        resource: { kind: "gateway", id: runtime.gateway.gatewayId },
+        constraints: {},
+      },
+    ],
   };
   const connection = runtime.createProtocolConnection({
     auth,
@@ -142,6 +156,42 @@ test('production model registration hook creates one service for HTTP and mobile
   } finally {
     await connection.close("test_done");
     await runtime.close();
+    database.close();
+  }
+});
+
+test('runtime close disposes the anonymously registered mobile model read model', async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec("PRAGMA foreign_keys = ON");
+  ensureModelGatewaySchema(database);
+  ensureModelGatewayChatSchema(database);
+  const runtime = createMobileGatewayRuntime({
+    database,
+    masterSecret: MASTER,
+    gatewayVersion: "0.1.73-test",
+    enabled: true,
+    noiseEngine: unusedNoiseEngine,
+  });
+  const originalDispose = MobileModelReadModelAdapter.prototype.dispose;
+  const originalPromptDispose = InMemoryMobileModelPromptStore.prototype.dispose;
+  let disposed = 0;
+  let promptsDisposed = 0;
+  MobileModelReadModelAdapter.prototype.dispose = function dispose() {
+    disposed += 1;
+    originalDispose.call(this);
+  };
+  InMemoryMobileModelPromptStore.prototype.dispose = function dispose() {
+    promptsDisposed += 1;
+    originalPromptDispose.call(this);
+  };
+  try {
+    registerMobileModelGateway(runtime, { database });
+    await runtime.close();
+    assert.equal(disposed, 1);
+    assert.equal(promptsDisposed, 1);
+  } finally {
+    MobileModelReadModelAdapter.prototype.dispose = originalDispose;
+    InMemoryMobileModelPromptStore.prototype.dispose = originalPromptDispose;
     database.close();
   }
 });

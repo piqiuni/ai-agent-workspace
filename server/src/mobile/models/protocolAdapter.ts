@@ -9,6 +9,7 @@ import { createDirectModelChatService } from "../../modelGateway/chat/factory.js
 import type { ModelChatService } from "../../modelGateway/chat/service.js";
 import { ModelChatError } from "../../modelGateway/chat/errors.js";
 import { ModelGatewayError } from "../../modelGateway/errors.js";
+import type { MobileResourceAuthorizer } from "../identity/repository.js";
 import type { MobileProtocolRegistry } from "../protocol/capabilities.js";
 import { MobileProtocolError } from "../protocol/errors.js";
 import type { MobileOperationHandlerResult } from "../protocol/types.js";
@@ -213,6 +214,9 @@ export interface MobileModelGatewayRegistrationOptions
 
 export interface MobileModelGatewayRuntimeTarget {
   readonly registry: MobileProtocolRegistry;
+  readonly gateway?: { readonly gatewayId?: string };
+  readonly resourceAuthorizer?: MobileResourceAuthorizer | null;
+  registerDisposer(dispose: () => void): void;
 }
 
 /**
@@ -229,10 +233,19 @@ export function registerMobileModelGateway(
   const service =
     options.chatService ??
     createDirectModelChatService({ database: options.database!, now: options.now });
-  registerMobileModelReadModel(
-    runtime.registry,
-    createMobileModelReadModel(service, options),
-  );
+  const readModelOptions: MobileModelReadModelOptions = {
+    ...options,
+    gatewayId: runtime.gateway?.gatewayId ?? options.gatewayId,
+    resourceAuthorizer: runtime.resourceAuthorizer ?? options.resourceAuthorizer,
+  };
+  const readModel = createMobileModelReadModel(service, readModelOptions);
+  try {
+    runtime.registerDisposer(() => readModel.dispose?.());
+  } catch (error) {
+    readModel.dispose?.();
+    throw error;
+  }
+  registerMobileModelReadModel(runtime.registry, readModel);
   return service;
 }
 
@@ -399,13 +412,13 @@ function mobileError(error: unknown): MobileProtocolError {
         return new MobileProtocolError({
           code: "busy",
           messageKey: error.messageKey,
-          safeToRetrySameOperation: false,
+          safeToRetrySameOperation: true,
         });
       case "prompt_conflict":
         return new MobileProtocolError({
           code: "conflict",
           messageKey: error.messageKey,
-          safeToRetrySameOperation: false,
+          safeToRetrySameOperation: true,
         });
       case "recovery_too_large":
         return new MobileProtocolError({
@@ -424,6 +437,13 @@ function mobileError(error: unknown): MobileProtocolError {
     }
   }
   if (error instanceof ModelChatError || error instanceof ModelGatewayError) {
+    const deterministic =
+      error.status === 400 ||
+      error.status === 401 ||
+      error.status === 403 ||
+      error.status === 404 ||
+      error.status === 409 ||
+      error.status === 429;
     const code =
       error.status === 400
         ? "invalid_params"
@@ -443,7 +463,7 @@ function mobileError(error: unknown): MobileProtocolError {
     return new MobileProtocolError({
       code,
       messageKey: "mobile.error.model_gateway_request_failed",
-      safeToRetrySameOperation: false,
+      safeToRetrySameOperation: deterministic,
     });
   }
   return new MobileProtocolError({

@@ -122,7 +122,7 @@ function success(response: Response): SuccessResponse {
 
 async function connect(
   runtime: MobileGatewayRuntime,
-  grants: readonly string[],
+  grants: readonly ("models.read" | "models.chat")[],
 ): Promise<{
   readonly connection: ReturnType<MobileGatewayRuntime["createProtocolConnection"]>;
   readonly messages: ProtocolMessage[];
@@ -133,6 +133,11 @@ async function connect(
     deviceId: DEVICE_ID,
     grantRevision: "1",
     grants,
+    grantScopes: grants.map((capability) => ({
+      capability,
+      resource: { kind: "gateway" as const, id: runtime.gateway.gatewayId },
+      constraints: capability === "models.read" ? { readOnly: true as const } : {},
+    })),
   };
   const connection = runtime.createProtocolConnection({
     auth,
@@ -549,6 +554,17 @@ test("mobile model Gateway route uses real Windows chat service with a determini
     for (const forbidden of [CREDENTIAL, BASE_URL, SYSTEM_PROMPT, "systemPrompt", "baseUrl", "credential"]) {
       assert.equal(catalogJson.includes(forbidden), false);
     }
+    const adversarialPrompt = "a".repeat(7_999) + "😀" + "b".repeat(55_999);
+    assert.equal(adversarialPrompt.length, 64_000);
+    assert.equal(splitModelText(adversarialPrompt).length, 8);
+    await sendPrompt(
+      full.connection,
+      full.messages,
+      ids,
+      "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      adversarialPrompt,
+      300,
+    );
 
     const chatCreated = success(
       await request(
@@ -618,6 +634,46 @@ test("mobile model Gateway route uses real Windows chat service with a determini
       kind: "model_attempt",
       id: attemptId,
     });
+    const busyPromptId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    await sendPrompt(
+      full.connection,
+      full.messages,
+      ids,
+      busyPromptId,
+      "second message while first is active",
+      500,
+    );
+    const busyReceipt = success(
+      await request(
+        full.connection,
+        full.messages,
+        ids,
+        "models.chat.send",
+        { ...sendParams, promptId: busyPromptId },
+        operationId(52),
+      ),
+    ).result as unknown as {
+      state: string;
+      error?: { code: string };
+    };
+    assert.equal(busyReceipt.state, "rejected");
+    assert.equal(busyReceipt.error?.code, "conflict");
+    const busyStatus = success(
+      await request(
+        full.connection,
+        full.messages,
+        ids,
+        "operations.status",
+        { operationId: operationId(52) },
+      ),
+    ).result as unknown as {
+      state: string;
+      error?: { code: string };
+    };
+    assert.equal(busyStatus.state, "rejected");
+    assert.equal(busyStatus.error?.code, "conflict");
+    assert.equal(providerCalls, 1);
+    assert.equal(chatService.getChat(USER_ID, chatId!).attempts.length, 1);
 
     const initial = await recoverAll(
       full.connection,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ModelOperationRejectedError } from '../src/features/models/modelOperationErrors';
 import { MobileModelController } from '../src/features/models/modelController';
 import type {
   MobileModelDispatchSendResult,
@@ -21,6 +22,8 @@ const OP_CATALOG_BLOCKED = '55555555-5555-4555-8555-555555555555';
 const OP_UNKNOWN = '66666666-6666-4666-8666-666666666666';
 const OP_NOT_SEEN = '77777777-7777-4777-8777-777777777777';
 const OP_DELAYED = '88888888-8888-4888-8888-888888888888';
+const OP_REJECTED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const OP_RETRY = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 async function settle(): Promise<void> {
   for (let index = 0; index < 10; index += 1) {
@@ -118,6 +121,7 @@ class FakeModelClient implements MobileModelGatewayClient {
   recoverQueue: ModelRecoverySnapshot[] = [requestResult()];
   resolveQueue: ModelOperationResolution[] = [];
   dispatchError: Error | null = null;
+  prepareError: Error | null = null;
   cancelError: Error | null = null;
   subscriptionCloseCalls = 0;
   onEvent: ((event: ModelStreamEvent) => void) | null = null;
@@ -129,6 +133,7 @@ class FakeModelClient implements MobileModelGatewayClient {
 
   async preparePrompt(input: Parameters<MobileModelGatewayClient['preparePrompt']>[0]) {
     this.prepareCalls.push(input);
+    if (this.prepareError) throw this.prepareError;
   }
 
   async createChat(input: Parameters<MobileModelGatewayClient['createChat']>[0]) {
@@ -332,6 +337,225 @@ test('operations.status not_seen clears only the journal and never auto-dispatch
   assert.equal(controller.getState().phase, 'ready');
   assert.equal(controller.getState().attempt, null);
   await controller.dispose();
+});
+
+test('deterministic rejected operations clear the journal without outcome_unknown', async () => {
+  const prepareClient = new FakeModelClient();
+  prepareClient.prepareError = new ModelOperationRejectedError('busy');
+  const prepareController = new MobileModelController(prepareClient);
+  await prepareController.start();
+  assert.equal(
+    await prepareController.send({ operationId: OP_REJECTED, content: 'hello' }),
+    false,
+  );
+  assert.equal(prepareClient.prepareCalls.length, 1);
+  assert.equal(prepareClient.createCalls.length, 0);
+  assert.equal(prepareClient.dispatchCalls.length, 0);
+  assert.equal(prepareController.getState().phase, 'ready');
+  assert.equal(prepareController.getState().errorCode, 'model_send_rejected');
+  assert.equal(prepareController.getState().pendingOperation, null);
+  assert.equal(prepareController.getState().confirmedSendOperationId, null);
+
+  prepareClient.prepareError = null;
+  assert.equal(
+    await prepareController.send({ operationId: OP_RETRY, content: 'edited hello' }),
+    true,
+  );
+  assert.equal(prepareClient.prepareCalls.length, 2);
+  assert.equal(prepareClient.createCalls.length, 1);
+  assert.equal(prepareClient.dispatchCalls[0]?.operationId, OP_RETRY);
+  await prepareController.dispose();
+
+  const dispatchClient = new FakeModelClient();
+  dispatchClient.dispatchError = new ModelOperationRejectedError('conflict');
+  const dispatchController = new MobileModelController(dispatchClient);
+  await dispatchController.start();
+  assert.equal(
+    await dispatchController.send({ operationId: OP_REJECTED, content: 'hello' }),
+    false,
+  );
+  assert.equal(dispatchClient.dispatchCalls.length, 1);
+  assert.equal(dispatchController.getState().phase, 'ready');
+  assert.equal(dispatchController.getState().errorCode, 'model_send_rejected');
+  assert.equal(dispatchController.getState().pendingOperation, null);
+
+  dispatchClient.dispatchError = null;
+  assert.equal(
+    await dispatchController.send({ operationId: OP_RETRY, content: 'second try' }),
+    true,
+  );
+  assert.equal(dispatchClient.dispatchCalls.length, 2);
+  assert.equal(dispatchClient.dispatchCalls[1]?.operationId, OP_RETRY);
+  assert.equal(dispatchClient.createCalls.length, 1);
+  await dispatchController.dispose();
+});
+
+test('recovered rejected operations return to ready for a new explicit send', async () => {
+  const client = new FakeModelClient();
+  client.dispatchError = new Error('connection dropped before dispatch receipt');
+  client.resolveQueue.push({
+    operationId: OP_REJECTED,
+    state: 'rejected',
+    resultRef: null,
+    errorCode: 'conflict',
+  });
+  const controller = new MobileModelController(client);
+  await controller.start();
+
+  assert.equal(await controller.send({ operationId: OP_REJECTED, content: 'hello' }), false);
+  assert.equal(controller.getState().phase, 'error');
+  assert.equal(controller.getState().pendingOperation?.operationId, OP_REJECTED);
+
+  assert.equal(await controller.resume(), false);
+  assert.equal(client.resolveCalls[0]?.operationId, OP_REJECTED);
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().errorCode, 'model_send_rejected');
+  assert.equal(controller.getState().pendingOperation, null);
+  assert.equal(controller.getState().attempt, null);
+
+  client.dispatchError = null;
+  assert.equal(
+    await controller.send({ operationId: OP_RETRY, content: 'new intent' }),
+    true,
+  );
+  assert.equal(client.dispatchCalls.length, 2);
+  assert.equal(client.dispatchCalls[1]?.operationId, OP_RETRY);
+  await controller.dispose();
+});
+
+test('recovered prompt rejection clears staging without dispatch and exposes the rejection', async () => {
+  const client = new FakeModelClient();
+  client.prepareError = new Error('connection dropped before prompt receipt');
+  const controller = new MobileModelController(client);
+  await controller.start();
+
+  assert.equal(await controller.send({ operationId: OP_REJECTED, content: 'hello' }), false);
+  const pending = controller.getState().pendingOperation;
+  assert.equal(pending?.phase, 'prompt');
+  assert.ok(pending);
+  const chunkOperationId = pending.promptChunks[0]!.operationId;
+  client.resolveQueue.push({
+    operationId: chunkOperationId,
+    state: 'rejected',
+    resultRef: null,
+    errorCode: 'busy',
+  });
+  assert.equal(client.dispatchCalls.length, 0);
+
+  assert.equal(await controller.resume(), false);
+  assert.equal(client.resolveCalls.length, 1);
+  assert.equal(client.resolveCalls[0]?.operationId, chunkOperationId);
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().errorCode, 'model_send_rejected');
+  assert.equal(controller.getState().pendingOperation, null);
+  assert.equal(client.dispatchCalls.length, 0);
+  await controller.dispose();
+});
+
+test('in-progress operations poll with bounded backoff and recover without redispatch', async () => {
+  const client = new FakeModelClient();
+  client.dispatchError = new Error('connection dropped before dispatch receipt');
+  const delays: number[] = [];
+  let elapsed = 0;
+  const controller = new MobileModelController(client, {
+    pollDelaysMs: [100, 200, 400],
+    sleep: async (delayMs) => {
+      delays.push(delayMs);
+      elapsed += delayMs;
+    },
+  });
+  await controller.start();
+  assert.equal(await controller.send({ operationId: OP_UNKNOWN, content: 'hello' }), false);
+  client.resolveQueue.push(
+    { operationId: OP_UNKNOWN, state: 'in_progress', resultRef: null, errorCode: null },
+    { operationId: OP_UNKNOWN, state: 'in_progress', resultRef: null, errorCode: null },
+    {
+      operationId: OP_UNKNOWN,
+      state: 'accepted',
+      resultRef: { kind: 'model_attempt', id: 'attempt-1' },
+      errorCode: null,
+    },
+  );
+
+  assert.equal(await controller.resume(), true);
+  assert.deepEqual(delays, [100, 200]);
+  assert.equal(elapsed, 300);
+  assert.equal(client.resolveCalls.length, 3);
+  assert.equal(client.dispatchCalls.length, 1);
+  assert.equal(controller.getState().attempt?.attemptId, 'attempt-1');
+  assert.equal(controller.getState().pendingOperation, null);
+  await controller.dispose();
+});
+
+test('exhausted in-progress polling becomes an explicit locked manual-check state', async () => {
+  const client = new FakeModelClient();
+  client.dispatchError = new Error('connection dropped before dispatch receipt');
+  const controller = new MobileModelController(client, {
+    pollDelaysMs: [10, 20],
+    sleep: async () => undefined,
+  });
+  await controller.start();
+  assert.equal(await controller.send({ operationId: OP_UNKNOWN, content: 'hello' }), false);
+  client.resolveQueue.push(
+    { operationId: OP_UNKNOWN, state: 'in_progress', resultRef: null, errorCode: null },
+    { operationId: OP_UNKNOWN, state: 'in_progress', resultRef: null, errorCode: null },
+    { operationId: OP_UNKNOWN, state: 'in_progress', resultRef: null, errorCode: null },
+  );
+
+  assert.equal(await controller.resume(), false);
+  assert.equal(client.resolveCalls.length, 3);
+  assert.equal(controller.getState().phase, 'error');
+  assert.equal(controller.getState().errorCode, 'model_operation_in_progress');
+  assert.equal(controller.getState().pendingOperation?.operationId, OP_UNKNOWN);
+  assert.equal(client.dispatchCalls.length, 1);
+
+  client.resolveQueue.push({
+    operationId: OP_UNKNOWN,
+    state: 'accepted',
+    resultRef: { kind: 'model_attempt', id: 'attempt-1' },
+    errorCode: null,
+  });
+  assert.equal(await controller.resume(), true);
+  assert.equal(client.resolveCalls.length, 4);
+  assert.equal(client.dispatchCalls.length, 1);
+  await controller.dispose();
+});
+
+test('disconnect reconnect deduplicates polling and dispose cancels the pending wait', async () => {
+  const client = new FakeModelClient();
+  client.dispatchError = new Error('connection dropped before dispatch receipt');
+  let sleepStarted = (): void => undefined;
+  const started = new Promise<void>((resolve) => {
+    sleepStarted = resolve;
+  });
+  const controller = new MobileModelController(client, {
+    pollDelaysMs: [1_000],
+    sleep: async (_delayMs, signal) =>
+      new Promise<void>((_resolve, reject) => {
+        sleepStarted();
+        signal.addEventListener('abort', () => reject(new Error('poll_aborted')), {
+          once: true,
+        });
+      }),
+  });
+  await controller.start();
+  assert.equal(await controller.send({ operationId: OP_UNKNOWN, content: 'hello' }), false);
+  client.resolveQueue.push({
+    operationId: OP_UNKNOWN,
+    state: 'in_progress',
+    resultRef: null,
+    errorCode: null,
+  });
+
+  const first = controller.resume();
+  await started;
+  const reconnected = controller.resume();
+  await controller.dispose();
+  assert.equal(await first, false);
+  assert.equal(await reconnected, false);
+  assert.equal(controller.getState().phase, 'disposed');
+  assert.equal(client.resolveCalls.length, 1);
+  assert.equal(client.dispatchCalls.length, 1);
 });
 
 test('mobile model cursor gap and delayed provider reconnect recover without repeating the billing send', async () => {
