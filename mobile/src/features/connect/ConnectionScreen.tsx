@@ -36,6 +36,7 @@ import {
 import { useGatewayConnection } from './ConnectionProvider';
 import { useGatewaySource } from './GatewaySourceProvider';
 import { ConnectionRecoveryActions } from './ConnectionRecoveryActions';
+import { P2pPathStatusRow } from './P2pPathStatusRow';
 import type { PairingFlowErrorCode } from './pairingCoordinator';
 import {
   connectionPhaseCopyKey,
@@ -80,6 +81,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
     connect,
     disconnect,
     recoveryStatus,
+    p2pPathStatus,
     recoverOnRoute,
     retryMetadataStorage,
     selectRecord,
@@ -255,6 +257,7 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
           <Text style={[styles.statusBody, { color: palette.muted }]}>
             {sourceDetail}
           </Text>
+          <P2pPathStatusRow status={p2pPathStatus} />
           {pairingStatus === 'approved' ? (
             <InlineNotice
               tone="success"

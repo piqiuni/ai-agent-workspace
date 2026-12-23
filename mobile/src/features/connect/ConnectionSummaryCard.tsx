@@ -5,6 +5,7 @@ import { useAppShell } from '../../state/AppShellContext';
 import { layout, radius, spacing, touchTarget } from '../../theme/tokens';
 import { useGatewayConnection } from './ConnectionProvider';
 import { useGatewaySource } from './GatewaySourceProvider';
+import { presentP2pPathStatus } from './p2pStatusPresentation';
 import { connectionPhaseCopyKey, connectionPhaseTone } from './presentation';
 
 export function ConnectionSummaryCard({
@@ -13,8 +14,12 @@ export function ConnectionSummaryCard({
   readonly onPress: () => void;
 }) {
   const { palette, copy } = useAppShell();
-  const { state, selectedRecord } = useGatewayConnection();
+  const { state, selectedRecord, p2pPathStatus } = useGatewayConnection();
   const source = useGatewaySource();
+  const pathPresentation =
+    p2pPathStatus.relayReady || p2pPathStatus.effectivePath === 'direct'
+      ? presentP2pPathStatus(p2pPathStatus, copy.connect)
+      : null;
   const sourceLabel =
     source.mode === 'demo'
       ? copy.connect.sourceDemo
@@ -109,6 +114,9 @@ export function ConnectionSummaryCard({
           label={phaseLabel}
           tone={connectionPhaseTone[state.phase]}
         />
+        {pathPresentation ? (
+          <StatusPill label={pathPresentation.label} tone={pathPresentation.tone} />
+        ) : null}
         <Text style={[styles.title, { color: palette.text }]} numberOfLines={2}>
           {detail}
         </Text>
