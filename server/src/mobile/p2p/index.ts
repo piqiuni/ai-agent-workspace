@@ -8,12 +8,15 @@ export * from "./ice.js";
 export * from "./lease.js";
 export * from "./nodeRuntime.js";
 export * from "./productionPolicy.js";
+export * from "./productionSignaling.js";
+export * from "./relaySignalingFrame.js";
 export * from "./replay.js";
 export * from "./routeState.js";
 export * from "./rustNoiseEngine.js";
 export * from "./sdp.js";
 export * from "./signaling.js";
 export * from "./timers.js";
+export * from "./ticketIssuer.js";
 export * from "./types.js";
 export * from "./writeGate.js";
 

@@ -19,6 +19,7 @@ export interface GatewayP2pRelayRouteInspector {
   inspectP2pRoute(
     routeId: string,
     deviceId: string,
+    connectionId: string,
   ): GatewayP2pRelayRouteSession | null;
 }
 
@@ -51,10 +52,15 @@ export function createGatewayP2pProductionRoutePolicyProvider(
   const frozenPolicy = Object.freeze({ ...policy });
   const provider: GatewayP2pProductionRoutePolicyProvider = {
     inspect(input) {
-      const route = inspector.inspectP2pRoute(input.routeId, input.deviceId);
+      const route = inspector.inspectP2pRoute(
+        input.routeId,
+        input.deviceId,
+        input.connectionId,
+      );
       if (
         !route ||
         route.relayRouteId !== input.routeId ||
+        route.relaySessionId !== input.connectionId ||
         route.deviceId !== input.deviceId ||
         route.userId !== input.userId ||
         route.relayHealthy !== true ||

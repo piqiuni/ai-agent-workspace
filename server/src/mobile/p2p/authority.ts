@@ -67,6 +67,7 @@ export function assertGatewayP2pAuthorityMatches(
     snapshot.capabilitySetDigest !== ticket.capabilitySetDigest ||
     snapshot.bootstrapDigest !== ticket.bootstrapDigest ||
     snapshot.relayRouteId !== projection.routeId ||
+    snapshot.relaySessionId !== projection.connectionId ||
     snapshot.relayHealthy !== true ||
     snapshot.expectedDeviceX25519PublicKey.byteLength !== 32 ||
     snapshot.auth.grants.length === 0 ||

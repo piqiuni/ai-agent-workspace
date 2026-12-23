@@ -154,7 +154,7 @@ export function createP2pHarness(options: P2pHarnessOptions = {}) {
     const selected = fixture(index);
     return makeProjection(selected, {
       routeId: overrides.routeId ?? ROUTE_ID,
-      connectionId: overrides.connectionId ?? `${CONNECTION_ID}-${index}`,
+      connectionId: overrides.connectionId ?? CONNECTION_ID,
     });
   }
 

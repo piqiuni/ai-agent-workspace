@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   MAX_NOISE_OUTER_FRAME_BYTES,
   PRIMARY_TRANSPORT_PROFILE,
@@ -10,7 +14,12 @@ import {
   probeMobileNoiseBinary,
   resolveMobileNoiseBinary,
 } from "../src/mobile/gateway/noiseBinary.js";
+import { createProductionMobileGatewayRuntime } from "../src/mobile/gateway/startup.js";
 import { RustNoiseResponderEngine } from "../src/mobile/gateway/noiseTransport.js";
+import {
+  GATEWAY_P2P_ENABLED_ENV,
+  GATEWAY_P2P_POLICY_FILE_ENV,
+} from "../src/mobile/p2p/config.js";
 import {
   createRustP2pNoiseResponderEngine,
   serializeGatewayP2pNoiseBinding,
@@ -27,6 +36,7 @@ const RFC7748_GATEWAY_PRIVATE =
 const RFC7748_GATEWAY_PUBLIC =
   "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f";
 const SIDECAR_PATH = resolveMobileNoiseBinary().path;
+const REQUIRE_SIDECAR = process.env.SOVREL_REQUIRE_MOBILE_E2EE_TESTS === "1";
 
 function binding(overrides: Partial<GatewayP2pNoiseBinding> = {}): GatewayP2pNoiseBinding {
   return {
@@ -134,6 +144,65 @@ test("Rust P2P responder fails closed when the sidecar returns an invalid handsh
   );
 });
 
+test("Rust P2P session retains its sidecar handle until close succeeds", async () => {
+  const value = binding();
+  let closeCalls = 0;
+  const delegate = new RustNoiseResponderEngine();
+  delegate.beginBoundResponder = async () => "noise-1";
+  delegate.requestForHandle = async (_handleId, payload) => {
+    if (payload.op === "finish") return { handshakeHash: "aa".repeat(32) };
+    if (payload.op === "close") {
+      closeCalls += 1;
+      if (closeCalls === 1) throw new Error("sidecar_close_failed");
+      return {};
+    }
+    throw new Error(`unexpected op: ${String(payload.op)}`);
+  };
+  const engine = createRustP2pNoiseResponderEngine(delegate);
+  const handshake = await engine.startResponder({
+    binding: value,
+    gatewayX25519PrivateKey: Uint8Array.from(Buffer.alloc(32, 0x01)),
+  });
+  const finished = await handshake.finish(Uint8Array.from(Buffer.alloc(32, 0x02)));
+  await assert.rejects(
+    () => finished.session.open(new Uint8Array()),
+    /gateway_p2p_noise_record_invalid/u,
+  );
+  await assert.rejects(
+    () => finished.session.close(),
+    /sidecar_close_failed/u,
+  );
+  await finished.session.close();
+  assert.equal(closeCalls, 2);
+  await assert.rejects(
+    () => finished.session.seal(Uint8Array.of(1)),
+    /gateway_p2p_noise_session_closed/u,
+  );
+});
+
+test("Rust P2P handshake retains its handle when abort close fails", async () => {
+  const value = binding();
+  let closeCalls = 0;
+  const delegate = new RustNoiseResponderEngine();
+  delegate.beginBoundResponder = async () => "noise-1";
+  delegate.requestForHandle = async (_handleId, payload) => {
+    if (payload.op === "close") {
+      closeCalls += 1;
+      if (closeCalls === 1) throw new Error("sidecar_close_failed");
+      return {};
+    }
+    throw new Error(`unexpected op: ${String(payload.op)}`);
+  };
+  const engine = createRustP2pNoiseResponderEngine(delegate);
+  const handshake = await engine.startResponder({
+    binding: value,
+    gatewayX25519PrivateKey: Uint8Array.from(Buffer.alloc(32, 0x01)),
+  });
+  await assert.rejects(() => handshake.abort(), /sidecar_close_failed/u);
+  await handshake.abort();
+  assert.equal(closeCalls, 2);
+});
+
 test("Rust P2P responder rejects malformed binding input before starting the sidecar", async () => {
   const engine = createRustP2pNoiseResponderEngine(new RustNoiseResponderEngine());
   await assert.rejects(
@@ -147,8 +216,9 @@ test("Rust P2P responder rejects malformed binding input before starting the sid
 
 test(
   "host V2/V3 sidecar probe validates the #519 P2P binding contract",
-  { skip: SIDECAR_PATH === null, timeout: 10_000 },
+  { skip: SIDECAR_PATH === null && !REQUIRE_SIDECAR, timeout: 10_000 },
   async () => {
+    assert.ok(SIDECAR_PATH, "SOVREL_MOBILE_E2EE_BIN is required for the P2P sidecar suite");
     const probed = await probeMobileNoiseBinary(SIDECAR_PATH!, {
       requireP2pBinding: true,
     });
@@ -157,9 +227,52 @@ test(
 );
 
 test(
-  "host V2/V3 Rust Noise sidecar completes the P2P IK domain handshake and encrypted records",
-  { skip: SIDECAR_PATH === null, timeout: 20_000 },
+  "production startup validates the real host Noise sidecar with P2P enabled",
+  { skip: SIDECAR_PATH === null && !REQUIRE_SIDECAR, timeout: 15_000 },
   async () => {
+    assert.ok(SIDECAR_PATH, "SOVREL_MOBILE_E2EE_BIN is required for the P2P sidecar suite");
+    const root = mkdtempSync(path.join(tmpdir(), "sovrel-p2p-real-startup-"));
+    const database = new DatabaseSync(":memory:");
+    const policyPath = path.join(root, "p2p-policy.json");
+    writeFileSync(
+      policyPath,
+      JSON.stringify({
+        v: 1,
+        p2pPolicyRevision: 1,
+        killGeneration: 0,
+        leaseDurationMs: 30_000,
+        maxSessionDurationMs: 60_000,
+      }),
+      "utf8",
+    );
+    const runtime = createProductionMobileGatewayRuntime({
+      database,
+      masterSecret: Buffer.alloc(32, 0x51),
+      gatewayVersion: "0.1.73-test",
+      enabled: true,
+      env: {
+        SOVREL_MOBILE_E2EE_BIN: SIDECAR_PATH,
+        [GATEWAY_P2P_ENABLED_ENV]: "1",
+        [GATEWAY_P2P_POLICY_FILE_ENV]: policyPath,
+      },
+    });
+    try {
+      assert.ok(runtime.p2p);
+      assert.equal(runtime.noiseExecutablePath, path.resolve(SIDECAR_PATH));
+      await runtime.validateNoiseStartup();
+    } finally {
+      await runtime.close();
+      database.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "host V2/V3 Rust Noise sidecar completes the P2P IK domain handshake and encrypted records",
+  { skip: SIDECAR_PATH === null && !REQUIRE_SIDECAR, timeout: 20_000 },
+  async () => {
+    assert.ok(SIDECAR_PATH, "SOVREL_MOBILE_E2EE_BIN is required for the P2P sidecar suite");
     const sidecarPath = SIDECAR_PATH!;
     const value = binding();
     const responderDelegate = new RustNoiseResponderEngine({

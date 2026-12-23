@@ -4,15 +4,17 @@
 - Parent: `#460`
 - Architecture: [ADR 0041](../adr/0041-relay-first-p2p-acceleration.md)
 - Contract package: `@sovrel/p2p-transport` (`#465`)
-- Implementation branch: `feat/issue-467-gateway-p2p`
+- Implementation branch: `fix/issue-467-gateway-p2p-production-wiring`
 - Implementation boundary: `server/src/mobile/p2p/**`, opt-in
   `server/src/mobile/gateway/runtime.ts` hook, package metadata, tests, and this
   evidence document
 
 This work implements the Windows Gateway side of the P2P transport boundary. It
 does not change Relay signaling/data, `mobile/**`, SSH ingress, path selection,
-DNS, deployment, or release publishing. Production activation is explicit and
-default-disabled through `SOVREL_MOBILE_P2P=1` plus a bounded policy file.
+DNS, deployment, or release publishing. It uses the existing Relay opaque
+`p2p_signaling` subchannel and Relay Noise session. Production activation is
+explicit and default-disabled through `SOVREL_MOBILE_P2P=1` plus a bounded
+policy file; enabling P2P while the mobile protocol is disabled fails startup.
 
 ## Runtime Lock
 
@@ -90,10 +92,10 @@ release.
   `maxMessageSize` to support the 262,144-byte primary profile. The mobile
   Offerer is the sole channel creator and must open it reliable/ordered. The
   pinned `node-datachannel@0.33.7` wrapper does not expose remote DCEP
-  reliability flags, so the production verifier validates the fixed label,
-  empty protocol, and negotiated message size, then attests the pinned
-  transport profile. Noise direction and sequence checks still fail closed on
-  reorder or gaps.
+  reliability flags. Production `createNodeDataChannelRuntime()` therefore
+  returns `getReliability() === null` and fails the channel closed; the
+  loopback test's controlled-peer attestation is a test-only seam and is never
+  used by production startup.
 - **Noise and shared framing:** before authentication, one DataChannel binary
   message is one Noise handshake frame up to 4,096 bytes. After
   authentication, one message is exactly one complete Noise outer frame; the
@@ -110,7 +112,19 @@ release.
   supplies bounded policy/kill/lease/session limits and optional self-hosted
   STUN allowlist data. Relay sessions allocate durable per-route generations,
   and the production policy provider derives the P2P lease from the live,
-  authorized Relay session. No policy or flag keeps P2P disabled.
+  authorized Relay session, explicitly binding `relaySessionId` to the
+  authenticated Relay `connectionId`. No policy or flag keeps P2P disabled.
+- **Authenticated signaling path:** once Relay Noise is established, `SRP1`
+  `p2p_signaling` frames carry one Relay Noise outer frame each. The decrypted
+  plaintext is strict UTF-8 JSON: either a `p2p-signaling-v1` envelope or one
+  of the Gateway control messages `p2p.ticket.request`, `p2p.ticket.issued`,
+  `p2p.lease.renew`, `p2p.lease`, `p2p.confirmed`, and `p2p.error`. The
+  Gateway issues short-lived signed `CandidateTicket` values, computes the
+  ticket/session digests, calls `GatewayP2pAdapter.openAttempt()`, and routes
+  Offer/Answer/candidates/close/confirm envelopes to the active handle. It
+  renews leases on authenticated sessions and on mobile request. The signaling
+  plaintext limit is 65,504 bytes so one Relay Noise outer frame fits the
+  Relay's 65,536-byte ciphertext cap.
 - **Staged quarantine:** before Confirm, only `hello`/`welcome`, requests
   explicitly admitted by `allowStagedRequest` for shadow resync, and their
   response/stream/ack traffic are allowed. Business reads, streams, and
@@ -121,14 +135,19 @@ release.
   asynchronous check and performs a final synchronous fence; unreadable write
   state has no zero fallback. Transport closure never replays a write and
   invalidates authorization on revocation. Durable `in_progress` rows left by a
-  restart are reconciled to `outcome_unknown` at ledger startup.
+  restart are reconciled to `outcome_unknown` at ledger startup. The Gateway
+  accepts a confirm token only when a trusted write-fence provider supplies the
+  generation; the default #467 runtime has no such provider and fails confirm
+  closed until the #469 switch fence is wired.
 - **Limits and lifecycle:** one unfinished attempt per `(gatewayId, deviceId)`,
   four concurrent attempts, eight active direct sessions, expiry eviction before
   limits, bounded tickets/candidates/signaling, five-second Noise handshake
   timeout, and 15-second Offer-to-ICE timeout. Per-attempt cleanup closes Noise,
   protocol, DataChannel, and PeerConnection in order.
   `node-datachannel.cleanup()` runs only when the adapter closes, never per
-  attempt. A cleanup failure blocks new attempts until runtime restart.
+  attempt. `GatewayP2pNoiseChannel.close()` cancels and awaits an in-progress
+  responder, and retains its sidecar handle if close fails. A cleanup failure
+  propagates, blocks new attempts, and stays quarantined until process restart.
 
 ## Deterministic and Loopback Evidence
 
@@ -144,17 +163,26 @@ release.
   loopback between an initiator peer and the Gateway adapter through shared
   ticket/Offer/Answer/candidate contracts, real host candidates, a real
   DataChannel opened by the test-controlled initiator with `ordered: true`, the
-  production DataChannel verifier (including a real wrong-label rejection), a
-  deterministic test Noise framing transform, the existing `mobile-protocol-v1`
-  `hello/welcome` and read request path, and a 200,000-byte opaque logical
-  message. This is loopback adapter evidence only; it is not mobile Noise_IK or
-  cellular/NAT evidence.
+  test-only controlled-peer reliability attestation, a deterministic test Noise
+  framing transform, the existing `mobile-protocol-v1` `hello/welcome` and read
+  request path, and a 200,000-byte opaque logical message. This is loopback
+  adapter evidence only; it is not mobile Noise_IK or cellular/NAT evidence.
 - `server/test/mobile-p2p-noise-sidecar.test.ts`: host V2/V3 Rust Noise sidecar
-  probe and complete P2P IK domain handshake with encrypted records using
-  #519's `SovrelMobileE2EE/p2p/v1\0` domain and 65,539-byte outer-frame bound.
+  probe, production-startup sidecar validation, close-failure handle retention,
+  and complete P2P IK domain handshake with encrypted records using #519's
+  `SovrelMobileE2EE/p2p/v1\0` domain and 65,539-byte outer-frame bound.
+- `server/test/mobile-p2p-production-signaling.test.ts`: authenticated Relay
+  `SRP1` dispatch, ticket issuance and Ed25519 verification, production
+  `openAttempt`, Offer/Answer routing, Noise authentication, lease renewal,
+  unknown-session rejection, malformed-message isolation, and Relay-close
+  cleanup.
+- `server/test/mobile-p2p-relay-frame.test.ts`: Relay `SRP1` header validation,
+  role separation, malformed-frame rejection, and the 65,536-byte ciphertext
+  boundary.
 - `server/test/mobile-p2p-production-startup.test.ts`: opt-in policy loading,
   invalid opt-in rejection, production adapter/policy/shared-sidecar wiring,
-  live Relay lease boundaries, and durable route-generation persistence.
+  mobile-disabled P2P rejection, connection-bound Relay lease boundaries, and
+  durable route-generation persistence.
 - `server/test/mobile-p2p-runtime-hook.test.ts`: default-disabled Gateway
   runtime wiring, policy-inspect revocation race, durable unknown-write state,
   and begin-only `in_progress` crash recovery.
@@ -169,9 +197,9 @@ release.
 
 Local verification on 2026-12-23:
 
-- Gateway P2P and production-wiring suite: **51/51 passed** across adapter,
-  lifecycle, loopback, runtime-hook, review-regression, production-startup, and
-  host Rust Noise sidecar tests.
+- Gateway P2P and production-wiring suite: **57/57 passed** across adapter,
+  lifecycle, loopback, runtime-hook, review-regression, production-signaling,
+  relay-frame, production-startup, and host Rust Noise sidecar tests.
 - Existing Gateway Runtime/Relay/protocol/noise regression selection:
   **33/33 passed**.
 - Shared `@sovrel/p2p-transport` suite: **89/89 passed**.
@@ -183,19 +211,23 @@ Local verification on 2026-12-23:
   workspace intentionally skipped installing unrelated `jsonc-parser` and
   `node-pty` dependencies.
 
-The loopback test uses the production verifier without a test-only attestation
-hook. Because `node-datachannel@0.33.7` exposes no remote DCEP flags, the
-production path attests the pinned profile after structural validation and
-relies on Noise direction/sequence checks to fail closed on reorder or gaps.
-The host V2/V3 sidecar test uses the shared Rust Noise implementation and
-proves the P2P IK domain handshake; it is not real mobile device evidence.
+The loopback test supplies a controlled-peer reliability attestation and is
+explicitly not production evidence. Because `node-datachannel@0.33.7` exposes
+no remote DCEP flags, production `getReliability()` remains `null` and fails
+closed. The host V2/V3 sidecar tests use the shared Rust Noise implementation
+and prove the P2P IK domain handshake and close behavior; they are not real
+mobile device evidence. CI builds the host sidecar and runs
+`mobile-p2p-noise-sidecar.test.ts` on both Ubuntu and Windows with
+`SOVREL_REQUIRE_MOBILE_E2EE_TESTS=1`; this does not substitute for mobile/V5
+evidence.
 
 ## Remaining External Evidence
 
 The following remain unavailable on this branch and keep `#467` open:
 
 - real iPhone/Android custom build with `react-native-webrtc@155.0.2` talking to
-  this Gateway adapter with real `Noise_IK_25519_ChaChaPoly_BLAKE2s` domain
+  this Gateway adapter over the documented Relay signaling control path with
+  real `Noise_IK_25519_ChaChaPoly_BLAKE2s` domain
   `SovrelMobileE2EE/p2p/v1\0`;
 - a pinned native API or upstream change that exposes remote DCEP
   ordered/reliable flags for independent verification;

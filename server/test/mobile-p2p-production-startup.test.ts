@@ -60,7 +60,7 @@ test("production startup registers P2P with a concrete policy and shared Noise s
       database,
       masterSecret: Buffer.alloc(32, 0x41),
       gatewayVersion: "0.1.73-test",
-      enabled: false,
+      enabled: true,
       noiseEngine: new RustNoiseResponderEngine({ executablePath: sidecarPath }),
       env,
     });
@@ -113,6 +113,26 @@ test("production startup keeps P2P disabled without deployment policy and reject
     );
     assert.throws(
       () =>
+        createProductionMobileGatewayRuntime({
+          database,
+          masterSecret: Buffer.alloc(32, 0x43),
+          gatewayVersion: "0.1.73-test",
+          enabled: false,
+          noiseEngine: new RustNoiseResponderEngine(),
+          p2p: {
+            enabled: true,
+            productionPolicy: {
+              p2pPolicyRevision: 1,
+              killGeneration: 0,
+              leaseDurationMs: 30_000,
+              maxSessionDurationMs: 60_000,
+            },
+          },
+        }),
+      /gateway_p2p_requires_mobile_protocol/u,
+    );
+    assert.throws(
+      () =>
         loadGatewayP2pRuntimeConfigurationFromText(
           JSON.stringify({ v: 1, p2pPolicyRevision: 1, killGeneration: 0, extra: true }),
         ),
@@ -160,8 +180,10 @@ test("production route policy binds the live Relay lease and fails closed at its
   let now = 1_000;
   const provider = createGatewayP2pProductionRoutePolicyProvider(
     {
-      inspectP2pRoute(routeId, deviceId) {
-        return routeId === route.relayRouteId && deviceId === route.deviceId
+      inspectP2pRoute(routeId, deviceId, connectionId) {
+        return routeId === route.relayRouteId &&
+          deviceId === route.deviceId &&
+          connectionId === route.relaySessionId
           ? route
           : null;
       },
@@ -175,7 +197,7 @@ test("production route policy binds the live Relay lease and fails closed at its
     () => now,
   );
   const input = {
-    connectionId: "relay-connection",
+    connectionId: route.relaySessionId,
     routeId: route.relayRouteId,
     gatewayId: "gateway",
     userId: "owner",
@@ -197,6 +219,10 @@ test("production route policy binds the live Relay lease and fails closed at its
   });
   now = 280_850;
   assert.equal(provider.inspect(input)?.lease.expiresAt, 280_900);
+  assert.equal(
+    provider.inspect({ ...input, connectionId: "other-connection" }),
+    null,
+  );
   now = 280_900;
   assert.equal(provider.inspect(input), null);
   now = 1_000;

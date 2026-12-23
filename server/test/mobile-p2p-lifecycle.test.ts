@@ -356,8 +356,13 @@ test("cancellation and revocation abort pending Noise work and ignore late resol
   const started = await startHarness.openToDataChannel();
   await waitFor(() => startHarness.noise.starts.length === 1, "held Noise start");
   await started.handle.cancel("cancelled");
+  assert.equal(startHarness.noise.abortedStarts, 1);
   startHold.resolve();
-  await waitFor(() => startHarness.noise.aborts.length === 1, "late handshake abort");
+  await waitFor(
+    () => started.handle.getSnapshot().cleanupState === "complete",
+    "cancelled responder cleanup",
+  );
+  assert.equal(startHarness.noise.aborts.length, 0);
   assert.equal(startHarness.protocols.length, 0);
   assert.equal(started.peer.closeCalls, 1);
   assert.equal(started.handle.getSnapshot().cleanupState, "complete");
@@ -381,6 +386,45 @@ test("cancellation and revocation abort pending Noise work and ignore late resol
   assert.equal(finishing.protocolStart, 0);
   assert.equal(finishing.handle.getSnapshot().cleanupState, "complete");
   await finishHarness.adapter.close();
+});
+
+test("close waits for an uncancellable responder and reports failed abort cleanup", async () => {
+  const waitHarness = createP2pHarness();
+  const startHold = deferred<void>();
+  waitHarness.noise.holdStart = startHold.promise;
+  waitHarness.noise.ignoreStartAbort = true;
+  const waiting = await waitHarness.openToDataChannel();
+  await waitFor(() => waitHarness.noise.starts.length === 1, "uncancellable Noise start");
+  let cancelSettled = false;
+  const cancel = waiting.handle.cancel("cancelled").then(() => {
+    cancelSettled = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(cancelSettled, false);
+  assert.notEqual(waiting.handle.getSnapshot().cleanupState, "complete");
+  startHold.resolve();
+  await cancel;
+  assert.equal(cancelSettled, true);
+  assert.equal(waitHarness.noise.aborts.length, 1);
+  assert.equal(waiting.handle.getSnapshot().cleanupState, "complete");
+  await waitHarness.adapter.close();
+
+  const failureHarness = createP2pHarness();
+  const failureHold = deferred<void>();
+  failureHarness.noise.holdStart = failureHold.promise;
+  failureHarness.noise.ignoreStartAbort = true;
+  failureHarness.noise.abortError = new Error("sidecar close failed");
+  const failing = await failureHarness.openToDataChannel();
+  await waitFor(() => failureHarness.noise.starts.length === 1, "failing Noise start");
+  const cancellation = failing.handle.cancel("cancelled");
+  failureHold.resolve();
+  await assert.rejects(
+    cancellation,
+    (error) => codeOf(error) === "p2p_cleanup_failed",
+  );
+  assert.equal(failing.handle.getSnapshot().cleanupState, "failed");
+  assert.equal(failureHarness.adapter.stats().cleanupBlocked, true);
+  await failureHarness.adapter.close();
 });
 
 test("native cleanup failure blocks new attempts and process cleanup happens only at adapter close", async () => {

@@ -225,6 +225,10 @@ export class GatewayP2pAttempt implements GatewayP2pAttemptHandle {
     return this.#signaling.requireFinalMaterial();
   }
 
+  getLeaseState(): import("./types.js").GatewayP2pLeaseState | null {
+    return this.#lease.current;
+  }
+
   inspectWriteState(): GatewayP2pWriteStatePart {
     return this.#protocol.inspectWriteState();
   }

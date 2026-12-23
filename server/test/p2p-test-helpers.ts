@@ -287,7 +287,7 @@ export function makeAuthority(
     capabilitySetDigest: ticket.capabilitySetDigest,
     bootstrapDigest: ticket.bootstrapDigest,
     relayRouteId: ROUTE_ID,
-    relaySessionId: "relay-session-1",
+    relaySessionId: CONNECTION_ID,
     relayHealthy: true,
     lease: {
       sessionStartedAt: ticket.issuedAt,
@@ -551,16 +551,45 @@ export class MockNoiseEngine implements GatewayP2pNoiseEngine {
   readonly starts: GatewayP2pNoiseBinding[] = [];
   readonly sessions: MockNoiseSession[] = [];
   readonly aborts: number[] = [];
+  abortedStarts = 0;
   holdStart: Promise<void> | null = null;
+  ignoreStartAbort = false;
   holdFinish: Promise<void> | null = null;
   failStart: Error | null = null;
+  abortError: Error | null = null;
 
   async startResponder(input: {
     readonly binding: GatewayP2pNoiseBinding;
     readonly gatewayX25519PrivateKey: Uint8Array;
+    readonly signal?: AbortSignal;
   }): Promise<GatewayP2pNoiseHandshake> {
     this.starts.push(input.binding);
-    if (this.holdStart) await this.holdStart;
+    if (this.holdStart) {
+      if (input.signal && !this.ignoreStartAbort) {
+        await new Promise<void>((resolve, reject) => {
+          if (input.signal!.aborted) {
+            this.abortedStarts += 1;
+            reject(new Error("noise_start_aborted"));
+            return;
+          }
+          const onAbort = (): void => {
+            this.abortedStarts += 1;
+            reject(new Error("noise_start_aborted"));
+          };
+          input.signal!.addEventListener("abort", onAbort, { once: true });
+          void this.holdStart!.then(() => {
+            input.signal!.removeEventListener("abort", onAbort);
+            resolve();
+          });
+        });
+      } else {
+        await this.holdStart;
+      }
+    }
+    if (input.signal?.aborted && !this.ignoreStartAbort) {
+      this.abortedStarts += 1;
+      throw new Error("noise_start_aborted");
+    }
     if (this.failStart) throw this.failStart;
     const session = new MockNoiseSession(2);
     this.sessions.push(session);
@@ -590,6 +619,7 @@ export class MockNoiseEngine implements GatewayP2pNoiseEngine {
       abort: async () => {
         this.aborts.push(1);
         session.closed = true;
+        if (this.abortError) throw this.abortError;
       },
     };
   }

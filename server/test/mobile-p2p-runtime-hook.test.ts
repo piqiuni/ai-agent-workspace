@@ -46,7 +46,7 @@ test("Gateway runtime keeps P2P disabled by default and wires an explicit adapte
       database,
       masterSecret: Buffer.alloc(32, 1),
       gatewayVersion: "0.1.73-test",
-      enabled: false,
+      enabled: true,
       noiseEngine: unusedNoiseEngine,
       p2p: {
         enabled: true,
@@ -107,7 +107,7 @@ test("runtime authority verifies the Gateway ticket and re-reads device, grant, 
   let policyStarted: (() => void) | null = null;
   let policy = {
     relayRouteId: ROUTE_ID,
-    relaySessionId: "relay-session-runtime",
+    relaySessionId: CONNECTION_ID,
     routeGeneration: fixture.ticket.routeGeneration,
     p2pPolicyRevision: fixture.ticket.p2pPolicyRevision,
     killGeneration: fixture.ticket.killGeneration,
@@ -209,6 +209,9 @@ test("runtime authority verifies the Gateway ticket and re-reads device, grant, 
   assert.equal(snapshot.capabilitySetDigest, capabilitySetDigest);
   assert.equal(snapshot.expectedDeviceX25519PublicKey.byteLength, 32);
 
+  policy = { ...policy, relaySessionId: "other-connection" };
+  assert.equal(await authority.authorize(input), null);
+  policy = { ...policy, relaySessionId: CONNECTION_ID };
   deviceStatus = "revoked";
   assert.equal(await authority.authorize(input), null);
   deviceStatus = "active";

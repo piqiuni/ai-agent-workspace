@@ -26,8 +26,12 @@ separate from Relay signaling, SSH ingress, and the mobile client.
   handshake timeout, `p2p-payload-v1` fragmentation/reassembly, and the exact
   65,507 / 65,535 / 65,539-byte boundaries.
 - `nodeRuntime.ts`: lazy `node-datachannel@0.33.7` loading with a strict
-  `libdatachannel 0.24.6` native-version check and production fixed-profile
-  channel verification.
+  `libdatachannel 0.24.6` native-version check. Production returns unverified
+  reliability (`null`) because the pinned wrapper exposes no remote DCEP flags;
+  only a controlled test peer may inject an explicit test attestation.
+- `productionSignaling.ts` / `ticketIssuer.ts` / `relaySignalingFrame.ts`:
+  authenticated Relay `SRP1` dispatch, signed ticket issuance, `openAttempt`
+  wiring, signaling routing, and bounded lease renewal.
 - `rustNoiseEngine.ts`: adapter from `GatewayP2pNoiseEngine` to the shared Rust
   `noise_gateway` sidecar using the ADR 0041 P2P domain and RouteBinding digest.
 - `sdp.ts` / `ice.ts`: SDP and candidate validation, UDP-only policy, and
@@ -54,12 +58,15 @@ separate from Relay signaling, SSH ingress, and the mobile client.
 - `DataChannel` must be the single `sovrel-p2p-v1`, reliable/ordered binary
   channel with an empty protocol. The negotiated `maxMessageSize` must support
   the 262,144-byte primary profile. The pinned native API does not expose
-  remote DCEP flags, so the production verifier validates structure and attests
-  the fixed profile; Noise direction/sequence checks fail closed on reorder or
-  gaps.
+  remote DCEP flags, so production `getReliability()` returns `null` and the
+  attempt fails closed. Loopback tests use a controlled-peer test attestation
+  only.
 - Local peer connections, channels, Noise handles, and protocol connections are
   closed per attempt. `node-datachannel.cleanup()` is called only when the
   Gateway adapter itself closes. A failed native cleanup blocks later attempts.
+- `GatewayP2pNoiseChannel.close()` aborts and awaits an in-progress responder;
+  failed sidecar close/abort calls propagate and retain the handle for
+  retry/quarantine instead of reporting cleanup complete.
 - Before Confirm, staged P2P permits only `hello`/`welcome` and requests
   explicitly admitted as shadow resync, including their stream acknowledgements.
   Business reads, streams, operations, and opaque logical messages are blocked.

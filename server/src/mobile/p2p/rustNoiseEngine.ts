@@ -25,10 +25,12 @@ export class RustP2pNoiseResponderEngine implements GatewayP2pNoiseEngine {
   async startResponder(input: {
     readonly binding: GatewayP2pNoiseBinding;
     readonly gatewayX25519PrivateKey: Uint8Array;
+    readonly signal?: AbortSignal;
   }): Promise<GatewayP2pNoiseHandshake> {
     const handleId = await this.#delegate.beginBoundResponder(
       serializeGatewayP2pNoiseBinding(input.binding),
       Uint8Array.from(input.gatewayX25519PrivateKey),
+      input.signal,
     );
     return new RustP2pNoiseHandshake(
       this.#delegate,
@@ -50,6 +52,8 @@ class RustP2pNoiseHandshake implements GatewayP2pNoiseHandshake {
   readonly #p2pBindingDigest: string;
   #finished = false;
   #closed = false;
+  #released = false;
+  #releasePromise: Promise<void> | null = null;
 
   constructor(
     delegate: RustNoiseResponderEngine,
@@ -105,12 +109,22 @@ class RustP2pNoiseHandshake implements GatewayP2pNoiseHandshake {
     });
     const handshakeHash = fromHex(requireString(result, "handshakeHash"));
     if (handshakeHash.byteLength !== 32) {
-      await this.#delegate
-        .requestForHandle(this.#handleId, { op: "close" })
-        .catch(() => {});
+      this.#closed = true;
+      let cleanupError: unknown = null;
+      try {
+        await this.#releaseHandle();
+      } catch (error) {
+        cleanupError = error;
+      }
+      if (cleanupError !== null) {
+        throw new Error("gateway_p2p_noise_cleanup_failed", {
+          cause: cleanupError,
+        });
+      }
       throw new Error("gateway_p2p_noise_response_invalid");
     }
     this.#finished = true;
+    this.#closed = true;
     return {
       handshakeHash,
       p2pBindingDigest: this.#p2pBindingDigest,
@@ -119,18 +133,37 @@ class RustP2pNoiseHandshake implements GatewayP2pNoiseHandshake {
   }
 
   async abort(): Promise<void> {
-    if (this.#closed) return;
     this.#closed = true;
-    await this.#delegate
-      .requestForHandle(this.#handleId, { op: "close" })
-      .catch(() => {});
+    if (this.#finished) return;
+    await this.#releaseHandle();
+  }
+
+  async #releaseHandle(): Promise<void> {
+    if (this.#released) return;
+    let pending = this.#releasePromise;
+    if (pending === null) {
+      pending = this.#delegate
+        .requestForHandle(this.#handleId, { op: "close" })
+        .then(() => undefined);
+      this.#releasePromise = pending;
+    }
+    try {
+      await pending;
+      this.#released = true;
+      this.#releasePromise = null;
+    } catch (error) {
+      this.#releasePromise = null;
+      throw error;
+    }
   }
 }
 
 class RustP2pNoiseSession implements GatewayP2pNoiseSession {
   readonly #delegate: RustNoiseResponderEngine;
   readonly #handleId: string;
-  #closed = false;
+  #usable = true;
+  #released = false;
+  #releasePromise: Promise<void> | null = null;
 
   constructor(delegate: RustNoiseResponderEngine, handleId: string) {
     this.#delegate = delegate;
@@ -138,7 +171,7 @@ class RustP2pNoiseSession implements GatewayP2pNoiseSession {
   }
 
   async seal(payload: Uint8Array): Promise<Uint8Array> {
-    if (this.#closed || payload.byteLength > MAX_APPLICATION_PAYLOAD_BYTES) {
+    if (!this.#usable || this.#released || payload.byteLength > MAX_APPLICATION_PAYLOAD_BYTES) {
       throw new Error("gateway_p2p_noise_session_closed");
     }
     const result = await this.#delegate.requestForHandle(this.#handleId, {
@@ -154,26 +187,50 @@ class RustP2pNoiseSession implements GatewayP2pNoiseSession {
 
   async open(frame: Uint8Array): Promise<Uint8Array> {
     if (
-      this.#closed ||
+      this.#released ||
       frame.byteLength === 0 ||
       frame.byteLength > MAX_NOISE_OUTER_FRAME_BYTES
     ) {
-      this.#closed = true;
+      this.#usable = false;
       throw new Error("gateway_p2p_noise_record_invalid");
     }
-    const result = await this.#delegate.requestForHandle(this.#handleId, {
-      op: "open",
-      frame: toHex(frame),
-    });
-    return fromHex(requireString(result, "payload"));
+    if (!this.#usable) {
+      throw new Error("gateway_p2p_noise_session_closed");
+    }
+    try {
+      const result = await this.#delegate.requestForHandle(this.#handleId, {
+        op: "open",
+        frame: toHex(frame),
+      });
+      return fromHex(requireString(result, "payload"));
+    } catch (error) {
+      this.#usable = false;
+      throw error;
+    }
   }
 
   async close(): Promise<void> {
-    if (this.#closed) return;
-    this.#closed = true;
-    await this.#delegate
-      .requestForHandle(this.#handleId, { op: "close" })
-      .catch(() => {});
+    this.#usable = false;
+    await this.#releaseHandle();
+  }
+
+  async #releaseHandle(): Promise<void> {
+    if (this.#released) return;
+    let pending = this.#releasePromise;
+    if (pending === null) {
+      pending = this.#delegate
+        .requestForHandle(this.#handleId, { op: "close" })
+        .then(() => undefined);
+      this.#releasePromise = pending;
+    }
+    try {
+      await pending;
+      this.#released = true;
+      this.#releasePromise = null;
+    } catch (error) {
+      this.#releasePromise = null;
+      throw error;
+    }
   }
 }
 

@@ -52,6 +52,7 @@ export interface GatewayNoiseEngine {
   startResponder(input: {
     readonly binding: GatewayNoiseBinding;
     readonly gatewayX25519PrivateKey: Uint8Array;
+    readonly signal?: AbortSignal;
   }): Promise<GatewayNoiseHandshake>;
   close?(): Promise<void> | void;
 }
@@ -126,10 +127,12 @@ export class RustNoiseResponderEngine implements GatewayNoiseEngine {
   async startResponder(input: {
     readonly binding: GatewayNoiseBinding;
     readonly gatewayX25519PrivateKey: Uint8Array;
+    readonly signal?: AbortSignal;
   }): Promise<GatewayNoiseHandshake> {
     const handleId = await this.beginBoundResponder(
       serializeBinding(input.binding),
       input.gatewayX25519PrivateKey,
+      input.signal,
     );
     return new RustNoiseHandshake(this, handleId);
   }
@@ -137,16 +140,25 @@ export class RustNoiseResponderEngine implements GatewayNoiseEngine {
   async beginBoundResponder(
     binding: Record<string, unknown>,
     gatewayPrivateKey: Uint8Array,
+    signal?: AbortSignal,
   ): Promise<string> {
     if (gatewayPrivateKey.byteLength !== 32) {
       throw new Error("gateway_noise_key_invalid");
+    }
+    if (signal?.aborted) {
+      throw new Error("gateway_noise_transport_aborted");
     }
     const response = await this.#request({
       op: "begin",
       gatewayPrivateKey: toHex(gatewayPrivateKey),
       binding,
     });
-    return requireString(response, "handleId");
+    const handleId = requireString(response, "handleId");
+    if (signal?.aborted) {
+      await this.requestForHandle(handleId, { op: "close" });
+      throw new Error("gateway_noise_transport_aborted");
+    }
+    return handleId;
   }
 
   async requestForHandle(
