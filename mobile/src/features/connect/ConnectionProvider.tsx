@@ -8,8 +8,14 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { MobilePlatform } from '../../security/contracts';
+import { disabledP2pHandoffCoordinator } from '../../transport/routes/p2pHandoffContract';
+import { P2pPathController } from '../../transport/routes/p2pPathController';
+import {
+  INITIAL_P2P_PATH_STATUS,
+  type P2pPathStatusSnapshot,
+} from '../../transport/routes/p2pPathTypes';
 import { GatewayConnectionController } from './connectionController';
 import {
   cleanupFailedSshRotation,
@@ -66,6 +72,7 @@ export interface GatewayConnectionContextValue {
   readonly pairingFailureView: PairingSessionView | null;
   readonly busy: boolean;
   readonly recoveryStatus: ConnectionRecoveryStatus;
+  readonly p2pPathStatus: P2pPathStatusSnapshot;
   beginPairing(rawPayload: string): Promise<boolean>;
   probePairing(): Promise<void>;
   clearPairing(): void;
@@ -151,12 +158,16 @@ export function GatewayConnectionProvider({
   const [busy, setBusy] = useState(false);
   const [controller, setController] = useState<GatewayConnectionController | null>(null);
   const [state, setState] = useState<ConnectionState>(initialConnectionState);
+  const [p2pPathStatus, setP2pPathStatus] =
+    useState<P2pPathStatusSnapshot>(INITIAL_P2P_PATH_STATUS);
   const [recoveryStatus, setRecoveryStatus] = useState<ConnectionRecoveryStatus>('idle');
   const recoveryFenceRef = useRef<AutomaticConnectionBlock | null>(null);
   const recoveryInFlightRef = useRef(false);
   const recoveryRefreshRef = useRef(0);
   const recoveryRefreshPromiseRef = useRef<Promise<AutomaticConnectionBlock | null> | null>(null);
   const recoveryAttemptRef = useRef(0);
+  const p2pRouteGenerationRef = useRef(0);
+  const p2pLastEpochRef = useRef<string | null>(null);
   const activeControllerRef = useRef<GatewayConnectionController | null>(null);
 
   const selectedRecord =
@@ -208,10 +219,25 @@ export function GatewayConnectionProvider({
     if (!selectedRecord) {
       setController(null);
       setState(initialConnectionState);
+      setP2pPathStatus(INITIAL_P2P_PATH_STATUS);
       return;
     }
     let active = true;
     let next!: GatewayConnectionController;
+    const p2pController = new P2pPathController({
+      // #468 keeps production handoff disabled until #469 lands safe four-step switching.
+      handoffCoordinator: disabledP2pHandoffCoordinator,
+      policy: null,
+      onStateChange: (snapshot) => {
+        if (active) setP2pPathStatus(snapshot);
+      },
+    });
+    const appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') p2pController.onAppForegrounded();
+      else p2pController.onAppBackgrounded();
+    });
+    p2pLastEpochRef.current = null;
+    setP2pPathStatus(p2pController.getSnapshot());
     const refreshRecoveryFence = async (): Promise<AutomaticConnectionBlock | null> => {
       const refreshId = ++recoveryRefreshRef.current;
       const live = next.getState();
@@ -284,20 +310,55 @@ export function GatewayConnectionProvider({
       setState(nextState);
       if (nextState.phase === 'ready') {
         startRecoveryRefresh();
+        const epoch = nextState.connectionEpoch ?? null;
+        if (epoch !== p2pLastEpochRef.current) {
+          p2pLastEpochRef.current = epoch;
+          p2pRouteGenerationRef.current += 1;
+        }
+        p2pController.onRelayReady({
+          routeKind: nextState.route?.kind === 'ssh' ? 'ssh' : 'relay',
+          strictRoutePreference: nextState.route?.kind === 'ssh' ? 'ssh-only' : 'auto',
+          gatewayId: selectedRecord.gateway.id,
+          deviceId: selectedRecord.deviceId,
+          gatewayKeyEpoch: selectedRecord.gateway.publicBundle.keyEpoch,
+          deviceKeyEpoch: selectedRecord.deviceKeyEpoch,
+          grantRevision: nextState.grantRevision ?? selectedRecord.grantRevision,
+          routeGeneration: Math.max(1, p2pRouteGenerationRef.current),
+          capabilitySetDigest:
+            nextState.capabilitySetDigest ?? selectedRecord.capabilitySetDigest,
+          protocolVersion: nextState.protocolVersion,
+          platform,
+          relayHealthy: true,
+          connectionEpoch: epoch,
+        });
       } else if (
         nextState.phase === 'revoked' ||
         nextState.phase === 'auth-rejected' ||
         nextState.phase === 'incompatible' ||
         nextState.phase === 'no-gateway'
       ) {
+        if (nextState.phase === 'revoked' || nextState.phase === 'auth-rejected') {
+          p2pController.updateAuthority({ revoked: true });
+        } else {
+          p2pController.onRelayLost();
+        }
         recoveryRefreshRef.current += 1;
         recoveryRefreshPromiseRef.current = null;
         recoveryFenceRef.current = null;
         setRecoveryStatus('idle');
+      } else if (
+        nextState.phase === 'offline' ||
+        nextState.phase === 'reconnecting' ||
+        nextState.phase === 'suspended' ||
+        nextState.phase === 'unpaired'
+      ) {
+        p2pController.onRelayLost();
       }
     });
     return () => {
       active = false;
+      appStateSubscription.remove();
+      void p2pController.dispose();
       recoveryRefreshRef.current += 1;
       recoveryRefreshPromiseRef.current = null;
       if (activeControllerRef.current === next) activeControllerRef.current = null;
@@ -572,6 +633,7 @@ export function GatewayConnectionProvider({
       pairingFailureView,
       busy,
       recoveryStatus,
+      p2pPathStatus,
       beginPairing,
       probePairing,
       clearPairing,
@@ -600,6 +662,7 @@ export function GatewayConnectionProvider({
       pairingFailureView,
       busy,
       recoveryStatus,
+      p2pPathStatus,
       beginPairing,
       probePairing,
       clearPairing,
