@@ -32,6 +32,15 @@ function permissionMap(manifest) {
   );
 }
 
+function serviceMap(manifest) {
+  return new Map(
+    (manifest.manifest.application?.[0]?.service ?? []).map((entry) => [
+      entry.$['android:name'],
+      entry.$['tools:node'] ?? 'allow',
+    ]),
+  );
+}
+
 function readTree(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const fullPath = path.join(dir, entry.name);
@@ -93,7 +102,11 @@ function main() {
       .sort();
     assert.deepEqual(declared, [...expectedMethods].sort(), `${label} native methods drifted`);
     assert.match(source, /Name\("SovrelP2p"\)/u);
-    assert.match(source, /Events\("onNetworkChanged", "onAppBackgrounded"\)/u);
+    assert.match(
+      source,
+      /Events\("onNetworkChanged", "onNetworkObserverError", "onAppBackgrounded"\)/u,
+    );
+    assert.match(source, /"networkObserver"/u);
     assert.match(source, /OnDestroy\s*\{/u);
   }
   for (const method of expectedMethods) {
@@ -111,6 +124,8 @@ function main() {
   assert.match(kotlin, /TARGET_API_LOCAL_NETWORK = 37/u);
   assert.match(kotlin, /registerDefaultNetworkCallback/u);
   assert.match(kotlin, /unregisterNetworkCallback/u);
+  assert.match(kotlin, /networkObserverState = "failed"/u);
+  assert.match(kotlin, /onNetworkObserverError/u);
   assert.match(swift, /NWPathMonitor/u);
   assert.match(swift, /monitor\.cancel\(\)/u);
 
@@ -146,6 +161,14 @@ function main() {
   for (const blocked of plugin.BLOCKED_ANDROID_PERMISSIONS) {
     assert.equal(permissions36.get(blocked), 'remove', `${blocked} must be removed`);
     assert.equal(permissions37.get(blocked), 'remove', `${blocked} must be removed on API 37`);
+  }
+  for (const manifest of [manifest36, manifest37]) {
+    const services = serviceMap(manifest);
+    assert.equal(
+      services.get(plugin.WEBRTC_MEDIA_PROJECTION_SERVICE),
+      'remove',
+      'WebRTC MediaProjectionService must be removed from the merged manifest',
+    );
   }
   assert.equal(
     manifest36.manifest.application[0]['meta-data'][0].$['android:value'],
@@ -185,6 +208,7 @@ function main() {
     'npm:base64-js@1.5.1',
     'npm:debug@4.3.4',
     'npm:ms@2.1.2',
+    'npm:event-target-shim@6.0.2',
     'maven:org.jitsi:webrtc:155.0.1',
     'cocoapods:JitsiWebRTC@155.0.1',
   ]) {
@@ -206,18 +230,57 @@ function main() {
     jitsiSbom.hashes[0].content,
     'b686b7674fd7285ddda369e155ca9663b9787f2b2f470b76691980782e13cd26',
   );
+  const eventTargetSbom = sbom.components.find(
+    (component) => component['bom-ref'] === 'npm:event-target-shim@6.0.2',
+  );
+  assert.equal(eventTargetSbom.purl, 'pkg:npm/event-target-shim@6.0.2');
+  assert.equal(eventTargetSbom.licenses[0].license.id, 'MIT');
+  assert.ok(
+    eventTargetSbom.properties?.some(
+      (property) => property.name === 'sovrel:bundling' && /Vendored/u.test(property.value),
+    ),
+    'vendored event-target-shim provenance is incomplete',
+  );
+  const sbomDependencyMap = new Map(
+    sbom.dependencies.map((dependency) => [dependency.ref, dependency.dependsOn ?? []]),
+  );
+  for (const component of sbom.components) {
+    assert.ok(component.purl, `SBOM component missing purl: ${component['bom-ref']}`);
+    assert.ok(component.licenses?.length > 0, `SBOM component missing license: ${component['bom-ref']}`);
+    assert.ok(
+      sbomDependencyMap.has(component['bom-ref']),
+      `SBOM dependency graph missing: ${component['bom-ref']}`,
+    );
+  }
+  for (const dependsOn of sbomDependencyMap.get('npm:react-native-webrtc@155.0.2') ?? []) {
+    assert.ok(refs.has(dependsOn), `SBOM dependency target missing: ${dependsOn}`);
+  }
+  for (const expectedDependency of [
+    'npm:base64-js@1.5.1',
+    'npm:debug@4.3.4',
+    'npm:event-target-shim@6.0.2',
+    'maven:org.jitsi:webrtc:155.0.1',
+    'cocoapods:JitsiWebRTC@155.0.1',
+  ]) {
+    assert.ok(
+      (sbomDependencyMap.get('npm:react-native-webrtc@155.0.2') ?? []).includes(expectedDependency),
+      `react-native-webrtc SBOM dependency missing ${expectedDependency}`,
+    );
+  }
 
   for (const [name, needle] of [
     ['MIT-react-native-webrtc.txt', /Permission is hereby granted, free of charge/u],
     ['MIT-debug.txt', /The MIT License/u],
     ['MIT-base64-js.txt', /Copyright \(c\) 2014 Jameson Little/u],
     ['MIT-ms.txt', /Copyright \(c\) 2016 Zeit, Inc\./u],
+    ['MIT-event-target-shim.txt', /Copyright \(c\) 2015 Toru Nagashima/u],
     ['Apache-2.0.txt', /Apache License\s+Version 2\.0/u],
     ['BSD-3-Clause-WebRTC.txt', /Neither the name of Google/u],
     ['PATENTS-WebRTC.txt', /Additional IP Rights Grant \(Patents\)/u],
   ]) {
     assert.match(read(path.join(complianceRoot, 'licenses', name)), needle, `${name} is incomplete`);
   }
+  assert.match(read(path.join(complianceRoot, 'THIRD_PARTY_NOTICES.md')), /event-target-shim/u);
 
   for (const script of [
     path.join(moduleRoot, 'app.plugin.js'),
@@ -301,9 +364,14 @@ function main() {
   for (const blocked of plugin.BLOCKED_ANDROID_PERMISSIONS) {
     assert.equal(introspectedPermissions.get(blocked), 'remove');
   }
+  assert.equal(
+    serviceMap(introspectedManifest).get(plugin.WEBRTC_MEDIA_PROJECTION_SERVICE),
+    'remove',
+    'Introspected manifest must remove WebRTC MediaProjectionService',
+  );
 
   assert.equal(existsSync(path.join(repoRoot, 'packages', 'p2p-transport', 'test', 'golden', 'p2p-compliance-v1.json')), true);
-  console.log('[p2p-native] OK: exact pins, data-only permissions, autolinking, API 36/37 branch, SBOM and license evidence verified');
+  console.log('[p2p-native] OK: exact pins, MediaProjectionService removal, data-only permissions, autolinking, API 36/37 branch, complete SBOM and vendored license evidence verified');
 }
 
 main();

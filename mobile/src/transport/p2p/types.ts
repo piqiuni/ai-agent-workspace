@@ -13,13 +13,16 @@ import type {
   P2pNativeModuleBridge,
   P2pNativeNetworkSnapshot,
 } from './nativeCapability';
+import type { P2pNoiseEngine } from './noiseAuth';
 
 export type P2pCapabilityUnavailableReason =
   | 'expo_go'
   | 'native_module_missing'
   | 'native_module_incompatible'
   | 'webrtc_runtime_unavailable'
-  | 'crypto_unavailable';
+  | 'crypto_unavailable'
+  | 'noise_auth_unavailable'
+  | 'network_observer_unavailable';
 
 export type P2pCapabilityResult =
   | Readonly<{ available: true }>
@@ -38,7 +41,7 @@ export type P2pAttemptPhase =
 
 export type P2pDataChannelState = 'connecting' | 'open' | 'closing' | 'closed';
 export type P2pCleanupState = 'not_started' | 'complete' | 'failed';
-export type P2pAuthState = 'not_started' | 'handshaking' | 'authenticated';
+export type P2pAuthState = 'not_started' | 'handshaking' | 'authenticated' | 'failed';
 export type P2pIceState = 'not_started' | 'checking' | 'connected' | 'failed' | 'closed';
 export type P2pCandidateState = 'gathering' | 'complete' | 'failed';
 
@@ -71,8 +74,7 @@ export interface P2pAttemptCallbacks {
   readonly onLocalCandidate?: (candidate: CandidateDescriptor, index: number) => void;
   readonly onEndOfCandidates?: (candidateCount: number) => void;
   readonly onDataChannelOpen?: () => void;
-  readonly onNoiseHandshakeFrame?: (frame: Uint8Array) => void;
-  readonly onNoiseFrame?: (frame: Uint8Array) => void;
+  readonly onApplicationPayload?: (payload: Uint8Array) => void;
   readonly onClosed?: (result: P2pAttemptCloseResult) => void;
   readonly onError?: (error: Error) => void;
 }
@@ -96,11 +98,7 @@ export interface P2pAttemptHandle {
   ): Promise<P2pBindingMaterial>;
   addRemoteCandidate(candidate: CandidateDescriptor): Promise<void>;
   endRemoteCandidates(candidateCount?: number): void;
-  markNoiseAuthenticated(
-    finalBindingDigest: P2pBindingMaterial['p2pBindingDigest'],
-  ): void;
-  sendNoiseHandshakeFrame(frame: Uint8Array): void;
-  sendNoiseFrame(frame: Uint8Array): void;
+  sendApplicationPayload(payload: Uint8Array): Promise<void>;
   cancel(
     reason: 'cancelled' | 'app_backgrounded' | 'network_changed' | 'revoked' | 'policy_changed',
   ): Promise<void>;
@@ -196,6 +194,7 @@ export interface P2pWebRtcAdapterOptions {
   readonly native?: P2pNativeBindingResolution | P2pNativeModuleBridge;
   readonly runtime?: P2pWebRtcRuntime | null;
   readonly sha256?: P2pAsyncSha256 | null;
+  readonly noiseEngine?: P2pNoiseEngine | null;
   readonly timers?: P2pTimers;
   readonly now?: () => number;
   readonly createAttemptId?: (ticketSessionId: string, sequence: number) => string;

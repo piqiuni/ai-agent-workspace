@@ -9,12 +9,20 @@
 - iOS native: `JitsiWebRTC@155.0.1`, exact Podfile constraint; the wrapper's
   `~> 155.0.0` range is narrowed explicitly.
 - Transport contracts: `@sovrel/p2p-transport` from `packages/p2p-transport`.
+- Noise authentication adapter: `createNativeP2pNoiseAuthAdapter` drives the
+  native E2EE initiator state machine with an explicit `route.kind=p2p` binding.
+  It never substitutes relay/ssh routing; native implementations that do not
+  yet accept the P2P binding fail closed as `noise_auth_unavailable`.
+- Mobile P2P effective Noise boundary: 65,535 outer bytes / 65,503 application
+  bytes, matching `nativeE2eeFactory`; 65,539-byte frames are rejected without
+  truncation.
 
 ## Permissions
 
 The config plugin removes camera, microphone, audio-routing modification,
 Bluetooth, overlay, wake-lock, vibration, storage and foreground-service
-permissions from the Android merged manifest. Only `INTERNET` and
+permissions and `com.oney.WebRTCModule.MediaProjectionService` from the Android
+merged manifest. Only `INTERNET` and
 `ACCESS_NETWORK_STATE` are always allowed. `ACCESS_LOCAL_NETWORK` is declared
 only when the plugin receives `androidTargetSdkVersion >= 37` (through config
 or `SOVREL_ANDROID_TARGET_SDK_VERSION`), while runtime behavior always uses the
@@ -28,8 +36,9 @@ audio session, VPN, overlay or background execution APIs.
 ## SBOM And License Gate
 
 `sbom.cdx.json` is a CycloneDX 1.5 scoped SBOM for every dependency added by
-this issue. `THIRD_PARTY_NOTICES.md` and `licenses/` contain the deterministic
-license evidence available without downloading build toolchains.
+this issue, including the `event-target-shim@6.0.2` source vendored inside
+`react-native-webrtc`. `THIRD_PARTY_NOTICES.md` and `licenses/` contain the
+deterministic license evidence available without downloading build toolchains.
 
 `mobile/scripts/check-p2p-native-module.mjs` verifies the exact lock entries,
 config-plugin permission branches, native source policy, SBOM component set

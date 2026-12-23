@@ -2,8 +2,6 @@ import {
   MAX_CANDIDATES_PER_END,
   P2P_DATA_CHANNEL_LABEL,
   parseTransportProfile,
-  validateDataChannelNoiseFrame,
-  validateNoiseHandshakeFrame,
   type CandidateDescriptor,
   type CandidateTicket,
   type CloseReason,
@@ -27,8 +25,9 @@ import {
   MAX_DISCONNECT_GRACE_MS,
   closeReasonForError,
   copyFrameBytes,
+  deliverApplicationPayload,
   isRecord,
-  mapFrameError,
+  isMatchingNoiseAuthentication,
   registerAttemptListeners,
   removeAttemptListeners,
   type CloseResultReason,
@@ -48,6 +47,12 @@ import {
   assertReliableOrderedBinaryChannel,
   asSessionDescription,
 } from './webRtcRuntime';
+import { P2pNoiseChannel } from './noiseChannel';
+import {
+  createP2pNoiseBinding,
+  type P2pNoiseAuthenticationResult,
+  type P2pNoiseEngine,
+} from './noiseAuth';
 import type {
   P2pAsyncSha256,
   P2pAttemptCallbacks,
@@ -73,6 +78,7 @@ interface AttemptDependencies {
   readonly timers: P2pTimers;
   readonly now: () => number;
   readonly stunServers: readonly P2pSelfHostedStunServer[] | undefined;
+  readonly noiseEngine: P2pNoiseEngine;
   readonly signalingTimeoutMs: number;
   readonly iceTimeoutMs: number;
   readonly noiseHandshakeTimeoutMs: number;
@@ -92,6 +98,8 @@ export class P2pAttempt implements P2pAttemptHandle {
   readonly #seenRemoteCandidates = new Set<string>();
   readonly #pendingLocalCandidates: Array<{ candidate: CandidateDescriptor; index: number }> = [];
   readonly #pendingRemoteCandidates: CandidateDescriptor[] = [];
+  #noiseChannel: P2pNoiseChannel | null = null;
+  #remoteCandidatesComplete = false;
   #phase: P2pAttemptSnapshot['phase'] = 'creating';
   #candidateState: P2pCandidateState = 'gathering';
   #iceState: P2pIceState = 'not_started';
@@ -157,6 +165,7 @@ export class P2pAttempt implements P2pAttemptHandle {
   static async create(
     input: Omit<AttemptDependencies, 'onReleased'> & {
       readonly onReleased: (attempt: P2pAttempt, cleanupFailed: boolean) => void;
+      readonly onSetupCleanupFailed: () => void;
     },
   ): Promise<P2pAttempt> {
     const configuration = buildIceConfiguration(input.ticket, input.stunServers);
@@ -169,19 +178,24 @@ export class P2pAttempt implements P2pAttemptHandle {
       const attempt = new P2pAttempt(input, pc, channel);
       return attempt;
     } catch (error) {
+      let cleanupFailed = false;
       if (channel !== null) {
         try {
           if (channel.readyState !== 'closed') channel.close();
         } catch {
-          // Continue closing the PeerConnection and report the creation failure.
+          cleanupFailed = true;
         }
       }
       if (pc !== null) {
         try {
           pc.close();
         } catch {
-          // The constructor failure is still reported with a stable code.
+          cleanupFailed = true;
         }
+      }
+      if (cleanupFailed) {
+        input.onSetupCleanupFailed();
+        throw new P2pTransportError('resource_cleanup_failed');
       }
       throw normalizeP2pError(error, 'native_failure');
     }
@@ -224,7 +238,6 @@ export class P2pAttempt implements P2pAttemptHandle {
       this.#failAndThrow(error, 'native_failure');
     }
   }
-
   getSnapshot(): P2pAttemptSnapshot {
     return Object.freeze({
       attemptId: this.attemptId,
@@ -239,17 +252,14 @@ export class P2pAttempt implements P2pAttemptHandle {
       remoteCandidateCount: this.#remoteCandidateCount,
     });
   }
-
   getOffer(): OfferDescription {
     if (this.#offer === null) throw new P2pTransportError('invalid_signaling');
     return this.#offer;
   }
-
   getPhaseBinding(): SignalingPhaseBindingMaterial {
     if (this.#phaseBinding === null) throw new P2pTransportError('invalid_signaling');
     return this.#phaseBinding;
   }
-
   getBindingMaterial(): P2pBindingMaterial | null {
     return this.#bindingMaterial;
   }
@@ -306,7 +316,7 @@ export class P2pAttempt implements P2pAttemptHandle {
       this.#profile = profile;
       this.#sdpMaxMessageSize = negotiatedMaxMessageSize;
       this.#remoteMid = sdp.mid;
-      this.#clearTimer('signaling');
+      this.#timerSet.clear('signaling');
       this.#startTimer('ice', this.#deps.iceTimeoutMs, () =>
         new P2pTransportError(
           this.#candidateState === 'complete'
@@ -338,6 +348,9 @@ export class P2pAttempt implements P2pAttemptHandle {
   async addRemoteCandidate(input: unknown): Promise<void> {
     try {
       this.#assertOpen();
+      if (this.#remoteCandidatesComplete) {
+        throw new P2pTransportError('invalid_signaling');
+      }
       const candidate = validateCandidateForPolicy(input, this.#deps.ticket);
       const key = candidateDescriptorKey(candidate);
       if (this.#seenRemoteCandidates.has(key)) return;
@@ -368,6 +381,9 @@ export class P2pAttempt implements P2pAttemptHandle {
   endRemoteCandidates(candidateCount?: number): void {
     try {
       this.#assertOpen();
+      if (this.#remoteCandidatesComplete) {
+        throw new P2pTransportError('invalid_signaling');
+      }
       if (
         candidateCount !== undefined &&
         (!Number.isSafeInteger(candidateCount) ||
@@ -376,93 +392,39 @@ export class P2pAttempt implements P2pAttemptHandle {
       ) {
         throw new P2pTransportError('invalid_signaling');
       }
+      this.#remoteCandidatesComplete = true;
     } catch (error) {
       this.#failAndThrow(error, 'invalid_signaling');
     }
   }
-
-  markNoiseAuthenticated(finalBindingDigest: string): void {
-    // The existing native Noise_IK bridge must first verify approved static
-    // keys inside the final binding; this gate only admits the matching digest.
+  async sendApplicationPayload(payload: Uint8Array): Promise<void> {
     if (this.#closed) throw new P2pTransportError('attempt_closed');
-    if (this.#iceState !== 'connected' || !this.#dataChannelOpen) {
+    const channel = this.#noiseChannel;
+    if (channel === null || this.#authState !== 'authenticated') {
       throw new P2pTransportError('noise_not_authenticated');
     }
-    if (
-      this.#bindingMaterial === null ||
-      typeof finalBindingDigest !== 'string' ||
-      finalBindingDigest !== this.#bindingMaterial.p2pBindingDigest
-    ) {
-      this.#fail(new P2pTransportError('invalid_signaling'));
-      throw new P2pTransportError('invalid_signaling');
-    }
-    this.#clearTimer('noise');
-    this.#authState = 'authenticated';
-    this.#phase = 'authenticated';
-    this.#emitState();
+    await channel.sendPayload(payload);
   }
-
-  sendNoiseHandshakeFrame(frame: Uint8Array): void {
-    if (this.#closed) throw new P2pTransportError('attempt_closed');
-    if (!this.#dataChannelOpen || this.#phase !== 'datachannel_open') {
-      throw new P2pTransportError('datachannel_closed');
-    }
-    if (this.#authState === 'authenticated') {
-      throw new P2pTransportError('noise_not_authenticated');
-    }
-    let length: number;
-    try {
-      length = validateNoiseHandshakeFrame(frame);
-    } catch (error) {
-      throw mapFrameError(error);
-    }
-    if (this.#sdpMaxMessageSize !== null && length > this.#sdpMaxMessageSize) {
-      throw new P2pTransportError('frame_too_large');
-    }
-    this.#sendBytes(frame);
-    if (this.#authState === 'not_started') {
-      this.#authState = 'handshaking';
-      this.#emitState();
-    }
-  }
-
-  sendNoiseFrame(frame: Uint8Array): void {
-    if (this.#closed) throw new P2pTransportError('attempt_closed');
-    if (this.#authState !== 'authenticated' || this.#phase !== 'authenticated') {
-      throw new P2pTransportError('noise_not_authenticated');
-    }
-    if (this.#profile === null) throw new P2pTransportError('invalid_configuration');
-    try {
-      const metadata = validateDataChannelNoiseFrame(frame, this.#profile);
-      if (this.#sdpMaxMessageSize !== null && metadata.outerFrameLength > this.#sdpMaxMessageSize) {
-        throw new P2pTransportError('frame_too_large');
-      }
-    } catch (error) {
-      throw mapFrameError(error);
-    }
-    this.#sendBytes(frame);
-  }
-
   async cancel(
     reason: 'cancelled' | 'app_backgrounded' | 'network_changed' | 'revoked' | 'policy_changed',
   ): Promise<void> {
     if (this.#closePromise !== null) return this.#closePromise;
     if (this.#closed) return;
-    this.#phase = 'closing';
-    this.#emitState();
-    this.#finishClose(reason);
-    return this.#closePromise ?? Promise.resolve();
+    if (this.#phase !== 'failed') {
+      this.#phase = 'closing';
+      this.#emitState();
+    }
+    return this.#finishClose(reason);
   }
-
   async close(reason: CloseReason = 'normal'): Promise<void> {
     if (this.#closePromise !== null) return this.#closePromise;
     if (this.#closed) return;
-    this.#phase = 'closing';
-    this.#emitState();
-    this.#finishClose(reason);
-    return this.#closePromise ?? Promise.resolve();
+    if (this.#phase !== 'failed') {
+      this.#phase = 'closing';
+      this.#emitState();
+    }
+    return this.#finishClose(reason);
   }
-
   #assertOpen(): void {
     if (this.#closed || this.#closeStarted || this.#phase === 'failed') {
       throw new P2pTransportError('attempt_closed');
@@ -482,6 +444,10 @@ export class P2pAttempt implements P2pAttemptHandle {
     if (candidate === undefined) return;
     if (candidate.candidate === undefined || candidate.candidate.length === 0) {
       this.#finishGathering();
+      return;
+    }
+    if (this.#localGatheringComplete) {
+      this.#fail(new P2pTransportError('invalid_signaling'));
       return;
     }
     try {
@@ -546,7 +512,7 @@ export class P2pAttempt implements P2pAttemptHandle {
     if (state === 'disconnected') {
       this.#startDisconnectGrace();
     } else {
-      this.#clearTimer('disconnect');
+      this.#timerSet.clear('disconnect');
     }
     this.#transportConnected = state === 'connected' || state === 'completed';
     this.#recomputeIceState();
@@ -566,10 +532,10 @@ export class P2pAttempt implements P2pAttemptHandle {
     if (state === 'disconnected') {
       this.#startDisconnectGrace();
     } else if (state === 'connected') {
-      this.#clearTimer('disconnect');
+      this.#timerSet.clear('disconnect');
       this.#transportConnected = true;
     } else if (state === 'connecting') {
-      this.#clearTimer('disconnect');
+      this.#timerSet.clear('disconnect');
     }
     this.#recomputeIceState();
     this.#emitState();
@@ -577,8 +543,9 @@ export class P2pAttempt implements P2pAttemptHandle {
 
   #startDisconnectGrace(): void {
     if (this.#closed || this.#timerSet.has('disconnect')) return;
-    const grace = Math.min(MAX_DISCONNECT_GRACE_MS, this.#deps.iceTimeoutMs);
-    this.#startTimer('disconnect', grace, () => new P2pTransportError('ice_failed'));
+    this.#startTimer('disconnect', Math.min(MAX_DISCONNECT_GRACE_MS, this.#deps.iceTimeoutMs), () =>
+      new P2pTransportError('ice_failed'),
+    );
   }
 
   #handleChannelOpen(): void {
@@ -603,28 +570,12 @@ export class P2pAttempt implements P2pAttemptHandle {
       this.#fail(new P2pTransportError('frame_invalid'));
       return;
     }
-    try {
-      if (this.#authState !== 'authenticated') {
-        validateNoiseHandshakeFrame(bytes);
-        if (this.#sdpMaxMessageSize !== null && bytes.length > this.#sdpMaxMessageSize) {
-          throw new P2pTransportError('frame_too_large');
-        }
-        if (this.#authState === 'not_started') {
-          this.#authState = 'handshaking';
-          this.#emitState();
-        }
-        this.#deps.callbacks.onNoiseHandshakeFrame?.(bytes);
-        return;
-      }
-      if (this.#profile === null) throw new P2pTransportError('invalid_configuration');
-      const metadata = validateDataChannelNoiseFrame(bytes, this.#profile);
-      if (this.#sdpMaxMessageSize !== null && metadata.outerFrameLength > this.#sdpMaxMessageSize) {
-        throw new P2pTransportError('frame_too_large');
-      }
-      this.#deps.callbacks.onNoiseFrame?.(bytes);
-    } catch (error) {
-      this.#fail(mapFrameError(error));
+    const noise = this.#noiseChannel;
+    if (noise === null) {
+      this.#fail(new P2pTransportError('frame_invalid'));
+      return;
     }
+    noise.acceptFrame(bytes);
   }
 
   #recomputeIceState(): void {
@@ -653,12 +604,41 @@ export class P2pAttempt implements P2pAttemptHandle {
         this.#pc.connectionState === 'connected')
     ) {
       this.#iceState = 'connected';
+      this.#timerSet.clear('ice');
+      this.#timerSet.clear('disconnect');
       this.#phase = this.#authState === 'authenticated' ? 'authenticated' : 'datachannel_open';
       if (!this.#iceConnectedEmitted) {
         this.#iceConnectedEmitted = true;
-        this.#startTimer('noise', this.#deps.noiseHandshakeTimeoutMs, () =>
-          new P2pTransportError('noise_handshake_timeout'),
-        );
+        const material = this.#bindingMaterial;
+        const profile = this.#profile;
+        if (material === null || profile === null) {
+          this.#fail(new P2pTransportError('invalid_configuration'));
+          return;
+        }
+        let binding;
+        try {
+          binding = createP2pNoiseBinding(this.#deps.ticket, material);
+        } catch (error) {
+          this.#fail(error);
+          return;
+        }
+        this.#authState = 'handshaking';
+        const noise = new P2pNoiseChannel({
+          engine: this.#deps.noiseEngine,
+          binding,
+          profile,
+          timers: this.#deps.timers,
+          handshakeTimeoutMs: this.#deps.noiseHandshakeTimeoutMs,
+          sendFrame: (frame) => {
+            if (!this.#closed) this.#sendBytes(frame);
+          },
+          onAuthenticated: (result) => this.#handleNoiseAuthenticated(result),
+          onPayload: (payload) => this.#handleApplicationPayload(payload),
+          onFailure: (error) => this.#fail(error),
+        });
+        this.#noiseChannel = noise;
+        noise.start();
+        this.#emitState();
         try {
           this.#deps.callbacks.onDataChannelOpen?.();
         } catch {
@@ -675,6 +655,25 @@ export class P2pAttempt implements P2pAttemptHandle {
       this.#pc.connectionState === 'connected'
     ) {
       this.#iceState = 'checking';
+    }
+  }
+
+  #handleNoiseAuthenticated(result: P2pNoiseAuthenticationResult): void {
+    if (this.#closed) return;
+    if (!isMatchingNoiseAuthentication(result, this.#bindingMaterial?.p2pBindingDigest ?? null)) {
+      this.#fail(new P2pTransportError('noise_handshake_failed'));
+      return;
+    }
+    this.#timerSet.clear('ice');
+    this.#authState = 'authenticated';
+    this.#phase = 'authenticated';
+    this.#emitState();
+  }
+
+  #handleApplicationPayload(payload: Uint8Array): void {
+    if (this.#closed) return;
+    if (!deliverApplicationPayload(this.#deps.callbacks.onApplicationPayload, payload)) {
+      this.#fail(new P2pTransportError('native_failure'));
     }
   }
 
@@ -702,16 +701,13 @@ export class P2pAttempt implements P2pAttemptHandle {
     });
   }
 
-  #clearTimer(kind: TimerKind): void {
-    this.#timerSet.clear(kind);
-  }
-
   #fail(error: unknown): void {
     if (this.#closed || this.#closeStarted) return;
     const normalized = normalizeP2pError(error, 'native_failure');
     if (this.#terminalError === null) this.#terminalError = normalized;
     if (this.#candidateState !== 'complete') this.#candidateState = 'failed';
     this.#iceState = 'failed';
+    this.#authState = 'failed';
     this.#phase = 'failed';
     this.#emitState();
     try {
@@ -719,7 +715,7 @@ export class P2pAttempt implements P2pAttemptHandle {
     } catch {
       // User callbacks cannot prevent native resource cleanup.
     }
-    this.#finishClose(closeReasonForError(normalized.code));
+    void this.#finishClose(closeReasonForError(normalized.code));
   }
 
   #failAndThrow(error: unknown, fallback: P2pTransportErrorCode): never {
@@ -731,40 +727,51 @@ export class P2pAttempt implements P2pAttemptHandle {
     throw normalized;
   }
 
-  #finishClose(reason: CloseResultReason): void {
-    if (this.#closeStarted) return;
+  #finishClose(reason: CloseResultReason): Promise<void> {
+    if (this.#closePromise !== null) return this.#closePromise;
+    if (this.#closeStarted) return Promise.resolve();
     this.#closeStarted = true;
     this.#closed = true;
     this.#timerSet.clearAll();
     let cleanupFailed = removeAttemptListeners(this.#listeners);
-    try {
-      if (this.#channel.readyState !== 'closed') this.#channel.close();
-    } catch {
-      cleanupFailed = true;
-    }
-    try {
-      this.#pc.close();
-    } catch {
-      cleanupFailed = true;
-    }
-    this.#dataChannelState = 'closed';
-    this.#cleanup = cleanupFailed ? 'failed' : 'complete';
-    this.#iceState = cleanupFailed && this.#iceState !== 'failed' ? 'failed' : 'closed';
-    if (this.#phase !== 'failed') this.#phase = 'closed';
+    const noise = this.#noiseChannel;
+    this.#noiseChannel = null;
     this.#emitState();
-    const result = Object.freeze({
-      attemptId: this.attemptId,
-      p2pSessionId: this.ticketSessionId,
-      reason,
-      cleanup: this.#cleanup,
-    });
-    try {
-      this.#deps.callbacks.onClosed?.(result);
-    } catch {
-      // Cleanup completion is already captured in the snapshot.
-    }
-    this.#closePromise = Promise.resolve();
-    this.#deps.onReleased(this, cleanupFailed);
+    this.#closePromise = (async () => {
+      if (noise !== null) {
+        await noise.close().catch(() => {
+          cleanupFailed = true;
+        });
+      }
+      try {
+        if (this.#channel.readyState !== 'closed') this.#channel.close();
+      } catch {
+        cleanupFailed = true;
+      }
+      try {
+        this.#pc.close();
+      } catch {
+        cleanupFailed = true;
+      }
+      this.#dataChannelState = 'closed';
+      this.#cleanup = cleanupFailed ? 'failed' : 'complete';
+      this.#iceState = cleanupFailed && this.#iceState !== 'failed' ? 'failed' : 'closed';
+      if (this.#phase !== 'failed') this.#phase = 'closed';
+      this.#emitState();
+      const result = Object.freeze({
+        attemptId: this.attemptId,
+        p2pSessionId: this.ticketSessionId,
+        reason,
+        cleanup: this.#cleanup,
+      });
+      try {
+        this.#deps.callbacks.onClosed?.(result);
+      } catch {
+        // Cleanup completion is already captured in the snapshot.
+      }
+      this.#deps.onReleased(this, cleanupFailed);
+    })();
+    return this.#closePromise;
   }
 
   #emitState(): void {

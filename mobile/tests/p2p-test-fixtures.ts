@@ -15,6 +15,12 @@ import type {
   P2pNativeEventListenerHandle,
   P2pNativeModuleBridge,
   P2pNativeNetworkSnapshot,
+  P2pNoiseAuthenticationResult,
+  P2pNoiseBinding,
+  P2pNoiseEngine,
+  P2pNoiseHandshake,
+  P2pNoiseHandshakeState,
+  P2pNoiseSession,
   P2pRtcConfiguration,
   P2pRtcDataChannel,
   P2pRtcPeerConnection,
@@ -206,6 +212,7 @@ export function androidCapabilities(
     localNetworkPolicy: runtimePermission ? 'runtime-permission' : 'implicit-internet',
     localNetworkPermission:
       permission ?? (runtimePermission ? 'not_determined' : 'not_required'),
+    networkObserver: 'ready',
     androidTargetSdk: targetSdk,
   };
 }
@@ -223,6 +230,7 @@ export function iosCapabilities(): P2pNativeCapabilities {
     wakeLockPermissions: false,
     localNetworkPolicy: 'system-prompt-on-use',
     localNetworkPermission: 'on_use',
+    networkObserver: 'ready',
   };
 }
 
@@ -241,6 +249,8 @@ export class FakeNativeBridge implements P2pNativeModuleBridge {
   permissionCalls = 0;
   networkCalls = 0;
   readonly listeners = new Map<string, Set<(event: unknown) => void>>();
+  failListenerEvent: 'onNetworkChanged' | 'onAppBackgrounded' | null = null;
+  removedListenerCalls = 0;
 
   constructor(capabilities: P2pNativeCapabilities = androidCapabilities(36)) {
     this.capabilities = capabilities;
@@ -265,11 +275,15 @@ export class FakeNativeBridge implements P2pNativeModuleBridge {
     eventName: 'onNetworkChanged' | 'onAppBackgrounded',
     listener: (event: unknown) => void,
   ): P2pNativeEventListenerHandle {
+    if (this.failListenerEvent === eventName) {
+      throw new Error('listener registration failed');
+    }
     const existing = this.listeners.get(eventName) ?? new Set();
     existing.add(listener);
     this.listeners.set(eventName, existing);
     return {
       remove: () => {
+        this.removedListenerCalls += 1;
         existing.delete(listener);
         if (existing.size === 0) this.listeners.delete(eventName);
       },
@@ -338,6 +352,9 @@ export interface FakePeerConnectionOptions {
   readonly deferOffer?: boolean;
   readonly deferRemoteDescription?: boolean;
   readonly closeError?: unknown;
+  readonly createDataChannelError?: unknown;
+  readonly setLocalError?: unknown;
+  readonly channelCloseError?: unknown;
 }
 
 export class FakePeerConnection implements P2pRtcPeerConnection {
@@ -384,6 +401,7 @@ export class FakePeerConnection implements P2pRtcPeerConnection {
   }
 
   async setLocalDescription(description: P2pRtcSessionDescriptionInit): Promise<void> {
+    if (this.options.setLocalError !== undefined) throw this.options.setLocalError;
     this.localDescription = description;
   }
 
@@ -410,9 +428,13 @@ export class FakePeerConnection implements P2pRtcPeerConnection {
     label: string,
     options: Readonly<{ ordered: true }>,
   ): FakeDataChannel {
+    if (this.options.createDataChannelError !== undefined) {
+      throw this.options.createDataChannelError;
+    }
     this.createdChannelLabel = label;
     this.createdChannelOptions = options;
     this.channel = new FakeDataChannel(label, options.ordered);
+    this.channel.closeError = this.options.channelCloseError ?? null;
     return this.channel;
   }
 
@@ -514,6 +536,149 @@ export class FakeTimers implements P2pTimers {
     this.tasks.delete(entry[0]);
     entry[1].callback();
     return true;
+  }
+}
+
+export function encodeFakeNoiseFrame(payload: Uint8Array): Uint8Array {
+  const messageLength = 12 + payload.byteLength + 16;
+  const frame = new Uint8Array(4 + messageLength);
+  frame[0] = (messageLength >>> 24) & 0xff;
+  frame[1] = (messageLength >>> 16) & 0xff;
+  frame[2] = (messageLength >>> 8) & 0xff;
+  frame[3] = messageLength & 0xff;
+  frame.set(payload, 16);
+  return frame;
+}
+
+export function decodeFakeNoiseFrame(frame: Uint8Array): Uint8Array {
+  if (frame.byteLength < 32) throw new Error('invalid fixture noise frame');
+  const messageLength =
+    frame[0]! * 0x1000000 +
+    ((frame[1]! << 16) >>> 0) +
+    (frame[2]! << 8) +
+    frame[3]!;
+  if (messageLength + 4 !== frame.byteLength) throw new Error('invalid fixture frame length');
+  return Uint8Array.from(frame.slice(16, frame.byteLength - 16));
+}
+
+export interface FakeNoiseOptions {
+  readonly startError?: unknown;
+  readonly createError?: unknown;
+  readonly acceptError?: unknown;
+  readonly finishError?: unknown;
+  readonly abortError?: unknown;
+  readonly closeError?: unknown;
+  readonly sealError?: unknown;
+  readonly openError?: unknown;
+  readonly wrongDigest?: boolean;
+  readonly resultState?: 'authenticated' | 'failed';
+}
+
+export class FakeNoiseSession implements P2pNoiseSession {
+  readonly options: FakeNoiseOptions;
+  state: 'open' | 'closed' = 'open';
+  sealCalls: Uint8Array[] = [];
+  openCalls: Uint8Array[] = [];
+  closeCalls = 0;
+
+  constructor(options: FakeNoiseOptions = {}) {
+    this.options = options;
+  }
+
+  async seal(payload: Uint8Array): Promise<Uint8Array> {
+    if (this.state !== 'open') throw new Error('session closed');
+    if (this.options.sealError !== undefined) throw this.options.sealError;
+    this.sealCalls.push(Uint8Array.from(payload));
+    return encodeFakeNoiseFrame(payload);
+  }
+
+  async open(frame: Uint8Array): Promise<Uint8Array> {
+    if (this.state !== 'open') throw new Error('session closed');
+    if (this.options.openError !== undefined) throw this.options.openError;
+    this.openCalls.push(Uint8Array.from(frame));
+    return decodeFakeNoiseFrame(frame);
+  }
+
+  async close(): Promise<void> {
+    this.closeCalls += 1;
+    this.state = 'closed';
+    if (this.options.closeError !== undefined) throw this.options.closeError;
+  }
+}
+
+export class FakeNoiseHandshake implements P2pNoiseHandshake {
+  readonly binding: P2pNoiseBinding;
+  readonly options: FakeNoiseOptions;
+  readonly session: FakeNoiseSession;
+  state: P2pNoiseHandshakeState = 'started';
+  acceptedFrames: Uint8Array[] = [];
+  abortCalls = 0;
+
+  constructor(binding: P2pNoiseBinding, options: FakeNoiseOptions = {}) {
+    this.binding = binding;
+    this.options = options;
+    this.session = new FakeNoiseSession(options);
+  }
+
+  async createInitiatorMessage(): Promise<Uint8Array> {
+    if (this.options.createError !== undefined) throw this.options.createError;
+    this.state = 'initiator_created';
+    return Uint8Array.of(0x11, 0x22, 0x33);
+  }
+
+  async acceptResponderMessage(frame: Uint8Array): Promise<void> {
+    if (this.state !== 'initiator_created') throw new Error('protocol error');
+    if (this.options.acceptError !== undefined) throw this.options.acceptError;
+    this.acceptedFrames.push(Uint8Array.from(frame));
+    this.state = 'responder_accepted';
+  }
+
+  async finish(): Promise<P2pNoiseAuthenticationResult> {
+    if (this.state !== 'responder_accepted') throw new Error('protocol error');
+    if (this.options.finishError !== undefined) throw this.options.finishError;
+    this.state = 'authenticated';
+    return {
+      state: this.options.resultState ?? 'authenticated',
+      p2pBindingDigest: this.options.wrongDigest
+        ? '00'.repeat(32)
+        : this.binding.p2pBindingDigest,
+      session: this.session,
+    } as unknown as P2pNoiseAuthenticationResult;
+  }
+
+  async abort(): Promise<void> {
+    this.abortCalls += 1;
+    this.state = 'closed';
+    if (this.session.state === 'open') {
+      await this.session.close().catch(() => undefined);
+    }
+    if (this.options.abortError !== undefined) throw this.options.abortError;
+  }
+}
+
+export class FakeNoiseEngine implements P2pNoiseEngine {
+  readonly options: FakeNoiseOptions;
+  readonly bindings: P2pNoiseBinding[] = [];
+  readonly handshakes: FakeNoiseHandshake[] = [];
+
+  constructor(options: FakeNoiseOptions = {}) {
+    this.options = options;
+  }
+
+  async startInitiator(input: { readonly binding: P2pNoiseBinding }) {
+    this.bindings.push(input.binding);
+    if (this.options.startError !== undefined) throw this.options.startError;
+    const handshake = new FakeNoiseHandshake(input.binding, this.options);
+    this.handshakes.push(handshake);
+    return handshake;
+  }
+
+  get lastHandshake(): FakeNoiseHandshake | null {
+    return this.handshakes.at(-1) ?? null;
+  }
+
+  get lastSession(): FakeNoiseSession | null {
+    return this.lastHandshake?.session ?? null;
   }
 }
 

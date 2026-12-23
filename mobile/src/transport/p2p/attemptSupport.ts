@@ -8,6 +8,7 @@ import type {
   P2pRtcPeerConnection,
   P2pTimers,
 } from './types';
+import type { P2pNoiseAuthenticationResult } from './noiseAuth';
 
 export type CloseResultReason = P2pAttemptCloseResult['reason'];
 export type TimerKind = 'signaling' | 'ice' | 'noise' | 'disconnect';
@@ -24,6 +25,29 @@ export const P2P_ATTEMPT_DEFAULT_TIMEOUTS = Object.freeze({
   noiseHandshakeTimeoutMs: 5_000,
 });
 export const MAX_DISCONNECT_GRACE_MS = 3_000;
+
+export function isMatchingNoiseAuthentication(
+  result: P2pNoiseAuthenticationResult,
+  expectedBindingDigest: string | null,
+): boolean {
+  return (
+    result.state === 'authenticated' &&
+    expectedBindingDigest !== null &&
+    result.p2pBindingDigest === expectedBindingDigest
+  );
+}
+
+export function deliverApplicationPayload(
+  listener: ((payload: Uint8Array) => void) | undefined,
+  payload: Uint8Array,
+): boolean {
+  try {
+    listener?.(Uint8Array.from(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -4,6 +4,8 @@ export const P2P_TRANSPORT_ERROR_CODES = [
   'native_module_incompatible',
   'webrtc_runtime_unavailable',
   'crypto_unavailable',
+  'noise_auth_unavailable',
+  'network_observer_unavailable',
   'invalid_configuration',
   'ticket_expired',
   'stun_not_configured',
@@ -19,6 +21,8 @@ export const P2P_TRANSPORT_ERROR_CODES = [
   'datachannel_failed',
   'datachannel_closed',
   'noise_handshake_timeout',
+  'noise_handshake_failed',
+  'noise_record_invalid',
   'noise_not_authenticated',
   'frame_too_large',
   'frame_invalid',
@@ -60,7 +64,6 @@ function retryableByDefault(code: P2pTransportErrorCode): boolean {
     code === 'datachannel_failed' ||
     code === 'datachannel_closed' ||
     code === 'candidate_gathering_failed' ||
-    code === 'local_network_permission_denied' ||
     code === 'send_failed'
   );
 }

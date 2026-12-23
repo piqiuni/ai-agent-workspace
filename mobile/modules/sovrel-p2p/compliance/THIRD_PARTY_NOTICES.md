@@ -10,6 +10,7 @@ upstream WebRTC third-party notice list from the pinned build source tree.
 | `debug` | `4.3.4` | MIT | npm package; `licenses/MIT-debug.txt` |
 | `base64-js` | `1.5.1` | MIT | npm package; `licenses/MIT-base64-js.txt` |
 | `ms` | `2.1.2` | MIT | npm package; `licenses/MIT-ms.txt` |
+| `event-target-shim` (vendored in `react-native-webrtc`) | `6.0.2` | MIT | `react-native-webrtc/src/vendor/event-target-shim/LICENSE`; `licenses/MIT-event-target-shim.txt` |
 | Android `org.jitsi:webrtc` | `155.0.1` | Maven POM: Apache-2.0 AND MIT; upstream source: BSD-3-Clause | Maven POM; `jitsi/webrtc@v155.0.1` `LICENSE` and `PATENTS`; exact Gradle forced version in `plugin/withSovrelP2p.js` |
 | iOS `JitsiWebRTC` | `155.0.1` | Maven/source evidence above | CocoaPods trunk version `155.0.1`; exact Podfile dependency in `plugin/withSovrelP2p.js` |
 
@@ -19,6 +20,7 @@ upstream WebRTC third-party notice list from the pinned build source tree.
 - [MIT - debug](licenses/MIT-debug.txt)
 - [MIT - base64-js](licenses/MIT-base64-js.txt)
 - [MIT - ms](licenses/MIT-ms.txt)
+- [MIT - event-target-shim](licenses/MIT-event-target-shim.txt)
 - [Apache License 2.0](licenses/Apache-2.0.txt)
 - [WebRTC BSD-3-Clause](licenses/BSD-3-Clause-WebRTC.txt)
 - [WebRTC PATENTS grant](licenses/PATENTS-WebRTC.txt)

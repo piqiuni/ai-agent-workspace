@@ -12,6 +12,10 @@ import {
   P2pWebRtcAdapter,
   buildIceConfiguration,
   buildOfferDescriptionFromSdp,
+  createNativeP2pNoiseAuthAdapter,
+  createP2pNoiseBinding,
+  MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES,
+  MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES,
   normalizeP2pError,
   parseCandidateString,
   parseDataOnlySdp,
@@ -21,9 +25,16 @@ import {
   type P2pAdapterStartInput,
   type P2pAttemptCloseResult,
   type P2pAttemptHandle,
+  type P2pNoiseBinding,
   type P2pSelfHostedStunServer,
 } from '../src/transport/p2p';
 import {
+  MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD,
+  MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES,
+  createNativeE2eeFactory,
+} from '../src/transport/nativeE2eeFactory';
+import {
+  FakeNoiseEngine,
   FakeNativeBridge,
   FakePeerConnection,
   FakeTimers,
@@ -33,6 +44,8 @@ import {
   GOLDEN_OFFER,
   GOLDEN_TICKET,
   androidCapabilities,
+  decodeFakeNoiseFrame,
+  encodeFakeNoiseFrame,
   goldenAnswer,
   goldenAnswerSdp,
   goldenOfferSdp,
@@ -51,6 +64,7 @@ interface HarnessOptions {
   readonly runtime?: ConstructorParameters<typeof FakeWebRtcRuntime>[0];
   readonly ticket?: ReturnType<typeof parseCandidateTicket>;
   readonly stunServers?: readonly P2pSelfHostedStunServer[];
+  readonly noiseEngine?: FakeNoiseEngine;
   readonly adapter?: Partial<ConstructorParameters<typeof P2pWebRtcAdapter>[0]>;
 }
 
@@ -58,13 +72,13 @@ interface Harness {
   readonly adapter: P2pWebRtcAdapter;
   readonly native: FakeNativeBridge;
   readonly runtime: FakeWebRtcRuntime;
+  readonly noiseEngine: FakeNoiseEngine;
   readonly timers: FakeTimers;
   readonly events: string[];
   readonly offers: unknown[];
   readonly candidates: unknown[];
   readonly endCounts: number[];
-  readonly handshakeFrames: Uint8Array[];
-  readonly noiseFrames: Uint8Array[];
+  readonly applicationPayloads: Uint8Array[];
   readonly errors: P2pTransportError[];
   readonly closeResults: P2pAttemptCloseResult[];
   readonly start: () => Promise<{
@@ -84,19 +98,20 @@ const DEFAULT_STUN = Object.freeze([
 function createHarness(options: HarnessOptions = {}): Harness {
   const native = new FakeNativeBridge(options.capabilities ?? androidCapabilities(36));
   const runtime = new FakeWebRtcRuntime(options.runtime ?? {});
+  const noiseEngine = options.noiseEngine ?? new FakeNoiseEngine();
   const timers = new FakeTimers();
   const events: string[] = [];
   const offers: unknown[] = [];
   const candidates: unknown[] = [];
   const endCounts: number[] = [];
-  const handshakeFrames: Uint8Array[] = [];
-  const noiseFrames: Uint8Array[] = [];
+  const applicationPayloads: Uint8Array[] = [];
   const errors: P2pTransportError[] = [];
   const closeResults: P2pAttemptCloseResult[] = [];
   const ticket = options.ticket ?? GOLDEN_TICKET;
   const adapter = new P2pWebRtcAdapter({
     native,
     runtime,
+    noiseEngine,
     timers,
     now: () => GOLDEN_NOW,
     sha256: async (bytes) => sha256Bytes(bytes),
@@ -118,13 +133,9 @@ function createHarness(options: HarnessOptions = {}): Harness {
       endCounts.push(count);
     },
     onDataChannelOpen: () => events.push('open'),
-    onNoiseHandshakeFrame: (frame: Uint8Array) => {
-      events.push('handshake');
-      handshakeFrames.push(frame);
-    },
-    onNoiseFrame: (frame: Uint8Array) => {
-      events.push('noise');
-      noiseFrames.push(frame);
+    onApplicationPayload: (payload: Uint8Array) => {
+      events.push('payload');
+      applicationPayloads.push(payload);
     },
     onError: (error: Error) => {
       if (error instanceof P2pTransportError) errors.push(error);
@@ -137,13 +148,13 @@ function createHarness(options: HarnessOptions = {}): Harness {
     adapter,
     native,
     runtime,
+    noiseEngine,
     timers,
     events,
     offers,
     candidates,
     endCounts,
-    handshakeFrames,
-    noiseFrames,
+    applicationPayloads,
     errors,
     closeResults,
     async start() {
@@ -177,6 +188,8 @@ async function connectAttempt(
   handle: P2pAttemptHandle,
   pc: FakePeerConnection,
   dc: NonNullable<FakePeerConnection['channel']>,
+  noiseEngine: FakeNoiseEngine,
+  authenticate = true,
 ) {
   await completeGathering(pc);
   const binding = await handle.acceptAnswer(goldenAnswer(), PRIMARY_TRANSPORT_PROFILE);
@@ -188,7 +201,27 @@ async function connectAttempt(
   pc.emit('connectionstatechange');
   dc.readyState = 'open';
   dc.emit('open');
+  await waitForMicrotasks();
+  if (authenticate) {
+    const handshake = noiseEngine.lastHandshake;
+    assert.ok(handshake, 'Noise handshake must begin after DataChannel open');
+    dc.emit('message', {
+      data: Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd).buffer,
+    });
+    await waitForMicrotasks();
+  }
   return binding;
+}
+
+async function waitForCleanup(
+  handle: P2pAttemptHandle,
+  expected: 'complete' | 'failed' = 'complete',
+): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (handle.getSnapshot().cleanup === expected) return;
+    await waitForMicrotasks();
+  }
+  assert.equal(handle.getSnapshot().cleanup, expected);
 }
 
 function expectCode(error: unknown, code: string): true {
@@ -326,7 +359,7 @@ test('strict data-only SDP and candidate parsing preserve shared contract descri
   assert.equal(parseCandidateString('candidate:f 2 TCP 1 192.0.2.1 9 typ host').component, 'rtcp');
 });
 
-test('happy path gathers candidates, binds shared digests, bridges exact Noise frames and cleans up', async () => {
+test('happy path binds shared digests, runs real Noise handshake state, enforces 65535/65503 and cleans up', async () => {
   const harness = createHarness({
     capabilities: androidCapabilities(37, 'not_determined'),
     runtime: { deferOffer: true },
@@ -341,8 +374,7 @@ test('happy path gathers candidates, binds shared digests, bridges exact Noise f
         harness.candidates.push(candidate);
       },
       onEndOfCandidates: (count) => harness.endCounts.push(count),
-      onNoiseHandshakeFrame: (frame) => harness.handshakeFrames.push(frame),
-      onNoiseFrame: (frame) => harness.noiseFrames.push(frame),
+      onApplicationPayload: (payload) => harness.applicationPayloads.push(payload),
       onError: (error) => harness.errors.push(error as P2pTransportError),
       onClosed: (result) => harness.closeResults.push(result),
     },
@@ -402,36 +434,46 @@ test('happy path gathers candidates, binds shared digests, bridges exact Noise f
   assert.equal(handle.getSnapshot().iceState, 'checking', 'DataChannel must also be open');
   dc.readyState = 'open';
   dc.emit('open');
+  await waitForMicrotasks();
   assert.equal(handle.getSnapshot().iceState, 'connected');
   assert.equal(handle.getSnapshot().phase, 'datachannel_open');
-
-  const handshakeOut = new Uint8Array(4096).fill(7);
-  handle.sendNoiseHandshakeFrame(handshakeOut);
-  assert.deepEqual(dc.sendCalls.at(-1), handshakeOut);
-  const handshakeIn = new Uint8Array(4096).fill(8);
-  dc.emit('message', { data: handshakeIn.buffer.slice(0) });
-  assert.deepEqual(harness.handshakeFrames, [handshakeIn]);
-  assert.throws(
-    () => handle.sendNoiseFrame(makeNoiseFrame(100)),
+  assert.equal(handle.getSnapshot().authState, 'handshaking');
+  assert.deepEqual(harness.timers.deltas(), [5_000], 'ICE deadline clears when DC opens');
+  const noiseHandshake = harness.noiseEngine.lastHandshake;
+  assert.ok(noiseHandshake);
+  assert.deepEqual(
+    harness.noiseEngine.bindings.at(-1),
+    createP2pNoiseBinding(GOLDEN_TICKET, binding),
+  );
+  assert.deepEqual(dc.sendCalls.at(-1), Uint8Array.of(0x11, 0x22, 0x33));
+  await assert.rejects(
+    handle.sendApplicationPayload(new Uint8Array(1)),
     (error) => expectCode(error, 'noise_not_authenticated'),
   );
+  assert.equal('markNoiseAuthenticated' in handle, false);
 
-  handle.markNoiseAuthenticated(binding.p2pBindingDigest);
+  const responderFrame = Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd);
+  dc.emit('message', { data: responderFrame.buffer.slice(0) });
+  await waitForMicrotasks();
   assert.equal(handle.getSnapshot().authState, 'authenticated');
-  const maxFrame = makeNoiseFrame(65_535, 0x5a);
-  handle.sendNoiseFrame(maxFrame);
-  assert.equal(dc.sendCalls.at(-1)?.byteLength, 65_539);
+  assert.equal(noiseHandshake.state, 'authenticated');
+  assert.deepEqual(noiseHandshake.acceptedFrames, [responderFrame]);
+  assert.equal(harness.timers.tasks.size, 0, 'all setup deadlines are cleared after auth');
+  const maxPayload = new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES).fill(0x5a);
+  await handle.sendApplicationPayload(maxPayload);
+  const maxFrame = encodeFakeNoiseFrame(maxPayload);
+  assert.equal(maxFrame.byteLength, MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES);
+  assert.equal(maxFrame.byteLength, 65_535);
   assert.deepEqual(dc.sendCalls.at(-1), maxFrame);
-  const inbound = makeNoiseFrame(65_535, 0x33);
-  dc.emit('message', { data: inbound.buffer.slice(0) });
-  assert.equal(harness.noiseFrames.length, 1);
-  assert.deepEqual(harness.noiseFrames[0], inbound);
-  assert.notEqual(harness.noiseFrames[0]?.buffer, inbound.buffer);
-
-  assert.throws(
-    () => handle.sendNoiseFrame(makeNoiseFrame(65_535).subarray(0, 65_538)),
-    (error) => expectCode(error, 'frame_invalid'),
+  await assert.rejects(
+    handle.sendApplicationPayload(new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1)),
+    (error) => expectCode(error, 'frame_too_large'),
   );
+  dc.emit('message', { data: maxFrame.buffer.slice(0) });
+  await waitForMicrotasks();
+  assert.deepEqual(harness.applicationPayloads, [maxPayload]);
+  assert.notEqual(harness.applicationPayloads[0]?.buffer, maxFrame.buffer);
+
   await handle.close('normal');
   assert.equal(handle.getSnapshot().cleanup, 'complete');
   assert.equal(handle.getSnapshot().iceState, 'closed');
@@ -440,6 +482,7 @@ test('happy path gathers candidates, binds shared digests, bridges exact Noise f
   assert.equal(dc.closeCalls, 1);
   assert.equal(pc.listenerCount(), 0);
   assert.equal(dc.listenerCount(), 0);
+  assert.equal(harness.noiseEngine.lastSession?.closeCalls, 1);
   assert.equal(harness.timers.tasks.size, 0);
   assert.deepEqual(harness.closeResults.at(-1), {
     attemptId: 'attempt-test-1',
@@ -452,12 +495,22 @@ test('happy path gathers candidates, binds shared digests, bridges exact Noise f
 test('local network permission is requested once only for runtime-permission policy and denial keeps Relay', async () => {
   const denied = createHarness({ capabilities: androidCapabilities(37, 'not_determined') });
   denied.native.permissionResult = 'denied';
+  let denial: unknown;
+  await assert.rejects(
+    denied.start(),
+    (error) => {
+      denial = error;
+      return expectCode(error, 'local_network_permission_denied');
+    },
+  );
+  assert.equal((denial as P2pTransportError).retryable, false);
+  assert.equal(denied.native.permissionCalls, 1);
+  assert.equal(denied.runtime.connections.length, 0);
   await assert.rejects(
     denied.start(),
     (error) => expectCode(error, 'local_network_permission_denied'),
   );
-  assert.equal(denied.native.permissionCalls, 1);
-  assert.equal(denied.runtime.connections.length, 0);
+  assert.equal(denied.native.permissionCalls, 1, 'permission denial must not retry-loop');
 
   const api36 = createHarness({ capabilities: androidCapabilities(36) });
   await api36.start();
@@ -470,6 +523,66 @@ test('local network permission is requested once only for runtime-permission pol
   assert.equal(ios.native.permissionCalls, 0);
   assert.equal(ios.runtime.connections.length, 1);
   await ios.adapter.dispose();
+});
+
+test('event subscription and network observer failures make capability unavailable', async () => {
+  const capabilities = androidCapabilities(36);
+  const withoutListener = {
+    contractVersion: 1 as const,
+    getCapabilities: async () => capabilities,
+    getNetworkSnapshot: async () => ({ online: true, source: 'test' }),
+    requestLocalNetworkPermission: async () => 'granted',
+  };
+  assert.deepEqual(
+    resolveP2pNativeBinding({
+      detectExpoGo: () => false,
+      loadOptionalModule: () => withoutListener,
+    }),
+    { status: 'unavailable', reason: 'native_module_incompatible' },
+  );
+
+  const bridge = new FakeNativeBridge(androidCapabilities(36));
+  bridge.failListenerEvent = 'onAppBackgrounded';
+  const runtime = new FakeWebRtcRuntime();
+  const adapter = new P2pWebRtcAdapter({
+    native: bridge,
+    runtime,
+    noiseEngine: new FakeNoiseEngine(),
+    now: () => GOLDEN_NOW,
+    sha256: async (bytes) => sha256Bytes(bytes),
+  });
+  assert.deepEqual(await adapter.getCapability(), {
+    available: false,
+    reason: 'native_module_incompatible',
+  });
+  await assert.rejects(
+    adapter.startAttempt({
+      ticket: GOLDEN_TICKET,
+      callbacks: { onOffer: () => undefined },
+    }),
+    (error) => expectCode(error, 'native_module_incompatible'),
+  );
+  assert.equal(bridge.removedListenerCalls, 1);
+  assert.equal(runtime.connections.length, 0);
+
+  const observerFailed = createHarness({
+    capabilities: { ...androidCapabilities(36), networkObserver: 'failed' },
+  });
+  assert.deepEqual(await observerFailed.adapter.getCapability(), {
+    available: false,
+    reason: 'network_observer_unavailable',
+  });
+  await assert.rejects(
+    observerFailed.start(),
+    (error) => expectCode(error, 'network_observer_unavailable'),
+  );
+
+  const noNoise = createHarness({ adapter: { noiseEngine: null } });
+  assert.deepEqual(await noNoise.adapter.getCapability(), {
+    available: false,
+    reason: 'noise_auth_unavailable',
+  });
+  await assert.rejects(noNoise.start(), (error) => expectCode(error, 'noise_auth_unavailable'));
 });
 
 test('backgrounding during a pending permission request cancels preflight without creating native WebRTC state', async () => {
@@ -485,6 +598,7 @@ test('backgrounding during a pending permission request cancels preflight withou
   const adapter = new P2pWebRtcAdapter({
     native,
     runtime,
+    noiseEngine: new FakeNoiseEngine(),
     now: () => GOLDEN_NOW,
     sha256: async (bytes) => sha256Bytes(bytes),
   });
@@ -548,7 +662,7 @@ test('remote candidates are policy-checked, buffered before answer and added aft
     }),
     (error) => expectCode(error, 'invalid_signaling'),
   );
-  assert.equal(handle.getSnapshot().cleanup, 'complete');
+  await waitForCleanup(handle);
 });
 
 test('candidate count mismatch closes the attempt', async () => {
@@ -561,15 +675,47 @@ test('candidate count mismatch closes the attempt', async () => {
     () => handle.endRemoteCandidates(2),
     (error) => expectCode(error, 'invalid_signaling'),
   );
-  assert.equal(handle.getSnapshot().cleanup, 'complete');
+  await waitForCleanup(handle);
+});
+
+test('end-of-candidates is terminal on both ends and later candidates fail closed', async () => {
+  const local = createHarness();
+  const localStarted = await local.start();
+  await completeGathering(localStarted.pc);
+  localStarted.pc.emit('icecandidate', {
+    candidate: {
+      candidate:
+        'candidate:fixtureF 1 udp 2122260223 192.0.2.11 49161 typ host generation 0',
+    },
+  });
+  assert.equal(local.errors.at(-1)?.code, 'invalid_signaling');
+  await waitForCleanup(localStarted.handle);
+
+  const remote = createHarness();
+  const remoteStarted = await remote.start();
+  remoteStarted.handle.endRemoteCandidates(0);
+  await assert.rejects(
+    remoteStarted.handle.addRemoteCandidate(hostCandidate()),
+    (error) => expectCode(error, 'invalid_signaling'),
+  );
+  await waitForCleanup(remoteStarted.handle);
+
+  const duplicateEnd = createHarness();
+  const duplicateStarted = await duplicateEnd.start();
+  duplicateStarted.handle.endRemoteCandidates(0);
+  assert.throws(
+    () => duplicateStarted.handle.endRemoteCandidates(0),
+    (error) => expectCode(error, 'invalid_signaling'),
+  );
+  await waitForCleanup(duplicateStarted.handle);
 });
 
 test('protocol violations fail closed, normalize errors without raw messages, and release listeners', async () => {
   const harness = createHarness();
   const { handle, pc, dc } = await harness.start();
-  const binding = await connectAttempt(handle, pc, dc);
-  handle.markNoiseAuthenticated(binding.p2pBindingDigest);
+  await connectAttempt(handle, pc, dc, harness.noiseEngine);
   dc.emit('message', { data: 'text frames are forbidden' });
+  await waitForCleanup(handle);
   assert.equal(harness.errors.at(-1)?.code, 'frame_invalid');
   assert.equal(harness.errors.at(-1)?.message, 'frame_invalid');
   assert.equal(harness.errors.at(-1)?.message.includes('192.0.2.10'), false);
@@ -580,35 +726,51 @@ test('protocol violations fail closed, normalize errors without raw messages, an
   assert.equal(harness.closeResults.at(-1)?.reason, 'protocol_error');
 });
 
-test('wrong Noise binding digest, concatenated frames and oversized frames close the attempt', async () => {
-  for (const scenario of ['wrong-digest', 'concatenated', 'oversized'] as const) {
+test('Noise handshake state/result mismatches fail closed before application traffic', async () => {
+  for (const options of [
+    { wrongDigest: true },
+    { resultState: 'failed' as const },
+    { finishError: new Error('native finish rejected') },
+  ]) {
+    const harness = createHarness({ noiseEngine: new FakeNoiseEngine(options) });
+    const { handle, pc, dc } = await harness.start();
+    await connectAttempt(handle, pc, dc, harness.noiseEngine, false);
+    dc.emit('message', { data: Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd).buffer });
+    await waitForCleanup(handle);
+    assert.equal(harness.errors.at(-1)?.code, 'noise_handshake_failed');
+    assert.equal(handle.getSnapshot().authState, 'failed');
+    assert.equal(harness.noiseEngine.lastSession?.closeCalls, 1);
+    assert.equal(pc.closeCalls, 1);
+    assert.equal(dc.closeCalls, 1);
+  }
+});
+
+test('concatenated and over-65535 Noise frames fail closed without truncation', async () => {
+  for (const mode of ['concatenated', 'effective-65536', 'shared-65539'] as const) {
     const harness = createHarness();
     const { handle, pc, dc } = await harness.start();
-    await connectAttempt(handle, pc, dc);
-    if (scenario === 'wrong-digest') {
-      assert.throws(
-        () => handle.markNoiseAuthenticated('00'.repeat(32)),
-        (error) => expectCode(error, 'invalid_signaling'),
+    await connectAttempt(handle, pc, dc, harness.noiseEngine);
+    if (mode === 'concatenated') {
+      const combined = new Uint8Array(4 + 100 + 1);
+      combined.set(makeNoiseFrame(100));
+      dc.emit('message', { data: combined.buffer });
+    } else if (mode === 'effective-65536') {
+      const frame = encodeFakeNoiseFrame(
+        new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1),
       );
+      assert.equal(frame.byteLength, 65_536);
+      dc.emit('message', { data: frame.buffer });
     } else {
-      const binding = handle.getBindingMaterial();
-      assert.ok(binding);
-      handle.markNoiseAuthenticated(binding.p2pBindingDigest);
-      if (scenario === 'concatenated') {
-        const combined = new Uint8Array(4 + 100 + 1);
-        combined.set(makeNoiseFrame(100));
-        dc.emit('message', { data: combined.buffer });
-      } else {
-        const tooLong = makeNoiseFrame(65_535);
-        const larger = new Uint8Array(tooLong.length + 1);
-        larger.set(tooLong);
-        larger[3] = 0xff;
-        larger[4] = 0xff;
-        larger[5] = 0xff;
-        dc.emit('message', { data: larger.buffer });
-      }
+      const frame = makeNoiseFrame(65_535);
+      assert.equal(frame.byteLength, 65_539);
+      dc.emit('message', { data: frame.buffer });
     }
-    assert.equal(handle.getSnapshot().cleanup, 'complete');
+    await waitForCleanup(handle);
+    assert.equal(
+      harness.errors.at(-1)?.code,
+      mode === 'concatenated' ? 'frame_invalid' : 'frame_too_large',
+    );
+    assert.equal(harness.noiseEngine.lastSession?.openCalls.length, 0);
     assert.equal(pc.closeCalls, 1);
     assert.equal(dc.closeCalls, 1);
   }
@@ -619,14 +781,14 @@ test('cancellation, background, network change, abort and timeouts clean up with
   const started = await background.start();
   background.native.emit('onAppBackgrounded');
   await background.adapter.notifyAppBackgrounded();
-  assert.equal(started.handle.getSnapshot().cleanup, 'complete');
+  await waitForCleanup(started.handle);
   assert.equal(background.closeResults.at(-1)?.reason, 'app_backgrounded');
 
   const network = createHarness();
   const networkStarted = await network.start();
   network.native.emit('onNetworkChanged');
-  await waitForMicrotasks();
-  assert.equal(networkStarted.handle.getSnapshot().cleanup, 'complete');
+  await network.adapter.notifyNetworkChanged();
+  await waitForCleanup(networkStarted.handle);
   assert.equal(network.closeResults.at(-1)?.reason, 'network_changed');
 
   const abortHarness = createHarness({ runtime: { deferOffer: true } });
@@ -649,21 +811,54 @@ test('cancellation, background, network change, abort and timeouts clean up with
   await iceStarted.handle.acceptAnswer(goldenAnswer(), PRIMARY_TRANSPORT_PROFILE);
   assert.equal(iceTimeout.timers.runNext(), true);
   assert.equal(iceTimeout.errors.at(-1)?.code, 'ice_timeout');
-  assert.equal(iceStarted.handle.getSnapshot().cleanup, 'complete');
+  await waitForCleanup(iceStarted.handle);
 
   const noiseTimeout = createHarness();
   const noiseStarted = await noiseTimeout.start();
-  await connectAttempt(noiseStarted.handle, noiseStarted.pc, noiseStarted.dc);
+  await connectAttempt(
+    noiseStarted.handle,
+    noiseStarted.pc,
+    noiseStarted.dc,
+    noiseTimeout.noiseEngine,
+    false,
+  );
   assert.equal(noiseTimeout.timers.runDelta(5_000), true);
   assert.equal(noiseTimeout.errors.at(-1)?.code, 'noise_handshake_timeout');
-  assert.equal(noiseStarted.handle.getSnapshot().cleanup, 'complete');
+  await waitForCleanup(noiseStarted.handle);
 
   const ticketTimeout = createHarness();
   const ticketStarted = await ticketTimeout.start();
   assert.equal(ticketTimeout.timers.tasks.size, 1);
   ticketTimeout.timers.runNext();
   assert.equal(ticketTimeout.errors.at(-1)?.code, 'ticket_expired');
-  assert.equal(ticketStarted.handle.getSnapshot().cleanup, 'complete');
+  await waitForCleanup(ticketStarted.handle);
+});
+
+test('fake clock: ICE deadline clears on connected channel and Noise deadline clears on authentication', async () => {
+  const harness = createHarness();
+  const { handle, pc, dc } = await harness.start();
+  await completeGathering(pc);
+  await handle.acceptAnswer(goldenAnswer(), PRIMARY_TRANSPORT_PROFILE);
+  assert.deepEqual(harness.timers.deltas(), [15_000]);
+  pc.iceConnectionState = 'connected';
+  pc.connectionState = 'connected';
+  pc.emit('iceconnectionstatechange');
+  pc.emit('connectionstatechange');
+  dc.readyState = 'open';
+  dc.emit('open');
+  await waitForMicrotasks();
+  assert.deepEqual(harness.timers.deltas(), [5_000]);
+  assert.equal(handle.getSnapshot().authState, 'handshaking');
+  dc.emit('message', {
+    data: Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd).buffer,
+  });
+  await waitForMicrotasks();
+  assert.equal(handle.getSnapshot().authState, 'authenticated');
+  assert.equal(harness.timers.tasks.size, 0);
+  harness.timers.runAll();
+  assert.equal(handle.getSnapshot().phase, 'authenticated');
+  assert.equal(harness.errors.length, 0);
+  await handle.close('normal');
 });
 
 test('cleanup failure poisons new attempts and still closes both channel and PeerConnection', async () => {
@@ -679,6 +874,46 @@ test('cleanup failure poisons new attempts and still closes both channel and Pee
     (error) => expectCode(error, 'resource_cleanup_failed'),
   );
   assert.equal(harness.runtime.connections.length, 1);
+});
+
+test('setup-time PeerConnection and channel cleanup failures poison the adapter', async () => {
+  for (const runtime of [
+    {
+      setLocalError: new Error('setLocalDescription failed'),
+      closeError: new Error('PeerConnection close failed'),
+    },
+    {
+      setLocalError: new Error('setLocalDescription failed'),
+      channelCloseError: new Error('DataChannel close failed'),
+    },
+  ]) {
+    const harness = createHarness({ runtime });
+    await assert.rejects(harness.start(), (error) => expectCode(error, 'native_failure'));
+    await assert.rejects(
+      harness.start(),
+      (error) => expectCode(error, 'resource_cleanup_failed'),
+    );
+    assert.equal(harness.runtime.connections.length, 1);
+    assert.equal(harness.runtime.lastConnection.closeCalls, 1);
+    assert.equal(harness.runtime.lastConnection.channel?.closeCalls, 1);
+  }
+
+  const createFailure = createHarness({
+    runtime: {
+      createDataChannelError: new Error('createDataChannel failed'),
+      closeError: new Error('PeerConnection close failed'),
+    },
+  });
+  await assert.rejects(
+    createFailure.start(),
+    (error) => expectCode(error, 'resource_cleanup_failed'),
+  );
+  await assert.rejects(
+    createFailure.start(),
+    (error) => expectCode(error, 'resource_cleanup_failed'),
+  );
+  assert.equal(createFailure.runtime.connections.length, 1);
+  assert.equal(createFailure.runtime.lastConnection.closeCalls, 1);
 });
 
 test('native capability validation rejects media permissions and unpinned native versions', () => {
@@ -698,6 +933,10 @@ test('native capability validation rejects media permissions and unpinned native
   assert.throws(() => validateNativeCapabilities({
     ...androidCapabilities(36),
     dataOnly: false,
+  }));
+  assert.throws(() => validateNativeCapabilities({
+    ...androidCapabilities(36),
+    networkObserver: 'unknown',
   }));
 });
 
@@ -750,4 +989,252 @@ test('offer and answer digest helpers reject mutated answers and broken SHA prov
   );
   assert.match(GOLDEN_ANSWER.sdp, /ice-ufrag/u);
   assert.match(goldenAnswerSdp(), /a=max-message-size:262144/u);
+});
+
+function bytesFromNative(value: unknown): Uint8Array {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+  if (ArrayBuffer.isView(value)) {
+    return Uint8Array.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
+  if (Array.isArray(value)) return Uint8Array.from(value as number[]);
+  throw new Error('unexpected native bytes');
+}
+
+function createFakeNoiseNativeBridge() {
+  let state = 'new';
+  let handle = 'e2ee:v1:nativehandle0001';
+  const calls: Array<{ readonly name: string; readonly input?: unknown }> = [];
+  const bridge = {
+    async e2eeStartInitiator(input: { readonly binding: { readonly route: { readonly kind: string } } }) {
+      calls.push({ name: 'startInitiator', input });
+      state = 'started';
+      return handle;
+    },
+    async e2eeCreateInitiatorMessage(handleId: string) {
+      assert.equal(handleId, handle);
+      calls.push({ name: 'createInitiatorMessage', input: handleId });
+      return Uint8Array.of(0x11, 0x22, 0x33);
+    },
+    async e2eeAcceptResponderMessage(handleId: string, frame: unknown) {
+      assert.equal(handleId, handle);
+      calls.push({ name: 'acceptResponderMessage', input: bytesFromNative(frame) });
+      state = 'responder_accepted';
+    },
+    async e2eeFinishInitiator(handleId: string, expectedKey: unknown) {
+      assert.equal(handleId, handle);
+      assert.equal(bytesFromNative(expectedKey).byteLength, 32);
+      if (state !== 'responder_accepted') throw new Error('handshake not ready');
+      state = 'authenticated';
+      calls.push({ name: 'finishInitiator', input: handleId });
+    },
+    async e2eeSeal(handleId: string, payload: unknown) {
+      assert.equal(handleId, handle);
+      if (state !== 'authenticated') throw new Error('session closed');
+      const bytes = bytesFromNative(payload);
+      calls.push({ name: 'seal', input: bytes.byteLength });
+      return encodeFakeNoiseFrame(bytes);
+    },
+    async e2eeOpen(handleId: string, frame: unknown) {
+      assert.equal(handleId, handle);
+      if (state !== 'authenticated') throw new Error('session closed');
+      const bytes = bytesFromNative(frame);
+      calls.push({ name: 'open', input: bytes.byteLength });
+      return decodeFakeNoiseFrame(bytes);
+    },
+    async e2eeClose(handleId: string) {
+      assert.equal(handleId, handle);
+      state = 'closed';
+      calls.push({ name: 'close', input: handleId });
+    },
+  } as unknown as Parameters<typeof createNativeP2pNoiseAuthAdapter>[0]['bridge'];
+  return { bridge, calls, state: () => state };
+}
+
+test('actual native Noise bridge adapter enforces handshake state and 65535/65503 boundary', async () => {
+  const native = createFakeNoiseNativeBridge();
+  const keyHandle = {
+    kind: 'opaque-key-handle' as const,
+    id: 'keyh:v1:native-key-0001',
+  };
+  const material = createP2pBindingMaterial(
+    GOLDEN_TICKET,
+    GOLDEN_OFFER,
+    GOLDEN_ANSWER,
+    PRIMARY_TRANSPORT_PROFILE,
+    sha256Bytes,
+  );
+  const binding = createP2pNoiseBinding(GOLDEN_TICKET, material);
+  const engine = createNativeP2pNoiseAuthAdapter({
+    bridge: native.bridge,
+    keyHandle,
+    gatewayX25519PublicKey: new Uint8Array(32).fill(7),
+  });
+  const handshake = await engine.startInitiator({ binding });
+  assert.equal(native.state(), 'started');
+  assert.equal(handshake.state, 'started');
+  const startInput = native.calls[0]?.input as {
+    readonly keyHandle: unknown;
+    readonly binding: {
+      readonly route: {
+        readonly kind: string;
+        readonly p2pBindingDigest: string;
+        readonly sessionScopeDigest: string;
+      };
+    };
+  };
+  assert.deepEqual(startInput.keyHandle, keyHandle);
+  assert.equal(startInput.binding.route.kind, 'p2p');
+  assert.equal(startInput.binding.route.p2pBindingDigest, binding.p2pBindingDigest);
+  assert.equal(startInput.binding.route.sessionScopeDigest, binding.sessionScopeDigest);
+
+  await assert.rejects(
+    handshake.finish(),
+    (error) => expectCode(error, 'noise_handshake_failed'),
+  );
+  const initiator = await handshake.createInitiatorMessage();
+  assert.deepEqual(initiator, Uint8Array.of(0x11, 0x22, 0x33));
+  assert.equal(handshake.state, 'initiator_created');
+  await handshake.acceptResponderMessage(Uint8Array.of(0xaa, 0xbb));
+  assert.equal(handshake.state, 'responder_accepted');
+  const result = await handshake.finish();
+  assert.equal(result.state, 'authenticated');
+  assert.equal(result.p2pBindingDigest, binding.p2pBindingDigest);
+  assert.equal(native.state(), 'authenticated');
+  const maxPayload = new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES).fill(9);
+  const sealed = await result.session.seal(maxPayload);
+  assert.equal(sealed.byteLength, MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES);
+  assert.deepEqual(await result.session.open(sealed), maxPayload);
+  await assert.rejects(
+    result.session.seal(new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES + 1)),
+    (error) => expectCode(error, 'frame_too_large'),
+  );
+  await assert.rejects(
+    result.session.open(encodeFakeNoiseFrame(new Uint8Array(65_504))),
+    (error) => expectCode(error, 'frame_invalid'),
+  );
+  await result.session.close();
+  assert.equal(native.state(), 'closed');
+  assert.ok(native.calls.some((call) => call.name === 'finishInitiator'));
+});
+
+test('native P2P Noise route rejection fails closed instead of substituting relay or SSH', async () => {
+  const native = createFakeNoiseNativeBridge();
+  (native.bridge as unknown as { e2eeStartInitiator: () => Promise<string> }).e2eeStartInitiator =
+    async () => {
+      throw { code: 'invalid_binding' };
+    };
+  const material = createP2pBindingMaterial(
+    GOLDEN_TICKET,
+    GOLDEN_OFFER,
+    GOLDEN_ANSWER,
+    PRIMARY_TRANSPORT_PROFILE,
+    sha256Bytes,
+  );
+  const engine = createNativeP2pNoiseAuthAdapter({
+    bridge: native.bridge,
+    keyHandle: { kind: 'opaque-key-handle', id: 'keyh:v1:native-key-0001' },
+    gatewayX25519PublicKey: new Uint8Array(32).fill(7),
+  });
+  await assert.rejects(
+    engine.startInitiator({
+      binding: createP2pNoiseBinding(GOLDEN_TICKET, material),
+    }),
+    (error) => expectCode(error, 'noise_auth_unavailable'),
+  );
+});
+
+test('actual native E2EE factory rejects 65536-byte output and accepts 65535-byte output', async () => {
+  const native = createFakeNoiseNativeBridge();
+  const factory = createNativeE2eeFactory(native.bridge);
+  const handshake = await factory.startInitiator({
+    keyHandle: { kind: 'opaque-key-handle', id: 'keyh:v1:native-key-0001' },
+    gatewayX25519PublicKey: new Uint8Array(32).fill(7),
+    binding: {
+      protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s',
+      protocolVersion: 1,
+      gatewayId: 'gw:v1:00000000-0000-4000-8000-000000000001',
+      deviceId: 'dev:v1:00000000-0000-4000-8000-000000000002',
+      gatewayKeyEpoch: 1,
+      deviceKeyEpoch: 1,
+      capabilitySetDigest: new Uint8Array(32).fill(1),
+      route: { kind: 'relay', routeId: 'route-1234567890abcdef' },
+      bootstrapDigest: new Uint8Array(32).fill(2),
+      connectionNonce: new Uint8Array(32).fill(3),
+    },
+  });
+  await handshake.createInitiatorMessage();
+  await handshake.acceptResponderMessage(Uint8Array.of(1, 2, 3));
+  const channel = await handshake.finish(new Uint8Array(32).fill(7));
+  const accepted = await channel.seal(new Uint8Array(MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD));
+  assert.equal(accepted.byteLength, MOBILE_E2EE_MAX_NATIVE_FRAME_BYTES);
+  await assert.rejects(
+    channel.seal(new Uint8Array(MOBILE_E2EE_EFFECTIVE_MAX_APPLICATION_PAYLOAD + 1)),
+    (error: unknown) =>
+      typeof error === 'object' &&
+      error !== null &&
+      (error as { code?: unknown }).code === 'record_invalid',
+  );
+  await channel.close();
+});
+
+test('transport authenticates only after the native auth adapter finishes the Noise handshake', async () => {
+  const nativeNoise = createFakeNoiseNativeBridge();
+  const noiseEngine = createNativeP2pNoiseAuthAdapter({
+    bridge: nativeNoise.bridge,
+    keyHandle: { kind: 'opaque-key-handle', id: 'keyh:v1:native-key-0001' },
+    gatewayX25519PublicKey: new Uint8Array(32).fill(7),
+  });
+  const native = new FakeNativeBridge(androidCapabilities(36));
+  const runtime = new FakeWebRtcRuntime();
+  const timers = new FakeTimers();
+  const payloads: Uint8Array[] = [];
+  const adapter = new P2pWebRtcAdapter({
+    native,
+    runtime,
+    noiseEngine,
+    timers,
+    now: () => GOLDEN_NOW,
+    sha256: async (bytes) => sha256Bytes(bytes),
+    stunServers: DEFAULT_STUN,
+  });
+  const handle = await adapter.startAttempt({
+    ticket: GOLDEN_TICKET,
+    callbacks: {
+      onOffer: () => undefined,
+      onApplicationPayload: (payload) => payloads.push(payload),
+    },
+  });
+  const pc = runtime.lastConnection;
+  const dc = pc.channel!;
+  await completeGathering(pc);
+  await handle.acceptAnswer(goldenAnswer(), PRIMARY_TRANSPORT_PROFILE);
+  const expectedBinding = createP2pNoiseBinding(
+    GOLDEN_TICKET,
+    handle.getBindingMaterial()!,
+  );
+  pc.iceConnectionState = 'connected';
+  pc.connectionState = 'connected';
+  pc.emit('iceconnectionstatechange');
+  pc.emit('connectionstatechange');
+  dc.readyState = 'open';
+  dc.emit('open');
+  await waitForMicrotasks();
+  assert.equal(handle.getSnapshot().authState, 'handshaking');
+  assert.deepEqual(dc.sendCalls.at(-1), Uint8Array.of(0x11, 0x22, 0x33));
+  dc.emit('message', { data: Uint8Array.of(0xaa, 0xbb).buffer });
+  await waitForMicrotasks();
+  assert.equal(handle.getSnapshot().authState, 'authenticated');
+  assert.equal(nativeNoise.state(), 'authenticated');
+  assert.equal(
+    (nativeNoise.calls.find((call) => call.name === 'startInitiator')?.input as {
+      binding: { route: { p2pBindingDigest: string } };
+    }).binding.route.p2pBindingDigest,
+    expectedBinding.p2pBindingDigest,
+  );
+  const payload = new Uint8Array(MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES).fill(4);
+  await handle.sendApplicationPayload(payload);
+  assert.equal(dc.sendCalls.at(-1)?.byteLength, 65_535);
+  await handle.close('normal');
+  assert.equal(nativeNoise.state(), 'closed');
+  assert.equal(payloads.length, 0);
 });

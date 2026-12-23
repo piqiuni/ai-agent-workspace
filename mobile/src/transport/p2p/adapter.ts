@@ -13,6 +13,7 @@ import {
   type P2pNativeModuleBridge,
 } from './nativeCapability';
 import { loadReactNativeWebRtcRuntime } from './webRtcRuntime';
+import type { P2pNoiseEngine } from './noiseAuth';
 import type {
   P2pAdapterStartInput,
   P2pAsyncSha256,
@@ -63,6 +64,10 @@ function capabilityErrorCode(
       return 'webrtc_runtime_unavailable';
     case 'crypto_unavailable':
       return 'crypto_unavailable';
+    case 'noise_auth_unavailable':
+      return 'noise_auth_unavailable';
+    case 'network_observer_unavailable':
+      return 'network_observer_unavailable';
   }
 }
 
@@ -74,6 +79,8 @@ export class P2pWebRtcAdapter {
   readonly #native: P2pNativeBindingResolution;
   readonly #runtimeOption: P2pWebRtcRuntime | null | undefined;
   readonly #shaOption: P2pAsyncSha256 | null | undefined;
+  readonly #noiseEngine: P2pNoiseEngine | null | undefined;
+  readonly #eventSubscriptionError: P2pCapabilityResult | null;
   readonly #timers: P2pTimers;
   readonly #now: () => number;
   readonly #createAttemptId: ((ticketSessionId: string, sequence: number) => string) | null;
@@ -90,6 +97,7 @@ export class P2pWebRtcAdapter {
   #preflightCancelReason: 'cancelled' | 'app_backgrounded' | 'network_changed' | null = null;
   #abortCleanup: (() => void) | null = null;
   #cleanupPoisoned = false;
+  #localNetworkPermissionDenied = false;
   #disposed = false;
   #sequence = 0;
 
@@ -100,6 +108,7 @@ export class P2pWebRtcAdapter {
     this.#native = normalizeNativeOption(options.native);
     this.#runtimeOption = options.runtime;
     this.#shaOption = options.sha256;
+    this.#noiseEngine = options.noiseEngine;
     this.#timers = options.timers ?? DEFAULT_TIMERS;
     this.#now = options.now ?? Date.now;
     this.#createAttemptId =
@@ -128,36 +137,53 @@ export class P2pWebRtcAdapter {
       P2P_ATTEMPT_DEFAULT_TIMEOUTS.noiseHandshakeTimeoutMs,
       5_000,
     );
-    this.#unsubscribeNative =
-      this.#native.status === 'available'
-        ? subscribeNativeEvents(
-            this.#native.bridge,
-            () => {
-              this.#cancelPreflight('network_changed');
-              void this.#cancelActive('network_changed');
-            },
-            () => {
-              this.#cancelPreflight('app_backgrounded');
-              void this.#cancelActive('app_backgrounded');
-            },
-          )
-        : () => undefined;
+    this.#unsubscribeNative = () => undefined;
+    let eventSubscriptionError: P2pCapabilityResult | null = null;
+    if (this.#native.status === 'available') {
+      try {
+        this.#unsubscribeNative = subscribeNativeEvents(
+          this.#native.bridge,
+          () => {
+            this.#cancelPreflight('network_changed');
+            void this.#cancelActive('network_changed');
+          },
+          () => {
+            this.#cancelPreflight('app_backgrounded');
+            void this.#cancelActive('app_backgrounded');
+          },
+        );
+      } catch {
+        eventSubscriptionError = Object.freeze({
+          available: false,
+          reason: 'native_module_incompatible',
+        });
+      }
+    }
+    this.#eventSubscriptionError = eventSubscriptionError;
   }
 
   async getCapability(): Promise<P2pCapabilityResult> {
+    if (this.#eventSubscriptionError !== null) return this.#eventSubscriptionError;
     const nativeFailure = this.#nativeCapabilityFailure();
     if (nativeFailure !== null) return nativeFailure;
+    let capabilities;
     try {
       const bridge = this.#requireNativeBridge();
-      validateNativeCapabilities(await bridge.getCapabilities());
+      capabilities = validateNativeCapabilities(await bridge.getCapabilities());
     } catch {
       return Object.freeze({ available: false, reason: 'native_module_incompatible' });
+    }
+    if (capabilities.networkObserver !== 'ready') {
+      return Object.freeze({ available: false, reason: 'network_observer_unavailable' });
     }
     if (this.#resolveRuntime() === null) {
       return Object.freeze({ available: false, reason: 'webrtc_runtime_unavailable' });
     }
     if (this.#resolveSha256() === null) {
       return Object.freeze({ available: false, reason: 'crypto_unavailable' });
+    }
+    if (this.#noiseEngine === null || this.#noiseEngine === undefined) {
+      return Object.freeze({ available: false, reason: 'noise_auth_unavailable' });
     }
     return Object.freeze({ available: true });
   }
@@ -231,6 +257,7 @@ export class P2pWebRtcAdapter {
         timers: this.#timers,
         now: this.#now,
         stunServers: this.#stunServers,
+        noiseEngine: this.#noiseEngine!,
         signalingTimeoutMs: this.#signalingTimeoutMs,
         iceTimeoutMs: this.#iceTimeoutMs,
         noiseHandshakeTimeoutMs: this.#noiseHandshakeTimeoutMs,
@@ -242,6 +269,9 @@ export class P2pWebRtcAdapter {
             this.#abortCleanup = null;
           }
           if (cleanupFailed) this.#cleanupPoisoned = true;
+        },
+        onSetupCleanupFailed: () => {
+          this.#cleanupPoisoned = true;
         },
       });
     } catch (error) {
@@ -324,19 +354,29 @@ export class P2pWebRtcAdapter {
     capabilities: P2pNativeCapabilities,
   ): Promise<void> {
     if (capabilities.localNetworkPolicy !== 'runtime-permission') return;
-    if (capabilities.localNetworkPermission === 'granted') return;
-    if (capabilities.localNetworkPermission === 'denied') {
+    if (capabilities.localNetworkPermission === 'granted') {
+      this.#localNetworkPermissionDenied = false;
+      return;
+    }
+    if (
+      this.#localNetworkPermissionDenied ||
+      capabilities.localNetworkPermission === 'denied'
+    ) {
+      this.#localNetworkPermissionDenied = true;
       throw new P2pTransportError('local_network_permission_denied');
     }
     let result: unknown;
     try {
       result = await bridge.requestLocalNetworkPermission();
     } catch {
+      this.#localNetworkPermissionDenied = true;
       throw new P2pTransportError('local_network_permission_denied');
     }
     if (result !== 'granted') {
+      this.#localNetworkPermissionDenied = true;
       throw new P2pTransportError('local_network_permission_denied');
     }
+    this.#localNetworkPermissionDenied = false;
   }
 
   async #assertNetworkAvailable(bridge: P2pNativeModuleBridge): Promise<void> {

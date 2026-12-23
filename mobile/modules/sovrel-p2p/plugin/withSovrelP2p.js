@@ -10,6 +10,8 @@ const CONTRACT_VERSION = '1';
 const JITSI_WEBRTC_ANDROID_VERSION = '155.0.1';
 const JITSI_WEBRTC_IOS_VERSION = '155.0.1';
 const LOCAL_NETWORK_PERMISSION = 'android.permission.ACCESS_LOCAL_NETWORK';
+const WEBRTC_MEDIA_PROJECTION_SERVICE =
+  'com.oney.WebRTCModule.MediaProjectionService';
 const REQUIRED_ANDROID_PERMISSIONS = Object.freeze([
   'android.permission.INTERNET',
   'android.permission.ACCESS_NETWORK_STATE',
@@ -95,6 +97,21 @@ function setAndroidMetadata(manifest) {
   application['meta-data'] = metadata;
 }
 
+function setAndroidRemovedService(manifest, serviceName, aliases = []) {
+  const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
+  const removedNames = new Set([serviceName, ...aliases]);
+  const services = (application.service ?? []).filter(
+    (entry) => !removedNames.has(entry?.$?.['android:name']),
+  );
+  services.push({
+    $: {
+      'android:name': serviceName,
+      'tools:node': 'remove',
+    },
+  });
+  application.service = services;
+}
+
 function applyManifestPolicy(manifest, androidTargetSdkVersion) {
   if (!manifest.manifest.$) manifest.manifest.$ = {};
   manifest.manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
@@ -109,6 +126,9 @@ function applyManifestPolicy(manifest, androidTargetSdkVersion) {
     LOCAL_NETWORK_PERMISSION,
     androidTargetSdkVersion >= 37 ? 'allow' : 'remove',
   );
+  setAndroidRemovedService(manifest, WEBRTC_MEDIA_PROJECTION_SERVICE, [
+    '.MediaProjectionService',
+  ]);
   setAndroidMetadata(manifest);
   return manifest;
 }
@@ -197,6 +217,7 @@ module.exports.REQUIRED_ANDROID_PERMISSIONS = REQUIRED_ANDROID_PERMISSIONS;
 module.exports.JITSI_WEBRTC_ANDROID_VERSION = JITSI_WEBRTC_ANDROID_VERSION;
 module.exports.JITSI_WEBRTC_IOS_VERSION = JITSI_WEBRTC_IOS_VERSION;
 module.exports.LOCAL_NETWORK_PERMISSION = LOCAL_NETWORK_PERMISSION;
+module.exports.WEBRTC_MEDIA_PROJECTION_SERVICE = WEBRTC_MEDIA_PROJECTION_SERVICE;
 module.exports.LOCAL_NETWORK_USAGE_DESCRIPTION = LOCAL_NETWORK_USAGE_DESCRIPTION;
 module.exports.resolveAndroidTargetSdk = resolveAndroidTargetSdk;
 module.exports.applyManifestPolicy = applyManifestPolicy;

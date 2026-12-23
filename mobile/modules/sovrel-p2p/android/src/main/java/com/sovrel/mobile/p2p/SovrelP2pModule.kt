@@ -22,13 +22,14 @@ class SovrelP2pModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
   private var observingNetwork = false
+  private var networkObserverState = "not_started"
   private var pendingPermission: Promise? = null
   private var permissionDenied = false
 
   override fun definition() = ModuleDefinition {
     Name("SovrelP2p")
     Constant("contractVersion") { 1 }
-    Events("onNetworkChanged", "onAppBackgrounded")
+    Events("onNetworkChanged", "onNetworkObserverError", "onAppBackgrounded")
 
     AsyncFunction("getCapabilities") {
       capabilities()
@@ -93,6 +94,7 @@ class SovrelP2pModule : Module() {
 
   private fun capabilities(): Map<String, Any?> {
     val context = contextOrThrow()
+    if (networkObserverState == "not_started") startNetworkObserving()
     val policy =
       if (runtimePermissionRequired(context)) "runtime-permission" else "implicit-internet"
     return mapOf(
@@ -107,6 +109,7 @@ class SovrelP2pModule : Module() {
       "wakeLockPermissions" to false,
       "localNetworkPolicy" to policy,
       "localNetworkPermission" to permissionState(context),
+      "networkObserver" to networkObserverState,
       "androidTargetSdk" to context.applicationInfo.targetSdkVersion,
     )
   }
@@ -165,8 +168,20 @@ class SovrelP2pModule : Module() {
   }
 
   private fun startNetworkObserving() {
-    if (observingNetwork) return
-    val manager = connectivityManager() ?: return
+    if (observingNetwork) {
+      networkObserverState = "ready"
+      return
+    }
+    val manager = try {
+      connectivityManager()
+    } catch (_: Throwable) {
+      markNetworkObserverFailed()
+      return
+    }
+    if (manager == null) {
+      markNetworkObserverFailed()
+      return
+    }
     val callback = object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Network) = emitNetworkChanged()
       override fun onLost(network: Network) = emitNetworkChanged()
@@ -179,9 +194,11 @@ class SovrelP2pModule : Module() {
       manager.registerDefaultNetworkCallback(callback)
       networkCallback = callback
       observingNetwork = true
+      networkObserverState = "ready"
     } catch (_: Throwable) {
       networkCallback = null
       observingNetwork = false
+      markNetworkObserverFailed()
     }
   }
 
@@ -189,6 +206,7 @@ class SovrelP2pModule : Module() {
     val callback = networkCallback
     networkCallback = null
     observingNetwork = false
+    if (networkObserverState == "ready") networkObserverState = "not_started"
     if (callback == null) return
     try {
       connectivityManager()?.unregisterNetworkCallback(callback)
@@ -199,7 +217,18 @@ class SovrelP2pModule : Module() {
 
   private fun emitNetworkChanged() {
     mainHandler.post {
-      if (observingNetwork) sendEvent("onNetworkChanged", networkSnapshot())
+      if (!observingNetwork) return@post
+      try {
+        sendEvent("onNetworkChanged", networkSnapshot())
+      } catch (_: Throwable) {
+        observingNetwork = false
+        markNetworkObserverFailed()
+      }
     }
+  }
+
+  private fun markNetworkObserverFailed() {
+    networkObserverState = "failed"
+    sendEvent("onNetworkObserverError", mapOf("reason" to "registration_failed"))
   }
 }

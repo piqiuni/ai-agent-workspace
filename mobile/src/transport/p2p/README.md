@@ -16,13 +16,16 @@ binding, candidate and Noise-frame contracts.
    policy-checked candidates.
 4. Verify the data-only answer, negotiated profile/max-message-size and
    recompute the final binding digest with the platform SHA-256 provider.
-5. Wait for ICE plus DataChannel open, exchange opaque Noise handshake frames
-   through the existing native Noise_IK bridge, and call
-   `markNoiseAuthenticated(finalBindingDigest)` only after that bridge has
-   verified the approved peer keys and final binding.
-6. After authentication, each DataChannel binary message is exactly one
-   complete Noise outer frame (`<= 65,539` bytes). Text, concatenated,
-   truncated or oversized messages fail closed.
+5. Wait for ICE plus DataChannel open, then drive the injected
+   `P2pNoiseEngine` initiator handshake and native `finish()` state transition.
+   There is no caller-controlled digest acknowledgement; authentication is
+   admitted only after the engine returns a matching final-binding result and
+   secure session.
+6. After authentication, the transport seals/opens through that Noise session.
+   Each DataChannel binary message is exactly one complete Noise outer frame.
+   Because the current mobile native E2EE bridge caps frames at 65,535 bytes,
+   mobile P2P uses an effective 65,535-byte outer frame / 65,503-byte payload
+   limit and rejects 65,539-byte frames without truncation.
 
 `cancel`, `close`, `notifyAppBackgrounded`, `notifyNetworkChanged`, native
 lifecycle events and attempt timeouts all remove listeners, clear timers,

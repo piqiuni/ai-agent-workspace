@@ -6,6 +6,22 @@ export {
 } from './binding';
 export { buildIceConfiguration, normalizeTicket } from './config';
 export {
+  MOBILE_P2P_EFFECTIVE_LIMITS,
+  MOBILE_P2P_MAX_APPLICATION_PAYLOAD_BYTES,
+  MOBILE_P2P_MAX_NOISE_OUTER_FRAME_BYTES,
+} from './limits';
+export {
+  createNativeP2pNoiseAuthAdapter,
+  createP2pNoiseBinding,
+  nativeP2pStartInput,
+  type P2pNoiseAuthenticationResult,
+  type P2pNoiseBinding,
+  type P2pNoiseEngine,
+  type P2pNoiseHandshake,
+  type P2pNoiseHandshakeState,
+  type P2pNoiseSession,
+} from './noiseAuth';
+export {
   P2P_TRANSPORT_ERROR_CODES,
   P2pTransportError,
   isP2pTransportError,
@@ -27,6 +43,7 @@ export {
   type P2pNativeEventListenerHandle,
   type P2pNativeModuleBridge,
   type P2pNativeNetworkSnapshot,
+  type P2pNetworkObserverState,
 } from './nativeCapability';
 export {
   buildAnswerDescriptionFromSdp,

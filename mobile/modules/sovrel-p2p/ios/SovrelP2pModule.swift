@@ -6,12 +6,13 @@ public final class SovrelP2pModule: Module {
   private let monitor = NWPathMonitor()
   private let monitorQueue = DispatchQueue(label: "com.sovrel.p2p.network")
   private var observingNetwork = false
+  private var monitorReady = false
   private var backgroundObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("SovrelP2p")
     Constant("contractVersion") { 1 }
-    Events("onNetworkChanged", "onAppBackgrounded")
+    Events("onNetworkChanged", "onNetworkObserverError", "onAppBackgrounded")
 
     OnCreate {
       self.monitor.pathUpdateHandler = { [weak self] path in
@@ -26,6 +27,7 @@ public final class SovrelP2pModule: Module {
         }
       }
       self.monitor.start(queue: self.monitorQueue)
+      self.monitorReady = true
       self.backgroundObserver = NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification,
         object: nil,
@@ -45,6 +47,7 @@ public final class SovrelP2pModule: Module {
 
     OnDestroy {
       self.monitor.cancel()
+      self.monitorReady = false
       if let observer = self.backgroundObserver {
         NotificationCenter.default.removeObserver(observer)
       }
@@ -64,6 +67,7 @@ public final class SovrelP2pModule: Module {
         "wakeLockPermissions": false,
         "localNetworkPolicy": "system-prompt-on-use",
         "localNetworkPermission": "on_use",
+        "networkObserver": self.monitorReady ? "ready" : "failed",
       ]
     }
 

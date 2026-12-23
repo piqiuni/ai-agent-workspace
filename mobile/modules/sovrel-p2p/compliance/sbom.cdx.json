@@ -147,6 +147,36 @@
     },
     {
       "type": "library",
+      "bom-ref": "npm:event-target-shim@6.0.2",
+      "name": "event-target-shim",
+      "version": "6.0.2",
+      "purl": "pkg:npm/event-target-shim@6.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/mysticatea/event-target-shim/tree/v6.0.2"
+        },
+        {
+          "type": "distribution",
+          "url": "https://github.com/react-native-webrtc/react-native-webrtc/tree/155.0.2/src/vendor/event-target-shim"
+        }
+      ],
+      "properties": [
+        {
+          "name": "sovrel:bundling",
+          "value": "Vendored inside react-native-webrtc@155.0.2 at src/vendor/event-target-shim; no separate npm package is installed."
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "maven:org.jitsi:webrtc:155.0.1",
       "name": "Jitsi WebRTC build for Android",
       "version": "155.0.1",
@@ -212,6 +242,7 @@
       "dependsOn": [
         "npm:base64-js@1.5.1",
         "npm:debug@4.3.4",
+        "npm:event-target-shim@6.0.2",
         "maven:org.jitsi:webrtc:155.0.1",
         "cocoapods:JitsiWebRTC@155.0.1"
       ]
@@ -228,6 +259,10 @@
     },
     {
       "ref": "npm:ms@2.1.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "npm:event-target-shim@6.0.2",
       "dependsOn": []
     },
     {
