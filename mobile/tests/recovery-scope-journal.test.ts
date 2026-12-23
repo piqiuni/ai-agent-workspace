@@ -295,6 +295,34 @@ test('exclusive model journal begin is atomic across journal instances and rejec
   assert.equal((await first.load())[0]?.state, 'outcome_unknown');
 });
 
+test('journal update rejects expected-phase drift and outcome_unknown records', async () => {
+  const journal = createOperationRecoveryJournal(
+    { gatewayId: GATEWAY, deviceId: DEVICE, userScope: USER_A },
+    { storage: memoryStorage() },
+  );
+  await journal.begin(entry(OP));
+  const attemptId = 'attempt:v1:99999999-9999-4999-8999-999999999999';
+  const updated = await journal.update(
+    { ...entry(OP), attemptId },
+    { expectedPhase: 'send' },
+  );
+  assert.equal(updated.attemptId, attemptId);
+  await assert.rejects(
+    journal.update({ ...entry(OP), attemptId }, { expectedPhase: 'prompt' }),
+    /recovery_journal_superseded/,
+  );
+  await assert.rejects(
+    journal.update({ ...entry(OP), phase: 'prompt' }, { expectedPhase: 'send' }),
+    /recovery_journal_superseded/,
+  );
+  assert.equal(await journal.markOutcomeUnknown(OP), true);
+  await assert.rejects(
+    journal.update({ ...entry(OP), attemptId }, { expectedPhase: 'send' }),
+    /recovery_journal_superseded/,
+  );
+  assert.equal((await journal.load())[0]?.state, 'outcome_unknown');
+});
+
 test('operation status helpers keep lost receipts conservative and expose only a manual check action', async () => {
   assert.equal(dispositionForRecoveryStatus('accepted'), 'known_success');
   assert.equal(dispositionForRecoveryStatus('completed'), 'known_success');

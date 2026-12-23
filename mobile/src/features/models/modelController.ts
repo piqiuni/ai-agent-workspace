@@ -290,7 +290,7 @@ export class MobileModelController {
         await this.rejectPendingSend();
         return false;
       }
-      await this.markPendingUnknown(input.operationId);
+      if (!(await this.markPendingUnknown(input.operationId))) return false;
       this.setState({
         ...this.state,
         phase: 'error',
@@ -332,7 +332,7 @@ export class MobileModelController {
   }
 
   async resume(): Promise<boolean> {
-    if (this.isStopping()) return false;
+    if (this.isStopping() || this.sendInFlight) return false;
     if (this.recoveryPromise) return this.recoveryPromise;
     if (this.state.pendingOperation) {
       this.recoveryPromise = this.resolvePendingOperation().finally(() => {
@@ -499,7 +499,7 @@ export class MobileModelController {
       return false;
     }
     const pending = this.state.pendingOperation;
-    if (pending) await this.markPendingUnknown(pending.operationId);
+    if (pending && !(await this.markPendingUnknown(pending.operationId))) return false;
     this.setState({
       ...this.state,
       phase: 'error',
@@ -747,30 +747,23 @@ export class MobileModelController {
     try {
       await this.pendingJournal.update(operation);
       return !this.isStopping();
-    } catch {
-      this.failJournal();
+    } catch (error) {
+      if (error instanceof Error && error.message === 'recovery_journal_superseded') this.setState({ ...this.state, phase: 'error', errorCode: 'model_operation_outcome_unknown' });
+      else this.failJournal();
       return false;
     }
   }
 
-  private async markPendingUnknown(operationId: string): Promise<void> {
-    if (!this.pendingJournal) return;
-    try {
-      await this.pendingJournal.markOutcomeUnknown(operationId);
-    } catch {
-      this.failJournal();
-    }
+  private async markPendingUnknown(operationId: string): Promise<boolean> {
+    if (!this.pendingJournal) return true;
+    try { await this.pendingJournal.markOutcomeUnknown(operationId); return true; }
+    catch { this.failJournal(); return false; }
   }
 
   private async settlePending(operationId: string): Promise<boolean> {
     if (!this.pendingJournal) return true;
-    try {
-      await this.pendingJournal.settle(operationId);
-      return true;
-    } catch {
-      this.failJournal();
-      return false;
-    }
+    try { await this.pendingJournal.settle(operationId); return true; }
+    catch { this.failJournal(); return false; }
   }
 
   private failJournal(): void {

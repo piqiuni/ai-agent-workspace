@@ -4,13 +4,19 @@ import test from 'node:test';
 import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
 import {
   authenticatedConnectionRecoveryScope,
+  readAutomaticConnectionRecoveryBlock,
   readConnectionRecovery,
   recoverConnectionOnRoute,
 } from '../src/features/connect/connectionRecovery';
+import type { GatewayConnectionController } from '../src/features/connect/connectionController';
 import type {
   GatewayRouteChannel,
   SshRouteDialInput,
 } from '../src/features/connect/routeDialer';
+import type {
+  AutomaticConnectionBlock,
+  ConnectionState,
+} from '../src/features/connect/types';
 import type { SecureKeyValueStore } from '../src/security/secureKeyValueStore';
 import { createOperationRecoveryJournal } from '../src/features/recovery';
 import { mobileRouteKey } from '../src/transport/routes/routeSelection';
@@ -52,7 +58,12 @@ function memoryStorage(): SecureKeyValueStore {
   };
 }
 
-async function recoveryStack() {
+async function recoveryStack(options: {
+  readonly automaticConnectionBlock?: (input: {
+    readonly record: Awaited<ReturnType<typeof approvedRecord>>;
+    readonly getState: () => ConnectionState;
+  }) => () => AutomaticConnectionBlock | null | Promise<AutomaticConnectionBlock | null>;
+} = {}) {
   const clock = new FakeClock();
   const security = new FakeNativeSecurityAdapter(clock.now);
   const store = new InMemoryConnectionMetadataStore();
@@ -71,19 +82,37 @@ async function recoveryStack() {
       return new FakeRelayChannel() as GatewayRouteChannel;
     },
   };
-  const controller = controllerFor(
+  let controller!: GatewayConnectionController;
+  const automaticConnectionBlock = options.automaticConnectionBlock?.({
+    record,
+    getState: () => controller.getState(),
+  });
+  const scheduler = new FakeScheduler(clock);
+  controller = controllerFor(
     record,
     security,
     relay,
     e2ee,
     protocol,
-    new FakeScheduler(clock),
+    scheduler,
     clock,
     store,
     undefined,
     ssh,
+    automaticConnectionBlock,
   );
-  return { clock, security, store, record, relay, e2ee, protocol, inputs, controller };
+  return {
+    clock,
+    security,
+    store,
+    record,
+    relay,
+    e2ee,
+    protocol,
+    inputs,
+    scheduler,
+    controller,
+  };
 }
 
 test('recovery scope comes only from an authenticated gateway, device and opaque user scope', async () => {
@@ -172,6 +201,68 @@ test('durable unknown operation blocks automatic reconnect and explicit recovery
   await stack.controller.dispose();
 });
 
+test('in-flight write promoted to unknown blocks automatic reconnect and default route switch until explicit recovery', async () => {
+  const storage = memoryStorage();
+  const stack = await recoveryStack({
+    automaticConnectionBlock: ({ record, getState }) => () =>
+      readAutomaticConnectionRecoveryBlock({
+        record,
+        state: getState(),
+        storage,
+      }),
+  });
+  const ready = await stack.controller.connect();
+  const scope = authenticatedConnectionRecoveryScope(stack.record, ready);
+  assert.ok(scope);
+  const journal = createOperationRecoveryJournal(scope, { storage });
+  await journal.begin(
+    {
+      domain: 'model',
+      operationId: OP_UNKNOWN,
+      method: 'models.chat.send',
+      targetId: null,
+      fingerprint: 'f'.repeat(64),
+      phase: 'send',
+      promptId: 'prompt:v1:66666666-6666-4666-8666-666666666666',
+      promptOperationIds: [],
+      createOperationId: null,
+      chatId: null,
+      attemptId: null,
+      recordedAt: NOW,
+    },
+    { exclusiveDomain: 'model' },
+  );
+  stack.relay.channels[0]?.serverClose({ code: 1006, reason: 'transport_offline' });
+  const deadline = Date.now() + 1_500;
+  while (stack.controller.getState().failure?.code !== 'write_outcome_unknown') {
+    if (Date.now() >= deadline) throw new Error('timed out waiting for durable recovery fence');
+    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+  }
+  assert.equal(stack.controller.getState().phase, 'offline');
+  assert.equal(stack.relay.dialCalls, 1);
+  assert.equal(stack.inputs.length, 0);
+  assert.equal(stack.scheduler.pending.filter((entry) => !entry.cancelled).length, 0);
+  assert.equal((await journal.load())[0]?.state, 'outcome_unknown');
+
+  const automatic = await stack.controller.connect();
+  assert.equal(automatic.failure?.code, 'write_outcome_unknown');
+  assert.equal(stack.relay.dialCalls, 1);
+  assert.equal(stack.inputs.length, 0);
+
+  const explicit = await recoverConnectionOnRoute({
+    record: stack.record,
+    state: stack.controller.getState(),
+    routeKey: mobileRouteKey(SSH_ROUTE),
+    storage,
+    controller: stack.controller,
+  });
+  assert.equal(explicit.ok, true);
+  assert.equal(stack.controller.getState().route?.kind, 'ssh');
+  assert.equal(stack.relay.dialCalls, 1);
+  assert.equal(stack.inputs.length, 1);
+  await stack.controller.dispose();
+});
+
 test('unreadable journal and unauthenticated scope fail closed before disconnecting', async () => {
   const stack = await recoveryStack();
   const ready = await stack.controller.connect();
@@ -229,6 +320,7 @@ test('connection UI exposes only journal-authorized route recovery actions', () 
   assert.match(actions, /onRecoverRoute\(routeKey\)/);
   assert.match(actions, /testID=\{`recover-route-/);
   assert.doesNotMatch(actions, /selectGatewayRoute/);
-  assert.match(provider, /automaticConnectionBlock: \(\) => recoveryFenceRef\.current/);
+  assert.match(provider, /readAutomaticConnectionRecoveryBlock/);
+  assert.match(provider, /automaticConnectionBlock,/);
   assert.match(provider, /recoverConnectionOnRoute\(/);
 });

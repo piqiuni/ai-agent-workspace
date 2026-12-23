@@ -649,7 +649,8 @@ export function controllerFor(
   store: InMemoryConnectionMetadataStore,
   onMetadataError?: () => void,
   sshRoute?: SshRouteDialer,
-  automaticConnectionBlock?: () => AutomaticConnectionBlock | null,
+  automaticConnectionBlock?: () => AutomaticConnectionBlock | null |
+    Promise<AutomaticConnectionBlock | null>,
 ): GatewayConnectionController {
   return new GatewayConnectionController(record, {
     security,

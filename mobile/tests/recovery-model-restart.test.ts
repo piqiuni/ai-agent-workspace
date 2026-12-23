@@ -7,6 +7,7 @@ import {
   type DirectAssistantClientHandle,
 } from '../src/features/models/directAssistantSession';
 import { MobileModelController } from '../src/features/models/modelController';
+import { ModelOperationRejectedError } from '../src/features/models/modelOperationErrors';
 import { resolveModelOperationStatus } from '../src/features/models/modelPendingState';
 import type {
   MobileModelGatewayClient,
@@ -473,6 +474,104 @@ test('concurrent model sends are single-flight in one controller and atomically 
   assert.equal(handleA.dispatchCalls.length, 1);
   await controllerA.dispose();
   await controllerB.dispose();
+});
+
+test('deferred model dispatch rejects resume while pending and completes exactly once', async () => {
+  const storage = memoryStorage();
+  const scope = { gatewayId: GATEWAY, deviceId: DEVICE, userScope: USER_A };
+  const gate = deferred<void>();
+  const handle = new FakeHandle();
+  handle.dispatchGate = gate.promise;
+  const controller = new MobileModelController(handle, {
+    pendingJournal: createModelPendingRecoveryJournal(
+      createOperationRecoveryJournal(scope, { storage }),
+    ),
+  });
+  await controller.start();
+  const sending = controller.send({ operationId: OP, content: 'deferred completion' });
+  while (handle.dispatchCalls.length === 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(controller.getState().phase, 'submitting');
+  assert.equal(await controller.resume(), false);
+  assert.equal(handle.resolveCalls.length, 0);
+  assert.equal(controller.getState().pendingOperation?.operationId, OP);
+  gate.resolve();
+  assert.equal(await sending, true);
+  assert.equal(handle.dispatchCalls.length, 1);
+  assert.equal(handle.resolveCalls.length, 0);
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().pendingOperation, null);
+  assert.equal(controller.getState().confirmedSendOperationId, OP);
+  assert.deepEqual(
+    await createOperationRecoveryJournal(scope, { storage }).load(),
+    [],
+  );
+  await controller.dispose();
+});
+
+test('deferred rejected model dispatch rejects resume and settles only after rejection', async () => {
+  const storage = memoryStorage();
+  const scope = { gatewayId: GATEWAY, deviceId: DEVICE, userScope: USER_A };
+  const gate = deferred<void>();
+  const handle = new FakeHandle();
+  handle.dispatchGate = gate.promise.then(() => {
+    throw new ModelOperationRejectedError('provider_rejected');
+  });
+  const controller = new MobileModelController(handle, {
+    pendingJournal: createModelPendingRecoveryJournal(
+      createOperationRecoveryJournal(scope, { storage }),
+    ),
+  });
+  await controller.start();
+  const sending = controller.send({ operationId: OP, content: 'deferred rejection' });
+  while (handle.dispatchCalls.length === 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(await controller.resume(), false);
+  assert.equal(handle.resolveCalls.length, 0);
+  gate.resolve();
+  assert.equal(await sending, false);
+  assert.equal(handle.dispatchCalls.length, 1);
+  assert.equal(controller.getState().phase, 'ready');
+  assert.equal(controller.getState().errorCode, 'model_send_rejected');
+  assert.equal(controller.getState().pendingOperation, null);
+  assert.equal(controller.getState().confirmedSendOperationId, null);
+  assert.deepEqual(
+    await createOperationRecoveryJournal(scope, { storage }).load(),
+    [],
+  );
+  await controller.dispose();
+});
+
+test('stale dispatch cannot overwrite a journal record promoted to outcome_unknown', async () => {
+  const storage = memoryStorage();
+  const scope = { gatewayId: GATEWAY, deviceId: DEVICE, userScope: USER_A };
+  const gate = deferred<void>();
+  const handle = new FakeHandle();
+  handle.dispatchGate = gate.promise;
+  const controller = new MobileModelController(handle, {
+    pendingJournal: createModelPendingRecoveryJournal(
+      createOperationRecoveryJournal(scope, { storage }),
+    ),
+  });
+  await controller.start();
+  const sending = controller.send({ operationId: OP, content: 'unknown outcome' });
+  while (handle.dispatchCalls.length === 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
+  const durable = createOperationRecoveryJournal(scope, { storage });
+  assert.equal(await durable.markOutcomeUnknown(OP), true);
+  assert.equal(await controller.resume(), false);
+  gate.resolve();
+  assert.equal(await sending, false);
+  const state = controller.getState();
+  assert.equal(state.phase, 'error');
+  assert.equal(state.errorCode, 'model_operation_outcome_unknown');
+  assert.equal(state.pendingOperation?.operationId, OP);
+  assert.equal(state.confirmedSendOperationId, null);
+  assert.equal((await durable.load())[0]?.state, 'outcome_unknown');
+  await controller.dispose();
 });
 
 test('model operation status lookup is bounded and abortable instead of hanging recovery', async () => {

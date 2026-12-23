@@ -34,6 +34,7 @@ export {
 export { gatewaySourceInvalidationForTransition } from './gatewaySourceTransitions';
 export {
   authenticatedConnectionRecoveryScope,
+  readAutomaticConnectionRecoveryBlock,
   readConnectionRecovery,
   recoverConnectionOnRoute,
   type ConnectionRecoveryReadResult,

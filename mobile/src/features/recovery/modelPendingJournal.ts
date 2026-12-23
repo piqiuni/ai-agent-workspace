@@ -5,6 +5,7 @@ import type {
 } from '../models/types';
 import type {
   OperationRecoveryJournal,
+  OperationRecoveryPhase,
   RecoveryJournalEntry,
 } from './operationJournal';
 
@@ -46,6 +47,7 @@ export function createModelPendingRecoveryJournal(
     recordedAt,
   });
   let recordedAt = now();
+  let lastPhase: OperationRecoveryPhase | null = null;
 
   return {
     async loadPending() {
@@ -57,6 +59,7 @@ export function createModelPendingRecoveryJournal(
       const entry = pending[0];
       if (!entry) return null;
       recordedAt = entry.recordedAt;
+      lastPhase = entry.phase;
       return toPendingOperation(entry);
     },
     async begin(operation) {
@@ -71,15 +74,33 @@ export function createModelPendingRecoveryJournal(
       ) {
         throw new Error('recovery_journal_superseded');
       }
+      lastPhase = started.phase;
     },
     async update(operation) {
-      await journal.update(entryFor(operation, recordedAt));
+      const updated = await journal.update(entryFor(operation, recordedAt), {
+        expectedPhase: lastPhase,
+      });
+      if (
+        updated.state !== 'pending' ||
+        updated.operationId !== operation.operationId ||
+        updated.phase !== operation.phase ||
+        updated.createOperationId !== operation.createOperationId ||
+        updated.chatId !== operation.chatId ||
+        updated.attemptId !== operation.attemptId
+      ) {
+        throw new Error('recovery_journal_superseded');
+      }
+      lastPhase = updated.phase;
     },
     async markOutcomeUnknown(operationId) {
-      await journal.markOutcomeUnknown(operationId);
+      if (!(await journal.markOutcomeUnknown(operationId))) {
+        throw new Error('recovery_journal_not_found');
+      }
     },
     async settle(operationId) {
-      await journal.settle(operationId);
+      if (!(await journal.settle(operationId))) {
+        throw new Error('recovery_journal_not_found');
+      }
     },
   };
 }

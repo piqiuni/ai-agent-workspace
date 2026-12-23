@@ -33,6 +33,7 @@ import {
   findSupportedMethod,
   isRecord,
   performRelayCredentialRefresh,
+  readAutomaticConnectionBlock,
   uuidFromRandomBytes,
   validateProtocolReady,
   withControllerTimeout,
@@ -86,7 +87,8 @@ export class GatewayConnectionController {
   readonly #handshakeTimeoutMs: number;
   readonly #onMetadataError?: () => void;
   readonly #onAuthorizationRevoked?: () => Promise<void> | void;
-  readonly #automaticConnectionBlock?: () => AutomaticConnectionBlock | null;
+  readonly #automaticConnectionBlock?: () => AutomaticConnectionBlock | null |
+    Promise<AutomaticConnectionBlock | null>;
   readonly #listeners = new Set<(state: ConnectionState) => void>();
   #state: ConnectionState = initialConnectionState;
   #generation = 0;
@@ -211,8 +213,8 @@ export class GatewayConnectionController {
     ) {
       return this.#state;
     }
-    if (this.#blockAutomaticConnection()) return this.#state;
     this.#clearReconnectTimer();
+    if (await this.#blockAutomaticConnection()) return this.#state;
     await this.#connectAttempt(1);
     return this.#state;
   }
@@ -228,7 +230,7 @@ export class GatewayConnectionController {
       return this.#state;
     }
     this.#clearReconnectTimer();
-    await this.#connectAttempt(1, route);
+    await this.#connectAttempt(1, route, true);
     return this.#state;
   }
 
@@ -268,8 +270,8 @@ export class GatewayConnectionController {
     this.#listeners.clear();
   }
 
-  async #connectAttempt(attempt: number, selectedRoute?: MobileRouteDescriptor): Promise<void> {
-    if (selectedRoute === undefined && this.#blockAutomaticConnection()) return;
+  async #connectAttempt(attempt: number, selectedRoute?: MobileRouteDescriptor, allowRecovery = false): Promise<void> {
+    if (!allowRecovery && await this.#blockAutomaticConnection()) return;
     if (this.#sshClosePending && !(await this.#runCleanup('retry_ssh_close'))) return;
     const route =
       selectedRoute ?? selectGatewayRoute(this.#record.routes, this.#sshRoute);
@@ -531,9 +533,16 @@ export class GatewayConnectionController {
   async #handleFailure(error: unknown, attempt: number, generation: number, selectedRoute?: MobileRouteDescriptor): Promise<void> {
     if (generation !== this.#generation || this.#disposed) return;
     const at = this.#now();
-    let failure = classifyConnectionFailure(error, at);
-    if (failure.retryable && this.#blockAutomaticConnection()) return;
-    if (failure.retryable && attempt < this.#policy.maxAttempts) {
+    const failure = classifyConnectionFailure(error, at);
+    if (!failure.retryable) {
+      this.#dispatch({ type: 'failed', failure, at });
+      return;
+    }
+    this.#dispatch(connectionFailureEvent(failure.code, at));
+    const block = await readAutomaticConnectionBlock(this.#automaticConnectionBlock);
+    if (generation !== this.#generation || this.#disposed) return;
+    if (block !== null) { this.#dispatch(connectionFailureEvent(block, this.#now())); return; }
+    if (attempt < this.#policy.maxAttempts) {
       const delay = reconnectDelayMs(this.#policy, attempt);
       const retryAt = at + delay;
       this.#dispatch({ type: 'failed', failure, retryAt, at });
@@ -544,12 +553,7 @@ export class GatewayConnectionController {
         if (this.#state.phase !== 'reconnecting') return;
         void this.#connectAttempt(attempt + 1, selectedRoute);
       }, delay);
-      return;
     }
-    if (failure.retryable) {
-      failure = Object.freeze({ ...failure, retryable: false });
-    }
-    this.#dispatch({ type: 'failed', failure, at });
   }
 
   async #cleanupAttempt(reason: string): Promise<void> {
@@ -625,11 +629,10 @@ export class GatewayConnectionController {
     this.#reconnectTimer = null;
   }
 
-  #blockAutomaticConnection(): boolean {
-    const block = this.#automaticConnectionBlock?.() ?? null;
+  async #blockAutomaticConnection(): Promise<boolean> {
+    const block = await readAutomaticConnectionBlock(this.#automaticConnectionBlock);
     if (block === null) return false;
-    this.#dispatch(connectionFailureEvent(block, this.#now()));
-    return true;
+    this.#dispatch(connectionFailureEvent(block, this.#now())); return true;
   }
 
   #clearCredentialRefreshTimer(): void {

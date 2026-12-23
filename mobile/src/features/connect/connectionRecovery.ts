@@ -116,6 +116,18 @@ export async function readConnectionRecovery(input: {
   };
 }
 
+export async function readAutomaticConnectionRecoveryBlock(input: {
+  readonly record: ApprovedGatewayRecord | null;
+  readonly state: ConnectionState;
+  readonly storage?: SecureKeyValueStore;
+}): Promise<AutomaticConnectionBlock | null> {
+  if (input.state.lastConnectedAt === undefined || input.state.userScope === undefined) {
+    return null;
+  }
+  const recovery = await readConnectionRecovery(input);
+  return recovery.status === 'ready' ? recovery.block : 'recovery_unavailable';
+}
+
 export async function recoverConnectionOnRoute(input: {
   readonly record: ApprovedGatewayRecord | null;
   readonly state: ConnectionState;

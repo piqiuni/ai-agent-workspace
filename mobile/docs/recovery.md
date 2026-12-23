@@ -55,7 +55,12 @@ read-then-write the same scope concurrently. Model `begin` is exclusive by
 domain: any existing model operation makes a second start fail before dispatch.
 `MobileModelController` also holds a synchronous single-flight send lock until
 the pending record is durable. A conflicting or superseded begin result halts
-that send before any Provider call.
+that send before any Provider call. While a send is in flight, `resume()` is
+rejected until dispatch settles; it cannot query and confirm the same operation
+in parallel. Journal updates fail closed when the stored record is already
+`outcome_unknown`, when its phase differs from the wrapper's expected phase, or
+when it would move backward. A stale dispatch therefore cannot overwrite an
+unknown outcome or clear a concurrently recovered state.
 
 The Model controller uses `modelPendingJournal.ts` to journal the complete
 multi-stage intent (prompt operation IDs, chat creation, and paid send) before
@@ -109,6 +114,15 @@ approved record. Unknown operation IDs remain active in the provider's
 automatic-connect callback, so automatic connect and transport retries stay
 blocked without overwriting the selected manual recovery path.
 
+The automatic-connect fence is never trusted as a stale in-memory snapshot.
+After transport failure the controller first records an offline failure, waits
+for any pending provider journal refresh, and re-reads the durable journal for
+the authenticated scope before scheduling a reconnect or selecting a default
+route. It performs the same fresh read again before a scheduled retry dials, so
+a write that becomes `outcome_unknown` after the connection was ready prevents
+the default Relay path and every automatic retry until the user explicitly
+invokes authorized-route recovery.
+
 The Connection screen exposes one recovery action for each route already stored
 in the approved record. Route descriptors are never synthesized from untrusted
 UI input. The server `operations.status` lookup also consumes an in-flight
@@ -142,11 +156,13 @@ Focused mobile coverage:
 
 - `tests/recovery-scope-journal.test.ts`: server-derived scope isolation,
   metadata-only journal, restart promotion to unknown, corruption/secret/capacity
-  failures, ledger status/timeout normalization.
+  failures, stale phase/unknown update rejection, ledger status/timeout
+  normalization.
 - `tests/recovery-model-restart.test.ts`: pending-before-dispatch journal,
   lost-receipt restart, `operations.status` recovery, user/grant isolation,
   no second paid dispatch, same-controller/cross-controller send concurrency,
-  and bounded/abortable status timeout.
+  deferred-dispatch concurrent resume/reject/complete paths, stale dispatch
+  against an unknown journal, and bounded/abortable status timeout.
 - `tests/recovery-inbox-route.test.ts`: user-scoped Inbox partition, route
   replacement cache clearing, legacy key migration, missing-scope fail-closed,
   delayed reconciliation CAS, ledger reconciliation without dispatch, and
@@ -158,7 +174,8 @@ Focused mobile coverage:
   `tests/connection-controller.test.ts`: authenticated scope derivation,
   `connectRoute` fresh handshakes, automatic reconnect blocking, unreadable
   journal fail-closed behavior, explicit authorized-route recovery through the
-  durable journal adapter, and Connection screen route-action wiring.
+  durable journal adapter, an in-flight write promoted to unknown then
+  disconnect/retry attempt, and Connection screen route-action wiring.
 - `tests/recovery-composer-route.test.ts`: route epoch clears the old snapshot
   and blocks send until the fresh authoritative snapshot completes; refresh
   also blocks send.

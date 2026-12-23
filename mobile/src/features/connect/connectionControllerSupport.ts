@@ -53,7 +53,8 @@ interface ConnectionControllerDependencies {
   readonly handshakeTimeoutMs?: number;
   readonly onMetadataError?: () => void;
   readonly onAuthorizationRevoked?: () => Promise<void> | void;
-  readonly automaticConnectionBlock?: () => AutomaticConnectionBlock | null;
+  readonly automaticConnectionBlock?: () => AutomaticConnectionBlock | null |
+    Promise<AutomaticConnectionBlock | null>;
 }
 
 class AttemptCancelled extends Error {}
@@ -342,6 +343,16 @@ function connectionFailureEvent(code: ConnectionFailureCode, at: number): Connec
     failure: Object.freeze({ code, retryable: false, at }),
     at,
   };
+}
+
+export async function readAutomaticConnectionBlock(
+  reader?: () => AutomaticConnectionBlock | null | Promise<AutomaticConnectionBlock | null>,
+): Promise<AutomaticConnectionBlock | null> {
+  try {
+    return (await reader?.()) ?? null;
+  } catch {
+    return 'recovery_unavailable';
+  }
 }
 
 function credentialRefreshDelay(

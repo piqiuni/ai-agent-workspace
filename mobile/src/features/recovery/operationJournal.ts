@@ -65,7 +65,10 @@ export interface OperationRecoveryJournal {
     entry: NewRecoveryJournalEntry,
     options?: { readonly exclusiveDomain?: OperationRecoveryDomain },
   ): Promise<RecoveryJournalEntry>;
-  update(entry: NewRecoveryJournalEntry): Promise<RecoveryJournalEntry>;
+  update(
+    entry: NewRecoveryJournalEntry,
+    options?: { readonly expectedPhase?: OperationRecoveryPhase | null },
+  ): Promise<RecoveryJournalEntry>;
   markOutcomeUnknown(operationId: string): Promise<boolean>;
   settle(operationId: string): Promise<boolean>;
 }
@@ -195,7 +198,7 @@ export function createOperationRecoveryJournal(
       });
     },
 
-    async update(input) {
+    async update(input, updateOptions) {
       return exclusive(async () => {
         const next = validateEntry({ ...input, state: 'pending' });
         const partition = await read();
@@ -204,7 +207,14 @@ export function createOperationRecoveryJournal(
         if (!sameOperationIdentity(existing, next)) {
           throw new Error('recovery_journal_conflict');
         }
-        if (existing.state === 'outcome_unknown') return existing;
+        if (
+          existing.state !== 'pending' ||
+          (updateOptions?.expectedPhase !== undefined &&
+            existing.phase !== updateOptions.expectedPhase) ||
+          !validPhaseAdvance(existing.phase, next.phase)
+        ) {
+          throw new Error('recovery_journal_superseded');
+        }
         partition.entries.set(next.operationId, next);
         await write(partition);
         return next;
@@ -450,4 +460,14 @@ function sameOperationIdentity(
     left.targetId === right.targetId &&
     left.fingerprint === right.fingerprint
   );
+}
+
+function validPhaseAdvance(
+  existing: OperationRecoveryPhase | null,
+  next: OperationRecoveryPhase | null,
+): boolean {
+  if (existing === next) return true;
+  if (existing === 'prompt') return next === 'create_chat' || next === 'send';
+  if (existing === 'create_chat') return next === 'send';
+  return false;
 }
