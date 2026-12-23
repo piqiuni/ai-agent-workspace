@@ -16,7 +16,14 @@ import { GatewayMobileSessionReadModel } from "../src/mobile/protocol/gatewaySes
 import type { GatewayMobileSessionSource } from "../src/mobile/protocol/gatewaySessionSource.js";
 import { LocalGatewaySessionFixture } from "../src/mobile/protocol/fixtures/localGatewaySessionSource.js";
 import { InMemoryOperationLedger } from "../src/mobile/protocol/operationLedger.js";
-import { registerMobileSessionReadModel } from "../src/mobile/protocol/sessionAdapter.js";
+import {
+  registerMobileSessionReadModel,
+  type MobileSessionTranscriptItem,
+} from "../src/mobile/protocol/sessionAdapter.js";
+import {
+  createGatewayMobileSessionSource,
+  GatewaySessionSourceError,
+} from "../src/mobile/protocol/gatewaySessionSource.js";
 import {
   gatewaySessionId,
   MOBILE_WORK_MAX_ATTENTION,
@@ -132,6 +139,13 @@ function fixtureTranscript(): TranscriptTurn[] {
         : `Message ${index + 1}`,
     ),
   );
+}
+
+function transcriptText(item: MobileSessionTranscriptItem): string {
+  return item.kind === "message" &&
+    item.blocks[0]?.kind === "text"
+    ? item.blocks[0].text
+    : "";
 }
 
 function fixture(options: { readonly maxReplayEvents?: number } = {}) {
@@ -285,8 +299,207 @@ test("work and transcript cursors replay deltas, reject gaps and resync on epoch
   const delta = transcriptStream.resolveResume(transcript.cursor);
   assert.equal(delta.kind, "replay_then_live");
   if (delta.kind === "replay_then_live") {
+    assert.equal(delta.events.length, 1);
     assert.deepEqual((delta.events[0]?.delta as { kind?: string }).kind, "item.upsert");
+    assert.equal(
+      (delta.events[0]?.delta as { beforeItemId?: unknown }).beforeItemId,
+      null,
+    );
   }
+});
+
+test("transcript stream diffs only the subscribed window and carries insertion ordering", async () => {
+  const { model, source, codexId } = fixture();
+  const signal = new AbortController().signal;
+  const first = await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  const original = fixtureTranscript();
+  const appended = [...original, textTurn(241, "Fresh tail")];
+  source.replaceTranscript(codexId, appended);
+  const second = await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  const stream = await model.openTranscriptStream(
+    {
+      topic: "session.transcript",
+      target: { kind: "session", id: codexId },
+      fromCursor: first.cursor,
+    },
+    AUTH,
+    signal,
+  );
+  const appendReplay = stream.resolveResume(first.cursor);
+  assert.equal(appendReplay.kind, "replay_then_live");
+  if (appendReplay.kind !== "replay_then_live") return;
+  assert.equal(appendReplay.events.length, 1);
+  assert.equal(
+    (appendReplay.events[0]?.delta as { beforeItemId?: unknown }).beforeItemId,
+    null,
+  );
+
+  const inserted = [...appended];
+  inserted.splice(inserted.length - 1, 0, textTurn(242, "Inserted before tail"));
+  source.replaceTranscript(codexId, inserted);
+  const third = await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  const insertReplay = stream.resolveResume(second.cursor);
+  assert.equal(insertReplay.kind, "replay_then_live");
+  if (insertReplay.kind !== "replay_then_live") return;
+  assert.equal(insertReplay.events.length, 1);
+  assert.equal(
+    insertReplay.events.some((entry) => (entry.delta as { kind?: string }).kind === "item.remove"),
+    false,
+  );
+  const insertedDelta = insertReplay.events[0]?.delta as {
+    kind: string;
+    item: MobileSessionTranscriptItem;
+    beforeItemId: string | null;
+  };
+  assert.equal(insertedDelta.beforeItemId, third.items.at(-1)?.id);
+});
+
+test("501-turn history tokens survive append without skips or duplicates and expire on missing anchors", async () => {
+  const data = fixtureData();
+  const codexId = gatewaySessionId("host-local", "codex", "native-codex-1");
+  const turns = Array.from({ length: 501 }, (_, index) =>
+    textTurn(index + 1, `Message ${index + 1}`),
+  );
+  const source = new LocalGatewaySessionFixture({
+    work: data,
+    transcripts: { [codexId]: turns },
+  });
+  const model = new GatewayMobileSessionReadModel({
+    source,
+    now: () => NOW,
+    transcriptRefreshMs: 0,
+  });
+  const signal = new AbortController().signal;
+  const initial = await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  assert.equal(transcriptText(initial.items[0]!), "Message 422");
+  assert.equal(transcriptText(initial.items.at(-1)!), "Message 501");
+  assert.ok(initial.olderPageToken);
+
+  const appended = [...turns, textTurn(502, "Message 502")];
+  source.replaceTranscript(codexId, appended);
+  await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+
+  const page = await model.readTranscriptHistory(
+    { sessionId: codexId, pageToken: initial.olderPageToken! },
+    AUTH,
+    signal,
+  );
+  assert.equal(transcriptText(page.items[0]!), "Message 342");
+  assert.equal(transcriptText(page.items.at(-1)!), "Message 421");
+  const initialIds = new Set(initial.items.map((item) => item.id));
+  assert.equal(page.items.some((item) => initialIds.has(item.id)), false);
+  const repeated = await model.readTranscriptHistory(
+    { sessionId: codexId, pageToken: initial.olderPageToken! },
+    AUTH,
+    signal,
+  );
+  assert.deepEqual(
+    repeated.items.map((item) => item.id),
+    page.items.map((item) => item.id),
+  );
+  assert.ok(page.olderPageToken);
+  const nextPage = await model.readTranscriptHistory(
+    { sessionId: codexId, pageToken: page.olderPageToken! },
+    AUTH,
+    signal,
+  );
+  assert.equal(transcriptText(nextPage.items[0]!), "Message 262");
+  assert.equal(transcriptText(nextPage.items.at(-1)!), "Message 341");
+  assert.equal(
+    nextPage.items.some((item) => page.items.some((prior) => prior.id === item.id)),
+    false,
+  );
+
+  source.replaceTranscript(
+    codexId,
+    appended.filter((_turn, index) => index + 1 !== 422),
+  );
+  await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  await assert.rejects(
+    model.readTranscriptHistory(
+      { sessionId: codexId, pageToken: initial.olderPageToken! },
+      AUTH,
+      signal,
+    ),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "page_token_expired",
+  );
+
+  source.replaceTranscript(
+    codexId,
+    Array.from({ length: 500 }, (_, index) =>
+      textTurn(1_000 + index, `Reset A ${index}`),
+    ),
+  );
+  const reset = await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  assert.ok(reset.olderPageToken);
+  source.replaceTranscript(
+    codexId,
+    Array.from({ length: 500 }, (_, index) =>
+      textTurn(2_000 + index, `Reset B ${index}`),
+    ),
+  );
+  await model.readTranscriptSnapshot({ sessionId: codexId }, AUTH, signal);
+  await assert.rejects(
+    model.readTranscriptHistory(
+      { sessionId: codexId, pageToken: reset.olderPageToken! },
+      AUTH,
+      signal,
+    ),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "page_token_expired",
+  );
+});
+
+test("non-authoritative discovery warnings surface as unavailable instead of empty work", async () => {
+  const host = {
+    id: "host-1",
+    userId: AUTH.userId,
+    config: { name: "Local", kind: "local" as const },
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const workspace = {
+    id: "workspace-1",
+    userId: AUTH.userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: "/Users/example/repo",
+    branch: "main",
+    kind: "checkout" as const,
+    parentWorkspaceId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const warningsSource = createGatewayMobileSessionSource({
+    listHosts: () => [host],
+    listWorkspaces: () => [workspace],
+    listProjects: () => [],
+    discoverIndexedSessions: async () => ({
+      sessions: [],
+      warnings: [{
+        hostId: host.id,
+        provider: "codex",
+        message: "Host is disconnected",
+      }],
+    }),
+  });
+  await assert.rejects(
+    warningsSource.listWork(AUTH.userId, new AbortController().signal),
+    (error: unknown) =>
+      error instanceof GatewaySessionSourceError && error.code === "unavailable",
+  );
+
+  const emptySource = createGatewayMobileSessionSource({
+    listHosts: () => [host],
+    listWorkspaces: () => [workspace],
+    listProjects: () => [],
+    discoverIndexedSessions: async () => ({ sessions: [], warnings: [] }),
+  });
+  const empty = await emptySource.listWork(AUTH.userId, new AbortController().signal);
+  assert.equal(empty.hosts.length, 1);
+  assert.equal(empty.workspaces.length, 1);
+  assert.equal(empty.sessions.length, 0);
 });
 
 test("transcript history pages are bounded, opaque and expire safely", async () => {

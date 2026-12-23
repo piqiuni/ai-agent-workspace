@@ -117,8 +117,16 @@ session/attention deltas, ACK, cursor gaps, epoch replacement, and server
 `resync_required`. `SessionController` consumes the same stream contract for
 the session transcript, including the bounded latest window, backward
 `olderPageToken` pages, live `item.upsert` / `item.remove` deltas, and epoch
-replacement. Server `resync-required` events trigger a fresh snapshot fetch
-through the existing controllers instead of guessing missing events.
+replacement. `item.upsert` carries `beforeItemId` ordering metadata; a missing
+target triggers a controlled resync instead of appending blindly. Backward page
+tokens bind session, epoch, generation, and an item anchor, so appends do not
+shift or duplicate history pages. Server `resync-required` events trigger a
+fresh snapshot fetch through the existing controllers instead of guessing
+missing events.
+
+Real clients defer ACK transmission until the controller's event callback has
+returned and the protocol stream runtime has accepted that cursor. Callback
+failure rejects the pending ACK and keeps the stream fail-closed.
 
 The Work screen distinguishes loading, authoritative empty, offline cached,
 revoked, permission-denied, unsupported, incompatible, no-Gateway, and error

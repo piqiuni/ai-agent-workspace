@@ -8,7 +8,7 @@ import type {
   TranscriptTurn,
 } from "../sessions.js";
 import { imageMediaRefFromBase64 } from "../sessions/imagePayload.js";
-import { runRemote } from "../rpc/host-connection.js";
+import { runRemoteAsync } from "../rpc/host-connection.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { parseClaudeSessionTail } from "./discovery.js";
 import { REMOTE_FIND } from "./remoteScripts.js";
@@ -109,12 +109,22 @@ function findClaudeSessionFileFromHome(
   return null;
 }
 
-function remoteClaudeSessionFile(
+async function remoteClaudeSessionFile(
   config: HostConfig,
   home: string,
   nativeId: string,
-): ClaudeSessionFile | null {
-  const result = runRemote(config, ["python3", "-c", REMOTE_FIND, home, nativeId], 30_000);
+  signal?: AbortSignal,
+  runner: typeof runRemoteAsync = runRemoteAsync,
+): Promise<ClaudeSessionFile | null> {
+  signal?.throwIfAborted();
+  const result = await runner(
+    config,
+    ["python3", "-c", REMOTE_FIND, home, nativeId],
+    30_000,
+    10,
+    signal,
+  );
+  signal?.throwIfAborted();
   if (!result.ok) {
     throw new ClaudeTranscriptError(
       "could not locate Claude Code session transcript",
@@ -151,15 +161,21 @@ function readLocalTranscript(filePath: string): { text: string; truncated: boole
   }
 }
 
-function readRemoteTranscript(
+async function readRemoteTranscript(
   config: HostConfig,
   file: ClaudeSessionFile,
-): { text: string; truncated: boolean } {
-  const result = runRemote(
+  signal?: AbortSignal,
+  runner: typeof runRemoteAsync = runRemoteAsync,
+): Promise<{ text: string; truncated: boolean }> {
+  signal?.throwIfAborted();
+  const result = await runner(
     config,
     ["tail", "-c", String(MAX_TRANSCRIPT_BYTES), "--", file.path],
     30_000,
+    10,
+    signal,
   );
+  signal?.throwIfAborted();
   if (!result.ok) {
     throw new ClaudeTranscriptError(
       "could not read Claude Code session transcript",
@@ -407,8 +423,13 @@ export function parseClaudeTranscript(
 export async function readClaudeTranscript(
   config: HostConfig,
   nativeId: string,
-  options: { turns?: number } = {},
+  options: {
+    turns?: number;
+    signal?: AbortSignal;
+    runRemoteAsync?: typeof runRemoteAsync;
+  } = {},
 ): Promise<SessionReadResult> {
+  options.signal?.throwIfAborted();
   ensureHostEnabled(config);
   if (!isClaudeNativeId(nativeId)) {
     throw new ClaudeTranscriptError("Claude Code session ID is invalid", 400, "validation_failed");
@@ -425,7 +446,14 @@ export async function readClaudeTranscript(
   const file =
     config.kind === "local"
       ? findClaudeSessionFileFromHome(localClaudeHome(home), nativeId)
-      : remoteClaudeSessionFile(config, home, nativeId);
+      : await remoteClaudeSessionFile(
+          config,
+          home,
+          nativeId,
+          options.signal,
+          options.runRemoteAsync,
+        );
+  options.signal?.throwIfAborted();
   if (!file) {
     throw new ClaudeTranscriptError("Claude Code session not found", 404, "not_found");
   }
@@ -434,9 +462,16 @@ export async function readClaudeTranscript(
   try {
     read =
       config.kind === "local"
-        ? readLocalTranscript(file.path)
-        : readRemoteTranscript(config, file);
+        ? (options.signal?.throwIfAborted(), readLocalTranscript(file.path))
+        : await readRemoteTranscript(
+            config,
+            file,
+            options.signal,
+            options.runRemoteAsync,
+          );
+    options.signal?.throwIfAborted();
   } catch (error) {
+    if (options.signal?.aborted) throw options.signal.reason ?? error;
     logClaudeDiagnostic("session_read", claudeDiagnosticCode(error));
     throw new ClaudeTranscriptError(
       "could not read Claude Code session transcript",
@@ -445,6 +480,7 @@ export async function readClaudeTranscript(
     );
   }
 
+  options.signal?.throwIfAborted();
   const result = parseClaudeTranscript(read.text, nativeId, file.updatedAt, options.turns ?? 20);
   if (read.truncated) result.warning = "transcript is bounded to the most recent 2 MiB";
   if (result.turns.length === 0) result.warning = result.warning ?? "no readable transcript records";

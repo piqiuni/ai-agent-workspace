@@ -25,8 +25,7 @@ export const chinese: AppCopy = {
     readOnly: '只读',
     notConnected: '未连接',
   },
-  work: {
-    ...chineseWorkStateCopy,
+  work: { ...chineseWorkStateCopy,
     title: '工作',
     subtitle: 'Windows 网关',
     attention: '需要处理',

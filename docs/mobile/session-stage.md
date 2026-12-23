@@ -77,7 +77,8 @@ duplicate item IDs, unsafe IDs, oversized text/collections, and cross-session
 snapshots fail closed without mutating the last confirmed state.
 
 Subscription events use the `mobile-protocol-v1` `StreamEvent` envelope with
-topic `session.transcript`. Deltas support `item.upsert` and `item.remove`.
+topic `session.transcript`. Deltas support `item.upsert` (with required
+`beforeItemId` ordering metadata) and `item.remove`.
 The controller applies a delta only when `streamId` and `epoch` match and
 `seq === previous.seq + 1`. A duplicate cursor is ignored; a gap, epoch change,
 stream change, malformed frame, or target mismatch keeps the previous snapshot
@@ -94,7 +95,9 @@ out-of-order, or oversized later page discards the buffer and triggers resync
 without exposing partial items or mutating revision.
 
 `ack(cursor)` is called only after a validated complete snapshot or contiguous
-delta is applied. Buffered non-final snapshot pages are not acknowledged until
+delta is applied. The real mobile clients defer that ACK until the synchronous
+controller callback returns, so the protocol stream runtime accepts the cursor
+before transmitting the ACK. Buffered non-final snapshot pages are not acknowledged until
 their `final: true` page completes and validates the snapshot. ACK is never
 called for malformed, out-of-order, wrong-epoch, missing-target, or corrupt
 snapshot-page frames. Work and session subscriptions require `ack`. Missing,

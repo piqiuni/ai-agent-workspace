@@ -51,7 +51,29 @@ export interface GatewayMobileSessionSource {
   ): Promise<GatewayTranscriptSourceResult>;
 }
 
-export function createGatewayMobileSessionSource(): GatewayMobileSessionSource {
+export interface GatewayMobileSessionSourceOptions {
+  readonly listHosts?: typeof listHosts;
+  readonly listWorkspaces?: typeof listWorkspaces;
+  readonly listProjects?: typeof listProjects;
+  readonly discoverIndexedSessions?: typeof discoverIndexedSessions;
+}
+
+export function assertDiscoveryAuthoritative(result: {
+  readonly sessions: readonly unknown[];
+  readonly warnings: readonly unknown[];
+}): void {
+  if (result.sessions.length === 0 && result.warnings.length > 0) {
+    throw new GatewaySessionSourceError("unavailable");
+  }
+}
+
+export function createGatewayMobileSessionSource(
+  options: GatewayMobileSessionSourceOptions = {},
+): GatewayMobileSessionSource {
+  const readHosts = options.listHosts ?? listHosts;
+  const readWorkspaces = options.listWorkspaces ?? listWorkspaces;
+  const readProjects = options.listProjects ?? listProjects;
+  const discover = options.discoverIndexedSessions ?? discoverIndexedSessions;
   const locatorTtlMs = 60_000;
   const locators = new Map<
     string,
@@ -65,13 +87,13 @@ export function createGatewayMobileSessionSource(): GatewayMobileSessionSource {
     signal: AbortSignal,
   ): Promise<GatewayWorkSourceData> => {
     signal.throwIfAborted();
-    const hosts = listHosts(userId).filter((host) => host.config.enabled !== false);
-    const workspaces = listWorkspaces(userId).filter((workspace) =>
+    const hosts = readHosts(userId).filter((host) => host.config.enabled !== false);
+    const workspaces = readWorkspaces(userId).filter((workspace) =>
       hosts.some((host) => host.id === workspace.hostId),
     );
-    const projects = new Map(listProjects(userId).map((project) => [project.id, project.name]));
+    const projects = new Map(readProjects(userId).map((project) => [project.id, project.name]));
     const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
-    const { sessions } = await discoverIndexedSessions(userId, {
+    const discovery = await discover(userId, {
       providers: [...PROVIDER_IDS],
       hosts,
       workspaces,
@@ -82,6 +104,7 @@ export function createGatewayMobileSessionSource(): GatewayMobileSessionSource {
       ephemeralFilter: "exclude",
       limit: MAX_DISCOVERY_LIMIT,
     });
+    const { sessions } = discovery;
     signal.throwIfAborted();
 
     const projectedSessions: GatewayWorkSessionRecord[] = [];
@@ -109,6 +132,10 @@ export function createGatewayMobileSessionSource(): GatewayMobileSessionSource {
         unread: session.unread === true,
       });
     }
+    assertDiscoveryAuthoritative({
+      sessions: projectedSessions,
+      warnings: discovery.warnings,
+    });
     const now = Date.now();
     for (const [key, value] of locators) {
       if (value.expiresAt <= now) locators.delete(key);
@@ -159,12 +186,18 @@ export function createGatewayMobileSessionSource(): GatewayMobileSessionSource {
       }
       const session = locator?.session;
       if (!session) throw new GatewaySessionSourceError("not_found");
-      const host = listHosts(userId).find((candidate) => candidate.id === session.hostId);
+      const host = readHosts(userId).find((candidate) => candidate.id === session.hostId);
       if (!host || host.config.enabled === false) {
         throw new GatewaySessionSourceError("not_found");
       }
       const turns = clampTurns(options.turns);
-      const result = await readProviderTranscript(userId, host, session, turns);
+      const result = await readProviderTranscript(
+        userId,
+        host,
+        session,
+        turns,
+        options.signal,
+      );
       options.signal.throwIfAborted();
       return result;
     },
@@ -176,33 +209,43 @@ async function readProviderTranscript(
   host: HostRow,
   session: GatewayWorkSessionRecord,
   turns: number,
+  signal: AbortSignal,
 ): Promise<GatewayTranscriptSourceResult> {
+  signal.throwIfAborted();
   if (session.provider === "codex") {
     const result = await readSession(
       connectionFor(userId, host),
       host.id,
       session.nativeId,
-      { turns, fresh: true, live: false },
+      { turns, fresh: true, live: false, signal },
     );
+    signal.throwIfAborted();
     return { turns: result.turns, hasOlder: result.hasOlder === true };
   }
   if (session.provider === "claude-code") {
-    const result = await readClaudeTranscript(host.config, session.nativeId, { turns });
+    const result = await readClaudeTranscript(host.config, session.nativeId, { turns, signal });
+    signal.throwIfAborted();
     return { turns: result.turns, hasOlder: result.hasOlder === true };
   }
   const acp = acpSessionFor(userId, host.id, session.nativeId);
   if (acp) {
+    signal.throwIfAborted();
     return { turns: acpSessionSnapshot(acp).turns, hasOlder: false };
   }
   if (host.config.kind === "local") {
     const result = readLocalAgySessionTranscript(
       session.nativeId.startsWith("agy:") ? session.nativeId : `agy:${session.nativeId}`,
-      { turns },
+      { turns, signal },
     );
+    signal.throwIfAborted();
     return { turns: result.turns, hasOlder: result.hasOlder === true };
   }
   if (host.config.kind === "ssh") {
-    const result = await readRemoteAgySessionTranscript(host.config, session.nativeId, { turns });
+    const result = await readRemoteAgySessionTranscript(host.config, session.nativeId, {
+      turns,
+      signal,
+    });
+    signal.throwIfAborted();
     if (!result) throw new GatewaySessionSourceError("not_found");
     return { turns: result.turns, hasOlder: result.hasOlder === true };
   }

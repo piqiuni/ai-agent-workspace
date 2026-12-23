@@ -354,9 +354,22 @@ export function parseSessionHistoryPage(
 export function parseSessionDelta(value: unknown): SessionDelta | null {
   if (!isRecord(value)) return null;
   if (value.kind === 'item.upsert') {
-    if (!hasOnlyKeys(value, ['kind', 'item'])) return null;
+    if (!hasOnlyKeys(value, ['kind', 'item', 'beforeItemId'])) return null;
+    if (
+      value.beforeItemId !== null &&
+      (typeof value.beforeItemId !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(value.beforeItemId))
+    ) {
+      return null;
+    }
     const item = parseSessionTranscriptItem(value.item);
-    return item ? Object.freeze({ kind: 'item.upsert', item }) : null;
+    return item
+      ? Object.freeze({
+          kind: 'item.upsert',
+          item,
+          beforeItemId: value.beforeItemId,
+        })
+      : null;
   }
   if (value.kind === 'item.remove') {
     if (!hasOnlyKeys(value, ['kind', 'itemId']) || !isSafeId(value.itemId)) return null;

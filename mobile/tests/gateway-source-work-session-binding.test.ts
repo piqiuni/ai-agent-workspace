@@ -241,7 +241,7 @@ test('real-ready binding routes Work and Session clients through negotiated prot
   emitSession({
     kind: 'delta',
     cursor: { streamId: `session.transcript:${SESSION_ID}`, epoch: 'session-epoch-1', seq: 2 },
-    delta: { kind: 'item.upsert', item: transcriptItem('item-2', 'Live') },
+    delta: { kind: 'item.upsert', beforeItemId: null, item: transcriptItem('item-2', 'Live') },
   });
   emitSession({
     kind: 'resync-required',
@@ -405,7 +405,7 @@ test('SessionController consumes real binding transcript deltas and epoch resync
   streams[0]?.emit({
     kind: 'delta',
     cursor: { streamId: `session.transcript:${SESSION_ID}`, epoch: 'session-epoch-1', seq: 2 },
-    delta: { kind: 'item.upsert', item: transcriptItem('item-2', 'Live') },
+    delta: { kind: 'item.upsert', beforeItemId: null, item: transcriptItem('item-2', 'Live') },
   });
   await tick();
   assert.equal(controller.getState().items.at(-1)?.id, 'item-2');

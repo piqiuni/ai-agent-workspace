@@ -1,5 +1,10 @@
 import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishWorkStateCopy } from './connectSourceCopy'; export const english = {
-  tabs: { work: 'Work', inbox: 'Inbox', runs: 'Runs', more: 'More' },
+  tabs: {
+    work: 'Work',
+    inbox: 'Inbox',
+    runs: 'Runs',
+    more: 'More',
+  },
   common: {
     gateway: 'Gateway',
     preview: 'Preview fixture',
@@ -16,8 +21,7 @@ import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishWorkStateCo
     readOnly: 'Read only',
     notConnected: 'Not connected',
   },
-  work: {
-    ...englishWorkStateCopy,
+  work: { ...englishWorkStateCopy,
     title: 'Work',
     subtitle: 'Windows Gateway',
     attention: 'Needs attention',

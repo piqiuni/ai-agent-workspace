@@ -142,9 +142,12 @@ export class BoundedReplayStream implements TestReplayStream {
     return entry.cursor;
   }
 
-  resetSnapshot(pages: readonly JsonValue[]): StreamCursor {
+  resetSnapshot(pages: readonly JsonValue[], epoch?: string): StreamCursor {
     const validated = this.validateSnapshotPages(pages);
-    this.epoch = this.uuid();
+    if (epoch !== undefined && (!epoch.trim() || epoch.length > 128)) {
+      throw new Error("Replay stream epoch must be a non-empty bounded string");
+    }
+    this.epoch = epoch ?? this.uuid();
     this.seq = validated.length;
     this.pages = validated;
     this.entries.clear();

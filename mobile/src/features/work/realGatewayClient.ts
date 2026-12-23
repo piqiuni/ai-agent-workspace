@@ -4,6 +4,7 @@ import type {
   WorkGatewaySubscription,
   WorkResyncReason,
 } from './types';
+import { DeferredStreamAck } from '../../shared/deferredStreamAck';
 
 interface GatewayStreamCursor {
   readonly streamId: string;
@@ -87,12 +88,8 @@ export function createRealWorkGatewayClient(source: unknown): WorkGatewayClient 
       let subscription: WorkGatewaySubscription | null = null;
       let closed = false;
       let released = false;
-      const deliver = (event: unknown): void => {
+      let deliverEvent: (event: unknown) => void | Promise<void> = (event) => {
         if (closed) return;
-        if (released && subscription) {
-          input.onEvent(event);
-          return;
-        }
         queued.push(event);
       };
       const opened = await transport.openStream({
@@ -104,28 +101,42 @@ export function createRealWorkGatewayClient(source: unknown): WorkGatewayClient 
         },
         onEvent: (event) => {
           if (event.kind === 'delta') {
-            deliver(workEventFromDelta(event));
-            return;
+            return deliverEvent(workEventFromDelta(event));
           }
           if (event.kind === 'resync-required') {
             if (input.onResync) input.onResync(event.reason);
             else input.onDisconnect();
-            return;
+            return undefined;
           }
           if (event.kind === 'snapshot') {
             if (input.onResync) input.onResync('server_reset');
             else input.onDisconnect();
-            return;
+            return undefined;
           }
           input.onDisconnect();
+          return undefined;
         },
         onInvalidated: () => input.onDisconnect(),
       });
+      const deferredAck = new DeferredStreamAck<WorkCursor>((cursor) =>
+        opened.ack(cursor),
+      );
+      deliverEvent = (event) => {
+        if (closed) return undefined;
+        if (released && subscription) {
+          return deferredAck.deliver(() => input.onEvent(event));
+        }
+        queued.push(event);
+        return undefined;
+      };
+      // Events arriving before the controller stores this subscription wait
+      // for the next task, after the caller's await continuation.
       subscription = {
-        ack: (cursor: WorkCursor) => opened.ack(cursor),
+        ack: (cursor: WorkCursor) => deferredAck.ack(cursor),
         close: async () => {
           if (closed) return;
           closed = true;
+          deferredAck.close();
           queued.splice(0);
           await opened.close();
         },
@@ -133,10 +144,12 @@ export function createRealWorkGatewayClient(source: unknown): WorkGatewayClient 
       setTimeout(() => {
         released = true;
         const pending = queued.splice(0);
-        for (const event of pending) {
-          if (closed) break;
-          input.onEvent(event);
-        }
+        void (async () => {
+          for (const event of pending) {
+            if (closed) break;
+            await deferredAck.deliver(() => input.onEvent(event));
+          }
+        })().catch(() => {});
       }, 0);
       return subscription;
     },

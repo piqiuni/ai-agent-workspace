@@ -1,3 +1,5 @@
+import { randomUUID as nodeRandomUUID } from "node:crypto";
+
 import {
   type JsonValue,
   type StreamCursor,
@@ -33,11 +35,14 @@ import {
 import {
   gatewaySessionId,
   mobileSessionStreamId,
-  MOBILE_TRANSCRIPT_INITIAL_ITEMS,
-  MOBILE_TRANSCRIPT_PAGE_MAX_BYTES,
   projectGatewayWorkSnapshot,
   projectTranscriptItems,
 } from "./sessionProjection.js";
+import {
+  decodeTranscriptPageToken,
+  transcriptWindow,
+  transcriptWindowDeltas,
+} from "./transcriptWindow.js";
 import type {
   MobileAuthContext,
   PersistentReplayStream,
@@ -51,7 +56,6 @@ const TRANSCRIPT_REFRESH_MS = 3_000;
 const TRANSCRIPT_SOURCE_TURNS = 500;
 const MAX_DELTAS_PER_REFRESH = 64;
 const WORK_STREAM_ID = "work.overview";
-const PAGE_TOKEN_VERSION = 1;
 
 export interface GatewayMobileSessionReadModelOptions {
   readonly source?: GatewayMobileSessionSource;
@@ -88,6 +92,8 @@ interface TranscriptStreamState {
   readonly stream: BoundedReplayStream;
   exposed: PersistentReplayStream;
   allItems: readonly MobileSessionTranscriptItem[];
+  window: readonly MobileSessionTranscriptItem[];
+  generation: number;
   lastRefreshedAt: number;
   lastUsedAt: number;
   refreshPromise: Promise<void> | null;
@@ -199,7 +205,13 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
     assertAuth(auth, signal);
     const state = await this.refreshTranscriptState(auth.userId, input.sessionId, signal, true);
     const current = state.stream.currentCursor();
-    const page = transcriptWindow(state.allItems, input.sessionId, state.allItems.length);
+    const page = transcriptWindow(
+      state.allItems,
+      input.sessionId,
+      state.allItems.length,
+      current.epoch,
+      state.generation,
+    );
     return {
       sessionId: input.sessionId,
       cursor: current,
@@ -214,10 +226,24 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
     signal: AbortSignal,
   ): Promise<MobileSessionTranscriptHistoryPage> {
     assertAuth(auth, signal);
-    const end = decodePageToken(input.pageToken, input.sessionId);
     const state = await this.ensureTranscriptState(auth.userId, input.sessionId, signal);
-    if (end > state.allItems.length) throw pageTokenExpired();
-    const page = transcriptWindow(state.allItems, input.sessionId, end);
+    const epoch = state.stream.currentCursor().epoch;
+    const beforeId = decodeTranscriptPageToken(
+      input.pageToken,
+      input.sessionId,
+      epoch,
+      state.generation,
+    );
+    if (!beforeId) throw pageTokenExpired();
+    const end = state.allItems.findIndex((item) => item.id === beforeId);
+    if (end < 0) throw pageTokenExpired();
+    const page = transcriptWindow(
+      state.allItems,
+      input.sessionId,
+      end,
+      epoch,
+      state.generation,
+    );
     return {
       sessionId: input.sessionId,
       items: page.items,
@@ -256,6 +282,7 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
       signal.throwIfAborted();
       return data;
     } catch (error) {
+      if (signal.aborted) throw deadlineExceeded();
       throw mapSourceError(error);
     }
   }
@@ -394,11 +421,20 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
       return current;
     }
     const items = await this.loadTranscriptItems(userId, sessionId, signal);
-    const page = transcriptWindow(items, sessionId, items.length);
+    const epoch = this.randomUUID?.() ?? nodeRandomUUID();
+    const generation = 1;
+    const page = transcriptWindow(
+      items,
+      sessionId,
+      items.length,
+      epoch,
+      generation,
+    );
     const stream = this.createStream({
       streamId: mobileSessionStreamId(sessionId),
       topic: MOBILE_SESSION_TRANSCRIPT_TOPIC,
       target: { kind: "session", id: sessionId },
+      epoch,
       snapshotPages: [{
         sessionId,
         items: page.items as unknown as JsonValue,
@@ -411,6 +447,8 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
       stream,
       exposed: undefined as unknown as PersistentReplayStream,
       allItems: items,
+      window: page.items,
+      generation,
       lastRefreshedAt: this.now(),
       lastUsedAt: this.now(),
       refreshPromise: null,
@@ -437,6 +475,7 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
       signal.throwIfAborted();
       return projectTranscriptItems(result.turns, this.now()).items;
     } catch (error) {
+      if (signal.aborted) throw deadlineExceeded();
       throw mapSourceError(error);
     }
   }
@@ -448,27 +487,38 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
     signal: AbortSignal,
   ): Promise<void> {
     const next = await this.loadTranscriptItems(userId, sessionId, signal);
-    const previousById = new Map(state.allItems.map((item) => [item.id, item]));
-    const nextById = new Map(next.map((item) => [item.id, item]));
-    const deltas: JsonValue[] = [];
-    for (const id of previousById.keys()) {
-      if (!nextById.has(id)) deltas.push({ kind: "item.remove", itemId: id });
-    }
-    for (const item of next) {
-      const previous = previousById.get(item.id);
-      if (!previous || JSON.stringify(previous) !== JSON.stringify(item)) {
-        deltas.push({ kind: "item.upsert", item: item as unknown as JsonValue });
-      }
-    }
+    const epoch = state.stream.currentCursor().epoch;
+    const nextWindow = transcriptWindow(
+      next,
+      sessionId,
+      next.length,
+      epoch,
+      state.generation,
+    ).items;
+    const deltas = transcriptWindowDeltas(state.window, nextWindow, next);
     if (deltas.length > MAX_DELTAS_PER_REFRESH) {
-      const page = transcriptWindow(next, sessionId, next.length);
-      state.stream.resetSnapshot([{
+      const generation = state.generation + 1;
+      const nextEpoch = this.randomUUID?.() ?? nodeRandomUUID();
+      const page = transcriptWindow(
+        next,
         sessionId,
-        items: page.items as unknown as JsonValue,
-        olderPageToken: page.olderPageToken,
-      }]);
+        next.length,
+        nextEpoch,
+        generation,
+      );
+      state.generation = generation;
+      state.stream.resetSnapshot(
+        [{
+          sessionId,
+          items: page.items as unknown as JsonValue,
+          olderPageToken: page.olderPageToken,
+        }],
+        nextEpoch,
+      );
+      state.window = page.items;
     } else {
       for (const delta of deltas) state.stream.appendDelta(delta);
+      state.window = nextWindow;
     }
     state.allItems = next;
     state.lastRefreshedAt = this.now();
@@ -478,6 +528,7 @@ export class GatewayMobileSessionReadModel implements MobileSessionReadModel {
     readonly streamId: string;
     readonly topic: string;
     readonly target?: { readonly kind: string; readonly id: string };
+    readonly epoch?: string;
     readonly snapshotPages: readonly JsonValue[];
   }): BoundedReplayStream {
     return new BoundedReplayStream({
@@ -609,42 +660,6 @@ function structureSignature(hosts: readonly MobileWorkHostGroup[]): string {
   })));
 }
 
-function transcriptWindow(
-  items: readonly MobileSessionTranscriptItem[],
-  sessionId: string,
-  end: number,
-): {
-  readonly items: readonly MobileSessionTranscriptItem[];
-  readonly olderPageToken: string | null;
-} {
-  let start = end;
-  let selected: MobileSessionTranscriptItem[] = [];
-  for (
-    let index = end - 1;
-    index >= 0 && selected.length < MOBILE_TRANSCRIPT_INITIAL_ITEMS;
-    index -= 1
-  ) {
-    const candidate = [items[index]!, ...selected];
-    const bytes = Buffer.byteLength(
-      JSON.stringify({ sessionId, items: candidate, olderPageToken: null }),
-      "utf8",
-    );
-    if (bytes > MOBILE_TRANSCRIPT_PAGE_MAX_BYTES) {
-      if (selected.length === 0) {
-        selected = candidate;
-        start = index;
-      }
-      break;
-    }
-    selected = candidate;
-    start = index;
-  }
-  return {
-    items: Object.freeze(selected),
-    olderPageToken: start > 0 ? encodePageToken(sessionId, start) : null,
-  };
-}
-
 function listStatus(
   status: MobileWorkSessionSummary["status"],
 ): MobileSessionSummary["status"] {
@@ -704,6 +719,14 @@ function mapSourceError(error: unknown): MobileProtocolError {
   return upstreamFailed();
 }
 
+function deadlineExceeded(): MobileProtocolError {
+  return new MobileProtocolError({
+    code: "deadline_exceeded",
+    messageKey: "mobile.error.deadline_exceeded",
+    safeToRetrySameOperation: true,
+  });
+}
+
 function notFound(): MobileProtocolError {
   return new MobileProtocolError({
     code: "not_found",
@@ -755,35 +778,6 @@ function decodeOffset(token: string | undefined): number {
       throw new Error("invalid offset");
     }
     return Number(parsed.offset);
-  } catch {
-    throw pageTokenExpired();
-  }
-}
-
-function encodePageToken(sessionId: string, endIndex: number): string {
-  return Buffer.from(JSON.stringify({
-    v: PAGE_TOKEN_VERSION,
-    sessionId,
-    endIndex,
-  }), "utf8").toString("base64url");
-}
-
-function decodePageToken(token: string, sessionId: string): number {
-  try {
-    const parsed = JSON.parse(Buffer.from(token, "base64url").toString("utf8")) as {
-      v?: unknown;
-      sessionId?: unknown;
-      endIndex?: unknown;
-    };
-    if (
-      parsed.v !== PAGE_TOKEN_VERSION ||
-      parsed.sessionId !== sessionId ||
-      !Number.isSafeInteger(parsed.endIndex) ||
-      Number(parsed.endIndex) < 0
-    ) {
-      throw new Error("invalid page token");
-    }
-    return Number(parsed.endIndex);
   } catch {
     throw pageTokenExpired();
   }

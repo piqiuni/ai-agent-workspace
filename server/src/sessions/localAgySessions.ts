@@ -582,8 +582,15 @@ export function discoverLocalAgySessions(
 
 export function readLocalAgySessionTranscript(
   rawSessionId: string,
-  options: { brainDir?: string; paseoDir?: string; turns?: number; now?: number } = {},
+  options: {
+    brainDir?: string;
+    paseoDir?: string;
+    turns?: number;
+    now?: number;
+    signal?: AbortSignal;
+  } = {},
 ): SessionReadResult & { session: LocalAgySessionSummary } {
+  options.signal?.throwIfAborted();
   const file = resolveLocalAgyTranscriptFile(rawSessionId, { brainDir: options.brainDir });
   const cached = transcriptStateCache.get(file.filePath);
   let state: LocalAgyTranscriptState;
@@ -597,17 +604,21 @@ export function readLocalAgySessionTranscript(
       file.filePath,
       file.size,
       (rawLine) => {
+        options.signal?.throwIfAborted();
         applyLocalAgyTranscriptLine(state, rawLine);
       },
       MAX_TRANSCRIPT_SCAN_BYTES,
     );
     transcriptStateCache.set(file.filePath, { mtimeMs: file.mtimeMs, size: file.size, state });
   }
-  return buildLocalAgyReadResult(state, file, {
+  options.signal?.throwIfAborted();
+  const result = buildLocalAgyReadResult(state, file, {
     turns: options.turns,
     paseoDir: options.paseoDir,
     now: options.now,
   });
+  options.signal?.throwIfAborted();
+  return result;
 }
 
 export function inspectLocalAgyBusyState(

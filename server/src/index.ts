@@ -121,7 +121,7 @@ import { recoverCodexWorkerSummaryReturns } from "./delegationWorkerSummaryRetur
 import { initializeDelegationCapabilities } from "./delegationCapability.js";
 import { ensureProfilesSchema } from "./db/profiles.js";
 import { ensureSecretBundleSchema } from "./db/secretBundles.js";
-import { createMobileGatewayRuntime } from "./mobile/gateway/runtime.js";
+import { createProductionMobileGatewayRuntime } from "./mobile/gateway/startup.js";
 import {
   loadSshDirectPolicyConfig,
   readSshDirectListenerConfig,
@@ -172,7 +172,7 @@ const mobileRuntimeOptions = {
     ? sshDirectConfig.port
     : SSH_DIRECT_MOBILE_PROTOCOL_PORT,
 };
-const mobileRuntime = createMobileGatewayRuntime(mobileRuntimeOptions);
+const mobileRuntime = createProductionMobileGatewayRuntime(mobileRuntimeOptions);
 if (sshDirectConfig.enabled && sshDirectPolicy) {
   attachSshDirectRuntimePolicy(mobileRuntime, sshDirectPolicy, {
     gatewayHttpPort: env.port,

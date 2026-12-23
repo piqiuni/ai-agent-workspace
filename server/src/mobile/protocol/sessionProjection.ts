@@ -11,6 +11,7 @@ import type {
   MobileWorkWireProvider,
   MobileWorkWorkspaceSummary,
 } from "./sessionAdapter.js";
+import { sanitizeProjectionText } from "./projectionSanitizer.js";
 
 export const MOBILE_WORK_MAX_HOSTS = 100;
 export const MOBILE_WORK_MAX_WORKSPACES = 500;
@@ -375,12 +376,14 @@ export function projectTranscriptItems(
 ): ProjectedTranscript {
   const projected: MobileSessionTranscriptItem[] = [];
   const seenIds = new Set<string>();
-  let ordinal = 0;
   for (const turn of turns) {
+    const occurrences = new Map<string, number>();
     for (let itemIndex = 0; itemIndex < turn.items.length; itemIndex += 1) {
       const sourceItem = turn.items[itemIndex]!;
-      const item = projectTranscriptItem(turn, sourceItem, itemIndex, ordinal, now);
-      ordinal += 1;
+      const sourceId = sourceItem.id || `item-${itemIndex}`;
+      const occurrence = occurrences.get(sourceId) ?? 0;
+      occurrences.set(sourceId, occurrence + 1);
+      const item = projectTranscriptItem(turn, sourceItem, occurrence, now);
       if (!item || seenIds.has(item.id)) continue;
       seenIds.add(item.id);
       projected.push(item);
@@ -408,11 +411,10 @@ export function projectTranscriptItems(
 function projectTranscriptItem(
   turn: TranscriptTurn,
   item: TranscriptItem,
-  itemIndex: number,
-  ordinal: number,
+  occurrence: number,
   now: number,
 ): MobileSessionTranscriptItem | null {
-  const id = transcriptItemId(turn.id, item.id, ordinal);
+  const id = transcriptItemId(turn.id, item.id, occurrence);
   const timeLabel = relativeLabel(
     normalizeEpochMs(turn.startedAt ?? turn.completedAt),
     now,
@@ -502,7 +504,9 @@ function projectMessageBlocks(item: TranscriptItem): MobileSessionRichBlock[] {
     if (totalText + detail.length > MOBILE_TRANSCRIPT_ITEM_TEXT_LENGTH - 2_048) break;
     const label = projectionText(media.name, MAX_LABEL_LENGTH, "Attachment");
     const mediaId =
-      typeof media.media === "string" && isSafeId(media.media)
+      typeof media.media === "string" &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(media.media) &&
+      sanitizeProjectionText(media.media) === media.media
         ? media.media
         : `media:v1:${digestHex([item.id, String(index)], 24)}`;
     blocks.push(Object.freeze({
@@ -517,8 +521,8 @@ function projectMessageBlocks(item: TranscriptItem): MobileSessionRichBlock[] {
   return blocks.slice(0, MOBILE_TRANSCRIPT_MAX_BLOCKS);
 }
 
-function transcriptItemId(turnId: string, itemId: string, ordinal: number): string {
-  return `item:v1:${digestHex([turnId, itemId, String(ordinal)], 32)}`;
+function transcriptItemId(turnId: string, itemId: string, occurrence: number): string {
+  return `item:v1:${digestHex([turnId, itemId, String(occurrence)], 32)}`;
 }
 
 export function projectionText(
@@ -527,18 +531,8 @@ export function projectionText(
   fallback: string,
 ): string {
   if (typeof value !== "string") return fallback;
-  let text = toWellFormed(value)
+  let text = sanitizeProjectionText(toWellFormed(value))
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[redacted-key]")
-    .replace(/\b(?:Bearer\s+)[^\s,;]+/gi, "Bearer [redacted]")
-    .replace(
-      /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|cookie|set-cookie)\s*[:=]\s*[^\s,;]+/gi,
-      "[redacted-secret]",
-    )
-    .replace(/\b(?:sk-[A-Za-z0-9._-]{6,}|gh[pousr]_[A-Za-z0-9_]{8,})\b/g, "[redacted-key]")
-    .replace(/\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]+/g, "[redacted-url]")
-    .replace(/(?:[A-Za-z]:\\|\\\\)[^\s"'`<>]+/g, "[redacted-path]")
-    .replace(/(^|[\s("'`])\/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]*/g, "$1[redacted-path]")
     .replace(/\s+/g, " ")
     .trim();
   if (!text) return fallback;

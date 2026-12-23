@@ -25,6 +25,7 @@ export type RemoteRunnerFn = (
   command: string[],
   timeoutMs?: number,
   connectTimeoutSeconds?: number,
+  signal?: AbortSignal,
 ) => Promise<RemoteAsyncResult>;
 
 export interface RemoteAgySessionSummary extends SessionSummary {
@@ -259,8 +260,10 @@ export async function discoverRemoteAgySessions(
     limit?: number;
     timeoutMs?: number;
     runRemoteAsync?: RemoteRunnerFn;
+    signal?: AbortSignal;
   } = {},
 ): Promise<RemoteAgySessionSummary[]> {
+  options.signal?.throwIfAborted();
   if (config.kind !== "ssh") return [];
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? MAX_CONVERSATIONS), 1), 400);
   const now = Date.now();
@@ -276,7 +279,9 @@ export async function discoverRemoteAgySessions(
       ["python3", "-c", REMOTE_AGY_DISCOVER_SCRIPT, String(limit)],
       options.timeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
       10,
+      options.signal,
     );
+    options.signal?.throwIfAborted();
     if (!result.ok) {
       if (result.code === 127 || /python3.*not found|command not found/i.test(result.stderr)) {
         return [];
@@ -341,8 +346,10 @@ export async function readRemoteAgySessionTranscript(
     turns?: number;
     timeoutMs?: number;
     runRemoteAsync?: RemoteRunnerFn;
+    signal?: AbortSignal;
   } = {},
 ): Promise<(SessionReadResult & { session: SessionSummary }) | null> {
+  options.signal?.throwIfAborted();
   if (config.kind !== "ssh") return null;
   const cid = rawConversationId.startsWith("agy:") ? rawConversationId.slice(4) : rawConversationId;
   if (!SAFE_ID_RE.test(cid)) return null;
@@ -353,7 +360,9 @@ export async function readRemoteAgySessionTranscript(
     ["python3", "-c", REMOTE_AGY_READ_SCRIPT, cid, String(maxBytes)],
     options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
     10,
+    options.signal,
   );
+  options.signal?.throwIfAborted();
   if (!result.ok) {
     if (result.code === 127) return null;
     throw new Error(result.timedOut ? "Remote AGY transcript read timed out" : result.stderr.trim() || "Remote AGY transcript read failed");

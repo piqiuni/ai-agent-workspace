@@ -3,6 +3,7 @@ import type {
   SessionStageGatewayClient,
 } from './types';
 import type { StreamCursor } from '@sovrel/mobile-contracts';
+import { DeferredStreamAck } from '../../shared/deferredStreamAck';
 
 interface GatewayStreamCursor {
   readonly streamId: string;
@@ -144,12 +145,8 @@ export function createRealSessionGatewayClient(
       let subscription: SessionGatewaySubscription | null = null;
       let closed = false;
       let released = false;
-      const deliver = (event: GatewayStreamEvent): void => {
+      let deliverEvent: (event: GatewayStreamEvent) => void | Promise<void> = (event) => {
         if (closed) return;
-        if (released && subscription) {
-          input.onEvent(streamEnvelope(subscription.subscriptionId ?? '', event));
-          return;
-        }
         queued.push(event);
       };
       const opened = await transport.openStream({
@@ -160,15 +157,29 @@ export function createRealSessionGatewayClient(
           fromCursor: input.cursor,
           pageLimit: 50,
         },
-        onEvent: deliver,
+        onEvent: (event) => deliverEvent(event),
         onInvalidated: () => input.onDisconnect(),
       });
+      const deferredAck = new DeferredStreamAck<StreamCursor>((cursor) =>
+        opened.ack(cursor),
+      );
+      deliverEvent = (event) => {
+        if (closed) return undefined;
+        if (released && subscription) {
+          return deferredAck.deliver(() =>
+            input.onEvent(streamEnvelope(opened.subscriptionId, event)),
+          );
+        }
+        queued.push(event);
+        return undefined;
+      };
       subscription = {
         subscriptionId: opened.subscriptionId,
-        ack: (cursor: StreamCursor) => opened.ack(cursor),
+        ack: (cursor: StreamCursor) => deferredAck.ack(cursor),
         close: async () => {
           if (closed) return;
           closed = true;
+          deferredAck.close();
           queued.splice(0);
           await opened.close();
         },
@@ -177,10 +188,14 @@ export function createRealSessionGatewayClient(
         released = true;
         const subscriptionId = subscription?.subscriptionId ?? opened.subscriptionId;
         const pending = queued.splice(0);
-        for (const event of pending) {
-          if (closed) break;
-          input.onEvent(streamEnvelope(subscriptionId, event));
-        }
+        void (async () => {
+          for (const event of pending) {
+            if (closed) break;
+            await deferredAck.deliver(() =>
+              input.onEvent(streamEnvelope(subscriptionId, event)),
+            );
+          }
+        })().catch(() => {});
       }, 0);
       return subscription;
     },

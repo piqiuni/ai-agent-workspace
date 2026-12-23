@@ -53,7 +53,9 @@ application index as the desktop route, then reads transcripts through the
 existing Codex, Claude Code, and AGY readers. It does not call loopback HTTP or
 start a provider.
 
-When injected, `registerMobileSessionReadModel` advertises and serves:
+The production startup composition injects this model automatically through
+`createProductionMobileGatewayRuntime`, and `registerMobileSessionReadModel`
+advertises and serves:
 
 - `sessions.work.snapshot` and `sessions.work.follow` (`sessions.read`) for
   authoritative redacted Host -> Workspace -> Session snapshots and
@@ -70,26 +72,40 @@ patterns before leaving the Gateway. Work snapshots are capped at 100 hosts,
 history is capped at 800 projected items, 80 items per response, and 48 KiB
 per response so read responses remain inside the 64 KiB control-message limit.
 Opaque page tokens are bound to the session and expire into
-`page_token_expired` when they no longer match. Cursor replay, epoch changes,
-cursor-ahead cursors, and replay-buffer eviction use the protocol's existing
-`replay_then_live` / `resync_required` contract.
+`page_token_expired` when their epoch, generation, or anchor item no longer
+matches. Transcript deltas diff only the subscribed latest window; `item.upsert`
+carries `beforeItemId` ordering metadata, and a missing target resyncs instead
+of appending blindly. Cursor replay, epoch changes, cursor-ahead cursors, and
+replay-buffer eviction use the protocol's existing `replay_then_live` /
+`resync_required` contract. Provider discovery warnings with no visible
+sessions surface as `unavailable` instead of an authoritative empty result.
+Provider readers receive the request `AbortSignal` through host RPC or bounded
+remote-process execution so cancellation stops or rejects outstanding I/O.
 
-The #409-owned files remain untouched. The minimal composition hook is:
+The production entry uses the #409-compatible startup composition:
 
 ```ts
-import { GatewayMobileSessionReadModel } from "./mobile/protocol/gatewaySessionReadModel.js";
+import { createProductionMobileGatewayRuntime } from "./mobile/gateway/startup.js";
 
-const mobileRuntime = createMobileGatewayRuntime({
+const mobileRuntimeOptions = {
   database: db,
   masterSecret: loadSecret(),
   gatewayVersion: PRODUCT_VERSION,
-  enabled: readMobileProtocolFeatureGate(process.env).enabled,
-  sessionReadModel: new GatewayMobileSessionReadModel(),
-});
+  enabled: mobileEnabled,
+  gatewayHttpPort: env.port,
+  sshMobileProtocolPort: sshDirectConfig.enabled
+    ? sshDirectConfig.port
+    : SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+};
+const mobileRuntime = createProductionMobileGatewayRuntime(mobileRuntimeOptions);
 ```
 
-`MobileGatewayRuntime` already registers an injected `sessionReadModel`, so no
-runtime change is required. `server/test/mobile-gateway-session-read-model.test.ts`
+`createProductionMobileGatewayRuntime` supplies
+`sessionReadModel: new GatewayMobileSessionReadModel()` when no explicit
+override is present; `MobileGatewayRuntime` already registers that option.
+`server/test/mobile-gateway-production-startup.test.ts` verifies the startup
+composition advertises the real session methods, and
+`server/test/mobile-gateway-session-read-model.test.ts`
 uses `LocalGatewaySessionFixture` with deterministic local data and no user
 credentials or real provider. Physical devices/live providers remain V4/V5
 acceptance work.

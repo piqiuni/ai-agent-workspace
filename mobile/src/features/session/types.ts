@@ -80,7 +80,11 @@ export interface SessionHistoryPage {
 }
 
 export type SessionDelta =
-  | { readonly kind: 'item.upsert'; readonly item: SessionTranscriptItem }
+  | {
+      readonly kind: 'item.upsert';
+      readonly item: SessionTranscriptItem;
+      readonly beforeItemId: string | null;
+    }
   | { readonly kind: 'item.remove'; readonly itemId: string };
 
 export type SessionStagePhase =
