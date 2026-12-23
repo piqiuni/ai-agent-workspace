@@ -118,11 +118,11 @@ test(
     const localChannel = offerer.createDataChannel("sovrel-p2p-v1", { ordered: true });
     const offerDescription = deferred<string>();
     const answerDescription = deferred<string>();
-    const offerGathered = deferred<void>();
-    const answerGathered = deferred<void>();
     const remoteChannel = deferred<GatewayP2pDataChannel>();
     const offererCandidates: Array<{ readonly candidate: string; readonly mid: string }> = [];
     const answererCandidates: Array<{ readonly candidate: string; readonly mid: string }> = [];
+    let offerRemoteReady = false;
+    let answerRemoteReady = false;
     localChannel.onOpen(() => {});
     localChannel.onClosed(() => {});
     localChannel.onError(() => {});
@@ -134,17 +134,13 @@ test(
       answerer.onLocalDescription((sdp, type) => {
         if (type === "answer") answerDescription.resolve(sdp);
       });
-      offerer.onGatheringStateChange((state) => {
-        if (state === "complete") offerGathered.resolve();
-      });
-      answerer.onGatheringStateChange((state) => {
-        if (state === "complete") answerGathered.resolve();
-      });
       offerer.onLocalCandidate((candidate, mid) => {
-        offererCandidates.push({ candidate, mid });
+        if (answerRemoteReady) answerer.addRemoteCandidate(candidate, mid);
+        else offererCandidates.push({ candidate, mid });
       });
       answerer.onLocalCandidate((candidate, mid) => {
-        answererCandidates.push({ candidate, mid });
+        if (offerRemoteReady) offerer.addRemoteCandidate(candidate, mid);
+        else answererCandidates.push({ candidate, mid });
       });
       offerer.onIceStateChange(() => {});
       answerer.onIceStateChange(() => {});
@@ -154,17 +150,15 @@ test(
       offerer.setLocalDescription("offer");
       const offerSdp = await offerDescription.promise;
       answerer.setRemoteDescription(offerSdp, "offer");
-      answerer.setLocalDescription("answer");
-      const [answerSdp] = await Promise.all([
-        answerDescription.promise,
-        answerGathered.promise,
-      ]);
-      offerer.setRemoteDescription(answerSdp, "answer");
-      await offerGathered.promise;
-      for (const candidate of offererCandidates) {
+      answerRemoteReady = true;
+      for (const candidate of offererCandidates.splice(0)) {
         answerer.addRemoteCandidate(candidate.candidate, candidate.mid);
       }
-      for (const candidate of answererCandidates) {
+      answerer.setLocalDescription("answer");
+      const answerSdp = await answerDescription.promise;
+      offerer.setRemoteDescription(answerSdp, "answer");
+      offerRemoteReady = true;
+      for (const candidate of answererCandidates.splice(0)) {
         offerer.addRemoteCandidate(candidate.candidate, candidate.mid);
       }
       const channel = await Promise.race([
