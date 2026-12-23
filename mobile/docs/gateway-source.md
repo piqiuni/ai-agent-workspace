@@ -143,15 +143,21 @@ real provider.
 ## Direct Assistant
 
 `app/assistant.tsx` consumes `useGatewaySource()` through `useDirectAssistant()`.
-A `real-ready` source uses `createGatewayModelClient()` over the negotiated
-`models.catalog` and `models.chat.*` methods. A `real-not-ready` source renders
-the connection state and returns no client; it never constructs the fixture.
-Only an explicitly selected `demo` source uses the local fixture client.
+`DirectAssistantSession` keeps the controller, chat/attempt cursor, and send
+journal across `real-ready` <-> `real-not-ready`/reconnecting transitions for
+the same Gateway/device scope, swapping only the authenticated client binding.
+The send journal resolves ambiguous operations through `operations.status` and
+`models.chat.recover`; reconnect never automatically repeats a billable send.
+A first real-not-ready source renders the connection state without a client;
+only an explicitly selected `demo` source uses the local fixture.
 
 The phone sees public model/assistant names, opaque endpoint/model identifiers,
 availability, and capability states. It never receives endpoint URLs, auth
 configuration, credential material, system prompts, or raw upstream errors.
-Streamed deltas carry protocol cursors; reconnect and resync use the original
-attempt plus `models.chat.recover`, never a replacement send. See
+Prompts and stream deltas are chunked, while catalog and recovery responses are
+paged, so every frame stays below the shared 16 KiB string and 64 KiB control
+limits. Replay streams have explicit active/listener capacity and resynchronize
+through recovery when their bounded window expires. Reconnect and resync use
+the original attempt plus `models.chat.recover`, never a replacement send. See
 `docs/mobile/direct-assistant.md` for the full method, replay, cancellation,
 and composition contract.

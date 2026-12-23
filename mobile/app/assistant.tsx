@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -42,6 +42,10 @@ export default function DirectAssistantScreen() {
   const { state, controller } = useDirectAssistant(source);
   const [draft, setDraft] = useState('');
   const [operationUnavailable, setOperationUnavailable] = useState(false);
+  const [pendingSubmission, setPendingSubmission] = useState<{
+    readonly operationId: string;
+    readonly content: string;
+  } | null>(null);
   const models = useMemo(
     () =>
       state.catalog.models.filter(
@@ -53,8 +57,27 @@ export default function DirectAssistantScreen() {
     state.catalog.models.find((model) => model.key === state.selectedModelKey) ?? null;
   const attempt = state.attempt;
   const busy = Boolean(attempt && activeState(attempt.state));
-  const canSend = state.phase === 'ready' && !busy && Boolean(selectedModel) && Boolean(draft.trim());
-  const sourceUnavailable = source.mode === 'real-not-ready';
+  const gatewayReady = source.mode === 'real-ready';
+  const canSend =
+    gatewayReady &&
+    state.phase === 'ready' &&
+    !busy &&
+    state.pendingOperation === null &&
+    Boolean(selectedModel) &&
+    Boolean(draft.trim());
+  const sourceUnavailable = source.mode === 'real-not-ready' && controller === null;
+  const showRecovery =
+    controller !== null &&
+    (state.phase === 'offline' ||
+      source.mode === 'real-not-ready' ||
+      (state.phase === 'error' && state.pendingOperation !== null));
+
+  useEffect(() => {
+    if (!pendingSubmission) return;
+    if (state.confirmedSendOperationId !== pendingSubmission.operationId) return;
+    if (draft === pendingSubmission.content) setDraft('');
+    setPendingSubmission(null);
+  }, [draft, pendingSubmission, state.confirmedSendOperationId]);
 
   if (sourceUnavailable) {
     return (
@@ -79,8 +102,12 @@ export default function DirectAssistantScreen() {
       setOperationUnavailable(true);
       return;
     }
+    setPendingSubmission({ operationId, content: draft });
     const sent = await controller.send({ operationId, content: draft });
-    if (sent) setDraft('');
+    if (sent) {
+      setDraft('');
+      setPendingSubmission(null);
+    }
   };
 
   const statusLabel = attempt
@@ -182,9 +209,16 @@ export default function DirectAssistantScreen() {
               <InlineNotice text={copy.models.demo} tone="warning" style={styles.notice} />
             ) : null}
 
-            {state.phase === 'offline' ? (
+            {showRecovery ? (
               <View style={[styles.recovery, { borderColor: palette.warning }]}>
-                <InlineNotice text={copy.models.offline} tone="warning" />
+                <InlineNotice
+                  text={
+                    state.pendingOperation && state.phase === 'error'
+                      ? copy.models.outcomeUnknown
+                      : copy.models.offline
+                  }
+                  tone="warning"
+                />
                 <ActionButton
                   label={copy.models.resume}
                   icon={RefreshCw}
@@ -278,7 +312,7 @@ export default function DirectAssistantScreen() {
                 accessibilityLabel={copy.models.placeholder}
                 value={draft}
                 onChangeText={setDraft}
-                editable={state.phase === 'ready' && !busy}
+                editable={gatewayReady && state.phase === 'ready' && !busy}
                 multiline
                 maxLength={64_000}
                 placeholder={copy.models.placeholder}

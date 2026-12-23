@@ -9,147 +9,67 @@ import type {
   ModelAttemptView,
   ModelChatMessage,
 } from "../../modelGateway/chat/types.js";
-import { BoundedReplayStream, type ReplayStreamOptions } from "../protocol/streams.js";
-import type {
-  MobileAuthContext,
-  PersistentReplayStream,
-} from "../protocol/types.js";
-
-export const MOBILE_MODEL_ATTEMPT_TOPIC = "model.attempt";
-export const MOBILE_MODEL_CONVERSATION_KIND = "model.conversation";
+import type { MobileAuthContext, PersistentReplayStream } from "../protocol/types.js";
+import { MobileModelDomainError } from "./errors.js";
+import { splitModelText } from "./limits.js";
+import {
+  pageCatalog,
+  pageRecovery,
+  recoverySnapshotIdFromToken,
+} from "./paging.js";
+import {
+  InMemoryMobileModelPromptStore,
+} from "./promptStore.js";
+import { ModelAttemptRelay } from "./streamRelay.js";
+import {
+  MOBILE_MODEL_ATTEMPT_TOPIC,
+  MOBILE_MODEL_CONVERSATION_KIND,
+  type MobileModelAttemptState,
+  type MobileModelAttemptView,
+  type MobileModelCatalogPage,
+  type MobileModelCursor,
+  type MobileModelMessage,
+  type MobileModelPromptChunkInput,
+  type MobileModelPromptStore,
+  type MobileModelReadModel,
+  type MobileModelReadModelOptions,
+  type MobileModelRecoveryPage,
+  type MobileModelRecoverySnapshot,
+  type MobileModelSendInput,
+  type MobileModelUsage,
+  type MobilePublicAssistantOption,
+  type MobilePublicCapabilityState,
+  type MobilePublicModelOption,
+} from "./types.js";
 
 const MAX_PROJECTED_MESSAGES = 2_000;
 const MAX_MOBILE_MESSAGE_CHARS = 2_000_000;
 const MAX_MOBILE_ERROR_CODE_CHARS = 64;
 const SAFE_ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const DEFAULT_MAX_TRACKED_STREAMS = 64;
+const DEFAULT_MAX_SUBSCRIBERS_PER_STREAM = 4;
 const DEFAULT_REPLAY_EVENTS = 200;
 const DEFAULT_REPLAY_BYTES = 1024 * 1024;
 const DEFAULT_SNAPSHOT_BYTES = 64 * 1024;
+const MAX_RECOVERY_SNAPSHOTS = 4;
+const RECOVERY_SNAPSHOT_TTL_MS = 60 * 1000;
+const MAX_RECOVERY_SNAPSHOT_CHARS = 8_000_000;
 
-export type MobilePublicCapabilityState = "supported" | "unsupported" | "unknown";
-export type MobilePublicModelProtocol =
-  | "openai-compatible-chat"
-  | "openai-responses"
-  | "anthropic-messages"
-  | "gemini-generate-content";
-
-export interface MobilePublicModelOption {
-  readonly key: string;
-  readonly endpointId: string;
-  readonly modelId: string;
-  readonly displayName: string;
-  readonly protocol: MobilePublicModelProtocol;
-  readonly available: boolean;
-  readonly streaming: MobilePublicCapabilityState;
-  readonly toolCalling: MobilePublicCapabilityState;
-  readonly imageInput: MobilePublicCapabilityState;
-}
-
-export interface MobilePublicAssistantOption {
-  readonly id: string;
-  readonly displayName: string;
-  readonly defaultModelKey: string | null;
-  readonly defaultModelLabel: string | null;
-}
-
-export interface MobileModelCatalog {
-  readonly models: readonly MobilePublicModelOption[];
-  readonly assistants: readonly MobilePublicAssistantOption[];
-}
-
-export interface MobileModelMessage {
-  readonly id: string;
-  readonly role: "user" | "assistant";
-  readonly content: string;
-  readonly reasoning: string;
-  readonly attemptId: string | null;
-  readonly createdAt: number;
-}
-
-export type MobileModelAttemptState = ModelAttemptState;
-
-export interface MobileModelUsage {
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-  readonly totalTokens: number | null;
-}
-
-export interface MobileModelCursor {
-  readonly epoch: string;
-  readonly sequence: number;
-}
-
-export interface MobileModelAttemptView {
-  readonly attemptId: string;
-  readonly state: MobileModelAttemptState;
-  readonly cursor: MobileModelCursor;
-  readonly cancelRequested: boolean;
-  readonly usage: MobileModelUsage | null;
-  readonly errorCode: string | null;
-}
-
-export interface MobileModelRecoverySnapshot {
-  readonly chatId: string;
-  readonly messages: readonly MobileModelMessage[];
-  readonly attempt: MobileModelAttemptView;
-}
-
-export interface MobileModelSendInput {
-  readonly operationId: string;
-  readonly chatId: string;
-  readonly endpointId: string;
-  readonly modelId: string;
-  readonly assistantId: string | null;
-  readonly content: string;
-}
-
-export interface MobileModelReadModel {
-  getCatalog(auth: MobileAuthContext, signal: AbortSignal): Promise<MobileModelCatalog>;
-  createChat(
-    input: { readonly assistantId: string | null },
-    auth: MobileAuthContext,
-    signal: AbortSignal,
-  ): Promise<{ readonly chatId: string }>;
-  send(
-    input: MobileModelSendInput,
-    auth: MobileAuthContext,
-    signal: AbortSignal,
-  ): Promise<{ readonly chatId: string; readonly attemptId: string }>;
-  cancel(
-    input: { readonly chatId: string; readonly attemptId: string },
-    auth: MobileAuthContext,
-    signal: AbortSignal,
-  ): Promise<void>;
-  recover(
-    input: { readonly chatId: string; readonly attemptId: string },
-    auth: MobileAuthContext,
-    signal: AbortSignal,
-  ): Promise<MobileModelRecoverySnapshot>;
-  openStream(
-    params: SubscribeParams,
-    auth: MobileAuthContext,
-    signal: AbortSignal,
-  ): Promise<PersistentReplayStream>;
-  dispose?(): void;
-}
-
-export interface MobileModelReadModelOptions {
-  readonly randomUUID?: () => string;
-  readonly maxTrackedStreams?: number;
-  readonly streamLimits?: Pick<
-    ReplayStreamOptions,
-    "maxReplayEvents" | "maxReplayBytes" | "maxSnapshotPageBytes"
-  >;
-}
-
-interface AttemptRelayStream {
+interface AttemptRelayState {
   readonly key: string;
   readonly chatId: string;
   readonly attemptId: string;
-  readonly stream: BoundedReplayStream;
+  readonly relay: ModelAttemptRelay;
   unsubscribe: (() => void) | null;
-  terminal: boolean;
+}
+
+interface CachedRecoverySnapshot {
+  readonly userId: string;
+  readonly chatId: string;
+  readonly attemptId: string;
+  readonly snapshot: MobileModelRecoverySnapshot;
+  readonly createdAt: number;
+  readonly chars: number;
 }
 
 function publicCapability(
@@ -202,8 +122,8 @@ function isTerminalAttempt(state: ModelAttemptState): boolean {
   return state !== "queued" && state !== "in_flight";
 }
 
-function cursorFromStream(stream: BoundedReplayStream): MobileModelCursor {
-  const cursor = stream.currentCursor();
+function cursorFromRelay(relay: ModelAttemptRelay): MobileModelCursor {
+  const cursor = relay.stream.currentCursor();
   return { epoch: cursor.epoch, sequence: cursor.seq };
 }
 
@@ -215,28 +135,63 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
   private readonly service: ModelChatService;
   private readonly newEpoch: () => string;
   private readonly maxTrackedStreams: number;
-  private readonly streamLimits: MobileModelReadModelOptions["streamLimits"];
-  private readonly streams = new Map<string, AttemptRelayStream>();
+  private readonly maxSubscribersPerStream: number;
+  private readonly streamLimits: {
+    readonly maxReplayEvents: number;
+    readonly maxReplayBytes: number;
+    readonly maxSnapshotPageBytes: number;
+  };
+  private readonly promptStore: MobileModelPromptStore;
+  private readonly ownsPromptStore: boolean;
+  private readonly now: () => number;
+  private readonly streams = new Map<string, AttemptRelayState>();
+  private readonly recoverySnapshots = new Map<string, CachedRecoverySnapshot>();
+  private recoverySnapshotCounter = 0;
+  private recoverySnapshotChars = 0;
 
   constructor(service: ModelChatService, options: MobileModelReadModelOptions = {}) {
     this.service = service;
     this.newEpoch = options.randomUUID ?? randomUUID;
+    this.now = options.now ?? Date.now;
     this.maxTrackedStreams = positiveLimit(
       options.maxTrackedStreams ?? DEFAULT_MAX_TRACKED_STREAMS,
       "maxTrackedStreams",
     );
+    this.maxSubscribersPerStream = positiveLimit(
+      options.maxSubscribersPerStream ?? DEFAULT_MAX_SUBSCRIBERS_PER_STREAM,
+      "maxSubscribersPerStream",
+    );
     this.streamLimits = {
-      maxReplayEvents: DEFAULT_REPLAY_EVENTS,
-      maxReplayBytes: DEFAULT_REPLAY_BYTES,
-      maxSnapshotPageBytes: DEFAULT_SNAPSHOT_BYTES,
-      ...options.streamLimits,
+      maxReplayEvents: options.streamLimits?.maxReplayEvents ?? DEFAULT_REPLAY_EVENTS,
+      maxReplayBytes: options.streamLimits?.maxReplayBytes ?? DEFAULT_REPLAY_BYTES,
+      maxSnapshotPageBytes:
+        options.streamLimits?.maxSnapshotPageBytes ?? DEFAULT_SNAPSHOT_BYTES,
     };
+    this.ownsPromptStore = options.promptStore === undefined;
+    this.promptStore =
+      options.promptStore ??
+      new InMemoryMobileModelPromptStore({
+        now: options.now,
+        maxPromptsPerUser: options.maxPromptsPerUser,
+        ttlMs: options.promptTtlMs,
+      });
+  }
+
+  get trackedStreamCount(): number {
+    return this.streams.size;
+  }
+
+  get activeListenerCount(): number {
+    let count = 0;
+    for (const state of this.streams.values()) count += state.relay.listenerCount;
+    return count;
   }
 
   async getCatalog(
+    input: { readonly pageToken?: string },
     auth: MobileAuthContext,
     signal: AbortSignal,
-  ): Promise<MobileModelCatalog> {
+  ): Promise<MobileModelCatalogPage> {
     signal.throwIfAborted();
     const publicProjection = this.service.listPublicProjection(auth.userId);
     const models: MobilePublicModelOption[] = [];
@@ -261,15 +216,20 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
         modelLabels.set(key, displayName);
       }
     }
-
     const assistants = this.projectAssistants(
       this.service.listAssistants(auth.userId),
       modelLabels,
     );
-    return Object.freeze({
-      models: Object.freeze(models),
-      assistants: Object.freeze(assistants),
-    });
+    return pageCatalog(models, assistants, input.pageToken);
+  }
+
+  async appendPromptChunk(
+    input: MobileModelPromptChunkInput,
+    auth: MobileAuthContext,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted();
+    this.promptStore.append(auth.userId, input);
   }
 
   async createChat(
@@ -290,14 +250,24 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
     signal: AbortSignal,
   ): Promise<{ readonly chatId: string; readonly attemptId: string }> {
     signal.throwIfAborted();
+    const detail = this.service.getChat(auth.userId, input.chatId);
+    const duplicate = detail.attempts.some(
+      (attempt) => attempt.operationId === input.operationId,
+    );
+    const active = detail.attempts.some(
+      (attempt) => attempt.state === "queued" || attempt.state === "in_flight",
+    );
+    if (!duplicate && !active) this.assertCanReserveStream();
+    const content = this.promptStore.assemble(auth.userId, input.promptId);
     const sent = this.service.sendMessage(auth.userId, input.chatId, {
       operationId: input.operationId,
       endpointId: input.endpointId,
       modelId: input.modelId,
       assistantId: input.assistantId,
-      content: input.content,
+      content,
     });
     this.ensureAttemptStream(auth.userId, input.chatId, sent.attempt.id);
+    this.promptStore.remove(auth.userId, input.promptId);
     return Object.freeze({
       chatId: input.chatId,
       attemptId: sent.attempt.id,
@@ -314,14 +284,71 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
   }
 
   async recover(
-    input: { readonly chatId: string; readonly attemptId: string },
+    input: {
+      readonly chatId: string;
+      readonly attemptId: string;
+      readonly pageToken?: string;
+    },
     auth: MobileAuthContext,
     signal: AbortSignal,
-  ): Promise<MobileModelRecoverySnapshot> {
+  ): Promise<MobileModelRecoveryPage> {
     signal.throwIfAborted();
+    const now = this.now();
+    this.pruneRecoverySnapshots(now);
+    if (input.pageToken !== undefined) {
+      const snapshotId = recoverySnapshotIdFromToken(
+        input.pageToken,
+        input.chatId,
+        input.attemptId,
+      );
+      const cached = this.recoverySnapshots.get(snapshotId);
+      if (
+        !cached ||
+        cached.userId !== auth.userId ||
+        cached.chatId !== input.chatId ||
+        cached.attemptId !== input.attemptId
+      ) {
+        throw new MobileModelDomainError(
+          "page_token_invalid",
+          "mobile.error.model_page_token_invalid",
+        );
+      }
+      return pageRecovery(
+        cached.chatId,
+        cached.snapshot.attempt,
+        cached.snapshot.messages,
+        snapshotId,
+        input.pageToken,
+      );
+    }
     const relay = this.ensureAttemptStream(auth.userId, input.chatId, input.attemptId);
     const attempt = this.service.getAttempt(auth.userId, input.chatId, input.attemptId);
-    return this.snapshot(auth.userId, input.chatId, attempt, relay.stream);
+    const snapshot = this.snapshot(auth.userId, input.chatId, attempt, relay.relay);
+    let snapshotId = this.newEpoch();
+    if (this.recoverySnapshots.has(snapshotId)) {
+      snapshotId = `${snapshotId}-${++this.recoverySnapshotCounter}`;
+    }
+    const chars = snapshot.messages.reduce(
+      (total, message) => total + message.content.length + message.reasoning.length,
+      0,
+    );
+    this.recoverySnapshots.set(snapshotId, {
+      userId: auth.userId,
+      chatId: input.chatId,
+      attemptId: input.attemptId,
+      snapshot,
+      createdAt: now,
+      chars,
+    });
+    this.recoverySnapshotChars += chars;
+    this.pruneRecoverySnapshots(now);
+    return pageRecovery(
+      input.chatId,
+      snapshot.attempt,
+      snapshot.messages,
+      snapshotId,
+      input.pageToken,
+    );
   }
 
   async openStream(
@@ -342,18 +369,22 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
       throw new TypeError("model_stream_params_invalid");
     }
     const relay = this.ensureAttemptStream(auth.userId, target.id, cursor.streamId);
-    if (relay.stream.topic !== params.topic) {
+    if (relay.relay.stream.topic !== params.topic) {
       throw new TypeError("model_stream_topic_mismatch");
     }
-    return relay.stream;
+    return relay.relay.reserveSubscriber();
   }
 
   dispose(): void {
-    for (const relay of this.streams.values()) {
-      relay.unsubscribe?.();
-      relay.unsubscribe = null;
+    for (const state of this.streams.values()) {
+      state.unsubscribe?.();
+      state.unsubscribe = null;
+      state.relay.dispose();
     }
     this.streams.clear();
+    this.recoverySnapshots.clear();
+    this.recoverySnapshotChars = 0;
+    if (this.ownsPromptStore) this.promptStore.dispose?.();
   }
 
   private projectAssistants(
@@ -379,7 +410,7 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
     userId: string,
     chatId: string,
     attempt: ModelAttemptView,
-    stream: BoundedReplayStream,
+    relay: ModelAttemptRelay,
   ): MobileModelRecoverySnapshot {
     const detail = this.service.getChat(userId, chatId);
     const reasoning = new Map<string, string>();
@@ -397,7 +428,7 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
       attempt: Object.freeze({
         attemptId: attempt.id,
         state: attempt.state,
-        cursor: Object.freeze(cursorFromStream(stream)),
+        cursor: Object.freeze(cursorFromRelay(relay)),
         cancelRequested: attempt.cancelRequested,
         usage: publicUsage(attempt.usage),
         errorCode: safeErrorCode(attempt.errorCode),
@@ -449,13 +480,14 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
     userId: string,
     chatId: string,
     attemptId: string,
-  ): AttemptRelayStream {
+  ): AttemptRelayState {
     const key = streamKey(userId, chatId, attemptId);
     const existing = this.streams.get(key);
     if (existing) return existing;
     this.service.getAttempt(userId, chatId, attemptId);
+    this.assertCanReserveStream();
 
-    const stream = new BoundedReplayStream({
+    const relay = new ModelAttemptRelay({
       streamId: attemptId,
       topic: MOBILE_MODEL_ATTEMPT_TOPIC,
       target: { kind: MOBILE_MODEL_CONVERSATION_KIND, id: chatId },
@@ -465,86 +497,127 @@ export class MobileModelReadModelAdapter implements MobileModelReadModel {
         } as unknown as JsonValue,
       ],
       epoch: this.newEpoch(),
+      maxSubscribers: this.maxSubscribersPerStream,
       ...this.streamLimits,
     });
-    const relay: AttemptRelayStream = {
+    const state: AttemptRelayState = {
       key,
       chatId,
       attemptId,
-      stream,
+      relay,
       unsubscribe: null,
-      terminal: false,
     };
-    this.streams.set(key, relay);
-    for (const event of this.service.listEventsAfter(userId, chatId, attemptId, 0)) {
-      this.appendModelEvent(relay, event);
-    }
-    relay.terminal = isTerminalAttempt(
-      this.service.getAttempt(userId, chatId, attemptId).state,
-    );
-    if (!relay.terminal) {
-      relay.unsubscribe = this.service.subscribeAttemptEvents(
-        userId,
-        chatId,
-        attemptId,
-        (event) => this.appendModelEvent(relay, event),
+    this.streams.set(key, state);
+    try {
+      for (const event of this.service.listEventsAfter(userId, chatId, attemptId, 0)) {
+        this.appendModelEvent(state, event);
+      }
+      relay.terminal = isTerminalAttempt(
+        this.service.getAttempt(userId, chatId, attemptId).state,
       );
+      if (!relay.terminal) {
+        state.unsubscribe = this.service.subscribeAttemptEvents(
+          userId,
+          chatId,
+          attemptId,
+          (event) => this.appendModelEvent(state, event),
+        );
+      }
+    } catch (error) {
+      this.streams.delete(key);
+      state.unsubscribe?.();
+      relay.dispose();
+      throw error;
     }
-    this.pruneStreams();
-    return relay;
+    return state;
   }
 
-  private appendModelEvent(relay: AttemptRelayStream, event: ModelAttemptEvent): void {
+  private appendModelEvent(state: AttemptRelayState, event: ModelAttemptEvent): void {
     if (event.type === "text_delta" && typeof event.data.delta === "string") {
-      relay.stream.appendDelta({
-        type: "text_delta",
-        attemptId: relay.attemptId,
-        delta: event.data.delta,
-      });
+      for (const delta of splitModelText(event.data.delta)) {
+        state.relay.append({
+          type: "text_delta",
+          attemptId: state.attemptId,
+          delta,
+        });
+      }
       return;
     }
     if (event.type === "reasoning_delta" && typeof event.data.delta === "string") {
-      relay.stream.appendDelta({
-        type: "reasoning_delta",
-        attemptId: relay.attemptId,
-        delta: event.data.delta,
-      });
+      for (const delta of splitModelText(event.data.delta)) {
+        state.relay.append({
+          type: "reasoning_delta",
+          attemptId: state.attemptId,
+          delta,
+        });
+      }
       return;
     }
     if (event.type === "usage" && event.data.usage) {
-      relay.stream.appendDelta(
+      state.relay.append(
         {
           type: "usage",
-          attemptId: relay.attemptId,
+          attemptId: state.attemptId,
           usage: publicUsage(event.data.usage),
         } as unknown as JsonValue,
       );
       return;
     }
     if (event.type === "attempt_end") {
-      relay.stream.appendDelta(
+      state.relay.append(
         {
           type: "finish",
-          attemptId: relay.attemptId,
+          attemptId: state.attemptId,
           state: terminalState(event.data.state),
           usage: publicUsage(event.data.usage),
           errorCode: safeErrorCode(event.data.errorCode),
         } as unknown as JsonValue,
       );
-      relay.terminal = true;
-      relay.unsubscribe?.();
-      relay.unsubscribe = null;
+      state.relay.terminal = true;
+      state.unsubscribe?.();
+      state.unsubscribe = null;
     }
   }
 
-  private pruneStreams(): void {
-    if (this.streams.size <= this.maxTrackedStreams) return;
-    for (const [key, relay] of this.streams) {
-      if (this.streams.size <= this.maxTrackedStreams) return;
-      if (!relay.terminal) continue;
-      relay.unsubscribe?.();
-      relay.unsubscribe = null;
+  private assertCanReserveStream(): void {
+    this.pruneTerminalStreams(this.maxTrackedStreams - 1);
+    if (this.streams.size >= this.maxTrackedStreams) {
+      throw new MobileModelDomainError(
+        "stream_capacity",
+        "mobile.error.model_stream_capacity",
+      );
+    }
+  }
+
+  private pruneTerminalStreams(maxAllowed: number): void {
+    if (this.streams.size <= maxAllowed) return;
+    for (const [key, state] of this.streams) {
+      if (this.streams.size <= maxAllowed) return;
+      if (!state.relay.terminal || state.relay.listenerCount > 0) continue;
+      state.unsubscribe?.();
+      state.unsubscribe = null;
+      state.relay.dispose();
       this.streams.delete(key);
+    }
+  }
+
+  private pruneRecoverySnapshots(now: number): void {
+    for (const [snapshotId, cached] of this.recoverySnapshots) {
+      if (now - cached.createdAt >= RECOVERY_SNAPSHOT_TTL_MS) {
+        this.recoverySnapshots.delete(snapshotId);
+        this.recoverySnapshotChars -= cached.chars;
+      }
+    }
+    while (
+      this.recoverySnapshots.size > MAX_RECOVERY_SNAPSHOTS ||
+      this.recoverySnapshotChars > MAX_RECOVERY_SNAPSHOT_CHARS
+    ) {
+      const first = this.recoverySnapshots.entries().next().value as
+        | [string, CachedRecoverySnapshot]
+        | undefined;
+      if (!first) break;
+      this.recoverySnapshots.delete(first[0]);
+      this.recoverySnapshotChars -= first[1].chars;
     }
   }
 }

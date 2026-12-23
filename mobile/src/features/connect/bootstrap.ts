@@ -447,6 +447,17 @@ export function minimalReadOnlyGrants(gatewayId: string): readonly MobileGrant[]
   );
 }
 
+export function minimalPairingGrants(gatewayId: string): readonly MobileGrant[] {
+  return Object.freeze([
+    ...minimalReadOnlyGrants(gatewayId),
+    Object.freeze({
+      capability: 'models.chat' as const,
+      resource: Object.freeze({ kind: 'gateway' as const, id: gatewayId }),
+      constraints: Object.freeze({}),
+    }),
+  ]);
+}
+
 export function isKnownCapability(value: unknown): value is MobileCapability {
   return typeof value === 'string' &&
     (MOBILE_CAPABILITIES as readonly string[]).includes(value);

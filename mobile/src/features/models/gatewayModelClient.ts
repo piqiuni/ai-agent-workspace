@@ -1,15 +1,38 @@
-import type {
-  GatewaySourceRealReady,
-  GatewayStreamCursor,
-  GatewayStreamEvent,
-  GatewayStreamSubscription,
+import {
+  type GatewaySourceRealReady,
+  type GatewayStreamCursor,
+  type GatewayStreamEvent,
+  type GatewayStreamSubscription,
 } from '../connect';
+import { GatewaySourceError } from '../connect/gatewaySourceErrors';
 import { createMobileOperationId } from '../../shared/mobileOperationIds';
-import { validatePublicModelCatalog, validateRecoverySnapshot } from './modelValidation';
+import {
+  MOBILE_MODEL_CATALOG_MAX_PAGES,
+  MOBILE_MODEL_CATALOG_PAGE_ITEMS,
+  MOBILE_MODEL_CHUNK_CHARS,
+  MOBILE_MODEL_PROMPT_MAX_CHUNKS,
+  MOBILE_MODEL_RECOVERY_MAX_PAGES,
+} from './modelChunks';
+import {
+  validatePublicModelCatalog,
+} from './modelValidation';
+import {
+  parseRecoveryPage,
+  reassembleRecovery,
+  type ParsedRecoveryPage,
+} from './modelRecoveryWire';
+import {
+  exactKeys,
+  isRecord,
+  parsePageToken,
+  safeText,
+} from './modelWireCore';
 import type {
   MobileModelAttemptState,
   MobileModelGatewayClient,
   ModelCursor,
+  ModelOperationResolution,
+  ModelPromptChunk,
   ModelRecoverySnapshot,
   ModelStreamEvent,
   ModelStreamSubscription,
@@ -19,11 +42,13 @@ import type {
 } from './types';
 
 const CATALOG_METHOD = 'models.catalog';
+const PROMPT_METHOD = 'models.chat.prompt';
 const CHAT_CREATE_METHOD = 'models.chat.create';
 const CHAT_SEND_METHOD = 'models.chat.send';
 const CHAT_CANCEL_METHOD = 'models.chat.cancel';
 const CHAT_RECOVER_METHOD = 'models.chat.recover';
 const CHAT_FOLLOW_METHOD = 'models.chat.follow';
+const OPERATIONS_STATUS_METHOD = 'operations.status';
 const MODEL_ATTEMPT_TOPIC = 'model.attempt';
 const MODEL_CONVERSATION_KIND = 'model.conversation';
 const TERMINAL_STATES = new Set<MobileModelAttemptState>([
@@ -33,15 +58,15 @@ const TERMINAL_STATES = new Set<MobileModelAttemptState>([
   'failed_upstream',
   'outcome_unknown',
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.length && keys.every((key) => expected.includes(key));
-}
+const OPERATION_STATES = new Set<ModelOperationResolution['state']>([
+  'not_seen',
+  'in_progress',
+  'accepted',
+  'completed',
+  'rejected',
+  'outcome_unknown',
+  'expired',
+]);
 
 function supportsMethod(
   source: GatewaySourceRealReady,
@@ -57,6 +82,7 @@ function supportsMethod(
 
 function supportsDirectChat(source: GatewaySourceRealReady): boolean {
   return (
+    supportsMethod(source, PROMPT_METHOD, 'operation') &&
     supportsMethod(source, CHAT_CREATE_METHOD, 'operation') &&
     supportsMethod(source, CHAT_SEND_METHOD, 'operation') &&
     supportsMethod(source, CHAT_CANCEL_METHOD, 'operation') &&
@@ -131,7 +157,7 @@ function parseModelStreamEvent(
     if (
       !exactKeys(value, ['type', 'attemptId', 'delta']) ||
       typeof value.delta !== 'string' ||
-      value.delta.length > 200_000
+      value.delta.length > MOBILE_MODEL_CHUNK_CHARS
     ) {
       return null;
     }
@@ -157,8 +183,7 @@ function parseModelStreamEvent(
     if (
       !exactKeys(value, ['type', 'attemptId', 'state', 'usage', 'errorCode']) ||
       !TERMINAL_STATES.has(value.state as MobileModelAttemptState) ||
-      !(value.errorCode === null || typeof value.errorCode === 'string') ||
-      (typeof value.errorCode === 'string' && value.errorCode.length > 256)
+      !(value.errorCode === null || safeText(value.errorCode))
     ) {
       return null;
     }
@@ -181,39 +206,187 @@ function projectCatalogForCapabilities(
   catalog: PublicModelCatalog,
 ): PublicModelCatalog {
   if (supportsDirectChat(source)) return catalog;
-  const models = catalog.models.map((model): PublicModelOption => {
-    return Object.freeze({ ...model, available: false });
-  });
+  const models = catalog.models.map((model): PublicModelOption =>
+    Object.freeze({ ...model, available: false }),
+  );
   return Object.freeze({
     models: Object.freeze(models),
     assistants: catalog.assistants,
   });
 }
 
+function parseOperationResolution(
+  value: unknown,
+  expectedOperationId: string,
+): ModelOperationResolution {
+  if (!isRecord(value) || value.operationId !== expectedOperationId) {
+    throw new Error('model_operation_status_invalid');
+  }
+  const state = value.state;
+  if (typeof state !== 'string' || !OPERATION_STATES.has(state as ModelOperationResolution['state'])) {
+    throw new Error('model_operation_status_invalid');
+  }
+  let resultRef: ModelOperationResolution['resultRef'] = null;
+  if (value.resultRef !== undefined) {
+    if (
+      !isRecord(value.resultRef) ||
+      !safeText(value.resultRef.kind, 64) ||
+      !safeText(value.resultRef.id, 256)
+    ) {
+      throw new Error('model_operation_status_invalid');
+    }
+    resultRef = Object.freeze({
+      kind: value.resultRef.kind,
+      id: value.resultRef.id,
+    });
+  }
+  const errorCode =
+    isRecord(value.error) && safeText(value.error.code, 64)
+      ? value.error.code
+      : null;
+  return Object.freeze({
+    operationId: expectedOperationId,
+    state: state as ModelOperationResolution['state'],
+    resultRef,
+    errorCode,
+  });
+}
+
+function validatePromptChunks(
+  promptId: string,
+  chunks: readonly ModelPromptChunk[],
+): void {
+  if (
+    !safeText(promptId, 128) ||
+    chunks.length < 1 ||
+    chunks.length > MOBILE_MODEL_PROMPT_MAX_CHUNKS
+  ) {
+    throw new Error('model_prompt_invalid');
+  }
+  chunks.forEach((chunk, index) => {
+    if (
+      chunk.index !== index ||
+      chunk.totalChunks !== chunks.length ||
+      !safeText(chunk.operationId, 36) ||
+      typeof chunk.content !== 'string' ||
+      chunk.content.length < 1 ||
+      chunk.content.length > MOBILE_MODEL_CHUNK_CHARS
+    ) {
+      throw new Error('model_prompt_invalid');
+    }
+  });
+}
+
 export function createGatewayModelClient(
   source: GatewaySourceRealReady,
 ): MobileModelGatewayClient {
-  return {
-    async getCatalog(): Promise<PublicModelCatalog> {
-      if (!supportsMethod(source, CATALOG_METHOD, 'read')) {
-        throw new Error('model_catalog_unavailable');
+  async function getCatalog(): Promise<PublicModelCatalog> {
+    if (!supportsMethod(source, CATALOG_METHOD, 'read')) {
+      throw new Error('model_catalog_unavailable');
+    }
+    const models: unknown[] = [];
+    const assistants: unknown[] = [];
+    const seenTokens = new Set<string>();
+    let pageToken: string | null = null;
+    for (let pageIndex = 0; pageIndex < MOBILE_MODEL_CATALOG_MAX_PAGES; pageIndex += 1) {
+      const raw = await source.request(
+        CATALOG_METHOD,
+        pageToken === null ? {} : { pageToken },
+      );
+      if (
+        !isRecord(raw) ||
+        !exactKeys(raw, ['models', 'assistants', 'nextPageToken']) ||
+        !Array.isArray(raw.models) ||
+        !Array.isArray(raw.assistants) ||
+        raw.models.length > MOBILE_MODEL_CATALOG_PAGE_ITEMS ||
+        raw.assistants.length > MOBILE_MODEL_CATALOG_PAGE_ITEMS
+      ) {
+        throw new Error('model_catalog_page_invalid');
       }
-      const raw = await source.request(CATALOG_METHOD, {});
-      const catalog = validatePublicModelCatalog(raw);
-      if (!catalog) throw new Error('model_catalog_invalid');
-      return projectCatalogForCapabilities(source, catalog);
+      const nextToken = parsePageToken(raw.nextPageToken);
+      models.push(...raw.models);
+      assistants.push(...raw.assistants);
+      if (models.length > 200 || assistants.length > 200) {
+        throw new Error('model_catalog_too_large');
+      }
+      if (nextToken === null) {
+        const catalog = validatePublicModelCatalog({ models, assistants });
+        if (!catalog) throw new Error('model_catalog_invalid');
+        return projectCatalogForCapabilities(source, catalog);
+      }
+      if (seenTokens.has(nextToken)) throw new Error('model_catalog_page_loop');
+      seenTokens.add(nextToken);
+      pageToken = nextToken;
+    }
+    throw new Error('model_catalog_page_limit');
+  }
+
+  async function recover(input: {
+    readonly chatId: string;
+    readonly attemptId: string;
+    readonly cursor: ModelCursor;
+  }): Promise<ModelRecoverySnapshot> {
+    const pages: ParsedRecoveryPage[] = [];
+    const seenTokens = new Set<string>();
+    let pageToken: string | null = null;
+    for (let pageIndex = 0; pageIndex < MOBILE_MODEL_RECOVERY_MAX_PAGES; pageIndex += 1) {
+      const raw = await source.request(CHAT_RECOVER_METHOD, {
+        chatId: input.chatId,
+        attemptId: input.attemptId,
+        ...(pageToken === null ? {} : { pageToken }),
+      });
+      const page = parseRecoveryPage(raw, input.chatId, input.attemptId);
+      pages.push(page);
+      if (page.nextPageToken === null) {
+        return reassembleRecovery(input.chatId, input.attemptId, pages);
+      }
+      if (seenTokens.has(page.nextPageToken)) {
+        throw new Error('model_recovery_page_loop');
+      }
+      seenTokens.add(page.nextPageToken);
+      pageToken = page.nextPageToken;
+    }
+    throw new Error('model_recovery_page_limit');
+  }
+
+  return {
+    getCatalog,
+
+    async preparePrompt(input: {
+      readonly promptId: string;
+      readonly chunks: readonly ModelPromptChunk[];
+    }) {
+      validatePromptChunks(input.promptId, input.chunks);
+      for (const chunk of input.chunks) {
+        const receipt = await source.request(
+          PROMPT_METHOD,
+          {
+            promptId: input.promptId,
+            index: chunk.index,
+            totalChunks: chunk.totalChunks,
+            content: chunk.content,
+          },
+          { operationId: chunk.operationId },
+        );
+        if (operationResultRef(receipt, 'model_prompt') !== input.promptId) {
+          throw new Error('model_prompt_receipt_invalid');
+        }
+      }
     },
 
-    async createChat(input: { readonly assistantId: string | null }) {
+    async createChat(input: {
+      readonly assistantId: string | null;
+      readonly operationId: string;
+    }) {
       const receipt = await source.request(
         CHAT_CREATE_METHOD,
         { assistantId: input.assistantId },
-        { operationId: createMobileOperationId() },
+        { operationId: input.operationId },
       );
       return { chatId: operationResultRef(receipt, 'model_chat') };
     },
 
-    async send(input) {
+    async dispatchSend(input) {
       const receipt = await source.request(
         CHAT_SEND_METHOD,
         {
@@ -221,24 +394,14 @@ export function createGatewayModelClient(
           endpointId: input.endpointId,
           modelId: input.modelId,
           assistantId: input.assistantId,
-          content: input.content,
+          promptId: input.promptId,
         },
         { operationId: input.operationId },
       );
-      const attemptId = operationResultRef(receipt, 'model_attempt');
-      const raw = await source.request(CHAT_RECOVER_METHOD, {
+      return {
         chatId: input.chatId,
-        attemptId,
-      });
-      const snapshot = validateRecoverySnapshot(raw);
-      if (
-        !snapshot ||
-        snapshot.chatId !== input.chatId ||
-        snapshot.attempt.attemptId !== attemptId
-      ) {
-        throw new Error('model_send_snapshot_invalid');
-      }
-      return snapshot;
+        attemptId: operationResultRef(receipt, 'model_attempt'),
+      };
     },
 
     async cancel(input: { readonly chatId: string; readonly attemptId: string }) {
@@ -250,20 +413,13 @@ export function createGatewayModelClient(
       validateOperationSuccess(receipt);
     },
 
-    async recover(input): Promise<ModelRecoverySnapshot> {
-      const raw = await source.request(CHAT_RECOVER_METHOD, {
-        chatId: input.chatId,
-        attemptId: input.attemptId,
+    recover,
+
+    async resolveOperation(input): Promise<ModelOperationResolution> {
+      const raw = await source.request(OPERATIONS_STATUS_METHOD, {
+        operationId: input.operationId,
       });
-      const snapshot = validateRecoverySnapshot(raw);
-      if (
-        !snapshot ||
-        snapshot.chatId !== input.chatId ||
-        snapshot.attempt.attemptId !== input.attemptId
-      ) {
-        throw new Error('model_recovery_snapshot_invalid');
-      }
-      return snapshot;
+      return parseOperationResolution(raw, input.operationId);
     },
 
     async stream(input): Promise<ModelStreamSubscription> {
@@ -338,10 +494,6 @@ export function createGatewayModelClient(
           queueAck(event.cursor);
           return;
         }
-        if (event.kind === 'snapshot') {
-          notifyDisconnect();
-          return;
-        }
         notifyDisconnect();
       };
 
@@ -377,4 +529,66 @@ export function createGatewayModelClient(
       };
     },
   };
+}
+
+export class GatewayModelClientBinding implements MobileModelGatewayClient {
+  #client: MobileModelGatewayClient | null = null;
+
+  constructor(source: GatewaySourceRealReady) {
+    this.setSource(source);
+  }
+
+  setSource(source: GatewaySourceRealReady): void {
+    this.#client = createGatewayModelClient(source);
+  }
+
+  clearSource(): void {
+    this.#client = null;
+  }
+
+  get connected(): boolean {
+    return this.#client !== null;
+  }
+
+  getCatalog() {
+    return this.#require().getCatalog();
+  }
+
+  preparePrompt(input: Parameters<MobileModelGatewayClient['preparePrompt']>[0]) {
+    return this.#require().preparePrompt(input);
+  }
+
+  createChat(input: Parameters<MobileModelGatewayClient['createChat']>[0]) {
+    return this.#require().createChat(input);
+  }
+
+  dispatchSend(input: Parameters<MobileModelGatewayClient['dispatchSend']>[0]) {
+    return this.#require().dispatchSend(input);
+  }
+
+  stream(input: Parameters<MobileModelGatewayClient['stream']>[0]) {
+    return this.#require().stream(input);
+  }
+
+  cancel(input: Parameters<MobileModelGatewayClient['cancel']>[0]) {
+    return this.#require().cancel(input);
+  }
+
+  recover(input: Parameters<MobileModelGatewayClient['recover']>[0]) {
+    return this.#require().recover(input);
+  }
+
+  resolveOperation(input: Parameters<MobileModelGatewayClient['resolveOperation']>[0]) {
+    return this.#require().resolveOperation(input);
+  }
+
+  #require(): MobileModelGatewayClient {
+    if (!this.#client) {
+      throw new GatewaySourceError({
+        code: 'offline',
+        safeToRetrySameOperation: true,
+      });
+    }
+    return this.#client;
+  }
 }

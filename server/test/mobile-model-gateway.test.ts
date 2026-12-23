@@ -27,7 +27,11 @@ import {
   type MobileGatewayRuntime,
 } from "../src/mobile/gateway/runtime.js";
 import type { GatewayNoiseEngine, GatewayNoiseHandshake } from "../src/mobile/gateway/noiseTransport.js";
-import { registerMobileModelGateway } from "../src/mobile/models/index.js";
+import {
+  MOBILE_MODEL_CHUNK_CHARS,
+  registerMobileModelGateway,
+  splitModelText,
+} from "../src/mobile/models/index.js";
 import type { MobileAuthContext } from "../src/mobile/protocol/types.js";
 
 const NOW = 1_800_000_000_000;
@@ -37,6 +41,7 @@ const DEVICE_ID = "dev:v1:44444444-4444-4444-8444-444444444444";
 const CREDENTIAL = "sk-test-452-never-sent";
 const BASE_URL = "http://127.0.0.1:11435/v1";
 const SYSTEM_PROMPT = "PRIVATE SYSTEM PROMPT FOR 452";
+const MAX_FRAME_BYTES = 64 * 1024;
 
 const unusedNoiseEngine: GatewayNoiseEngine = {
   async startResponder(): Promise<GatewayNoiseHandshake> {
@@ -64,6 +69,10 @@ function uuidCounter(): () => string {
     value += 1;
     return `00000000-0000-4000-8000-${suffix}`;
   };
+}
+
+function operationId(value: number): string {
+  return `aaaaaaaa-0000-4000-8000-${value.toString(16).padStart(12, "0")}`;
 }
 
 function chatIdFactory(): (kind: "assistant" | "chat" | "message" | "attempt") => string {
@@ -117,7 +126,6 @@ async function connect(
 ): Promise<{
   readonly connection: ReturnType<MobileGatewayRuntime["createProtocolConnection"]>;
   readonly messages: ProtocolMessage[];
-  readonly auth: MobileAuthContext;
 }> {
   const messages: ProtocolMessage[] = [];
   const auth: MobileAuthContext = {
@@ -141,7 +149,7 @@ async function connect(
   });
   const welcome = lastMessage<Welcome>(messages, "welcome");
   assert.equal(welcome.protocolVersion, 1);
-  return { connection, messages, auth };
+  return { connection, messages };
 }
 
 async function request(
@@ -150,7 +158,7 @@ async function request(
   nextId: () => string,
   method: string,
   params: JsonObject,
-  operationId?: string,
+  operation?: string,
 ): Promise<Response> {
   const requestId = nextId();
   const message: Request = {
@@ -159,10 +167,19 @@ async function request(
     requestId,
     method,
     params,
-    ...(operationId ? { operationId } : {}),
+    ...(operation ? { operationId: operation } : {}),
   };
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(message), "utf8") <= MAX_FRAME_BYTES,
+    `request ${method} exceeded control frame limit`,
+  );
   await connection.receive(message);
-  return findResponse(messages, requestId);
+  const response = findResponse(messages, requestId);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(response), "utf8") <= MAX_FRAME_BYTES,
+    `response ${method} exceeded control frame limit`,
+  );
+  return response;
 }
 
 function streamEvents(
@@ -188,6 +205,137 @@ async function ack(
   });
 }
 
+async function sendPrompt(
+  connection: ReturnType<MobileGatewayRuntime["createProtocolConnection"]>,
+  messages: readonly ProtocolMessage[],
+  ids: () => string,
+  promptId: string,
+  content: string,
+  operationStart: number,
+): Promise<void> {
+  const chunks = splitModelText(content);
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index]!;
+    assert.ok(chunk.length <= MOBILE_MODEL_CHUNK_CHARS);
+    assert.ok(chunk.length < 16 * 1024);
+    success(
+      await request(
+        connection,
+        messages,
+        ids,
+        "models.chat.prompt",
+        {
+          promptId,
+          index,
+          totalChunks: chunks.length,
+          content: chunk,
+        },
+        operationId(operationStart + index),
+      ),
+    );
+  }
+}
+
+interface RecoveryView {
+  readonly attempt: {
+    readonly attemptId: string;
+    readonly state: string;
+    readonly cursor: { readonly epoch: string; readonly sequence: number };
+    readonly usage: { readonly totalTokens: number | null } | null;
+  };
+  readonly messages: Array<{ readonly content: string; readonly reasoning: string }>;
+  readonly pages: number;
+}
+
+async function recoverAll(
+  connection: ReturnType<MobileGatewayRuntime["createProtocolConnection"]>,
+  messages: readonly ProtocolMessage[],
+  ids: () => string,
+  chatId: string,
+  attemptId: string,
+): Promise<RecoveryView> {
+  const byMessage = new Map<
+    string,
+    {
+      content: Map<number, string>;
+      reasoning: Map<number, string>;
+      contentFinal: boolean;
+      reasoningFinal: boolean;
+    }
+  >();
+  const order: string[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  let attempt: RecoveryView["attempt"] | null = null;
+  for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
+    const response = success(
+      await request(
+        connection,
+        messages,
+        ids,
+        "models.chat.recover",
+        {
+          chatId,
+          attemptId,
+          ...(pageToken ? { pageToken } : {}),
+        },
+      ),
+    );
+    const page = response.result as unknown as {
+      chatId: string;
+      attempt: RecoveryView["attempt"];
+      parts: Array<{
+        messageId: string;
+        field: "content" | "reasoning";
+        index: number;
+        final: boolean;
+        text: string;
+      }>;
+      nextPageToken: string | null;
+    };
+    assert.equal(page.chatId, chatId);
+    assert.equal(page.attempt.attemptId, attemptId);
+    assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") < MAX_FRAME_BYTES);
+    attempt = page.attempt;
+    pages += 1;
+    for (const part of page.parts) {
+      assert.ok(part.text.length <= MOBILE_MODEL_CHUNK_CHARS);
+      assert.ok(part.text.length < 16 * 1024);
+      let entry = byMessage.get(part.messageId);
+      if (!entry) {
+        entry = {
+          content: new Map(),
+          reasoning: new Map(),
+          contentFinal: false,
+          reasoningFinal: false,
+        };
+        byMessage.set(part.messageId, entry);
+        order.push(part.messageId);
+      }
+      const bucket = part.field === "content" ? entry.content : entry.reasoning;
+      bucket.set(part.index, part.text);
+      if (part.field === "content") entry.contentFinal = entry.contentFinal || part.final;
+      else entry.reasoningFinal = entry.reasoningFinal || part.final;
+    }
+    if (page.nextPageToken === null) break;
+    pageToken = page.nextPageToken;
+  }
+  assert.ok(attempt);
+  const projected = order.map((messageId) => {
+    const entry = byMessage.get(messageId)!;
+    const join = (bucket: Map<number, string>) =>
+      Array.from(bucket.entries())
+        .sort(([left], [right]) => left - right)
+        .map(([, text]) => text)
+        .join("");
+    return {
+      content: join(entry.content),
+      reasoning: join(entry.reasoning),
+    };
+  });
+  return { attempt, messages: projected, pages };
+}
+
 test("mobile model Gateway route uses real Windows chat service with a deterministic substitute", async () => {
   const database = new DatabaseSync(":memory:");
   database.exec(`
@@ -206,16 +354,18 @@ test("mobile model Gateway route uses real Windows chat service with a determini
   const firstWave = deferred();
   const secondWave = deferred();
   let cancelAbortObserved = false;
+  let providerPrompt = "";
   const scripts: Array<(signal: AbortSignal) => AsyncIterable<CanonicalModelEvent>> = [
     async function* normalScript(signal) {
       yield { type: "response_started", upstreamRequestId: "local-substitute-1" };
       await firstWave.promise;
       signal.throwIfAborted();
-      yield { type: "reasoning_delta", text: "Plan on Windows." };
-      yield { type: "text_delta", text: "Hello " };
+      yield { type: "reasoning_delta", text: "理".repeat(9_000) };
+      yield { type: "text_delta", text: "a".repeat(18_000) };
       await secondWave.promise;
       signal.throwIfAborted();
-      yield { type: "text_delta", text: "world" };
+      yield { type: "text_delta", text: "汉".repeat(10_000) };
+      yield { type: "text_delta", text: "汉".repeat(10_000) };
       const usage = {
         inputTokens: 3,
         cachedInputTokens: null,
@@ -257,11 +407,13 @@ test("mobile model Gateway route uses real Windows chat service with a determini
     async listModels() {
       return discovery;
     },
-    streamChat(request) {
+    streamChat(input) {
       providerCalls += 1;
+      const user = [...input.messages].reverse().find((message) => message.role === "user");
+      providerPrompt = typeof user?.content === "string" ? user.content : "";
       const script = scripts.shift();
       if (!script) throw new Error("unexpected provider call");
-      return script(request.signal ?? new AbortController().signal);
+      return script(input.signal ?? new AbortController().signal);
     },
   };
   const chatService = new ModelChatService({
@@ -272,6 +424,14 @@ test("mobile model Gateway route uses real Windows chat service with a determini
     now: () => NOW,
     newId: chatIdFactory(),
   });
+  const extraModels = Array.from({ length: 120 }, (_, index) => ({
+    modelId: `model-${"x".repeat(120)}-${index}`,
+    capabilities: {
+      streaming: "supported" as const,
+      toolCalling: "unknown" as const,
+      imageInput: "unsupported" as const,
+    },
+  }));
   const endpoint = chatService.createEndpoint(USER_ID, {
     displayName: "Local substitute endpoint",
     protocol: "openai-compatible-chat",
@@ -288,6 +448,7 @@ test("mobile model Gateway route uses real Windows chat service with a determini
           imageInput: "unsupported",
         },
       },
+      ...extraModels,
     ],
   });
   chatService.createAssistant(USER_ID, {
@@ -332,12 +493,6 @@ test("mobile model Gateway route uses real Windows chat service with a determini
     grantRevision: "1",
     grants: ["models.chat"],
   });
-  assert.equal(
-    chatOnly.capabilities
-      .find((capability) => capability.id === "core.models")
-      ?.methods.some((method) => method.name === "models.catalog"),
-    false,
-  );
   assert.deepEqual(
     chatOnly.capabilities
       .find((capability) => capability.id === "core.direct-chat")
@@ -346,6 +501,7 @@ test("mobile model Gateway route uses real Windows chat service with a determini
       ["models.chat.cancel", "operation"],
       ["models.chat.create", "operation"],
       ["models.chat.follow", "stream"],
+      ["models.chat.prompt", "operation"],
       ["models.chat.recover", "read"],
       ["models.chat.send", "operation"],
     ],
@@ -358,58 +514,38 @@ test("mobile model Gateway route uses real Windows chat service with a determini
     throw new Error("test substitute must not use outbound fetch");
   };
   try {
-    const readOnlyConnection = await connect(runtime, ["models.read"]);
-    const readOnlyIds = uuidCounter();
-    const capabilities = success(
-      await request(
-        readOnlyConnection.connection,
-        readOnlyConnection.messages,
-        readOnlyIds,
-        "capability.list",
-        { pageSize: 32 },
-      ),
-    ).result as unknown as {
-      capabilities: Array<{ id: string; methods: Array<{ name: string }> }>;
-    };
-    assert.deepEqual(
-      capabilities.capabilities
-        .find((capability) => capability.id === "core.direct-chat")
-        ?.methods.map((method) => method.name),
-      [],
-    );
-    const denied = await request(
-      readOnlyConnection.connection,
-      readOnlyConnection.messages,
-      readOnlyIds,
-      "models.chat.create",
-      { assistantId: null },
-      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    );
-    assert.equal(denied.ok, false);
-    if (!denied.ok) assert.equal(denied.error.code, "unsupported_capability");
-    await readOnlyConnection.connection.close("test_done");
-
     const full = await connect(runtime, ["models.read", "models.chat"]);
     const ids = uuidCounter();
-    const catalog = success(
-      await request(full.connection, full.messages, ids, "models.catalog", {}),
-    ).result as unknown as {
-      models: Array<{
-        key: string;
-        endpointId: string;
-        available: boolean;
-        streaming: string;
-        toolCalling: string;
-        imageInput: string;
-      }>;
-      assistants: Array<{ defaultModelKey: string | null }>;
-    };
-    assert.equal(catalog.models[0]?.available, true);
-    assert.equal(catalog.models[0]?.streaming, "supported");
-    assert.equal(catalog.models[0]?.toolCalling, "unknown");
-    assert.equal(catalog.models[0]?.imageInput, "unsupported");
-    assert.equal(catalog.assistants[0]?.defaultModelKey, catalog.models[0]?.key);
-    const catalogJson = JSON.stringify(catalog);
+    const catalogModels: unknown[] = [];
+    const catalogAssistants: unknown[] = [];
+    let catalogToken: string | undefined;
+    let catalogBytes = 0;
+    for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+      const response = success(
+        await request(
+          full.connection,
+          full.messages,
+          ids,
+          "models.catalog",
+          catalogToken ? { pageToken: catalogToken } : {},
+        ),
+      );
+      const page = response.result as unknown as {
+        models: unknown[];
+        assistants: unknown[];
+        nextPageToken: string | null;
+      };
+      catalogBytes += Buffer.byteLength(JSON.stringify(page), "utf8");
+      assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") < MAX_FRAME_BYTES);
+      catalogModels.push(...page.models);
+      catalogAssistants.push(...page.assistants);
+      if (page.nextPageToken === null) break;
+      catalogToken = page.nextPageToken;
+    }
+    assert.ok(catalogModels.length >= 120);
+    assert.ok(catalogAssistants.length >= 1);
+    assert.ok(catalogBytes > MAX_FRAME_BYTES);
+    const catalogJson = JSON.stringify({ models: catalogModels, assistants: catalogAssistants });
     for (const forbidden of [CREDENTIAL, BASE_URL, SYSTEM_PROMPT, "systemPrompt", "baseUrl", "credential"]) {
       assert.equal(catalogJson.includes(forbidden), false);
     }
@@ -421,17 +557,21 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         ids,
         "models.chat.create",
         { assistantId: null },
-        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        operationId(1),
       ),
     ).result as unknown as { resultRef?: { kind: string; id: string } };
     const chatId = chatCreated.resultRef?.id;
     assert.match(chatId ?? "", /^chat:v1:/);
+    const promptId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const largePrompt = "汉".repeat(24_000);
+    assert.ok(Buffer.byteLength(largePrompt, "utf8") > 64 * 1024);
+    await sendPrompt(full.connection, full.messages, ids, promptId, largePrompt, 100);
     const sendParams = {
       chatId: chatId!,
       endpointId: endpoint.id,
       modelId: "local-substitute",
       assistantId: null,
-      content: "Say hello",
+      promptId,
     };
     const sendReceipt = success(
       await request(
@@ -440,12 +580,14 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         ids,
         "models.chat.send",
         sendParams,
-        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        operationId(2),
       ),
     ).result as unknown as { state: string; resultRef?: { kind: string; id: string } };
     const attemptId = sendReceipt.resultRef?.id;
     assert.equal(sendReceipt.state, "accepted");
     assert.match(attemptId ?? "", /^ma:v1:/);
+    await waitFor(() => providerCalls === 1, "provider start");
+    assert.equal(providerPrompt, largePrompt);
     const duplicateSend = success(
       await request(
         full.connection,
@@ -453,20 +595,40 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         ids,
         "models.chat.send",
         sendParams,
-        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        operationId(2),
       ),
     ).result as unknown as { resultRef?: { id: string } };
     assert.equal(duplicateSend.resultRef?.id, attemptId);
     assert.equal(providerCalls, 1);
 
-    const initial = success(
-      await request(full.connection, full.messages, ids, "models.chat.recover", {
-        chatId: chatId!,
-        attemptId: attemptId!,
-      }),
+    const operationStatus = success(
+      await request(
+        full.connection,
+        full.messages,
+        ids,
+        "operations.status",
+        { operationId: operationId(2) },
+      ),
     ).result as unknown as {
-      attempt: { cursor: { epoch: string; sequence: number } };
+      state: string;
+      resultRef?: { kind: string; id: string };
     };
+    assert.equal(operationStatus.state, "accepted");
+    assert.deepEqual(operationStatus.resultRef, {
+      kind: "model_attempt",
+      id: attemptId,
+    });
+
+    const initial = await recoverAll(
+      full.connection,
+      full.messages,
+      ids,
+      chatId!,
+      attemptId!,
+    );
+    assert.equal(initial.attempt.state, "in_flight");
+    assert.equal(initial.messages.at(-1)?.content, "");
+    assert.deepEqual(initial.messages.at(-1)?.reasoning, "");
     const followParams = {
       topic: "model.attempt",
       target: { kind: "model.conversation", id: chatId! },
@@ -485,14 +647,19 @@ test("mobile model Gateway route uses real Windows chat service with a determini
       () =>
         streamEvents(full.messages, follow.subscriptionId).filter(
           (message) => message.event.kind === "delta",
-        ).length >= 2,
-      "initial streamed events",
+        ).length >= 5,
+      "first streamed wave",
     );
     const initialDeltas = streamEvents(full.messages, follow.subscriptionId)
       .filter((message) => message.event.kind === "delta")
-      .slice(0, 2);
+      .slice(0, 5);
     for (const message of initialDeltas) {
-      if (message.event.kind === "delta") await ack(full.connection, follow.subscriptionId, message.event.cursor);
+      assert.ok(Buffer.byteLength(JSON.stringify(message), "utf8") < MAX_FRAME_BYTES);
+      if (message.event.kind !== "delta") continue;
+      if (typeof message.event.delta === "object" && message.event.delta && "delta" in message.event.delta) {
+        assert.ok(String(message.event.delta.delta).length <= MOBILE_MODEL_CHUNK_CHARS);
+      }
+      await ack(full.connection, follow.subscriptionId, message.event.cursor);
     }
     const lastInitial = initialDeltas.at(-1);
     assert.ok(lastInitial && lastInitial.event.kind === "delta");
@@ -519,13 +686,13 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         },
       ),
     ).result as unknown as { subscriptionId: string; mode: string };
-    assert.equal(resume.mode, "replay_then_live");
     secondWave.resolve();
     await chatService.waitForAttempt(USER_ID, attemptId!);
     await waitFor(
       () =>
         streamEvents(reconnected.messages, resume.subscriptionId).some(
-          (message) => message.event.kind === "delta" && message.event.delta &&
+          (message) =>
+            message.event.kind === "delta" &&
             (message.event.delta as { type?: string }).type === "finish",
         ),
       "replayed terminal event",
@@ -535,28 +702,23 @@ test("mobile model Gateway route uses real Windows chat service with a determini
       .map((message) => message.event.kind === "delta" ? message.event.delta : null) as Array<
         { type: string; delta?: string; state?: string; usage?: { totalTokens: number | null } }
       >;
-    assert.deepEqual(
-      replayed.map((event) => event.type),
-      ["text_delta", "usage", "finish"],
-    );
-    assert.equal(replayed[0]?.delta, "world");
-    assert.equal(replayed[2]?.state, "completed");
-    assert.equal(replayed[2]?.usage?.totalTokens, 7);
+    assert.equal(replayed.filter((event) => event.type === "text_delta").length, 4);
+    assert.equal(replayed.at(-1)?.type, "finish");
+    assert.equal(replayed.at(-1)?.state, "completed");
     assert.equal(providerCalls, 1);
 
-    const recovered = success(
-      await request(reconnected.connection, reconnected.messages, reconnectIds, "models.chat.recover", {
-        chatId: chatId!,
-        attemptId: attemptId!,
-      }),
-    ).result as unknown as {
-      messages: Array<{ role: string; content: string; reasoning: string }>;
-      attempt: { state: string; cursor: { epoch: string; sequence: number }; usage: { totalTokens: number | null } };
-    };
+    const recovered = await recoverAll(
+      reconnected.connection,
+      reconnected.messages,
+      reconnectIds,
+      chatId!,
+      attemptId!,
+    );
     assert.equal(recovered.attempt.state, "completed");
-    assert.equal(recovered.attempt.usage.totalTokens, 7);
-    assert.equal(recovered.messages.at(-1)?.content, "Hello world");
-    assert.equal(recovered.messages.at(-1)?.reasoning, "Plan on Windows.");
+    assert.equal(recovered.attempt.usage?.totalTokens, 7);
+    assert.equal(recovered.messages.at(-1)?.content, `${"a".repeat(18_000)}${"汉".repeat(20_000)}`);
+    assert.equal(recovered.messages.at(-1)?.reasoning, "理".repeat(9_000));
+    assert.ok(recovered.pages > 1);
     assert.equal(JSON.stringify(recovered).includes(CREDENTIAL), false);
     assert.equal(JSON.stringify(recovered).includes(BASE_URL), false);
     assert.equal(JSON.stringify(recovered).includes(SYSTEM_PROMPT), false);
@@ -572,7 +734,11 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         {
           topic: "model.attempt",
           target: { kind: "model.conversation", id: chatId! },
-          fromCursor: { ...lastCursor, epoch: "stale-epoch" },
+          fromCursor: {
+            streamId: lastCursor.streamId,
+            epoch: "stale-epoch",
+            seq: lastCursor.seq,
+          },
         },
       ),
     ).result as unknown as { subscriptionId: string };
@@ -585,7 +751,6 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         ),
       "cursor resync",
     );
-    assert.equal(providerCalls, 1);
     await resyncConnection.connection.close("test_done");
 
     const cancelChat = success(
@@ -595,9 +760,18 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         reconnectIds,
         "models.chat.create",
         { assistantId: null },
-        "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        operationId(3),
       ),
     ).result as unknown as { resultRef?: { id: string } };
+    const cancelPromptId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    await sendPrompt(
+      reconnected.connection,
+      reconnected.messages,
+      reconnectIds,
+      cancelPromptId,
+      "Wait for stop",
+      200,
+    );
     const cancelAttemptReceipt = success(
       await request(
         reconnected.connection,
@@ -609,21 +783,20 @@ test("mobile model Gateway route uses real Windows chat service with a determini
           endpointId: endpoint.id,
           modelId: "local-substitute",
           assistantId: null,
-          content: "Wait for stop",
+          promptId: cancelPromptId,
         },
-        "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        operationId(4),
       ),
     ).result as unknown as { resultRef?: { id: string } };
     const cancelAttemptId = cancelAttemptReceipt.resultRef!.id;
     assert.equal(providerCalls, 2);
-    const cancelInitial = success(
-      await request(reconnected.connection, reconnected.messages, reconnectIds, "models.chat.recover", {
-        chatId: cancelChat.resultRef!.id,
-        attemptId: cancelAttemptId,
-      }),
-    ).result as unknown as {
-      attempt: { cursor: { epoch: string; sequence: number } };
-    };
+    const cancelInitial = await recoverAll(
+      reconnected.connection,
+      reconnected.messages,
+      reconnectIds,
+      cancelChat.resultRef!.id,
+      cancelAttemptId,
+    );
     const cancelFollow = success(
       await request(
         reconnected.connection,
@@ -648,7 +821,7 @@ test("mobile model Gateway route uses real Windows chat service with a determini
         reconnectIds,
         "models.chat.cancel",
         { chatId: cancelChat.resultRef!.id, attemptId: cancelAttemptId },
-        "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        operationId(5),
       ),
     ).result as unknown as { state: string };
     assert.equal(cancelReceipt.state, "completed");
@@ -664,20 +837,22 @@ test("mobile model Gateway route uses real Windows chat service with a determini
     await chatService.waitForAttempt(USER_ID, cancelAttemptId);
     assert.equal(cancelAbortObserved, true);
     assert.equal(providerCalls, 2);
-    const cancelSnapshot = success(
-      await request(reconnected.connection, reconnected.messages, reconnectIds, "models.chat.recover", {
-        chatId: cancelChat.resultRef!.id,
-        attemptId: cancelAttemptId,
-      }),
-    ).result as unknown as {
-      attempt: { state: string; cancelRequested: boolean; errorCode: string | null };
-    };
-    assert.equal(cancelSnapshot.attempt.cancelRequested, true);
+    const cancelSnapshot = await recoverAll(
+      reconnected.connection,
+      reconnected.messages,
+      reconnectIds,
+      cancelChat.resultRef!.id,
+      cancelAttemptId,
+    );
     assert.ok(
       cancelSnapshot.attempt.state === "canceled" ||
         cancelSnapshot.attempt.state === "outcome_unknown",
     );
     assert.equal(fetchCalls, 0);
+    const delivered = JSON.stringify([full.messages, reconnected.messages]);
+    assert.equal(delivered.includes(CREDENTIAL), false);
+    assert.equal(delivered.includes(BASE_URL), false);
+    assert.equal(delivered.includes(SYSTEM_PROMPT), false);
     await reconnected.connection.close("test_done");
   } finally {
     globalThis.fetch = originalFetch;

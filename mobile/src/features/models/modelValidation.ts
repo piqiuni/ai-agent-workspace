@@ -237,6 +237,10 @@ function parseAttempt(value: unknown): ModelAttemptView | null {
   });
 }
 
+export function validateModelAttemptView(value: unknown): ModelAttemptView | null {
+  return parseAttempt(value);
+}
+
 function parseMessage(value: unknown) {
   if (
     !isRecord(value) ||

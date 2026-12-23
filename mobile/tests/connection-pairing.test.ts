@@ -47,6 +47,34 @@ test('pairing start verifies Windows identity before native enrollment', async (
   assert.equal(view.keyProtection, 'os-keystore-wrapped-software');
   assert.equal('pairingCode' in view, false);
   assert.equal(JSON.stringify(view).includes(session.bootstrap.pairingCode), false);
+  assert.ok(view.requestedGrants.some((grant) => grant.capability === 'models.read'));
+  assert.ok(view.requestedGrants.some((grant) => grant.capability === 'models.chat'));
+});
+
+test('pairing rejects unknown model capabilities before native enrollment', () => {
+  const clock = new FakeClock();
+  const security = new FakeNativeSecurityAdapter(clock.now);
+  assert.throws(
+    () =>
+      new PairingCoordinator({
+        security,
+        store: new InMemoryConnectionMetadataStore(),
+        platform: 'android',
+        gatewayHttpPort: undefined,
+        now: clock.now,
+        requestedGrants: [
+          {
+            capability: 'models.unknown' as never,
+            resource: { kind: 'gateway', id: 'gw:v1:valid' },
+            constraints: {},
+          },
+        ],
+      }),
+    (error: unknown) =>
+      error instanceof PairingFlowError && error.code === 'pairing_request_rejected',
+  );
+  assert.equal(security.enrollmentCalls, 0);
+  assert.equal(security.verifyCalls, 0);
 });
 
 test('pairing coordinator enforces the configured HTTP port before native enrollment', async () => {

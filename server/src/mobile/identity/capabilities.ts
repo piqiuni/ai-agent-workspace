@@ -21,25 +21,26 @@ export interface MobileCapabilityDefinition {
 }
 
 const ALL = ["gateway", "host", "project", "workspace", "conversation", "task", "model", "usage", "service", "terminal", "worktree", "settings"] as const;
+const READ_ONLY = ["readOnly"] as const;
 
 export const MOBILE_CAPABILITY_DEFINITIONS: Readonly<
   Record<MobileCapability, MobileCapabilityDefinition>
 > = Object.freeze({
-  "gateway.status.read": { allowedResourceKinds: ["gateway", "host"], allowedConstraints: [], highRisk: false },
-  "hosts.read": { allowedResourceKinds: ["gateway", "host"], allowedConstraints: [], highRisk: false },
-  "projects.read": { allowedResourceKinds: ["gateway", "project", "workspace"], allowedConstraints: [], highRisk: false },
-  "sessions.read": { allowedResourceKinds: ["gateway", "host", "project", "workspace", "conversation"], allowedConstraints: [], highRisk: false },
-  "transcripts.read": { allowedResourceKinds: ["workspace", "conversation"], allowedConstraints: [], highRisk: false },
-  "approvals.read": { allowedResourceKinds: ["gateway", "conversation", "task"], allowedConstraints: [], highRisk: false },
-  "tasks.read": { allowedResourceKinds: ["gateway", "task"], allowedConstraints: [], highRisk: false },
-  "models.read": { allowedResourceKinds: ["gateway", "model"], allowedConstraints: [], highRisk: false },
-  "usage.read": { allowedResourceKinds: ["gateway", "usage"], allowedConstraints: [], highRisk: false },
+  "gateway.status.read": { allowedResourceKinds: ["gateway", "host"], allowedConstraints: READ_ONLY, highRisk: false },
+  "hosts.read": { allowedResourceKinds: ["gateway", "host"], allowedConstraints: READ_ONLY, highRisk: false },
+  "projects.read": { allowedResourceKinds: ["gateway", "project", "workspace"], allowedConstraints: READ_ONLY, highRisk: false },
+  "sessions.read": { allowedResourceKinds: ["gateway", "host", "project", "workspace", "conversation"], allowedConstraints: READ_ONLY, highRisk: false },
+  "transcripts.read": { allowedResourceKinds: ["gateway", "workspace", "conversation"], allowedConstraints: READ_ONLY, highRisk: false },
+  "approvals.read": { allowedResourceKinds: ["gateway", "conversation", "task"], allowedConstraints: READ_ONLY, highRisk: false },
+  "tasks.read": { allowedResourceKinds: ["gateway", "task"], allowedConstraints: READ_ONLY, highRisk: false },
+  "models.read": { allowedResourceKinds: ["gateway", "model"], allowedConstraints: READ_ONLY, highRisk: false },
+  "usage.read": { allowedResourceKinds: ["gateway", "usage"], allowedConstraints: READ_ONLY, highRisk: false },
   "sessions.send": { allowedResourceKinds: ["conversation"], allowedConstraints: [], highRisk: false },
   "sessions.interrupt": { allowedResourceKinds: ["conversation"], allowedConstraints: [], highRisk: false },
   "approvals.decide": { allowedResourceKinds: ["conversation", "task"], allowedConstraints: [], highRisk: false },
   "user_input.respond": { allowedResourceKinds: ["conversation", "task"], allowedConstraints: [], highRisk: false },
   "tasks.cancel": { allowedResourceKinds: ["task"], allowedConstraints: [], highRisk: false },
-  "models.chat": { allowedResourceKinds: ["model", "conversation"], allowedConstraints: [], highRisk: false },
+  "models.chat": { allowedResourceKinds: ["gateway", "model", "conversation"], allowedConstraints: [], highRisk: false },
   "files.upload": { allowedResourceKinds: ["workspace", "conversation"], allowedConstraints: ["maxAttachmentBytes"], highRisk: false },
   "attachments.read": { allowedResourceKinds: ["workspace", "conversation"], allowedConstraints: ["maxAttachmentBytes"], highRisk: false },
   "services.open": { allowedResourceKinds: ["service"], allowedConstraints: [], highRisk: false },

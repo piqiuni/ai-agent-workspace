@@ -1,4 +1,5 @@
 import {
+  UUID_PATTERN,
   validateSubscribeParams,
   type JsonObject,
   type JsonValue,
@@ -10,22 +11,25 @@ import { ModelChatError } from "../../modelGateway/chat/errors.js";
 import { ModelGatewayError } from "../../modelGateway/errors.js";
 import type { MobileProtocolRegistry } from "../protocol/capabilities.js";
 import { MobileProtocolError } from "../protocol/errors.js";
-import type {
-  MobileAuthContext,
-  MobileOperationCallContext,
-  MobileOperationHandlerResult,
-} from "../protocol/types.js";
+import type { MobileOperationHandlerResult } from "../protocol/types.js";
+import { MobileModelDomainError } from "./errors.js";
+import {
+  MOBILE_MODEL_CHUNK_CHARS,
+  MOBILE_MODEL_PROMPT_MAX_CHUNKS,
+} from "./limits.js";
 import {
   createMobileModelReadModel,
+} from "./readModel.js";
+import {
   MOBILE_MODEL_ATTEMPT_TOPIC,
   MOBILE_MODEL_CONVERSATION_KIND,
+  type MobileModelPromptChunkInput,
   type MobileModelReadModel,
   type MobileModelReadModelOptions,
-} from "./readModel.js";
+} from "./types.js";
 
 const ID_CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const CONTENT_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-const MAX_CONTENT_CHARS = 64_000;
 
 export function registerMobileModelReadModel(
   registry: MobileProtocolRegistry,
@@ -36,17 +40,58 @@ export function registerMobileModelReadModel(
     .registerMethod({
       capabilityId: "core.models",
       name: "models.catalog",
-      revision: 1,
+      revision: 2,
       safety: "read",
       requiredGrant: "models.read",
       timeoutMs: 10_000,
       validateParams: validateCatalogParams,
       handler: async (params, context) => {
-        rejectUnknownKeys(params, []);
-        return (await model.getCatalog(context.auth, context.signal)) as unknown as JsonValue;
+        try {
+          const page = await model.getCatalog(
+            {
+              ...(typeof params.pageToken === "string"
+                ? { pageToken: params.pageToken }
+                : {}),
+            },
+            context.auth,
+            context.signal,
+          );
+          return page as unknown as JsonValue;
+        } catch (error) {
+          throw mobileError(error);
+        }
       },
     })
     .declareCapability({ id: "core.direct-chat", revision: 1, support: "supported" })
+    .registerMethod({
+      capabilityId: "core.direct-chat",
+      name: "models.chat.prompt",
+      revision: 1,
+      safety: "operation",
+      requiredGrant: "models.chat",
+      validateParams: validatePromptParams,
+      handler: async (params, context) => {
+        try {
+          await model.appendPromptChunk(
+            {
+              promptId: requiredPromptId(params.promptId),
+              index: Number(params.index),
+              totalChunks: Number(params.totalChunks),
+              content: requiredChunkContent(params.content),
+            },
+            context.auth,
+            context.signal,
+          );
+          return operationReceipt(
+            "completed",
+            "model_prompt",
+            requiredPromptId(params.promptId),
+          );
+        } catch (error) {
+          throw mobileError(error);
+        }
+      },
+    })
     .registerMethod({
       capabilityId: "core.direct-chat",
       name: "models.chat.create",
@@ -70,7 +115,7 @@ export function registerMobileModelReadModel(
     .registerMethod({
       capabilityId: "core.direct-chat",
       name: "models.chat.send",
-      revision: 1,
+      revision: 2,
       safety: "operation",
       requiredGrant: "models.chat",
       validateParams: validateSendParams,
@@ -83,7 +128,7 @@ export function registerMobileModelReadModel(
               endpointId: requiredSafeId(params.endpointId, "endpointId"),
               modelId: requiredSafeId(params.modelId, "modelId"),
               assistantId: nullableAssistantId(params.assistantId),
-              content: requiredContent(params.content),
+              promptId: requiredPromptId(params.promptId),
             },
             context.auth,
             context.signal,
@@ -115,22 +160,25 @@ export function registerMobileModelReadModel(
     .registerMethod({
       capabilityId: "core.direct-chat",
       name: "models.chat.recover",
-      revision: 1,
+      revision: 2,
       safety: "read",
       requiredGrant: "models.chat",
       timeoutMs: 10_000,
-      validateParams: validateAttemptParams,
+      validateParams: validateRecoverParams,
       handler: async (params, context) => {
         try {
-          const snapshot = await model.recover(
+          const page = await model.recover(
             {
               chatId: requiredSafeId(params.chatId, "chatId"),
               attemptId: requiredSafeId(params.attemptId, "attemptId"),
+              ...(typeof params.pageToken === "string"
+                ? { pageToken: params.pageToken }
+                : {}),
             },
             context.auth,
             context.signal,
           );
-          return snapshot as unknown as JsonValue;
+          return page as unknown as JsonValue;
         } catch (error) {
           throw mobileError(error);
         }
@@ -161,7 +209,6 @@ export interface MobileModelGatewayRegistrationOptions
   extends MobileModelReadModelOptions {
   readonly database?: import("node:sqlite").DatabaseSync;
   readonly chatService?: ModelChatService;
-  readonly now?: () => number;
 }
 
 export interface MobileModelGatewayRuntimeTarget {
@@ -169,8 +216,8 @@ export interface MobileModelGatewayRuntimeTarget {
 }
 
 /**
- * Minimal composition hook for Gateway startup. Call this once after creating
- * the mobile runtime and reuse the returned service for the owner HTTP router.
+ * Dedicated composition hook for Gateway startup. The #409-owned startup files
+ * call this after creating the mobile runtime and reuse the returned service.
  */
 export function registerMobileModelGateway(
   runtime: MobileModelGatewayRuntimeTarget,
@@ -198,7 +245,24 @@ function operationReceipt(
 }
 
 function validateCatalogParams(params: JsonObject): void {
-  rejectUnknownKeys(params, []);
+  rejectUnknownKeys(params, ["pageToken"]);
+  validateOptionalPageToken(params.pageToken);
+}
+
+function validatePromptParams(params: JsonObject): void {
+  rejectUnknownKeys(params, ["promptId", "index", "totalChunks", "content"]);
+  requiredPromptId(params.promptId);
+  const index = safeInteger(params.index, "index");
+  const totalChunks = safeInteger(params.totalChunks, "totalChunks");
+  if (
+    totalChunks < 1 ||
+    totalChunks > MOBILE_MODEL_PROMPT_MAX_CHUNKS ||
+    index < 0 ||
+    index >= totalChunks
+  ) {
+    invalidParams("mobile.error.invalid_model_prompt_chunk");
+  }
+  requiredChunkContent(params.content);
 }
 
 function validateCreateChatParams(params: JsonObject): void {
@@ -212,19 +276,26 @@ function validateSendParams(params: JsonObject): void {
     "endpointId",
     "modelId",
     "assistantId",
-    "content",
+    "promptId",
   ]);
   requiredSafeId(params.chatId, "chatId");
   requiredSafeId(params.endpointId, "endpointId");
   requiredSafeId(params.modelId, "modelId");
   validateNullableAssistantId(params.assistantId);
-  requiredContent(params.content);
+  requiredPromptId(params.promptId);
 }
 
 function validateAttemptParams(params: JsonObject): void {
   rejectUnknownKeys(params, ["chatId", "attemptId"]);
   requiredSafeId(params.chatId, "chatId");
   requiredSafeId(params.attemptId, "attemptId");
+}
+
+function validateRecoverParams(params: JsonObject): void {
+  rejectUnknownKeys(params, ["chatId", "attemptId", "pageToken"]);
+  requiredSafeId(params.chatId, "chatId");
+  requiredSafeId(params.attemptId, "attemptId");
+  validateOptionalPageToken(params.pageToken);
 }
 
 function validateFollowParams(params: JsonObject): void {
@@ -263,14 +334,40 @@ function requiredSafeId(value: unknown, name: string): string {
   return value;
 }
 
-function requiredContent(value: unknown): string {
+function requiredPromptId(value: unknown): string {
+  if (typeof value !== "string" || !UUID_PATTERN.test(value)) {
+    invalidParams("mobile.error.invalid_model_prompt_id");
+  }
+  return value;
+}
+
+function requiredChunkContent(value: unknown): string {
   if (
     typeof value !== "string" ||
     value.length === 0 ||
-    value.length > MAX_CONTENT_CHARS ||
+    value.length > MOBILE_MODEL_CHUNK_CHARS ||
     CONTENT_CONTROL_RE.test(value)
   ) {
     invalidParams("mobile.error.invalid_model_content");
+  }
+  return value;
+}
+
+function validateOptionalPageToken(value: unknown): void {
+  if (value === undefined) return;
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 512 ||
+    CONTROL_CHARS_RE.test(value)
+  ) {
+    invalidParams("mobile.error.model_page_token_invalid");
+  }
+}
+
+function safeInteger(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    invalidParams(`mobile.error.invalid_model_${name}`);
   }
   return value;
 }
@@ -290,8 +387,42 @@ function invalidParams(messageKey: string): never {
   });
 }
 
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
 function mobileError(error: unknown): MobileProtocolError {
   if (error instanceof MobileProtocolError) return error;
+  if (error instanceof MobileModelDomainError) {
+    switch (error.code) {
+      case "stream_capacity":
+      case "stream_listeners":
+      case "prompt_capacity":
+        return new MobileProtocolError({
+          code: "busy",
+          messageKey: error.messageKey,
+          safeToRetrySameOperation: false,
+        });
+      case "prompt_conflict":
+        return new MobileProtocolError({
+          code: "conflict",
+          messageKey: error.messageKey,
+          safeToRetrySameOperation: false,
+        });
+      case "recovery_too_large":
+        return new MobileProtocolError({
+          code: "message_too_large",
+          messageKey: error.messageKey,
+          safeToRetrySameOperation: false,
+        });
+      case "prompt_invalid":
+      case "prompt_missing":
+      case "page_token_invalid":
+        return new MobileProtocolError({
+          code: "invalid_params",
+          messageKey: error.messageKey,
+          safeToRetrySameOperation: true,
+        });
+    }
+  }
   if (error instanceof ModelChatError || error instanceof ModelGatewayError) {
     const code =
       error.status === 400

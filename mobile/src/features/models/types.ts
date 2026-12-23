@@ -114,17 +114,67 @@ export interface ModelStreamSubscription {
   close(): void | Promise<void>;
 }
 
+export interface ModelPromptChunk {
+  readonly operationId: string;
+  readonly index: number;
+  readonly totalChunks: number;
+  readonly content: string;
+}
+
+export type ModelOperationState =
+  | 'not_seen'
+  | 'in_progress'
+  | 'accepted'
+  | 'completed'
+  | 'rejected'
+  | 'outcome_unknown'
+  | 'expired';
+
+export interface ModelOperationResolution {
+  readonly operationId: string;
+  readonly state: ModelOperationState;
+  readonly resultRef: {
+    readonly kind: string;
+    readonly id: string;
+  } | null;
+  readonly errorCode: string | null;
+}
+
+export type MobileModelPendingPhase = 'prompt' | 'create_chat' | 'send';
+
+export interface MobileModelPendingOperation {
+  readonly operationId: string;
+  readonly phase: MobileModelPendingPhase;
+  readonly promptId: string;
+  readonly promptChunks: readonly ModelPromptChunk[];
+  readonly createOperationId: string | null;
+  readonly chatId: string | null;
+  readonly attemptId: string | null;
+}
+
+export interface MobileModelDispatchSendResult {
+  readonly chatId: string;
+  readonly attemptId: string;
+}
+
 export interface MobileModelGatewayClient {
   getCatalog(): Promise<PublicModelCatalog>;
-  createChat(input: { readonly assistantId: string | null }): Promise<{ readonly chatId: string }>;
-  send(input: {
+  preparePrompt(input: {
+    readonly promptId: string;
+    readonly chunks: readonly ModelPromptChunk[];
+  }): Promise<void>;
+  createChat(input: {
+    readonly assistantId: string | null;
+    readonly operationId: string;
+  }): Promise<{ readonly chatId: string }>;
+  dispatchSend(input: {
     readonly operationId: string;
     readonly chatId: string;
     readonly endpointId: string;
     readonly modelId: string;
     readonly assistantId: string | null;
-    readonly content: string;
-  }): Promise<ModelSendResult>;
+    readonly promptId: string;
+  }): Promise<MobileModelDispatchSendResult>;
   stream(input: {
     readonly chatId: string;
     readonly attemptId: string;
@@ -138,6 +188,9 @@ export interface MobileModelGatewayClient {
     readonly attemptId: string;
     readonly cursor: ModelCursor;
   }): Promise<ModelRecoverySnapshot>;
+  resolveOperation(input: {
+    readonly operationId: string;
+  }): Promise<ModelOperationResolution>;
 }
 
 export type MobileModelPhase =
@@ -162,6 +215,8 @@ export interface MobileModelState {
   readonly cancelRequested: boolean;
   readonly errorCode: string | null;
   readonly recoveredFromCursor: ModelCursor | null;
+  readonly pendingOperation: MobileModelPendingOperation | null;
+  readonly confirmedSendOperationId: string | null;
 }
 
 export const EMPTY_MODEL_CATALOG: PublicModelCatalog = Object.freeze({
@@ -180,4 +235,6 @@ export const INITIAL_MOBILE_MODEL_STATE: MobileModelState = Object.freeze({
   cancelRequested: false,
   errorCode: null,
   recoveredFromCursor: null,
+  pendingOperation: null,
+  confirmedSendOperationId: null,
 });

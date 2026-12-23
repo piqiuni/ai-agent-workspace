@@ -9,6 +9,7 @@ import type {
 } from '../src/features/connect';
 import { createDirectAssistantClient } from '../src/features/models/createDirectAssistantClient';
 import { createGatewayModelClient } from '../src/features/models/gatewayModelClient';
+import { splitModelText } from '../src/features/models/modelChunks';
 import { MobileModelController } from '../src/features/models/modelController';
 import type { MobileModelGatewayClient } from '../src/features/models/types';
 
@@ -54,6 +55,7 @@ function fullCapabilities(): GatewaySourceCapability[] {
       revision: 1,
       support: 'supported',
       methods: [
+        { name: 'models.chat.prompt', revision: 1, safety: 'operation' },
         { name: 'models.chat.create', revision: 1, safety: 'operation' },
         { name: 'models.chat.send', revision: 1, safety: 'operation' },
         { name: 'models.chat.cancel', revision: 1, safety: 'operation' },
@@ -144,27 +146,40 @@ function operationReceipt(kind: string, id: string, state = 'completed') {
   };
 }
 
-function snapshot(content = '', sequence = 2) {
-  return {
-    chatId: CHAT_ID,
-    messages: [
-      {
-        id: 'msg:v1:user',
-        role: 'user',
-        content: 'hello',
-        reasoning: '',
-        attemptId: null,
-        createdAt: 1,
-      },
-      {
-        id: 'msg:v1:assistant',
-        role: 'assistant',
-        content,
-        reasoning: '',
+function catalogPage() {
+  return { ...CATALOG, nextPageToken: null };
+}
+
+function recoveryPage(
+  content = '',
+  sequence = 2,
+  nextPageToken: string | null = null,
+  reasoning = '',
+) {
+  const contentParts = splitModelText(content).map((text, index, chunks) => ({
+    messageId: 'msg:v1:assistant',
+    role: 'assistant' as const,
+    attemptId: ATTEMPT_ID,
+    createdAt: 2,
+    field: 'content' as const,
+    index,
+    final: index === chunks.length - 1,
+    text,
+  }));
+  const reasoningParts = reasoning
+    ? splitModelText(reasoning).map((text, index, chunks) => ({
+        messageId: 'msg:v1:assistant',
+        role: 'assistant' as const,
         attemptId: ATTEMPT_ID,
         createdAt: 2,
-      },
-    ],
+        field: 'reasoning' as const,
+        index,
+        final: index === chunks.length - 1,
+        text,
+      }))
+    : [];
+  return {
+    chatId: CHAT_ID,
     attempt: {
       attemptId: ATTEMPT_ID,
       state: 'in_flight',
@@ -173,6 +188,21 @@ function snapshot(content = '', sequence = 2) {
       usage: null,
       errorCode: null,
     },
+    parts: [
+      {
+        messageId: 'msg:v1:user',
+        role: 'user' as const,
+        attemptId: null,
+        createdAt: 1,
+        field: 'content' as const,
+        index: 0,
+        final: true,
+        text: 'hello',
+      },
+      ...contentParts,
+      ...reasoningParts,
+    ],
+    nextPageToken,
   };
 }
 
@@ -204,7 +234,7 @@ test('real model catalog requires models.read and disables models without models
     capabilities: fullCapabilities().slice(0, 1),
     request: async (method) => {
       assert.equal(method, 'models.catalog');
-      return CATALOG;
+      return catalogPage();
     },
   });
   const disabled = await createGatewayModelClient(catalogOnly).getCatalog();
@@ -216,7 +246,7 @@ test('real model catalog requires models.read and disables models without models
     capabilities: fullCapabilities().slice(1),
     request: async () => {
       requests += 1;
-      return CATALOG;
+      return catalogPage();
     },
   });
   await assert.rejects(
@@ -226,16 +256,55 @@ test('real model catalog requires models.read and disables models without models
   assert.equal(requests, 0);
 });
 
+test('paged model catalog is reassembled before public validation', async () => {
+  const secondModel = {
+    ...CATALOG.models[0],
+    key: `${ENDPOINT_ID}::second-model`,
+    modelId: 'second-model',
+    displayName: 'Windows / second-model',
+  };
+  const assistant = {
+    ...CATALOG.assistants[0],
+    defaultModelKey: secondModel.key,
+    defaultModelLabel: secondModel.displayName,
+  };
+  const pageTokens: Array<string | undefined> = [];
+  const source = readySource({
+    request: async (method, params) => {
+      assert.equal(method, 'models.catalog');
+      pageTokens.push(typeof params.pageToken === 'string' ? params.pageToken : undefined);
+      return params.pageToken === 'page_2'
+        ? { models: [secondModel], assistants: [assistant], nextPageToken: null }
+        : { models: [CATALOG.models[0]], assistants: [], nextPageToken: 'page_2' };
+    },
+  });
+  const catalog = await createGatewayModelClient(source).getCatalog();
+  assert.deepEqual(pageTokens, [undefined, 'page_2']);
+  assert.deepEqual(catalog.models.map((model) => model.modelId), [
+    'local-model',
+    'second-model',
+  ]);
+  assert.equal(catalog.assistants[0]?.defaultModelKey, secondModel.key);
+});
+
 test('real model client sends operation-backed chat lifecycle and recovers without transport metadata', async () => {
   const calls: Array<{
     method: string;
     params: Readonly<Record<string, unknown>>;
     operationId?: string;
   }> = [];
+  const promptId = '99999999-9999-4999-8999-999999999999';
+  const promptOperationId = '88888888-8888-4888-8888-888888888888';
+  const createOperationId = '77777777-7777-4777-8777-777777777777';
+  const statusOperationId = '55555555-5555-4555-8555-555555555555';
   const source = readySource({
     request: async (method, params, options) => {
       calls.push({ method, params, ...(options?.operationId ? { operationId: options.operationId } : {}) });
-      if (method === 'models.catalog') return CATALOG;
+      if (method === 'models.catalog') return catalogPage();
+      if (method === 'models.chat.prompt') {
+        assert.equal(options?.operationId, promptOperationId);
+        return operationReceipt('model_prompt', String(params.promptId));
+      }
       if (method === 'models.chat.create') return operationReceipt('model_chat', CHAT_ID);
       if (method === 'models.chat.send') {
         assert.equal(options?.operationId, OP_SEND);
@@ -244,43 +313,203 @@ test('real model client sends operation-backed chat lifecycle and recovers witho
       if (method === 'models.chat.cancel') {
         return operationReceipt('model_attempt', ATTEMPT_ID);
       }
-      if (method === 'models.chat.recover') return snapshot('partial', 4);
+      if (method === 'models.chat.recover') return recoveryPage('partial', 4);
+      if (method === 'operations.status') {
+        return {
+          operationId: params.operationId,
+          state: 'accepted',
+          resultRef: { kind: 'model_attempt', id: ATTEMPT_ID },
+        };
+      }
       throw new Error(`unexpected ${method}`);
     },
   });
   const client = createGatewayModelClient(source);
 
   assert.equal((await client.getCatalog()).models[0]?.available, true);
-  assert.deepEqual(await client.createChat({ assistantId: null }), { chatId: CHAT_ID });
-  const sent = await client.send({
+  await client.preparePrompt({
+    promptId,
+    chunks: [
+      {
+        operationId: promptOperationId,
+        index: 0,
+        totalChunks: 1,
+        content: 'hello',
+      },
+    ],
+  });
+  assert.deepEqual(
+    await client.createChat({ assistantId: null, operationId: createOperationId }),
+    { chatId: CHAT_ID },
+  );
+  const dispatched = await client.dispatchSend({
     operationId: OP_SEND,
     chatId: CHAT_ID,
     endpointId: ENDPOINT_ID,
     modelId: 'local-model',
     assistantId: null,
-    content: 'hello',
+    promptId,
   });
-  assert.equal(sent.attempt.attemptId, ATTEMPT_ID);
-  assert.equal(sent.attempt.cursor.sequence, 4);
-  await client.cancel({ chatId: CHAT_ID, attemptId: ATTEMPT_ID });
-  assert.equal((await client.recover({
+  assert.deepEqual(dispatched, { chatId: CHAT_ID, attemptId: ATTEMPT_ID });
+  const recovered = await client.recover({
     chatId: CHAT_ID,
     attemptId: ATTEMPT_ID,
     cursor: { epoch: 'attempt-epoch', sequence: 1 },
-  })).messages.at(-1)?.content, 'partial');
+  });
+  assert.equal(recovered.attempt.attemptId, ATTEMPT_ID);
+  assert.equal(recovered.messages.at(-1)?.content, 'partial');
+  await client.cancel({ chatId: CHAT_ID, attemptId: ATTEMPT_ID });
+  assert.deepEqual(await client.resolveOperation({ operationId: statusOperationId }), {
+    operationId: statusOperationId,
+    state: 'accepted',
+    resultRef: { kind: 'model_attempt', id: ATTEMPT_ID },
+    errorCode: null,
+  });
 
+  const promptCall = calls.find((call) => call.method === 'models.chat.prompt');
   const createCall = calls.find((call) => call.method === 'models.chat.create');
   const sendCall = calls.find((call) => call.method === 'models.chat.send');
   const cancelCall = calls.find((call) => call.method === 'models.chat.cancel');
-  assert.match(createCall?.operationId ?? '', /^[0-9a-f-]{36}$/);
+  assert.equal(promptCall?.operationId, promptOperationId);
+  assert.equal(createCall?.operationId, createOperationId);
   assert.equal(sendCall?.operationId, OP_SEND);
+  assert.equal('content' in (sendCall?.params ?? {}), false);
+  assert.equal(sendCall?.params.promptId, promptId);
   assert.match(cancelCall?.operationId ?? '', /^[0-9a-f-]{36}$/);
-  assert.notEqual(createCall?.operationId, cancelCall?.operationId);
-  assert.equal(calls.filter((call) => call.method === 'models.chat.recover').length, 2);
+  assert.notEqual(cancelCall?.operationId, promptOperationId);
   const serialized = JSON.stringify(calls);
   for (const forbidden of ['baseUrl', 'credential', 'authorization', 'systemPrompt', 'apiKey']) {
     assert.equal(serialized.includes(forbidden), false);
   }
+});
+
+test('model prompts and recovery pages stay below shared string and control-frame limits', async () => {
+  const promptId = '12121212-1212-4121-8121-121212121212';
+  const largeContent = '汉'.repeat(24_000);
+  const reasoning = '思'.repeat(9_000);
+  assert.ok(Buffer.byteLength(largeContent, 'utf8') > 64 * 1024);
+  const promptChunks = splitModelText(largeContent);
+  assert.equal(promptChunks.length, 3);
+  const contentParts = splitModelText(largeContent).map((text, index, chunks) => ({
+    messageId: 'msg:v1:assistant',
+    role: 'assistant' as const,
+    attemptId: ATTEMPT_ID,
+    createdAt: 2,
+    field: 'content' as const,
+    index,
+    final: index === chunks.length - 1,
+    text,
+  }));
+  const reasoningParts = splitModelText(reasoning).map((text, index, chunks) => ({
+    messageId: 'msg:v1:assistant',
+    role: 'assistant' as const,
+    attemptId: ATTEMPT_ID,
+    createdAt: 2,
+    field: 'reasoning' as const,
+    index,
+    final: index === chunks.length - 1,
+    text,
+  }));
+  const attempt = recoveryPage('', 7).attempt;
+  const pages = new Map<string | undefined, unknown>([
+    [
+      undefined,
+      {
+        chatId: CHAT_ID,
+        attempt,
+        parts: [recoveryPage().parts[0]!, contentParts[0]!],
+        nextPageToken: 'page_2',
+      },
+    ],
+    [
+      'page_2',
+      {
+        chatId: CHAT_ID,
+        attempt,
+        parts: [contentParts[1]!],
+        nextPageToken: 'page_3',
+      },
+    ],
+    [
+      'page_3',
+      {
+        chatId: CHAT_ID,
+        attempt,
+        parts: [contentParts[2]!, ...reasoningParts],
+        nextPageToken: null,
+      },
+    ],
+  ]);
+  const promptRequests: Array<Readonly<Record<string, unknown>>> = [];
+  let recoverFrames = 0;
+  const source = readySource({
+    request: async (method, params, options) => {
+      if (method === 'models.catalog') return catalogPage();
+      if (method === 'models.chat.prompt') {
+        promptRequests.push(params);
+        assert.equal(options?.operationId === undefined, false);
+        assert.ok(String(params.content).length <= 8_000);
+        assert.ok(
+          Buffer.byteLength(
+            JSON.stringify({
+              v: 1,
+              type: 'request',
+              method,
+              params,
+              operationId: options?.operationId,
+            }),
+            'utf8',
+          ) < 64 * 1024,
+        );
+        return operationReceipt('model_prompt', String(params.promptId));
+      }
+      if (method === 'models.chat.send') {
+        assert.equal('content' in params, false);
+        return operationReceipt('model_attempt', ATTEMPT_ID, 'accepted');
+      }
+      if (method === 'models.chat.recover') {
+        recoverFrames += 1;
+        const page = pages.get(
+          typeof params.pageToken === 'string' ? params.pageToken : undefined,
+        );
+        assert.ok(page);
+        assert.ok(Buffer.byteLength(JSON.stringify(page), 'utf8') < 64 * 1024);
+        for (const part of (page as { parts: Array<{ text: string }> }).parts) {
+          assert.ok(part.text.length < 16 * 1024);
+        }
+        return page;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  const client = createGatewayModelClient(source);
+  await client.preparePrompt({
+    promptId,
+    chunks: promptChunks.map((content, index) => ({
+      operationId: `13131313-1313-4131-8131-13131313131${index}`,
+      index,
+      totalChunks: promptChunks.length,
+      content,
+    })),
+  });
+  await client.dispatchSend({
+    operationId: OP_SEND,
+    chatId: CHAT_ID,
+    endpointId: ENDPOINT_ID,
+    modelId: 'local-model',
+    assistantId: null,
+    promptId,
+  });
+  const recovered = await client.recover({
+    chatId: CHAT_ID,
+    attemptId: ATTEMPT_ID,
+    cursor: { epoch: 'attempt-epoch', sequence: 1 },
+  });
+
+  assert.equal(promptRequests.length, 3);
+  assert.equal(recoverFrames, 3);
+  assert.equal(recovered.messages.at(-1)?.content, largeContent);
+  assert.equal(recovered.messages.at(-1)?.reasoning, reasoning);
 });
 
 test('real model stream maps deltas, usage, finish and cursor acks', async () => {
@@ -394,7 +623,10 @@ test('real model controller recovers by cursor after disconnect without a second
   let recoverSequence = 4;
   const source = readySource({
     request: async (method, params) => {
-      if (method === 'models.catalog') return CATALOG;
+      if (method === 'models.catalog') return catalogPage();
+      if (method === 'models.chat.prompt') {
+        return operationReceipt('model_prompt', String(params.promptId));
+      }
       if (method === 'models.chat.create') return operationReceipt('model_chat', CHAT_ID);
       if (method === 'models.chat.send') {
         sendCalls += 1;
@@ -402,7 +634,7 @@ test('real model controller recovers by cursor after disconnect without a second
       }
       if (method === 'models.chat.recover') {
         recoverCalls += 1;
-        return snapshot(recoverCalls === 1 ? '' : 'recovered', recoverSequence);
+        return recoveryPage(recoverCalls === 1 ? '' : 'recovered', recoverSequence);
       }
       throw new Error(`unexpected ${method} ${JSON.stringify(params)}`);
     },

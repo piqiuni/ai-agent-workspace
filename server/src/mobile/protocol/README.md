@@ -37,8 +37,9 @@ or any other value fails closed.
   should wrap the existing Gateway session application services and return
   already-authorized, path-safe projections.
 - `server/src/mobile/models` wraps the real `ModelChatService` for Direct
-  Assistant. It exposes only grant-filtered public catalog/chat methods, keeps
-  replay state per model attempt, and is attached through
+  Assistant. It exposes only grant-filtered public catalog/chat methods, chunks
+  prompts and replay deltas, pages catalog/recovery responses below the shared
+  string/frame limits, bounds active streams/listeners, and is attached through
   `registerMobileModelGateway(runtime, options)` by Gateway composition.
 - `BoundedReplayStream` stores only a bounded hot window. It is not an offline
   command queue and never replays business writes.

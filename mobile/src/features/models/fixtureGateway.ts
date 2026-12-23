@@ -2,8 +2,8 @@ import type {
   MobileModelGatewayClient,
   MobileModelMessage,
   ModelCursor,
+  ModelOperationResolution,
   ModelRecoverySnapshot,
-  ModelSendResult,
   ModelStreamEvent,
   ModelStreamSubscription,
   PublicModelCatalog,
@@ -92,6 +92,11 @@ export function createFixtureModelGateway(): MobileModelGatewayClient {
   let chatCounter = 0;
   let attemptCounter = 0;
   const attempts = new Map<string, FixtureAttempt>();
+  const prompts = new Map<string, Map<number, string>>();
+  const operations = new Map<
+    string,
+    { readonly state: 'accepted' | 'completed'; readonly resultRef: { readonly kind: string; readonly id: string } }
+  >();
 
   const attemptView = (attempt: FixtureAttempt) => ({
     attemptId: attempt.attemptId,
@@ -178,13 +183,35 @@ export function createFixtureModelGateway(): MobileModelGatewayClient {
     async getCatalog() {
       return CATALOG;
     },
-    async createChat() {
-      chatCounter += 1;
-      return { chatId: `fixture-chat-${chatCounter}` };
+    async preparePrompt(input) {
+      const existing = prompts.get(input.promptId) ?? new Map<number, string>();
+      for (const chunk of input.chunks) {
+        const prior = existing.get(chunk.index);
+        if (prior !== undefined && prior !== chunk.content) throw new Error('prompt_conflict');
+        existing.set(chunk.index, chunk.content);
+      }
+      prompts.set(input.promptId, existing);
     },
-    async send(input) {
+    async createChat(input) {
+      chatCounter += 1;
+      const chatId = `fixture-chat-${chatCounter}`;
+      operations.set(input.operationId, {
+        state: 'completed',
+        resultRef: { kind: 'model_chat', id: chatId },
+      });
+      return { chatId };
+    },
+    async dispatchSend(input) {
       attemptCounter += 1;
       const attemptId = `fixture-attempt-${attemptCounter}`;
+      const chunksById = prompts.get(input.promptId);
+      const content =
+        chunksById === undefined
+          ? ''
+          : [...chunksById.entries()]
+              .sort(([left], [right]) => left - right)
+              .map(([, chunk]) => chunk)
+              .join('');
       const assistantMessage: MobileModelMessage = {
         id: `message-assistant-${attemptCounter}`,
         role: 'assistant',
@@ -196,14 +223,14 @@ export function createFixtureModelGateway(): MobileModelGatewayClient {
       const userMessage: MobileModelMessage = {
         id: `message-user-${attemptCounter}`,
         role: 'user',
-        content: input.content,
+        content,
         reasoning: '',
         attemptId: null,
         createdAt: Date.now(),
       };
       const reply =
         `Windows is handling this with ${input.modelId}. ` +
-        `Prepared a direct response for: ${input.content.trim()}`;
+        `Prepared a direct response for: ${content.trim()}`;
       const attempt: FixtureAttempt = {
         chatId: input.chatId,
         attemptId,
@@ -225,8 +252,11 @@ export function createFixtureModelGateway(): MobileModelGatewayClient {
         onEvent: null,
       };
       attempts.set(attemptId, attempt);
-      const result: ModelSendResult = snapshot(attempt);
-      return result;
+      operations.set(input.operationId, {
+        state: 'accepted',
+        resultRef: { kind: 'model_attempt', id: attemptId },
+      });
+      return { chatId: input.chatId, attemptId };
     },
     async stream(input) {
       const attempt = attempts.get(input.attemptId);
@@ -261,6 +291,22 @@ export function createFixtureModelGateway(): MobileModelGatewayClient {
       const attempt = attempts.get(input.attemptId);
       if (!attempt) throw new Error('missing fixture attempt');
       return snapshot(attempt);
+    },
+    async resolveOperation(input): Promise<ModelOperationResolution> {
+      const operation = operations.get(input.operationId);
+      return operation
+        ? {
+            operationId: input.operationId,
+            state: operation.state,
+            resultRef: operation.resultRef,
+            errorCode: null,
+          }
+        : {
+            operationId: input.operationId,
+            state: 'not_seen',
+            resultRef: null,
+            errorCode: null,
+          };
     },
   };
 }
