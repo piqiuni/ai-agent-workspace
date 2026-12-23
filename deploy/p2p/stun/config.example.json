@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "role": "stun-only",
+  "features": {
+    "binding": true,
+    "turn": false,
+    "allocation": false,
+    "relay": false,
+    "forwarding": false,
+    "businessData": false
+  },
+  "listeners": [
+    {
+      "family": "ipv4",
+      "host": "0.0.0.0",
+      "port": 3478
+    },
+    {
+      "family": "ipv6",
+      "host": "::",
+      "port": 3478
+    }
+  ],
+  "health": {
+    "host": "127.0.0.1",
+    "port": 9641
+  },
+  "amplification": {
+    "minRequestBytes": 20,
+    "maxRequestBytes": 256,
+    "maxResponseBytes": 48,
+    "maxRatio": 2.5,
+    "echoRequestAttributes": false,
+    "maxAttributes": 8
+  },
+  "limits": {
+    "globalPacketsPerSecond": 5000,
+    "globalBurst": 10000,
+    "perSourcePacketsPerSecond": 50,
+    "perSourceBurst": 100,
+    "maxTrackedSources": 4096,
+    "sourceIdleTtlMs": 30000
+  },
+  "logging": {
+    "mode": "aggregate-only",
+    "level": "info"
+  }
+}
