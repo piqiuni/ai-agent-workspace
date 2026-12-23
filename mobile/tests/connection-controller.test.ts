@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeSecurityError } from '../src/security/contracts';
+import {
+  NativeSecurityError,
+  type RelayCredentialStatus,
+} from '../src/security/contracts';
 import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
 import {
   initialConnectionState,
@@ -23,6 +26,7 @@ import {
   FakeScheduler,
   DEVICE_ID,
   NOW,
+  READY_PROTOCOL,
   ROUTE_ID,
   approvedRecord,
   controllerFor,
@@ -681,4 +685,82 @@ test('fatal protocol closes leave ready and recover only through a new authentic
     assert.equal(stack.protocol.creates, firstCreates + 1);
     await stack.controller.dispose();
   }
+});
+
+test('fatal protocol failure during delayed credential status fences the attempt before ready', async () => {
+  const stack = await readyStack();
+  let resolveStatus!: (status: RelayCredentialStatus) => void;
+  let markStatusRequested!: () => void;
+  const statusRequested = new Promise<void>((resolve) => {
+    markStatusRequested = resolve;
+  });
+  const originalStatus = stack.security.getRelayCredentialStatus.bind(stack.security);
+  stack.security.getRelayCredentialStatus = () =>
+    new Promise<RelayCredentialStatus>((resolve) => {
+      resolveStatus = resolve;
+      markStatusRequested();
+    });
+
+  const connecting = stack.controller.connect();
+  await statusRequested;
+  assert.equal(stack.controller.getState().phase, 'authenticating');
+  stack.protocol.fail(new ProtocolAdapterError('protocol_failed', {
+    protocolCode: 'delayed_status_failure',
+  }));
+  const failed = await connecting;
+  assert.equal(failed.phase, 'reconnecting');
+  assert.equal(failed.authenticated, false);
+  assert.equal(failed.connectionId, undefined);
+  assert.equal(failed.failure?.code, 'transport_offline');
+
+  resolveStatus({
+    state: 'missing',
+    epoch: 0,
+    expiresAt: 0,
+    recoveryEpoch: 0,
+    recoveryExpiresAt: 0,
+  });
+  await settle();
+  assert.equal(stack.controller.getState().phase, 'reconnecting');
+  assert.equal(stack.controller.getState().authenticated, false);
+  stack.security.getRelayCredentialStatus = originalStatus;
+  assert.equal(stack.scheduler.runNext(), true);
+  await settle();
+  assert.equal(stack.controller.getState().phase, 'ready');
+  assert.equal(stack.protocol.creates, 2);
+  await stack.controller.dispose();
+});
+
+test('fatal protocol failure during handshake fences a late success before ready', async () => {
+  const stack = await readyStack();
+  let releaseHandshake!: (value: typeof READY_PROTOCOL) => void;
+  let markHandshakeStarted!: () => void;
+  const handshakeStarted = new Promise<void>((resolve) => {
+    markHandshakeStarted = resolve;
+  });
+  stack.protocol.handshakeHandler = () => {
+    markHandshakeStarted();
+    return new Promise<typeof READY_PROTOCOL>((resolve) => {
+      releaseHandshake = resolve;
+    });
+  };
+
+  const connecting = stack.controller.connect();
+  await handshakeStarted;
+  assert.equal(stack.controller.getState().phase, 'authenticating');
+  stack.protocol.fail(new ProtocolAdapterError('protocol_failed', {
+    protocolCode: 'same_payload_after_capabilities',
+  }));
+  releaseHandshake(READY_PROTOCOL);
+  const failed = await connecting;
+  assert.equal(failed.phase, 'reconnecting');
+  assert.equal(failed.authenticated, false);
+  assert.equal(failed.failure?.code, 'transport_offline');
+
+  stack.protocol.handshakeHandler = null;
+  assert.equal(stack.scheduler.runNext(), true);
+  await settle();
+  assert.equal(stack.controller.getState().phase, 'ready');
+  assert.equal(stack.protocol.creates, 2);
+  await stack.controller.dispose();
 });

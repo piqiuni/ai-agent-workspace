@@ -445,10 +445,13 @@ interface FakeProtocolRequest {
   readonly options?: { readonly operationId?: string };
 }
 
+type FakeProtocolHandshake = () => Promise<Awaited<ReturnType<MobileProtocolClient['handshake']>>>;
+
 class FakeProtocolClient implements MobileProtocolClient {
   readonly #transport: PlaintextFrameTransport;
   readonly #error: Error | null;
   readonly #request: (request: FakeProtocolRequest) => unknown;
+  readonly #handshakeOverride: FakeProtocolHandshake | null;
   #unsubscribe: (() => void) | null = null;
 
   constructor(
@@ -456,11 +459,13 @@ class FakeProtocolClient implements MobileProtocolClient {
     error: Error | null,
     request: (request: FakeProtocolRequest) => unknown,
     openStream: (input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>,
+    handshakeOverride: FakeProtocolHandshake | null,
   ) {
     this.#transport = transport;
     this.#error = error;
     this.#request = request;
     this.#openStream = openStream;
+    this.#handshakeOverride = handshakeOverride;
   }
 
   readonly #openStream: (
@@ -469,6 +474,9 @@ class FakeProtocolClient implements MobileProtocolClient {
 
   async handshake(): Promise<Awaited<ReturnType<MobileProtocolClient['handshake']>>> {
     if (this.#error) throw this.#error;
+    if (this.#handshakeOverride) {
+      return this.#handshakeOverride();
+    }
     const response = new Promise<Uint8Array>((resolve) => {
       this.#unsubscribe = this.#transport.onFrame((payload) => {
         if (payload[0] === 0x80) resolve(payload);
@@ -514,6 +522,7 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
   }> = [];
   readonly requests: FakeProtocolRequest[] = [];
   readonly failureHandlers: Array<(error: ProtocolAdapterError) => void> = [];
+  handshakeHandler: FakeProtocolHandshake | null = null;
   requestHandler: ((request: FakeProtocolRequest) => unknown) | null = null;
   streamHandler:
     | ((input: MobileProtocolStreamOpenInput) => Promise<MobileProtocolSubscription>)
@@ -551,6 +560,7 @@ export class FakeProtocolFactory implements MobileProtocolClientFactory {
         }
         return this.streamHandler(streamInput);
       },
+      this.handshakeHandler,
     );
   }
 

@@ -28,6 +28,17 @@ function frame(value: unknown): Uint8Array {
   return output;
 }
 
+function concatFrames(...values: unknown[]): Uint8Array {
+  const parts = values.map((value) => (value instanceof Uint8Array ? value : frame(value)));
+  const output = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.byteLength;
+  }
+  return output;
+}
+
 class ProtocolTestTransport {
   readonly sent: Record<string, unknown>[] = [];
   readonly #frameListeners = new Set<(payload: Uint8Array) => void>();
@@ -47,8 +58,9 @@ class ProtocolTestTransport {
     this.sent.push(message);
     const response = this.responder(message);
     if (response !== null && response !== undefined) {
+      const payload = response instanceof Uint8Array ? response : frame(response);
       queueMicrotask(() => {
-        for (const listener of this.#frameListeners) listener(frame(response));
+        for (const listener of this.#frameListeners) listener(payload);
       });
     }
   }
@@ -619,10 +631,14 @@ function welcome(
   };
 }
 
-function streamFixture(onEvent?: (event: Record<string, unknown>) => void | Promise<void>) {
+function streamFixture(
+  onEvent?: (event: Record<string, unknown>) => void | Promise<void>,
+  followResult?: (message: Record<string, unknown>, call: number) => unknown,
+) {
   const transport = new ProtocolTestTransport();
   const failures: ProtocolAdapterError[] = [];
   const invalidations: ProtocolAdapterError[] = [];
+  let followCalls = 0;
   transport.responder = (message) => {
     if (message.type === 'hello') return welcome(message);
     if (message.type === 'request' && message.method === 'capability.list') {
@@ -643,6 +659,9 @@ function streamFixture(onEvent?: (event: Record<string, unknown>) => void | Prom
       };
     }
     if (message.type === 'request' && message.method === 'sessions.follow') {
+      followCalls += 1;
+      const custom = followResult?.(message, followCalls);
+      if (custom !== undefined) return custom;
       return {
         v: 1,
         type: 'response',
@@ -937,4 +956,137 @@ test('stream cursor mismatch, gaps, out-of-order, callback failure, and malforme
   assert.equal(malformedSubscription.closed, true);
   assert.equal(malformed.failures.length, 1);
   assert.equal(malformed.invalidations.length, 1);
+});
+
+async function assertFatalSubscribeFailure(
+  followResult: (message: Record<string, unknown>, call: number) => unknown,
+  expectedProtocolCode: string,
+): Promise<void> {
+  const fixture = streamFixture(undefined, followResult);
+  await fixture.client.handshake();
+  const first = await fixture.client.openStream({
+    method: 'sessions.follow',
+    params: { topic: 'session.transcript' },
+    onEvent: () => {},
+    onInvalidated: (error) => fixture.invalidations.push(error),
+  });
+  const sentBeforeFailure = fixture.transport.sent.length;
+  await assert.rejects(
+    fixture.client.openStream({
+      method: 'sessions.follow',
+      params: { topic: 'session.transcript' },
+      onEvent: () => {},
+    }),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError &&
+      error.code === 'protocol_incompatible' &&
+      error.protocolCode === expectedProtocolCode,
+  );
+  await settleStream();
+  assert.equal(first.closed, true);
+  assert.equal(fixture.transport.sent.length, sentBeforeFailure + 1);
+  assert.deepEqual(
+    fixture.failures.map((error) => error.protocolCode),
+    [expectedProtocolCode],
+  );
+  assert.deepEqual(
+    fixture.invalidations.map((error) => error.protocolCode),
+    [expectedProtocolCode],
+  );
+
+  const sentAfterFailure = fixture.transport.sent.length;
+  await assert.rejects(
+    fixture.client.openStream({
+      method: 'sessions.follow',
+      params: { topic: 'session.transcript' },
+      onEvent: () => {},
+    }),
+    (error: unknown) =>
+      error instanceof ProtocolAdapterError && error.code === 'protocol_incompatible',
+  );
+  assert.equal(fixture.transport.sent.length, sentAfterFailure);
+}
+
+test('wrong-topic subscribe results fail closed and invalidate active streams', async () => {
+  await assertFatalSubscribeFailure(
+    (message, call) => ({
+      v: 1,
+      type: 'response',
+      replyTo: message.requestId,
+      ok: true,
+      result: {
+        subscriptionId:
+          call === 1 ? TEST_SUBSCRIPTION : '33333333-3333-4333-8333-333333333333',
+        topic: call === 1 ? 'session.transcript' : 'session.other',
+        mode: 'snapshot_first',
+      },
+    }),
+    'invalid_subscribe_result',
+  );
+});
+
+test('duplicate subscription registrations fail closed and invalidate active streams', async () => {
+  await assertFatalSubscribeFailure(
+    (message) => ({
+      v: 1,
+      type: 'response',
+      replyTo: message.requestId,
+      ok: true,
+      result: {
+        subscriptionId: TEST_SUBSCRIPTION,
+        topic: 'session.transcript',
+        mode: 'snapshot_first',
+      },
+    }),
+    'duplicate_subscription_id',
+  );
+});
+
+test('handshake rejects when a fatal frame follows the capability response in one payload', async () => {
+  const transport = new ProtocolTestTransport();
+  const failures: ProtocolAdapterError[] = [];
+  transport.responder = (message) => {
+    if (message.type === 'hello') return welcome(message);
+    if (message.type === 'request' && message.method === 'capability.list') {
+      return concatFrames(
+        {
+          v: 1,
+          type: 'response',
+          replyTo: message.requestId,
+          ok: true,
+          result: {
+            capabilities: [{
+              id: 'core.sessions',
+              revision: 1,
+              support: 'supported',
+              methods: [{ name: 'sessions.list', revision: 1, safety: 'read' }],
+            }],
+            capabilitySetDigest: DIGEST,
+          },
+        },
+        {
+          v: 1,
+          type: 'response',
+          replyTo: '99999999-9999-4999-8999-999999999999',
+          ok: true,
+          result: {},
+        },
+      );
+    }
+    return null;
+  };
+  const client = testClient(transport, (error) => failures.push(error));
+  let handshakeError: unknown;
+  await assert.rejects(
+    client.handshake(),
+    (error: unknown) => {
+      handshakeError = error;
+      return error instanceof ProtocolAdapterError && error.code === 'protocol_incompatible';
+    },
+  );
+  assert.equal(failures.length, 1);
+  assert.equal(handshakeError, failures[0]);
+  const sent = transport.sent.length;
+  await assert.rejects(client.request('sessions.list', {}), ProtocolAdapterError);
+  assert.equal(transport.sent.length, sent);
 });

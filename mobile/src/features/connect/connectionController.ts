@@ -107,6 +107,7 @@ export class GatewayConnectionController {
   #credentialRefreshTimer: unknown = null;
   #abortAttempt: ((error: Error) => void) | null = null;
   #attemptInProgress = false;
+  #attemptFailure: ProtocolAdapterError | null = null;
 
   constructor(
     record: ApprovedGatewayRecord,
@@ -282,6 +283,7 @@ export class GatewayConnectionController {
       dialAbort.abort();
       rejectAbort(error);
     };
+    this.#attemptFailure = null;
     this.#attemptInProgress = true;
     const guarded = <T>(promise: Promise<T>): Promise<T> =>
       Promise.race([promise, abortPromise]);
@@ -453,6 +455,7 @@ export class GatewayConnectionController {
       const protocolReady = validateProtocolReady(
         await guarded(this.#withTimeout(protocol.handshake(), 'protocol')),
       );
+      this.#ensureGeneration(generation);
       let credentialStatus: RelayCredentialStatus | null = null;
       if (route.kind === 'relay') {
         credentialStatus = await guarded(
@@ -573,9 +576,8 @@ export class GatewayConnectionController {
   }
 
   #ensureGeneration(generation: number): void {
-    if (this.#disposed || generation !== this.#generation) {
-      throw new AttemptCancelled();
-    }
+    if (this.#disposed || generation !== this.#generation) throw new AttemptCancelled();
+    if (this.#attemptFailure) throw this.#attemptFailure;
   }
 
   #clearReconnectTimer(): void {
@@ -752,15 +754,15 @@ export class GatewayConnectionController {
   }
 
   #handleProtocolFailure(error: ProtocolAdapterError, generation: number): void {
-    if (
-      this.#disposed ||
-      generation !== this.#generation ||
-      this.#state.phase !== 'ready'
-    ) {
+    if (this.#disposed || generation !== this.#generation) return;
+    const fatalError = fatalProtocolError(error);
+    if (this.#attemptInProgress) {
+      this.#attemptFailure = fatalError;
+      this.#abortAttempt?.(fatalError);
       return;
     }
+    if (this.#state.phase !== 'ready') return;
     this.#generation += 1;
-    const fatalError = fatalProtocolError(error);
     const at = this.#now(); const failure = classifyConnectionFailure(fatalError, at);
     const retryAt = failure.retryable
       ? at + reconnectDelayMs(this.#policy, 1)

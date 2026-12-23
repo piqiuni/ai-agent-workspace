@@ -61,6 +61,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function asProtocolAdapterError(error: unknown): ProtocolAdapterError {
+  return error instanceof ProtocolAdapterError
+    ? error
+    : new ProtocolAdapterError('protocol_failed');
+}
+
 function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
   return (
     typeof value === 'string' &&
@@ -405,32 +411,32 @@ export function createMobileProtocolClientFactory(
       let closed = false;
       let handshakeStarted = false;
       let ready = false;
+      let closedError: ProtocolAdapterError | null = null;
       let supportedMethods = new Map<string, MobileProtocolMethodDescriptor>();
       let streamRegistry: ProtocolStreamRegistry | null = null;
 
       const fail = (error: Error): void => {
         if (closed) return;
+        const fatal = asProtocolAdapterError(error);
         closed = true;
+        closedError = fatal;
         ready = false;
         supportedMethods = new Map();
-        welcome?.reject(error);
+        welcome?.reject(fatal);
         welcome = null;
-        for (const entry of pending.values()) entry.reject(error);
+        for (const entry of pending.values()) entry.reject(fatal);
         pending.clear();
-        streamRegistry?.fail(
-          error instanceof ProtocolAdapterError
-            ? error
-            : new ProtocolAdapterError('protocol_failed'),
-        );
+        streamRegistry?.fail(fatal);
         streamRegistry = null;
         try {
-          input.onFailure?.(
-            error instanceof ProtocolAdapterError
-              ? error
-              : new ProtocolAdapterError('protocol_failed'),
-          );
+          input.onFailure?.(fatal);
         } catch {
           // A connection listener cannot keep a failed transport alive.
+        }
+      };
+      const ensureOpen = (): void => {
+        if (closed) {
+          throw closedError ?? new ProtocolAdapterError('protocol_connection_lost');
         }
       };
       const stopFrame = input.transport.onFrame((payload) => {
@@ -457,27 +463,20 @@ export function createMobileProtocolClientFactory(
             const request = pending.get(parsed.replyTo);
             if (!request) incompatible();
             const envelope = validateResponseEnvelope(parsed, parsed.replyTo);
-            pending.delete(parsed.replyTo);
             if (request.onResult) {
               try {
                 request.onResult(envelope.result);
               } catch (error) {
-                request.reject(
-                  error instanceof ProtocolAdapterError
-                    ? error
-                    : new ProtocolAdapterError('protocol_failed'),
-                );
-                continue;
+                fail(asProtocolAdapterError(error));
+                return;
               }
+              if (closed) return;
             }
+            pending.delete(parsed.replyTo);
             request.resolve(envelope.result);
           }
         } catch (error) {
-          fail(
-            error instanceof ProtocolAdapterError
-              ? error
-              : new ProtocolAdapterError('protocol_failed'),
-          );
+          fail(asProtocolAdapterError(error));
         }
       });
       const stopClose = input.transport.onClose(() => {
@@ -560,6 +559,7 @@ export function createMobileProtocolClientFactory(
             fail(new ProtocolAdapterError('protocol_connection_lost'));
           });
           const accepted = await welcomePromise;
+          ensureOpen();
           const digest = accepted.capabilitySetDigest as string;
           const capabilities: ProtocolHandshakeResult['capabilities'][number][] = [];
           const seen = new Set<string>();
@@ -569,10 +569,12 @@ export function createMobileProtocolClientFactory(
               'capability.list',
               pageToken === undefined ? { pageSize: 32 } : { pageSize: 32, pageToken },
             );
+            ensureOpen();
             pageToken = pageCapabilities(result, digest, seen, capabilities);
             if (pageToken === undefined) break;
             if (page === MAX_PROTOCOL_PAGES - 1) incompatible();
           }
+          ensureOpen();
           supportedMethods = new Map(
             capabilities
               .filter((capability) => capability.support === 'supported')
@@ -663,11 +665,6 @@ export function createMobileProtocolClientFactory(
         },
         async close(reason?: string) {
           if (closed) return;
-          closed = true;
-          ready = false;
-          supportedMethods = new Map();
-          stopFrame();
-          stopClose();
           const stopped =
             reason === 'authorization_revoked'
               ? new ProtocolAdapterError('authorization_revoked', {
@@ -675,6 +672,12 @@ export function createMobileProtocolClientFactory(
                   safeToRetrySameOperation: false,
                 })
               : new ProtocolAdapterError('protocol_connection_lost');
+          closed = true;
+          closedError = stopped;
+          ready = false;
+          supportedMethods = new Map();
+          stopFrame();
+          stopClose();
           welcome?.reject(stopped);
           welcome = null;
           for (const entry of pending.values()) {
