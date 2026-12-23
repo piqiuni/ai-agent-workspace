@@ -8,6 +8,7 @@ import {
   createControlPlaneP2PSignalingAuthorizer,
   deriveAnswerDigest,
   deriveCandidateEnvelopeDigest,
+  deriveCommitTokenDigest,
   deriveFinalBindingDigest,
   deriveOfferDigest,
   deriveSessionScopeDigest,
@@ -29,6 +30,7 @@ import {
   type P2PSignalingExchangeLimits,
   type P2PSignalingPrincipal,
   type P2PSignalingSessionBinding,
+  type P2PSignalingTicketProjection,
 } from "../src/p2p/index.js";
 
 const ROUTE_A = "route_a_abcdefghijklmnop";
@@ -38,6 +40,20 @@ const DEVICE_ID = "device.fixture-1";
 const DEVICE_B = "device.fixture-2";
 const METADATA_KEY = Buffer.alloc(32, 0x91);
 const FINGERPRINT = Array.from({ length: 32 }, () => "AA").join(":");
+const DEFAULT_TICKET: P2PSignalingTicketProjection = {
+  allowedIceProfiles: [{
+    id: "p2p.ice-udp", transport: "udp", stunMode: "self-hosted",
+    stunServiceId: "stun.fixture", turnEnabled: false, publicStunEnabled: false,
+  }],
+  candidatePolicy: {
+    gatherHost: true, gatherSrflx: true, gatherRelay: false,
+    trickle: true, maxCandidatesPerEnd: 32,
+  },
+  limits: {
+    maxCandidatesPerEnd: 32, maxSignalingEnvelopes: 32, maxEnvelopeBytes: 64 * 1024,
+    maxTotalCiphertextBytes: 256 * 1024, maxLogicalMessageBytes: 512 * 1024, maxFragments: 16,
+  },
+};
 
 function digest(label: string): string {
   return createHash("sha256").update(label).digest("hex");
@@ -54,17 +70,12 @@ function uuid(n: number): string {
 
 function offerDescription(label = "offer"): OfferDescription {
   return {
-    descriptionType: "offer",
-    sdp: `v=0\r\no=${label}\r\n`,
-    iceUfrag: "abcd",
-    icePassword: "abcdefghijklmnop",
+    descriptionType: "offer", sdp: `v=0\r\no=${label}\r\n`,
+    iceUfrag: "abcd", icePassword: "abcdefghijklmnop",
     dtlsRole: "actpass",
     dtlsFingerprints: [{ algorithm: "sha-256", value: FINGERPRINT }],
     candidatePolicy: {
-      gatherHost: true,
-      gatherSrflx: true,
-      gatherRelay: false,
-      trickle: true,
+      gatherHost: true, gatherSrflx: true, gatherRelay: false, trickle: true,
       maxCandidatesPerEnd: 32,
     },
   };
@@ -72,17 +83,12 @@ function offerDescription(label = "offer"): OfferDescription {
 
 function answerDescription(label = "answer"): AnswerDescription {
   return {
-    descriptionType: "answer",
-    sdp: `v=0\r\no=${label}\r\n`,
-    iceUfrag: "efgh",
-    icePassword: "qrstuvwxyzabcdef",
+    descriptionType: "answer", sdp: `v=0\r\no=${label}\r\n`,
+    iceUfrag: "efgh", icePassword: "qrstuvwxyzabcdef",
     dtlsRole: "active",
     dtlsFingerprints: [{ algorithm: "sha-256", value: FINGERPRINT }],
     candidatePolicy: {
-      gatherHost: true,
-      gatherSrflx: true,
-      gatherRelay: false,
-      trickle: true,
+      gatherHost: true, gatherSrflx: true, gatherRelay: false, trickle: true,
       maxCandidatesPerEnd: 32,
     },
   };
@@ -367,7 +373,13 @@ function confirmEnvelope(
     ),
     p2pBindingDigest: finalDigest,
     connectionEpoch: 1,
-    commitTokenDigest: digest(`commit-${binding.p2pSessionId}`),
+    commitTokenDigest: deriveCommitTokenDigest({
+      p2pSessionId: binding.p2pSessionId,
+      connectionEpoch: 1,
+      routeGeneration: binding.routeGeneration,
+      p2pBindingDigest: finalDigest,
+      writeFenceGeneration: 0,
+    }),
   };
 }
 
@@ -429,7 +441,7 @@ test("exchange completes role-bound offer/answer/candidates/confirm with safe au
   const now = 100_000;
   const { exchange, audit, routeId } = setup({ now: () => now });
   const binding = makeBinding(routeId, now, 1);
-  const opened = exchange.openSession(gateway(routeId), binding);
+  const opened = exchange.openSession(gateway(routeId), binding, DEFAULT_TICKET);
   assert.equal(opened.created, true);
   assert.equal(opened.session.state, "ticket_issued");
 
@@ -502,7 +514,10 @@ test("exchange completes role-bound offer/answer/candidates/confirm with safe au
     4,
     5,
   );
-  assert.equal(exchange.submit(mobile(routeId), confirmation).state, "confirmed");
+  assert.equal(
+    exchange.submit(mobile(routeId), confirmation, { writeFenceGeneration: 0 }).state,
+    "confirmed",
+  );
   const tail = exchange.query(gateway(routeId), { p2pSessionId: binding.p2pSessionId });
   assert.equal(tail.messages.length, 2);
   assert.equal(tail.messages[0]!.envelope.type, "end-of-candidates");
@@ -528,8 +543,11 @@ test("exchange rejects role swaps, tampering, replay, and out-of-order confirmat
   const now = 100_000;
   const { exchange, routeId } = setup({ now: () => now });
   const binding = makeBinding(routeId, now, 2);
-  exchange.openSession(gateway(routeId), binding);
-  assertCode(() => exchange.openSession(mobile(routeId), binding), "forbidden");
+  exchange.openSession(gateway(routeId), binding, DEFAULT_TICKET);
+  assertCode(
+    () => exchange.openSession(mobile(routeId), binding, DEFAULT_TICKET),
+    "forbidden",
+  );
 
   const tamperedDescription = {
     ...offerDescription(),
@@ -696,7 +714,7 @@ test("exchange rejects cross-device access, stale binding, and live revocation",
   const now = 100_000;
   const { directory, exchange, routeId } = setup({ now: () => now });
   const binding = makeBinding(routeId, now, 3);
-  exchange.openSession(gateway(routeId), binding);
+  exchange.openSession(gateway(routeId), binding, DEFAULT_TICKET);
   exchange.submit(mobile(routeId), offerEnvelope(binding, now));
   directory.bindings.set(routeId, {
     ...directory.bindings.get(routeId)!,
@@ -712,7 +730,7 @@ test("exchange rejects cross-device access, stale binding, and live revocation",
     grantRevision: 2,
     routeGeneration: 2,
   });
-  exchange.openSession(gateway(routeId), second);
+  exchange.openSession(gateway(routeId), second, DEFAULT_TICKET);
   directory.bindings.set(routeId, {
     ...directory.bindings.get(routeId)!,
     grantRevision: 3,
@@ -727,7 +745,7 @@ test("exchange rejects cross-device access, stale binding, and live revocation",
     grantRevision: 4,
     routeGeneration: 4,
   });
-  exchange.openSession(gateway(routeId), third);
+  exchange.openSession(gateway(routeId), third, DEFAULT_TICKET);
   directory.revoked.add(routeId);
   assertCode(
     () => exchange.query(mobile(routeId), { p2pSessionId: third.p2pSessionId }),
@@ -770,7 +788,7 @@ test("control-plane adapter verifies active pairing, key epoch, route, and revoc
     grantRevision: 2,
     routeGeneration: 7,
   });
-  exchange.openSession(gateway(route.routeId), binding);
+  exchange.openSession(gateway(route.routeId), binding, DEFAULT_TICKET);
   plane.revokeDevice(created.account.accountId, mobileDevice.deviceId);
   assertCode(
     () => exchange.query(mobile(route.routeId), { p2pSessionId: binding.p2pSessionId }),

@@ -12,12 +12,14 @@ export {
   type P2PSignalingSessionView,
   type QueryP2PSignalingResult,
   type QueriedSignalingEnvelope,
+  type SubmitP2PSignalingEnvelopeOptions,
   type SubmitP2PSignalingEnvelopeResult,
 } from "./exchangeTypes.js";
 export {
   P2PSignalingError,
   deriveAnswerDigest,
   deriveCandidateEnvelopeDigest,
+  deriveCommitTokenDigest,
   deriveFinalBindingDigest,
   deriveOfferDigest,
   deriveSessionScopeDigest,
@@ -109,3 +111,11 @@ export {
   type RelayP2PSignalingDelivery,
   type RelayP2PSignalingHandleResult,
 } from "./relayBridge.js";
+export {
+  validateEnvelopeAgainstTicket,
+  validateP2PSignalingTicketProjection,
+  type P2PSignalingCandidatePolicy,
+  type P2PSignalingIceProfile,
+  type P2PSignalingTicketLimits,
+  type P2PSignalingTicketProjection,
+} from "./ticketProjection.js";

@@ -8,6 +8,7 @@ export const OFFER_DIGEST_DOMAIN = "sovrel-p2p-offer-v1\0";
 export const ANSWER_DIGEST_DOMAIN = "sovrel-p2p-answer-v1\0";
 export const CANDIDATE_ENVELOPE_DIGEST_DOMAIN =
   "sovrel-p2p-candidate-envelope-v1\0";
+export const COMMIT_TOKEN_DIGEST_DOMAIN = "sovrel-p2p-commit-token-v1\0";
 
 export type CanonicalValue =
   | string
@@ -70,6 +71,14 @@ export interface CandidateDigestInput {
     readonly relatedAddress?: string;
     readonly relatedPort?: number;
   };
+}
+
+export interface CommitTokenDigestInput {
+  readonly p2pSessionId: string;
+  readonly connectionEpoch: number;
+  readonly routeGeneration: number;
+  readonly p2pBindingDigest: string;
+  readonly writeFenceGeneration: number;
 }
 
 function u32(value: number): Buffer {
@@ -235,6 +244,18 @@ export function deriveCandidateEnvelopeDigest(envelope: CandidateDigestInput): s
       hasRelatedAddress ? (candidate.relatedAddress ?? "") : "",
       hasRelatedPort,
       hasRelatedPort ? (candidate.relatedPort ?? 0) : 0,
+    ]),
+  );
+}
+
+export function deriveCommitTokenDigest(input: CommitTokenDigestInput): string {
+  return digestHex(
+    encodeDomainFields(COMMIT_TOKEN_DIGEST_DOMAIN, [
+      input.p2pSessionId,
+      input.connectionEpoch,
+      input.routeGeneration,
+      rawDigest(input.p2pBindingDigest),
+      input.writeFenceGeneration,
     ]),
   );
 }

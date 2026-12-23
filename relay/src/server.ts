@@ -19,6 +19,8 @@ import {
   type RelayPeerLimits,
 } from "./peer.js";
 import type { P2PSignalingAuditSink } from "./p2p/audit.js";
+import { looksLikeRelayP2PSignalingFrame } from "./p2p/channelFrame.js";
+import { P2P_SIGNALING_MAX_FRAME_BYTES } from "./p2p/constants.js";
 import type { RelayP2PSignalingLimits } from "./p2p/relayQuota.js";
 import {
   RelayP2PSignalingBridge,
@@ -290,7 +292,9 @@ export class RelayServer {
       noServer: true,
       clientTracking: false,
       perMessageDeflate: false,
-      maxPayload: this.#limits.maxFrameBytes,
+      maxPayload: this.#p2pSignalingBridge.enabled
+        ? Math.max(this.#limits.maxFrameBytes, P2P_SIGNALING_MAX_FRAME_BYTES)
+        : this.#limits.maxFrameBytes,
     });
     this.#server.on("upgrade", (request, socket, head) => {
       this.#handleUpgrade(request, socket, head);
@@ -531,12 +535,18 @@ export class RelayServer {
       connection.peer.close(RelayCloseCode.ProtocolError, "empty_frame");
       return;
     }
-    if (frame.byteLength > this.#limits.maxFrameBytes) {
-      connection.peer.close(RelayCloseCode.MessageTooLarge, "frame_too_large");
+    if (!connection.attached) {
+      if (frame.byteLength > this.#limits.maxFrameBytes) {
+        connection.peer.close(RelayCloseCode.MessageTooLarge, "frame_too_large");
+        return;
+      }
+      await this.#handleJoin(connection, frame);
       return;
     }
-    if (!connection.attached) {
-      await this.#handleJoin(connection, frame);
+    const signalingFrame =
+      this.#p2pSignalingBridge.enabled && looksLikeRelayP2PSignalingFrame(frame);
+    if (!signalingFrame && frame.byteLength > this.#limits.maxFrameBytes) {
+      connection.peer.close(RelayCloseCode.MessageTooLarge, "frame_too_large");
       return;
     }
     const signaling = this.#p2pSignalingBridge.handle(
@@ -677,7 +687,7 @@ export class RelayServer {
     if (!forwarded.ok) return forwarded.reason === "unattached" ? "closed" : "offline";
     const targetConnection = this.#connections.get(forwarded.target.id);
     if (!targetConnection) return "offline";
-    return targetConnection.peer.sendData(frame);
+    return targetConnection.peer.sendSignalingData(frame);
   }
 
   #handleClosed(connection: ConnectionState): void {

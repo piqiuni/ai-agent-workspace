@@ -2263,7 +2263,10 @@ TTL, lease/retry limits, and participant revocation are enforced by
 `P2PSignalingExchange` behind the authenticated endpoint boundary. Its live
 route/device/key-epoch hook is
 `PublicRelayControlPlane.authorizeP2PSignaling`, combined with the Gateway's
-current `grantRevision` and `routeGeneration`.
+current `grantRevision` and `routeGeneration`. The exchange also enforces the
+verified ticket projection (UDP-only/self-hosted STUN, TURN/public STUN
+disabled, candidate/envelope limits) and requires a #465-derived commit-token
+proof or matching trusted expected digest before accepting `confirm`.
 
 Signaling failures return a bounded signaling reject frame and never close a
 healthy Relay data connection. Existing revocation and authorization failure

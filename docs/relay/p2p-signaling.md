@@ -43,6 +43,12 @@ Gateway/端点侧的 `P2PSignalingExchange` 验证；Relay 只执行外层认证
 - 信令载荷上限 `64 KiB`，独立于数据面 `maxFrameBytes`。
 - 每 route 的独立令牌桶默认允许 `32` 个信封 / `256 KiB` / `15 s`。桶只按 route
   ID 计数，不保存会话、设备或载荷。令牌耗尽时发送 `quota_exceeded` 拒绝帧。
+- 所有以 `SRP1` 开头的输入（包括截断、版本/长度错误、角色错误和超额帧）都在解码或
+  拒绝前扣减该 route 的信令配额。每 route 还限制为每 `15 s` 最多 `4` 个拒绝帧/审计
+  事件；超过后静默丢弃信令，不再放大拒绝帧或日志，也不关闭健康数据面。
+- `64 KiB` 信令上限独立于数据面 `maxFrameBytes`（例如 `4,096`）。启用子通道时
+  WSS payload 上限取两者较大值，先分类再执行数据面限制；非 `SRP1` 数据帧超过
+  `maxFrameBytes` 仍以 `1009 frame_too_large` 关闭。
 
 拒绝或超额不会关闭仍健康的 Relay 数据连接；只有已有认证撤销（`4012`）、控制面
 不可用（`4011`）、协议违规、慢消费者或心跳失败按原有规则关闭连接。
@@ -68,6 +74,12 @@ sessionScopeDigest, issuedAt, expiresAt
 
 - `openSession` 只接受 Gateway 已经验证 #465 `CandidateTicket` 签名与字段后投影出的
   绑定；`candidateTicketDigest` 必须是该已验证票据正文的规范摘要。
+- `openSession` 同时接收已验签票据投影 `ticket`：
+  `allowedIceProfiles`、`candidatePolicy`、`limits`。投影必须保持 UDP-only、
+  `turnEnabled=false`、`publicStunEnabled=false`、`gatherRelay=false`；
+  `gatherSrflx=true` 要求存在 `self-hosted` STUN profile。`maxCandidatesPerEnd`、
+  `maxSignalingEnvelopes`、`maxEnvelopeBytes`、`maxTotalCiphertextBytes` 同时受
+  Exchange 全局硬上限与票据投影较小值约束。
 - `p2pSessionId` 是小写 UUIDv4；`connectionNonce` 和所有摘要均为小写 64 位
   SHA-256/32 字节十六进制，nonce 不得全零。
 - `sessionScopeDigest` 必须等于按 #465 `sessionScope` 规范字段顺序计算的 SHA-256；
@@ -104,6 +116,20 @@ sentAt, expiresAt, sessionScopeDigest, signalingBindingDigest
 `end-of-candidates.candidateCount` 必须等于此前提交的候选总数；每个 role 累计最多
 `32` 个候选。摘要缺失、占位、阶段错误、公式不一致或与原基础值不同均失败关闭。
 
+`confirm` 不能只凭任意 64 位十六进制摘要或任意 `connectionEpoch` 推进状态。
+调用者必须提供可信 `expectedCommitTokenDigest`，或提供当前 `writeFenceGeneration`
+以便按 #465 计算并比较：
+`SHA-256("sovrel-p2p-commit-token-v1\0" || p2pSessionId || connectionEpoch ||
+routeGeneration || p2pBindingDigest || writeFenceGeneration)`（字段按 #465 的
+canonical field encoding 编码，`p2pBindingDigest` 使用原始 32 字节）。缺失证明、
+错误 epoch/generation 或摘要不符均拒绝。
+
+Offer/Answer 的 `candidatePolicy` 不得启用票据投影未允许的 host/srflx 或超过
+`maxCandidatesPerEnd`；候选批次在提交前逐项检查 UDP、profile、host/srflx 与
+TURN-none 策略，因此 TCP、被禁止的 srflx、额外 profile 或超额候选不会进入会话。
+`extensions` 对齐 #465：仅允许受限命名空间的小写键、字符串/布尔/null/安全整数
+（允许负数）；字符串禁止控制字符，并拒绝 `token`、`ssn`、`payload` 等敏感键名。
+
 ### 3.3 submit / query / confirm / expiry
 
 - `submit(principal, envelope)`：验证角色、会话、主绑定、阶段、摘要、TTL、序号与全部
@@ -122,7 +148,8 @@ sentAt, expiresAt, sessionScopeDigest, signalingBindingDigest
 重复提交完全相同的 `(session, role, seq, nonce, 规范字节)` 返回
 `duplicate=true`，不再次执行状态迁移。同键不同内容、重复 nonce、旧 seq、篡改摘要、
 角色互换、跨会话或跨设备访问均拒绝；未知和跨会话访问统一得到 `not_found`，避免
-枚举其他设备。
+枚举其他设备。nonce 去重集合是**会话级**而非按 role 分开，因此任一 role 复用对方
+已用 nonce 也返回 `replay`。
 
 ### 3.4 上限与重试
 
@@ -199,4 +226,6 @@ node --test relay/dist/test/p2p-signaling-contract.test.js
 
 实现测试覆盖：完整 Offer/Answer/候选/确认生命周期、四段摘要绑定、角色互换、
 重放、篡改、重复/乱序确认、过期、跨会话/跨设备、撤销与代际失效、大小/速率/并发/
-候选/重试限制、确定性 fuzz、允许日志字段、WSS 原样透传以及 `4011`/`4012` 保持。
+候选/重试限制、commit token 证明、票据 ICE/profile/cap 拒绝、会话级 nonce 去重、
+拒绝放大上限、64 KiB 与数据面限长解耦、扩展字段规则、确定性 fuzz、允许日志字段、
+WSS 原样透传以及 `4011`/`4012` 保持。

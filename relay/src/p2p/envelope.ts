@@ -34,7 +34,7 @@ export const CLOSE_REASONS = new Set([
   "protocol_error",
 ]);
 export const SENSITIVE_EXTENSION =
-  /password|passwd|secret|privatekey|apikey|authorization|cookie|bearer|credential|rootseed|sessionkey|prompt|payload|filedata|filecontent|messagebody|token/i;
+  /password|passwd|secret|privatekey|apikey|authorization|cookie|bearer|credential|rootseed|sessionkey|prompt|payload|filedata|filecontent|messagebody|ssn/i;
 
 export type P2PSignalingErrorCode =
   | "invalid_request"
@@ -58,6 +58,7 @@ export type P2PSignalingErrorCode =
   | "retry_cooldown"
   | "revoked"
   | "stale_binding"
+  | "unsupported_profile"
   | "session_closed"
   | "payload_too_large"
   | "unavailable";
@@ -368,15 +369,21 @@ export function parseExtensions(
   }
   const output: Record<string, string | number | boolean | null> = {};
   for (const key of Object.keys(value).sort()) {
-    if (!EXTENSION_KEY.test(key) || SENSITIVE_EXTENSION.test(key.replaceAll(".", ""))) {
+    const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const hasRawToken = normalizedKey.includes("token") && !normalizedKey.endsWith("tokendigest");
+    if (
+      !EXTENSION_KEY.test(key) ||
+      hasRawToken ||
+      SENSITIVE_EXTENSION.test(normalizedKey)
+    ) {
       throw new P2PSignalingError("invalid_envelope", `${path}.${key} is not allowed`);
     }
     const entry = value[key];
     if (entry === null || typeof entry === "boolean") {
       output[key] = entry;
     } else if (typeof entry === "string") {
-      output[key] = requireString(entry, `${path}.${key}`, 0, 256, undefined, true);
-    } else if (typeof entry === "number" && Number.isSafeInteger(entry) && entry >= 0) {
+      output[key] = requireString(entry, `${path}.${key}`, 0, 256);
+    } else if (typeof entry === "number" && Number.isSafeInteger(entry)) {
       output[key] = entry;
     } else {
       throw new P2PSignalingError("invalid_envelope", `${path}.${key} has an invalid value`);
@@ -465,6 +472,7 @@ export function validateP2PSignalingSessionBinding(input: unknown): P2PSignaling
 export {
   deriveAnswerDigest,
   deriveCandidateEnvelopeDigest,
+  deriveCommitTokenDigest,
   deriveFinalBindingDigest,
   deriveOfferDigest,
   deriveSessionScopeDigest,

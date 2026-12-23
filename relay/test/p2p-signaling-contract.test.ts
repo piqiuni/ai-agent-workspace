@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   deriveAnswerDigest,
+  deriveCommitTokenDigest,
   deriveFinalBindingDigest,
   deriveOfferDigest,
   deriveSessionScopeDigest,
@@ -83,5 +84,16 @@ test("#465 golden vectors: session, offer, signaling, answer, and final digests 
       transportProfileDigest,
     ),
     "4ae0d5b7bd7b463640097295cdbfd3b4791e45087e84eaeecc34da741a8d2365",
+  );
+  assert.equal(
+    deriveCommitTokenDigest({
+      p2pSessionId: "11111111-2222-4333-8444-555555555555",
+      connectionEpoch: 3,
+      routeGeneration: 42,
+      p2pBindingDigest:
+        "4ae0d5b7bd7b463640097295cdbfd3b4791e45087e84eaeecc34da741a8d2365",
+      writeFenceGeneration: 7,
+    }),
+    "3e61ad950578a94ad4fa50ec388dd32b07d5912b8693c9e0079160a34b1f3cfb",
   );
 });

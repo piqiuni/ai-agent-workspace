@@ -22,6 +22,7 @@ export type P2PSignalingAuditCode =
   | "expired"
   | "revoked"
   | "stale_binding"
+  | "unsupported_profile"
   | "not_found"
   | "limit_exceeded"
   | "retry_limit"

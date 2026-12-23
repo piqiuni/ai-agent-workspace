@@ -11,7 +11,9 @@ import {
   type P2PSignalingExchangeLimits,
   type P2PSignalingSessionState,
   type StoredSignalingSession,
+  type SubmitP2PSignalingEnvelopeOptions,
 } from "./exchangeTypes.js";
+import { deriveCommitTokenDigest } from "./digestEncoding.js";
 import {
   P2PSignalingError,
   deriveFinalBindingDigest,
@@ -178,6 +180,8 @@ export function auditCode(error: P2PSignalingError): P2PSignalingAuditCode {
       return "revoked";
     case "stale_binding":
       return "stale_binding";
+    case "unsupported_profile":
+      return "unsupported_profile";
     case "rate_limited":
       return "rate_limited";
     case "payload_too_large":
@@ -244,6 +248,53 @@ export function validateConfirmInput(input: unknown): ConfirmP2PSignalingReceipt
     nonce: input.nonce,
     envelopeDigest: input.envelopeDigest,
   });
+}
+
+export function validateCommitTokenProof(
+  session: StoredSignalingSession,
+  envelope: P2PSignalingEnvelope,
+  options: SubmitP2PSignalingEnvelopeOptions,
+): void {
+  if (envelope.type !== "confirm") return;
+  if (
+    options.expectedCommitTokenDigest === undefined &&
+    options.writeFenceGeneration === undefined
+  ) {
+    throw new P2PSignalingError(
+      "invalid_stage",
+      "confirm requires an expected commit token or write fence generation",
+    );
+  }
+  let expected: string | undefined;
+  if (options.expectedCommitTokenDigest !== undefined) {
+    if (!isSha256Hex(options.expectedCommitTokenDigest)) {
+      throw new P2PSignalingError("invalid_digest", "expected commit token digest is invalid");
+    }
+    expected = options.expectedCommitTokenDigest;
+  }
+  if (options.writeFenceGeneration !== undefined) {
+    const writeFenceGeneration = options.writeFenceGeneration;
+    if (!Number.isSafeInteger(writeFenceGeneration) || writeFenceGeneration < 0) {
+      throw new P2PSignalingError("invalid_request", "writeFenceGeneration is invalid");
+    }
+    const derived = deriveCommitTokenDigest({
+      p2pSessionId: session.binding.p2pSessionId,
+      connectionEpoch: envelope.connectionEpoch,
+      routeGeneration: session.binding.routeGeneration,
+      p2pBindingDigest: envelope.p2pBindingDigest,
+      writeFenceGeneration,
+    });
+    if (expected !== undefined && !signalingDigestsEqual(expected, derived)) {
+      throw new P2PSignalingError("digest_mismatch", "expected commit token proof conflicts");
+    }
+    expected = derived;
+  }
+  if (
+    expected === undefined ||
+    !signalingDigestsEqual(expected, envelope.commitTokenDigest)
+  ) {
+    throw new P2PSignalingError("digest_mismatch", "commit token proof is invalid");
+  }
 }
 
 export function prepareStageUpdate(

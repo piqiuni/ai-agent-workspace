@@ -4,12 +4,21 @@ import test from "node:test";
 import {
   P2PSignalingError,
   P2PSignalingExchange,
+  deriveAnswerDigest,
   deriveCandidateEnvelopeDigest,
+  deriveCommitTokenDigest,
+  deriveFinalBindingDigest,
   deriveOfferDigest,
   deriveSessionScopeDigest,
   deriveSignalingBindingDigest,
+  validateP2PSignalingTicketProjection,
   type CandidateBatchSignalingEnvelope,
+  type CandidateDescriptor,
+  type CandidateEnvelope,
   type CloseSignalingEnvelope,
+  type ConfirmSignalingEnvelope,
+  type AnswerDescription,
+  type AnswerSignalingEnvelope,
   type OfferDescription,
   type OfferSignalingEnvelope,
   type P2PSignalingAuthorizationBinding,
@@ -17,6 +26,7 @@ import {
   type P2PSignalingExchangeLimits,
   type P2PSignalingPrincipal,
   type P2PSignalingSessionBinding,
+  type P2PSignalingTicketProjection,
 } from "../src/p2p/index.js";
 
 const ROUTE_A = "route_a_abcdefghijklmnop";
@@ -24,6 +34,33 @@ const ROUTE_B = "route_b_abcdefghijklmnop";
 const GATEWAY_ID = "gateway.fixture-1";
 const DEVICE_ID = "device.fixture-1";
 const FINGERPRINT = Array.from({ length: 32 }, () => "AA").join(":");
+const DEFAULT_TICKET: P2PSignalingTicketProjection = {
+  allowedIceProfiles: [
+    {
+      id: "p2p.ice-udp",
+      transport: "udp",
+      stunMode: "self-hosted",
+      stunServiceId: "stun.fixture",
+      turnEnabled: false,
+      publicStunEnabled: false,
+    },
+  ],
+  candidatePolicy: {
+    gatherHost: true,
+    gatherSrflx: true,
+    gatherRelay: false,
+    trickle: true,
+    maxCandidatesPerEnd: 32,
+  },
+  limits: {
+    maxCandidatesPerEnd: 32,
+    maxSignalingEnvelopes: 32,
+    maxEnvelopeBytes: 64 * 1024,
+    maxTotalCiphertextBytes: 256 * 1024,
+    maxLogicalMessageBytes: 512 * 1024,
+    maxFragments: 16,
+  },
+};
 
 function digest(label: string): string {
   return createHash("sha256").update(label).digest("hex");
@@ -44,6 +81,24 @@ function offerDescription(label = "offer"): OfferDescription {
     iceUfrag: "abcd",
     icePassword: "abcdefghijklmnop",
     dtlsRole: "actpass",
+    dtlsFingerprints: [{ algorithm: "sha-256", value: FINGERPRINT }],
+    candidatePolicy: {
+      gatherHost: true,
+      gatherSrflx: true,
+      gatherRelay: false,
+      trickle: true,
+      maxCandidatesPerEnd: 32,
+    },
+  };
+}
+
+function answerDescription(label = "answer"): AnswerDescription {
+  return {
+    descriptionType: "answer",
+    sdp: `v=0\r\no=${label}\r\n`,
+    iceUfrag: "efgh",
+    icePassword: "qrstuvwxyzabcdef",
+    dtlsRole: "active",
     dtlsFingerprints: [{ algorithm: "sha-256", value: FINGERPRINT }],
     candidatePolicy: {
       gatherHost: true,
@@ -153,6 +208,67 @@ function offerEnvelope(
   };
 }
 
+function answerEnvelope(
+  binding: P2PSignalingSessionBinding,
+  now: number,
+  offerDigest: string,
+  description = answerDescription(),
+): AnswerSignalingEnvelope {
+  const answerDigest = deriveAnswerDigest(description);
+  const transportProfileDigest = digest(`profile-${binding.p2pSessionId}`);
+  return {
+    v: 1,
+    type: "answer",
+    p2pSessionId: binding.p2pSessionId,
+    senderRole: "gateway",
+    seq: 1,
+    nonce: hex64(2),
+    sentAt: now,
+    expiresAt: binding.expiresAt,
+    sessionScopeDigest: binding.sessionScopeDigest,
+    signalingBindingDigest: deriveSignalingBindingDigest(
+      binding.sessionScopeDigest,
+      offerDigest,
+    ),
+    answerDigest,
+    transportProfileDigest,
+    p2pBindingDigest: deriveFinalBindingDigest(
+      binding.sessionScopeDigest,
+      offerDigest,
+      answerDigest,
+      transportProfileDigest,
+    ),
+    webrtcDescription: description,
+  };
+}
+
+function confirmEnvelope(
+  binding: P2PSignalingSessionBinding,
+  now: number,
+  offerDigest: string,
+  finalDigest: string,
+  commitTokenDigest: string,
+): ConfirmSignalingEnvelope {
+  return {
+    v: 1,
+    type: "confirm",
+    p2pSessionId: binding.p2pSessionId,
+    senderRole: "mobile",
+    seq: 2,
+    nonce: hex64(3),
+    sentAt: now,
+    expiresAt: binding.expiresAt,
+    sessionScopeDigest: binding.sessionScopeDigest,
+    signalingBindingDigest: deriveSignalingBindingDigest(
+      binding.sessionScopeDigest,
+      offerDigest,
+    ),
+    p2pBindingDigest: finalDigest,
+    connectionEpoch: 1,
+    commitTokenDigest,
+  };
+}
+
 function candidateEnvelope(
   binding: P2PSignalingSessionBinding,
   now: number,
@@ -160,6 +276,7 @@ function candidateEnvelope(
   nonceFill: number,
   offerDigest: string,
   indexes: readonly number[],
+  candidateOverrides: Partial<CandidateDescriptor> = {},
 ): CandidateBatchSignalingEnvelope {
   const signalingBindingDigest = deriveSignalingBindingDigest(
     binding.sessionScopeDigest,
@@ -185,6 +302,7 @@ function candidateEnvelope(
         port: 50_000 + candidateIndex,
         priority: 1,
         type: "host" as const,
+        ...candidateOverrides,
       };
       return {
         v: 1 as const,
@@ -265,13 +383,14 @@ test("exchange enforces fixed ticket lease, expiry, retry backoff/limit, and res
       exchange.openSession(
         gateway(routeId),
         makeBinding(routeId, now, 6, { expiresAt: now + 15_001 }),
+        DEFAULT_TICKET,
       ),
     "invalid_request",
   );
   for (let attempt = 1; attempt <= 6; attempt += 1) {
     if (attempt > 1) now += 300_001;
     const binding = makeBinding(routeId, now, 10 + attempt);
-    exchange.openSession(gateway(routeId), binding);
+    exchange.openSession(gateway(routeId), binding, DEFAULT_TICKET);
     now = binding.expiresAt;
     assertCode(
       () => exchange.query(gateway(routeId), { p2pSessionId: binding.p2pSessionId }),
@@ -280,18 +399,18 @@ test("exchange enforces fixed ticket lease, expiry, retry backoff/limit, and res
   }
   now += 1_000;
   assertCode(
-    () => exchange.openSession(gateway(routeId), makeBinding(routeId, now, 30)),
+    () => exchange.openSession(gateway(routeId), makeBinding(routeId, now, 30), DEFAULT_TICKET),
     "retry_limit",
   );
   exchange.resetRetryBudget(GATEWAY_ID, DEVICE_ID);
   assert.equal(
-    exchange.openSession(gateway(routeId), makeBinding(routeId, now, 31)).created,
+    exchange.openSession(gateway(routeId), makeBinding(routeId, now, 31), DEFAULT_TICKET).created,
     true,
   );
 
   const closeSetup = setup({ now: () => now });
   const closing = makeBinding(routeId, now, 32);
-  closeSetup.exchange.openSession(gateway(routeId), closing);
+  closeSetup.exchange.openSession(gateway(routeId), closing, DEFAULT_TICKET);
   const offer = offerEnvelope(closing, now);
   closeSetup.exchange.submit(mobile(routeId), offer);
   closeSetup.exchange.submit(
@@ -299,7 +418,12 @@ test("exchange enforces fixed ticket lease, expiry, retry backoff/limit, and res
     closeEnvelope(closing, now, offer.offerDigest, 2, 32),
   );
   assertCode(
-    () => closeSetup.exchange.openSession(gateway(routeId), makeBinding(routeId, now, 33)),
+    () =>
+      closeSetup.exchange.openSession(
+        gateway(routeId),
+        makeBinding(routeId, now, 33),
+        DEFAULT_TICKET,
+      ),
     "retry_cooldown",
   );
 });
@@ -315,7 +439,7 @@ test("exchange enforces envelope, byte, candidate, rate, and concurrency limits"
     },
   });
   const binding = makeBinding(routeId, now, 40);
-  exchange.openSession(gateway(routeId), binding);
+  exchange.openSession(gateway(routeId), binding, DEFAULT_TICKET);
   assertCode(
     () =>
       exchange.submit(
@@ -344,7 +468,7 @@ test("exchange enforces envelope, byte, candidate, rate, and concurrency limits"
     limits: { maxEnvelopeBytes: 4_096, maxSessionCiphertextBytes: 2_200 },
   });
   const byteBinding = makeBinding(routeId, now, 44);
-  byteLimited.exchange.openSession(gateway(routeId), byteBinding);
+  byteLimited.exchange.openSession(gateway(routeId), byteBinding, DEFAULT_TICKET);
   const byteOffer = offerEnvelope(byteBinding, now, offerDescription("y".repeat(600)));
   byteLimited.exchange.submit(mobile(routeId), byteOffer);
   assertCode(
@@ -358,7 +482,7 @@ test("exchange enforces envelope, byte, candidate, rate, and concurrency limits"
 
   const rateLimited = setup({ now: () => now, limits: { maxOperationsPerWindow: 3 } });
   const rateBinding = makeBinding(routeId, now, 45);
-  rateLimited.exchange.openSession(gateway(routeId), rateBinding);
+  rateLimited.exchange.openSession(gateway(routeId), rateBinding, DEFAULT_TICKET);
   rateLimited.exchange.query(mobile(routeId), { p2pSessionId: rateBinding.p2pSessionId });
   rateLimited.exchange.query(mobile(routeId), { p2pSessionId: rateBinding.p2pSessionId });
   rateLimited.exchange.query(mobile(routeId), { p2pSessionId: rateBinding.p2pSessionId });
@@ -377,19 +501,262 @@ test("exchange enforces envelope, byte, candidate, rate, and concurrency limits"
   const deviceC = "device.fixture-3";
   concurrency.directory.allow(ROUTE_A);
   concurrency.directory.allow(ROUTE_B, gatewayB, deviceB);
-  concurrency.exchange.openSession(gateway(ROUTE_A), makeBinding(ROUTE_A, now, 41));
+  concurrency.exchange.openSession(
+    gateway(ROUTE_A),
+    makeBinding(ROUTE_A, now, 41),
+    DEFAULT_TICKET,
+  );
   const routeC = "route_c_abcdefghijklmnop";
   concurrency.directory.allow(routeC, gatewayC, deviceC);
   concurrency.exchange.openSession(
     gateway(ROUTE_B),
     makeBinding(ROUTE_B, now, 42, { gatewayId: gatewayB, deviceId: deviceB }),
+    DEFAULT_TICKET,
   );
   assertCode(
     () =>
       concurrency.exchange.openSession(
         gateway(routeC),
         makeBinding(routeC, now, 43, { gatewayId: gatewayC, deviceId: deviceC }),
+        DEFAULT_TICKET,
       ),
     "limit_exceeded",
+  );
+});
+
+test("confirm requires a #465-derived commit token proof or trusted expected digest", () => {
+  const now = 100_000;
+  const prepare = (commitTokenDigest: string) => {
+    const context = setup({ now: () => now });
+    const binding = makeBinding(context.routeId, now, 60);
+    context.exchange.openSession(gateway(context.routeId), binding, DEFAULT_TICKET);
+    const offer = offerEnvelope(binding, now);
+    context.exchange.submit(mobile(context.routeId), offer);
+    const answer = answerEnvelope(binding, now, offer.offerDigest);
+    context.exchange.submit(gateway(context.routeId), answer);
+    return {
+      ...context,
+      binding,
+      confirm: confirmEnvelope(
+        binding,
+        now,
+        offer.offerDigest,
+        answer.p2pBindingDigest,
+        commitTokenDigest,
+      ),
+    };
+  };
+  const tokenBinding = makeBinding(ROUTE_A, now, 60);
+  const firstOffer = offerEnvelope(tokenBinding, now);
+  const firstAnswer = answerEnvelope(tokenBinding, now, firstOffer.offerDigest);
+  const correctToken = deriveCommitTokenDigest({
+    p2pSessionId: uuid(60),
+    connectionEpoch: 1,
+    routeGeneration: 1,
+    p2pBindingDigest: firstAnswer.p2pBindingDigest,
+    writeFenceGeneration: 0,
+  });
+  const correct = prepare(correctToken);
+  assertCode(
+    () => correct.exchange.submit(mobile(ROUTE_A), correct.confirm),
+    "invalid_stage",
+  );
+  assertCode(
+    () =>
+      correct.exchange.submit(mobile(ROUTE_A), correct.confirm, {
+        writeFenceGeneration: 1,
+      }),
+    "digest_mismatch",
+  );
+  assertCode(
+    () =>
+      correct.exchange.submit(mobile(ROUTE_A), correct.confirm, {
+        expectedCommitTokenDigest: digest("wrong"),
+      }),
+    "digest_mismatch",
+  );
+  assertCode(
+    () =>
+      correct.exchange.submit(mobile(ROUTE_A), correct.confirm, {
+        writeFenceGeneration: -1,
+      }),
+    "invalid_request",
+  );
+  assert.equal(
+    correct.exchange.submit(mobile(ROUTE_A), correct.confirm, {
+      writeFenceGeneration: 0,
+    }).state,
+    "confirmed",
+  );
+
+  const arbitrary = prepare(digest("arbitrary-commit-token"));
+  assertCode(
+    () =>
+      arbitrary.exchange.submit(mobile(ROUTE_A), arbitrary.confirm, {
+        writeFenceGeneration: 0,
+      }),
+    "digest_mismatch",
+  );
+  const expectedToken = digest("trusted-expected-commit-token");
+  const expected = prepare(expectedToken);
+  assert.equal(
+    expected.exchange.submit(mobile(ROUTE_A), expected.confirm, {
+      expectedCommitTokenDigest: expectedToken,
+    }).state,
+    "confirmed",
+  );
+  const wrongEpochToken = deriveCommitTokenDigest({
+    p2pSessionId: uuid(60),
+    connectionEpoch: 2,
+    routeGeneration: 1,
+    p2pBindingDigest: firstAnswer.p2pBindingDigest,
+    writeFenceGeneration: 0,
+  });
+  const wrongEpoch = prepare(wrongEpochToken);
+  assertCode(
+    () =>
+      wrongEpoch.exchange.submit(mobile(ROUTE_A), wrongEpoch.confirm, {
+        writeFenceGeneration: 0,
+      }),
+    "digest_mismatch",
+  );
+});
+
+test("session issues and ticket projection enforce profile, srflx, TURN-none, and byte caps", () => {
+  const now = 100_000;
+  const tcpTicket = {
+    ...DEFAULT_TICKET,
+    allowedIceProfiles: [{ ...DEFAULT_TICKET.allowedIceProfiles[0]!, transport: "tcp" }],
+  };
+  assertCode(() => validateP2PSignalingTicketProjection(tcpTicket), "invalid_request");
+  assertCode(
+    () =>
+      validateP2PSignalingTicketProjection({
+        ...DEFAULT_TICKET,
+        allowedIceProfiles: [{ ...DEFAULT_TICKET.allowedIceProfiles[0]!, turnEnabled: true }],
+      }),
+    "invalid_request",
+  );
+  assertCode(
+    () =>
+      validateP2PSignalingTicketProjection({
+        ...DEFAULT_TICKET,
+        candidatePolicy: { ...DEFAULT_TICKET.candidatePolicy, gatherRelay: true },
+      }),
+    "invalid_request",
+  );
+  const noStunProfile = {
+    id: "p2p.ice-udp",
+    transport: "udp",
+    stunMode: "none",
+    turnEnabled: false,
+    publicStunEnabled: false,
+  } as const;
+  assertCode(
+    () =>
+      validateP2PSignalingTicketProjection({
+        ...DEFAULT_TICKET,
+        allowedIceProfiles: [noStunProfile],
+        candidatePolicy: { ...DEFAULT_TICKET.candidatePolicy, gatherSrflx: true },
+      }),
+    "invalid_request",
+  );
+  assertCode(
+    () =>
+      validateP2PSignalingTicketProjection({
+        ...DEFAULT_TICKET,
+        limits: { ...DEFAULT_TICKET.limits, maxEnvelopeBytes: 64 * 1024 + 1 },
+      }),
+    "invalid_request",
+  );
+
+  const noSrflxTicket: P2PSignalingTicketProjection = {
+    ...DEFAULT_TICKET,
+    allowedIceProfiles: [noStunProfile],
+    candidatePolicy: { ...DEFAULT_TICKET.candidatePolicy, gatherSrflx: false },
+  };
+  const first = setup({ now: () => now });
+  const binding = makeBinding(ROUTE_A, now, 61);
+  first.exchange.openSession(gateway(ROUTE_A), binding, noSrflxTicket);
+  assertCode(
+    () => first.exchange.submit(mobile(ROUTE_A), offerEnvelope(binding, now)),
+    "unsupported_profile",
+  );
+  const hostOnly = offerDescription();
+  const hostOnlyOffer = offerEnvelope(binding, now, {
+    ...hostOnly,
+    candidatePolicy: { ...hostOnly.candidatePolicy, gatherSrflx: false },
+  });
+  first.exchange.submit(mobile(ROUTE_A), hostOnlyOffer);
+  assertCode(
+    () =>
+      first.exchange.submit(
+        mobile(ROUTE_A),
+        candidateEnvelope(binding, now, 2, 70, hostOnlyOffer.offerDigest, [0], {
+          type: "srflx",
+          relatedAddress: "192.0.2.1",
+          relatedPort: 50_000,
+        }),
+      ),
+    "unsupported_profile",
+  );
+  assertCode(
+    () =>
+      first.exchange.submit(
+        mobile(ROUTE_A),
+        candidateEnvelope(binding, now, 2, 71, hostOnlyOffer.offerDigest, [0], {
+          transport: "tcp",
+        }),
+      ),
+    "unsupported_profile",
+  );
+
+  const capTicket: P2PSignalingTicketProjection = {
+    ...DEFAULT_TICKET,
+    candidatePolicy: { ...DEFAULT_TICKET.candidatePolicy, maxCandidatesPerEnd: 1 },
+    limits: { ...DEFAULT_TICKET.limits, maxCandidatesPerEnd: 1 },
+  };
+  const cap = setup({ now: () => now });
+  const capBinding = makeBinding(ROUTE_A, now, 62);
+  cap.exchange.openSession(gateway(ROUTE_A), capBinding, capTicket);
+  const capDescription = offerDescription();
+  const capOffer = offerEnvelope(capBinding, now, {
+    ...capDescription,
+    candidatePolicy: { ...capDescription.candidatePolicy, maxCandidatesPerEnd: 1 },
+  });
+  cap.exchange.submit(mobile(ROUTE_A), capOffer);
+  assertCode(
+    () =>
+      cap.exchange.submit(
+        mobile(ROUTE_A),
+        candidateEnvelope(capBinding, now, 2, 72, capOffer.offerDigest, [0, 1]),
+      ),
+    "limit_exceeded",
+  );
+
+  const byteTicket: P2PSignalingTicketProjection = {
+    ...DEFAULT_TICKET,
+    limits: { ...DEFAULT_TICKET.limits, maxEnvelopeBytes: 600 },
+  };
+  const byteCap = setup({ now: () => now });
+  const byteBinding = makeBinding(ROUTE_A, now, 63);
+  byteCap.exchange.openSession(gateway(ROUTE_A), byteBinding, byteTicket);
+  assertCode(
+    () => byteCap.exchange.submit(mobile(ROUTE_A), offerEnvelope(byteBinding, now)),
+    "limit_exceeded",
+  );
+});
+
+test("session-wide nonce set rejects cross-role nonce reuse", () => {
+  const now = 100_000;
+  const { exchange } = setup({ now: () => now });
+  const binding = makeBinding(ROUTE_A, now, 64);
+  exchange.openSession(gateway(ROUTE_A), binding, DEFAULT_TICKET);
+  const offer = offerEnvelope(binding, now);
+  exchange.submit(mobile(ROUTE_A), offer);
+  const answer = answerEnvelope(binding, now, offer.offerDigest);
+  assertCode(
+    () => exchange.submit(gateway(ROUTE_A), { ...answer, nonce: offer.nonce }),
+    "replay",
   );
 });

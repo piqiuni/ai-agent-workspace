@@ -12,12 +12,40 @@ import {
   parseP2PSignalingEnvelope,
   type P2PSignalingEnvelope,
   type P2PSignalingSessionBinding,
+  type P2PSignalingTicketProjection,
 } from "../src/p2p/index.js";
 
 const ROUTE_A = "route_a_abcdefghijklmnop";
 const GATEWAY_ID = "gateway.fixture-1";
 const DEVICE_ID = "device.fixture-1";
 const FINGERPRINT = Array.from({ length: 32 }, () => "AA").join(":");
+const DEFAULT_TICKET: P2PSignalingTicketProjection = {
+  allowedIceProfiles: [
+    {
+      id: "p2p.ice-udp",
+      transport: "udp",
+      stunMode: "self-hosted",
+      stunServiceId: "stun.fixture",
+      turnEnabled: false,
+      publicStunEnabled: false,
+    },
+  ],
+  candidatePolicy: {
+    gatherHost: true,
+    gatherSrflx: true,
+    gatherRelay: false,
+    trickle: true,
+    maxCandidatesPerEnd: 32,
+  },
+  limits: {
+    maxCandidatesPerEnd: 32,
+    maxSignalingEnvelopes: 32,
+    maxEnvelopeBytes: 64 * 1024,
+    maxTotalCiphertextBytes: 256 * 1024,
+    maxLogicalMessageBytes: 512 * 1024,
+    maxFragments: 16,
+  },
+};
 
 function digest(label: string): string {
   return createHash("sha256").update(label).digest("hex");
@@ -165,6 +193,30 @@ test("deterministic fuzz: envelope parser rejects malformed values without refle
   assert.equal(parseP2PSignalingEnvelope(valid).envelope.type, "offer");
 });
 
+test("extension validation matches #465 value, control-character, and sensitive-key rules", () => {
+  const valid = validOffer(100_000, 2);
+  const parsed = parseP2PSignalingEnvelope({
+    ...valid,
+    extensions: {
+      "app.offset": -7,
+      "app.tokendigest": "x",
+      "app.flag": true,
+    },
+  });
+  assert.equal(parsed.envelope.extensions?.["app.offset"], -7);
+  assert.equal(parsed.envelope.extensions?.["app.flag"], true);
+  for (const extensions of [
+    { "app.note": "line\nbreak" },
+    { "app.ssn": "not-allowed" },
+    { "app.business-payload": "not-allowed" },
+  ]) {
+    assert.throws(
+      () => parseP2PSignalingEnvelope({ ...valid, extensions }),
+      (error: unknown) => error instanceof P2PSignalingError,
+    );
+  }
+});
+
 test("deterministic fuzz: quota buckets and exchange rate keys stay bounded", () => {
   const next = xorshift(0x463ab145);
   const quota = new RelayP2PSignalingQuota({
@@ -228,6 +280,7 @@ test("expired session tombstones and retry state remain bounded", () => {
     exchange.openSession(
       { connectionId: "gw", routeId: ROUTE_A, role: "gateway" },
       binding,
+      DEFAULT_TICKET,
     );
     now = binding.expiresAt;
     exchange.expire(now);

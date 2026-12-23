@@ -22,6 +22,7 @@ import type {
   P2PSignalingEnvelope,
   P2PSignalingSessionBinding,
 } from "./envelope.js";
+import type { P2PSignalingTicketProjection } from "./ticketProjection.js";
 
 export interface P2PSignalingExchangeLimits {
   readonly sessionTtlMs: number;
@@ -88,6 +89,7 @@ export type P2PSignalingRevocationReason =
 export interface P2PSignalingSessionView {
   readonly accountId: string;
   readonly binding: P2PSignalingSessionBinding;
+  readonly ticket: P2PSignalingTicketProjection;
   readonly state: P2PSignalingSessionState;
   readonly offerDigest: string | null;
   readonly signalingBindingDigest: string | null;
@@ -110,6 +112,11 @@ export interface SubmitP2PSignalingEnvelopeResult {
   readonly envelopeDigest: string;
   readonly state: P2PSignalingSessionState;
   readonly confirmedThrough: Readonly<Record<P2PRole, number>>;
+}
+
+export interface SubmitP2PSignalingEnvelopeOptions {
+  readonly writeFenceGeneration?: number;
+  readonly expectedCommitTokenDigest?: string;
 }
 
 export interface QueriedSignalingEnvelope {
@@ -166,6 +173,7 @@ export interface StoredSignalingMessage {
 export interface StoredSignalingSession {
   readonly accountId: string;
   readonly binding: P2PSignalingSessionBinding;
+  readonly ticket: P2PSignalingTicketProjection;
   state: P2PSignalingSessionState;
   readonly createdAt: number;
   updatedAt: number;
@@ -173,7 +181,7 @@ export interface StoredSignalingSession {
   signalingBindingDigest: string | null;
   p2pBindingDigest: string | null;
   readonly messages: Record<P2PRole, StoredSignalingMessage[]>;
-  readonly nonces: Record<P2PRole, Set<string>>;
+  readonly nonces: Set<string>;
   readonly lastSeq: Record<P2PRole, number>;
   readonly confirmedThrough: Record<P2PRole, number>;
   readonly candidates: Record<P2PRole, number>;

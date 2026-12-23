@@ -6,10 +6,7 @@ import type {
   P2PSignalingAuthorizationBinding,
   P2PSignalingPrincipal,
 } from "./authorization.js";
-import {
-  type P2PRole,
-  type P2PSignalingType,
-} from "./constants.js";
+import type { P2PRole, P2PSignalingType } from "./constants.js";
 import {
   type ConfirmP2PSignalingReceiptResult,
   type ExpireP2PSignalingResult,
@@ -26,6 +23,7 @@ import {
   type StoredSignalingMessage,
   type StoredSignalingSession,
   type SubmitP2PSignalingEnvelopeResult,
+  type SubmitP2PSignalingEnvelopeOptions,
 } from "./exchangeTypes.js";
 import {
   P2PSignalingError,
@@ -49,9 +47,14 @@ import {
   resolveLimits,
   sessionMatchesAuthorization,
   validPrincipal,
+  validateCommitTokenProof,
   validateConfirmInput,
 } from "./exchangeSupport.js";
 import { P2PSignalingOperationLimiter } from "./operationLimiter.js";
+import {
+  validateEnvelopeAgainstTicket,
+  validateP2PSignalingTicketProjection,
+} from "./ticketProjection.js";
 
 const SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -84,6 +87,7 @@ export class P2PSignalingExchange {
   openSession(
     principal: P2PSignalingPrincipal,
     bindingInput: unknown,
+    ticketInput: unknown,
   ): OpenP2PSignalingSessionResult {
     const now = this.#now();
     let role: P2PRole = isP2PRole(principal?.role) ? principal.role : "gateway";
@@ -92,6 +96,7 @@ export class P2PSignalingExchange {
       role = principal.role;
       this.#operationLimiter.consume(principal, now);
       const binding = validateP2PSignalingSessionBinding(bindingInput);
+      const ticket = validateP2PSignalingTicketProjection(ticketInput);
       if (principal.role !== "gateway") {
         throw new P2PSignalingError("forbidden", "only gateway may open a signaling session");
       }
@@ -154,6 +159,7 @@ export class P2PSignalingExchange {
       const session: StoredSignalingSession = {
         accountId: authorization.accountId,
         binding,
+        ticket,
         state: "ticket_issued",
         createdAt: now,
         updatedAt: now,
@@ -161,7 +167,7 @@ export class P2PSignalingExchange {
         signalingBindingDigest: null,
         p2pBindingDigest: null,
         messages: { gateway: [], mobile: [] },
-        nonces: { gateway: new Set(), mobile: new Set() },
+        nonces: new Set<string>(),
         lastSeq: { gateway: 0, mobile: 0 },
         confirmedThrough: { gateway: 0, mobile: 0 },
         candidates: { gateway: 0, mobile: 0 },
@@ -193,6 +199,7 @@ export class P2PSignalingExchange {
   submit(
     principal: P2PSignalingPrincipal,
     envelopeInput: unknown,
+    options: SubmitP2PSignalingEnvelopeOptions = {},
   ): SubmitP2PSignalingEnvelopeResult {
     const now = this.#now();
     let role: P2PRole = isP2PRole(principal?.role) ? principal.role : "gateway";
@@ -208,10 +215,17 @@ export class P2PSignalingExchange {
       }
       const envelope = parsed.envelope;
       const session = this.#requireSession(principal, envelope.p2pSessionId, authorization, now);
+      if (
+        parsed.envelopeBytes >
+        Math.min(this.#limits.maxEnvelopeBytes, session.ticket.limits.maxEnvelopeBytes)
+      ) {
+        throw new P2PSignalingError("limit_exceeded", "ticket envelope byte limit reached");
+      }
       if (principal.role !== envelope.senderRole) {
         throw new P2PSignalingError("role_swap", "envelope sender role does not match route role");
       }
       this.#validateEnvelopeBinding(session, parsed, now);
+      validateEnvelopeAgainstTicket(envelope, session.ticket);
       const existing = session.messages[principal.role].find(
         (message) => message.seq === envelope.seq,
       );
@@ -230,18 +244,25 @@ export class P2PSignalingExchange {
         }
         throw new P2PSignalingError("replay", "same sequence was submitted with different bytes");
       }
-      if (session.nonces[principal.role].has(envelope.nonce)) {
+      validateCommitTokenProof(session, envelope, options);
+      if (session.nonces.has(envelope.nonce)) {
         throw new P2PSignalingError("replay", "envelope nonce was already used");
       }
       if (session.state === "closed") {
         throw new P2PSignalingError("session_closed", "signaling session is closed");
       }
-      if (session.envelopeCount >= this.#limits.maxEnvelopesPerSession) {
+      if (
+        session.envelopeCount >=
+        Math.min(this.#limits.maxEnvelopesPerSession, session.ticket.limits.maxSignalingEnvelopes)
+      ) {
         throw new P2PSignalingError("limit_exceeded", "envelope count limit reached");
       }
       if (
         session.ciphertextBytes + parsed.envelopeBytes >
-        this.#limits.maxSessionCiphertextBytes
+        Math.min(
+          this.#limits.maxSessionCiphertextBytes,
+          session.ticket.limits.maxTotalCiphertextBytes,
+        )
       ) {
         throw new P2PSignalingError("limit_exceeded", "ciphertext byte limit reached");
       }
@@ -265,7 +286,10 @@ export class P2PSignalingExchange {
       const nextCandidates =
         session.candidates[principal.role] +
         (envelope.type === "candidate-batch" ? envelope.candidates.length : 0);
-      if (nextCandidates > this.#limits.maxCandidatesPerRole) {
+      if (
+        nextCandidates >
+        Math.min(this.#limits.maxCandidatesPerRole, session.ticket.limits.maxCandidatesPerEnd)
+      ) {
         throw new P2PSignalingError("limit_exceeded", "candidate count limit reached");
       }
       const message: StoredSignalingMessage = {
@@ -278,7 +302,7 @@ export class P2PSignalingExchange {
         receivedAt: now,
       };
       session.messages[principal.role].push(message);
-      session.nonces[principal.role].add(envelope.nonce);
+      session.nonces.add(envelope.nonce);
       session.lastSeq[principal.role] = envelope.seq;
       session.envelopeCount += 1;
       session.ciphertextBytes += parsed.envelopeBytes;
@@ -692,8 +716,7 @@ export class P2PSignalingExchange {
     session.updatedAt = now;
     session.messages.gateway.length = 0;
     session.messages.mobile.length = 0;
-    session.nonces.gateway.clear();
-    session.nonces.mobile.clear();
+    session.nonces.clear();
     if (this.#activeByPair.get(this.#pairKey(session.binding)) === session.binding.p2pSessionId) {
       this.#activeByPair.delete(this.#pairKey(session.binding));
     }
@@ -737,6 +760,7 @@ export class P2PSignalingExchange {
     return Object.freeze({
       accountId: session.accountId,
       binding: session.binding,
+      ticket: session.ticket,
       state: session.state,
       offerDigest: session.offerDigest,
       signalingBindingDigest: session.signalingBindingDigest,

@@ -220,7 +220,7 @@ test("relay rejects malformed, role-swapped, oversize, and over-quota signaling 
   const { server, url } = await startRelay(t, {
     now: () => now,
     p2pSignaling: {
-      limits: { maxFrames: 2, maxBytes: 1_000, windowMs: 15_000, maxRoutes: 10 },
+      limits: { maxFrames: 4, maxBytes: 70_000, windowMs: 15_000, maxRoutes: 10 },
       onAudit: (event) => audit.push(event),
     },
   });
@@ -245,11 +245,8 @@ test("relay rejects malformed, role-swapped, oversize, and over-quota signaling 
   assertReject(await gateway.nextFrame(), RelayP2PSignalingRejectCode.FrameTooLarge);
 
   const first = encodeRelayP2PSignalingEnvelope("gateway", Buffer.alloc(100, 0x41));
-  const second = encodeRelayP2PSignalingEnvelope("gateway", Buffer.alloc(100, 0x42));
   gateway.send(first);
   assert.deepEqual(await mobile.nextFrame(), first);
-  gateway.send(second);
-  assert.deepEqual(await mobile.nextFrame(), second);
   gateway.send(encodeRelayP2PSignalingEnvelope("gateway", Buffer.alloc(100, 0x43)));
   assertReject(await gateway.nextFrame(), RelayP2PSignalingRejectCode.QuotaExceeded);
 
@@ -257,7 +254,7 @@ test("relay rejects malformed, role-swapped, oversize, and over-quota signaling 
   gateway.send(data);
   assert.deepEqual(await mobile.nextFrame(), data);
   assert.equal(server.stats().activeRoutes, 1);
-  assert.equal(server.stats().p2pSignalingFrames, 2);
+  assert.equal(server.stats().p2pSignalingFrames, 1);
   assert.equal(server.stats().p2pSignalingRejected, 4);
   assert.equal(
     audit.some(
@@ -269,6 +266,51 @@ test("relay rejects malformed, role-swapped, oversize, and over-quota signaling 
   const afterRefill = encodeRelayP2PSignalingEnvelope("gateway", Buffer.alloc(10, 0x44));
   gateway.send(afterRefill);
   assert.deepEqual(await mobile.nextFrame(), afterRefill);
+});
+
+test("signaling payload limit is independent of the 4096-byte data-frame limit", async (t) => {
+  const { server, url } = await startRelay(t, {
+    limits: { maxFrameBytes: 4_096 },
+    p2pSignaling: {
+      limits: { maxFrames: 4, maxBytes: 256 * 1024, windowMs: 15_000, maxRoutes: 10 },
+    },
+  });
+  const { gateway, mobile } = await pair(url);
+  const signaling = encodeRelayP2PSignalingEnvelope("gateway", Buffer.alloc(64 * 1024, 0x5a));
+  gateway.send(signaling);
+  assert.deepEqual(await mobile.nextFrame(), signaling);
+  assert.equal(server.stats().p2pSignalingBytes, 64 * 1024);
+  gateway.send(Buffer.alloc(4_097, 0x44));
+  assert.deepEqual(await gateway.waitClose(), {
+    code: 1009,
+    reason: "frame_too_large",
+  });
+});
+
+test("malformed and over-quota attempts are charged and reject audit amplification is bounded", async (t) => {
+  const audit: P2PSignalingAuditEvent[] = [];
+  const { server, url } = await startRelay(t, {
+    now: () => 3_000_000,
+    p2pSignaling: { onAudit: (event) => audit.push(event) },
+  });
+  const { gateway, mobile } = await pair(url);
+  const malformed = Buffer.alloc(16);
+  Buffer.from("SRP1", "ascii").copy(malformed, 0);
+  for (let index = 0; index < 100; index += 1) gateway.send(malformed);
+  for (let index = 0; index < 4; index += 1) {
+    const decoded = decodeRelayP2PSignalingFrame(await gateway.nextFrame());
+    assert.equal(decoded.kind, "reject");
+  }
+  await assert.rejects(() => gateway.nextFrame(100), /frame_timeout/);
+  const data = Buffer.from("data-plane-survives-abuse", "utf8");
+  gateway.send(data);
+  assert.deepEqual(await mobile.nextFrame(), data);
+  assert.equal(server.stats().p2pSignalingRejected, 100);
+  assert.equal(server.stats().p2pSignalingFrames, 0);
+  assert.equal(
+    audit.filter((event) => event.event === "p2p_signaling_rejected").length,
+    4,
+  );
 });
 
 test("signaling revocation keeps 4012 semantics and authorization outage keeps 4011 semantics", async (t) => {

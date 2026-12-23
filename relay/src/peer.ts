@@ -1,4 +1,5 @@
 import { WebSocket } from "ws";
+import { P2P_SIGNALING_MAX_FRAME_BYTES } from "./p2p/constants.js";
 import { RelayCloseCode } from "./router.js";
 
 export interface RelayPeerLimits {
@@ -81,9 +82,20 @@ export class BoundedWebSocketPeer {
   }
 
   sendData(frame: Buffer): RelayQueueResult {
+    return this.#send(frame, this.#limits.maxFrameBytes);
+  }
+
+  sendSignalingData(frame: Buffer): RelayQueueResult {
+    return this.#send(
+      frame,
+      Math.max(this.#limits.maxFrameBytes, P2P_SIGNALING_MAX_FRAME_BYTES),
+    );
+  }
+
+  #send(frame: Buffer, maxFrameBytes: number): RelayQueueResult {
     if (!this.isOpen()) return "closed";
     if (frame.byteLength === 0) return "invalid";
-    if (frame.byteLength > this.#limits.maxFrameBytes) {
+    if (frame.byteLength > maxFrameBytes) {
       this.close(RelayCloseCode.MessageTooLarge, "frame_too_large");
       return "too_large";
     }
