@@ -5,6 +5,12 @@ import {
   type SecureChannel,
 } from './e2eeContracts';
 
+export interface SecureFrameCloseResult {
+  readonly ok: boolean;
+  readonly secureError?: unknown;
+  readonly underlyingError?: unknown;
+}
+
 export class SecureFrameTransport implements PlaintextFrameTransport {
   readonly #secure: SecureChannel;
   readonly #sendFrame: (frame: Uint8Array) => Promise<void>;
@@ -15,6 +21,7 @@ export class SecureFrameTransport implements PlaintextFrameTransport {
   #receiveChain: Promise<void> = Promise.resolve();
   #closed = false;
   #closeCode = 'closed';
+  #closePromise: Promise<SecureFrameCloseResult> | null = null;
 
   constructor(input: {
     readonly secure: SecureChannel;
@@ -24,6 +31,10 @@ export class SecureFrameTransport implements PlaintextFrameTransport {
     this.#secure = input.secure;
     this.#sendFrame = input.sendFrame;
     this.#closeUnderlying = input.closeUnderlying;
+  }
+
+  get isClosed(): boolean {
+    return this.#closed;
   }
 
   async send(payload: Uint8Array): Promise<void> {
@@ -69,20 +80,45 @@ export class SecureFrameTransport implements PlaintextFrameTransport {
     return () => this.#closeListeners.delete(listener);
   }
 
-  async close(code = 'closed'): Promise<void> {
-    if (this.#closed) return;
+  async closeWithResult(code = 'closed'): Promise<SecureFrameCloseResult> {
+    if (this.#closePromise !== null) return this.#closePromise;
     this.#closed = true;
     this.#closeCode = code;
-    try {
-      await this.#secure.close();
-    } catch {
-      // Closing the transport must not depend on native cleanup succeeding.
-    }
-    try {
-      await this.#closeUnderlying();
-    } catch {
-      // Transport close is best effort after the session is closed.
-    }
-    for (const listener of [...this.#closeListeners]) listener({ code });
+    this.#closePromise = (async (): Promise<SecureFrameCloseResult> => {
+      let hasSecureError = false;
+      let secureError: unknown;
+      try {
+        await this.#secure.close();
+      } catch (error) {
+        hasSecureError = true;
+        secureError = error;
+      }
+      let hasUnderlyingError = false;
+      let underlyingError: unknown;
+      try {
+        await this.#closeUnderlying();
+      } catch (error) {
+        hasUnderlyingError = true;
+        underlyingError = error;
+      }
+      for (const listener of [...this.#closeListeners]) {
+        try {
+          listener({ code });
+        } catch {
+          // Close observers must not mask cleanup errors or halt remaining listeners.
+        }
+      }
+      const result: SecureFrameCloseResult = {
+        ok: !hasSecureError && !hasUnderlyingError,
+        ...(hasSecureError ? { secureError } : {}),
+        ...(hasUnderlyingError ? { underlyingError } : {}),
+      };
+      return Object.freeze(result);
+    })();
+    return this.#closePromise;
+  }
+
+  async close(code = 'closed'): Promise<void> {
+    await this.closeWithResult(code);
   }
 }
