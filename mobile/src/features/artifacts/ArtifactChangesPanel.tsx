@@ -24,6 +24,7 @@ import { useAppShell } from '../../state/AppShellContext';
 import { layout, minimumTouchTarget, radius, spacing, typeScale } from '../../theme/tokens';
 import type { ArtifactController } from './artifactController';
 import {
+  artifactStateErrorTitle,
   diffNoticeText,
   diffStatusText,
   formatTemplate,
@@ -53,12 +54,20 @@ export function ArtifactChangesPanel({
   const snapshot = state.snapshot;
 
   if (!snapshot) {
-    if (state.phase === 'error' || state.phase === 'disposed') {
+    if (
+      state.phase === 'error' ||
+      state.phase === 'offline' ||
+      state.phase === 'disposed'
+    ) {
       return (
         <StateView
-          kind="error"
-          title={copy.artifacts.errorTitle}
-          body={copy.artifacts.errorBody}
+          kind={state.phase === 'offline' ? 'offline' : 'error'}
+          title={artifactStateErrorTitle(state.errorCode, copy.artifacts)}
+          body={
+            state.phase === 'offline'
+              ? copy.artifacts.offline
+              : copy.artifacts.errorBody
+          }
         />
       );
     }

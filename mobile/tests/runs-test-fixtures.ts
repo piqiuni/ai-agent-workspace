@@ -114,6 +114,7 @@ export class FakeRunsClient implements RunsGatewayClient {
   readonly snapshots: Array<unknown | Error> = [];
   readonly fetchCalls: Array<RunsCursor | null> = [];
   readonly subscribeCursors: RunsCursor[] = [];
+  readonly acks: RunsCursor[] = [];
   subscriptionCloseCalls = 0;
   subscriptionError: Error | null = null;
   onEvent: ((event: unknown) => void) | null = null;
@@ -139,6 +140,9 @@ export class FakeRunsClient implements RunsGatewayClient {
     this.onEvent = input.onEvent;
     this.onDisconnect = input.onDisconnect;
     return {
+      ack: (cursor) => {
+        this.acks.push(cursor);
+      },
       close: () => {
         this.subscriptionCloseCalls += 1;
       },

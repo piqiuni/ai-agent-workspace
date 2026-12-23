@@ -169,6 +169,29 @@ test('document projection bounds inline text and isolates PDF viewing', () => {
   assert.ok((document.previewText?.length ?? 0) <= 12);
   assert.equal(document.previewText?.includes('\u001b'), false);
 
+  const flagged = projectArtifact(
+    documentRaw({
+      id: 'artifact-flagged',
+      text: 'short text',
+      textTruncated: true,
+    }),
+    0,
+    projectRawLimits(),
+  );
+  assert.ok(flagged.kind === 'document');
+  assert.equal(flagged.previewText, 'short text');
+  assert.equal(flagged.textTruncated, true);
+
+  const invalidFlag = projectArtifact(
+    documentRaw({
+      id: 'artifact-invalid-flag',
+      text: 'short text',
+      textTruncated: 'yes',
+    }),
+  );
+  assert.ok(invalidFlag.kind === 'failure');
+  assert.equal(invalidFlag.detailCode, 'artifact_text_invalid');
+
   const pdf = projectArtifact(
     documentRaw({
       id: 'artifact-pdf',

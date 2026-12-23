@@ -27,7 +27,7 @@ export function projectArtifactSnapshot(
   if (
     !isRecord(raw) ||
     !hasExactKeys(raw, SNAPSHOT_KEYS) ||
-    !isSafeText(raw.sessionId, 256) ||
+    !isSafeText(raw.sessionId, 2_048) ||
     (expectedSessionId !== undefined && raw.sessionId !== expectedSessionId) ||
     !isPositiveSafeInteger(raw.revision) ||
     !isSafeText(raw.workspaceLabel, 200) ||

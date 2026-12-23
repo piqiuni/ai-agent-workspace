@@ -66,7 +66,7 @@ export class ArtifactController {
 
   async load(sessionId: string): Promise<void> {
     if (this.isDisposed()) return;
-    if (!isSafeText(sessionId, 256)) {
+    if (!isSafeText(sessionId, 2_048)) {
       this.update({ phase: 'error', errorCode: 'invalid_session' });
       return;
     }
@@ -104,11 +104,27 @@ export class ArtifactController {
         selectedArtifactId: currentArtifact?.id ?? snapshot.artifacts[0]?.id ?? null,
         errorCode: null,
       });
-    } catch {
+    } catch (cause) {
       if (generation !== this.generation || this.isDisposed()) return;
+      const code =
+        cause && typeof cause === 'object'
+          ? (cause as { readonly code?: unknown }).code
+          : null;
+      const offline =
+        code === 'offline' || code === 'transport-unavailable';
+      const errorCode =
+        code === 'permission-denied' ||
+        code === 'forbidden' ||
+        code === 'revoked'
+          ? 'artifacts_permission_denied'
+          : code === 'unsupported-capability' || code === 'unsupported-method'
+            ? 'artifacts_unsupported'
+            : offline
+              ? 'artifacts_offline'
+              : 'artifacts_unavailable';
       this.update({
-        phase: this.state.snapshot ? 'offline' : 'error',
-        errorCode: 'artifacts_unavailable',
+        phase: this.state.snapshot || offline ? 'offline' : 'error',
+        errorCode,
       });
     }
   }

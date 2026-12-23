@@ -11,12 +11,17 @@ import {
   type RunsGatewayClient,
   type RunsGatewaySubscription,
   type RunsProjection,
+  type RunsResyncReason,
   type RunsState,
 } from './types';
 import {
   parseRunsGatewayEvent,
   parseRunsSnapshot,
 } from './validation';
+import {
+  gatewayIdentityKey,
+  type GatewayIdentity,
+} from '../work/gatewayIdentity';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -30,7 +35,17 @@ function causeCode(cause: unknown): string | null {
 
 function isPermissionFailure(cause: unknown): boolean {
   const code = causeCode(cause);
-  return code === 'permission_denied' || code === 'authorization_revoked';
+  return (
+    code === 'permission-denied' ||
+    code === 'permission_denied' ||
+    code === 'authorization_revoked' ||
+    code === 'revoked'
+  );
+}
+
+function isUnsupportedFailure(cause: unknown): boolean {
+  const code = causeCode(cause);
+  return code === 'unsupported-capability' || code === 'unsupported-method';
 }
 
 function contentPhase(projection: RunsProjection): 'ready' | 'empty' {
@@ -40,14 +55,23 @@ function contentPhase(projection: RunsProjection): 'ready' | 'empty' {
 
 export class RunsController {
   private readonly client: RunsGatewayClient;
+  private readonly identity: GatewayIdentity | null;
+  private readonly scopeKey: string | null;
   private readonly listeners = new Set<(state: RunsState) => void>();
-  private state: RunsState = INITIAL_RUNS_STATE;
+  private state: RunsState;
   private generation = 0;
   private subscription: RunsGatewaySubscription | null = null;
   private resyncPromise: Promise<void> | null = null;
 
-  constructor(client: RunsGatewayClient) {
+  constructor(client: RunsGatewayClient, identity: GatewayIdentity | null = null) {
     this.client = client;
+    this.identity = identity;
+    this.scopeKey = gatewayIdentityKey(identity);
+    this.state = Object.freeze({
+      ...INITIAL_RUNS_STATE,
+      identity,
+      scopeKey: this.scopeKey,
+    });
   }
 
   getState(): RunsState {
@@ -65,7 +89,7 @@ export class RunsController {
   }
 
   async refresh(): Promise<void> {
-    if (this.isDisposed()) return;
+    if (this.isDisposed() || this.state.phase === 'revoked') return;
     if (this.resyncPromise) {
       await this.resyncPromise;
       return;
@@ -75,6 +99,53 @@ export class RunsController {
 
   async reconnect(): Promise<void> {
     await this.refresh();
+  }
+
+  disconnect(): void {
+    if (this.state.phase === 'disposed' || this.state.phase === 'revoked') return;
+    this.generation += 1;
+    this.resyncPromise = null;
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // The connection is already fenced; closing is best effort.
+      }
+    }
+    this.setState({
+      ...this.state,
+      phase: 'offline',
+      cached: this.state.projection !== null,
+      cachedAt: this.state.projection?.capturedAt ?? null,
+      errorCode: null,
+    });
+  }
+
+  revoke(): void {
+    if (this.state.phase === 'disposed') return;
+    this.generation += 1;
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // Revocation clears local data even when the stale subscription cannot close.
+      }
+    }
+    this.resyncPromise = null;
+    this.setState({
+      ...this.state,
+      phase: 'revoked',
+      projection: null,
+      cursor: null,
+      cached: false,
+      cachedAt: null,
+      errorCode: 'permission_denied',
+      revision: this.state.revision + 1,
+    });
   }
 
   async dispose(): Promise<void> {
@@ -87,7 +158,12 @@ export class RunsController {
 
   private async load(phase: 'loading' | 'resyncing'): Promise<void> {
     const generation = ++this.generation;
-    await this.closeSubscription();
+    const closed = await this.closeSubscription();
+    if (generation !== this.generation || this.isDisposed()) return;
+    if (!closed) {
+      this.setFailure('subscription_failed');
+      return;
+    }
     this.setState({
       ...this.state,
       phase,
@@ -103,6 +179,19 @@ export class RunsController {
       if (generation !== this.generation || this.isDisposed()) return;
       if (isPermissionFailure(cause)) {
         this.clearForPermissionFailure();
+        return;
+      }
+      if (isUnsupportedFailure(cause)) {
+        this.setState({
+          ...this.state,
+          phase: 'unsupported',
+          projection: null,
+          cursor: null,
+          cached: false,
+          cachedAt: null,
+          errorCode: null,
+          revision: this.state.revision + 1,
+        });
         return;
       }
       this.setFailure('snapshot_failed');
@@ -168,6 +257,7 @@ export class RunsController {
         cursor,
         onEvent: (event) => this.handleEvent(generation, event),
         onDisconnect: () => this.handleDisconnect(generation),
+        onResync: (reason) => this.handleResync(generation, reason),
       });
       if (generation !== this.generation || this.isDisposed()) {
         await subscription.close();
@@ -239,6 +329,10 @@ export class RunsController {
       errorCode: null,
       revision: this.state.revision + 1,
     });
+    this.ackAccepted(generation, {
+      epoch: event.epoch,
+      sequence: event.sequence,
+    });
   }
 
   private handleDisconnect(generation: number): void {
@@ -260,8 +354,28 @@ export class RunsController {
     });
   }
 
+  private handleResync(generation: number, reason: RunsResyncReason): void {
+    if (
+      generation !== this.generation ||
+      this.state.phase === 'disposed' ||
+      this.state.phase === 'revoked' ||
+      this.state.phase === 'offline'
+    ) {
+      return;
+    }
+    this.scheduleResync(
+      reason === 'epoch_changed'
+        ? 'event_epoch_mismatch'
+        : reason === 'cursor_ahead' ||
+            reason === 'buffer_overrun' ||
+            reason === 'cursor_expired'
+          ? 'event_gap'
+          : 'server_resync',
+    );
+  }
+
   private scheduleResync(code: RunsErrorCode): void {
-    if (this.resyncPromise) return;
+    if (this.resyncPromise || this.isDisposed() || this.state.phase === 'revoked') return;
     this.setState({
       ...this.state,
       phase: 'resyncing',
@@ -269,9 +383,10 @@ export class RunsController {
       cachedAt: this.state.projection?.capturedAt ?? null,
       errorCode: code,
     });
-    this.resyncPromise = this.load('resyncing').finally(() => {
-      this.resyncPromise = null;
+    const pending = this.load('resyncing').finally(() => {
+      if (this.resyncPromise === pending) this.resyncPromise = null;
     });
+    this.resyncPromise = pending;
   }
 
   private setFailure(code: RunsErrorCode): void {
@@ -294,6 +409,26 @@ export class RunsController {
     });
   }
 
+  private ackAccepted(generation: number, cursor: RunsCursor): void {
+    const subscription = this.subscription;
+    if (!subscription || typeof subscription.ack !== 'function') {
+      this.scheduleResync('ack_failed');
+      return;
+    }
+    try {
+      const result = subscription.ack(cursor);
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        void Promise.resolve(result).catch(() => {
+          if (generation === this.generation && !this.isDisposed()) {
+            this.scheduleResync('ack_failed');
+          }
+        });
+      }
+    } catch {
+      this.scheduleResync('ack_failed');
+    }
+  }
+
   private clearForPermissionFailure(): void {
     this.generation += 1;
     this.subscription = null;
@@ -309,20 +444,25 @@ export class RunsController {
     });
   }
 
-  private async closeSubscription(): Promise<void> {
+  private async closeSubscription(): Promise<boolean> {
     const subscription = this.subscription;
     this.subscription = null;
-    if (!subscription) return;
+    if (!subscription) return true;
     try {
       await subscription.close();
+      return true;
     } catch {
-      // The read-only controller still releases its local handle on close failure.
+      return false;
     }
   }
 
   private setState(next: RunsState): void {
     if (this.isDisposed()) return;
-    this.state = Object.freeze({ ...next });
+    this.state = Object.freeze({
+      ...next,
+      identity: this.identity,
+      scopeKey: this.scopeKey,
+    });
     for (const listener of [...this.listeners]) listener(this.state);
   }
 

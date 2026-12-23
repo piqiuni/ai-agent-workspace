@@ -99,6 +99,11 @@ characters. Images and videos retain bounded dimensions; audio and video retain
 optional duration. Failure placeholders preserve the original kind and reserved
 aspect ratio so layout does not jump after a media load failure.
 
+The optional document `textTruncated` flag lets a Gateway report that it bounded
+inline text before transport. It is boolean-validated and is combined with the
+mobile projection's own character limit, so truncated document previews retain
+the visible truncation notice.
+
 ## Links, Embedding, And Services
 
 The link and embed policy is intentionally fail-closed:
@@ -163,8 +168,12 @@ the Gateway, and enforce the platform confirmation boundary.
   isolated service embeds, confirmation gates, opaque download intents, and
   receipt-verified share intents.
 
-Real Gateway service resolution, native WebView/PDF/media rendering, OS
-download/share handlers, transport authentication, and device UI acceptance are
-handled by their own M13 issues and acceptance gates. The repository has no
-mobile app build script; this issue is verified with mobile `typecheck` and
-unit tests plus the root line, i18n, and build gates.
+Issue #451 adds the real Gateway read boundary for Runs and task-scoped
+artifacts (`core.runs` in `server/src/mobile/runs/`). It reads persisted task,
+delegation, transcript, verified media-reference, and registered-service
+metadata through `GatewaySource`; the phone still never resolves a Host path or
+opens a URL automatically. Native WebView/PDF/media rendering, OS download/share
+handlers, binary transfer execution, and physical-device acceptance remain
+external V4/V5 gates. Deterministic verification covers the server read model
+and projection, mobile real-source binding, controller ACK/resync, artifact
+projection, typecheck, line limits, and i18n.

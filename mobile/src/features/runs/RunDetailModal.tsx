@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -7,7 +8,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowRight, Inbox, X } from 'lucide-react-native';
+import {
+  ArrowRight,
+  FileCode2,
+  Inbox,
+  Info,
+  PanelRight,
+  X,
+} from 'lucide-react-native';
 import {
   ActionButton,
   IconButton,
@@ -21,7 +29,11 @@ import {
   providerDisplayLabel,
 } from './presentation';
 import { taskStateTone } from './projection';
+import { useRunArtifacts } from './useRunArtifacts';
 import type { RunsTaskItem } from './types';
+import { ArtifactChangesPanel } from '../artifacts/ArtifactChangesPanel';
+import { ArtifactPreviewPanel } from '../artifacts/ArtifactPreviewPanel';
+import type { ArtifactGatewayClient } from '../artifacts/types';
 
 export function RunDetailModal({
   task,
@@ -29,19 +41,38 @@ export function RunDetailModal({
   onClose,
   onOpenSession,
   onOpenApprovalInbox,
+  artifactClientForTask,
 }: {
   readonly task: RunsTaskItem | null;
   readonly now: number;
   onClose: () => void;
   onOpenSession?: (task: RunsTaskItem) => void;
   onOpenApprovalInbox?: (task: RunsTaskItem) => void;
+  readonly artifactClientForTask?:
+    | ((task: RunsTaskItem) => ArtifactGatewayClient)
+    | null;
 }) {
   const { palette, copy } = useAppShell();
+  const [tab, setTab] = useState<'details' | 'changes' | 'preview'>('details');
+  const [notice, setNotice] = useState<string | null>(null);
+  const {
+    state: artifactState,
+    controller: artifactController,
+  } = useRunArtifacts(task, artifactClientForTask ?? null);
+  useEffect(() => {
+    setTab('details');
+    setNotice(null);
+  }, [task?.id]);
   if (!task) return null;
   const title = task.title ?? copy.runs.untitledTask;
   const stateLabel = copy.runs.states[task.state];
   const provider = providerDisplayLabel(task.provider) ?? copy.runs.providerNone;
   const updated = formatRelativeTimestamp(task.updatedAt, now, copy.runs.time);
+  const tabs = [
+    { id: 'details' as const, label: copy.runs.task, icon: Info },
+    { id: 'changes' as const, label: copy.artifacts.changes, icon: FileCode2 },
+    { id: 'preview' as const, label: copy.artifacts.previewTitle, icon: PanelRight },
+  ];
 
   return (
     <Modal
@@ -84,65 +115,133 @@ export function RunDetailModal({
           </View>
 
           <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabs}
+            style={styles.tabScroll}
+          >
+            {tabs.map((entry) => {
+              const selected = entry.id === tab;
+              const Icon = entry.icon;
+              return (
+                <Pressable
+                  key={entry.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={entry.label}
+                  onPress={() => setTab(entry.id)}
+                  style={[
+                    styles.tab,
+                    {
+                      backgroundColor: selected
+                        ? palette.surfaceSelected
+                        : palette.surface,
+                      borderColor: selected ? palette.accent : palette.border,
+                    },
+                  ]}
+                  testID={`run-detail-tab-${entry.id}`}
+                >
+                  <Icon
+                    color={selected ? palette.accentText : palette.muted}
+                    size={17}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      { color: selected ? palette.accentText : palette.text },
+                    ]}
+                    maxFontSizeMultiplier={1.7}
+                  >
+                    {entry.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <ScrollView
             contentContainerStyle={styles.body}
             showsVerticalScrollIndicator={false}
           >
-            <Text
-              style={[styles.taskTitle, { color: palette.text }]}
-              maxFontSizeMultiplier={1.8}
-            >
-              {title}
-            </Text>
-            <InlineNotice text={copy.runs.detailsReadOnly} tone="info" />
+            {tab === 'details' ? (
+              <>
+                <Text
+                  style={[styles.taskTitle, { color: palette.text }]}
+                  maxFontSizeMultiplier={1.8}
+                >
+                  {title}
+                </Text>
+                <InlineNotice text={copy.runs.detailsReadOnly} tone="info" />
 
-            <View style={[styles.details, { borderColor: palette.border }]}>
-              <DetailRow label={copy.runs.detailKind} value={copy.runs.kinds[task.kind]} />
-              <DetailRow label={copy.runs.detailProvider} value={provider} />
-              <DetailRow label={copy.runs.detailHost} value={task.hostName} />
-              <DetailRow
-                label={copy.runs.detailAvailability}
-                value={copy.runs.availability[task.availability]}
-              />
-              <DetailRow
-                label={copy.runs.detailFreshness}
-                value={copy.runs.freshness[task.sourceFreshness]}
-              />
-              <DetailRow
-                label={copy.runs.detailSource}
-                value={copy.runs.sources[task.source]}
-              />
-              <DetailRow label={copy.runs.detailUpdated} value={updated} />
-              {task.errorCode ? (
-                <DetailRow label={copy.runs.detailError} value={task.errorCode} />
-              ) : null}
-            </View>
+                <View style={[styles.details, { borderColor: palette.border }]}>
+                  <DetailRow label={copy.runs.detailKind} value={copy.runs.kinds[task.kind]} />
+                  <DetailRow label={copy.runs.detailProvider} value={provider} />
+                  <DetailRow label={copy.runs.detailHost} value={task.hostName} />
+                  <DetailRow
+                    label={copy.runs.detailAvailability}
+                    value={copy.runs.availability[task.availability]}
+                  />
+                  <DetailRow
+                    label={copy.runs.detailFreshness}
+                    value={copy.runs.freshness[task.sourceFreshness]}
+                  />
+                  <DetailRow
+                    label={copy.runs.detailSource}
+                    value={copy.runs.sources[task.source]}
+                  />
+                  <DetailRow label={copy.runs.detailUpdated} value={updated} />
+                  {task.errorCode ? (
+                    <DetailRow label={copy.runs.detailError} value={task.errorCode} />
+                  ) : null}
+                </View>
 
-            <View style={styles.actions}>
-              {task.conversationId && onOpenSession ? (
-                <ActionButton
-                  label={copy.runs.openSession}
-                  icon={ArrowRight}
-                  onPress={() => onOpenSession(task)}
-                  testID="run-detail-open-session"
+                <View style={styles.actions}>
+                  {task.conversationId && onOpenSession ? (
+                    <ActionButton
+                      label={copy.runs.openSession}
+                      icon={ArrowRight}
+                      onPress={() => onOpenSession(task)}
+                      testID="run-detail-open-session"
+                    />
+                  ) : null}
+                  {task.state === 'waiting_approval' && onOpenApprovalInbox ? (
+                    <ActionButton
+                      label={copy.runs.openApprovalInbox}
+                      icon={Inbox}
+                      variant={task.conversationId ? 'secondary' : 'primary'}
+                      onPress={() => onOpenApprovalInbox(task)}
+                      testID="run-detail-open-inbox"
+                    />
+                  ) : null}
+                </View>
+                {!task.conversationId ? (
+                  <Text
+                    style={[styles.noSession, { color: palette.muted }]}
+                    maxFontSizeMultiplier={1.8}
+                  >
+                    {copy.runs.noSession}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+
+            {tab === 'changes' ? (
+              <ArtifactChangesPanel
+                state={artifactState}
+                controller={artifactController}
+              />
+            ) : null}
+
+            {tab === 'preview' ? (
+              <>
+                {notice ? <InlineNotice text={notice} tone="info" /> : null}
+                <ArtifactPreviewPanel
+                  state={artifactState}
+                  controller={artifactController}
+                  onNotice={setNotice}
                 />
-              ) : null}
-              {task.state === 'waiting_approval' && onOpenApprovalInbox ? (
-                <ActionButton
-                  label={copy.runs.openApprovalInbox}
-                  icon={Inbox}
-                  variant={task.conversationId ? 'secondary' : 'primary'}
-                  onPress={() => onOpenApprovalInbox(task)}
-                  testID="run-detail-open-inbox"
-                />
-              ) : null}
-            </View>
-            {!task.conversationId ? (
-              <Text
-                style={[styles.noSession, { color: palette.muted }]}
-                maxFontSizeMultiplier={1.8}
-              >
-                {copy.runs.noSession}
-              </Text>
+              </>
             ) : null}
           </ScrollView>
         </SafeAreaView>
@@ -200,6 +299,27 @@ const styles = StyleSheet.create({
     fontSize: typeScale.title,
     lineHeight: 26,
     fontWeight: '700',
+  },
+  tabs: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    gap: spacing.sm,
+  },
+  tabScroll: {
+    flexGrow: 0,
+  },
+  tab: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.control,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  tabLabel: {
+    fontSize: typeScale.label,
+    fontWeight: '600',
   },
   body: {
     paddingHorizontal: spacing.lg,
