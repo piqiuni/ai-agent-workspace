@@ -1,3 +1,4 @@
+import type { SshRouteDescriptor } from '../../security/contracts';
 import {
   SSH_DIRECT_CONNECT_TIMEOUT_MS,
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
@@ -84,6 +85,49 @@ export function assertOpaqueSshCredentialHandle(value: unknown): string {
   return value;
 }
 
+export function assertSshDirectNativeRequest(
+  value: unknown,
+): asserts value is SshDirectNativeRequest {
+  if (!isRecord(value)) throw sshDirectClientError('ssh_policy_invalid');
+  const endpoint = value.endpoint;
+  const hostKey = value.hostKey;
+  const forward = value.forward;
+  if (!isRecord(endpoint) || !isRecord(hostKey) || !isRecord(forward)) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+  if (
+    value.policyVersion !== SSH_DIRECT_POLICY_VERSION ||
+    !isOpaqueSshCredentialHandle(value.credentialHandle) ||
+    !validPolicyHost(endpoint.host) ||
+    typeof endpoint.port !== 'number' ||
+    !Number.isSafeInteger(endpoint.port) ||
+    endpoint.port < 1 ||
+    endpoint.port > 65_535 ||
+    endpoint.port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+    typeof endpoint.username !== 'string' ||
+    !USERNAME_PATTERN.test(endpoint.username) ||
+    DENIED_ACCOUNTS.has(endpoint.username.toLowerCase()) ||
+    !isHostKeyAlgorithm(hostKey.algorithm) ||
+    typeof hostKey.fingerprint !== 'string' ||
+    !FINGERPRINT_PATTERN.test(hostKey.fingerprint) ||
+    forward.mode !== 'direct-tcpip-fixed' ||
+    forward.destinationHost !== SSH_DIRECT_LOOPBACK_HOST ||
+    typeof forward.destinationPort !== 'number' ||
+    !Number.isSafeInteger(forward.destinationPort) ||
+    forward.destinationPort < SSH_DIRECT_MIN_LOOPBACK_PORT ||
+    forward.destinationPort > 65_535 ||
+    forward.destinationPort === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+    forward.destinationPort === endpoint.port ||
+    typeof forward.maxConnections !== 'number' ||
+    !Number.isSafeInteger(forward.maxConnections) ||
+    forward.maxConnections < 1 ||
+    forward.maxConnections > SSH_DIRECT_MAX_CONNECTIONS ||
+    value.connectTimeoutMs !== SSH_DIRECT_CONNECT_TIMEOUT_MS
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+}
+
 function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
   if (!isRecord(value) || value.version !== SSH_DIRECT_POLICY_VERSION) {
     throw sshDirectClientError('ssh_policy_invalid');
@@ -153,6 +197,24 @@ function assertValidPolicy(value: unknown): asserts value is SshDirectPolicy {
   }
 }
 
+export function assertSshDirectPolicyMatchesRoute(
+  policy: SshDirectPolicy,
+  route: SshRouteDescriptor,
+): void {
+  assertValidPolicy(policy);
+  const descriptor = policy.descriptor;
+  if (
+    route.kind !== 'ssh' ||
+    route.host !== descriptor.host ||
+    route.port !== descriptor.port ||
+    route.username !== descriptor.username ||
+    route.hostKeyFingerprint !== descriptor.hostKeyFingerprint ||
+    route.mobileProtocolPort !== descriptor.mobileProtocolPort
+  ) {
+    throw sshDirectClientError('ssh_policy_invalid');
+  }
+}
+
 export function buildSshDirectNativeRequest(
   policy: SshDirectPolicy,
   credentialHandle: unknown,
@@ -160,7 +222,7 @@ export function buildSshDirectNativeRequest(
   assertValidPolicy(policy);
   const handle = assertOpaqueSshCredentialHandle(credentialHandle);
   const descriptor = policy.descriptor;
-  return {
+  const request: SshDirectNativeRequest = {
     policyVersion: SSH_DIRECT_POLICY_VERSION,
     endpoint: {
       host: descriptor.host,
@@ -180,6 +242,8 @@ export function buildSshDirectNativeRequest(
     },
     connectTimeoutMs: SSH_DIRECT_CONNECT_TIMEOUT_MS,
   };
+  assertSshDirectNativeRequest(request);
+  return request;
 }
 
 /**

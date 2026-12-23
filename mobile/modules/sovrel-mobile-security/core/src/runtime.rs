@@ -633,15 +633,22 @@ fn e2ee_start(state: &mut CoreRuntime, object: &Map<String, Value>) -> Result<Va
         return Err(CoreError::new("invalid_binding"));
     }
     let route_object = record(field(binding_object, "route")?)?;
-    let route = match text(route_object, "kind")? {
-        "relay" => RouteBinding::Relay {
-            route_id: text(route_object, "routeId")?.to_owned(),
-        },
-        "ssh" => RouteBinding::Ssh {
-            host_key_fingerprint: text(route_object, "hostKeyFingerprint")?.to_owned(),
-        },
-        _ => return Err(CoreError::new("invalid_binding")),
-    };
+    let route = (|| -> Result<RouteBinding> {
+        match text(route_object, "kind")? {
+            "relay" => Ok(RouteBinding::Relay {
+                route_id: text(route_object, "routeId")?.to_owned(),
+            }),
+            "ssh" => Ok(RouteBinding::Ssh {
+                host: text(route_object, "host")?.to_owned(),
+                port: u16_port(route_object, "port")?,
+                username: text(route_object, "username")?.to_owned(),
+                host_key_fingerprint: text(route_object, "hostKeyFingerprint")?.to_owned(),
+                mobile_protocol_port: u16_port(route_object, "mobileProtocolPort")?,
+            }),
+            _ => Err(CoreError::new("invalid_binding")),
+        }
+    })()
+    .map_err(|_| CoreError::new("invalid_binding"))?;
     let binding = ChannelBinding::new(
         text(binding_object, "gatewayId")?.to_owned(),
         text(binding_object, "deviceId")?.to_owned(),
@@ -885,6 +892,10 @@ fn integer(object: &Map<String, Value>, key: &str) -> Result<u64> {
         .as_u64()
         .filter(|value| *value > 0)
         .ok_or_else(|| CoreError::new("invalid_parameter"))
+}
+
+fn u16_port(object: &Map<String, Value>, key: &str) -> Result<u16> {
+    u16::try_from(integer(object, key)?).map_err(|_| CoreError::new("invalid_binding"))
 }
 
 #[cfg(test)]

@@ -8,7 +8,14 @@ import {
 
 export type GatewayNoiseRoute =
   | { readonly kind: "relay"; readonly routeId: string }
-  | { readonly kind: "ssh"; readonly hostKeyFingerprint: string };
+  | {
+      readonly kind: "ssh";
+      readonly host: string;
+      readonly port: number;
+      readonly username: string;
+      readonly hostKeyFingerprint: string;
+      readonly mobileProtocolPort: number;
+    };
 
 export interface GatewayNoiseBinding {
   readonly gatewayId: string;

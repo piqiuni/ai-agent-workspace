@@ -9,6 +9,7 @@ export const SSH_DIRECT_RESTRICTION_BINDING_VERSION =
 
 export const SSH_DIRECT_LOOPBACK_HOST = "127.0.0.1" as const;
 export const SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT = 8060 as const;
+export const SSH_DIRECT_MOBILE_PROTOCOL_PORT = 19443 as const;
 export const SSH_DIRECT_MIN_LOOPBACK_PORT = 1024 as const;
 
 export const SSH_DIRECT_HOST_KEY_ALGORITHMS = Object.freeze([

@@ -27,6 +27,7 @@ import {
   type SshFixedForwardTarget,
 } from "./types.js";
 import { isDeniedSshGatewayIp } from "./ipAddress.js";
+import type { MobileRoute } from "../identity/types.js";
 
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{2,63}$/;
 const DENIED_ACCOUNT_NAMES = new Set([
@@ -42,6 +43,10 @@ const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const WINDOWS_OPENSSH_VERSION =
   /^OpenSSH_for_Windows_(\d+)\.(\d+)(?:p\d+)?(?:,\s*.+)?$/;
+const VERIFIED_POLICIES = new WeakMap<
+  object,
+  { readonly gatewayHttpPort: number; readonly mobileProtocolPort: number }
+>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -341,7 +346,7 @@ export function createSshDirectPolicy(
     sshUsername: username,
     mobileProtocolPort,
   }));
-  return Object.freeze({
+  const policy: SshDirectPolicy = Object.freeze({
     version: SSH_DIRECT_POLICY_VERSION,
     descriptor: Object.freeze({
       version: SSH_DIRECT_ROUTE_VERSION,
@@ -359,6 +364,72 @@ export function createSshDirectPolicy(
       }),
     }),
     evidence: Object.freeze(evidence),
+  });
+  VERIFIED_POLICIES.set(
+    policy,
+    Object.freeze({ gatewayHttpPort, mobileProtocolPort }),
+  );
+  return policy;
+}
+
+export function assertVerifiedSshDirectPolicy(
+  policy: SshDirectPolicy,
+  expected: {
+    readonly gatewayHttpPort: number;
+    readonly mobileProtocolPort: number;
+  },
+): void {
+  const metadata = isRecord(policy) ? VERIFIED_POLICIES.get(policy) : undefined;
+  if (
+    !metadata ||
+    policy.version !== SSH_DIRECT_POLICY_VERSION ||
+    metadata.gatewayHttpPort !== expected.gatewayHttpPort ||
+    metadata.mobileProtocolPort !== expected.mobileProtocolPort ||
+    !isRecord(policy.descriptor) ||
+    !isRecord(policy.evidence) ||
+    policy.descriptor.mobileProtocolPort !== expected.mobileProtocolPort ||
+    policy.descriptor.mobileProtocolPort === expected.gatewayHttpPort ||
+    policy.evidence.restrictionsVerified !== true ||
+    policy.evidence.accountKind !== "dedicated-non-admin"
+  ) {
+    throw sshDirectPolicyError("ssh_direct_unverified");
+  }
+}
+
+export function sshRouteMatchesPolicy(
+  route: MobileRoute,
+  policy: SshDirectPolicy,
+): boolean {
+  if (
+    !isRecord(route) ||
+    route.kind !== "ssh" ||
+    !isRecord(policy) ||
+    !isRecord(policy.descriptor)
+  ) {
+    return false;
+  }
+  try {
+    return (
+      route.host.toLowerCase() === policy.descriptor.host.toLowerCase() &&
+      route.port === policy.descriptor.port &&
+      route.username === policy.descriptor.username &&
+      normalizeSshHostKeyFingerprint(route.hostKeyFingerprint) ===
+        policy.descriptor.hostKeyFingerprint &&
+      route.mobileProtocolPort === policy.descriptor.mobileProtocolPort
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function sshRoutesAllowedByPolicy(
+  policy: SshDirectPolicy,
+  routes: readonly MobileRoute[],
+): boolean {
+  if (!Array.isArray(routes)) return false;
+  return routes.every((route) => {
+    if (!isRecord(route)) return false;
+    return route.kind !== "ssh" || sshRouteMatchesPolicy(route as MobileRoute, policy);
   });
 }
 

@@ -116,6 +116,7 @@ export function isSafeMobileRoute(value: unknown): boolean {
         'port',
         'username',
         'hostKeyFingerprint',
+        'mobileProtocolPort',
       ]) &&
       typeof value.host === 'string' &&
       HOST.test(value.host) &&
@@ -124,7 +125,12 @@ export function isSafeMobileRoute(value: unknown): boolean {
       typeof value.username === 'string' &&
       SSH_USER.test(value.username) &&
       typeof value.hostKeyFingerprint === 'string' &&
-      HOST_FINGERPRINT.test(value.hostKeyFingerprint)
+      HOST_FINGERPRINT.test(value.hostKeyFingerprint) &&
+      positiveInteger(value.mobileProtocolPort) &&
+      value.mobileProtocolPort >= 1024 &&
+      value.mobileProtocolPort <= 65_535 &&
+      value.mobileProtocolPort !== 8060 &&
+      value.mobileProtocolPort !== value.port
     );
   }
   return false;
@@ -191,9 +197,7 @@ export function assertSafeApprovedGatewayRecord(
     value.routes.length < 1 ||
     value.routes.length > 4 ||
     !value.routes.every(isSafeMobileRoute) ||
-    !value.routes.some(
-      (route) => isPlainRecord(route) && route.kind === 'relay',
-    ) ||
+    !value.routes.some((route) => isPlainRecord(route) && (route.kind === 'relay' || route.kind === 'ssh')) ||
     !Array.isArray(value.grants) ||
     value.grants.length < 1 ||
     value.grants.length > 128 ||

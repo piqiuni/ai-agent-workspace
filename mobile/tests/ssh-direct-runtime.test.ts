@@ -1,0 +1,927 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import { encodeMobileNoisePreamble } from '../src/transport/mobileNoisePreamble';
+import {
+  createDefaultSshRouteDialer,
+  createNativeSshDirectAdapter,
+  createSshDirectDialer,
+  createSshE2eeRouteBinding,
+  createSshRouteDialer,
+  configureDefaultSshRouteDialer,
+  SshDirectClient,
+  SshDirectClientError,
+  SshDirectFramedChannel,
+  SshDirectNativeError,
+  SSH_DIRECT_LOOPBACK_HOST,
+  SSH_DIRECT_MAX_CONNECTIONS,
+  SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+  SSH_DIRECT_POLICY_VERSION,
+  SSH_DIRECT_ROUTE_VERSION,
+  buildSshDirectNativeRequest,
+  type NativeSshPollResult,
+  type SshDirectChannel,
+  type SshDirectNativeBridge,
+  type SshDirectNativeByteStream,
+  type SshDirectNativeAdapter,
+  type SshDirectNativeRequest,
+  type SshDirectNativeTunnel,
+  type SshDirectPolicy,
+} from '../src/transport/ssh';
+import type {
+  DevicePublicBundle,
+  SshRouteDescriptor,
+} from '../src/security/contracts';
+import { createPairingEnrollmentTransport } from '../src/features/connect/pairingEnrollmentTransport';
+import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
+import { PairingCoordinator } from '../src/features/connect/pairingCoordinator';
+import {
+  DEVICE_ID,
+  FakeE2eeFactory,
+  FakeNativeSecurityAdapter,
+  FakeProtocolFactory,
+  FakeRelayDialer,
+  GATEWAY_ID,
+  NOW,
+  REQUEST_ID,
+  validBootstrap,
+} from './connect-test-helpers';
+
+const FINGERPRINT = `SHA256:${'A'.repeat(43)}`;
+const CREDENTIAL_HANDLE = 'sshkey:v1:11111111-1111-4111-8111-111111111111';
+const ROUTE: SshRouteDescriptor = {
+  kind: 'ssh',
+  host: 'win-gw.example.test',
+  port: 22222,
+  username: 'sovrel-mobile',
+  hostKeyFingerprint: FINGERPRINT,
+  mobileProtocolPort: SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+};
+
+function validPolicy(): SshDirectPolicy {
+  return {
+    version: SSH_DIRECT_POLICY_VERSION,
+    descriptor: {
+      version: SSH_DIRECT_ROUTE_VERSION,
+      host: ROUTE.host,
+      port: ROUTE.port,
+      username: ROUTE.username,
+      hostKeyAlgorithm: 'ssh-ed25519',
+      hostKeyFingerprint: ROUTE.hostKeyFingerprint,
+      mobileProtocolPort: ROUTE.mobileProtocolPort,
+      forward: {
+        mode: 'direct-tcpip-fixed',
+        destinationHost: SSH_DIRECT_LOOPBACK_HOST,
+        destinationPort: ROUTE.mobileProtocolPort,
+        maxConnections: SSH_DIRECT_MAX_CONNECTIONS,
+      },
+    },
+    evidence: {
+      version: 'windows-openssh-restrictions-v1',
+      opensshVersion: 'OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2',
+      accountKind: 'dedicated-non-admin',
+      binding: {
+        version: 'ssh-direct-restriction-binding-v1',
+        sshEndpointHost: ROUTE.host,
+        sshEndpointPort: ROUTE.port,
+        sshUsername: ROUTE.username,
+        mobileProtocolPort: ROUTE.mobileProtocolPort,
+      },
+      evidenceDigest: 'a'.repeat(64),
+      verifiedAt: NOW,
+      restrictionsVerified: true,
+    },
+  };
+}
+
+function deviceBundle(): DevicePublicBundle {
+  return {
+    version: 'device-public-bundle-v1',
+    deviceId: DEVICE_ID,
+    ed25519PublicKey: 'A'.repeat(43),
+    x25519PublicKey: 'B'.repeat(43),
+    signingAlgorithm: 'Ed25519',
+    encryptionAlgorithm: 'X25519',
+    keyEpoch: 3,
+    createdAt: NOW - 1_000,
+  };
+}
+
+class FakeByteStream implements SshDirectNativeByteStream {
+  readonly written: Uint8Array[] = [];
+  readonly #data = new Set<(chunk: Uint8Array) => void>();
+  readonly #close = new Set<(event: { readonly code: string }) => void>();
+  closeCalls = 0;
+  closeFailure: unknown = null;
+  #closed = false;
+
+  async write(bytes: Uint8Array): Promise<void> {
+    this.written.push(Uint8Array.from(bytes));
+  }
+
+  onData(listener: (chunk: Uint8Array) => void): () => void {
+    this.#data.add(listener);
+    return () => this.#data.delete(listener);
+  }
+
+  onClose(listener: (event: { readonly code: string }) => void): () => void {
+    this.#close.add(listener);
+    if (this.#closed) listener({ code: 'closed' });
+    return () => this.#close.delete(listener);
+  }
+
+  async close(): Promise<void> {
+    this.closeCalls += 1;
+    if (this.closeFailure) throw this.closeFailure;
+    if (this.#closed) return;
+    this.#closed = true;
+    for (const listener of [...this.#close]) listener({ code: 'closed' });
+  }
+
+  emit(chunk: Uint8Array): void {
+    for (const listener of [...this.#data]) listener(Uint8Array.from(chunk));
+  }
+
+  remoteClose(code: string): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    for (const listener of [...this.#close]) listener({ code });
+  }
+}
+
+class FakeBridge implements SshDirectNativeBridge {
+  readonly contractVersion = 1 as const;
+  readonly requests: SshDirectNativeRequest[] = [];
+  readonly sent: Uint8Array[] = [];
+  closeCalls = 0;
+  poll: NativeSshPollResult[] = [];
+  openFailure: unknown = null;
+  closeFailure: unknown = null;
+  localGatewayUrl: string | null = null;
+
+  async sshOpenFixedForward(request: Readonly<SshDirectNativeRequest>) {
+    this.requests.push(request);
+    if (this.openFailure) throw this.openFailure;
+    return { handleId: 'sshfwd:v1:abcdefgh', localGatewayUrl: this.localGatewayUrl };
+  }
+
+  async sshPoll(): Promise<NativeSshPollResult> {
+    return this.poll.shift() ?? { kind: 'timeout' };
+  }
+
+  async sshSend(_handleId: string, frame: unknown): Promise<void> {
+    this.sent.push(Uint8Array.from(frame as ArrayLike<number>));
+  }
+
+  async sshClose(): Promise<void> {
+    this.closeCalls += 1;
+    if (this.closeFailure) throw this.closeFailure;
+  }
+}
+
+class QuarantineAdapter implements SshDirectNativeAdapter {
+  connectCalls = 0;
+  closeCalls = 0;
+  closeFailuresRemaining = 0;
+  localGatewayUrl: string | null = null;
+  streamMode: 'present' | 'missing' | 'throws' = 'present';
+  pendingConnect = false;
+  resolvePendingConnect:
+    | ((tunnel: SshDirectNativeTunnel) => void)
+    | undefined;
+
+  async connectFixedForward(): Promise<SshDirectNativeTunnel> {
+    this.connectCalls += 1;
+    if (this.pendingConnect) {
+      return new Promise((resolve) => {
+        this.resolvePendingConnect = resolve;
+      });
+    }
+    return this.makeTunnel();
+  }
+
+  resolvePendingTunnel(): void {
+    const resolve = this.resolvePendingConnect;
+    this.resolvePendingConnect = undefined;
+    resolve?.(this.makeTunnel());
+  }
+
+  private makeTunnel(): SshDirectNativeTunnel {
+    const adapter = this;
+    const streamMode = this.streamMode;
+    return {
+      localGatewayUrl: this.localGatewayUrl,
+      ...(streamMode === 'missing'
+        ? {}
+        : {
+            async openMobileProtocolStream(): Promise<SshDirectNativeByteStream> {
+              if (streamMode === 'throws') throw new Error('stream open failed');
+              return new FakeByteStream();
+            },
+          }),
+      async close(): Promise<void> {
+        adapter.closeCalls += 1;
+        if (adapter.closeFailuresRemaining > 0) {
+          adapter.closeFailuresRemaining -= 1;
+          throw new Error('close failed');
+        }
+      },
+    };
+  }
+}
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`);
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test('native SSH bridge enforces fixed loopback target and maps host-key failures', async () => {
+  const bridge = new FakeBridge();
+  const adapter = createNativeSshDirectAdapter(bridge);
+  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  assert.equal(request.forward.destinationHost, '127.0.0.1');
+  assert.equal(request.forward.destinationPort, 19443);
+  assert.equal('exec' in adapter, false);
+  assert.equal('forwardLocal' in adapter, false);
+
+  const tunnel = await adapter.connectFixedForward(request);
+  assert.equal(tunnel.localGatewayUrl, null);
+  assert.equal(bridge.requests[0], request);
+  const stream = await tunnel.openMobileProtocolStream!();
+  bridge.poll.push({ kind: 'data', bytes: [0, 0, 0, 1, 7] });
+  const chunks: Uint8Array[] = [];
+  const stopped = stream.onData((chunk) => chunks.push(chunk));
+  await waitFor(() => chunks.length === 1, 'native stream chunk');
+  assert.deepEqual([...chunks[0]!], [0, 0, 0, 1, 7]);
+  stopped();
+  await stream.write(Uint8Array.of(9, 8, 7));
+  assert.deepEqual([...bridge.sent[0]!], [9, 8, 7]);
+  await tunnel.close();
+  assert.ok(bridge.closeCalls >= 1);
+
+  const rejectingBridge = new FakeBridge();
+  rejectingBridge.openFailure = { code: 'ssh_host_key_mismatch' };
+  const rejectingAdapter = createNativeSshDirectAdapter(rejectingBridge);
+  await assert.rejects(
+    rejectingAdapter.connectFixedForward(request),
+    (error: unknown) =>
+      error instanceof SshDirectNativeError && error.code === 'ssh_host_key_mismatch',
+  );
+  const client = new SshDirectClient(rejectingAdapter, {
+    async isAuthorized() {
+      return true;
+    },
+  });
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_host_key_mismatch',
+  );
+  assert.equal(createDefaultSshRouteDialer(), undefined);
+});
+
+test('iOS and Android native e2ee bridges forward the full SSH route binding', () => {
+  const android = readFileSync(
+    new URL(
+      '../modules/sovrel-mobile-security/android/src/main/java/com/sovrel/mobile/security/SovrelMobileSecurityModule.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const ios = readFileSync(
+    new URL(
+      '../modules/sovrel-mobile-security/ios/SovrelMobileSecurityModule.swift',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.match(
+    android,
+    /\.put\("kind", "ssh"\)[\s\S]{0,600}\.put\("host", route\["host"\]\)[\s\S]{0,300}\.put\("port", route\["port"\]\)[\s\S]{0,300}\.put\("username", route\["username"\]\)[\s\S]{0,300}\.put\("hostKeyFingerprint", route\["hostKeyFingerprint"\]\)[\s\S]{0,300}\.put\("mobileProtocolPort", route\["mobileProtocolPort"\]\)/,
+  );
+  assert.match(
+    ios,
+    /"kind": "ssh",[\s\S]{0,400}"host": route\["host"\][\s\S]{0,200}"port": route\["port"\][\s\S]{0,200}"username": route\["username"\][\s\S]{0,250}"hostKeyFingerprint": route\["hostKeyFingerprint"\][\s\S]{0,200}"mobileProtocolPort": route\["mobileProtocolPort"\]/,
+  );
+});
+
+test('native SSH bridge rejects malformed requests before calling the bridge', async () => {
+  const bridge = new FakeBridge();
+  const adapter = createNativeSshDirectAdapter(bridge);
+  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  const malformed: unknown[] = [
+    { ...request, credentialHandle: '-----BEGIN OPENSSH PRIVATE KEY-----' },
+    { ...request, policyVersion: 'ssh-direct-policy-v0' },
+    { ...request, endpoint: { ...request.endpoint, host: '127.0.0.1' } },
+    { ...request, endpoint: { ...request.endpoint, port: 8060 } },
+    {
+      ...request,
+      endpoint: { ...request.endpoint, username: 'Administrator' },
+    },
+    {
+      ...request,
+      hostKey: { ...request.hostKey, algorithm: 'ssh-dss' },
+    },
+    {
+      ...request,
+      hostKey: { ...request.hostKey, fingerprint: 'MD5:aa:bb:cc' },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, destinationHost: '127.0.0.2' },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, destinationPort: 8060 },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, destinationPort: request.endpoint.port },
+    },
+    {
+      ...request,
+      forward: { ...request.forward, maxConnections: 5 },
+    },
+    { ...request, connectTimeoutMs: 9999 },
+  ];
+  for (const candidate of malformed) {
+    await assert.rejects(
+      adapter.connectFixedForward(candidate as SshDirectNativeRequest),
+      (error: unknown) =>
+        error instanceof SshDirectNativeError &&
+        error.code === 'ssh_native_connect_failed',
+    );
+  }
+  assert.equal(bridge.requests.length, 0);
+});
+
+test('native and framed close failures propagate and degrade the SSH client', async () => {
+  const bridge = new FakeBridge();
+  const adapter = createNativeSshDirectAdapter(bridge);
+  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+
+  const tunnel = await adapter.connectFixedForward(request);
+  bridge.closeFailure = new Error('bridge close failed');
+  await assert.rejects(tunnel.close(), /bridge close failed/);
+  assert.equal(bridge.closeCalls, 1);
+
+  const streamBridge = new FakeBridge();
+  const streamAdapter = createNativeSshDirectAdapter(streamBridge);
+  const streamTunnel = await streamAdapter.connectFixedForward(request);
+  const stream = await streamTunnel.openMobileProtocolStream!();
+  const streamCloseEvents: string[] = [];
+  stream.onClose((event) => streamCloseEvents.push(event.code));
+  streamBridge.closeFailure = new Error('stream close failed');
+  await assert.rejects(stream.close(), /stream close failed/);
+  assert.equal(streamBridge.closeCalls, 1);
+  assert.deepEqual(streamCloseEvents, ['closed']);
+
+  const failingStream = new FakeByteStream();
+  failingStream.closeFailure = new Error('stream cleanup failed');
+  let tunnelCloseCalls = 0;
+  const channel = new SshDirectFramedChannel({
+    stream: failingStream,
+    closeTunnel: async () => {
+      tunnelCloseCalls += 1;
+      throw new Error('tunnel cleanup failed');
+    },
+    route: ROUTE,
+  });
+  const closeEvents: Array<{ readonly code: number; readonly reason: string }> = [];
+  channel.onClose((event) => closeEvents.push(event));
+  await assert.rejects(
+    channel.close(),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(failingStream.closeCalls, 1);
+  assert.equal(tunnelCloseCalls, 1);
+  assert.deepEqual(closeEvents, [{ code: 1000, reason: 'closed' }]);
+
+  const degradedBridge = new FakeBridge();
+  const client = new SshDirectClient(createNativeSshDirectAdapter(degradedBridge), {
+    async isAuthorized() {
+      return true;
+    },
+  });
+  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    deviceId: DEVICE_ID,
+    grantRevision: 1,
+  });
+  await connection.openMobileProtocolStream!();
+  degradedBridge.closeFailure = new Error('bridge close failed');
+  await assert.rejects(
+    connection.close(),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(connection.state, 'degraded');
+  assert.equal(client.getState(), 'degraded');
+});
+
+test('native bridge keeps an invalid-URL handle and surfaces its close failure', async () => {
+  const bridge = new FakeBridge();
+  bridge.localGatewayUrl = 'http://0.0.0.0:54321';
+  bridge.closeFailure = new Error('invalid URL close failed');
+  const client = new SshDirectClient(createNativeSshDirectAdapter(bridge), {
+    async isAuthorized() {
+      return true;
+    },
+  });
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(bridge.closeCalls, 1);
+  assert.equal(client.getState(), 'degraded');
+  await assert.rejects(
+    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(bridge.requests.length, 1);
+
+  const gracefulBridge = new FakeBridge();
+  gracefulBridge.localGatewayUrl = 'http://0.0.0.0:54321';
+  const gracefulClient = new SshDirectClient(
+    createNativeSshDirectAdapter(gracefulBridge),
+    {
+      async isAuthorized() {
+        return true;
+      },
+    },
+  );
+  await assert.rejects(
+    gracefulClient.connect(validPolicy(), CREDENTIAL_HANDLE, {
+      deviceId: DEVICE_ID,
+      grantRevision: 1,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_url_invalid',
+  );
+  assert.equal(gracefulBridge.closeCalls, 1);
+  assert.equal(gracefulClient.getState(), 'blocked');
+});
+
+test('native tunnel retries sshClose after a failure and clears the retained handle', async () => {
+  const bridge = new FakeBridge();
+  const client = new SshDirectClient(createNativeSshDirectAdapter(bridge), {
+    async isAuthorized() {
+      return true;
+    },
+  });
+  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    deviceId: DEVICE_ID,
+    grantRevision: 1,
+  });
+  bridge.closeFailure = new Error('first native close failed');
+  await assert.rejects(
+    connection.close(),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(bridge.closeCalls, 1);
+  assert.equal(connection.state, 'degraded');
+  bridge.closeFailure = null;
+  await connection.close();
+  assert.equal(bridge.closeCalls, 2);
+  assert.equal(connection.state, 'disconnected');
+});
+
+test('createSshDirectDialer propagates abort and stream-open cleanup failures', async () => {
+  const routeInput = {
+    route: ROUTE,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    grantRevision: 2,
+    pairing: false,
+  };
+
+  let streamOpenResolve:
+    | ((stream: SshDirectNativeByteStream) => void)
+    | undefined;
+  let abortCloseCalls = 0;
+  const abortController = new AbortController();
+  const abortDialer = createSshDirectDialer({
+    adapter: {
+      async connectFixedForward() {
+        return {
+          localGatewayUrl: null,
+          openMobileProtocolStream() {
+            return new Promise((resolve) => {
+              streamOpenResolve = resolve;
+            });
+          },
+          async close() {
+            abortCloseCalls += 1;
+            throw new Error('abort close failed');
+          },
+        };
+      },
+    },
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  const abortedDial = abortDialer.dial({
+    ...routeInput,
+    signal: abortController.signal,
+  });
+  await waitFor(() => streamOpenResolve !== undefined, 'pending stream open');
+  abortController.abort();
+  await assert.rejects(
+    abortedDial,
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(abortCloseCalls, 1);
+
+  let streamFailureCloseCalls = 0;
+  const failingStreamDialer = createSshDirectDialer({
+    adapter: {
+      async connectFixedForward() {
+        return {
+          localGatewayUrl: null,
+          async openMobileProtocolStream(): Promise<SshDirectNativeByteStream> {
+            throw new Error('stream open failed');
+          },
+          async close() {
+            streamFailureCloseCalls += 1;
+            throw new Error('stream-close failed');
+          },
+        };
+      },
+    },
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  await assert.rejects(
+    failingStreamDialer.dial({
+      ...routeInput,
+      signal: new AbortController().signal,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(streamFailureCloseCalls, 1);
+
+  let missingStreamCloseCalls = 0;
+  const missingStreamDialer = createSshDirectDialer({
+    adapter: {
+      async connectFixedForward() {
+        return {
+          localGatewayUrl: null,
+          async close() {
+            missingStreamCloseCalls += 1;
+            throw new Error('missing-stream close failed');
+          },
+        };
+      },
+    },
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  await assert.rejects(
+    missingStreamDialer.dial({
+      ...routeInput,
+      signal: new AbortController().signal,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(missingStreamCloseCalls, 1);
+});
+
+test('createSshDirectDialer quarantines unproven cleanup and retries close before reconnecting', async () => {
+  const modes = ['invalid-url', 'missing-stream', 'failed-stream'] as const;
+  for (const mode of modes) {
+    const adapter = new QuarantineAdapter();
+    adapter.closeFailuresRemaining = 2;
+    if (mode === 'invalid-url') {
+      adapter.localGatewayUrl = 'http://0.0.0.0:54321';
+    } else if (mode === 'missing-stream') {
+      adapter.localGatewayUrl = null;
+      adapter.streamMode = 'missing';
+    } else {
+      adapter.localGatewayUrl = null;
+      adapter.streamMode = 'throws';
+    }
+    const dialer = createSshDirectDialer({
+      adapter,
+      resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+    });
+    const input = {
+      route: ROUTE,
+      gatewayId: GATEWAY_ID,
+      deviceId: DEVICE_ID,
+      grantRevision: 2,
+      pairing: false,
+      signal: new AbortController().signal,
+    };
+    await assert.rejects(
+      dialer.dial(input),
+      (error: unknown) =>
+        error instanceof SshDirectClientError &&
+        error.code === 'ssh_tunnel_close_failed',
+      mode,
+    );
+    assert.equal(adapter.connectCalls, 1, mode);
+    assert.equal(adapter.closeCalls, 1, mode);
+    await assert.rejects(
+      dialer.dial(input),
+      (error: unknown) =>
+        error instanceof SshDirectClientError &&
+        error.code === 'ssh_tunnel_close_failed',
+      mode,
+    );
+    assert.equal(adapter.connectCalls, 1, mode);
+    assert.equal(adapter.closeCalls, 2, mode);
+
+    adapter.localGatewayUrl = null;
+    adapter.streamMode = 'present';
+    await dialer.close!();
+    assert.equal(adapter.closeCalls, 3, mode);
+    const channel = await dialer.dial(input);
+    assert.equal(adapter.connectCalls, 2, mode);
+    await channel.close();
+    assert.equal(adapter.closeCalls, 4, mode);
+  }
+});
+
+test('createSshDirectDialer abort waits for pending connect cleanup and retries the retained handle', async () => {
+  const adapter = new QuarantineAdapter();
+  adapter.pendingConnect = true;
+  adapter.closeFailuresRemaining = 2;
+  const dialer = createSshDirectDialer({
+    adapter,
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  const abortController = new AbortController();
+  let settled = false;
+  const dialing = dialer.dial({
+    route: ROUTE,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    grantRevision: 2,
+    pairing: false,
+    signal: abortController.signal,
+  });
+  void dialing.finally(() => {
+    settled = true;
+  }).catch(() => {});
+  await waitFor(() => adapter.resolvePendingConnect !== undefined, 'pending connect');
+  abortController.abort();
+  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  assert.equal(settled, false, 'abort must wait for pending native connect cleanup');
+  adapter.resolvePendingTunnel();
+  await assert.rejects(
+    dialing,
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(adapter.connectCalls, 1);
+  assert.equal(adapter.closeCalls, 1);
+
+  const retryInput = {
+    route: ROUTE,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    grantRevision: 2,
+    pairing: false,
+    signal: new AbortController().signal,
+  };
+  await assert.rejects(
+    dialer.dial(retryInput),
+    (error: unknown) =>
+      error instanceof SshDirectClientError &&
+      error.code === 'ssh_tunnel_close_failed',
+  );
+  assert.equal(adapter.connectCalls, 1);
+  assert.equal(adapter.closeCalls, 2);
+
+  adapter.pendingConnect = false;
+  adapter.streamMode = 'present';
+  await dialer.close!();
+  assert.equal(adapter.closeCalls, 3);
+  const channel = await dialer.dial(retryInput);
+  assert.equal(adapter.connectCalls, 2);
+  await channel.close();
+  assert.equal(adapter.closeCalls, 4);
+});
+
+test('SSH channel rewrites the Noise preamble with full route identity and normalizes revocation', async () => {
+  assert.deepEqual(createSshE2eeRouteBinding(ROUTE), {
+    kind: 'ssh',
+    host: ROUTE.host,
+    port: ROUTE.port,
+    username: ROUTE.username,
+    hostKeyFingerprint: ROUTE.hostKeyFingerprint,
+    mobileProtocolPort: ROUTE.mobileProtocolPort,
+  });
+  assert.throws(() =>
+    createSshE2eeRouteBinding({ ...ROUTE, mobileProtocolPort: 8060 }),
+  );
+  const stream = new FakeByteStream();
+  const channel = new SshDirectFramedChannel({
+    stream,
+    closeTunnel: async () => {},
+    route: ROUTE,
+  });
+  const binding = {
+    protocol: 'Noise_IK_25519_ChaChaPoly_BLAKE2s' as const,
+    protocolVersion: 1 as const,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    gatewayKeyEpoch: 7,
+    deviceKeyEpoch: 3,
+    capabilitySetDigest: new Uint8Array(32).fill(1),
+    route: {
+      kind: 'ssh' as const,
+      host: ROUTE.host,
+      port: ROUTE.port,
+      username: ROUTE.username,
+      hostKeyFingerprint: ROUTE.hostKeyFingerprint,
+      mobileProtocolPort: ROUTE.mobileProtocolPort,
+    },
+    bootstrapDigest: new Uint8Array(32).fill(2),
+    connectionNonce: new Uint8Array(32).fill(3),
+  };
+  await channel.send(encodeMobileNoisePreamble(binding, deviceBundle()));
+  const sent = stream.written[0]!;
+  assert.equal(Buffer.from(sent.subarray(0, 4)).toString('ascii'), 'SGP1');
+  const body = JSON.parse(Buffer.from(sent.subarray(8)).toString('utf8')) as {
+    route: Record<string, unknown>;
+  };
+  assert.deepEqual(body.route, {
+    kind: 'ssh',
+    host: ROUTE.host,
+    port: ROUTE.port,
+    username: ROUTE.username,
+    hostKeyFingerprint: ROUTE.hostKeyFingerprint,
+    mobileProtocolPort: ROUTE.mobileProtocolPort,
+  });
+
+  const frames: Uint8Array[] = [];
+  channel.onFrame((frame) => frames.push(frame));
+  stream.emit(Uint8Array.of(0, 0, 0, 2, 0xaa, 0xbb));
+  assert.deepEqual([...frames[0]!], [0, 0, 0, 2, 0xaa, 0xbb]);
+  const closes: Array<{ readonly code: number; readonly reason: string }> = [];
+  channel.onClose((event) => closes.push(event));
+  stream.remoteClose('device_revoked');
+  await waitFor(() => closes.length === 1, 'SSH revoke close');
+  assert.deepEqual(closes[0], { code: 4012, reason: 'authorization_revoked' });
+  assert.equal(stream.closeCalls, 1);
+});
+
+test('routeDialer factory exports the #447 hook shape and normalizes channel closure', async () => {
+  const bridge = new FakeBridge();
+  const adapter = createNativeSshDirectAdapter(bridge);
+  const dialer = createSshRouteDialer({
+    adapter,
+    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+  });
+  configureDefaultSshRouteDialer(() => dialer);
+  try {
+    const defaultDialer = createDefaultSshRouteDialer();
+    assert.ok(defaultDialer);
+    const channel = await defaultDialer.dial({
+      route: ROUTE,
+      gatewayId: GATEWAY_ID,
+      deviceId: DEVICE_ID,
+      grantRevision: 2,
+      signal: new AbortController().signal,
+    });
+    assert.equal(bridge.requests[0]?.endpoint.host, ROUTE.host);
+    assert.equal(bridge.requests[0]?.forward.destinationPort, 19443);
+    const closes: Array<{ readonly code: number; readonly reason: string }> = [];
+    channel.onClose((event) => closes.push(event));
+    bridge.poll.push({ kind: 'closed', code: 'authorization_revoked' });
+    await waitFor(() => closes.length === 1, 'normalized route close');
+    assert.deepEqual(closes[0], { code: 4012, reason: 'authorization_revoked' });
+    await channel.close();
+    assert.equal(typeof createSshDirectDialer, 'function');
+  } finally {
+    configureDefaultSshRouteDialer(null);
+  }
+});
+
+test('pairing enrollment uses an SSH-only bootstrap without a Relay route', async () => {
+  const base = validBootstrap(NOW);
+  const bootstrap = {
+    ...base,
+    routes: [ROUTE],
+  };
+  const security = new FakeNativeSecurityAdapter(() => NOW);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const store = new InMemoryConnectionMetadataStore();
+  const coordinator = new PairingCoordinator({
+    security,
+    store,
+    platform: 'android',
+    gatewayHttpPort: undefined,
+    now: () => NOW,
+    enrollmentTransport: {
+      async submit() {},
+      async fetchDecision() {
+        return null;
+      },
+    },
+  });
+  const session = await coordinator.start(JSON.stringify(bootstrap));
+  const relay = new FakeRelayDialer();
+  const e2ee = new FakeE2eeFactory();
+  const protocol = new FakeProtocolFactory();
+  protocol.requestHandler = (request) => {
+    if (request.method === 'pairing.enroll') {
+      return {
+        state: 'accepted',
+        resultRef: { kind: 'mobile-pairing-request', id: REQUEST_ID },
+      };
+    }
+    if (request.method === 'pairing.status') {
+      return {
+        status: 'approved',
+        decision: {
+          status: 'approved',
+          requestId: REQUEST_ID,
+          gatewayId: GATEWAY_ID,
+          deviceId: DEVICE_ID,
+        },
+        signature: 's'.repeat(86),
+      };
+    }
+    throw new Error(`unexpected method ${request.method}`);
+  };
+  const sshInputs: Array<Record<string, unknown>> = [];
+  const sshChannel: SshDirectChannel = {
+    async send(frame) {
+      if (frame[0] === 0x42) return;
+      if (frame[0] === 0x01 && frame[1] === 0x02) queueMicrotask(() => emit(0x42));
+      if (frame[0] === 0xa5 && frame.at(-1) === 0x01) {
+        queueMicrotask(() => emit(0xa5, 0x80));
+      }
+    },
+    onFrame(listener) {
+      frameListeners.add(listener);
+      return () => frameListeners.delete(listener);
+    },
+    onClose(listener) {
+      closeListeners.add(listener);
+      return () => closeListeners.delete(listener);
+    },
+    async close() {
+      for (const listener of [...closeListeners]) listener({ code: 1000, reason: 'closed' });
+      frameListeners.clear();
+      closeListeners.clear();
+    },
+  };
+  const frameListeners = new Set<(frame: Uint8Array) => void>();
+  const closeListeners = new Set<(event: { code: number; reason: string }) => void>();
+  const emit = (...bytes: number[]) => {
+    for (const listener of [...frameListeners]) listener(Uint8Array.from(bytes));
+  };
+  const transport = createPairingEnrollmentTransport({
+    relay,
+    ssh: {
+      async dial(input) {
+        sshInputs.push({ ...input });
+        return sshChannel;
+      },
+    },
+    e2ee,
+    protocol,
+    platform: 'android',
+  });
+  await transport.submit(session);
+  const decision = await transport.fetchDecision(session);
+  assert.equal(decision?.decision.status, 'approved');
+  assert.equal(relay.dialCalls, 0);
+  assert.equal(sshInputs.length, 2);
+  assert.equal(sshInputs[0]?.gatewayId, GATEWAY_ID);
+  assert.deepEqual(sshInputs[0]?.route, ROUTE);
+  assert.deepEqual(e2ee.bindings[0]?.route, ROUTE);
+  assert.deepEqual(
+    protocol.requests.map((request) => request.method),
+    ['pairing.enroll', 'pairing.status'],
+  );
+});

@@ -205,15 +205,22 @@ fn parse_binding(value: &Value) -> Result<ChannelBinding, String> {
         .get("route")
         .and_then(Value::as_object)
         .ok_or_else(|| "invalid_binding".to_owned())?;
-    let route = match text(route, "kind")? {
-        "relay" => RouteBinding::Relay {
-            route_id: text(route, "routeId")?.to_owned(),
-        },
-        "ssh" => RouteBinding::Ssh {
-            host_key_fingerprint: text(route, "hostKeyFingerprint")?.to_owned(),
-        },
-        _ => return Err("invalid_binding".to_owned()),
-    };
+    let route = (|| -> Result<RouteBinding, String> {
+        match text(route, "kind")? {
+            "relay" => Ok(RouteBinding::Relay {
+                route_id: text(route, "routeId")?.to_owned(),
+            }),
+            "ssh" => Ok(RouteBinding::Ssh {
+                host: text(route, "host")?.to_owned(),
+                port: u16_port(route, "port")?,
+                username: text(route, "username")?.to_owned(),
+                host_key_fingerprint: text(route, "hostKeyFingerprint")?.to_owned(),
+                mobile_protocol_port: u16_port(route, "mobileProtocolPort")?,
+            }),
+            _ => Err("invalid_binding".to_owned()),
+        }
+    })()
+    .map_err(|_| "invalid_binding".to_owned())?;
     ChannelBinding::new(
         text(binding, "gatewayId")?.to_owned(),
         text(binding, "deviceId")?.to_owned(),
@@ -243,6 +250,10 @@ fn integer(object: &Map<String, Value>, key: &str) -> Result<u64, String> {
     field(object, key)?
         .as_u64()
         .ok_or_else(|| "invalid_parameter".to_owned())
+}
+
+fn u16_port(object: &Map<String, Value>, key: &str) -> Result<u16, String> {
+    u16::try_from(integer(object, key)?).map_err(|_| "invalid_binding".to_owned())
 }
 
 fn decode_hex_fixed<const N: usize>(value: &str) -> Result<[u8; N], String> {

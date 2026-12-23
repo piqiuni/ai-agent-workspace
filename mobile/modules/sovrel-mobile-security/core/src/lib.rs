@@ -541,19 +541,46 @@ mod tests {
             )
             .unwrap();
         let gateway = StaticKeypair::generate().unwrap();
+        let fingerprint = format!("SHA256:{}", "A".repeat(43));
         let binding = ChannelBinding::new(
             "gw:v1:00000000-0000-4000-8000-000000000002".to_owned(),
             "dev:v1:00000000-0000-4000-8000-000000000001".to_owned(),
             1,
             1,
             [3_u8; 32],
-            RouteBinding::Relay {
-                route_id: "route-1234567890abcdef".to_owned(),
+            RouteBinding::Ssh {
+                host: "win-gw.example.test".to_owned(),
+                port: 22_222,
+                username: "sovrel-mobile".to_owned(),
+                host_key_fingerprint: fingerprint.clone(),
+                mobile_protocol_port: 19_443,
             },
             [4_u8; 32],
             [5_u8; 32],
         )
         .unwrap();
+        let missing_fields = call(json!({
+            "op": "e2ee_start",
+            "keyHandle": "keyh:v1:noiseprototype",
+            "gatewayX25519PublicKey": URL_SAFE_NO_PAD.encode(gateway.public_key().as_bytes()),
+            "binding": {
+                "protocol": "Noise_IK_25519_ChaChaPoly_BLAKE2s",
+                "protocolVersion": 1,
+                "gatewayId": binding.gateway_id,
+                "deviceId": binding.device_id,
+                "gatewayKeyEpoch": binding.gateway_key_epoch,
+                "deviceKeyEpoch": binding.device_key_epoch,
+                "capabilitySetDigest": URL_SAFE_NO_PAD.encode(binding.capability_set_digest),
+                "route": {
+                    "kind": "ssh",
+                    "hostKeyFingerprint": fingerprint.clone()
+                },
+                "bootstrapDigest": URL_SAFE_NO_PAD.encode(binding.bootstrap_digest),
+                "connectionNonce": URL_SAFE_NO_PAD.encode(binding.connection_nonce)
+            }
+        }));
+        assert_eq!(missing_fields["ok"], false);
+        assert_eq!(missing_fields["error"]["code"], "invalid_binding");
         let started = result(call(json!({
             "op": "e2ee_start",
             "keyHandle": "keyh:v1:noiseprototype",
@@ -566,7 +593,14 @@ mod tests {
                 "gatewayKeyEpoch": binding.gateway_key_epoch,
                 "deviceKeyEpoch": binding.device_key_epoch,
                 "capabilitySetDigest": URL_SAFE_NO_PAD.encode(binding.capability_set_digest),
-                "route": { "kind": "relay", "routeId": "route-1234567890abcdef" },
+                "route": {
+                    "kind": "ssh",
+                    "host": "win-gw.example.test",
+                    "port": 22_222,
+                    "username": "sovrel-mobile",
+                    "hostKeyFingerprint": fingerprint,
+                    "mobileProtocolPort": 19_443
+                },
                 "bootstrapDigest": URL_SAFE_NO_PAD.encode(binding.bootstrap_digest),
                 "connectionNonce": URL_SAFE_NO_PAD.encode(binding.connection_nonce)
             }

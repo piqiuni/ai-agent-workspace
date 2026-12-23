@@ -1,7 +1,10 @@
+import type { SshRouteDescriptor } from '../../security/contracts';
+
 export const SSH_DIRECT_ROUTE_VERSION = 'ssh-direct-route-v1' as const;
 export const SSH_DIRECT_POLICY_VERSION = 'ssh-direct-policy-v1' as const;
 export const SSH_DIRECT_LOOPBACK_HOST = '127.0.0.1' as const;
 export const SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT = 8060 as const;
+export const SSH_DIRECT_MOBILE_PROTOCOL_PORT = 19443 as const;
 export const SSH_DIRECT_MIN_LOOPBACK_PORT = 1024 as const;
 export const SSH_DIRECT_MAX_CONNECTIONS = 4 as const;
 export const SSH_DIRECT_CONNECT_TIMEOUT_MS = 15_000 as const;
@@ -82,14 +85,45 @@ export interface SshDirectNativeRequest {
 }
 
 export interface SshDirectNativeTunnel {
-  readonly localGatewayUrl: string;
+  readonly localGatewayUrl: string | null;
+  openMobileProtocolStream?(): Promise<SshDirectNativeByteStream>;
   close(): Promise<void>;
 }
 
+export interface SshDirectNativeByteStream {
+  write(bytes: Uint8Array): Promise<void>;
+  onData(listener: (chunk: Uint8Array) => void): () => void;
+  onClose(listener: (event: { readonly code: string }) => void): () => void;
+  close(): Promise<void>;
+}
+
+export interface SshDirectChannel {
+  send(frame: Uint8Array): Promise<void>;
+  onFrame(listener: (frame: Uint8Array) => void): () => void;
+  onClose(listener: (event: { readonly code: number; readonly reason: string }) => void): () => void;
+  close(code?: number, reason?: string): Promise<void>;
+}
+
+export interface SshDirectDialInput {
+  readonly route: SshRouteDescriptor;
+  readonly gatewayId?: string;
+  readonly deviceId: string;
+  readonly grantRevision: number;
+  readonly pairing: boolean;
+  readonly signal?: AbortSignal;
+}
+
+export interface SshDirectDialer {
+  dial(input: Readonly<SshDirectDialInput>): Promise<SshDirectChannel>;
+  /** Retries cleanup for a quarantined degraded native handle. */
+  close?(): Promise<void>;
+}
+
 /**
- * Narrow native boundary. Implementations may use russh/Nitro or the vetted
- * prototype, but must expose no generic exec, PTY, SFTP, SOCKS, remote-forward
- * or arbitrary forward method.
+ * Narrow native boundary. The default runtime does not ship a production
+ * implementation; any platform bridge must keep this fixed-forward-only surface
+ * and expose no exec, PTY, SFTP, SOCKS, remote-forward or arbitrary forward
+ * method.
  */
 export interface SshDirectNativeAdapter {
   connectFixedForward(
@@ -113,6 +147,11 @@ export type SshDirectClientErrorCode =
   | 'ssh_authorization_revoked'
   | 'ssh_session_already_active'
   | 'ssh_session_revoked'
+  | 'ssh_host_key_mismatch'
+  | 'ssh_credential_rejected'
+  | 'ssh_credential_unavailable'
+  | 'ssh_forward_rejected'
+  | 'ssh_transport_unavailable'
   | 'ssh_native_connect_failed'
   | 'ssh_tunnel_url_invalid'
   | 'ssh_tunnel_close_failed';
@@ -125,10 +164,33 @@ const MESSAGE_KEYS: Readonly<Record<SshDirectClientErrorCode, string>> = {
   ssh_authorization_revoked: 'mobile.ssh.authorization_revoked',
   ssh_session_already_active: 'mobile.ssh.session_already_active',
   ssh_session_revoked: 'mobile.ssh.session_revoked',
+  ssh_host_key_mismatch: 'mobile.ssh.host_key_mismatch',
+  ssh_credential_rejected: 'mobile.ssh.credential_rejected',
+  ssh_credential_unavailable: 'mobile.ssh.credential_unavailable',
+  ssh_forward_rejected: 'mobile.ssh.forward_rejected',
+  ssh_transport_unavailable: 'mobile.ssh.transport_unavailable',
   ssh_native_connect_failed: 'mobile.ssh.native_connect_failed',
   ssh_tunnel_url_invalid: 'mobile.ssh.tunnel_url_invalid',
   ssh_tunnel_close_failed: 'mobile.ssh.tunnel_close_failed',
 };
+
+export type SshDirectNativeFailureCode =
+  | 'ssh_host_key_mismatch'
+  | 'ssh_credential_rejected'
+  | 'ssh_credential_unavailable'
+  | 'ssh_forward_rejected'
+  | 'ssh_transport_unavailable'
+  | 'ssh_native_connect_failed';
+
+export class SshDirectNativeError extends Error {
+  readonly code: SshDirectNativeFailureCode;
+
+  constructor(code: SshDirectNativeFailureCode) {
+    super(code);
+    this.name = 'SshDirectNativeError';
+    this.code = code;
+  }
+}
 
 export class SshDirectClientError extends Error {
   readonly code: SshDirectClientErrorCode;

@@ -1,7 +1,10 @@
 import {
+  SshDirectClientError,
   sshDirectClientError,
+  SshDirectNativeError,
   type SshDirectClientState,
   type SshDirectNativeAdapter,
+  type SshDirectNativeByteStream,
   type SshDirectNativeTunnel,
   type SshDirectPolicy,
 } from './contracts';
@@ -16,6 +19,7 @@ const DEVICE_ID_PATTERN =
 export interface SshDirectAuthorizationContext {
   readonly deviceId: string;
   readonly grantRevision: number;
+  readonly pairing?: boolean;
 }
 
 export interface SshDirectAuthorizer {
@@ -25,6 +29,7 @@ export interface SshDirectAuthorizer {
 export interface SshDirectConnection {
   readonly state: SshDirectClientState;
   readonly localGatewayUrl: string | null;
+  openMobileProtocolStream?(): Promise<SshDirectNativeByteStream>;
   close(): Promise<void>;
   refreshAuthorization(): Promise<boolean>;
 }
@@ -38,19 +43,17 @@ function validateAuthorizationContext(
     !DEVICE_ID_PATTERN.test(context.deviceId) ||
     typeof context.grantRevision !== 'number' ||
     !Number.isSafeInteger(context.grantRevision) ||
-    context.grantRevision < 1
+    (context.pairing === true
+      ? context.grantRevision !== 0
+      : context.grantRevision < 1)
   ) {
     throw sshDirectClientError('ssh_authorization_context_invalid');
   }
-  return { deviceId: context.deviceId, grantRevision: context.grantRevision };
-}
-
-async function closeAfterFailure(tunnel: SshDirectNativeTunnel): Promise<void> {
-  try {
-    await tunnel.close();
-  } catch {
-    // The caller still receives the original stable failure code.
-  }
+  return {
+    deviceId: context.deviceId,
+    grantRevision: context.grantRevision,
+    ...(context.pairing === true ? { pairing: true as const } : {}),
+  };
 }
 
 /**
@@ -61,6 +64,7 @@ async function closeAfterFailure(tunnel: SshDirectNativeTunnel): Promise<void> {
 export class SshDirectClient {
   private state: SshDirectClientState = 'disconnected';
   private tunnel: SshDirectNativeTunnel | null = null;
+  private connectTask: Promise<SshDirectConnection> | null = null;
   private localUrl: string | null = null;
   private revoked = false;
   private authorizationContext: SshDirectAuthorizationContext | null = null;
@@ -74,18 +78,52 @@ export class SshDirectClient {
     return this.state;
   }
 
+  private async cleanupUnattachedTunnel(
+    tunnel: SshDirectNativeTunnel,
+    nextState: Exclude<SshDirectClientState, 'degraded'>,
+  ): Promise<void> {
+    try {
+      await tunnel.close();
+      this.state = nextState;
+    } catch {
+      // Keep the native handle so callers cannot retry while cleanup is unknown.
+      this.tunnel = tunnel;
+      this.state = 'degraded';
+      throw sshDirectClientError('ssh_tunnel_close_failed');
+    }
+  }
+
   async connect(
     policy: SshDirectPolicy,
     credentialHandle: string,
     authorization: SshDirectAuthorizationContext,
   ): Promise<SshDirectConnection> {
+    if (this.state === 'degraded') {
+      throw sshDirectClientError('ssh_tunnel_close_failed');
+    }
     if (this.revoked) throw sshDirectClientError('ssh_session_revoked');
-    if (this.state === 'connecting' || this.tunnel) {
+    if (this.connectTask || this.state === 'connecting' || this.tunnel) {
       throw sshDirectClientError('ssh_session_already_active');
     }
+    const task = this.connectInternal(policy, credentialHandle, authorization);
+    this.connectTask = task;
+    try {
+      return await task;
+    } finally {
+      if (this.connectTask === task) this.connectTask = null;
+    }
+  }
+
+  private async connectInternal(
+    policy: SshDirectPolicy,
+    credentialHandle: string,
+    authorization: SshDirectAuthorizationContext,
+  ): Promise<SshDirectConnection> {
     const context = validateAuthorizationContext(authorization);
     const request = buildSshDirectNativeRequest(policy, credentialHandle);
-    if (!(await this.isAuthorized(context))) {
+    const authorizedBeforeAttach = await this.isAuthorized(context);
+    if (this.revoked) throw sshDirectClientError('ssh_session_revoked');
+    if (!authorizedBeforeAttach) {
       this.state = 'blocked';
       throw sshDirectClientError('ssh_authorization_rejected');
     }
@@ -94,31 +132,40 @@ export class SshDirectClient {
     let tunnel: SshDirectNativeTunnel;
     try {
       tunnel = await this.adapter.connectFixedForward(request);
-    } catch {
+    } catch (error) {
       this.state = 'blocked';
+      if (error instanceof SshDirectNativeError) {
+        throw sshDirectClientError(error.code);
+      }
       throw sshDirectClientError('ssh_native_connect_failed');
     }
 
     if (this.revoked) {
-      await closeAfterFailure(tunnel);
-      this.state = 'revoked';
+      await this.cleanupUnattachedTunnel(tunnel, 'revoked');
       throw sshDirectClientError('ssh_authorization_revoked');
     }
 
     if (!(await this.isAuthorized(context))) {
-      await closeAfterFailure(tunnel);
       this.revoked = true;
-      this.state = 'revoked';
+      await this.cleanupUnattachedTunnel(tunnel, 'revoked');
+      throw sshDirectClientError('ssh_authorization_revoked');
+    }
+    if (this.revoked) {
+      await this.cleanupUnattachedTunnel(tunnel, 'revoked');
       throw sshDirectClientError('ssh_authorization_revoked');
     }
 
-    let localUrl: string;
-    try {
-      localUrl = normalizeLocalSshGatewayUrl(tunnel.localGatewayUrl);
-    } catch {
-      await closeAfterFailure(tunnel);
-      this.state = 'blocked';
-      throw sshDirectClientError('ssh_tunnel_url_invalid');
+    let localUrl: string | null = null;
+    if (tunnel.localGatewayUrl !== null && tunnel.localGatewayUrl !== undefined) {
+      try {
+        localUrl = normalizeLocalSshGatewayUrl(tunnel.localGatewayUrl);
+      } catch {
+        await this.cleanupUnattachedTunnel(tunnel, 'blocked');
+        throw sshDirectClientError('ssh_tunnel_url_invalid');
+      }
+    } else if (typeof tunnel.openMobileProtocolStream !== 'function') {
+      await this.cleanupUnattachedTunnel(tunnel, 'blocked');
+      throw sshDirectClientError('ssh_transport_unavailable');
     }
 
     this.tunnel = tunnel;
@@ -134,6 +181,9 @@ export class SshDirectClient {
       get localGatewayUrl() {
         return client.localUrl;
       },
+      ...(tunnel.openMobileProtocolStream
+        ? { openMobileProtocolStream: () => tunnel.openMobileProtocolStream!() }
+        : {}),
       close: () => client.close(),
       refreshAuthorization: () => client.refreshAuthorization(),
     };
@@ -142,7 +192,11 @@ export class SshDirectClient {
   async close(): Promise<void> {
     const tunnel = this.tunnel;
     if (!tunnel) {
-      this.state = this.revoked ? 'revoked' : 'disconnected';
+      this.state = this.revoked
+        ? 'revoked'
+        : this.state === 'degraded'
+          ? 'degraded'
+          : 'disconnected';
       return;
     }
     try {
@@ -158,6 +212,19 @@ export class SshDirectClient {
 
   async revoke(): Promise<void> {
     this.revoked = true;
+    const pending = this.connectTask;
+    if (pending) {
+      try {
+        await pending;
+      } catch (error) {
+        if (
+          error instanceof SshDirectClientError &&
+          error.code === 'ssh_tunnel_close_failed'
+        ) {
+          throw error;
+        }
+      }
+    }
     await this.close();
     if (this.state !== 'degraded') this.state = 'revoked';
   }
