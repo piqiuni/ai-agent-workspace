@@ -253,6 +253,8 @@ test("Relay retired write state remains visible while socket close awaits", asyn
   let protocolConnections = 0;
   let protocolCloseCalls = 0;
   let authorizeCalls = 0;
+  let routeGeneration = 0;
+  const sessionStartedAt = 1_800_000_000_000;
   const timer = new ManualTimer();
   const runtime = {
     authorizeNoiseConnection() {
@@ -316,12 +318,35 @@ test("Relay retired write state remains visible while socket close awaits", asyn
       },
     },
     timer,
+    now: () => sessionStartedAt,
+    nextRouteGeneration: () => {
+      routeGeneration += 1;
+      return routeGeneration;
+    },
   });
   await manager.ensureRoute(ROUTE_ID);
   socket.emitMessage(preamble());
   await waitFor(() => authorizeCalls >= 2, "preamble authorization");
   socket.emitMessage(Uint8Array.of(1, 2, 3));
   await waitFor(() => protocolConnections === 1, "Relay protocol connection");
+  assert.deepEqual(manager.inspectP2pRoute(ROUTE_ID, DEVICE_ID, "55555555-5555-4555-8555-555555555555"), {
+    relayRouteId: ROUTE_ID,
+    relaySessionId: "55555555-5555-4555-8555-555555555555",
+    routeGeneration: 1,
+    sessionStartedAt,
+    userId: "owner",
+    deviceId: DEVICE_ID,
+    grantRevision: 1,
+    capabilitySetDigest: "01".repeat(32),
+    bootstrapDigest: "02".repeat(32),
+    gatewayKeyEpoch: 1,
+    deviceKeyEpoch: 3,
+    relayHealthy: true,
+  });
+  assert.equal(
+    manager.inspectP2pRoute(ROUTE_ID, DEVICE_ID, "another-connection"),
+    null,
+  );
 
   const releaseClose = socket.holdNextClose();
   const revocation = manager.revokeDevice(DEVICE_ID);
@@ -333,6 +358,10 @@ test("Relay retired write state remains visible while socket close awaits", asyn
   releaseClose();
   await revocation;
   await waitFor(() => protocolCloseCalls === 1, "retired connection close");
+  assert.equal(
+    manager.inspectP2pRoute(ROUTE_ID, DEVICE_ID, "55555555-5555-4555-8555-555555555555"),
+    null,
+  );
   assert.deepEqual(manager.inspectWriteState(DEVICE_ID), {
     inspectable: true,
     connections: 1,

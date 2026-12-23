@@ -129,6 +129,7 @@ export interface GatewayP2pNoiseEngine {
   startResponder(input: {
     readonly binding: GatewayP2pNoiseBinding;
     readonly gatewayX25519PrivateKey: Uint8Array;
+    readonly signal?: AbortSignal;
   }): Promise<GatewayP2pNoiseHandshake>;
   close?(): Promise<void> | void;
 }
@@ -235,7 +236,31 @@ export interface GatewayP2pRoutePolicyProvider {
     readonly gatewayId: string;
     readonly userId: string;
     readonly deviceId: string;
+    readonly ticketIssuedAt?: number;
   }): GatewayP2pRoutePolicy | null | Promise<GatewayP2pRoutePolicy | null>;
+}
+
+export interface GatewayP2pProductionPolicy {
+  readonly p2pPolicyRevision: number;
+  readonly killGeneration: number;
+  readonly leaseDurationMs: number;
+  readonly maxSessionDurationMs: number;
+}
+
+export interface GatewayP2pRelaySignalingContext {
+  readonly routeId: string;
+  readonly connectionId: string;
+  readonly userId: string;
+  readonly deviceId: string;
+}
+
+export interface GatewayP2pRelaySignalingHandler {
+  handle(input: {
+    readonly context: GatewayP2pRelaySignalingContext;
+    readonly message: unknown;
+    readonly send: (message: unknown) => Promise<void>;
+  }): Promise<void>;
+  closeConnection(connectionId: string): Promise<void> | void;
 }
 
 export interface GatewayP2pAdapterOptions {
@@ -269,6 +294,7 @@ export interface GatewayP2pAdapterOptions {
 export interface GatewayP2pRuntimeConfiguration {
   readonly enabled?: boolean;
   readonly authority?: GatewayP2pRoutePolicyProvider;
+  readonly productionPolicy?: GatewayP2pProductionPolicy;
   readonly noiseEngine?: GatewayP2pNoiseEngine;
   readonly runtimeFactory?: GatewayP2pRuntimeFactory;
   readonly stunServers?: readonly GatewayP2pStunServer[];
@@ -422,6 +448,7 @@ export interface GatewayP2pAttemptHandle {
   readonly p2pBindingDigest: Sha256Hex;
   getSnapshot(): GatewayP2pAttemptSnapshot;
   getBindingMaterial(): P2pBindingMaterial;
+  getLeaseState(): GatewayP2pLeaseState | null;
   acceptOffer(envelope: OfferSignalingEnvelope | unknown): Promise<AnswerSignalingEnvelope>;
   acceptCandidateBatch(envelope: unknown): Promise<void>;
   acceptEndOfCandidates(envelope: unknown): Promise<void>;

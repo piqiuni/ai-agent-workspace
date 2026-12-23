@@ -49,7 +49,12 @@ interface NodeDataChannelModule {
 }
 
 export interface NodeDataChannelRuntimeOptions {
-  readonly verifyChannelReliability?: (
+  /**
+   * Test-only controlled-peer attestation. node-datachannel@0.33.7 does not
+   * expose remote DCEP ordered/reliable flags, so production callers omit this
+   * hook and the runtime fails closed with getReliability() === null.
+   */
+  readonly controlledPeerReliabilityVerifier?: (
     channel: GatewayP2pDataChannel,
   ) => GatewayP2pDataChannelReliability | null;
 }
@@ -92,14 +97,14 @@ function loadNodeDataChannelModule(): NodeDataChannelModule {
 
 function adaptDataChannel(
   raw: RawDataChannel,
-  verifyReliability?: NodeDataChannelRuntimeOptions["verifyChannelReliability"],
+  verifier?: NodeDataChannelRuntimeOptions["controlledPeerReliabilityVerifier"],
 ): GatewayP2pDataChannel {
   const channel: GatewayP2pDataChannel = {
     getLabel: () => raw.getLabel(),
     getProtocol: () => raw.getProtocol(),
     isOpen: () => raw.isOpen(),
     maxMessageSize: () => raw.maxMessageSize(),
-    getReliability: () => verifyReliability?.(channel) ?? null,
+    getReliability: () => verifier?.(channel) ?? null,
     sendMessageBinary: (buffer) => raw.sendMessageBinary(buffer),
     close: () => raw.close(),
     onOpen: (callback) => raw.onOpen(callback),
@@ -112,7 +117,7 @@ function adaptDataChannel(
 
 function adaptPeerConnection(
   raw: RawPeerConnection,
-  verifyReliability?: NodeDataChannelRuntimeOptions["verifyChannelReliability"],
+  verifier?: NodeDataChannelRuntimeOptions["controlledPeerReliabilityVerifier"],
 ): GatewayP2pPeerConnection {
   return {
     setRemoteDescription: (sdp, type) => raw.setRemoteDescription(sdp, type),
@@ -128,7 +133,7 @@ function adaptPeerConnection(
     onIceStateChange: (callback) => raw.onIceStateChange(callback),
     onGatheringStateChange: (callback) => raw.onGatheringStateChange(callback),
     onDataChannel: (callback) =>
-      raw.onDataChannel((channel) => callback(adaptDataChannel(channel, verifyReliability))),
+      raw.onDataChannel((channel) => callback(adaptDataChannel(channel, verifier))),
   };
 }
 
@@ -149,7 +154,7 @@ export function createNodeDataChannelRuntime(
       }
       return adaptPeerConnection(
         new module.PeerConnection(name, config),
-        options.verifyChannelReliability,
+        options.controlledPeerReliabilityVerifier,
       );
     },
     cleanup(): void {

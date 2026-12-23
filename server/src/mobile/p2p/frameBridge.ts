@@ -73,6 +73,11 @@ export class GatewayP2pNoiseChannel {
   #receiveChain: Promise<void> = Promise.resolve();
   #sendChain: Promise<void> = Promise.resolve();
   #cancelHandshakeTimeout: (() => void) | null = null;
+  #startAbort: AbortController | null = null;
+  #closePromise: Promise<void> | null = null;
+  #cleanupError: GatewayP2pError | null = null;
+  #cleanupComplete = false;
+  #responderStarted = false;
   #nextOutboundMessageSeq = 1;
   #authenticated = false;
   #closed = false;
@@ -103,6 +108,8 @@ export class GatewayP2pNoiseChannel {
 
   start(): void {
     if (this.#closed || this.#handshakePromise) return;
+    const startAbort = new AbortController();
+    this.#startAbort = startAbort;
     this.#cancelHandshakeTimeout = scheduleGatewayP2pTimeout(
       this.#options.timers,
       NOISE_HANDSHAKE_TIMEOUT_MS,
@@ -110,42 +117,60 @@ export class GatewayP2pNoiseChannel {
         this.#fail(new GatewayP2pError("p2p_timeout", "P2P Noise handshake timed out"));
       },
     );
-    const rawKey = this.#options.gatewayX25519PrivateKey();
-    if (!(rawKey instanceof Uint8Array) || rawKey.byteLength !== 32) {
-      this.#fail(new GatewayP2pError("p2p_noise_protocol_error", "Gateway Noise key is invalid"));
-      return;
-    }
-    const key = Uint8Array.from(rawKey);
-    let promise: Promise<GatewayP2pNoiseHandshake>;
-    try {
-      promise = this.#options.noiseEngine.startResponder({
-        binding: this.#options.binding,
-        gatewayX25519PrivateKey: key,
-      });
-    } catch (error) {
-      key.fill(0);
-      this.#fail(
-        new GatewayP2pError("p2p_noise_unavailable", "P2P Noise responder failed", {
-          cause: error,
-        }),
-      );
-      return;
-    }
-    this.#handshakePromise = promise
-      .then((handshake) => {
-        key.fill(0);
+    this.#handshakePromise = (async () => {
+      this.#assertOpen();
+      await this.#options.authorize();
+      this.#assertOpen();
+      const rawKey = this.#options.gatewayX25519PrivateKey();
+      if (!(rawKey instanceof Uint8Array) || rawKey.byteLength !== 32) {
+        throw new GatewayP2pError(
+          "p2p_noise_protocol_error",
+          "Gateway Noise key is invalid",
+        );
+      }
+      const key = Uint8Array.from(rawKey);
+      try {
+        this.#responderStarted = true;
+        const handshake = await this.#options.noiseEngine.startResponder({
+          binding: this.#options.binding,
+          gatewayX25519PrivateKey: key,
+          signal: startAbort.signal,
+        });
         if (this.#closed || this.#failed) {
-          void handshake.abort().catch(() => {});
+          this.#handshake = handshake;
+          try {
+            await handshake.abort();
+            if (this.#handshake === handshake) this.#handshake = null;
+          } catch (error) {
+            this.#recordCleanupFailure(error);
+            throw this.#cleanupError;
+          }
           throw this.#failureOrClosed();
         }
         this.#handshake = handshake;
         return handshake;
+      } finally {
+        key.fill(0);
+      }
+    })()
+      .then(async (handshake) => {
+        if (this.#closed || this.#failed) {
+          this.#handshake = handshake;
+          try {
+            await handshake.abort();
+            if (this.#handshake === handshake) this.#handshake = null;
+          } catch (error) {
+            this.#recordCleanupFailure(error);
+            throw this.#cleanupError;
+          }
+          throw this.#failureOrClosed();
+        }
+        return handshake;
       })
       .catch((error) => {
-        key.fill(0);
         const normalized = error instanceof GatewayP2pError
           ? error
-          : new GatewayP2pError("p2p_noise_protocol_error", "P2P Noise responder failed", {
+          : new GatewayP2pError("p2p_noise_unavailable", "P2P Noise responder failed", {
               cause: error,
             });
         if (!this.#closed && !this.#failed) this.#fail(normalized);
@@ -223,27 +248,53 @@ export class GatewayP2pNoiseChannel {
   }
 
   async close(): Promise<void> {
-    if (this.#closed) return;
+    if (this.#cleanupComplete) return;
+    if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
     this.#cancelHandshakeTimeout?.();
     this.#cancelHandshakeTimeout = null;
-    const handshake = this.#handshake;
-    this.#handshake = null;
-    const session = this.#session;
-    this.#session = null;
-    this.#reassembler = null;
-    const results = await Promise.allSettled([
-      handshake?.abort(),
-      session?.close(),
-    ]);
-    const rejected = results.find(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
-    );
-    if (rejected) {
-      throw new GatewayP2pError("p2p_cleanup_failed", "P2P Noise cleanup failed", {
-        cause: rejected.reason,
-      });
+    this.#startAbort?.abort();
+    const operation = (async () => {
+      if (this.#handshakePromise && this.#responderStarted) {
+        await this.#handshakePromise.catch(() => {});
+      }
+      const handshake = this.#handshake;
+      const session = this.#session;
+      this.#reassembler = null;
+      const results = await Promise.allSettled([
+        handshake?.abort(),
+        session?.close(),
+      ]);
+      const rejected = results.find(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (rejected) this.#recordCleanupFailure(rejected.reason);
+      else this.#cleanupError = null;
+      if (this.#cleanupError) {
+        throw new GatewayP2pError("p2p_cleanup_failed", "P2P Noise cleanup failed", {
+          cause: this.#cleanupError,
+        });
+      }
+      this.#handshake = null;
+      this.#session = null;
+      this.#startAbort = null;
+      this.#cleanupComplete = true;
+    })();
+    this.#closePromise = operation;
+    try {
+      await operation;
+    } finally {
+      if (this.#closePromise === operation) this.#closePromise = null;
     }
+  }
+
+  #recordCleanupFailure(error: unknown): void {
+    if (this.#cleanupError) return;
+    this.#cleanupError = new GatewayP2pError(
+      "p2p_cleanup_failed",
+      "P2P Noise cleanup failed",
+      { cause: error },
+    );
   }
 
   async #handleMessage(input: string | Buffer | ArrayBuffer): Promise<void> {

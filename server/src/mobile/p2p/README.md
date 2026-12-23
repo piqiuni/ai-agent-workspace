@@ -17,14 +17,24 @@ separate from Relay signaling, SSH ingress, and the mobile client.
 - `lease.ts` / `replay.ts` / `writeGate.ts`: bounded lease renewal, inbound
   Offer/candidate/confirm replay tracking, a shared two-role nonce set, and
   Relay+P2P+ledger write state.
+- `config.ts` / `productionPolicy.ts` / `routeState.ts`: explicit startup
+  opt-in, bounded deployment policy, live Relay-session lease derivation, and
+  durable per-route generation persistence.
 - `attemptSignaling.ts` / `signaling.ts`: authenticated ticket projections,
   digest-bound Offer/Answer/candidate envelopes, quotas, and replay-safe output.
 - `frameBridge.ts`: one DataChannel binary message per Noise frame, Noise_IK
   handshake timeout, `p2p-payload-v1` fragmentation/reassembly, and the exact
   65,507 / 65,535 / 65,539-byte boundaries.
 - `nodeRuntime.ts`: lazy `node-datachannel@0.33.7` loading with a strict
-  `libdatachannel 0.24.6` native-version check and an explicit optional
-  reliability-attestation hook for controlled tests.
+  `libdatachannel 0.24.6` native-version check. Production returns unverified
+  reliability (`null`) because the pinned wrapper exposes no remote DCEP flags;
+  only a controlled test peer may inject an explicit test attestation.
+- `productionSignaling.ts` / `ticketIssuer.ts` / `relaySignalingFrame.ts`:
+  authenticated Relay `SRP1` dispatch, signed ticket issuance, `openAttempt`
+  wiring, signaling routing, and bounded flat `LeaseReport` renewal parsed and
+  verified with the shared contract.
+- `rustNoiseEngine.ts`: adapter from `GatewayP2pNoiseEngine` to the shared Rust
+  `noise_gateway` sidecar using the ADR 0041 P2P domain and RouteBinding digest.
 - `sdp.ts` / `ice.ts`: SDP and candidate validation, UDP-only policy, and
   explicit self-hosted STUN configuration. Default configuration uses
   `iceServers: []`, disables ICE/TCP, and never enables TURN or public STUN.
@@ -41,19 +51,28 @@ separate from Relay signaling, SSH ingress, and the mobile client.
 - Every asynchronous boundary re-queries authority. Revocation and stale
   generations close the affected session without affecting Relay or other
   devices. Active sessions require a lease bounded to 60 seconds per renewal and
-  8 hours absolute; future-dated lease timestamps are rejected and renewal
-  reschedules the timer.
+  8 hours absolute; `sessionStartedAt` derives from the ticket/attempt epoch so
+  it never predates ticket issuance, future-dated lease timestamps are
+  rejected, and renewal reschedules the timer. Lease updates use the shared
+  flat `LeaseReport` contract rather than an operation wrapper.
 - A new ticket supersedes only an unfinished attempt for the same device. An
   active direct session requires an explicit close or revocation before another
   attempt is allowed.
 - `DataChannel` must be the single `sovrel-p2p-v1`, reliable/ordered binary
-  channel with an empty protocol and verified ordered/reliable semantics. The
-  negotiated `maxMessageSize` must support the 262,144-byte primary profile.
-  The pinned native API does not expose remote DCEP flags, so an unverified
-  channel fails closed.
+  channel with an empty protocol. The negotiated `maxMessageSize` must support
+  the 262,144-byte primary profile. The pinned native API does not expose
+  remote DCEP flags, so production `getReliability()` returns `null` and the
+  attempt fails closed. Loopback tests use a controlled-peer test attestation
+  only.
 - Local peer connections, channels, Noise handles, and protocol connections are
   closed per attempt. `node-datachannel.cleanup()` is called only when the
   Gateway adapter itself closes. A failed native cleanup blocks later attempts.
+- `GatewayP2pNoiseChannel.close()` aborts and awaits an in-progress responder;
+  if abort races an accepted `begin`, the engine returns that late handle to
+  the owning channel. Failed sidecar close/abort calls propagate and retain the
+  handle for retry/quarantine instead of reporting cleanup complete.
+- Terminal P2P errors are queued with closed-session delivery permitted so
+  `onClosed` cleanup cannot race ahead and drop the last `p2p.error`.
 - Before Confirm, staged P2P permits only `hello`/`welcome` and requests
   explicitly admitted as shadow resync, including their stream acknowledgements.
   Business reads, streams, operations, and opaque logical messages are blocked.

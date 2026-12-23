@@ -23,6 +23,24 @@ const TARGET_PATTERNS: Readonly<Record<string, RegExp>> = Object.freeze({
 });
 const DEFAULT_SMOKE_TIMEOUT_MS = 3_000;
 const DEFAULT_MAX_SMOKE_OUTPUT_BYTES = 4_096;
+const P2P_PROBE_REQUEST = Object.freeze({
+  id: 2,
+  op: "begin",
+  gatewayPrivateKey: "01".repeat(32),
+  binding: {
+    gatewayId: "gw:v1:11111111-1111-4111-8111-111111111111",
+    deviceId: "dev:v1:22222222-2222-4222-8222-222222222222",
+    gatewayKeyEpoch: 1,
+    deviceKeyEpoch: 1,
+    capabilitySetDigest: "11".repeat(32),
+    route: {
+      kind: "p2p",
+      p2pBindingDigest: "22".repeat(32),
+    },
+    bootstrapDigest: "33".repeat(32),
+    connectionNonce: "44".repeat(32),
+  },
+});
 
 export interface MobileNoiseBinaryResolution {
   readonly path: string | null;
@@ -102,9 +120,10 @@ export async function probeMobileNoiseBinary(
     readonly arch?: string;
     readonly timeoutMs?: number;
     readonly maxOutputBytes?: number;
+    readonly requireP2pBinding?: boolean;
     readonly spawnImpl?: typeof spawn;
   } = {},
-): Promise<{ readonly buildTarget: string }> {
+): Promise<{ readonly buildTarget: string; readonly p2pBinding: boolean }> {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_SMOKE_TIMEOUT_MS;
@@ -137,12 +156,16 @@ export async function probeMobileNoiseBinary(
     let stdoutText = "";
     let stdoutBytes = 0;
     let stderrBytes = 0;
-    const finish = (error?: Error, buildTarget?: string): void => {
+    const finish = (
+      error?: Error,
+      buildTarget?: string,
+      p2pBinding = false,
+    ): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (error) reject(error);
-      else resolve({ buildTarget: buildTarget! });
+      else resolve({ buildTarget: buildTarget!, p2pBinding });
     };
     const fail = (code: string): void => {
       if (settled) return;
@@ -179,15 +202,23 @@ export async function probeMobileNoiseBinary(
         finish(new Error("mobile_noise_sidecar_probe_failed"));
         return;
       }
-      const line = stdoutText.trim().split(/\r?\n/u).at(-1) ?? "";
+      const lines = stdoutText
+        .trim()
+        .split(/\r?\n/u)
+        .filter((line) => line.length > 0);
       try {
-        const response = JSON.parse(line) as {
-          id?: unknown;
-          ok?: unknown;
-          result?: { pong?: unknown; buildTarget?: unknown };
-        };
+        const responses = lines.map(
+          (line) =>
+            JSON.parse(line) as {
+              id?: unknown;
+              ok?: unknown;
+              result?: Record<string, unknown>;
+              error?: unknown;
+            },
+        );
+        const response = responses.find((item) => item.id === 1);
         if (
-          response.id !== 1 ||
+          !response ||
           response.ok !== true ||
           response.result?.pong !== true ||
           typeof response.result.buildTarget !== "string" ||
@@ -196,11 +227,29 @@ export async function probeMobileNoiseBinary(
           finish(new Error("mobile_noise_sidecar_probe_invalid"));
           return;
         }
-        finish(undefined, response.result.buildTarget);
+        let p2pBinding = false;
+        if (options.requireP2pBinding) {
+          const begin = responses.find((item) => item.id === 2);
+          if (
+            !begin ||
+            begin.ok !== true ||
+            typeof begin.result?.handleId !== "string" ||
+            begin.result.handleId.length === 0
+          ) {
+            finish(new Error("mobile_noise_sidecar_p2p_unsupported"));
+            return;
+          }
+          p2pBinding = true;
+        }
+        finish(undefined, response.result.buildTarget, p2pBinding);
       } catch {
         finish(new Error("mobile_noise_sidecar_probe_invalid"));
       }
     });
-    child.stdin.end('{"id":1,"op":"ping"}\n');
+    child.stdin.end(
+      options.requireP2pBinding
+        ? `{"id":1,"op":"ping"}\n${JSON.stringify(P2P_PROBE_REQUEST)}\n`
+        : '{"id":1,"op":"ping"}\n',
+    );
   });
 }

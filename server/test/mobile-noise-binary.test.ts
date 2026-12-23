@@ -102,6 +102,35 @@ test("startup sidecar probe is bounded and validates the reported build target",
       spawnImpl: fakeSpawn(response, 0) as unknown as typeof spawn,
     });
     assert.equal(ok.buildTarget, "x86_64-pc-windows-msvc");
+    assert.equal(ok.p2pBinding, false);
+    await assert.rejects(
+      probeMobileNoiseBinary(executable, {
+        platform: "win32",
+        arch: "x64",
+        requireP2pBinding: true,
+        spawnImpl: fakeSpawn(response, 0) as unknown as typeof spawn,
+      }),
+      /mobile_noise_sidecar_p2p_unsupported/u,
+    );
+    const p2pResponse = [
+      JSON.stringify({
+        id: 1,
+        ok: true,
+        result: { pong: true, buildTarget: "x86_64-pc-windows-msvc" },
+      }),
+      JSON.stringify({
+        id: 2,
+        ok: true,
+        result: { handleId: "noise-1" },
+      }),
+    ].join("\n");
+    const p2p = await probeMobileNoiseBinary(executable, {
+      platform: "win32",
+      arch: "x64",
+      requireP2pBinding: true,
+      spawnImpl: fakeSpawn(p2pResponse, 0) as unknown as typeof spawn,
+    });
+    assert.equal(p2p.p2pBinding, true);
 
     await assert.rejects(
       probeMobileNoiseBinary(executable, {

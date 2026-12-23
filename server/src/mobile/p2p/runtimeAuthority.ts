@@ -144,6 +144,7 @@ export function createGatewayP2pRuntimeAuthority(
           gatewayId: options.gateway.gatewayId,
           userId: before.userId,
           deviceId: before.deviceId,
+          ticketIssuedAt: input.ticket.issuedAt,
         });
       } catch {
         return null;
@@ -166,6 +167,7 @@ export function createGatewayP2pRuntimeAuthority(
       if (
         !policy ||
         policy.relayRouteId !== input.routeId ||
+        policy.relaySessionId !== input.connectionId ||
         policy.relayHealthy !== true ||
         !SAFE_ROUTE_SESSION_ID.test(policy.relaySessionId) ||
         policy.routeGeneration !== input.ticket.routeGeneration ||

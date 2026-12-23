@@ -53,7 +53,12 @@ import {
   type GatewayRelaySocketFactory,
 } from "./relaySocketFactory.js";
 import { GatewayP2pAdapter } from "../p2p/adapter.js";
+import { GatewayP2pProductionSignaling } from "../p2p/productionSignaling.js";
+import { createGatewayP2pProductionRoutePolicyProvider } from "../p2p/productionPolicy.js";
+import { createRustP2pNoiseResponderEngine } from "../p2p/rustNoiseEngine.js";
+import { SqliteGatewayP2pRouteGenerations } from "../p2p/routeState.js";
 import { createGatewayP2pRuntimeAuthority } from "../p2p/runtimeAuthority.js";
+import { systemGatewayP2pTimers } from "../p2p/timers.js";
 import type { GatewayP2pRuntimeConfiguration } from "../p2p/types.js";
 import { createGatewayP2pGlobalWriteGate } from "../p2p/writeGate.js";
 
@@ -122,6 +127,7 @@ export class MobileGatewayRuntime {
   readonly noiseTransport: ReturnType<typeof createGatewayNoiseTransport>;
   readonly relayIngress: GatewayRelayConnectionManager;
   readonly p2p: GatewayP2pAdapter | null;
+  readonly #p2pSignaling: GatewayP2pProductionSignaling | null;
   readonly enabled: boolean;
   readonly gatewayVersion: string;
   readonly noiseExecutablePath: string | null;
@@ -129,15 +135,21 @@ export class MobileGatewayRuntime {
   readonly #gatewayHttpPort: number;
   readonly #sshMobileProtocolPort: number;
   private readonly now: () => number;
+  readonly #randomBytes: (size: number) => Uint8Array;
   readonly #disposers: Array<() => void> = [];
   #sshIngress: MobileSshIngressControl | null = null;
   private disposed = false;
 
   constructor(options: MobileGatewayRuntimeOptions) {
     this.enabled = options.enabled;
+    if (options.p2p?.enabled === true && !this.enabled) {
+      throw new Error("gateway_p2p_requires_mobile_protocol");
+    }
     this.gatewayVersion = options.gatewayVersion.trim();
     if (!this.gatewayVersion) throw new TypeError("gatewayVersion is required");
     this.now = options.now ?? Date.now;
+    this.#randomBytes =
+      options.randomBytes ?? ((size) => Uint8Array.from(crypto.randomBytes(size)));
     this.#database = options.database;
     this.#gatewayHttpPort = options.gatewayHttpPort ?? 8_060;
     this.#sshMobileProtocolPort = options.sshMobileProtocolPort ?? 19_443;
@@ -220,6 +232,10 @@ export class MobileGatewayRuntime {
       throw new Error("gateway_noise_engine_unavailable");
     }
     this.noiseTransport = createGatewayNoiseTransport(noiseEngine);
+    const p2pRouteGenerations =
+      options.p2p?.enabled === true
+        ? new SqliteGatewayP2pRouteGenerations(options.database, this.now)
+        : null;
     relayIngress = new GatewayRelayConnectionManager({
       runtime: {
         authorizeNoiseConnection: (input) => this.authorizeNoiseConnection(input),
@@ -236,11 +252,22 @@ export class MobileGatewayRuntime {
         }),
       retryPolicy: options.relayRetryPolicy,
       timer: options.relayTimer,
+      now: this.now,
+      ...(p2pRouteGenerations === null
+        ? {}
+        : { nextRouteGeneration: (routeId: string, deviceId: string) => p2pRouteGenerations.next(routeId) }),
     });
     this.relayIngress = relayIngress;
     this.p2p = options.p2p?.enabled === true
-      ? this.#createP2pAdapter(options.p2p)
+      ? this.#createP2pAdapter(options.p2p, noiseEngine)
       : null;
+    this.#p2pSignaling =
+      this.p2p && options.p2p?.productionPolicy
+        ? this.#createP2pSignaling(options.p2p)
+        : null;
+    if (this.#p2pSignaling) {
+      this.relayIngress.attachP2pSignaling(this.#p2pSignaling);
+    }
     if (this.enabled) {
       queueMicrotask(() => {
         if (this.disposed) return;
@@ -394,6 +421,7 @@ export class MobileGatewayRuntime {
   async close(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    await this.#p2pSignaling?.close().catch(() => {});
     await this.p2p?.close().catch(() => {});
     let disposerError: unknown = null;
     for (const dispose of this.#disposers.splice(0).reverse()) {
@@ -417,11 +445,30 @@ export class MobileGatewayRuntime {
 
   async validateNoiseStartup(): Promise<void> {
     if (!this.enabled || this.noiseExecutablePath === null) return;
-    await probeMobileNoiseBinary(this.noiseExecutablePath);
+    await probeMobileNoiseBinary(this.noiseExecutablePath, {
+      requireP2pBinding: this.p2p !== null,
+    });
   }
 
-  #createP2pAdapter(configuration: GatewayP2pRuntimeConfiguration): GatewayP2pAdapter {
-    if (!configuration.authority || !configuration.noiseEngine) {
+  #createP2pAdapter(
+    configuration: GatewayP2pRuntimeConfiguration,
+    sharedNoiseEngine: GatewayNoiseEngine,
+  ): GatewayP2pAdapter {
+    const routePolicy =
+      configuration.authority ??
+      (configuration.productionPolicy
+        ? createGatewayP2pProductionRoutePolicyProvider(
+            this.relayIngress,
+            configuration.productionPolicy,
+            this.now,
+          )
+        : null);
+    const p2pNoiseEngine =
+      configuration.noiseEngine ??
+      (sharedNoiseEngine instanceof RustNoiseResponderEngine
+        ? createRustP2pNoiseResponderEngine(sharedNoiseEngine)
+        : null);
+    if (!routePolicy || !p2pNoiseEngine) {
       throw new Error("gateway_p2p_configuration_invalid");
     }
     const authority = createGatewayP2pRuntimeAuthority({
@@ -430,7 +477,7 @@ export class MobileGatewayRuntime {
       identityRepository: this.identityRepository,
       identityService: this.identityService,
       relayCredentials: this.relayCredentials,
-      policy: configuration.authority,
+      policy: routePolicy,
       now: this.now,
     });
     const writeGate = createGatewayP2pGlobalWriteGate({
@@ -475,7 +522,7 @@ export class MobileGatewayRuntime {
         ? {}
         : { allowStagedRequest: configuration.allowStagedRequest }),
       writeGate,
-      noiseEngine: configuration.noiseEngine,
+      noiseEngine: p2pNoiseEngine,
       verifyTicket: (ticket, canonicalBytes) =>
         authority.verifyTicket(ticket, canonicalBytes),
       authorize: (input) => authority.authorize(input),
@@ -483,6 +530,35 @@ export class MobileGatewayRuntime {
       classifyRequest: (auth, method) =>
         this.registry.resolve(auth).methods.get(method)?.registration.safety ?? null,
       gatewayX25519PrivateKey: () => Uint8Array.from(this.gateway.x25519Seed),
+    });
+  }
+
+  #createP2pSignaling(
+    configuration: GatewayP2pRuntimeConfiguration,
+  ): GatewayP2pProductionSignaling {
+    if (!this.p2p || !configuration.productionPolicy) {
+      throw new Error("gateway_p2p_signaling_configuration_invalid");
+    }
+    const policyProvider = createGatewayP2pProductionRoutePolicyProvider(
+      this.relayIngress,
+      configuration.productionPolicy,
+      this.now,
+    );
+    return new GatewayP2pProductionSignaling({
+      adapter: this.p2p,
+      gateway: this.gateway,
+      signer: this.signer,
+      identityRepository: this.identityRepository,
+      identityService: this.identityService,
+      relayCredentials: this.relayCredentials,
+      policyProvider,
+      now: this.now,
+      randomBytes: (size) => Uint8Array.from(this.#randomBytes(size)),
+      timers: configuration.timers ?? systemGatewayP2pTimers,
+      ...(configuration.stunServers === undefined
+        ? {}
+        : { stunServers: configuration.stunServers }),
+      onCleanupError: () => {},
     });
   }
 }
