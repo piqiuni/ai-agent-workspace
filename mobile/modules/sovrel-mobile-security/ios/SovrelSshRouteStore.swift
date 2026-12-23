@@ -212,13 +212,15 @@ final class SovrelSshRouteStore {
       ) where (existing["routeHandle"] as? String) != (pending["routeHandle"] as? String) {
         try revokeRecord(existing, reason: "approval_superseded", now: now)
       }
+      guard let oldHandle = pending["routeHandle"] as? String else {
+        throw sovrelError("ssh_credential_unavailable")
+      }
+      let newHandle = "sshroute:v1:\(UUID().uuidString.lowercased())"
       var updated = pending
+      updated["routeHandle"] = newHandle
       updated["approvalStatus"] = "approved"
       updated["approvalRevision"] = grantRevision
-      guard
-        let routeHandle = updated["routeHandle"] as? String,
-        let routeId = updated["routeId"] as? String
-      else {
+      guard let routeId = updated["routeId"] as? String else {
         throw sovrelError("ssh_credential_unavailable")
       }
       updated["routeDigest"] = routeDigestFor(
@@ -229,7 +231,8 @@ final class SovrelSshRouteStore {
         bootstrapDigest: bootstrapDigest,
         epoch: epoch
       )
-      try store.write(routePrefix + routeHandle, value: updated)
+      // Rust route handles are immutable; each approved revision gets a fresh handle.
+      try store.write(routePrefix + newHandle, value: updated)
       try putIndexEntry(updated)
       try writeLookup(
         lookupName(
@@ -238,7 +241,7 @@ final class SovrelSshRouteStore {
           route: route,
           revision: grantRevision
         ),
-        routeHandle: routeHandle
+        routeHandle: newHandle
       )
       try? store.remove(
         lookupName(
@@ -248,6 +251,12 @@ final class SovrelSshRouteStore {
           revision: 0
         )
       )
+      try persistTombstone(
+        tombstoneRoutePrefix + oldHandle,
+        routeTombstone(pending, reason: "approval_promoted", now: now, epoch: epoch)
+      )
+      try? store.remove(routePrefix + oldHandle)
+      try? removeIndexEntry(oldHandle)
     }
   }
 
@@ -311,18 +320,36 @@ final class SovrelSshRouteStore {
       "keyHandle": oldKey,
     ])
 
+    let oldHandle = routeHandle
+    let newHandle = "sshroute:v1:\(UUID().uuidString.lowercased())"
     let newKey = "sshkey:v1:\(UUID().uuidString.lowercased())"
     var seed = try randomSeed()
     defer { zero(&seed) }
     let public = try inspectSeed(seed)
     var updated = record
+    updated["routeHandle"] = newHandle
     updated["keyHandle"] = newKey
     updated["revision"] = revision + 1
     updated["rotatedAt"] = now
     do {
       try writeSeed(newKey, seed: seed)
-      try store.write(routePrefix + routeHandle, value: updated)
+      try store.write(routePrefix + newHandle, value: updated)
       try putIndexEntry(updated)
+      try writeLookup(
+        lookupName(
+          gatewayId: record["gatewayId"] as? String ?? "",
+          deviceId: record["deviceId"] as? String ?? "",
+          route: try routeFromRecord(record),
+          revision: (record["approvalRevision"] as? NSNumber)?.int64Value ?? 0
+        ),
+        routeHandle: newHandle
+      )
+      try persistTombstone(
+        tombstoneRoutePrefix + oldHandle,
+        routeTombstone(record, reason: "credential_rotated", now: now, epoch: epoch)
+      )
+      try? store.remove(routePrefix + oldHandle)
+      try? removeIndexEntry(oldHandle)
       try? store.remove(seedPrefix + oldKey)
     } catch {
       if error is Exception { throw error }

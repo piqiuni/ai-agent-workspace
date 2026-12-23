@@ -1,26 +1,58 @@
 import {
   NativeSecurityError,
+  type MobilePlatform,
+  type NativeSecurityAdapter,
+  type RelayCredentialStatus,
 } from '../../security/contracts';
 import {
   E2eeAdapterError,
   ProtocolAdapterError,
   isOpaqueUserScope,
+  type MobileE2eeFactory,
+  type MobileProtocolClient,
+  type MobileProtocolClientFactory,
   type MobileProtocolSubscription,
 } from '../../transport/e2eeContracts';
+import type { RelayDialer } from '../../transport/relay/relayTransport';
+import type { ConnectionMetadataStore } from './connectionStore';
+import type { ConnectionEvent } from './connectionState';
 import type {
   GatewayStreamCursor,
   GatewayStreamSubscription,
 } from './gatewaySource';
 import { GatewaySourceError } from './gatewaySourceErrors';
+import type { SshRouteDialer } from './routeDialer';
 import { RelayTransportError } from '../../transport/relay/relayTransport';
 import type {
+  ConnectionScheduler,
   ConnectionFailure,
   ConnectionFailureCode,
   ConnectionState,
   GatewayProtocolReady,
   ProtocolCapabilityView,
   ProtocolMethodView,
+  ReconnectPolicy,
 } from './types';
+
+const CREDENTIAL_REFRESH_LEAD_MS = 5 * 60_000;
+const CREDENTIAL_REFRESH_RETRY_MS = 30_000;
+
+interface ConnectionControllerDependencies {
+  readonly security: NativeSecurityAdapter;
+  readonly relay: RelayDialer;
+  readonly sshRoute?: SshRouteDialer;
+  readonly e2ee: MobileE2eeFactory;
+  readonly protocol: MobileProtocolClientFactory;
+  readonly store: ConnectionMetadataStore;
+  readonly platform: MobilePlatform;
+  readonly now?: () => number;
+  readonly randomBytes?: (length: number) => Uint8Array;
+  readonly scheduler?: ConnectionScheduler;
+  readonly reconnectPolicy?: ReconnectPolicy;
+  readonly handshakeTimeoutMs?: number;
+  readonly onMetadataError?: () => void;
+  readonly onAuthorizationRevoked?: () => Promise<void> | void;
+}
 
 class AttemptCancelled extends Error {}
 class AttemptTimeout extends Error {
@@ -257,16 +289,133 @@ function adaptGatewayStreamSubscription(
   });
 }
 
+function withControllerTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  scheduler: ConnectionScheduler,
+  onTimeout: () => Error,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = scheduler.schedule(() => {
+      if (settled) return;
+      settled = true;
+      reject(onTimeout());
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        scheduler.cancel(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        scheduler.cancel(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function connectionFailureEvent(code: ConnectionFailureCode, at: number): ConnectionEvent {
+  return {
+    type: 'failed',
+    failure: Object.freeze({ code, retryable: false, at }),
+    at,
+  };
+}
+
+function credentialRefreshDelay(
+  status: RelayCredentialStatus,
+  nowMs: number,
+  overrideDelayMs?: number,
+): number | null {
+  if (status.state !== 'valid' && status.state !== 'recovery') return null;
+  const remaining = status.expiresAt - nowMs;
+  if (remaining <= 0) return null;
+  return overrideDelayMs ?? Math.max(1_000, remaining - CREDENTIAL_REFRESH_LEAD_MS);
+}
+
+interface RelayCredentialRefreshInput {
+  readonly security: Pick<
+    NativeSecurityAdapter,
+    'applyRelayCredentialRefresh' | 'getRelayCredentialStatus'
+  >;
+  readonly gatewayId: string;
+  readonly deviceId: string;
+  readonly randomBytes: (length: number) => Uint8Array;
+  readonly protocol: MobileProtocolClient;
+  readonly routeId: string;
+  readonly status: RelayCredentialStatus;
+}
+
+async function performRelayCredentialRefresh(
+  input: RelayCredentialRefreshInput,
+): Promise<RelayCredentialStatus> {
+  const { security, gatewayId, deviceId, randomBytes, protocol, routeId, status } = input;
+  if (status.state === 'missing' || status.state === 'pending') return status;
+  const operationId = uuidFromRandomBytes(randomBytes(16));
+  const receipt = await protocol.request(
+    'relay.credential.refresh',
+    { routeId, knownEpoch: status.epoch },
+    { operationId },
+  );
+  if (
+    !isRecord(receipt) ||
+    !['accepted', 'completed'].includes(String(receipt.state)) ||
+    !isRecord(receipt.resultRef) ||
+    receipt.resultRef.kind !== 'mobile-relay-credential-refresh' ||
+    receipt.resultRef.id !== operationId
+  ) {
+    throw new ProtocolAdapterError('protocol_failed');
+  }
+  const fetched = await protocol.request('relay.credential.get', { routeId, operationId });
+  if (
+    !isRecord(fetched) ||
+    !isRecord(fetched.descriptor) ||
+    fetched.descriptor.v !== 1 ||
+    fetched.descriptor.type !== 'mobile-relay-credential-refresh' ||
+    fetched.descriptor.gatewayId !== gatewayId ||
+    fetched.descriptor.routeId !== routeId ||
+    fetched.descriptor.deviceId !== deviceId ||
+    fetched.descriptor.operationId !== operationId ||
+    typeof fetched.signature !== 'string' ||
+    !/^[A-Za-z0-9_-]{86}$/.test(fetched.signature)
+  ) {
+    throw new ProtocolAdapterError('protocol_failed');
+  }
+  await security.applyRelayCredentialRefresh({
+    routeId,
+    deviceId,
+    decision: fetched.descriptor,
+    signature: fetched.signature,
+  });
+  const updated = await security.getRelayCredentialStatus({ routeId, deviceId });
+  if (updated.state !== 'valid' && updated.state !== 'recovery') {
+    throw new NativeSecurityError('relay_credential_unavailable');
+  }
+  return updated;
+}
+
 export {
   AttemptCancelled,
   AttemptTimeout,
+  ConnectionControllerDependencies,
+  CREDENTIAL_REFRESH_LEAD_MS,
+  CREDENTIAL_REFRESH_RETRY_MS,
   adaptGatewayStreamSubscription,
   assertOperationId,
   classifyConnectionFailure,
+  connectionFailureEvent,
+  credentialRefreshDelay,
   defaultRandomBytes,
   fatalProtocolError,
   findSupportedMethod,
   isRecord,
+  performRelayCredentialRefresh,
   uuidFromRandomBytes,
   validateProtocolReady,
+  withControllerTimeout,
 };

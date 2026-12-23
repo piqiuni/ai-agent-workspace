@@ -137,7 +137,10 @@ internal class SovrelSshRouteStore(
           revokeRecord(entry, "approval_superseded", now)
         }
       }
+      val oldHandle = pending.getString("routeHandle")
+      val newHandle = "sshroute:v1:${UUID.randomUUID()}"
       val updated = JSONObject(pending.toString())
+        .put("routeHandle", newHandle)
         .put("approvalStatus", "approved")
         .put("approvalRevision", grantRevision)
         .put(
@@ -151,13 +154,20 @@ internal class SovrelSshRouteStore(
             epoch,
           ),
         )
-      store.write(ROUTE_PREFIX + updated.getString("routeHandle"), updated)
+      // Rust route handles are immutable; each approved revision gets a fresh handle.
+      store.write(ROUTE_PREFIX + newHandle, updated)
       putIndexEntry(updated)
       writeLookup(
         lookupName(gatewayId, deviceId, route, grantRevision),
-        updated.getString("routeHandle"),
+        newHandle,
       )
       runCatching { store.remove(lookupName(gatewayId, deviceId, route, 0)) }
+      persistTombstone(
+        TOMBSTONE_ROUTE_PREFIX + oldHandle,
+        routeTombstone(pending, "approval_promoted", now, epoch),
+      )
+      runCatching { store.remove(ROUTE_PREFIX + oldHandle) }
+      runCatching { removeIndexEntry(oldHandle) }
     }
   }
 
@@ -219,17 +229,35 @@ internal class SovrelSshRouteStore(
       )
     }
 
+    val oldHandle = record.getString("routeHandle")
+    val newHandle = "sshroute:v1:${UUID.randomUUID()}"
     val newKey = "sshkey:v1:${UUID.randomUUID()}"
     val seed = ByteArray(32).also(secureRandom::nextBytes)
     try {
       val public = inspectSeed(seed)
       val updated = JSONObject(record.toString())
+        .put("routeHandle", newHandle)
         .put("keyHandle", newKey)
         .put("revision", revision + 1)
         .put("rotatedAt", now)
       store.writeBytes(SEED_PREFIX + newKey, seed)
-      store.write(ROUTE_PREFIX + routeHandle, updated)
+      store.write(ROUTE_PREFIX + newHandle, updated)
       putIndexEntry(updated)
+      writeLookup(
+        lookupName(
+          record.getString("gatewayId"),
+          record.getString("deviceId"),
+          routeFromRecord(record),
+          record.getLong("approvalRevision"),
+        ),
+        newHandle,
+      )
+      persistTombstone(
+        TOMBSTONE_ROUTE_PREFIX + oldHandle,
+        routeTombstone(record, "credential_rotated", now),
+      )
+      runCatching { store.remove(ROUTE_PREFIX + oldHandle) }
+      runCatching { removeIndexEntry(oldHandle) }
       runCatching { store.remove(SEED_PREFIX + oldKey) }
       return view(updated, public)
     } catch (error: Throwable) {

@@ -6,6 +6,8 @@ export const englishConnectSourceCopy = {
   sourceRealReadyBody: 'Authenticated connection · {capabilities} capabilities · {marker}',
   sourcePendingBody: 'A paired Gateway is selected. Data access stays closed until authentication completes.',
   sourceUnavailableBody: 'No trusted Gateway session is available. Data access is closed.',
+  rotateSshKey: 'Rotate SSH key',
+  errorSshKeyProvisioning: 'SSH pairing needs the phone public key installed in the dedicated Windows account before connecting. Configure the authorized_keys uploader and retry.',
 } as const;
 
 export const chineseConnectSourceCopy: Readonly<Record<keyof typeof englishConnectSourceCopy, string>> = {
@@ -16,6 +18,8 @@ export const chineseConnectSourceCopy: Readonly<Record<keyof typeof englishConne
   sourceRealReadyBody: '已认证连接 · {capabilities} 项能力 · {marker}',
   sourcePendingBody: '已选择配对网关；认证完成前保持关闭数据访问。',
   sourceUnavailableBody: '当前没有可信的网关会话，数据访问已关闭。',
+  rotateSshKey: '轮换 SSH 密钥',
+  errorSshKeyProvisioning: 'SSH 配对需要先将手机公钥安装到专用 Windows 账号，再发起连接。请配置 authorized_keys 上传器后重试。',
 };
 
 export const englishMoreDataSourceCopy = {

@@ -30,14 +30,21 @@ import {
 import {
   AttemptCancelled,
   AttemptTimeout,
+  CREDENTIAL_REFRESH_LEAD_MS,
+  CREDENTIAL_REFRESH_RETRY_MS,
   adaptGatewayStreamSubscription,
   classifyConnectionFailure,
+  connectionFailureEvent,
+  credentialRefreshDelay,
   defaultRandomBytes,
   fatalProtocolError,
   findSupportedMethod,
   isRecord,
+  performRelayCredentialRefresh,
   uuidFromRandomBytes,
   validateProtocolReady,
+  withControllerTimeout,
+  type ConnectionControllerDependencies,
 } from './connectionControllerSupport';
 import type { ConnectionMetadataStore } from './connectionStore';
 import type { GatewayStreamOpenInput, GatewayStreamSubscription } from './gatewaySource';
@@ -67,25 +74,7 @@ import {
   type ReconnectPolicy,
 } from './types';
 
-export interface ConnectionControllerDependencies {
-  readonly security: NativeSecurityAdapter;
-  readonly relay: RelayDialer;
-  readonly sshRoute?: SshRouteDialer;
-  readonly e2ee: MobileE2eeFactory;
-  readonly protocol: MobileProtocolClientFactory;
-  readonly store: ConnectionMetadataStore;
-  readonly platform: MobilePlatform;
-  readonly now?: () => number;
-  readonly randomBytes?: (length: number) => Uint8Array;
-  readonly scheduler?: ConnectionScheduler;
-  readonly reconnectPolicy?: ReconnectPolicy;
-  readonly handshakeTimeoutMs?: number;
-  readonly onMetadataError?: () => void;
-  readonly onAuthorizationRevoked?: () => Promise<void> | void;
-}
-
-const CREDENTIAL_REFRESH_LEAD_MS = 5 * 60_000;
-const CREDENTIAL_REFRESH_RETRY_MS = 30_000;
+export type { ConnectionControllerDependencies };
 
 export class GatewayConnectionController {
   readonly #record: ApprovedGatewayRecord;
@@ -212,7 +201,12 @@ export class GatewayConnectionController {
 
   async connect(): Promise<ConnectionState> {
     if (this.#disposed || this.#record.gateway.id.length === 0) return this.#state;
-    if (!(await this.#retryPendingSshClose())) return this.#state;
+    if (
+      this.#sshClosePending &&
+      !(await this.#runCleanup('retry_ssh_close'))
+    ) {
+      return this.#state;
+    }
     if (
       this.#state.phase === 'connecting' ||
       this.#state.phase === 'authenticating' ||
@@ -263,7 +257,7 @@ export class GatewayConnectionController {
   }
 
   async #connectAttempt(attempt: number): Promise<void> {
-    if (!(await this.#retryPendingSshClose())) return;
+    if (this.#sshClosePending && !(await this.#runCleanup('retry_ssh_close'))) return;
     const route = selectGatewayRoute(this.#record.routes, this.#sshRoute);
     const generation = ++this.#generation;
     if (!route) {
@@ -560,9 +554,11 @@ export class GatewayConnectionController {
       }
       if (this.#channel === channel) this.#channel = null;
       this.#sshClosePending = null;
-      this.#clearChannelListeners();
+      this.#stopChannelListeners?.();
+      this.#stopChannelListeners = null;
     } else {
-      this.#clearChannelListeners();
+      this.#stopChannelListeners?.();
+      this.#stopChannelListeners = null;
       this.#sshClosePending = null;
     }
     const protocol = this.#protocol;
@@ -579,39 +575,17 @@ export class GatewayConnectionController {
     if (handshake) await handshake.abort().catch(() => {});
   }
 
-  #clearChannelListeners(): void {
-    const stopChannelListeners = this.#stopChannelListeners;
-    this.#stopChannelListeners = null;
-    stopChannelListeners?.();
-  }
-
   #closeChannelWithTimeout(
     channel: GatewayRouteChannel,
     code: number,
     reason: string,
   ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const timer = this.#scheduler.schedule(() => {
-        if (settled) return;
-        settled = true;
-        reject(sshDirectClientError('ssh_tunnel_close_failed'));
-      }, this.#handshakeTimeoutMs);
-      channel.close(code, reason).then(
-        () => {
-          if (settled) return;
-          settled = true;
-          this.#scheduler.cancel(timer);
-          resolve();
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          this.#scheduler.cancel(timer);
-          reject(error);
-        },
-      );
-    });
+    return withControllerTimeout(
+      channel.close(code, reason),
+      this.#handshakeTimeoutMs,
+      this.#scheduler,
+      () => sshDirectClientError('ssh_tunnel_close_failed'),
+    );
   }
 
   async #runCleanup(reason: string): Promise<boolean> {
@@ -619,56 +593,18 @@ export class GatewayConnectionController {
       await this.#cleanupAttempt(reason);
       return true;
     } catch {
-      this.#reportSshCloseFailure();
+      this.#dispatch(connectionFailureEvent('ssh_tunnel_close_failed', this.#now()));
       return false;
     }
   }
 
-  async #retryPendingSshClose(): Promise<boolean> {
-    if (!this.#sshClosePending) return true;
-    return this.#runCleanup('retry_ssh_close');
-  }
-
-  #reportSshCloseFailure(): void {
-    this.#reportFailure('ssh_tunnel_close_failed');
-  }
-
-  #reportFailure(code: ConnectionFailure['code']): void {
-    const at = this.#now();
-    this.#dispatch({
-      type: 'failed',
-      failure: Object.freeze({
-        code,
-        retryable: false,
-        at,
-      }),
-      at,
-    });
-  }
-
   #withTimeout<T>(promise: Promise<T>, domain: 'e2ee' | 'protocol'): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      let settled = false;
-      const timer = this.#scheduler.schedule(() => {
-        if (settled) return;
-        settled = true;
-        reject(new AttemptTimeout(domain));
-      }, this.#handshakeTimeoutMs);
-      promise.then(
-        (value) => {
-          if (settled) return;
-          settled = true;
-          this.#scheduler.cancel(timer);
-          resolve(value);
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          this.#scheduler.cancel(timer);
-          reject(error);
-        },
-      );
-    });
+    return withControllerTimeout(
+      promise,
+      this.#handshakeTimeoutMs,
+      this.#scheduler,
+      () => new AttemptTimeout(domain),
+    );
   }
 
   #ensureGeneration(generation: number): void {
@@ -697,19 +633,9 @@ export class GatewayConnectionController {
     overrideDelayMs?: number,
   ): void {
     this.#clearCredentialRefreshTimer();
-    if (
-      this.#disposed ||
-      generation !== this.#generation ||
-      this.#state.phase !== 'ready' ||
-      (status.state !== 'valid' && status.state !== 'recovery')
-    ) {
-      return;
-    }
-    const remaining = status.expiresAt - this.#now();
-    if (remaining <= 0) return;
-    const delayMs =
-      overrideDelayMs ??
-      Math.max(1_000, remaining - CREDENTIAL_REFRESH_LEAD_MS);
+    if (this.#disposed || generation !== this.#generation || this.#state.phase !== 'ready') return;
+    const delayMs = credentialRefreshDelay(status, this.#now(), overrideDelayMs);
+    if (delayMs === null) return;
     this.#credentialRefreshTimer = this.#scheduler.schedule(() => {
       this.#credentialRefreshTimer = null;
       void this.#refreshCredentialAfterReady(generation, routeId);
@@ -766,54 +692,15 @@ export class GatewayConnectionController {
     routeId: string,
     status: RelayCredentialStatus,
   ): Promise<RelayCredentialStatus> {
-    if (status.state === 'missing' || status.state === 'pending') return status;
-    const operationId = uuidFromRandomBytes(this.#randomBytes(16));
-    const receipt = await protocol.request(
-      'relay.credential.refresh',
-      { routeId, knownEpoch: status.epoch },
-      { operationId },
-    );
-    if (
-      !isRecord(receipt) ||
-      !['accepted', 'completed'].includes(String(receipt.state)) ||
-      !isRecord(receipt.resultRef) ||
-      receipt.resultRef.kind !== 'mobile-relay-credential-refresh' ||
-      receipt.resultRef.id !== operationId
-    ) {
-      throw new ProtocolAdapterError('protocol_failed');
-    }
-    const fetched = await protocol.request('relay.credential.get', {
-      routeId,
-      operationId,
-    });
-    if (
-      !isRecord(fetched) ||
-      !isRecord(fetched.descriptor) ||
-      fetched.descriptor.v !== 1 ||
-      fetched.descriptor.type !== 'mobile-relay-credential-refresh' ||
-      fetched.descriptor.gatewayId !== this.#record.gateway.id ||
-      fetched.descriptor.routeId !== routeId ||
-      fetched.descriptor.deviceId !== this.#record.deviceId ||
-      fetched.descriptor.operationId !== operationId ||
-      typeof fetched.signature !== 'string' ||
-      !/^[A-Za-z0-9_-]{86}$/.test(fetched.signature)
-    ) {
-      throw new ProtocolAdapterError('protocol_failed');
-    }
-    await this.#security.applyRelayCredentialRefresh({
-      routeId,
+    return performRelayCredentialRefresh({
+      security: this.#security,
+      gatewayId: this.#record.gateway.id,
       deviceId: this.#record.deviceId,
-      decision: fetched.descriptor,
-      signature: fetched.signature,
-    });
-    const updated = await this.#security.getRelayCredentialStatus({
+      randomBytes: this.#randomBytes,
+      protocol,
       routeId,
-      deviceId: this.#record.deviceId,
+      status,
     });
-    if (updated.state !== 'valid' && updated.state !== 'recovery') {
-      throw new NativeSecurityError('relay_credential_unavailable');
-    }
-    return updated;
   }
 
   #dispatch(event: ConnectionEvent): void {
@@ -899,7 +786,7 @@ export class GatewayConnectionController {
     try {
       await this.#onAuthorizationRevoked?.();
     } catch {
-      this.#reportFailure('native_security_unavailable');
+      this.#dispatch(connectionFailureEvent('native_security_unavailable', this.#now()));
       return;
     }
     if (!cleaned) return;
