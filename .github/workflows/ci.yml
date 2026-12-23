@@ -64,7 +64,7 @@ jobs:
         env:
           SOVREL_MOBILE_E2EE_BIN: ${{ github.workspace }}/artifacts/mobile-noise/linux-x64/noise_gateway
           SOVREL_REQUIRE_MOBILE_E2EE_TESTS: "1"
-        run: node --import tsx --test server/test/mobile-p2p-noise-sidecar.test.ts server/test/mobile-p2p-production-signaling.test.ts
+        run: npm run test:mobile-p2p-gateway
 
       - name: Gateway + Relay + Noise sidecar E2E
         run: npm run test:mobile-gateway-e2e
@@ -121,7 +121,7 @@ jobs:
         env:
           SOVREL_MOBILE_E2EE_BIN: ${{ github.workspace }}/artifacts/mobile-noise/win32-x64/noise_gateway.exe
           SOVREL_REQUIRE_MOBILE_E2EE_TESTS: "1"
-        run: node --import tsx --test server/test/mobile-p2p-noise-sidecar.test.ts server/test/mobile-p2p-production-signaling.test.ts
+        run: npm run test:mobile-p2p-gateway
 
       - name: Gateway + Relay + Noise sidecar E2E
         run: npm run test:mobile-gateway-e2e
