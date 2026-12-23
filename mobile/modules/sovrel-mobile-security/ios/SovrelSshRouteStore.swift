@@ -540,7 +540,7 @@ final class SovrelSshRouteStore {
   func beginDeviceRevocation(identityDeviceId: String, now: Int64) throws -> Int64 {
     let epoch = try advanceEpoch()
     for record in try indexRecords() where
-      (record["deviceId"] as? String) == identityDeviceId
+      (record["deviceId"] as? String) == identityDeviceId {
       try revokeRecord(record, reason: "device_revoked", now: now, epoch: epoch)
     }
     return epoch
