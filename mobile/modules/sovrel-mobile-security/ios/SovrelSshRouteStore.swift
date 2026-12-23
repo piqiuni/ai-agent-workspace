@@ -408,6 +408,9 @@ final class SovrelSshRouteStore {
     guard record["deviceId"] as? String == identityDeviceId else {
       throw sovrelError("device_identity_mismatch")
     }
+    guard record["approvalStatus"] as? String == "approved" else {
+      throw sovrelError("ssh_route_not_approved")
+    }
     guard
       let oldKey = record["keyHandle"] as? String,
       let revision = (record["revision"] as? NSNumber)?.int64Value,
@@ -451,7 +454,8 @@ final class SovrelSshRouteStore {
           gatewayId: record["gatewayId"] as? String ?? "",
           deviceId: record["deviceId"] as? String ?? "",
           route: try routeFromRecord(record),
-          revision: (record["approvalRevision"] as? NSNumber)?.int64Value ?? 0
+          revision: (record["approvalRevision"] as? NSNumber)?.int64Value ?? 0,
+          bootstrapDigest: record["bootstrapDigest"] as? String
         ),
         routeHandle: newHandle
       )

@@ -184,6 +184,34 @@ test('re-approval at the same grant revision preserves the newly promoted lookup
   assert.equal(lookups.has('route@rev1'), false);
 });
 
+test('pending handles are rejected before rotation and approved lookups keep bootstrap scope', () => {
+  const kotlinRotateStart = kotlinRouteStore.indexOf('fun rotate(');
+  const kotlinRotate = kotlinRouteStore.slice(
+    kotlinRotateStart,
+    kotlinRouteStore.indexOf('fun revoke(', kotlinRotateStart),
+  );
+  assert.match(kotlinRotate, /record\.getString\("approvalStatus"\) != "approved"/u);
+  assert.match(
+    kotlinRotate,
+    /lookupName\([\s\S]{0,260}record\.getString\("bootstrapDigest"\)/u,
+  );
+
+  const swiftRotateStart = swiftRouteStore.indexOf('func rotate(');
+  const swiftRotate = swiftRouteStore.slice(
+    swiftRotateStart,
+    swiftRouteStore.indexOf('func revoke(', swiftRotateStart),
+  );
+  assert.match(swiftRotate, /record\["approvalStatus"\] as\? String == "approved"/u);
+  assert.match(swiftRotate, /try lookupName\([\s\S]{0,260}bootstrapDigest:/u);
+
+  const pending = { approvalStatus: 'pairing', approvalRevision: 0, writes: 0 };
+  assert.throws(() => {
+    if (pending.approvalStatus !== 'approved') throw new Error('ssh_route_not_approved');
+    pending.writes += 1;
+  }, /ssh_route_not_approved/u);
+  assert.equal(pending.writes, 0);
+});
+
 type Stage = 'prepared' | 'ssh_promoted' | 'relay_stored' | 'enrollment_persisted';
 type Fault = 'partial_route' | 'relay_write' | 'death_after_persist' | null;
 

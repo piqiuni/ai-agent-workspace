@@ -13,7 +13,7 @@ import type { MobilePlatform } from '../../security/contracts';
 import { GatewayConnectionController } from './connectionController';
 import {
   cleanupFailedSshRotation,
-  removeApprovedGatewayServerKeys,
+  forgetApprovedGatewaySelection,
 } from './connectionRemoval';
 import { initialConnectionState } from './connectionState';
 import {
@@ -308,16 +308,18 @@ export function GatewayConnectionProvider({
     if (!selectedRecord) return;
     if (controller) await controller.disconnect();
     try {
-      await removeApprovedGatewayServerKeys({
+      await forgetApprovedGatewaySelection({
         record: selectedRecord,
         sshCredentials: runtimeRef.current.sshCredentials,
         authorizedKeyUploader,
+        revokeLocal: async () => {
+          await runtimeRef.current.sshCredentials?.revokeGateway({
+            gatewayId: selectedRecord.gateway.id,
+            deviceId: selectedRecord.deviceId,
+          });
+        },
+        removeMetadata: () => runtimeRef.current.store.remove(selectedRecord.recordId),
       });
-      await runtimeRef.current.sshCredentials?.revokeGateway({
-        gatewayId: selectedRecord.gateway.id,
-        deviceId: selectedRecord.deviceId,
-      });
-      await runtimeRef.current.store.remove(selectedRecord.recordId);
       setMetadataStorageState('ready');
     } catch {
       setMetadataStorageState('unavailable');

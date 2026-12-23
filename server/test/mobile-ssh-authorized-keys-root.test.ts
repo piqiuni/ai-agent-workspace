@@ -645,7 +645,7 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
     assert.ok(runtime.identityRepository.listActiveGrants(device.bundle.deviceId, OWNER).length > 0);
 
     const seventhKey = sshPublicKeyFixture();
-    await uploader({
+    const seventhRequest = {
       gatewayId: runtime.gateway.gatewayId,
       deviceId: device.bundle.deviceId,
       bootstrapDigest: repairDigest,
@@ -655,7 +655,8 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
       publicKey: seventhKey.publicKey,
       keyFingerprint: seventhKey.fingerprint,
       authorizedKeysLine: formatSshAuthorizedKeysLine(route, seventhKey.publicKey),
-    });
+    } as const;
+    await uploader(seventhRequest);
     assert.deepEqual(openSshKeyFingerprints(authorizedKeys), [seventhKey.fingerprint]);
     const recoveryBinding = binding(
       runtime,
@@ -681,6 +682,7 @@ test("production SSH provisioning root drives empty key -> enroll -> approve -> 
     await liveAfterReauth.waitClosed();
     assert.equal(provisioner.isFingerprintActive(device.bundle.deviceId, seventhKey.fingerprint), false);
     assert.deepEqual(openSshKeyFingerprints(authorizedKeys), []);
+    await removeUploadedKey(seventhRequest);
     const fifthKey = sshPublicKeyFixture();
     await assert.rejects(async () => {
       await uploader({

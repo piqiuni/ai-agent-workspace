@@ -317,6 +317,9 @@ internal class SovrelSshRouteStore(
     if (record.getString("deviceId") != identityDeviceId) {
       throw SovrelSecurityException("device_identity_mismatch")
     }
+    if (record.getString("approvalStatus") != "approved") {
+      throw SovrelSecurityException("ssh_route_not_approved")
+    }
     val oldKey = record.getString("keyHandle")
     val revision = record.getLong("revision")
     val oldSeed = readSeed(oldKey)
@@ -356,6 +359,7 @@ internal class SovrelSshRouteStore(
           record.getString("deviceId"),
           routeFromRecord(record),
           record.getLong("approvalRevision"),
+          record.getString("bootstrapDigest"),
         ),
         newHandle,
       )

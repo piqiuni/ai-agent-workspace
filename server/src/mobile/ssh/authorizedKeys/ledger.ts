@@ -284,6 +284,41 @@ export class SshAuthorizedKeyLedger {
     ).removed;
   }
 
+  retireSupersededDeviceRoutes(input: {
+    readonly deviceId: string;
+    readonly userId: string;
+    readonly keepIntentId: string;
+    readonly reason: string;
+  }): number {
+    const rows = this.#database.prepare(
+      `SELECT * FROM mobile_ssh_authorized_keys
+       WHERE gateway_id = ? AND device_id = ? AND user_id = ? AND intent_id <> ?
+         AND status IN ('upsert_pending', 'active')`,
+    ).all(
+      this.#gatewayId,
+      input.deviceId,
+      input.userId,
+      input.keepIntentId,
+    ) as unknown as StoredAuthorizedKeyRow[];
+    const pairingBindingsTable = this.#database.prepare(
+      `SELECT 1 AS found FROM sqlite_master
+       WHERE type = 'table' AND name = 'mobile_ssh_pairing_bindings'`,
+    ).get();
+    if (pairingBindingsTable) {
+      this.#database.prepare(
+        `DELETE FROM mobile_ssh_pairing_bindings
+         WHERE gateway_id = ? AND device_id = ? AND user_id = ? AND intent_id <> ?`,
+      ).run(this.#gatewayId, input.deviceId, input.userId, input.keepIntentId);
+    }
+    if (rows.length === 0) return 0;
+    this.#revocations.recordRows(rows, input.reason, input.userId, undefined, this.#now());
+    return this.queueRemoval(
+      rows.map((row) => [row.gateway_id, row.device_id, row.route_id, row.key_handle] as const),
+      input.reason,
+      input.userId,
+    ).removed;
+  }
+
   removeDeviceRoute(deviceId: string, route: MobileRoute, reason = "authorization_revoked"): number {
     const routeId = sshAuthorizedKeyRouteId(route, this.#policy);
     const rows = this.#database.prepare(

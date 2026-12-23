@@ -137,7 +137,7 @@ export class SshAuthorizedKeyProvisioner {
     if (input.action !== "remove") {
       throw new SshAuthorizedKeyProvisionerError("invalid_request", "device remove action is invalid");
     }
-    const binding = this.#resolveDeviceProof(input);
+    const binding = this.#resolveDeviceProof(input, { allowInactive: true });
     const result = this.#ledger.removeExact(binding, "revoked", undefined, {
       revokeRoute: true,
       actorUserId: binding.userId,
@@ -214,6 +214,18 @@ export class SshAuthorizedKeyProvisioner {
 
   removeDevice(deviceId: string, userId?: string, reason = "device_revoked"): number {
     return this.#ledger.removeDevice(deviceId, userId, reason);
+  }
+
+  retireSupersededDeviceRoutes(input: {
+    readonly deviceId: string;
+    readonly userId: string;
+    readonly keepIntentId: string;
+    readonly reason?: string;
+  }): number {
+    return this.#ledger.retireSupersededDeviceRoutes({
+      ...input,
+      reason: input.reason ?? "approval_superseded",
+    });
   }
 
   removeDeviceRoute(deviceId: string, route: MobileRoute, reason = "authorization_revoked"): number {
@@ -389,7 +401,10 @@ export class SshAuthorizedKeyProvisioner {
     return this.#makeBinding(input, route, intent.userId, intent.id, digest);
   }
 
-  #resolveDeviceProof(input: SshDeviceAuthorizedKeyRequest): ResolvedAuthorizedKeyBinding {
+  #resolveDeviceProof(
+    input: SshDeviceAuthorizedKeyRequest,
+    options: { readonly allowInactive?: boolean } = {},
+  ): ResolvedAuthorizedKeyBinding {
     const now = this.#now();
     const route = this.#validateBindingInput(input);
     if (
@@ -406,7 +421,7 @@ export class SshAuthorizedKeyProvisioner {
       );
     }
     const device = this.#options.repository.findDeviceById(input.deviceId);
-    if (!device || device.status !== "active") {
+    if (!device || (device.status !== "active" && options.allowInactive !== true)) {
       throw new SshAuthorizedKeyProvisionerError(
         "forbidden",
         "device is not active",

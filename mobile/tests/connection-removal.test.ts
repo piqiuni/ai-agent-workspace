@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import {
   cleanupFailedSshRotation,
+  forgetApprovedGatewaySelection,
   removeApprovedGatewayServerKeys,
 } from '../src/features/connect/connectionRemoval';
+import { SshDirectNativeError } from '../src/transport/ssh';
 import type {
   SshAuthorizedKeyRemovalRequest,
   SshAuthorizedKeyUploader,
@@ -151,4 +153,54 @@ test('failed rotation cleans only the staged key through the non-revoking path',
   await cleanupFailedSshRotation({ authorizedKeyUploader: uploader, stagedRequest });
   assert.equal(removals, 0);
   assert.deepEqual(cleaned, [stagedRequest]);
+});
+
+test('forget removes local metadata after native SSH authorization is revoked', async () => {
+  const base = await approvedRecord(
+    new FakeNativeSecurityAdapter(() => NOW),
+    new InMemoryConnectionMetadataStore(),
+    () => NOW,
+  );
+  const record = Object.freeze({
+    ...base,
+    routes: Object.freeze([ROUTE_ONE]),
+  });
+  let serverRemovals = 0;
+  let localRevocations = 0;
+  let metadataRemovals = 0;
+  const missing = () => new SshDirectNativeError('ssh_credential_unavailable');
+  const credentials: SshRouteCredentialManager = {
+    async prepare() { throw missing(); },
+    async authorize() { throw missing(); },
+    async export() { throw missing(); },
+    async rotate() { throw missing(); },
+    async revoke() { throw missing(); },
+    async revokeGateway() {
+      localRevocations += 1;
+      throw missing();
+    },
+  };
+  const uploader: SshAuthorizedKeyUploader = Object.assign(
+    async () => {},
+    {
+      async remove() {
+        serverRemovals += 1;
+      },
+    },
+  );
+  await forgetApprovedGatewaySelection({
+    record,
+    sshCredentials: credentials,
+    authorizedKeyUploader: uploader,
+    revokeLocal: () => credentials.revokeGateway({
+      gatewayId: record.gateway.id,
+      deviceId: record.deviceId,
+    }),
+    removeMetadata: async () => {
+      metadataRemovals += 1;
+    },
+  });
+  assert.equal(serverRemovals, 0);
+  assert.equal(localRevocations, 1);
+  assert.equal(metadataRemovals, 1);
 });

@@ -32,8 +32,9 @@ export function attachSshAuthorizedKeyProvisioner(
     const active = ATTACHED.get(service);
     if (!active) return originalApprove(input);
     const request = runtime.identityRepository.findPairingRequestById(input.requestId);
+    let intent: ReturnType<typeof runtime.identityRepository.findIntentById> = null;
     if (request && request.userId === input.actorUserId) {
-      const intent = runtime.identityRepository.findIntentById(request.intentId);
+      intent = runtime.identityRepository.findIntentById(request.intentId);
       const hasSsh = Array.isArray(intent?.routes) &&
         intent.routes.some((route) => route.kind === "ssh");
       if (hasSsh && !active.assertApprovalReady(input.requestId, input.actorUserId)) {
@@ -45,7 +46,24 @@ export function attachSshAuthorizedKeyProvisioner(
         );
       }
     }
-    return originalApprove(input);
+    const result = originalApprove(input);
+    if (!result.ok || !request || !intent) return result;
+    try {
+      active.retireSupersededDeviceRoutes({
+        deviceId: request.deviceId,
+        userId: request.userId,
+        keepIntentId: request.intentId,
+        reason: "approval_superseded",
+      });
+    } catch {
+      return identityError(
+        "ssh_key_provisioning_failed",
+        "device approval succeeded but superseded SSH authorized key cleanup is pending",
+        503,
+        true,
+      );
+    }
+    return result;
   }) as typeof service.approvePairingRequest;
 
   const originalDeny = service.denyPairingRequest.bind(service);

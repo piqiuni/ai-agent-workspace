@@ -515,39 +515,34 @@ function approvedIntentIdForDevice(
   } catch {
     return null;
   }
-  const rows = dependencies.database.prepare(
+  const row = dependencies.database.prepare(
     `SELECT intent_id FROM mobile_pairing_requests
      WHERE device_id = ? AND user_id = ? AND status = 'approved'
-     ORDER BY decided_at DESC LIMIT 16`,
-  ).all(deviceId, userId) as Array<{ readonly intent_id?: unknown }>;
-  for (const row of rows) {
-    if (typeof row.intent_id !== "string") continue;
-    const intent = dependencies.identityRepository.findIntentById(row.intent_id);
-    if (
-      !intent ||
-      intent.userId !== userId ||
-      intent.gatewayId !== dependencies.gatewayId ||
-      !routeListContains(
-        normalizeMobileRoutesResult(intent.routes, dependencies.gatewayHttpPort),
-        route,
-      )
-    ) {
-      continue;
-    }
-    if (
-      hasActiveAuthorizedKeyLedger(dependencies.database, {
-        gatewayId: dependencies.gatewayId,
-        deviceId,
-        userId,
-        intentId: intent.id,
-        routeId,
-        bootstrapDigest,
-      })
-    ) {
-      return intent.id;
-    }
+     ORDER BY decided_at DESC, rowid DESC LIMIT 1`,
+  ).get(deviceId, userId) as { readonly intent_id?: unknown } | undefined;
+  if (typeof row?.intent_id !== "string") return null;
+  const intent = dependencies.identityRepository.findIntentById(row.intent_id);
+  if (
+    !intent ||
+    intent.userId !== userId ||
+    intent.gatewayId !== dependencies.gatewayId ||
+    !routeListContains(
+      normalizeMobileRoutesResult(intent.routes, dependencies.gatewayHttpPort),
+      route,
+    )
+  ) {
+    return null;
   }
-  return null;
+  return hasActiveAuthorizedKeyLedger(dependencies.database, {
+    gatewayId: dependencies.gatewayId,
+    deviceId,
+    userId,
+    intentId: intent.id,
+    routeId,
+    bootstrapDigest,
+  })
+    ? intent.id
+    : null;
 }
 
 function hasStoredSshBinding(
