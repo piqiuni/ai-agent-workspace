@@ -13,7 +13,7 @@ import {
   isKnownResourceKind,
   minimalReadOnlyGrants,
   parsePairingPayload,
-  selectRelayRoute,
+  selectTransportRoute,
   type PairingBootstrapErrorCode,
 } from './bootstrap';
 import type { ConnectionMetadataStore } from './connectionStore';
@@ -193,7 +193,7 @@ export class PairingCoordinator {
     });
     if (!parsed.ok) throw new PairingFlowError(parsed.error);
     const bootstrap = parsed.value;
-    if (!selectRelayRoute(bootstrap.routes)) {
+    if (!selectTransportRoute(bootstrap.routes)) {
       throw new PairingFlowError('relay_route_unavailable');
     }
     const requestedGrants =
@@ -337,7 +337,7 @@ export class PairingCoordinator {
       throw new PairingFlowError('pairing_invalid_response');
     }
     const routes = approvedRoutes(session.bootstrap, result.approvedRoutes);
-    if (!routes || !selectRelayRoute(routes)) {
+    if (!routes || !selectTransportRoute(routes)) {
       throw new PairingFlowError('relay_route_unavailable');
     }
     const record: ApprovedGatewayRecord = Object.freeze({

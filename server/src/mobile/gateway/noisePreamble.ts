@@ -5,6 +5,7 @@ import {
   type DevicePublicBundle,
 } from "../../deviceTranscript.js";
 import type { GatewayNoiseBinding } from "./noiseTransport.js";
+import { SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT } from "../ssh/types.js";
 
 const MAGIC = Buffer.from("SGP1", "ascii");
 const MAX_PREAMBLE_BYTES = 4_096;
@@ -115,13 +116,44 @@ function parseRoute(value: JsonObject): GatewayNoiseBinding["route"] | null {
   }
   if (value.kind === "ssh") {
     if (
-      !exactKeys(value, ["kind", "hostKeyFingerprint"]) ||
+      !exactKeys(value, [
+        "kind",
+        "host",
+        "port",
+        "username",
+        "hostKeyFingerprint",
+        "mobileProtocolPort",
+      ]) ||
+      typeof value.host !== "string" ||
+      value.host.length < 1 ||
+      value.host.length > 253 ||
+      !/^[A-Za-z0-9.:\[\]-]+$/.test(value.host) ||
+      typeof value.port !== "number" ||
+      !Number.isSafeInteger(value.port) ||
+      value.port < 1 ||
+      value.port > 65_535 ||
+      value.port === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+      typeof value.username !== "string" ||
+      !/^[A-Za-z][A-Za-z0-9._-]{2,63}$/.test(value.username) ||
       typeof value.hostKeyFingerprint !== "string" ||
-      !/^[A-Za-z0-9+/=_-]{32,128}$/.test(value.hostKeyFingerprint)
+      !/^(?:SHA256:)?[A-Za-z0-9+/=_-]{32,128}$/.test(value.hostKeyFingerprint) ||
+      typeof value.mobileProtocolPort !== "number" ||
+      !Number.isSafeInteger(value.mobileProtocolPort) ||
+      value.mobileProtocolPort < 1024 ||
+      value.mobileProtocolPort > 65_535 ||
+      value.mobileProtocolPort === SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT ||
+      value.mobileProtocolPort === value.port
     ) {
       return null;
     }
-    return { kind: "ssh", hostKeyFingerprint: value.hostKeyFingerprint };
+    return {
+      kind: "ssh",
+      host: value.host,
+      port: value.port,
+      username: value.username,
+      hostKeyFingerprint: value.hostKeyFingerprint,
+      mobileProtocolPort: value.mobileProtocolPort,
+    };
   }
   return null;
 }

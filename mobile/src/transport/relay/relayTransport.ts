@@ -17,7 +17,8 @@ export type RelayTransportErrorCode =
   | 'control_unavailable'
   | 'protocol_error'
   | 'message_too_large'
-  | 'join_timeout';
+  | 'join_timeout'
+  | 'access_revoked';
 
 export class RelayTransportError extends Error {
   readonly code: RelayTransportErrorCode;
@@ -74,6 +75,8 @@ export function relayCloseCodeToError(code: number): RelayTransportErrorCode | n
       return 'capacity_exceeded';
     case 4011:
       return 'control_unavailable';
+    case 4012:
+      return 'access_revoked';
     case 1009:
       return 'message_too_large';
     case 1000:

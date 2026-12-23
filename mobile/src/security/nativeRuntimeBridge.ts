@@ -51,7 +51,14 @@ export interface NativeBoundE2eeStartInput {
     readonly capabilitySetDigest: NativeBytePayload;
     readonly route:
       | { readonly kind: 'relay'; readonly routeId: string }
-      | { readonly kind: 'ssh'; readonly hostKeyFingerprint: string }
+      | {
+          readonly kind: 'ssh';
+          readonly host: string;
+          readonly port: number;
+          readonly username: string;
+          readonly hostKeyFingerprint: string;
+          readonly mobileProtocolPort: number;
+        }
       | {
           readonly kind: 'p2p';
           readonly bindingVersion: 'p2p-binding-v1';

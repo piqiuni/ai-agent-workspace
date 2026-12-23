@@ -12,6 +12,8 @@ export type ConnectionEvent =
   | {
       readonly type: 'gateway_selected';
       readonly gateway: NonNullable<ConnectionState['gateway']>;
+      readonly deviceId?: string;
+      readonly grantRevision?: number;
       readonly grants: ConnectionState['grants'];
       readonly route?: ConnectionState['route'];
       readonly at: number;
@@ -96,6 +98,8 @@ export function reduceConnectionState(
         stage: 'idle',
         hasApprovedGateway: true,
         gateway: event.gateway,
+        deviceId: event.deviceId,
+        grantRevision: event.grantRevision,
         route: event.route,
         deviceStatus: 'active',
         grants: Object.freeze([...event.grants]),
@@ -121,6 +125,8 @@ export function reduceConnectionState(
         stage: 'checking-identity',
         route: event.route,
         authenticated: false,
+        connectionId: undefined,
+        connectionEpoch: undefined,
         deviceStatus: 'active',
         reconnectAttempt: Math.max(0, event.attempt),
         nextReconnectAt: undefined,
@@ -175,8 +181,17 @@ export function reduceConnectionState(
         stage: 'ready',
         authenticated: true,
         deviceStatus: 'active',
+        connectionId: event.info.connectionId,
+        connectionEpoch: event.info.connectionEpoch,
+        capabilitySetDigest: event.info.capabilitySetDigest,
+        userScope: event.info.userScope,
         capabilities: Object.freeze(
-          event.info.capabilities.map((capability) => Object.freeze({ ...capability })),
+          event.info.capabilities.map((capability) =>
+            Object.freeze({
+              ...capability,
+              methods: Object.freeze(capability.methods.map((method) => Object.freeze({ ...method }))),
+            }),
+          ),
         ),
         protocolVersion: event.info.protocolVersion,
         gatewayVersion: event.info.gatewayVersion,
@@ -198,7 +213,14 @@ export function reduceConnectionState(
         phase: terminal ?? (reconnectable ? 'reconnecting' : 'offline'),
         stage: reconnectable ? 'reconnect-wait' : 'closed',
         authenticated: false,
-        deviceStatus: event.failure.code === 'device_revoked' ? 'revoked' : state.deviceStatus,
+        connectionId: undefined,
+        connectionEpoch: undefined,
+        userScope: terminal ? undefined : state.userScope,
+        deviceStatus:
+          event.failure.code === 'device_revoked' ||
+          event.failure.code === 'authorization_revoked'
+            ? 'revoked'
+            : state.deviceStatus,
         failure: Object.freeze({ ...event.failure }),
         nextReconnectAt: reconnectable ? event.retryAt : undefined,
         diagnostics: appendDiagnostic(
@@ -221,6 +243,8 @@ export function reduceConnectionState(
           phase: 'suspended',
           stage: 'closed',
           authenticated: false,
+          connectionId: undefined,
+          connectionEpoch: undefined,
           nextReconnectAt: undefined,
           diagnostics: appendDiagnostic(
             state.diagnostics,
@@ -233,6 +257,8 @@ export function reduceConnectionState(
         phase: state.hasApprovedGateway ? 'offline' : 'no-gateway',
         stage: 'idle',
         authenticated: false,
+        connectionId: undefined,
+        connectionEpoch: undefined,
         nextReconnectAt: undefined,
         reconnectAttempt: 0,
         failure: undefined,
@@ -248,6 +274,9 @@ export function reduceConnectionState(
         phase: 'revoked',
         stage: 'closed',
         authenticated: false,
+        connectionId: undefined,
+        connectionEpoch: undefined,
+        userScope: undefined,
         deviceStatus: 'revoked',
         nextReconnectAt: undefined,
         failure: Object.freeze({
@@ -273,7 +302,7 @@ export function reduceConnectionState(
 }
 
 function terminalPhaseFor(code: ConnectionFailureCode): ConnectionState['phase'] | null {
-  if (code === 'device_revoked') return 'revoked';
+  if (code === 'device_revoked' || code === 'authorization_revoked') return 'revoked';
   if (INCOMPATIBLE_CODES.has(code)) return 'incompatible';
   if (AUTH_REJECTED_CODES.has(code)) return 'auth-rejected';
   return null;

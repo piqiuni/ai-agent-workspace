@@ -90,3 +90,4 @@ export {
   type SelfHostRouteConfig,
   type SelfHostTlsFiles,
 } from "./selfHostConfig.js";
+export * from "./p2p/index.js";

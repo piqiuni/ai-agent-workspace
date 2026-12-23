@@ -630,7 +630,11 @@ class SovrelMobileSecurityModule : Module() {
         } else {
           JSONObject()
             .put("kind", "ssh")
+            .put("host", route["host"])
+            .put("port", route["port"])
+            .put("username", route["username"])
             .put("hostKeyFingerprint", route["hostKeyFingerprint"])
+            .put("mobileProtocolPort", route["mobileProtocolPort"])
         },
       )
     return core(

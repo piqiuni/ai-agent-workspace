@@ -27,6 +27,7 @@ import {
   type ConnectionMetadataStore,
   SecureConnectionMetadataStore,
 } from './connectionStore';
+import type { SshRouteDialer } from './routeDialer';
 
 export type MobileNativeRuntimeState =
   | 'native_bridge_available'
@@ -39,6 +40,7 @@ export interface MobileConnectionRuntime {
   readonly e2ee: MobileE2eeFactory;
   readonly protocol: MobileProtocolClientFactory;
   readonly store: ConnectionMetadataStore;
+  readonly sshRoute?: SshRouteDialer;
   readonly nativeState: MobileNativeRuntimeState;
   readonly metadataPersistence: 'expo-secure-store';
 }
@@ -48,6 +50,7 @@ export interface MobileConnectionRuntimeOptions {
   readonly secureStorage?: SecureKeyValueStore;
   readonly relay?: RelayDialer;
   readonly protocol?: MobileProtocolClientFactory;
+  readonly ssh?: SshRouteDialer;
 }
 
 function resolveMobileAppVersion(): string {
@@ -81,6 +84,7 @@ export function createMobileConnectionRuntime(
     nativeBridge.status === 'available'
       ? createNativeRelayDialer(nativeBridge.bridge)
       : createUnavailableRelayDialer();
+  const sshRoute = options.ssh ?? resolveDefaultSshRouteDialer();
   return {
     security: nativeSecurity ?? createUnavailableNativeSecurityAdapter(),
     relay: options.relay ?? relay,
@@ -90,12 +94,28 @@ export function createMobileConnectionRuntime(
     store: new SecureConnectionMetadataStore(
       options.secureStorage ?? createExpoSecureKeyValueStore(),
     ),
+    ...(sshRoute !== undefined ? { sshRoute } : {}),
     nativeState:
       nativeBridge.status === 'available'
         ? 'native_bridge_available'
         : nativeBridge.reason,
     metadataPersistence: 'expo-secure-store',
   };
+}
+
+function resolveDefaultSshRouteDialer(): SshRouteDialer | undefined {
+  try {
+    const module = require('../../transport/ssh') as Record<string, unknown>;
+    const factory =
+      module.createDefaultSshRouteDialer ?? module.createSshRouteDialer;
+    if (typeof factory !== 'function') return undefined;
+    const candidate = (factory as () => SshRouteDialer | undefined)();
+    return candidate && typeof candidate.dial === 'function'
+      ? candidate
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

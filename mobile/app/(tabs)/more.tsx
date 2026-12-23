@@ -22,6 +22,7 @@ import {
 } from '../../src/components/common';
 import { scenarioDescriptors } from '../../src/domain/scenarios';
 import { ConnectionSummaryCard } from '../../src/features/connect/ConnectionSummaryCard';
+import { useGatewaySource } from '../../src/features/connect';
 import { useOfflineData } from '../../src/features/drafts/OfflineDataProvider';
 import type { ThemePreference } from '../../src/domain/types';
 import { useAppShell } from '../../src/state/AppShellContext';
@@ -34,9 +35,12 @@ export default function MoreScreen() {
     copy,
     scenarioId,
     setScenarioId,
+    demoPreviewEnabled,
+    setDemoPreviewEnabled,
     themePreference,
     setThemePreference,
   } = useAppShell();
+  const gatewaySource = useGatewaySource();
   const {
     busy: offlineBusy,
     clearOfflineData,
@@ -77,6 +81,11 @@ export default function MoreScreen() {
     { id: 'dark', label: copy.more.dark },
     { id: 'light', label: copy.more.light },
   ];
+  const canChooseDemo =
+    gatewaySource.mode === 'demo' ||
+    (gatewaySource.mode === 'real-not-ready' &&
+      gatewaySource.reason === 'no-gateway' &&
+      gatewaySource.gateway === null);
   return (
     <ScreenContainer>
       <ScreenHeader title={copy.more.title} subtitle={copy.more.subtitle} />
@@ -89,16 +98,39 @@ export default function MoreScreen() {
           groupLabel={copy.more.appearance}
         />
 
-        <SectionHeader
-          title={copy.more.previewState}
-          detail={scenarioDescriptors.find((entry) => entry.id === scenarioId)?.description}
-        />
-        <ChoiceRow
-          options={scenarioDescriptors.map((entry) => ({ id: entry.id, label: entry.label }))}
-          value={scenarioId}
-          onChange={setScenarioId}
-          groupLabel={copy.more.previewState}
-        />
+        {canChooseDemo ? (
+          <>
+            <SectionHeader title={copy.more.dataMode} />
+            <ChoiceRow
+              options={[
+                { id: 'real', label: copy.more.realMode },
+                { id: 'demo', label: copy.more.demoMode },
+              ]}
+              value={demoPreviewEnabled ? 'demo' : 'real'}
+              onChange={(value) => setDemoPreviewEnabled(value === 'demo')}
+              groupLabel={copy.more.dataMode}
+            />
+            {demoPreviewEnabled ? (
+              <>
+                <SectionHeader
+                  title={copy.more.previewState}
+                  detail={
+                    scenarioDescriptors.find((entry) => entry.id === scenarioId)?.description
+                  }
+                />
+                <ChoiceRow
+                  options={scenarioDescriptors.map((entry) => ({
+                    id: entry.id,
+                    label: entry.label,
+                  }))}
+                  value={scenarioId}
+                  onChange={setScenarioId}
+                  groupLabel={copy.more.previewState}
+                />
+              </>
+            ) : null}
+          </>
+        ) : null}
 
         <SectionHeader title={copy.more.connection} />
         <View style={styles.connectionCard}>

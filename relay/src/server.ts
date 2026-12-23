@@ -18,6 +18,14 @@ import {
   BoundedWebSocketPeer,
   type RelayPeerLimits,
 } from "./peer.js";
+import type { P2PSignalingAuditSink } from "./p2p/audit.js";
+import { looksLikeRelayP2PSignalingFrame } from "./p2p/channelFrame.js";
+import { P2P_SIGNALING_MAX_FRAME_BYTES } from "./p2p/constants.js";
+import type { RelayP2PSignalingLimits } from "./p2p/relayQuota.js";
+import {
+  RelayP2PSignalingBridge,
+  type RelayP2PSignalingDelivery,
+} from "./p2p/relayBridge.js";
 import {
   decodeJoinFrame,
   encodeAcceptedFrame,
@@ -72,6 +80,12 @@ export interface RelayServerOptions {
     socketRemoteAddress: string | null,
     headers: IncomingHttpHeaders,
   ) => string | null;
+  readonly now?: () => number;
+  readonly p2pSignaling?: {
+    readonly enabled?: boolean;
+    readonly limits?: Partial<RelayP2PSignalingLimits>;
+    readonly onAudit?: P2PSignalingAuditSink;
+  };
 }
 
 export interface RelayListenInfo {
@@ -90,12 +104,16 @@ export interface RelayServerStats extends RelayRouterStats {
   readonly counterpartDisconnects: number;
   readonly slowConsumerDisconnects: number;
   readonly heartbeatTimeouts: number;
+  readonly p2pSignalingFrames: number;
+  readonly p2pSignalingBytes: number;
+  readonly p2pSignalingRejected: number;
 }
 
 interface ConnectionState {
   readonly ws: WebSocket;
   readonly peer: BoundedWebSocketPeer;
   readonly remoteAddress: string | null;
+  role: RelayPeerRole | null;
   routeId: string | null;
   attached: boolean;
   authenticating: boolean;
@@ -211,6 +229,7 @@ export class RelayServer {
   readonly #readyCheck: (() => boolean | Promise<boolean>) | undefined;
   readonly #limits: RelayServerLimits;
   readonly #resolveClientAddress: NonNullable<RelayServerOptions["resolveClientAddress"]>;
+  readonly #p2pSignalingBridge: RelayP2PSignalingBridge;
   readonly #router: RelayRouter;
   readonly #connections = new Map<string, ConnectionState>();
   readonly #wss: WebSocketServer;
@@ -234,6 +253,18 @@ export class RelayServer {
     this.#limits = validateLimits(options.limits ?? {});
     this.#resolveClientAddress =
       options.resolveClientAddress ?? ((remoteAddress) => remoteAddress);
+    this.#p2pSignalingBridge = new RelayP2PSignalingBridge({
+      ...(options.p2pSignaling?.enabled === undefined
+        ? {}
+        : { enabled: options.p2pSignaling.enabled }),
+      ...(options.p2pSignaling?.limits === undefined
+        ? {}
+        : { limits: options.p2pSignaling.limits }),
+      ...(options.p2pSignaling?.onAudit === undefined
+        ? {}
+        : { audit: options.p2pSignaling.onAudit }),
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
     this.#router = new RelayRouter({ maxRoutes: this.#limits.maxRoutes });
 
     if (!Number.isSafeInteger(this.#port) || this.#port < 0 || this.#port > 65_535) {
@@ -261,7 +292,9 @@ export class RelayServer {
       noServer: true,
       clientTracking: false,
       perMessageDeflate: false,
-      maxPayload: this.#limits.maxFrameBytes,
+      maxPayload: this.#p2pSignalingBridge.enabled
+        ? Math.max(this.#limits.maxFrameBytes, P2P_SIGNALING_MAX_FRAME_BYTES)
+        : this.#limits.maxFrameBytes,
     });
     this.#server.on("upgrade", (request, socket, head) => {
       this.#handleUpgrade(request, socket, head);
@@ -329,6 +362,7 @@ export class RelayServer {
   }
 
   stats(): RelayServerStats {
+    const signaling = this.#p2pSignalingBridge.stats();
     return {
       ...this.#router.stats(),
       acceptingConnections: this.#accepting,
@@ -339,6 +373,9 @@ export class RelayServer {
       counterpartDisconnects: this.#counterpartDisconnects,
       slowConsumerDisconnects: this.#slowConsumerDisconnects,
       heartbeatTimeouts: this.#heartbeatTimeouts,
+      p2pSignalingFrames: signaling.frames,
+      p2pSignalingBytes: signaling.bytes,
+      p2pSignalingRejected: signaling.rejected,
     };
   }
 
@@ -450,6 +487,7 @@ export class RelayServer {
         this.#resolveClientAddress(request.socket.remoteAddress ?? null, request.headers) ??
         request.socket.remoteAddress ??
         null,
+      role: null,
       routeId: null,
       attached: false,
       authenticating: false,
@@ -497,12 +535,29 @@ export class RelayServer {
       connection.peer.close(RelayCloseCode.ProtocolError, "empty_frame");
       return;
     }
-    if (frame.byteLength > this.#limits.maxFrameBytes) {
+    if (!connection.attached) {
+      if (frame.byteLength > this.#limits.maxFrameBytes) {
+        connection.peer.close(RelayCloseCode.MessageTooLarge, "frame_too_large");
+        return;
+      }
+      await this.#handleJoin(connection, frame);
+      return;
+    }
+    const signalingFrame =
+      this.#p2pSignalingBridge.enabled && looksLikeRelayP2PSignalingFrame(frame);
+    if (!signalingFrame && frame.byteLength > this.#limits.maxFrameBytes) {
       connection.peer.close(RelayCloseCode.MessageTooLarge, "frame_too_large");
       return;
     }
-    if (!connection.attached) {
-      await this.#handleJoin(connection, frame);
+    const signaling = this.#p2pSignalingBridge.handle(
+      frame,
+      connection.role,
+      connection.routeId,
+      () => this.#deliverP2PSignaling(connection, frame),
+    );
+    if (signaling.kind === "handled") return;
+    if (signaling.kind === "reject") {
+      if (connection.peer.isOpen()) connection.peer.sendData(signaling.frame);
       return;
     }
     this.#forwardApplicationFrame(connection, frame);
@@ -572,6 +627,7 @@ export class RelayServer {
       return;
     }
     connection.attached = true;
+    connection.role = join.role;
     if (connection.handshakeTimer) {
       clearTimeout(connection.handshakeTimer);
       connection.handshakeTimer = null;
@@ -623,6 +679,17 @@ export class RelayServer {
     connection.peer.close(RelayCloseCode.CounterpartOffline, "counterpart_offline");
   }
 
+  #deliverP2PSignaling(
+    connection: ConnectionState,
+    frame: Buffer,
+  ): RelayP2PSignalingDelivery {
+    const forwarded = this.#router.forward(connection.peer, frame);
+    if (!forwarded.ok) return forwarded.reason === "unattached" ? "closed" : "offline";
+    const targetConnection = this.#connections.get(forwarded.target.id);
+    if (!targetConnection) return "offline";
+    return targetConnection.peer.sendSignalingData(frame);
+  }
+
   #handleClosed(connection: ConnectionState): void {
     if (connection.closed) return;
     connection.closed = true;
@@ -634,9 +701,12 @@ export class RelayServer {
       clearTimeout(connection.revocationTimer);
       connection.revocationTimer = null;
     }
+    const routeId = connection.routeId;
+    connection.role = null;
     connection.routeId = null;
     this.#connections.delete(connection.peer.id);
     const detached = this.#router.detach(connection.peer);
+    if (detached.routeRemoved && routeId) this.#p2pSignalingBridge.release(routeId);
     if (detached.counterpart) {
       const counterpartConnection = this.#connections.get(detached.counterpart.id);
       if (counterpartConnection && !counterpartConnection.closed) {

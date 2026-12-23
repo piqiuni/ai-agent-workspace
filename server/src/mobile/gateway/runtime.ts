@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
+import { createRequire } from "node:module";
 import type { ProtocolMessage } from "@sovrel/mobile-contracts";
 
 import { parseDevicePublicBundle, type DevicePublicBundle } from "../../deviceTranscript.js";
@@ -21,6 +22,10 @@ import {
   createMobileProtocolConnection,
   MobileProtocolRegistry,
 } from "../protocol/index.js";
+import {
+  registerMobileSessionReadModel,
+  type MobileSessionReadModel,
+} from "../protocol/sessionAdapter.js";
 import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import { MobileRelayCredentialService } from "../relay/credentialService.js";
@@ -55,6 +60,9 @@ export interface MobileGatewayRuntimeOptions {
   readonly now?: () => number;
   readonly randomBytes?: (size: number) => Buffer;
   readonly resourceAuthorizer?: MobileResourceAuthorizer;
+  readonly sessionReadModel?: MobileSessionReadModel;
+  readonly gatewayHttpPort?: number;
+  readonly sshMobileProtocolPort?: number;
   readonly noiseEngine?: GatewayNoiseEngine;
   readonly relaySocketFactory?: GatewayRelaySocketFactory;
   readonly operationRetentionMs?: number;
@@ -62,6 +70,34 @@ export interface MobileGatewayRuntimeOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly relayRetryPolicy?: GatewayRelayRetryPolicy;
   readonly relayTimer?: GatewayRelayTimer;
+}
+
+export interface MobileSshIngressControl {
+  revokeDevice(deviceId: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+interface SshNoiseAuthorizationModule {
+  authorizeSshNoiseConnection(
+    dependencies: {
+      readonly database: DatabaseSync;
+      readonly gatewayId: string;
+      readonly gatewayKeyEpoch: number;
+      readonly gatewayPublicBundle: MobileGatewayIdentity["publicBundle"];
+      readonly gatewayHttpPort: number;
+      readonly mobileProtocolPort: number;
+      readonly identityService: MobileIdentityService;
+      readonly identityRepository: SqliteMobileIdentityRepository;
+      readonly now: () => number;
+    },
+    input: {
+      readonly binding: GatewayNoiseBinding;
+      readonly devicePublicBundle: DevicePublicBundle;
+    },
+  ): {
+    readonly auth: MobileAuthContext;
+    readonly expectedDeviceX25519PublicKey: Uint8Array;
+  } | null;
 }
 
 export class MobileGatewayRuntime {
@@ -79,7 +115,11 @@ export class MobileGatewayRuntime {
   readonly enabled: boolean;
   readonly gatewayVersion: string;
   readonly noiseExecutablePath: string | null;
+  readonly #database: DatabaseSync;
+  readonly #gatewayHttpPort: number;
+  readonly #sshMobileProtocolPort: number;
   private readonly now: () => number;
+  #sshIngress: MobileSshIngressControl | null = null;
   private disposed = false;
 
   constructor(options: MobileGatewayRuntimeOptions) {
@@ -87,6 +127,9 @@ export class MobileGatewayRuntime {
     this.gatewayVersion = options.gatewayVersion.trim();
     if (!this.gatewayVersion) throw new TypeError("gatewayVersion is required");
     this.now = options.now ?? Date.now;
+    this.#database = options.database;
+    this.#gatewayHttpPort = options.gatewayHttpPort ?? 8_060;
+    this.#sshMobileProtocolPort = options.sshMobileProtocolPort ?? 19_443;
     ensureMobileIdentitySchema(options.database);
     ensureMobileRelayCredentialSchema(options.database);
     this.gateway = loadOrCreateMobileGatewayIdentity(options.database, options.masterSecret, {
@@ -129,6 +172,7 @@ export class MobileGatewayRuntime {
       },
       onDeviceRevoked: (deviceId) => {
         void relayIngress?.revokeDevice(deviceId).catch(() => {});
+        void this.#sshIngress?.revokeDevice(deviceId).catch(() => {});
       },
     });
     this.pairingAdapter = new DatabaseMobilePairingAdapter({
@@ -143,6 +187,9 @@ export class MobileGatewayRuntime {
     this.registry = new MobileProtocolRegistry();
     registerMobilePairingProtocol(this.registry, this.pairingAdapter);
     registerMobileRelayCredentialProtocol(this.registry, this.relayCredentialAdapter);
+    if (options.sessionReadModel) {
+      registerMobileSessionReadModel(this.registry, options.sessionReadModel);
+    }
     this.operationLedger = new SqliteMobileOperationLedger(options.database, {
       retentionMs: options.operationRetentionMs,
     });
@@ -215,12 +262,31 @@ export class MobileGatewayRuntime {
     if (
       binding.gatewayId !== this.gateway.gatewayId ||
       binding.gatewayKeyEpoch !== this.gateway.keyEpoch ||
-      binding.route.kind !== "relay" ||
       devicePublicBundle.deviceId !== binding.deviceId ||
       devicePublicBundle.keyEpoch !== binding.deviceKeyEpoch
     ) {
       return null;
     }
+    if (binding.route.kind === "ssh") {
+      const module = loadSshNoiseAuthorizationModule();
+      return module
+        ? module.authorizeSshNoiseConnection(
+            {
+              database: this.#database,
+              gatewayId: this.gateway.gatewayId,
+              gatewayKeyEpoch: this.gateway.keyEpoch,
+              gatewayPublicBundle: this.gateway.publicBundle,
+              gatewayHttpPort: this.#gatewayHttpPort,
+              mobileProtocolPort: this.#sshMobileProtocolPort,
+              identityService: this.identityService,
+              identityRepository: this.identityRepository,
+              now: this.now,
+            },
+            input,
+          )
+        : null;
+    }
+    if (binding.route.kind !== "relay") return null;
     const context = this.relayCredentials.routeBindingContext(
       binding.route.routeId,
       binding.deviceId,
@@ -292,6 +358,7 @@ export class MobileGatewayRuntime {
       enabled: this.enabled,
       send: input.send,
       auth: input.auth,
+      gatewayId: this.gateway.gatewayId,
       gatewayVersion: this.gatewayVersion,
       registry: this.registry,
       operationLedger: this.operationLedger,
@@ -303,9 +370,14 @@ export class MobileGatewayRuntime {
     if (this.disposed) return;
     this.disposed = true;
     await this.relayIngress.close();
+    await this.#sshIngress?.close().catch(() => {});
     await this.noiseTransport.close();
     this.gateway.ed25519Seed.fill(0);
     this.gateway.x25519Seed.fill(0);
+  }
+
+  attachSshIngress(ingress: MobileSshIngressControl): void {
+    this.#sshIngress = ingress;
   }
 
   async validateNoiseStartup(): Promise<void> {
@@ -344,4 +416,24 @@ function sameDeviceBundle(left: DevicePublicBundle, right: DevicePublicBundle): 
     left.keyEpoch === right.keyEpoch &&
     left.createdAt === right.createdAt
   );
+}
+
+const optionalRequire = createRequire(import.meta.url);
+let cachedSshAuthorizationModule: SshNoiseAuthorizationModule | null | undefined;
+
+function loadSshNoiseAuthorizationModule(): SshNoiseAuthorizationModule | null {
+  if (cachedSshAuthorizationModule !== undefined) return cachedSshAuthorizationModule;
+  for (const modulePath of ["../ssh/authorization.js", "../ssh/authorization.ts"]) {
+    try {
+      const candidate = optionalRequire(modulePath) as Partial<SshNoiseAuthorizationModule>;
+      if (typeof candidate.authorizeSshNoiseConnection === "function") {
+        cachedSshAuthorizationModule = candidate as SshNoiseAuthorizationModule;
+        return cachedSshAuthorizationModule;
+      }
+    } catch {
+      // SSH modules are optional until their composition slice is present.
+    }
+  }
+  cachedSshAuthorizationModule = null;
+  return null;
 }

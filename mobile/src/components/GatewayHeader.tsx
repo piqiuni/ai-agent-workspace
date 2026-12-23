@@ -1,36 +1,63 @@
-import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ActivityIndicator } from 'react-native';
 import { RadioTower, RefreshCw, Server, WifiOff } from 'lucide-react-native';
 import { useAppShell } from '../state/AppShellContext';
 import { layout, radius, spacing, typeScale } from '../theme/tokens';
-import { scenarioById } from '../domain/scenarios';
+import { useGatewaySource } from '../features/connect/GatewaySourceProvider';
+import { connectionPhaseCopyKey } from '../features/connect/presentation';
 import { InlineNotice, StatusPill } from './common';
 
 export function GatewayHeader() {
-  const { palette, copy, scenarioId } = useAppShell();
-  const scenario = scenarioById(scenarioId);
-  const connection = useMemo(() => {
-    if (scenario.id === 'loading') {
-      return {
-        label: copy.common.notConnected,
-        tone: 'accent' as const,
-        icon: undefined,
-      };
-    }
-    if (scenario.id === 'offline') {
-      return {
-        label: copy.common.offline,
-        tone: 'warning' as const,
-        icon: WifiOff,
-      };
-    }
-    return {
-      label: copy.common.online,
-      tone: 'success' as const,
-      icon: RadioTower,
-    };
-  }, [copy, scenario.id]);
+  const { palette, copy } = useAppShell();
+  const source = useGatewaySource();
+  const sourceLabel =
+    source.mode === 'demo'
+      ? copy.connect.sourceDemo
+      : source.mode === 'real-ready'
+        ? copy.connect.sourceReal
+        : copy.connect.sourceRealNotReady;
+  const statusLabel =
+    source.mode === 'real-ready'
+      ? copy.connect.statusReady
+      : source.mode === 'real-not-ready'
+        ? source.reason in connectionPhaseCopyKey
+          ? copy.connect[connectionPhaseCopyKey[source.reason as keyof typeof connectionPhaseCopyKey]]
+          : copy.connect.sourceRealNotReady
+        : copy.connect.sourceDemo;
+  const statusTone =
+    source.mode === 'real-ready'
+      ? ('success' as const)
+      : source.mode === 'real-not-ready' &&
+          ['revoked', 'auth-rejected', 'incompatible'].includes(source.reason)
+        ? ('danger' as const)
+        : source.mode === 'real-not-ready'
+          ? ('accent' as const)
+          : ('warning' as const);
+  const connectionIcon =
+    source.mode === 'real-ready'
+      ? RadioTower
+      : source.mode === 'real-not-ready' && source.reason === 'offline'
+        ? WifiOff
+        : Server;
+  const gatewayName =
+    source.gateway?.displayName ??
+    (source.mode === 'demo' ? copy.connect.sourceDemo : copy.connect.noGateway);
+  const supportedCapabilities =
+    source.capabilities.filter((capability) => capability.support === 'supported').length;
+  const meta =
+    source.mode === 'real-ready'
+      ? `${source.connection.gatewayVersion} · ${supportedCapabilities} ${copy.connect.capabilities.toLowerCase()} · ${source.instanceMarker}`
+      : source.mode === 'real-not-ready'
+        ? source.gateway
+          ? copy.connect.sourcePendingBody
+          : copy.connect.sourceUnavailableBody
+        : copy.connect.sourceDemoBody;
+  const routeLabel =
+    source.mode === 'real-ready'
+      ? source.connection.routeKind === 'ssh'
+        ? copy.connect.ssh
+        : copy.connect.relay
+      : null;
 
   return (
     <View>
@@ -42,10 +69,10 @@ export function GatewayHeader() {
             backgroundColor: palette.surface,
           },
         ]}
-        accessibilityLabel={`${copy.common.gateway}: Studio PC, ${connection.label}, Relay`}
+        accessibilityLabel={`${copy.common.gateway}: ${gatewayName}, ${sourceLabel}, ${statusLabel}`}
       >
         <View style={[styles.iconWrap, { backgroundColor: palette.accentSoft }]}>
-          {scenario.id === 'loading' ? (
+          {source.mode === 'real-not-ready' && source.reason === 'initializing' ? (
             <ActivityIndicator color={palette.accentText} size="small" />
           ) : (
             <Server color={palette.accentText} size={22} strokeWidth={1.9} />
@@ -58,34 +85,41 @@ export function GatewayHeader() {
               maxFontSizeMultiplier={1.7}
               numberOfLines={1}
             >
-              Studio PC
+              {gatewayName}
             </Text>
-            <StatusPill label={connection.label} tone={connection.tone} icon={connection.icon} />
+            <StatusPill
+              label={statusLabel}
+              tone={statusTone}
+              icon={source.mode === 'demo' ? undefined : connectionIcon}
+            />
           </View>
           <Text style={[styles.meta, { color: palette.muted }]} maxFontSizeMultiplier={1.7}>
-            {scenario.connectionPhase === 'ready'
-              ? 'Sovrel 0.1.73 · Synced just now'
-              : scenario.connectionPhase === 'connecting'
-                ? 'Authenticating and loading capabilities'
-                : scenario.connectionPhase === 'offline'
-                  ? 'Cached snapshot · writes disabled'
-                  : 'Connection requires attention'}
+            {meta}
           </Text>
           <View style={styles.routeRow}>
-            <StatusPill label="Relay · encrypted" tone="accent" />
-            {scenario.connectionPhase === 'ready' ? (
+            <StatusPill label={sourceLabel} tone={statusTone} />
+            {routeLabel ? <StatusPill label={routeLabel} tone="accent" /> : null}
+            {source.mode === 'real-ready' ? (
               <View style={styles.sync}>
                 <RefreshCw color={palette.faint} size={12} strokeWidth={2} />
-                <Text style={[styles.syncLabel, { color: palette.faint }]}>Synced just now</Text>
+                <Text style={[styles.syncLabel, { color: palette.faint }]}>
+                  {source.instanceMarker}
+                </Text>
               </View>
             ) : null}
           </View>
         </View>
       </View>
-      {scenario.id === 'offline' ? (
+      {source.mode === 'demo' || source.mode === 'real-not-ready' ? (
         <InlineNotice
-          text={copy.work.cachedLabel}
-          tone="warning"
+          text={
+            source.mode === 'demo'
+              ? copy.connect.sourceDemoBody
+              : source.error?.code === 'revoked'
+                ? copy.connect.statusRevoked
+                : copy.connect.sourcePendingBody
+          }
+          tone={source.mode === 'demo' ? 'info' : 'warning'}
           style={styles.notice}
         />
       ) : null}

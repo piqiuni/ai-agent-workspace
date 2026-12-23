@@ -1,4 +1,4 @@
-export const english = {
+import { englishConnectSourceCopy, englishMoreDataSourceCopy } from './connectSourceCopy'; export const english = {
   tabs: {
     work: 'Work',
     inbox: 'Inbox',
@@ -284,14 +284,14 @@ export const english = {
       daysAgo: '{value}d ago',
     },
   },
-  more: {
+  more: { ...englishMoreDataSourceCopy,
     title: 'More',
     subtitle: 'Low-risk mobile tools',
     appearance: 'Appearance',
     system: 'System',
     dark: 'Dark',
     light: 'Light',
-    previewState: 'Preview state',
+    previewState: 'Demo simulation state',
     connection: 'Gateway and route',
     usage: 'Usage and quota',
     templates: 'Templates and prompts',
@@ -312,7 +312,7 @@ export const english = {
       'This JS shell has no native encrypted store, so offline data uses the memory-only policy.',
     pendingShell: 'Pending · outside current scope',
   },
-  connect: {
+  connect: { ...englishConnectSourceCopy,
     title: 'Gateway connection',
     subtitle: 'Pair this device through a Windows-created QR payload',
     open: 'Manage connection',

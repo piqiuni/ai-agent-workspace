@@ -123,6 +123,16 @@ import { ensureProfilesSchema } from "./db/profiles.js";
 import { ensureSecretBundleSchema } from "./db/secretBundles.js";
 import { createMobileGatewayRuntime } from "./mobile/gateway/runtime.js";
 import {
+  loadSshDirectPolicyConfig,
+  readSshDirectListenerConfig,
+} from "./mobile/ssh/config.js";
+import { startSshDirectProtocolIngress } from "./mobile/ssh/ingress.js";
+import {
+  attachSshDirectIngress,
+  attachSshDirectRuntimePolicy,
+} from "./mobile/ssh/runtimeIntegration.js";
+import { SSH_DIRECT_MOBILE_PROTOCOL_PORT } from "./mobile/ssh/types.js";
+import {
   createMobileRelayControlRouter,
   loadMobileRelayControlSecret,
 } from "./mobile/relay/controlAuth.js";
@@ -141,12 +151,37 @@ recoverCodexWorkerSummaryReturns();
 initializeDelegationCapabilities();
 ensureProfilesSchema();
 ensureSecretBundleSchema();
-const mobileRuntime = createMobileGatewayRuntime({
+const mobileEnabled = readMobileProtocolFeatureGate(process.env).enabled;
+const sshDirectConfig = readSshDirectListenerConfig(process.env, env.port);
+if (sshDirectConfig.enabled && !mobileEnabled) {
+  throw new Error("mobile_ssh_direct_requires_mobile_protocol");
+}
+const sshDirectPolicy = sshDirectConfig.enabled
+  ? loadSshDirectPolicyConfig(process.env, {
+      gatewayHttpPort: env.port,
+      mobileProtocolPort: sshDirectConfig.port,
+    })
+  : null;
+const mobileRuntimeOptions = {
   database: db,
   masterSecret: loadSecret(),
   gatewayVersion: PRODUCT_VERSION,
-  enabled: readMobileProtocolFeatureGate(process.env).enabled,
-});
+  enabled: mobileEnabled,
+  gatewayHttpPort: env.port,
+  sshMobileProtocolPort: sshDirectConfig.enabled
+    ? sshDirectConfig.port
+    : SSH_DIRECT_MOBILE_PROTOCOL_PORT,
+};
+const mobileRuntime = createMobileGatewayRuntime(mobileRuntimeOptions);
+if (sshDirectConfig.enabled && sshDirectPolicy) {
+  attachSshDirectRuntimePolicy(mobileRuntime, sshDirectPolicy, {
+    gatewayHttpPort: env.port,
+    mobileProtocolPort: sshDirectConfig.port,
+  });
+}
+let mobileSshIngress:
+  | Awaited<ReturnType<typeof startSshDirectProtocolIngress>>["ingress"]
+  | null = null;
 if (mobileRuntime.enabled) {
   try {
     await mobileRuntime.validateNoiseStartup();
@@ -159,8 +194,33 @@ if (mobileRuntime.enabled) {
   }
   process.stderr.write(`${JSON.stringify({
     event: "mobile_gateway_noise_sidecar_ready",
-    executable: mobileRuntime.noiseExecutablePath,
+    executable: mobileRuntime.noiseExecutablePath === null ? "unavailable" : "redacted",
   })}\n`);
+  if (sshDirectConfig.enabled && sshDirectPolicy) {
+    try {
+      const started = await startSshDirectProtocolIngress(mobileRuntime, {
+        database: db,
+        gatewayHttpPort: env.port,
+        policy: sshDirectPolicy,
+        host: sshDirectConfig.host,
+        port: sshDirectConfig.port,
+        maxConnections: sshDirectConfig.maxConnections,
+      });
+      mobileSshIngress = started.ingress;
+      attachSshDirectIngress(mobileRuntime, started.ingress);
+      process.stderr.write(`${JSON.stringify({
+        event: "mobile_gateway_ssh_listener_ready",
+        host: started.address.address,
+        port: started.address.port,
+      })}\n`);
+    } catch (error) {
+      process.stderr.write(`${JSON.stringify({
+        event: "mobile_gateway_ssh_listener_failed",
+        code: error instanceof Error ? error.message.slice(0, 80) : "mobile_listener_invalid",
+      })}\n`);
+      throw error;
+    }
+  }
 }
 const mobileRelayControlSecret = loadMobileRelayControlSecret();
 app.use(
@@ -566,6 +626,7 @@ const shutdown = (): void => {
     serverClosed,
     supervisorStopped,
     mobileRuntime.close(),
+    mobileSshIngress?.close() ?? Promise.resolve(),
     closeWindowsPinnedImageReaderHost(),
   ]).then(() => {
     clearTimeout(forceClose);

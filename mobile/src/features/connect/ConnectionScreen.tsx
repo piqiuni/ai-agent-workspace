@@ -34,6 +34,7 @@ import {
   type PairingBootstrapErrorCode,
 } from './bootstrap';
 import { useGatewayConnection } from './ConnectionProvider';
+import { useGatewaySource } from './GatewaySourceProvider';
 import type { PairingFlowErrorCode } from './pairingCoordinator';
 import {
   connectionPhaseCopyKey,
@@ -55,6 +56,7 @@ function requestErrorCode(error: PairingBootstrapErrorCode): PairingFlowErrorCod
 export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) {
   const { palette, copy } = useAppShell();
   const connection = useGatewayConnection();
+  const source = useGatewaySource();
   const [payload, setPayload] = useState('');
   const [parsedBootstrap, setParsedBootstrap] = useState<ReturnType<
     typeof parsePairingPayload
@@ -82,6 +84,29 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
   } = connection;
 
   const phaseLabel = copy.connect[connectionPhaseCopyKey[state.phase]];
+  const sourceLabel =
+    source.mode === 'demo'
+      ? copy.connect.sourceDemo
+      : source.mode === 'real-ready'
+        ? copy.connect.sourceReal
+        : copy.connect.sourceRealNotReady;
+  const sourceDetail =
+    source.mode === 'demo'
+      ? copy.connect.sourceDemoBody
+      : source.mode === 'real-ready'
+        ? copy.connect.sourceRealReadyBody
+            .replace(
+              '{capabilities}',
+              String(
+                source.capabilities.filter(
+                  (capability) => capability.support === 'supported',
+                ).length,
+              ),
+            )
+            .replace('{marker}', source.instanceMarker)
+        : source.gateway
+          ? copy.connect.sourcePendingBody
+          : copy.connect.sourceUnavailableBody;
   const validationMessage =
     parsedBootstrap?.ok === true
       ? copy.connect.payloadValid
@@ -187,6 +212,16 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
                       : Server
               }
             />
+            <StatusPill
+              label={sourceLabel}
+              tone={
+                source.mode === 'demo'
+                  ? 'warning'
+                  : source.mode === 'real-ready'
+                    ? 'success'
+                    : 'accent'
+              }
+            />
             {state.route ? (
               <Text style={[styles.routeText, { color: palette.muted }]}>
                 {state.route.kind === 'relay' ? copy.connect.relay : copy.connect.ssh}
@@ -202,6 +237,9 @@ export function ConnectionScreen({ onClose }: { readonly onClose: () => void }) 
                 ? failureMessage
                 : copy.connect.approvedBody
               : copy.connect.noGatewayBody}
+          </Text>
+          <Text style={[styles.statusBody, { color: palette.muted }]}>
+            {sourceDetail}
           </Text>
           {pairingStatus === 'approved' ? (
             <InlineNotice
@@ -634,7 +672,7 @@ const styles = StyleSheet.create({
   statusTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   routeText: {

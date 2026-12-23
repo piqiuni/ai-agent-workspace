@@ -9,6 +9,9 @@ export type E2eeRouteBinding =
   | { readonly kind: 'relay'; readonly routeId: string }
   | {
       readonly kind: 'ssh';
+      readonly host: string;
+      readonly port: number;
+      readonly username: string;
       readonly hostKeyFingerprint: string;
       readonly mobileProtocolPort: number;
     };
@@ -70,16 +73,35 @@ export class E2eeAdapterError extends Error {
 export type ProtocolAdapterErrorCode =
   | 'protocol_incompatible'
   | 'protocol_auth_rejected'
+  | 'authorization_revoked'
   | 'protocol_connection_lost'
   | 'protocol_failed';
 
+export interface ProtocolAdapterErrorDetails {
+  readonly protocolCode?: string;
+  readonly messageKey?: string;
+  readonly operationId?: string;
+  readonly safeToRetrySameOperation?: boolean;
+  readonly retryAfterMs?: number;
+}
+
 export class ProtocolAdapterError extends Error {
   readonly code: ProtocolAdapterErrorCode;
+  readonly protocolCode?: string;
+  readonly messageKey?: string;
+  readonly operationId?: string;
+  readonly safeToRetrySameOperation?: boolean;
+  readonly retryAfterMs?: number;
 
-  constructor(code: ProtocolAdapterErrorCode) {
+  constructor(code: ProtocolAdapterErrorCode, details?: ProtocolAdapterErrorDetails) {
     super(code);
     this.name = 'ProtocolAdapterError';
     this.code = code;
+    this.protocolCode = details?.protocolCode;
+    this.messageKey = details?.messageKey;
+    this.operationId = details?.operationId;
+    this.safeToRetrySameOperation = details?.safeToRetrySameOperation;
+    this.retryAfterMs = details?.retryAfterMs;
   }
 }
 
@@ -98,26 +120,106 @@ export interface MobileProtocolClientFactory {
     readonly approvedGrants: readonly string[];
     readonly platform?: 'ios' | 'android';
     readonly appVersion?: string;
+    readonly onFailure?: (error: ProtocolAdapterError) => void;
   }): MobileProtocolClient;
+}
+
+export interface MobileProtocolMethodDescriptor {
+  readonly name: string;
+  readonly revision: number;
+  readonly safety: 'read' | 'stream' | 'operation';
+}
+
+export interface MobileProtocolCapability {
+  readonly id: string;
+  readonly revision: number;
+  readonly support: 'supported' | 'unsupported' | 'unknown';
+  readonly methods: readonly MobileProtocolMethodDescriptor[];
+}
+
+export interface MobileProtocolLimits {
+  readonly maxControlBytes: number;
+  readonly maxSnapshotPageBytes: number;
+  readonly maxBinaryFrameBytes: number;
+  readonly maxInFlightRequests: number;
+  readonly maxSubscriptions: number;
+  readonly maxUnackedEvents: number;
+  readonly maxReplayEvents: number;
+  readonly maxReplayBytes: number;
+}
+
+export const OPAQUE_USER_SCOPE_PATTERN = /^usr:v1:[0-9a-f]{64}$/;
+
+export function isOpaqueUserScope(value: unknown): value is string {
+  return typeof value === 'string' && OPAQUE_USER_SCOPE_PATTERN.test(value);
+}
+
+export interface MobileProtocolStreamCursor {
+  readonly streamId: string;
+  readonly epoch: string;
+  readonly seq: number;
+}
+
+export type MobileProtocolStreamEvent =
+  | {
+      readonly kind: 'snapshot';
+      readonly page: unknown;
+      readonly final: boolean;
+      readonly cursor: MobileProtocolStreamCursor;
+    }
+  | {
+      readonly kind: 'delta';
+      readonly delta: unknown;
+      readonly cursor: MobileProtocolStreamCursor;
+    }
+  | {
+      readonly kind: 'resync-required';
+      readonly reason:
+        | 'epoch_changed'
+        | 'cursor_expired'
+        | 'cursor_ahead'
+        | 'buffer_overrun'
+        | 'schema_changed'
+        | 'server_reset';
+      readonly nextCursor?: MobileProtocolStreamCursor;
+    }
+  | { readonly kind: 'closed'; readonly reason: string };
+
+export interface MobileProtocolStreamOpenInput {
+  readonly method: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly onEvent: (event: MobileProtocolStreamEvent) => void | Promise<void>;
+  readonly onInvalidated?: (error: ProtocolAdapterError) => void;
+}
+
+export interface MobileProtocolSubscription {
+  readonly subscriptionId: string;
+  readonly topic: string;
+  readonly mode: 'snapshot_first' | 'replay_then_live';
+  readonly initialCursor?: MobileProtocolStreamCursor;
+  readonly closed: boolean;
+  ack(cursor: MobileProtocolStreamCursor): Promise<void>;
+  close(): Promise<void>;
 }
 
 export interface MobileProtocolClient {
   handshake(): Promise<{
     readonly protocolVersion: number;
+    readonly connectionId: string;
+    readonly connectionEpoch: string;
+    readonly capabilitySetDigest: string;
+    readonly limits: MobileProtocolLimits;
+    readonly userScope?: string;
     readonly gatewayVersion: string;
     readonly features: readonly string[];
-    readonly capabilities: readonly {
-      readonly id: string;
-      readonly revision: number;
-      readonly support: 'supported' | 'unsupported' | 'unknown';
-      readonly methods: readonly string[];
-    }[];
+    readonly capabilities: readonly MobileProtocolCapability[];
   }>;
   request(
     method: string,
     params: Readonly<Record<string, unknown>>,
     options?: { readonly operationId?: string },
   ): Promise<unknown>;
+  openStream(input: MobileProtocolStreamOpenInput): Promise<MobileProtocolSubscription>;
   close(reason: string): Promise<void>;
 }
 

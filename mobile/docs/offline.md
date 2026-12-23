@@ -43,8 +43,13 @@ Gateway 身份，`userId` 必须是已认证的 Gateway 用户；两者都只允
 当前 `OfflineDataProvider` 在纯 JavaScript 壳中使用 `do-not-persist`，因此
 离线草稿可在一个进程生命周期内保存和清除，但不会伪装成加密持久化。真实
 iOS/Android Keychain/Keystore 适配器与真机杀进程验收仍由设备验收 Issue 覆盖。
-当前壳使用固定的 `gw:v1:preview` / `preview-user` 预览分区；接入真实传输后
-必须通过 `scope` 传入已认证的 Gateway 与用户身份。
+根布局不再使用固定的 `gw:v1:preview` / `preview-user` 预览分区。只有
+`GatewaySource` 的 `cacheScope` 为 `trusted-read-only` 时，才使用已认证的
+`gatewayId` 与服务端从认证绑定派生的不透明 `userScope` 建立 `OfflineScope`
+只读分区（并保留 `deviceId` 与 `connectionEpoch` 供缓存判别）；绝不会把
+`deviceId` 假冒为 `userId`。未配置 demo、缺少/非法 `sovrel.cache` 扩展、
+拒绝与撤销状态使用显式的 `do-not-persist` 边界。ready → offline/reconnecting
+会继续沿用先前可信的只读分区，直到 Gateway/设备/用户切换、撤销或显式清理。
 测试使用 Node AES-256-GCM 替身验证“存储中的原始字节不包含明文”，该替身只
 模拟原生存储边界，不是移动端生产密码学实现。
 

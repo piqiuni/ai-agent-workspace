@@ -1,9 +1,15 @@
 # SSH Direct to Windows Gateway
 
-Status: implementation policy, not a production S1 acceptance result. The M13
-feature remains disabled until the isolation matrix below passes on the target
-Windows OpenSSH version and both mobile platforms complete their native signer
-tests.
+Status: the server policy, Gateway loopback ingress and isolated Windows
+OpenSSH matrix are implemented. The M13 feature remains disabled by default.
+SSH Direct is not reachable from the default production mobile runtime: this
+branch ships no platform-native SSH bridge or protected SSH credential
+lifecycle, and `createDefaultSshRouteDialer()` returns `undefined` unless an
+application explicitly installs one. Mobile SSH acceptance stays blocked until
+a real iOS/Android bridge, the relay-only runtime/provider wiring and
+physical-device tests are complete. This server/contract hardening slice can
+merge independently; full `#409` remains open for those native and runtime
+layers.
 
 ## Target topology
 
@@ -41,6 +47,27 @@ check its active Grant and run the E2EE/protocol handshake.
 - Do not edit `%ProgramData%\ssh\sshd_config`, the current user's
   `authorized_keys` or any existing production `sshd` service for S1.
 
+## Production mobile boundary
+
+The server listener is safe to test and deploy behind explicit
+`SOVREL_MOBILE_SSH_DIRECT=1`, but it is not end-to-end mobile acceptance. The
+default mobile bundle does not contain an implementation of
+`SshDirectNativeBridge`, and presenting a PEM key or a JavaScript/test tunnel
+is forbidden. `createDefaultSshRouteDialer()` therefore returns `undefined`;
+Relay routes remain selected when present and SSH-only routes remain
+unavailable. `#447` now supplies canonical five-field `E2eeRouteBinding` /
+`NativeBoundE2eeStartInput` contracts and the controller SSH hook, but it does
+not supply a production native SSH implementation or key lifecycle. Do not
+substitute a test fake or claim that the isolated Windows matrix proves the
+mobile path.
+
+A future native bridge must keep the fixed-forward-only surface, pin the Host
+Key algorithm and full SHA-256 fingerprint, read the key only through an opaque
+`sshkey:v1:<uuid>` handle backed by Keychain/Keystore, expose no exec/PTY/SFTP/
+SOCKS/remote-forward method, and surface `sshClose` failure so the controller
+can enter `degraded`. The protected SSH key issuance and handle lifecycle are
+not implemented in this issue.
+
 ## Generate an isolated verification bundle
 
 The verifier is a **dry-run by default**. It never creates an account or key,
@@ -55,14 +82,14 @@ node scripts/mobile-ssh-isolated-verifier.mjs
 node scripts/mobile-ssh-isolated-verifier.mjs `
   --account sovrel-mobile-verify `
   --port 22222 `
-  --mobile-protocol-port 18443 `
+  --mobile-protocol-port 19443 `
   --gateway-http-port 8060 `
   --write-temp-config
 ```
 
-`18443` is only the isolated S1 default. A real Route must supply its own
-deployment-fixed `mobileProtocolPort` and the Gateway's effective HTTP/UI port;
-neither value may fall back to `8060`.
+`19443` is the documented Gateway default. The trusted deployment configuration
+may select another dedicated loopback port, but it must not be `8060`, the
+effective HTTP/UI port or the SSH port. Never fall back to `8060`.
 
 The generated bundle contains:
 
@@ -184,6 +211,228 @@ HTTP UI/API. Gateway mobile auth and E2EE remain mandatory on that connection.
 Changing any source, Host Key, account or policy revision invalidates the
 evidence. Do not edit a checked-in fixture to make S1 appear passed.
 
+When `SOVREL_MOBILE_SSH_DIRECT=1`, Gateway startup requires
+`SOVREL_MOBILE_SSH_DIRECT_POLICY_FILE` and fails closed if it is missing,
+unreadable, a symlink/non-regular file, larger than 64 KiB, invalid, or bound
+to a different `mobileProtocolPort`. There is no fallback to `8060`. The file
+is a regular JSON `SshDirectPolicyInput`; the `evidenceDigest` is the SHA-256
+tuple digest computed by `sshDirectRestrictionEvidenceDigest`, and `checks`
+must contain all 14 keys from `SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS` set to
+`true`:
+
+```json
+{
+  "route": {
+    "kind": "ssh",
+    "host": "gateway.example.test",
+    "port": 22222,
+    "username": "sovrel-mobile-prod",
+    "hostKeyFingerprint": "SHA256:<43-character-base64>",
+    "mobileProtocolPort": 19443
+  },
+  "hostKeyAlgorithm": "ssh-ed25519",
+  "maxConnections": 4,
+  "evidence": {
+    "version": "windows-openssh-restrictions-v1",
+    "status": "verified",
+    "opensshVersion": "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2",
+    "accountKind": "dedicated-non-admin",
+    "binding": {
+      "version": "ssh-direct-restriction-binding-v1",
+      "sshEndpointHost": "gateway.example.test",
+      "sshEndpointPort": 22222,
+      "sshUsername": "sovrel-mobile-prod",
+      "mobileProtocolPort": 19443
+    },
+    "checks": {
+      "publicKeyOnly": true,
+      "shellDenied": true,
+      "execDenied": true,
+      "ptyDenied": true,
+      "sftpDenied": true,
+      "scpDenied": true,
+      "agentForwardingDenied": true,
+      "x11ForwardingDenied": true,
+      "remoteForwardingDenied": true,
+      "dynamicForwardingNonGatewayTargetsDenied": true,
+      "nonGatewayTargetsDenied": true,
+      "fixedGatewayTargetAllowed": true,
+      "disconnectCleansUp": true,
+      "revocationBlocksReconnect": true
+    },
+    "verifiedAt": 1700000000000,
+    "evidenceDigest": "<64 lowercase hex characters>"
+  }
+}
+```
+
+Produce this file from your real Windows OpenSSH verification evidence and the
+trusted verifier/helper; never hand-edit it to turn a failed check into
+`true`. The policy file is trusted local operator configuration, not a signed
+remote attestation. Its `evidenceDigest` provides local provenance binding over
+the evidence tuple and Route fields, detects accidental edits or evidence
+replay, and does not prove who created the file or replace OS file protection;
+no additional policy signature is required by the current contract. Protect
+the file with OS permissions/ACL and keep its host and account values equal to
+the approved mobile Route.
+
+## Runtime wiring
+
+Gateway startup keeps the existing Relay path unchanged and starts the SSH
+loopback ingress only when explicitly configured:
+
+```powershell
+$env:SOVREL_MOBILE_PROTOCOL = "1"
+$env:SOVREL_MOBILE_SSH_DIRECT = "1"
+$env:SOVREL_MOBILE_SSH_DIRECT_POLICY_FILE = "C:\sovrel\ssh-direct-policy.json"
+# Optional trusted overrides; default 19443 and 4.
+# $env:SOVREL_MOBILE_SSH_DIRECT_PORT = "19443"
+# $env:SOVREL_MOBILE_SSH_DIRECT_MAX_CONNECTIONS = "4"
+npm run build:server
+npm start
+```
+
+The listener is always literal `127.0.0.1`, rejects wildcard addresses,
+`0.0.0.0`, `::`, `8060`, the effective HTTP/UI port and invalid ports, and is
+off when `SOVREL_MOBILE_SSH_DIRECT` is unset. Startup logs the Noise sidecar as
+`redacted` or `unavailable`, never as an absolute path.
+
+At startup `attachSshDirectRuntimePolicy()` binds the verified policy to
+`MobileIdentityService`: SSH pairing intents and approvals whose routes do not
+match the policy fail with `ssh_direct_policy_required`, while Relay routes
+remain unchanged. `attachSshDirectIngress()` uses the runtime's
+`attachSshIngress` hook when present and otherwise wraps `revokeDevice()` so
+device revocation calls `SshDirectProtocolIngress.revokeDevice()` immediately
+instead of waiting for the revalidation interval.
+
+`server/src/mobile/ssh/ingress.ts` accepts a self-delimiting `SGP1` Noise
+preamble followed by bounded outer frames, performs the mutual Noise handshake
+and `mobile-protocol-v1` protocol handshake, and re-authorizes the Gateway,
+device, key epochs, exact approved SSH route, pairing bootstrap, grant set
+digest and grant revision before processing frames. It limits active channels
+to four, times out incomplete handshakes, rejects non-loopback peers and closes
+the session on grant/device revocation, authorization changes or disconnect.
+
+The mobile SSH module exports `createSshRouteDialer()` and
+`createDefaultSshRouteDialer()` with structural types compatible with
+`mobile/src/features/connect/routeDialer.ts`:
+
+```ts
+interface SshRouteDialInput {
+  route: SshRouteDescriptor;
+  gatewayId: string;
+  deviceId: string;
+  grantRevision: number;
+  signal: AbortSignal;
+}
+interface GatewayRouteChannel {
+  send(frame: Uint8Array): Promise<void>;
+  onFrame(listener: (frame: Uint8Array) => void): () => void;
+  onClose(listener: (event: { code: number; reason: string }) => void): () => void;
+  close(code?: number, reason?: string): Promise<void>;
+}
+interface SshRouteDialer {
+  dial(input: SshRouteDialInput): Promise<GatewayRouteChannel>;
+}
+```
+
+The default factory returns no SSH dialer until an application explicitly
+installs a production adapter/policy via `configureDefaultSshRouteDialer()` or
+supplies `ssh` to the connection runtime; this preserves Relay selection for
+records that carry both route kinds. No production `SshDirectNativeBridge`
+exists in this branch, so this is an intentional fail-closed boundary rather
+than a claim that mobile SSH is usable. The SSH channel rewrites the outbound Noise preamble to the full route
+identity (`host`, `port`, `username`, `hostKeyFingerprint`,
+`mobileProtocolPort`) and normalizes revocation close events to
+`{ code: 4012, reason: "authorization_revoked" }`. It exposes no shell, exec,
+PTY, SFTP, SCP, SOCKS, agent or arbitrary forward method.
+
+## Isolated real OpenSSH matrix
+
+`server/test/mobile-ssh-openssh-matrix.test.ts` creates a temporary
+non-administrator local account and a temporary Windows `sshd` scheduled task/config,
+verifies `sshd -t`, then exercises a real `ssh.exe` direct-tcpip tunnel through
+the Gateway ingress and Rust Noise sidecar. It uses only test-generated
+known_hosts files and never reads or rewrites the user's `~/.ssh/known_hosts`.
+
+The real matrix is intentionally **gated and skipped by default** in
+`npm test` and ordinary CI:
+
+- `SOVREL_SSH_REAL_MATRIX=1` is required, and the test only runs on
+  `process.platform === "win32"`.
+- It requires elevated Windows PowerShell 7 because it creates and removes a
+  temporary non-administrator local account and a temporary SYSTEM scheduled
+  task to run an isolated `sshd.exe`.
+- It requires Windows OpenSSH 9.5 or newer (`sshd.exe`, `ssh.exe`,
+  `ssh-keygen.exe`), Node 22+, installed dependencies, and a built
+  `noise_gateway.exe`. The password-failure subcase uses the local .NET
+  Framework `csc.exe` to compile a temporary askpass helper. `csc.exe` is
+  required for a complete matrix; if it is unavailable, the test fails rather
+  than recording the password check as passed.
+- `SOVREL_SSH_MATRIX_HTTP_PORT` can override the effective Gateway HTTP port
+  (default `8060`) so the same matrix proves denial of both `8060` and a custom
+  HTTP/UI port. `SOVREL_SSH_MATRIX_MOBILE_PORT` can likewise override the
+  dedicated mobile-protocol port; default is `19443`.
+- The default CI result for this file is a skip, not evidence that the matrix
+  passed. Cross-platform unit coverage is in
+  `server/test/mobile-ssh-runtime.test.ts` and `mobile/tests/ssh-direct-runtime.test.ts`.
+
+Run from the repository root in an elevated Windows PowerShell 7 terminal:
+
+```powershell
+npm run build:mobile-noise
+$env:SOVREL_SSH_REAL_MATRIX = "1"
+$env:SOVREL_MOBILE_E2EE_BIN = (Resolve-Path "artifacts\mobile-noise\win32-x64\noise_gateway.exe").Path
+$env:SOVREL_SSH_MATRIX_EVIDENCE = (Join-Path (Get-Location) "artifacts\ssh-openssh-matrix-evidence.json")
+New-Item -ItemType Directory -Force artifacts | Out-Null
+node --import tsx --test server/test/mobile-ssh-openssh-matrix.test.ts
+Get-Content $env:SOVREL_SSH_MATRIX_EVIDENCE
+```
+
+`SOVREL_SSH_MATRIX_EVIDENCE` is optional. When set, a passing run writes a
+sanitized v2 JSON record containing:
+
+- gate/platform, effective SSH/mobile/HTTP ports and `customGatewayHttpPort`;
+- OpenSSH product, full version, parsed major/minor/patch, build, and
+  `minimumVersion: "9.5"` / `supported: true`;
+- Noise package version, sidecar SHA-256, and the sidecar's reported
+  `buildTarget`;
+- the dynamically recorded `checks[]` (only added after assertions pass),
+  `missingChecks[]`, mandatory `passwordSubcase`, and overall `passed`;
+- cleanup flags (`temporaryAccountRemoved`, `temporaryScheduledTaskRemoved`,
+  `temporaryBundleRemoved`, `temporarySshdProcessExited`,
+  `temporarySshdListenerClosed`) plus `cleanupPassed`, all of which must be
+  true for a passing run; and
+- commit SHA plus `workingTreeDirty`, `trackedFilesDirty`,
+  `untrackedFilesPresent`, and `exactCommit` (true only when Git reports a
+  clean worktree).
+
+The record contains no account name, absolute filesystem path, private key or
+host fingerprint. Supply a writable path outside the temporary bundle; the
+generated evidence stays outside Git, and the exact command above is the
+reproducible source. A gated skip produces no evidence file.
+
+The matrix covers allowed `127.0.0.1:<mobileProtocolPort>` forwarding plus
+Noise/protocol authentication, changed Host Key, password and wrong-key
+rejection without tunnel bytes, denied `8060`, effective HTTP/UI port, other
+port and hostname direct-tcpip requests (`ssh -W`), remote forwarding,
+shell/PTY/SFTP denial, key revocation and disconnect cleanup. The automated
+matrix does not perform a SOCKS `-D` client exchange; the server-side
+`direct-tcpip` restriction is the same boundary described in the manual S1
+table. It is an isolated local verification; real target host, native mobile
+SSH and physical-device acceptance remain separate gates. If a host key
+changes, stop and verify the fingerprint out of band; never disable host-key
+checking or rewrite the user's known_hosts entry.
+
+Cleanup is bounded to the temporary artifacts created by the test: the
+temporary account and SYSTEM scheduled task are removed, the isolated process
+is stopped, the test waits for the recorded temporary `sshd` PID to exit and
+its TCP listener to close, and the OS-temp bundle (including its test-only
+`known_hosts` and keys) is deleted. The test never writes
+`%ProgramData%\ssh\sshd_config`, never installs/replaces the system `sshd`
+service, and never reads or modifies `~/.ssh/known_hosts`. All five cleanup
+checks must be true; the test fails otherwise.
+
 ## Revocation and cleanup
 
 Revoke in both places; either action alone is incomplete:
@@ -207,8 +456,10 @@ Revoke in both places; either action alone is incomplete:
   automatic retry or fallback to public Gateway HTTP.
 - `ssh_tunnel_url_invalid`: native result was not a plain ephemeral
   `http://127.0.0.1:<port>` listener; it is closed immediately.
-- `ssh_tunnel_close_failed`: cleanup could not be proven, so the session is
-  marked `degraded` and cannot reconnect until resolved.
+- `ssh_tunnel_close_failed`: cleanup could not be proven; the session and its
+  retained native handle are marked `degraded` and quarantined by the dialer,
+  so new dials cannot open another native tunnel until `dialer.close()` or the
+  next dial retries cleanup successfully.
 
 ## Pre-release route compatibility
 
@@ -234,8 +485,11 @@ locally, while the Gateway enforces the effective custom port.
 
 ## Remaining release gates
 
-This Issue's deterministic tests do not establish real Windows account
-isolation, Windows OpenSSH configuration acceptance, iOS Secure Enclave or
+The isolated matrix establishes local Windows account/OpenSSH configuration
+behavior for the tested build. It does not establish iOS Secure Enclave or
 Android Keystore hardware behavior, cross-compiled native module stability,
-App Store/Google Play packaging or real background behavior. Those remain
-`#391` S1–S6 and the iOS/Android Acceptance Issues.
+the missing production mobile SSH bridge and `sshkey:v1` issuance/storage/
+rotation/revocation/zeroization lifecycle, relay-only runtime/provider wiring,
+App Store/Google Play packaging, real background behavior or target-host
+firewall/ACL acceptance. Those remain `#391` S1–S6 and the platform Acceptance
+Issues.

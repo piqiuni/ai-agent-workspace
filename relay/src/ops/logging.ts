@@ -33,6 +33,7 @@ const SAFE_FIELDS: ReadonlySet<string> = new Set([
   "allowed",
   "auditEntries",
   "backupsCreated",
+  "channel",
   "code",
   "configured",
   "controlPort",
@@ -55,6 +56,9 @@ const SAFE_FIELDS: ReadonlySet<string> = new Set([
   "persistenceFailures",
   "phase",
   "port",
+  "p2pSignalingBytes",
+  "p2pSignalingFrames",
+  "p2pSignalingRejected",
   "pruned",
   "pushCredentials",
   "rateLimited",
@@ -76,6 +80,8 @@ const SAFE_FIELDS: ReadonlySet<string> = new Set([
 
 const SAFE_EVENT = /^[a-z][a-z0-9_]{1,63}$/;
 const SAFE_WORD = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
+const SAFE_CODE = /^[a-z][a-z0-9_]{1,63}$/;
+const UNSAFE_CODE = /secret|token|password|passphrase|bearer|private|credential/i;
 const UNSAFE_VALUE =
   /(?:bearer|do_not|frame|opaque|passphrase|password|payload|pem|private|rjc_|rkt_|secret|sentinel)/i;
 const MAX_FIELDS = 24;
@@ -113,7 +119,10 @@ export function redactPublicLogFields(fields: unknown): PublicRelayLogFields {
     } else if (typeof value === "number" && Number.isFinite(value)) {
       output[key] = value;
     } else if (typeof value === "string") {
-      output[key] = safeString(value);
+      output[key] =
+        key === "code" && SAFE_CODE.test(value) && !UNSAFE_CODE.test(value)
+          ? value
+          : safeString(value);
     }
   }
   return Object.freeze(output);

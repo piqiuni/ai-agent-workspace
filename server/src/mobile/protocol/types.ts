@@ -196,6 +196,7 @@ export interface MobileProtocolRuntimeOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly send: MobileProtocolSend;
   readonly auth: MobileAuthContext;
+  readonly gatewayId?: string;
   readonly gatewayVersion: string;
   readonly registry: import("./capabilities.js").MobileProtocolRegistry;
   readonly protocolFeatures?: readonly string[];

@@ -21,9 +21,9 @@ import {
 } from './offlineDataController';
 import type { GetDraftInput, SaveDraftInput } from './draftStore';
 
-const PREVIEW_SCOPE: OfflineScope = Object.freeze({
-  gatewayId: 'gw:v1:preview',
-  userId: 'preview-user',
+const DO_NOT_PERSIST_SCOPE: OfflineScope = Object.freeze({
+  gatewayId: 'do-not-persist',
+  userId: 'do-not-persist',
 });
 
 const EMPTY_VIEW: OfflineDataView = Object.freeze({
@@ -51,7 +51,7 @@ const OfflineDataContext = createContext<OfflineDataContextValue | null>(null);
 
 export function OfflineDataProvider({
   children,
-  scope = PREVIEW_SCOPE,
+  scope = DO_NOT_PERSIST_SCOPE,
   controller,
 }: PropsWithChildren<{
   readonly scope?: OfflineScope;
