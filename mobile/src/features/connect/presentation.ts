@@ -82,6 +82,10 @@ export function failureCopyKey(code: ConnectionFailureCode): ConnectCopyKey {
     case 'device_revoked':
     case 'authorization_revoked':
       return 'statusRevoked';
+    case 'write_outcome_unknown':
+      return 'errorWriteOutcomeUnknown';
+    case 'recovery_unavailable':
+      return 'errorRecoveryUnavailable';
     case 'unknown':
       return 'errorUnknown';
   }

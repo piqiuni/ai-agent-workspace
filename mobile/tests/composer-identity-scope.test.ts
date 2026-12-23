@@ -18,12 +18,16 @@ import {
   makeSnapshot,
 } from './composer-test-helpers';
 
-function identity(deviceId: string, userScope: string): GatewayIdentity {
+function identity(
+  deviceId: string,
+  userScope: string,
+  capabilityDigest = 'capability-1',
+): GatewayIdentity {
   const parsed = parseGatewayIdentity({
     mode: 'real',
     gatewayId: 'gw:v1:same',
     connectionEpoch: 'epoch-1',
-    capabilityDigest: 'capability-1',
+    capabilityDigest,
     deviceId,
     userScope,
   });
@@ -35,12 +39,18 @@ test('composer controller identity reuse includes device and user scope', async 
   const original = identity('dev:v1:one', 'user-scope-a');
   const repaired = identity('dev:v1:two', 'user-scope-b');
   const reassigned = identity('dev:v1:one', 'user-scope-c');
+  const changedGrant = identity(
+    'dev:v1:one',
+    'user-scope-a',
+    'capability-2',
+  );
   assert.equal(
     composerIdentityReuseKey(original),
     composerIdentityReuseKey(identity('dev:v1:one', 'user-scope-a')),
   );
   assert.notEqual(composerIdentityReuseKey(original), composerIdentityReuseKey(repaired));
   assert.notEqual(composerIdentityReuseKey(original), composerIdentityReuseKey(reassigned));
+  assert.notEqual(composerIdentityReuseKey(original), composerIdentityReuseKey(changedGrant));
 
   const values = new Map<string, string>();
   const storage: SecureKeyValueStore = {

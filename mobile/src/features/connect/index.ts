@@ -33,6 +33,16 @@ export {
 } from './gatewaySource';
 export { gatewaySourceInvalidationForTransition } from './gatewaySourceTransitions';
 export {
+  authenticatedConnectionRecoveryScope,
+  readAutomaticConnectionRecoveryBlock,
+  readConnectionRecovery,
+  recoverConnectionOnRoute,
+  type ConnectionRecoveryReadResult,
+  type ConnectionRecoveryStatus,
+  type ConnectionRouteRecoveryController,
+  type ConnectionRouteRecoveryResult,
+} from './connectionRecovery';
+export {
   classifyRouteCloseEvent,
   selectGatewayRoute,
   type GatewayRouteChannel,

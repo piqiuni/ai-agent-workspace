@@ -48,6 +48,7 @@ export function writeBlockCode(
   connection: ComposerConnectionState,
 ): ComposerErrorCode | null {
   if (state.phase === 'offline' || connection === 'offline') return 'offline_no_queue';
+  if (state.refreshing) return 'session_unavailable';
   if (
     state.phase === 'loading' ||
     state.phase === 'idle' ||

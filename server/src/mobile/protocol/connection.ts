@@ -346,10 +346,6 @@ export class MobileProtocolConnection {
       await this.handleCapabilityList(request);
       return;
     }
-    if (request.method === "operations.status") {
-      await this.handleOperationStatus(request);
-      return;
-    }
     if (request.method === "protocol.cancel") {
       await this.handleCancel(request);
       return;
@@ -359,6 +355,10 @@ export class MobileProtocolConnection {
         request.requestId,
         protocolErrorFor("busy", { safeToRetrySameOperation: false, retryAfterMs: 250 }),
       );
+      return;
+    }
+    if (request.method === "operations.status") {
+      await this.executeOperationStatus(request);
       return;
     }
 
@@ -429,6 +429,20 @@ export class MobileProtocolConnection {
       await this.sendError(request.requestId, protocolError);
     } finally {
       if (timer) clearTimeout(timer);
+      this.activeRequests.delete(request.requestId);
+    }
+  }
+
+  private async executeOperationStatus(request: Request): Promise<void> {
+    const controller = new AbortController();
+    this.activeRequests.set(request.requestId, {
+      controller,
+      safety: "read",
+      startedAt: this.now(),
+    });
+    try {
+      await this.handleOperationStatus(request, controller.signal);
+    } finally {
       this.activeRequests.delete(request.requestId);
     }
   }
@@ -599,7 +613,10 @@ export class MobileProtocolConnection {
     }
   }
 
-  private async handleOperationStatus(request: Request): Promise<void> {
+  private async handleOperationStatus(
+    request: Request,
+    signal: AbortSignal,
+  ): Promise<void> {
     try {
       rejectUnknownKeys(request.params, ["operationId"]);
       if (!isUuid(request.params.operationId)) {
@@ -610,6 +627,11 @@ export class MobileProtocolConnection {
         deviceId: this.auth.deviceId,
         operationId: request.params.operationId,
       }, this.now());
+      if (signal.aborted) {
+        throw signal.reason instanceof MobileProtocolError
+          ? signal.reason
+          : new MobileProtocolError({ code: "conflict", safeToRetrySameOperation: true });
+      }
       if (lookup.state === "expired") {
         throw new MobileProtocolError({
           code: "operation_history_expired",

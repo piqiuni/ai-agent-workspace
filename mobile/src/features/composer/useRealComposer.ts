@@ -51,6 +51,7 @@ export function composerIdentityReuseKey(identity: GatewayIdentity | null): stri
     identity.gatewayId,
     identity.deviceId ?? null,
     identity.userScope ?? null,
+    identity.capabilityDigest,
   ]);
 }
 
@@ -83,6 +84,7 @@ export function useRealComposer(
   const controllerRef = useRef<ComposerController | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const identityRef = useRef<string | null>(null);
+  const epochRef = useRef<string | null>(null);
   const sessionRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const localCounter = useRef(0);
@@ -112,6 +114,7 @@ export function useRealComposer(
       unsubscribeRef.current = null;
       controllerRef.current = null;
       identityRef.current = null;
+      epochRef.current = null;
       sessionRef.current = null;
       if (current) void current.dispose();
     };
@@ -124,6 +127,7 @@ export function useRealComposer(
       unsubscribeRef.current = null;
       controllerRef.current = null;
       identityRef.current = null;
+      epochRef.current = null;
       sessionRef.current = null;
       if (current) void current.dispose();
       setState(INITIAL_COMPOSER_STATE);
@@ -136,7 +140,14 @@ export function useRealComposer(
         identityRef.current === stableKey &&
         sessionRef.current === sessionId
       ) {
-        current.setConnectionState('ready');
+        const epoch = source.identity.connectionEpoch;
+        if (epochRef.current !== epoch) {
+          epochRef.current = epoch;
+          current.setConnectionState('offline');
+          void current.retryConnection();
+        } else {
+          current.setConnectionState('ready');
+        }
         return;
       }
       if (current) {
@@ -177,12 +188,31 @@ export function useRealComposer(
       );
       controllerRef.current = controller;
       identityRef.current = stableKey;
+      epochRef.current = source.identity.connectionEpoch;
       sessionRef.current = sessionId;
       setState(controller.getState());
       unsubscribeRef.current = controller.subscribe((next) => {
         if (mountedRef.current) setState(next);
       });
       void controller.start();
+      return;
+    }
+    if (
+      source.state === 'not-ready' &&
+      (source.reason === 'revoked' ||
+        source.reason === 'auth-rejected' ||
+        source.reason === 'incompatible')
+    ) {
+      if (current) {
+        unsubscribeRef.current?.();
+        unsubscribeRef.current = null;
+        controllerRef.current = null;
+        identityRef.current = null;
+        epochRef.current = null;
+        sessionRef.current = null;
+        void current.dispose();
+        setState(INITIAL_COMPOSER_STATE);
+      }
       return;
     }
     if (
@@ -198,6 +228,7 @@ export function useRealComposer(
       unsubscribeRef.current = null;
       controllerRef.current = null;
       identityRef.current = null;
+      epochRef.current = null;
       sessionRef.current = null;
       void current.dispose();
       setState(INITIAL_COMPOSER_STATE);
@@ -213,6 +244,8 @@ export function useRealComposer(
     source.state === 'ready' ? source.identity.gatewayId : null,
     source.state === 'ready' ? source.identity.deviceId : null,
     source.state === 'ready' ? source.identity.userScope : null,
+    source.state === 'ready' ? source.identity.capabilityDigest : null,
+    source.state === 'ready' ? source.identity.connectionEpoch : null,
     source.state === 'ready' ? source.composerTransport : null,
   ]);
 

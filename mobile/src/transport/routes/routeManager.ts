@@ -19,11 +19,13 @@ import {
   type RoutePolicy,
   type RouteSession,
   type RouteSwitchResult,
+  type RouteSwitchOptions,
   type RouteWriteState,
 } from './types';
 import {
-  blockedReasonForWrites, closeDiagnosticCode, failureCode, isOperationId,
-  validateSession, validateSnapshot, withRouteTimeout,
+  blockedReasonForWrites, closeDiagnosticCode, failedRouteHealth, failureCode,
+  healthyRouteHealth, isOperationId, validateSession, validateSnapshot,
+  validatedOperationIds, withRouteTimeout,
   type ActiveRouteTransition,
   type RouteTransitionLock,
 } from './routeManagerGuards';
@@ -172,7 +174,7 @@ export class GatewayRouteManager {
     }
   }
 
-  async switchTo(routeKey: string, options: { readonly strict?: boolean } = {}): Promise<RouteSwitchResult> {
+  async switchTo(routeKey: string, options: RouteSwitchOptions = {}): Promise<RouteSwitchResult> {
     if (this.phase === 'disposed') {
       return Object.freeze({ ok: false, routeKey: null, reason: 'all_routes_failed' });
     }
@@ -187,7 +189,8 @@ export class GatewayRouteManager {
       });
     }
     const writeBlock = blockedReasonForWrites(this.writes());
-    if (writeBlock) {
+    const recovery = options.recovery === true;
+    if (writeBlock && (!recovery || writeBlock !== 'write_outcome_unknown')) {
       return Object.freeze({ ok: false, routeKey: this.activeRouteKey, reason: writeBlock });
     }
     if (routeKey === this.activeRouteKey && this.phase === 'ready') {
@@ -221,12 +224,17 @@ export class GatewayRouteManager {
       if (!this.isTransitionCurrent(transition.id)) {
         return Object.freeze({ ok: false, routeKey: null, reason: 'all_routes_failed' });
       }
-      return await this.#connectCandidates({
+      const result = await this.#connectCandidates({
         manualRouteKey: routeKey,
         strictManual: options.strict === true,
         reason: 'route_switch',
         transitionId: transition.id,
       });
+      if (result.ok && this.unknownWrites.size > 0) {
+        this.blockedReason = 'write_outcome_unknown';
+        this.addDiagnostic('route_recovery_read_only', false, result.routeKey ?? undefined);
+      }
+      return result;
     } finally {
       transition.finish();
     }
@@ -234,6 +242,12 @@ export class GatewayRouteManager {
 
   clearManualPreference(): void {
     this.manualPreference = null;
+  }
+
+  restoreUnknownWrites(operationIds: readonly string[]): void {
+    if (this.phase === 'disposed') throw new Error('route_manager_disposed');
+    for (const operationId of validatedOperationIds(operationIds)) this.unknownWrites.add(operationId);
+    if (this.unknownWrites.size > 0) this.blockedReason = 'write_outcome_unknown';
   }
 
   async reportTransportFailure(input: {
@@ -319,7 +333,10 @@ export class GatewayRouteManager {
       outcome === 'applied' ? 'write_confirmed_applied' : 'write_confirmed_not_applied',
       false,
     );
-    if (this.unknownWrites.size === 0 && this.phase === 'blocked') {
+      if (
+        this.unknownWrites.size === 0 &&
+        (this.phase === 'blocked' || this.phase === 'ready')
+      ) {
       this.blockedReason = null;
       if (this.activeSession && this.capabilities.snapshot().ready) {
         this.phase = 'ready';
@@ -608,7 +625,9 @@ export class GatewayRouteManager {
         if (this.capabilities.publish(snapshot.capabilityDigest)) {
           this.addDiagnostic('route_capabilities_changed', false, candidate.routeKey);
         }
-        this.markHealthy(candidate.routeKey);
+        this.updateHealth(candidate.routeKey, (current) =>
+          healthyRouteHealth(current, this.now()),
+        );
         this.addDiagnostic(
           input.reason === 'route_switch' ? 'route_switched' : 'route_connected',
           false,
@@ -682,38 +701,16 @@ export class GatewayRouteManager {
     this.addDiagnostic(reason, false, this.activeRouteKey ?? undefined);
   }
 
-  private markHealthy(routeKey: string): void {
-    const current = this.health.get(routeKey);
-    if (!current) return;
-    this.health.set(
-      routeKey,
-      Object.freeze({
-        ...current,
-        status: 'healthy',
-        consecutiveFailures: 0,
-        lastFailureCode: null,
-        lastCheckedAt: this.now(),
-        retryAt: null,
-      }),
-    );
-  }
-
   private markFailure(routeKey: string, code: string, retryable: boolean): void {
-    const current = this.health.get(routeKey);
-    if (!current) return;
-    const at = this.now();
-    this.health.set(
-      routeKey,
-      Object.freeze({
-        ...current,
-        status: 'unhealthy',
-        consecutiveFailures: current.consecutiveFailures + 1,
-        lastFailureCode: code,
-        lastCheckedAt: at,
-        retryAt: retryable ? at + this.policy.failureCooldownMs : null,
-      }),
+    this.updateHealth(routeKey, (current) =>
+      failedRouteHealth(current, code, retryable, this.now(), this.policy.failureCooldownMs),
     );
     this.addDiagnostic(code, retryable, routeKey);
+  }
+
+  private updateHealth(routeKey: string, update: (current: RouteHealth) => RouteHealth): void {
+    const current = this.health.get(routeKey);
+    if (current) this.health.set(routeKey, update(current));
   }
 
   async #closeActive(reason: string): Promise<boolean> {

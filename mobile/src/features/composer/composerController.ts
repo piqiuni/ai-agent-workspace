@@ -178,6 +178,9 @@ export class ComposerController {
 
   async retryConnection(): Promise<boolean> {
     if (this.disposed) return false;
+    if (this.connection !== 'ready' && this.state.snapshot) {
+      this.setState({ ...this.state, phase: 'loading', snapshot: null, selectedModelId: null, selectedPermissionId: null });
+    }
     if (this.connection !== 'ready') this.setConnectionState('ready');
     const recovered = !this.state.snapshot
       ? await this.snapshots.recover()

@@ -884,6 +884,10 @@ test('a refresh started before submission cannot apply the new unknown guard to 
   });
   let releaseOldRefresh!: (items: MobileInboxItem[]) => void;
   let releaseReceipt!: (receipt: InboxReceipt) => void;
+  let markSubmitStarted!: () => void;
+  const submitStarted = new Promise<void>((resolve) => {
+    markSubmitStarted = resolve;
+  });
   const client: InboxGatewayClient = {
     async list() {
       listCalls += 1;
@@ -894,6 +898,7 @@ test('a refresh started before submission cannot apply the new unknown guard to 
       });
     },
     submit() {
+      markSubmitStarted();
       return new Promise<InboxReceipt>((resolve) => {
         releaseReceipt = resolve;
       });
@@ -912,6 +917,7 @@ test('a refresh started before submission cannot apply the new unknown guard to 
   });
   releaseOldRefresh([approvalItem({ requiresConfirmation: false })]);
   await oldRefresh;
+  await submitStarted;
   assert.equal(controller.getState().items[0]?.status, 'acting');
   assert.equal(controller.getState().actingItemId, 'approval-1');
   releaseReceipt({

@@ -3,6 +3,7 @@ import {
   type SecureKeyValueStore,
 } from '../../security/secureKeyValueStore';
 import type { InboxItemGuard, InboxRecoveryStore } from './types';
+import { validRecoveredGuards } from './inboxRecoveryValidation';
 
 class UnreadableInboxRecoveryStore implements InboxRecoveryStore {
   read(): readonly InboxItemGuard[] {
@@ -49,21 +50,47 @@ export function inboxRecoveryStorageKey(partition: string): string {
   return `sovrel.mobile.inbox.v1.${encoded}`;
 }
 
+export function createUnreadableInboxRecoveryStore(): InboxRecoveryStore {
+  return new UnreadableInboxRecoveryStore();
+}
+
 export async function loadSecureInboxRecoveryStore(
   partition: string,
   store: SecureKeyValueStore = createExpoSecureKeyValueStore(),
+  legacyPartition: string | null = null,
 ): Promise<InboxRecoveryStore> {
   const key = inboxRecoveryStorageKey(partition);
   try {
     const raw = await store.getItem(key);
-    if (raw === null) return new SecureInboxRecoveryStore(store, key, []);
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return new UnreadableInboxRecoveryStore();
-    return new SecureInboxRecoveryStore(
-      store,
-      key,
-      parsed as readonly InboxItemGuard[],
-    );
+    if (raw === null) {
+      if (legacyPartition && legacyPartition !== partition) {
+        const legacyKey = inboxRecoveryStorageKey(legacyPartition);
+        const legacyRaw = await store.getItem(legacyKey);
+        if (legacyRaw !== null) {
+          const parsedLegacy = validRecoveredGuards(JSON.parse(legacyRaw) as unknown);
+          if (!parsedLegacy) return new UnreadableInboxRecoveryStore();
+          try {
+            await store.setItem(key, legacyRaw);
+          } catch {
+            return new SecureInboxRecoveryStore(
+              store,
+              legacyKey,
+              parsedLegacy,
+            );
+          }
+          try {
+            await store.deleteItem(legacyKey);
+          } catch {
+            // The new scoped key is authoritative; a stale legacy copy cannot win on read.
+          }
+          return new SecureInboxRecoveryStore(store, key, parsedLegacy);
+        }
+      }
+      return new SecureInboxRecoveryStore(store, key, []);
+    }
+    const parsed = validRecoveredGuards(JSON.parse(raw) as unknown);
+    if (!parsed) return new UnreadableInboxRecoveryStore();
+    return new SecureInboxRecoveryStore(store, key, parsed);
   } catch {
     return new UnreadableInboxRecoveryStore();
   }

@@ -52,6 +52,7 @@ export interface MobileConnectionRuntime {
   readonly e2ee: MobileE2eeFactory;
   readonly protocol: MobileProtocolClientFactory;
   readonly store: ConnectionMetadataStore;
+  readonly recoveryStorage?: SecureKeyValueStore;
   readonly ssh?: SshDirectDialer;
   readonly sshCredentials?: SshRouteCredentialManager;
   readonly sshRoute?: SshRouteDialer;
@@ -122,6 +123,7 @@ export function createMobileConnectionRuntime(
   let sshDirect: SshDirectDialer | undefined = options.sshDirect;
   let sshCredentials: SshRouteCredentialManager | undefined = options.sshCredentials;
   let sshRoute = options.ssh ?? resolveDefaultSshRouteDialer();
+  const secureStorage = options.secureStorage ?? createExpoSecureKeyValueStore();
   const sshHostKeyAlgorithm =
     options.sshHostKeyAlgorithm ?? resolveConfiguredSshHostKeyAlgorithm();
   if (sshDirect !== undefined && sshRoute === undefined) {
@@ -148,8 +150,9 @@ export function createMobileConnectionRuntime(
     protocol:
       options.protocol ?? createMobileProtocolClientFactory({ appVersion: resolveMobileAppVersion() }),
     store: new SecureConnectionMetadataStore(
-      options.secureStorage ?? createExpoSecureKeyValueStore(),
+      secureStorage,
     ),
+    recoveryStorage: secureStorage,
     ...(sshDirect !== undefined ? { ssh: sshDirect } : {}),
     ...(sshCredentials !== undefined ? { sshCredentials } : {}),
     ...(sshRoute !== undefined ? { sshRoute } : {}),

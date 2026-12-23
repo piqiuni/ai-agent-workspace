@@ -16,6 +16,8 @@ import type {
   SshRouteDialer,
   SshRouteDialInput,
 } from '../src/features/connect/routeDialer';
+import type { AutomaticConnectionBlock } from '../src/features/connect/types';
+import { mobileRouteKey } from '../src/transport/routes/routeSelection';
 import {
   FakeClock,
   FakeE2eeFactory,
@@ -170,6 +172,112 @@ test('controller selects an SSH route through the #409 fixed-port dialer hook', 
   await settle();
   assert.equal(controller.getState().phase, 'revoked');
   assert.equal(controller.getState().failure?.code, 'authorization_revoked');
+  await controller.dispose();
+});
+
+test('explicit connectRoute performs a fresh handshake from the selected authorized descriptor', async () => {
+  const stack = await readyStack();
+  await stack.controller.dispose();
+  const sshDescriptor = Object.freeze({
+    kind: 'ssh' as const,
+    host: 'studio.example.com',
+    port: 22,
+    username: 'sovrel-mobile-test',
+    hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    mobileProtocolPort: 19_443,
+  });
+  const record = Object.freeze({
+    ...stack.record,
+    routes: Object.freeze([...stack.record.routes, sshDescriptor]),
+  });
+  const relay = new FakeRelayDialer();
+  const e2ee = new FakeE2eeFactory();
+  const protocol = new FakeProtocolFactory();
+  const inputs: SshRouteDialInput[] = [];
+  const ssh: SshRouteDialer = {
+    async dial(input) {
+      inputs.push(input);
+      return new FakeRelayChannel() as GatewayRouteChannel;
+    },
+  };
+  const controller = controllerFor(
+    record,
+    stack.security,
+    relay,
+    e2ee,
+    protocol,
+    new FakeScheduler(stack.clock),
+    stack.clock,
+    stack.store,
+    undefined,
+    ssh,
+  );
+
+  const verifiedBefore = stack.security.verifyCalls;
+  assert.equal((await controller.connect()).route?.kind, 'relay');
+  const fresh = await controller.connectRoute(mobileRouteKey(sshDescriptor));
+  assert.equal(fresh.phase, 'ready');
+  assert.equal(fresh.route?.kind, 'ssh');
+  assert.equal(relay.dialCalls, 1);
+  assert.equal(relay.channels[0]?.closeCalls[0]?.reason, 'client_disconnect');
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0]?.gatewayId, record.gateway.id);
+  assert.equal(inputs[0]?.deviceId, record.deviceId);
+  assert.equal(inputs[0]?.grantRevision, record.grantRevision);
+  assert.equal(stack.security.verifyCalls, verifiedBefore + 2);
+  assert.equal(stack.security.identityCalls, verifiedBefore + 2);
+  assert.equal(e2ee.starts, 2);
+  assert.equal(protocol.creates, 2);
+
+  const beforeUnknown = controller.getState();
+  const unknown = await controller.connectRoute('ssh:not-an-authorized-route');
+  assert.equal(unknown, beforeUnknown);
+  assert.equal(inputs.length, 1);
+
+  const back = await controller.connectRoute(mobileRouteKey(record.routes[0]!));
+  assert.equal(back.phase, 'ready');
+  assert.equal(back.route?.kind, 'relay');
+  assert.equal(relay.dialCalls, 2);
+  assert.equal(stack.security.verifyCalls, verifiedBefore + 3);
+  await controller.dispose();
+});
+
+test('automatic connect and reconnect stay blocked on unknown writes while explicit route recovery remains available', async () => {
+  const stack = await readyStack();
+  await stack.controller.dispose();
+  let block: AutomaticConnectionBlock | null = null;
+  const relay = new FakeRelayDialer();
+  const scheduler = new FakeScheduler(stack.clock);
+  const controller = controllerFor(
+    stack.record,
+    stack.security,
+    relay,
+    new FakeE2eeFactory(),
+    new FakeProtocolFactory(),
+    scheduler,
+    stack.clock,
+    stack.store,
+    undefined,
+    undefined,
+    () => block,
+  );
+
+  assert.equal((await controller.connect()).phase, 'ready');
+  block = 'write_outcome_unknown';
+  relay.channels[0]?.serverClose({ code: 1006, reason: 'transport_offline' });
+  await settle();
+  assert.equal(controller.getState().phase, 'offline');
+  assert.equal(controller.getState().failure?.code, 'write_outcome_unknown');
+  assert.equal(relay.dialCalls, 1);
+  assert.equal(scheduler.pending.filter((entry) => !entry.cancelled).length, 0);
+
+  const automatic = await controller.connect();
+  assert.equal(automatic.failure?.code, 'write_outcome_unknown');
+  assert.equal(relay.dialCalls, 1);
+
+  const explicit = await controller.connectRoute(mobileRouteKey(stack.record.routes[0]!));
+  assert.equal(explicit.phase, 'ready');
+  assert.equal(relay.dialCalls, 2);
   await controller.dispose();
 });
 

@@ -68,7 +68,7 @@ export default function DirectAssistantScreen() {
     draft,
   });
   const { busy, canSend } = screen;
-  const sourceUnavailable = source.mode === 'real-not-ready' && controller === null;
+  const sourceUnavailable = source.mode !== 'demo' && controller === null;
 
   useEffect(() => {
     if (!pendingSubmission) return;

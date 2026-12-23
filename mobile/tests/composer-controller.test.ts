@@ -536,15 +536,18 @@ test('refresh generations fence stale idle loads and preserve a pending send acc
   assert.equal(await controller.requestRefresh(), false);
   assert.equal(client.loadCalls.length, 2);
 
+  assert.equal(await controller.send(), false);
+  assert.equal(controller.getState().errorCode, 'session_unavailable');
+  assert.equal(client.sendCalls.length, 0);
+  staleLoad.resolve(makeSnapshot({ sessionState: 'idle' }));
+  assert.equal(await refresh, true);
+  assert.equal(controller.getState().refreshing, false);
+  assert.equal(controller.getState().errorCode, null);
   client.sendHandler = async (input) => acceptedReceipt(input.operationId);
   assert.equal(await controller.send(), true);
   assert.equal(controller.getState().snapshot?.sessionState, 'running');
-  staleLoad.resolve(makeSnapshot({ sessionState: 'idle' }));
-  assert.equal(await refresh, false);
-  assert.equal(controller.getState().snapshot?.sessionState, 'running');
   assert.equal(controller.getState().operation.state, 'accepted');
   assert.equal(controller.getState().draft, '');
-  assert.equal(controller.getState().refreshing, false);
   await controller.dispose();
 
   const pending = setup();

@@ -314,7 +314,11 @@ test('real Gateway receipts map rejected and malformed outcomes without replayin
   });
   assert.equal(blocked.ok, false);
   assert.equal(blocked.reason, 'item_not_open');
-  assert.equal(calls.length, before + 1);
+  assert.equal(calls.length, before + 2);
+  assert.equal(
+    calls.slice(before).filter((call) => call.method === 'inbox.decide').length,
+    0,
+  );
   await reconstructed.dispose();
 });
 

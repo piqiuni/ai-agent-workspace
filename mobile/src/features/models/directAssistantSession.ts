@@ -2,6 +2,16 @@ import type {
   GatewaySource,
   GatewaySourceRealReady,
 } from '../connect';
+import {
+  assistantRecoveryScopeFromGatewaySource,
+  assistantRecoveryScopeKey,
+  createModelPendingRecoveryJournal,
+  createOperationRecoveryJournal,
+  operationRecoveryScopeFromGatewaySource,
+  sameOperationRecoveryScope,
+  type OperationRecoveryJournal,
+  type OperationRecoveryScope,
+} from '../recovery';
 import { GatewayModelClientBinding } from './gatewayModelClient';
 import { createFixtureModelGateway } from './fixtureGateway';
 import { MobileModelController } from './modelController';
@@ -16,13 +26,10 @@ export interface DirectAssistantClientHandle extends MobileModelGatewayClient {
 export interface DirectAssistantSessionFactories {
   readonly createReal?: (source: GatewaySourceRealReady) => DirectAssistantClientHandle;
   readonly createDemo?: () => MobileModelGatewayClient;
-}
-
-function sourceScope(source: GatewaySource): string | null {
-  if (source.mode === 'demo') return 'demo';
-  const gatewayId = source.gateway?.id;
-  const deviceId = source.deviceId;
-  return gatewayId && deviceId ? `real:${gatewayId}:${deviceId}` : null;
+  readonly createJournal?: (
+    scope: OperationRecoveryScope,
+  ) => OperationRecoveryJournal | null;
+  readonly now?: () => number;
 }
 
 function isTerminalSource(source: GatewaySource): boolean {
@@ -39,7 +46,8 @@ export class DirectAssistantSession {
   #controller: MobileModelController | null = null;
   #realBinding: DirectAssistantClientHandle | null = null;
   #kind: 'real' | 'demo' | null = null;
-  #scopeKey: string | null = null;
+  #runtimeScopeKey: string | null = null;
+  #operationScope: OperationRecoveryScope | null = null;
   #lastReadyEpoch: string | null = null;
   #lastRealMode: 'ready' | 'not-ready' | null = null;
 
@@ -52,22 +60,32 @@ export class DirectAssistantSession {
       if (this.#kind !== 'demo' || !this.#controller) {
         this.#disposeCurrent();
         const client = (this.#factories.createDemo ?? createFixtureModelGateway)();
-        this.#install(client, 'demo', 'demo');
+        this.#install(client, 'demo', 'demo', null);
       }
       return this.#controller;
     }
     if (isTerminalSource(source)) return this.#disposeCurrent();
 
-    const scope = sourceScope(source);
     if (source.mode === 'real-ready') {
-      if (scope === null) return this.#disposeCurrent();
-      if (this.#kind !== 'real' || this.#scopeKey !== scope || !this.#controller) {
+      const assistantScope = assistantRecoveryScopeFromGatewaySource(source);
+      if (!assistantScope) return this.#disposeCurrent();
+      const operationScope: OperationRecoveryScope = Object.freeze({
+        gatewayId: assistantScope.gatewayId,
+        deviceId: assistantScope.deviceId,
+        userScope: assistantScope.userScope,
+      });
+      const runtimeKey = assistantRecoveryScopeKey(assistantScope);
+      if (
+        this.#kind !== 'real' ||
+        this.#runtimeScopeKey !== runtimeKey ||
+        !this.#controller
+      ) {
         this.#disposeCurrent();
         const binding = (this.#factories.createReal ?? ((ready) => new GatewayModelClientBinding(ready)))(
           source,
         );
         this.#realBinding = binding;
-        this.#install(binding, 'real', scope);
+        this.#install(binding, 'real', runtimeKey, operationScope);
         this.#lastReadyEpoch = source.connection.connectionEpoch;
         this.#lastRealMode = 'ready';
         return this.#controller;
@@ -86,13 +104,16 @@ export class DirectAssistantSession {
 
     this.#lastRealMode = 'not-ready';
     if (this.#kind === 'demo') this.#disposeCurrent();
-    if (this.#kind === 'real' && this.#scopeKey === scope && this.#controller) {
+    const retainedScope = operationRecoveryScopeFromGatewaySource(source);
+    if (
+      this.#kind === 'real' &&
+      sameOperationRecoveryScope(this.#operationScope, retainedScope) &&
+      this.#controller
+    ) {
       this.#realBinding?.clearSource();
       return this.#controller;
     }
-    if (this.#kind === 'real' && this.#scopeKey !== scope) {
-      this.#disposeCurrent();
-    }
+    if (this.#kind === 'real') this.#disposeCurrent();
     return null;
   }
 
@@ -103,12 +124,28 @@ export class DirectAssistantSession {
   #install(
     client: MobileModelGatewayClient,
     kind: 'real' | 'demo',
-    scopeKey: string,
+    runtimeScopeKey: string,
+    operationScope: OperationRecoveryScope | null,
   ): void {
-    const controller = new MobileModelController(client);
+    const journal =
+      kind === 'real' && operationScope
+        ? (this.#factories.createJournal ?? createOperationRecoveryJournal)(
+            operationScope,
+          )
+        : null;
+    const controller = new MobileModelController(client, {
+      ...(journal
+        ? {
+            pendingJournal: createModelPendingRecoveryJournal(journal, {
+              ...(this.#factories.now ? { now: this.#factories.now } : {}),
+            }),
+          }
+        : {}),
+    });
     this.#controller = controller;
     this.#kind = kind;
-    this.#scopeKey = scopeKey;
+    this.#runtimeScopeKey = runtimeScopeKey;
+    this.#operationScope = operationScope;
     this.#lastReadyEpoch = null;
     void controller.start();
   }
@@ -119,7 +156,8 @@ export class DirectAssistantSession {
     this.#realBinding?.clearSource();
     this.#realBinding = null;
     this.#kind = null;
-    this.#scopeKey = null;
+    this.#runtimeScopeKey = null;
+    this.#operationScope = null;
     this.#lastReadyEpoch = null;
     this.#lastRealMode = null;
     if (controller) void controller.dispose();
