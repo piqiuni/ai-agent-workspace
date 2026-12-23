@@ -19,6 +19,29 @@ final class SovrelRelayCredentialStore {
     }
   }
 
+  func removeStaleCredentials(
+    enrollment: [String: Any],
+    approvedRoutes: [[String: Any]]
+  ) throws {
+    guard
+      let requested = enrollment["requestedRoutes"] as? [[String: Any]],
+      let deviceId = enrollment["deviceId"] as? String
+    else { return }
+    let approved = Set(
+      approvedRoutes.compactMap { route -> String? in
+        guard route["kind"] as? String == "relay" else { return nil }
+        return route["routeId"] as? String
+      }
+    )
+    for route in requested where route["kind"] as? String == "relay" {
+      guard
+        let routeId = route["routeId"] as? String,
+        !approved.contains(routeId)
+      else { continue }
+      try store.remove(credentialPrefix + routeId + "." + deviceId)
+    }
+  }
+
   func storeApprovedCredentials(
     enrollment: [String: Any],
     decision: [String: Any],

@@ -10,6 +10,7 @@ import {
   isMobileGrantSubset,
   normalizeMobileGrants,
 } from "./capabilities.js";
+import { existingDeviceForApproval, persistApprovedDevice } from "./deviceApproval.js";
 import { resolveMobilePairingRequestId } from "./pairingRequestId.js";
 import {
   mobilePairingBootstrapDigest,
@@ -95,7 +96,6 @@ export type {
   MobilePairingRequestView,
   RedeemPairingRequestInput,
 } from "./serviceSupport.js";
-
 export class MobileIdentityService {
   private readonly repository: MobileIdentityRepository;
   private readonly clock: MobileIdentityClock;
@@ -550,6 +550,7 @@ export class MobileIdentityService {
             409,
           );
         }
+        const existing = existingDeviceForApproval(this.repository, request, input.actorUserId);
         if (!this.repository.decidePairingRequest(
           request.id,
           input.actorUserId,
@@ -573,7 +574,7 @@ export class MobileIdentityService {
           createdAt: now,
           revokedAt: null,
         };
-        this.repository.insertDevice(device);
+        persistApprovedDevice(this.repository, device, existing, now);
         const grants: StoredMobileGrant[] = approvedGrants.map((grant) => ({
           ...grant,
           id: this.ids.next("grant"),

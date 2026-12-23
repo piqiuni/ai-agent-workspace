@@ -49,7 +49,16 @@ internal class SovrelNativeStore(
         GCMParameterSpec(128, iv),
       )
       cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
-      JSONObject(String(cipher.doFinal(ciphertext), Charsets.UTF_8))
+      val plaintext = try {
+        cipher.doFinal(ciphertext)
+      } finally {
+        ciphertext.fill(0)
+      }
+      try {
+        JSONObject(String(plaintext, Charsets.UTF_8))
+      } finally {
+        plaintext.fill(0)
+      }
     } catch (error: SovrelSecurityException) {
       throw error
     } catch (_: Exception) {
@@ -59,17 +68,81 @@ internal class SovrelNativeStore(
 
   @Synchronized
   fun write(name: String, value: JSONObject) {
+    val plaintext = value.toString().toByteArray(Charsets.UTF_8)
     try {
       val cipher = Cipher.getInstance(TRANSFORMATION)
       cipher.init(Cipher.ENCRYPT_MODE, getOrCreateWrappingKey())
       cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
-      val ciphertext = cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8))
-      val sealed = JSONObject()
-        .put("v", 1)
-        .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-        .put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
-      if (!preferences.edit().putString(PREFIX + name, sealed.toString()).commit()) {
+      val ciphertext = cipher.doFinal(plaintext)
+      try {
+        val sealed = JSONObject()
+          .put("v", 1)
+          .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+          .put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+        if (!preferences.edit().putString(PREFIX + name, sealed.toString()).commit()) {
+          throw SovrelSecurityException("keystore_unavailable")
+        }
+      } finally {
+        ciphertext.fill(0)
+      }
+    } catch (error: SovrelSecurityException) {
+      throw error
+    } catch (_: Exception) {
+      throw SovrelSecurityException("keystore_unavailable")
+    } finally {
+      plaintext.fill(0)
+    }
+  }
+
+  @Synchronized
+  fun readBytes(name: String): ByteArray? {
+    val sealedRaw = preferences.getString(PREFIX + name, null) ?: return null
+    return try {
+      val sealed = JSONObject(sealedRaw)
+      if (
+        sealed.keys().asSequence().toSet() != setOf("v", "iv", "ciphertext") ||
+        sealed.optInt("v") != 1
+      ) {
         throw SovrelSecurityException("keystore_unavailable")
+      }
+      val iv = Base64.decode(sealed.getString("iv"), Base64.NO_WRAP)
+      val ciphertext = Base64.decode(sealed.getString("ciphertext"), Base64.NO_WRAP)
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(
+        Cipher.DECRYPT_MODE,
+        getOrCreateWrappingKey(),
+        GCMParameterSpec(128, iv),
+      )
+      cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+      try {
+        cipher.doFinal(ciphertext)
+      } finally {
+        ciphertext.fill(0)
+      }
+    } catch (error: SovrelSecurityException) {
+      throw error
+    } catch (_: Exception) {
+      throw SovrelSecurityException("keystore_unavailable")
+    }
+  }
+
+  @Synchronized
+  fun writeBytes(name: String, value: ByteArray) {
+    try {
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateWrappingKey())
+      cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+      val ciphertext = cipher.doFinal(value)
+      try {
+        val sealed = JSONObject()
+          .put("v", 1)
+          .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+          .put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+        if (!preferences.edit().putString(PREFIX + name, sealed.toString()).commit()) {
+          throw SovrelSecurityException("keystore_unavailable")
+        }
+      } finally {
+        ciphertext.fill(0)
       }
     } catch (error: SovrelSecurityException) {
       throw error
@@ -84,6 +157,9 @@ internal class SovrelNativeStore(
       throw SovrelSecurityException("keystore_unavailable")
     }
   }
+
+  @Synchronized
+  fun has(name: String): Boolean = preferences.contains(PREFIX + name)
 
   @Synchronized
   fun removeByPrefix(prefix: String) {

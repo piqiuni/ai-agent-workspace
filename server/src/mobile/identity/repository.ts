@@ -77,6 +77,7 @@ export interface MobileIdentityRepository {
   ): boolean;
 
   insertDevice(record: MobileDeviceRecord): void;
+  upsertApprovedDevice(record: MobileDeviceRecord): void;
   findActiveDeviceByFingerprint(
     userId: string,
     keyFingerprint: string,

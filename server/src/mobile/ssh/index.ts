@@ -1,4 +1,7 @@
 export * from "./authorization.js";
+export * from "./authorizedKeys.js";
+export * from "./authorizedKeysIntegration.js";
+export * from "./authorizedKeysRouter.js";
 export * from "./config.js";
 export * from "./errors.js";
 export * from "./evidence.js";
@@ -7,4 +10,5 @@ export * from "./ingress.js";
 export * from "./opensshConfig.js";
 export * from "./policy.js";
 export * from "./runtimeIntegration.js";
+export * from "./terminalSignal.js";
 export * from "./types.js";

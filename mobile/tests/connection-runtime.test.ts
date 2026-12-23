@@ -9,13 +9,20 @@ import { NativeSecurityError } from '../src/security/contracts';
 import type {
   NativeBytePayload,
   SovrelMobileRuntimeNativeBridge,
+  SovrelSshRuntimeNativeBridge,
 } from '../src/security/nativeRuntimeBridge';
+import type { SshRouteDescriptor } from '../src/security/contracts';
 import {
   createExpoSecureKeyValueStore,
   type ExpoSecureStoreModule,
   type SecureKeyValueStore,
 } from '../src/security/secureKeyValueStore';
-import { FakeClock, FakeNativeSecurityAdapter } from './connect-test-helpers';
+import {
+  DEVICE_ID,
+  FakeClock,
+  FakeNativeSecurityAdapter,
+  GATEWAY_ID,
+} from './connect-test-helpers';
 import type { SshRouteDialer } from '../src/features/connect/routeDialer';
 
 class MemorySecureStore implements SecureKeyValueStore {
@@ -206,6 +213,101 @@ test('runtime preserves an injected #409 SSH route dialer without changing nativ
   });
   assert.equal(runtime.sshRoute, ssh);
   assert.equal(runtime.nativeState, 'native_module_missing');
+});
+
+test('runtime wires an SSH-capable native bridge into the default route and pairing dialers', async () => {
+  const clock = new FakeClock();
+  const fake = new FakeNativeSecurityAdapter(clock.now);
+  const base = fakeBridge(fake);
+  const keyHandle = 'sshkey:v1:11111111-1111-4111-8111-111111111111';
+  const routeHandle = 'sshroute:v1:33333333-3333-4333-8333-333333333333';
+  const route: SshRouteDescriptor = {
+    kind: 'ssh',
+    host: 'win-gw.example.test',
+    port: 22222,
+    username: 'sovrel-mobile-test',
+    hostKeyFingerprint: `SHA256:${'C'.repeat(43)}`,
+    mobileProtocolPort: 19_443,
+  };
+  const view = {
+    routeHandle,
+    keyHandle,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    routeId: 'a'.repeat(64),
+    routeDigest: 'b'.repeat(64),
+    hostKeyAlgorithm: 'ssh-ed25519' as const,
+    route,
+    algorithm: 'ssh-ed25519' as const,
+    publicKey: `ssh-ed25519 ${'A'.repeat(68)}`,
+    fingerprint: `SHA256:${'B'.repeat(43)}`,
+    revision: 1,
+    approvalRevision: 2,
+    createdAt: 1_700_000_000_000,
+  };
+  const requests: Array<Record<string, unknown>> = [];
+  let closeCalls = 0;
+  const bridge: SovrelSshRuntimeNativeBridge = {
+    ...base,
+    async sshRoutePrepare() {
+      return view;
+    },
+    async sshRouteAuthorize(input) {
+      assert.equal(input.gatewayId, GATEWAY_ID);
+      assert.equal(input.deviceId, DEVICE_ID);
+      assert.equal(input.grantRevision, 2);
+      return view;
+    },
+    async sshRoutesRevoke() {
+      throw new Error('not used');
+    },
+    async sshKeyExport() {
+      throw new Error('not used');
+    },
+    async sshKeyRotate() {
+      throw new Error('not used');
+    },
+    async sshKeyRevoke() {
+      throw new Error('not used');
+    },
+    async sshOpenFixedForward(request) {
+      requests.push(request as unknown as Record<string, unknown>);
+      return { handleId: 'sshfwd:v1:abcdefgh' };
+    },
+    async sshPoll() {
+      return { kind: 'timeout' };
+    },
+    async sshSend() {},
+    async sshClose() {
+      closeCalls += 1;
+    },
+  };
+  const runtime = createMobileConnectionRuntime({
+    nativeBridge: { status: 'available', bridge },
+    secureStorage: new MemorySecureStore(),
+    sshHostKeyAlgorithm: 'ssh-ed25519',
+  });
+  assert.equal(typeof runtime.ssh?.dial, 'function');
+  assert.equal(typeof runtime.sshRoute?.dial, 'function');
+  const channel = await runtime.sshRoute!.dial({
+    route,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    grantRevision: 2,
+    signal: new AbortController().signal,
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.credentialHandle, keyHandle);
+  assert.equal(requests[0]?.routeHandle, routeHandle);
+  assert.equal(requests[0]?.purpose, 'gateway');
+  assert.deepEqual(requests[0]?.forward, {
+    mode: 'direct-tcpip-fixed',
+    destinationHost: '127.0.0.1',
+    destinationPort: 19_443,
+    maxConnections: 4,
+  });
+  await channel.close();
+  assert.ok(closeCalls >= 1);
 });
 
 test('Expo SecureStore adapter is lazy, platform-backed, and device-bound', async () => {

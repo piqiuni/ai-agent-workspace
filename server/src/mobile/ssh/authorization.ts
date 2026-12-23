@@ -27,6 +27,7 @@ import {
   assertVerifiedSshDirectPolicy,
   sshRouteMatchesPolicy,
 } from "./policy.js";
+import { sshAuthorizedKeyRouteId } from "./authorizedKeys/helpers.js";
 import {
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
   type SshDirectPolicy,
@@ -113,7 +114,16 @@ export function authorizeSshNoiseConnection(
 
   const device = dependencies.identityRepository.findDeviceById(input.binding.deviceId);
   if (device) {
-    if (bytesToHex(input.binding.capabilitySetDigest) === EMPTY_GRANT_SET_DIGEST) {
+    const emptyGrants = bytesToHex(input.binding.capabilitySetDigest) === EMPTY_GRANT_SET_DIGEST;
+    if (emptyGrants) {
+      const pending = authorizePendingDevice(
+        dependencies,
+        input.binding,
+        route,
+        devicePublicBundle,
+        expectedKey,
+      );
+      if (pending) return pending;
       return authorizeApprovedPairingStatus(
         dependencies,
         input.binding,
@@ -223,7 +233,14 @@ function authorizeApprovedDevice(
   ) {
     return null;
   }
-  const intentId = approvedIntentIdForDevice(dependencies.database, device.id, device.userId);
+  const bootstrapDigest = bytesToHex(binding.bootstrapDigest);
+  const intentId = approvedIntentIdForDevice(
+    dependencies,
+    device.id,
+    device.userId,
+    route,
+    bootstrapDigest,
+  );
   if (!intentId) return null;
   const intent = dependencies.identityRepository.findIntentById(intentId);
   if (
@@ -237,8 +254,19 @@ function authorizeApprovedDevice(
   ) {
     return null;
   }
-  const bootstrapDigest = bytesToHex(binding.bootstrapDigest);
+  const routeId = dependencies.policy
+    ? sshAuthorizedKeyRouteId(route, dependencies.policy)
+    : null;
   if (
+    !routeId ||
+    !hasActiveAuthorizedKeyLedger(dependencies.database, {
+      gatewayId: dependencies.gatewayId,
+      deviceId: device.id,
+      userId: device.userId,
+      intentId,
+      routeId,
+      bootstrapDigest,
+    }) ||
     !hasStoredSshBinding(dependencies.database, {
       deviceId: device.id,
       userId: device.userId,
@@ -297,7 +325,14 @@ function authorizeApprovedPairingStatus(
   ) {
     return null;
   }
-  const intentId = approvedIntentIdForDevice(dependencies.database, device.id, device.userId);
+  const bootstrapDigest = bytesToHex(binding.bootstrapDigest);
+  const intentId = approvedIntentIdForDevice(
+    dependencies,
+    device.id,
+    device.userId,
+    route,
+    bootstrapDigest,
+  );
   if (!intentId) return null;
   const intent = dependencies.identityRepository.findIntentById(intentId);
   if (
@@ -311,8 +346,19 @@ function authorizeApprovedPairingStatus(
   ) {
     return null;
   }
-  const bootstrapDigest = bytesToHex(binding.bootstrapDigest);
+  const routeId = dependencies.policy
+    ? sshAuthorizedKeyRouteId(route, dependencies.policy)
+    : null;
   if (
+    !routeId ||
+    !hasActiveAuthorizedKeyLedger(dependencies.database, {
+      gatewayId: dependencies.gatewayId,
+      deviceId: device.id,
+      userId: device.userId,
+      intentId,
+      routeId,
+      bootstrapDigest,
+    }) ||
     !hasStoredSshBinding(dependencies.database, {
       deviceId: device.id,
       userId: device.userId,
@@ -455,16 +501,48 @@ function newestPendingIntentForRoute(
 }
 
 function approvedIntentIdForDevice(
-  database: DatabaseSync,
+  dependencies: SshNoiseAuthorizationDependencies,
   deviceId: string,
   userId: string,
+  route: SshGatewayNoiseRoute,
+  bootstrapDigest: string,
 ): string | null {
-  const row = database.prepare(
+  const policy = dependencies.policy;
+  if (!policy) return null;
+  let routeId: string;
+  try {
+    routeId = sshAuthorizedKeyRouteId(route, policy);
+  } catch {
+    return null;
+  }
+  const row = dependencies.database.prepare(
     `SELECT intent_id FROM mobile_pairing_requests
      WHERE device_id = ? AND user_id = ? AND status = 'approved'
-     ORDER BY decided_at DESC LIMIT 1`,
+     ORDER BY decided_at DESC, rowid DESC LIMIT 1`,
   ).get(deviceId, userId) as { readonly intent_id?: unknown } | undefined;
-  return typeof row?.intent_id === "string" ? row.intent_id : null;
+  if (typeof row?.intent_id !== "string") return null;
+  const intent = dependencies.identityRepository.findIntentById(row.intent_id);
+  if (
+    !intent ||
+    intent.userId !== userId ||
+    intent.gatewayId !== dependencies.gatewayId ||
+    !routeListContains(
+      normalizeMobileRoutesResult(intent.routes, dependencies.gatewayHttpPort),
+      route,
+    )
+  ) {
+    return null;
+  }
+  return hasActiveAuthorizedKeyLedger(dependencies.database, {
+    gatewayId: dependencies.gatewayId,
+    deviceId,
+    userId,
+    intentId: intent.id,
+    routeId,
+    bootstrapDigest,
+  })
+    ? intent.id
+    : null;
 }
 
 function hasStoredSshBinding(
@@ -493,6 +571,45 @@ function hasStoredSshBinding(
     input.route.mobileProtocolPort,
   );
   return row !== undefined;
+}
+
+function hasActiveAuthorizedKeyLedger(
+  database: DatabaseSync,
+  input: {
+    readonly gatewayId: string;
+    readonly deviceId: string;
+    readonly userId: string;
+    readonly intentId: string;
+    readonly routeId: string;
+    readonly bootstrapDigest: string;
+  },
+): boolean {
+  try {
+    const row = database.prepare(
+      `SELECT 1 AS matched FROM mobile_ssh_authorized_keys AS key
+       WHERE key.gateway_id = ? AND key.device_id = ? AND key.user_id = ?
+         AND key.intent_id = ? AND key.route_id = ? AND key.bootstrap_digest = ?
+         AND key.status = 'active'
+         AND NOT EXISTS (
+           SELECT 1 FROM mobile_ssh_authorized_key_revocations AS revoked
+           WHERE revoked.gateway_id = key.gateway_id
+             AND revoked.device_id = key.device_id
+             AND revoked.route_id = key.route_id
+             AND revoked.reauthorized_at IS NULL
+         )
+       LIMIT 1`,
+    ).get(
+      input.gatewayId,
+      input.deviceId,
+      input.userId,
+      input.intentId,
+      input.routeId,
+      input.bootstrapDigest,
+    );
+    return row !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 function hasApprovedRelayBootstrapBinding(
@@ -529,7 +646,7 @@ function routeListContains(
   );
 }
 
-function sameRoute(left: MobileRoute, right: SshGatewayNoiseRoute): boolean {
+export function sameRoute(left: MobileRoute, right: SshGatewayNoiseRoute): boolean {
   return (
     left.kind === "ssh" &&
     left.host === right.host &&

@@ -173,8 +173,9 @@ export class MobileProtocolConnection {
     const replyTo =
       message.type === "welcome" ? message.replyTo
         : message.type === "response" ? message.replyTo
-          : message.subscriptionId;
-    if (UUID_PATTERN.test(replyTo)) {
+          : message.type === "stream" ? message.subscriptionId
+            : undefined;
+    if (replyTo && UUID_PATTERN.test(replyTo)) {
       await this.sendError(replyTo, protocolErrorFor("unexpected_message"));
     }
     await this.close("unexpected_message");

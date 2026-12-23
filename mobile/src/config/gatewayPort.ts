@@ -1,5 +1,6 @@
 export interface MobileRuntimeConfig {
   readonly gatewayHttpPort: number | undefined;
+  readonly gatewayHttpOrigin: string | undefined;
 }
 
 export function parseConfiguredGatewayHttpPort(value: unknown): number | undefined {
@@ -23,5 +24,33 @@ export function createMobileRuntimeConfig(extra: unknown): MobileRuntimeConfig {
       : {};
   return Object.freeze({
     gatewayHttpPort: parseConfiguredGatewayHttpPort(record.gatewayHttpPort),
+    gatewayHttpOrigin: parseConfiguredGatewayHttpOrigin(record.gatewayHttpOrigin),
   });
+}
+
+export function parseConfiguredGatewayHttpOrigin(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || value.trim() !== value || value.length > 300) {
+    throw new RangeError('gatewayHttpOrigin must be an https URL or loopback http origin');
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new RangeError('gatewayHttpOrigin must be an https URL or loopback http origin');
+  }
+  const loopback =
+    url.hostname === '127.0.0.1' || url.hostname === '::1' || url.hostname === '[::1]';
+  if (
+    !url.hostname ||
+    (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname !== '/' && url.pathname !== '')
+  ) {
+    throw new RangeError('gatewayHttpOrigin must be an https URL or loopback http origin');
+  }
+  return url.origin;
 }

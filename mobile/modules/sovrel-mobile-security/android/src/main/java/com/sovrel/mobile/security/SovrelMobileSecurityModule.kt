@@ -11,6 +11,7 @@ import java.util.UUID
 class SovrelMobileSecurityModule : Module() {
   private val secureRandom = SecureRandom()
   private val relayTransport = SovrelRelayTransport()
+  private val sshLock = Any()
 
   private val store: SovrelNativeStore
     get() {
@@ -18,11 +19,14 @@ class SovrelMobileSecurityModule : Module() {
         requireNotNull(appContext.reactContext) { "React context unavailable" },
       )
       recoverPendingRevocation(nativeStore)
+      SovrelSshRouteStore(nativeStore).retryPendingRevocations(System.currentTimeMillis())
+      SovrelPairingPromotion.recoverPending(nativeStore, System.currentTimeMillis())
       return nativeStore
     }
 
   private fun recoverPendingRevocation(nativeStore: SovrelNativeStore) {
     val marker = nativeStore.read(PENDING_REVOKE_KEY) ?: return
+    val pendingEpoch = marker.optLong("revocationEpoch").takeIf { it > 0 }
     var coreFailure: Throwable? = null
     try {
       SovrelCoreNative.call(JSONObject().put("op", "revoke_identity"))
@@ -31,6 +35,9 @@ class SovrelMobileSecurityModule : Module() {
     }
     try {
       nativeStore.clear()
+      if (pendingEpoch != null) {
+        SovrelSshRouteStore(nativeStore).restoreRevocationEpoch(pendingEpoch)
+      }
     } catch (_: Throwable) {
       throw SovrelSecurityException("keystore_unavailable")
     }
@@ -99,7 +106,7 @@ class SovrelMobileSecurityModule : Module() {
     }
 
     AsyncFunction("applyPairingDecision") { input: Map<String, Any?> ->
-      applyPairingDecision(input)
+      synchronized(sshLock) { applyPairingDecision(input) }
       null
     }
 
@@ -118,7 +125,7 @@ class SovrelMobileSecurityModule : Module() {
     }
 
     AsyncFunction("revokeDevice") { input: Map<String, Any?> ->
-      revokeDevice(input)
+      synchronized(sshLock) { revokeDevice(input) }
       null
     }
 
@@ -193,6 +200,73 @@ class SovrelMobileSecurityModule : Module() {
 
     AsyncFunction("e2eeClose") { handleId: String ->
       e2eeHandleCall("e2ee_close", handleId)
+      null
+    }
+
+    AsyncFunction("sshRoutePrepare") { input: Map<String, Any?> ->
+      synchronized(sshLock) {
+        SovrelSshRuntime(store).routePrepare(input, System.currentTimeMillis())
+      }
+    }
+
+    AsyncFunction("sshRouteAuthorize") { input: Map<String, Any?> ->
+      synchronized(sshLock) { SovrelSshRuntime(store).routeAuthorize(input) }
+    }
+
+    AsyncFunction("sshRoutesRevoke") { input: Map<String, Any?> ->
+      synchronized(sshLock) {
+        SovrelSshRuntime(store).routesRevoke(input, System.currentTimeMillis())
+      }
+      null
+    }
+
+    AsyncFunction("sshKeyExport") { input: Map<String, Any?> ->
+      synchronized(sshLock) { SovrelSshRuntime(store).keyExport(input) }
+    }
+
+    AsyncFunction("sshKeyRotate") { input: Map<String, Any?> ->
+      synchronized(sshLock) {
+        SovrelSshRuntime(store).keyRotate(input, System.currentTimeMillis())
+      }
+    }
+
+    AsyncFunction("sshKeyRevoke") { input: Map<String, Any?> ->
+      synchronized(sshLock) {
+        SovrelSshRuntime(store).keyRevoke(input, System.currentTimeMillis())
+      }
+      null
+    }
+
+    AsyncFunction("signSshAuthorizedKeyMutation") { input: Map<String, Any?> ->
+      val nativeStore = store
+      val identity = nativeStore.read(IDENTITY_KEY)
+        ?: throw SovrelSecurityException("identity_unavailable")
+      val handleId = identity.optString("keyHandle")
+      if (handleId.isEmpty()) throw SovrelSecurityException("identity_unavailable")
+      val result = core(
+        JSONObject()
+          .put("op", "sign_ssh_authorized_key_mutation")
+          .put("handleId", handleId)
+          .put("payload", jsonValue(input)),
+      )
+      mapOf("signature" to result.getString("signature"))
+    }
+
+    AsyncFunction("sshOpenFixedForward") { input: Map<String, Any?> ->
+      synchronized(sshLock) { SovrelSshRuntime(store).openFixedForward(input) }
+    }
+
+    AsyncFunction("sshPoll") { handleId: String, timeoutMs: Int ->
+      SovrelSshRuntime.poll(handleId, timeoutMs)
+    }
+
+    AsyncFunction("sshSend") { handleId: String, frame: ByteArray ->
+      SovrelSshRuntime.send(handleId, frame)
+      null
+    }
+
+    AsyncFunction("sshClose") { handleId: String ->
+      SovrelSshRuntime.close(handleId)
       null
     }
   }
@@ -409,73 +483,17 @@ class SovrelMobileSecurityModule : Module() {
   private fun applyPairingDecision(input: Map<String, Any?>): Map<String, Any?> {
     val requestId = input["requestId"] as? String
       ?: throw SovrelSecurityException("enrollment_rejected")
-    val nativeStore = store
-    val record = nativeStore.read(ENROLLMENT_PREFIX + requestId)
-      ?: throw SovrelSecurityException("enrollment_rejected")
     val decision = input["decision"] as? Map<*, *>
       ?: throw SovrelSecurityException("enrollment_rejected")
     val signature = input["signature"] as? String
       ?: throw SovrelSecurityException("enrollment_rejected")
-    val decisionJson = jsonValue(decision) as JSONObject
-    if (
-      decisionJson.optString("requestId") != requestId ||
-      decisionJson.optString("gatewayId") != record.optString("gatewayId") ||
-      decisionJson.optString("bootstrapDigest") != record.optString("bootstrapDigest") ||
-      decisionJson.optString("deviceId") != record.optString("deviceId") ||
-      decisionJson.optLong("deviceKeyEpoch") != record.optLong("deviceKeyEpoch")
-    ) {
-      throw SovrelSecurityException("enrollment_rejected")
-    }
-    val verified = try {
-      core(
-        JSONObject()
-          .put("op", "verify_pairing_decision")
-          .put("gatewayEd25519PublicKey", record.getString("gatewayEd25519PublicKey"))
-          .put("decision", decisionJson)
-          .put("signature", signature)
-          .put("currentStatus", record.getString("status"))
-          .put("requestedGrants", record.getJSONArray("requestedGrants"))
-          .put("requestedRoutes", record.getJSONArray("requestedRoutes"))
-          .put("expectedGatewayId", record.getString("gatewayId"))
-          .put("expectedRequestId", requestId)
-          .put("expectedBootstrapDigest", record.getString("bootstrapDigest"))
-          .put("expectedDeviceId", record.getString("deviceId"))
-          .put("expectedDeviceKeyEpoch", record.getLong("deviceKeyEpoch"))
-          .put("now", System.currentTimeMillis()),
-      )
-    } catch (_: Throwable) {
-      throw SovrelSecurityException("enrollment_rejected")
-    }
-    if (verified.optBoolean("idempotent")) {
-      if (
-        record.optString("lastDecisionDigest") !=
-        verified.getString("decisionDigest")
-      ) {
-        throw SovrelSecurityException("enrollment_rejected")
-      }
-      return mapOf("requestId" to requestId, "status" to record.getString("status"))
-    }
-    val status = verified.getString("status")
-    if (status == "approved") {
-      val credentialStore = SovrelRelayCredentialStore(nativeStore)
-      credentialStore.removeCredentials(record)
-      val approvedRoutes = decisionJson.getJSONArray("approvedRoutes")
-      credentialStore.storeApprovedCredentials(record, decisionJson, approvedRoutes)
-      record.put("approvedGrants", decisionJson.getJSONArray("approvedGrants"))
-      record.put("approvedRoutes", approvedRoutes)
-      record.put("grantRevision", decisionJson.getLong("grantRevision"))
-      record.put("capabilitySetDigest", decisionJson.getString("capabilitySetDigest"))
-      record.put("decidedAt", decisionJson.getLong("issuedAt"))
-      record.put("credentialExpiresAt", expiresAt)
-    } else {
-      SovrelRelayCredentialStore(nativeStore).removeCredentials(record)
-    }
-    record.put("status", status)
-    record.put("transportState", status)
-    record.put("lastDecisionDigest", verified.getString("decisionDigest"))
-    record.remove("pairingCode")
-    persistEnrollment(nativeStore, requestId, record)
-    return mapOf("requestId" to requestId, "status" to status)
+    return SovrelPairingPromotion.apply(
+      store,
+      requestId,
+      decision,
+      signature,
+      System.currentTimeMillis(),
+    )
   }
 
   private fun persistEnrollment(
@@ -565,6 +583,23 @@ class SovrelMobileSecurityModule : Module() {
     )
     var storeFailure: Throwable? = null
     var coreFailure: Throwable? = null
+    var sshRevocationEpoch: Long? = null
+    val sshDeviceId = current?.optString("deviceId")?.takeIf { it.isNotEmpty() }
+      ?: requested
+      ?: ""
+    if (sshDeviceId.isNotEmpty()) {
+      try {
+        sshRevocationEpoch = SovrelSshRouteStore(nativeStore).beginDeviceRevocation(
+          sshDeviceId,
+          System.currentTimeMillis(),
+        )
+      } catch (error: Throwable) {
+        storeFailure = error
+      }
+    }
+    if (sshRevocationEpoch != null) {
+      marker.put("revocationEpoch", sshRevocationEpoch)
+    }
     try {
       nativeStore.write(PENDING_REVOKE_KEY, marker)
     } catch (error: Throwable) {
@@ -577,6 +612,9 @@ class SovrelMobileSecurityModule : Module() {
     }
     try {
       nativeStore.clear()
+      if (sshRevocationEpoch != null) {
+        SovrelSshRouteStore(nativeStore).restoreRevocationEpoch(sshRevocationEpoch)
+      }
     } catch (error: Throwable) {
       if (storeFailure == null) storeFailure = error
     }

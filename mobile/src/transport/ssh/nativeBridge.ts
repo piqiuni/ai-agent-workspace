@@ -7,10 +7,46 @@ import {
   type SshDirectNativeRequest,
   type SshDirectNativeTunnel,
 } from './contracts';
-import { assertSshDirectNativeRequest } from './nativeAdapter';
+import {
+  assertSshDirectNativeRequest,
+  isOpaqueSshCredentialHandle,
+} from './nativeAdapter';
+import type {
+  NativeSshBytePayload,
+  NativeSshOpenResult,
+  NativeSshPollResult,
+  SshCredentialPublicView,
+  SshDirectNativeBridge,
+} from './nativeContracts';
+
+export type {
+  NativeSshBytePayload,
+  NativeSshOpenResult,
+  NativeSshPollResult,
+  SshCredentialPublicView,
+  SshDirectNativeBridge,
+} from './nativeContracts';
 
 const HANDLE_PATTERN = /^sshfwd:v1:[A-Za-z0-9_-]{8,96}$/;
 const MAX_POLL_BYTES = MAX_NOISE_OUTER_FRAME_BYTES;
+const DEVICE_ID_PATTERN =
+  /^dev:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const GATEWAY_ID_PATTERN =
+  /^gw:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ROUTE_HANDLE_PATTERN =
+  /^sshroute:v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PUBLIC_KEY_PATTERN = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
+const FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/;
+const HOST_KEY_FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/;
+const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
+const HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/;
+const HOST_KEY_ALGORITHMS = new Set([
+  'ssh-ed25519',
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+  'rsa-sha2-512',
+  'rsa-sha2-256',
+]);
 const NATIVE_ERROR_CODES = new Set<SshDirectNativeFailureCode>([
   'ssh_host_key_mismatch',
   'ssh_credential_rejected',
@@ -19,37 +55,6 @@ const NATIVE_ERROR_CODES = new Set<SshDirectNativeFailureCode>([
   'ssh_transport_unavailable',
   'ssh_native_connect_failed',
 ]);
-
-export type NativeSshBytePayload =
-  | ArrayBuffer
-  | ArrayBufferView
-  | readonly number[];
-
-export interface NativeSshOpenResult {
-  readonly handleId: string;
-  readonly localGatewayUrl?: string | null;
-}
-
-export type NativeSshPollResult =
-  | { readonly kind: 'timeout' }
-  | { readonly kind: 'data'; readonly bytes: NativeSshBytePayload }
-  | { readonly kind: 'closed'; readonly code?: string };
-
-/**
- * Narrow boundary a production SSH native module must implement. This branch
- * ships no native SSH bridge or JavaScript fallback, so the default production
- * runtime remains unavailable until a platform implementation and credential
- * lifecycle are supplied.
- */
-export interface SshDirectNativeBridge {
-  readonly contractVersion: 1;
-  sshOpenFixedForward(
-    request: Readonly<SshDirectNativeRequest>,
-  ): Promise<NativeSshOpenResult>;
-  sshPoll(handleId: string, timeoutMs: number): Promise<NativeSshPollResult>;
-  sshSend(handleId: string, frame: NativeSshBytePayload): Promise<void>;
-  sshClose(handleId: string): Promise<void>;
-}
 
 export function isSshDirectNativeBridge(value: unknown): value is SshDirectNativeBridge {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -61,6 +66,103 @@ export function isSshDirectNativeBridge(value: unknown): value is SshDirectNativ
     typeof candidate.sshSend === 'function' &&
     typeof candidate.sshClose === 'function'
   );
+}
+
+export function validateSshCredentialPublicView(
+  value: unknown,
+  expectedDeviceId: string,
+): SshCredentialPublicView {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new SshDirectNativeError('ssh_credential_unavailable');
+  }
+  const candidate = value as Record<string, unknown>;
+  const route = candidate.route;
+  const routeKeys =
+    typeof route === 'object' && route !== null && !Array.isArray(route)
+      ? Object.keys(route as Record<string, unknown>).sort().join(',')
+      : '';
+  const keys = Object.keys(candidate).sort().join(',');
+  if (
+    (keys !== 'algorithm,approvalRevision,createdAt,deviceId,fingerprint,gatewayId,hostKeyAlgorithm,keyHandle,publicKey,revision,route,routeDigest,routeHandle,routeId' &&
+      keys !== 'algorithm,approvalRevision,createdAt,deviceId,fingerprint,gatewayId,hostKeyAlgorithm,keyHandle,publicKey,revision,rotatedAt,route,routeDigest,routeHandle,routeId') ||
+    !isOpaqueSshCredentialHandle(candidate.keyHandle) ||
+    typeof candidate.routeHandle !== 'string' ||
+    !ROUTE_HANDLE_PATTERN.test(candidate.routeHandle) ||
+    typeof candidate.routeId !== 'string' ||
+    !DIGEST_PATTERN.test(candidate.routeId) ||
+    typeof candidate.routeDigest !== 'string' ||
+    !DIGEST_PATTERN.test(candidate.routeDigest) ||
+    candidate.deviceId !== expectedDeviceId ||
+    !DEVICE_ID_PATTERN.test(expectedDeviceId) ||
+    typeof candidate.gatewayId !== 'string' ||
+    !GATEWAY_ID_PATTERN.test(candidate.gatewayId) ||
+    typeof candidate.hostKeyAlgorithm !== 'string' ||
+    !HOST_KEY_ALGORITHMS.has(candidate.hostKeyAlgorithm) ||
+    routeKeys !== 'host,hostKeyFingerprint,kind,mobileProtocolPort,port,username' ||
+    typeof route !== 'object' ||
+    route === null ||
+    Array.isArray(route) ||
+    (route as Record<string, unknown>).kind !== 'ssh' ||
+    typeof (route as Record<string, unknown>).host !== 'string' ||
+    !HOST_PATTERN.test((route as Record<string, unknown>).host as string) ||
+    typeof (route as Record<string, unknown>).port !== 'number' ||
+    !Number.isSafeInteger((route as Record<string, unknown>).port) ||
+    ((route as Record<string, unknown>).port as number) < 1 ||
+    ((route as Record<string, unknown>).port as number) > 65_535 ||
+    ((route as Record<string, unknown>).port as number) === 8_060 ||
+    typeof (route as Record<string, unknown>).username !== 'string' ||
+    !((route as Record<string, unknown>).username as string)
+      .toLowerCase()
+      .startsWith('sovrel-mobile-') ||
+    typeof (route as Record<string, unknown>).hostKeyFingerprint !== 'string' ||
+    !HOST_KEY_FINGERPRINT_PATTERN.test(
+      (route as Record<string, unknown>).hostKeyFingerprint as string,
+    ) ||
+    typeof (route as Record<string, unknown>).mobileProtocolPort !== 'number' ||
+    !Number.isSafeInteger((route as Record<string, unknown>).mobileProtocolPort) ||
+    ((route as Record<string, unknown>).mobileProtocolPort as number) < 1_024 ||
+    ((route as Record<string, unknown>).mobileProtocolPort as number) > 65_535 ||
+    ((route as Record<string, unknown>).mobileProtocolPort as number) === 8_060 ||
+    ((route as Record<string, unknown>).mobileProtocolPort as number) ===
+      ((route as Record<string, unknown>).port as number) ||
+    candidate.algorithm !== 'ssh-ed25519' ||
+    typeof candidate.publicKey !== 'string' ||
+    !PUBLIC_KEY_PATTERN.test(candidate.publicKey) ||
+    typeof candidate.fingerprint !== 'string' ||
+    !FINGERPRINT_PATTERN.test(candidate.fingerprint) ||
+    typeof candidate.revision !== 'number' ||
+    !Number.isSafeInteger(candidate.revision) ||
+    candidate.revision < 1 ||
+    typeof candidate.approvalRevision !== 'number' ||
+    !Number.isSafeInteger(candidate.approvalRevision) ||
+    candidate.approvalRevision < 0 ||
+    typeof candidate.createdAt !== 'number' ||
+    !Number.isSafeInteger(candidate.createdAt) ||
+    candidate.createdAt < 1 ||
+    (candidate.rotatedAt !== undefined &&
+      (typeof candidate.rotatedAt !== 'number' ||
+        !Number.isSafeInteger(candidate.rotatedAt) ||
+        candidate.rotatedAt < candidate.createdAt))
+  ) {
+    throw new SshDirectNativeError('ssh_credential_unavailable');
+  }
+  return Object.freeze({
+    routeHandle: candidate.routeHandle,
+    keyHandle: candidate.keyHandle,
+    gatewayId: candidate.gatewayId,
+    deviceId: candidate.deviceId,
+    routeId: candidate.routeId,
+    routeDigest: candidate.routeDigest,
+    hostKeyAlgorithm: candidate.hostKeyAlgorithm as SshCredentialPublicView['hostKeyAlgorithm'],
+    route: Object.freeze({ ...(route as SshCredentialPublicView['route']) }),
+    algorithm: 'ssh-ed25519',
+    publicKey: candidate.publicKey,
+    fingerprint: candidate.fingerprint,
+    revision: candidate.revision,
+    approvalRevision: candidate.approvalRevision,
+    createdAt: candidate.createdAt,
+    ...(candidate.rotatedAt === undefined ? {} : { rotatedAt: candidate.rotatedAt }),
+  });
 }
 
 export function createNativeSshDirectAdapter(

@@ -124,6 +124,7 @@ export function isSafeMobileRoute(value: unknown): boolean {
       value.port <= 65_535 &&
       typeof value.username === 'string' &&
       SSH_USER.test(value.username) &&
+      value.username.toLowerCase().startsWith('sovrel-mobile-') &&
       typeof value.hostKeyFingerprint === 'string' &&
       HOST_FINGERPRINT.test(value.hostKeyFingerprint) &&
       positiveInteger(value.mobileProtocolPort) &&

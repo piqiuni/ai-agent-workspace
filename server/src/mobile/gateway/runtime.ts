@@ -9,6 +9,7 @@ import { mobileGrantSetDigest } from "../identity/capabilities.js";
 import type { MobileResourceAuthorizer } from "../identity/repository.js";
 import { MobileIdentityService } from "../identity/service.js";
 import { SqliteMobileIdentityRepository } from "../identity/sqliteRepository.js";
+import type { MobileRoute } from "../identity/types.js";
 import {
   createEd25519PairingSigner,
   DatabaseMobilePairingAdapter,
@@ -65,6 +66,7 @@ import { createGatewayP2pRuntimeAuthority } from "../p2p/runtimeAuthority.js";
 import { systemGatewayP2pTimers } from "../p2p/timers.js";
 import type { GatewayP2pRuntimeConfiguration } from "../p2p/types.js";
 import { createGatewayP2pGlobalWriteGate } from "../p2p/writeGate.js";
+import type { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
 
 export interface MobileGatewayRuntimeOptions {
   readonly database: DatabaseSync;
@@ -92,6 +94,7 @@ export interface MobileGatewayRuntimeOptions {
 
 export interface MobileSshIngressControl {
   revokeDevice(deviceId: string): Promise<void>;
+  revokeRoute?(deviceId: string, route: MobileRoute, cause?: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -143,6 +146,7 @@ export class MobileGatewayRuntime {
   readonly #randomBytes: (size: number) => Uint8Array;
   readonly #disposers: Array<() => void> = [];
   #sshIngress: MobileSshIngressControl | null = null;
+  sshAuthorizedKeyProvisioner: SshAuthorizedKeyProvisioner | null = null;
   private disposed = false;
 
   constructor(options: MobileGatewayRuntimeOptions) {
@@ -454,6 +458,31 @@ export class MobileGatewayRuntime {
 
   attachSshIngress(ingress: MobileSshIngressControl): void {
     this.#sshIngress = ingress;
+    this.#bindSshRevocationHandler();
+  }
+
+  attachSshAuthorizedKeyProvisioner(provisioner: SshAuthorizedKeyProvisioner): void {
+    this.sshAuthorizedKeyProvisioner = provisioner;
+    this.#bindSshRevocationHandler();
+  }
+
+  #bindSshRevocationHandler(): void {
+    const provisioner = this.sshAuthorizedKeyProvisioner;
+    if (!provisioner) return;
+    provisioner.setAuthorizationRevokedHandler((event) => {
+      if (event.cause === "device_removed") {
+        const device = this.identityRepository.findDeviceById(event.deviceId);
+        if (device) this.relayCredentials.revokeDevice(device.id, device.userId);
+        void this.relayIngress.revokeDevice(event.deviceId).catch(() => {});
+        void this.p2p?.revokeDevice(event.deviceId).catch(() => {});
+      }
+      const ingress = this.#sshIngress;
+      if (!ingress) return;
+      if (typeof ingress.revokeRoute === "function") {
+        return ingress.revokeRoute(event.deviceId, event.route, event.cause);
+      }
+      return ingress.revokeDevice(event.deviceId);
+    });
   }
 
   async validateNoiseStartup(): Promise<void> {

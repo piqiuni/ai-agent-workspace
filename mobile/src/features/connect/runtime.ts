@@ -1,6 +1,7 @@
 import type { NativeSecurityAdapter } from '../../security/contracts';
 import { createNativeSecurityAdapter } from '../../security/nativeSecurityAdapter';
 import {
+  isSshRuntimeNativeBridge,
   resolveNativeRuntimeBridge,
   type NativeBridgeResolution,
 } from '../../security/nativeRuntimeBridge';
@@ -24,6 +25,17 @@ import {
   createUnavailableRelayDialer,
 } from '../../transport/relay/nativeRelayDialer';
 import {
+  SSH_DIRECT_HOST_KEY_ALGORITHMS,
+  type SshDirectDialer,
+  type SshDirectHostKeyAlgorithm,
+} from '../../transport/ssh/contracts';
+import { createNativeSshDirectDialer } from '../../transport/ssh/nativeSshDialer';
+import {
+  createNativeSshCredentialManager,
+  type SshRouteCredentialManager,
+} from '../../transport/ssh/routeCredentials';
+import { createSshRouteDialerFromDialer } from '../../transport/ssh/routeDialer';
+import {
   type ConnectionMetadataStore,
   SecureConnectionMetadataStore,
 } from './connectionStore';
@@ -40,6 +52,8 @@ export interface MobileConnectionRuntime {
   readonly e2ee: MobileE2eeFactory;
   readonly protocol: MobileProtocolClientFactory;
   readonly store: ConnectionMetadataStore;
+  readonly ssh?: SshDirectDialer;
+  readonly sshCredentials?: SshRouteCredentialManager;
   readonly sshRoute?: SshRouteDialer;
   readonly nativeState: MobileNativeRuntimeState;
   readonly metadataPersistence: 'expo-secure-store';
@@ -51,6 +65,9 @@ export interface MobileConnectionRuntimeOptions {
   readonly relay?: RelayDialer;
   readonly protocol?: MobileProtocolClientFactory;
   readonly ssh?: SshRouteDialer;
+  readonly sshDirect?: SshDirectDialer;
+  readonly sshCredentials?: SshRouteCredentialManager;
+  readonly sshHostKeyAlgorithm?: SshDirectHostKeyAlgorithm;
 }
 
 function resolveMobileAppVersion(): string {
@@ -65,6 +82,24 @@ function resolveMobileAppVersion(): string {
       : '0.1.0';
   } catch {
     return '0.1.0';
+  }
+}
+
+function resolveConfiguredSshHostKeyAlgorithm(): SshDirectHostKeyAlgorithm | undefined {
+  try {
+    const constants = require('expo-constants') as {
+      default?: { expoConfig?: { extra?: { sshHostKeyAlgorithm?: unknown } } };
+      expoConfig?: { extra?: { sshHostKeyAlgorithm?: unknown } };
+    };
+    const candidate =
+      constants.default?.expoConfig?.extra?.sshHostKeyAlgorithm ??
+      constants.expoConfig?.extra?.sshHostKeyAlgorithm;
+    return typeof candidate === 'string' &&
+      (SSH_DIRECT_HOST_KEY_ALGORITHMS as readonly string[]).includes(candidate)
+      ? (candidate as SshDirectHostKeyAlgorithm)
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -84,7 +119,28 @@ export function createMobileConnectionRuntime(
     nativeBridge.status === 'available'
       ? createNativeRelayDialer(nativeBridge.bridge)
       : createUnavailableRelayDialer();
-  const sshRoute = options.ssh ?? resolveDefaultSshRouteDialer();
+  let sshDirect: SshDirectDialer | undefined = options.sshDirect;
+  let sshCredentials: SshRouteCredentialManager | undefined = options.sshCredentials;
+  let sshRoute = options.ssh ?? resolveDefaultSshRouteDialer();
+  const sshHostKeyAlgorithm =
+    options.sshHostKeyAlgorithm ?? resolveConfiguredSshHostKeyAlgorithm();
+  if (sshDirect !== undefined && sshRoute === undefined) {
+    sshRoute = createSshRouteDialerFromDialer(sshDirect);
+  } else if (
+    sshDirect === undefined &&
+    sshRoute === undefined &&
+    nativeBridge.status === 'available' &&
+    isSshRuntimeNativeBridge(nativeBridge.bridge) &&
+    sshHostKeyAlgorithm !== undefined
+  ) {
+    sshDirect = createNativeSshDirectDialer(nativeBridge.bridge, {
+      hostKeyAlgorithm: sshHostKeyAlgorithm,
+    });
+    sshCredentials = createNativeSshCredentialManager(nativeBridge.bridge, {
+      hostKeyAlgorithm: sshHostKeyAlgorithm,
+    });
+    sshRoute = createSshRouteDialerFromDialer(sshDirect);
+  }
   return {
     security: nativeSecurity ?? createUnavailableNativeSecurityAdapter(),
     relay: options.relay ?? relay,
@@ -94,6 +150,8 @@ export function createMobileConnectionRuntime(
     store: new SecureConnectionMetadataStore(
       options.secureStorage ?? createExpoSecureKeyValueStore(),
     ),
+    ...(sshDirect !== undefined ? { ssh: sshDirect } : {}),
+    ...(sshCredentials !== undefined ? { sshCredentials } : {}),
     ...(sshRoute !== undefined ? { sshRoute } : {}),
     nativeState:
       nativeBridge.status === 'available'

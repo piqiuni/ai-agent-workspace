@@ -29,7 +29,7 @@ const EVIDENCE_BINDING = {
   version: "ssh-direct-restriction-binding-v1",
   sshEndpointHost: "win-gw.example.test",
   sshEndpointPort: 22222,
-  sshUsername: "sovrel-mobile",
+  sshUsername: "sovrel-mobile-test",
   mobileProtocolPort: 18443,
 } as const;
 
@@ -63,7 +63,7 @@ function input(overrides: Partial<SshDirectPolicyInput> = {}): SshDirectPolicyIn
       kind: "ssh",
       host: "win-gw.example.test",
       port: 22222,
-      username: "sovrel-mobile",
+      username: "sovrel-mobile-test",
       hostKeyFingerprint: FINGERPRINT,
       mobileProtocolPort: 18443,
     },
@@ -225,7 +225,7 @@ test("restriction evidence is bound to the exact SSH route and listener port", (
     input({ route: { ...input().route, mobileProtocolPort: 20_000 } }),
     input({ route: { ...input().route, host: "other-gw.example.test" } }),
     input({ route: { ...input().route, port: 22_223 } }),
-    input({ route: { ...input().route, username: "sovrel-other" } }),
+    input({ route: { ...input().route, username: "sovrel-mobile-other" } }),
   ];
   for (const candidate of cases) {
     assert.throws(
@@ -248,7 +248,18 @@ test("restriction evidence is bound to the exact SSH route and listener port", (
 });
 
 test("rejects privileged principals and injection-shaped route descriptors", () => {
-  for (const username of ["Administrator", "admin", "root", "bad user", "a"]) {
+  for (const username of [
+    "Administrator",
+    "admin",
+    "root",
+    "bad user",
+    "a",
+    "sovrel-other",
+    "sovrel-mobile",
+    "SOVREL-mobile-test",
+    "Sovrel-mobile-test",
+    "sovrel-Mobile-test",
+  ]) {
     assert.throws(
       () =>
         policy(

@@ -95,6 +95,7 @@ export class SshDirectClient {
 
   async connect(
     policy: SshDirectPolicy,
+    routeHandle: string,
     credentialHandle: string,
     authorization: SshDirectAuthorizationContext,
   ): Promise<SshDirectConnection> {
@@ -105,7 +106,12 @@ export class SshDirectClient {
     if (this.connectTask || this.state === 'connecting' || this.tunnel) {
       throw sshDirectClientError('ssh_session_already_active');
     }
-    const task = this.connectInternal(policy, credentialHandle, authorization);
+    const task = this.connectInternal(
+      policy,
+      routeHandle,
+      credentialHandle,
+      authorization,
+    );
     this.connectTask = task;
     try {
       return await task;
@@ -116,11 +122,17 @@ export class SshDirectClient {
 
   private async connectInternal(
     policy: SshDirectPolicy,
+    routeHandle: string,
     credentialHandle: string,
     authorization: SshDirectAuthorizationContext,
   ): Promise<SshDirectConnection> {
     const context = validateAuthorizationContext(authorization);
-    const request = buildSshDirectNativeRequest(policy, credentialHandle);
+    const request = buildSshDirectNativeRequest(
+      policy,
+      credentialHandle,
+      routeHandle,
+      context.pairing ? 'pairing' : 'gateway',
+    );
     const authorizedBeforeAttach = await this.isAuthorized(context);
     if (this.revoked) throw sshDirectClientError('ssh_session_revoked');
     if (!authorizedBeforeAttach) {

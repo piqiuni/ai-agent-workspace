@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { canonicalJson } from "../identity/canonical.js";
 import type { MobileRoute } from "../identity/types.js";
+import { credentialAad, gatewayAad, pendingAad } from "./aad.js";
 import { decryptRelaySecret, encryptRelaySecret } from "./crypto.js";
 import { listActiveRelayRouteIds } from "./credentialRouteQueries.js";
 import {
@@ -15,7 +16,6 @@ import {
   hashRelayCredential,
   sameCredentialHash,
 } from "./derivation.js";
-
 export const RELAY_CREDENTIAL_REFRESH_DOMAIN =
   "ai-agent-workspace/mobile-relay-credential-refresh/v1\0";
 
@@ -259,14 +259,31 @@ export class MobileRelayCredentialService {
           credentialAad(input.deviceId, input.gatewayId, route.routeId),
         );
         this.#database.prepare(
-          `INSERT OR IGNORE INTO mobile_relay_credentials
+          `INSERT INTO mobile_relay_credentials
              (device_id, user_id, gateway_id, route_id, seed_envelope, bootstrap_digest,
               short_epoch, short_issued_at, short_expires_at,
               previous_short_epoch, previous_short_expires_at,
               recovery_epoch, recovery_issued_at, recovery_expires_at,
               previous_recovery_epoch, previous_recovery_expires_at,
               revoked_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, 1, ?, ?, NULL, NULL, NULL, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?, 1, ?, ?, NULL, NULL, NULL, ?)
+           ON CONFLICT(device_id, route_id) DO UPDATE SET
+             user_id = excluded.user_id,
+             gateway_id = excluded.gateway_id,
+             seed_envelope = excluded.seed_envelope,
+             bootstrap_digest = excluded.bootstrap_digest,
+             short_epoch = excluded.short_epoch,
+             short_issued_at = excluded.short_issued_at,
+             short_expires_at = excluded.short_expires_at,
+             previous_short_epoch = 0,
+             previous_short_expires_at = NULL,
+             recovery_epoch = excluded.recovery_epoch,
+             recovery_issued_at = excluded.recovery_issued_at,
+             recovery_expires_at = excluded.recovery_expires_at,
+             previous_recovery_epoch = NULL,
+             previous_recovery_expires_at = NULL,
+             revoked_at = NULL,
+             updated_at = excluded.updated_at`,
         ).run(
           input.deviceId,
           input.userId,
@@ -779,16 +796,4 @@ export function refreshSigningPayload(
     Buffer.from(RELAY_CREDENTIAL_REFRESH_DOMAIN, "utf8"),
     Buffer.from(canonicalJson(JSON.parse(JSON.stringify(descriptor))), "utf8"),
   ]);
-}
-
-function pendingAad(intentId: string, gatewayId: string, routeId: string): string {
-  return `mobile-relay-pending-seed-v1\0${intentId}\0${gatewayId}\0${routeId}`;
-}
-
-function credentialAad(deviceId: string, gatewayId: string, routeId: string): string {
-  return `mobile-relay-seed-v1\0${deviceId}\0${gatewayId}\0${routeId}`;
-}
-
-function gatewayAad(gatewayId: string, routeId: string): string {
-  return `mobile-relay-gateway-seed-v1\0${gatewayId}\0${routeId}`;
 }

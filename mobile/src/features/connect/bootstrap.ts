@@ -244,6 +244,7 @@ function parseRoute(
       value.port > 65_535 ||
       typeof value.username !== 'string' ||
       !SSH_USER_PATTERN.test(value.username) ||
+      !value.username.toLowerCase().startsWith('sovrel-mobile-') ||
       typeof value.hostKeyFingerprint !== 'string' ||
       !HOST_FINGERPRINT_PATTERN.test(value.hostKeyFingerprint) ||
       !isPositiveInteger(value.mobileProtocolPort)

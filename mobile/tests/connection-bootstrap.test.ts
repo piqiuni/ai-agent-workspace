@@ -79,7 +79,7 @@ test('SSH pairing routes carry a dedicated mobile protocol listener port', () =>
     kind: 'ssh' as const,
     host: 'studio.example.com',
     port: 22222,
-    username: 'sovrel-mobile',
+    username: 'sovrel-mobile-test',
     hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
     mobileProtocolPort: 18443,
   };
@@ -95,6 +95,14 @@ test('SSH pairing routes carry a dedicated mobile protocol listener port', () =>
       assert.equal(accepted.value.routes[0].mobileProtocolPort, 18443);
     }
   }
+  assert.equal(
+    parsePairingBootstrapValue(
+      { ...bootstrap, routes: [{ ...route, username: 'sovrel-other' }] },
+      NOW,
+      SERVER_ONLY,
+    ).ok,
+    false,
+  );
 
   for (const mobileProtocolPort of [1023, 8060, 22222, 65_536]) {
     assert.equal(

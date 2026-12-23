@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   MAX_NOISE_MESSAGE_BYTES,
@@ -10,8 +13,11 @@ import { encodeMobileNoisePreamble } from '../src/transport/mobileNoisePreamble'
 import {
   createDefaultSshRouteDialer,
   createNativeSshDirectAdapter,
+  createNativeSshCredentialManager,
+  createNativeSshDirectDialer,
   createSshDirectDialer,
   createSshE2eeRouteBinding,
+  createGatewayApprovedSshDirectPolicy,
   createSshRouteDialer,
   configureDefaultSshRouteDialer,
   SshDirectClient,
@@ -23,23 +29,33 @@ import {
   SSH_DIRECT_MOBILE_PROTOCOL_PORT,
   SSH_DIRECT_POLICY_VERSION,
   SSH_DIRECT_ROUTE_VERSION,
-  buildSshDirectNativeRequest,
+  buildSshDirectNativeRequest as buildNativeRequest,
   type NativeSshPollResult,
   type SshDirectChannel,
   type SshDirectNativeBridge,
   type SshDirectNativeByteStream,
   type SshDirectNativeAdapter,
   type SshDirectNativeRequest,
+  type SshDirectHostKeyAlgorithm,
   type SshDirectNativeTunnel,
   type SshDirectPolicy,
+  type SshRouteCredentialManager,
+  type SshAuthorizedKeyInstallRequest,
+  type SshAuthorizedKeyRemovalRequest,
+  formatSshAuthorizedKeysLine,
+  validateSshCredentialPublicView,
 } from '../src/transport/ssh';
+import type { SovrelSshRuntimeNativeBridge } from '../src/security/nativeRuntimeBridge';
 import type {
   DevicePublicBundle,
   SshRouteDescriptor,
 } from '../src/security/contracts';
 import { createPairingEnrollmentTransport } from '../src/features/connect/pairingEnrollmentTransport';
 import { InMemoryConnectionMetadataStore } from '../src/features/connect/connectionStore';
-import { PairingCoordinator } from '../src/features/connect/pairingCoordinator';
+import {
+  PairingCoordinator,
+  PairingFlowError,
+} from '../src/features/connect/pairingCoordinator';
 import {
   DEVICE_ID,
   FakeE2eeFactory,
@@ -54,14 +70,78 @@ import {
 
 const FINGERPRINT = `SHA256:${'A'.repeat(43)}`;
 const CREDENTIAL_HANDLE = 'sshkey:v1:11111111-1111-4111-8111-111111111111';
+const ROUTE_HANDLE = 'sshroute:v1:33333333-3333-4333-8333-333333333333';
 const ROUTE: SshRouteDescriptor = {
   kind: 'ssh',
   host: 'win-gw.example.test',
   port: 22222,
-  username: 'sovrel-mobile',
+  username: 'sovrel-mobile-test',
   hostKeyFingerprint: FINGERPRINT,
   mobileProtocolPort: SSH_DIRECT_MOBILE_PROTOCOL_PORT,
 };
+const TEST_PUBLIC_KEY = `ssh-ed25519 ${'A'.repeat(68)}`;
+
+function credentialView(
+  approvalRevision = 0,
+  hostKeyAlgorithm: SshDirectHostKeyAlgorithm = 'ssh-ed25519',
+) {
+  return {
+    routeHandle: ROUTE_HANDLE,
+    keyHandle: CREDENTIAL_HANDLE,
+    gatewayId: GATEWAY_ID,
+    deviceId: DEVICE_ID,
+    routeId: 'a'.repeat(64),
+    routeDigest: 'b'.repeat(64),
+    hostKeyAlgorithm,
+    route: ROUTE,
+    algorithm: 'ssh-ed25519' as const,
+    publicKey: TEST_PUBLIC_KEY,
+    fingerprint: `SHA256:${'B'.repeat(43)}`,
+    revision: 1,
+    approvalRevision,
+    createdAt: NOW,
+  };
+}
+
+function realEd25519PublicKey(): string {
+  const { publicKey } = generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ format: 'der', type: 'spki' }) as Buffer;
+  const raw = spki.subarray(spki.length - 32);
+  const sshString = (value: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(value.length, 0);
+    return Buffer.concat([length, value]);
+  };
+  const blob = Buffer.concat([
+    sshString(Buffer.from('ssh-ed25519', 'ascii')),
+    sshString(raw),
+  ]);
+  return `ssh-ed25519 ${blob.toString('base64')}`;
+}
+
+function fakeSshCredentials(approvalRevision = 0): SshRouteCredentialManager {
+  const view = credentialView(approvalRevision);
+  const line = formatSshAuthorizedKeysLine(ROUTE, view.publicKey);
+  return {
+    async prepare() {
+      return { view, authorizedKeysLine: line };
+    },
+    async authorize() {
+      return view;
+    },
+    async export() {
+      return view;
+    },
+    async rotate() {
+      return view;
+    },
+    async revoke() {},
+    async revokeGateway() {},
+    async signAuthorizedKeyMutation() {
+      return 'm'.repeat(86);
+    },
+  };
+}
 
 function validPolicy(): SshDirectPolicy {
   return {
@@ -97,6 +177,10 @@ function validPolicy(): SshDirectPolicy {
       restrictionsVerified: true,
     },
   };
+}
+
+function buildRequest(policy: SshDirectPolicy) {
+  return buildNativeRequest(policy, CREDENTIAL_HANDLE, ROUTE_HANDLE, 'gateway');
 }
 
 function deviceBundle(): DevicePublicBundle {
@@ -246,7 +330,7 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
 test('native SSH bridge enforces fixed loopback target and maps host-key failures', async () => {
   const bridge = new FakeBridge();
   const adapter = createNativeSshDirectAdapter(bridge);
-  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  const request = buildRequest(validPolicy());
   assert.equal(request.forward.destinationHost, '127.0.0.1');
   assert.equal(request.forward.destinationPort, 19443);
   assert.equal('exec' in adapter, false);
@@ -281,7 +365,7 @@ test('native SSH bridge enforces fixed loopback target and maps host-key failure
     },
   });
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, {
       deviceId: DEVICE_ID,
       grantRevision: 1,
     }),
@@ -319,7 +403,7 @@ test('iOS and Android native e2ee bridges forward the full SSH route binding', (
 test('native SSH bridge rejects malformed requests before calling the bridge', async () => {
   const bridge = new FakeBridge();
   const adapter = createNativeSshDirectAdapter(bridge);
-  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  const request = buildRequest(validPolicy());
   const malformed: unknown[] = [
     { ...request, credentialHandle: '-----BEGIN OPENSSH PRIVATE KEY-----' },
     { ...request, policyVersion: 'ssh-direct-policy-v0' },
@@ -366,10 +450,299 @@ test('native SSH bridge rejects malformed requests before calling the bridge', a
   assert.equal(bridge.requests.length, 0);
 });
 
+test('gateway-approved SSH policy binds the exact route and gateway without exposing private key material', () => {
+  const policy = createGatewayApprovedSshDirectPolicy(
+    ROUTE,
+    GATEWAY_ID,
+    'ssh-ed25519',
+  );
+  assert.equal(policy.evidence.version, 'gateway-ssh-direct-route-v1');
+  if (policy.evidence.version !== 'gateway-ssh-direct-route-v1') {
+    throw new Error('gateway evidence expected');
+  }
+  assert.equal(policy.evidence.gatewayId, GATEWAY_ID);
+  assert.equal(policy.descriptor.hostKeyAlgorithm, 'ssh-ed25519');
+  assert.deepEqual(policy.descriptor.forward, {
+    mode: 'direct-tcpip-fixed',
+    destinationHost: '127.0.0.1',
+    destinationPort: ROUTE.mobileProtocolPort,
+    maxConnections: SSH_DIRECT_MAX_CONNECTIONS,
+  });
+  assert.throws(
+    () =>
+      createGatewayApprovedSshDirectPolicy(
+        { ...ROUTE, host: '127.0.0.1' },
+        GATEWAY_ID,
+        'ssh-ed25519',
+      ),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_policy_invalid',
+  );
+  assert.throws(
+    () => createGatewayApprovedSshDirectPolicy(ROUTE, 'gw:v1:not-a-uuid', 'ssh-ed25519'),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_policy_invalid',
+  );
+});
+
+test('native SSH credential views require bounded public-only metadata', () => {
+  const view = validateSshCredentialPublicView(credentialView(2), DEVICE_ID);
+  assert.equal(view.keyHandle, CREDENTIAL_HANDLE);
+  assert.equal('privateSeed' in view, false);
+  assert.throws(
+    () =>
+      validateSshCredentialPublicView(
+        {
+          ...view,
+          privateSeed: 'must-not-cross-the-native-boundary',
+        },
+        DEVICE_ID,
+      ),
+    (error: unknown) =>
+      error instanceof SshDirectNativeError && error.code === 'ssh_credential_unavailable',
+  );
+});
+
+test('SSH authorized-key routes require an exact lowercase sovrel-mobile prefix', () => {
+  for (const username of [
+    'SOVREL-mobile-test',
+    'Sovrel-mobile-test',
+    'sovrel-Mobile-test',
+  ]) {
+    assert.throws(
+      () =>
+        formatSshAuthorizedKeysLine(
+          { ...ROUTE, username },
+          TEST_PUBLIC_KEY,
+        ),
+      (error: unknown) =>
+        error instanceof SshDirectNativeError &&
+        error.code === 'ssh_credential_unavailable',
+    );
+  }
+});
+
+test('every supported host key algorithm is an explicit approved-route binding', () => {
+  for (const algorithm of [
+    'ssh-ed25519',
+    'ecdsa-sha2-nistp256',
+    'ecdsa-sha2-nistp384',
+    'rsa-sha2-512',
+    'rsa-sha2-256',
+  ] as const) {
+    const policy = createGatewayApprovedSshDirectPolicy(ROUTE, GATEWAY_ID, algorithm);
+    assert.equal(policy.descriptor.hostKeyAlgorithm, algorithm);
+    const view = validateSshCredentialPublicView(
+      credentialView(2, algorithm),
+      DEVICE_ID,
+    );
+    assert.equal(view.hostKeyAlgorithm, algorithm);
+  }
+  assert.throws(
+    () =>
+      validateSshCredentialPublicView(
+        { ...credentialView(2), hostKeyAlgorithm: 'rsa-sha1' },
+        DEVICE_ID,
+      ),
+    (error: unknown) =>
+      error instanceof SshDirectNativeError &&
+      error.code === 'ssh_credential_unavailable',
+  );
+});
+
+test('native SSH dialer rejects a host key algorithm mismatch from approval state', async () => {
+  const bridge = {
+    contractVersion: 1 as const,
+    async sshRouteAuthorize() {
+      return credentialView(2, 'rsa-sha2-256');
+    },
+    async sshOpenFixedForward() {
+      throw new Error('must not open after a pin mismatch');
+    },
+    async sshPoll() {
+      return { kind: 'timeout' as const };
+    },
+    async sshSend() {},
+    async sshClose() {},
+  } as unknown as SovrelSshRuntimeNativeBridge;
+  const dialer = createNativeSshDirectDialer(bridge, {
+    hostKeyAlgorithm: 'ssh-ed25519',
+  });
+  await assert.rejects(
+    dialer.dial({
+      route: ROUTE,
+      gatewayId: GATEWAY_ID,
+      deviceId: DEVICE_ID,
+      grantRevision: 2,
+      pairing: false,
+      signal: new AbortController().signal,
+    }),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_policy_invalid',
+  );
+});
+
+test('SSH-only pairing writes a real restrictive authorized_keys line before enrollment', async () => {
+  const publicKey = realEd25519PublicKey();
+  const view = {
+    ...credentialView(0),
+    publicKey,
+  };
+  const line = formatSshAuthorizedKeysLine(ROUTE, publicKey);
+  const credentials: SshRouteCredentialManager = {
+    async prepare() {
+      return { view, authorizedKeysLine: line };
+    },
+    async authorize() {
+      return view;
+    },
+    async export() {
+      return view;
+    },
+    async rotate() {
+      return view;
+    },
+    async revoke() {},
+    async revokeGateway() {},
+    async signAuthorizedKeyMutation() {
+      return 'm'.repeat(86);
+    },
+  };
+  const security = new FakeNativeSecurityAdapter(() => NOW);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const store = new InMemoryConnectionMetadataStore();
+  const directory = mkdtempSync(join(tmpdir(), 'sovrel-ssh-authorized-'));
+  const file = join(directory, 'authorized_keys');
+  let submitCalls = 0;
+  try {
+    const coordinator = new PairingCoordinator({
+      security,
+      store,
+      platform: 'android',
+      gatewayHttpPort: undefined,
+      now: () => NOW,
+      sshCredentials: credentials,
+      uploadSshAuthorizedKey(request) {
+        writeFileSync(file, `${request.authorizedKeysLine}\n`, { mode: 0o600 });
+      },
+      enrollmentTransport: {
+        async submit() {
+          submitCalls += 1;
+          assert.equal(readFileSync(file, 'utf8').trim(), line);
+          assert.match(line, /^restrict,port-forwarding,permitopen="127\.0\.0\.1:19443" ssh-ed25519 /u);
+        },
+        async fetchDecision() {
+          return null;
+        },
+      },
+    });
+    await coordinator.start(
+      JSON.stringify({ ...validBootstrap(NOW), routes: [ROUTE] }),
+    );
+    assert.equal(submitCalls, 1);
+
+    const blocked = new PairingCoordinator({
+      security,
+      store,
+      platform: 'android',
+      gatewayHttpPort: undefined,
+      now: () => NOW,
+      sshCredentials: credentials,
+      enrollmentTransport: {
+        async submit() {
+          throw new Error('must not dial without an authorized-key upload');
+        },
+        async fetchDecision() {
+          return null;
+        },
+      },
+    });
+    await assert.rejects(
+      blocked.start(JSON.stringify({ ...validBootstrap(NOW), routes: [ROUTE] })),
+      (error: unknown) =>
+        error instanceof PairingFlowError &&
+        error.code === 'ssh_key_provisioning_required',
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('SSH pairing provisioning failure removes the authorized key and revokes the prepared credential', async () => {
+  const view = credentialView(0);
+  let uploads = 0;
+  let removals = 0;
+  let revokes = 0;
+  const credentials: SshRouteCredentialManager = {
+    async prepare() {
+      return {
+        view,
+        authorizedKeysLine: formatSshAuthorizedKeysLine(ROUTE, view.publicKey),
+      };
+    },
+    async authorize() { return view; },
+    async export() { return view; },
+    async rotate() { return view; },
+    async revoke() { revokes += 1; },
+    async revokeGateway() {},
+    async signAuthorizedKeyMutation() {
+      return 'm'.repeat(86);
+    },
+  };
+  const uploader = Object.assign(
+    async () => {
+      uploads += 1;
+    },
+    {
+      async remove() {
+        removals += 1;
+      },
+    },
+  );
+  const security = new FakeNativeSecurityAdapter(() => NOW);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    gatewayHttpPort: undefined,
+    now: () => NOW,
+    sshCredentials: credentials,
+    uploadSshAuthorizedKey: uploader,
+    enrollmentTransport: {
+      async submit() {
+        throw new Error('relay down');
+      },
+      async fetchDecision() {
+        return null;
+      },
+    },
+  });
+  await assert.rejects(
+    coordinator.start(JSON.stringify({ ...validBootstrap(NOW), routes: [ROUTE] })),
+    (error: unknown) =>
+      error instanceof PairingFlowError && error.code === 'enrollment_transport_failed',
+  );
+  assert.equal(uploads, 1);
+  assert.equal(removals, 1);
+  assert.equal(revokes, 1);
+});
+
+test('native credential manager requires an explicit host key algorithm', () => {
+  assert.throws(
+    () =>
+      createNativeSshCredentialManager(
+        {} as never,
+        {} as never,
+      ),
+    /ssh_host_key_algorithm_required/u,
+  );
+});
+
 test('native and framed close failures propagate and degrade the SSH client', async () => {
   const bridge = new FakeBridge();
   const adapter = createNativeSshDirectAdapter(bridge);
-  const request = buildSshDirectNativeRequest(validPolicy(), CREDENTIAL_HANDLE);
+  const request = buildRequest(validPolicy());
 
   const tunnel = await adapter.connectFixedForward(request);
   bridge.closeFailure = new Error('bridge close failed');
@@ -416,7 +789,7 @@ test('native and framed close failures propagate and degrade the SSH client', as
       return true;
     },
   });
-  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+  const connection = await client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, {
     deviceId: DEVICE_ID,
     grantRevision: 1,
   });
@@ -432,6 +805,45 @@ test('native and framed close failures propagate and degrade the SSH client', as
   assert.equal(client.getState(), 'degraded');
 });
 
+test('SSH framed channel retries failed cleanup and caches only successful close', async () => {
+  const stream = new FakeByteStream();
+  stream.closeFailure = new Error('stream cleanup failed');
+  let tunnelCloseCalls = 0;
+  let tunnelFailure = true;
+  const channel = new SshDirectFramedChannel({
+    stream,
+    closeTunnel: async () => {
+      tunnelCloseCalls += 1;
+      if (tunnelFailure) throw new Error('tunnel cleanup failed');
+    },
+    route: ROUTE,
+  });
+  const closeEvents: Array<{ readonly code: number; readonly reason: string }> = [];
+  channel.onClose((event) => closeEvents.push(event));
+
+  const first = channel.close();
+  const concurrent = channel.close();
+  await assert.rejects(first, /tunnel_close_failed/u);
+  await assert.rejects(concurrent, /tunnel_close_failed/u);
+  assert.equal(stream.closeCalls, 1);
+  assert.equal(tunnelCloseCalls, 1);
+  await assert.rejects(
+    channel.send(Uint8Array.of(0)),
+    (error: unknown) =>
+      error instanceof SshDirectClientError && error.code === 'ssh_session_revoked',
+  );
+
+  stream.closeFailure = null;
+  tunnelFailure = false;
+  await channel.close();
+  assert.equal(stream.closeCalls, 2);
+  assert.equal(tunnelCloseCalls, 2);
+  await channel.close();
+  assert.equal(stream.closeCalls, 2);
+  assert.equal(tunnelCloseCalls, 2);
+  assert.deepEqual(closeEvents, [{ code: 1000, reason: 'closed' }]);
+});
+
 test('native bridge keeps an invalid-URL handle and surfaces its close failure', async () => {
   const bridge = new FakeBridge();
   bridge.localGatewayUrl = 'http://0.0.0.0:54321';
@@ -442,7 +854,7 @@ test('native bridge keeps an invalid-URL handle and surfaces its close failure',
     },
   });
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, {
       deviceId: DEVICE_ID,
       grantRevision: 1,
     }),
@@ -453,7 +865,7 @@ test('native bridge keeps an invalid-URL handle and surfaces its close failure',
   assert.equal(bridge.closeCalls, 1);
   assert.equal(client.getState(), 'degraded');
   await assert.rejects(
-    client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, {
       deviceId: DEVICE_ID,
       grantRevision: 1,
     }),
@@ -474,7 +886,7 @@ test('native bridge keeps an invalid-URL handle and surfaces its close failure',
     },
   );
   await assert.rejects(
-    gracefulClient.connect(validPolicy(), CREDENTIAL_HANDLE, {
+    gracefulClient.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, {
       deviceId: DEVICE_ID,
       grantRevision: 1,
     }),
@@ -493,7 +905,7 @@ test('native tunnel retries sshClose after a failure and clears the retained han
       return true;
     },
   });
-  const connection = await client.connect(validPolicy(), CREDENTIAL_HANDLE, {
+  const connection = await client.connect(validPolicy(), ROUTE_HANDLE, CREDENTIAL_HANDLE, {
     deviceId: DEVICE_ID,
     grantRevision: 1,
   });
@@ -543,7 +955,7 @@ test('createSshDirectDialer propagates abort and stream-open cleanup failures', 
         };
       },
     },
-    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+    resolveDial: () => ({ policy: validPolicy(), routeHandle: ROUTE_HANDLE, credentialHandle: CREDENTIAL_HANDLE }),
   });
   const abortedDial = abortDialer.dial({
     ...routeInput,
@@ -575,7 +987,7 @@ test('createSshDirectDialer propagates abort and stream-open cleanup failures', 
         };
       },
     },
-    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+    resolveDial: () => ({ policy: validPolicy(), routeHandle: ROUTE_HANDLE, credentialHandle: CREDENTIAL_HANDLE }),
   });
   await assert.rejects(
     failingStreamDialer.dial({
@@ -601,7 +1013,7 @@ test('createSshDirectDialer propagates abort and stream-open cleanup failures', 
         };
       },
     },
-    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+    resolveDial: () => ({ policy: validPolicy(), routeHandle: ROUTE_HANDLE, credentialHandle: CREDENTIAL_HANDLE }),
   });
   await assert.rejects(
     missingStreamDialer.dial({
@@ -631,7 +1043,7 @@ test('createSshDirectDialer quarantines unproven cleanup and retries close befor
     }
     const dialer = createSshDirectDialer({
       adapter,
-      resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+      resolveDial: () => ({ policy: validPolicy(), routeHandle: ROUTE_HANDLE, credentialHandle: CREDENTIAL_HANDLE }),
     });
     const input = {
       route: ROUTE,
@@ -677,7 +1089,7 @@ test('createSshDirectDialer abort waits for pending connect cleanup and retries 
   adapter.closeFailuresRemaining = 2;
   const dialer = createSshDirectDialer({
     adapter,
-    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+    resolveDial: () => ({ policy: validPolicy(), routeHandle: ROUTE_HANDLE, credentialHandle: CREDENTIAL_HANDLE }),
   });
   const abortController = new AbortController();
   let settled = false;
@@ -837,7 +1249,7 @@ test('routeDialer factory exports the #447 hook shape and normalizes channel clo
   const adapter = createNativeSshDirectAdapter(bridge);
   const dialer = createSshRouteDialer({
     adapter,
-    resolveDial: () => ({ policy: validPolicy(), credentialHandle: CREDENTIAL_HANDLE }),
+    resolveDial: () => ({ policy: validPolicy(), routeHandle: ROUTE_HANDLE, credentialHandle: CREDENTIAL_HANDLE }),
   });
   configureDefaultSshRouteDialer(() => dialer);
   try {
@@ -873,12 +1285,17 @@ test('pairing enrollment uses an SSH-only bootstrap without a Relay route', asyn
   const security = new FakeNativeSecurityAdapter(() => NOW);
   security.enrollmentTransportState = 'prepared_not_submitted';
   const store = new InMemoryConnectionMetadataStore();
+  const uploaded: SshAuthorizedKeyInstallRequest[] = [];
   const coordinator = new PairingCoordinator({
     security,
     store,
     platform: 'android',
     gatewayHttpPort: undefined,
     now: () => NOW,
+    sshCredentials: fakeSshCredentials(0),
+    uploadSshAuthorizedKey(request) {
+      uploaded.push(request);
+    },
     enrollmentTransport: {
       async submit() {},
       async fetchDecision() {
@@ -887,6 +1304,11 @@ test('pairing enrollment uses an SSH-only bootstrap without a Relay route', asyn
     },
   });
   const session = await coordinator.start(JSON.stringify(bootstrap));
+  assert.equal(uploaded.length, 1);
+  assert.equal(
+    uploaded[0]?.authorizedKeysLine,
+    formatSshAuthorizedKeysLine(ROUTE, TEST_PUBLIC_KEY),
+  );
   const relay = new FakeRelayDialer();
   const e2ee = new FakeE2eeFactory();
   const protocol = new FakeProtocolFactory();
@@ -962,5 +1384,125 @@ test('pairing enrollment uses an SSH-only bootstrap without a Relay route', asyn
   assert.deepEqual(
     protocol.requests.map((request) => request.method),
     ['pairing.enroll', 'pairing.status'],
+  );
+});
+
+test('expired pairing cleans server/local SSH keys and a new bootstrap uses fresh handles', async () => {
+  let now = NOW;
+  let prepareCount = 0;
+  let enrollmentCount = 0;
+  let revokes = 0;
+  const signedPayloads: Array<Record<string, unknown>> = [];
+  const prepare = async (input: {
+    readonly route: SshRouteDescriptor;
+  }) => {
+    prepareCount += 1;
+    const view = {
+      ...credentialView(0),
+      route: input.route,
+      routeHandle:
+        prepareCount === 1
+          ? ROUTE_HANDLE
+          : 'sshroute:v1:22222222-2222-4222-8222-222222222222',
+      keyHandle:
+        prepareCount === 1
+          ? CREDENTIAL_HANDLE
+          : 'sshkey:v1:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    };
+    return {
+      view,
+      authorizedKeysLine: formatSshAuthorizedKeysLine(input.route, view.publicKey),
+    };
+  };
+  const credentials: SshRouteCredentialManager = {
+    prepare,
+    async authorize() { return (await prepare({ route: ROUTE })).view; },
+    async export() { return (await prepare({ route: ROUTE })).view; },
+    async rotate() { return (await prepare({ route: ROUTE })).view; },
+    async revoke() { revokes += 1; },
+    async revokeGateway() {},
+    async signAuthorizedKeyMutation(payload) {
+      signedPayloads.push(payload as unknown as Record<string, unknown>);
+      return 'm'.repeat(86);
+    },
+  };
+  const uploads: SshAuthorizedKeyInstallRequest[] = [];
+  const removals: SshAuthorizedKeyRemovalRequest[] = [];
+  const uploader = Object.assign(
+    async (request: SshAuthorizedKeyInstallRequest) => { uploads.push(request); },
+    {
+      async remove(request: SshAuthorizedKeyRemovalRequest) { removals.push(request); },
+    },
+  );
+  const security = new FakeNativeSecurityAdapter(() => now);
+  security.enrollmentTransportState = 'prepared_not_submitted';
+  const originalBegin = security.beginPairingEnrollment.bind(security);
+  security.beginPairingEnrollment = async (input) => {
+    enrollmentCount += 1;
+    const receipt = await originalBegin(input);
+    return {
+      ...receipt,
+      requestId:
+        enrollmentCount === 1
+          ? REQUEST_ID
+          : 'mpr:v1:66666666-6666-4666-8666-666666666666',
+      bootstrapDigest: (enrollmentCount === 1 ? 'c' : 'd').repeat(64),
+    };
+  };
+  const coordinator = new PairingCoordinator({
+    security,
+    store: new InMemoryConnectionMetadataStore(),
+    platform: 'android',
+    gatewayHttpPort: undefined,
+    now: () => now,
+    sshCredentials: credentials,
+    uploadSshAuthorizedKey: uploader,
+    enrollmentTransport: {
+      async submit() {},
+      async fetchDecision() { return null; },
+    },
+  });
+  const first = await coordinator.start(
+    JSON.stringify({ ...validBootstrap(NOW), routes: [ROUTE] }),
+  );
+  const firstUpload = uploads[0];
+  assert.equal(firstUpload?.authorization?.kind, 'pairing-enrollment');
+  if (firstUpload?.authorization?.kind === 'pairing-enrollment') {
+    assert.equal(firstUpload.authorization.mutationSignature, 'm'.repeat(86));
+  }
+  assert.equal(signedPayloads[0]?.action, 'upsert');
+  assert.equal(signedPayloads[0]?.keyHandle, CREDENTIAL_HANDLE);
+
+  now += 5 * 60_000 + 1;
+  await assert.rejects(
+    coordinator.probe(first),
+    (error: unknown) =>
+      error instanceof PairingFlowError && error.code === 'pairing_expired',
+  );
+  assert.equal(uploads.length, 1);
+  assert.equal(removals.length, 1);
+  assert.equal(signedPayloads[1]?.action, 'remove');
+  assert.equal(revokes, 1);
+
+  const second = await coordinator.start(
+    JSON.stringify({
+      ...validBootstrap(now),
+      pairingCode: 'C'.repeat(32),
+      routes: [ROUTE],
+    }),
+  );
+  assert.equal(uploads.length, 2);
+  assert.equal(
+    uploads[1]?.routeHandle,
+    'sshroute:v1:22222222-2222-4222-8222-222222222222',
+  );
+  assert.equal(uploads[1]?.keyHandle, 'sshkey:v1:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+  assert.notEqual(second.receipt.bootstrapDigest, first.receipt.bootstrapDigest);
+  await coordinator.cancel(second);
+  assert.equal(removals.length, 2);
+  assert.equal(revokes, 2);
+  assert.deepEqual(
+    signedPayloads.map((payload) => payload.action),
+    ['upsert', 'remove', 'upsert', 'remove'],
   );
 });

@@ -22,16 +22,24 @@ import type {
 } from "../gateway/noiseTransport.js";
 import type { MobileIdentityRepository } from "../identity/repository.js";
 import type { MobileIdentityService } from "../identity/service.js";
+import type { MobileRoute } from "../identity/types.js";
 import type { MobileProtocolConnection } from "../protocol/connection.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import {
   authorizeSshNoiseConnection,
   ensureSshDirectBindingSchema,
   recordSshPairingBinding,
+  sameRoute,
   type SshNoiseAuthorization,
   type SshNoiseAuthorizationDependencies,
 } from "./authorization.js";
 import { assertVerifiedSshDirectPolicy } from "./policy.js";
+import {
+  AUTHORIZATION_REVOKED_TERMINAL,
+  isAuthorizationRevokedFailure,
+  TERMINAL_WRITE_TIMEOUT_MS,
+  withTimeout,
+} from "./terminalSignal.js";
 import {
   SSH_DIRECT_DEFAULT_GATEWAY_HTTP_PORT,
   SSH_DIRECT_LOOPBACK_HOST,
@@ -81,6 +89,11 @@ export interface SshDirectIngressOptions {
   readonly handshakeTimeoutMs?: number;
   readonly revalidateIntervalMs?: number;
   readonly now?: () => number;
+  readonly onAuthorizationRevoked?: (input: {
+    readonly deviceId: string;
+    readonly route: SshNoiseAuthorization["route"];
+    readonly cause: string;
+  }) => Promise<void> | void;
 }
 
 export interface SshDirectIngressStats {
@@ -109,6 +122,7 @@ interface ConnectionState {
   handshakeTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
   completedHandshake: boolean;
+  terminating: boolean;
 }
 
 interface FrameExtraction {
@@ -125,6 +139,7 @@ export class SshDirectProtocolIngress {
   readonly #maxConnections: number;
   readonly #handshakeTimeoutMs: number;
   readonly #revalidateIntervalMs: number;
+  readonly #onAuthorizationRevoked?: SshDirectIngressOptions["onAuthorizationRevoked"];
   readonly #sessions = new Map<net.Socket, ConnectionState>();
   #server: net.Server | null = null;
   #revalidateTimer: ReturnType<typeof setInterval> | null = null;
@@ -188,6 +203,7 @@ export class SshDirectProtocolIngress {
     this.#maxConnections = maxConnections;
     this.#handshakeTimeoutMs = handshakeTimeoutMs;
     this.#revalidateIntervalMs = revalidateIntervalMs;
+    this.#onAuthorizationRevoked = options.onAuthorizationRevoked;
     this.#authorization = {
       database: options.database,
       gatewayId: runtime.gateway.gatewayId,
@@ -271,7 +287,18 @@ export class SshDirectProtocolIngress {
         state.preamble?.devicePublicBundle.deviceId === deviceId,
     );
     await Promise.all(
-      targets.map((state) => this.#closeState(state, "device_revoked", true)),
+      targets.map((state) => this.#revokeAuthorization(state, "device_revoked", true)),
+    );
+  }
+
+  async revokeRoute(deviceId: string, route: MobileRoute, cause = "owner_removed"): Promise<void> {
+    const targets = [...this.#sessions.values()].filter(
+      (state) =>
+        state.authorization?.auth.deviceId === deviceId &&
+        sameRoute(route, state.authorization.route),
+    );
+    await Promise.all(
+      targets.map((state) => this.#revokeAuthorization(state, cause, true)),
     );
   }
 
@@ -323,6 +350,7 @@ export class SshDirectProtocolIngress {
       handshakeTimer: null,
       closed: false,
       completedHandshake: false,
+      terminating: false,
     };
     this.#sessions.set(socket, state);
     state.handshakeTimer = setTimeout(() => {
@@ -333,7 +361,11 @@ export class SshDirectProtocolIngress {
       socket.pause();
       state.chain = state.chain
         .then(() => this.#handleChunk(state, chunk))
-        .catch(() => this.#closeState(state, "protocol_error", true))
+        .catch((error: unknown) =>
+          isAuthorizationRevokedFailure(error)
+            ? this.#revokeAuthorization(state, "authorization_changed", true)
+            : this.#closeState(state, "protocol_error", true),
+        )
         .finally(() => {
           if (!state.closed && !socket.destroyed) socket.resume();
         });
@@ -525,8 +557,18 @@ export class SshDirectProtocolIngress {
     await this.#sendRaw(state, sealed);
   }
 
-  async #sendRaw(state: ConnectionState, frame: Uint8Array): Promise<void> {
-    if (state.closed || state.socket.destroyed) throw new Error("ssh_socket_closed");
+  async #sendRaw(
+    state: ConnectionState,
+    frame: Uint8Array,
+    allowTerminating = false,
+  ): Promise<void> {
+    if (
+      state.closed ||
+      (state.terminating && !allowTerminating) ||
+      state.socket.destroyed
+    ) {
+      throw new Error("ssh_socket_closed");
+    }
     state.sendChain = state.sendChain.then(
       () =>
         new Promise<void>((resolve, reject) => {
@@ -565,17 +607,61 @@ export class SshDirectProtocolIngress {
     for (const state of this.#sessions.values()) {
       if (state.stage !== "session" || state.closed) continue;
       if (!this.#currentAuthorization(state)) {
-        void this.#closeState(state, "authorization_changed", true);
+        void this.#revokeAuthorization(state, "authorization_changed", true);
       }
     }
+  }
+
+  async #revokeAuthorization(
+    state: ConnectionState,
+    cause: string,
+    rejected: boolean,
+  ): Promise<void> {
+    if (state.closed || state.terminating) return;
+    state.terminating = true;
+    const connection = state.connection;
+    const session = state.session;
+    const authorization = state.authorization;
+    let sent = false;
+    if (connection && session && !state.socket.destroyed) {
+      try {
+        const json = stringifyJson(
+          JSON.parse(JSON.stringify(AUTHORIZATION_REVOKED_TERMINAL)) as JsonValue,
+        );
+        const frame = encodeLengthPrefixedMessage(new TextEncoder().encode(json));
+        const sealed = await session.seal(frame);
+        await withTimeout(
+          this.#sendRaw(state, sealed, true),
+          TERMINAL_WRITE_TIMEOUT_MS,
+        );
+        sent = true;
+      } catch {
+        // Socket teardown still enforces revocation when the peer is already gone.
+      }
+      await connection.invalidateAuthorization().catch(() => {});
+    }
+    if (authorization && this.#onAuthorizationRevoked) {
+      try {
+        await this.#onAuthorizationRevoked({
+          deviceId: authorization.auth.deviceId,
+          route: authorization.route,
+          cause,
+        });
+      } catch {
+        // The durable authorized_keys ledger retains pending cleanup for retry.
+      }
+    }
+    await this.#closeState(state, "authorization_revoked", rejected, true, sent);
   }
 
   async #closeState(
     state: ConnectionState,
     reason: string,
     rejected: boolean,
+    bypassTerminating = false,
+    graceful = false,
   ): Promise<void> {
-    if (state.closed) return;
+    if (state.closed || (state.terminating && !bypassTerminating)) return;
     state.closed = true;
     if (rejected && !state.completedHandshake) this.#rejected += 1;
     if (state.handshakeTimer) {
@@ -589,7 +675,17 @@ export class SshDirectProtocolIngress {
     state.session = null;
     const handshake = state.handshake;
     state.handshake = null;
-    if (!state.socket.destroyed) state.socket.destroy();
+    if (!state.socket.destroyed) {
+      if (graceful) {
+        state.socket.end();
+        const timer = setTimeout(() => {
+          if (!state.socket.destroyed) state.socket.destroy();
+        }, TERMINAL_WRITE_TIMEOUT_MS);
+        timer.unref?.();
+      } else {
+        state.socket.destroy();
+      }
+    }
     await connection?.close(reason).catch(() => {});
     await session?.close().catch(() => {});
     await handshake?.abort().catch(() => {});

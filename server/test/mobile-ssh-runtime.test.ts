@@ -22,9 +22,11 @@ import {
   attachSshDirectIngress,
   createSshDirectPolicy,
   createSshDirectProtocolIngress,
+  ensureSshAuthorizedKeySchema,
   readSshDirectListenerConfig,
   renderRestrictedAuthorizedKey,
   renderWindowsOpenSshConfig,
+  sshAuthorizedKeyRouteId,
   sshDirectRestrictionEvidenceDigest,
   SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
   type SshDirectPolicy,
@@ -40,7 +42,7 @@ const ROUTE: MobileRoute = {
   kind: "ssh",
   host: "win-gw.example.test",
   port: 22222,
-  username: "sovrel-mobile",
+  username: "sovrel-mobile-test",
   hostKeyFingerprint: FINGERPRINT,
   mobileProtocolPort: 19_443,
 };
@@ -426,7 +428,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
     `restrict,port-forwarding,permitopen="127.0.0.1:19443" ${publicKey}`,
   );
   const config = renderWindowsOpenSshConfig({
-    accountName: "sovrel-mobile-verify",
+    accountName: "sovrel-mobile-test-verify",
     sshPort: 22222,
     hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
     authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -446,7 +448,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
   );
   assert.throws(() => renderRestrictedAuthorizedKey(publicKey, 20_443, 20_443));
   const customHttpConfig = renderWindowsOpenSshConfig({
-    accountName: "sovrel-mobile-verify",
+    accountName: "sovrel-mobile-test-verify",
     sshPort: 22222,
     hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
     authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -459,7 +461,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
   assert.throws(() => renderRestrictedAuthorizedKey(publicKey, 18_060, 18_060));
   assert.throws(() =>
     renderWindowsOpenSshConfig({
-      accountName: "sovrel-mobile-verify",
+      accountName: "sovrel-mobile-test-verify",
       sshPort: 22222,
       hostKeyPath: "C:\\temp\\bundle\\ssh_host_ed25519_key",
       authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -476,7 +478,7 @@ test("Windows OpenSSH rendering uses loopback, fixed forwarding, and key-only re
     assert.throws(
       () =>
         renderWindowsOpenSshConfig({
-          accountName: "sovrel-mobile-verify",
+          accountName: "sovrel-mobile-test-verify",
           sshPort: 22222,
           hostKeyPath: invalidPath,
           authorizedKeysPath: "C:\\temp\\bundle\\authorized_keys",
@@ -545,10 +547,11 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
     now: () => NOW,
     noiseEngine: pseudoNoiseEngine,
   });
+  const policy = sshPolicy(ROUTE);
   const ingress: SshDirectProtocolIngress = createSshDirectProtocolIngress(runtime, {
     database,
     gatewayHttpPort: 8060,
-    policy: sshPolicy(ROUTE),
+    policy,
     port: 19_443,
     handshakeTimeoutMs: 1_000,
     revalidateIntervalMs: 20,
@@ -637,6 +640,29 @@ test("SSH ingress performs pairing, binds bootstrap, enforces grant revision, an
       approvedGrants: grants,
     });
     assert.equal(approved.ok, true);
+    ensureSshAuthorizedKeySchema(database);
+    const routeId = sshAuthorizedKeyRouteId(ROUTE, policy);
+    database.prepare(
+      `INSERT INTO mobile_ssh_authorized_keys (
+        gateway_id, device_id, user_id, intent_id, bootstrap_digest,
+        route_id, route_handle, key_handle, key_fingerprint, public_key,
+        route_json, status, removal_reason, created_at, updated_at, removed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, NULL)`,
+    ).run(
+      runtime.gateway.gatewayId,
+      device.bundle.deviceId,
+      OWNER,
+      bootstrap.intentId,
+      bootstrapDigest,
+      routeId,
+      "sshroute:v1:11111111-1111-4111-8111-111111111111",
+      "sshkey:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      `SHA256:${"B".repeat(43)}`,
+      `ssh-ed25519 ${"A".repeat(68)}`,
+      JSON.stringify(ROUTE),
+      NOW,
+      NOW,
+    );
     stage = "pairing status";
     const status = await pending.request("pairing.status", {
       requestId: REQUEST_ID,

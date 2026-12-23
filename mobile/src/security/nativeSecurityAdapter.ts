@@ -31,6 +31,7 @@ const ERROR_CODES = new Set<NativeSecurityErrorCode>([
   'enrollment_rejected',
   'relay_credential_unavailable',
   'invalid_opaque_handle',
+  'ssh_key_provisioning_required',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

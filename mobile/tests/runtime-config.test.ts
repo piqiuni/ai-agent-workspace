@@ -13,6 +13,8 @@ import { copyFor } from '../src/i18n/copy';
 const require = createRequire(import.meta.url);
 const appConfig = require('../app.config.js') as {
   resolveGatewayHttpPort(value: unknown): number | undefined;
+  resolveGatewayHttpOrigin(value: unknown): string | undefined;
+  resolveSshHostKeyAlgorithm(value: unknown): string | undefined;
 };
 
 test('trusted Gateway HTTP port comes from build config without an 8060 fallback', () => {
@@ -25,10 +27,38 @@ test('trusted Gateway HTTP port comes from build config without an 8060 fallback
   for (const invalid of ['0', '65536', '19.5', 'port']) {
     assert.throws(() => appConfig.resolveGatewayHttpPort(invalid));
   }
-  assert.deepEqual(createMobileRuntimeConfig({}), { gatewayHttpPort: undefined });
+  assert.deepEqual(createMobileRuntimeConfig({}), {
+    gatewayHttpPort: undefined,
+    gatewayHttpOrigin: undefined,
+  });
   assert.deepEqual(createMobileRuntimeConfig({ gatewayHttpPort: '19000' }), {
     gatewayHttpPort: 19_000,
+    gatewayHttpOrigin: undefined,
   });
+  assert.equal(appConfig.resolveGatewayHttpOrigin('https://gateway.example.test'), 'https://gateway.example.test');
+  assert.equal(appConfig.resolveGatewayHttpOrigin('http://127.0.0.1:8060'), 'http://127.0.0.1:8060');
+  for (const invalid of [
+    'http://gateway.example.test',
+    'https://user:pass@gateway.example.test',
+    'https://gateway.example.test/path',
+  ]) {
+    assert.throws(() => appConfig.resolveGatewayHttpOrigin(invalid));
+  }
+});
+
+test('SSH Host Key algorithm is explicit trusted build config', () => {
+  assert.equal(appConfig.resolveSshHostKeyAlgorithm(undefined), undefined);
+  assert.equal(appConfig.resolveSshHostKeyAlgorithm(''), undefined);
+  for (const algorithm of [
+    'ssh-ed25519',
+    'ecdsa-sha2-nistp256',
+    'ecdsa-sha2-nistp384',
+    'rsa-sha2-512',
+    'rsa-sha2-256',
+  ]) {
+    assert.equal(appConfig.resolveSshHostKeyAlgorithm(algorithm), algorithm);
+  }
+  assert.throws(() => appConfig.resolveSshHostKeyAlgorithm('rsa-sha1'));
 });
 
 test('pairing port strategy requires explicit config and distinguishes local vs server-only validation', () => {

@@ -1,15 +1,13 @@
 # SSH Direct to Windows Gateway
 
-Status: the server policy, Gateway loopback ingress and isolated Windows
-OpenSSH matrix are implemented. The M13 feature remains disabled by default.
-SSH Direct is not reachable from the default production mobile runtime: this
-branch ships no platform-native SSH bridge or protected SSH credential
-lifecycle, and `createDefaultSshRouteDialer()` returns `undefined` unless an
-application explicitly installs one. Mobile SSH acceptance stays blocked until
-a real iOS/Android bridge, the relay-only runtime/provider wiring and
-physical-device tests are complete. This server/contract hardening slice can
-merge independently; full `#409` remains open for those native and runtime
-layers.
+Status: the server policy, Gateway loopback ingress, isolated Windows OpenSSH
+matrix, native Rust SSH client, server authorized-key provisioner, and
+iOS/Android `sshkey:v1` credential lifecycle are implemented. A compatible
+Development Build with the SovrelMobileSecurity module binds the fixed-forward
+SSH bridge and the default authenticated `sshAuthorizedKeyUploader` into the
+production provider; missing or incompatible native modules still fail closed
+for SSH routes. Full `#409` remains open until cross-compiled iOS/Android builds
+and physical-device acceptance evidence are available.
 
 ## Target topology
 
@@ -50,23 +48,59 @@ check its active Grant and run the E2EE/protocol handshake.
 ## Production mobile boundary
 
 The server listener is safe to test and deploy behind explicit
-`SOVREL_MOBILE_SSH_DIRECT=1`, but it is not end-to-end mobile acceptance. The
-default mobile bundle does not contain an implementation of
-`SshDirectNativeBridge`, and presenting a PEM key or a JavaScript/test tunnel
-is forbidden. `createDefaultSshRouteDialer()` therefore returns `undefined`;
-Relay routes remain selected when present and SSH-only routes remain
-unavailable. `#447` now supplies canonical five-field `E2eeRouteBinding` /
-`NativeBoundE2eeStartInput` contracts and the controller SSH hook, but it does
-not supply a production native SSH implementation or key lifecycle. Do not
-substitute a test fake or claim that the isolated Windows matrix proves the
-mobile path.
+`SOVREL_MOBILE_SSH_DIRECT=1`, but configuration alone is not end-to-end mobile
+acceptance. The token `SshDirectNativeBridge` is generic boundary vocabulary;
+the production implementation is the `SovrelMobileSecurity` Expo bridge.
+Presenting a PEM key or a JavaScript/test tunnel is forbidden. Relay routes
+remain selected when present and an SSH-only route uses the native bridge only
+when the module exports the complete SSH method set; otherwise it reports
+`ssh_transport_unavailable`.
 
-A future native bridge must keep the fixed-forward-only surface, pin the Host
-Key algorithm and full SHA-256 fingerprint, read the key only through an opaque
-`sshkey:v1:<uuid>` handle backed by Keychain/Keystore, expose no exec/PTY/SFTP/
-SOCKS/remote-forward method, and surface `sshClose` failure so the controller
-can enter `degraded`. The protected SSH key issuance and handle lifecycle are
-not implemented in this issue.
+The native bridge keeps the fixed-forward-only surface. It pins the exact Host
+Key algorithm and full SHA-256 fingerprint from an approved route record,
+opens only a `direct-tcpip` channel to literal
+`127.0.0.1:<mobileProtocolPort>`, exposes no exec/PTY/SFTP/SOCKS/remote-forward
+method, and propagates `sshClose` failure so the controller enters an offline
+`ssh_tunnel_close_failed` state and retries cleanup before dialing again.
+
+There is no silent Ed25519 production fallback. Set
+`SOVREL_MOBILE_SSH_HOST_KEY_ALGORITHM` at build time to one of the policy
+allowlist values (`ssh-ed25519`, `ecdsa-sha2-nistp256`,
+`ecdsa-sha2-nistp384`, `rsa-sha2-512`, `rsa-sha2-256`). The same explicit
+algorithm is stored in the native approval record, exposed to policy
+construction, and checked against the negotiated Host Key.
+
+The native route/credential lifecycle is isolated by
+`(gatewayId, deviceId, routeId, grantRevision, routeDigest)`:
+
+- `sshRoutePrepare({gatewayId, deviceId, bootstrapDigest, route,
+  hostKeyAlgorithm})` creates a pending pairing route and a per-route
+  `sshkey:v1:<uuid>` credential before the first SSH connection, returning
+  public metadata plus the exact restricted `authorized_keys` line.
+- The pairing flow must upload that line to the dedicated Windows account
+  before `pairing.enroll` is submitted. A missing uploader fails closed with
+  `ssh_key_provisioning_required`.
+- `sshRouteAuthorize({gatewayId, deviceId, route, hostKeyAlgorithm,
+  grantRevision})` resolves only a matching approved route.
+- `sshOpenFixedForward` accepts an opaque `sshroute:v1:<uuid>` handle; native
+  code derives endpoint, Host Key, destination port, and limits from the stored
+  approval and rejects any caller mismatch. Rust opens only a route installed
+  from that approval state.
+- `sshKeyExport({routeHandle})`, `sshKeyRotate({routeHandle})`, and
+  `sshKeyRevoke({routeHandle})` operate on that route's isolated credential.
+  Gateway removal, approval revision changes, `authorization_revoked`, and
+  device revocation call the revoke/rotate path; the UI also exposes SSH key
+  rotation.
+
+Private seeds never appear in JSON, Kotlin/Swift strings, or JavaScript. They
+move only through dedicated raw-byte FFI/JNI buffers into ephemeral zeroizing
+Rust arrays and encrypted raw Keychain/Keystore blobs. Revocation writes a
+durable tombstone and journal entry before core revocation or deletion; startup
+retries incomplete cleanup, and a tombstone makes the handle permanently
+unusable even if deletion failed. Device revocation advances a monotonic
+revocation epoch under the same lock as every SSH lifecycle operation, and
+Rust fences stale install/open operations before registration and after
+connect.
 
 ## Generate an isolated verification bundle
 
@@ -285,6 +319,7 @@ loopback ingress only when explicitly configured:
 $env:SOVREL_MOBILE_PROTOCOL = "1"
 $env:SOVREL_MOBILE_SSH_DIRECT = "1"
 $env:SOVREL_MOBILE_SSH_DIRECT_POLICY_FILE = "C:\sovrel\ssh-direct-policy.json"
+$env:SOVREL_MOBILE_SSH_DIRECT_AUTHORIZED_KEYS_FILE = "C:\Users\sovrel-mobile-prod\.ssh\authorized_keys"
 # Optional trusted overrides; default 19443 and 4.
 # $env:SOVREL_MOBILE_SSH_DIRECT_PORT = "19443"
 # $env:SOVREL_MOBILE_SSH_DIRECT_MAX_CONNECTIONS = "4"
@@ -483,13 +518,54 @@ fallback. When that trusted value is absent, the app records “server
 authoritative” (`gatewayHttpPort: undefined`) and still rejects literal `8060`
 locally, while the Gateway enforces the effective custom port.
 
+## Production authorized_key uploader
+
+The production provider creates `createGatewaySshAuthorizedKeyUploader()` by
+default. Pairing uploads use the signed enrollment proof over
+`/api/mobile/ssh/authorized-keys/pairing/upsert` and `/pairing/remove`;
+every pairing mutation also carries a device-signed, domain-separated
+`mobile-ssh-authorized-key` proof bound to the action, route, key handles and
+public key. Post-approval rotation/removal uses the same device-key payload at
+`/device/upsert` and `/device/remove`; failed rotation cleanup uses the
+non-revoking `/device/cleanup` path.
+The trusted Gateway HTTP origin comes from
+`SOVREL_MOBILE_GATEWAY_HTTP_ORIGIN` or is derived as HTTPS from the paired Route
+host and trusted Gateway port. Remote proof requests must use HTTPS; loopback
+HTTP is accepted only for local development and tests.
+
+The Gateway requires `SOVREL_MOBILE_SSH_DIRECT_AUTHORIZED_KEYS_FILE` whenever
+`SOVREL_MOBILE_SSH_DIRECT=1`. The path must be an absolute regular
+`authorized_keys` file (or missing beneath an existing directory, where it is
+created `0600`). The production provisioner re-renders the restrictive
+`restrict,port-forwarding,permitopen="127.0.0.1:<mobileProtocolPort>"` line,
+computes the OpenSSH SHA-256 key fingerprint itself, binds
+gateway/device/route/route-handle/key-handle/fingerprint in the line and
+SQLite ledger, writes atomically, and appends audit rows. Owner-only list and
+delete/upsert/remove routes require the authenticated owner session and CSRF;
+device/pairing proof routes are owner-scoped by the approved device or owner
+intent. Old keys are removed on rotation, route deletion, pairing failure,
+device revocation, authorization revocation, and failed cleanup is left
+durably pending for idempotent reconciliation. Owner/device removal writes a
+persistent route tombstone and closes active SSH sessions; device upserts also
+re-check current active grants. A fresh owner-issued pairing bootstrap can
+reauthorize the same device/route, and re-pairing atomically replaces its Relay
+credential. A persistent ingress authorization check consults the active
+authorized-key ledger.
+
+When an active SSH session loses authorization, the Gateway sends the encrypted
+`mobile-protocol-v1` terminal frame
+`{"type":"terminal","reason":"authorization_revoked","closeCode":4012}` inside
+the Noise session, then closes the tunnel. The client maps that signal to
+native route/key revocation and never reconnects with the old credential;
+ordinary `peer_closed` remains a retryable transport loss.
+
 ## Remaining release gates
 
 The isolated matrix establishes local Windows account/OpenSSH configuration
 behavior for the tested build. It does not establish iOS Secure Enclave or
 Android Keystore hardware behavior, cross-compiled native module stability,
-the missing production mobile SSH bridge and `sshkey:v1` issuance/storage/
-rotation/revocation/zeroization lifecycle, relay-only runtime/provider wiring,
 App Store/Google Play packaging, real background behavior or target-host
-firewall/ACL acceptance. Those remain `#391` S1–S6 and the platform Acceptance
-Issues.
+firewall/ACL acceptance. This Windows workspace also lacks the iOS toolchain,
+Android JDK/NDK, `cargo-ndk`, and a physical device for the module's Kotlin,
+Swift, and cross-target Rust compile. Those remain `#391` S1-S6 and the
+platform Acceptance Issues; do not treat static checks as device evidence.

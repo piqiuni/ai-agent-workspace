@@ -28,7 +28,7 @@ const SSH_ROUTE: MobileRouteDescriptor = {
   kind: 'ssh',
   host: 'windows.example.com',
   port: 2222,
-  username: 'sovrel-mobile',
+  username: 'sovrel-mobile-test',
   mobileProtocolPort: 19443,
   hostKeyFingerprint: 'SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG',
 };

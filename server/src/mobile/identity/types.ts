@@ -223,6 +223,8 @@ export type MobileIdentityErrorCode =
   | "legacy_ssh_route_upgrade_required"
   | "mobile_protocol_port_conflict"
   | "ssh_direct_policy_required"
+  | "ssh_key_provisioning_required"
+  | "ssh_key_provisioning_failed"
   | "invalid_pairing_code"
   | "invalid_pairing_request"
   | "invalid_grant"

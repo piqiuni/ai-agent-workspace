@@ -20,7 +20,10 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AppShellProvider>
-        <GatewayConnectionProvider gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}>
+        <GatewayConnectionProvider
+          gatewayHttpPort={MOBILE_RUNTIME_CONFIG.gatewayHttpPort}
+          gatewayHttpOrigin={MOBILE_RUNTIME_CONFIG.gatewayHttpOrigin}
+        >
           <GatewaySourceProvider>
             <DirectAssistantProvider>
               <ScopedOfflineDataProvider>

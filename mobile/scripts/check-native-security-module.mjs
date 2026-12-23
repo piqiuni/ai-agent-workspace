@@ -70,6 +70,42 @@ const androidAll = [
     'security',
     'SovrelRelayCredentialStore.kt',
   ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelSshRouteStore.kt',
+  ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelSshRuntime.kt',
+  ),
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelPairingPromotion.kt',
+  ),
 ].map(read).join('\n');
 const appleAll = [
   iosSource,
@@ -77,6 +113,9 @@ const appleAll = [
   path.join(moduleRoot, 'ios', 'SovrelKeychainStore.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayTransport.swift'),
   path.join(moduleRoot, 'ios', 'SovrelRelayCredentialStore.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelSshRouteStore.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelSshRuntime.swift'),
+  path.join(moduleRoot, 'ios', 'SovrelPairingPromotion.swift'),
 ].map(read).join('\n');
 const expectedMethods = [
   'getCapabilities',
@@ -100,6 +139,17 @@ const expectedMethods = [
   'e2eeSeal',
   'e2eeOpen',
   'e2eeClose',
+  'sshRoutePrepare',
+  'sshRouteAuthorize',
+  'sshRoutesRevoke',
+  'sshKeyExport',
+  'sshKeyRotate',
+  'sshKeyRevoke',
+  'signSshAuthorizedKeyMutation',
+  'sshOpenFixedForward',
+  'sshPoll',
+  'sshSend',
+  'sshClose',
 ];
 
 function read(file) {
@@ -182,28 +232,182 @@ assert.match(androidAll, /maxQueuedBytes/u);
 assert.match(androidAll, /followRedirects\(false\)/u);
 assert.match(androidAll, /4011 -> "control_unavailable"/u);
 assert.match(appleAll, /maxQueuedBytes/u);
-for (const [name, source, start, end] of [
-  [
-    'Android',
-    kotlin,
-    'if (status == "approved")',
-    'credentialStore.storeApprovedCredentials',
-  ],
-  [
-    'iOS',
-    swift,
-    'if status == "approved"',
-    'credentialStore.storeApprovedCredentials',
-  ],
-]) {
-  const approvalStart = source.indexOf(start);
-  const removeAt = source.indexOf('removeCredentials', approvalStart);
-  const storeAt = source.indexOf('storeApprovedCredentials', approvalStart);
-  assert.ok(
-    approvalStart >= 0 && removeAt >= 0 && storeAt >= 0 && removeAt < storeAt,
-    `${name} approval must purge pre-approval credentials before storing approved ones`,
+for (const [name, source] of [['Android', androidAll], ['iOS', appleAll]]) {
+  assert.match(source, /ssh\.v1\.seed\./u, `${name} raw SSH seed storage missing`);
+  assert.match(source, /ssh\.v1\.route\.index/u, `${name} SSH route index missing`);
+  assert.match(source, /ssh\.v1\.revocation\.journal/u, `${name} durable revocation journal missing`);
+  assert.match(source, /ssh\.v1\.revocation\.epoch/u, `${name} revocation epoch missing`);
+  assert.match(source, /ssh_quiesce_credential/u, `${name} SSH rotation quiesce missing`);
+  assert.match(source, /ssh_revoke_credential/u, `${name} SSH credential revocation missing`);
+  assert.match(source, /ssh_route_install/u, `${name} SSH route approval install missing`);
+  assert.match(source, /ssh_route_revoke/u, `${name} SSH route revocation missing`);
+  assert.match(source, /beginDeviceRevocation/u, `${name} device revocation fence missing`);
+  assert.match(source, /retryPendingRevocations/u, `${name} revocation recovery missing`);
+  assert.doesNotMatch(
+    source,
+    /privateSeed/u,
+    `${name} must not materialize SSH private seed JSON/string fields`,
+  );
+  assert.doesNotMatch(
+    source,
+    /AsyncFunction\("(?:sshExec|sshShell|sshPty|sshSftp|sshSocks|sshLocalForward|sshRemoteForward|sshAgentForward)"\)/u,
+    `${name} native SSH bridge must expose only the fixed direct-tcpip lifecycle`,
   );
 }
+assert.match(
+  kotlin,
+  /AsyncFunction\("revokeDevice"\)\s*\{[\s\S]{0,120}synchronized\(sshLock\)/u,
+  'Android device revocation must share the SSH lifecycle lock',
+);
+assert.match(
+  swift,
+  /AsyncFunction\("revokeDevice"\)\s*\{[\s\S]{0,160}sshLock\.lock\(\)/u,
+  'iOS device revocation must share the SSH lifecycle lock',
+);
+const sshNativeContract = read(
+  path.join(mobileRoot, 'src', 'transport', 'ssh', 'nativeContracts.ts'),
+);
+assert.match(sshNativeContract, /sshOpenFixedForward/u);
+assert.doesNotMatch(
+  sshNativeContract,
+  /sshExec|sshShell|sshPty|sshSftp|sshSocks|sshLocalForward|sshRemoteForward|sshAgentForward/u,
+  'TypeScript SSH bridge contract must not expose shell, PTY, SFTP, SOCKS or arbitrary forwarding',
+);
+assert.doesNotMatch(
+  sshNativeContract,
+  /privateSeed/u,
+  'TypeScript SSH bridge must never carry private seed fields',
+);
+const connectionProvider = read(
+  path.join(mobileRoot, 'src', 'features', 'connect', 'ConnectionProvider.tsx'),
+);
+assert.match(
+  connectionProvider,
+  /createPairingEnrollmentTransport\([\s\S]{0,240}ssh: runtimeRef\.current\.ssh/u,
+  'Pairing provider must pass the native-capable SSH dialer to SSH bootstraps',
+);
+const connectionRuntime = read(
+  path.join(mobileRoot, 'src', 'features', 'connect', 'runtime.ts'),
+);
+assert.match(
+  connectionRuntime,
+  /createNativeSshDirectDialer\(nativeBridge\.bridge/u,
+  'Default runtime must bind a compatible native SSH bridge',
+);
+assert.match(
+  connectionRuntime,
+  /sshHostKeyAlgorithm !== undefined/u,
+  'SSH native bridge must require explicit Host Key algorithm configuration',
+);
+assert.match(
+  connectionProvider,
+  /sshCredentials\?\.revokeGateway\(/u,
+  'Gateway removal must revoke native SSH route credentials',
+);
+assert.match(
+  connectionProvider,
+  /rotateSelectedSshRouteKey/u,
+  'The production provider must expose SSH key rotation',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'features', 'connect', 'ConnectionScreen.tsx')),
+  /testID="rotate-ssh-key"/u,
+  'The connection UI must expose the production SSH key rotation caller',
+);
+const pairingCoordinator = read(
+  path.join(mobileRoot, 'src', 'features', 'connect', 'pairingCoordinator.ts'),
+);
+assert.match(
+  pairingCoordinator,
+  /sshCredentials\.prepare\(/u,
+  'Pairing must prepare a route credential before SSH enrollment',
+);
+assert.match(
+  pairingCoordinator,
+  /uploadSshAuthorizedKey/u,
+  'Pairing must upload the restrictive authorized_keys line before dialing',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'features', 'connect', 'connectionController.ts')),
+  /ssh_tunnel_close_failed/u,
+  'Connection controller must preserve SSH close failure state',
+);
+const androidPromotion = read(
+  path.join(
+    moduleRoot,
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'sovrel',
+    'mobile',
+    'security',
+    'SovrelPairingPromotion.kt',
+  ),
+);
+const applePromotion = read(path.join(moduleRoot, 'ios', 'SovrelPairingPromotion.swift'));
+for (const [name, source] of [
+  ['Android', androidPromotion],
+  ['iOS', applePromotion],
+]) {
+  assert.match(source, /pairing\.v1\.promotion\.journal/u);
+  assert.match(source, /recoverPending/u);
+  assert.match(source, /promoteApproved/u);
+  assert.match(source, /storeApprovedCredentials/u);
+  assert.match(source, /removeStaleCredentials/u);
+  assert.match(source, /persistEnrollment/u);
+  const promoteAt = source.indexOf('promoteApproved');
+  const storeAt = source.indexOf('storeApprovedCredentials');
+  const staleAt = source.indexOf('removeStaleCredentials');
+  assert.ok(
+    promoteAt >= 0 && storeAt > promoteAt && staleAt > storeAt,
+    `${name} promotion must be replayable in route -> relay-store -> stale-prune order`,
+  );
+  assert.ok(
+    source.indexOf('put("verifiedAt"') >= 0 || source.indexOf('"verifiedAt": now') >= 0,
+    `${name} promotion journal must retain the verification time for restart recovery`,
+  );
+}
+for (const [name, source] of [
+  ['Android', kotlin],
+  ['iOS', swift],
+]) {
+  assert.match(
+    source,
+    /SovrelPairingPromotion\.recoverPending/u,
+    `${name} secure store open must reconcile pending pairing promotions`,
+  );
+}
+for (const source of [androidAll, appleAll]) {
+  assert.match(source, /promotionHandleFor/u, 'promotion target handles must be deterministic');
+  assert.match(source, /promotionDigestFor/u, 'promotion records must be digest-bound');
+  assert.match(source, /alreadyPromoted/u, 'promotion retries must recognize an existing promotion');
+  assert.match(source, /ssh_key_provisioning_conflict/u);
+}
+const provisioningUploader = read(
+  path.join(mobileRoot, 'src', 'transport', 'ssh', 'authorizedKeyProvisioning.ts'),
+);
+assert.match(
+  provisioningUploader,
+  /createGatewaySshAuthorizedKeyUploader/u,
+  'Production mobile must ship a default authorized_keys uploader',
+);
+assert.match(
+  connectionProvider,
+  /createGatewaySshAuthorizedKeyUploader\(/u,
+  'GatewayConnectionProvider must wire the default uploader when no test override is supplied',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'transport', 'mobileProtocolClient.ts')),
+  /parsed\.type === 'terminal'[\s\S]{0,900}authorization_revoked/u,
+  'Mobile protocol must preserve authenticated authorization_revoked terminal signals',
+);
+assert.match(
+  read(path.join(mobileRoot, 'src', 'features', 'connect', 'connectionController.ts')),
+  /cleanupReason === 'authorization_revoked'[\s\S]{0,180}#invalidateAuthorization/u,
+  'Connection controller must distinguish authorization revocation from ordinary peer close',
+);
 const androidRevoke = androidAll.slice(androidAll.indexOf('private fun revokeDevice'));
 assert.ok(
   androidRevoke.indexOf('PENDING_REVOKE_KEY') <
@@ -229,6 +433,7 @@ assert.ok(
 const rustCore = [
   path.join(moduleRoot, 'core', 'src', 'identity.rs'),
   path.join(moduleRoot, 'core', 'src', 'runtime.rs'),
+  path.join(moduleRoot, 'core', 'src', 'ssh.rs'),
 ].map(read).join('\n');
 assert.match(rustCore, /verify_pairing_decision/u);
 assert.match(rustCore, /pairing_state_transition_rejected/u);
@@ -236,6 +441,30 @@ assert.match(rustCore, /pairing_decision_binding_invalid/u);
 assert.match(rustCore, /mobile_grant_set_digest/u);
 assert.match(rustCore, /hash_mobile_grants/u);
 assert.match(rustCore, /derive_relay_join_credential/u);
+const rustSsh = read(path.join(moduleRoot, 'core', 'src', 'ssh.rs'));
+const rustManifest = read(path.join(moduleRoot, 'core', 'Cargo.toml'));
+assert.match(rustManifest, /russh = \{ version = "=0\.67\.1"/u);
+assert.match(rustSsh, /PinnedHostKeyHandler/u);
+assert.match(rustSsh, /channel_open_direct_tcpip\("127\.0\.0\.1"/u);
+assert.match(rustSsh, /fn validate_route_handle/u);
+assert.match(rustSsh, /mobileProtocolPort/u);
+assert.match(rustSsh, /ssh_route_not_approved/u);
+assert.match(rustSsh, /fn quiesce_credential/u);
+assert.match(rustSsh, /credential_revoked/u);
+assert.match(rustSsh, /fn install_route/u);
+assert.match(rustSsh, /fn revoke_route/u);
+assert.match(rustSsh, /open_with_seed/u);
+assert.match(rustSsh, /revocation_epoch/u);
+assert.match(
+  read(path.join(repoRoot, 'server', 'src', 'mobile', 'ssh', 'policy.ts')),
+  /startsWith\("sovrel-mobile-"\)/u,
+  'Server SSH policy must require the sovrel-mobile- dedicated account prefix',
+);
+assert.doesNotMatch(
+  rustCore,
+  /"ssh_key_issue"|"ssh_key_inspect"|"ssh_open"/u,
+  'Rust JSON dispatch must not expose private-seed lifecycle operations',
+);
 assert.match(gradle, /build-android-core\.mjs/u);
 assert.match(podspec, /build-ios-core\.mjs/u);
 assert.match(podspec, /lsovrel_mobile_security_core/u);

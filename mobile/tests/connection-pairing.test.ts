@@ -83,7 +83,7 @@ test('pairing coordinator enforces the configured HTTP port before native enroll
     kind: 'ssh',
     host: 'studio.example.com',
     port: 22222,
-    username: 'sovrel-mobile',
+    username: 'sovrel-mobile-test',
     hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
     mobileProtocolPort: 19_000,
   }];

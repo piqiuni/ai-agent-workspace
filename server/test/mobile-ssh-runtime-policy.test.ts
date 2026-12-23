@@ -28,10 +28,12 @@ import {
   createSshDirectProtocolIngress,
   assertVerifiedSshDirectPolicy,
   createSshDirectPolicy,
+  ensureSshAuthorizedKeySchema,
   loadSshDirectPolicyConfig,
   loadSshDirectPolicyConfigFromText,
   recordSshPairingBinding,
   sshDirectRestrictionEvidenceDigest,
+  sshAuthorizedKeyRouteId,
   SSH_DIRECT_POLICY_FILE_ENV,
   SSH_DIRECT_REQUIRED_RESTRICTION_CHECKS,
   SshDirectPolicyError,
@@ -52,7 +54,7 @@ const ROUTE: MobileRoute = {
   kind: "ssh",
   host: "win-gw.example.test",
   port: 22_222,
-  username: "sovrel-mobile",
+  username: "sovrel-mobile-test",
   hostKeyFingerprint: FINGERPRINT,
   mobileProtocolPort: 19_443,
 };
@@ -596,6 +598,28 @@ test("SSH device revocation closes the active tunnel immediately without waiting
         },
       ),
       true,
+    );
+    ensureSshAuthorizedKeySchema(database);
+    database.prepare(
+      `INSERT INTO mobile_ssh_authorized_keys (
+        gateway_id, device_id, user_id, intent_id, bootstrap_digest,
+        route_id, route_handle, key_handle, key_fingerprint, public_key,
+        route_json, status, removal_reason, created_at, updated_at, removed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, NULL)`,
+    ).run(
+      runtime.gateway.gatewayId,
+      device.bundle.deviceId,
+      OWNER,
+      bootstrap.intentId,
+      bootstrapDigest,
+      sshAuthorizedKeyRouteId(route, policy),
+      "sshroute:v1:11111111-1111-4111-8111-111111111111",
+      "sshkey:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      `SHA256:${"B".repeat(43)}`,
+      `ssh-ed25519 ${"A".repeat(68)}`,
+      JSON.stringify(route),
+      NOW,
+      NOW,
     );
 
     socket = net.connect({ host: "127.0.0.1", port: mobileProtocolPort });

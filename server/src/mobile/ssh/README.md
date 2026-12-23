@@ -41,16 +41,41 @@ SSH route.
   `attachSshDirectIngress()` uses a runtime `attachSshIngress` hook when present
   and otherwise wraps `revokeDevice()` to call the ingress immediately, not only
   on the revalidation poll.
+- `SshAuthorizedKeyProvisioner` (`authorizedKeys.ts`) owns the configured
+  Windows `authorized_keys` file. Enabling SSH Direct requires the explicit
+  `SOVREL_MOBILE_SSH_DIRECT_AUTHORIZED_KEYS_FILE`; startup refuses to fall back
+  to a user or ProgramData file. The provisioner validates the exact policy
+  Route, re-renders the restrictive key line, derives the OpenSSH SHA-256
+  fingerprint, binds gateway/device/route/key handles in SQLite, writes
+  atomically, and records append-only audit. It exposes authenticated
+  pairing/device proof routes for the default mobile uploader and owner-only
+  list/upsert/remove/delete routes. Pairing mutations carry an additional
+  action/key/route-bound device signature; device upserts re-check active
+  grants and persistent route revocations. Owner/device removal tombstones and
+  closes live sessions; owner reauthorization or a fresh pairing bootstrap
+  restores the route. Rotation and revocation remove the old key; failures
+  leave durable pending rows that idempotent reconciliation completes.
+- `SshDirectProtocolIngress` sends an encrypted `terminal` signal with reason
+  `authorization_revoked` and code `4012` before tearing down an active tunnel,
+  and calls the provisioner cleanup callback. Ordinary peer closes do not send
+  this signal. Mobile treats only the authenticated terminal signal or an
+  explicit 4012 revocation close as authorization revocation and invokes native
+  route/key revocation.
 - The mobile hook is `createSshRouteDialer()` /
   `createDefaultSshRouteDialer()` from `mobile/src/transport/ssh`, matching the
-  `features/connect/routeDialer.ts` structural interface. `#447` now supplies
-  the canonical five-field route contracts and controller hook, but the default
-  returns no SSH dialer until an application explicitly configures a production
-  one, so Relay selection is preserved and SSH-only records remain unavailable.
-  No production `SshDirectNativeBridge` or protected `sshkey:v1` credential
-  lifecycle is shipped in this branch; test fakes must not be presented as
-  mobile acceptance. The SSH channel carries the full route identity in the
-  Noise preamble and exposes no shell, PTY, SFTP, SOCKS or arbitrary forwarding.
+  `features/connect/routeDialer.ts` structural interface.
+  `createDefaultMobileConnectionRuntime()` binds the `SovrelMobileSecurity`
+  Expo module's fixed-forward SSH methods and protected `sshkey:v1` credential
+  lifecycle when the native module is compatible; missing or incompatible
+  modules keep SSH-only records unavailable while Relay selection remains
+  unchanged. Test fakes must not be presented as mobile acceptance. The SSH
+  channel carries the full route identity in the Noise preamble and exposes no
+  shell, PTY, SFTP, SOCKS or arbitrary forwarding.
+- `server/test/mobile-ssh-authorized-keys-root.test.ts` exercises the production
+  runtime composition from an empty client key and empty `authorized_keys`
+  through provision, enroll, approve, open, rotation, terminal revocation, and
+  old-key removal, including OpenSSH `ssh-keygen` fingerprint inspection and a
+  durable removal-failure reconciliation case.
 - `server/test/mobile-ssh-openssh-matrix.test.ts` runs a real, isolated Windows
   OpenSSH matrix only when `SOVREL_SSH_REAL_MATRIX=1` is set in an elevated
   Windows session; ordinary CI skips it. It uses a temporary account, temporary

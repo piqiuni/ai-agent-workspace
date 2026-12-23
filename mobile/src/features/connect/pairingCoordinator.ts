@@ -7,6 +7,7 @@ import {
   type MobilePlatform,
   type MobileRouteDescriptor,
   type NativeSecurityAdapter,
+  type SshRouteDescriptor,
 } from '../../security/contracts';
 import {
   isKnownCapability,
@@ -23,10 +24,18 @@ import type {
   PairingProbeOutcome,
   PairingSession,
 } from './types';
+import type {
+  SshAuthorizedKeyUploader,
+  SshAuthorizedKeyInstallRequest,
+  SshRouteCredentialManager,
+} from '../../transport/ssh/routeCredentials';
+import type { SshAuthorizedKeyProofPayload } from '../../transport/ssh/nativeContracts';
 
 export type PairingFlowErrorCode =
   | PairingBootstrapErrorCode
   | 'relay_route_unavailable'
+  | 'ssh_key_provisioning_required'
+  | 'ssh_key_provisioning_failed'
   | 'native_security_unavailable'
   | 'identity_unavailable'
   | 'enrollment_transport_unavailable'
@@ -64,6 +73,8 @@ function mapNativeSecurityError(error: unknown): PairingFlowError {
     case 'device_identity_mismatch':
     case 'invalid_opaque_handle':
       return new PairingFlowError('identity_unavailable');
+    case 'ssh_key_provisioning_required':
+      return new PairingFlowError('ssh_key_provisioning_required');
     case 'gateway_verification_failed':
       return new PairingFlowError('gateway_fingerprint_mismatch');
     case 'enrollment_rejected':
@@ -155,6 +166,8 @@ export class PairingCoordinator {
   readonly #gatewayHttpPort: number | undefined;
   readonly #requestedGrants?: readonly MobileGrant[];
   readonly #enrollment?: PairingEnrollmentTransport;
+  readonly #sshCredentials?: SshRouteCredentialManager;
+  readonly #uploadSshAuthorizedKey?: SshAuthorizedKeyUploader;
 
   constructor(input: {
     readonly security: NativeSecurityAdapter;
@@ -164,6 +177,8 @@ export class PairingCoordinator {
     readonly now?: () => number;
     readonly requestedGrants?: readonly MobileGrant[];
     readonly enrollmentTransport?: PairingEnrollmentTransport;
+    readonly sshCredentials?: SshRouteCredentialManager;
+    readonly uploadSshAuthorizedKey?: SshAuthorizedKeyUploader;
   }) {
     this.#security = input.security;
     this.#store = input.store;
@@ -184,6 +199,8 @@ export class PairingCoordinator {
     }
     this.#requestedGrants = input.requestedGrants;
     this.#enrollment = input.enrollmentTransport;
+    this.#sshCredentials = input.sshCredentials;
+    this.#uploadSshAuthorizedKey = input.uploadSshAuthorizedKey;
   }
 
   async start(rawPayload: string): Promise<PairingSession> {
@@ -233,12 +250,26 @@ export class PairingCoordinator {
       ) {
         throw new PairingFlowError('pairing_invalid_response');
       }
+      let preparedSshRoutes: SshAuthorizedKeyInstallRequest[] = [];
       let session: PairingSession = Object.freeze({
         bootstrap,
         identity,
         receipt,
         requestedGrants,
+        preparedSshRoutes,
       });
+      try {
+        preparedSshRoutes = await this.#prepareSshRoutes(
+          bootstrap,
+          identity,
+          receipt,
+          requestedGrants,
+        );
+        session = Object.freeze({ ...session, preparedSshRoutes });
+      } catch (error) {
+        await this.#cleanupPreparedSshRoutes(preparedSshRoutes);
+        throw error;
+      }
       if (receipt.transportState === 'prepared_not_submitted') {
         if (!this.#enrollment) {
           throw new PairingFlowError('enrollment_transport_unavailable');
@@ -246,11 +277,13 @@ export class PairingCoordinator {
         try {
           await this.#enrollment.submit(session);
         } catch {
+          await this.#cleanupPreparedSshRoutes(preparedSshRoutes);
           throw new PairingFlowError('enrollment_transport_failed');
         }
         try {
           await this.#security.markPairingSubmitted(receipt.requestId);
         } catch (error) {
+          await this.#cleanupPreparedSshRoutes(preparedSshRoutes);
           throw mapNativeSecurityError(error);
         }
         receipt = Object.freeze({
@@ -266,9 +299,178 @@ export class PairingCoordinator {
     }
   }
 
+  async #prepareSshRoutes(
+    bootstrap: PairingSession['bootstrap'],
+    identity: PairingSession['identity'],
+    receipt: PairingSession['receipt'],
+    requestedGrants: readonly MobileGrant[],
+  ): Promise<SshAuthorizedKeyInstallRequest[]> {
+    const sshRoutes = bootstrap.routes.filter(
+      (route): route is SshRouteDescriptor => route.kind === 'ssh',
+    );
+    if (sshRoutes.length === 0) return [];
+    if (!this.#sshCredentials || !this.#uploadSshAuthorizedKey) {
+      throw new PairingFlowError('ssh_key_provisioning_required');
+    }
+    const prepared: SshAuthorizedKeyInstallRequest[] = [];
+    for (const route of sshRoutes) {
+      let credential;
+      try {
+        credential = await this.#sshCredentials.prepare({
+          gatewayId: bootstrap.gateway.id,
+          deviceId: identity.deviceId,
+          bootstrapDigest: receipt.bootstrapDigest,
+          route,
+        });
+      } catch {
+        throw new PairingFlowError('ssh_key_provisioning_failed');
+      }
+      const request: SshAuthorizedKeyInstallRequest = {
+        gatewayId: bootstrap.gateway.id,
+        deviceId: identity.deviceId,
+        bootstrapDigest: receipt.bootstrapDigest,
+        route,
+        routeHandle: credential.view.routeHandle,
+        keyHandle: credential.view.keyHandle,
+        publicKey: credential.view.publicKey,
+        keyFingerprint: credential.view.fingerprint,
+        authorizedKeysLine: credential.authorizedKeysLine,
+      };
+      let authorizedRequest: SshAuthorizedKeyInstallRequest | null = null;
+      try {
+        const mutationSignature = await this.#signSshMutation({
+          action: 'upsert',
+          gatewayId: request.gatewayId,
+          deviceId: request.deviceId,
+          bootstrapDigest: request.bootstrapDigest,
+          route,
+          routeHandle: request.routeHandle,
+          keyHandle: request.keyHandle,
+          publicKey: request.publicKey,
+          nonce: receipt.nonce,
+          issuedAt: receipt.submittedAt,
+        });
+        authorizedRequest = {
+          ...request,
+          authorization: {
+            kind: 'pairing-enrollment',
+            bootstrap,
+            devicePublicBundle: identity.publicBundle,
+            requestedGrants,
+            nonce: receipt.nonce,
+            issuedAt: receipt.submittedAt,
+            signature: receipt.enrollmentSignature,
+            mutationSignature,
+          },
+        };
+        await this.#uploadSshAuthorizedKey(authorizedRequest);
+      } catch (error) {
+        await this.#cleanupPreparedSshRoutes([
+          ...prepared,
+          ...(authorizedRequest ? [authorizedRequest] : [request]),
+        ]);
+        throw error instanceof PairingFlowError
+          ? error
+          : new PairingFlowError('ssh_key_provisioning_failed');
+      }
+      if (!authorizedRequest) throw new PairingFlowError('ssh_key_provisioning_failed');
+      prepared.push(authorizedRequest);
+    }
+    return prepared;
+  }
+
+  async #cleanupPreparedSshRoutes(
+    requests: readonly SshAuthorizedKeyInstallRequest[],
+  ): Promise<void> {
+    for (const request of requests) {
+      const authorization = await this.#pairingRemovalAuthorization(request);
+      if (authorization) {
+        try {
+          await this.#uploadSshAuthorizedKey?.remove?.({
+            gatewayId: request.gatewayId,
+            deviceId: request.deviceId,
+            bootstrapDigest: request.bootstrapDigest,
+            route: request.route,
+            routeHandle: request.routeHandle,
+            keyHandle: request.keyHandle,
+            publicKey: request.publicKey,
+            keyFingerprint: request.keyFingerprint,
+            authorization,
+          });
+        } catch {
+          // Pairing cleanup is best effort; the Gateway ledger keeps removal pending.
+        }
+      }
+      await this.#sshCredentials?.revoke({
+        routeHandle: request.routeHandle,
+        keyHandle: request.keyHandle,
+      }).catch(() => {});
+    }
+  }
+
+  async cancel(session: PairingSession): Promise<void> {
+    await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
+  }
+
+  async #pairingRemovalAuthorization(
+    request: SshAuthorizedKeyInstallRequest,
+  ): Promise<SshAuthorizedKeyInstallRequest['authorization'] | null> {
+    const authorization = request.authorization;
+    if (!authorization || authorization.kind !== 'pairing-enrollment') return authorization ?? null;
+    try {
+      const mutationSignature = await this.#signSshMutation({
+        action: 'remove',
+        gatewayId: request.gatewayId,
+        deviceId: request.deviceId,
+        bootstrapDigest: request.bootstrapDigest,
+        route: request.route,
+        routeHandle: request.routeHandle,
+        keyHandle: request.keyHandle,
+        publicKey: request.publicKey,
+        nonce: authorization.nonce,
+        issuedAt: authorization.issuedAt,
+      });
+      return { ...authorization, mutationSignature };
+    } catch {
+      return null;
+    }
+  }
+
+  async #signSshMutation(input: {
+    readonly action: 'upsert' | 'remove';
+    readonly gatewayId: string;
+    readonly deviceId: string;
+    readonly bootstrapDigest: string;
+    readonly route: SshRouteDescriptor;
+    readonly routeHandle: string;
+    readonly keyHandle: string;
+    readonly publicKey: string;
+    readonly nonce: string;
+    readonly issuedAt: number;
+  }): Promise<string> {
+    const signer = this.#sshCredentials?.signAuthorizedKeyMutation;
+    if (!signer) throw new PairingFlowError('ssh_key_provisioning_required');
+    const payload: SshAuthorizedKeyProofPayload = {
+      v: 1,
+      type: 'mobile-ssh-authorized-key',
+      ...input,
+    };
+    let signature: string;
+    try {
+      signature = await signer(payload);
+    } catch {
+      throw new PairingFlowError('ssh_key_provisioning_failed');
+    }
+    if (!/^[A-Za-z0-9_-]{86}$/.test(signature)) {
+      throw new PairingFlowError('ssh_key_provisioning_failed');
+    }
+    return signature;
+  }
+
   async probe(session: PairingSession): Promise<PairingProbeOutcome> {
     const now = this.#now();
     if (session.bootstrap.expiresAt <= now) {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
       throw new PairingFlowError('pairing_expired');
     }
     let result;
@@ -307,11 +509,16 @@ export class PairingCoordinator {
     if (result.status === 'pending_owner_confirmation') {
       return Object.freeze({ status: 'pending', session });
     }
-    if (result.status === 'denied') throw new PairingFlowError('pairing_denied');
+    if (result.status === 'denied') {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
+      throw new PairingFlowError('pairing_denied');
+    }
     if (result.status === 'expired' || result.status === 'burned') {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
       throw new PairingFlowError('pairing_expired');
     }
     if (result.status === 'revoked') {
+      await this.#cleanupPreparedSshRoutes(session.preparedSshRoutes ?? []);
       try {
         await this.#security.revokeDevice({ deviceId: session.identity.deviceId });
       } catch (error) {

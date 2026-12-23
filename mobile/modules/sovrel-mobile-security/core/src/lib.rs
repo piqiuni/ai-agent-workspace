@@ -1,12 +1,46 @@
 mod identity;
 mod runtime;
+mod ssh;
 
 use serde_json::{json, Value};
 use std::slice;
+use zeroize::Zeroize;
+
+fn ssh_envelope(result: ssh::SshResult<Value>) -> Vec<u8> {
+    let response = match result {
+        Ok(value) => json!({ "ok": true, "result": value }),
+        Err(code) => json!({ "ok": false, "error": { "code": code } }),
+    };
+    serde_json::to_vec(&response)
+        .unwrap_or_else(|_| br#"{"ok":false,"error":{"code":"serialization_failed"}}"#.to_vec())
+}
+
+fn call_ssh_inspect(seed: &[u8]) -> Vec<u8> {
+    ssh_envelope(ssh::inspect_seed(seed))
+}
+
+fn call_ssh_open(input: &[u8], seed: &[u8]) -> Vec<u8> {
+    let result = match serde_json::from_slice::<Value>(input) {
+        Ok(mut request) => {
+            let response = request
+                .as_object()
+                .ok_or("invalid_parameter")
+                .and_then(|object| ssh::open_with_seed(object, seed));
+            zeroize_json_value(&mut request);
+            response
+        }
+        Err(_) => Err("invalid_json"),
+    };
+    ssh_envelope(result)
+}
 
 pub fn call_json(input: &[u8]) -> Vec<u8> {
     let response = match serde_json::from_slice::<Value>(input) {
-        Ok(request) => runtime::dispatch(&request),
+        Ok(mut request) => {
+            let response = runtime::dispatch(&request);
+            zeroize_json_value(&mut request);
+            response
+        }
         Err(_) => json!({
             "ok": false,
             "error": { "code": "invalid_json" }
@@ -14,6 +48,23 @@ pub fn call_json(input: &[u8]) -> Vec<u8> {
     };
     serde_json::to_vec(&response)
         .unwrap_or_else(|_| br#"{"ok":false,"error":{"code":"serialization_failed"}}"#.to_vec())
+}
+
+fn zeroize_json_value(value: &mut Value) {
+    match value {
+        Value::String(secret) => secret.zeroize(),
+        Value::Array(items) => {
+            for item in items {
+                zeroize_json_value(item);
+            }
+        }
+        Value::Object(fields) => {
+            for item in fields.values_mut() {
+                zeroize_json_value(item);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
 }
 
 /// FFI entry used by Swift and other C-compatible native wrappers.
@@ -50,7 +101,55 @@ pub unsafe extern "C" fn sovrel_core_free(pointer: *mut u8, length: usize) {
         return;
     }
     let slice = slice::from_raw_parts_mut(pointer, length);
+    slice.zeroize();
     drop(Box::from_raw(slice as *mut [u8]));
+}
+
+/// # Safety
+/// `seed_ptr` must reference `seed_len` readable bytes. `output_ptr` and
+/// `output_len` must be valid writable pointers. The returned buffer must be
+/// freed with `sovrel_core_free`.
+#[no_mangle]
+pub unsafe extern "C" fn sovrel_core_ssh_inspect(
+    seed_ptr: *const u8,
+    seed_len: usize,
+    output_ptr: *mut *mut u8,
+    output_len: *mut usize,
+) -> i32 {
+    if seed_ptr.is_null() || output_ptr.is_null() || output_len.is_null() {
+        return 1;
+    }
+    let seed = slice::from_raw_parts(seed_ptr, seed_len);
+    let output = call_ssh_inspect(seed).into_boxed_slice();
+    let length = output.len();
+    output_ptr.write(Box::into_raw(output) as *mut u8);
+    output_len.write(length);
+    0
+}
+
+/// # Safety
+/// `input_ptr`/`input_len` and `seed_ptr`/`seed_len` must reference readable
+/// bytes. `output_ptr` and `output_len` must be valid writable pointers. The
+/// returned buffer must be freed with `sovrel_core_free`.
+#[no_mangle]
+pub unsafe extern "C" fn sovrel_core_ssh_open(
+    input_ptr: *const u8,
+    input_len: usize,
+    seed_ptr: *const u8,
+    seed_len: usize,
+    output_ptr: *mut *mut u8,
+    output_len: *mut usize,
+) -> i32 {
+    if input_ptr.is_null() || seed_ptr.is_null() || output_ptr.is_null() || output_len.is_null() {
+        return 1;
+    }
+    let input = slice::from_raw_parts(input_ptr, input_len);
+    let seed = slice::from_raw_parts(seed_ptr, seed_len);
+    let output = call_ssh_open(input, seed).into_boxed_slice();
+    let length = output.len();
+    output_ptr.write(Box::into_raw(output) as *mut u8);
+    output_len.write(length);
+    0
 }
 
 #[cfg(target_os = "android")]
@@ -58,6 +157,7 @@ mod android_jni {
     use jni::objects::{JByteArray, JObject};
     use jni::sys::jbyteArray;
     use jni::JNIEnv;
+    use zeroize::Zeroize;
 
     #[no_mangle]
     pub extern "system" fn Java_com_sovrel_mobile_security_SovrelCoreNative_callNative(
@@ -65,14 +165,61 @@ mod android_jni {
         _receiver: JObject,
         input: JByteArray,
     ) -> jbyteArray {
-        let Ok(bytes) = env.convert_byte_array(&input) else {
+        let Ok(mut bytes) = env.convert_byte_array(&input) else {
             return std::ptr::null_mut();
         };
-        let response = crate::call_json(&bytes);
-        match env.byte_array_from_slice(&response) {
+        let mut response = crate::call_json(&bytes);
+        bytes.zeroize();
+        let output = match env.byte_array_from_slice(&response) {
             Ok(output) => output.into_raw(),
             Err(_) => std::ptr::null_mut(),
-        }
+        };
+        response.zeroize();
+        output
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_sovrel_mobile_security_SovrelCoreNative_sshInspectNative(
+        mut env: JNIEnv,
+        _receiver: JObject,
+        seed: JByteArray,
+    ) -> jbyteArray {
+        let Ok(mut seed_bytes) = env.convert_byte_array(&seed) else {
+            return std::ptr::null_mut();
+        };
+        let mut response = crate::call_ssh_inspect(&seed_bytes);
+        seed_bytes.zeroize();
+        let output = match env.byte_array_from_slice(&response) {
+            Ok(output) => output.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        };
+        response.zeroize();
+        output
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_sovrel_mobile_security_SovrelCoreNative_sshOpenNative(
+        mut env: JNIEnv,
+        _receiver: JObject,
+        request: JByteArray,
+        seed: JByteArray,
+    ) -> jbyteArray {
+        let Ok(mut request_bytes) = env.convert_byte_array(&request) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(mut seed_bytes) = env.convert_byte_array(&seed) else {
+            request_bytes.zeroize();
+            return std::ptr::null_mut();
+        };
+        let mut response = crate::call_ssh_open(&request_bytes, &seed_bytes);
+        request_bytes.zeroize();
+        seed_bytes.zeroize();
+        let output = match env.byte_array_from_slice(&response) {
+            Ok(output) => output.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        };
+        response.zeroize();
+        output
     }
 }
 
@@ -81,7 +228,7 @@ mod tests {
     use super::call_json;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
-    use ed25519_dalek::{Signer, SigningKey};
+    use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
     use serde_json::{json, Value};
     use sovrel_mobile_e2ee::{
         ChannelBinding, ResponderHandshake, RouteBinding, StaticKeypair, StaticPublicKey,
@@ -551,7 +698,7 @@ mod tests {
             RouteBinding::Ssh {
                 host: "win-gw.example.test".to_owned(),
                 port: 22_222,
-                username: "sovrel-mobile".to_owned(),
+                username: "sovrel-mobile-test".to_owned(),
                 host_key_fingerprint: fingerprint.clone(),
                 mobile_protocol_port: 19_443,
             },
@@ -597,7 +744,7 @@ mod tests {
                     "kind": "ssh",
                     "host": "win-gw.example.test",
                     "port": 22_222,
-                    "username": "sovrel-mobile",
+                    "username": "sovrel-mobile-test",
                     "hostKeyFingerprint": fingerprint,
                     "mobileProtocolPort": 19_443
                 },
@@ -762,6 +909,88 @@ mod tests {
                 .decode(opened["bytes"].as_str().unwrap())
                 .unwrap(),
             b"p2p-gateway-to-mobile"
+        );
+    }
+
+    #[test]
+    fn ssh_authorized_key_proof_signer_is_domain_separated_and_device_bound() {
+        let _guard = state_test_guard();
+        let identity = result(call(json!({
+            "op": "register_identity",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "rootSeed": seed(),
+            "deviceId": "dev:v1:00000000-0000-4000-8000-000000000001",
+            "keyEpoch": 1,
+            "createdAt": 1_700_000_000_000_u64
+        })));
+        let payload = json!({
+            "v": 1,
+            "type": "mobile-ssh-authorized-key",
+            "action": "upsert",
+            "gatewayId": "gw:v1:00000000-0000-4000-8000-000000000002",
+            "deviceId": "dev:v1:00000000-0000-4000-8000-000000000001",
+            "bootstrapDigest": "a".repeat(64),
+            "route": {
+                "kind": "ssh",
+                "host": "win-gw.example.test",
+                "port": 22222,
+                "username": "sovrel-mobile-test",
+                "hostKeyFingerprint": format!("SHA256:{}", "A".repeat(43)),
+                "mobileProtocolPort": 19443
+            },
+            "routeHandle": "sshroute:v1:11111111-1111-4111-8111-111111111111",
+            "keyHandle": "sshkey:v1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "publicKey": format!("ssh-ed25519 {}", "A".repeat(68)),
+            "issuedAt": 1_800_000_000_000_u64,
+            "nonce": URL_SAFE_NO_PAD.encode([7_u8; 32])
+        });
+        let response = result(call(json!({
+            "op": "sign_ssh_authorized_key_mutation",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "payload": payload.clone()
+        })));
+        let public_bytes: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(
+                identity["publicBundle"]["ed25519PublicKey"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let signature_bytes: [u8; 64] = URL_SAFE_NO_PAD
+            .decode(response["signature"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let mut transcript =
+            b"ai-agent-workspace/mobile-ssh-authorized-key/v1\0".to_vec();
+        transcript.extend_from_slice(crate::identity::canonical_json(&payload).as_bytes());
+        VerifyingKey::from_bytes(&public_bytes)
+            .unwrap()
+            .verify(&transcript, &Signature::from_bytes(&signature_bytes))
+            .unwrap();
+
+        let mut wrong_device = json!({
+            "op": "sign_ssh_authorized_key_mutation",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "payload": payload.clone()
+        });
+        wrong_device["payload"]["deviceId"] =
+            json!("dev:v1:00000000-0000-4000-8000-000000000009");
+        assert_eq!(
+            call(wrong_device)["error"]["code"],
+            "invalid_ssh_authorized_key_proof"
+        );
+        let mut extra_field = json!({
+            "op": "sign_ssh_authorized_key_mutation",
+            "handleId": "keyh:v1:abcdefghijkl",
+            "payload": payload.clone()
+        });
+        extra_field["payload"]["unexpected"] = json!("rejected");
+        assert_eq!(
+            call(extra_field)["error"]["code"],
+            "invalid_ssh_authorized_key_proof"
         );
     }
 }

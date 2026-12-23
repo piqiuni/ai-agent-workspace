@@ -40,19 +40,27 @@ The module contract is declared in
 - native Relay dialing (`relayOpen`, `relaySend`, `relayPoll`, `relayClose`)
   with native credential derivation, JOIN construction, and expiry/device/route
   binding;
+-  route-scoped SSH approval and credential lifecycle (`sshRoutePrepare`,
+  `sshRouteAuthorize`, `sshRoutesRevoke`, `sshKeyExport`, `sshKeyRotate`,
+  `sshKeyRevoke`) plus fixed-forward tunnel handles (`sshOpenFixedForward`,
+  `sshPoll`, `sshSend`, `sshClose`);
+- `signSshAuthorizedKeyMutation` signs only the fixed, domain-separated
+  `mobile-ssh-authorized-key` proof object with the device Ed25519 identity so
+  post-approval rotation/removal can authenticate without exposing keys;
 - device/state revocation;
 - opaque Noise IK handle creation, initiator/responder messages, finish, seal,
   open, and close.
 
 The module keeps device seeds, static keys, Noise state, Relay join credentials,
-and Relay sockets inside the native boundary. JavaScript receives public
-bundles, fingerprints, opaque handles, route IDs, connection limits, and the
-ciphertext/plaintext application frames needed by the protocol transport. It
-has no credential-returning or credential-storing bridge method. Native code
-derives the credential, builds and sends the JOIN frame, and zeroes temporary
-byte buffers; JS receives only a relay handle plus application frames. Errors
-are translated to stable security codes without passing native diagnostic text
-to the UI or logs.
+SSH private key material, and Relay sockets inside the native boundary.
+JavaScript receives public bundles, fingerprints, opaque handles, route IDs,
+connection limits, and the ciphertext/plaintext application frames needed by
+the protocol transport. It has no credential-returning or credential-storing
+bridge method. Native code derives the credential, builds and sends the JOIN
+frame, and zeroes temporary byte buffers; JS receives only a Relay handle plus
+application frames. For SSH it exposes only an opaque `sshkey:v1` handle and a
+fixed `127.0.0.1:<mobileProtocolPort>` channel handle. Errors are translated to
+stable security codes without passing native diagnostic text to the UI or logs.
 
 ## Native package and secure state
 
@@ -118,6 +126,55 @@ native credential; a previous short epoch remains accepted only until its
 original expiry. Failed refreshes preserve a still-valid lease and retry after
 30 seconds; a missing/revoked lease fails closed. No bridge response returns
 seed or credential bytes.
+
+SSH approvals are isolated per `(gatewayId, deviceId, routeId, grantRevision,
+routeDigest)` and keyed by opaque `sshroute:v1:<uuid>` route handles.
+`sshRoutePrepare` creates a pending pairing route and a distinct
+`sshkey:v1:<uuid>` credential before the first SSH connection; the restrictive
+`authorized_keys` line must be uploaded through the configured provisioning
+channel before enrollment. Native open compares every caller-supplied endpoint,
+Host Key, forward port, and connection limit against the stored approval and
+installs only that approved route into Rust; Rust opens only registered route
+handles and exact credential/revision/epoch bindings.
+
+Native pairing promotion is replayable. Android `SovrelPairingPromotion` and
+the Swift equivalent write `pairing.v1.promotion.journal` before side effects,
+store the original verification time, derive the approved route handle
+deterministically from the signed approval digest/revision/epoch, recognize an
+already-promoted record on retry, store approved Relay credentials before
+pruning stale entries, and persist terminal enrollment last. `recoverPending`
+runs whenever the secure store is reopened after process death. The Gateway
+`SshAuthorizedKeyProvisioner` is the sole writer for the explicitly configured
+`authorized_keys`; pending lookups are bound to the pairing bootstrap digest,
+stale pending routes are superseded, and promotion deletes a lookup only when
+it still points at the revoked handle so same-revision reapproval remains
+usable. Mobile default provisioning uses pairing mutation proofs plus
+device-signed proofs, exact lowercase `sovrel-mobile-` principals, and removes
+old keys on failure, rotation, route deletion, and device or authorization
+revocation. Expired pairing cleanup uses the same authenticated mutation proof.
+
+When authorization is lost, the Gateway sends an authenticated encrypted
+`mobile-protocol-v1` `terminal` frame (`reason: "authorization_revoked"`,
+`closeCode: 4012`) before teardown. Only that terminal signal or an explicit
+4012 close maps to `authorization_revoked` and native route/key revocation;
+ordinary `peer_closed` remains retryable transport loss.
+
+Private seeds are stored only as raw encrypted bytes in the iOS
+data-protection Keychain or AndroidKeystore AES-GCM record. They never pass
+through JSON, Kotlin/Swift strings, or JavaScript: dedicated JNI/C FFI calls
+transfer zeroizing byte buffers directly into Rust. Public keys and fingerprints
+are re-derived by Rust before export. Rotation quiesces/revokes the old
+credential, issues a new key handle, and persists the new encrypted seed before
+updating the route record. Revocation writes a durable tombstone and journal
+entry before core revocation or deletion; startup retries incomplete cleanup
+and permanently blocks revoked handles. Device revocation shares the SSH
+lifecycle lock and advances a monotonic revocation epoch, which Rust checks
+atomically before registration and again after connect.
+
+The framed SSH channel retries unsuccessful stream/tunnel cleanup; only a
+successful close is cached, while the channel remains send-blocked after a
+failure. A failed rotation uses the non-revoking staged-key cleanup path so the
+working route and grants survive a transient upload failure.
 
 Revocation writes `revocation.v1.pending` before clearing core identity and
 secure storage. If core revocation fails, the module clears secrets, restores
@@ -283,15 +340,19 @@ executes the native core's
 identity derivation, cross-language Gateway fingerprint and pairing-enrollment
 transcript vectors, Relay HKDF vector, Gateway-signed decision binding/scope/
 one-way-transition checks, refresh-signature vectors, Noise handshake/record
-test, and revocation state. The native-module check verifies 21 matching
-methods, native-only JOIN
+test, Rust SSH fixed-forward/host-key/route-approval/revocation-epoch checks,
+and revocation state. The native-module check verifies 32 matching methods,
+native-only JOIN
 ownership, pending-revoke journaling, secure-store primitives, config-plugin
-wiring, and Android/iOS autolinking.
+wiring, SSH private-key-free JavaScript contracts, fixed direct-tcpip target
+guards, promotion journal ordering, default authorized-key provisioning, and
+Android/iOS autolinking.
 
 This Windows workspace has no iOS toolchain, Android JDK/NDK, or
 `cargo-ndk`; Swift/Kotlin compilation and physical-device execution have not
 run. Android builds require the Rust Android targets, `cargo-ndk`, and
 `ANDROID_NDK_HOME` (or `ANDROID_NDK_ROOT`). iOS builds require macOS/Xcode and
 the three Rust Apple targets. `snow` remains an unreviewed cryptographic
-prototype under ADR 0039, so these checks are not V4/V5 evidence and do not
-satisfy the public-Relay security-release gate.
+prototype under ADR 0039, and `russh`/Keychain/Keystore behavior has not been
+compiled for or exercised on a device in this workspace, so these checks are
+not V4/V5 evidence and do not satisfy the public-Relay security-release gate.

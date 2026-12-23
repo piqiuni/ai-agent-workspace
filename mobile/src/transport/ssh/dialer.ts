@@ -14,15 +14,20 @@ import {
   type SshDirectAuthorizationContext,
   type SshDirectAuthorizer,
 } from './controller';
-import { assertSshDirectPolicyMatchesRoute } from './nativeAdapter';
+import {
+  assertOpaqueSshRouteHandle,
+  assertSshDirectPolicyMatchesRoute,
+} from './nativeAdapter';
 import { SshDirectFramedChannel } from './stream';
 
 export interface ResolvedSshDirectDial {
   readonly policy: SshDirectPolicy;
+  readonly routeHandle: string;
   readonly credentialHandle: string;
   isAuthorized?(
     context: Readonly<SshDirectAuthorizationContext>,
   ): Promise<boolean> | boolean;
+  invalidateAuthorization?(): Promise<void>;
 }
 
 export interface SshDirectDialerOptions {
@@ -75,7 +80,12 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
       let client: SshDirectClient | null = null;
       try {
         const resolved = await options.resolveDial(input);
-        assertSshDirectPolicyMatchesRoute(resolved.policy, input.route);
+        assertSshDirectPolicyMatchesRoute(
+          resolved.policy,
+          input.route,
+          input.gatewayId,
+        );
+        assertOpaqueSshRouteHandle(resolved.routeHandle);
         if (
           input.pairing &&
           resolved.policy.descriptor.mobileProtocolPort !== input.route.mobileProtocolPort
@@ -114,7 +124,12 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
         const activeClient = client;
         throwIfAborted(input.signal);
         const connection = await withAbort(
-          activeClient.connect(resolved.policy, resolved.credentialHandle, context),
+          activeClient.connect(
+            resolved.policy,
+            resolved.routeHandle,
+            resolved.credentialHandle,
+            context,
+          ),
           input.signal,
           () => activeClient.revoke(),
         );
@@ -160,6 +175,15 @@ export function createSshDirectDialer(options: SshDirectDialerOptions): SshDirec
           },
           signal: input.signal,
           route: input.route,
+          invalidateAuthorization: resolved.invalidateAuthorization
+            ? async () => {
+                try {
+                  await resolved.invalidateAuthorization?.();
+                } finally {
+                  await activeClient.revoke();
+                }
+              }
+            : undefined,
         });
       } catch (error) {
         quarantine(client);
