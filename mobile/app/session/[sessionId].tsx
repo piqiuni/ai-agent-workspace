@@ -33,7 +33,10 @@ export default function SessionScreen() {
   const sessionId = decodeSessionId(params.sessionId);
   const connectSource = useGatewaySource();
   const source = useMemo(
-    () => createMobileGatewaySource(connectSource, scenarioId),
+    () =>
+      createMobileGatewaySource(connectSource, scenarioId, {
+        requirement: 'session',
+      }),
     [connectSource, scenarioId],
   );
   const {

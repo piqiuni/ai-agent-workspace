@@ -5,7 +5,6 @@ import { createFixtureModelGateway } from '../features/models/fixtureGateway';
 import { createFixtureRunsGateway } from '../features/runs/fixtureGateway';
 import { createFixtureSessionGateway } from '../features/session/fixtureGateway';
 import type { ReadyGatewaySource } from '../features/session/gatewaySource';
-import { useFixtureSettings } from '../features/settings/useFixtureSettings';
 import { useFixtureTemplates } from '../features/templates/useFixtureTemplates';
 import { useFixtureUsage } from '../features/usage/useFixtureUsage';
 import { createFixtureWorkGateway } from '../features/work/fixtureGateway';
@@ -37,6 +36,7 @@ function createDemoComposeCatalog() {
 }
 
 export const demoRuntime: DemoRuntime = {
+  available: true,
   createGatewaySource: createFixtureGatewaySource,
   createRunsSource(scenarioId) {
     return {
@@ -56,8 +56,5 @@ export const demoRuntime: DemoRuntime = {
   },
   useDemoTemplates(enabled, scenarioId) {
     return useFixtureTemplates(scenarioId, enabled);
-  },
-  useDemoSettings(enabled, initial) {
-    return useFixtureSettings(initial, enabled);
   },
 };

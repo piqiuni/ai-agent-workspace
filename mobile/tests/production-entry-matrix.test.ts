@@ -21,13 +21,32 @@ import {
 } from '../src/features/connect/productionEntryMatrix';
 import { productionEntryStatePresentation } from '../src/features/connect/productionEntryPresentation';
 import { createMobileGatewaySource } from '../src/features/session/connectGatewaySource';
+import type { ReadyGatewaySource } from '../src/features/session/gatewaySource';
 import { createRunsGatewaySource } from '../src/features/runs/connectGatewaySource';
+import type { RunsGatewaySource } from '../src/features/runs/connectGatewaySource';
 import { resolveInboxGatewayClient } from '../src/features/inbox/useGatewayInbox';
 import { createDirectAssistantClient } from '../src/features/models/createDirectAssistantClient';
 import { SessionController } from '../src/features/session/sessionController';
+import {
+  buildSessionStageScreenModel,
+  canReconnectSessionModel,
+} from '../src/features/session/sessionScreenModel';
+import { sessionRouteStateCopy } from '../src/features/session/sessionMessages';
+import { sessionStageCopyFor } from '../src/features/session/sessionCopy';
+import { createInitialSessionState } from '../src/features/session/sessionState';
+import type { SessionStageGatewayClient } from '../src/features/session/types';
 import { WorkController } from '../src/features/work/workController';
 import { buildWorkScreenModel } from '../src/features/work/workScreenModel';
+import { INITIAL_WORK_STATE } from '../src/features/work/types';
+import { RunsController } from '../src/features/runs/runsController';
+import { buildRunsScreenModel } from '../src/features/runs/runsScreenModel';
+import type { RunsGatewayClient } from '../src/features/runs/types';
 import { buildDirectAssistantScreenModel } from '../src/features/models/assistantScreenModel';
+import { MobileSettingsController } from '../src/features/settings/settingsController';
+import { createFixturePreferenceStorage } from '../src/features/settings/fixtureStorage';
+import { serializeMobilePreferences } from '../src/features/settings/settingsPolicy';
+import { DEFAULT_MOBILE_PREFERENCES } from '../src/features/settings/types';
+import { appShellPreferencesFromSettingsState } from '../src/state/appShellPreferences';
 import { copyFor } from '../src/i18n/copy';
 import { parseDemoPreviewEnabled } from '../src/config/gatewayPort';
 import { demoRuntime } from '../src/demo/runtime';
@@ -52,6 +71,9 @@ const testDir = path.dirname(fileURLToPath(import.meta.url));
 const mobileRoot = path.resolve(testDir, '..');
 const require = createRequire(import.meta.url);
 const appConfig = require('../app.config.js') as {
+  resolveDemoPreviewEnabled(value: unknown): boolean;
+};
+const demoPreviewFlag = require('../config/demoPreviewFlag.cjs') as {
   resolveDemoPreviewEnabled(value: unknown): boolean;
 };
 
@@ -101,6 +123,17 @@ const TEST_CAPABILITIES = Object.freeze([
   },
 ]);
 
+type CapabilityInput = {
+  readonly id: string;
+  readonly revision: number;
+  readonly support: 'supported' | 'unsupported' | 'unknown';
+  readonly methods: readonly {
+    readonly name: string;
+    readonly revision: number;
+    readonly safety: 'read' | 'stream' | 'operation';
+  }[];
+};
+
 function sourceFiles(dir: string, extension = '.tsx'): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -111,54 +144,8 @@ function sourceFiles(dir: string, extension = '.tsx'): string[] {
   return out;
 }
 
-function resolveModule(fromFile: string, specifier: string): string | null {
-  if (specifier === '@sovrel-mobile-demo/runtime') {
-    return path.join(mobileRoot, 'src', 'demo', 'productionRuntime.ts');
-  }
-  if (specifier === '@sovrel-mobile-demo/ui') {
-    return path.join(mobileRoot, 'src', 'demo', 'uiProductionRuntime.ts');
-  }
-  if (!specifier.startsWith('.')) return null;
-  const base = path.resolve(path.dirname(fromFile), specifier);
-  for (const candidate of [
-    base,
-    `${base}.ts`,
-    `${base}.tsx`,
-    path.join(base, 'index.ts'),
-    path.join(base, 'index.tsx'),
-  ]) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
-  }
-  return null;
-}
-
-function productionImportGraph(): Map<string, string> {
-  const entries = sourceFiles(path.join(mobileRoot, 'app'));
-  const visited = new Map<string, string>();
-  const queue = [...entries];
-  const importPattern =
-    /\b(import|export)\s+(type\s+)?(?:[\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/g;
-  const sideEffectPattern = /\bimport\s+['"]([^'"]+)['"]\s*;?/g;
-  while (queue.length > 0) {
-    const file = queue.pop()!;
-    if (visited.has(file)) continue;
-    const text = fs.readFileSync(file, 'utf8');
-    visited.set(file, text);
-    const specs = new Set<string>();
-    for (const match of text.matchAll(importPattern)) {
-      if (!match[2]) specs.add(match[3]!);
-    }
-    for (const match of text.matchAll(sideEffectPattern)) specs.add(match[1]!);
-    for (const specifier of specs) {
-      const resolved = resolveModule(file, specifier);
-      if (resolved && !visited.has(resolved)) queue.push(resolved);
-    }
-  }
-  return visited;
-}
-
 async function isolatedGateway(options: {
-  readonly capabilities?: typeof TEST_CAPABILITIES;
+  readonly capabilities?: readonly CapabilityInput[];
   readonly omitUserScope?: boolean;
 } = {}) {
   const clock = new FakeClock();
@@ -208,7 +195,6 @@ async function isolatedGateway(options: {
     request: (method, params, requestOptions) =>
       controller.request(method, params, requestOptions),
     openStream: (input) => controller.openStream(input),
-    ...(protocol.binaryHandler === null ? {} : {}),
   });
   return { clock, store, record, protocol, controller, state, projection, source };
 }
@@ -247,50 +233,49 @@ test('production entry matrix is complete and production app imports exclude dem
   assert.equal(productionEntryRow('settings').productionBackend, 'device-local');
   assert.equal(productionEntryRow('usage').trackingIssue, '#414');
   assert.equal(productionEntryRow('templates').trackingIssue, '#414');
+  assert.equal(productionEntryRow('services').trackingIssue, null);
+  assert.equal(productionEntryRow('diagnostics').trackingIssue, null);
+  assert.equal(productionEntryRow('services').pendingOutsideScope, true);
+  assert.equal(productionEntryRow('diagnostics').pendingOutsideScope, true);
 
-  const graph = productionImportGraph();
-  const productionRuntime = path.join(mobileRoot, 'src', 'demo', 'productionRuntime.ts');
-  const productionUiRuntime = path.join(
-    mobileRoot,
-    'src',
-    'demo',
-    'uiProductionRuntime.ts',
-  );
-  assert.equal(graph.has(productionRuntime), true);
-  assert.equal(graph.has(productionUiRuntime), true);
-  for (const [file, text] of graph) {
-    const relative = path.relative(mobileRoot, file).replaceAll('\\', '/');
-    assert.doesNotMatch(
-      relative,
-      /(?:^|\/)fixtures\/|fixtureGateway|fixtureStorage|useFixture|demo\/runtime\.ts$|demo\/SessionInspectorSheet\.tsx$/,
-      `production graph leaked development fixture module: ${relative}`,
-    );
-    assert.doesNotMatch(text, /\bdemoData\b/, `production module references demoData: ${relative}`);
-    assert.doesNotMatch(
-      text,
-      /from\s+['"][^'"]*(?:fixtures\/|fixtureGateway|useFixture)/,
-      `production module imports a fixture: ${relative}`,
-    );
-  }
   for (const route of sourceFiles(path.join(mobileRoot, 'app'))) {
     const text = fs.readFileSync(route, 'utf8');
     assert.doesNotMatch(text, /\bdemoData\b|fixtureGateway|useFixture|fixtures\//);
   }
+  const layout = fs.readFileSync(path.join(mobileRoot, 'app', '_layout.tsx'), 'utf8');
+  assert.match(layout, /demoRuntime\.available/);
+  const scanner = fs.readFileSync(
+    path.join(mobileRoot, 'scripts', 'check-production-bundle.mjs'),
+    'utf8',
+  );
+  assert.match(scanner, /\.map/);
+  assert.match(scanner, /isForbiddenProductionSource/);
 });
 
 test('production demo runtime is inert and demo fixtures require an explicit build flag', async () => {
+  assert.equal(demoPreviewFlag.resolveDemoPreviewEnabled(undefined), false);
+  assert.equal(demoPreviewFlag.resolveDemoPreviewEnabled(''), false);
+  assert.equal(demoPreviewFlag.resolveDemoPreviewEnabled('1'), true);
   assert.equal(appConfig.resolveDemoPreviewEnabled(undefined), false);
   assert.equal(appConfig.resolveDemoPreviewEnabled(''), false);
   assert.equal(appConfig.resolveDemoPreviewEnabled('1'), true);
-  assert.throws(() => appConfig.resolveDemoPreviewEnabled('true'));
+  for (const invalid of [' 1 ', '\t1', 'true', 1]) {
+    assert.throws(() => demoPreviewFlag.resolveDemoPreviewEnabled(invalid));
+    assert.throws(() => appConfig.resolveDemoPreviewEnabled(invalid));
+  }
   assert.equal(parseDemoPreviewEnabled(undefined), false);
   assert.equal(parseDemoPreviewEnabled(true), true);
   assert.throws(() => parseDemoPreviewEnabled('true'));
+  const appConfigSource = fs.readFileSync(path.join(mobileRoot, 'app.config.js'), 'utf8');
   const metro = fs.readFileSync(path.join(mobileRoot, 'metro.config.js'), 'utf8');
-  assert.match(metro, /SOVREL_MOBILE_DEMO_PREVIEW === '1'/);
+  assert.match(appConfigSource, /require\("\.\/config\/demoPreviewFlag\.cjs"\)/);
+  assert.match(metro, /require\('\.\/config\/demoPreviewFlag\.cjs'\)/);
+  assert.match(metro, /resolveDemoPreviewEnabled\(\s*process\.env\.SOVREL_MOBILE_DEMO_PREVIEW/);
   assert.match(metro, /productionRuntime\.ts/);
   assert.match(metro, /uiProductionRuntime\.ts/);
 
+  assert.equal(demoRuntime.available, true);
+  assert.equal(productionDemoRuntime.available, false);
   assert.notEqual(demoRuntime.createGatewaySource('ready'), null);
   assert.equal(productionDemoRuntime.createGatewaySource('ready'), null);
   assert.equal(productionDemoRuntime.createRunsSource('ready'), null);
@@ -301,7 +286,7 @@ test('production demo runtime is inert and demo fixtures require an explicit bui
   const demoGateway = createMobileGatewaySource(
     { mode: 'demo' },
     'ready',
-    productionDemoRuntime.createGatewaySource,
+    { createDemoSource: productionDemoRuntime.createGatewaySource },
   );
   assert.equal(demoGateway.state, 'not-ready');
   if (demoGateway.state === 'not-ready') {
@@ -685,24 +670,269 @@ test('production factories keep empty, missing scope, no capability, offline, pe
   await stack.controller.dispose();
 });
 
+test('Work accepts a work-only sessions.read capability set while Session and unknown capabilities fail closed', async () => {
+  const workOnlyCapabilities: readonly CapabilityInput[] = [
+    {
+      id: 'core.sessions',
+      revision: 1,
+      support: 'supported',
+      methods: [
+        { name: 'sessions.work.snapshot', revision: 1, safety: 'read' },
+        { name: 'sessions.work.follow', revision: 1, safety: 'stream' },
+      ],
+    },
+  ];
+  const stack = await isolatedGateway({ capabilities: workOnlyCapabilities });
+  stack.protocol.requestHandler = (request) =>
+    request.method === 'sessions.work.snapshot'
+      ? { streamId: 'work.overview', epoch: 'work-e1', seq: 1, hosts: [], attention: [] }
+      : {};
+  const workSource = createMobileGatewaySource(stack.source, 'ready', {
+    requirement: 'work',
+  });
+  assert.equal(workSource.state, 'ready');
+  if (workSource.state !== 'ready') return;
+  assert.equal(workSource.fixtureControls, false);
+  const controller = new WorkController(workSource.work, workSource.identity);
+  await controller.start();
+  assert.equal(controller.getState().phase, 'empty');
+  await controller.dispose();
+  const sessionSource = createMobileGatewaySource(stack.source, 'ready', {
+    requirement: 'session',
+  });
+  assert.equal(sessionSource.state, 'not-ready');
+  if (sessionSource.state === 'not-ready') {
+    assert.equal(sessionSource.reason, 'unsupported');
+    assert.equal(sessionSource.errorCode, 'unsupported-method');
+  }
+  await stack.controller.dispose();
+
+  const unknownCapabilities: readonly CapabilityInput[] = [
+    { id: 'core.sessions', revision: 1, support: 'unknown', methods: [] },
+    { id: 'core.runs', revision: 1, support: 'unknown', methods: [] },
+  ];
+  const unknownStack = await isolatedGateway({ capabilities: unknownCapabilities });
+  const unknownWork = createMobileGatewaySource(unknownStack.source, 'ready', {
+    requirement: 'work',
+  });
+  assert.equal(unknownWork.state, 'not-ready');
+  if (unknownWork.state === 'not-ready') {
+    assert.equal(unknownWork.reason, 'unknown');
+    assert.equal(unknownWork.errorCode, 'unknown-capability');
+  }
+  const unknownRuns = createRunsGatewaySource(unknownStack.source, 'ready');
+  assert.equal(unknownRuns.state, 'not-ready');
+  if (unknownRuns.state === 'not-ready') {
+    assert.equal(unknownRuns.reason, 'unknown');
+    assert.equal(unknownRuns.errorCode, 'unknown-capability');
+  }
+  await unknownStack.controller.dispose();
+});
+
+test('Session preserves Work launch failures, removes Reconnect for terminal states, and clears retained transcript', async () => {
+  const identity = {
+    mode: 'real' as const,
+    gatewayId: GATEWAY_ID,
+    connectionEpoch: 'session-launch-e1',
+    capabilityDigest: 'a'.repeat(64),
+  };
+  const readySource: ReadyGatewaySource = {
+    state: 'ready',
+    identity,
+    work: {} as never,
+    session: {} as never,
+    fixtureControls: false,
+  };
+  const titles: string[] = [];
+  for (const [code, reason] of [
+    ['permission_denied', 'permission-denied'],
+    ['unsupported', 'unsupported'],
+    ['incompatible', 'incompatible'],
+    ['unknown_result', 'unknown'],
+  ] as const) {
+    const model = buildSessionStageScreenModel({
+      sessionId: SESSION_ID,
+      source: readySource,
+      workState: {
+        ...INITIAL_WORK_STATE,
+        phase: 'error',
+        errorCode: code,
+      },
+      stageState: createInitialSessionState(identity, SESSION_ID),
+    });
+    assert.equal(model.sourceReason, reason);
+    assert.equal(model.sourceErrorCode, code);
+    assert.equal(canReconnectSessionModel(model), false);
+    const stateCopy = sessionRouteStateCopy(sessionStageCopyFor('en'), model);
+    assert.ok(stateCopy);
+    titles.push(stateCopy.title);
+  }
+  assert.equal(new Set(titles).size, 4);
+
+  const transcriptItem = (index: number) => ({
+    id: `item-${index}`,
+    kind: 'message' as const,
+    role: 'assistant' as const,
+    authorLabel: 'Assistant',
+    timeLabel: 'now',
+    blocks: [{ kind: 'text' as const, text: `Retained item ${index}` }],
+  });
+  const sessionClient = (): {
+    client: SessionStageGatewayClient;
+    failUnknown: () => void;
+  } => {
+    let unknown = false;
+    return {
+      client: {
+        async fetchSnapshot() {
+          if (unknown) {
+            throw new GatewaySourceError({ code: 'unknown', safeToRetrySameOperation: false });
+          }
+          return {
+            sessionId: SESSION_ID,
+            cursor: {
+              streamId: `session.transcript:${SESSION_ID}`,
+              epoch: 'session-e1',
+              seq: 5,
+            },
+            items: [1, 2, 3, 4, 5].map(transcriptItem),
+            olderPageToken: null,
+          };
+        },
+        async loadOlder() {
+          throw new Error('unused');
+        },
+        async subscribe() {
+          return {
+            subscriptionId: SUBSCRIPTION_ID,
+            ack: async () => undefined,
+            close: async () => undefined,
+          };
+        },
+      },
+      failUnknown: () => {
+        unknown = true;
+      },
+    };
+  };
+  const blocked = sessionClient();
+  const blockedController = new SessionController(blocked.client, SESSION_ID, identity);
+  await blockedController.start();
+  assert.equal(blockedController.getState().items.length, 5);
+  blockedController.block('permission-denied');
+  assert.equal(blockedController.getState().phase, 'error');
+  assert.equal(blockedController.getState().items.length, 0);
+  assert.equal(blockedController.getState().cached, false);
+  assert.equal(blockedController.getState().cursor, null);
+  await blockedController.dispose();
+
+  const unknown = sessionClient();
+  const unknownController = new SessionController(unknown.client, SESSION_ID, identity);
+  await unknownController.start();
+  assert.equal(unknownController.getState().items.length, 5);
+  unknown.failUnknown();
+  await unknownController.refresh();
+  assert.equal(unknownController.getState().phase, 'error');
+  assert.equal(unknownController.getState().errorCode, 'unknown_result');
+  assert.equal(unknownController.getState().items.length, 0);
+  assert.equal(unknownController.getState().cached, false);
+  await unknownController.dispose();
+});
+
+test('RunsController preserves an explicit unknown Gateway error as unknown state', async () => {
+  const identity = {
+    mode: 'real' as const,
+    gatewayId: GATEWAY_ID,
+    connectionEpoch: 'runs-unknown-e1',
+    capabilityDigest: 'b'.repeat(64),
+  };
+  const client: RunsGatewayClient = {
+    async fetchSnapshot() {
+      throw new GatewaySourceError({ code: 'unknown', safeToRetrySameOperation: false });
+    },
+    async subscribe() {
+      throw new Error('unused');
+    },
+  };
+  const controller = new RunsController(client, identity);
+  await controller.start();
+  const state = controller.getState();
+  assert.equal(state.phase, 'unknown');
+  assert.equal(state.errorCode, 'source_unknown');
+  assert.equal(state.projection, null);
+  assert.equal(state.cached, false);
+  const source: RunsGatewaySource = {
+    state: 'ready',
+    identity,
+    runs: client,
+    artifactsForTask: null,
+    fixtureControls: false,
+    capabilities: [],
+  };
+  assert.equal(buildRunsScreenModel(source, state).phase, 'unknown');
+  await controller.dispose();
+});
+
+test('SecureStore preferences apply on cold start and More/Settings share the same persisted controller', async () => {
+  const initialPreferences = {
+    ...DEFAULT_MOBILE_PREFERENCES,
+    theme: 'dark' as const,
+    language: 'zh' as const,
+  };
+  const storage = createFixturePreferenceStorage(
+    serializeMobilePreferences(initialPreferences),
+  );
+  const cold = new MobileSettingsController(storage);
+  await cold.load();
+  assert.deepEqual(appShellPreferencesFromSettingsState(cold.getState()), {
+    themePreference: 'dark',
+    languagePreference: 'zh',
+  });
+  const updated = await cold.update({ theme: 'light' });
+  assert.equal(updated.ok, true);
+  assert.equal(JSON.parse(storage.peek()!).theme, 'light');
+  const nextCold = new MobileSettingsController(storage);
+  await nextCold.load();
+  assert.deepEqual(appShellPreferencesFromSettingsState(nextCold.getState()), {
+    themePreference: 'light',
+    languagePreference: 'zh',
+  });
+  await cold.dispose();
+  await nextCold.dispose();
+
+  const shell = fs.readFileSync(
+    path.join(mobileRoot, 'src', 'state', 'AppShellContext.tsx'),
+    'utf8',
+  );
+  assert.match(shell, /useDeviceSettings\(true\)/);
+  assert.match(shell, /updateSettings\(\{ theme: mode \}\)/);
+  assert.match(shell, /updateSettings\(\{ language: mode \}\)/);
+  const more = fs.readFileSync(path.join(mobileRoot, 'app', '(tabs)', 'more.tsx'), 'utf8');
+  assert.match(more, /onChange=\{setThemePreference\}/);
+  const settings = fs.readFileSync(path.join(mobileRoot, 'app', 'settings.tsx'), 'utf8');
+  assert.match(settings, /onUpdate=\{updateSettings\}/);
+  assert.doesNotMatch(settings, /useFixtureSettings|demoRuntime|useDeviceSettings/);
+});
+
 test('production usage, templates and compose are explicit unavailable states, while settings is device-local', () => {
-  const production = productionImportGraph();
   for (const suffix of [
     'app/usage.tsx',
     'app/templates.tsx',
     'app/compose.tsx',
   ]) {
-    const text = production.get(path.join(mobileRoot, suffix))!;
+    const text = fs.readFileSync(path.join(mobileRoot, suffix), 'utf8');
     assert.match(text, /ProductionEntryState/);
     assert.match(text, /classifyProductionEntryCondition/);
   }
-  const usage = production.get(path.join(mobileRoot, 'app', 'usage.tsx'))!;
-  const templates = production.get(path.join(mobileRoot, 'app', 'templates.tsx'))!;
+  const usage = fs.readFileSync(path.join(mobileRoot, 'app', 'usage.tsx'), 'utf8');
+  const templates = fs.readFileSync(path.join(mobileRoot, 'app', 'templates.tsx'), 'utf8');
   assert.match(usage, /trackingIssue="#414"/);
   assert.match(templates, /trackingIssue="#414"/);
   const settingsPath = path.join(mobileRoot, 'app', 'settings.tsx');
-  const settings = production.get(settingsPath)!;
-  assert.match(settings, /useDeviceSettings\(!demoEnabled\)/);
+  const settings = fs.readFileSync(settingsPath, 'utf8');
+  assert.match(settings, /settingsState/);
+  assert.match(settings, /onUpdate=\{updateSettings\}/);
+  assert.doesNotMatch(settings, /useFixtureSettings|demoRuntime|useDeviceSettings/);
   const storage = fs.readFileSync(
     path.join(mobileRoot, 'src', 'features', 'settings', 'devicePreferenceStorage.ts'),
     'utf8',

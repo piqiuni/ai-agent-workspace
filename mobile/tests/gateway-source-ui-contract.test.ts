@@ -15,6 +15,7 @@ test('root layout provides GatewaySource and never uses a preview cache scope', 
   assert.match(layout, /<GatewaySourceProvider>/);
   assert.match(layout, /offlinePartitionForGatewaySource\(source\)/);
   assert.match(layout, /<ScopedOfflineDataProvider>/);
+  assert.match(layout, /demoRuntime\.available/);
   assert.doesNotMatch(layout, /encrypted-at-rest|NativeEncryptedStorage|controller=/);
   const offlineProvider = source('src/features/drafts/OfflineDataProvider.tsx');
   assert.doesNotMatch(offlineProvider, /gw:v1:preview|preview-user|PREVIEW_SCOPE/);
@@ -40,6 +41,7 @@ test('AppShell does not start in a writable demo-ready state', () => {
   assert.doesNotMatch(shell, /useState<ScenarioId>\('ready'\)/);
   assert.match(shell, /useState\(false\)/);
   assert.match(shell, /demoPreviewEnabled/);
+  assert.match(shell, /useDeviceSettings\(true\)/);
   const more = source('src/i18n/locales/connectSourceCopy.ts');
   assert.match(more, /Demo simulation/);
   assert.match(more, /演示模拟/);
@@ -62,6 +64,7 @@ test('demo mode is explicit and the More preview selector is unavailable in real
   assert.match(more, /gatewaySource\.mode === 'real-not-ready'/);
   assert.match(more, /gatewaySource\.reason === 'no-gateway'/);
   assert.match(more, /demoPreviewEnabled \?/);
+  assert.match(more, /onChange=\{setThemePreference\}/);
 });
 
 test('Direct Assistant consumes GatewaySource without a fixture fallback in real modes', () => {

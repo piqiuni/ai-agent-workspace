@@ -7,12 +7,6 @@ import type { MobileModelGatewayClient } from '../features/models/types';
 import type { RunsGatewayClient, RunsTaskItem } from '../features/runs/types';
 import type { ReadyGatewaySource } from '../features/session/gatewaySource';
 import type { GatewayIdentity } from '../features/work/gatewayIdentity';
-import type {
-  MobilePreferences,
-  MobileSettingsState,
-  MobileSettingsUpdateResult,
-} from '../features/settings/types';
-import type { MobileSettingsController } from '../features/settings/settingsController';
 import type { MobileTemplateController } from '../features/templates/templateController';
 import type { MobileTemplateState } from '../features/templates/types';
 import type {
@@ -56,20 +50,8 @@ export interface DemoTemplatesHookResult {
   refresh: () => Promise<void>;
 }
 
-export interface DemoSettingsHookResult {
-  readonly state: MobileSettingsState;
-  readonly controller: MobileSettingsController | null;
-  update: (patch: unknown) => Promise<MobileSettingsUpdateResult>;
-  reset: () => Promise<MobileSettingsUpdateResult>;
-  reload: () => Promise<void>;
-}
-
-export interface DemoSettingsSeed {
-  readonly theme: MobilePreferences['theme'];
-  readonly language: MobilePreferences['language'];
-}
-
 export interface DemoRuntime {
+  readonly available: boolean;
   createGatewaySource(scenarioId: ScenarioId): ReadyGatewaySource | null;
   createRunsSource(scenarioId: ScenarioId): DemoRunsSource | null;
   createInboxGateway(scenarioId: ScenarioId): InboxGatewayClient | null;
@@ -89,8 +71,4 @@ export interface DemoRuntime {
     enabled: boolean,
     scenarioId: ScenarioId,
   ): DemoTemplatesHookResult;
-  useDemoSettings(
-    enabled: boolean,
-    initial?: DemoSettingsSeed,
-  ): DemoSettingsHookResult;
 }

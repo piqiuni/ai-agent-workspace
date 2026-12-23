@@ -21,9 +21,13 @@ export interface ConnectGatewaySourceAdapterFactories {
   createSessionClient(source: unknown): SessionStageGatewayClient;
 }
 
-const REQUIRED_WORK_SESSION_METHODS = Object.freeze({
+const REQUIRED_WORK_METHODS = Object.freeze({
   'sessions.work.snapshot': 'read',
   'sessions.work.follow': 'stream',
+} as const);
+
+const REQUIRED_SESSION_METHODS = Object.freeze({
+  ...REQUIRED_WORK_METHODS,
   'sessions.snapshot': 'read',
   'sessions.history': 'read',
   'sessions.follow': 'stream',
@@ -39,7 +43,7 @@ type CapabilityCheck =
   | { readonly ok: true }
   | {
       readonly ok: false;
-      readonly reason: 'unsupported' | 'incompatible';
+      readonly reason: 'unsupported' | 'incompatible' | 'unknown';
       readonly errorCode: string;
     };
 
@@ -57,6 +61,9 @@ function checkRealCapabilities(
   }
   const supported = sessions.filter((entry) => entry.support === 'supported');
   if (supported.length === 0) {
+    if (sessions.some((entry) => entry.support === 'unknown')) {
+      return { ok: false, reason: 'unknown', errorCode: 'unknown-capability' };
+    }
     return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
   }
   if (supported.some((entry) => entry.revision !== 1)) {
@@ -68,6 +75,9 @@ function checkRealCapabilities(
   for (const [name, safety] of Object.entries(requiredMethods)) {
     const method = methods.find((entry) => entry.name === name);
     if (!method) {
+      if (sessions.some((entry) => entry.support === 'unknown')) {
+        return { ok: false, reason: 'unknown', errorCode: 'unknown-capability' };
+      }
       return { ok: false, reason: 'unsupported', errorCode: 'unsupported-method' };
     }
     if (method.revision !== 1 || method.safety !== safety) {
@@ -169,6 +179,7 @@ function bindInvalidation(
 function adaptRealReady(
   source: Record<string, unknown>,
   factories: ConnectGatewaySourceAdapterFactories,
+  requirement: 'work' | 'session',
 ): GatewaySource {
   const connection = source.connection;
   if (
@@ -201,7 +212,7 @@ function adaptRealReady(
   }
   const capabilityCheck = checkRealCapabilities(
     source.capabilities,
-    REQUIRED_WORK_SESSION_METHODS,
+    requirement === 'work' ? REQUIRED_WORK_METHODS : REQUIRED_SESSION_METHODS,
   );
   if (!capabilityCheck.ok) {
     return {
@@ -266,6 +277,7 @@ export function adaptConnectGatewaySource(
   source: unknown,
   fixture: ReadyGatewaySource | null,
   factories: ConnectGatewaySourceAdapterFactories,
+  requirement: 'work' | 'session' = 'session',
 ): GatewaySource {
   if (!isRecord(source)) {
     return {
@@ -286,7 +298,7 @@ export function adaptConnectGatewaySource(
     );
   }
   if (source.mode === 'real-ready') {
-    return adaptRealReady(source, factories);
+    return adaptRealReady(source, factories, requirement);
   }
   if (source.mode === 'real-not-ready') {
     const errorCode = safeCode(
@@ -316,12 +328,19 @@ export function adaptConnectGatewaySource(
 export function createMobileGatewaySource(
   source: unknown,
   scenarioId: ScenarioId,
-  createDemoSource: (scenario: ScenarioId) => ReadyGatewaySource | null =
-    demoRuntime.createGatewaySource,
+  options: {
+    readonly requirement?: 'work' | 'session';
+    readonly createDemoSource?: (scenario: ScenarioId) => ReadyGatewaySource | null;
+  } = {},
 ): GatewaySource {
-  const fixture = createDemoSource(scenarioId);
-  return adaptConnectGatewaySource(source, fixture, {
-    createWorkClient: createRealWorkGatewayClient,
-    createSessionClient: createRealSessionGatewayClient,
-  });
+  const fixture = (options.createDemoSource ?? demoRuntime.createGatewaySource)(scenarioId);
+  return adaptConnectGatewaySource(
+    source,
+    fixture,
+    {
+      createWorkClient: createRealWorkGatewayClient,
+      createSessionClient: createRealSessionGatewayClient,
+    },
+    options.requirement ?? 'session',
+  );
 }

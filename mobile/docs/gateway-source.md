@@ -92,9 +92,10 @@ The root layout wraps navigation with `GatewaySourceProvider`. In real modes,
 feature code must branch on `source.mode`; it must not call fixture hooks or
 substitute an empty snapshot for a failed real request. Demo state must be
 explicitly labelled as a simulation. `mobile/tests/production-entry-matrix.test.ts`
-walks the production app import graph with both demo aliases mapped to their
-production stubs and scans the resulting export with
-`mobile/scripts/check-production-bundle.mjs`.
+exercises the production route factories and state boundaries, while
+`mobile/scripts/check-production-bundle.mjs` reads the external Metro source
+maps from real exports and validates the resolved dependency graph structurally
+(including `require` and dynamic imports).
 
 Deterministic coverage lives in `tests/gateway-data-source.test.ts`,
 `tests/mobile-protocol-client.test.ts`, and `tests/connection-controller.test.ts`.

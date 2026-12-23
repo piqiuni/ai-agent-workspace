@@ -1,5 +1,8 @@
 const packageJson = require("./package.json");
 const appJson = require("./app.json");
+const {
+  resolveDemoPreviewEnabled,
+} = require("./config/demoPreviewFlag.cjs");
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -84,15 +87,6 @@ function resolveSshHostKeyAlgorithm(raw) {
     );
   }
   return value;
-}
-
-function resolveDemoPreviewEnabled(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === "") return false;
-  const value = String(raw).trim();
-  if (value !== "1") {
-    throw new Error("SOVREL_MOBILE_DEMO_PREVIEW must be unset or exactly 1");
-  }
-  return true;
 }
 
 module.exports = ({ config }) => {

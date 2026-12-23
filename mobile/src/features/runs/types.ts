@@ -339,6 +339,7 @@ export type RunsErrorCode =
   | 'subscription_failed'
   | 'malformed_snapshot'
   | 'capability_unknown'
+  | 'source_unknown'
   | 'permission_denied'
   | 'server_resync'
   | 'ack_failed'

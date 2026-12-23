@@ -99,19 +99,27 @@ test('Expo routes gate development fixtures and preserve production state bounda
   assert.match(templatesRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
 
   const settingsRoute = source('app/settings.tsx');
-  assert.match(settingsRoute, /demoRuntime\.useDemoSettings\(/);
-  assert.match(settingsRoute, /useDeviceSettings\(!demoEnabled\)/);
-  assert.match(settingsRoute, /useGatewaySource\(\)/);
-  assert.doesNotMatch(settingsRoute, /useFixtureSettings|fixtureStorage/);
+  assert.match(settingsRoute, /settingsState/);
+  assert.match(settingsRoute, /updateSettings/);
+  assert.match(settingsRoute, /resetSettings/);
+  assert.match(settingsRoute, /reloadSettings/);
+  assert.doesNotMatch(
+    settingsRoute,
+    /useFixtureSettings|useDeviceSettings|demoRuntime|fixtureStorage/,
+  );
   assert.match(settingsRoute, /useGatewayConnection\(\)/);
   assert.match(settingsRoute, /<LightSettingsView/);
   assert.match(settingsRoute, /gateways=\{gateways\}/);
-  assert.match(settingsRoute, /onUpdate=\{handleUpdate\}/);
-  assert.match(settingsRoute, /onReset=\{handleReset\}/);
-  assert.match(settingsRoute, /onReload=\{active\.reload\}/);
-  assert.match(settingsRoute, /setThemePreference\(/);
-  assert.match(settingsRoute, /setLanguagePreference\(/);
+  assert.match(settingsRoute, /onUpdate=\{updateSettings\}/);
+  assert.match(settingsRoute, /onReset=\{resetSettings\}/);
+  assert.match(settingsRoute, /onReload=\{reloadSettings\}/);
   assert.match(settingsRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
+  const shell = source('src/state/AppShellContext.tsx');
+  assert.match(shell, /useDeviceSettings\(true\)/);
+  assert.match(shell, /updateSettings\(\{ theme: mode \}\)/);
+  assert.match(shell, /updateSettings\(\{ language: mode \}\)/);
+  const more = source('app/(tabs)/more.tsx');
+  assert.match(more, /onChange=\{setThemePreference\}/);
 
   for (const view of [
     'src/features/usage/UsageSummaryView.tsx',

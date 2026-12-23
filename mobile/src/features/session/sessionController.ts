@@ -4,6 +4,7 @@ import type {
 } from '@sovrel/mobile-contracts';
 import { gatewayIdentityKey, type GatewayIdentity } from '../work/gatewayIdentity';
 import { classifyGatewayFailure } from '../../shared/gatewayFailure';
+import { blockingSessionErrorCode } from '../../shared/sourceTerminal';
 import {
   applySessionDelta,
   createInitialSessionState,
@@ -137,6 +138,29 @@ export class SessionController {
       olderPageToken: null,
       loadingOlder: false,
       errorCode: 'authorization_revoked',
+      historyErrorCode: null,
+      cached: false,
+      revision: this.state.revision + 1,
+    });
+  }
+
+  block(reason: string): void {
+    if (this.state.phase === 'disposed') return;
+    const errorCode = blockingSessionErrorCode(reason);
+    if (!errorCode) return;
+    this.generation += 1;
+    this.snapshotGeneration += 1;
+    this.resyncPromise = null;
+    this.snapshotBuffers.clear();
+    this.detachSubscription();
+    this.setState({
+      ...this.state,
+      phase: 'error',
+      items: Object.freeze([]),
+      cursor: null,
+      olderPageToken: null,
+      loadingOlder: false,
+      errorCode,
       historyErrorCode: null,
       cached: false,
       revision: this.state.revision + 1,
@@ -463,12 +487,28 @@ export class SessionController {
 
   private setFailure(code: SessionStageErrorCode, forceError = false): void {
     const cached = !forceError && this.state.revision > 0;
+    if (forceError) {
+      this.generation += 1;
+      this.snapshotGeneration += 1;
+      this.resyncPromise = null;
+      this.snapshotBuffers.clear();
+      this.detachSubscription();
+    }
     this.setState({
       ...this.state,
       phase: cached ? 'offline' : 'error',
+      ...(forceError
+        ? {
+            items: Object.freeze([]),
+            cursor: null,
+            olderPageToken: null,
+            historyErrorCode: null,
+          }
+        : {}),
       cached,
       loadingOlder: false,
       errorCode: code,
+      ...(forceError ? { revision: this.state.revision + 1 } : {}),
     });
   }
 

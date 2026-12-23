@@ -154,6 +154,8 @@ npm run typecheck
 npm test
 npm run check:lines
 npm run check:i18n
+npx expo export --platform android --output-dir dist-ci/android --source-maps external
+npx expo export --platform ios --output-dir dist-ci/ios --source-maps external
 npm run check:production-bundle -- dist-ci/android dist-ci/ios
 
 # Native development; requires local Android/iOS toolchains.

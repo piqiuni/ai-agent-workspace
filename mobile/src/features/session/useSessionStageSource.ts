@@ -8,6 +8,7 @@ import {
 import type { GatewaySource } from './gatewaySource';
 import { useSessionController } from './useSessionController';
 import type { SessionStageState } from './types';
+import { blockingSessionErrorCode } from '../../shared/sourceTerminal';
 
 export function useSessionStageSource(
   source: GatewaySource,
@@ -39,6 +40,9 @@ export function useSessionStageSource(
       if (source.reason === 'revoked' || source.reason === 'auth-rejected') {
         work.revoke();
         stage.revoke();
+      } else if (blockingSessionErrorCode(source.reason)) {
+        work.block(source.reason);
+        stage.block(source.reason);
       } else {
         work.disconnect();
         stage.disconnect();
@@ -55,7 +59,16 @@ export function useSessionStageSource(
         stage.disconnect();
       }
     });
-  }, [ready, source, stage.disconnect, stage.revoke, work.disconnect, work.revoke]);
+  }, [
+    ready,
+    source,
+    stage.block,
+    stage.disconnect,
+    stage.revoke,
+    work.block,
+    work.disconnect,
+    work.revoke,
+  ]);
 
   const reconnect = useCallback(async () => {
     if (!ready) return;

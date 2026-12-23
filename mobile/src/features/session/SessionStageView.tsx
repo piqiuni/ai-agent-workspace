@@ -18,7 +18,10 @@ import {
   sessionStageNotices,
   sessionStatusLabel,
 } from './sessionMessages';
-import type { SessionStageScreenModel } from './sessionScreenModel';
+import {
+  canReconnectSessionModel,
+  type SessionStageScreenModel,
+} from './sessionScreenModel';
 import type { SessionStageState } from './types';
 
 function statusTone(
@@ -68,12 +71,7 @@ export function SessionStageView({
           : model.phase === 'not-found'
             ? 'empty'
             : 'error';
-    const canReconnect =
-      model.phase === 'offline' ||
-      (model.phase === 'error' &&
-        model.sourceReason !== 'incompatible' &&
-        model.sourceReason !== 'unsupported' &&
-        model.sourceReason !== 'permission-denied');
+    const canReconnect = canReconnectSessionModel(model);
     return (
       <ScreenContainer edges={['top', 'bottom']}>
         <ScreenHeader

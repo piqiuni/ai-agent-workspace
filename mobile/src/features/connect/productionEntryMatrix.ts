@@ -23,6 +23,7 @@ export interface ProductionEntryMatrixRow {
   readonly productionBackend: ProductionEntryBackend;
   readonly developmentDemo: 'explicit-build-only' | 'not-applicable';
   readonly trackingIssue: string | null;
+  readonly pendingOutsideScope?: boolean;
 }
 
 export const MOBILE_PRODUCTION_ENTRY_MATRIX: readonly ProductionEntryMatrixRow[] =
@@ -123,14 +124,16 @@ export const MOBILE_PRODUCTION_ENTRY_MATRIX: readonly ProductionEntryMatrixRow[]
       route: 'app/(tabs)/more.tsx',
       productionBackend: 'unavailable',
       developmentDemo: 'not-applicable',
-      trackingIssue: '#414',
+      trackingIssue: null,
+      pendingOutsideScope: true,
     },
     {
       id: 'diagnostics',
       route: 'app/(tabs)/more.tsx',
       productionBackend: 'unavailable',
       developmentDemo: 'not-applicable',
-      trackingIssue: '#414',
+      trackingIssue: null,
+      pendingOutsideScope: true,
     },
   ]);
 

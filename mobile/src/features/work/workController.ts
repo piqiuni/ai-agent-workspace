@@ -2,6 +2,7 @@ import { applyWorkEvent, isWorkCursor, snapshotToState } from './workState';
 import { parseWorkEventEnvelope, parseWorkGatewayEvent } from './validation';
 import { gatewayIdentityKey, type GatewayIdentity } from './gatewayIdentity';
 import { classifyGatewayFailure } from '../../shared/gatewayFailure';
+import { blockingWorkErrorCode } from '../../shared/sourceTerminal';
 import {
   INITIAL_WORK_STATE,
   type WorkCursor,
@@ -112,6 +113,33 @@ export class WorkController {
       attention: Object.freeze([]),
       cursor: null,
       errorCode: 'authorization_revoked',
+      cached: false,
+      revision: this.state.revision + 1,
+    });
+  }
+
+  block(reason: string): void {
+    if (this.state.phase === 'disposed') return;
+    const errorCode = blockingWorkErrorCode(reason);
+    if (!errorCode) return;
+    this.generation += 1;
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription) {
+      try {
+        void Promise.resolve(subscription.close()).catch(() => undefined);
+      } catch {
+        // The terminal source state already fences the old subscription.
+      }
+    }
+    this.resyncPromise = null;
+    this.setState({
+      ...this.state,
+      phase: 'error',
+      hosts: Object.freeze([]),
+      attention: Object.freeze([]),
+      cursor: null,
+      errorCode,
       cached: false,
       revision: this.state.revision + 1,
     });
@@ -286,9 +314,15 @@ export class WorkController {
   }
 
   private setFailure(code: WorkErrorCode, cached: boolean): void {
+    const terminal =
+      code === 'permission_denied' ||
+      code === 'unsupported' ||
+      code === 'incompatible' ||
+      code === 'unknown_result';
     this.setState({
       ...this.state,
       phase: cached ? 'offline' : 'error',
+      ...(terminal ? { hosts: Object.freeze([]), attention: Object.freeze([]), cursor: null } : {}),
       cached,
       errorCode: code,
     });

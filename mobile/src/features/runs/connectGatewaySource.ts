@@ -214,7 +214,7 @@ function validateRunsCapability(
     }
   | {
       readonly ok: false;
-      readonly reason: 'unsupported' | 'incompatible';
+      readonly reason: 'unsupported' | 'incompatible' | 'unknown';
       readonly errorCode: string;
     } {
   if (!Array.isArray(capabilities)) {
@@ -226,6 +226,9 @@ function validateRunsCapability(
   );
   if (!capability) {
     return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };
+  }
+  if (capability.support === 'unknown') {
+    return { ok: false, reason: 'unknown', errorCode: 'unknown-capability' };
   }
   if (capability.support !== 'supported') {
     return { ok: false, reason: 'unsupported', errorCode: 'unsupported-capability' };

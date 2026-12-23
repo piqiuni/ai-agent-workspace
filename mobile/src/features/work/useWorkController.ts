@@ -27,6 +27,7 @@ export function useWorkController(
   refresh: () => Promise<void>;
   disconnect: () => void;
   revoke: () => void;
+  block: (reason: string) => void;
 } {
   const scopeKey = gatewayIdentityKey(identity);
   const [state, setState] = useState<WorkState>(() => initialState(identity));
@@ -105,6 +106,14 @@ export function useWorkController(
       controllerRef.current.controller.revoke();
     }
   }, [scopeKey]);
+  const block = useCallback(
+    (reason: string) => {
+      if (controllerRef.current?.scopeKey === scopeKey) {
+        controllerRef.current.controller.block(reason);
+      }
+    },
+    [scopeKey],
+  );
 
   return {
     state: effectiveState,
@@ -112,5 +121,6 @@ export function useWorkController(
     refresh,
     disconnect,
     revoke,
+    block,
   };
 }

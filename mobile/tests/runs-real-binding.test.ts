@@ -329,7 +329,7 @@ test('real-ready source requires negotiated runs capability and method revision/
     { capabilities: [], reason: 'unsupported' },
     {
       capabilities: [{ id: 'core.runs', revision: 1, support: 'unknown', methods }],
-      reason: 'unsupported',
+      reason: 'unknown',
     },
     {
       capabilities: [{ id: 'core.runs', revision: 2, support: 'supported', methods }],
