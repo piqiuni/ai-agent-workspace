@@ -30,6 +30,8 @@ import {
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { registerMobileUsageProtocol } from "../protocol/usageAdapter.js";
 import { registerMobileTemplatesProtocol } from "../protocol/templatesAdapter.js";
+import { registerMobileServicesProtocol } from "../protocol/servicesAdapter.js";
+import { registerMobileDiagnosticsProtocol } from "../protocol/diagnosticsAdapter.js";
 import { registerMobileComposeProtocol } from "../protocol/composeAdapter.js";
 import {
   registerMobileRunsReadModel,
@@ -37,6 +39,11 @@ import {
 } from "../runs/index.js";
 import type { MobileUsageReadModel } from "../usage/readModel.js";
 import type { MobileTemplatesReadModel } from "../templates/types.js";
+import type { MobileServicesReadModel } from "../services/types.js";
+import type {
+  MobileDiagnosticsReadModel,
+  MobileDiagnosticsTransportSummary,
+} from "../diagnostics/types.js";
 import type { MobileComposeModel } from "../compose/types.js";
 import type { ModelChatService } from "../../modelGateway/chat/service.js";
 import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
@@ -89,6 +96,8 @@ export interface MobileGatewayRuntimeOptions {
   readonly runsReadModel?: MobileRunsReadModel;
   readonly usageReadModel?: MobileUsageReadModel;
   readonly templatesReadModel?: MobileTemplatesReadModel;
+  readonly servicesReadModel?: MobileServicesReadModel;
+  readonly diagnosticsReadModel?: MobileDiagnosticsReadModel;
   readonly composeModel?: MobileComposeModel;
   readonly modelChatService?: ModelChatService;
   readonly gatewayHttpPort?: number;
@@ -150,9 +159,11 @@ export class MobileGatewayRuntime {
   readonly enabled: boolean;
   readonly gatewayVersion: string;
   readonly noiseExecutablePath: string | null;
+  readonly startedAt: number;
   readonly #database: DatabaseSync;
   readonly #gatewayHttpPort: number;
   readonly #sshMobileProtocolPort: number;
+  readonly #hasCustomNoiseEngine: boolean;
   private readonly now: () => number;
   readonly #randomBytes: (size: number) => Uint8Array;
   readonly #disposers: Array<() => void> = [];
@@ -169,6 +180,8 @@ export class MobileGatewayRuntime {
     this.gatewayVersion = options.gatewayVersion.trim();
     if (!this.gatewayVersion) throw new TypeError("gatewayVersion is required");
     this.now = options.now ?? Date.now;
+    this.startedAt = Math.trunc(this.now());
+    this.#hasCustomNoiseEngine = options.noiseEngine !== undefined;
     this.#randomBytes =
       options.randomBytes ?? ((size) => Uint8Array.from(crypto.randomBytes(size)));
     this.#database = options.database;
@@ -248,6 +261,12 @@ export class MobileGatewayRuntime {
     }
     if (options.templatesReadModel) {
       registerMobileTemplatesProtocol(this.registry, options.templatesReadModel);
+    }
+    if (options.servicesReadModel) {
+      registerMobileServicesProtocol(this.registry, options.servicesReadModel);
+    }
+    if (options.diagnosticsReadModel) {
+      registerMobileDiagnosticsProtocol(this.registry, options.diagnosticsReadModel);
     }
     if (options.composeModel) {
       registerMobileComposeProtocol(this.registry, options.composeModel);
@@ -489,6 +508,19 @@ export class MobileGatewayRuntime {
 
   getModelChatService(): ModelChatService | null {
     return this.#modelChatService;
+  }
+
+  getDiagnosticsTransportSummary(): MobileDiagnosticsTransportSummary {
+    const activeRelayRoutes = this.relayCredentials.activeRouteIds().length;
+    return Object.freeze({
+      relayConfigured: activeRelayRoutes > 0,
+      relayActiveRoutes: activeRelayRoutes,
+      sshEnabled: this.#sshIngress !== null,
+      p2pEnabled: this.p2p !== null,
+      noiseReady: this.enabled
+        ? this.#hasCustomNoiseEngine || this.noiseExecutablePath !== null
+        : false,
+    });
   }
 
   attachSshAuthorizedKeyProvisioner(provisioner: SshAuthorizedKeyProvisioner): void {

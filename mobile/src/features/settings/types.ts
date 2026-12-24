@@ -22,6 +22,7 @@ export interface MobilePreferences {
   readonly theme: ThemePreference;
   readonly language: MobileLanguagePreference;
   readonly connection: MobileConnectionPreferences;
+  readonly hideNotificationPreviews: boolean;
 }
 
 export interface MobilePreferencePatch {
@@ -31,6 +32,7 @@ export interface MobilePreferencePatch {
     readonly gatewayId?: string | null;
     readonly preferredRoute?: MobileRoutePreference;
   };
+  readonly hideNotificationPreviews?: boolean;
 }
 
 export const DEFAULT_MOBILE_PREFERENCES: MobilePreferences = Object.freeze({
@@ -41,6 +43,7 @@ export const DEFAULT_MOBILE_PREFERENCES: MobilePreferences = Object.freeze({
     gatewayId: null,
     preferredRoute: 'auto',
   }),
+  hideNotificationPreviews: false,
 });
 
 export type MobileSettingsErrorCode =

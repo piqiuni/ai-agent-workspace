@@ -69,6 +69,8 @@ function RootNavigator() {
         <Stack.Screen name="assistant" />
         <Stack.Screen name="usage" />
         <Stack.Screen name="templates" />
+        <Stack.Screen name="services" />
+        <Stack.Screen name="diagnostics" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="compose" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
       </Stack>

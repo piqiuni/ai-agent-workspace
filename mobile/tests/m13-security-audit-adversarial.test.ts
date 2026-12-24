@@ -33,6 +33,8 @@ import {
 } from '../src/features/recovery';
 import { resolveTemplatesGatewayEntry } from '../src/features/templates/useGatewayTemplates';
 import { resolveUsageGatewayEntry } from '../src/features/usage/useGatewayUsage';
+import { resolveServicesGatewayEntry } from '../src/features/services/useGatewayServices';
+import { resolveDiagnosticsGatewayEntry } from '../src/features/diagnostics/useGatewayDiagnostics';
 import { demoRuntime as productionDemoRuntime } from '../src/demo/productionRuntime';
 import {
   SshDirectClient,
@@ -164,7 +166,7 @@ test('minimal pairing grants exclude sessions.create and all high-risk capabilit
   assert.equal(pairing.some((g) => g.capability === 'models.chat'), true);
 });
 
-test('production entry matrix keeps SOVREL_MOBILE_DEMO_PREVIEW default off and zero fixture fallback on all 12 Gateway entries', async () => {
+test('production entry matrix keeps SOVREL_MOBILE_DEMO_PREVIEW default off and zero fixture fallback on all 14 Gateway entries', async () => {
   assert.equal(demoPreviewFlag.resolveDemoPreviewEnabled(undefined), false);
   assert.equal(demoPreviewFlag.resolveDemoPreviewEnabled(''), false);
   assert.throws(() => demoPreviewFlag.resolveDemoPreviewEnabled('true'));
@@ -173,7 +175,7 @@ test('production entry matrix keeps SOVREL_MOBILE_DEMO_PREVIEW default off and z
   const gatewayEntries = MOBILE_PRODUCTION_ENTRY_MATRIX.filter(
     (row) => row.productionBackend === 'gateway',
   );
-  assert.equal(gatewayEntries.length, 12);
+  assert.equal(gatewayEntries.length, 14);
 
   const demoSource: GatewaySource = {
     mode: 'demo',
@@ -208,6 +210,8 @@ test('production entry matrix keeps SOVREL_MOBILE_DEMO_PREVIEW default off and z
   assert.equal(resolveComposeGatewayEntry(demoSource, true).kind, 'unavailable');
   assert.equal(resolveUsageGatewayEntry(demoSource, true).kind, 'unavailable');
   assert.equal(resolveTemplatesGatewayEntry(demoSource, true).kind, 'unavailable');
+  assert.equal(resolveServicesGatewayEntry(demoSource, true).kind, 'unavailable');
+  assert.equal(resolveDiagnosticsGatewayEntry(demoSource, true).kind, 'unavailable');
 });
 
 test('write-fence and #453 outcome_unknown persist and hydrate without auto-replay across Composer, Inbox, Compose, and Direct Assistant', async () => {

@@ -53,7 +53,9 @@ test('mobile preferences persist only allowlisted theme, language, and opaque co
     'theme',
     'language',
     'connection',
+    'hideNotificationPreviews',
   ]);
+  assert.equal(raw.hideNotificationPreviews, false);
   assert.deepEqual(Object.keys(raw.connection as Record<string, unknown>), [
     'gatewayId',
     'preferredRoute',
@@ -248,6 +250,7 @@ test('preference validation, serialization, and patching reject extra or unsafe 
     theme: 'system',
     language: 'system',
     connection: { gatewayId: null, preferredRoute: 'auto' },
+    hideNotificationPreviews: false,
   };
   assert.ok(validateMobilePreferences(valid));
   assert.equal(validateMobilePreferences({ ...valid, extra: true }), null);

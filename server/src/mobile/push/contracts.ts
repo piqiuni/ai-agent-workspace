@@ -12,6 +12,35 @@ const DOMAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
 const RESOURCE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/;
 
 export type PushPlatform = "ios" | "android";
+export const PUSH_EVENT_CATEGORIES = [
+  "approval",
+  "user_input",
+  "failure",
+  "completion",
+  "unknown",
+] as const;
+export type PushEventCategory = (typeof PUSH_EVENT_CATEGORIES)[number];
+
+export const PUSH_PROVIDER_FORMATS = ["expo", "apns", "fcm"] as const;
+export type PushProviderFormat = (typeof PUSH_PROVIDER_FORMATS)[number];
+
+export const MAX_PUSH_PREVIEW_TITLE_LENGTH = 120;
+export const MAX_PUSH_PREVIEW_BODY_LENGTH = 300;
+export const MAX_PUSH_PREVIEW_METADATA_LENGTH = 240;
+
+export interface PushNotificationPreview {
+  readonly title?: string;
+  readonly body?: string;
+  readonly command?: string;
+  readonly path?: string;
+  readonly pluginId?: string;
+  readonly pluginName?: string;
+  readonly detail?: string;
+}
+
+export interface PushNotificationPrivacyPolicy {
+  readonly hideNotificationPreviews?: boolean;
+}
 
 export type AttentionSource =
   | { readonly kind: "approval"; readonly hostId: string; readonly requestId: string }
@@ -41,6 +70,7 @@ export interface PushDirectoryTarget {
   readonly gatewayId: string;
   readonly platform: PushPlatform;
   readonly routeId: string;
+  readonly hideNotificationPreviews?: boolean;
 }
 
 export interface PushTargetDirectory {
@@ -59,7 +89,56 @@ export interface GatewayPushDelivery {
   readonly deliveryId: string;
   readonly targetHandle: string;
   readonly expiresAt: number;
+  readonly hideNotificationPreviews: boolean;
 }
+
+export interface ExpoPushPayload {
+  readonly provider: "expo";
+  readonly title: string;
+  readonly body: string;
+  readonly data: Readonly<{
+    readonly deliveryId: string;
+    readonly targetHandle: string;
+    readonly category: PushEventCategory;
+    readonly previewsHidden: boolean;
+    readonly command?: string;
+    readonly path?: string;
+    readonly pluginId?: string;
+    readonly pluginName?: string;
+    readonly detail?: string;
+  }>;
+}
+
+export interface ApnsPushPayload {
+  readonly provider: "apns";
+  readonly aps: Readonly<{
+    readonly alert: Readonly<{ readonly title: string; readonly body: string }>;
+    readonly category: PushEventCategory;
+    readonly "mutable-content": 0 | 1;
+  }>;
+  readonly data: Readonly<{
+    readonly deliveryId: string;
+    readonly targetHandle: string;
+    readonly category: PushEventCategory;
+    readonly previewsHidden: boolean;
+    readonly command?: string;
+    readonly path?: string;
+    readonly pluginId?: string;
+    readonly pluginName?: string;
+    readonly detail?: string;
+  }>;
+}
+
+export interface FcmPushPayload {
+  readonly provider: "fcm";
+  readonly notification: Readonly<{
+    readonly title: string;
+    readonly body: string;
+  }>;
+  readonly data: Readonly<Record<string, string>>;
+}
+
+export type ProviderPushPayload = ExpoPushPayload | ApnsPushPayload | FcmPushPayload;
 
 export function isPushPlatform(value: unknown): value is PushPlatform {
   return value === "ios" || value === "android";
@@ -76,6 +155,12 @@ export function isResourceIdentifier(value: unknown): value is string {
 export function isPushDirectoryTarget(value: unknown): value is PushDirectoryTarget {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const target = value as Record<string, unknown>;
+  if (
+    target.hideNotificationPreviews !== undefined &&
+    typeof target.hideNotificationPreviews !== "boolean"
+  ) {
+    return false;
+  }
   return (
     isDomainIdentifier(target.userId) &&
     isDomainIdentifier(target.deviceId) &&
@@ -83,6 +168,145 @@ export function isPushDirectoryTarget(value: unknown): value is PushDirectoryTar
     isDomainIdentifier(target.routeId) &&
     isPushPlatform(target.platform)
   );
+}
+
+export function isPushEventCategory(value: unknown): value is PushEventCategory {
+  return (
+    typeof value === "string" &&
+    (PUSH_EVENT_CATEGORIES as readonly string[]).includes(value)
+  );
+}
+
+export function genericPushNotificationText(category: PushEventCategory): {
+  readonly title: string;
+  readonly body: string;
+} {
+  switch (category) {
+    case "approval":
+      return Object.freeze({
+        title: "Approval needed",
+        body: "Open Sovrel to review this request.",
+      });
+    case "user_input":
+      return Object.freeze({
+        title: "Input needed",
+        body: "Open Sovrel to respond.",
+      });
+    case "failure":
+      return Object.freeze({
+        title: "Task failed",
+        body: "Open Sovrel to inspect status.",
+      });
+    case "completion":
+      return Object.freeze({
+        title: "Task completed",
+        body: "Open Sovrel to view the update.",
+      });
+    case "unknown":
+      return Object.freeze({
+        title: "Attention needed",
+        body: "Open Sovrel to check status.",
+      });
+  }
+}
+
+function boundPreviewField(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.replace(/\r?\n/g, " ").trim();
+  if (normalized.length === 0) return undefined;
+  return normalized.length <= maxLength
+    ? normalized
+    : normalized.slice(0, maxLength);
+}
+
+export interface BuildProviderPushPayloadInput {
+  readonly provider: PushProviderFormat;
+  readonly delivery: GatewayPushDelivery;
+  readonly eventCategory: PushEventCategory;
+  readonly hideNotificationPreviews?: boolean;
+  readonly preview?: PushNotificationPreview;
+}
+
+/**
+ * Formats a provider-specific push payload while enforcing opt-in
+ * `hideNotificationPreviews`. When enabled, preview text, commands, paths, and
+ * plugin metadata are omitted; only the opaque targetHandle, deliveryId, and
+ * generic event category remain.
+ */
+export function buildProviderPushPayload(
+  input: BuildProviderPushPayloadInput,
+): ProviderPushPayload {
+  if (!isPushEventCategory(input.eventCategory)) {
+    throw new TypeError("Push event category is invalid");
+  }
+  if (!(PUSH_PROVIDER_FORMATS as readonly string[]).includes(input.provider)) {
+    throw new TypeError("Push provider format is invalid");
+  }
+  if (
+    input.hideNotificationPreviews !== undefined &&
+    typeof input.hideNotificationPreviews !== "boolean"
+  ) {
+    throw new TypeError("hideNotificationPreviews must be a boolean");
+  }
+  const previewsHidden =
+    input.hideNotificationPreviews === true ||
+    input.delivery.hideNotificationPreviews === true;
+  const generic = genericPushNotificationText(input.eventCategory);
+  const title = previewsHidden
+    ? generic.title
+    : (boundPreviewField(input.preview?.title, MAX_PUSH_PREVIEW_TITLE_LENGTH) ??
+      generic.title);
+  const body = previewsHidden
+    ? generic.body
+    : (boundPreviewField(input.preview?.body, MAX_PUSH_PREVIEW_BODY_LENGTH) ??
+      generic.body);
+
+  const previewMeta: Record<string, string> = {};
+  if (!previewsHidden && input.preview) {
+    for (const key of ["command", "path", "pluginId", "pluginName", "detail"] as const) {
+      const value = boundPreviewField(input.preview[key], MAX_PUSH_PREVIEW_METADATA_LENGTH);
+      if (value !== undefined) previewMeta[key] = value;
+    }
+  }
+
+  const sharedData = Object.freeze({
+    deliveryId: input.delivery.deliveryId,
+    targetHandle: input.delivery.targetHandle,
+    category: input.eventCategory,
+    previewsHidden,
+    ...previewMeta,
+  });
+
+  if (input.provider === "expo") {
+    return Object.freeze({
+      provider: "expo",
+      title,
+      body,
+      data: sharedData,
+    });
+  }
+  if (input.provider === "apns") {
+    return Object.freeze({
+      provider: "apns",
+      aps: Object.freeze({
+        alert: Object.freeze({ title, body }),
+        category: input.eventCategory,
+        "mutable-content": previewsHidden ? 0 : 1,
+      }),
+      data: sharedData,
+    });
+  }
+  return Object.freeze({
+    provider: "fcm",
+    notification: Object.freeze({ title, body }),
+    data: Object.freeze({
+      deliveryId: input.delivery.deliveryId,
+      targetHandle: input.delivery.targetHandle,
+      category: input.eventCategory,
+      previewsHidden: previewsHidden ? "true" : "false",
+      ...previewMeta,
+    }),
+  });
 }
 
 export function attentionDedupeKey(source: AttentionSource): string {
