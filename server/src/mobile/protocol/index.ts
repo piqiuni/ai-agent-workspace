@@ -16,3 +16,4 @@ export * from "./relayCredentialAdapter.js";
 export * from "./sqliteOperationLedger.js";
 export * from "./usageAdapter.js";
 export * from "./templatesAdapter.js";
+export * from "./composeAdapter.js";

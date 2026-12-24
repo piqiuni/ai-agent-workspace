@@ -149,6 +149,7 @@ test('read-only grants are explicit, scoped and contain no wildcard', () => {
   assert.ok(grants.every((grant) => grant.resource.id === GATEWAY_ID));
   assert.ok(grants.every((grant) => grant.constraints?.readOnly === true));
   assert.equal(grants.some((grant) => grant.capability.includes('*')), false);
+  assert.equal(grants.some((grant) => grant.capability === 'sessions.create'), false);
 });
 
 test('default pairing grants request models.read plus models.chat with valid constraints', () => {
@@ -156,6 +157,7 @@ test('default pairing grants request models.read plus models.chat with valid con
   const grants = minimalPairingGrants(GATEWAY_ID);
   assert.ok(grants.every((grant) => grant.resource.kind === 'gateway'));
   assert.ok(grants.every((grant) => grant.resource.id === GATEWAY_ID));
+  assert.equal(grants.some((grant) => grant.capability === 'sessions.create'), false);
   assert.equal(
     readOnly.find((grant) => grant.capability === 'models.read')?.constraints?.readOnly,
     true,

@@ -43,17 +43,19 @@ flag cannot enable demo data.
 | Usage | `app/usage.tsx` | `core.usage` (`usage.overview`, grant `usage.read`) through the negotiated Gateway handle | Authoritative, 64 KiB-bounded read-only `MobileUsageOverview` drives `MobileUsageController`/`UsageSummaryView`; empty/offline/permission-denied/unsupported/revoked/auth-rejected/incompatible/timeout/unknown/error stay distinct; mixed model costs stay separate; missing/unauthorized/incompatible capabilities remain explicit unavailable; no fixture fallback | Explicit demo build only |
 | Templates | `app/templates.tsx` | `core.templates` (`templates.list`, grant `templates.read`) through the negotiated Gateway handle | Authoritative, 64 KiB-bounded read-only `{ templates, truncated }` catalog drives `MobileTemplateController`/`TemplateCatalogView` with draft-only local insert; empty/truncated/offline/permission-denied/unsupported/revoked/auth-rejected/incompatible/timeout/unknown/error stay distinct; terminal errors clear cached templates; no fixture fallback | Explicit demo build only |
 | Settings | `app/settings.tsx` | AppShell-owned device-local `expo-secure-store` controller | Stored theme/language apply on cold AppShell start; More theme changes and Settings writes share the same persisted controller and validation; no fixture storage | Explicit demo build only |
-| Compose | `app/compose.tsx` | **Unavailable in production** | New-session creation has no production mobile protocol yet, so real mode shows explicit unavailable guidance and no `demoData` targets | Explicit demo build only |
+| Compose | `app/compose.tsx` | `core.compose` (`compose.targets` with `sessions.read`, `sessions.create` with explicit `sessions.create`) | Real hosts/workspaces/assistants with per-entry grant filtering, workspace verification, explicit write-grant denial, `#453` pending journal lock (no auto-replay), `operations.status` reconciliation, draft preserved on error/`outcome_unknown` and cleared only on confirmed receipt, authoritative navigation to `/session/:id` or `/assistant?chatId=...` | Explicit demo build only |
 | Services | `app/(tabs)/more.tsx` | **Unavailable** | Disabled, non-interactive row labeled pending/outside current scope; explicitly outside `#414` with no `#414` link | Not applicable |
 | Diagnostics | `app/(tabs)/more.tsx` | **Unavailable** | Disabled, non-interactive row labeled pending/outside current scope; explicitly outside `#414` with no `#414` link | Not applicable |
 
-Compose, Services, and Diagnostics never render an empty or success state in
-production. Services and Diagnostics remain pending outside the current `#414`
-scope and do not point to that issue. Usage and Templates are no longer
-unavailable placeholders: in `real-ready`, Usage requires `core.usage` /
-`usage.overview` (`usage.read`) and Templates requires `core.templates` /
-`templates.list` (`templates.read`), rejecting fixture/demo data unless the
-explicit demo build flag is enabled.
+Services and Diagnostics never render an empty or success state in production
+and remain pending outside the current `#414` scope without pointing to that
+issue. Usage, Templates, and Compose are no longer unavailable placeholders: in
+`real-ready`, Usage requires `core.usage` / `usage.overview` (`usage.read`),
+Templates requires `core.templates` / `templates.list` (`templates.read`), and
+Compose requires `core.compose` / `compose.targets` (`sessions.read`) plus
+explicit `sessions.create` grant for creation (never requested in default
+pairing grants), rejecting fixture/demo data unless the explicit demo build flag
+is enabled.
 
 ## State Rules
 
@@ -113,7 +115,18 @@ explicit demo build flag is enabled.
   no-Reconnect terminal presentation; Runs unknown error preservation;
 - SecureStore controller cold-start preference application and shared
   More/Settings persistence;
-- explicit unavailable Compose state and device-local Settings;
+- explicit device-local Settings;
+- `mobile/tests/compose-real-gateway.test.ts` covers `core.compose` capability
+  negotiation (separate read vs write grant denial), all error/empty/truncated/
+  offline/revoked/auth-rejected/timeout/unknown states, `#453` pending journal
+  hydration blocking auto-replay, read-only `operations.status` reconciliation,
+  draft preservation on error/`outcome_unknown` and clearing only on confirmed
+  `completed`, explicit dismiss issuing a new `operationId`, authoritative
+  navigation formatting, and zero fixture imports in production runtime.
+  Server compose suites cover per-user isolation, per-entry grant filtering,
+  workspace verification, label sanitization, 64 KiB budget truncation, strict
+  params validation, live revocation, durable idempotent replay, fingerprint
+  mismatch, and partial-failure `outcome_unknown` preserving `resultRef`.
 - `mobile/tests/templates-real-gateway.test.ts` covers the negotiated
   `core.templates` capability, `templates.list` empty-params request, strict
   envelope validation, real client error mapping including

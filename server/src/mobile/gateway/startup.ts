@@ -7,6 +7,8 @@ import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
 import { GatewayMobileRunsReadModel } from "../runs/readModel.js";
 import { GatewayMobileUsageReadModel } from "../usage/readModel.js";
 import { GatewayMobileTemplatesReadModel } from "../templates/readModel.js";
+import { GatewayMobileComposeModel } from "../compose/model.js";
+import { registerMobileComposeProtocol } from "../protocol/composeAdapter.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
 import { attachSshAuthorizedKeyProvisioner } from "../ssh/authorizedKeysIntegration.js";
@@ -63,6 +65,16 @@ export function createProductionMobileGatewayRuntime(
   });
   registerMobileComposerProtocol(runtime.registry, composerModel);
   runtime.registerDisposer(() => composerModel?.dispose());
+  if (!options.composeModel) {
+    registerMobileComposeProtocol(
+      runtime.registry,
+      new GatewayMobileComposeModel({
+        identityRepository: runtime.identityRepository,
+        getModelChatService: () => runtime.getModelChatService(),
+        ...(options.now === undefined ? {} : { now: options.now }),
+      }),
+    );
+  }
   const provisioning = options.sshAuthorizedKeyProvisioning;
   if (!provisioning) return runtime;
   try {

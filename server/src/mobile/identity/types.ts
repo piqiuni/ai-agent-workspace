@@ -21,6 +21,7 @@ export const MOBILE_CAPABILITIES = [
   "models.read",
   "usage.read",
   "templates.read",
+  "sessions.create",
   "sessions.send",
   "sessions.interrupt",
   "approvals.decide",

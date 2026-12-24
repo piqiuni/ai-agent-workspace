@@ -106,6 +106,13 @@ test('Expo routes gate development fixtures and preserve production state bounda
 
   const settingsRoute = source('app/settings.tsx');
   assert.match(settingsRoute, /settingsState/);
+
+  const composeRoute = source('app/compose.tsx');
+  assert.match(composeRoute, /useGatewaySource\(\)/);
+  assert.match(composeRoute, /useGatewayCompose\(source, !demoEnabled/);
+  assert.match(composeRoute, /<ProductionEntryState/);
+  assert.match(composeRoute, /<ComposeView/);
+  assert.doesNotMatch(composeRoute, /demoData|fixtureGateway/);
   assert.match(settingsRoute, /updateSettings/);
   assert.match(settingsRoute, /resetSettings/);
   assert.match(settingsRoute, /reloadSettings/);

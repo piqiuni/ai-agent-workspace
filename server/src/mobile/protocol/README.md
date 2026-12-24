@@ -273,3 +273,36 @@ failures mask internal details behind `internal_error` with fixed
 The focused suites are `server/test/mobile-templates-projection.test.ts`,
 `server/test/mobile-templates-protocol.test.ts`, and
 `server/test/mobile-templates-gateway.test.ts`.
+
+## Real Compose session creation
+
+`server/src/mobile/compose` exposes the real mobile Compose targets read model
+and session-creation application service. `createProductionMobileGatewayRuntime`
+registers `server/src/mobile/protocol/composeAdapter.ts`, advertising:
+
+- capability `core.compose` (revision 1, `supported`);
+- read-only method `compose.targets` (revision 1, safety `read`, 15 s read
+  timeout) requiring `sessions.read` (with unexpired `grantScopes` and strict
+  `gatewayId`). Hosts are filtered by `hosts.read`, workspaces by
+  `projects.read` and verified via `verifiedWorkspaceScope`, and assistants
+  are emitted only when `models.read` is granted and a `ModelChatService` is
+  attached (`attachModelChatService` / `modelChatService` option). Labels are
+  sanitized against URLs, credentials, SSH targets, IPs, control/bidi chars,
+  and raw filesystem paths; responses are capped and trimmed within 64 KiB
+  with explicit `truncated: boolean`.
+- operation method `sessions.create` (revision 1, safety `operation`) requiring
+  the explicit write capability `sessions.create` (NEVER included in
+  `minimalReadOnlyGrants` or `minimalPairingGrants`). Params strictly accept
+  either `mode: "cli"` (`hostId`, `workspaceId`, `provider`, optional
+  `modelId`/`initialPrompt` — no arbitrary `cwd`, shell args, or env vars) or
+  `mode: "assistant"` (`assistantId`, optional `endpointId`/`modelId`/
+  `initialPrompt`, requiring `sessions.create` on `gateway` plus `models.chat`
+  on `gateway` or matching model). Real-time device/grant revocation checks run
+  against `identityRepository` before creating a session and before sending
+  `initialPrompt`. Partial failures after session creation return durable
+  `outcome_unknown` preserving `resultRef` (`kind: "conversation" |
+  "model_chat"`) so the SQLite ledger locks against replay.
+
+The focused suites are `server/test/mobile-compose-targets.test.ts`,
+`server/test/mobile-compose-protocol.test.ts`, and
+`server/test/mobile-compose-gateway.test.ts`.

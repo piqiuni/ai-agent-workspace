@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -27,6 +27,11 @@ import { layout, radius, spacing, touchTarget, typeScale } from '../src/theme/to
 import { ProductionEntryState } from '../src/components/ProductionEntryState';
 import { useGatewaySource } from '../src/features/connect';
 import { classifyProductionEntryCondition } from '../src/features/connect/productionEntryMatrix';
+import {
+  ComposeView,
+  useGatewayCompose,
+  type ComposeResultRef,
+} from '../src/features/compose';
 import { demoRuntime } from '@sovrel-mobile-demo/runtime';
 
 type ExecutionMode = 'cli' | 'assistant';
@@ -47,12 +52,32 @@ export default function ComposeScreen() {
   const [assistantId, setAssistantId] = useState(assistants[0]?.id ?? '');
   const [prompt, setPrompt] = useState('');
   const [draftSaved, setDraftSaved] = useState(false);
+
+  const openCreatedResult = useCallback(
+    (ref: ComposeResultRef) => {
+      if (ref.kind === 'conversation') {
+        router.replace(`/session/${encodeURIComponent(ref.id)}`);
+        return;
+      }
+      router.replace({ pathname: '/assistant', params: { chatId: ref.id } });
+    },
+    [router],
+  );
+
+  const real = useGatewayCompose(source, !demoEnabled, {
+    onDraftClear: () => {
+      setPrompt('');
+      setDraftSaved(false);
+    },
+  });
+
   const assistant = assistants.find((entry) => entry.id === assistantId);
   const canAct = demoEnabled && prompt.trim().length > 0 && !offlineBusy;
   const draftTargetId = mode === 'assistant' ? assistantId || undefined : 'cli-session';
   const draftId = `compose:${mode}:${workspaceId || 'default'}:${draftTargetId ?? 'assistant'}`;
 
   useEffect(() => {
+    if (!demoEnabled) return undefined;
     let active = true;
     void getDraft({ draftId })
       .then((draft) => {
@@ -63,9 +88,9 @@ export default function ComposeScreen() {
     return () => {
       active = false;
     };
-  }, [draftId, getDraft]);
+  }, [demoEnabled, draftId, getDraft]);
 
-  const submit = async () => {
+  const submitDemo = async () => {
     if (!canAct || !demoEnabled) return;
     if (scenario.writable) {
       Alert.alert(copy.compose.previewTitle, copy.compose.previewBody);
@@ -86,12 +111,39 @@ export default function ComposeScreen() {
   };
 
   if (!demoEnabled) {
+    if (real.kind === 'unavailable') {
+      return (
+        <ProductionEntryState
+          condition={real.condition}
+          title={copy.compose.title}
+          onReconnect={() => router.push('/connect')}
+          onBack={() => router.back()}
+        />
+      );
+    }
     return (
-      <ProductionEntryState
-        condition={condition}
-        title={copy.compose.title}
-        onReconnect={() => router.push('/connect')}
+      <ComposeView
+        state={real.state}
         onBack={() => router.back()}
+        onReconnect={() => router.push('/connect')}
+        onRefresh={() => void real.refresh()}
+        onSelectMode={real.selectMode}
+        onSelectHost={real.selectHost}
+        onSelectWorkspace={real.selectWorkspace}
+        onSelectProvider={real.selectProvider}
+        onSelectAssistant={real.selectAssistant}
+        onChangeModelId={real.setModelId}
+        onChangePrompt={real.setPrompt}
+        onSubmit={() => {
+          void real.submit().then((outcome) => {
+            if (outcome.kind === 'completed') {
+              openCreatedResult(outcome.resultRef);
+            }
+          });
+        }}
+        onCheckStatus={() => void real.checkOperationStatus()}
+        onOpenResult={openCreatedResult}
+        onDismissPending={() => void real.dismissPending()}
       />
     );
   }
@@ -246,7 +298,7 @@ export default function ComposeScreen() {
               icon={scenario.writable ? Send : Save}
               disabled={!canAct}
               onPress={() => {
-                void submit();
+                void submitDemo();
               }}
               testID="compose-submit"
             />
@@ -298,13 +350,8 @@ function ModeCard({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  content: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.xxxl,
-  },
-  optionList: {
-    gap: spacing.sm,
-  },
+  content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
+  optionList: { gap: spacing.sm },
   option: {
     minHeight: touchTarget,
     paddingHorizontal: spacing.md,
@@ -313,20 +360,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     justifyContent: 'center',
   },
-  optionLabel: {
-    fontSize: typeScale.bodySmall,
-    lineHeight: 20,
-    fontWeight: '600',
-  },
-  optionDetail: {
-    marginTop: spacing.xs,
-    fontSize: typeScale.caption,
-    lineHeight: 18,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
+  optionLabel: { fontSize: typeScale.bodySmall, lineHeight: 20, fontWeight: '600' },
+  optionDetail: { marginTop: spacing.xs, fontSize: typeScale.caption, lineHeight: 18 },
+  modeRow: { flexDirection: 'row', gap: spacing.sm },
   modeCard: {
     flex: 1,
     minWidth: 0,
@@ -336,15 +372,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     gap: spacing.sm,
   },
-  modeTitle: {
-    fontSize: typeScale.bodySmall,
-    lineHeight: 20,
-    fontWeight: '700',
-  },
-  modeBody: {
-    fontSize: typeScale.caption,
-    lineHeight: 18,
-  },
+  modeTitle: { fontSize: typeScale.bodySmall, lineHeight: 20, fontWeight: '700' },
+  modeBody: { fontSize: typeScale.caption, lineHeight: 18 },
   assistantOption: {
     padding: spacing.md,
     borderWidth: layout.hairline,
@@ -365,13 +394,6 @@ const styles = StyleSheet.create({
     fontSize: typeScale.body,
     lineHeight: 24,
   },
-  selectionSummary: {
-    marginTop: spacing.sm,
-    fontSize: typeScale.caption,
-    lineHeight: 18,
-  },
-  submitRow: {
-    marginTop: spacing.xl,
-    alignItems: 'flex-start',
-  },
+  selectionSummary: { marginTop: spacing.sm, fontSize: typeScale.caption, lineHeight: 18 },
+  submitRow: { marginTop: spacing.xl, alignItems: 'flex-start' },
 });
