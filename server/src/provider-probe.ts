@@ -18,6 +18,8 @@ import {
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-remote-exec.js";
 import { wrapRemoteShellCommand } from "./rpc/remotePathBootstrap.js";
 import { quote, remoteCommand } from "./rpc/ssh.js";
+import { getCachedSshShellPlatform, looksLikeWindowsShellFailure, setCachedSshShellPlatform } from "./rpc/windowsSsh.js";
+import { runWindowsSshProviderProbe } from "./windowsSshProbe.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 import { enabledHostProviders, hostProviderEnabled } from "./hostProviderEnablement.js";
@@ -555,14 +557,20 @@ async function probeUncached(
     return runner(config, command, Math.max(1, Math.min(timeoutMs, remainingMs)), signal);
   };
 
+  const winProbe = async () => {
+    const rem = deadlineAt - Date.now();
+    if (rem <= 0) return { provider, availability: "unknown" as const, version: null, loginStatus: null, error: "provider probe timed out", errorKind: "timeout" as const, probedAt: now, expiresAt };
+    const winRunner = runner === defaultRunner ? undefined : (c: HostConfig, cmd: string[], t?: number, _ct?: number, sig?: AbortSignal) => runner(c, cmd, t ?? PROBE_TIMEOUT_MS, sig);
+    const out = await runWindowsSshProviderProbe(config, provider, binary, Math.min(PROBE_TIMEOUT_MS, rem), signal, winRunner);
+    if (out.availability === "available" || out.availability === "missing") setCachedSshShellPlatform(config, "win32");
+    return { provider, ...out, probedAt: now, expiresAt };
+  };
+  if (config.kind === "ssh" && getCachedSshShellPlatform(config) === "win32") return winProbe();
   let result = await runCommand([binary, "--version"], PROBE_TIMEOUT_MS);
+  if (config.kind === "ssh" && looksLikeWindowsShellFailure(result)) return winProbe();
   let classified = classifyProbe(result, config);
   if (classified.availability === "missing" && config.kind === "ssh") {
-    const loginShellBinary = await resolveSshBinaryFromLoginShell(
-      config,
-      binary,
-      runCommand,
-    );
+    const loginShellBinary = await resolveSshBinaryFromLoginShell(config, binary, runCommand);
     if (loginShellBinary && loginShellBinary !== binary) {
       probeBinary = loginShellBinary;
       result = await runCommand([probeBinary, "--version"], PROBE_TIMEOUT_MS);
@@ -572,29 +580,17 @@ async function probeUncached(
   const { availability, error, errorKind } = classified;
   let loginStatus: ProviderLoginStatus | null = null;
   if (availability === "available") {
+    if (config.kind === "ssh") setCachedSshShellPlatform(config, "posix");
     if (provider === "codex") {
       if (config.kind === "ssh" && probeBinary !== binary) onSshCodex(probeBinary, binary);
-      const loginResult = await runCommand(
-        [probeBinary, "login", "status"],
-        PROBE_TIMEOUT_MS,
-      );
-      loginStatus = classifyLoginStatus(loginResult);
+      loginStatus = classifyLoginStatus(await runCommand([probeBinary, "login", "status"], PROBE_TIMEOUT_MS));
     } else if (provider === "claude-code") {
       loginStatus = await probeClaudeLoginStatus(config, probeBinary, runCommand, envMap);
     } else if (provider === "agy") {
       loginStatus = await probeAgyLoginStatus(config, probeBinary, runCommand, envMap);
     }
   }
-  return {
-    provider,
-    availability,
-    version: availability === "available" ? versionOf(result.stdout) : null,
-    loginStatus,
-    probedAt: now,
-    expiresAt,
-    error,
-    errorKind,
-  };
+  return { provider, availability, version: availability === "available" ? versionOf(result.stdout) : null, loginStatus, probedAt: now, expiresAt, error, errorKind };
 }
 
 export function resolveSshCodexBinary(host: HostRow, now = Date.now()): string {

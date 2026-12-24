@@ -92,15 +92,19 @@ export function runRemote(
  * collects output asynchronously and keeps the connection timeout separate
  * from the overall command deadline.
  */
-export async function runRemoteAsync(
+async function execRemoteSpecAsync(
   config: HostConfig,
-  command: string[],
-  timeoutMs = 30_000,
-  connectTimeoutSeconds = 10,
+  spec: {
+    command: string;
+    args: string[];
+    shell: boolean;
+    windowsHide: boolean;
+    input?: string | Buffer;
+  },
+  timeoutMs: number,
   signal?: AbortSignal,
   limits: RemoteAsyncLimits = {},
 ): Promise<RemoteAsyncResult> {
-  ensureHostEnabled(config);
   const stdoutLimitBytes = limits.stdoutLimitBytes ?? MAX_REMOTE_STDOUT;
   if (!Number.isSafeInteger(stdoutLimitBytes) || stdoutLimitBytes <= 0) {
     throw new RangeError("stdoutLimitBytes must be a positive safe integer");
@@ -109,18 +113,6 @@ export async function runRemoteAsync(
   if (signal?.aborted) {
     return { ok: false, stdout: "", stderr: "remote command cancelled", code: null, timedOut: true };
   }
-  const spec =
-    config.kind === "ssh"
-      ? {
-          command: "ssh",
-          args: [
-            ...sshArgs(config, connectTimeoutSeconds),
-            wrapRemoteShellCommand(remoteCommand(config, command)),
-          ],
-          shell: false,
-          windowsHide: true,
-        }
-      : prepareWindowsSpawn(command[0]!, command.slice(1));
 
   return new Promise<RemoteAsyncResult>((resolve) => {
     const stdoutChunks: Buffer[] = [];
@@ -186,13 +178,17 @@ export async function runRemoteAsync(
 
     try {
       child = spawn(spec.command, spec.args, {
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [spec.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
         shell: spec.shell,
         windowsHide: true,
         env: config.kind === "ssh"
           ? undefined
           : { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
       });
+      if (spec.input !== undefined) {
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(spec.input);
+      }
     } catch (error) {
       resolve({
         ok: false,
@@ -242,6 +238,67 @@ export async function runRemoteAsync(
     child.once("error", (error) => finish(null, error));
     child.once("close", (code) => finish(code));
   });
+}
+
+export async function runRemoteAsync(
+  config: HostConfig,
+  command: string[],
+  timeoutMs = 30_000,
+  connectTimeoutSeconds = 10,
+  signal?: AbortSignal,
+  limits: RemoteAsyncLimits = {},
+): Promise<RemoteAsyncResult> {
+  ensureHostEnabled(config);
+  const spec =
+    config.kind === "ssh"
+      ? {
+          command: "ssh",
+          args: [
+            ...sshArgs(config, connectTimeoutSeconds),
+            wrapRemoteShellCommand(remoteCommand(config, command)),
+          ],
+          shell: false,
+          windowsHide: true,
+        }
+      : { ...prepareWindowsSpawn(command[0]!, command.slice(1)), windowsHide: true };
+  return execRemoteSpecAsync(config, spec, timeoutMs, signal, limits);
+}
+
+/**
+ * Execute an already-bounded remote command over SSH without prepending the
+ * POSIX PATH/nvm bootstrap wrapper. Used for Windows OpenSSH hosts whose
+ * default shell is cmd.exe or PowerShell.
+ */
+export async function runRemoteRawAsync(
+  config: HostConfig,
+  rawSshCommand: string,
+  timeoutMs = 30_000,
+  connectTimeoutSeconds = 10,
+  signal?: AbortSignal,
+  limits: RemoteAsyncLimits = {},
+  input?: string | Buffer,
+): Promise<RemoteAsyncResult> {
+  ensureHostEnabled(config);
+  if (config.kind !== "ssh") {
+    throw new Error("runRemoteRawAsync requires an ssh host");
+  }
+  const trimmed = rawSshCommand.trim();
+  if (!trimmed || trimmed.includes("\u0000")) {
+    throw new Error("raw SSH command is empty or invalid");
+  }
+  return execRemoteSpecAsync(
+    config,
+    {
+      command: "ssh",
+      args: [...sshArgs(config, connectTimeoutSeconds), trimmed],
+      shell: false,
+      windowsHide: true,
+      ...(input !== undefined ? { input } : {}),
+    },
+    timeoutMs,
+    signal,
+    limits,
+  );
 }
 
 /** Same as runRemote, but forwards a buffer to the remote stdin. */

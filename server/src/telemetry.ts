@@ -2,7 +2,8 @@ import os from "node:os";
 import { statfsSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { HostConfig, HostRow } from "./db.js";
-import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
+import type { RemoteAsyncResult } from "./rpc/host-connection.js";
+import { runRemoteTelemetryProbe } from "./windowsSshTelemetry.js";
 import { agentExecForConfig, isAgentCapacityHoldError } from "./agents.js";
 import {
   parseRemoteGpuLines,
@@ -108,6 +109,7 @@ const CACHE_TTL_MS = 15_000;
 const MIN_TELEMETRY_TTL_MS = 5_000;
 const MAX_TELEMETRY_TTL_MS = 120_000;
 const DEFAULT_TELEMETRY_TIMEOUT_MS = 8_000;
+const SSH_TELEMETRY_TIMEOUT_MS = 18_000;
 const cache = new Map<string, CachedTelemetry>();
 
 export interface TelemetrySampleOptions {
@@ -255,7 +257,7 @@ export function parseRemoteTelemetry(
 ): HostTelemetry {
   const values = new Map<string, string>();
   const gpuItems: string[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
+  for (const line of stdout.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const separator = line.indexOf("=");
     if (separator <= 0) continue;
     const key = line.slice(0, separator);
@@ -268,28 +270,24 @@ export function parseRemoteTelemetry(
     }
   }
   const platform = values.get("platform");
-  if (platform && platform !== "Linux") {
+  const isWindows = platform === "win32";
+  if (platform && platform !== "Linux" && !isWindows) {
     return empty("unsupported", `resource telemetry is not implemented for ${platform}`);
   }
-  const load1 = Number(values.get("load1"));
+  const rawLoad1 = Number(values.get("load1"));
+  const rawCpuPct = Number(values.get("cpu_percent"));
+  const load1 = isWindows ? null : rawLoad1;
   const cpuCount = Number(values.get("cpu_count"));
   const totalMemory = Number(values.get("memory_total_kb")) * 1024;
   const availableMemory = Number(values.get("memory_available_kb")) * 1024;
   const diskTotal = Number(values.get("disk_total_kb")) * 1024;
   const diskAvailable = Number(values.get("disk_available_kb")) * 1024;
-  if (
-    !Number.isFinite(load1)
-    || !Number.isFinite(cpuCount)
-    || cpuCount < 1
-    || !Number.isFinite(totalMemory)
-    || totalMemory <= 0
-    || !Number.isFinite(availableMemory)
-    || !Number.isFinite(diskTotal)
-    || diskTotal <= 0
-    || !Number.isFinite(diskAvailable)
-  ) {
+  if ((!isWindows && !Number.isFinite(rawLoad1)) || !Number.isFinite(cpuCount) || cpuCount < 1 || !Number.isFinite(totalMemory) || totalMemory <= 0 || !Number.isFinite(availableMemory) || !Number.isFinite(diskTotal) || diskTotal <= 0 || !Number.isFinite(diskAvailable)) {
     throw new Error("remote telemetry returned incomplete metrics");
   }
+  const cpuPercent = isWindows
+    ? (Number.isFinite(rawCpuPct) ? Math.min(100, Math.max(0, Math.round(rawCpuPct * 10) / 10)) : null)
+    : Math.min(100, Math.round((rawLoad1 / cpuCount) * 1000) / 10);
   const memoryUsed = Math.max(0, totalMemory - availableMemory);
   const diskUsed = Math.max(0, diskTotal - diskAvailable);
   const cpuModel = normalizeCpuModel(values.get("cpu_model"));
@@ -314,7 +312,7 @@ export function parseRemoteTelemetry(
     status: "fresh",
     sampledAt: now,
     expiresAt,
-    cpuPercent: Math.min(100, Math.round((load1 / cpuCount) * 1000) / 10),
+    cpuPercent,
     load1,
     cpuCount,
     cpuModel,
@@ -494,13 +492,7 @@ async function remoteTelemetry(
   netCacheKey?: string,
   signal?: AbortSignal,
 ): Promise<HostTelemetry> {
-  const result = await runRemoteAsync(
-    config,
-    ["sh", "-c", REMOTE_TELEMETRY_SCRIPT],
-    20_000,
-    5,
-    signal,
-  );
+  const result = await runRemoteTelemetryProbe(config, REMOTE_TELEMETRY_SCRIPT, signal);
   if (!result.ok) throw new Error(classifyRemoteFailure(result));
   return parseRemoteTelemetry(result.stdout, now, netCacheKey);
 }
@@ -642,7 +634,7 @@ async function sampleUncached(
               ? remoteTelemetry(host.config, now, key, signal)
               : agentTelemetry(host.config, now, key, signal, options?.agentExec),
       {
-        timeoutMs: options?.timeoutMs ?? DEFAULT_TELEMETRY_TIMEOUT_MS,
+        timeoutMs: options?.timeoutMs ?? (host.config.kind === "ssh" ? SSH_TELEMETRY_TIMEOUT_MS : DEFAULT_TELEMETRY_TIMEOUT_MS),
         signal: options?.signal,
       },
     );
