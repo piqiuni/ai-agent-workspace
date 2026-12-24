@@ -289,12 +289,19 @@ test("pairing rejects unrequested sessions.create, wildcards, expired intents, a
   assert.equal(expIntent.ok, true);
   if (!expIntent.ok) return;
   nowRef.value = NOW + 61_000;
+  const expNonce = Buffer.alloc(32, 0x44).toString("base64url");
+  const expTranscript = buildMobilePairingTranscript({
+    gatewayId: gw.gatewayId, gatewayFingerprint: gatewayKeyFingerprint(gw), intentId: expIntent.value.intentId,
+    pairingCodeHash: hashMobilePairingCode(expIntent.value.bootstrap.pairingCode), deviceBundle: dev.bundle,
+    deviceFingerprint: deviceKeyFingerprint(dev.bundle), grants: readOnly, nonce: expNonce, issuedAt: nowRef.value,
+  });
   const expiredRedeem = service.redeemPairingRequest({
     bootstrap: expIntent.value.bootstrap, devicePublicBundle: dev.bundle, platform: "ios", displayLabel: "Expired Phone",
-    requestedGrants: readOnly, nonce: Buffer.alloc(32, 0x44).toString("base64url"), issuedAt: nowRef.value,
-    signature: crypto.sign(null, transcript, dev.edPrivate).toString("base64url"),
+    requestedGrants: readOnly, nonce: expNonce, issuedAt: nowRef.value,
+    signature: crypto.sign(null, expTranscript, dev.edPrivate).toString("base64url"),
   });
   assert.equal(expiredRedeem.ok, false);
+  if (!expiredRedeem.ok) assert.equal(expiredRedeem.error.code, "pairing_intent_expired");
 });
 
 test("missing grants fail closed across Work, Session, Composer, Inbox, Runs, Models, Usage, Templates, and Compose", async () => {
@@ -445,6 +452,7 @@ test("Model Agent Runtime rejects traversal, unapproved writes, unknown tools, a
   assert.throws(() => resolveAgentRunPolicy(modelProfile, readOnlyWs, { mode: "read-only", budgets: { maxKnownCostUsd: 1 } }));
 
   let executedTools = 0;
+  let nextToolCall = { id: "call-1", name: "workspace_write", argumentsJson: JSON.stringify({ path: "src/a.ts", content: "pwn" }) };
   const runtime = new ModelAgentRuntime({
     repository: new InMemoryAgentRunRepository(),
     now: () => NOW,
@@ -452,7 +460,7 @@ test("Model Agent Runtime rejects traversal, unapproved writes, unknown tools, a
       async call(): Promise<AgentModelTurn> {
         return {
           text: null,
-          toolCalls: [{ id: "call-1", name: "workspace_write", argumentsJson: JSON.stringify({ path: "src/a.ts", content: "pwn" }) }],
+          toolCalls: [nextToolCall],
           finishReason: "tool_calls",
           usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, totalTokens: 2 },
           costUsd: null,
@@ -467,10 +475,22 @@ test("Model Agent Runtime rejects traversal, unapproved writes, unknown tools, a
       },
     },
   });
-  const created = runtime.createRun({ userId: USER_A, model: modelProfile, workspace: readOnlyWs, prompt: "audit read-only", policy: { mode: "read-only", budgets: { maxModelCalls: 1 } } });
+  const created = runtime.createRun({ userId: USER_A, model: modelProfile, workspace: readOnlyWs, prompt: "audit read-only", policy: { mode: "read-only", budgets: { maxModelCalls: 2 } } });
   const result = await runtime.run(USER_A, created.id);
   assert.equal(executedTools, 0);
-  assert.ok(result.status === "failed" || result.status === "budget_exhausted");
+  assert.equal(result.status, "failed");
+  assert.equal(result.terminal?.code, "tool_policy_denied");
+  nextToolCall = { id: "call-2", name: "nonexistent_shell_exec", argumentsJson: "{}" };
+  const unknownCreated = runtime.createRun({ userId: USER_A, model: modelProfile, workspace: readOnlyWs, prompt: "audit unknown tool", policy: { mode: "read-only", budgets: { maxModelCalls: 2 } } });
+  const unknownResult = await runtime.run(USER_A, unknownCreated.id);
+  assert.equal(executedTools, 0);
+  assert.equal(unknownResult.status, "failed");
+  assert.equal(unknownResult.terminal?.code, "unknown_tool");
+  const budgetCreated = runtime.createRun({ userId: USER_A, model: modelProfile, workspace: readOnlyWs, prompt: "audit budget", policy: { mode: "read-only", budgets: { maxModelCalls: 1 } } });
+  const budgetResult = await runtime.run(USER_A, budgetCreated.id);
+  assert.equal(executedTools, 0);
+  assert.equal(budgetResult.status, "budget_exhausted");
+  assert.equal(budgetResult.terminal?.code, "max_model_calls_reached");
 });
 
 test("SSH fixed tunnel enforces SGP1 preamble, host-key pinning, port 8060 rejection, and live revocation + tombstone", async () => {
