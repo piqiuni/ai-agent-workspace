@@ -366,6 +366,16 @@ test("compose label sanitization strips secrets/paths/surrogates and budget trim
   assert.equal(sanitizeComposeLabel("https://secret.example/x user@192.168.1.9 \u202eok", 80, "Host"), "ok");
   assert.equal(sanitizeComposeLabel("AIzaSyFakeKey1234567890 gsk_fakekey1234567890 xai-fakekey1234567890 AKIA1234567890ABCDEF", 80, "Host"), "Host");
   assert.equal(sanitizeComposeLabel("fe80::1 ::1 Studio", 80, "Host"), "Studio");
+  assert.equal(
+    sanitizeComposeLabel("2001:0db8:85a3:0000:0000:8a2e:0370:7334 Studio", 80, "Host"),
+    "Studio",
+  );
+  assert.equal(
+    sanitizeComposeLabel("2001:db8::1 2001:db8:: Studio", 80, "Host"),
+    "Studio",
+  );
+  assert.equal(sanitizeComposeLabel("ab:cd:ef Studio", 80, "Host"), "ab:cd:ef Studio");
+  assert.equal(sanitizeComposeLabel("ab:cd:ef", 80, "Host"), "ab:cd:ef");
   assert.equal(sanitizeComposeLabel("A".repeat(2_000), 80, "Host").length, 80);
   assert.equal(sanitizeComposeLabel("C:\\Users\\Alice\\keys", 80, "Host"), "Host");
   assert.equal(

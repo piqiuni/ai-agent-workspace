@@ -466,6 +466,34 @@ test("sanitizer handles pathological inputs in bounded linear time", () => {
   }
 });
 
+test("sanitizer redacts nested escaped JSON containers and handles 38k nested [ + \\\" in under 150ms", () => {
+  const syntheticSk = ["sk", "test1234567890"].join("-");
+  for (const input of [
+    `[[[{"apiKey":\\"${syntheticSk}\\"}]]]`,
+    `[[junk{"apiKey":\\"${syntheticSk}\\"}]]`,
+    `[[[{\\"token\\":\\"${syntheticSk}\\"}]]]`,
+    `[[junk{\\"token\\":\\"${syntheticSk}\\"}]]`,
+  ]) {
+    const out = sanitizeMobileTemplateText(input);
+    assert.equal(out.includes(syntheticSk), false, `leaked secret for ${input}`);
+    assert.equal(out.includes("[redacted-secret]"), true, `missing redaction for ${input}`);
+    assert.equal(sanitizeMobileTemplateText(out), out, `not idempotent for ${input}`);
+  }
+
+  for (const [name, input] of [
+    ["nestedBracketsEscQuote38k", `${"[".repeat(18_999)}\\"${"]".repeat(18_999)}`],
+    ["nestedBracketsManyEsc38k", `${"[".repeat(12_000)}${'\\"'.repeat(1_000)}${"]".repeat(12_000)}`],
+    ["nestedBracketsDepth60BigStr", `${"[".repeat(60)}\\"${"a".repeat(37_870)}\\"x${"]".repeat(60)}`],
+    ["nestedBracketsEscJson38k", `${"[".repeat(18_980)}{\\"apiKey\\":\\"${syntheticSk}\\"}${"]".repeat(18_980)}`],
+  ] as const) {
+    const started = performance.now();
+    const out = sanitizeMobileTemplateText(input);
+    const elapsed = performance.now() - started;
+    assert.ok(out.length > 0, name);
+    assert.ok(elapsed < 150, `${name} took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
 test("caps at 200 items and trims full response envelope to 64 KiB with truncated: true", () => {
   const manyPlugins = Array.from({ length: 14 }, (_, pIdx) =>
     makePlugin({

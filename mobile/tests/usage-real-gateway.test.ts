@@ -19,6 +19,10 @@ import {
 } from '../src/features/usage/useGatewayUsage';
 import { MobileUsageController } from '../src/features/usage/usageController';
 import { INITIAL_MOBILE_USAGE_STATE } from '../src/features/usage/types';
+import {
+  isUnsafeMobileUsageText,
+  parseSafeMobileUsageText,
+} from '../src/features/usage/usageTextSafety';
 import type {
   MobileUsageGatewayClient,
   MobileUsageOverview,
@@ -680,4 +684,45 @@ test('explicit demo build usage remains available without entering real Gateway 
   assert.equal(classifyProductionEntryCondition(source, true), 'demo');
   assert.equal(classifyProductionEntryCondition(source, false), 'demo-disabled');
   assert.equal(resolveUsageGatewayEntry(source, false).kind, 'unavailable');
+});
+
+test('usageTextSafety lockstep rejects obfuscated IPv4, extra secrets, and dotfile paths', () => {
+  const blocked = [
+    '0177.0.0.1',
+    '00177.0.0.1',
+    '0x7f.0.0.1',
+    '0x7f.0x00.0x00.0x01',
+    '0X7F.0X00.0X00.0X01',
+    '010.0.0.1',
+    'AIza1234567890abcdef1234',
+    'gsk_1234567890abcdef1234',
+    'xai-1234567890abcdef1234',
+    'ASIA1234567890ABCDEF',
+    'ABIA1234567890ABCDEF',
+    'ACCA1234567890ABCDEF',
+    'glpat-12345678',
+    'hf_1234567890abcdef',
+    'npm_1234567890abcdef',
+    'pypi-1234567890abcdef',
+    '.ssh/id_ed25519',
+    '.git/config',
+    'foo/.env',
+    '.aws/credentials',
+    '/.env',
+    '.env/local',
+  ];
+  for (const sample of blocked) {
+    assert.equal(parseSafeMobileUsageText(sample, 160), null, sample);
+    assert.equal(isUnsafeMobileUsageText(sample), true, sample);
+  }
+  const allowed = [
+    'openai/gpt-4.1',
+    'anthropic/claude-3.7-sonnet',
+    'gemini-2.5-pro',
+    'gpt-4.1-mini',
+  ];
+  for (const sample of allowed) {
+    assert.equal(parseSafeMobileUsageText(sample, 160), sample, sample);
+    assert.equal(isUnsafeMobileUsageText(sample), false, sample);
+  }
 });

@@ -10,6 +10,8 @@ interface ParsedJsonValue {
   changed: boolean;
 }
 
+type JsonParseResult = ParsedJsonValue | "depth" | null;
+
 interface SanitizedString {
   value: string;
   changed: boolean;
@@ -20,17 +22,79 @@ const REDACTED_SECRET = "[redacted-secret]";
 const REDACTED_VALUE = /^\[redacted-(?:cookie|path|secret)\]$/;
 const JSON_NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 
-function findJsonStringEnd(source: string, start: number): number {
-  for (let index = start + 1; index < source.length; index += 1) {
+function findJsonStringEnd(
+  source: string,
+  contentStart: number,
+  limit = source.length,
+  escapedQuotes = false,
+): number {
+  for (let index = contentStart; index < limit; index += 1) {
+    if (
+      escapedQuotes &&
+      source[index] === "\\" &&
+      index + 1 < limit &&
+      source[index + 1] === '"'
+    ) {
+      return index + 2;
+    }
     const code = source.charCodeAt(index);
     if (code < 0x20) return -1;
     if (source[index] === "\\") {
       index += 1;
+      if (index >= limit) return -1;
+      if (
+        escapedQuotes &&
+        source[index] === "\\" &&
+        index + 1 < limit &&
+        source[index + 1] === '"'
+      ) {
+        index += 1;
+      }
       continue;
     }
     if (source[index] === '"') return index + 1;
   }
   return -1;
+}
+
+function findOpeningQuoteLength(
+  source: string,
+  start: number,
+  limit: number,
+  escapedQuotes: boolean,
+): number {
+  if (start >= limit) return 0;
+  if (source[start] === '"') return 1;
+  if (
+    escapedQuotes &&
+    source[start] === "\\" &&
+    start + 1 < limit &&
+    source[start + 1] === '"'
+  ) {
+    return 2;
+  }
+  return 0;
+}
+
+function isJsonValueOpener(
+  source: string,
+  pos: number,
+  limit: number,
+  escapedQuotes: boolean,
+): boolean {
+  if (pos >= limit) return false;
+  const char = source[pos] ?? "";
+  return (
+    char === '"' ||
+    (escapedQuotes && char === "\\" && pos + 1 < limit && source[pos + 1] === '"') ||
+    char === "{" ||
+    char === "[" ||
+    char === "-" ||
+    (char >= "0" && char <= "9") ||
+    char === "t" ||
+    char === "f" ||
+    char === "n"
+  );
 }
 
 function decodeJsonStringToken(token: string): string | null {
@@ -56,12 +120,15 @@ function decodeUnicodeEscapeKey(value: string): string {
   return decoded;
 }
 
-function skipWhitespace(source: string, start: number): number {
+function skipWhitespace(
+  source: string,
+  start: number,
+  limit = source.length,
+): number {
   let cursor = start;
-  while (
-    cursor < source.length &&
-    /[ \t\r\n]/.test(source[cursor] ?? "")
-  ) {
+  while (cursor < limit) {
+    const code = source.charCodeAt(cursor);
+    if (code !== 32 && code !== 9 && code !== 13 && code !== 10) break;
     cursor += 1;
   }
   return cursor;
@@ -70,15 +137,21 @@ function skipWhitespace(source: string, start: number): number {
 function consumeJsonValue(
   source: string,
   start: number,
+  limit: number,
   hooks: JsonSanitizerHooks,
   depth: number,
-): ParsedJsonValue | null {
-  if (depth >= MAX_JSON_DEPTH || start >= source.length) return null;
-  const char = source[start] ?? "";
-  if (char === '"') {
-    const end = findJsonStringEnd(source, start);
+  escapedQuotes: boolean,
+  failedStarts: Set<number> | null,
+): JsonParseResult {
+  if (depth >= MAX_JSON_DEPTH) return "depth";
+  if (start >= limit) return null;
+  if (failedStarts?.has(start)) return null;
+  const openLen = findOpeningQuoteLength(source, start, limit, escapedQuotes);
+  if (openLen > 0) {
+    const end = findJsonStringEnd(source, start + openLen, limit, escapedQuotes);
     if (end < 0) return null;
-    const token = source.slice(start, end);
+    const rawToken = source.slice(start, end);
+    const token = escapedQuotes ? rawToken.replace(/\\"/g, '"') : rawToken;
     const decoded = decodeJsonStringToken(token);
     if (decoded === null) return null;
     const sanitized = sanitizeJsonStringValue(decoded, hooks, depth + 1);
@@ -87,14 +160,35 @@ function consumeJsonValue(
     }
     return { end, output: JSON.stringify(sanitized.value), changed: true };
   }
+  const char = source[start] ?? "";
   if (char === "{") {
-    return consumeJsonObject(source, start, hooks, depth + 1);
+    const result = consumeJsonObject(
+      source,
+      start,
+      limit,
+      hooks,
+      depth + 1,
+      escapedQuotes,
+      failedStarts,
+    );
+    if (result === null) failedStarts?.add(start);
+    return result;
   }
   if (char === "[") {
-    return consumeJsonArray(source, start, hooks, depth + 1);
+    const result = consumeJsonArray(
+      source,
+      start,
+      limit,
+      hooks,
+      depth + 1,
+      escapedQuotes,
+      failedStarts,
+    );
+    if (result === null) failedStarts?.add(start);
+    return result;
   }
   for (const literal of ["true", "false", "null"] as const) {
-    if (source.startsWith(literal, start)) {
+    if (start + literal.length <= limit && source.startsWith(literal, start)) {
       return {
         end: start + literal.length,
         output: literal,
@@ -104,7 +198,7 @@ function consumeJsonValue(
   }
   JSON_NUMBER.lastIndex = start;
   const number = JSON_NUMBER.exec(source);
-  if (!number || number.index !== start) return null;
+  if (!number || number.index !== start || JSON_NUMBER.lastIndex > limit) return null;
   return {
     end: JSON_NUMBER.lastIndex,
     output: source.slice(start, JSON_NUMBER.lastIndex),
@@ -115,23 +209,28 @@ function consumeJsonValue(
 function consumeJsonObject(
   source: string,
   start: number,
+  limit: number,
   hooks: JsonSanitizerHooks,
   depth: number,
-): ParsedJsonValue | null {
+  escapedQuotes: boolean,
+  failedStarts: Set<number> | null,
+): JsonParseResult {
   let cursor = start + 1;
   let output = "{";
   let changed = false;
   let whitespaceStart = cursor;
-  cursor = skipWhitespace(source, cursor);
+  cursor = skipWhitespace(source, cursor, limit);
   output += source.slice(whitespaceStart, cursor);
-  if (source[cursor] === "}") {
+  if (cursor < limit && source[cursor] === "}") {
     return { end: cursor + 1, output: `${output}}`, changed: false };
   }
-  while (cursor < source.length) {
-    if (source[cursor] !== '"') return null;
-    const keyEnd = findJsonStringEnd(source, cursor);
+  while (cursor < limit) {
+    const keyOpenLen = findOpeningQuoteLength(source, cursor, limit, escapedQuotes);
+    if (keyOpenLen === 0) return null;
+    const keyEnd = findJsonStringEnd(source, cursor + keyOpenLen, limit, escapedQuotes);
     if (keyEnd < 0) return null;
-    const keyToken = source.slice(cursor, keyEnd);
+    const rawKeyToken = source.slice(cursor, keyEnd);
+    const keyToken = escapedQuotes ? rawKeyToken.replace(/\\"/g, '"') : rawKeyToken;
     const decodedKey = decodeJsonStringToken(keyToken);
     if (decodedKey === null) return null;
     const sensitiveKey = decodeUnicodeEscapeKey(decodedKey);
@@ -145,39 +244,47 @@ function consumeJsonObject(
     output += keyOutput;
 
     whitespaceStart = keyEnd;
-    cursor = skipWhitespace(source, keyEnd);
+    cursor = skipWhitespace(source, keyEnd, limit);
     output += source.slice(whitespaceStart, cursor);
-    if (source[cursor] !== ":") return null;
+    if (cursor >= limit || source[cursor] !== ":") return null;
     output += ":";
     whitespaceStart = cursor + 1;
-    cursor = skipWhitespace(source, whitespaceStart);
+    cursor = skipWhitespace(source, whitespaceStart, limit);
     output += source.slice(whitespaceStart, cursor);
 
-    const valueStart = cursor;
-    const value = consumeJsonValue(source, valueStart, hooks, depth);
+    const value = consumeJsonValue(
+      source,
+      cursor,
+      limit,
+      hooks,
+      depth,
+      escapedQuotes,
+      failedStarts,
+    );
+    if (value === "depth") return "depth";
     if (!value) return null;
     if (sensitive) {
       const redacted = JSON.stringify(REDACTED_SECRET);
-      if (source.slice(valueStart, value.end) !== redacted) changed = true;
+      if (value.output !== redacted) changed = true;
       output += redacted;
     } else if (value.changed) {
       changed = true;
       output += value.output;
     } else {
-      output += source.slice(valueStart, value.end);
+      output += value.output;
     }
 
     whitespaceStart = value.end;
-    cursor = skipWhitespace(source, value.end);
+    cursor = skipWhitespace(source, value.end, limit);
     output += source.slice(whitespaceStart, cursor);
-    if (source[cursor] === ",") {
+    if (cursor < limit && source[cursor] === ",") {
       output += ",";
       whitespaceStart = cursor + 1;
-      cursor = skipWhitespace(source, whitespaceStart);
+      cursor = skipWhitespace(source, whitespaceStart, limit);
       output += source.slice(whitespaceStart, cursor);
       continue;
     }
-    if (source[cursor] === "}") {
+    if (cursor < limit && source[cursor] === "}") {
       return { end: cursor + 1, output: `${output}}`, changed };
     }
     return null;
@@ -188,55 +295,55 @@ function consumeJsonObject(
 function consumeJsonArray(
   source: string,
   start: number,
+  limit: number,
   hooks: JsonSanitizerHooks,
   depth: number,
-): ParsedJsonValue | null {
+  escapedQuotes: boolean,
+  failedStarts: Set<number> | null,
+): JsonParseResult {
   let cursor = start + 1;
   let output = "[";
   let changed = false;
   let whitespaceStart = cursor;
-  cursor = skipWhitespace(source, cursor);
+  cursor = skipWhitespace(source, cursor, limit);
   output += source.slice(whitespaceStart, cursor);
-  if (source[cursor] === "]") {
+  if (cursor < limit && source[cursor] === "]") {
     return { end: cursor + 1, output: `${output}]`, changed: false };
   }
-  while (cursor < source.length) {
-    const valueStart = cursor;
-    const value = consumeJsonValue(source, valueStart, hooks, depth);
+  while (cursor < limit) {
+    const value = consumeJsonValue(
+      source,
+      cursor,
+      limit,
+      hooks,
+      depth,
+      escapedQuotes,
+      failedStarts,
+    );
+    if (value === "depth") return "depth";
     if (!value) return null;
     if (value.changed) {
       changed = true;
       output += value.output;
     } else {
-      output += source.slice(valueStart, value.end);
+      output += value.output;
     }
     whitespaceStart = value.end;
-    cursor = skipWhitespace(source, value.end);
+    cursor = skipWhitespace(source, value.end, limit);
     output += source.slice(whitespaceStart, cursor);
-    if (source[cursor] === ",") {
+    if (cursor < limit && source[cursor] === ",") {
       output += ",";
       whitespaceStart = cursor + 1;
-      cursor = skipWhitespace(source, whitespaceStart);
+      cursor = skipWhitespace(source, whitespaceStart, limit);
       output += source.slice(whitespaceStart, cursor);
       continue;
     }
-    if (source[cursor] === "]") {
+    if (cursor < limit && source[cursor] === "]") {
       return { end: cursor + 1, output: `${output}]`, changed };
     }
     return null;
   }
   return null;
-}
-
-function sanitizeJsonContainerText(
-  source: string,
-  hooks: JsonSanitizerHooks,
-  depth: number,
-): string | null {
-  if (source[0] !== "{" && source[0] !== "[") return null;
-  const parsed = consumeJsonValue(source, 0, hooks, depth);
-  if (!parsed || parsed.end !== source.length) return null;
-  return parsed.changed ? parsed.output : source;
 }
 
 function sanitizeJsonStringValue(
@@ -249,8 +356,8 @@ function sanitizeJsonStringValue(
   const trimmed = value.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     const start = value.length - value.trimStart().length;
-    const parsed = consumeJsonValue(value, start, hooks, depth);
-    if (!parsed || value.slice(parsed.end).trim().length > 0) {
+    const parsed = consumeJsonValue(value, start, value.length, hooks, depth, false, null);
+    if (!parsed || parsed === "depth" || value.slice(parsed.end).trim().length > 0) {
       return { value: REDACTED_SECRET, changed: true };
     }
     if (!parsed.changed) return { value, changed: false };
@@ -261,7 +368,7 @@ function sanitizeJsonStringValue(
   }
   if (trimmed.startsWith('"')) {
     const start = value.length - value.trimStart().length;
-    const end = findJsonStringEnd(value, start);
+    const end = findJsonStringEnd(value, start + 1, value.length, false);
     if (end > start && value.slice(end).trim().length === 0) {
       const decoded = decodeJsonStringToken(value.slice(start, end));
       if (decoded !== null) {
@@ -285,6 +392,38 @@ function sanitizeJsonStringValue(
   const wholeValue = hooks.sanitizeWholeValue(withJson);
   const sanitized = wholeValue ?? hooks.sanitizeText(withJson);
   return { value: sanitized, changed: sanitized !== value };
+}
+
+function buildOpenBracketChainLengths(value: string): Int32Array {
+  const lengths = new Int32Array(value.length);
+  let nextNonWs = value.length;
+  for (let index = value.length - 1; index >= 0; index -= 1) {
+    const code = value.charCodeAt(index);
+    if (code === 32 || code === 9 || code === 13 || code === 10) {
+      continue;
+    }
+    if (code === 91) {
+      lengths[index] =
+        nextNonWs < value.length && value.charCodeAt(nextNonWs) === 91
+          ? lengths[nextNonWs]! + 1
+          : 1;
+    }
+    nextNonWs = index;
+  }
+  return lengths;
+}
+
+function buildNextEscapedQuoteIndex(value: string): Int32Array {
+  const next = new Int32Array(value.length + 1);
+  let last = value.length;
+  next[value.length] = last;
+  for (let index = value.length - 1; index >= 0; index -= 1) {
+    if (value[index] === "\\" && value[index + 1] === '"') {
+      last = index;
+    }
+    next[index] = last;
+  }
+  return next;
 }
 
 function findBalancedJsonCandidates(value: string): Map<number, number> {
@@ -353,47 +492,88 @@ function sanitizeJsonContainers(
   depth: number,
 ): string {
   const candidates = findBalancedJsonCandidates(value);
-  const escapedCandidates = value.includes('\\"')
+  const nextEscapedQuote = value.includes('\\"')
+    ? buildNextEscapedQuoteIndex(value)
+    : null;
+  const escapedCandidates = nextEscapedQuote
     ? findBalancedEscapedContainers(value)
     : null;
+  const openBracketChains =
+    candidates.size > 0 || (escapedCandidates && escapedCandidates.size > 0)
+      ? buildOpenBracketChainLengths(value)
+      : null;
+  const failedJson = new Set<number>();
+  const failedEscaped = escapedCandidates ? new Set<number>() : null;
+  const maxAllowedChain = MAX_JSON_DEPTH - depth;
   let output = "";
   let index = 0;
   while (index < value.length) {
     const char = value[index] ?? "";
-    if ((char === "{" || char === "[") && candidates.has(index)) {
+    if (
+      (char === "{" || char === "[") &&
+      candidates.has(index) &&
+      !failedJson.has(index) &&
+      (char !== "[" || (openBracketChains?.[index] ?? 0) <= maxAllowedChain)
+    ) {
       const end = candidates.get(index) ?? index;
-      const raw = value.slice(index, end);
-      const sanitized = sanitizeJsonContainerText(raw, hooks, depth);
-      if (sanitized !== null) {
-        output += sanitized;
-        index = end;
-        continue;
+      const firstInner = skipWhitespace(value, index + 1, end);
+      const openerOk =
+        char === "{"
+          ? value[firstInner] === "}" || value[firstInner] === '"'
+          : value[firstInner] === "]" || isJsonValueOpener(value, firstInner, end, false);
+      if (openerOk) {
+        const parsed = consumeJsonValue(
+          value,
+          index,
+          end,
+          hooks,
+          depth,
+          false,
+          failedJson,
+        );
+        if (parsed && parsed !== "depth" && parsed.end === end) {
+          output += parsed.changed ? parsed.output : value.slice(index, end);
+          index = end;
+          continue;
+        }
       }
     }
     if (
       escapedCandidates &&
+      nextEscapedQuote &&
+      failedEscaped &&
       !candidates.has(index) &&
       (char === "{" || char === "[") &&
-      escapedCandidates.has(index)
+      escapedCandidates.has(index) &&
+      !failedEscaped.has(index) &&
+      (char !== "[" || (openBracketChains?.[index] ?? 0) <= maxAllowedChain)
     ) {
       const end = escapedCandidates.get(index) ?? index;
-      if (end > index) {
-        const firstInner = skipWhitespace(value, index + 1);
+      if (end > index && nextEscapedQuote[index]! + 1 < end) {
+        const firstInner = skipWhitespace(value, index + 1, end);
         const openerOk =
-          char !== "{" ||
-          value[firstInner] === "}" ||
-          value[firstInner] === '"' ||
-          (value[firstInner] === "\\" && value[firstInner + 1] === '"');
+          char === "{"
+            ? value[firstInner] === "}" ||
+              value[firstInner] === '"' ||
+              (value[firstInner] === "\\" &&
+                firstInner + 1 < end &&
+                value[firstInner + 1] === '"')
+            : value[firstInner] === "]" ||
+              isJsonValueOpener(value, firstInner, end, true);
         if (openerOk) {
-          const wrapped = value.slice(index, end);
-          if (wrapped.includes('\\"')) {
-            const unescaped = wrapped.replace(/\\"/g, '"');
-            const sanitized = sanitizeJsonContainerText(unescaped, hooks, depth);
-            if (sanitized !== null) {
-              output += sanitized === unescaped ? wrapped : sanitized;
-              index = end;
-              continue;
-            }
+          const parsed = consumeJsonValue(
+            value,
+            index,
+            end,
+            hooks,
+            depth,
+            true,
+            failedEscaped,
+          );
+          if (parsed && parsed !== "depth" && parsed.end === end) {
+            output += parsed.changed ? parsed.output : value.slice(index, end);
+            index = end;
+            continue;
           }
         }
       }
