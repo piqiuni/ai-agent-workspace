@@ -75,6 +75,7 @@ test('iOS podspec propagates static Rust library linker settings to host app tar
   const userTargetMatch = /s\.user_target_xcconfig\s*=\s*\{([\s\S]*?)^\s*\}/mu.exec(podspec);
   assert.ok(userTargetMatch, 'podspec must define s.user_target_xcconfig block');
   const userTargetBlock = userTargetMatch[1];
+  assert.ok(typeof userTargetBlock === 'string', 'podspec must define s.user_target_xcconfig body');
   assert.match(
     userTargetBlock,
     /'LIBRARY_SEARCH_PATHS'\s*=>\s*'\$\(inherited\) "\$\{PODS_ROOT\}\/\.\.\/\.\.\/modules\/sovrel-mobile-security\/ios\/build"'/u,
