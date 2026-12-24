@@ -659,6 +659,12 @@ test("adversarial rollout policy: non-bypass, signature tamper, duplicate keys, 
     () => parseP2pRolloutPolicyEnvelope(throwingGetter),
     (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed" && !err.message.includes(CANARIES[3]!),
   );
+  const badExt = Object.defineProperty({}, "app.note", { get() { throw new Error(CANARIES[3]!); }, enumerable: true });
+  const badQp = { v: 1, policyVersion: "p2p-quality-policy-v1", policyRevision: 1, killGeneration: 0, minRelayValidSamples: 5, minDirectValidSamples: 5, windowDurationMs: 5_000, minRttImprovementBps: 2_000, minThroughputGainBps: 2_000, maxP95RegressionBps: 500, maxFailureRatioBps: 500, consecutivePassWindows: 3, consecutiveDegradeWindows: 3, retryCooldownMs: 30_000, extensions: badExt };
+  assert.throws(
+    () => parseP2pRolloutPolicyEnvelope({ ...env1, body: { ...env1.body, qualityPolicy: badQp } }),
+    (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed" && !err.message.includes(CANARIES[3]!),
+  );
 
   let reads = 0;
   const toctouBody = { ...env1.body };

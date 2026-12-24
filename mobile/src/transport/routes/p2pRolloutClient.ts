@@ -346,7 +346,8 @@ function captureQualityPolicy(
       if (FORBIDDEN_KEYS.has(key) || !EXTENSION_KEY_RE.test(key)) {
         fail('policy_malformed', 'Invalid extension key');
       }
-      const val = r.extensions[key];
+      let val: unknown;
+      try { val = r.extensions[key]; } catch { fail('policy_malformed', 'Property getter threw'); }
       if (
         val === null || typeof val === 'boolean' ||
         (typeof val === 'number' && Number.isFinite(val) && Number.isSafeInteger(val)) ||
@@ -727,7 +728,7 @@ export class P2pRolloutClient {
       });
     }
     if (body.qualityPolicy === undefined) {
-      await this.#disableSafely('kill_generation', makeDisabledPathPolicy(body, 'local_scope'));
+      await this.#disableSafely('kill_generation', makeDisabledPathPolicy(body, 'policy'));
       return Object.freeze({
         enabled: false, applied: true, reason: 'quality_policy_missing',
         policyRevision: body.policyRevision, killGeneration: body.killGeneration,

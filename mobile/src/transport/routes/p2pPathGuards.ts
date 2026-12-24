@@ -268,13 +268,13 @@ export function decidePolicyUpdate(input: Readonly<{
       input.parsed.envelopeValid === true &&
       input.parsed.killGeneration !== undefined
     ) {
+      if (input.parsed.killGeneration < input.highestKillGeneration) {
+        return { kind: 'ignore_stale', code: 'kill_generation_stale' };
+      }
       const killed = input.parsed.killGeneration <= input.killBlockedUntilAbove;
       const disableScope = readDisableScope(input.raw);
       if (disableScope === null) {
         return { kind: 'clear', reason: killed ? 'kill_switched' : 'policy_unavailable', code: killed ? 'kill_switched' : 'policy_invalid' };
-      }
-      if (input.parsed.killGeneration < input.highestKillGeneration) {
-        return { kind: 'ignore_stale', code: 'kill_generation_stale' };
       }
       if (
         input.parsed.killGeneration === input.highestKillGeneration &&
@@ -303,7 +303,9 @@ export function decidePolicyUpdate(input: Readonly<{
           ? input.parsed.policyRevision !== undefined
             ? Object.freeze({ killGeneration: input.parsed.killGeneration, policyRevision: input.parsed.policyRevision })
             : killAdvanced ? null : input.disabledAtRevision
-          : sameLockedRev ? input.disabledAtRevision : null;
+          : !killAdvanced && input.parsed.policyRevision === undefined
+            ? input.disabledAtRevision
+            : sameLockedRev ? input.disabledAtRevision : null;
       return {
         kind: 'clear',
         reason: killed ? 'kill_switched' : 'policy_disabled',

@@ -42,6 +42,7 @@ import type {
   P2pSessionRole,
 } from '../src/transport/routes/p2pHandoffTypes';
 import { P2pPathController } from '../src/transport/routes/p2pPathController';
+import { decidePolicyUpdate } from '../src/transport/routes/p2pPathGuards';
 import type {
   P2pAttemptHandleContract,
   P2pPathTimers,
@@ -52,6 +53,7 @@ import {
   P2pRolloutClient,
   canonicalRolloutJsonBytes as mobileCanonicalJsonBytes,
   encodeP2pRolloutPolicyPreimage as mobileEncodePreimage,
+  parseP2pRolloutPolicyEnvelope,
   type P2pRolloutClientTarget,
 } from '../src/transport/routes/p2pRolloutClient';
 import {
@@ -1174,6 +1176,54 @@ test('P2-2: policy_disabled locks equal (K, rev) even across setPolicy(null), wh
     assert.equal(lockStack.controller.getSnapshot().diagnostics.at(-1)?.code, 'policy_invalid');
     await lockStack.controller.dispose();
   }
+
+  // RolloutClient: quality_policy_missing locks equal (K, rev) as policy disable; (K, rev+1) enables.
+  const qMissStack = setupIntegratedStack({ kp });
+  qMissStack.controller.onRelayReady(makeRelayContext());
+  const qMissEnv = signP2pRolloutPolicy(makeBody(qMissStack.timers.now, { policyRevision: 8, killGeneration: 2, qualityPolicy: undefined }), signer);
+  assert.equal((await qMissStack.client.applyEnvelope(qMissEnv, makeTarget())).reason, 'quality_policy_missing');
+  qMissStack.controller.setPolicy(null);
+  qMissStack.controller.setPolicy({
+    enabled: true, policyRevision: 8, killGeneration: 2,
+    issuedAt: qMissStack.timers.now - 1_000, expiresAt: qMissStack.timers.now + 60_000,
+    qualityPolicy: makeQualityPolicy(8, 2),
+  });
+  assert.equal(qMissStack.controller.getSnapshot().policyRevision, null);
+  assert.equal(qMissStack.controller.getSnapshot().diagnostics.at(-1)?.code, 'policy_invalid');
+  qMissStack.controller.setPolicy({
+    enabled: true, policyRevision: 9, killGeneration: 2,
+    issuedAt: qMissStack.timers.now - 1_000, expiresAt: qMissStack.timers.now + 60_000,
+    qualityPolicy: makeQualityPolicy(9, 2),
+  });
+  assert.equal(qMissStack.controller.getSnapshot().policyRevision, 9);
+  await qMissStack.controller.dispose();
+
+  // Direct decidePolicyUpdate checks: undefined policyRevision under local_scope preserves lock,
+  // and stale killGeneration wins ahead of invalid disableScope.
+  const locked = Object.freeze({ killGeneration: 2, policyRevision: 5 });
+  const keepLockDecision = decidePolicyUpdate({
+    raw: { enabled: false, disableScope: 'local_scope', policyRevision: 5, killGeneration: 2, expiresAt: 100, qualityPolicy: null },
+    parsed: { ok: false, reason: 'policy_disabled', code: 'policy_disabled', envelopeValid: true, killGeneration: 2 },
+    highestKillGeneration: 2, killBlockedUntilAbove: -1, lastAcceptedPolicyRevision: 5,
+    currentPolicyRevision: null, disabledAtRevision: locked,
+  });
+  assert.equal(keepLockDecision.kind === 'clear' && keepLockDecision.nextDisabledAtRevision === locked, true);
+  const staleScopeDecision = decidePolicyUpdate({
+    raw: { enabled: false, disableScope: 'bogus' as never, policyRevision: 9, killGeneration: 1, expiresAt: 100, qualityPolicy: null },
+    parsed: { ok: false, reason: 'policy_disabled', code: 'policy_disabled', envelopeValid: true, policyRevision: 9, killGeneration: 1 },
+    highestKillGeneration: 2, killBlockedUntilAbove: -1, lastAcceptedPolicyRevision: 5,
+    currentPolicyRevision: null, disabledAtRevision: locked,
+  });
+  assert.deepEqual(staleScopeDecision, { kind: 'ignore_stale', code: 'kill_generation_stale' });
+
+  // Throwing getter inside qualityPolicy.extensions fails closed as structured policy_malformed.
+  const extCanary = 'CANARY_EXT_THROW_534';
+  const badExt = Object.defineProperty({}, 'app.note', { get() { throw new Error(extCanary); }, enumerable: true });
+  const extBody = makeBody(1_800_000_000_000, { qualityPolicy: { ...makeQualityPolicy(1, 0), extensions: badExt } });
+  assert.throws(
+    () => parseP2pRolloutPolicyEnvelope({ v: 1, policyVersion: 'p2p-rollout-policy-v1', body: extBody, authContext: { algorithm: 'ed25519', signerKeyEpoch: 1, signature: '0'.repeat(128) } }),
+    (err: unknown) => (err as { code?: string; message?: string }).code === 'policy_malformed' && !(err as Error).message.includes(extCanary),
+  );
 });
 
 test('P2-3: applyEnvelope captures rollout target once and fails closed on throwing target getters', async () => {
