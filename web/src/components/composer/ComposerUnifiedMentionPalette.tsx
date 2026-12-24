@@ -8,10 +8,16 @@ import type {
 } from '../../lib/api';
 import { mentionProviderLabel } from '../../lib/mentions';
 import { useT } from '../../i18n/store';
+import '../../i18n/automationBridgeCatalogs';
 import type { MessageKey } from '../../i18n/types';
 import { Spinner } from '../ui';
+import {
+  AutomationKindIcon,
+  isAutomationMentionToken,
+  type AutomationPaletteCandidate,
+} from './AutomationMentionChips';
 
-export type UnifiedMentionTab = 'all' | 'files' | 'skills' | 'mcp' | 'sessions';
+export type UnifiedMentionTab = 'all' | 'files' | 'skills' | 'mcp' | 'sessions' | 'automation';
 
 export interface MentionTriggerMatch {
   start: number;
@@ -23,7 +29,8 @@ export type UnifiedMentionEntry =
   | { kind: 'file'; key: string; label: string; detail: string; hit: FileHit }
   | { kind: 'skill'; key: string; label: string; detail: string; skill: DiscoveredSkillEntry }
   | { kind: 'mcp'; key: string; label: string; detail: string; server: DiscoveredMcpEntry }
-  | { kind: 'session'; key: string; label: string; detail: string; hit: MentionHit };
+  | { kind: 'session'; key: string; label: string; detail: string; hit: MentionHit }
+  | { kind: 'automation'; key: string; label: string; detail: string; candidate: AutomationPaletteCandidate };
 
 export const MENTION_TABS: ReadonlyArray<{ id: UnifiedMentionTab; labelKey: MessageKey }> = [
   { id: 'all', labelKey: 'composer.mentionPalette.tab.all' },
@@ -31,6 +38,7 @@ export const MENTION_TABS: ReadonlyArray<{ id: UnifiedMentionTab; labelKey: Mess
   { id: 'skills', labelKey: 'composer.mentionPalette.tab.skills' },
   { id: 'mcp', labelKey: 'composer.mentionPalette.tab.mcp' },
   { id: 'sessions', labelKey: 'composer.mentionPalette.tab.sessions' },
+  { id: 'automation', labelKey: 'composer.mentionPalette.tab.automation' },
 ];
 
 export function detectMentionTrigger(value: string, caret: number): MentionTriggerMatch | null {
@@ -63,6 +71,7 @@ export function areMentionsManagedByPalette(
     (token) =>
       token.startsWith('@skill:') ||
       token.startsWith('@mcp:') ||
+      isAutomationMentionToken(token) ||
       insertedTokens.has(token),
   );
 }
@@ -74,6 +83,7 @@ export function buildUnifiedMentionEntries({
   skills,
   mcpServers,
   sessions,
+  automation = [],
 }: {
   tab: UnifiedMentionTab;
   query: string;
@@ -81,6 +91,7 @@ export function buildUnifiedMentionEntries({
   skills: readonly DiscoveredSkillEntry[];
   mcpServers: readonly DiscoveredMcpEntry[];
   sessions: readonly MentionHit[];
+  automation?: readonly AutomationPaletteCandidate[];
 }): UnifiedMentionEntry[] {
   const q = query.trim().toLowerCase();
   const matches = (value: string) => !q || value.toLowerCase().includes(q);
@@ -143,6 +154,21 @@ export function buildUnifiedMentionEntries({
         hit,
       });
       if (items.filter((i) => i.kind === 'session').length >= sessCap) break;
+    }
+  }
+
+  if (tab === 'all' || tab === 'automation') {
+    const autoCap = tab === 'all' ? 6 : 20;
+    for (const candidate of automation) {
+      if (!matches(`${candidate.label} ${candidate.detail} ${candidate.automationKind}`)) continue;
+      items.push({
+        kind: 'automation',
+        key: candidate.key,
+        label: candidate.label,
+        detail: candidate.detail,
+        candidate,
+      });
+      if (items.filter((i) => i.kind === 'automation').length >= autoCap) break;
     }
   }
 
@@ -221,6 +247,8 @@ export function ComposerUnifiedMentionPalette({
               <Sparkles size={12} aria-hidden="true" />
             ) : entry.kind === 'mcp' ? (
               <Server size={12} aria-hidden="true" />
+            ) : entry.kind === 'automation' ? (
+              <AutomationKindIcon kind={entry.candidate.automationKind} />
             ) : (
               <Link2 size={12} aria-hidden="true" />
             )}

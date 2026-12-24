@@ -22,6 +22,7 @@ import { InputReusePopover, InputReuseTrigger } from './composer/InputReusePopov
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import { ComposerAttachmentsList, ComposerCitationsList, ComposerPickers, useComposerPickers } from './composer/ComposerPickers';
+import { AutomationMentionChips, serializeAutomationContextForPrompt } from './composer/AutomationMentionChips';
 import { ComposerImageAttachButton, ComposerImageFileInput } from './composer/ComposerImageControls';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { IconButton } from './ui';
@@ -186,6 +187,7 @@ function ScopedComposer({
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
+    const outboundText = serializeAutomationContextForPrompt(message.text, message.automationChips);
     if (message.projectSelection && (targetProvider !== currentProvider || currentProvider !== 'codex')) {
       throw new Error(t('projectContext.unsupported'));
     }
@@ -195,7 +197,7 @@ function ScopedComposer({
       }
       const handoff = await api.handoffTurn(hostId, sessionId, {
         targetProvider,
-        text: message.text,
+        text: outboundText,
         model: menus.modelOverride || undefined,
         effort: menus.effortOverride || undefined,
         mode: targetProvider === 'agy' ? (menus.agyMode || undefined) : undefined,
@@ -207,7 +209,7 @@ function ScopedComposer({
       return { ok: true, mode: 'start' };
     }
     if (isAgy && resolvedAgyId) {
-      await api.agySend(hostId, resolvedAgyId, message.text, {
+      await api.agySend(hostId, resolvedAgyId, outboundText, {
         model: menus.modelOverride || undefined,
         effort: menus.effortOverride || undefined,
         mode: menus.agyMode || undefined,
@@ -216,7 +218,7 @@ function ScopedComposer({
       return { ok: true, mode: 'start' };
     }
     return api.sendMessage(hostId, sessionId, {
-      text: message.text,
+      text: outboundText,
       images: message.attachments.length > 0 ? message.attachments : undefined,
       mode,
       model: menus.modelOverride || undefined,
@@ -237,7 +239,7 @@ function ScopedComposer({
     storePending([
       ...pending,
       {
-        id: `pending-${Date.now()}-${pending.length}`, text, attachments,
+        id: `pending-${Date.now()}-${pending.length}`, text, attachments, automationChips: pickers.automationChips,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
         projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
       },
@@ -259,7 +261,7 @@ function ScopedComposer({
       }
       if (attachments.length > 0) {
         const message = {
-          id: `steer-${Date.now()}-${pending.length}`, text, attachments,
+          id: `steer-${Date.now()}-${pending.length}`, text, attachments, automationChips: pickers.automationChips,
           citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
           projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
         };
@@ -274,11 +276,11 @@ function ScopedComposer({
 
     setBusy(true);
     setError('');
-    const draftCitations = pickers.citations;
+    const draftCitations = pickers.citations; const draftAutomation = pickers.automationChips ?? [];
     const optimisticId = hostId && sessionId ? beginOptimisticSend({ hostId, sessionId, text }) : null;
     resetDraft();
     const message = {
-      id: `draft-${Date.now()}`, text, attachments,
+      id: `draft-${Date.now()}`, text, attachments, automationChips: draftAutomation,
       citationSnapshotIds: draftCitations.map((entry) => entry.citation.snapshotId),
       projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
     };
@@ -298,7 +300,7 @@ function ScopedComposer({
         persistText(text);
         replaceAttachments(attachments);
         setProjectContext(projectContext);
-        pickers.restoreCitations(draftCitations);
+        pickers.restoreCitations(draftCitations); pickers.restoreAutomationChips?.(draftAutomation);
       }
       if (cause instanceof ApiError && cause.code === 'image_input_unsupported') {
         setError(t('composer.error.imagesUnsupported'));
@@ -431,6 +433,7 @@ function ScopedComposer({
         citations={pickers.citations}
         onRemove={pickers.removeCitation}
       />
+      <AutomationMentionChips chips={pickers.automationChips ?? []} onRemove={pickers.removeAutomationChip ?? (() => {})} />
 
       {confirmInterrupt ? (
         <div className="interrupt-confirm">

@@ -32,6 +32,7 @@ import { gitWorktreeSettingsRouter, gitWorktreesRouter } from "./routes/gitWorkt
 import { deviceStorageRouter } from "./routes/deviceStorage.js";
 import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { imageStudioRouter } from "./routes/imageStudio.js";
+import { automationRouter } from "./automation/router.js";
 import { createMobileIdentityRouter } from "./routes/mobileIdentity.js";
 import { createModelGatewayRouter } from "./routes/modelGateway.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
@@ -408,6 +409,7 @@ app.use("/api/hosts", deviceStorageRouter);
 app.use("/api/settings", voiceSettingsRouter);
 app.use("/api/voice", voiceRouter);
 app.use("/api/image-studio", imageStudioRouter);
+app.use("/api/automation", automationRouter);
 if (mobileRuntime.sshAuthorizedKeyProvisioner) {
   app.use(
     "/api/mobile/ssh/authorized-keys",
