@@ -43,14 +43,24 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install pinned Android SDK, build-tools and NDK
-        run: >-
-          sdkmanager --install
-          "platforms;android-${ANDROID_COMPILE_SDK}"
-          "build-tools;${ANDROID_BUILD_TOOLS}"
-          "ndk;${ANDROID_NDK_VERSION}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -n 1)"
+          [[ -n "$SDKMANAGER" ]] || { echo "::error::Android sdkmanager is missing under $SDK_ROOT/cmdline-tools"; exit 1; }
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          {
+            dirname "$SDKMANAGER"
+            printf '%s\n' "$SDK_ROOT/platform-tools"
+            printf '%s\n' "$SDK_ROOT/build-tools/${ANDROID_BUILD_TOOLS}"
+          } >> "$GITHUB_PATH"
 
       - name: Install pinned bundletool
         shell: bash
