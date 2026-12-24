@@ -5,6 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getUserSetting, setUserSetting } from "./db.js";
+import {
+  encryptVoiceApiKey,
+  readVoiceApiKeyWithMigration,
+  redactVoiceSecret,
+  voiceApiKeyHintOf,
+} from "./voice/crypto.js";
+import { VoiceError } from "./voice/types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -17,13 +24,21 @@ export interface VoiceSettingsPublic {
   apiBaseUrl: string;
   apiModel: string;
   apiKeyConfigured: boolean;
+  apiKeyHint?: string | null;
   localCliPath: string;
   localModelPath: string;
   localExtraArgs: string;
 }
 
-export interface VoiceSettingsStored extends Omit<VoiceSettingsPublic, "apiKeyConfigured"> {
+export interface VoiceSettingsStored extends Omit<VoiceSettingsPublic, "apiKeyConfigured" | "apiKeyHint"> {
   apiKey: string;
+  apiKeyEnc?: string | null;
+  apiKeyHint?: string | null;
+}
+
+interface VoiceSettingsPersisted extends Omit<VoiceSettingsPublic, "apiKeyConfigured"> {
+  apiKeyEnc: string | null;
+  apiKeyHint: string | null;
 }
 
 export interface VoiceCliProbeResult {
@@ -82,7 +97,23 @@ export function toPublicVoiceSettings(stored: VoiceSettingsStored): VoiceSetting
     language: stored.language,
     apiBaseUrl: stored.apiBaseUrl,
     apiModel: stored.apiModel,
-    apiKeyConfigured: stored.apiKey.trim().length > 0,
+    apiKeyConfigured: Boolean(stored.apiKeyEnc || stored.apiKey.trim()),
+    apiKeyHint: stored.apiKeyHint ?? voiceApiKeyHintOf(stored.apiKey),
+    localCliPath: stored.localCliPath,
+    localModelPath: stored.localModelPath,
+    localExtraArgs: stored.localExtraArgs,
+  };
+}
+
+function toPersistedVoiceSettings(stored: VoiceSettingsStored): VoiceSettingsPersisted {
+  return {
+    enabled: stored.enabled,
+    backend: stored.backend,
+    language: stored.language,
+    apiBaseUrl: stored.apiBaseUrl,
+    apiModel: stored.apiModel,
+    apiKeyEnc: stored.apiKeyEnc ?? null,
+    apiKeyHint: stored.apiKeyHint ?? voiceApiKeyHintOf(stored.apiKey),
     localCliPath: stored.localCliPath,
     localModelPath: stored.localModelPath,
     localExtraArgs: stored.localExtraArgs,
@@ -131,30 +162,59 @@ export function parseLocalExtraArgs(raw: string): string[] {
 
 export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored {
   const raw = getUserSetting(userId, VOICE_STT_SETTINGS_KEY);
-  if (!raw) return { ...DEFAULT_VOICE_SETTINGS_STORED };
+  if (!raw) {
+    return { ...DEFAULT_VOICE_SETTINGS_STORED, apiKeyEnc: null, apiKeyHint: null };
+  }
+  let parsed: Partial<VoiceSettingsStored> & { apiKeyEnc?: string | null; apiKeyHint?: string | null };
   try {
-    const parsed = JSON.parse(raw) as Partial<VoiceSettingsStored>;
-    return {
-      enabled: parsed.enabled === true,
-      backend:
-        parsed.backend === "api" || parsed.backend === "local-cli" || parsed.backend === "browser"
-          ? parsed.backend
-          : DEFAULT_VOICE_SETTINGS_STORED.backend,
-      language: typeof parsed.language === "string" && parsed.language.trim() ? parsed.language.trim() : "auto",
-      apiBaseUrl: typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
-        ? parsed.apiBaseUrl.trim()
-        : DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
-      apiModel: typeof parsed.apiModel === "string" && parsed.apiModel.trim()
-        ? parsed.apiModel.trim()
-        : DEFAULT_VOICE_SETTINGS_STORED.apiModel,
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-      localCliPath: typeof parsed.localCliPath === "string" ? parsed.localCliPath : "",
-      localModelPath: typeof parsed.localModelPath === "string" ? parsed.localModelPath : "",
-      localExtraArgs: typeof parsed.localExtraArgs === "string" ? parsed.localExtraArgs : "",
+    parsed = JSON.parse(raw) as Partial<VoiceSettingsStored> & {
+      apiKeyEnc?: string | null;
+      apiKeyHint?: string | null;
     };
   } catch {
-    return { ...DEFAULT_VOICE_SETTINGS_STORED };
+    return { ...DEFAULT_VOICE_SETTINGS_STORED, apiKeyEnc: null, apiKeyHint: null };
   }
+
+  let migratedKey: ReturnType<typeof readVoiceApiKeyWithMigration>;
+  try {
+    migratedKey = readVoiceApiKeyWithMigration({
+      apiKeyEnc: typeof parsed.apiKeyEnc === "string" ? parsed.apiKeyEnc : null,
+      apiKey: "apiKey" in parsed
+        ? (typeof parsed.apiKey === "string" ? parsed.apiKey : null)
+        : undefined,
+    });
+  } catch (error) {
+    if (error instanceof VoiceError) {
+      throw new VoiceSttError(error.status, error.code, error.message);
+    }
+    throw error;
+  }
+
+  const stored: VoiceSettingsStored = {
+    enabled: parsed.enabled === true,
+    backend:
+      parsed.backend === "api" || parsed.backend === "local-cli" || parsed.backend === "browser"
+        ? parsed.backend
+        : DEFAULT_VOICE_SETTINGS_STORED.backend,
+    language: typeof parsed.language === "string" && parsed.language.trim() ? parsed.language.trim() : "auto",
+    apiBaseUrl: typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
+      ? parsed.apiBaseUrl.trim()
+      : DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
+    apiModel: typeof parsed.apiModel === "string" && parsed.apiModel.trim()
+      ? parsed.apiModel.trim()
+      : DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+    apiKey: migratedKey.plaintext,
+    apiKeyEnc: migratedKey.apiKeyEnc,
+    apiKeyHint: migratedKey.apiKeyHint,
+    localCliPath: typeof parsed.localCliPath === "string" ? parsed.localCliPath : "",
+    localModelPath: typeof parsed.localModelPath === "string" ? parsed.localModelPath : "",
+    localExtraArgs: typeof parsed.localExtraArgs === "string" ? parsed.localExtraArgs : "",
+  };
+
+  if (migratedKey.migrated) {
+    setUserSetting(userId, VOICE_STT_SETTINGS_KEY, JSON.stringify(toPersistedVoiceSettings(stored)));
+  }
+  return stored;
 }
 
 export function getUserVoiceSettingsPublic(userId: string): VoiceSettingsPublic {
@@ -174,10 +234,16 @@ export function setUserVoiceSettings(userId: string, input: unknown): VoiceSetti
   }
 
   let apiKey = current.apiKey;
+  let apiKeyEnc = current.apiKeyEnc ?? null;
+  let apiKeyHint = current.apiKeyHint ?? voiceApiKeyHintOf(current.apiKey);
   if (obj.clearApiKey === true) {
     apiKey = "";
+    apiKeyEnc = null;
+    apiKeyHint = null;
   } else if (typeof obj.apiKey === "string" && obj.apiKey.trim().length > 0) {
     apiKey = cleanSingleLine(obj.apiKey, 512, "apiKey", current.apiKey);
+    apiKeyEnc = encryptVoiceApiKey(apiKey);
+    apiKeyHint = voiceApiKeyHintOf(apiKey);
   }
 
   const nextExtraArgs = cleanSingleLine(obj.localExtraArgs, 400, "localExtraArgs", current.localExtraArgs);
@@ -192,12 +258,14 @@ export function setUserVoiceSettings(userId: string, input: unknown): VoiceSetti
       : current.apiBaseUrl,
     apiModel: cleanSingleLine(obj.apiModel, 128, "apiModel", current.apiModel) || "whisper-1",
     apiKey,
+    apiKeyEnc,
+    apiKeyHint,
     localCliPath: cleanSingleLine(obj.localCliPath, 512, "localCliPath", current.localCliPath),
     localModelPath: cleanSingleLine(obj.localModelPath, 512, "localModelPath", current.localModelPath),
     localExtraArgs: nextExtraArgs,
   };
 
-  setUserSetting(userId, VOICE_STT_SETTINGS_KEY, JSON.stringify(next));
+  setUserSetting(userId, VOICE_STT_SETTINGS_KEY, JSON.stringify(toPersistedVoiceSettings(next)));
   return toPublicVoiceSettings(next);
 }
 
@@ -386,7 +454,10 @@ export async function transcribeVoiceAudio(
     });
 
     if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      const detail = redactVoiceSecret(
+        (await response.text().catch(() => "")).slice(0, 300),
+        settings.apiKey,
+      );
       throw new VoiceSttError(
         502,
         "stt_api_failed",

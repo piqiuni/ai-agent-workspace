@@ -1,12 +1,12 @@
 import * as React from 'react';
 import { useEffect, useState } from 'react';
 import { Mic, Search, ShieldCheck, Trash2 } from 'lucide-react';
-import {
-  api,
-  ApiError,
-  type VoiceBackend,
-  type VoiceCliProbeResult,
-  type VoiceSettingsPublic,
+import { api, ApiError } from '../../lib/api';
+import type {
+  VoiceBackend,
+  VoiceCliProbeResult,
+  VoiceDuplexSettingsPublic,
+  VoiceSettingsPublic,
 } from '../../lib/api';
 import {
   DEFAULT_VOICE_SETTINGS,
@@ -16,10 +16,12 @@ import {
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import { VoiceDuplexSettingsSection } from './VoiceDuplexSettingsSection';
 
 export interface VoiceSettingsPanelProps {
   initialSettings?: VoiceSettingsPublic;
   initialProbe?: VoiceCliProbeResult | null;
+  initialDuplexSettings?: VoiceDuplexSettingsPublic;
   autoLoad?: boolean;
 }
 
@@ -32,6 +34,7 @@ function errMsg(error: unknown, fallback: string): string {
 export function VoiceSettingsPanel({
   initialSettings,
   initialProbe = null,
+  initialDuplexSettings,
   autoLoad = true,
 }: VoiceSettingsPanelProps) {
   const { t } = useT();
@@ -324,6 +327,11 @@ export function VoiceSettingsPanel({
           </button>
         </div>
       </form>
+
+      <VoiceDuplexSettingsSection
+        initialSettings={initialDuplexSettings}
+        autoLoad={autoLoad}
+      />
     </section>
   );
 }
