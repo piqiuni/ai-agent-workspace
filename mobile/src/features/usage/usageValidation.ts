@@ -1,6 +1,8 @@
+import { isUnsafeMobileUsageText } from './usageTextSafety';
 import {
   MOBILE_USAGE_PROVIDERS,
   MOBILE_USAGE_RANGES,
+  MOBILE_USAGE_TRUNCATED_ARRAYS,
   type MobileUsageBudget,
   type MobileUsageBudgetScope,
   type MobileUsageBudgetStatus,
@@ -16,6 +18,7 @@ import {
   type MobileUsageRange,
   type MobileUsageSyncMeta,
   type MobileUsageTokenTotals,
+  type MobileUsageTruncatedArray,
 } from './types';
 
 const COST_SOURCES: readonly MobileUsageCostSource[] = ['native', 'estimated', 'unpriced', 'mixed'];
@@ -29,16 +32,8 @@ const QUOTA_PROVIDERS: readonly MobileUsageQuotaProviderId[] = ['codex', 'claude
 const BUDGET_SCOPES: readonly MobileUsageBudgetScope[] = ['global', ...MOBILE_USAGE_PROVIDERS];
 const BILLING_MODES = ['api', 'subscription'] as const;
 
-const SECRET_TEXT =
-  /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|client[_-]?key|app[_-]?key|ssh[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|passphrase|secret|cookie|cookies|set-cookie|authorization|credential|credentials|clientSecret|apiKey)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
-const ABSOLUTE_PATH =
-  /(?:^|[^A-Za-z0-9_.-])(?:[A-Za-z]:[\\/]|\\\\[^\s\\]+\\|\/(?:actions-runner|app|applications|apps|bin|boot|build|builds|code|data|dev|etc|github|home|lib|lib32|lib64|library|media|mnt|nix|opt|private|proc|project|projects|repo|repos|root|run|sbin|sdcard|share|snap|srv|storage|sys|system|tmp|users|usr|var|volumes|work|workspace|workspaces|www)(?:\/|$)|~[\\/]|\/Volumes\/|file:\/\/)/i;
-const URL_TEXT = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]*/i;
-const IDENTITY_TEXT =
-  /(?:^|[\s"'`=(:,;])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|@[A-Za-z0-9_][A-Za-z0-9_.-]{1,})/i;
-const USERINFO_TEXT = /[A-Za-z0-9._%+-]+:[^\s@/]+@[A-Za-z0-9.-]+/;
-const CONTROL_TEXT =
-  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+export { isUnsafeMobileUsageText } from './usageTextSafety';
+
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MONTH_UTC = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -51,21 +46,15 @@ function exactKeys(value: Record<string, unknown>, expected: readonly string[]):
   return keys.length === expected.length && keys.every((key) => expected.includes(key));
 }
 
-export function isUnsafeMobileUsageText(value: string): boolean {
-  return (
-    CONTROL_TEXT.test(value) ||
-    SECRET_TEXT.test(value) ||
-    ABSOLUTE_PATH.test(value) ||
-    URL_TEXT.test(value) ||
-    IDENTITY_TEXT.test(value) ||
-    USERINFO_TEXT.test(value)
-  );
-}
-
 function safeText(value: unknown, max = 160): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > max || isUnsafeMobileUsageText(trimmed)) {
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > max ||
+    isUnsafeMobileUsageText(value) ||
+    isUnsafeMobileUsageText(trimmed)
+  ) {
     return null;
   }
   return trimmed;
@@ -141,13 +130,8 @@ function closeEnough(left: number, right: number): boolean {
   return Math.abs(left - right) <= 1e-6 * Math.max(1, Math.abs(left), Math.abs(right));
 }
 
-function budgetUsdClose(left: number, right: number): boolean {
-  return Math.abs(left - right) <= 1e-5 * Math.max(1, Math.abs(left), Math.abs(right));
-}
-
-function budgetPercentClose(left: number, right: number): boolean {
-  return Math.abs(left - right) <= 0.011;
-}
+function budgetUsdClose(left: number, right: number): boolean { return Math.abs(left - right) <= 1e-5; }
+function budgetPercentClose(left: number, right: number): boolean { return Math.abs(left - right) <= 0.011; }
 
 function parseCacheHitRate(value: unknown): number | null | undefined {
   if (value === null) return null;
@@ -708,6 +692,13 @@ function uniqueBy<T>(items: readonly T[], key: (item: T) => string): boolean {
   return new Set(items.map(key)).size === items.length;
 }
 
+function parseTruncatedArrays(value: unknown): readonly MobileUsageTruncatedArray[] | null {
+  if (!Array.isArray(value) || value.length > MOBILE_USAGE_TRUNCATED_ARRAYS.length) return null;
+  const allowed = new Set<unknown>(MOBILE_USAGE_TRUNCATED_ARRAYS);
+  if (value.some((entry) => !allowed.has(entry)) || new Set(value).size !== value.length) return null;
+  return Object.freeze(MOBILE_USAGE_TRUNCATED_ARRAYS.filter((entry) => value.includes(entry)));
+}
+
 export function isMobileUsageRange(value: unknown): value is MobileUsageRange {
   return MOBILE_USAGE_RANGES.includes(value as MobileUsageRange);
 }
@@ -725,6 +716,7 @@ export function validateMobileUsageOverview(value: unknown): MobileUsageOverview
       'quotas',
       'budgets',
       'syncMeta',
+      'truncatedArrays',
     ]) ||
     !isMobileUsageRange(value.range)
   ) {
@@ -734,11 +726,13 @@ export function validateMobileUsageOverview(value: unknown): MobileUsageOverview
   const totals = parseTotals(value.totals);
   const byCost = parseCostBreakdown(value.byCost);
   const syncMeta = parseSyncMeta(value.syncMeta);
+  const truncatedArrays = parseTruncatedArrays(value.truncatedArrays);
   if (
     generatedAt === null ||
     totals === null ||
     byCost === null ||
     syncMeta === null ||
+    truncatedArrays === null ||
     !Array.isArray(value.byModel) ||
     value.byModel.length > 500 ||
     !Array.isArray(value.byProvider) ||
@@ -794,5 +788,6 @@ export function validateMobileUsageOverview(value: unknown): MobileUsageOverview
     quotas: Object.freeze(quotaRows),
     budgets: Object.freeze(budgetRows),
     syncMeta,
+    truncatedArrays,
   });
 }

@@ -255,8 +255,10 @@ test("usage resource scopes work through the protocol while missing scopes and e
   assert.equal(usageResponse.response.ok, true);
   const usageResult = (usageResponse.response as SuccessResponse).result as {
     range: string;
+    truncatedArrays: string[];
   };
   assert.equal(usageResult.range, "7d");
+  assert.deepEqual(usageResult.truncatedArrays, []);
 
   const missingScopes = createStack({ auth: auth({ grantScopes: undefined }) });
   await hello(missingScopes.connection, missingScopes.delivered);
@@ -303,10 +305,12 @@ test("maximum usage arrays stay within the 64 KiB control frame budget and keep 
     byModel: unknown[];
     quotas: unknown[];
     totals: { totalTokens: number };
+    truncatedArrays: string[];
   };
   assert.equal(result.byModel.length, 0);
   assert.ok(result.quotas.length > 0 && result.quotas.length < 256);
   assert.equal(result.totals.totalTokens, 1_100);
+  assert.deepEqual(result.truncatedArrays, ["byModel", "quotas"]);
   assert.equal(stack.connection.phase(), "ready");
   const second = await sendUsage(stack.connection, stack.delivered, { range: "30d" });
   assert.equal(second.response.ok, true);

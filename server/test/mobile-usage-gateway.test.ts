@@ -470,8 +470,10 @@ test("usage.read grants advertise and serve the allowlisted read-only overview o
     "range",
     "syncMeta",
     "totals",
+    "truncatedArrays",
   ]);
   assert.equal(result.range, "7d");
+  assert.deepEqual(result.truncatedArrays, []);
   assert.deepEqual(queried, [
     {
       userId: "user-usage-1",

@@ -238,6 +238,7 @@ function readyOverview(range: MobileUsageOverview['range']): MobileUsageOverview
       hostsTotal: 1,
       stale: false,
     },
+    truncatedArrays: [],
   };
 }
 
@@ -296,6 +297,7 @@ function emptyOverview(range: MobileUsageOverview['range']): MobileUsageOverview
       hostsTotal: 0,
       stale: true,
     },
+    truncatedArrays: [],
   };
 }
 

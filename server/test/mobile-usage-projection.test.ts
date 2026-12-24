@@ -315,7 +315,9 @@ test("mobile usage projection maps the strict public allowlist and drops owner-o
     "range",
     "syncMeta",
     "totals",
+    "truncatedArrays",
   ]);
+  assert.deepEqual(projected.truncatedArrays, []);
   assert.equal(projected.range, "7d");
   assert.equal(projected.generatedAt, 1_800_000_000_000);
   assert.deepEqual(sortedKeys(projected.totals), [
@@ -457,7 +459,9 @@ test("mobile usage projection redacts paths, URLs, secrets, and unsafe opaque ID
   assert.match(quota.hostId, /^host-[0-9a-f]{12}$/);
   assert.match(quota.limitId, /^limit-[0-9a-f]{12}$/);
   assert.equal(quota.credits?.balance, null);
-  assert.equal(quota.planType, "[redacted-url]");
+  assert.equal(quota.hostName, "Host");
+  assert.equal(quota.limitName, null);
+  assert.equal(quota.planType, null);
   assert.equal(quota.primary?.usedPercent, 30.01);
   assert.equal(quota.primary?.remainingPercent, 69.99);
   const serialized = JSON.stringify(projected);
@@ -471,26 +475,49 @@ test("mobile usage projection redacts paths, URLs, secrets, and unsafe opaque ID
   ]) {
     assert.equal(serialized.includes(leaked), false, leaked);
   }
-  assert.equal(quota.limitName?.includes("synthetic"), false);
 });
 
 test("mobile usage projection rejects or redacts full URL, POSIX/home path, email, identity, and control variants", () => {
   const variants = [
+    "<alice@example.com>",
+    "[alice@example.com]",
+    "{alice@example.com}",
+    "“alice@example.com”",
+    "联系人：alice@example.com",
+    "（alice@example.com）",
+    "x/foo@example.com",
+    "dir\\foo@example.com",
+    "x/@alice",
+    "<@alice>",
+    "alice@example.com",
+    "alice@prod-host",
+    "@alice",
+    "fullwidth＠example.com",
+    "mailto:alice@example.com",
+    "mailto:alice",
+    "ftp://files.example.invalid/a",
+    "file:///workspace/secret",
     "ssh://alice:secret@prod-host",
     "wss://user:pass@example.invalid/socket",
     "git+ssh://alice@example.invalid/repo",
     "/workspace/alice/secret",
     "/projects/acme/private",
+    "/app/private",
     "~/models/private",
+    "~alice/private",
+    "~alice\\private",
+    "\\Users\\alice\\secret",
+    "\\workspace\\alice\\secret",
     "\\\\prod-host\\share\\secret",
-    "alice@example.com",
-    "alice@prod-host",
-    "@alice",
+    "//host/share",
+    "\\\\?\\C:\\Users\\alice\\secret",
+    "C:\\Users\\alice\\secret",
     "control\u0007char",
+    "word\u2060joiner",
+    "word\u200djoiner",
+    "zero\u200bwidth",
     "bidi\u202eoverride",
   ];
-  const unsafe =
-    /(?:[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]|\b[A-Za-z][A-Za-z0-9+.-]*:\/\/|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+|~[\\/]|\/(?:workspace|projects|home|root|users|etc|var|tmp)(?:\/|$)|[A-Za-z]:[\\/]|\\\\)/i;
   for (const variant of variants) {
     const raw = mobileUsageOverviewFixture();
     raw.quotas[0]!.hostName = variant;
@@ -504,29 +531,11 @@ test("mobile usage projection rejects or redacts full URL, POSIX/home path, emai
     const model = projected.byModel[0]!;
     assert.match(quota.hostId, /^host-[0-9a-f]{12}$/, variant);
     assert.match(quota.limitId, /^limit-[0-9a-f]{12}$/, variant);
-    assert.equal(unsafe.test(quota.hostName), false, `${variant} -> ${quota.hostName}`);
-    assert.equal(unsafe.test(quota.limitName ?? ""), false, `${variant} -> ${quota.limitName}`);
-    assert.equal(unsafe.test(quota.planType ?? ""), false, `${variant} -> ${quota.planType}`);
-    assert.equal(unsafe.test(model.model), false, `${variant} -> ${model.model}`);
+    assert.equal(quota.hostName, "Host", variant);
+    assert.equal(quota.limitName, null, variant);
+    assert.equal(quota.planType, null, variant);
+    assert.equal(model.model, "unknown", variant);
     assert.equal(JSON.stringify(projected).includes(variant), false, variant);
-  }
-  for (const variant of [
-    "alice@example.com",
-    "alice@prod-host",
-    "@alice",
-    "control\u0007char",
-    "bidi\u202eoverride",
-  ]) {
-    const raw = mobileUsageOverviewFixture();
-    raw.quotas[0]!.hostName = variant;
-    raw.quotas[0]!.limitName = variant;
-    raw.quotas[0]!.planType = variant;
-    raw.byModel[0]!.model = variant;
-    const projected = projectMobileUsageOverview(raw);
-    assert.equal(projected.quotas[0]?.hostName, "Host", variant);
-    assert.equal(projected.quotas[0]?.limitName, null, variant);
-    assert.equal(projected.quotas[0]?.planType, null, variant);
-    assert.equal(projected.byModel[0]?.model, "unknown", variant);
   }
 });
 
@@ -676,6 +685,19 @@ test("mobile usage projection rejects inconsistent budget math and contradictory
     (raw) => { raw.budgets[1]!.remainingTokens = 700_000; },
     (raw) => { raw.budgets[1]!.tokenUsedPercent = 10; },
     (raw) => { raw.syncMeta.hostsTotal = 1; },
+    (raw) => {
+      raw.budgets[0] = {
+        ...raw.budgets[0]!,
+        monthlyUsdLimit: 1_000_000_000,
+        usedUsd: 100,
+        remainingUsd: 999_990_000,
+        usdUsedPercent: 0,
+        monthlyTokenLimit: null,
+        remainingTokens: null,
+        tokenUsedPercent: null,
+        status: "ok",
+      };
+    },
   ];
   for (const mutate of mutations) {
     const raw = mobileUsageOverviewFixture();
@@ -747,6 +769,7 @@ test("mobile usage projection deterministically trims arrays to the 64 KiB respo
   assert.equal(projected.totals.totalTokens, raw.totals.totalTokens);
   assert.equal(projected.budgets[0]?.scope, "global");
   assert.equal(projected.syncMeta.hostsSynced, 2);
+  assert.deepEqual(projected.truncatedArrays, ["byModel", "quotas"]);
 
   const modelsHeavy = largeUsageOverview();
   modelsHeavy.quotas = mobileUsageOverviewFixture().quotas;
@@ -755,6 +778,7 @@ test("mobile usage projection deterministically trims arrays to the 64 KiB respo
   assert.ok(trimmedModels.byModel.length > 0 && trimmedModels.byModel.length < 500);
   assert.ok(fullResponseBytes(trimmedModels) <= 64 * 1024);
   assert.equal(trimmedModels.byModel[0]?.model, modelsHeavy.byModel[0]?.model);
+  assert.deepEqual(trimmedModels.truncatedArrays, ["byModel"]);
 
   const quotasHeavy = largeUsageOverview();
   quotasHeavy.byModel = mobileUsageOverviewFixture().byModel;
@@ -762,6 +786,7 @@ test("mobile usage projection deterministically trims arrays to the 64 KiB respo
   assert.equal(trimmedQuotas.byModel.length, 4);
   assert.ok(trimmedQuotas.quotas.length > 0 && trimmedQuotas.quotas.length < 256);
   assert.ok(fullResponseBytes(trimmedQuotas) <= 64 * 1024);
+  assert.deepEqual(trimmedQuotas.truncatedArrays, ["quotas"]);
 
   const base = mobileUsageOverviewFixture();
   const full = projectMobileUsageOverview(base);
@@ -769,12 +794,14 @@ test("mobile usage projection deterministically trims arrays to the 64 KiB respo
   const exact = projectMobileUsageOverview(base, { maxResultBytes: fullBytes });
   assert.equal(exact.byModel.length, full.byModel.length);
   assert.equal(exact.quotas.length, full.quotas.length);
+  assert.deepEqual(exact.truncatedArrays, []);
   const near = projectMobileUsageOverview(base, { maxResultBytes: fullBytes - 1 });
   assert.ok(Buffer.byteLength(JSON.stringify(near), "utf8") <= fullBytes - 1);
   assert.ok(
     near.byModel.length < full.byModel.length ||
       near.quotas.length < full.quotas.length,
   );
+  assert.ok(near.truncatedArrays.length > 0);
   assert.throws(
     () => projectMobileUsageOverview(base, { maxResultBytes: 64 }),
     MobileUsageProjectionError,

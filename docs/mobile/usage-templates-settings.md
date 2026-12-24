@@ -41,9 +41,12 @@ installation, and machine configuration.
 - The Gateway enforces the 64 KiB control-frame budget on the complete response
   envelope. Oversized valid projections deterministically trim the larger of
   `byModel`/`quotas` from the tail while preserving totals, providers, cost
-  breakdown, budgets, and sync metadata; malformed owner data fails closed. The
-  mobile validator keeps strict bounded-array limits and never converts invalid
-  or truncated-looking payloads into empty/zero data.
+  breakdown, budgets, and sync metadata; trimming is reported explicitly via
+  `truncatedArrays` (`byModel`/`quotas`), and `UsageSummaryView` shows a
+  truncation warning instead of claiming that unpriced/mixed/quota details are
+  absent. Malformed owner data fails closed. The mobile validator requires
+  `truncatedArrays` and keeps strict bounded-array limits; it never converts
+  invalid payloads into empty/zero data.
 
 The mobile public projection intentionally omits daily series, session titles,
 workspace paths, synchronization controls, pricing overrides, remote pricing

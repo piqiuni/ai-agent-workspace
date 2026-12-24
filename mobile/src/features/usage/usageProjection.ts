@@ -252,5 +252,6 @@ export function projectMobileUsage(overview: MobileUsageOverview): MobileUsageSu
       hostsSynced: overview.syncMeta.hostsSynced,
       hostsTotal: overview.syncMeta.hostsTotal,
     }),
+    truncatedArrays: overview.truncatedArrays,
   });
 }

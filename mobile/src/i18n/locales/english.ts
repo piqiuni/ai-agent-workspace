@@ -598,7 +598,7 @@ import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionE
     unknown: 'Unknown',
     unpricedModels: 'Unpriced models',
     noUnpricedModels: 'No unpriced model is present in this snapshot.',
-    mixedModels: 'Mixed cost sources', noMixedModels: 'No mixed-source model is present in this snapshot.', mixedModelNotice: 'native and estimated costs are preserved separately',
+    mixedModels: 'Mixed cost sources', noMixedModels: 'No mixed-source model is present in this snapshot.', mixedModelNotice: 'native and estimated costs are preserved separately', truncatedNotice: 'Some usage details were truncated to fit the Gateway response size limit.', modelsTruncatedNotice: 'Model details were truncated to fit the response size limit; unpriced or mixed models may be missing from this list.',
     unknownModel: 'Unknown model',
     tokenBreakdown: 'Token breakdown',
     input: 'Input',

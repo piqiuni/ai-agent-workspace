@@ -605,7 +605,7 @@ export const chinese: AppCopy = {
     apiEquivalent: 'API 等效估算，不代表实际扣费',
     unknown: '未知',
     unpricedModels: '未定价模型',
-    noUnpricedModels: '当前快照中没有未定价模型。', mixedModels: '混合费用来源模型', noMixedModels: '当前快照中没有混合费用来源模型。', mixedModelNotice: '原生费用与估算费用分别保留',
+    noUnpricedModels: '当前快照中没有未定价模型。', mixedModels: '混合费用来源模型', noMixedModels: '当前快照中没有混合费用来源模型。', mixedModelNotice: '原生费用与估算费用分别保留', truncatedNotice: '部分用量明细因网关响应大小限制已被截断。', modelsTruncatedNotice: '模型明细因响应大小限制已被截断，未定价或混合来源模型可能未完整显示。',
     unknownModel: '未知模型',
     tokenBreakdown: 'Token 明细',
     input: '输入',

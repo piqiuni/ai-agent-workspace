@@ -32,6 +32,7 @@ import {
   type MobileUsageRange,
   type MobileUsageSyncMeta,
   type MobileUsageTokenTotals,
+  type MobileUsageTruncatedArray,
 } from "./types.js";
 
 const QUOTA_PROVIDERS: readonly MobileUsageQuotaProviderId[] = ["codex", "claude-code", "agy"];
@@ -67,14 +68,22 @@ export const MOBILE_USAGE_MAX_RESULT_BYTES =
 
 const SECRET_TEXT =
   /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|client[_-]?key|app[_-]?key|ssh[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|passphrase|secret|cookie|cookies|set-cookie|authorization|credential|credentials|clientSecret|apiKey)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
-const ABSOLUTE_PATH =
-  /(?:^|[^A-Za-z0-9_.-])(?:[A-Za-z]:[\\/]|\\\\[^\s\\]+\\|\/(?:actions-runner|app|applications|apps|bin|boot|build|builds|code|data|dev|etc|github|home|lib|lib32|lib64|library|media|mnt|nix|opt|private|proc|project|projects|repo|repos|root|run|sbin|sdcard|share|snap|srv|storage|sys|system|tmp|users|usr|var|volumes|work|workspace|workspaces|www)(?:\/|$)|~[\\/]|\/Volumes\/|file:\/\/)/i;
-const URL_TEXT = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]*/i;
-const IDENTITY_TEXT =
-  /(?:^|[\s"'`=(:,;])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|@[A-Za-z0-9_][A-Za-z0-9_.-]{1,})/i;
-const USERINFO_TEXT = /[A-Za-z0-9._%+-]+:[^\s@/]+@[A-Za-z0-9.-]+/;
-const CONTROL_TEXT =
-  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+const DANGEROUS_SCHEME =
+  /\b(?:mailto|file|data|javascript|blob|ftp|ftps|sftp|ssh|git\+ssh|http|https|ws|wss|tel|urn):/i;
+const ANY_SCHEME_URL = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\//i;
+const PROTOCOL_RELATIVE = /\/\/[A-Za-z0-9._~%-]+/;
+const AT_SIGN = /[@＠]/u;
+const POSIX_ROOTS =
+  "actions-runner|app|applications|apps|bin|boot|build|builds|code|data|dev|etc|github|home|lib|lib32|lib64|library|media|mnt|nix|opt|private|proc|project|projects|repo|repos|root|run|sbin|sdcard|share|snap|srv|storage|sys|system|tmp|users|usr|var|volumes|work|workspace|workspaces|www";
+const POSIX_ABSOLUTE = new RegExp(`/(?:${POSIX_ROOTS})(?:[\\\\/]|$)`, "i");
+const WINDOWS_DRIVE = /\b[A-Za-z]:[\\/]/;
+const WINDOWS_ROOT_RELATIVE = new RegExp(
+  `\\\\+(?:${POSIX_ROOTS})(?:[\\\\/]|$)`,
+  "i",
+);
+const DOUBLE_BACKSLASH = /\\\\/;
+const TILDE_PATH = /~[A-Za-z0-9._-]*[\\/]/;
+const CONTROL_OR_FORMAT = /[\p{C}\p{Zl}\p{Zp}]/u;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MONTH_UTC = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -142,25 +151,29 @@ function hashSuffix(value: string): string {
 }
 
 function isUnsafeMobileText(value: string): boolean {
-  return (
-    CONTROL_TEXT.test(value) ||
-    SECRET_TEXT.test(value) ||
-    ABSOLUTE_PATH.test(value) ||
-    URL_TEXT.test(value) ||
-    IDENTITY_TEXT.test(value) ||
-    USERINFO_TEXT.test(value)
-  );
+  for (const text of [value, value.normalize("NFKC")]) {
+    if (
+      CONTROL_OR_FORMAT.test(text) ||
+      SECRET_TEXT.test(text) ||
+      DANGEROUS_SCHEME.test(text) ||
+      ANY_SCHEME_URL.test(text) ||
+      PROTOCOL_RELATIVE.test(text) ||
+      AT_SIGN.test(text) ||
+      POSIX_ABSOLUTE.test(text) ||
+      WINDOWS_DRIVE.test(text) ||
+      WINDOWS_ROOT_RELATIVE.test(text) ||
+      DOUBLE_BACKSLASH.test(text) ||
+      TILDE_PATH.test(text)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function sanitizeMobileText(value: string, max: number): string | null {
-  if (CONTROL_TEXT.test(value)) return null;
-  const withoutUrls = value.replace(
-    /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>]+/gi,
-    "[redacted-url]",
-  );
-  const sanitized = sanitizeProjectionText(withoutUrls)
-    .replace(/\s+/g, " ")
-    .trim();
+  if (isUnsafeMobileText(value)) return null;
+  const sanitized = sanitizeProjectionText(value).replace(/\s+/g, " ").trim();
   if (sanitized.length === 0) return null;
   const clipped = sanitizeUsageText(sanitized, max);
   if (
@@ -447,7 +460,7 @@ function projectQuota(source: UsageQuotaItem): MobileUsageQuota | null {
 }
 
 function budgetUsdClose(left: number, right: number): boolean {
-  return Math.abs(left - right) <= 1e-5 * Math.max(1, Math.abs(left), Math.abs(right));
+  return Math.abs(left - right) <= 1e-5;
 }
 
 function budgetPercentClose(left: number, right: number): boolean {
@@ -614,55 +627,48 @@ export function projectMobileUsageOverview(
   const requestedBudget = options.maxResultBytes ?? MOBILE_USAGE_MAX_RESULT_BYTES;
   if (!Number.isSafeInteger(requestedBudget) || requestedBudget <= 0) invalid();
   const maxResultBytes = Math.min(requestedBudget, MOBILE_USAGE_MAX_RESULT_BYTES);
-  const base = {
-    range,
-    generatedAt,
-    totals,
-    byModel,
-    byProvider,
-    byCost,
-    quotas,
-    budgets,
-    syncMeta,
+  const resultFor = (
+    models: readonly MobileUsageModelBreakdown[],
+    quotaRows: readonly MobileUsageQuota[],
+  ): MobileUsageOverview => {
+    const truncatedArrays: MobileUsageTruncatedArray[] = [];
+    if (models.length < byModel.length) truncatedArrays.push("byModel");
+    if (quotaRows.length < quotas.length) truncatedArrays.push("quotas");
+    return {
+      range,
+      generatedAt,
+      totals,
+      byModel: models,
+      byProvider,
+      byCost,
+      quotas: quotaRows,
+      budgets,
+      syncMeta,
+      truncatedArrays: Object.freeze(truncatedArrays),
+    };
   };
+  const full = resultFor(byModel, quotas);
   let finalModels: readonly MobileUsageModelBreakdown[] = byModel;
   let finalQuotas: readonly MobileUsageQuota[] = quotas;
-  if (resultBytes(base) > maxResultBytes) {
-    const minimal = {
-      ...base,
-      byModel: [] as MobileUsageModelBreakdown[],
-      quotas: [] as MobileUsageQuota[],
-    };
-    if (resultBytes(minimal) > maxResultBytes) invalid();
+  if (resultBytes(full) > maxResultBytes) {
+    if (resultBytes(resultFor([], [])) > maxResultBytes) invalid();
     const tryTrimModels = (fixedQuotas: readonly MobileUsageQuota[]): boolean => {
-      if (resultBytes({ ...base, byModel: [], quotas: fixedQuotas }) > maxResultBytes) {
-        return false;
-      }
+      if (resultBytes(resultFor([], fixedQuotas)) > maxResultBytes) return false;
       const count = largestFittingCount(
         byModel.length,
         (candidate) =>
-          resultBytes({
-            ...base,
-            byModel: byModel.slice(0, candidate),
-            quotas: fixedQuotas,
-          }) <= maxResultBytes,
+          resultBytes(resultFor(byModel.slice(0, candidate), fixedQuotas)) <= maxResultBytes,
       );
       finalModels = byModel.slice(0, count);
       finalQuotas = fixedQuotas;
       return true;
     };
     const tryTrimQuotas = (fixedModels: readonly MobileUsageModelBreakdown[]): boolean => {
-      if (resultBytes({ ...base, byModel: fixedModels, quotas: [] }) > maxResultBytes) {
-        return false;
-      }
+      if (resultBytes(resultFor(fixedModels, [])) > maxResultBytes) return false;
       const count = largestFittingCount(
         quotas.length,
         (candidate) =>
-          resultBytes({
-            ...base,
-            byModel: fixedModels,
-            quotas: quotas.slice(0, candidate),
-          }) <= maxResultBytes,
+          resultBytes(resultFor(fixedModels, quotas.slice(0, candidate))) <= maxResultBytes,
       );
       finalModels = fixedModels;
       finalQuotas = quotas.slice(0, count);
@@ -674,16 +680,13 @@ export function projectMobileUsageOverview(
       tryTrimModels([]);
     }
   }
+  const final = resultFor(finalModels, finalQuotas);
   return Object.freeze({
-    range,
-    generatedAt,
-    totals,
+    ...final,
     byModel: Object.freeze(finalModels),
     byProvider: Object.freeze(byProvider),
-    byCost,
     quotas: Object.freeze(finalQuotas),
     budgets: Object.freeze(budgets),
-    syncMeta,
   });
 }
 

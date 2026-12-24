@@ -1,5 +1,7 @@
 export const MOBILE_USAGE_RANGES = ['today', '7d', '30d', 'all'] as const;
 export type MobileUsageRange = (typeof MOBILE_USAGE_RANGES)[number];
+export const MOBILE_USAGE_TRUNCATED_ARRAYS = ['byModel', 'quotas'] as const;
+export type MobileUsageTruncatedArray = (typeof MOBILE_USAGE_TRUNCATED_ARRAYS)[number];
 
 export const MOBILE_USAGE_PROVIDERS = [
   'codex',
@@ -135,6 +137,7 @@ export interface MobileUsageOverview {
   readonly quotas: readonly MobileUsageQuota[];
   readonly budgets: readonly MobileUsageBudget[];
   readonly syncMeta: MobileUsageSyncMeta;
+  readonly truncatedArrays: readonly MobileUsageTruncatedArray[];
 }
 
 export type MobileUsageGatewayErrorCode =
@@ -261,6 +264,7 @@ export interface MobileUsageSummaryProjection {
     readonly hostsSynced: number;
     readonly hostsTotal: number;
   };
+  readonly truncatedArrays: readonly MobileUsageTruncatedArray[];
 }
 
 export interface MobileUsageState {

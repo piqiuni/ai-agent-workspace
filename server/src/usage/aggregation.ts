@@ -432,7 +432,7 @@ function prepareUsageOverview(
       syncMeta: {
         lastSyncedAt: syncStats.lastSyncedAt,
         hostsSynced: syncStats.syncedHostIds.size,
-        hostsTotal: hosts.length,
+        hostsTotal: Math.max(hosts.length, syncStats.syncedHostIds.size),
         stale: syncStats.lastSyncedAt === null || now - syncStats.lastSyncedAt > STALE_SYNC_MS,
         pricingFetchedAt,
         pricingStale: pricingFetchedAt === null || now - pricingFetchedAt > STALE_PRICING_MS,

@@ -233,9 +233,14 @@ test('wired feature states keep empty, error, offline, and unavailable outcomes 
     'mixedModels',
     'noMixedModels',
     'mixedModelNotice',
+    'truncatedNotice',
+    'modelsTruncatedNotice',
   ]) {
     assert.match(usageView, new RegExp(`copy\\.usage\\.${key}`), key);
   }
+  assert.match(usageView, /summary\.truncatedArrays\.length > 0/);
+  assert.match(usageView, /modelsTruncated\s*\?\s*null\s*:/);
+  assert.match(usageView, /quotasTruncated\s*\?\s*copy\.usage\.truncatedNotice/);
   const templatesView = source('src/features/templates/TemplateCatalogView.tsx');
   for (const key of [
     'loadingTitle',

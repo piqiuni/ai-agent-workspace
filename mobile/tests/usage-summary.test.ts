@@ -237,18 +237,44 @@ test('usage validation rejects leaked paths, secret-shaped text, mismatched rang
 test('usage validation rejects extended URL, path, identity, control, and hostile text variants', async () => {
   const base = await readyRaw();
   const variants = [
+    '<alice@example.com>',
+    '[alice@example.com]',
+    '{alice@example.com}',
+    '“alice@example.com”',
+    '联系人：alice@example.com',
+    '（alice@example.com）',
+    'x/foo@example.com',
+    'dir\\foo@example.com',
+    'x/@alice',
+    '<@alice>',
+    'alice@example.com',
+    'alice@prod-host',
+    '@alice',
+    'fullwidth＠example.com',
+    'mailto:alice@example.com',
+    'mailto:alice',
+    'ftp://files.example.invalid/a',
+    'file:///workspace/secret',
     'ssh://alice:secret@prod-host',
     'wss://user:pass@example.invalid/socket',
     'git+ssh://alice@example.invalid/repo',
     '/workspace/alice/secret',
     '/projects/acme/private',
     '/home/alice/.ssh/id_rsa',
+    '/app/private',
     '~/models/private',
+    '~alice/private',
+    '~alice\\private',
+    '\\Users\\alice\\secret',
+    '\\workspace\\alice\\secret',
     '\\\\prod-host\\share\\secret',
-    'alice@example.com',
-    'alice@prod-host',
-    '@alice',
+    '//host/share',
+    '\\\\?\\C:\\Users\\alice\\secret',
+    'C:\\Users\\alice\\secret',
     'control\u0007char',
+    'word\u2060joiner',
+    'word\u200djoiner',
+    'zero\u200bwidth',
     'bidi\u202eoverride',
   ];
   for (const variant of variants) {
@@ -306,12 +332,60 @@ test('usage validation rejects inconsistent budget math and contradictory sync m
     (raw) => { raw.budgets[1]!.remainingTokens = 100_000; },
     (raw) => { raw.budgets[1]!.tokenUsedPercent = 10; },
     (raw) => { raw.syncMeta.hostsSynced = 2; raw.syncMeta.hostsTotal = 1; },
+    (raw) => {
+      raw.budgets[0] = {
+        ...raw.budgets[0]!,
+        monthlyUsdLimit: 1_000_000_000,
+        usedUsd: 100,
+        remainingUsd: 999_990_000,
+        usdUsedPercent: 0,
+        monthlyTokenLimit: null,
+        remainingTokens: null,
+        tokenUsedPercent: null,
+        status: 'ok',
+      };
+    },
   ];
   for (const mutate of mutations) {
     const raw = clone(base);
     mutate(raw);
     assert.equal(validateMobileUsageOverview(raw), null);
   }
+});
+
+test('truncated response metadata validates and preserves totals without claiming empty details', async () => {
+  const raw = clone(await readyRaw());
+  raw.byModel = [];
+  raw.truncatedArrays = ['byModel'];
+  const validated = validateMobileUsageOverview(raw);
+  assert.ok(validated);
+  const summary = projectMobileUsage(validated);
+  assert.deepEqual([...summary.truncatedArrays], ['byModel']);
+  assert.equal(summary.totals.unpricedSessions, 2);
+  assert.equal(summary.unpricedModels.length, 0);
+  assert.equal(summary.mixedModels.length, 0);
+
+  const quotasTrimmed = clone(await readyRaw());
+  quotasTrimmed.quotas = [];
+  quotasTrimmed.truncatedArrays = ['quotas'];
+  const validatedQuotas = validateMobileUsageOverview(quotasTrimmed);
+  assert.ok(validatedQuotas);
+  assert.deepEqual([...projectMobileUsage(validatedQuotas).truncatedArrays], ['quotas']);
+
+  const base = await readyRaw();
+  for (const bad of [
+    ['evil'],
+    ['byModel', 'byModel'],
+    ['byModel', 'quotas', 'byModel'],
+    'byModel',
+  ]) {
+    const candidate = clone(base);
+    candidate.truncatedArrays = bad as never;
+    assert.equal(validateMobileUsageOverview(candidate), null, JSON.stringify(bad));
+  }
+  const missing = clone(base) as unknown as Record<string, unknown>;
+  delete missing.truncatedArrays;
+  assert.equal(validateMobileUsageOverview(missing), null);
 });
 
 test('usage formatting is deterministic and preserves unknown sentinels', () => {

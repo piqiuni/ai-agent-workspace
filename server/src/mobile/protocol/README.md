@@ -189,8 +189,9 @@ the original `nativeCostUsd` and `estimatedCostUsd`; rows containing both use
 remain `costSource: "unpriced"` with zero known cost and unknown cache-hit
 rates remain `null`.
 
-Budget rows must satisfy the owner math within rounding tolerance
-(`remainingUsd ≈ max(0, limit - usedUsd)`, percentage ratios, token remaining,
+Budget rows must satisfy the owner math within rounding tolerance (absolute
+USD tolerance based on six-decimal rounding,
+`remainingUsd ≈ max(0, limit - usedUsd)`, percentage ratios, token remaining,
 and the declared status threshold); contradictory rows fail closed instead of
 being repaired. Sync metadata with `hostsSynced > hostsTotal` is rejected rather
 than clamped. The complete response envelope (including the protocol response
@@ -198,8 +199,11 @@ wrapper) is budgeted to the 64 KiB control-message limit: when a valid
 projection exceeds that budget, the larger of `byModel` and `quotas` is trimmed
 deterministically from its tail (binary-searched prefix) and, if still needed,
 the other array is trimmed as well; totals, `byProvider`, `byCost`, `budgets`,
-and `syncMeta` are preserved. The adapter re-checks the actual response envelope
-before returning it, and outputs that cannot fit even after trimming fail closed.
+and `syncMeta` are preserved. Trimming is explicit in the response via
+`truncatedArrays` (subset of `["byModel", "quotas"]`), which drives the mobile
+truncation warning instead of false empty-detail states. The adapter re-checks
+the actual response envelope before returning it, and outputs that cannot fit
+even after trimming fail closed.
 Real aggregation/projection errors map to a generic `internal_error` with fixed
 `mobile.error.usage_unavailable` and no owner error detail, while a range
 mismatch or invalid owner overview fails closed instead of returning empty or

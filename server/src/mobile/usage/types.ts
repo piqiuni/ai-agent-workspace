@@ -1,6 +1,8 @@
 export const MOBILE_USAGE_RANGES = ["today", "7d", "30d", "all"] as const;
 export type MobileUsageRange = (typeof MOBILE_USAGE_RANGES)[number];
 export const MOBILE_USAGE_MAX_CONTROL_BYTES = 64 * 1024;
+export const MOBILE_USAGE_TRUNCATED_ARRAYS = ["byModel", "quotas"] as const;
+export type MobileUsageTruncatedArray = (typeof MOBILE_USAGE_TRUNCATED_ARRAYS)[number];
 
 export const MOBILE_USAGE_PROVIDERS = [
   "codex",
@@ -137,6 +139,7 @@ export interface MobileUsageOverview {
   readonly quotas: readonly MobileUsageQuota[];
   readonly budgets: readonly MobileUsageBudget[];
   readonly syncMeta: MobileUsageSyncMeta;
+  readonly truncatedArrays: readonly MobileUsageTruncatedArray[];
 }
 
 export class MobileUsageProjectionError extends Error {

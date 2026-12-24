@@ -76,7 +76,9 @@ rejects fixture/demo data unless the explicit demo build flag is enabled.
   incompatible/deadline failures, and invalid payloads never become empty/zero
   or fixture data. Authoritative empty data alone renders the empty state. The
   Gateway budget-trims oversized valid arrays deterministically to keep the
-  complete response inside the 64 KiB control limit, and rejects inconsistent
+  complete response inside the 64 KiB control limit and reports the trimmed
+  arrays through `truncatedArrays` so the mobile view warns about missing
+  detail instead of showing a false empty-detail state; it rejects inconsistent
   budget math or `hostsSynced > hostsTotal` instead of repairing owner data.
 - Terminal Session failures from Work launch or transcript requests clear
   retained transcript rows and do not expose Reconnect; Runs preserves

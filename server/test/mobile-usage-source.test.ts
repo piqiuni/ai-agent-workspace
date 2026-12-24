@@ -17,12 +17,16 @@ const [
   hostModule,
   storeModule,
   readModelModule,
+  aggregationModule,
+  usageValidationModule,
 ] = await Promise.all([
   import("../src/db.js"),
   import("../src/db/users.js"),
   import("../src/db/hosts.js"),
   import("../src/usage/store.js"),
   import("../src/mobile/usage/readModel.js"),
+  import("../src/usage/aggregation.js"),
+  import("../../mobile/src/features/usage/usageValidation.js"),
 ]);
 
 const NOW = 1_800_000_000_000;
@@ -265,6 +269,34 @@ test("real Gateway usage read model reuses aggregation with isolated synthetic l
   assert.equal(serialized.includes("Native session"), false);
   assert.equal(serialized.includes("Estimated session"), false);
   assert.equal(serialized.includes(USER_ID), false);
+  assert.deepEqual(overview.truncatedArrays, []);
+
+  const beforeDelete = await aggregationModule.buildUsageOverviewAsync(
+    USER_ID,
+    { range: "7d" },
+    NOW,
+  );
+  assert.equal(beforeDelete.syncMeta.hostsSynced, 1);
+  assert.equal(beforeDelete.syncMeta.hostsTotal, 1);
+  hostModule.deleteHost(USER_ID, HOST_ID);
+  const afterDeleteRaw = await aggregationModule.buildUsageOverviewAsync(
+    USER_ID,
+    { range: "7d" },
+    NOW,
+  );
+  assert.equal(afterDeleteRaw.syncMeta.hostsSynced, 1);
+  assert.equal(afterDeleteRaw.syncMeta.hostsTotal, 1);
+  const afterDelete = await model.readOverview(
+    authFor(USER_ID),
+    { range: "7d" },
+    new AbortController().signal,
+  );
+  assert.equal(afterDelete.syncMeta.hostsSynced, 1);
+  assert.equal(afterDelete.syncMeta.hostsTotal, 1);
+  assert.ok(usageValidationModule.validateMobileUsageOverview(afterDelete));
+  assert.deepEqual(afterDelete.truncatedArrays, []);
+  assert.equal(afterDelete.totals.sessionsCount, 4);
+  assert.equal(afterDelete.byCost.unpricedSessions, 1);
 
   const empty = await model.readOverview(
     authFor(EMPTY_USER_ID),
