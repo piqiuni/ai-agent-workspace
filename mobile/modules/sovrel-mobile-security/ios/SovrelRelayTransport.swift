@@ -140,7 +140,7 @@ final class SovrelRelayTransport: NSObject, URLSessionWebSocketDelegate {
   private var connections: [String: Connection] = [:]
   private var openStates: [Int: OpenState] = [:]
 
-  init() {
+  override init() {
     let configuration = URLSessionConfiguration.default
     configuration.waitsForConnectivity = false
     configuration.timeoutIntervalForRequest = 15
@@ -438,13 +438,12 @@ final class SovrelRelayTransport: NSObject, URLSessionWebSocketDelegate {
     }
     let idBytes = Array(bytes[12..<28])
     let hex = idBytes.map { String(format: "%02x", $0) }.joined()
-    let connectionId = [
-      String(hex.prefix(8)),
-      String(hex.dropFirst(8).prefix(4)),
-      String(hex.dropFirst(12).prefix(4)),
-      String(hex.dropFirst(16).prefix(4)),
-      String(hex.dropFirst(20)),
-    ].joined(separator: "-")
+    let part1 = String(hex.prefix(8))
+    let part2 = String(hex.dropFirst(8).prefix(4))
+    let part3 = String(hex.dropFirst(12).prefix(4))
+    let part4 = String(hex.dropFirst(16).prefix(4))
+    let part5 = String(hex.dropFirst(20))
+    let connectionId = "\(part1)-\(part2)-\(part3)-\(part4)-\(part5)"
     func uint32(_ offset: Int) -> Int {
       (Int(bytes[offset]) << 24) |
         (Int(bytes[offset + 1]) << 16) |
