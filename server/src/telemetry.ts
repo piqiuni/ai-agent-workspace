@@ -257,7 +257,7 @@ export function parseRemoteTelemetry(
 ): HostTelemetry {
   const values = new Map<string, string>();
   const gpuItems: string[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
+  for (const line of stdout.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const separator = line.indexOf("=");
     if (separator <= 0) continue;
     const key = line.slice(0, separator);

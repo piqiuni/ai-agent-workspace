@@ -16,6 +16,7 @@ import {
   looksLikeWindowsShellFailure,
   runWindowsPowerShellRemote,
   setCachedSshShellPlatform,
+  stripUtf8Bom,
 } from "./rpc/windowsSsh.js";
 
 /**
@@ -71,11 +72,11 @@ function buildWindowsPathReportScript(root: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
-    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
     `$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payload}')) | ConvertFrom-Json`,
     "$root = [string]$cfg.root",
     "if (-not (Test-Path -LiteralPath $root -PathType Container)) { Write-Output 'missing'; exit 3 }",
-    "$item = Get-Item -LiteralPath $root",
+    "$item = Get-Item -LiteralPath $root -Force",
     "if (-not $item.PSIsContainer) { Write-Output 'missing'; exit 3 }",
     "$homePath = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { '' }",
     "Write-Output ('root=' + $item.FullName)",
@@ -138,7 +139,7 @@ function sshPlatform(value: string): {
 
 function parseLines(stdout: string): Map<string, string> {
   const values = new Map<string, string>();
-  for (const line of stdout.split(/\r?\n/)) {
+  for (const line of stripUtf8Bom(stdout).split(/\r?\n/)) {
     const separator = line.indexOf("=");
     if (separator <= 0) continue;
     values.set(line.slice(0, separator), line.slice(separator + 1));
@@ -159,7 +160,8 @@ async function sshReport(
       runner: runtime.runRemoteAsync,
     });
   let result: RemoteAsyncResult;
-  if (getCachedSshShellPlatform(config) === "win32" || isWindowsAbsolutePath(root)) {
+  const cached = getCachedSshShellPlatform(config);
+  if (cached === "win32" || (cached === null && isWindowsAbsolutePath(root))) {
     result = await runWindows();
     if (result.ok || result.code === 3) {
       setCachedSshShellPlatform(config, "win32");

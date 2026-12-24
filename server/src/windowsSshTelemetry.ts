@@ -10,7 +10,7 @@ import {
 export const WINDOWS_REMOTE_TELEMETRY_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "$ProgressPreference = 'SilentlyContinue'",
-  "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+  "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
   "$os = Get-CimInstance Win32_OperatingSystem",
   "$cpus = @(Get-CimInstance Win32_Processor)",
   "$cpuFirst = $cpus | Select-Object -First 1",
@@ -26,7 +26,7 @@ export const WINDOWS_REMOTE_TELEMETRY_SCRIPT = [
   "Write-Output ('memory_available_kb=' + [int64]$os.FreePhysicalMemory)",
   "if ($os.TotalVirtualMemorySize -gt $os.TotalVisibleMemorySize) {",
   "  $swapTotal = [int64]($os.TotalVirtualMemorySize - $os.TotalVisibleMemorySize)",
-  "  $swapFree = [int64][math]::Max(0, [math]::Min($swapTotal, ($os.FreeVirtualMemory - $os.FreePhysicalMemory)))",
+  "  $swapFree = [int64][math]::Max(0, [math]::Min($swapTotal, ([int64]$os.FreeVirtualMemory - [int64]$os.FreePhysicalMemory)))",
   "  if ($swapTotal -gt 0) { Write-Output ('swap_total_kb=' + $swapTotal); Write-Output ('swap_free_kb=' + $swapFree) }",
   "}",
   "if ($di.IsReady -and $di.TotalSize -gt 0) {",
@@ -77,7 +77,7 @@ export async function runRemoteTelemetryProbe(
   const runPosix = options.runPosix ?? runRemoteAsync;
   const runWindows = () =>
     runWindowsPowerShellRemote(config, WINDOWS_REMOTE_TELEMETRY_SCRIPT, {
-      timeoutMs: 20_000,
+      timeoutMs: 18_000,
       connectTimeoutSeconds: 5,
       signal,
       runner: options.runPosix,
@@ -89,7 +89,7 @@ export async function runRemoteTelemetryProbe(
   const posixResult = await runPosix(
     config,
     ["sh", "-c", posixScript],
-    20_000,
+    18_000,
     5,
     signal,
   );

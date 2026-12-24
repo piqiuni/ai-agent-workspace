@@ -558,8 +558,10 @@ async function probeUncached(
   };
 
   const winProbe = async () => {
+    const rem = deadlineAt - Date.now();
+    if (rem <= 0) return { provider, availability: "unknown" as const, version: null, loginStatus: null, error: "provider probe timed out", errorKind: "timeout" as const, probedAt: now, expiresAt };
     const winRunner = runner === defaultRunner ? undefined : (c: HostConfig, cmd: string[], t?: number, _ct?: number, sig?: AbortSignal) => runner(c, cmd, t ?? PROBE_TIMEOUT_MS, sig);
-    const out = await runWindowsSshProviderProbe(config, provider, binary, Math.max(1, Math.min(PROBE_TIMEOUT_MS, deadlineAt - Date.now())), signal, winRunner);
+    const out = await runWindowsSshProviderProbe(config, provider, binary, Math.min(PROBE_TIMEOUT_MS, rem), signal, winRunner);
     if (out.availability === "available" || out.availability === "missing") setCachedSshShellPlatform(config, "win32");
     return { provider, ...out, probedAt: now, expiresAt };
   };

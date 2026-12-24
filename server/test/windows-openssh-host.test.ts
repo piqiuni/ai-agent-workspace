@@ -8,15 +8,17 @@ import {
   probeProvider,
   resetInMemoryProviderProbeCacheForTests,
 } from "../src/provider-probe.js";
-import type { RemoteAsyncResult } from "../src/rpc/host-remote-exec.js";
+import { runRemoteRawAsync, type RemoteAsyncResult } from "../src/rpc/host-remote-exec.js";
 import {
   buildPowerShellSshArgs,
   buildPowerShellStdinSshRawCommand,
+  clearCachedSshShellPlatform,
   encodePowerShellJsonArg,
   getCachedSshShellPlatform,
   isWindowsAbsolutePath,
   looksLikeWindowsShellFailure,
   resetSshShellPlatformCacheForTests,
+  runWindowsPowerShellRemote,
   setCachedSshShellPlatform,
 } from "../src/rpc/windowsSsh.js";
 import { parseRemoteTelemetry } from "../src/telemetry.js";
@@ -28,6 +30,7 @@ import { runRemoteTelemetryProbe } from "../src/windowsSshTelemetry.js";
 import { buildWorkspaceReadOnlyPreview } from "../src/workspacePreview.js";
 
 const SSH_CONFIG: HostConfig = {
+  name: "Windows SSH Fixture",
   kind: "ssh",
   sshTarget: "win-host.example.test",
   sshPort: 22,
@@ -36,7 +39,6 @@ const SSH_CONFIG: HostConfig = {
 const SSH_HOST: HostRow = {
   id: "host-win-ssh-540",
   userId: "user-win-ssh-540",
-  name: "Windows SSH Fixture",
   config: SSH_CONFIG,
   createdAt: 1_800_000_000_000,
   updatedAt: 1_800_000_000_000,
@@ -165,11 +167,44 @@ test("windows shell failure detector handles non-UTF8 mojibake, other locales, a
     }),
     false,
   );
+  // POSIX false-positive guards (P1-1)
+  assert.equal(
+    looksLikeWindowsShellFailure({
+      ok: false,
+      stdout: "",
+      stderr: "error: invalid value 'true' for --flag\n",
+      code: 1,
+      timedOut: false,
+    }),
+    false,
+  );
+  assert.equal(
+    looksLikeWindowsShellFailure({
+      ok: false,
+      stdout: "",
+      stderr: "expected 'true' or 'false'\n",
+      code: 1,
+      timedOut: false,
+    }),
+    false,
+  );
+  assert.equal(
+    looksLikeWindowsShellFailure({
+      ok: false,
+      stdout: "missing closing brace in output\n",
+      stderr: "lint failed\n",
+      code: 1,
+      timedOut: false,
+    }),
+    false,
+  );
 });
 
-test("generated Windows PowerShell scripts guard where.exe errors and empty Get-ChildItem results", async () => {
+test("generated Windows PowerShell scripts guard where.exe errors, hidden -Force paths, BOM-free UTF-8, and empty/single Get-ChildItem results", async () => {
   const probeScript = buildWindowsProviderProbeScript("claude-code", "claude");
   assert.match(probeScript, /\$ProgressPreference = 'SilentlyContinue'/);
+  assert.match(probeScript, /New-Object System\.Text\.UTF8Encoding\(\$false\)/);
+  assert.match(probeScript, /Get-Item -LiteralPath \$bin -Force/);
   assert.match(probeScript, /\$ErrorActionPreference = 'Continue'\s*\n\s*\$whereLines = @\(\)\s*\n\s*try \{ \$whereLines = @\(where\.exe \$bin 2>\$null\) \}/);
 
   resetSshShellPlatformCacheForTests();
@@ -179,7 +214,7 @@ test("generated Windows PowerShell scripts guard where.exe errors and empty Get-
       capturedListScript = decodeEncodedCommand(command);
       return {
         ok: true,
-        stdout: JSON.stringify({
+        stdout: "\uFEFF" + JSON.stringify({
           path: "C:\\Work\\empty",
           parentPath: "C:\\Work",
           homePath: "C:\\Users\\Fixture",
@@ -193,6 +228,8 @@ test("generated Windows PowerShell scripts guard where.exe errors and empty Get-
     },
   });
   assert.match(capturedListScript, /\$ProgressPreference = 'SilentlyContinue'/);
+  assert.match(capturedListScript, /New-Object System\.Text\.UTF8Encoding\(\$false\)/);
+  assert.match(capturedListScript, /Get-Item -LiteralPath \$targetIn -Force/);
   assert.match(capturedListScript, /\$children = @\(Get-ChildItem -LiteralPath \$target -Force -ErrorAction Stop\)/);
   assert.match(capturedListScript, /if \(\$null -eq \$entry\) \{ continue \}/);
   assert.match(capturedListScript, /entries = @\(\$slice\)/);
@@ -450,28 +487,175 @@ test("Windows SSH path report, directory preview, and fuzzy search pass metachar
   assert.equal(preview.summary.fileCount, 1);
 
   setCachedSshShellPlatform(SSH_CONFIG, "win32");
-  const hits = await searchHostFilesByCwd(
-    SSH_CONFIG,
-    specialRoot,
-    "read",
-    10,
-    async (_cfg, command) => {
-      assert.deepEqual(extractJsonPayload(decodeEncodedCommand(command)), {
-        root: specialRoot,
-        query: "read",
-        limit: 10,
-      });
-      return {
-        ok: true,
-        stdout: JSON.stringify({
-          files: [{ path: "docs/README.md", root: specialRoot, name: "README.md" }],
+  try {
+    const hits = await searchHostFilesByCwd(
+      SSH_CONFIG,
+      specialRoot,
+      "read",
+      10,
+      async (_cfg, command) => {
+        assert.deepEqual(extractJsonPayload(decodeEncodedCommand(command)), {
+          root: specialRoot,
+          query: "read",
+          limit: 10,
+        });
+        return {
+          ok: true,
+          stdout: "\uFEFF" + JSON.stringify({
+            files: [{ path: "docs/README.md", root: specialRoot, name: "README.md" }],
+          }),
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      },
+    );
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0]?.path, "docs/README.md");
+  } finally {
+    resetSshShellPlatformCacheForTests();
+  }
+});
+
+test("cached posix platform is not overridden by Windows path input, BOM is stripped, and cache self-heals on exit 127", async () => {
+  resetSshShellPlatformCacheForTests();
+  try {
+    // Port normalization (undefined === 22)
+    const defaultPortCfg: HostConfig = { name: "Default Port", kind: "ssh", sshTarget: "win-host.example.test" };
+    setCachedSshShellPlatform(defaultPortCfg, "posix", 1_000);
+    assert.equal(getCachedSshShellPlatform(SSH_CONFIG, 1_500), "posix");
+    assert.equal(getCachedSshShellPlatform(SSH_CONFIG, 1_000 + 10 * 60_000 + 1), null);
+
+    // Explicit config.platform takes precedence
+    const explicitWin: HostConfig = { ...SSH_CONFIG, platform: "win32" };
+    assert.equal(getCachedSshShellPlatform(explicitWin, 1_500), "win32");
+
+    // Cached posix must NOT route Windows-looking path to powershell.exe
+    setCachedSshShellPlatform(SSH_CONFIG, "posix");
+    const listCommands: string[] = [];
+    await assert.rejects(
+      () =>
+        listHostDirectoryEntries(SSH_CONFIG, "C:\\NotOnPosix", {
+          runRemoteAsync: async (_cfg, cmd) => {
+            listCommands.push(cmd[0] ?? "");
+            return { ok: false, stdout: "", stderr: "not found", code: 2, timedOut: false };
+          },
         }),
+    );
+    assert.deepEqual(listCommands, ["python3"]);
+
+    const reportCommands: string[] = [];
+    await assert.rejects(
+      () =>
+        reportHostPath(SSH_CONFIG, "C:\\NotOnPosix", {
+          runRemoteAsync: async (_cfg, cmd) => {
+            reportCommands.push(cmd[0] ?? "");
+            return { ok: false, stdout: "", stderr: "missing", code: 3, timedOut: false };
+          },
+        }),
+    );
+    assert.deepEqual(reportCommands, ["sh"]);
+
+    // BOM stripping in reportHostPath, parseRemoteTelemetry, and parseWindowsProviderProbeResult
+    clearCachedSshShellPlatform(SSH_CONFIG);
+    const bomReport = await reportHostPath(SSH_CONFIG, "C:\\Work\\repo", {
+      runRemoteAsync: async () => ({
+        ok: true,
+        stdout: "\uFEFFroot=C:\\Work\\repo\r\nplatform=win32\r\nhome=C:\\Users\\Fixture\r\n",
         stderr: "",
         code: 0,
         timedOut: false,
-      };
-    },
+      }),
+    });
+    assert.equal(bomReport.platform, "win32");
+    assert.equal(bomReport.hostRoot, "C:\\Work\\repo");
+
+    const bomTelemetry = parseRemoteTelemetry(
+      "\uFEFFplatform=win32\r\ncpu_count=4\r\ncpu_percent=12.5\r\nmemory_total_kb=8000\r\nmemory_available_kb=4000\r\ndisk_total_kb=10000\r\ndisk_available_kb=5000\r\n",
+      1_800_000_000_000,
+    );
+    assert.equal(bomTelemetry.status, "fresh");
+    assert.equal(bomTelemetry.cpuCount, 4);
+
+    // Self-heal cached win32 on exit 127 from powershell.exe missing
+    setCachedSshShellPlatform(SSH_CONFIG, "win32");
+    const healed = await runWindowsPowerShellRemote(SSH_CONFIG, "Write-Output ok", {
+      runner: async () => ({
+        ok: false,
+        stdout: "",
+        stderr: "powershell.exe: command not found",
+        code: 127,
+        timedOut: false,
+      }),
+    });
+    assert.equal(healed.code, 127);
+    assert.equal(getCachedSshShellPlatform(SSH_CONFIG), null);
+  } finally {
+    resetSshShellPlatformCacheForTests();
+  }
+});
+
+test("runRemoteRawAsync rejects invalid inputs and probe parser handles code 255 and JSON/text auth", async () => {
+  await assert.rejects(() =>
+    runRemoteRawAsync({ name: "local", kind: "local" }, "echo ok"),
   );
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0]?.path, "docs/README.md");
+  await assert.rejects(() => runRemoteRawAsync(SSH_CONFIG, "   "));
+  await assert.rejects(() => runRemoteRawAsync(SSH_CONFIG, "echo\u0000ok"));
+
+  const unreachable = parseWindowsProviderProbeResult("codex", {
+    ok: false,
+    stdout: "",
+    stderr: "ssh: connect to host example.test port 22: Connection refused",
+    code: 255,
+    timedOut: false,
+  });
+  assert.equal(unreachable.availability, "unknown");
+  assert.equal(unreachable.errorKind, "unreachable");
+
+  const jsonAuth = parseWindowsProviderProbeResult("claude-code", {
+    ok: true,
+    stdout: "\uFEFF" + JSON.stringify({
+      found: true,
+      exitCode: 0,
+      versionText: "claude 1.2.3",
+      authExit: 0,
+      authText: JSON.stringify({ loggedIn: true }),
+    }),
+    stderr: "",
+    code: 0,
+    timedOut: false,
+  });
+  assert.equal(jsonAuth.availability, "available");
+  assert.equal(jsonAuth.version, "1.2.3");
+  assert.equal(jsonAuth.loginStatus, "authenticated");
+
+  const jsonUnauth = parseWindowsProviderProbeResult("claude-code", {
+    ok: true,
+    stdout: JSON.stringify({
+      found: true,
+      exitCode: 0,
+      versionText: "claude 1.2.3",
+      authExit: 0,
+      authText: JSON.stringify({ loggedIn: false }),
+    }),
+    stderr: "",
+    code: 0,
+    timedOut: false,
+  });
+  assert.equal(jsonUnauth.loginStatus, "unauthenticated");
+
+  const textUnauth = parseWindowsProviderProbeResult("codex", {
+    ok: true,
+    stdout: JSON.stringify({
+      found: true,
+      exitCode: 0,
+      versionText: "codex-cli 0.169.0",
+      authExit: 0,
+      authText: "Not logged in",
+    }),
+    stderr: "",
+    code: 0,
+    timedOut: false,
+  });
+  assert.equal(textUnauth.loginStatus, "unauthenticated");
 });

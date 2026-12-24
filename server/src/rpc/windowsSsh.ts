@@ -60,6 +60,10 @@ export function buildPowerShellSshRawCommand(script: string): string {
   return buildPowerShellSshArgs(script).join(" ");
 }
 
+export function stripUtf8Bom(value: string): string {
+  return value.replace(/^\uFEFF/, "");
+}
+
 export function isWindowsAbsolutePath(value: string): boolean {
   const trimmed = String(value ?? "").trim();
   return /^[A-Za-z]:[\\/]/.test(trimmed) || /^\\\\[^\\]+\\[^\\]+/.test(trimmed);
@@ -76,23 +80,26 @@ export function looksLikeWindowsShellFailure(result: RemoteAsyncResult): boolean
   }
   const stderr = result.stderr || "";
   if (classifySshFailure(stderr)) return false;
-  const combined = `${result.stdout || ""}\n${stderr}`;
   return (
-    /is not recognized as an internal or external command/i.test(combined) ||
-    /was unexpected at this time/i.test(combined) ||
-    /the syntax of the command is incorrect/i.test(combined) ||
-    /the filename, directory name, or volume label syntax is incorrect/i.test(combined) ||
-    /not recognized as the name of a cmdlet/i.test(combined) ||
-    /missing closing/i.test(combined) ||
-    /不是内部或外部命令/.test(combined) ||
-    /命令语法不正确/.test(combined) ||
-    /文件名、目录名或卷标语法不正确/.test(combined) ||
-    /此时不应有/.test(combined) ||
-    /无法将.*识别为 cmdlet/.test(combined) ||
+    /is not recognized as an internal or external command/i.test(stderr) ||
+    /was unexpected at this time/i.test(stderr) ||
+    /the syntax of the command is incorrect/i.test(stderr) ||
+    /the filename, directory name, or volume label syntax is incorrect/i.test(stderr) ||
+    /not recognized as the name of a cmdlet/i.test(stderr) ||
+    /missing closing ['")\]}] in (?:expression|statement block)/i.test(stderr) ||
+    /不是内部或外部命令/.test(stderr) ||
+    /命令语法不正确/.test(stderr) ||
+    /文件名、目录名或卷标语法不正确/.test(stderr) ||
+    /此时不应有/.test(stderr) ||
+    /无法将.*识别为 cmdlet/.test(stderr) ||
     /#<\s*CLIXML/i.test(stderr) ||
     /schemas\.microsoft\.com\/powershell\//i.test(stderr) ||
-    /FullyQualifiedErrorId\s*:\s*(?:ParserError|CommandNotFoundException)/i.test(combined) ||
-    (result.code === 1 && /(?:^|\r?\n)[^\r\n]{0,24}['"]true['"]\s+/m.test(stderr))
+    /FullyQualifiedErrorId\s*:\s*(?:ParserError|CommandNotFoundException)/i.test(stderr) ||
+    (result.code === 1 &&
+      (/(?:^|\r?\n)['"]true['"]\s+[^\r\n]*[\u0080-\uffff]/m.test(stderr) ||
+        /(?:^|\r?\n)Der Befehl "true"\s+/m.test(stderr) ||
+        /(?:^|\r?\n)'true'\s+n'est pas reconnu/im.test(stderr) ||
+        /(?:^|\r?\n)"true"\s+no se reconoce/im.test(stderr)))
   );
 }
 
@@ -100,7 +107,7 @@ function cacheKey(config: HostConfig): string | null {
   if (config.kind !== "ssh") return null;
   const target = String(config.sshTarget ?? "").trim();
   if (!target) return null;
-  return `${target}|${config.sshPort ?? ""}|${config.sshKeyPath ?? ""}|${config.sshKnownHostsPath ?? ""}`;
+  return `${target}|${config.sshPort ?? 22}|${config.sshKeyPath ?? ""}|${config.sshKnownHostsPath ?? ""}`;
 }
 
 export function getCachedSshShellPlatform(
@@ -169,22 +176,31 @@ export async function runWindowsPowerShellRemote(
 ): Promise<RemoteAsyncResult> {
   const timeoutMs = options.timeoutMs ?? 20_000;
   const connectTimeoutSeconds = options.connectTimeoutSeconds ?? 10;
-  if (options.runner && options.runner !== runRemoteAsync) {
-    return options.runner(
-      config,
-      buildPowerShellSshArgs(script),
-      timeoutMs,
-      connectTimeoutSeconds,
-      options.signal,
-    );
+  const result =
+    options.runner && options.runner !== runRemoteAsync
+      ? await options.runner(
+          config,
+          buildPowerShellSshArgs(script),
+          timeoutMs,
+          connectTimeoutSeconds,
+          options.signal,
+        )
+      : await runRemoteRawAsync(
+          config,
+          buildPowerShellStdinSshRawCommand(),
+          timeoutMs,
+          connectTimeoutSeconds,
+          options.signal,
+          options.limits,
+          `${Buffer.from(script, "utf8").toString("base64")}\n`,
+        );
+  if (
+    !result.ok &&
+    result.code === 127 &&
+    !result.timedOut &&
+    !classifySshFailure(result.stderr || "")
+  ) {
+    clearCachedSshShellPlatform(config);
   }
-  return runRemoteRawAsync(
-    config,
-    buildPowerShellStdinSshRawCommand(),
-    timeoutMs,
-    connectTimeoutSeconds,
-    options.signal,
-    options.limits,
-    `${Buffer.from(script, "utf8").toString("base64")}\n`,
-  );
+  return result;
 }

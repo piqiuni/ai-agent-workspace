@@ -4,6 +4,7 @@ import type { RemoteAsyncResult } from "./rpc/host-remote-exec.js";
 import {
   encodePowerShellJsonArg,
   runWindowsPowerShellRemote,
+  stripUtf8Bom,
   type WindowsSshRunner,
 } from "./rpc/windowsSsh.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
@@ -21,13 +22,13 @@ export function buildWindowsProviderProbeScript(provider: ProviderId, binary: st
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
-    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
     `$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payload}')) | ConvertFrom-Json`,
     "$bin = [string]$cfg.binary",
     "$provider = [string]$cfg.provider",
     "$resolved = $null",
     "if ($bin -match '^[A-Za-z]:[\\\\/]' -or $bin -match '^\\\\\\\\[^\\\\]+\\\\[^\\\\]+') {",
-    "  if (Test-Path -LiteralPath $bin -PathType Leaf) { $resolved = (Get-Item -LiteralPath $bin).FullName }",
+    "  if (Test-Path -LiteralPath $bin -PathType Leaf) { $resolved = (Get-Item -LiteralPath $bin -Force).FullName }",
     "} else {",
     "  $cmd = Get-Command -Name $bin -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1",
     "  if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) { $resolved = $cmd.Source }",
@@ -80,6 +81,7 @@ export function buildWindowsProviderProbeScript(provider: ProviderId, binary: st
     "  } elseif ($provider -eq 'agy') {",
     "    $authText = (& $resolved auth status 2>&1 | Out-String)",
     "    $authExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
+    "    $global:LASTEXITCODE = 0",
     "    $whoamiText = (& $resolved whoami 2>&1 | Out-String)",
     "    $whoamiExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
     "  }",
@@ -160,6 +162,9 @@ export function parseWindowsProviderProbeResult(
   if (sshFailure) {
     return { availability: "unknown", version: null, loginStatus: null, error: sshFailureMessage(sshFailure), errorKind: sshFailure };
   }
+  if (!result.ok && result.code === 255) {
+    return { availability: "unknown", version: null, loginStatus: null, error: "SSH host unreachable", errorKind: "unreachable" };
+  }
   if (!result.ok) {
     return { availability: "unknown", version: null, loginStatus: null, error: "provider CLI probe failed", errorKind: "failed" };
   }
@@ -173,7 +178,7 @@ export function parseWindowsProviderProbeResult(
     whoamiText?: string;
   };
   try {
-    const lines = result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const lines = stripUtf8Bom(result.stdout).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     payload = JSON.parse(lines.at(-1) ?? "{}") as typeof payload;
   } catch {
     return { availability: "unknown", version: null, loginStatus: null, error: "provider CLI probe failed", errorKind: "failed" };
