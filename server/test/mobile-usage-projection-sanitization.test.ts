@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { projectMobileUsageOverview } from "../src/mobile/usage/projection.js";
 import type { UsageOverviewResponse } from "../src/usage/types.js";
@@ -180,6 +181,28 @@ const UNSAFE_VARIANTS = [
   "my-localhost-host",
   "127.0.0.1",
   "192.168.1.1",
+  "0177.0.0.1",
+  "00177.0.0.1",
+  "0x7f.0.0.1",
+  "0x7f.0x00.0x00.0x01",
+  "0X7F.0X00.0X00.0X01",
+  "010.0.0.1",
+  "AIza1234567890abcdef1234",
+  "gsk_1234567890abcdef1234",
+  "xai-1234567890abcdef1234",
+  "ASIA1234567890ABCDEF",
+  "ABIA1234567890ABCDEF",
+  "ACCA1234567890ABCDEF",
+  "glpat-12345678",
+  "hf_1234567890abcdef",
+  "npm_1234567890abcdef",
+  "pypi-1234567890abcdef",
+  ".ssh/id_ed25519",
+  ".git/config",
+  "foo/.env",
+  ".aws/credentials",
+  "/.env",
+  ".env/local",
   "host:8080",
   "[2001:db8::1]",
   "::1",
@@ -252,6 +275,9 @@ test("mobile usage projection preserves allowlisted display/model samples and no
     ["Studio PC", "Studio PC"],
     ["中文模型名", "中文模型名"],
     ["openai/gpt-4.1", "openai/gpt-4.1"],
+    ["anthropic/claude-3.7-sonnet", "anthropic/claude-3.7-sonnet"],
+    ["gemini-2.5-pro", "gemini-2.5-pro"],
+    ["gpt-4.1-mini", "gpt-4.1-mini"],
     ["meta-llama/Llama-3.3", "meta-llama/Llama-3.3"],
     ["Team/Plus", "Team/Plus"],
     ["gateway.example.com", "gateway.example.com"],
@@ -273,4 +299,51 @@ test("mobile usage projection preserves allowlisted display/model samples and no
     assert.equal(projected.quotas[0]?.planType, expected, input);
     assert.equal(projected.byModel[0]?.model, expected, input);
   }
+});
+
+test("projectModel collision truncation is UTF-16 safe, re-sanitized, and retries colliding fallbacks", () => {
+  const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const hash12 = (input: string) =>
+    createHash("sha256").update(input, "utf8").digest("hex").slice(0, 12);
+
+  // U+20000 is \p{L}, unchanged by NFKC, and sits at UTF-16 indices 146..147 (cut at 147).
+  const astralModel = `${"a".repeat(146)}𠀀${"b".repeat(10)}`;
+  const rawSurrogate = ownerOverview();
+  const baseModel = rawSurrogate.byModel[0]!;
+  rawSurrogate.byModel = [
+    { ...baseModel, model: astralModel },
+    { ...baseModel, model: `${astralModel} ` },
+  ];
+  const projectedSurrogate = projectMobileUsageOverview(rawSurrogate);
+  assert.equal(projectedSurrogate.byModel.length, 2);
+  const secondSurrogate = projectedSurrogate.byModel[1]!.model;
+  assert.equal(loneSurrogate.test(secondSurrogate), false);
+  assert.equal(secondSurrogate, `${"a".repeat(146)}-${hash12(`codex\u0000${astralModel} `)}`);
+  assert.ok(secondSurrogate.length <= 160);
+
+  // Appending -<hash> to "foo sk-abcd" triggers SECRET_TEXT and must fall back to unknown-<hash>.
+  const rawResanitize = ownerOverview();
+  rawResanitize.byModel = [
+    { ...baseModel, model: "foo sk-abcd" },
+    { ...baseModel, model: "foo sk-abcd " },
+  ];
+  const projectedResanitize = projectMobileUsageOverview(rawResanitize);
+  assert.equal(
+    projectedResanitize.byModel[1]!.model,
+    `unknown-${hash12("codex\u0000foo sk-abcd ")}`,
+  );
+
+  // Pre-occupied fallback unknown-<hash0> must re-hash deterministically with attempt=1.
+  const collidingSource = "sk-1234567890";
+  const hash0 = hash12(`codex\u0000${collidingSource}`);
+  const hash1 = hash12(`codex\u0000${collidingSource}\u00001`);
+  const rawRetry = ownerOverview();
+  rawRetry.byModel = [
+    { ...baseModel, model: "unknown" },
+    { ...baseModel, model: `unknown-${hash0}` },
+    { ...baseModel, model: collidingSource },
+  ];
+  const projectedRetry = projectMobileUsageOverview(rawRetry);
+  const models = projectedRetry.byModel.map((entry) => entry.model);
+  assert.deepEqual(models, ["unknown", `unknown-${hash0}`, `unknown-${hash1}`]);
 });

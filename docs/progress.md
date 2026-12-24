@@ -35,7 +35,7 @@
   - `#528` 接入移动端新建会话生产链路：`server/src/mobile/compose` 注册 `core.compose` rev 1（`compose.targets` 只读目标列表 + `sessions.create` 写操作），新增最小写能力 `"sessions.create"`（严格不加入 `minimalReadOnlyGrants` / `minimalPairingGrants`，需 Owner 显式批准）。
   - 服务端按 `hosts.read`/`projects.read`/`models.read` 逐项过滤授权目标，脱敏主机/工作空间/助手标签并裁剪到 64 KiB（`truncated` 显式标记）；`sessions.create` 拒绝任意 `cwd`/Shell/环境变量/模式混用，实时核对设备/grant 撤销，复用既有 `startLocalEphemeralCodexThread` / `createLocalClaudeSession` / `createAcpSession` / `openAgyConversation` / `executeSessionMessageInput` / `ModelChatService`（并提供依赖注入钩子）；会话已创建但 `initialPrompt` 失败/中断时写入持久 `outcome_unknown` 并保留 `resultRef` 防止重放。
   - 移动端提取 `composeCopy.ts` 双语词库，新增 `mobile/src/features/compose/*`（`composeValidation.ts`、`realGatewayClient.ts`、`composePendingJournal.ts`、`composeController.ts`、`useGatewayCompose.ts`、`ComposeView.tsx`），接通 `app/compose.tsx` 与 `app/assistant.tsx` 的只读 `chatId` 交接；生产矩阵 `compose` 切换为 `gateway`。
-  - 备注：`server/src/index.ts` 与 `registerMobileModelGateway`（范围外文件）后续只需补 1 行 `mobileRuntime.attachModelChatService(modelChatService)` 即可在真实进程内向 Compose 暴露共享 `ModelChatService`。
+  - 备注：`registerMobileModelGateway` 已自动调用 `runtime.attachModelChatService?.(service)`，在真实进程内向 Compose 暴露共享 `ModelChatService`。
 
 - 2026-12-24 M14 P2P V1–V4 波次收口与 `#534` 审计 P2 加固 / `#428` 竞态修复（Refs #468 #469 #470 #471 #534）：
   - V1–V4 工程基线依次合入：`#468`（PR #529，`8aca46bd`）后台 P2P 路径控制器与质量滞后评估、

@@ -466,6 +466,72 @@ test("sanitizer handles pathological inputs in bounded linear time", () => {
   }
 });
 
+test("sanitizer redacts nested escaped JSON containers and handles 38k nested [ + \\\" in under 150ms", () => {
+  const syntheticSk = ["sk", "test1234567890"].join("-");
+  const syntheticPw = "arbitraryPasswordValue";
+  const syntheticHunter = "hunter2unique";
+  const syntheticBraceSecret = "mySecretPassword123";
+  for (const [input, secret] of [
+    [`[[[{"apiKey":\\"${syntheticSk}\\"}]]]`, syntheticSk],
+    [`[[junk{"apiKey":\\"${syntheticSk}\\"}]]`, syntheticSk],
+    [`[[[{\\"token\\":\\"${syntheticSk}\\"}]]]`, syntheticSk],
+    [`[[junk{\\"token\\":\\"${syntheticSk}\\"}]]`, syntheticSk],
+    [`[[[{"apiKey":\\"${syntheticPw}\\"}]]]`, syntheticPw],
+    [`[[junk{"apiKey":\\"${syntheticPw}\\"}]]`, syntheticPw],
+    [`{"msg":"{\\"token\\":\\"{mySecret\\"}"}`, "mySecret"],
+    [`{"token":"{${syntheticBraceSecret}"}`, syntheticBraceSecret],
+    [
+      JSON.stringify(JSON.stringify({ a: 'a"b', apiKey: syntheticHunter })).slice(1, -1),
+      syntheticHunter,
+    ],
+    [
+      JSON.stringify(JSON.stringify({ a: "a\\", apiKey: syntheticHunter })).slice(1, -1),
+      syntheticHunter,
+    ],
+    [
+      JSON.stringify(JSON.stringify({ a: 'a\\"', apiKey: syntheticHunter })).slice(1, -1),
+      syntheticHunter,
+    ],
+  ] as const) {
+    const out = sanitizeMobileTemplateText(input);
+    assert.equal(out.includes(secret), false, `leaked secret for ${input}`);
+    assert.equal(out.includes("[redacted-secret]"), true, `missing redaction for ${input}`);
+    assert.equal(sanitizeMobileTemplateText(out), out, `not idempotent for ${input}`);
+  }
+
+  for (const depth of [60, 61, 62, 63, 100]) {
+    const escapedInput = `${"[".repeat(depth)}{\\"token\\":\\"${syntheticPw}\\"}${"]".repeat(depth)}`;
+    const escapedOut = sanitizeMobileTemplateText(escapedInput);
+    assert.equal(escapedOut.includes(syntheticPw), false, `leaked escaped secret at depth ${depth}`);
+    assert.equal(escapedOut.includes("[redacted-secret]"), true, `missing redaction at depth ${depth}`);
+    assert.equal(sanitizeMobileTemplateText(escapedOut), escapedOut, `not idempotent at depth ${depth}`);
+
+    const bareInput = `${"[".repeat(depth)}{"token":"${syntheticPw}"}${"]".repeat(depth)}`;
+    const bareOut = sanitizeMobileTemplateText(bareInput);
+    assert.equal(bareOut.includes(syntheticPw), false, `leaked bare secret at depth ${depth}`);
+    assert.equal(bareOut.includes("[redacted-secret]"), true, `missing bare redaction at depth ${depth}`);
+    assert.equal(sanitizeMobileTemplateText(bareOut), bareOut, `not idempotent bare at depth ${depth}`);
+  }
+
+  for (const [name, input, forbidden] of [
+    ["nestedBracketsEscQuote38k", `${"[".repeat(18_999)}\\"${"]".repeat(18_999)}`, null],
+    ["nestedBracketsManyEsc38k", `${"[".repeat(12_000)}${'\\"'.repeat(1_000)}${"]".repeat(12_000)}`, null],
+    ["nestedBracketsDepth60BigStr", `${"[".repeat(60)}\\"${"a".repeat(37_870)}\\"x${"]".repeat(60)}`, null],
+    ["nestedBracketsEscJson38k", `${"[".repeat(18_980)}{\\"apiKey\\":\\"${syntheticSk}\\"}${"]".repeat(18_980)}`, syntheticSk],
+    ["nestedBracketsEscPw38k", `${"[".repeat(18_970)}{\\"token\\":\\"${syntheticPw}\\"}${"]".repeat(18_970)}`, syntheticPw],
+  ] as const) {
+    const started = performance.now();
+    const out = sanitizeMobileTemplateText(input);
+    const elapsed = performance.now() - started;
+    assert.ok(out.length > 0, name);
+    if (forbidden) {
+      assert.equal(out.includes(forbidden), false, `${name} leaked ${forbidden}`);
+      assert.equal(out.includes("[redacted-secret]"), true, `${name} missing redaction`);
+    }
+    assert.ok(elapsed < 150, `${name} took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
 test("caps at 200 items and trims full response envelope to 64 KiB with truncated: true", () => {
   const manyPlugins = Array.from({ length: 14 }, (_, pIdx) =>
     makePlugin({
