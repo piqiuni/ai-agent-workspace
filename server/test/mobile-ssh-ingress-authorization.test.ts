@@ -334,6 +334,8 @@ test("revoking the device during message 1 blocks message 2 in the same decrypte
       NOW,
     );
 
+    const reqId1 = "33333333-3333-4333-8333-333333333331";
+    const reqId2 = "33333333-3333-4333-8333-333333333332";
     const receivedRequestIds: string[] = [];
     const originalCreate = runtime.createProtocolConnection.bind(runtime);
     runtime.createProtocolConnection = (input) => {
@@ -346,7 +348,7 @@ test("revoking the device during message 1 blocks message 2 in the same decrypte
             receivedRequestIds.push(msg.requestId);
           }
           await originalReceive(raw);
-          if (msg.requestId === "req-midframe-1") {
+          if (msg.requestId === reqId1) {
             const revoked = runtime.identityService.revokeDevice({
               actorUserId: OWNER,
               deviceId: device.bundle.deviceId,
@@ -382,14 +384,14 @@ test("revoking the device during message 1 blocks message 2 in the same decrypte
     client = await PseudoNoiseClient.connect(MOBILE_PORT, binding, device.bundle);
     await client.hello();
     const combined = Buffer.concat([
-      frameJson({ v: 1, type: "request", requestId: "req-midframe-1", method: "capability.list", params: {} }),
-      frameJson({ v: 1, type: "request", requestId: "req-midframe-2", method: "capability.list", params: {} }),
+      frameJson({ v: 1, type: "request", requestId: reqId1, method: "capability.list", params: {} }),
+      frameJson({ v: 1, type: "request", requestId: reqId2, method: "capability.list", params: {} }),
     ]);
     client.sendPlaintext(combined);
     const firstResponse = await client.receive();
     assert.equal(firstResponse.type, "response");
     if (firstResponse.type === "response") {
-      assert.equal(firstResponse.replyTo, "req-midframe-1");
+      assert.equal(firstResponse.replyTo, reqId1);
     }
     const terminal = await client.receive();
     assert.equal(terminal.type, "terminal");
@@ -397,7 +399,7 @@ test("revoking the device during message 1 blocks message 2 in the same decrypte
       assert.equal(terminal.closeCode, 4012);
     }
     await client.waitClosed();
-    assert.deepEqual(receivedRequestIds, ["req-midframe-1"]);
+    assert.deepEqual(receivedRequestIds, [reqId1]);
     assert.equal(revocations, 1);
   } finally {
     await client?.closeAndWait().catch(() => {});

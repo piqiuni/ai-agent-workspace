@@ -72,7 +72,7 @@ test('iOS build phase and linker resolve the generated static library from the i
 });
 
 test('iOS podspec propagates static Rust library linker settings to host app target', () => {
-  const userTargetMatch = /s\.user_target_xcconfig\s*=\s*\{([\s\S]*?)\}/u.exec(podspec);
+  const userTargetMatch = /s\.user_target_xcconfig\s*=\s*\{([\s\S]*?)^\s*\}/mu.exec(podspec);
   assert.ok(userTargetMatch, 'podspec must define s.user_target_xcconfig block');
   const userTargetBlock = userTargetMatch[1];
   assert.match(
