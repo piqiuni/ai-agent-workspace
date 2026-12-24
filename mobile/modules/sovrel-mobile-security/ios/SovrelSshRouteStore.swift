@@ -1,4 +1,5 @@
 import CryptoKit
+import ExpoModulesCore
 import Foundation
 import Security
 

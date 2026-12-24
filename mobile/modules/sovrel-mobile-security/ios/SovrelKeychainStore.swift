@@ -6,7 +6,7 @@ final class SovrelKeychainStore {
 
   func readData(_ account: String) throws -> Data? {
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(query(account, returningData: true), &result)
+    let status = SecItemCopyMatching(query(account, returningData: true) as CFDictionary, &result)
     if status == errSecItemNotFound {
       return nil
     }
@@ -41,7 +41,7 @@ final class SovrelKeychainStore {
   func read(_ account: String) throws -> [String: Any]? {
     var result: CFTypeRef?
     let status = SecItemCopyMatching(
-      query(account, returningData: true),
+      query(account, returningData: true) as CFDictionary,
       &result
     )
     if status == errSecItemNotFound {
