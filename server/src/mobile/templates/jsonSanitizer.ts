@@ -26,33 +26,31 @@ function findJsonStringEnd(
   source: string,
   contentStart: number,
   limit = source.length,
-  escapedQuotes = false,
+  openLen: 1 | 2 = 1,
 ): number {
+  let backslashes = 0;
   for (let index = contentStart; index < limit; index += 1) {
-    if (
-      escapedQuotes &&
-      source[index] === "\\" &&
-      index + 1 < limit &&
-      source[index + 1] === '"'
-    ) {
-      return index + 2;
-    }
     const code = source.charCodeAt(index);
     if (code < 0x20) return -1;
-    if (source[index] === "\\") {
-      index += 1;
-      if (index >= limit) return -1;
-      if (
-        escapedQuotes &&
-        source[index] === "\\" &&
-        index + 1 < limit &&
-        source[index + 1] === '"'
-      ) {
-        index += 1;
-      }
+    if (code === 92) {
+      backslashes += 1;
       continue;
     }
-    if (source[index] === '"') return index + 1;
+    if (code === 34) {
+      if (openLen === 2) {
+        const mod = backslashes % 4;
+        if (mod === 1) return index + 1;
+        if (mod === 3) {
+          backslashes = 0;
+          continue;
+        }
+        return -1;
+      }
+      if (backslashes % 2 === 0) return index + 1;
+      backslashes = 0;
+      continue;
+    }
+    backslashes = 0;
   }
   return -1;
 }
@@ -62,7 +60,7 @@ function findOpeningQuoteLength(
   start: number,
   limit: number,
   escapedQuotes: boolean,
-): number {
+): 0 | 1 | 2 {
   if (start >= limit) return 0;
   if (source[start] === '"') return 1;
   if (
@@ -97,10 +95,20 @@ function isJsonValueOpener(
   );
 }
 
-function decodeJsonStringToken(token: string): string | null {
+function decodeJsonStringToken(
+  source: string,
+  start: number,
+  end: number,
+  openLen: 1 | 2,
+): { token: string; decoded: string } | null {
+  const rawToken = source.slice(start, end);
+  const token =
+    openLen === 2
+      ? `"${rawToken.slice(2, -2).replace(/\\(\\|")/g, "$1")}"`
+      : rawToken;
   try {
     const decoded = JSON.parse(token) as unknown;
-    return typeof decoded === "string" ? decoded : null;
+    return typeof decoded === "string" ? { token, decoded } : null;
   } catch {
     return null;
   }
@@ -147,13 +155,12 @@ function consumeJsonValue(
   if (start >= limit) return null;
   if (failedStarts?.has(start)) return null;
   const openLen = findOpeningQuoteLength(source, start, limit, escapedQuotes);
-  if (openLen > 0) {
-    const end = findJsonStringEnd(source, start + openLen, limit, escapedQuotes);
+  if (openLen !== 0) {
+    const end = findJsonStringEnd(source, start + openLen, limit, openLen);
     if (end < 0) return null;
-    const rawToken = source.slice(start, end);
-    const token = escapedQuotes ? rawToken.replace(/\\"/g, '"') : rawToken;
-    const decoded = decodeJsonStringToken(token);
-    if (decoded === null) return null;
+    const parsedToken = decodeJsonStringToken(source, start, end, openLen);
+    if (!parsedToken) return null;
+    const { token, decoded } = parsedToken;
     const sanitized = sanitizeJsonStringValue(decoded, hooks, depth + 1);
     if (!sanitized.changed) {
       return { end, output: token, changed: false };
@@ -227,12 +234,11 @@ function consumeJsonObject(
   while (cursor < limit) {
     const keyOpenLen = findOpeningQuoteLength(source, cursor, limit, escapedQuotes);
     if (keyOpenLen === 0) return null;
-    const keyEnd = findJsonStringEnd(source, cursor + keyOpenLen, limit, escapedQuotes);
+    const keyEnd = findJsonStringEnd(source, cursor + keyOpenLen, limit, keyOpenLen);
     if (keyEnd < 0) return null;
-    const rawKeyToken = source.slice(cursor, keyEnd);
-    const keyToken = escapedQuotes ? rawKeyToken.replace(/\\"/g, '"') : rawKeyToken;
-    const decodedKey = decodeJsonStringToken(keyToken);
-    if (decodedKey === null) return null;
+    const parsedKey = decodeJsonStringToken(source, cursor, keyEnd, keyOpenLen);
+    if (!parsedKey) return null;
+    const { token: keyToken, decoded: decodedKey } = parsedKey;
     const sensitiveKey = decodeUnicodeEscapeKey(decodedKey);
     const sensitive = hooks.isSensitiveKey(sensitiveKey);
     const sanitizedKey = sensitive ? sensitiveKey : hooks.sanitizeText(decodedKey);
@@ -265,7 +271,7 @@ function consumeJsonObject(
     if (!value) return null;
     if (sensitive) {
       const redacted = JSON.stringify(REDACTED_SECRET);
-      if (value.output !== redacted) changed = true;
+      if (value.changed || value.output !== redacted) changed = true;
       output += redacted;
     } else if (value.changed) {
       changed = true;
@@ -368,11 +374,11 @@ function sanitizeJsonStringValue(
   }
   if (trimmed.startsWith('"')) {
     const start = value.length - value.trimStart().length;
-    const end = findJsonStringEnd(value, start + 1, value.length, false);
+    const end = findJsonStringEnd(value, start + 1, value.length, 1);
     if (end > start && value.slice(end).trim().length === 0) {
-      const decoded = decodeJsonStringToken(value.slice(start, end));
-      if (decoded !== null) {
-        const nested = sanitizeJsonStringValue(decoded, hooks, depth + 1);
+      const parsedToken = decodeJsonStringToken(value, start, end, 1);
+      if (parsedToken !== null) {
+        const nested = sanitizeJsonStringValue(parsedToken.decoded, hooks, depth + 1);
         if (!nested.changed) return { value, changed: false };
         return {
           value: `${value.slice(0, start)}${JSON.stringify(nested.value)}${value.slice(end)}`,
