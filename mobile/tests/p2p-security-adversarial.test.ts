@@ -562,15 +562,22 @@ test('adversarial cross-layer: urgent revocation preempts slow rollout queue and
   const statusRes = await handoff.queryOperationStatus(OP_1);
   assert.deepEqual(statusRes, { ok: true, operationId: OP_1, status: 'outcome_unknown', path: 'relay' });
 
+  // Device revocation must also preempt #applyQueue and close relay2 immediately.
+  const urgentRevoke = client.applyEnvelope(null, makeTarget({ deviceRevoked: true }));
+  for (let i = 0; i < 40; i += 1) await Promise.resolve();
+  assert.equal(handoff.getSnapshot().phase, 'revoked');
+  assert.equal(relay2.closed, 1);
+
   releaseVerify(true);
   await slowApply;
   const urgentRes = await urgentLease;
   assert.equal(urgentRes.reason, 'lease_invalid');
+  assert.equal((await urgentRevoke).reason, 'device_revoked');
   // Durable #453 journal retains outcome_unknown.
   assert.ok((await journal.load()).some((e) => e.operationId === OP_1 && e.state === 'outcome_unknown'));
 });
 
-test('adversarial rollout & path control: conflict at equal (K,rev), cleanup poison, and backoff cap', async () => {
+test('adversarial rollout & path control: conflict at equal (K,rev) and cleanup poison', async () => {
   const timers = new FakeTimers();
   const keys = makeKeyPair();
   const client = new P2pRolloutClient({
@@ -660,6 +667,16 @@ test('adversarial privacy: canary PII, throwing/mutating getters, and clock skew
   buf.record({ ...baseEntry, reason: CANARIES[2], code: CANARIES[3] });
   assertNoCanary(JSON.stringify(buf.snapshot()));
 
+  // Mutating TOCTOU getter must be read once and never leak its swapped canary value.
+  let reasonReads = 0;
+  const toctouEntry = Object.defineProperty({ ...baseEntry }, 'reason', {
+    get() { reasonReads += 1; return reasonReads === 1 ? 'policy_disabled' : CANARIES[2]; },
+    enumerable: true,
+  });
+  assert.equal(buf.record(toctouEntry)?.reason, 'policy_disabled');
+  assert.equal(reasonReads, 1);
+  assertNoCanary(JSON.stringify(buf.snapshot()));
+
   // Documented P2-1 regression check: P2pDiagnosticsSender catches throwing getters safely.
   const throwingEntry = Object.defineProperty({ ...baseEntry }, 'at', {
     get() { throw new Error(CANARIES[4]); },
@@ -711,8 +728,10 @@ test('platform, API 36/37, Expo Go, fail-closed nodeRuntime, ConnectionProvider 
     assert.equal(perms(m36).get(p), 'remove');
     assert.equal(perms(m37).get(p), 'remove');
   }
-  assert.equal(m37.manifest.application[0].service[0].$['android:name'], plugin.WEBRTC_MEDIA_PROJECTION_SERVICE);
-  assert.equal(m37.manifest.application[0].service[0].$['tools:node'], 'remove');
+  for (const manifest of [m36, m37]) {
+    assert.equal(manifest.manifest.application[0].service[0].$['android:name'], plugin.WEBRTC_MEDIA_PROJECTION_SERVICE);
+    assert.equal(manifest.manifest.application[0].service[0].$['tools:node'], 'remove');
+  }
   const plist: Record<string, any> = { NSCameraUsageDescription: 'x', NSMicrophoneUsageDescription: 'y', NSBluetoothAlwaysUsageDescription: 'z', NSBluetoothPeripheralUsageDescription: 'w' };
   plugin.applyInfoPlistPolicy(plist);
   assert.equal(plist.NSCameraUsageDescription, undefined);

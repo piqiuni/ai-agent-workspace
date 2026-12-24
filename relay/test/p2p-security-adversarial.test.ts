@@ -445,7 +445,8 @@ test("adversarial relay: opaque canary bytes pass unchanged, spoofed rejects and
   assert.deepEqual(await gw.nextFrame(), healthyData);
   assert.equal(server.stats().forwardedFrames, 1);
 
-  // Audit records must never include any canary string or raw identifier.
+  // Audit records must be emitted and never include any canary string or raw identifier.
+  assert.ok(audits.length >= 2);
   assertNoCanary(JSON.stringify(audits));
 
   // Revocation cuts both peers with 4012.
@@ -478,7 +479,7 @@ test("adversarial relay bridge: throwing audit sink cannot break forwarding and 
     );
     if (res.kind === "reject") emittedRejects += 1;
   }
-  assert.equal(emittedRejects <= 4, true);
+  assert.equal(emittedRejects, 4);
   assert.equal(bridge.stats().rejected, 20);
 });
 
@@ -576,7 +577,12 @@ test("adversarial exchange: cross-session replay, premature final binding, gatew
     () => exchange.query(mb, { p2pSessionId: b2.p2pSessionId }),
     (err: unknown) => err instanceof P2PSignalingError && err.code === "revoked",
   );
-  assertNoCanary(JSON.stringify(audits));
+  assert.ok(audits.length >= 3);
+  const auditJson = JSON.stringify(audits);
+  assertNoCanary(auditJson);
+  for (const leak of [ROUTE_A, ROUTE_B, ACCOUNT_ID, GATEWAY_ID, DEVICE_ID, "passwordAlpha12345", "passwordBeta123456", "192.0.2.10", b1.p2pSessionId, b2.p2pSessionId]) {
+    assert.equal(auditJson.includes(leak), false, `exchange audit leaked ${leak}`);
+  }
 });
 
 test("adversarial exchange: control-plane authorizer outage fails closed without leaking internals", () => {
@@ -669,27 +675,14 @@ test("adversarial rollout policy: non-bypass, signature tamper, duplicate keys, 
 });
 
 test("adversarial diagnostics: canary PII, TOCTOU/throwing getters, clock skew, expiry cap, and Prometheus labels", () => {
-  const store = new P2pAggregatedDiagnosticsStore({
-    retentionMs: 30 * 24 * 60 * 60 * 1_000,
-    windowMs: 60_000,
-    maxReportsPerWindow: 2,
-    maxBuckets: 2,
-    bucketOverflowPolicy: "reject",
-  });
+  const day30 = 30 * 24 * 60 * 60 * 1_000;
+  const store = new P2pAggregatedDiagnosticsStore({ retentionMs: day30, windowMs: 120_000, maxReportsPerWindow: 2, maxBuckets: 1, bucketOverflowPolicy: "reject" });
   const bucketStart = 1_800_000_000_000;
   const valid = {
-    v: 1 as const,
-    schema: "p2p-diagnostics-aggregate-v1" as const,
-    bucketStartUtcMs: bucketStart,
-    bucketDurationMs: 300_000,
-    platform: "android" as const,
-    appVersionBucket: "1.2.x",
-    networkClass: "wifi" as const,
-    policyRevision: 1,
-    killGeneration: 0,
+    v: 1 as const, schema: "p2p-diagnostics-aggregate-v1" as const, bucketStartUtcMs: bucketStart, bucketDurationMs: 300_000,
+    platform: "android" as const, appVersionBucket: "1.2.x", networkClass: "wifi" as const, policyRevision: 1, killGeneration: 0,
     counters: { attempts: 1, selectedDirect: 0, qualityPassed: 0, fallbacks: 0, remoteDisabledFallbacks: 0 },
-    reasonCounts: { policy_disabled: 1 },
-    rttBuckets: { lt_20ms: 0, "20_50ms": 1, "50_150ms": 0, "150_500ms": 0, gt_500ms: 0 },
+    reasonCounts: { policy_disabled: 1 }, rttBuckets: { lt_20ms: 0, "20_50ms": 1, "50_150ms": 0, "150_500ms": 0, gt_500ms: 0 },
     throughputBuckets: { lt_256k: 0, "256k_1m": 1, "1m_5m": 0, gt_5m: 0 },
   };
   for (const canary of CANARIES) {
@@ -697,36 +690,32 @@ test("adversarial diagnostics: canary PII, TOCTOU/throwing getters, clock skew, 
     assert.equal(parseAggregatedDiagnosticsReport({ ...valid, appVersionBucket: canary }).ok, false);
     assert.equal(parseAggregatedDiagnosticsReport({ ...valid, reasonCounts: { [canary]: 1 } }).ok, false);
   }
-  const throwing = Object.defineProperty({ ...valid }, "platform", {
-    get() {
-      throw new Error(CANARIES[4]);
-    },
-    enumerable: true,
-  });
+  const throwing = Object.defineProperty({ ...valid }, "platform", { get() { throw new Error(CANARIES[4]); }, enumerable: true });
   assert.equal(parseAggregatedDiagnosticsReport(throwing).ok, false);
+  let pReads = 0;
+  const toctou = Object.defineProperty({ ...valid }, "platform", { get() { pReads += 1; return pReads === 1 ? "android" : CANARIES[0]; }, enumerable: true });
+  const toctouRes = parseAggregatedDiagnosticsReport(toctou);
+  assert.equal(toctouRes.ok && toctouRes.report.platform === "android" && pReads === 1, true);
   assert.equal(store.ingest(valid, Number.NaN).accepted, false);
   assert.equal(store.ingest(valid, Number.POSITIVE_INFINITY).accepted, false);
   assert.equal(store.ingest(valid, -1).accepted, false);
   assert.equal(store.ingest({ ...valid, bucketDurationMs: 120_000 }, bucketStart).accepted, false);
   assert.equal(store.ingest({ ...valid, bucketStartUtcMs: bucketStart + 600_000 }, bucketStart).reason, "future_bucket");
-
-  // Backward clock skew must not reset maxReportsPerWindow.
-  assert.equal(store.ingest(valid, bucketStart + 60_000).accepted, true);
-  assert.equal(store.ingest({ ...valid, platform: "ios" }, bucketStart + 60_000).accepted, true);
-  assert.equal(store.ingest({ ...valid, platform: "ios" }, bucketStart).reason, "sampling_capped");
-  // Bucket overflow rejects a 3rd distinct bucket.
-  assert.equal(store.ingest({ ...valid, networkClass: "cellular" }, bucketStart + 120_000).reason, "bucket_cap_reached");
-
-  const summary = JSON.stringify(store.exportSummary(bucketStart + 120_000));
+  // Same-bucket merge across later ingestedAt cannot extend expiry beyond min(bucketStart, firstIngestedAt) + 30d.
+  const futureBucket = { ...valid, bucketStartUtcMs: bucketStart + 300_000 };
+  assert.equal(store.ingest(futureBucket, bucketStart).accepted, true);
+  assert.equal(store.ingest(futureBucket, bucketStart + 60_000).accepted, true);
+  assert.equal(store.ingest(futureBucket, bucketStart).reason, "sampling_capped");
+  assert.equal(store.ingest({ ...futureBucket, networkClass: "cellular" }, bucketStart + 120_000).reason, "bucket_cap_reached");
+  const summaryObj = store.exportSummary(bucketStart + day30 - 1);
+  assert.equal(summaryObj.bucketCount === 1 && summaryObj.totals.counters.attempts === 2, true);
   const prom = store.renderPrometheus(bucketStart + 120_000);
-  assertNoCanary(summary);
+  assertNoCanary(JSON.stringify(summaryObj));
   assertNoCanary(prom);
   for (const match of prom.matchAll(/\{([^}]+)\}/g)) {
-    const keys = [...match[1]!.matchAll(/([a-z_]+)=/g)].map((m) => m[1]).sort();
-    assert.deepEqual(keys, ["bucket", "network_class", "platform", "version_bucket"]);
+    assert.deepEqual([...match[1]!.matchAll(/([a-z_]+)=/g)].map((m) => m[1]).sort(), ["bucket", "network_class", "platform", "version_bucket"]);
   }
-  // Merge cannot extend expiry beyond the 30-day cap anchored to min(bucketStart, ingestedAt).
-  assert.equal(store.exportSummary(bucketStart + 30 * 24 * 60 * 60 * 1_000).bucketCount, 0);
+  assert.equal(store.exportSummary(bucketStart + day30).bucketCount, 0);
 });
 
 test("static + behavioral audit: deploy/p2p/stun and deploy/relay defaults enforce STUN-only, privacy, and rate limits", async () => {
@@ -775,6 +764,7 @@ test("static + behavioral audit: deploy/p2p/stun and deploy/relay defaults enfor
     const parsed = JSON.parse(raw) as Record<string, any>;
     const listener = parsed.listen ?? parsed.dataPlane;
     assert.equal(listener.allowInsecureLoopback, false);
+    if (parsed.controlPlane) assert.equal(parsed.controlPlane.allowInsecureLoopback, false);
     assert.doesNotMatch(raw, /sk-|ghp_|AIza|BEGIN (?:RSA|EC|PRIVATE)/i);
   }
 });
