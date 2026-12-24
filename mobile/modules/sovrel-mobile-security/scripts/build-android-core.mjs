@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(process.argv[2] ?? path.join(root, 'android', 'build', 'rustJniLibs'));
-const manifest = path.join(root, 'core', 'Cargo.toml');
+const coreDir = path.join(root, 'core');
+const manifest = path.join(coreDir, 'Cargo.toml');
 
-function run(command, args) {
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' });
+function run(command, args, cwd = root) {
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1;
     throw new Error(`command failed: ${command}`);
@@ -47,7 +48,7 @@ run('cargo', [
   '--manifest-path',
   manifest,
   '--release',
-]);
+], coreDir);
 
 const expected = ['arm64-v8a', 'armeabi-v7a', 'x86_64'].map((abi) =>
   path.join(output, abi, 'libsovrel_mobile_security_core.so'));
