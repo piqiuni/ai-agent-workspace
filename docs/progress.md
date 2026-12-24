@@ -1,11 +1,11 @@
 # 开发进度
 
-## 当前状态（2026-12-17）
+## 当前状态（2026-12-25）
 
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已发布，`v0.1.72` 汇总 #323/#349/#361 多域 UI 与稳定性修复并进入发布候选，本地 Windows 安装包隔离验收通过；注册式安装/升级/卸载、托盘、Quick Compose、全新用户/VM、真实 TUI paste 与签名包仍待现场验收；这些验收不阻塞工程继续推进。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已发布，`v0.1.73` 为上一已安装基线，`v0.1.74` 汇总 #428–#432/#440/#540（含 Windows OpenSSH 远程主机）及 M13/M14 工程基线并完成本机隔离验收；签名包、Linux SSH 复核及全新用户/VM 验收仍待现场执行。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
 | M4 · 跨平台与加固 | In Progress | WP11（ProfileV1 实体、SecretBundle v1 端到端加密与前端显式管理/审计，Issue #12 / #54–#57）工程级完成；WP12 按 ADR 0026 保持 Node Hub，WP13 三平台发布 workflow、PWA 与签名降级流程已落地；剩余 macOS/Linux 安装态与签名实机验收。 |
@@ -29,6 +29,12 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-25 `v0.1.74` 桌面端候选发布与 Windows OpenSSH 远程主机落地（Refs #29 #420 #417；#540 Done）：
+  - PR #550（`c1da7246`，已完成 `#540`）：完成 Windows OpenSSH 远程主机支持（遥测、CLI 探针、路径校验与只读预览/文件检索），采用恒定短长度 UTF-16LE `-EncodedCommand` stdin-Base64 加载器、UTF-8 Base64 JSON 参数、无 BOM `UTF8Encoding($false)`、`stderr` 跨语言检测、`Get-Item -Force`、PowerShell 5.1 空/单条目数组保护与 `SSH_TELEMETRY_TIMEOUT_MS = 18_000`；实机 Windows 11 SSH 6/6 验收通过，定向测试 93/93 通过。
+  - PR #549（`9521445b`，`Refs #420`）：完成 M13.34 安全审计 P2-1/P2-2 修复与 Rust crate 级 `TEST_LOCK` 统一（`20/20` 并发通过），并收窄 `native-build-config.test.ts` 类型检查。
+  - PR #539/#542/#544–#548：打通统一 `mobile-release.yml` dry-run（`51660212383` 全绿，未签名产物校验通过）。
+  - 本次 `v0.1.74` 汇总 `v0.1.73` 以来的全部合入成果，版本说明见 `docs/releases/0.1.74.md`；安装包均未签名，真机、签名发布、Linux 远程 SSH 与 ADR 0039 密码学审计门禁保持开启。
 
 - 2026-12-24 M14 · T15 移动 Compose 新建会话生产链路与 T13/T14 进展（Refs #526 #527 #528）：
   - 前置进展：`#526`（PR #530）完成移动端只读用量投影 `core.usage` / `usage.overview`；`#527`（PR #536）完成移动端只读模板目录 `core.templates` / `templates.list`。
