@@ -13,6 +13,7 @@ import { formatRelative } from '../../lib/format';
 import { describeRemoteEntryView } from '../../lib/remoteEntry';
 import type { SettingsPanelProps } from './view';
 import { VaultBackupPanel } from './VaultBackupPanel';
+import { ExternalMcpTokensSection } from './ExternalMcpTokensSection';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
@@ -244,6 +245,8 @@ export function SecurityPanel({ snapshot, actions, onOpenDevices }: SecurityPane
           </div>
         </section>
       ) : null}
+
+      <ExternalMcpTokensSection />
 
       <VaultBackupPanel onRestored={actions.onProjectsImported} />
     </>

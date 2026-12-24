@@ -14,6 +14,7 @@ import { ensureModelGatewayChatSchema } from "../modelGateway/chat/schema.js";
 import { reconcileWorkspaceIdentities } from "./workspaceIdentityMigration.js";
 import { ensureAgentCapacitySchema } from "./agentCapacitySchema.js";
 import { ensureMediaRefSchema } from "./mediaRefSchema.js";
+import { ensureMcpTokensSchema } from "./mcpTokens.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -786,5 +787,6 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensureModelGatewaySchema(database);
   ensureModelGatewayChatSchema(database);
   ensureAgentCapacitySchema(database);
+  ensureMcpTokensSchema(database);
   reconcileWorkspaceIdentities(database);
 }
