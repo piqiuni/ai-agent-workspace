@@ -33,6 +33,7 @@ import {
   assertAndroidEmbeddedIdentity,
   assertSignedJarsignerOutput,
   assertUnsignedJarsignerOutput,
+  assertUnsignedKeytoolOutput,
   buildWindowsBatchInvocation,
   normalizeCertificateSha256,
   parseAapt2Badging,
@@ -584,6 +585,36 @@ test("Android signature parsers normalize and reject ambiguous signers and unsig
     /verification failed/,
   );
   assert.throws(() => assertUnsignedJarsignerOutput("jar verified.\n"), /unexpectedly signed/);
+  assert.equal(assertUnsignedKeytoolOutput({ status: 0, output: "Not a signed jar file\n" }), true);
+  assert.equal(assertUnsignedKeytoolOutput({ status: 1, output: "Not a signed jar file\n" }), true);
+  assert.throws(
+    () =>
+      assertUnsignedKeytoolOutput({
+        status: 0,
+        output: `Signer #1:\nCertificate fingerprints:\n SHA256: ${colon}\n`,
+      }),
+    /unexpectedly signed/,
+  );
+  assert.throws(
+    () =>
+      assertUnsignedKeytoolOutput({
+        status: 1,
+        output: `Certificate fingerprints:\n SHA256: ${colon}\n`,
+      }),
+    /unexpectedly signed/,
+  );
+  assert.throws(
+    () => assertUnsignedKeytoolOutput({ status: 0, output: "" }),
+    /unexpectedly signed/,
+  );
+  assert.throws(
+    () =>
+      assertUnsignedKeytoolOutput({
+        status: 1,
+        output: "keytool error: java.io.FileNotFoundException\n",
+      }),
+    /did not report an unsigned AAB/,
+  );
   const aaptOutput =
     "package: name='com.piqiuni.sovrel.mobile' versionCode='42' versionName='0.1.0' platformBuildVersionName='36'\n";
   const aaptIdentity = parseAapt2Badging(aaptOutput);

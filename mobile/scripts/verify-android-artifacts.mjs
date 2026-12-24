@@ -141,6 +141,25 @@ export function assertUnsignedJarsignerOutput(output) {
   return true;
 }
 
+export function assertUnsignedKeytoolOutput(result) {
+  const status = result?.status;
+  const text = String(result?.output || "");
+  if (
+    /\bSigner\s+#\d+\b/i.test(text) ||
+    /SHA256:\s*[0-9A-F:]{95}/i.test(text) ||
+    /Certificate fingerprints:/i.test(text)
+  ) {
+    throw new Error("AAB is unexpectedly signed");
+  }
+  if (/not a signed jar file/i.test(text)) {
+    return true;
+  }
+  if (status === 0) {
+    throw new Error("AAB is unexpectedly signed");
+  }
+  throw new Error("keytool did not report an unsigned AAB");
+}
+
 function requireRegularFile(filePath, label) {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     throw new Error(`${label} must be an existing regular file`);
@@ -432,9 +451,7 @@ export function verifyUnsignedAndroidArtifacts({
   ]).output;
   assertUnsignedJarsignerOutput(aabOutput);
   const keytoolResult = runRaw(findJavaTool("keytool"), ["-printcert", "-jarfile", aabPath]);
-  if (keytoolResult.status === 0) {
-    throw new Error("AAB is unexpectedly signed");
-  }
+  assertUnsignedKeytoolOutput(keytoolResult);
   return {
     certificateSha256: null,
     apkUnsigned: true,
