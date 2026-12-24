@@ -1161,12 +1161,10 @@ fn u16_field(object: &Map<String, Value>, key: &str) -> SshResult<u16> {
 mod tests {
     use super::*;
     use russh::client::Handler as _;
-    use std::sync::{Mutex, MutexGuard};
-
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    use std::sync::MutexGuard;
 
     fn test_guard() -> MutexGuard<'static, ()> {
-        TEST_LOCK
+        crate::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

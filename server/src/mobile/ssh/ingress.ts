@@ -499,6 +499,7 @@ export class SshDirectProtocolIngress {
         }
       },
       acceptJson: async (message) => {
+        this.#assertStillAuthorized(state);
         if (!this.#allowProtocolMessage(state, message)) {
           throw new Error("ssh_protocol_method_rejected");
         }

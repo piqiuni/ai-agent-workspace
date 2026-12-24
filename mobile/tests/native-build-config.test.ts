@@ -72,13 +72,16 @@ test('iOS build phase and linker resolve the generated static library from the i
 });
 
 test('iOS podspec propagates static Rust library linker settings to host app target', () => {
-  assert.match(podspec, /s\.user_target_xcconfig\s*=\s*\{/u);
+  const userTargetMatch = /s\.user_target_xcconfig\s*=\s*\{([\s\S]*?)^\s*\}/mu.exec(podspec);
+  assert.ok(userTargetMatch, 'podspec must define s.user_target_xcconfig block');
+  const userTargetBlock = userTargetMatch[1];
+  assert.ok(typeof userTargetBlock === 'string', 'podspec must define s.user_target_xcconfig body');
   assert.match(
-    podspec,
+    userTargetBlock,
     /'LIBRARY_SEARCH_PATHS'\s*=>\s*'\$\(inherited\) "\$\{PODS_ROOT\}\/\.\.\/\.\.\/modules\/sovrel-mobile-security\/ios\/build"'/u,
   );
   assert.match(
-    podspec,
+    userTargetBlock,
     /'OTHER_LDFLAGS'\s*=>\s*'\$\(inherited\) -lsovrel_mobile_security_core'/u,
   );
   assert.equal(
@@ -91,9 +94,13 @@ test('iOS podspec propagates static Rust library linker settings to host app tar
 
 test('Android build script invokes cargo ndk with coreDir as cwd so Cargo.toml resolves', () => {
   assert.equal(existsSync(path.join(moduleRoot, 'core', 'Cargo.toml')), true);
+  assert.match(androidBuildScript, /const output = path\.resolve\(/u);
   assert.match(androidBuildScript, /const coreDir = path\.join\(root, 'core'\);/u);
   assert.match(androidBuildScript, /const manifest = path\.join\(coreDir, 'Cargo\.toml'\);/u);
-  assert.match(androidBuildScript, /function run\(command, args, cwd = root\)/u);
+  assert.match(
+    androidBuildScript,
+    /function run\(command, args, cwd = root\)\s*\{\s*const result = spawnSync\(command, args, \{ cwd, stdio: 'inherit' \}\);/u,
+  );
   assert.match(
     androidBuildScript,
     /run\('cargo', \[[\s\S]*?'ndk',[\s\S]*?'--release',\s*\],\s*coreDir\);/u,
