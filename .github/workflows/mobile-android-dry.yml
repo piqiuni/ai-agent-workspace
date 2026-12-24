@@ -51,7 +51,11 @@ jobs:
           test -d "$SDK_ROOT/cmdline-tools" || { echo "::error::Android cmdline-tools directory is missing under $SDK_ROOT"; exit 1; }
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -n 1)"
           [[ -n "$SDKMANAGER" ]] || { echo "::error::Android sdkmanager is missing under $SDK_ROOT/cmdline-tools"; exit 1; }
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || [[ $? -eq 141 ]]
+          LIC_RC=0
+          set +o pipefail
+          yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || LIC_RC=$?
+          set -o pipefail
+          [[ "$LIC_RC" -eq 0 ]] || { echo "::error::sdkmanager --licenses failed with exit code $LIC_RC"; exit "$LIC_RC"; }
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
             "platforms;android-${ANDROID_COMPILE_SDK}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
