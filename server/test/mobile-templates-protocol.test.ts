@@ -339,4 +339,72 @@ test("masks internal errors, enforces adapter 64 KiB cap, preserves revocation, 
     (error: unknown) =>
       error instanceof MobileProtocolError && error.code === "deadline_exceeded",
   );
+
+  const revokedAbort = new AbortController();
+  const revokedAbortModel = new GatewayMobileTemplatesReadModel({
+    now: () => NOW,
+    discoverPlugins: async () => {
+      revokedAbort.abort(
+        new MobileProtocolError({
+          code: "authorization_revoked",
+          safeToRetrySameOperation: false,
+        }),
+      );
+      throw new Error("interrupted internal failure");
+    },
+  });
+  await assert.rejects(
+    () => revokedAbortModel.listTemplates(templatesAuth(), revokedAbort.signal),
+    (error: unknown) =>
+      error instanceof MobileProtocolError && error.code === "authorization_revoked",
+  );
+
+  const paddedGatewayStack = harness({
+    auth: templatesAuth({ gatewayId: ` ${GATEWAY_ID} ` }),
+  });
+  await hello(paddedGatewayStack.connection, paddedGatewayStack.delivered);
+  const paddedRes = await requestTemplates(
+    paddedGatewayStack.connection,
+    paddedGatewayStack.delivered,
+  );
+  assert.equal(paddedRes.ok, false);
+  assert.equal((paddedRes as ErrorResponse).error.code, "forbidden");
+
+  const loneSurrogatePlugin = samplePlugin();
+  loneSurrogatePlugin.promptTemplates.unshift({
+    id: "bad-surrogate",
+    title: "Hi \ud800 there",
+    description: null,
+    category: null,
+    prompt: "Broken template should be skipped.",
+    targetProvider: "any",
+  });
+  const surrogateStack = harness({
+    model: new GatewayMobileTemplatesReadModel({
+      now: () => NOW,
+      discoverPlugins: () => ({
+        schemaVersion: "sovrel-plugin-v3",
+        supportedSchemas: ["sovrel-plugin-v1", "sovrel-plugin-v2", "sovrel-plugin-v3"],
+        plugins: [loneSurrogatePlugin],
+        diagnostics: [],
+        catalog: [],
+        scannedAt: NOW,
+      }),
+      readEnablement: () => ({ preferences: {} }),
+    }),
+  });
+  await hello(surrogateStack.connection, surrogateStack.delivered);
+  const surrogateRes = await requestTemplates(
+    surrogateStack.connection,
+    surrogateStack.delivered,
+  );
+  assert.equal(surrogateRes.ok, true);
+  const surrogateResult = (surrogateRes as SuccessResponse).result as {
+    templates: Array<{ title: string }>;
+    truncated: boolean;
+  };
+  assert.deepEqual(
+    surrogateResult.templates.map((entry) => entry.title),
+    ["Security check"],
+  );
 });

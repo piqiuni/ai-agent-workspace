@@ -42,13 +42,30 @@ function mapTargetProvider(raw: unknown): MobileTemplateProvider | null {
   return null;
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizeText(
   raw: unknown,
   max: number,
   multiline: boolean,
 ): string | null {
-  if (typeof raw !== "string" || raw.length > max * 8) return null;
+  if (typeof raw !== "string" || raw.length > max * 8 || hasLoneSurrogate(raw)) {
+    return null;
+  }
   const sanitized = sanitizeMobileTemplateText(raw);
+  if (hasLoneSurrogate(sanitized)) return null;
   const normalized = multiline
     ? sanitized.replace(/[ \u00a0]+$/gm, "").trim()
     : sanitized.replace(/\s+/g, " ").trim();
@@ -61,9 +78,12 @@ function normalizeOptionalText(
   max: number,
 ): { readonly ok: true; readonly value: string | null } | { readonly ok: false } {
   if (raw === undefined || raw === null) return { ok: true, value: null };
-  if (typeof raw !== "string" || raw.length > max * 8) return { ok: false };
+  if (typeof raw !== "string" || raw.length > max * 8 || hasLoneSurrogate(raw)) {
+    return { ok: false };
+  }
   if (raw.trim().length === 0) return { ok: true, value: null };
   const sanitized = sanitizeMobileTemplateText(raw);
+  if (hasLoneSurrogate(sanitized)) return { ok: false };
   const normalized = sanitized.replace(/\s+/g, " ").trim();
   if (normalized.length === 0) return { ok: true, value: null };
   if (normalized.length > max) return { ok: false };

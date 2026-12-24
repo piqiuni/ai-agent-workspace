@@ -292,7 +292,8 @@ test("sanitizes secrets, tokens, YAML/JSON credentials, cookies, paths, and cont
     "/workspace/.env",
     "/projects/demo/.git/config",
     "/app/secrets.json",
-    "GET /app/health\u0000\u0007\u007f\u0085",
+    "GET /app/health",
+    "clean text\u0000\u0007\u007f\u0085",
   ].join("\n");
 
   const result = projectMobileTemplates(
@@ -366,18 +367,102 @@ test("sanitizes secrets, tokens, YAML/JSON credentials, cookies, paths, and cont
   );
 });
 
+test("skips lone UTF-16 surrogates while preserving valid emoji surrogate pairs", () => {
+  const plugin = makePlugin({
+    id: "surrogate-test",
+    promptTemplates: [
+      {
+        id: "bad-title",
+        title: "Hi \ud800 there",
+        description: null,
+        category: null,
+        prompt: "Valid prompt.",
+        targetProvider: "any",
+      },
+      {
+        id: "bad-desc",
+        title: "Valid title",
+        description: "Oops \udc00 tail",
+        category: null,
+        prompt: "Valid prompt.",
+        targetProvider: "any",
+      },
+      {
+        id: "bad-category",
+        title: "Valid title 2",
+        description: null,
+        category: "Cat\ud83d",
+        prompt: "Valid prompt.",
+        targetProvider: "any",
+      },
+      {
+        id: "bad-prompt",
+        title: "Valid title 3",
+        description: null,
+        category: null,
+        prompt: "Broken \ud800\ud83d\ude00 pair",
+        targetProvider: "any",
+      },
+      {
+        id: "good-emoji",
+        title: "Ship check 🚀",
+        description: "Confirm tests pass ✅",
+        category: "Release",
+        prompt: "Summarize changes cleanly 🎯.",
+        targetProvider: "codex",
+      },
+    ],
+  });
+
+  const result = projectMobileTemplates([plugin], {});
+  assert.equal(result.truncated, false);
+  assert.equal(result.templates.length, 1);
+  assert.equal(result.templates[0]?.title, "Ship check 🚀");
+  assert.equal(result.templates[0]?.description, "Confirm tests pass ✅");
+  assert.equal(result.templates[0]?.prompt, "Summarize changes cleanly 🎯.");
+});
+
+test("two-pass sanitization blocks control, zero-width, bidi, and split-token bypasses idempotently", () => {
+  const cases: ReadonlyArray<readonly [string, string]> = [
+    ["foo\u0000Bearer secret", "fooBearer [redacted-secret]"],
+    ["foo\u0000sk-1234567890", "foo[redacted-secret]"],
+    ["foo\u0000/etc/passwd", "foo[redacted-path]"],
+    ["foo\u0000AKIA1234567890ABCDEF", "foo[redacted-secret]"],
+    ["foo\u0000github_pat_1234567890", "foo[redacted-secret]"],
+    ["sk-\u00001234567890", "[redacted-secret]"],
+    ["/et\u0000c/passwd", "[redacted-path]"],
+    ["api\u0000key: mysecret", "apikey: [redacted-secret]"],
+    ["api\u200bkey: mysecret123", "apikey: [redacted-secret]"],
+    ["foo\u202e/etc/passwd", "foo[redacted-path]"],
+    ["foo\u2066sk-1234567890", "foo[redacted-secret]"],
+    ["foo\ufeffBearer secret", "fooBearer [redacted-secret]"],
+    ["line1\u2028line2\u2029line3", "line1\nline2\nline3"],
+  ];
+  for (const [input, expected] of cases) {
+    const out = sanitizeMobileTemplateText(input);
+    assert.equal(out, expected, `unexpected sanitization for ${JSON.stringify(input)}`);
+    assert.equal(sanitizeMobileTemplateText(out), out, `not idempotent for ${JSON.stringify(input)}`);
+  }
+});
+
 test("sanitizer handles pathological inputs in bounded linear time", () => {
-  for (const input of [
-    "{".repeat(20_000),
-    "[".repeat(20_000),
-    `sk-${"a".repeat(20_000)}`,
-    `Bearer ${"b".repeat(20_000)}`,
-  ]) {
+  for (const [name, input] of [
+    ["openBraces", "{".repeat(20_000)],
+    ["openBrackets", "[".repeat(20_000)],
+    ["longSk", `sk-${"a".repeat(20_000)}`],
+    ["longBearer", `Bearer ${"b".repeat(20_000)}`],
+    ["guillemets", "\u00ab".repeat(40_000)],
+    ["guillemetsSlash", "\u00ab/".repeat(20_000)],
+    ["dotsToken", `${"a.".repeat(20_000)}token=x`],
+    ["dotsSafe", `${"a.".repeat(20_000)}safe`],
+    ["escapedQuotes", `{${'\\"'.repeat(20_000)}}`],
+    ["manyOpenBracesEsc", `${"{".repeat(2_000)}${'\\"'.repeat(2_000)}${"}".repeat(2_000)}`],
+  ] as const) {
     const started = performance.now();
     const output = sanitizeMobileTemplateText(input);
     const elapsed = performance.now() - started;
-    assert.ok(output.length > 0);
-    assert.ok(elapsed < 500, `sanitizer took ${elapsed.toFixed(1)}ms`);
+    assert.ok(output.length > 0, name);
+    assert.ok(elapsed < 500, `${name} took ${elapsed.toFixed(1)}ms`);
   }
 });
 

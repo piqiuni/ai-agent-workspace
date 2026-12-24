@@ -71,7 +71,7 @@ export class GatewayMobileTemplatesReadModel implements MobileTemplatesReadModel
       return result;
     } catch (error) {
       if (error instanceof MobileProtocolError) throw error;
-      if (signal?.aborted) throw deadlineExceeded();
+      assertNotAborted(signal);
       throw templatesUnavailable();
     }
   }
@@ -102,8 +102,14 @@ function assertNotAborted(signal?: AbortSignal): void {
 
 function authorizeTemplatesRead(auth: MobileAuthContext, now: number): void {
   if (!auth.grants.includes("templates.read")) forbidden();
-  const gatewayId = typeof auth.gatewayId === "string" ? auth.gatewayId.trim() : "";
-  if (gatewayId.length === 0) forbidden();
+  if (
+    typeof auth.gatewayId !== "string" ||
+    auth.gatewayId.length === 0 ||
+    auth.gatewayId.trim() !== auth.gatewayId
+  ) {
+    forbidden();
+  }
+  const gatewayId = auth.gatewayId;
   const allowed = (auth.grantScopes ?? []).some(
     (scope) =>
       scope.capability === "templates.read" &&

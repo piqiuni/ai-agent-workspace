@@ -15,7 +15,7 @@ const QUOTED_CREDENTIAL_ASSIGNMENT = new RegExp(
   "gi",
 );
 const QUOTED_CREDENTIAL_VALUE_ASSIGNMENT = new RegExp(
-  `\\b(${CREDENTIAL_KEY_SOURCE})(\\s*[:=]\\s*)(["'])((?:\\\\.|(?!\\3)[^\\\\\\r\\n])+)\\3`,
+  `(?<![A-Za-z0-9_.-])(${CREDENTIAL_KEY_SOURCE})(\\s*[:=]\\s*)(["'])((?:\\\\.|(?!\\3)[^\\\\\\r\\n])+)\\3`,
   "gi",
 );
 const QUOTED_CREDENTIAL_KEY_ASSIGNMENT = new RegExp(
@@ -23,7 +23,7 @@ const QUOTED_CREDENTIAL_KEY_ASSIGNMENT = new RegExp(
   "gi",
 );
 const CREDENTIAL_ASSIGNMENT = new RegExp(
-  `\\b(${CREDENTIAL_KEY_SOURCE})(\\s*[:=]\\s*)(?![\\[\\{"'|>])(?![ \\t]*(?:(?:&[^ \\t]+|!(?:<[^>]+>|[^ \\t]*))[ \\t]*)+[|>])([^\\s,;}\\]]+)`,
+  `(?<![A-Za-z0-9_.-])(${CREDENTIAL_KEY_SOURCE})(\\s*[:=]\\s*)(?![\\[\\{"'|>])(?![ \\t]*(?:(?:&[^ \\t]+|!(?:<[^>]+>|[^ \\t]*))[ \\t]*)+[|>])([^\\s,;}\\]]+)`,
   "gi",
 );
 const SESSION_COOKIE = /\b(?:ch_session|sessionid|session_id)=[^\s]+/gi;
@@ -184,11 +184,20 @@ function isSensitiveCredentialKey(key: string): boolean {
   return CREDENTIAL_KEY_NAME.test(key);
 }
 
-const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+const CONTROL_AND_FORMAT_CHARS =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const LINE_SEPARATORS = /[\u2028\u2029]/g;
+
+function stripControlAndFormat(value: string): string {
+  return value
+    .replace(/\r\n?/g, "\n")
+    .replace(LINE_SEPARATORS, "\n")
+    .replace(/\t/g, "  ")
+    .replace(CONTROL_AND_FORMAT_CHARS, "");
+}
 
 function sanitizePlainText(value: string): string {
-  const cleaned = value.replace(CONTROL_CHARS, "");
-  let result = sanitizeYamlCredentialBlocks(cleaned)
+  let result = sanitizeYamlCredentialBlocks(value)
     .replace(PRIVATE_KEY_BLOCK, "[redacted-secret]")
     .replace(PRIVATE_KEY_MARKER, "[redacted-secret]")
     .replace(COOKIE_HEADER, "[redacted-cookie]")
@@ -222,10 +231,7 @@ function sanitizePlainText(value: string): string {
   for (const pattern of KNOWN_TOKENS) {
     result = result.replace(pattern, "[redacted-secret]");
   }
-  return result
-    .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, "  ")
-    .replace(CONTROL_CHARS, "");
+  return result;
 }
 
 const JSON_SANITIZER_HOOKS = {
@@ -234,8 +240,19 @@ const JSON_SANITIZER_HOOKS = {
   sanitizeWholeValue: redactAbsolutePathValue,
 };
 
-export function sanitizeMobileTemplateText(value: string): string {
-  const cleaned = value.replace(CONTROL_CHARS, "");
-  const jsonSanitized = sanitizeJsonAwareText(cleaned, JSON_SANITIZER_HOOKS);
+function runSingleSanitizePass(value: string): string {
+  const jsonSanitized = sanitizeJsonAwareText(value, JSON_SANITIZER_HOOKS);
   return sanitizePlainText(jsonSanitized);
+}
+
+/**
+ * Two-pass redaction: first pass runs on unstripped input so word/path
+ * boundaries trigger at control/format chars; then C0/C1, zero-width, bidi,
+ * and line-separator characters are stripped/normalized; second pass catches
+ * tokens/keys/paths that were split apart by those invisible characters.
+ */
+export function sanitizeMobileTemplateText(value: string): string {
+  const pass1 = runSingleSanitizePass(value);
+  const cleaned = stripControlAndFormat(pass1);
+  return runSingleSanitizePass(cleaned);
 }

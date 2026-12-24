@@ -378,14 +378,22 @@ function sanitizeJsonContainers(
     ) {
       const end = escapedCandidates.get(index) ?? index;
       if (end > index) {
-        const wrapped = value.slice(index, end);
-        if (wrapped.includes('\\"')) {
-          const unescaped = wrapped.replace(/\\"/g, '"');
-          const sanitized = sanitizeJsonContainerText(unescaped, hooks, depth);
-          if (sanitized !== null) {
-            output += sanitized === unescaped ? wrapped : sanitized;
-            index = end;
-            continue;
+        const firstInner = skipWhitespace(value, index + 1);
+        const openerOk =
+          char !== "{" ||
+          value[firstInner] === "}" ||
+          value[firstInner] === '"' ||
+          (value[firstInner] === "\\" && value[firstInner + 1] === '"');
+        if (openerOk) {
+          const wrapped = value.slice(index, end);
+          if (wrapped.includes('\\"')) {
+            const unescaped = wrapped.replace(/\\"/g, '"');
+            const sanitized = sanitizeJsonContainerText(unescaped, hooks, depth);
+            if (sanitized !== null) {
+              output += sanitized === unescaped ? wrapped : sanitized;
+              index = end;
+              continue;
+            }
           }
         }
       }

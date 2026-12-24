@@ -82,7 +82,9 @@ content:
   absolute paths and sensitive route segments still redact fail-closed.
   Quote-bearing and Unicode-delimited paths are consumed fully with terminal
   punctuation, ordinary prose, URLs, and relative paths preserved. Sanitization
-  is idempotent and applied to every text field.
+  is idempotent and applied to every text field. Templates remain untrusted
+  prose sanitized on a best-effort basis rather than a complete DLP guarantee;
+  raw manifests, paths, and credentials remain Windows-only.
 - `validateMobilePromptTemplates` rejects extra fields, malformed or duplicate
   IDs, oversized lists/content, and control characters while enforcing bounded
   lengths and deterministic ordering.

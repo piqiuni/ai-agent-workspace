@@ -76,6 +76,14 @@ export function TemplateCatalogView({
     [category, provider, query, state.templates],
   );
   const canInsert = state.phase === 'ready' || state.phase === 'stale';
+  const refreshDisabled =
+    loading ||
+    state.phase === 'disposed' ||
+    state.phase === 'permission-denied' ||
+    state.phase === 'unsupported' ||
+    state.phase === 'revoked' ||
+    state.phase === 'auth-rejected' ||
+    state.phase === 'incompatible';
   const initialLoading = loading && !hasTemplates;
   const initialError = state.phase === 'error' && !hasTemplates;
   const initialOffline = state.phase === 'offline' && !hasTemplates;
@@ -468,7 +476,7 @@ export function TemplateCatalogView({
             icon={RefreshCw}
             variant="secondary"
             compact
-            disabled={loading || state.phase === 'disposed'}
+            disabled={refreshDisabled}
             onPress={() => void onRefresh()}
             testID="refresh-templates"
           />

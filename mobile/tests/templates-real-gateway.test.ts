@@ -152,6 +152,8 @@ test('real templates client sends empty params, validates strict envelope, and s
     { templates: [], truncated: 'false' },
     { templates: [], truncated: false, extra: true },
     { templates: [{ ...controlledTemplate(), pluginId: 'leak' }], truncated: false },
+    { templates: [{ ...controlledTemplate(), title: 'Hi \ud800 there' }], truncated: false },
+    { templates: [{ ...controlledTemplate(), prompt: 'Tail \udc00' }], truncated: false },
   ]) {
     stack.protocol.requestHandler = () => invalid;
     await assert.rejects(
@@ -160,6 +162,14 @@ test('real templates client sends empty params, validates strict envelope, and s
         error instanceof MobileTemplateGatewayError && error.code === 'invalid',
     );
   }
+  stack.protocol.requestHandler = () => ({
+    templates: [{ ...controlledTemplate(), title: 'Emoji check 🚀' }],
+    truncated: false,
+  });
+  const emojiPayload = (await client.readTemplates()) as {
+    templates: readonly MobilePromptTemplate[];
+  };
+  assert.equal(emojiPayload.templates[0]?.title, 'Emoji check 🚀');
   await session.dispose();
   assert.equal(session.selectForDraft('tpl-0123456789abcdef'), null);
   await stack.controller.dispose();
@@ -456,5 +466,15 @@ test('production templates runtime excludes fixtures and view wires all distinct
     'invalidNotice',
   ]) {
     assert.match(view, new RegExp(`copy\\.templates\\.${key}`), key);
+  }
+  assert.match(view, /disabled=\{refreshDisabled\}/);
+  for (const terminal of [
+    'permission-denied',
+    'unsupported',
+    'revoked',
+    'auth-rejected',
+    'incompatible',
+  ]) {
+    assert.match(view, new RegExp(`state\\.phase === '${terminal}'`), terminal);
   }
 });

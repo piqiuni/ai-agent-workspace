@@ -168,11 +168,15 @@ function isUnicodeBoundaryChar(code: number): boolean {
   return (
     code === 0x00ab ||
     code === 0x00bb ||
+    (code >= 0x200b && code <= 0x200f) ||
     (code >= 0x2010 && code <= 0x2027) ||
+    (code >= 0x2028 && code <= 0x202e) ||
     (code >= 0x2030 && code <= 0x205e) ||
+    (code >= 0x2060 && code <= 0x206f) ||
     code === 0x2039 ||
     code === 0x203a ||
     (code >= 0x3000 && code <= 0x303f) ||
+    code === 0xfeff ||
     (code >= 0xff01 && code <= 0xff0f) ||
     (code >= 0xff1a && code <= 0xff20) ||
     (code >= 0xff3b && code <= 0xff40) ||
@@ -536,10 +540,19 @@ function overlapsSpan(
   return spans.some((span) => start < span.end && end > span.start);
 }
 
+function lineEndFrom(value: string, start: number): number {
+  for (let cursor = start; cursor < value.length; cursor += 1) {
+    const char = value[cursor];
+    if (char === "\n" || char === "\r") return cursor;
+  }
+  return value.length;
+}
+
 function redactDelimitedPaths(
   value: string,
   protectedSpans: readonly TextSpan[],
 ): string {
+  const noCloserUntil = new Map<string, number>();
   let output = "";
   let index = 0;
   while (index < value.length) {
@@ -551,8 +564,20 @@ function redactDelimitedPaths(
       continue;
     }
     const innerStart = index + 1;
+    if (!detectPathKind(value, innerStart)) {
+      output += opener;
+      index += 1;
+      continue;
+    }
+    const failedUntil = noCloserUntil.get(closer) ?? -1;
+    if (innerStart <= failedUntil) {
+      output += opener;
+      index += 1;
+      continue;
+    }
     const closeIndex = findClosingDelimiter(value, innerStart, closer);
     if (closeIndex < 0) {
+      noCloserUntil.set(closer, lineEndFrom(value, innerStart));
       output += opener;
       index += 1;
       continue;
