@@ -174,8 +174,9 @@ jobs:
             "platforms;android-${ANDROID_COMPILE_SDK}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
             "ndk;${ANDROID_NDK_VERSION}"
-          if [[ -d "$SDK_ROOT/platforms/android-37.0" && ! -e "$SDK_ROOT/platforms/android-37" ]]; then
-            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          SDK_BASE="${ANDROID_COMPILE_SDK%%.*}"
+          if [[ -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" && "$SDK_BASE" != "$ANDROID_COMPILE_SDK" && ! -e "$SDK_ROOT/platforms/android-${SDK_BASE}" && ! -L "$SDK_ROOT/platforms/android-${SDK_BASE}" ]]; then
+            ln -s "android-${ANDROID_COMPILE_SDK}" "$SDK_ROOT/platforms/android-${SDK_BASE}"
           fi
           {
             dirname "$SDKMANAGER"

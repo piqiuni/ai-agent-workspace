@@ -618,7 +618,6 @@ final class SovrelSshRouteStore {
       try store.remove(name)
     }
     try removeIndexEntry(routeHandle)
-    }
   }
 
   func openFixedForward(
