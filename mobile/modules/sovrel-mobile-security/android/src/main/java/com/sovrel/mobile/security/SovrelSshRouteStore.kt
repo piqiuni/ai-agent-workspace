@@ -739,7 +739,7 @@ internal class SovrelSshRouteStore(
     val route = record.getJSONObject("route")
     if (
       endpoint["host"] != route.getString("host") ||
-      integer(endpoint["port"]) != route.getInt("port") ||
+      integer(endpoint["port"]) != route.getLong("port") ||
       endpoint["username"] != route.getString("username") ||
       hostKey["algorithm"] != route.getString("hostKeyAlgorithm") ||
       hostKey["fingerprint"] != route.getString("hostKeyFingerprint")
@@ -750,7 +750,7 @@ internal class SovrelSshRouteStore(
     if (
       forward["mode"] != "direct-tcpip-fixed" ||
       forward["destinationHost"] != "127.0.0.1" ||
-      integer(forward["destinationPort"]) != route.getInt("mobileProtocolPort") ||
+      integer(forward["destinationPort"]) != route.getLong("mobileProtocolPort") ||
       maxConnections !in 1..4
     ) {
       throw SovrelSecurityException("ssh_forward_rejected")
@@ -911,20 +911,20 @@ internal class SovrelSshRouteStore(
       host.endsWith(".localhost") ||
       host.startsWith("127.") ||
       host == "::1" ||
-      port !in 1..65_535 ||
-      port == 8_060 ||
+      port !in 1L..65_535L ||
+      port == 8_060L ||
       !USERNAME.matches(username) ||
       !username.startsWith("sovrel-mobile-") ||
       username.lowercase() in DENIED_ACCOUNTS ||
       algorithm !in ALLOWED_ALGORITHMS ||
       !FINGERPRINT.matches(fingerprint) ||
-      mobilePort !in 1_024..65_535 ||
-      mobilePort == 8_060 ||
+      mobilePort !in 1_024L..65_535L ||
+      mobilePort == 8_060L ||
       mobilePort == port
     ) {
       throw SovrelSecurityException("ssh_policy_invalid")
     }
-    return RouteDescriptor(host, port, username, algorithm, fingerprint, mobilePort)
+    return RouteDescriptor(host, port.toInt(), username, algorithm, fingerprint, mobilePort.toInt())
   }
 
   private fun routeFromRecord(record: JSONObject): RouteDescriptor {
@@ -957,10 +957,10 @@ internal class SovrelSshRouteStore(
 
   private fun routeMatchesRaw(existing: JSONObject, raw: Map<*, *>): Boolean =
     existing.optString("host") == raw["host"] &&
-      existing.optInt("port") == integer(raw["port"]) &&
+      existing.optLong("port") == integer(raw["port"]) &&
       existing.optString("username") == raw["username"] &&
       existing.optString("hostKeyFingerprint") == raw["hostKeyFingerprint"] &&
-      existing.optInt("mobileProtocolPort") == integer(raw["mobileProtocolPort"])
+      existing.optLong("mobileProtocolPort") == integer(raw["mobileProtocolPort"])
 
   private fun readSeed(keyHandle: String): ByteArray {
     validateKeyHandle(keyHandle)

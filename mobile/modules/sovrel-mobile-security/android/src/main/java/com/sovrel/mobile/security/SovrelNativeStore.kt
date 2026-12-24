@@ -25,8 +25,8 @@ internal class SovrelNativeStore(
 
   val wrappingKeyHardwareBacked: Boolean
     get() = wrappingKeySecurityLevel in setOf(
-      KeyInfo.SECURITY_LEVEL_STRONGBOX,
-      KeyInfo.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+      "strongbox",
+      "trusted-environment",
     )
 
   @Synchronized
@@ -222,9 +222,9 @@ internal class SovrelNativeStore(
       val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         when (info.securityLevel) {
-          KeyInfo.SECURITY_LEVEL_STRONGBOX -> "strongbox"
-          KeyInfo.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "trusted-environment"
-          KeyInfo.SECURITY_LEVEL_SOFTWARE -> "software"
+          KeyProperties.SECURITY_LEVEL_STRONGBOX -> "strongbox"
+          KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "trusted-environment"
+          KeyProperties.SECURITY_LEVEL_SOFTWARE -> "software"
           else -> "unknown"
         }
       } else if (info.isInsideSecureHardware) {
