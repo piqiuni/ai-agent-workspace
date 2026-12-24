@@ -286,13 +286,21 @@ async function waitFor(check: () => boolean, label: string, timeoutMs = 5_000): 
 }
 
 async function readFirstPromptLog(promptLog: string, label: string) {
-  await waitFor(
-    () => fs.existsSync(promptLog) && fs.readFileSync(promptLog, "utf8").trim().length > 0,
-    label,
-  );
-  return JSON.parse(fs.readFileSync(promptLog, "utf8").trim().split(/\r?\n/)[0]!) as {
-    prompt: Array<Record<string, unknown>>;
-  };
+  let parsed: { prompt: Array<Record<string, unknown>> } | null = null;
+  await waitFor(() => {
+    if (!fs.existsSync(promptLog)) return false;
+    try {
+      const content = fs.readFileSync(promptLog, "utf8").trim();
+      if (!content) return false;
+      const firstLine = content.split(/\r?\n/)[0];
+      if (!firstLine) return false;
+      parsed = JSON.parse(firstLine) as { prompt: Array<Record<string, unknown>> };
+      return true;
+    } catch {
+      return false;
+    }
+  }, label);
+  return parsed!;
 }
 
 after(async () => {
@@ -447,10 +455,7 @@ test("AGY ACP sends image blocks, records media, and exposes session capability"
     await acp.startAcpPrompt(user.id, host.id, state.canonicalId, "inspect this", {
       images: [{ mimeType: "image/png", data: pngBase64, media }],
     });
-    await waitFor(() => fs.existsSync(promptLog), "ACP prompt log");
-    const logged = JSON.parse(fs.readFileSync(promptLog, "utf8").trim().split(/\r?\n/)[0]!) as {
-      prompt: Array<Record<string, unknown>>;
-    };
+    const logged = await readFirstPromptLog(promptLog, "ACP prompt log");
     assert.deepEqual(logged.prompt, [
       { type: "text", text: "inspect this" },
       { type: "image", mimeType: "image/png", data: pngBase64 },
@@ -1716,10 +1721,7 @@ test("AGY HTTP message route forwards images only to an image-capable ACP sessio
       },
     );
     assert.equal(response.status, 200, JSON.stringify(response.body));
-    await waitFor(() => fs.existsSync(promptLog), "AGY route prompt log");
-    const logged = JSON.parse(fs.readFileSync(promptLog, "utf8").trim().split(/\r?\n/)[0]!) as {
-      prompt: Array<Record<string, unknown>>;
-    };
+    const logged = await readFirstPromptLog(promptLog, "AGY route prompt log");
     assert.deepEqual(logged.prompt[1], {
       type: "image",
       mimeType: "image/png",

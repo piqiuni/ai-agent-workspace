@@ -42,6 +42,7 @@ import type {
   P2pSessionRole,
 } from '../src/transport/routes/p2pHandoffTypes';
 import { P2pPathController } from '../src/transport/routes/p2pPathController';
+import { decidePolicyUpdate } from '../src/transport/routes/p2pPathGuards';
 import type {
   P2pAttemptHandleContract,
   P2pPathTimers,
@@ -52,6 +53,7 @@ import {
   P2pRolloutClient,
   canonicalRolloutJsonBytes as mobileCanonicalJsonBytes,
   encodeP2pRolloutPolicyPreimage as mobileEncodePreimage,
+  parseP2pRolloutPolicyEnvelope,
   type P2pRolloutClientTarget,
 } from '../src/transport/routes/p2pRolloutClient';
 import {
@@ -1110,4 +1112,159 @@ test('regression: diagnostics sender bucket allowlist, throwing getters, clock s
   await flushPromise;
   // Both remaining unsent reports (bucket 1 and bucket 2) must be delivered!
   assert.deepEqual(deliveredStarts, [aligned, aligned + bucketMs, aligned + 2 * bucketMs]);
+});
+
+test('P2-2: policy_disabled locks equal (K, rev) even across setPolicy(null), while local_scope allows re-enable', async () => {
+  const kp = makeKeyPair();
+  const signer = { signerKeyEpoch: 1, privateKey: kp.privateKey };
+
+  // Direct controller lock for explicit disableScope='policy' and omitted default.
+  for (const scopePatch of [{ disableScope: 'policy' as const }, {}]) {
+    const timers = new FakeTimers();
+    const ctrl = new P2pPathController({ timers, now: () => timers.now });
+    const base = {
+      policyRevision: 5, killGeneration: 2, issuedAt: timers.now - 1_000,
+      expiresAt: timers.now + 60_000, qualityPolicy: makeQualityPolicy(5, 2),
+    };
+    ctrl.setPolicy({ ...base, enabled: false, ...scopePatch });
+    // Invalid disableScope and local_scope must NOT downgrade an existing policy lock.
+    ctrl.setPolicy({ ...base, enabled: false, disableScope: 'bogus' as never });
+    assert.equal(ctrl.getSnapshot().diagnostics.at(-1)?.code, 'policy_invalid');
+    ctrl.setPolicy({ ...base, enabled: false, disableScope: 'local_scope' });
+    ctrl.setPolicy(null);
+    ctrl.setPolicy({ ...base, enabled: true });
+    assert.equal(ctrl.getSnapshot().policyRevision, null);
+    assert.equal(ctrl.getSnapshot().diagnostics.at(-1)?.code, 'policy_invalid');
+    // Newer policyRevision or killGeneration lifts the lock.
+    ctrl.setPolicy({ ...base, enabled: true, policyRevision: 6, qualityPolicy: makeQualityPolicy(6, 2) });
+    assert.equal(ctrl.getSnapshot().policyRevision, 6);
+    ctrl.setPolicy({ ...base, enabled: false, policyRevision: 7, killGeneration: 2, qualityPolicy: makeQualityPolicy(7, 2) });
+    ctrl.setPolicy(null);
+    ctrl.setPolicy({ ...base, enabled: true, policyRevision: 7, killGeneration: 2, qualityPolicy: makeQualityPolicy(7, 2) });
+    assert.equal(ctrl.getSnapshot().policyRevision, null);
+    ctrl.setPolicy({ ...base, enabled: true, policyRevision: 1, killGeneration: 3, qualityPolicy: makeQualityPolicy(1, 3) });
+    assert.equal(ctrl.getSnapshot().policyRevision, 1);
+    assert.equal(ctrl.getSnapshot().killGeneration, 3);
+    await ctrl.dispose();
+  }
+
+  // RolloutClient: cellular (local_scope) -> wifi with identical signed (K, rev) re-enables cleanly.
+  const scopeStack = setupIntegratedStack({ kp });
+  scopeStack.controller.onRelayReady(makeRelayContext());
+  const envScope = signP2pRolloutPolicy(
+    makeBody(scopeStack.timers.now, { policyRevision: 4, killGeneration: 2, disabledNetworkClasses: ['cellular'] }),
+    signer,
+  );
+  assert.equal((await scopeStack.client.applyEnvelope(envScope, makeTarget({ networkClass: 'cellular' }))).reason, 'network_class_disabled');
+  assert.equal(scopeStack.controller.getSnapshot().policyRevision, null);
+  assert.equal((await scopeStack.client.applyEnvelope(envScope, makeTarget({ networkClass: 'wifi' }))).enabled, true);
+  assert.equal(scopeStack.controller.getSnapshot().policyRevision, 4);
+  await scopeStack.controller.dispose();
+
+  // RolloutClient: remoteDisabled=true and enabled=false lock pathController against direct bypass.
+  for (const flags of [{ enabled: false, remoteDisabled: true }, { enabled: false, remoteDisabled: false }]) {
+    const lockStack = setupIntegratedStack({ kp });
+    const envDis = signP2pRolloutPolicy(makeBody(lockStack.timers.now, { policyRevision: 5, killGeneration: 2, ...flags }), signer);
+    await lockStack.client.applyEnvelope(envDis, makeTarget());
+    lockStack.controller.setPolicy(null);
+    lockStack.controller.setPolicy({
+      enabled: true, policyRevision: 5, killGeneration: 2,
+      issuedAt: lockStack.timers.now - 1_000, expiresAt: lockStack.timers.now + 60_000,
+      qualityPolicy: makeQualityPolicy(5, 2),
+    });
+    assert.equal(lockStack.controller.getSnapshot().policyRevision, null);
+    assert.equal(lockStack.controller.getSnapshot().diagnostics.at(-1)?.code, 'policy_invalid');
+    await lockStack.controller.dispose();
+  }
+
+  // RolloutClient: quality_policy_missing locks equal (K, rev) as policy disable; (K, rev+1) enables.
+  const qMissStack = setupIntegratedStack({ kp });
+  qMissStack.controller.onRelayReady(makeRelayContext());
+  const qMissEnv = signP2pRolloutPolicy(makeBody(qMissStack.timers.now, { policyRevision: 8, killGeneration: 2, qualityPolicy: undefined }), signer);
+  assert.equal((await qMissStack.client.applyEnvelope(qMissEnv, makeTarget())).reason, 'quality_policy_missing');
+  qMissStack.controller.setPolicy(null);
+  qMissStack.controller.setPolicy({
+    enabled: true, policyRevision: 8, killGeneration: 2,
+    issuedAt: qMissStack.timers.now - 1_000, expiresAt: qMissStack.timers.now + 60_000,
+    qualityPolicy: makeQualityPolicy(8, 2),
+  });
+  assert.equal(qMissStack.controller.getSnapshot().policyRevision, null);
+  assert.equal(qMissStack.controller.getSnapshot().diagnostics.at(-1)?.code, 'policy_invalid');
+  qMissStack.controller.setPolicy({
+    enabled: true, policyRevision: 9, killGeneration: 2,
+    issuedAt: qMissStack.timers.now - 1_000, expiresAt: qMissStack.timers.now + 60_000,
+    qualityPolicy: makeQualityPolicy(9, 2),
+  });
+  assert.equal(qMissStack.controller.getSnapshot().policyRevision, 9);
+  await qMissStack.controller.dispose();
+
+  // Direct decidePolicyUpdate checks: undefined policyRevision under local_scope preserves lock,
+  // and stale killGeneration wins ahead of invalid disableScope.
+  const locked = Object.freeze({ killGeneration: 2, policyRevision: 5 });
+  const keepLockDecision = decidePolicyUpdate({
+    raw: { enabled: false, disableScope: 'local_scope', policyRevision: 5, killGeneration: 2, expiresAt: 100, qualityPolicy: null },
+    parsed: { ok: false, reason: 'policy_disabled', code: 'policy_disabled', envelopeValid: true, killGeneration: 2 },
+    highestKillGeneration: 2, killBlockedUntilAbove: -1, lastAcceptedPolicyRevision: 5,
+    currentPolicyRevision: null, disabledAtRevision: locked,
+  });
+  assert.equal(keepLockDecision.kind === 'clear' && keepLockDecision.nextDisabledAtRevision === locked, true);
+  const staleScopeDecision = decidePolicyUpdate({
+    raw: { enabled: false, disableScope: 'bogus' as never, policyRevision: 9, killGeneration: 1, expiresAt: 100, qualityPolicy: null },
+    parsed: { ok: false, reason: 'policy_disabled', code: 'policy_disabled', envelopeValid: true, policyRevision: 9, killGeneration: 1 },
+    highestKillGeneration: 2, killBlockedUntilAbove: -1, lastAcceptedPolicyRevision: 5,
+    currentPolicyRevision: null, disabledAtRevision: locked,
+  });
+  assert.deepEqual(staleScopeDecision, { kind: 'ignore_stale', code: 'kill_generation_stale' });
+
+  // Throwing getter inside qualityPolicy.extensions fails closed as structured policy_malformed.
+  const extCanary = 'CANARY_EXT_THROW_534';
+  const badExt = Object.defineProperty({}, 'app.note', { get() { throw new Error(extCanary); }, enumerable: true });
+  const extBody = makeBody(1_800_000_000_000, { qualityPolicy: { ...makeQualityPolicy(1, 0), extensions: badExt } });
+  assert.throws(
+    () => parseP2pRolloutPolicyEnvelope({ v: 1, policyVersion: 'p2p-rollout-policy-v1', body: extBody, authContext: { algorithm: 'ed25519', signerKeyEpoch: 1, signature: '0'.repeat(128) } }),
+    (err: unknown) => (err as { code?: string; message?: string }).code === 'policy_malformed' && !(err as Error).message.includes(extCanary),
+  );
+});
+
+test('P2-3: applyEnvelope captures rollout target once and fails closed on throwing target getters', async () => {
+  const kp = makeKeyPair();
+  const signer = { signerKeyEpoch: 1, privateKey: kp.privateKey };
+  const stack = setupIntegratedStack({ kp });
+  const env = signP2pRolloutPolicy(makeBody(stack.timers.now, { policyRevision: 1, killGeneration: 0 }), signer);
+
+  let revokedReads = 0;
+  let leaseReads = 0;
+  let compatReads = 0;
+  const mutatingTarget: P2pRolloutClientTarget = {
+    platform: 'android', appVersion: '1.2.3', protocolVersion: 'mobile-protocol-v1',
+    networkClass: 'wifi', cohortSeed: 'seed-p2-3',
+    get deviceRevoked() { revokedReads += 1; return revokedReads !== 1; },
+    get leaseValid() { leaseReads += 1; return leaseReads === 1; },
+    get protocolCompatible() { compatReads += 1; return compatReads === 1; },
+  };
+  const mutRes = await stack.client.applyEnvelope(env, mutatingTarget);
+  assert.equal(mutRes.enabled, true);
+  assert.equal(revokedReads, 1);
+  assert.equal(leaseReads, 1);
+  assert.equal(compatReads, 1);
+
+  const urgentReasons: string[] = [];
+  const throwingClient = new P2pRolloutClient({
+    trustedPublicKeys: new Map([[1, kp.rawPublicKey]]),
+    verifyEd25519Signature: verifyEd25519,
+    sha256Cohort,
+    now: () => stack.timers.now,
+    handoffCoordinator: { async triggerFallback(reason) { urgentReasons.push(reason); } },
+  });
+  const canary = 'CANARY_TARGET_THROW_534';
+  const throwingTarget: P2pRolloutClientTarget = {
+    ...makeTarget(),
+    get deviceRevoked(): boolean { throw new Error(canary); },
+  };
+  const thrownRes = await throwingClient.applyEnvelope(env, throwingTarget);
+  assert.equal(thrownRes.enabled, false);
+  assert.equal(thrownRes.reason, 'device_revoked');
+  assert.equal(urgentReasons.includes('revoked'), true);
+  assert.equal(JSON.stringify(thrownRes).includes(canary), false);
+  await stack.controller.dispose();
 });

@@ -28,6 +28,7 @@ import {
   mergeAuthorityPatch,
   reasonForP2pErrorCode,
   relayContextAuthorityChanged,
+  type P2pPolicyRevisionKey,
 } from './p2pPathGuards';
 import {
   DEFAULT_P2P_MAX_BACKOFF_MS,
@@ -100,6 +101,7 @@ export class P2pPathController {
   #relayContext: P2pRelayContext | null = null;
   #policy: ValidatedP2pAttemptPolicy | null = null;
   #lastAcceptedPolicyRevision: number | null = null;
+  #disabledAtRevision: P2pPolicyRevisionKey | null = null;
   #highestKillGeneration = 0;
   #killBlockedUntilAbove = -1;
   #policyBlockReason: P2pStayOnRelayReason = 'policy_unavailable';
@@ -173,6 +175,7 @@ export class P2pPathController {
       killBlockedUntilAbove: this.#killBlockedUntilAbove,
       lastAcceptedPolicyRevision: this.#lastAcceptedPolicyRevision,
       currentPolicyRevision: this.#policy?.policyRevision ?? null,
+      disabledAtRevision: this.#disabledAtRevision,
     });
     if (decision.kind === 'ignore_stale') {
       this.#emit('policy_rejected', this.#stayOnRelayReason, decision.code, false); return;
@@ -180,9 +183,10 @@ export class P2pPathController {
     if (decision.kind === 'clear') {
       if (decision.nextHighestKill !== undefined) this.#highestKillGeneration = Math.max(this.#highestKillGeneration, decision.nextHighestKill);
       if (decision.nextLastAcceptedPolicyRevision !== undefined) this.#lastAcceptedPolicyRevision = decision.nextLastAcceptedPolicyRevision;
+      if (decision.nextDisabledAtRevision !== undefined) this.#disabledAtRevision = decision.nextDisabledAtRevision;
       this.#clearPolicy(decision.reason, decision.code); return;
     }
-    this.#highestKillGeneration = decision.nextHighestKill;
+    this.#highestKillGeneration = decision.nextHighestKill; this.#disabledAtRevision = null;
     this.#policy = decision.policy; this.#policyBlockReason = 'none'; this.#policyBlockCode = 'none';
     this.#quality.setPolicy(decision.policy.qualityPolicy);
     if (decision.resetRetryBudget) {
@@ -203,7 +207,7 @@ export class P2pPathController {
     }
     this.#highestKillGeneration = killGeneration;
     this.#killBlockedUntilAbove = Math.max(this.#killBlockedUntilAbove, killGeneration);
-    this.#clearTimer('schedule'); this.#clearTimer('retry');
+    this.#disabledAtRevision = null; this.#clearTimer('schedule'); this.#clearTimer('retry');
     this.#policy = null; this.#policyBlockReason = 'kill_switched'; this.#policyBlockCode = 'kill_switched';
     this.#quality.setPolicy(null); this.#stayOnRelayReason = 'kill_switched';
     this.#record('kill_switched', 'kill_switched', 'kill_switched', false);

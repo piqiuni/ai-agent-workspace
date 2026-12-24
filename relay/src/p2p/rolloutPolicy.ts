@@ -203,7 +203,11 @@ function capturePlainRecord(
     if (FORBIDDEN_KEYS.has(key) || !allowed.has(key)) {
       fail("policy_malformed", `Disallowed or unknown field '${key}'`);
     }
-    captured[key] = input[key];
+    try {
+      captured[key] = input[key];
+    } catch {
+      fail("policy_malformed", "Property getter threw");
+    }
   }
   for (const key of required) {
     if (!Object.prototype.hasOwnProperty.call(captured, key)) {
@@ -369,7 +373,8 @@ function parseExtensions(raw: unknown): Readonly<Record<string, string | number 
   const out: Record<string, string | number | boolean | null> = Object.create(null);
   for (const key of keys) {
     if (FORBIDDEN_KEYS.has(key) || !EXTENSION_KEY_RE.test(key)) fail("policy_malformed", "Invalid extension key");
-    const val = raw[key];
+    let val: unknown;
+    try { val = raw[key]; } catch { fail("policy_malformed", "Property getter threw"); }
     if (
       val === null || typeof val === "boolean" ||
       (typeof val === "number" && Number.isFinite(val) && Number.isSafeInteger(val)) ||

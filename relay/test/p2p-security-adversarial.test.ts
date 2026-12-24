@@ -12,6 +12,7 @@ import {
   P2PSignalingError,
   P2PSignalingExchange,
   P2pAggregatedDiagnosticsStore,
+  P2pRolloutPolicyError,
   P2pRolloutPolicyStore,
   RelayP2PSignalingBridge,
   RelayP2PSignalingRejectCode,
@@ -29,6 +30,7 @@ import {
   encodeRelayP2PSignalingReject,
   evaluateP2pRolloutPolicy,
   parseAggregatedDiagnosticsReport,
+  parseP2pRolloutPolicyEnvelope,
   parseP2pRolloutPolicyJson,
   signP2pRolloutPolicy,
   verifyP2pRolloutPolicy,
@@ -652,6 +654,17 @@ test("adversarial rollout policy: non-bypass, signature tamper, duplicate keys, 
   });
   const thrownVerify = verifyP2pRolloutPolicy(throwingGetter, trusted);
   assert.deepEqual(thrownVerify, { ok: false, reason: "policy_malformed" });
+  // Info-1: direct parseP2pRolloutPolicyEnvelope wraps getter throws as structured policy_malformed.
+  assert.throws(
+    () => parseP2pRolloutPolicyEnvelope(throwingGetter),
+    (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed" && !err.message.includes(CANARIES[3]!),
+  );
+  const badExt = Object.defineProperty({}, "app.note", { get() { throw new Error(CANARIES[3]!); }, enumerable: true });
+  const badQp = { v: 1, policyVersion: "p2p-quality-policy-v1", policyRevision: 1, killGeneration: 0, minRelayValidSamples: 5, minDirectValidSamples: 5, windowDurationMs: 5_000, minRttImprovementBps: 2_000, minThroughputGainBps: 2_000, maxP95RegressionBps: 500, maxFailureRatioBps: 500, consecutivePassWindows: 3, consecutiveDegradeWindows: 3, retryCooldownMs: 30_000, extensions: badExt };
+  assert.throws(
+    () => parseP2pRolloutPolicyEnvelope({ ...env1, body: { ...env1.body, qualityPolicy: badQp } }),
+    (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed" && !err.message.includes(CANARIES[3]!),
+  );
 
   let reads = 0;
   const toctouBody = { ...env1.body };
@@ -716,6 +729,11 @@ test("adversarial diagnostics: canary PII, TOCTOU/throwing getters, clock skew, 
     assert.deepEqual([...match[1]!.matchAll(/([a-z_]+)=/g)].map((m) => m[1]).sort(), ["bucket", "network_class", "platform", "version_bucket"]);
   }
   assert.equal(store.exportSummary(bucketStart + day30).bucketCount, 0);
+  // True cross-window backward clock skew must not reset sampling_capped.
+  const skewBucket = { ...valid, bucketStartUtcMs: bucketStart + 300_000 };
+  assert.equal(store.ingest(skewBucket, bucketStart + 120_000).accepted, true);
+  assert.equal(store.ingest(skewBucket, bucketStart + 120_000).accepted, true);
+  assert.equal(store.ingest(skewBucket, bucketStart).reason, "sampling_capped");
 });
 
 test("static + behavioral audit: deploy/p2p/stun and deploy/relay defaults enforce STUN-only, privacy, and rate limits", async () => {

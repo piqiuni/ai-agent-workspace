@@ -212,6 +212,19 @@ export function extractTicketSessionId(ticket: unknown, fallback?: string): stri
   return typeof fallback === 'string' ? fallback : null;
 }
 
+export type P2pPolicyRevisionKey = Readonly<{ killGeneration: number; policyRevision: number }>;
+
+function readDisableScope(raw: P2pAttemptPolicyInput): 'policy' | 'local_scope' | null {
+  try {
+    const scope = raw.disableScope;
+    if (scope === undefined || scope === 'policy') return 'policy';
+    if (scope === 'local_scope') return 'local_scope';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export type PolicyUpdateDecision =
   | Readonly<{ kind: 'ignore_stale'; code: 'kill_generation_stale' | 'policy_invalid' }>
   | Readonly<{
@@ -220,6 +233,7 @@ export type PolicyUpdateDecision =
       code: P2pDiagnosticCode;
       nextHighestKill?: number;
       nextLastAcceptedPolicyRevision?: number;
+      nextDisabledAtRevision?: P2pPolicyRevisionKey | null;
     }>
   | Readonly<{
       kind: 'accept';
@@ -245,6 +259,7 @@ export function decidePolicyUpdate(input: Readonly<{
   killBlockedUntilAbove: number;
   lastAcceptedPolicyRevision: number | null;
   currentPolicyRevision: number | null;
+  disabledAtRevision: P2pPolicyRevisionKey | null;
 }>): PolicyUpdateDecision {
   if (input.raw === null) return { kind: 'clear', reason: 'policy_unavailable', code: 'policy_missing' };
   if (!input.parsed.ok) {
@@ -255,6 +270,11 @@ export function decidePolicyUpdate(input: Readonly<{
     ) {
       if (input.parsed.killGeneration < input.highestKillGeneration) {
         return { kind: 'ignore_stale', code: 'kill_generation_stale' };
+      }
+      const killed = input.parsed.killGeneration <= input.killBlockedUntilAbove;
+      const disableScope = readDisableScope(input.raw);
+      if (disableScope === null) {
+        return { kind: 'clear', reason: killed ? 'kill_switched' : 'policy_unavailable', code: killed ? 'kill_switched' : 'policy_invalid' };
       }
       if (
         input.parsed.killGeneration === input.highestKillGeneration &&
@@ -272,12 +292,26 @@ export function decidePolicyUpdate(input: Readonly<{
           : killAdvanced
             ? input.parsed.policyRevision
             : Math.max(input.lastAcceptedPolicyRevision ?? -1, input.parsed.policyRevision);
-      const killed = input.parsed.killGeneration <= input.killBlockedUntilAbove;
+      const sameLockedRev =
+        !killAdvanced &&
+        input.parsed.policyRevision !== undefined &&
+        input.disabledAtRevision !== null &&
+        input.disabledAtRevision.killGeneration === input.parsed.killGeneration &&
+        input.disabledAtRevision.policyRevision === input.parsed.policyRevision;
+      const nextDisabledAtRevision: P2pPolicyRevisionKey | null =
+        disableScope === 'policy'
+          ? input.parsed.policyRevision !== undefined
+            ? Object.freeze({ killGeneration: input.parsed.killGeneration, policyRevision: input.parsed.policyRevision })
+            : killAdvanced ? null : input.disabledAtRevision
+          : !killAdvanced && input.parsed.policyRevision === undefined
+            ? input.disabledAtRevision
+            : sameLockedRev ? input.disabledAtRevision : null;
       return {
         kind: 'clear',
         reason: killed ? 'kill_switched' : 'policy_disabled',
         code: killed ? 'kill_switched' : 'policy_disabled',
         nextHighestKill,
+        nextDisabledAtRevision,
         ...(nextLastAcceptedPolicyRevision === undefined ? {} : { nextLastAcceptedPolicyRevision }),
       };
     }
@@ -292,6 +326,13 @@ export function decidePolicyUpdate(input: Readonly<{
     input.lastAcceptedPolicyRevision !== null &&
     next.killGeneration === input.highestKillGeneration &&
     next.policyRevision < input.lastAcceptedPolicyRevision
+  ) {
+    return { kind: 'ignore_stale', code: 'policy_invalid' };
+  }
+  if (
+    input.disabledAtRevision !== null &&
+    next.killGeneration === input.disabledAtRevision.killGeneration &&
+    next.policyRevision === input.disabledAtRevision.policyRevision
   ) {
     return { kind: 'ignore_stale', code: 'policy_invalid' };
   }
