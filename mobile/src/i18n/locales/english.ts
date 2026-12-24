@@ -1,5 +1,6 @@
 import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionEntryCopy, englishWorkStateCopy } from './connectSourceCopy';
 import { enTemplatesCopy } from './templatesCopy';
+import { enComposeCopy } from './composeCopy';
 export const english = {
   tabs: {
     work: 'Work',
@@ -497,28 +498,7 @@ export const english = {
     sessionUnavailable: 'This session is not writable right now.',
     newTask: 'New task',
   },
-  compose: {
-    title: 'New task',
-    target: 'Target workspace',
-    mode: 'Execution type',
-    cli: 'CLI Session',
-    cliBody: 'Use a Provider already available on Windows.',
-    assistant: 'Direct Assistant',
-    assistantBody: 'Use a model configured only on Windows.',
-    assistantLabel: 'Windows assistant',
-    prompt: 'Describe the task',
-    promptPlaceholder: 'What should Windows work on?',
-    submitPreview: 'Preview request',
-    saveDraft: 'Save local draft',
-    savingDraft: 'Saving local draft…',
-    draftSavedTitle: 'Draft kept on this device',
-    draftSavedBody: 'Local draft saved on this device. It will not be sent automatically.',
-    draftSaveFailedTitle: 'Draft not saved',
-    draftSaveFailedBody: 'The local draft could not be saved. No request was sent.',
-    offlineNotice: 'Offline: only a local draft can be kept. It will not be sent automatically.',
-    previewTitle: 'Shell preview',
-    previewBody: 'No request was dispatched. Real submission belongs to the mobile protocol issue.',
-  },
+  compose: enComposeCopy,
   models: {
     title: 'Direct Assistant',
     subtitle: 'Use models held on Windows',

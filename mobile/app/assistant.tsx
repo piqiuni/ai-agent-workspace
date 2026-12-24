@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Bot, RefreshCw, Send, Square } from 'lucide-react-native';
 import {
@@ -21,6 +21,7 @@ import {
   StateView,
   StatusPill,
 } from '../src/components/common';
+import { isSafeComposeId } from '../src/features/compose/composeValidation';
 import { useGatewaySource } from '../src/features/connect';
 import { buildDirectAssistantScreenModel } from '../src/features/models/assistantScreenModel';
 import { useDirectAssistant } from '../src/features/models/useDirectAssistant';
@@ -38,6 +39,9 @@ function activeState(state: MobileModelAttemptState): boolean {
 
 export default function DirectAssistantScreen() {
   const router = useRouter();
+  const { chatId: rawChatId } = useLocalSearchParams<{ chatId?: string }>();
+  const handoffChatId =
+    typeof rawChatId === 'string' && isSafeComposeId(rawChatId) ? rawChatId : null;
   const { palette, copy } = useAppShell();
   const source = useGatewaySource();
   const { state, controller } = useDirectAssistant();
@@ -276,6 +280,9 @@ export default function DirectAssistantScreen() {
 
             {source.mode === 'demo' ? (
               <InlineNotice text={copy.models.demo} tone="warning" style={styles.notice} />
+            ) : null}
+            {handoffChatId && state.chatId === null ? (
+              <InlineNotice text={copy.compose.assistantHandoffNotice} tone="success" style={styles.notice} />
             ) : null}
 
             {controller !== null && screen.showRecovery ? (

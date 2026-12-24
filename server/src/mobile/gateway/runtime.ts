@@ -30,12 +30,15 @@ import {
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { registerMobileUsageProtocol } from "../protocol/usageAdapter.js";
 import { registerMobileTemplatesProtocol } from "../protocol/templatesAdapter.js";
+import { registerMobileComposeProtocol } from "../protocol/composeAdapter.js";
 import {
   registerMobileRunsReadModel,
   type MobileRunsReadModel,
 } from "../runs/index.js";
 import type { MobileUsageReadModel } from "../usage/readModel.js";
 import type { MobileTemplatesReadModel } from "../templates/types.js";
+import type { MobileComposeModel } from "../compose/types.js";
+import type { ModelChatService } from "../../modelGateway/chat/service.js";
 import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import type { MobileInboxAuthority } from "../inbox/types.js";
@@ -86,6 +89,8 @@ export interface MobileGatewayRuntimeOptions {
   readonly runsReadModel?: MobileRunsReadModel;
   readonly usageReadModel?: MobileUsageReadModel;
   readonly templatesReadModel?: MobileTemplatesReadModel;
+  readonly composeModel?: MobileComposeModel;
+  readonly modelChatService?: ModelChatService;
   readonly gatewayHttpPort?: number;
   readonly sshMobileProtocolPort?: number;
   readonly noiseEngine?: GatewayNoiseEngine;
@@ -151,6 +156,7 @@ export class MobileGatewayRuntime {
   private readonly now: () => number;
   readonly #randomBytes: (size: number) => Uint8Array;
   readonly #disposers: Array<() => void> = [];
+  #modelChatService: ModelChatService | null = null;
   #sshIngress: MobileSshIngressControl | null = null;
   sshAuthorizedKeyProvisioner: SshAuthorizedKeyProvisioner | null = null;
   private disposed = false;
@@ -225,6 +231,7 @@ export class MobileGatewayRuntime {
       this.relayCredentials,
     );
     this.registry = new MobileProtocolRegistry();
+    this.#modelChatService = options.modelChatService ?? null;
     registerMobilePairingProtocol(this.registry, this.pairingAdapter);
     registerMobileRelayCredentialProtocol(this.registry, this.relayCredentialAdapter);
     if (options.sessionReadModel) {
@@ -241,6 +248,9 @@ export class MobileGatewayRuntime {
     }
     if (options.templatesReadModel) {
       registerMobileTemplatesProtocol(this.registry, options.templatesReadModel);
+    }
+    if (options.composeModel) {
+      registerMobileComposeProtocol(this.registry, options.composeModel);
     }
     this.operationLedger = new SqliteMobileOperationLedger(options.database, {
       retentionMs: options.operationRetentionMs,
@@ -471,6 +481,14 @@ export class MobileGatewayRuntime {
   attachSshIngress(ingress: MobileSshIngressControl): void {
     this.#sshIngress = ingress;
     this.#bindSshRevocationHandler();
+  }
+
+  attachModelChatService(service: ModelChatService): void {
+    this.#modelChatService = service;
+  }
+
+  getModelChatService(): ModelChatService | null {
+    return this.#modelChatService;
   }
 
   attachSshAuthorizedKeyProvisioner(provisioner: SshAuthorizedKeyProvisioner): void {

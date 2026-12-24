@@ -231,7 +231,8 @@ test('production entry matrix is complete and production app imports exclude dem
   assert.equal(productionEntryRow('usage').trackingIssue, null);
   assert.equal(productionEntryRow('templates').productionBackend, 'gateway');
   assert.equal(productionEntryRow('templates').trackingIssue, null);
-  assert.equal(productionEntryRow('compose').productionBackend, 'unavailable');
+  assert.equal(productionEntryRow('compose').productionBackend, 'gateway');
+  assert.equal(productionEntryRow('compose').trackingIssue, null);
   assert.equal(productionEntryRow('settings').productionBackend, 'device-local');
   assert.equal(productionEntryRow('services').trackingIssue, null);
   assert.equal(productionEntryRow('diagnostics').trackingIssue, null);

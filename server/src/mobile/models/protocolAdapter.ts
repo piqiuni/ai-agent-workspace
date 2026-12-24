@@ -217,6 +217,7 @@ export interface MobileModelGatewayRuntimeTarget {
   readonly gateway?: { readonly gatewayId?: string };
   readonly resourceAuthorizer?: MobileResourceAuthorizer | null;
   registerDisposer(dispose: () => void): void;
+  attachModelChatService?(service: ModelChatService): void;
 }
 
 /**
@@ -246,6 +247,7 @@ export function registerMobileModelGateway(
     throw error;
   }
   registerMobileModelReadModel(runtime.registry, readModel);
+  runtime.attachModelChatService?.(service);
   return service;
 }
 

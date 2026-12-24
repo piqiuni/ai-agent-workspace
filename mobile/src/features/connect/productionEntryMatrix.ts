@@ -115,7 +115,7 @@ export const MOBILE_PRODUCTION_ENTRY_MATRIX: readonly ProductionEntryMatrixRow[]
     {
       id: 'compose',
       route: 'app/compose.tsx',
-      productionBackend: 'unavailable',
+      productionBackend: 'gateway',
       developmentDemo: 'explicit-build-only',
       trackingIssue: null,
     },

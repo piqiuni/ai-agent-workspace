@@ -2,6 +2,7 @@ import type { AppCopy } from './english';
 
 import { chineseConnectSourceCopy, chineseMoreDataSourceCopy, chineseProductionEntryCopy, chineseWorkStateCopy } from './connectSourceCopy';
 import { zhTemplatesCopy } from './templatesCopy';
+import { zhComposeCopy } from './composeCopy';
 
 export const chinese: AppCopy = {
   tabs: {
@@ -498,28 +499,7 @@ export const chinese: AppCopy = {
     sessionUnavailable: '当前会话暂不可写。',
     newTask: '新建任务',
   },
-  compose: {
-    title: '新建任务',
-    target: '目标工作空间',
-    mode: '执行类型',
-    cli: 'CLI 会话',
-    cliBody: '使用 Windows 上已经可用的 Provider。',
-    assistant: 'Direct Assistant',
-    assistantBody: '使用只在 Windows 上配置的模型。',
-    assistantLabel: 'Windows 助手',
-    prompt: '描述任务',
-    promptPlaceholder: '希望 Windows 完成什么？',
-    submitPreview: '预览请求',
-    saveDraft: '保存本地草稿',
-    savingDraft: '正在保存本地草稿…',
-    draftSavedTitle: '草稿已保存在此设备',
-    draftSavedBody: '本地草稿已保存在此设备，不会自动发送。',
-    draftSaveFailedTitle: '草稿未保存',
-    draftSaveFailedBody: '本地草稿保存失败，未发送任何请求。',
-    offlineNotice: '离线：只能保留本地草稿，不会自动发送。',
-    previewTitle: '界面壳预览',
-    previewBody: '没有派发真实请求；真实提交由移动协议 Issue 实现。',
-  },
+  compose: zhComposeCopy,
   models: {
     title: 'Direct Assistant',
     subtitle: '使用 Windows 端保存的模型',
