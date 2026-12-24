@@ -39,8 +39,9 @@ export function sanitizeToolOutput(raw: string, maxChars: number): string {
       "[redacted-secret-block]",
     )
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [redacted]")
+    .replace(/\b((?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]*/giu, "$1[redacted]")
     .replace(
-      /((?:authorization|api[_-]?key|x-api-key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*)[^\s"'`,;]+/giu,
+      /((?:authorization|api[_-]?key|x-api-key|access[_-]?token|refresh[_-]?token|password|secret|cookie)\s*[:=]\s*)[^\s"'`,;]+/giu,
       "$1[redacted]",
     )
     .replace(/\b(?:sk|ghp|gho|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/gu, "[redacted-token]")
@@ -49,7 +50,7 @@ export function sanitizeToolOutput(raw: string, maxChars: number): string {
     .replace(/\\\\[^\s"'<>|]+/gu, "[local-path]")
     .replace(/[A-Za-z]:\\[^\s"'<>|]+/gu, "[local-path]")
     .replace(/[A-Za-z]:\/[^\s"'<>|]+/gu, "[local-path]")
-    .replace(/(?:^|[\s("'`])(\/(?:Users|home|root|mnt|var|etc)\/[^\s"'<>|]+)/gu, (match, path: string) =>
+    .replace(/(?:^|[\s("'`])(\/(?:Users|home|root|mnt|var|etc|tmp|opt|usr|private)\/[^\s"'<>|]+)/gu, (match, path: string) =>
       match.slice(0, match.indexOf(path)) + "[local-path]",
     )
     .replace(/(?:^|[\s("'`])(~(?:\\|\/)[^\s"'<>|]+)/gu, (match, path: string) =>

@@ -2,6 +2,9 @@ mod identity;
 mod runtime;
 mod ssh;
 
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 use serde_json::{json, Value};
 use std::slice;
 use zeroize::Zeroize;
@@ -233,12 +236,10 @@ mod tests {
     use sovrel_mobile_e2ee::{
         ChannelBinding, ResponderHandshake, RouteBinding, StaticKeypair, StaticPublicKey,
     };
-    use std::sync::{Mutex, MutexGuard};
-
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    use std::sync::MutexGuard;
 
     fn state_test_guard() -> MutexGuard<'static, ()> {
-        let guard = TEST_LOCK
+        let guard = crate::TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         crate::runtime::reset_runtime();

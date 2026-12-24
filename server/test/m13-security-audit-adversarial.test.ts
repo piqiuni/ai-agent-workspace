@@ -594,12 +594,38 @@ test("canary redaction audit strips API keys, Bearer tokens, cookies, PEM marker
   for (const canary of [CANARY_API_KEY, "audit-canary-bearer-token-420", "audit-canary-cookie-420", "AuditCanary"]) {
     assert.equal(runsText.includes(canary), false, `runs leaked ${canary}`);
   }
-  const toolRedacted = sanitizeToolOutput([CANARY_API_KEY, CANARY_BEARER, CANARY_PEM, CANARY_WIN_PATH, CANARY_POSIX_PATH].join("\n"), 2_000);
-  for (const canary of [CANARY_API_KEY, "audit-canary-bearer-token-420", "audit-canary-private-key-material-420", "AuditCanary", "audit-canary/.ssh"]) {
+  const toolRedacted = sanitizeToolOutput(
+    [
+      CANARY_API_KEY,
+      CANARY_BEARER,
+      CANARY_COOKIE,
+      CANARY_SET_COOKIE,
+      CANARY_PEM,
+      CANARY_WIN_PATH,
+      CANARY_POSIX_PATH,
+      "/tmp/audit-canary.key",
+      "/opt/audit-canary/secret",
+      "/usr/local/audit-canary/key",
+      "/private/var/audit-canary/key",
+    ].join("\n"),
+    2_000,
+  );
+  for (const canary of [
+    CANARY_API_KEY,
+    "audit-canary-bearer-token-420",
+    "audit-canary-cookie-420",
+    "audit-canary-setcookie-420",
+    "audit-canary-private-key-material-420",
+    "AuditCanary",
+    "audit-canary/.ssh",
+    "/tmp/audit-canary",
+    "/opt/audit-canary",
+    "/usr/local/audit-canary",
+    "/private/var/audit-canary",
+  ]) {
     assert.equal(toolRedacted.includes(canary), false, `tool output leaked ${canary}`);
   }
-  // P2-1 regression observation: sanitizeToolOutput does not yet strip Cookie / Set-Cookie headers.
-  assert.equal(sanitizeToolOutput(CANARY_COOKIE, 2_000).includes("audit-canary-cookie-420"), true);
+  assert.equal(sanitizeToolOutput("cookie=audit-canary-cookie-assign-420", 2_000).includes("audit-canary-cookie-assign-420"), false);
 
   const templates = projectMobileTemplates(
     [{ id: "audit-plugin", name: "Audit", version: "1.0.0", capabilities: ["prompt-templates"], promptTemplates: [{ id: "tpl-1", title: `Check ${CANARY_API_KEY}`, description: CANARY_WIN_PATH, prompt: `${CANARY_BEARER} ${CANARY_COOKIE}` }] } as never],
