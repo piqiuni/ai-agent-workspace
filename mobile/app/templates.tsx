@@ -1,5 +1,6 @@
 import { useRouter } from 'expo-router';
 import { TemplateCatalogView } from '../src/features/templates/TemplateCatalogView';
+import { useGatewayTemplates } from '../src/features/templates/useGatewayTemplates';
 import { useOfflineData } from '../src/features/drafts/OfflineDataProvider';
 import { useAppShell } from '../src/state/AppShellContext';
 import { ProductionEntryState } from '../src/components/ProductionEntryState';
@@ -13,10 +14,8 @@ export default function TemplatesRoute() {
   const source = useGatewaySource();
   const condition = classifyProductionEntryCondition(source, demoPreviewAvailable);
   const demoEnabled = condition === 'demo';
-  const { state, controller, refresh } = demoRuntime.useDemoTemplates(
-    demoEnabled,
-    scenarioId,
-  );
+  const demo = demoRuntime.useDemoTemplates(demoEnabled, scenarioId);
+  const real = useGatewayTemplates(source, !demoEnabled);
   const { saveDraft } = useOfflineData();
   const workspaceId = demoEnabled
     ? demoRuntime.createComposeCatalog()?.workspaces[0]?.id
@@ -24,8 +23,12 @@ export default function TemplatesRoute() {
   const draftId = `compose:cli:${workspaceId ?? 'default'}:cli-session`;
 
   const insertDraft = async (templateId: string, prompt: string): Promise<void> => {
-    const selectedPrompt = controller?.selectForDraft(templateId) ?? prompt;
-    if (!selectedPrompt.trim()) throw new Error('template_not_ready');
+    const selectedPrompt = demoEnabled
+      ? (demo.controller?.selectForDraft(templateId) ?? prompt)
+      : real.kind === 'view'
+        ? real.selectForDraft(templateId)
+        : null;
+    if (!selectedPrompt || !selectedPrompt.trim()) throw new Error('template_not_ready');
     await saveDraft({
       draftId,
       target: workspaceId
@@ -35,13 +38,23 @@ export default function TemplatesRoute() {
     });
   };
 
-  if (!demoEnabled) {
+  if (demoEnabled) {
+    return (
+      <TemplateCatalogView
+        state={demo.state}
+        onRefresh={demo.refresh}
+        onInsertDraft={insertDraft}
+        backAction={{ label: copy.common.back, onPress: () => router.back() }}
+      />
+    );
+  }
+
+  if (real.kind === 'unavailable') {
     return (
       <ProductionEntryState
-        condition={condition}
+        condition={real.condition}
         title={copy.templates.title}
         subtitle={copy.templates.subtitle}
-        trackingIssue="#414"
         onReconnect={() => router.push('/connect')}
         onBack={() => router.back()}
       />
@@ -50,8 +63,8 @@ export default function TemplatesRoute() {
 
   return (
     <TemplateCatalogView
-      state={state}
-      onRefresh={refresh}
+      state={real.state}
+      onRefresh={real.refresh}
       onInsertDraft={insertDraft}
       backAction={{ label: copy.common.back, onPress: () => router.back() }}
     />

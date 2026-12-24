@@ -76,6 +76,14 @@ export function TemplateCatalogView({
     [category, provider, query, state.templates],
   );
   const canInsert = state.phase === 'ready' || state.phase === 'stale';
+  const refreshDisabled =
+    loading ||
+    state.phase === 'disposed' ||
+    state.phase === 'permission-denied' ||
+    state.phase === 'unsupported' ||
+    state.phase === 'revoked' ||
+    state.phase === 'auth-rejected' ||
+    state.phase === 'incompatible';
   const initialLoading = loading && !hasTemplates;
   const initialError = state.phase === 'error' && !hasTemplates;
   const initialOffline = state.phase === 'offline' && !hasTemplates;
@@ -128,6 +136,46 @@ export function TemplateCatalogView({
         body={copy.templates.unsupportedBody}
       />
     );
+  } else if (state.phase === 'revoked') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.templates.revokedTitle}
+        body={copy.templates.revokedBody}
+      />
+    );
+  } else if (state.phase === 'auth-rejected') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.templates.authRejectedTitle}
+        body={copy.templates.authRejectedBody}
+      />
+    );
+  } else if (state.phase === 'incompatible') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.templates.incompatibleTitle}
+        body={copy.templates.incompatibleBody}
+      />
+    );
+  } else if (state.phase === 'timeout' && !hasTemplates) {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.templates.timeoutTitle}
+        body={copy.templates.timeoutBody}
+        action={
+          <ActionButton
+            label={copy.templates.retry}
+            icon={RefreshCw}
+            onPress={() => void onRefresh()}
+            testID="retry-templates-timeout"
+          />
+        }
+      />
+    );
   } else if (initialOffline) {
     body = (
       <StateView
@@ -156,7 +204,9 @@ export function TemplateCatalogView({
         body={
           state.errorCode === 'templates_unknown'
             ? copy.templates.unknownBody
-            : copy.templates.errorBody
+            : state.errorCode === 'templates_invalid'
+              ? copy.templates.invalidNotice
+              : copy.templates.errorBody
         }
         action={
           <ActionButton
@@ -170,11 +220,18 @@ export function TemplateCatalogView({
     );
   } else if (state.phase === 'empty') {
     body = (
-      <StateView
-        kind="empty"
-        title={copy.templates.emptyTitle}
-        body={copy.templates.emptyBody}
-      />
+      <View style={styles.flex}>
+        {state.truncated ? (
+          <View style={styles.inlineMargin}>
+            <InlineNotice text={copy.templates.truncatedNotice} tone="warning" />
+          </View>
+        ) : null}
+        <StateView
+          kind="empty"
+          title={copy.templates.emptyTitle}
+          body={copy.templates.emptyBody}
+        />
+      </View>
     );
   } else {
     body = (
@@ -193,6 +250,16 @@ export function TemplateCatalogView({
                 text={`${copy.templates.staleNotice} ${formatTemplateCacheTime(state.cachedAt)}`}
                 tone="warning"
               />
+            </View>
+          ) : null}
+          {state.errorCode === 'templates_invalid' ? (
+            <View style={styles.inlineMargin}>
+              <InlineNotice text={copy.templates.invalidNotice} tone="warning" />
+            </View>
+          ) : null}
+          {state.truncated ? (
+            <View style={styles.inlineMargin}>
+              <InlineNotice text={copy.templates.truncatedNotice} tone="warning" />
             </View>
           ) : null}
           {insertedId ? (
@@ -409,7 +476,7 @@ export function TemplateCatalogView({
             icon={RefreshCw}
             variant="secondary"
             compact
-            disabled={loading || state.phase === 'disposed'}
+            disabled={refreshDisabled}
             onPress={() => void onRefresh()}
             testID="refresh-templates"
           />

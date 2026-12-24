@@ -24,13 +24,34 @@ function exactKeys(
   );
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function parseText(
   value: unknown,
   max: number,
   multiline: boolean,
 ): string | null {
-  if (typeof value !== 'string' || value.length > max * 8) return null;
+  if (
+    typeof value !== 'string' ||
+    value.length > max * 8 ||
+    hasLoneSurrogate(value)
+  ) {
+    return null;
+  }
   const sanitized = sanitizeTemplateText(value);
+  if (hasLoneSurrogate(sanitized)) return null;
   const normalized = multiline
     ? sanitized.replace(/[ \u00a0]+$/gm, '').trim()
     : sanitized.replace(/\s+/g, ' ').trim();

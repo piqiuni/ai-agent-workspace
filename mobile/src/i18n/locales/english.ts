@@ -1,4 +1,6 @@
-import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionEntryCopy, englishWorkStateCopy } from './connectSourceCopy'; export const english = {
+import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionEntryCopy, englishWorkStateCopy } from './connectSourceCopy';
+import { enTemplatesCopy } from './templatesCopy';
+export const english = {
   tabs: {
     work: 'Work',
     inbox: 'Inbox',
@@ -642,45 +644,7 @@ import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionE
     providerAgy: 'AGY',
     providerDelegation: 'Delegations',
   },
-  templates: {
-    title: 'Templates',
-    subtitle: 'Sanitized prompts from Windows',
-    refresh: 'Refresh',
-    retry: 'Try again',
-    anyProvider: 'Any provider',
-    providerCodex: 'Codex',
-    providerClaude: 'Claude Code',
-    providerAgy: 'AGY',
-    allProviders: 'All providers',
-    allCategories: 'All categories',
-    search: 'Search templates',
-    loadingTitle: 'Loading templates',
-    loadingBody: 'Waiting for the sanitized prompt template projection.',
-    errorTitle: 'Templates are unavailable',
-    errorBody:
-      'The result is unknown, not an empty list. Reconnect and request a fresh snapshot.',
-    unknownTitle: 'Template result is unknown',
-    unknownBody: 'The Gateway could not confirm the template list.',
-    offlineTitle: 'Templates are offline',
-    offlineBody: 'No cached template list is available yet. Reconnect to load it.',
-    permissionTitle: 'Template access is not granted',
-    permissionBody: 'This device cannot read the prompt template projection.',
-    unsupportedTitle: 'Templates are not supported',
-    unsupportedBody: 'This Gateway does not expose mobile templates.',
-    emptyTitle: 'No templates',
-    emptyBody: 'The Gateway returned an authoritative empty template list.',
-    staleNotice: 'Showing the last confirmed template list. Templates remain draft-only.',
-    insertedNotice: 'Template inserted into the local draft. Nothing was sent.',
-    draftInsertFailed: 'The template could not be saved to the local draft. Nothing was sent.',
-    desktopBoundary:
-      'Only sanitized prompts are listed. Plugin installation, source paths, credentials, and raw manifests stay on Windows.',
-    listTitle: 'Available prompts',
-    templates: 'templates',
-    noMatchTitle: 'No matching templates',
-    noMatchBody: 'Try another search, category, or provider.',
-    useInDraft: 'Use in draft',
-    draftOnly: 'Using a template only fills a local draft. It never sends or starts a run.',
-  },
+  templates: enTemplatesCopy,
   settings: {
     title: 'Mobile settings',
     subtitle: 'Light preferences for this device',

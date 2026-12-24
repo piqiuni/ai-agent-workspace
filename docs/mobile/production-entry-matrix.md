@@ -41,19 +41,19 @@ flag cannot enable demo data.
 | Direct Assistant | `app/assistant.tsx` | `core.models` + `core.direct-chat` | streaming, cancellation, recovery and unknown-send locks; catalog permission/unsupported/incompatible/offline/unknown stay distinct | Explicit demo build only |
 | More | `app/(tabs)/more.tsx` | `GatewaySource`, device-local settings, and explicit unavailable rows | Connection/status and offline data management use real state; demo selector absent in production | Explicit demo build only |
 | Usage | `app/usage.tsx` | `core.usage` (`usage.overview`, grant `usage.read`) through the negotiated Gateway handle | Authoritative, 64 KiB-bounded read-only `MobileUsageOverview` drives `MobileUsageController`/`UsageSummaryView`; empty/offline/permission-denied/unsupported/revoked/auth-rejected/incompatible/timeout/unknown/error stay distinct; mixed model costs stay separate; missing/unauthorized/incompatible capabilities remain explicit unavailable; no fixture fallback | Explicit demo build only |
-| Templates | `app/templates.tsx` | **Unavailable in production** | `ProductionEntryState` explicitly says no production adapter exists; no sample list or draft target; tracks `#414` | Explicit demo build only |
+| Templates | `app/templates.tsx` | `core.templates` (`templates.list`, grant `templates.read`) through the negotiated Gateway handle | Authoritative, 64 KiB-bounded read-only `{ templates, truncated }` catalog drives `MobileTemplateController`/`TemplateCatalogView` with draft-only local insert; empty/truncated/offline/permission-denied/unsupported/revoked/auth-rejected/incompatible/timeout/unknown/error stay distinct; terminal errors clear cached templates; no fixture fallback | Explicit demo build only |
 | Settings | `app/settings.tsx` | AppShell-owned device-local `expo-secure-store` controller | Stored theme/language apply on cold AppShell start; More theme changes and Settings writes share the same persisted controller and validation; no fixture storage | Explicit demo build only |
 | Compose | `app/compose.tsx` | **Unavailable in production** | New-session creation has no production mobile protocol yet, so real mode shows explicit unavailable guidance and no `demoData` targets | Explicit demo build only |
 | Services | `app/(tabs)/more.tsx` | **Unavailable** | Disabled, non-interactive row labeled pending/outside current scope; explicitly outside `#414` with no `#414` link | Not applicable |
 | Diagnostics | `app/(tabs)/more.tsx` | **Unavailable** | Disabled, non-interactive row labeled pending/outside current scope; explicitly outside `#414` with no `#414` link | Not applicable |
 
-Templates, Compose, Services, and Diagnostics never render an empty or success
-state in production. Templates retains the `#414` reference in the matrix and
-unavailable state; Services and Diagnostics remain pending outside the current
-`#414` scope and do not point to that issue. Usage is no longer an unavailable
-placeholder: in `real-ready` it requires the negotiated `core.usage`
-capability and `usage.overview` read method (granted only by `usage.read`), and
-rejects fixture/demo data unless the explicit demo build flag is enabled.
+Compose, Services, and Diagnostics never render an empty or success state in
+production. Services and Diagnostics remain pending outside the current `#414`
+scope and do not point to that issue. Usage and Templates are no longer
+unavailable placeholders: in `real-ready`, Usage requires `core.usage` /
+`usage.overview` (`usage.read`) and Templates requires `core.templates` /
+`templates.list` (`templates.read`), rejecting fixture/demo data unless the
+explicit demo build flag is enabled.
 
 ## State Rules
 
@@ -113,7 +113,17 @@ rejects fixture/demo data unless the explicit demo build flag is enabled.
   no-Reconnect terminal presentation; Runs unknown error preservation;
 - SecureStore controller cold-start preference application and shared
   More/Settings persistence;
-- explicit unavailable Templates/Compose states and device-local Settings;
+- explicit unavailable Compose state and device-local Settings;
+- `mobile/tests/templates-real-gateway.test.ts` covers the negotiated
+  `core.templates` capability, `templates.list` empty-params request, strict
+  envelope validation, real client error mapping including
+  revoked/auth-rejected/incompatible/timeout, terminal cache clearing and
+  draft-selection blocking, `truncated` notices, `GatewayTemplatesSession`
+  lifecycle/fencing, draft-only insert, and inert production demo runtime.
+  Server template suites additionally cover per-user enablement isolation,
+  opaque deterministic IDs, secret/path sanitization, 200-item and 64 KiB
+  envelope truncation, grant-scope fail-closed behavior, abort handling, and
+  device revocation.
 - `mobile/tests/usage-real-gateway.test.ts` covers the negotiated `core.usage`
   capability, `usage.overview` request/range handling, real client error
   mapping including revoked/auth-rejected/incompatible/timeout,

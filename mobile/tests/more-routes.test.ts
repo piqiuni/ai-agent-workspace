@@ -91,13 +91,16 @@ test('Expo routes gate development fixtures and preserve production state bounda
   const templatesRoute = source('app/templates.tsx');
   assert.match(templatesRoute, /useGatewaySource\(\)/);
   assert.match(templatesRoute, /demoRuntime\.useDemoTemplates\(/);
+  assert.match(templatesRoute, /useGatewayTemplates\(source, !demoEnabled\)/);
   assert.match(templatesRoute, /<ProductionEntryState/);
-  assert.match(templatesRoute, /trackingIssue="#414"/);
+  assert.doesNotMatch(templatesRoute, /trackingIssue="#414"/);
   assert.doesNotMatch(templatesRoute, /demoData|useFixtureTemplates|fixtureGateway/);
   assert.match(templatesRoute, /useOfflineData\(\)/);
   assert.match(templatesRoute, /<TemplateCatalogView/);
-  assert.match(templatesRoute, /onRefresh=\{refresh\}/);
+  assert.match(templatesRoute, /onRefresh=\{demo\.refresh\}/);
+  assert.match(templatesRoute, /onRefresh=\{real\.refresh\}/);
   assert.match(templatesRoute, /onInsertDraft=\{insertDraft\}/);
+  assert.match(templatesRoute, /real\.selectForDraft\(templateId\)/);
   assert.match(templatesRoute, /saveDraft\(\{/);
   assert.match(templatesRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
 

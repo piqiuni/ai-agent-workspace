@@ -436,6 +436,7 @@ export function minimalReadOnlyGrants(gatewayId: string): readonly MobileGrant[]
     'tasks.read',
     'models.read',
     'usage.read',
+    'templates.read',
   ];
   return Object.freeze(
     capabilities.map((capability) =>

@@ -82,7 +82,9 @@ content:
   absolute paths and sensitive route segments still redact fail-closed.
   Quote-bearing and Unicode-delimited paths are consumed fully with terminal
   punctuation, ordinary prose, URLs, and relative paths preserved. Sanitization
-  is idempotent and applied to every text field.
+  is idempotent and applied to every text field. Templates remain untrusted
+  prose sanitized on a best-effort basis rather than a complete DLP guarantee;
+  raw manifests, paths, and credentials remain Windows-only.
 - `validateMobilePromptTemplates` rejects extra fields, malformed or duplicate
   IDs, oversized lists/content, and control characters while enforcing bounded
   lengths and deterministic ordering.
@@ -142,17 +144,33 @@ incompatible, timeout, unknown, and generic errors stay distinct, and no fixture
 or `demoData` is loaded. `app/usage.tsx` still uses `demoRuntime.useDemoUsage`
 only when the explicit `SOVREL_MOBILE_DEMO_PREVIEW=1` demo path is active.
 
-Templates still shows an explicit unavailable state tied back to `#414` in the
-production build; Services and Diagnostics remain disabled, pending, outside
-the current `#414` scope.
+Issue `#527` wires production Templates to the Gateway:
+`resolveTemplatesGatewayEntry` / `useGatewayTemplates` negotiate
+`core.templates` and the read-only `templates.list` method (grant
+`templates.read`, empty params `{}`) from the active `GatewaySource` handle,
+then `createRealTemplatesGatewayClient` validates the exact
+`{ templates, truncated }` envelope and drives the existing
+`MobileTemplateController` and `TemplateCatalogView` through
+`GatewayTemplatesSession`. Real-ready with an unsupported, unauthorized,
+missing, unknown, or incompatible capability remains explicit; empty data,
+truncated results, offline, permission-denied, unsupported, revoked,
+auth-rejected, incompatible, timeout, invalid, unknown, and generic errors stay
+distinct; terminal auth/capability failures clear cached templates and block
+`selectForDraft`; and no fixture or `demoData` is loaded. `app/templates.tsx`
+still uses `demoRuntime.useDemoTemplates` only when the explicit
+`SOVREL_MOBILE_DEMO_PREVIEW=1` demo path is active.
+
+Services and Diagnostics remain disabled, pending, outside the current `#414`
+scope.
 
 Each route renders its existing `ScreenContainer` view with the shared back
 action. Settings uses `expo-secure-store` device-local storage and passes
 approved paired-Gateway choices into `LightSettingsView`; accepted theme and
-language changes apply to the app shell. The demo-only Templates route wires
-`onInsertDraft` to the local draft store; failed draft persistence is shown
-instead of claiming success. No feature layer performs an automatic send or
-remote write after selection.
+language changes apply to the app shell. Templates wires `onInsertDraft` to the
+local draft store (on the real path it strictly requires
+`real.selectForDraft(templateId)`); failed draft persistence is shown instead
+of claiming success. No feature layer performs an automatic send or remote write
+after selection.
 
 The optional fixture gateways use the existing deterministic Ready, Loading,
 Offline, Empty, and Error preview states only when the explicit
@@ -179,6 +197,12 @@ The test suites are:
 - `mobile/tests/template-catalog.test.ts`: draft-only selection, sorting and
   filtering, credential/path sanitization, extra-field/duplicate/size negatives,
   and failure state mapping.
+- `mobile/tests/templates-real-gateway.test.ts`: negotiated `core.templates` /
+  `templates.list` Gateway client wiring, strict `{ templates, truncated }`
+  envelope validation, error mapping including revoked/auth-rejected/
+  incompatible/timeout, terminal cache clearing and draft-selection blocking,
+  `GatewayTemplatesSession` lifecycle/fencing, and inert production demo
+  runtime.
 - `mobile/tests/mobile-settings.test.ts`: allowlisted persistence, locale and
   route preferences, explicit secret/cookie/key/path/desktop-only rejections,
   corrupt storage fail-closed behavior, failed writes, and concurrent-write
