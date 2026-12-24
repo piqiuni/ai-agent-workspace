@@ -6,6 +6,7 @@ import {
   type MobileTemplateGatewayClient,
   type MobileTemplatePhase,
   type MobileTemplateState,
+  type MobileTemplatesListPayload,
 } from './types';
 
 function isTemplateGatewayClient(value: unknown): value is MobileTemplateGatewayClient {
@@ -18,6 +19,22 @@ function isTemplateGatewayClient(value: unknown): value is MobileTemplateGateway
 
 function isGatewayError(value: unknown): value is MobileTemplateGatewayError {
   return value instanceof MobileTemplateGatewayError;
+}
+
+function parseTemplatesPayload(raw: unknown): MobileTemplatesListPayload | null {
+  if (Array.isArray(raw)) {
+    const templates = validateMobilePromptTemplates(raw);
+    return templates ? { templates, truncated: false } : null;
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== 2 || !keys.includes('templates') || !keys.includes('truncated')) {
+    return null;
+  }
+  if (typeof record.truncated !== 'boolean') return null;
+  const templates = validateMobilePromptTemplates(record.templates);
+  return templates ? { templates, truncated: record.truncated } : null;
 }
 
 export class MobileTemplateController {
@@ -60,14 +77,15 @@ export class MobileTemplateController {
       return;
     }
     if (generation !== this.generation || this.isDisposed()) return;
-    const templates = validateMobilePromptTemplates(raw);
-    if (!templates) {
+    const parsed = parseTemplatesPayload(raw);
+    if (!parsed) {
       this.applyLoadFailure(new MobileTemplateGatewayError('invalid'), previous.length > 0);
       return;
     }
     this.setState({
-      phase: templates.length === 0 ? 'empty' : 'ready',
-      templates,
+      phase: parsed.templates.length === 0 ? 'empty' : 'ready',
+      templates: parsed.templates,
+      truncated: parsed.truncated,
       cached: false,
       cachedAt: this.now(),
       errorCode: null,
@@ -96,20 +114,12 @@ export class MobileTemplateController {
 
   markUnsupported(): void {
     if (this.isDisposed()) return;
-    this.setState({
-      phase: 'unsupported',
-      cached: this.state.templates.length > 0,
-      errorCode: 'templates_unsupported',
-    });
+    this.setTerminalFailure('unsupported', 'templates_unsupported');
   }
 
   markPermissionDenied(): void {
     if (this.isDisposed()) return;
-    this.setState({
-      phase: 'permission-denied',
-      cached: this.state.templates.length > 0,
-      errorCode: 'templates_permission_denied',
-    });
+    this.setTerminalFailure('permission-denied', 'templates_permission_denied');
   }
 
   async dispose(): Promise<void> {
@@ -129,20 +139,32 @@ export class MobileTemplateController {
         });
         return;
       }
-      if (error.code === 'permission-denied') {
+      if (error.code === 'timeout') {
         this.setState({
-          phase: 'permission-denied',
+          phase: cached ? 'stale' : 'timeout',
           cached,
-          errorCode: 'templates_permission_denied',
+          errorCode: 'templates_timeout',
         });
         return;
       }
+      if (error.code === 'permission-denied') {
+        this.setTerminalFailure('permission-denied', 'templates_permission_denied');
+        return;
+      }
       if (error.code === 'unsupported') {
-        this.setState({
-          phase: 'unsupported',
-          cached,
-          errorCode: 'templates_unsupported',
-        });
+        this.setTerminalFailure('unsupported', 'templates_unsupported');
+        return;
+      }
+      if (error.code === 'revoked') {
+        this.setTerminalFailure('revoked', 'templates_revoked');
+        return;
+      }
+      if (error.code === 'auth-rejected') {
+        this.setTerminalFailure('auth-rejected', 'templates_auth_rejected');
+        return;
+      }
+      if (error.code === 'incompatible') {
+        this.setTerminalFailure('incompatible', 'templates_incompatible');
         return;
       }
       if (error.code === 'invalid') {
@@ -153,6 +175,30 @@ export class MobileTemplateController {
       return;
     }
     this.setUnknownLoadFailure('templates_unavailable', cached);
+  }
+
+  private setTerminalFailure(
+    phase: Extract<
+      MobileTemplatePhase,
+      'permission-denied' | 'unsupported' | 'revoked' | 'auth-rejected' | 'incompatible'
+    >,
+    errorCode: Extract<
+      MobileTemplateErrorCode,
+      | 'templates_permission_denied'
+      | 'templates_unsupported'
+      | 'templates_revoked'
+      | 'templates_auth_rejected'
+      | 'templates_incompatible'
+    >,
+  ): void {
+    this.setState({
+      phase,
+      templates: Object.freeze([]),
+      truncated: false,
+      cached: false,
+      cachedAt: null,
+      errorCode,
+    });
   }
 
   private setUnknownLoadFailure(

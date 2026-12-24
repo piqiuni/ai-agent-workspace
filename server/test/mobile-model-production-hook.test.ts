@@ -215,7 +215,8 @@ test('server startup wires the model registration hook and shares its service wi
 test('server identity accepts the pairing models.read plus models.chat grant shape and rejects unknown caps', () => {
   const grants = [
     ...["gateway.status.read", "hosts.read", "projects.read", "sessions.read",
-      "transcripts.read", "approvals.read", "tasks.read", "models.read", "usage.read"].map(
+      "transcripts.read", "approvals.read", "tasks.read", "models.read", "usage.read",
+      "templates.read"].map(
       (capability) => ({
         capability,
         resource: { kind: "gateway", id: "gw:v1:paired" },

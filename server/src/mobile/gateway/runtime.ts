@@ -29,11 +29,13 @@ import {
 } from "../protocol/sessionAdapter.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { registerMobileUsageProtocol } from "../protocol/usageAdapter.js";
+import { registerMobileTemplatesProtocol } from "../protocol/templatesAdapter.js";
 import {
   registerMobileRunsReadModel,
   type MobileRunsReadModel,
 } from "../runs/index.js";
 import type { MobileUsageReadModel } from "../usage/readModel.js";
+import type { MobileTemplatesReadModel } from "../templates/types.js";
 import { SqliteMobileOperationLedger } from "../protocol/sqliteOperationLedger.js";
 import type { MobileAuthContext } from "../protocol/types.js";
 import type { MobileInboxAuthority } from "../inbox/types.js";
@@ -83,6 +85,7 @@ export interface MobileGatewayRuntimeOptions {
   readonly inboxAuthority?: MobileInboxAuthority;
   readonly runsReadModel?: MobileRunsReadModel;
   readonly usageReadModel?: MobileUsageReadModel;
+  readonly templatesReadModel?: MobileTemplatesReadModel;
   readonly gatewayHttpPort?: number;
   readonly sshMobileProtocolPort?: number;
   readonly noiseEngine?: GatewayNoiseEngine;
@@ -235,6 +238,9 @@ export class MobileGatewayRuntime {
     }
     if (options.usageReadModel) {
       registerMobileUsageProtocol(this.registry, options.usageReadModel);
+    }
+    if (options.templatesReadModel) {
+      registerMobileTemplatesProtocol(this.registry, options.templatesReadModel);
     }
     this.operationLedger = new SqliteMobileOperationLedger(options.database, {
       retentionMs: options.operationRetentionMs,

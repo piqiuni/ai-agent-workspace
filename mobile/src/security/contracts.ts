@@ -74,6 +74,7 @@ export const MOBILE_CAPABILITIES = [
   'tasks.read',
   'models.read',
   'usage.read',
+  'templates.read',
   'sessions.send',
   'sessions.interrupt',
   'approvals.decide',

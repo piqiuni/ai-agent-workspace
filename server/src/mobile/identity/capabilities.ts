@@ -35,6 +35,7 @@ export const MOBILE_CAPABILITY_DEFINITIONS: Readonly<
   "tasks.read": { allowedResourceKinds: ["gateway", "task"], allowedConstraints: READ_ONLY, highRisk: false },
   "models.read": { allowedResourceKinds: ["gateway", "model"], allowedConstraints: READ_ONLY, highRisk: false },
   "usage.read": { allowedResourceKinds: ["gateway", "usage"], allowedConstraints: READ_ONLY, highRisk: false },
+  "templates.read": { allowedResourceKinds: ["gateway"], allowedConstraints: READ_ONLY, highRisk: false },
   "sessions.send": { allowedResourceKinds: ["conversation"], allowedConstraints: [], highRisk: false },
   "sessions.interrupt": { allowedResourceKinds: ["conversation"], allowedConstraints: [], highRisk: false },
   "approvals.decide": { allowedResourceKinds: ["conversation", "task"], allowedConstraints: [], highRisk: false },

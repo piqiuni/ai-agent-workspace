@@ -1,0 +1,439 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import test from "node:test";
+import type { PluginManifestSummary } from "../src/plugins/types.js";
+import {
+  MOBILE_TEMPLATES_MAX_CONTROL_BYTES,
+  MOBILE_TEMPLATES_MAX_ITEMS,
+  MobileTemplatesProjectionError,
+  projectMobileTemplates,
+  sanitizeMobileTemplateText,
+} from "../src/mobile/templates/index.js";
+
+function makePlugin(
+  overrides: Partial<PluginManifestSummary> = {},
+): PluginManifestSummary {
+  return {
+    schemaVersion: "sovrel-plugin-v2",
+    id: "team-helper",
+    namespace: "team-helper",
+    version: "1.0.0",
+    displayName: "Team Helper Secret Display Name",
+    description: "Internal plugin description",
+    entrySlot: "extensions",
+    capabilities: ["readonly-panel", "prompt-templates"],
+    panelSummary: "Internal panel summary",
+    externalUrl: "https://internal.example.invalid/runbook",
+    externalLabel: "Runbook",
+    quickAction: "open-settings",
+    quickActionLabel: "Settings",
+    promptTemplates: [
+      {
+        id: "review-diff",
+        title: "Review diff",
+        description: "Check regressions",
+        category: "Review",
+        prompt: "Review the diff carefully.",
+        targetProvider: "any",
+      },
+    ],
+    workflowPresets: [
+      {
+        id: "wf-1",
+        title: "Secret Workflow",
+        description: "Should not leak",
+        role: "reviewer",
+        instructions: "Secret workflow instructions",
+        suggestedChecks: ["npm test"],
+      },
+    ],
+    statusWidgets: [
+      {
+        id: "sw-1",
+        title: "Secret Widget",
+        source: "host-health",
+        subtitle: "Should not leak",
+      },
+    ],
+    links: [
+      {
+        label: "Internal Link",
+        url: "https://internal.example.invalid/docs",
+        description: "Should not leak",
+      },
+    ],
+    requires: null,
+    permissions: ["project.page.read"],
+    projectPages: [],
+    taskFields: [],
+    artifactTypes: [],
+    projectQuickActions: [],
+    dirName: "C:\\Secret\\Plugins\\team-helper",
+    ...overrides,
+  };
+}
+
+function expectedOpaqueId(pluginId: string, templateId: string): string {
+  return `tpl-${createHash("sha256")
+    .update("sovrel-mobile-template-id-v1\0", "utf8")
+    .update(pluginId, "utf8")
+    .update("\0", "utf8")
+    .update(templateId, "utf8")
+    .digest("hex")
+    .slice(0, 16)}`;
+}
+
+test("projects only enabled plugins declaring prompt-templates with strict 6-field output", () => {
+  const enabled = makePlugin({ id: "alpha-plugin" });
+  const disabled = makePlugin({
+    id: "beta-plugin",
+    promptTemplates: [
+      {
+        id: "hidden",
+        title: "Disabled Template",
+        description: null,
+        category: null,
+        prompt: "Must not appear.",
+        targetProvider: "codex",
+      },
+    ],
+  });
+  const missingCap = makePlugin({
+    id: "gamma-plugin",
+    capabilities: ["readonly-panel"],
+    promptTemplates: [
+      {
+        id: "undeclared",
+        title: "Undeclared Template",
+        description: null,
+        category: null,
+        prompt: "Must not appear.",
+        targetProvider: "agy",
+      },
+    ],
+  });
+
+  const result = projectMobileTemplates([enabled, disabled, missingCap], {
+    "beta-plugin": false,
+  });
+
+  assert.equal(result.truncated, false);
+  assert.equal(result.templates.length, 1);
+  const template = result.templates[0]!;
+  assert.deepEqual(Object.keys(template).sort(), [
+    "category",
+    "description",
+    "id",
+    "prompt",
+    "targetProvider",
+    "title",
+  ]);
+  assert.equal(template.id, expectedOpaqueId("alpha-plugin", "review-diff"));
+  assert.match(template.id, /^tpl-[0-9a-f]{16}$/);
+
+  const serialized = JSON.stringify(result);
+  for (const forbidden of [
+    "alpha-plugin",
+    "beta-plugin",
+    "gamma-plugin",
+    "review-diff",
+    "Team Helper Secret Display Name",
+    "Internal plugin description",
+    "Internal panel summary",
+    "internal.example.invalid",
+    "Secret Workflow",
+    "Secret Widget",
+    "project.page.read",
+    "C:\\\\Secret",
+    "Disabled Template",
+    "Undeclared Template",
+  ]) {
+    assert.equal(serialized.includes(forbidden), false, `leaked ${forbidden}`);
+  }
+});
+
+test("uses deterministic collision-free opaque IDs across plugins sharing template IDs", () => {
+  const first = makePlugin({
+    id: "plugin-one",
+    promptTemplates: [
+      {
+        id: "same-id",
+        title: "B Title",
+        description: null,
+        category: null,
+        prompt: "Prompt from one",
+        targetProvider: "codex",
+      },
+    ],
+  });
+  const second = makePlugin({
+    id: "plugin-two",
+    promptTemplates: [
+      {
+        id: "same-id",
+        title: "a title",
+        description: null,
+        category: null,
+        prompt: "Prompt from two",
+        targetProvider: "agy",
+      },
+    ],
+  });
+
+  const result = projectMobileTemplates([first, second], {});
+  assert.equal(result.templates.length, 2);
+  assert.deepEqual(
+    result.templates.map((entry) => entry.title),
+    ["a title", "B Title"],
+  );
+  assert.equal(result.templates[0]!.id, expectedOpaqueId("plugin-two", "same-id"));
+  assert.equal(result.templates[1]!.id, expectedOpaqueId("plugin-one", "same-id"));
+  assert.notEqual(result.templates[0]!.id, result.templates[1]!.id);
+});
+
+test("normalizes claude-code to claude and skips unknown providers or invalid templates fail-closed", () => {
+  const plugin = makePlugin({
+    id: "provider-test",
+    promptTemplates: [
+      {
+        id: "claude-legacy",
+        title: "Legacy Claude",
+        description: null,
+        category: null,
+        prompt: "Run review.",
+        targetProvider: "claude-code" as never,
+      },
+      {
+        id: "bad-provider",
+        title: "Bad Provider",
+        description: null,
+        category: null,
+        prompt: "Should be skipped.",
+        targetProvider: "openai-raw" as never,
+      },
+      {
+        id: "empty-after-ctrl",
+        title: "\u0000\u0007\u001b",
+        description: null,
+        category: null,
+        prompt: "Should be skipped.",
+        targetProvider: "any",
+      },
+      {
+        id: "overlong-title",
+        title: "x".repeat(161),
+        description: null,
+        category: null,
+        prompt: "Should be skipped.",
+        targetProvider: "any",
+      },
+      {
+        id: "duplicate",
+        title: "Keep First",
+        description: null,
+        category: null,
+        prompt: "First prompt",
+        targetProvider: "codex",
+      },
+      {
+        id: "duplicate",
+        title: "Drop Second",
+        description: null,
+        category: null,
+        prompt: "Second prompt",
+        targetProvider: "codex",
+      },
+    ],
+  });
+
+  const result = projectMobileTemplates([plugin], {});
+  assert.deepEqual(
+    result.templates.map((entry) => ({
+      title: entry.title,
+      targetProvider: entry.targetProvider,
+    })),
+    [
+      { title: "Keep First", targetProvider: "codex" },
+      { title: "Legacy Claude", targetProvider: "claude" },
+    ],
+  );
+});
+
+test("sanitizes secrets, tokens, YAML/JSON credentials, cookies, paths, and controls idempotently", () => {
+  const syntheticSk = ["sk", "synthetic123456"].join("-");
+  const syntheticPk = ["pk", "synthetic123456"].join("-");
+  const syntheticRk = ["rk", "synthetic123456"].join("-");
+  const syntheticGhp = ["ghp", "1234567890ab"].join("_");
+  const syntheticGhPat = ["github_pat", "1234567890ab"].join("_");
+  const syntheticAkia = "AKIA1234567890ABCDEF";
+  const syntheticSlack = ["xoxb", "1234567890ab"].join("-");
+  const syntheticJwt = "eyJabcdefgh.eyJabcdefgh.abcdefghijkl";
+  const syntheticAiza = "AIza1234567890abcdef1234";
+  const syntheticYa29 = "ya29.1234567890abcdef_1234";
+  const syntheticGlpat = ["glpat", "1234567890ab"].join("-");
+  const syntheticNpm = ["npm", "1234567890ab"].join("_");
+  const syntheticHf = ["hf", "1234567890ab"].join("_");
+
+  const rawPrompt = [
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----",
+    "Authorization: Bearer synthetic-bearer-token",
+    "Cookie: session=abc123",
+    "ch_session=xyz789",
+    `tokens: ${syntheticSk} ${syntheticPk} ${syntheticRk} ${syntheticGhp} ${syntheticGhPat}`,
+    `more: ${syntheticAkia} ${syntheticSlack} ${syntheticJwt}`,
+    `cloud: ${syntheticAiza} ${syntheticYa29} ${syntheticGlpat} ${syntheticNpm} ${syntheticHf}`,
+    '{"password":"secret-json-value","nested":"{\\"api_key\\":\\"nested-secret\\"}"}',
+    "SECRET_KEY: !!str &ref |\n  yaml-block-secret\nnext: ok",
+    "file:///workspace/secret.txt",
+    "C:\\Users\\Alice\\.ssh\\id_rsa",
+    "\\\\server\\share\\secret.txt",
+    "~alice/.aws/credentials",
+    "/workspace/.env",
+    "/projects/demo/.git/config",
+    "/app/secrets.json",
+    "GET /app/health\u0000\u0007\u007f\u0085",
+  ].join("\n");
+
+  const result = projectMobileTemplates(
+    [
+      makePlugin({
+        promptTemplates: [
+          {
+            id: "sanitize-all",
+            title: "Check /workspace/repo\u0000",
+            description: "Inspect C:\\Users\\Alice\\file.txt",
+            category: "Security",
+            prompt: rawPrompt,
+            targetProvider: "any",
+          },
+        ],
+      }),
+    ],
+    {},
+  );
+
+  assert.equal(result.templates.length, 1);
+  const template = result.templates[0]!;
+  for (const secret of [
+    "PRIVATE KEY",
+    "synthetic-bearer-token",
+    "session=abc123",
+    "xyz789",
+    syntheticSk,
+    syntheticPk,
+    syntheticRk,
+    syntheticGhp,
+    syntheticGhPat,
+    syntheticAkia,
+    syntheticSlack,
+    syntheticJwt,
+    syntheticAiza,
+    syntheticYa29,
+    syntheticGlpat,
+    syntheticNpm,
+    syntheticHf,
+    "secret-json-value",
+    "nested-secret",
+    "yaml-block-secret",
+    "file:///workspace",
+    "Alice",
+    "id_rsa",
+    "\\\\server\\share",
+    ".aws/credentials",
+    "/workspace/.env",
+    ".git/config",
+    "/app/secrets.json",
+    "\u0000",
+    "\u0007",
+    "\u007f",
+    "\u0085",
+  ]) {
+    assert.equal(template.prompt.includes(secret), false, `leaked ${secret}`);
+    assert.equal(template.title.includes(secret), false, `title leaked ${secret}`);
+    assert.equal(
+      (template.description ?? "").includes(secret),
+      false,
+      `description leaked ${secret}`,
+    );
+  }
+  assert.match(template.prompt, /GET \/app\/health/);
+  assert.equal(sanitizeMobileTemplateText(template.prompt), template.prompt);
+  assert.equal(sanitizeMobileTemplateText(template.title), template.title);
+  assert.equal(
+    sanitizeMobileTemplateText(template.description ?? ""),
+    template.description ?? "",
+  );
+});
+
+test("sanitizer handles pathological inputs in bounded linear time", () => {
+  for (const input of [
+    "{".repeat(20_000),
+    "[".repeat(20_000),
+    `sk-${"a".repeat(20_000)}`,
+    `Bearer ${"b".repeat(20_000)}`,
+  ]) {
+    const started = performance.now();
+    const output = sanitizeMobileTemplateText(input);
+    const elapsed = performance.now() - started;
+    assert.ok(output.length > 0);
+    assert.ok(elapsed < 500, `sanitizer took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
+test("caps at 200 items and trims full response envelope to 64 KiB with truncated: true", () => {
+  const manyPlugins = Array.from({ length: 14 }, (_, pIdx) =>
+    makePlugin({
+      id: `plugin-${pIdx}`,
+      promptTemplates: Array.from({ length: 16 }, (__, tIdx) => ({
+        id: `tpl-${tIdx}`,
+        title: `Template ${String(pIdx).padStart(2, "0")}-${String(tIdx).padStart(2, "0")}`,
+        description: "Compact description",
+        category: "Batch",
+        prompt: "Concise review prompt.",
+        targetProvider: "any",
+      })),
+    }),
+  );
+
+  const itemCapped = projectMobileTemplates(manyPlugins, {});
+  assert.equal(itemCapped.truncated, true);
+  assert.equal(itemCapped.templates.length, MOBILE_TEMPLATES_MAX_ITEMS);
+
+  const largePlugins = Array.from({ length: 10 }, (_, idx) =>
+    makePlugin({
+      id: `large-${idx}`,
+      promptTemplates: [
+        {
+          id: "big",
+          title: `Large ${idx}`,
+          description: "Large body",
+          category: "Stress",
+          prompt: "A".repeat(12_000),
+          targetProvider: "codex",
+        },
+      ],
+    }),
+  );
+  const requestId = "r".repeat(160);
+  const byteCapped = projectMobileTemplates(largePlugins, {}, { requestId });
+  assert.equal(byteCapped.truncated, true);
+  assert.ok(byteCapped.templates.length > 0);
+  assert.ok(byteCapped.templates.length < 10);
+  const envelopeSize = Buffer.byteLength(
+    JSON.stringify({
+      v: 1,
+      type: "response",
+      replyTo: requestId,
+      ok: true,
+      result: byteCapped,
+    }),
+    "utf8",
+  );
+  assert.ok(envelopeSize <= MOBILE_TEMPLATES_MAX_CONTROL_BYTES);
+
+  assert.throws(
+    () => projectMobileTemplates(largePlugins, {}, { maxControlBytes: 16 }),
+    (error: unknown) => error instanceof MobileTemplatesProjectionError,
+  );
+});

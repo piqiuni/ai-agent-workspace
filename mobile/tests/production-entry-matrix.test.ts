@@ -229,10 +229,10 @@ test('production entry matrix is complete and production app imports exclude dem
   }
   assert.equal(productionEntryRow('usage').productionBackend, 'gateway');
   assert.equal(productionEntryRow('usage').trackingIssue, null);
-  assert.equal(productionEntryRow('templates').productionBackend, 'unavailable');
+  assert.equal(productionEntryRow('templates').productionBackend, 'gateway');
+  assert.equal(productionEntryRow('templates').trackingIssue, null);
   assert.equal(productionEntryRow('compose').productionBackend, 'unavailable');
   assert.equal(productionEntryRow('settings').productionBackend, 'device-local');
-  assert.equal(productionEntryRow('templates').trackingIssue, '#414');
   assert.equal(productionEntryRow('services').trackingIssue, null);
   assert.equal(productionEntryRow('diagnostics').trackingIssue, null);
   assert.equal(productionEntryRow('services').pendingOutsideScope, true);
@@ -914,7 +914,7 @@ test('SecureStore preferences apply on cold start and More/Settings share the sa
   assert.doesNotMatch(settings, /useFixtureSettings|demoRuntime|useDeviceSettings/);
 });
 
-test('production usage uses the negotiated Gateway client while templates and compose stay explicit unavailable states', () => {
+test('production usage and templates use negotiated Gateway clients while compose stays an explicit unavailable state', () => {
   for (const suffix of [
     'app/templates.tsx',
     'app/compose.tsx',
@@ -932,7 +932,11 @@ test('production usage uses the negotiated Gateway client while templates and co
   assert.match(usage, /demoRuntime\.useDemoUsage\(demoEnabled, scenarioId\)/);
   assert.doesNotMatch(usage, /trackingIssue="#414"/);
   assert.doesNotMatch(usage, /useFixtureUsage|fixtureGateway/);
-  assert.match(templates, /trackingIssue="#414"/);
+  assert.match(templates, /useGatewayTemplates\(source, !demoEnabled\)/);
+  assert.match(templates, /<TemplateCatalogView/);
+  assert.match(templates, /demoRuntime\.useDemoTemplates\(demoEnabled, scenarioId\)/);
+  assert.doesNotMatch(templates, /trackingIssue="#414"/);
+  assert.doesNotMatch(templates, /useFixtureTemplates|fixtureGateway/);
   const settingsPath = path.join(mobileRoot, 'app', 'settings.tsx');
   const settings = fs.readFileSync(settingsPath, 'utf8');
   assert.match(settings, /settingsState/);

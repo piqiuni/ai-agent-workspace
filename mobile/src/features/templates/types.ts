@@ -15,10 +15,19 @@ export interface MobilePromptTemplate {
   readonly targetProvider: MobileTemplateProvider;
 }
 
+export interface MobileTemplatesListPayload {
+  readonly templates: readonly MobilePromptTemplate[];
+  readonly truncated: boolean;
+}
+
 export type MobileTemplateGatewayErrorCode =
   | 'permission-denied'
   | 'unsupported'
   | 'offline'
+  | 'revoked'
+  | 'auth-rejected'
+  | 'incompatible'
+  | 'timeout'
   | 'invalid'
   | 'unknown';
 
@@ -50,6 +59,10 @@ export type MobileTemplatePhase =
   | 'error'
   | 'permission-denied'
   | 'unsupported'
+  | 'revoked'
+  | 'auth-rejected'
+  | 'incompatible'
+  | 'timeout'
   | 'disposed';
 
 export type MobileTemplateErrorCode =
@@ -58,11 +71,16 @@ export type MobileTemplateErrorCode =
   | 'templates_unknown'
   | 'templates_offline'
   | 'templates_permission_denied'
-  | 'templates_unsupported';
+  | 'templates_unsupported'
+  | 'templates_revoked'
+  | 'templates_auth_rejected'
+  | 'templates_incompatible'
+  | 'templates_timeout';
 
 export interface MobileTemplateState {
   readonly phase: MobileTemplatePhase;
   readonly templates: readonly MobilePromptTemplate[];
+  readonly truncated: boolean;
   readonly cached: boolean;
   readonly cachedAt: number | null;
   readonly errorCode: MobileTemplateErrorCode | null;
@@ -78,6 +96,7 @@ export interface MobileTemplateFilter {
 export const INITIAL_MOBILE_TEMPLATE_STATE: MobileTemplateState = Object.freeze({
   phase: 'idle',
   templates: Object.freeze([]),
+  truncated: false,
   cached: false,
   cachedAt: null,
   errorCode: null,

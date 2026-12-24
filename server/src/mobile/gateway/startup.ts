@@ -6,6 +6,7 @@ import { loadGatewayP2pRuntimeConfiguration } from "../p2p/config.js";
 import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
 import { GatewayMobileRunsReadModel } from "../runs/readModel.js";
 import { GatewayMobileUsageReadModel } from "../usage/readModel.js";
+import { GatewayMobileTemplatesReadModel } from "../templates/readModel.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
 import { attachSshAuthorizedKeyProvisioner } from "../ssh/authorizedKeysIntegration.js";
@@ -40,6 +41,11 @@ export function createProductionMobileGatewayRuntime(
     usageReadModel:
       options.usageReadModel ??
       new GatewayMobileUsageReadModel(
+        options.now === undefined ? {} : { now: options.now },
+      ),
+    templatesReadModel:
+      options.templatesReadModel ??
+      new GatewayMobileTemplatesReadModel(
         options.now === undefined ? {} : { now: options.now },
       ),
   });

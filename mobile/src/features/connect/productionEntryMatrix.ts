@@ -101,9 +101,9 @@ export const MOBILE_PRODUCTION_ENTRY_MATRIX: readonly ProductionEntryMatrixRow[]
     {
       id: 'templates',
       route: 'app/templates.tsx',
-      productionBackend: 'unavailable',
+      productionBackend: 'gateway',
       developmentDemo: 'explicit-build-only',
-      trackingIssue: '#414',
+      trackingIssue: null,
     },
     {
       id: 'settings',

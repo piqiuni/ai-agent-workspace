@@ -1,6 +1,7 @@
 import type { AppCopy } from './english';
 
 import { chineseConnectSourceCopy, chineseMoreDataSourceCopy, chineseProductionEntryCopy, chineseWorkStateCopy } from './connectSourceCopy';
+import { zhTemplatesCopy } from './templatesCopy';
 
 export const chinese: AppCopy = {
   tabs: {
@@ -649,44 +650,7 @@ export const chinese: AppCopy = {
     providerAgy: 'AGY',
     providerDelegation: '委派',
   },
-  templates: {
-    title: '模板',
-    subtitle: '来自 Windows 的脱敏提示词',
-    refresh: '刷新',
-    retry: '重试',
-    anyProvider: '任意 Provider',
-    providerCodex: 'Codex',
-    providerClaude: 'Claude Code',
-    providerAgy: 'AGY',
-    allProviders: '全部 Provider',
-    allCategories: '全部分类',
-    search: '搜索模板',
-    loadingTitle: '正在读取模板',
-    loadingBody: '等待网关返回脱敏后的提示词模板列表。',
-    errorTitle: '模板暂不可用',
-    errorBody: '结果是未知而不是空列表。请重新连接并获取新快照。',
-    unknownTitle: '模板结果未知',
-    unknownBody: '网关无法确认模板列表。',
-    offlineTitle: '模板离线',
-    offlineBody: '尚无缓存的模板列表，请重新连接后读取。',
-    permissionTitle: '未授予模板权限',
-    permissionBody: '当前设备无法读取提示词模板投影。',
-    unsupportedTitle: '不支持移动模板',
-    unsupportedBody: '当前网关未提供移动端模板。',
-    emptyTitle: '没有模板',
-    emptyBody: '网关已返回权威的空模板列表。',
-    staleNotice: '正在显示上次确认的模板列表，模板仍只能填入草稿。',
-    insertedNotice: '模板已填入本地草稿，没有发送任何内容。',
-    draftInsertFailed: '模板未能保存到本地草稿，未发送任何内容。',
-    desktopBoundary:
-      '这里只列出脱敏提示词；插件安装、源路径、凭据与原始 manifest 都留在 Windows。',
-    listTitle: '可用提示词',
-    templates: '个模板',
-    noMatchTitle: '没有匹配的模板',
-    noMatchBody: '请尝试其他关键词、分类或 Provider。',
-    useInDraft: '填入草稿',
-    draftOnly: '使用模板只会填入本地草稿，绝不会自动发送或启动运行。',
-  },
+  templates: zhTemplatesCopy,
   settings: {
     title: '移动端设置',
     subtitle: '仅保存在本机的轻量偏好',

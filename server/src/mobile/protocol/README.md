@@ -233,3 +233,43 @@ The focused suites are `server/test/mobile-usage-projection.test.ts`,
 `server/test/mobile-usage-protocol.test.ts`, and
 `server/test/mobile-usage-source.test.ts` (synthetic isolated ledger; no real
 provider, credential, or user data).
+
+## Real templates read-only catalog
+
+`server/src/mobile/templates` exposes the read-only prompt template catalog
+projection from discovered local plugins (`discoverLocalPlugins`) filtered by
+per-user enablement preferences (`readPluginEnablement` / `pluginEnabled`).
+`createProductionMobileGatewayRuntime` registers
+`server/src/mobile/protocol/templatesAdapter.ts` with the default
+`GatewayMobileTemplatesReadModel`, advertising:
+
+- capability `core.templates` (revision 1, `supported`);
+- read-only method `templates.list` (revision 1, safety `read`, 15 s read
+  timeout) requiring the `templates.read` grant. The handler fail-closes unless
+  `auth.grantScopes` contains an unexpired `templates.read` scope bound to the
+  authenticated Gateway (`resource.kind === "gateway"` with matching id) and
+  non-empty `auth.gatewayId`. Missing scopes, empty gateway ids, expired
+  grants, or out-of-scope resources fail with `forbidden`.
+- request params must be an empty object `{}`; any key fails with
+  `invalid_params`.
+
+Responses are projected into the strict 6-field `MobilePromptTemplate`
+allowlist (`id`, `title`, `description`, `category`, `prompt`,
+`targetProvider`) wrapped in `{ templates, truncated }`: manifest metadata,
+install directories, plugin IDs, permissions, `requires`, links, workflow
+presets, status widgets, and diagnostics are stripped. Opaque template IDs are
+deterministic SHA-256 hashes (`tpl-<16 hex>`) salted with a domain prefix,
+plugin ID, and template ID. `claude-code` normalizes to `claude`; unsupported
+providers and malformed/empty-after-sanitization templates are skipped
+fail-closed. Text fields are sanitized against credentials, tokens, YAML/JSON
+secrets, cookies, `file://` URLs, Windows/UNC/home/POSIX paths, and control
+characters. Results are deterministically sorted, capped at 200 items, and
+budget-trimmed via binary search so the full JSON-RPC response envelope fits
+within 64 KiB (`truncated: true` whenever capped or trimmed). The adapter
+re-checks the exact response envelope size before returning. Non-protocol
+failures mask internal details behind `internal_error` with fixed
+`mobile.error.templates_unavailable`.
+
+The focused suites are `server/test/mobile-templates-projection.test.ts`,
+`server/test/mobile-templates-protocol.test.ts`, and
+`server/test/mobile-templates-gateway.test.ts`.
