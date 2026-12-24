@@ -128,7 +128,7 @@ final class SovrelSshRouteStore {
     let keyHandle = "sshkey:v1:\(UUID().uuidString.lowercased())"
     var seed = try randomSeed()
     defer { zero(&seed) }
-    let public = try inspectSeed(seed)
+    let publicInfo = try inspectSeed(seed)
     let record: [String: Any] = [
       "v": 1,
       "routeHandle": routeHandle,
@@ -158,7 +158,7 @@ final class SovrelSshRouteStore {
       if error is Exception { throw error }
       throw sovrelError("keystore_unavailable")
     }
-    return view(record, public: public)
+    return view(record, publicInfo: publicInfo)
   }
 
   func authorize(
@@ -439,7 +439,7 @@ final class SovrelSshRouteStore {
     let newKey = "sshkey:v1:\(UUID().uuidString.lowercased())"
     var seed = try randomSeed()
     defer { zero(&seed) }
-    let public = try inspectSeed(seed)
+    let publicInfo = try inspectSeed(seed)
     var updated = record
     updated["routeHandle"] = newHandle
     updated["keyHandle"] = newKey
@@ -470,7 +470,7 @@ final class SovrelSshRouteStore {
       if error is Exception { throw error }
       throw sovrelError("keystore_unavailable")
     }
-    return view(updated, public: public)
+    return view(updated, publicInfo: publicInfo)
   }
 
   func revoke(
@@ -618,7 +618,6 @@ final class SovrelSshRouteStore {
       try store.remove(name)
     }
     try removeIndexEntry(routeHandle)
-    }
   }
 
   func openFixedForward(
@@ -892,24 +891,24 @@ final class SovrelSshRouteStore {
     }
     var seed = try readSeed(keyHandle)
     defer { zero(&seed) }
-    return view(record, public: try inspectSeed(seed))
+    return view(record, publicInfo: try inspectSeed(seed))
   }
 
   private func inspectSeed(_ seed: [UInt8]) throws -> [String: Any] {
-    let public = try SovrelCoreNative.sshInspect(seed: seed)
+    let publicInfo = try SovrelCoreNative.sshInspect(seed: seed)
     guard
-      public["algorithm"] as? String == "ssh-ed25519",
-      let publicKey = public["publicKey"] as? String,
+      publicInfo["algorithm"] as? String == "ssh-ed25519",
+      let publicKey = publicInfo["publicKey"] as? String,
       matches(publicKeyPattern, publicKey),
-      let fingerprint = public["fingerprint"] as? String,
+      let fingerprint = publicInfo["fingerprint"] as? String,
       matches(fingerprintPattern, fingerprint)
     else {
       throw sovrelError("ssh_credential_unavailable")
     }
-    return public
+    return publicInfo
   }
 
-  private func view(_ record: [String: Any], public: [String: Any]) -> [String: Any] {
+  private func view(_ record: [String: Any], publicInfo: [String: Any]) -> [String: Any] {
     let route = record["route"] as? [String: Any] ?? [:]
     let routeView: [String: Any] = [
       "kind": "ssh",
@@ -928,9 +927,9 @@ final class SovrelSshRouteStore {
       "routeDigest": record["routeDigest"] as? String ?? "",
       "hostKeyAlgorithm": route["hostKeyAlgorithm"] as? String ?? "",
       "route": routeView,
-      "algorithm": public["algorithm"] as? String ?? "",
-      "publicKey": public["publicKey"] as? String ?? "",
-      "fingerprint": public["fingerprint"] as? String ?? "",
+      "algorithm": publicInfo["algorithm"] as? String ?? "",
+      "publicKey": publicInfo["publicKey"] as? String ?? "",
+      "fingerprint": publicInfo["fingerprint"] as? String ?? "",
       "revision": record["revision"] as? NSNumber ?? 0,
       "approvalRevision": record["approvalRevision"] as? NSNumber ?? 0,
       "createdAt": record["createdAt"] as? NSNumber ?? 0,

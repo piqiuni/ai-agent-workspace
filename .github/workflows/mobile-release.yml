@@ -142,7 +142,7 @@ jobs:
       SOVREL_MOBILE_VERSION: ${{ needs.preflight.outputs.version }}
       SOVREL_MOBILE_BUILD_NUMBER: ${{ needs.preflight.outputs.build_number }}
       ANDROID_EXPECTED_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_EXPECTED_UPLOAD_CERT_SHA256 }}
-      ANDROID_COMPILE_SDK: "37"
+      ANDROID_COMPILE_SDK: "37.0"
       ANDROID_BUILD_TOOLS: "37.0.0"
       ANDROID_NDK_VERSION: "27.1.12297006"
       CARGO_NDK_VERSION: "4.1.2"
@@ -166,14 +166,18 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          test -d "$SDK_ROOT"
+          test -d "$SDK_ROOT/cmdline-tools" || { echo "::error::Android cmdline-tools directory is missing under $SDK_ROOT"; exit 1; }
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -n 1)"
           [[ -n "$SDKMANAGER" ]] || { echo "::error::Android sdkmanager is missing under $SDK_ROOT/cmdline-tools"; exit 1; }
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || [[ $? -eq 141 ]]
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
             "platforms;android-${ANDROID_COMPILE_SDK}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
             "ndk;${ANDROID_NDK_VERSION}"
+          SDK_BASE="${ANDROID_COMPILE_SDK%%.*}"
+          if [[ -d "$SDK_ROOT/platforms/android-${ANDROID_COMPILE_SDK}" && "$SDK_BASE" != "$ANDROID_COMPILE_SDK" && ! -e "$SDK_ROOT/platforms/android-${SDK_BASE}" && ! -L "$SDK_ROOT/platforms/android-${SDK_BASE}" ]]; then
+            ln -s "android-${ANDROID_COMPILE_SDK}" "$SDK_ROOT/platforms/android-${SDK_BASE}"
+          fi
           {
             dirname "$SDKMANAGER"
             printf '%s\n' "$SDK_ROOT/platform-tools"
