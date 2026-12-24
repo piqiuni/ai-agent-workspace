@@ -3,6 +3,14 @@ export const P2P_DIAGNOSTICS_AGGREGATE_SCHEMA = "p2p-diagnostics-aggregate-v1" a
 export const P2P_DIAGNOSTICS_SUMMARY_SCHEMA = "p2p-diagnostics-aggregate-summary-v1" as const;
 export const P2P_DIAGNOSTICS_MIN_BUCKET_MS = 60_000;
 export const P2P_DIAGNOSTICS_MAX_BUCKET_MS = 24 * 60 * 60 * 1_000;
+export const P2P_DIAGNOSTICS_ALLOWED_BUCKET_DURATIONS_MS = Object.freeze([
+  60_000,
+  300_000,
+  900_000,
+  3_600_000,
+  86_400_000,
+] as const);
+export const P2P_DIAGNOSTICS_MAX_FUTURE_SKEW_MS = 300_000;
 export const P2P_DIAGNOSTICS_DEFAULT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 export const P2P_DIAGNOSTICS_MAX_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
 export const P2P_DIAGNOSTICS_MAX_COUNTER_PER_REPORT = 1_000_000;
@@ -158,6 +166,7 @@ const VERSION_BUCKET_RE = /^(?:\d{1,3}\.\d{1,3}\.x|other)$/;
 const PLATFORM_SET = new Set<string>(P2P_AGGREGATE_PLATFORMS);
 const NETWORK_SET = new Set<string>(P2P_AGGREGATE_NETWORK_CLASSES);
 const REASON_SET = new Set<string>(P2P_AGGREGATE_DIAGNOSTIC_REASONS);
+const ALLOWED_BUCKET_DURATION_SET = new Set<number>(P2P_DIAGNOSTICS_ALLOWED_BUCKET_DURATIONS_MS);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -246,6 +255,9 @@ export function parseAggregatedDiagnosticsReport(
   const bucketStartUtcMs = readBoundedInt(rec.bucketStartUtcMs, 0, Number.MAX_SAFE_INTEGER);
   if (bucketDurationMs === null || bucketStartUtcMs === null) {
     return Object.freeze({ ok: false, code: "invalid_bucket_time" });
+  }
+  if (!ALLOWED_BUCKET_DURATION_SET.has(bucketDurationMs)) {
+    return Object.freeze({ ok: false, code: "invalid_bucket_duration" });
   }
   if (bucketStartUtcMs % bucketDurationMs !== 0) {
     return Object.freeze({ ok: false, code: "unaligned_bucket_start" });
@@ -367,13 +379,22 @@ function promBlock(
   lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, ...samples);
 }
 
+function cmpLex(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+interface StoredDiagnosticBucket {
+  readonly report: P2pAggregatedDiagnosticsReport;
+  readonly expiresAtMs: number;
+}
+
 export class P2pAggregatedDiagnosticsStore {
   readonly #retentionMs: number;
   readonly #windowMs: number;
   readonly #maxReportsPerWindow: number;
   readonly #maxBuckets: number;
   readonly #overflowPolicy: "evict_oldest" | "reject";
-  readonly #buckets = new Map<string, P2pAggregatedDiagnosticsReport>();
+  readonly #buckets = new Map<string, StoredDiagnosticBucket>();
   #currentWindowIndex = -1;
   #currentWindowCount = 0;
   #evictedBuckets = 0;
@@ -406,7 +427,7 @@ export class P2pAggregatedDiagnosticsStore {
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) return 0;
     let purged = 0;
     for (const [key, entry] of this.#buckets.entries()) {
-      if (entry.bucketStartUtcMs + this.#retentionMs <= nowMs) {
+      if (entry.expiresAtMs <= nowMs) {
         this.#buckets.delete(key);
         purged += 1;
       }
@@ -424,14 +445,16 @@ export class P2pAggregatedDiagnosticsStore {
       return Object.freeze({ accepted: false, reason: "invalid_report", detail: parsed.code });
     }
     const { report } = parsed;
-    if (report.bucketStartUtcMs + this.#retentionMs <= nowMs) {
-      return Object.freeze({ accepted: false, reason: "expired_bucket" });
-    }
-    if (report.bucketStartUtcMs > nowMs + report.bucketDurationMs) {
+    if (report.bucketStartUtcMs > nowMs + P2P_DIAGNOSTICS_MAX_FUTURE_SKEW_MS) {
       return Object.freeze({ accepted: false, reason: "future_bucket" });
     }
+    const candidateExpiresAt = Math.min(report.bucketStartUtcMs, nowMs) + this.#retentionMs;
+    if (candidateExpiresAt <= nowMs) {
+      return Object.freeze({ accepted: false, reason: "expired_bucket" });
+    }
     const windowIndex = Math.floor(nowMs / this.#windowMs);
-    if (windowIndex !== this.#currentWindowIndex) {
+    // Advance only forward so backward clock skew can never reset the sampling cap.
+    if (windowIndex > this.#currentWindowIndex) {
       this.#currentWindowIndex = windowIndex;
       this.#currentWindowCount = 0;
     }
@@ -447,7 +470,15 @@ export class P2pAggregatedDiagnosticsStore {
       this.#evictOldestBucket();
     }
     this.#currentWindowCount += 1;
-    this.#buckets.set(key, existing ? mergeReport(existing, report) : report);
+    this.#buckets.set(
+      key,
+      existing
+        ? {
+            report: mergeReport(existing.report, report),
+            expiresAtMs: Math.min(existing.expiresAtMs, candidateExpiresAt),
+          }
+        : { report, expiresAtMs: candidateExpiresAt },
+    );
     return Object.freeze({ accepted: true, reason: "accepted", bucketCount: this.#buckets.size });
   }
 
@@ -455,8 +486,8 @@ export class P2pAggregatedDiagnosticsStore {
     let oldestKey: string | null = null;
     let oldestStart = Number.POSITIVE_INFINITY;
     for (const [key, entry] of this.#buckets.entries()) {
-      if (entry.bucketStartUtcMs < oldestStart) {
-        oldestStart = entry.bucketStartUtcMs;
+      if (entry.report.bucketStartUtcMs < oldestStart) {
+        oldestStart = entry.report.bucketStartUtcMs;
         oldestKey = key;
       }
     }
@@ -468,11 +499,11 @@ export class P2pAggregatedDiagnosticsStore {
 
   #sortedBuckets(nowMs: number): P2pAggregatedDiagnosticsReport[] {
     this.purgeExpired(nowMs);
-    return [...this.#buckets.values()].sort((a, b) =>
+    return [...this.#buckets.values()].map((e) => e.report).sort((a, b) =>
       a.bucketStartUtcMs - b.bucketStartUtcMs ||
-      a.platform.localeCompare(b.platform) ||
-      a.networkClass.localeCompare(b.networkClass) ||
-      a.appVersionBucket.localeCompare(b.appVersionBucket),
+      cmpLex(a.platform, b.platform) ||
+      cmpLex(a.networkClass, b.networkClass) ||
+      cmpLex(a.appVersionBucket, b.appVersionBucket),
     );
   }
 

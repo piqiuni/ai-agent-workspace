@@ -99,11 +99,9 @@ export interface P2pRolloutApplyResult {
 export interface P2pRolloutPathControllerTarget {
   getSnapshot(): Pick<P2pPathStatusSnapshot, 'effectivePath'>;
   setPolicy(policy: P2pAttemptPolicyInput | null): void;
-  applyKillGeneration(killGeneration: number): void;
 }
 
 export interface P2pRolloutHandoffTarget {
-  getSnapshot?(): Readonly<{ effectivePath: 'none' | 'relay' | 'direct' }>;
   triggerFallback(reason: P2pFallbackReason): Promise<void>;
 }
 
@@ -496,6 +494,15 @@ export class P2pRolloutClient {
     rawEnvelope: unknown,
     target: P2pRolloutClientTarget,
   ): Promise<P2pRolloutApplyResult> {
+    // Urgent non-bypass escalations fire immediately OUTSIDE #applyQueue so an active
+    // planned drain is escalated at once and revocation never waits behind queued calls.
+    if (target.deviceRevoked !== false) {
+      this.#escalateUrgentFallback('revoked');
+    } else if (target.leaseValid !== true) {
+      this.#escalateUrgentFallback('lease_expired');
+    } else if (target.protocolCompatible !== true) {
+      this.#escalateUrgentFallback('protocol_error');
+    }
     let result!: P2pRolloutApplyResult;
     const task = this.#applyQueue.then(async () => {
       result = await this.#applyEnvelopeSerialized(rawEnvelope, target);
@@ -510,22 +517,31 @@ export class P2pRolloutClient {
     return found instanceof Uint8Array && found.byteLength === 32 ? found : null;
   }
 
-  #isDirectActive(): boolean {
-    return (
-      this.#options.pathController?.getSnapshot().effectivePath === 'direct' ||
-      this.#options.handoffCoordinator?.getSnapshot?.().effectivePath === 'direct'
-    );
+  #escalateUrgentFallback(reason: P2pFallbackReason): void {
+    const coordinator = this.#options.handoffCoordinator;
+    if (!coordinator) return;
+    try {
+      Promise.resolve(coordinator.triggerFallback(reason)).catch(() => undefined);
+    } catch {
+      // Isolate synchronous coordinator errors from rollout callers.
+    }
   }
 
   async #disableSafely(
     reason: P2pFallbackReason,
     pathPolicy: P2pAttemptPolicyInput | null,
   ): Promise<void> {
-    if (this.#isDirectActive() && this.#options.handoffCoordinator) {
-      // Drain cleanly at safe write boundary BEFORE disabling pathController policy.
-      await this.#options.handoffCoordinator.triggerFallback(reason).catch(() => undefined);
+    try {
+      if (this.#options.handoffCoordinator) {
+        // Always delegate unconditionally to avoid getSnapshot/commit races;
+        // P2pSafeHandoffCoordinator safely drains active Direct and no-ops otherwise.
+        await this.#options.handoffCoordinator.triggerFallback(reason);
+      }
+    } catch {
+      // Isolate sync throws and async rejections so pathController.setPolicy always runs.
+    } finally {
+      this.#options.pathController?.setPolicy(pathPolicy);
     }
-    this.#options.pathController?.setPolicy(pathPolicy);
   }
 
   async #applyEnvelopeSerialized(
@@ -552,6 +568,13 @@ export class P2pRolloutClient {
       await this.#disableSafely('protocol_error', null);
       return Object.freeze({
         enabled: false, applied: true, reason: 'protocol_incompatible',
+        policyRevision: this.#lastRevisionAtHighestKill, killGeneration: this.#highestKillGeneration,
+      });
+    }
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
+      await this.#disableSafely('kill_generation', null);
+      return Object.freeze({
+        enabled: false, applied: true, reason: 'policy_malformed',
         policyRevision: this.#lastRevisionAtHighestKill, killGeneration: this.#highestKillGeneration,
       });
     }

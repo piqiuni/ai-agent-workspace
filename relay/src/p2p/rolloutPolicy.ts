@@ -352,11 +352,19 @@ function rejectDuplicateJsonKeys(text: string): void {
   if (i !== n) fail("policy_malformed", "Trailing data in JSON");
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function parseExtensions(raw: unknown): Readonly<Record<string, string | number | boolean | null>> {
   if (!isPlainRecord(raw) || Object.getOwnPropertySymbols(raw).length > 0) {
     fail("policy_malformed", "Invalid qualityPolicy.extensions");
   }
-  const keys = Object.keys(raw);
+  const keys = Object.getOwnPropertyNames(raw);
   if (keys.length > 16) fail("policy_malformed", "Too many extension fields");
   const out: Record<string, string | number | boolean | null> = Object.create(null);
   for (const key of keys) {
@@ -365,7 +373,7 @@ function parseExtensions(raw: unknown): Readonly<Record<string, string | number 
     if (
       val === null || typeof val === "boolean" ||
       (typeof val === "number" && Number.isFinite(val) && Number.isSafeInteger(val)) ||
-      (typeof val === "string" && val.length <= 256 && !hasLoneSurrogate(val))
+      (typeof val === "string" && val.length <= 256 && !hasLoneSurrogate(val) && !hasControlChar(val))
     ) {
       out[key] = typeof val === "number" && val === 0 ? 0 : val;
     } else {
@@ -527,7 +535,12 @@ export function parseP2pRolloutPolicyJson(text: string): P2pRolloutPolicyEnvelop
   if (typeof text !== "string" || text.length === 0 || text.length > 256 * 1024) {
     fail("policy_malformed", "Invalid policy JSON size");
   }
-  rejectDuplicateJsonKeys(text);
+  try {
+    rejectDuplicateJsonKeys(text);
+  } catch (error) {
+    if (error instanceof P2pRolloutPolicyError) throw error;
+    fail("policy_malformed", "Invalid policy JSON syntax");
+  }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { fail("policy_malformed", "Invalid policy JSON syntax"); }
   return parseP2pRolloutPolicyEnvelope(parsed);
@@ -669,7 +682,9 @@ export class P2pRolloutPolicyStore {
   emergencyDisable(options: P2pRolloutEmergencyDisableInput, signer: P2pRolloutSigner): P2pRolloutPolicyEnvelope {
     const current = this.#current?.body ?? null;
     const nowMs = options.nowMs ?? current?.issuedAt ?? Date.now();
-    const ttlMs = options.ttlMs ?? (current ? current.expiresAt - current.issuedAt : 3_600_000);
+    const ttlMs = options.ttlMs === undefined
+      ? (current ? current.expiresAt - current.issuedAt : 3_600_000)
+      : readSafeInt(options.ttlMs, 1, P2P_ROLLOUT_POLICY_MAX_TTL_MS);
     const killGeneration = current ? current.killGeneration + 1 : 1;
     const policyRevision = current ? current.policyRevision + 1 : 1;
     const remoteDisabled = options.remoteDisabled ?? true;
@@ -678,7 +693,7 @@ export class P2pRolloutPolicyStore {
       policyRevision, killGeneration,
       enabled: remoteDisabled ? false : (current?.enabled ?? false),
       remoteDisabled, issuedAt: nowMs,
-      expiresAt: nowMs + Math.min(P2P_ROLLOUT_POLICY_MAX_TTL_MS, Math.max(1, ttlMs)),
+      expiresAt: nowMs + ttlMs,
       supportedProtocolVersions: options.supportedProtocolVersions ?? current?.supportedProtocolVersions ?? ["mobile-protocol-v1"],
       rolloutPercent: remoteDisabled ? 0 : (current?.rolloutPercent ?? 0),
       cohortSalt: options.cohortSalt ?? current?.cohortSalt ?? "0".repeat(32),
@@ -711,6 +726,7 @@ export class P2pRolloutPolicyStore {
   }
 
   rollbackToPrevious(signer: P2pRolloutSigner, nowMs?: number, stepsBack = 1): P2pRolloutPolicyEnvelope {
+    if (this.#history.length === 0) fail("policy_missing", "No previous rollout policy available");
     const steps = readSafeInt(stepsBack, 1, this.#history.length);
     const target = this.#history[this.#history.length - 1 - steps];
     if (target === undefined) fail("policy_missing", "No previous rollout policy available");

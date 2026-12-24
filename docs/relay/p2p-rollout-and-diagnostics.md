@@ -67,9 +67,12 @@ preimage = UTF-8("sovrel-p2p-rollout-policy-v1\0") || canonicalJsonBytes(body)
    - lower `killGeneration`,
    - lower `policyRevision` at equal `killGeneration`, and
    - conflicting canonical body payloads at equal `(killGeneration, policyRevision)` (e.g., `{ enabled: true, rev: N, kill: K }` after `{ enabled: false, rev: N, kill: K }`).
-4. **Drain-first safe remote disable.** `applyEnvelope` calls are serialized.
-   - When **attempting** (`effectivePath !== 'direct'`): calls `pathController.setPolicy(disabled)` immediately, suppressing gathering, retries, and switching with no reconnect storm.
-   - When **active Direct** (`effectivePath === 'direct'`): calls `handoffCoordinator.triggerFallback('kill_generation')` **first** (bounded planned drain so in-flight writes finish cleanly or durably enter `outcome_unknown` on hard failure) and **then** calls `pathController.setPolicy(disabled)` so no new attempt restarts.
+4. **Drain-first safe remote disable.** `applyEnvelope` calls are serialized, except urgent non-bypass escalations (`deviceRevoked !== false`, `leaseValid !== true`, `protocolCompatible !== true`), which fire `handoffCoordinator.triggerFallback('revoked' | 'lease_expired' | 'protocol_error')` immediately **outside** `#applyQueue` so active planned drains escalate immediately.
+  - When `handoffCoordinator` is configured, `#disableSafely` invokes `triggerFallback` unconditionally (avoiding `getSnapshot`/commit races) inside `try/catch` and always executes `pathController.setPolicy(disabled)` in `finally`.
+  - When **attempting** (no active Direct session): `triggerFallback` is a safe no-op and `pathController.setPolicy(disabled)` immediately suppresses gathering, retries, and switching with no reconnect storm.
+  - When **active Direct**: `triggerFallback('kill_generation')` drains cleanly at the safe write boundary (or durably records `outcome_unknown` on hard failure) before `pathController.setPolicy(disabled)` runs.
+  - **Why `setPolicy(disabled)` instead of `applyKillGeneration`:** `P2pPathController.applyKillGeneration(K)` permanently blocks policies at `killGeneration <= K`, which would prevent a rollback wrapped in `(killGeneration: K, policyRevision: N + 1)`. Using `setPolicy({ enabled: false, killGeneration: K, policyRevision: N, ... })` suppresses attempts while permitting signed forward rollbacks at `K` with strictly higher `policyRevision`.
+  - **Clock safety:** Non-safe-integer or negative `nowMs` fails closed (`policy_malformed`) and disables Direct.
 
 ## 4. Emergency Kill Switch & Rollback Runbook
 
@@ -86,6 +89,7 @@ const killEnvelope = store.emergencyDisable(
 ```
 
 - `emergencyDisable` strictly increments both `killGeneration` (`+1`) and `policyRevision` (`+1`), signs the new envelope, and stores it.
+- Always pass an explicit `nowMs` from an authoritative wall clock, and pass a strictly positive `ttlMs` (`1..86_400_000`) when overriding TTL; non-positive values are rejected instead of clamped.
 - Scoped disables (`remoteDisabled: false`) preserve `allowedCohortHashes` and restamp any embedded `qualityPolicy` to the new `(policyRevision, killGeneration)`.
 
 ### Rollback Procedure
@@ -105,7 +109,8 @@ Exact top-level keys (no unknown/extra keys allowed):
 - `v`: `1`
 - `schema`: `"p2p-diagnostics-aggregate-v1"`
 - `bucketStartUtcMs`: non-negative safe integer aligned to `bucketDurationMs`
-- `bucketDurationMs`: `60_000..86_400_000` (mobile sender defaults to `300_000`)
+- `bucketDurationMs`: strict allowlist `[60_000, 300_000, 900_000, 3_600_000, 86_400_000]` (mobile sender defaults to `300_000`); arbitrary durations are rejected to prevent client fingerprinting or bucket fragmentation.
+- Future skew cap: `bucketStartUtcMs <= nowMs + 300_000`.
 - `platform`: `"ios" | "android"`
 - `appVersionBucket`: `^\d{1,3}\.\d{1,3}\.x$` or `"other"` (never full build/commit/user-agent)
 - `networkClass`: `"wifi" | "cellular" | "ethernet" | "other"`
@@ -120,7 +125,8 @@ Explicitly excluded everywhere: prompts, business text, `sessionId`, `routeId`, 
 
 ### Sampling, Cardinality, Retention & Prometheus Labels
 
-- Default retention: 7 days; hard maximum: 30 days (`purgeExpired(nowMs)` runs on ingest, summary export, Prometheus render, and mobile flush).
+- Default retention: 7 days; hard maximum: 30 days. Bucket expiry is computed as `Math.min(bucketStartUtcMs, ingestedAt) + retentionMs` (never extended on merge), preventing `30d + 24h` overrun; `purgeExpired(nowMs)` runs on ingest, summary export, Prometheus render, and mobile flush.
+- Sampling window counters advance only forward (`windowIndex > currentWindowIndex`) so backward clock skew cannot reset `maxReportsPerWindow`. Non-safe-integer or negative `nowMs` fails closed.
 - Relay ingestor enforces `maxReportsPerWindow` sampling cap and `maxBuckets` cardinality cap (`evict_oldest` default or `reject`).
 - Mobile sender enforces sampling cap, bounded queue (`maxQueuedReports`), retention expiry, and failure-isolated exponential backoff (no retry storms, never throws into or blocks Relay).
 - Prometheus exposition (`renderPrometheus`) uses **only** four bounded low-cardinality labels:

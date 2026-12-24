@@ -213,3 +213,47 @@ test("exportSummary and renderPrometheus contain only redacted aggregates and bo
   }
   assert.doesNotMatch(prom, /device|session|route|token|secret|ip=|sdp|candidate/i);
 });
+
+test("regression: allowlisted bucket durations, future skew cap, 30d expiry cap, backward clock skew, and NaN nowMs", () => {
+  // Non-allowlisted bucketDurationMs rejected
+  const aligned60001 = Math.floor(1_800_000_000_000 / 60_001) * 60_001;
+  assert.deepEqual(
+    parseAggregatedDiagnosticsReport(
+      makeReport({ bucketStartUtcMs: aligned60001, bucketDurationMs: 60_001 }),
+    ),
+    { ok: false, code: "invalid_bucket_duration" },
+  );
+
+  const store = new P2pAggregatedDiagnosticsStore({
+    retentionMs: P2P_DIAGNOSTICS_MAX_RETENTION_MS,
+    windowMs: 60_000,
+    maxReportsPerWindow: 2,
+  });
+
+  // NaN nowMs fails closed
+  assert.deepEqual(store.ingest(makeReport(), Number.NaN), {
+    accepted: false,
+    reason: "invalid_report",
+    detail: "invalid_now",
+  });
+
+  // Future bucket beyond 300_000ms skew rejected (even for 86_400_000ms buckets)
+  const dayMs = 86_400_000;
+  const futureDayStart = Math.ceil((BASE_START + 300_001) / dayMs) * dayMs;
+  assert.deepEqual(
+    store.ingest(makeReport({ bucketStartUtcMs: futureDayStart, bucketDurationMs: dayMs }), BASE_START),
+    { accepted: false, reason: "future_bucket" },
+  );
+
+  // 30-day retention cap never overruns into 30d + 24h even for a slightly-future bucket (<= 300_000ms)
+  const slightFuture = BASE_START;
+  const ingestNow = BASE_START - 120_000;
+  assert.equal(store.ingest(makeReport({ bucketStartUtcMs: slightFuture }), ingestNow).accepted, true);
+  assert.equal(store.purgeExpired(ingestNow + P2P_DIAGNOSTICS_MAX_RETENTION_MS), 1);
+
+  // Backward clock skew must NOT reset maxReportsPerWindow sampling cap
+  const t1 = BASE_START + 120_000;
+  assert.equal(store.ingest(makeReport({ bucketStartUtcMs: BASE_START }), t1).accepted, true);
+  assert.equal(store.ingest(makeReport({ bucketStartUtcMs: BASE_START }), t1).accepted, true);
+  assert.equal(store.ingest(makeReport({ bucketStartUtcMs: BASE_START }), t1 - 120_000).reason, "sampling_capped");
+});

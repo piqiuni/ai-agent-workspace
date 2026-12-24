@@ -6,6 +6,14 @@ export const P2P_DIAGNOSTICS_AGGREGATE_VERSION = 1 as const;
 export const P2P_DIAGNOSTICS_AGGREGATE_SCHEMA = 'p2p-diagnostics-aggregate-v1' as const;
 export const P2P_DIAGNOSTICS_MIN_BUCKET_MS = 60_000;
 export const P2P_DIAGNOSTICS_MAX_BUCKET_MS = 24 * 60 * 60 * 1_000;
+export const P2P_DIAGNOSTICS_ALLOWED_BUCKET_DURATIONS_MS = Object.freeze([
+  60_000,
+  300_000,
+  900_000,
+  3_600_000,
+  86_400_000,
+] as const);
+export const P2P_DIAGNOSTICS_MAX_FUTURE_SKEW_MS = 300_000;
 export const P2P_DIAGNOSTICS_DEFAULT_BUCKET_MS = 300_000;
 export const P2P_DIAGNOSTICS_DEFAULT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 export const P2P_DIAGNOSTICS_MAX_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -81,7 +89,16 @@ export interface P2pDiagnosticsSenderOptions {
 }
 
 const REASON_SET = new Set<string>(P2P_AGGREGATE_DIAGNOSTIC_REASONS);
+const ALLOWED_BUCKET_DURATION_SET = new Set<number>(P2P_DIAGNOSTICS_ALLOWED_BUCKET_DURATIONS_MS);
 const SEMVER_COARSE_RE = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}(?:[-+][A-Za-z0-9.-]+)?$/;
+
+function assertAllowedBucketDuration(value: number | undefined): number {
+  const candidate = value ?? P2P_DIAGNOSTICS_DEFAULT_BUCKET_MS;
+  if (!Number.isSafeInteger(candidate) || !ALLOWED_BUCKET_DURATION_SET.has(candidate)) {
+    throw new RangeError('p2p_diagnostics_bucket_duration_invalid');
+  }
+  return candidate;
+}
 
 export function coarsenAppVersion(version: string | null | undefined): string {
   if (typeof version !== 'string' || version.length > 64) return 'other';
@@ -150,12 +167,7 @@ export function buildAggregatedDiagnosticsReports(input: Readonly<{
   killGeneration: number;
   bucketDurationMs: number;
 }>): readonly P2pAggregatedDiagnosticsReport[] {
-  const bucketDurationMs = clampSafeInt(
-    input.bucketDurationMs,
-    P2P_DIAGNOSTICS_DEFAULT_BUCKET_MS,
-    P2P_DIAGNOSTICS_MIN_BUCKET_MS,
-    P2P_DIAGNOSTICS_MAX_BUCKET_MS,
-  );
+  const bucketDurationMs = assertAllowedBucketDuration(input.bucketDurationMs);
   const appVersionBucket = coarsenAppVersion(input.appVersion);
   const policyRevision =
     typeof input.policyRevision === 'number' &&
@@ -170,7 +182,12 @@ export function buildAggregatedDiagnosticsReports(input: Readonly<{
 
   const grouped = new Map<number, MutableBucket>();
   for (const raw of input.entries) {
-    const entry: P2pDiagnosticEntry | null = sanitizeDiagnosticInput(raw);
+    let entry: P2pDiagnosticEntry | null;
+    try {
+      entry = sanitizeDiagnosticInput(raw);
+    } catch {
+      continue;
+    }
     if (entry === null) continue;
     const start = alignBucketStartUtcMs(entry.at, bucketDurationMs);
     let b = grouped.get(start);
@@ -235,6 +252,11 @@ export function buildAggregatedDiagnosticsReports(input: Readonly<{
   );
 }
 
+interface QueuedDiagnosticEntry {
+  readonly report: P2pAggregatedDiagnosticsReport;
+  readonly expiresAtMs: number;
+}
+
 /**
  * Failure-isolated, sampling-capped, retention-bounded sender for coarse
  * aggregated P2P diagnostics. Never throws into or blocks Relay traffic.
@@ -250,7 +272,7 @@ export class P2pDiagnosticsSender {
   readonly #maxBackoffMs: number;
   readonly #sendReport: P2pDiagnosticsSenderOptions['sendReport'];
   readonly #now: () => number;
-  readonly #queue: P2pAggregatedDiagnosticsReport[] = [];
+  readonly #queue: QueuedDiagnosticEntry[] = [];
 
   #appVersion: string;
   #networkClass: P2pRolloutNetworkClass;
@@ -264,12 +286,7 @@ export class P2pDiagnosticsSender {
     this.#platform = options.platform;
     this.#appVersion = options.appVersion;
     this.#networkClass = options.networkClass ?? 'other';
-    this.#bucketDurationMs = clampSafeInt(
-      options.bucketDurationMs,
-      P2P_DIAGNOSTICS_DEFAULT_BUCKET_MS,
-      P2P_DIAGNOSTICS_MIN_BUCKET_MS,
-      P2P_DIAGNOSTICS_MAX_BUCKET_MS,
-    );
+    this.#bucketDurationMs = assertAllowedBucketDuration(options.bucketDurationMs);
     this.#retentionMs = clampSafeInt(
       options.retentionMs,
       P2P_DIAGNOSTICS_DEFAULT_RETENTION_MS,
@@ -300,7 +317,7 @@ export class P2pDiagnosticsSender {
     let purged = 0;
     for (let i = this.#queue.length - 1; i >= 0; i -= 1) {
       const item = this.#queue[i];
-      if (item !== undefined && item.bucketStartUtcMs + this.#retentionMs <= nowMs) {
+      if (item !== undefined && item.expiresAtMs <= nowMs) {
         this.#queue.splice(i, 1);
         purged += 1;
       }
@@ -313,6 +330,9 @@ export class P2pDiagnosticsSender {
     meta: Readonly<{ policyRevision: number | null; killGeneration: number }>,
     nowMs: number = this.#now(),
   ): Readonly<{ enqueued: number; dropped: number; capped: boolean }> {
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
+      return Object.freeze({ enqueued: 0, dropped: entries.length, capped: false });
+    }
     this.purgeExpired(nowMs);
     const reports = buildAggregatedDiagnosticsReports({
       entries,
@@ -324,7 +344,8 @@ export class P2pDiagnosticsSender {
       bucketDurationMs: this.#bucketDurationMs,
     });
     const windowIndex = Math.floor(nowMs / this.#windowMs);
-    if (windowIndex !== this.#windowIndex) {
+    // Advance only forward so backward clock skew can never reset the sampling cap.
+    if (windowIndex > this.#windowIndex) {
       this.#windowIndex = windowIndex;
       this.#windowCount = 0;
     }
@@ -332,7 +353,12 @@ export class P2pDiagnosticsSender {
     let dropped = 0;
     let capped = false;
     for (const report of reports) {
-      if (report.bucketStartUtcMs + this.#retentionMs <= nowMs) {
+      if (report.bucketStartUtcMs > nowMs + P2P_DIAGNOSTICS_MAX_FUTURE_SKEW_MS) {
+        dropped += 1;
+        continue;
+      }
+      const expiresAtMs = Math.min(report.bucketStartUtcMs, nowMs) + this.#retentionMs;
+      if (expiresAtMs <= nowMs) {
         dropped += 1;
         continue;
       }
@@ -342,7 +368,7 @@ export class P2pDiagnosticsSender {
         continue;
       }
       this.#windowCount += 1;
-      this.#queue.push(report);
+      this.#queue.push({ report, expiresAtMs });
       enqueued += 1;
       if (this.#queue.length > this.#maxQueuedReports) {
         this.#queue.shift();
@@ -361,7 +387,7 @@ export class P2pDiagnosticsSender {
   }
 
   getQueueSnapshot(): readonly P2pAggregatedDiagnosticsReport[] {
-    return Object.freeze([...this.#queue]);
+    return Object.freeze(this.#queue.map((entry) => entry.report));
   }
 
   getBackoffState(): Readonly<{ consecutiveFailures: number; nextSendAtMs: number }> {
@@ -374,6 +400,9 @@ export class P2pDiagnosticsSender {
   async flush(
     nowMs: number = this.#now(),
   ): Promise<Readonly<{ sent: number; failed: number; deferred: boolean; purged: number }>> {
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
+      return Object.freeze({ sent: 0, failed: 0, deferred: this.#queue.length > 0, purged: 0 });
+    }
     const purged = this.purgeExpired(nowMs);
     if (this.#flushing || (this.#nextSendAtMs > 0 && nowMs < this.#nextSendAtMs)) {
       return Object.freeze({ sent: 0, failed: 0, deferred: this.#queue.length > 0, purged });
@@ -389,7 +418,7 @@ export class P2pDiagnosticsSender {
         const next = this.#queue[0]!;
         let ok = false;
         try {
-          const result = await this.#sendReport(next);
+          const result = await this.#sendReport(next.report);
           ok = result !== false;
         } catch {
           ok = false;
@@ -402,7 +431,8 @@ export class P2pDiagnosticsSender {
           this.#nextSendAtMs = nowMs + delay;
           break;
         }
-        this.#queue.shift();
+        // Only shift if head was not already evicted by enqueueEntries mid-flight.
+        if (this.#queue[0] === next) this.#queue.shift();
         sent += 1;
         this.#consecutiveFailures = 0;
         this.#nextSendAtMs = 0;

@@ -419,3 +419,43 @@ test("P2pRolloutPolicyStore enforces monotonicity, emergencyDisable, scoped disa
   // Bounded history respected
   assert.equal(store.getHistory().length, 4);
 });
+
+test("regression: extensions reject control chars, invalid JSON escapes wrap cleanly, empty rollback and non-positive ttlMs fail cleanly", () => {
+  const kp = makeKeyPair();
+  const signer = { signerKeyEpoch: 1, privateKey: kp.privateKey };
+
+  // Control chars in qualityPolicy.extensions must match @sovrel/p2p-transport parity
+  for (const badValue of ["line1\nline2", "null\x00byte", "del\x7fchar"]) {
+    assert.throws(
+      () =>
+        signP2pRolloutPolicy(
+          makeBody({
+            qualityPolicy: { ...makeQualityPolicy(1, 0), extensions: { "a.key": badValue } },
+          }),
+          signer,
+        ),
+      (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed",
+    );
+  }
+
+  // Invalid string escape in JSON wraps SyntaxError as P2pRolloutPolicyError("policy_malformed")
+  assert.throws(
+    () => parseP2pRolloutPolicyJson('{"\\x":1}'),
+    (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed",
+  );
+
+  // Empty store rollbackToPrevious throws policy_missing (not policy_malformed)
+  const emptyStore = new P2pRolloutPolicyStore();
+  assert.throws(
+    () => emptyStore.rollbackToPrevious(signer, NOW),
+    (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_missing",
+  );
+
+  // Non-positive ttlMs in emergencyDisable throws policy_malformed instead of clamping to 1ms
+  for (const badTtl of [0, -1]) {
+    assert.throws(
+      () => emptyStore.emergencyDisable({ nowMs: NOW, ttlMs: badTtl }, signer),
+      (err: unknown) => err instanceof P2pRolloutPolicyError && err.code === "policy_malformed",
+    );
+  }
+});

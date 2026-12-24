@@ -32,6 +32,7 @@ import { P2pDiagnosticsBuffer } from '../src/transport/routes/p2pDiagnostics';
 import {
   P2pDiagnosticsSender,
   alignBucketStartUtcMs,
+  buildAggregatedDiagnosticsReports,
   coarsenAppVersion,
 } from '../src/transport/routes/p2pDiagnosticsSender';
 import type {
@@ -887,4 +888,226 @@ test('7. isolated Relay P2pRolloutPolicyStore toggle and rollback end-to-end wit
   assert.equal(replayKill.enabled, false);
   assert.equal(replayKill.reason, 'policy_revision_stale');
   await stack.controller.dispose();
+});
+
+test('regression: urgent non-bypass escalations bypass #applyQueue during active kill drain', async () => {
+  const kp = makeKeyPair();
+  const signer = { signerKeyEpoch: 1, privateKey: kp.privateKey };
+
+  for (const [override, expectedFallback, expectedReason] of [
+    [{ deviceRevoked: true }, 'revoked', 'device_revoked'],
+    [{ leaseValid: false }, 'lease_expired', 'lease_invalid'],
+    [{ protocolCompatible: false }, 'protocol_error', 'protocol_incompatible'],
+  ] as const) {
+    const stack = setupIntegratedStack({ kp });
+    const policyStore = new P2pRolloutPolicyStore();
+    stack.controller.onRelayReady(makeRelayContext());
+    await stack.client.applyEnvelope(policyStore.publish(makeBody(stack.timers.now), signer), makeTarget());
+    await stack.timers.flush(0);
+    const cb = stack.getLastCallbacks()!;
+    const attemptId = stack.getLastAttemptId()!;
+    cb.onCandidateState(attemptId, 'complete');
+    cb.onIceState(attemptId, 'connected');
+    cb.onAuthState(attemptId, 'authenticated', { p2pBindingDigest: BINDING_DIGEST, leaseValid: true });
+    for (let i = 0; i < MIN_PASS_WINDOWS; i += 1) {
+      cb.onQualityPair(attemptId, makeQualityPair(stack.timers.now + i * 5_000, i, 1, 0));
+      await drainMicrotasks();
+    }
+    await waitForCondition(() => stack.handoff.getSnapshot().phase === 'direct_active', 'direct_active');
+
+    const writeGate = deferred<{ status: 'accepted' | 'rejected' }>();
+    stack.directSessions[0]!.writeImpl = () => writeGate.promise;
+    const writePromise = stack.handoff.dispatchWrite(OP_1, Uint8Array.from([1]));
+    await waitForCondition(() => stack.handoff.getSnapshot().inFlightOperationIds.includes(OP_1), 'OP_1 in flight');
+
+    const killEnv = policyStore.emergencyDisable({ nowMs: stack.timers.now }, signer);
+    const killPromise = stack.client.applyEnvelope(killEnv, makeTarget());
+    await waitForCondition(() => stack.handoff.getSnapshot().phase === 'draining_to_relay', 'draining_to_relay');
+
+    // Urgent escalation arrives while kill_generation drain is still blocked on writeGate!
+    const urgentPromise = stack.client.applyEnvelope(killEnv, makeTarget(override));
+    await waitForCondition(
+      () => stack.handoff.getSnapshot().fallbackReason === expectedFallback,
+      `immediate escalation to ${expectedFallback}`,
+    );
+    writeGate.resolve({ status: 'accepted' });
+    await writePromise;
+    await killPromise;
+    const urgentRes = await urgentPromise;
+    assert.equal(urgentRes.reason, expectedReason);
+    assert.equal(stack.handoff.getSnapshot().fallbackReason, expectedFallback);
+    await stack.controller.dispose();
+  }
+});
+
+test('regression: omitted getSnapshot and sync triggerFallback throw still disable pathController; scoped disable drains ios; NaN clock and extension control chars fail closed', async () => {
+  const kp = makeKeyPair();
+  const signer = { signerKeyEpoch: 1, privateKey: kp.privateKey };
+  const now = 1_800_000_000_000;
+  const fallbackReasons: string[] = [];
+  const appliedPolicies: Array<{ enabled: boolean } | null> = [];
+  let throwSync = true;
+  const client = new P2pRolloutClient({
+    trustedPublicKeys: new Map([[1, kp.rawPublicKey]]),
+    verifyEd25519Signature: verifyEd25519,
+    sha256Cohort,
+    now: () => now,
+    handoffCoordinator: {
+      triggerFallback(reason) {
+        fallbackReasons.push(reason);
+        if (throwSync) throw new Error('sync_boom');
+        return Promise.resolve();
+      },
+    },
+    pathController: {
+      getSnapshot: () => ({ effectivePath: 'relay' }),
+      setPolicy(policy) {
+        appliedPolicies.push(policy === null ? null : { enabled: policy.enabled });
+      },
+    },
+  });
+
+  // Omitted getSnapshot still calls triggerFallback('kill_generation'), and sync throw still runs setPolicy(disabled)
+  const store = new P2pRolloutPolicyStore();
+  const enabledEnv = store.publish(makeBody(now, { policyRevision: 1, killGeneration: 0 }), signer);
+  await client.applyEnvelope(enabledEnv, makeTarget({ platform: 'ios' }));
+  const scopedKill = store.emergencyDisable(
+    { nowMs: now, remoteDisabled: false, disabledPlatforms: ['ios'] },
+    signer,
+  );
+  const scopedRes = await client.applyEnvelope(scopedKill, makeTarget({ platform: 'ios' }));
+  assert.equal(scopedRes.reason, 'platform_disabled');
+  assert.deepEqual(fallbackReasons, ['kill_generation']);
+  assert.deepEqual(appliedPolicies[appliedPolicies.length - 1], { enabled: false });
+
+  // Extension control characters rejected identically on Mobile
+  throwSync = false;
+  const ctrlEnv = signP2pRolloutPolicy(
+    makeBody(now, { policyRevision: 3, killGeneration: 1 }),
+    signer,
+  );
+  const tamperedCtrl = {
+    ...ctrlEnv,
+    body: {
+      ...ctrlEnv.body,
+      qualityPolicy: { ...ctrlEnv.body.qualityPolicy!, extensions: { 'a.key': 'bad\nvalue' } },
+    },
+  };
+  assert.equal((await client.applyEnvelope(tamperedCtrl, makeTarget())).reason, 'policy_malformed');
+
+  // NaN clock fails closed with policy_malformed
+  const nanClient = new P2pRolloutClient({
+    trustedPublicKeys: new Map([[1, kp.rawPublicKey]]),
+    verifyEd25519Signature: verifyEd25519,
+    sha256Cohort,
+    now: () => Number.NaN,
+    pathController: {
+      getSnapshot: () => ({ effectivePath: 'direct' }),
+      setPolicy(policy) { appliedPolicies.push(policy === null ? null : { enabled: policy.enabled }); },
+    },
+  });
+  const nanRes = await nanClient.applyEnvelope(enabledEnv, makeTarget());
+  assert.equal(nanRes.enabled, false);
+  assert.equal(nanRes.reason, 'policy_malformed');
+  assert.equal(appliedPolicies[appliedPolicies.length - 1], null);
+});
+
+test('regression: diagnostics sender bucket allowlist, throwing getters, clock skew/NaN, 30d cap, and flush eviction safety', async () => {
+  const baseMs = 1_800_000_000_000;
+  const bucketMs = 300_000;
+  const aligned = alignBucketStartUtcMs(baseMs, bucketMs);
+
+  // Non-allowlisted bucketDurationMs rejected
+  assert.throws(
+    () =>
+      new P2pDiagnosticsSender({
+        platform: 'android',
+        appVersion: '1.2.3',
+        bucketDurationMs: 60_001,
+        sendReport: async () => true,
+      }),
+    RangeError,
+  );
+
+  // Throwing getter passed to buildAggregatedDiagnosticsReports is dropped cleanly
+  const throwingEntry: Record<string, unknown> = {};
+  Object.defineProperty(throwingEntry, 'at', {
+    enumerable: true,
+    get() { throw new Error('getter_boom'); },
+  });
+  assert.deepEqual(
+    buildAggregatedDiagnosticsReports({
+      entries: [throwingEntry],
+      platform: 'android',
+      appVersion: '1.2.3',
+      networkClass: 'wifi',
+      policyRevision: 1,
+      killGeneration: 0,
+      bucketDurationMs: bucketMs,
+    }),
+    [],
+  );
+
+  const makeRawEntry = (at: number) => ({
+    at,
+    event: 'attempt_started',
+    candidateState: 'gathering',
+    iceState: 'not_started',
+    authState: 'not_started',
+    qualityState: 'not_started',
+    switchState: 'blocked',
+    effectivePath: 'relay',
+    reason: 'checking_direct',
+    code: 'none',
+    attemptSequence: 1,
+    rttBucket: 'none',
+    throughputBucket: 'none',
+    retryable: false,
+  });
+
+  // Backward clock skew, NaN nowMs, future skew > 300_000ms, and 30d expiry cap
+  const clockSender = new P2pDiagnosticsSender({
+    platform: 'android',
+    appVersion: '1.2.3',
+    bucketDurationMs: bucketMs,
+    retentionMs: 30 * 24 * 60 * 60 * 1_000,
+    windowMs: 60_000,
+    maxReportsPerWindow: 1,
+    sendReport: async () => true,
+  });
+  assert.equal(clockSender.enqueueEntries([makeRawEntry(aligned)], { policyRevision: 1, killGeneration: 0 }, Number.NaN).enqueued, 0);
+  assert.equal((await clockSender.flush(Number.NaN)).sent, 0);
+  assert.equal(clockSender.enqueueEntries([makeRawEntry(aligned + 600_000)], { policyRevision: 1, killGeneration: 0 }, aligned).dropped, 1);
+  assert.equal(clockSender.enqueueEntries([makeRawEntry(aligned + bucketMs)], { policyRevision: 1, killGeneration: 0 }, aligned).enqueued, 1);
+  // Backward skew must NOT reset sampling cap
+  assert.equal(clockSender.enqueueEntries([makeRawEntry(aligned)], { policyRevision: 1, killGeneration: 0 }, aligned - 120_000).capped, true);
+  // Slightly-future bucket expires at nowMs + 30d (zero overrun)
+  assert.equal(clockSender.purgeExpired(aligned + 30 * 24 * 60 * 60 * 1_000), 1);
+
+  // Concurrent enqueueEntries evicting #queue[0] during flush() must NOT drop the next unsent report
+  const sendGate = deferred<boolean>();
+  const deliveredStarts: number[] = [];
+  const evictSender = new P2pDiagnosticsSender({
+    platform: 'ios',
+    appVersion: '2.0.1',
+    bucketDurationMs: bucketMs,
+    maxQueuedReports: 2,
+    maxReportsPerWindow: 10,
+    sendReport: async (report) => {
+      deliveredStarts.push(report.bucketStartUtcMs);
+      if (deliveredStarts.length === 1) return sendGate.promise;
+      return true;
+    },
+  });
+  evictSender.enqueueEntries([makeRawEntry(aligned)], { policyRevision: 1, killGeneration: 0 }, aligned);
+  evictSender.enqueueEntries([makeRawEntry(aligned + bucketMs)], { policyRevision: 1, killGeneration: 0 }, aligned + bucketMs);
+
+  const flushPromise = evictSender.flush(aligned + bucketMs);
+  await waitForCondition(() => deliveredStarts.length === 1, 'first report in flight');
+  // Enqueue a 3rd report mid-flight, evicting #queue[0] (aligned)
+  evictSender.enqueueEntries([makeRawEntry(aligned + 2 * bucketMs)], { policyRevision: 1, killGeneration: 0 }, aligned + 2 * bucketMs);
+  sendGate.resolve(true);
+  await flushPromise;
+  // Both remaining unsent reports (bucket 1 and bucket 2) must be delivered!
+  assert.deepEqual(deliveredStarts, [aligned, aligned + bucketMs, aligned + 2 * bucketMs]);
 });
