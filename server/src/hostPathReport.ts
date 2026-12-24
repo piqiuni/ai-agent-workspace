@@ -9,6 +9,14 @@ import {
   runRemoteAsync,
   type RemoteAsyncResult,
 } from "./rpc/host-connection.js";
+import {
+  encodePowerShellJsonArg,
+  getCachedSshShellPlatform,
+  isWindowsAbsolutePath,
+  looksLikeWindowsShellFailure,
+  runWindowsPowerShellRemote,
+  setCachedSshShellPlatform,
+} from "./rpc/windowsSsh.js";
 
 /**
  * A bounded, read-only statement from a Host adapter about one path.
@@ -58,6 +66,24 @@ printf 'platform=%s\\n' "$(uname -s)"
 printf 'home=%s\\n' "$HOME"
 `;
 
+function buildWindowsPathReportScript(root: string): string {
+  const payload = encodePowerShellJsonArg({ root });
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    `$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payload}')) | ConvertFrom-Json`,
+    "$root = [string]$cfg.root",
+    "if (-not (Test-Path -LiteralPath $root -PathType Container)) { Write-Output 'missing'; exit 3 }",
+    "$item = Get-Item -LiteralPath $root",
+    "if (-not $item.PSIsContainer) { Write-Output 'missing'; exit 3 }",
+    "$homePath = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { '' }",
+    "Write-Output ('root=' + $item.FullName)",
+    "Write-Output 'platform=win32'",
+    "Write-Output ('home=' + $homePath)",
+  ].join("\n");
+}
+
 function controlCharacters(value: string): boolean {
   return /[\u0000-\u001f]/.test(value);
 }
@@ -100,7 +126,7 @@ function sshPlatform(value: string): {
 } {
   const name = value.trim().toLowerCase();
   if (!name) return { platform: "unknown", caseSensitivity: "unknown" };
-  if (/^(mingw|msys|cygwin)/.test(name)) {
+  if (/^(mingw|msys|cygwin)/.test(name) || name === "win32" || name === "windows") {
     return { platform: "win32", caseSensitivity: "insensitive" };
   }
   if (name === "darwin") return { platform: "posix", caseSensitivity: "unknown" };
@@ -126,7 +152,29 @@ async function sshReport(
   runtime: HostPathReportRuntime,
 ): Promise<HostPathReport> {
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
-  const result = await run(config, ["sh", "-c", SSH_REPORT_SCRIPT, "sh", root], 20_000, 10);
+  const runWindows = () =>
+    runWindowsPowerShellRemote(config, buildWindowsPathReportScript(root), {
+      timeoutMs: 20_000,
+      connectTimeoutSeconds: 10,
+      runner: runtime.runRemoteAsync,
+    });
+  let result: RemoteAsyncResult;
+  if (getCachedSshShellPlatform(config) === "win32" || isWindowsAbsolutePath(root)) {
+    result = await runWindows();
+    if (result.ok || result.code === 3) {
+      setCachedSshShellPlatform(config, "win32");
+    }
+  } else {
+    result = await run(config, ["sh", "-c", SSH_REPORT_SCRIPT, "sh", root], 20_000, 10);
+    if (result.ok || result.code === 3) {
+      setCachedSshShellPlatform(config, "posix");
+    } else if (looksLikeWindowsShellFailure(result)) {
+      result = await runWindows();
+      if (result.ok || result.code === 3) {
+        setCachedSshShellPlatform(config, "win32");
+      }
+    }
+  }
   if (result.code === 3) {
     throw new HostPathReportError(
       "path_unverified",

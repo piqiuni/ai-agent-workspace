@@ -3,6 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import type { HostConfig } from "./db.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-remote-exec.js";
+import {
+  encodePowerShellJsonArg,
+  getCachedSshShellPlatform,
+  isWindowsAbsolutePath,
+  looksLikeWindowsShellFailure,
+  runWindowsPowerShellRemote,
+  setCachedSshShellPlatform,
+} from "./rpc/windowsSsh.js";
 import type { FileHit } from "./sessions/types.js";
 
 export type RemoteRunnerFn = (
@@ -140,6 +148,92 @@ while stack and scanned < 3500 and len(hits) < limit:
 print(json.dumps({"files": hits}, ensure_ascii=False))
 `;
 
+function buildWindowsListDirScript(raw: string, query: string, limit: number): string {
+  const payload = encodePowerShellJsonArg({ raw, query, limit });
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    `$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payload}')) | ConvertFrom-Json`,
+    "$raw = ([string]$cfg.raw).Trim()",
+    "$q = ([string]$cfg.query).Trim().ToLowerInvariant()",
+    "$limit = [math]::Max(1, [math]::Min([int]$cfg.limit, 500))",
+    "$homePath = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { (Get-Location).Path }",
+    "$targetIn = if ($raw) { $raw } else { $homePath }",
+    "if ($targetIn -eq '~') { $targetIn = $homePath } elseif ($targetIn.StartsWith('~/') -or $targetIn.StartsWith('~\\')) { $targetIn = Join-Path $homePath $targetIn.Substring(2) }",
+    "if (-not [System.IO.Path]::IsPathRooted($targetIn)) { $targetIn = [System.IO.Path]::GetFullPath((Join-Path $homePath $targetIn)) }",
+    "if (-not (Test-Path -LiteralPath $targetIn -PathType Container)) { @{ error = 'not_directory'; path = $targetIn } | ConvertTo-Json -Compress; exit 2 }",
+    "$dirItem = Get-Item -LiteralPath $targetIn",
+    "$target = $dirItem.FullName",
+    "$parentItem = [System.IO.Directory]::GetParent($target)",
+    "$parent = if ($parentItem) { $parentItem.FullName } else { $null }",
+    "$rows = @()",
+    "try {",
+    "  $children = @(Get-ChildItem -LiteralPath $target -Force -ErrorAction Stop)",
+    "  foreach ($entry in $children) {",
+    "    if ($null -eq $entry) { continue }",
+    "    $name = [string]$entry.Name",
+    "    if ($q -and -not $name.ToLowerInvariant().Contains($q)) { continue }",
+    "    $isSym = [bool]($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)",
+    "    $isDir = [bool]$entry.PSIsContainer",
+    "    $kind = if ($isDir) { 'dir' } elseif ($isSym) { 'symlink' } else { 'file' }",
+    "    $size = if ($isDir) { $null } else { [int64]$entry.Length }",
+    "    $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)",
+    "    $mtimeMs = [int64][math]::Round(($entry.LastWriteTimeUtc - $epoch).TotalMilliseconds)",
+    "    $rows += [pscustomobject]@{ name = $name; path = $entry.FullName; kind = $kind; size = $size; mtimeMs = $mtimeMs }",
+    "  }",
+    "} catch {",
+    "  @{ error = 'unreadable'; message = $_.Exception.Message } | ConvertTo-Json -Compress",
+    "  exit 3",
+    "}",
+    "$sorted = @($rows | Sort-Object @{ Expression = { if ($_.kind -eq 'dir') { 0 } else { 1 } } }, @{ Expression = { $_.name.ToLowerInvariant() } })",
+    "$truncated = $sorted.Count -gt $limit",
+    "$slice = if ($truncated) { @($sorted[0..($limit - 1)]) } else { @($sorted) }",
+    "@{ path = $target; parentPath = $parent; homePath = $homePath; entries = @($slice); truncated = $truncated } | ConvertTo-Json -Depth 5 -Compress",
+  ].join("\n");
+}
+
+function buildWindowsFuzzyFilesScript(rootIn: string, query: string, limit: number): string {
+  const payload = encodePowerShellJsonArg({ root: rootIn, query, limit });
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    `$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payload}')) | ConvertFrom-Json`,
+    "$rootIn = ([string]$cfg.root).Trim()",
+    "$q = ([string]$cfg.query).Trim().ToLowerInvariant()",
+    "$limit = [math]::Max(1, [math]::Min([int]$cfg.limit, 100))",
+    "$homePath = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { (Get-Location).Path }",
+    "if ($rootIn -eq '~') { $rootIn = $homePath } elseif ($rootIn.StartsWith('~/') -or $rootIn.StartsWith('~\\')) { $rootIn = Join-Path $homePath $rootIn.Substring(2) }",
+    "if (-not (Test-Path -LiteralPath $rootIn -PathType Container)) { @{ files = @() } | ConvertTo-Json -Compress; exit 0 }",
+    "$root = (Get-Item -LiteralPath $rootIn).FullName",
+    "$skip = @('.git', 'node_modules', '__pycache__', '.venv', 'target', 'dist')",
+    "$hits = New-Object System.Collections.Generic.List[object]",
+    "$stack = New-Object System.Collections.Generic.Stack[object]",
+    "$stack.Push(@{ dir = $root; depth = 0 })",
+    "$scanned = 0",
+    "while ($stack.Count -gt 0 -and $scanned -lt 3500 -and $hits.Count -lt $limit) {",
+    "  $frame = $stack.Pop()",
+    "  if ($frame.depth -gt 6) { continue }",
+    "  try { $children = @(Get-ChildItem -LiteralPath $frame.dir -Force -ErrorAction Stop) } catch { continue }",
+    "  $subdirs = New-Object System.Collections.Generic.List[object]",
+    "  foreach ($entry in $children) {",
+    "    if ($null -eq $entry) { continue }",
+    "    $scanned++",
+    "    if ($scanned -gt 3500) { break }",
+    "    if ($entry.PSIsContainer) {",
+    "      if ($skip -notcontains $entry.Name -and -not ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $subdirs.Add(@{ dir = $entry.FullName; depth = ($frame.depth + 1) }) }",
+    "    } else {",
+    "      $rel = $entry.FullName.Substring($root.Length).TrimStart('\\', '/').Replace('\\', '/')",
+    "      if (-not $q -or $rel.ToLowerInvariant().Contains($q)) { $hits.Add([pscustomobject]@{ path = $rel; root = $root; name = $entry.Name }); if ($hits.Count -ge $limit) { break } }",
+    "    }",
+    "  }",
+    "  for ($i = $subdirs.Count - 1; $i -ge 0; $i--) { $stack.Push($subdirs[$i]) }",
+    "}",
+    "@{ files = @($hits) } | ConvertTo-Json -Depth 4 -Compress",
+  ].join("\n");
+}
+
 function cleanQueryPath(rawPath: string | undefined): string {
   const val = String(rawPath ?? "").trim();
   if (/[\u0000-\u001f\u007f]/.test(val)) {
@@ -234,12 +328,34 @@ export async function listHostDirectoryEntries(
   }
   const clean = cleanQueryPath(requestedPath);
   const runner = options.runRemoteAsync ?? runRemoteAsync;
-  const result = await runner(
-    config,
-    ["python3", "-c", SSH_LIST_DIR_SCRIPT, clean, query, String(limit)],
-    20_000,
-    10,
-  );
+  const runWindows = () =>
+    runWindowsPowerShellRemote(config, buildWindowsListDirScript(clean, query, limit), {
+      timeoutMs: 20_000,
+      connectTimeoutSeconds: 10,
+      runner: options.runRemoteAsync,
+    });
+  let result: RemoteAsyncResult;
+  if (getCachedSshShellPlatform(config) === "win32" || isWindowsAbsolutePath(clean)) {
+    result = await runWindows();
+    if (result.ok || result.code === 2 || result.code === 3) {
+      setCachedSshShellPlatform(config, "win32");
+    }
+  } else {
+    result = await runner(
+      config,
+      ["python3", "-c", SSH_LIST_DIR_SCRIPT, clean, query, String(limit)],
+      20_000,
+      10,
+    );
+    if (result.ok || result.code === 2 || result.code === 3) {
+      setCachedSshShellPlatform(config, "posix");
+    } else if (looksLikeWindowsShellFailure(result)) {
+      result = await runWindows();
+      if (result.ok || result.code === 2 || result.code === 3) {
+        setCachedSshShellPlatform(config, "win32");
+      }
+    }
+  }
   if (result.code === 2) {
     throw new HostFilesError(404, "not_found", "directory does not exist on remote Host");
   }
@@ -254,7 +370,13 @@ export async function listHostDirectoryEntries(
   if (parsed.error) {
     throw new HostFilesError(400, parsed.error, "Cannot read remote directory");
   }
-  return parsed;
+  const rawEntries = parsed.entries as HostFileEntry[] | HostFileEntry | undefined;
+  const entries = Array.isArray(rawEntries)
+    ? rawEntries
+    : rawEntries && typeof rawEntries === "object"
+      ? [rawEntries]
+      : [];
+  return { ...parsed, entries };
 }
 
 const SKIP_DIRS = new Set([".git", "node_modules", "__pycache__", ".venv", "target", "dist"]);
@@ -307,12 +429,30 @@ export async function searchHostFilesByCwd(
 
   if (config.kind !== "ssh") return [];
   const runner = runRemoteFn ?? runRemoteAsync;
-  const result = await runner(
-    config,
-    ["python3", "-c", SSH_FUZZY_FILES_SCRIPT, cleanRoot, query, String(boundedLimit)],
-    12_000,
-    10,
-  );
+  const runWindows = () =>
+    runWindowsPowerShellRemote(config, buildWindowsFuzzyFilesScript(cleanRoot, query, boundedLimit), {
+      timeoutMs: 12_000,
+      connectTimeoutSeconds: 10,
+      runner: runRemoteFn,
+    });
+  let result: RemoteAsyncResult;
+  if (getCachedSshShellPlatform(config) === "win32" || isWindowsAbsolutePath(cleanRoot)) {
+    result = await runWindows();
+    if (result.ok) setCachedSshShellPlatform(config, "win32");
+  } else {
+    result = await runner(
+      config,
+      ["python3", "-c", SSH_FUZZY_FILES_SCRIPT, cleanRoot, query, String(boundedLimit)],
+      12_000,
+      10,
+    );
+    if (result.ok) {
+      setCachedSshShellPlatform(config, "posix");
+    } else if (looksLikeWindowsShellFailure(result)) {
+      result = await runWindows();
+      if (result.ok) setCachedSshShellPlatform(config, "win32");
+    }
+  }
   if (!result.ok) return [];
   try {
     const parsed = JSON.parse(result.stdout || "{}") as { files?: FileHit[] };
