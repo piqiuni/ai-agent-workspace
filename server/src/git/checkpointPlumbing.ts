@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { buildSafeGitArgs } from "./safeGitArgs.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -97,7 +98,15 @@ export async function runGit(
 ): Promise<{ stdout: string; stderr: string }> {
   const result = await execFileAsync(
     "git",
-    ["-c", "core.quotepath=false", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", ...args],
+    buildSafeGitArgs([
+      "-c",
+      "core.quotepath=false",
+      "-c",
+      "core.autocrlf=false",
+      "-c",
+      "core.safecrlf=false",
+      ...args,
+    ]),
     {
       cwd,
       env: { ...process.env, ...envExtra },
@@ -120,7 +129,7 @@ export function runGitWithStdin(
   envExtra: Record<string, string | undefined> = {},
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn("git", ["-c", "core.quotepath=false", ...args], {
+    const child = spawn("git", buildSafeGitArgs(["-c", "core.quotepath=false", ...args]), {
       cwd,
       env: { ...process.env, ...envExtra },
       stdio: ["pipe", "pipe", "pipe"],

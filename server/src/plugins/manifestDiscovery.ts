@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { env } from "../env.js";
+import { parseJsonStripBom } from "../jsonBom.js";
 import { clipSwarmText, redactSwarmText } from "../agySwarm/firewall.js";
 import {
   MAX_MANIFEST_BYTES,
@@ -393,7 +394,7 @@ export function discoverLocalPlugins(
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(read.text);
+      parsed = parseJsonStripBom(read.text);
     } catch {
       diagnostics.push({
         dirName: safeName,

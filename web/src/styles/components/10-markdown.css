@@ -1,9 +1,11 @@
 .md {
   color: var(--text);
   min-width: 0;
+  max-width: 100%;
   font-size: var(--fs-body);
   line-height: 1.64;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .md > :first-child {
@@ -31,6 +33,7 @@
 }
 
 .md-code {
+  max-width: 100%;
   padding: 1.5px 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -40,6 +43,10 @@
   font-size: var(--fs-code);
   font-weight: 500;
   vertical-align: baseline;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .md .md-code {

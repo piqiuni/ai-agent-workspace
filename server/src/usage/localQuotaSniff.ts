@@ -1,3 +1,4 @@
+import { parseJsonStripBom } from "../jsonBom.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -102,7 +103,7 @@ function readSafeJsonFile(
   try {
     const stat = fs.statSync(filePath);
     if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_JSON_FILE_BYTES) return null;
-    const obj = recordOf(JSON.parse(fs.readFileSync(filePath, "utf8")));
+    const obj = recordOf(parseJsonStripBom(fs.readFileSync(filePath, "utf8")));
     return obj ? { data: obj, mtimeMs: Math.round(stat.mtimeMs) } : null;
   } catch {
     return null;

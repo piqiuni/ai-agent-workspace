@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseJsonStripBom } from "./jsonBom.js";
 
 const MAX_VERSION_LENGTH = 64;
 const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
@@ -21,9 +22,9 @@ export function normalizeProductVersion(value: unknown): string | null {
 /** Read `version` from a JSON descriptor such as package.json or version.json. */
 export function readProductVersionFile(filePath: string): string | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+    const parsed = parseJsonStripBom<{
       version?: unknown;
-    };
+    }>(fs.readFileSync(filePath, "utf8"));
     return normalizeProductVersion(parsed?.version);
   } catch {
     return null;

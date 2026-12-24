@@ -1,3 +1,4 @@
+import { parseJsonStripBom, stripUtf8Bom } from "../jsonBom.js";
 import {
   atomicWriteFile,
   assertNotSymlinkFile,
@@ -45,13 +46,13 @@ export function readClaudeJson(
   if (read === null) {
     return { exists: false, root: {} };
   }
-  const trimmed = read.content.trim();
+  const trimmed = stripUtf8Bom(read.content).trim();
   if (!trimmed) {
     return { exists: true, root: {} };
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(trimmed);
+    parsed = parseJsonStripBom(trimmed);
   } catch {
     throw new McpSkillsError("Claude MCP config JSON is malformed", 400);
   }

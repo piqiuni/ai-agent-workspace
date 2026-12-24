@@ -5,6 +5,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { env, ensureDataDir } from "../env.js";
 import {
+  buildSafeGitArgs,
+  BASE_BRANCH_CANDIDATES,
+  disambiguateBaseRefCandidates,
+  isValidGitBranchName,
+  toBranchRef,
+} from "./safeGitArgs.js";
+import {
   buildCommitSuggestion,
   buildUntrackedFileDiff,
   isWithinDir,
@@ -141,21 +148,7 @@ export function validateRelativeFilePath(filePath: string): string {
 
 export function validateGitRefName(ref: string, label = "branchName"): string {
   const trimmed = String(ref ?? "").trim();
-  if (
-    !trimmed ||
-    trimmed.length > MAX_BRANCH_LEN ||
-    /[\u0000-\u0020\u007f~^:?*[\]\\]/.test(trimmed) ||
-    trimmed.startsWith("-") ||
-    trimmed.startsWith("/") ||
-    trimmed.endsWith("/") ||
-    trimmed.startsWith(".") ||
-    trimmed.endsWith(".") ||
-    trimmed.includes("..") ||
-    trimmed.includes("//") ||
-    trimmed.includes("@{") ||
-    trimmed.endsWith(".lock") ||
-    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(trimmed)
-  ) {
+  if (!isValidGitBranchName(trimmed, MAX_BRANCH_LEN)) {
     fail(400, "invalid_branch_name", `${label} is not a valid Git branch or ref name`);
   }
   return trimmed;
@@ -167,7 +160,7 @@ async function execGit(
   timeout = GIT_TIMEOUT_MS,
 ): Promise<{ stdout: string; stderr: string }> {
   try {
-    const result = await execFileAsync("git", ["-C", cwd, ...args], {
+    const result = await execFileAsync("git", buildSafeGitArgs(args, { cwd }), {
       encoding: "utf8",
       timeout,
       maxBuffer: GIT_MAX_BUFFER,
@@ -259,25 +252,34 @@ async function resolveBranchBaseRef(
     return null;
   }
 
-  const candidates: string[] = [];
-  if (currentBranch && currentBranch !== "main") candidates.push("main");
-  if (currentBranch && currentBranch !== "master") candidates.push("master");
+  const candidates: Array<{ label: string; ref: string }> = [];
+  for (const base of BASE_BRANCH_CANDIDATES.slice(0, 2)) {
+    if (currentBranch && currentBranch !== base.label) candidates.push(base);
+  }
   try {
-    const up = (
-      await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    const upFull = (
+      await execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "@{upstream}"])
     ).stdout.trim();
-    if (up) candidates.push(up);
+    if (upFull) {
+      const label = upFull.startsWith("refs/remotes/")
+        ? upFull.slice("refs/remotes/".length)
+        : upFull;
+      candidates.push({ label, ref: upFull });
+    }
   } catch {
     /* no upstream */
   }
-  candidates.push("origin/main", "origin/master");
+  candidates.push(...BASE_BRANCH_CANDIDATES.slice(2));
 
-  for (const candidate of [...new Set(candidates)]) {
+  const seenRefs = new Set<string>();
+  for (const candidate of candidates) {
+    if (seenRefs.has(candidate.ref)) continue;
+    seenRefs.add(candidate.ref);
     try {
-      await execGit(repoRoot, ["rev-parse", "--verify", `${candidate}^{commit}`]);
-      const mergeBase = (await execGit(repoRoot, ["merge-base", candidate, "HEAD"])).stdout.trim();
+      await execGit(repoRoot, ["rev-parse", "--verify", `${candidate.ref}^{commit}`]);
+      const mergeBase = (await execGit(repoRoot, ["merge-base", candidate.ref, "HEAD"])).stdout.trim();
       if (/^[0-9a-f]{40,64}$/i.test(mergeBase)) {
-        return { baseRef: candidate, mergeBase };
+        return { baseRef: candidate.label, mergeBase };
       }
     } catch {
       /* try next candidate */
@@ -424,10 +426,11 @@ export async function commitGitChanges(
 
 export async function pushGitChanges(cwd: string): Promise<GitPushResult> {
   const repoRoot = requireRepoRoot(await resolveRepoRoot(cwd));
-  const branch = (await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
-  if (!branch || branch === "HEAD") {
+  const fullHead = (await execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"])).stdout.trim();
+  if (!fullHead || fullHead === "HEAD" || !fullHead.startsWith("refs/heads/")) {
     fail(409, "detached_head", "cannot push from a detached HEAD state");
   }
+  const branch = fullHead.slice("refs/heads/".length);
 
   let hasUpstream = false;
   let remote = "origin";
@@ -459,7 +462,7 @@ export async function pushGitChanges(cwd: string): Promise<GitPushResult> {
     fail(409, "no_remote", "no git remote (origin) is configured for push");
   }
 
-  const pushed = await execGit(repoRoot, ["push", "-u", "origin", branch], GIT_PUSH_TIMEOUT_MS);
+  const pushed = await execGit(repoRoot, ["push", "-u", "origin", toBranchRef(branch)], GIT_PUSH_TIMEOUT_MS);
   return {
     ok: true,
     branch,
@@ -477,6 +480,23 @@ function slugifySegment(value: string, fallback: string, maxLen = 28): string {
   return cleaned || fallback;
 }
 
+async function resolveBaseCommit(repoRoot: string, ref: string): Promise<string> {
+  const candidates = disambiguateBaseRefCandidates(ref);
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const sha = (
+        await execGit(repoRoot, ["rev-parse", "--verify", `${candidate}^{commit}`])
+      ).stdout.trim();
+      if (/^[0-9a-f]{40,64}$/i.test(sha)) return sha;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
+  fail(409, "worktree_identity_missing", "base branch does not resolve to a commit");
+}
+
 export async function createSessionWorktree(
   cwd: string,
   options: { branchName?: string; baseBranch?: string; worktreeRootDir?: string } = {},
@@ -486,9 +506,7 @@ export async function createSessionWorktree(
   const resolvedBaseBranch = options.baseBranch?.trim()
     ? validateGitRefName(options.baseBranch, "baseBranch")
     : currentHead || "HEAD";
-  const baseCommit = (
-    await execGit(repoRoot, ["rev-parse", "--verify", `${resolvedBaseBranch}^{commit}`])
-  ).stdout.trim();
+  const baseCommit = await resolveBaseCommit(repoRoot, resolvedBaseBranch);
   if (!/^[0-9a-f]{40,64}$/i.test(baseCommit)) {
     fail(409, "worktree_identity_missing", "base branch does not resolve to a commit");
   }
@@ -500,7 +518,7 @@ export async function createSessionWorktree(
     : `session/${repoSlug}-${shortId}`;
 
   try {
-    await execGit(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+    await execGit(repoRoot, ["show-ref", "--verify", "--quiet", toBranchRef(branch)]);
     fail(409, "branch_exists", `branch '${branch}' already exists`);
   } catch (error) {
     if (error instanceof GitInspectorError && error.code === "branch_exists") throw error;

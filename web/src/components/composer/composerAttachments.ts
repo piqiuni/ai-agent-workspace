@@ -64,12 +64,59 @@ export function composerImageFileError(
   return null;
 }
 
+export interface ClipboardPastePayload {
+  images: File[];
+  text: string;
+  hasText: boolean;
+}
+
 export function pastedImageFiles(transfer: DataTransfer | null): File[] {
   if (!transfer) return [];
-  return Array.from(transfer.items)
-    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-    .map((item) => item.getAsFile())
-    .filter((file): file is File => Boolean(file));
+  if (transfer.items && typeof transfer.items.length === 'number') {
+    const fromItems = Array.from(transfer.items)
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+    if (fromItems.length > 0) return fromItems;
+  }
+  if (transfer.files && typeof transfer.files.length === 'number') {
+    return Array.from(transfer.files).filter((file) =>
+      file.type.toLowerCase().startsWith('image/'),
+    );
+  }
+  return [];
+}
+
+export function extractClipboardPaste(transfer: DataTransfer | null): ClipboardPastePayload {
+  const images = pastedImageFiles(transfer);
+  if (!transfer) return { images, text: '', hasText: false };
+  const text = typeof transfer.getData === 'function' ? transfer.getData('text/plain') : '';
+  return {
+    images,
+    text,
+    hasText: text.trim().length > 0,
+  };
+}
+
+/**
+ * Handle composer paste events. When clipboard data contains both image(s) and
+ * text, attach the images WITHOUT calling `preventDefault()` so the browser
+ * preserves and inserts the pasted text natively alongside the attachment.
+ */
+export function handleComposerPasteEvent(
+  event: Pick<ClipboardEvent<HTMLTextAreaElement>, 'clipboardData' | 'preventDefault'>,
+  attach: (files: readonly File[]) => void | Promise<void>,
+): { images: File[]; text: string; hasText: boolean; prevented: boolean } {
+  const payload = extractClipboardPaste(event.clipboardData);
+  if (payload.images.length === 0) {
+    return { ...payload, prevented: false };
+  }
+  const prevented = !payload.hasText;
+  if (prevented) {
+    event.preventDefault();
+  }
+  void attach(payload.images);
+  return { ...payload, prevented };
 }
 
 export function composerAttachmentState(options: {
@@ -172,10 +219,7 @@ export function useComposerImageAttachments(options: {
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = pastedImageFiles(event.clipboardData);
-    if (files.length === 0) return;
-    event.preventDefault();
-    void attach(files);
+    handleComposerPasteEvent(event, attach);
   };
 
   return {

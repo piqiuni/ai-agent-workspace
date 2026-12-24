@@ -1,3 +1,4 @@
+import { parseJsonStripBom } from "../jsonBom.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProviderId } from "../contracts.js";
@@ -61,7 +62,7 @@ function readPaseoWorkspacesJson(paseoDir: string): Record<string, unknown>[] {
     }
     const realFile = fs.realpathSync(target);
     if (!isWithinRootPath(rootReal, realFile)) return [];
-    const parsed = JSON.parse(fs.readFileSync(realFile, "utf8")) as unknown;
+    const parsed = parseJsonStripBom(fs.readFileSync(realFile, "utf8"));
     const list = Array.isArray(parsed)
       ? parsed
       : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).workspaces)

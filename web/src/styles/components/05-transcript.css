@@ -31,11 +31,15 @@
 }
 
 .user-content {
+  min-width: 0;
+  max-width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--raised);
   color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .item-row--agent {
@@ -71,7 +75,10 @@
 .agent-message__content {
   width: 100%;
   min-width: 0;
+  max-width: 100%;
   color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .item-row--detail,

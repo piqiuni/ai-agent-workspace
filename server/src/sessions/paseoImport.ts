@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { parseJsonStripBom } from "../jsonBom.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { HostRow } from "../db.js";
@@ -57,7 +58,7 @@ function readPaseoJsonRecords(paseoDir: string, relFile: string): Record<string,
     }
     const realFile = fs.realpathSync(target);
     if (!isWithinRootPath(rootReal, realFile)) return [];
-    const parsed = JSON.parse(fs.readFileSync(realFile, "utf8")) as unknown;
+    const parsed = parseJsonStripBom(fs.readFileSync(realFile, "utf8"));
     const list = Array.isArray(parsed)
       ? parsed
       : parsed && typeof parsed === "object"

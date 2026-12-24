@@ -23,6 +23,11 @@ import {
   validateGitRefName,
   type SessionWorktreeResult,
 } from "./inspector.js";
+import {
+  BASE_BRANCH_CANDIDATES,
+  buildSafeGitArgs,
+  disambiguateBaseRefCandidates,
+} from "./safeGitArgs.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -168,7 +173,7 @@ export function setUserGitWorktreeSettings(
 }
 
 export function buildSshGitArgv(cwd: string, args: string[]): string[] {
-  return ["git", "-C", cwd, ...args];
+  return ["git", ...buildSafeGitArgs(args, { cwd })];
 }
 
 function normalizePosixPath(raw: string): string {
@@ -227,7 +232,7 @@ async function execGitForHost(
 ): Promise<{ stdout: string; stderr: string }> {
   if (host.config.kind === "local") {
     try {
-      const result = await execFileAsync("git", ["-C", cwd, ...args], {
+      const result = await execFileAsync("git", buildSafeGitArgs(args, { cwd }), {
         encoding: "utf8",
         timeout: timeoutMs,
         maxBuffer: GIT_MAX_BUFFER,
@@ -531,12 +536,13 @@ export async function inspectSshGitDiff(
   if (scope === "staged") {
     args.push("--cached");
   } else if (scope === "branch") {
-    for (const cand of ["main", "master", "origin/main", "origin/master"]) {
+    for (const cand of BASE_BRANCH_CANDIDATES) {
       try {
-        const mb = await execGitForHost(host, repoRoot, ["merge-base", cand, "HEAD"]);
+        await execGitForHost(host, repoRoot, ["rev-parse", "--verify", `${cand.ref}^{commit}`]);
+        const mb = await execGitForHost(host, repoRoot, ["merge-base", cand.ref, "HEAD"]);
         const sha = mb.stdout.trim();
         if (/^[0-9a-f]{40,64}$/i.test(sha)) {
-          baseRef = cand;
+          baseRef = cand.label;
           args.push(sha);
           break;
         }
@@ -587,9 +593,24 @@ export async function createSshSessionWorktree(
   const baseBranch = options.baseBranch?.trim()
     ? validateGitRefName(options.baseBranch, "baseBranch")
     : currentHead || "HEAD";
-  const baseCommit = (
-    await execGitForHost(host, repoRoot, ["rev-parse", "--verify", `${baseBranch}^{commit}`])
-  ).stdout.trim();
+  let baseCommit = "";
+  let lastBaseErr: unknown;
+  for (const candidate of disambiguateBaseRefCandidates(baseBranch)) {
+    try {
+      const res = await execGitForHost(host, repoRoot, ["rev-parse", "--verify", `${candidate}^{commit}`]);
+      const sha = res.stdout.trim();
+      if (/^[0-9a-f]{40,64}$/i.test(sha)) {
+        baseCommit = sha;
+        break;
+      }
+    } catch (error) {
+      lastBaseErr = error;
+    }
+  }
+  if (!baseCommit) {
+    if (lastBaseErr) throw lastBaseErr;
+    throw new GitInspectorError(409, "worktree_identity_missing", "base branch does not resolve to a commit");
+  }
   const repoSlug = path.posix.basename(repoRoot).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24) || "repo";
   const shortId = crypto.randomBytes(4).toString("hex");
   const branch = options.branchName?.trim()

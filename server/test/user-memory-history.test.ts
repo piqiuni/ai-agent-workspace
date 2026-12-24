@@ -105,7 +105,8 @@ test("apply archives the replaced document and keeps ten sorted descriptors", as
   );
   for (let index = 1; index < history.snapshots.length; index += 1) {
     assert.ok(
-      history.snapshots[index - 1]!.replacedAt >= history.snapshots[index]!.replacedAt,
+      history.snapshots[index - 1]!.replacedAt > history.snapshots[index]!.replacedAt,
+      `expected strictly descending replacedAt at index ${index}`,
     );
   }
   for (const snapshot of history.snapshots) {
@@ -504,4 +505,49 @@ test("API lists descriptors and requires confirm plus baseline for rollback", as
   });
   assert.equal(stale.status, 409);
   assert.equal(stale.body.code, "baseline_mismatch");
+});
+
+test("rapid same-millisecond applies and rollbacks preserve strictly monotonic newest-first order", async (t) => {
+  const dataDir = tempRoot(t, "same-ms-monotonic");
+  const fixedNow = 1_760_000_000_000;
+  t.mock.method(Date, "now", () => fixedNow);
+
+  const documents = Array.from({ length: USER_MEMORY_HISTORY_LIMIT + 4 }, (_, index) =>
+    document(`burst-${String(index + 1).padStart(2, "0")}`),
+  );
+  let baseline = MISSING_MEMORY_HASH;
+  let lastNewHash = MISSING_MEMORY_HASH;
+  for (const markdown of documents) {
+    const receipt = await apply(dataDir, USER, markdown, baseline);
+    baseline = receipt.audit.newHash;
+    lastNewHash = receipt.audit.newHash;
+  }
+
+  const afterBurst = listUserMemoryIndexHistory(dataDir, USER);
+  assert.equal(afterBurst.snapshots.length, USER_MEMORY_HISTORY_LIMIT);
+  assert.deepEqual(
+    afterBurst.snapshots.map((snapshot) => snapshot.hash),
+    documents
+      .slice(documents.length - 1 - USER_MEMORY_HISTORY_LIMIT, documents.length - 1)
+      .reverse()
+      .map(memoryContentHash),
+  );
+  for (let index = 1; index < afterBurst.snapshots.length; index += 1) {
+    assert.ok(afterBurst.snapshots[index - 1]!.replacedAt > afterBurst.snapshots[index]!.replacedAt);
+  }
+
+  // Rolling back in the exact same millisecond must also archive strictly newer.
+  const target = afterBurst.snapshots[afterBurst.snapshots.length - 1]!;
+  const maxBeforeRollback = afterBurst.snapshots[0]!.replacedAt;
+  const rollback = await rollbackUserMemoryIndex({
+    dataDir,
+    userId: USER,
+    confirm: true,
+    snapshotId: target.id,
+    baselineHash: lastNewHash,
+  });
+  const afterRollback = listUserMemoryIndexHistory(dataDir, USER);
+  assert.equal(afterRollback.snapshots[0]!.id, rollback.audit.archivedSnapshotId);
+  assert.equal(afterRollback.snapshots[0]!.hash, lastNewHash);
+  assert.ok(afterRollback.snapshots[0]!.replacedAt > maxBeforeRollback);
 });

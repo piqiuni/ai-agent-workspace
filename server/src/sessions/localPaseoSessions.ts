@@ -1,3 +1,4 @@
+import { parseJsonStripBom } from "../jsonBom.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -168,7 +169,7 @@ export function extractPaseoUnderlyingRef(
 function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: number): LocalPaseoSessionSummary | null {
   if (fileSize <= 0 || fileSize > MAX_AGENT_JSON_BYTES) return null;
   let data: Record<string, unknown> | null = null;
-  try { data = recordOf(JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown); } catch { return null; }
+  try { data = recordOf(parseJsonStripBom(fs.readFileSync(filePath, "utf8"))); } catch { return null; }
   if (!data || data.internal === true) return null;
 
   const agentId = nonEmptyStr(data.id);
