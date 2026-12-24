@@ -19,6 +19,10 @@ Pod::Spec.new do |s|
     'LIBRARY_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/build"',
     'OTHER_LDFLAGS' => '-lsovrel_mobile_security_core',
   }
+  s.user_target_xcconfig = {
+    'LIBRARY_SEARCH_PATHS' => '$(inherited) "${PODS_ROOT}/../../modules/sovrel-mobile-security/ios/build"',
+    'OTHER_LDFLAGS' => '$(inherited) -lsovrel_mobile_security_core',
+  }
   s.script_phase = {
     :name => 'Build Sovrel native core',
     :script => 'node "${PODS_TARGET_SRCROOT}/../scripts/build-ios-core.mjs" "${PLATFORM_NAME}" "${ARCHS}"',

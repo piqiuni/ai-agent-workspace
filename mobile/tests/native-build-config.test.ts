@@ -13,6 +13,10 @@ const buildScript = readFileSync(
   path.join(moduleRoot, 'scripts', 'build-ios-core.mjs'),
   'utf8',
 );
+const androidBuildScript = readFileSync(
+  path.join(moduleRoot, 'scripts', 'build-android-core.mjs'),
+  'utf8',
+);
 
 function normalized(value: string): string {
   return value.replaceAll('\\', '/');
@@ -65,4 +69,33 @@ test('iOS build phase and linker resolve the generated static library from the i
   const output = normalized(path.resolve(iosDir, 'build', 'libsovrel_mobile_security_core.a'));
   assert.equal(output.endsWith('/ios/build/libsovrel_mobile_security_core.a'), true);
   assert.equal(output.includes('/ios/ios/'), false);
+});
+
+test('iOS podspec propagates static Rust library linker settings to host app target', () => {
+  assert.match(podspec, /s\.user_target_xcconfig\s*=\s*\{/u);
+  assert.match(
+    podspec,
+    /'LIBRARY_SEARCH_PATHS'\s*=>\s*'\$\(inherited\) "\$\{PODS_ROOT\}\/\.\.\/\.\.\/modules\/sovrel-mobile-security\/ios\/build"'/u,
+  );
+  assert.match(
+    podspec,
+    /'OTHER_LDFLAGS'\s*=>\s*'\$\(inherited\) -lsovrel_mobile_security_core'/u,
+  );
+  assert.equal(
+    normalized(
+      path.resolve(mobileRoot, 'ios', 'Pods', '../../modules/sovrel-mobile-security/ios/build'),
+    ),
+    normalized(path.resolve(iosDir, 'build')),
+  );
+});
+
+test('Android build script invokes cargo ndk with coreDir as cwd so Cargo.toml resolves', () => {
+  assert.equal(existsSync(path.join(moduleRoot, 'core', 'Cargo.toml')), true);
+  assert.match(androidBuildScript, /const coreDir = path\.join\(root, 'core'\);/u);
+  assert.match(androidBuildScript, /const manifest = path\.join\(coreDir, 'Cargo\.toml'\);/u);
+  assert.match(androidBuildScript, /function run\(command, args, cwd = root\)/u);
+  assert.match(
+    androidBuildScript,
+    /run\('cargo', \[[\s\S]*?'ndk',[\s\S]*?'--release',\s*\],\s*coreDir\);/u,
+  );
 });
