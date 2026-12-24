@@ -153,3 +153,83 @@ as `outcome_unknown` and are never replayed.
 The focused suites are
 `server/test/mobile-composer-protocol.test.ts` and
 `server/test/mobile-composer-binary-dispatch.test.ts`.
+
+## Real usage read-only projection
+
+`server/src/mobile/usage` wraps the existing read-only usage aggregation
+(`buildUsageOverviewAsync`) for mobile. `createProductionMobileGatewayRuntime`
+registers `server/src/mobile/protocol/usageAdapter.ts` with the default
+`GatewayMobileUsageReadModel`, advertising:
+
+- capability `core.usage` (revision 1, `supported`);
+- read-only method `usage.overview` (revision 1, safety `read`, 15 s read
+  timeout) requiring the `usage.read` grant. The handler fail-closes unless
+  `auth.grantScopes` contains an unexpired `usage.read` scope for this request
+  and `auth.gatewayId` is non-empty: the scope must bind the authenticated
+  Gateway (`resource.kind === "gateway"` with matching id) or the allowed
+  `usage` resource kind (`resource.kind === "usage"` with non-empty id). Missing
+  scopes, empty gateway ids, expired grants, or out-of-scope resources fail
+  with `forbidden`.
+- request params are exactly `{ range: "today" | "7d" | "30d" | "all" }`;
+  unknown/invalid params fail with `invalid_params`.
+
+Responses are projected into the mobile `MobileUsageOverview` allowlist before
+crossing the protocol boundary: owner/settings fields, timezone, daily series,
+subscription windows, pricing metadata, raw errors, workspace paths, session
+titles, and workspace labels are not part of the response. Free-text display
+fields (`hostName`, `limitName`, `planType`, `model`) go through a positive
+allowlist shared byte-for-byte with `mobile/src/features/usage/usageTextSafety.ts`:
+the value is rejected if raw input contains any Unicode control/format/line/
+paragraph separator (`\p{C}`, `\p{Zl}`, `\p{Zp}`); otherwise it is NFKC-normalized,
+whitespace-collapsed, bounded, and accepted only if every character is a
+Unicode letter/mark/number, ASCII space, or one of `. _ + - , & ' ( ) /`.
+Everything else — including `:`, `@`, `\`, `%`, `?`, `#`, `~`, quotes,
+brackets/braces, `=`, `;`, `$`, `^`, `*`, `|`, `!` — fails closed to fallback
+(`Host`/`unknown`/`null`), covering opaque schemes, URLs/userinfo, emails and
+handles, percent-encoded paths, Windows/POSIX/tilde paths, and control or
+bidi/zero-width text in one rule. `/` is allowed only as a middle separator:
+no leading/trailing slash or `//`, each segment must be a safe letter/mark/
+number/`. _ + -` token, `.`/`..` segments and reserved system/path root names
+(`workspace`, `workspaces`, `project(s)`, `home`, `users`, `user`, `etc`, `var`,
+`tmp`, `opt`, `root`, `mnt`, `srv`, `private`, `app`, `usr`, `bin`, `lib`,
+`proc`, `sys`, `dev`, `data`, etc.) are rejected, so names such as
+`openai/gpt-4.1` and `meta-llama/Llama-3.3` survive while path-like labels do
+not. Bare `localhost` labels, IPv4 literals (`127.0.0.1`), IPv6/bracket
+addresses, and `host:port` are rejected (colon/brackets are not in the
+allowlist); ordinary controlled host display names/domain-style labels such as
+`Studio PC` or `gateway.example.com` are retained. Known secret-shaped labels
+(`sk-…`, `Bearer …`, PEM markers, JWTs) remain rejected by a targeted secret
+rule. Model labels with disallowed punctuation such as `qwen2.5-coder:32b` are
+intentionally downgraded to `unknown`. Unsafe opaque IDs are replaced with
+deterministic opaque IDs. Model costs keep
+the original `nativeCostUsd` and `estimatedCostUsd`; rows containing both use
+`costSource: "mixed"` without folding one source into the other. Unpriced models
+remain `costSource: "unpriced"` with zero known cost and unknown cache-hit
+rates remain `null`.
+
+Budget rows must satisfy the owner math within rounding tolerance (absolute
+USD tolerance based on six-decimal rounding,
+`remainingUsd ≈ max(0, limit - usedUsd)`, percentage ratios, token remaining,
+and the declared status threshold); contradictory rows fail closed instead of
+being repaired. Sync metadata with `hostsSynced > hostsTotal` is rejected rather
+than clamped. The complete response envelope (including the protocol response
+wrapper) is budgeted to the 64 KiB control-message limit: when a valid
+projection exceeds that budget, the larger of `byModel` and `quotas` is trimmed
+deterministically from its tail (binary-searched prefix) and, if still needed,
+the other array is trimmed as well; totals, `byProvider`, `byCost`, `budgets`,
+and `syncMeta` are preserved. Trimming is explicit in the response via
+`truncatedArrays` (subset of `["byModel", "quotas"]`), which drives the mobile
+truncation warning instead of false empty-detail states. The adapter re-checks
+the actual response envelope before returning it, and outputs that cannot fit
+even after trimming fail closed.
+Real aggregation/projection errors map to a generic `internal_error` with fixed
+`mobile.error.usage_unavailable` and no owner error detail, while a range
+mismatch or invalid owner overview fails closed instead of returning empty or
+zero data.
+
+The focused suites are `server/test/mobile-usage-projection.test.ts`,
+`server/test/mobile-usage-projection-sanitization.test.ts`,
+`server/test/mobile-usage-gateway.test.ts`,
+`server/test/mobile-usage-protocol.test.ts`, and
+`server/test/mobile-usage-source.test.ts` (synthetic isolated ledger; no real
+provider, credential, or user data).

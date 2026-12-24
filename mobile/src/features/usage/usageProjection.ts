@@ -187,6 +187,13 @@ export function projectMobileUsage(overview: MobileUsageOverview): MobileUsageSu
         .map((model) => model.model),
     )].sort(compareText),
   );
+  const mixedModels = Object.freeze(
+    [...new Set(
+      models
+        .filter((model) => model.costSource === 'mixed' && model.model.toLowerCase() !== 'unknown')
+        .map((model) => model.model),
+    )].sort(compareText),
+  );
   const unknownModelPresent = models.some((model) => model.model.toLowerCase() === 'unknown');
   const costRows = Object.freeze([
     Object.freeze({
@@ -233,6 +240,7 @@ export function projectMobileUsage(overview: MobileUsageOverview): MobileUsageSu
       rows: costRows,
     }),
     unpricedModels,
+    mixedModels,
     unknownModelPresent,
     models,
     providers,
@@ -244,5 +252,6 @@ export function projectMobileUsage(overview: MobileUsageOverview): MobileUsageSu
       hostsSynced: overview.syncMeta.hostsSynced,
       hostsTotal: overview.syncMeta.hostsTotal,
     }),
+    truncatedArrays: overview.truncatedArrays,
   });
 }

@@ -40,17 +40,20 @@ flag cannot enable demo data.
 | Artifacts | `src/features/runs/RunDetailModal.tsx` | `runs.artifacts` through the active Gateway handle | Task-scoped controlled diffs/media/services; unavailable, large, expired, permission, and out-of-scope failures stay explicit | Explicit demo build only |
 | Direct Assistant | `app/assistant.tsx` | `core.models` + `core.direct-chat` | streaming, cancellation, recovery and unknown-send locks; catalog permission/unsupported/incompatible/offline/unknown stay distinct | Explicit demo build only |
 | More | `app/(tabs)/more.tsx` | `GatewaySource`, device-local settings, and explicit unavailable rows | Connection/status and offline data management use real state; demo selector absent in production | Explicit demo build only |
-| Usage | `app/usage.tsx` | **Unavailable in production** | `ProductionEntryState` explicitly says no production adapter exists; no empty/success rendering; tracks `#414` | Explicit demo build only |
+| Usage | `app/usage.tsx` | `core.usage` (`usage.overview`, grant `usage.read`) through the negotiated Gateway handle | Authoritative, 64 KiB-bounded read-only `MobileUsageOverview` drives `MobileUsageController`/`UsageSummaryView`; empty/offline/permission-denied/unsupported/revoked/auth-rejected/incompatible/timeout/unknown/error stay distinct; mixed model costs stay separate; missing/unauthorized/incompatible capabilities remain explicit unavailable; no fixture fallback | Explicit demo build only |
 | Templates | `app/templates.tsx` | **Unavailable in production** | `ProductionEntryState` explicitly says no production adapter exists; no sample list or draft target; tracks `#414` | Explicit demo build only |
 | Settings | `app/settings.tsx` | AppShell-owned device-local `expo-secure-store` controller | Stored theme/language apply on cold AppShell start; More theme changes and Settings writes share the same persisted controller and validation; no fixture storage | Explicit demo build only |
 | Compose | `app/compose.tsx` | **Unavailable in production** | New-session creation has no production mobile protocol yet, so real mode shows explicit unavailable guidance and no `demoData` targets | Explicit demo build only |
 | Services | `app/(tabs)/more.tsx` | **Unavailable** | Disabled, non-interactive row labeled pending/outside current scope; explicitly outside `#414` with no `#414` link | Not applicable |
 | Diagnostics | `app/(tabs)/more.tsx` | **Unavailable** | Disabled, non-interactive row labeled pending/outside current scope; explicitly outside `#414` with no `#414` link | Not applicable |
 
-Usage, Templates, Compose, Services, and Diagnostics never render an empty or
-success state in production. Usage and Templates retain the `#414` reference in
-the matrix and unavailable state; Services and Diagnostics remain pending
-outside the current `#414` scope and do not point to that issue.
+Templates, Compose, Services, and Diagnostics never render an empty or success
+state in production. Templates retains the `#414` reference in the matrix and
+unavailable state; Services and Diagnostics remain pending outside the current
+`#414` scope and do not point to that issue. Usage is no longer an unavailable
+placeholder: in `real-ready` it requires the negotiated `core.usage`
+capability and `usage.overview` read method (granted only by `usage.read`), and
+rejects fixture/demo data unless the explicit demo build flag is enabled.
 
 ## State Rules
 
@@ -66,6 +69,22 @@ outside the current `#414` scope and do not point to that issue.
 - Permission-denied, unsupported, incompatible, offline, revoked/auth-rejected,
   unknown, and generic error outcomes have distinct screen presentation and
   recovery actions.
+- Usage accepts only the allowlisted `MobileUsageOverview` projection from
+  `usage.overview`; missing `core.usage`, missing `usage.overview` without a
+  grant, wrong revision/safety, `support: 'unknown'`, permission failures,
+  forbidden/expired/missing grant scopes, request-level revoked/auth-rejected/
+  incompatible/deadline failures, and invalid payloads never become empty/zero
+  or fixture data. Authoritative empty data alone renders the empty state. The
+  Gateway budget-trims oversized valid arrays deterministically to keep the
+  complete response inside the 64 KiB control limit and reports the trimmed
+  arrays through `truncatedArrays` so the mobile view warns about missing
+  detail instead of showing a false empty-detail state; it rejects inconsistent
+  budget math or `hostsSynced > hostsTotal` instead of repairing owner data.
+  Free-text fields use a shared positive allowlist (NFKC-normalized Unicode
+  letters/marks/numbers, spaces, limited safe punctuation and restricted `/`
+  segments; no `:`, `@`, `\`, `%`, `?`, `#`, quotes, controls, endpoint
+  literals, or reserved path roots) and fall back to `Host`/`unknown`/`null`
+  when disallowed; mobile validator rejects raw values and accepts the fallback.
 - Terminal Session failures from Work launch or transcript requests clear
   retained transcript rows and do not expose Reconnect; Runs preserves
   `GatewaySourceError(code='unknown')` as phase `unknown` with `source_unknown`.
@@ -86,7 +105,7 @@ outside the current `#414` scope and do not point to that issue.
   Compose;
 - isolated Gateway connection through fake native/Relay/E2EE/protocol adapters
   with controlled Host/Provider responses for Work, Session, Inbox, Runs,
-  Artifacts, and Direct Assistant;
+  Artifacts, Direct Assistant, and Usage;
 - Work-only minimal `sessions.read` capability versus Session full requirement;
 - empty, offline, unknown/error, permission-denied, unsupported capability,
   `support: 'unknown'`, and missing-scope outcomes;
@@ -94,7 +113,16 @@ outside the current `#414` scope and do not point to that issue.
   no-Reconnect terminal presentation; Runs unknown error preservation;
 - SecureStore controller cold-start preference application and shared
   More/Settings persistence;
-- explicit unavailable Usage/Templates/Compose states and device-local Settings.
+- explicit unavailable Templates/Compose states and device-local Settings;
+- `mobile/tests/usage-real-gateway.test.ts` covers the negotiated `core.usage`
+  capability, `usage.overview` request/range handling, real client error
+  mapping including revoked/auth-rejected/incompatible/timeout,
+  empty/invalid/permission/unsupported/unknown/generic-error/offline
+  distinction, `GatewayUsageSession` lifecycle/fencing, and inert production
+  demo runtime for Usage. Server usage suites additionally cover strict text
+  redaction variants, the 64 KiB envelope budget, mixed model cost sources,
+  invalid budget/sync metadata, grant-scope fail-closed behavior, concurrent
+  calls, and cancellation.
 
 The production bundle gate is `mobile/scripts/check-production-bundle.mjs`
 (`npm run check:production-bundle -- <dir...>`). It requires external Metro

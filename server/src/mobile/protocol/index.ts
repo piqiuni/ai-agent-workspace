@@ -14,3 +14,4 @@ export * from "./gatewaySessionReadModel.js";
 export * from "./pairingAdapter.js";
 export * from "./relayCredentialAdapter.js";
 export * from "./sqliteOperationLedger.js";
+export * from "./usageAdapter.js";

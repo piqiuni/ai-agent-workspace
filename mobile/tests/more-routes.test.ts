@@ -77,12 +77,15 @@ test('Expo routes gate development fixtures and preserve production state bounda
   assert.match(usageRoute, /useGatewaySource\(\)/);
   assert.match(usageRoute, /classifyProductionEntryCondition\(source, demoPreviewAvailable\)/);
   assert.match(usageRoute, /demoRuntime\.useDemoUsage\(demoEnabled, scenarioId\)/);
+  assert.match(usageRoute, /useGatewayUsage\(source, !demoEnabled\)/);
   assert.match(usageRoute, /<ProductionEntryState/);
-  assert.match(usageRoute, /trackingIssue="#414"/);
+  assert.doesNotMatch(usageRoute, /trackingIssue="#414"/);
   assert.doesNotMatch(usageRoute, /useFixtureUsage|fixtureGateway/);
   assert.match(usageRoute, /<UsageSummaryView/);
-  assert.match(usageRoute, /onLoad=\{\(range\) => reload\(range\)\}/);
-  assert.match(usageRoute, /onRefresh=\{\(\) => reload\(\)\}/);
+  assert.match(usageRoute, /onLoad=\{\(range\) => demo\.reload\(range\)\}/);
+  assert.match(usageRoute, /onLoad=\{\(range\) => real\.reload\(range\)\}/);
+  assert.match(usageRoute, /onRefresh=\{\(\) => demo\.reload\(\)\}/);
+  assert.match(usageRoute, /onRefresh=\{\(\) => real\.reload\(\)\}/);
   assert.match(usageRoute, /backAction=\{\{ label: copy\.common\.back, onPress: \(\) => router\.back\(\) \}\}/);
 
   const templatesRoute = source('app/templates.tsx');
@@ -218,14 +221,26 @@ test('wired feature states keep empty, error, offline, and unavailable outcomes 
     'loadingTitle',
     'permissionTitle',
     'unsupportedTitle',
+    'revokedTitle',
+    'authRejectedTitle',
+    'incompatibleTitle',
+    'timeoutTitle',
     'offlineTitle',
     'errorTitle',
     'unknownTitle',
     'emptyTitle',
     'staleNotice',
+    'mixedModels',
+    'noMixedModels',
+    'mixedModelNotice',
+    'truncatedNotice',
+    'modelsTruncatedNotice',
   ]) {
     assert.match(usageView, new RegExp(`copy\\.usage\\.${key}`), key);
   }
+  assert.match(usageView, /summary\.truncatedArrays\.length > 0/);
+  assert.match(usageView, /modelsTruncated\s*\?\s*null\s*:/);
+  assert.match(usageView, /quotasTruncated\s*\?\s*copy\.usage\.truncatedNotice/);
   const templatesView = source('src/features/templates/TemplateCatalogView.tsx');
   for (const key of [
     'loadingTitle',

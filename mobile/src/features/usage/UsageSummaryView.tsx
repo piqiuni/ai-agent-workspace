@@ -82,6 +82,8 @@ export function UsageSummaryView({
 }) {
   const { palette, copy } = useAppShell();
   const summary = state.summary;
+  const modelsTruncated = summary?.truncatedArrays.includes('byModel') ?? false;
+  const quotasTruncated = summary?.truncatedArrays.includes('quotas') ?? false;
   const now = summary?.generatedAt ?? Date.now();
   const rangeLabels: Record<MobileUsageRange, string> = {
     today: copy.usage.rangeToday,
@@ -118,6 +120,46 @@ export function UsageSummaryView({
         kind="error"
         title={copy.usage.unsupportedTitle}
         body={copy.usage.unsupportedBody}
+      />
+    );
+  } else if (state.phase === 'revoked') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.revokedTitle}
+        body={copy.usage.revokedBody}
+      />
+    );
+  } else if (state.phase === 'auth-rejected') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.authRejectedTitle}
+        body={copy.usage.authRejectedBody}
+      />
+    );
+  } else if (state.phase === 'incompatible') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.incompatibleTitle}
+        body={copy.usage.incompatibleBody}
+      />
+    );
+  } else if (state.phase === 'timeout') {
+    body = (
+      <StateView
+        kind="error"
+        title={copy.usage.timeoutTitle}
+        body={copy.usage.timeoutBody}
+        action={
+          <ActionButton
+            label={copy.usage.retry}
+            icon={RefreshCw}
+            onPress={() => void onRefresh()}
+            testID="retry-usage-timeout"
+          />
+        }
       />
     );
   } else if (initialOffline) {
@@ -202,6 +244,11 @@ export function UsageSummaryView({
         {state.errorCode === 'usage_invalid' ? (
           <View style={styles.noticeBlock}>
             <InlineNotice text={copy.usage.invalidNotice} tone="danger" />
+          </View>
+        ) : null}
+        {summary.truncatedArrays.length > 0 ? (
+          <View style={styles.noticeBlock}>
+            <InlineNotice text={copy.usage.truncatedNotice} tone="warning" />
           </View>
         ) : null}
 
@@ -296,8 +343,13 @@ export function UsageSummaryView({
 
         <SectionHeader title={copy.usage.quotas} detail={copy.usage.readOnly} />
         {summary.quotas.length === 0 ? (
-          <Text style={[styles.emptySection, { color: palette.muted }]}>
-            {copy.usage.noQuotas}
+          <Text
+            style={[
+              styles.emptySection,
+              { color: quotasTruncated ? palette.warning : palette.muted },
+            ]}
+          >
+            {quotasTruncated ? copy.usage.truncatedNotice : copy.usage.noQuotas}
           </Text>
         ) : (
           <View style={styles.stack}>
@@ -316,16 +368,42 @@ export function UsageSummaryView({
 
         <SectionHeader title={copy.usage.unpricedModels} />
         <View style={[styles.breakdown, { borderColor: palette.border, backgroundColor: palette.surface }]}>
-          {summary.unpricedModels.length === 0 && !summary.unknownModelPresent ? (
-            <Text style={[styles.rowDetail, { color: palette.success }]}>
-              {copy.usage.noUnpricedModels}
+          {modelsTruncated ? (
+            <Text style={[styles.rowDetail, { color: palette.warning }]} maxFontSizeMultiplier={1.8}>
+              {copy.usage.modelsTruncatedNotice}
             </Text>
+          ) : null}
+          {summary.unpricedModels.length === 0 && !summary.unknownModelPresent ? (
+            modelsTruncated ? null : (
+              <Text style={[styles.rowDetail, { color: palette.success }]}>
+                {copy.usage.noUnpricedModels}
+              </Text>
+            )
           ) : (
             <Text style={[styles.rowDetail, { color: palette.warning }]} maxFontSizeMultiplier={1.8}>
               {[
                 ...summary.unpricedModels,
                 ...(summary.unknownModelPresent ? [copy.usage.unknownModel] : []),
               ].join(' · ')}
+            </Text>
+          )}
+        </View>
+
+        <SectionHeader title={copy.usage.mixedModels} />
+        <View style={[styles.breakdown, { borderColor: palette.border, backgroundColor: palette.surface }]}>
+          {summary.mixedModels.length === 0 ? (
+            modelsTruncated ? (
+              <Text style={[styles.rowDetail, { color: palette.warning }]} maxFontSizeMultiplier={1.8}>
+                {copy.usage.modelsTruncatedNotice}
+              </Text>
+            ) : (
+              <Text style={[styles.rowDetail, { color: palette.success }]}>
+                {copy.usage.noMixedModels}
+              </Text>
+            )
+          ) : (
+            <Text style={[styles.rowDetail, { color: palette.warning }]} maxFontSizeMultiplier={1.8}>
+              {`${summary.mixedModels.join(' · ')} · ${copy.usage.mixedModelNotice}`}
             </Text>
           )}
         </View>

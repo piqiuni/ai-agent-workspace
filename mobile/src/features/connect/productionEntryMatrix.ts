@@ -94,9 +94,9 @@ export const MOBILE_PRODUCTION_ENTRY_MATRIX: readonly ProductionEntryMatrixRow[]
     {
       id: 'usage',
       route: 'app/usage.tsx',
-      productionBackend: 'unavailable',
+      productionBackend: 'gateway',
       developmentDemo: 'explicit-build-only',
-      trackingIssue: '#414',
+      trackingIssue: null,
     },
     {
       id: 'templates',

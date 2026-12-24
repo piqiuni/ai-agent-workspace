@@ -1,6 +1,11 @@
 import {
+  isUnsafeMobileUsageText,
+  parseSafeMobileUsageText,
+} from './usageTextSafety';
+import {
   MOBILE_USAGE_PROVIDERS,
   MOBILE_USAGE_RANGES,
+  MOBILE_USAGE_TRUNCATED_ARRAYS,
   type MobileUsageBudget,
   type MobileUsageBudgetScope,
   type MobileUsageBudgetStatus,
@@ -16,9 +21,10 @@ import {
   type MobileUsageRange,
   type MobileUsageSyncMeta,
   type MobileUsageTokenTotals,
+  type MobileUsageTruncatedArray,
 } from './types';
 
-const COST_SOURCES: readonly MobileUsageCostSource[] = ['native', 'estimated', 'unpriced'];
+const COST_SOURCES: readonly MobileUsageCostSource[] = ['native', 'estimated', 'unpriced', 'mixed'];
 const BUDGET_STATUSES: readonly MobileUsageBudgetStatus[] = [
   'ok',
   'warn',
@@ -29,11 +35,8 @@ const QUOTA_PROVIDERS: readonly MobileUsageQuotaProviderId[] = ['codex', 'claude
 const BUDGET_SCOPES: readonly MobileUsageBudgetScope[] = ['global', ...MOBILE_USAGE_PROVIDERS];
 const BILLING_MODES = ['api', 'subscription'] as const;
 
-const SECRET_TEXT =
-  /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret|cookie|authorization)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,})/i;
-const ABSOLUTE_PATH =
-  /(?:^|[\s"'`=(])(?:[A-Za-z]:[\\/]|\\\\[^\\s]+\\|\/(?:Users|home|root|tmp|var|etc|opt|mnt|private|Volumes|srv|usr|bin|Applications|Library)(?:\/|$)|\/Volumes\/|file:\/\/)/i;
-const URL_TEXT = /\b(?:https?|wss?):\/\//i;
+export { isUnsafeMobileUsageText } from './usageTextSafety';
+
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MONTH_UTC = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -47,19 +50,7 @@ function exactKeys(value: Record<string, unknown>, expected: readonly string[]):
 }
 
 function safeText(value: unknown, max = 160): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (
-    trimmed.length === 0 ||
-    trimmed.length > max ||
-    /[\u0000-\u001f\u007f]/.test(trimmed) ||
-    SECRET_TEXT.test(trimmed) ||
-    ABSOLUTE_PATH.test(trimmed) ||
-    URL_TEXT.test(trimmed)
-  ) {
-    return null;
-  }
-  return trimmed;
+  return parseSafeMobileUsageText(value, max);
 }
 
 function optionalText(value: unknown, max = 160): string | null | undefined {
@@ -70,7 +61,13 @@ function optionalText(value: unknown, max = 160): string | null | undefined {
 
 function safeId(value: unknown, max = 128): string | null {
   if (typeof value !== 'string' || value.length > max) return null;
-  if (!SAFE_ID.test(value) || value.includes('..') || SECRET_TEXT.test(value)) return null;
+  if (
+    !SAFE_ID.test(value) ||
+    value.includes('..') ||
+    isUnsafeMobileUsageText(value)
+  ) {
+    return null;
+  }
   return value;
 }
 
@@ -125,6 +122,9 @@ function nullablePositiveInt(value: unknown): number | null | undefined {
 function closeEnough(left: number, right: number): boolean {
   return Math.abs(left - right) <= 1e-6 * Math.max(1, Math.abs(left), Math.abs(right));
 }
+
+function budgetUsdClose(left: number, right: number): boolean { return Math.abs(left - right) <= 1e-5; }
+function budgetPercentClose(left: number, right: number): boolean { return Math.abs(left - right) <= 0.011; }
 
 function parseCacheHitRate(value: unknown): number | null | undefined {
   if (value === null) return null;
@@ -315,7 +315,8 @@ function parseModelBreakdown(value: unknown): MobileUsageModelBreakdown | null {
   if (
     (costSource === 'native' && estimatedCostUsd !== 0) ||
     (costSource === 'estimated' && nativeCostUsd !== 0) ||
-    (costSource === 'unpriced' && totalKnownCostUsd !== 0)
+    (costSource === 'unpriced' && totalKnownCostUsd !== 0) ||
+    (costSource === 'mixed' && (nativeCostUsd === 0 || estimatedCostUsd === 0))
   ) {
     return null;
   }
@@ -610,6 +611,27 @@ function parseBudget(value: unknown): MobileUsageBudget | null {
     return null;
   }
   if (
+    monthlyUsdLimit !== null &&
+    remainingUsd !== null &&
+    usdUsedPercent !== null
+  ) {
+    const expectedRemaining = Math.max(0, monthlyUsdLimit - usedUsd);
+    const expectedPercent = Math.round((usedUsd / monthlyUsdLimit) * 10_000) / 100;
+    if (!budgetUsdClose(remainingUsd, expectedRemaining)) return null;
+    if (!budgetPercentClose(usdUsedPercent, expectedPercent)) return null;
+  }
+  if (
+    monthlyTokenLimit !== null &&
+    remainingTokens !== null &&
+    tokenUsedPercent !== null
+  ) {
+    const expectedRemaining = Math.max(0, monthlyTokenLimit - usedTokens);
+    const expectedPercent =
+      Math.round((usedTokens / monthlyTokenLimit) * 10_000) / 100;
+    if (remainingTokens !== expectedRemaining) return null;
+    if (!budgetPercentClose(tokenUsedPercent, expectedPercent)) return null;
+  }
+  if (
     expectedBudgetStatus(usdUsedPercent, tokenUsedPercent, warnThresholdPercent) !== status
   ) {
     return null;
@@ -663,6 +685,13 @@ function uniqueBy<T>(items: readonly T[], key: (item: T) => string): boolean {
   return new Set(items.map(key)).size === items.length;
 }
 
+function parseTruncatedArrays(value: unknown): readonly MobileUsageTruncatedArray[] | null {
+  if (!Array.isArray(value) || value.length > MOBILE_USAGE_TRUNCATED_ARRAYS.length) return null;
+  const allowed = new Set<unknown>(MOBILE_USAGE_TRUNCATED_ARRAYS);
+  if (value.some((entry) => !allowed.has(entry)) || new Set(value).size !== value.length) return null;
+  return Object.freeze(MOBILE_USAGE_TRUNCATED_ARRAYS.filter((entry) => value.includes(entry)));
+}
+
 export function isMobileUsageRange(value: unknown): value is MobileUsageRange {
   return MOBILE_USAGE_RANGES.includes(value as MobileUsageRange);
 }
@@ -680,6 +709,7 @@ export function validateMobileUsageOverview(value: unknown): MobileUsageOverview
       'quotas',
       'budgets',
       'syncMeta',
+      'truncatedArrays',
     ]) ||
     !isMobileUsageRange(value.range)
   ) {
@@ -689,11 +719,13 @@ export function validateMobileUsageOverview(value: unknown): MobileUsageOverview
   const totals = parseTotals(value.totals);
   const byCost = parseCostBreakdown(value.byCost);
   const syncMeta = parseSyncMeta(value.syncMeta);
+  const truncatedArrays = parseTruncatedArrays(value.truncatedArrays);
   if (
     generatedAt === null ||
     totals === null ||
     byCost === null ||
     syncMeta === null ||
+    truncatedArrays === null ||
     !Array.isArray(value.byModel) ||
     value.byModel.length > 500 ||
     !Array.isArray(value.byProvider) ||
@@ -749,5 +781,6 @@ export function validateMobileUsageOverview(value: unknown): MobileUsageOverview
     quotas: Object.freeze(quotaRows),
     budgets: Object.freeze(budgetRows),
     syncMeta,
+    truncatedArrays,
   });
 }
