@@ -237,6 +237,22 @@ test('usage validation rejects leaked paths, secret-shaped text, mismatched rang
 test('usage validation rejects extended URL, path, identity, control, and hostile text variants', async () => {
   const base = await readyRaw();
   const variants = [
+    '/Users?x',
+    '/etc#passwd',
+    '/workspace#frag',
+    '/workspace:secret',
+    '/workspace%2Falice',
+    '%2Fworkspace%2Falice',
+    '%2FUsers%2Falice%2Fsecret',
+    'C:Users\\alice',
+    'C:foo.txt',
+    'about:blank',
+    'about:config',
+    'vbscript:msgbox',
+    'chrome:settings',
+    'intent:#Intent;end',
+    'view-source:foo',
+    '..\\foo\\bar',
     '<alice@example.com>',
     '[alice@example.com]',
     '{alice@example.com}',
@@ -276,6 +292,53 @@ test('usage validation rejects extended URL, path, identity, control, and hostil
     'word\u200djoiner',
     'zero\u200bwidth',
     'bidi\u202eoverride',
+    'qwen2.5-coder:32b',
+    'localhost',
+    'LOCALHOST',
+    'my-localhost-host',
+    '127.0.0.1',
+    '192.168.1.1',
+    'host:8080',
+    '[2001:db8::1]',
+    '::1',
+    '..',
+    '../foo',
+    'x/../y',
+    'x/./y',
+    'x//y',
+    '/openai/gpt',
+    'openai//gpt',
+    'x/workspace/alice',
+    'x/Users/alice',
+    'x/etc/passwd',
+    'x/home/alice',
+    '%2e%2e/foo',
+    'openai/workspace',
+    'openai/projects/model',
+    'openai/app',
+    'a|b',
+    'a<b',
+    'a>b',
+    'a{b}',
+    'a"b',
+    'a`b',
+    'a=b',
+    'a;b',
+    'a$b',
+    'a^b',
+    'a*b',
+    'a!b',
+    'a[b]',
+    'line\u2028separator',
+    'para\u2029separator',
+    'c1\u0085control',
+    'soft\u00adhyphen',
+    'lrm\u200emark',
+    'lri\u2066isolate',
+    'word\u206fjoiner',
+    'bom\ufeffmark',
+    'tab\tchar',
+    'newline\nchar',
   ];
   for (const variant of variants) {
     const host = clone(base);
@@ -293,6 +356,37 @@ test('usage validation rejects extended URL, path, identity, control, and hostil
     const hostId = clone(base);
     hostId.quotas[0]!.hostId = variant;
     assert.equal(validateMobileUsageOverview(hostId), null, `hostId ${variant}`);
+  }
+});
+
+test('usage validation accepts allowlisted display/model samples and normalizes safe NFKC text', async () => {
+  const positives: Array<readonly [string, string]> = [
+    ['gpt-5.2', 'gpt-5.2'],
+    ['claude-sonnet-4-5', 'claude-sonnet-4-5'],
+    ['Studio PC', 'Studio PC'],
+    ['中文模型名', '中文模型名'],
+    ['openai/gpt-4.1', 'openai/gpt-4.1'],
+    ['meta-llama/Llama-3.3', 'meta-llama/Llama-3.3'],
+    ['Team/Plus', 'Team/Plus'],
+    ['gateway.example.com', 'gateway.example.com'],
+    ["O'Brien Labs", "O'Brien Labs"],
+    ['A & B', 'A & B'],
+    ['Model (Beta)', 'Model (Beta)'],
+    ['Ｓｔｕｄｉｏ ＰＣ', 'Studio PC'],
+    ['ｇｐｔ－５．２', 'gpt-5.2'],
+  ];
+  for (const [input, expected] of positives) {
+    const raw = clone(await readyRaw());
+    raw.quotas[0]!.hostName = input;
+    raw.quotas[0]!.limitName = input;
+    raw.quotas[0]!.planType = input;
+    raw.byModel[0]!.model = input;
+    const validated = validateMobileUsageOverview(raw);
+    assert.ok(validated, input);
+    assert.equal(validated.quotas[0]?.hostName, expected, input);
+    assert.equal(validated.quotas[0]?.limitName, expected, input);
+    assert.equal(validated.quotas[0]?.planType, expected, input);
+    assert.equal(validated.byModel[0]?.model, expected, input);
   }
 });
 

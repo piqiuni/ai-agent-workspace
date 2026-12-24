@@ -1,4 +1,7 @@
-import { isUnsafeMobileUsageText } from './usageTextSafety';
+import {
+  isUnsafeMobileUsageText,
+  parseSafeMobileUsageText,
+} from './usageTextSafety';
 import {
   MOBILE_USAGE_PROVIDERS,
   MOBILE_USAGE_RANGES,
@@ -47,17 +50,7 @@ function exactKeys(value: Record<string, unknown>, expected: readonly string[]):
 }
 
 function safeText(value: unknown, max = 160): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (
-    trimmed.length === 0 ||
-    trimmed.length > max ||
-    isUnsafeMobileUsageText(value) ||
-    isUnsafeMobileUsageText(trimmed)
-  ) {
-    return null;
-  }
-  return trimmed;
+  return parseSafeMobileUsageText(value, max);
 }
 
 function optionalText(value: unknown, max = 160): string | null | undefined {

@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { roundUsd, sanitizeUsageText } from "../../usage/pricing.js";
-import { sanitizeProjectionText } from "../protocol/projectionSanitizer.js";
+import { roundUsd } from "../../usage/pricing.js";
 import type {
   UsageBudgetStatus,
   UsageCostBreakdown,
@@ -68,22 +67,20 @@ export const MOBILE_USAGE_MAX_RESULT_BYTES =
 
 const SECRET_TEXT =
   /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|client[_-]?key|app[_-]?key|ssh[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|passphrase|secret|cookie|cookies|set-cookie|authorization|credential|credentials|clientSecret|apiKey)\s*[:=]|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
-const DANGEROUS_SCHEME =
-  /\b(?:mailto|file|data|javascript|blob|ftp|ftps|sftp|ssh|git\+ssh|http|https|ws|wss|tel|urn):/i;
-const ANY_SCHEME_URL = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\//i;
-const PROTOCOL_RELATIVE = /\/\/[A-Za-z0-9._~%-]+/;
-const AT_SIGN = /[@＠]/u;
-const POSIX_ROOTS =
-  "actions-runner|app|applications|apps|bin|boot|build|builds|code|data|dev|etc|github|home|lib|lib32|lib64|library|media|mnt|nix|opt|private|proc|project|projects|repo|repos|root|run|sbin|sdcard|share|snap|srv|storage|sys|system|tmp|users|usr|var|volumes|work|workspace|workspaces|www";
-const POSIX_ABSOLUTE = new RegExp(`/(?:${POSIX_ROOTS})(?:[\\\\/]|$)`, "i");
-const WINDOWS_DRIVE = /\b[A-Za-z]:[\\/]/;
-const WINDOWS_ROOT_RELATIVE = new RegExp(
-  `\\\\+(?:${POSIX_ROOTS})(?:[\\\\/]|$)`,
-  "i",
-);
-const DOUBLE_BACKSLASH = /\\\\/;
-const TILDE_PATH = /~[A-Za-z0-9._-]*[\\/]/;
+// Positive allowlist for free-text display fields. Keep this list and the
+// mobile usageTextSafety.ts implementation in lockstep.
 const CONTROL_OR_FORMAT = /[\p{C}\p{Zl}\p{Zp}]/u;
+const ALLOWED_MOBILE_TEXT = /^[\p{L}\p{M}\p{N} ._+\-,&'()/]*$/u;
+const SAFE_PATH_SEGMENT = /^[\p{L}\p{M}\p{N}._+-]+$/u;
+const RESERVED_PATH_ROOTS = new Set([
+  "actions-runner", "app", "applications", "apps", "bin", "boot", "build", "builds",
+  "code", "data", "dev", "etc", "github", "home", "lib", "lib32", "lib64", "library",
+  "media", "mnt", "nix", "opt", "private", "proc", "project", "projects", "repo",
+  "repos", "root", "run", "sbin", "sdcard", "share", "snap", "srv", "storage", "sys",
+  "system", "tmp", "user", "users", "usr", "var", "volumes", "windows", "work",
+  "workspace", "workspaces", "www",
+]);
+const IPV4_LITERAL = /(?:^|[^0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:$|[^0-9])/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MONTH_UTC = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -150,20 +147,20 @@ function hashSuffix(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex").slice(0, 12);
 }
 
-function isUnsafeMobileText(value: string): boolean {
-  for (const text of [value, value.normalize("NFKC")]) {
+function hasLocalhostLabel(text: string): boolean {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes("localhost");
+}
+
+function hasUnsafePathStructure(text: string): boolean {
+  if (!text.includes("/")) return false;
+  if (text.startsWith("/") || text.endsWith("/") || text.includes("//")) return true;
+  for (const segment of text.split("/")) {
     if (
-      CONTROL_OR_FORMAT.test(text) ||
-      SECRET_TEXT.test(text) ||
-      DANGEROUS_SCHEME.test(text) ||
-      ANY_SCHEME_URL.test(text) ||
-      PROTOCOL_RELATIVE.test(text) ||
-      AT_SIGN.test(text) ||
-      POSIX_ABSOLUTE.test(text) ||
-      WINDOWS_DRIVE.test(text) ||
-      WINDOWS_ROOT_RELATIVE.test(text) ||
-      DOUBLE_BACKSLASH.test(text) ||
-      TILDE_PATH.test(text)
+      segment.length === 0 ||
+      segment === "." ||
+      segment === ".." ||
+      !SAFE_PATH_SEGMENT.test(segment) ||
+      RESERVED_PATH_ROOTS.has(segment.toLowerCase())
     ) {
       return true;
     }
@@ -171,19 +168,29 @@ function isUnsafeMobileText(value: string): boolean {
   return false;
 }
 
-function sanitizeMobileText(value: string, max: number): string | null {
-  if (isUnsafeMobileText(value)) return null;
-  const sanitized = sanitizeProjectionText(value).replace(/\s+/g, " ").trim();
-  if (sanitized.length === 0) return null;
-  const clipped = sanitizeUsageText(sanitized, max);
+function normalizeMobileText(value: string, max: number): string | null {
+  if (CONTROL_OR_FORMAT.test(value)) return null;
+  const normalized = value.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (normalized.length === 0 || normalized.length > max) return null;
   if (
-    clipped.length === 0 ||
-    clipped.length > max ||
-    isUnsafeMobileText(clipped)
+    !ALLOWED_MOBILE_TEXT.test(normalized) ||
+    /(?:^|\s)\.{1,2}(?:\s|$)/.test(normalized) ||
+    SECRET_TEXT.test(normalized) ||
+    hasUnsafePathStructure(normalized) ||
+    hasLocalhostLabel(normalized) ||
+    IPV4_LITERAL.test(normalized)
   ) {
     return null;
   }
-  return clipped;
+  return normalized;
+}
+
+function isUnsafeMobileText(value: string): boolean {
+  return normalizeMobileText(value, 1024) === null;
+}
+
+function sanitizeMobileText(value: string, max: number): string | null {
+  return normalizeMobileText(value, max);
 }
 
 function safeMobileId(value: unknown, prefix: "host" | "limit"): string {

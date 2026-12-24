@@ -18,10 +18,16 @@ installation, and machine configuration.
   including cost-source consistency (including honest `mixed` model rows that
   preserve both native and estimated USD), quota window percentages, budget math
   relations within rounding tolerance, budget status thresholds, opaque IDs,
-  bounded arrays, and text safe for display. Raw owner response fields, any
-  absolute/tilde/Windows/UNC paths (including `/workspace` and `/projects`),
-  any-scheme or userinfo URLs, email/username forms, control/bidi characters,
-  and secret-shaped labels are rejected.
+  bounded arrays, and text safe for display. Display text uses a shared positive
+  allowlist: raw Unicode control/format/line separators are rejected, then NFKC
+  normalization must contain only Unicode letters/marks/numbers, ASCII spaces,
+  and `. _ + - , & ' ( ) /`; `/` is restricted to middle safe-token segments and
+  rejects `.`/`..` plus reserved root names. This rejects raw owner fields,
+  URLs/schemes/userinfo (`:`, `@`, `\`, `%`, `?`, `#`, quotes, etc.), paths,
+  emails/handles, `localhost`, IPv4 literals, and control/bidi/zero-width text
+  in one rule; `qwen2.5-coder:32b` style labels fail closed to `unknown` while
+  normal labels like `gpt-5.2`, `openai/gpt-4.1`, `Studio PC`, `中文模型名` pass.
+  Secret-shaped labels remain rejected by a targeted secret rule.
 - `projectMobileUsage` keeps cost sources separate: native reported USD,
   estimated API USD, subscription API-equivalent estimate, unpriced usage, and
   mixed model rows (both native and estimated amounts preserved). Unpriced rows

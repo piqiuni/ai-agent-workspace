@@ -80,6 +80,11 @@ rejects fixture/demo data unless the explicit demo build flag is enabled.
   arrays through `truncatedArrays` so the mobile view warns about missing
   detail instead of showing a false empty-detail state; it rejects inconsistent
   budget math or `hostsSynced > hostsTotal` instead of repairing owner data.
+  Free-text fields use a shared positive allowlist (NFKC-normalized Unicode
+  letters/marks/numbers, spaces, limited safe punctuation and restricted `/`
+  segments; no `:`, `@`, `\`, `%`, `?`, `#`, quotes, controls, endpoint
+  literals, or reserved path roots) and fall back to `Host`/`unknown`/`null`
+  when disallowed; mobile validator rejects raw values and accepts the fallback.
 - Terminal Session failures from Work launch or transcript requests clear
   retained transcript rows and do not expose Reconnect; Runs preserves
   `GatewaySourceError(code='unknown')` as phase `unknown` with `source_unknown`.

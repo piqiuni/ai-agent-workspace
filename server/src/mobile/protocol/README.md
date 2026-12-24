@@ -176,14 +176,32 @@ registers `server/src/mobile/protocol/usageAdapter.ts` with the default
 Responses are projected into the mobile `MobileUsageOverview` allowlist before
 crossing the protocol boundary: owner/settings fields, timezone, daily series,
 subscription windows, pricing metadata, raw errors, workspace paths, session
-titles, and workspace labels are not part of the response. Text fields are
-sanitized with `sanitizeProjectionText` (any-scheme and userinfo URLs, POSIX
-roots including `/workspace` and `/projects`, `~/` home paths, Windows/UNC
-paths, credential assignments, headers, and known secret tokens), then checked
-against the mobile text rules; remaining unsafe text (for example emails,
-`@handle`/userinfo forms, email/username patterns, or control/bidi characters)
-falls back to a safe generic label or `null` instead of passing through, and
-unsafe opaque IDs are replaced with deterministic opaque IDs. Model costs keep
+titles, and workspace labels are not part of the response. Free-text display
+fields (`hostName`, `limitName`, `planType`, `model`) go through a positive
+allowlist shared byte-for-byte with `mobile/src/features/usage/usageTextSafety.ts`:
+the value is rejected if raw input contains any Unicode control/format/line/
+paragraph separator (`\p{C}`, `\p{Zl}`, `\p{Zp}`); otherwise it is NFKC-normalized,
+whitespace-collapsed, bounded, and accepted only if every character is a
+Unicode letter/mark/number, ASCII space, or one of `. _ + - , & ' ( ) /`.
+Everything else — including `:`, `@`, `\`, `%`, `?`, `#`, `~`, quotes,
+brackets/braces, `=`, `;`, `$`, `^`, `*`, `|`, `!` — fails closed to fallback
+(`Host`/`unknown`/`null`), covering opaque schemes, URLs/userinfo, emails and
+handles, percent-encoded paths, Windows/POSIX/tilde paths, and control or
+bidi/zero-width text in one rule. `/` is allowed only as a middle separator:
+no leading/trailing slash or `//`, each segment must be a safe letter/mark/
+number/`. _ + -` token, `.`/`..` segments and reserved system/path root names
+(`workspace`, `workspaces`, `project(s)`, `home`, `users`, `user`, `etc`, `var`,
+`tmp`, `opt`, `root`, `mnt`, `srv`, `private`, `app`, `usr`, `bin`, `lib`,
+`proc`, `sys`, `dev`, `data`, etc.) are rejected, so names such as
+`openai/gpt-4.1` and `meta-llama/Llama-3.3` survive while path-like labels do
+not. Bare `localhost` labels, IPv4 literals (`127.0.0.1`), IPv6/bracket
+addresses, and `host:port` are rejected (colon/brackets are not in the
+allowlist); ordinary controlled host display names/domain-style labels such as
+`Studio PC` or `gateway.example.com` are retained. Known secret-shaped labels
+(`sk-…`, `Bearer …`, PEM markers, JWTs) remain rejected by a targeted secret
+rule. Model labels with disallowed punctuation such as `qwen2.5-coder:32b` are
+intentionally downgraded to `unknown`. Unsafe opaque IDs are replaced with
+deterministic opaque IDs. Model costs keep
 the original `nativeCostUsd` and `estimatedCostUsd`; rows containing both use
 `costSource: "mixed"` without folding one source into the other. Unpriced models
 remain `costSource: "unpriced"` with zero known cost and unknown cache-hit
@@ -210,6 +228,7 @@ mismatch or invalid owner overview fails closed instead of returning empty or
 zero data.
 
 The focused suites are `server/test/mobile-usage-projection.test.ts`,
+`server/test/mobile-usage-projection-sanitization.test.ts`,
 `server/test/mobile-usage-gateway.test.ts`,
 `server/test/mobile-usage-protocol.test.ts`, and
 `server/test/mobile-usage-source.test.ts` (synthetic isolated ledger; no real

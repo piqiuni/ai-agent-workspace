@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  MobileUsageProjectionError,
-  projectMobileUsageOverview,
-} from "../src/mobile/usage/index.js";
+import { projectMobileUsageOverview } from "../src/mobile/usage/projection.js";
+import { MobileUsageProjectionError } from "../src/mobile/usage/types.js";
 import type { UsageOverviewResponse } from "../src/usage/types.js";
 export const MOBILE_USAGE_FIXTURE_NOW = 1_800_000_000_000;
 
@@ -474,68 +472,6 @@ test("mobile usage projection redacts paths, URLs, secrets, and unsafe opaque ID
     "private",
   ]) {
     assert.equal(serialized.includes(leaked), false, leaked);
-  }
-});
-
-test("mobile usage projection rejects or redacts full URL, POSIX/home path, email, identity, and control variants", () => {
-  const variants = [
-    "<alice@example.com>",
-    "[alice@example.com]",
-    "{alice@example.com}",
-    "“alice@example.com”",
-    "联系人：alice@example.com",
-    "（alice@example.com）",
-    "x/foo@example.com",
-    "dir\\foo@example.com",
-    "x/@alice",
-    "<@alice>",
-    "alice@example.com",
-    "alice@prod-host",
-    "@alice",
-    "fullwidth＠example.com",
-    "mailto:alice@example.com",
-    "mailto:alice",
-    "ftp://files.example.invalid/a",
-    "file:///workspace/secret",
-    "ssh://alice:secret@prod-host",
-    "wss://user:pass@example.invalid/socket",
-    "git+ssh://alice@example.invalid/repo",
-    "/workspace/alice/secret",
-    "/projects/acme/private",
-    "/app/private",
-    "~/models/private",
-    "~alice/private",
-    "~alice\\private",
-    "\\Users\\alice\\secret",
-    "\\workspace\\alice\\secret",
-    "\\\\prod-host\\share\\secret",
-    "//host/share",
-    "\\\\?\\C:\\Users\\alice\\secret",
-    "C:\\Users\\alice\\secret",
-    "control\u0007char",
-    "word\u2060joiner",
-    "word\u200djoiner",
-    "zero\u200bwidth",
-    "bidi\u202eoverride",
-  ];
-  for (const variant of variants) {
-    const raw = mobileUsageOverviewFixture();
-    raw.quotas[0]!.hostName = variant;
-    raw.quotas[0]!.limitName = variant;
-    raw.quotas[0]!.planType = variant;
-    raw.quotas[0]!.hostId = variant;
-    raw.quotas[0]!.limitId = variant;
-    raw.byModel[0]!.model = variant;
-    const projected = projectMobileUsageOverview(raw);
-    const quota = projected.quotas[0]!;
-    const model = projected.byModel[0]!;
-    assert.match(quota.hostId, /^host-[0-9a-f]{12}$/, variant);
-    assert.match(quota.limitId, /^limit-[0-9a-f]{12}$/, variant);
-    assert.equal(quota.hostName, "Host", variant);
-    assert.equal(quota.limitName, null, variant);
-    assert.equal(quota.planType, null, variant);
-    assert.equal(model.model, "unknown", variant);
-    assert.equal(JSON.stringify(projected).includes(variant), false, variant);
   }
 });
 
