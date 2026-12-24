@@ -124,6 +124,17 @@ test('resolveMobileComposeCapability separates read and write grant denial clean
         id: MOBILE_COMPOSE_CAPABILITY,
         revision: 1,
         support: 'supported',
+        methods: [{ name: MOBILE_COMPOSE_CREATE_METHOD, revision: 1, safety: 'operation' }],
+      },
+    ]),
+    { ok: false, reason: 'permission-denied', errorCode: 'sessions-read-not-granted' },
+  );
+  assert.deepEqual(
+    resolveMobileComposeCapability([
+      {
+        id: MOBILE_COMPOSE_CAPABILITY,
+        revision: 1,
+        support: 'supported',
         methods: [{ name: MOBILE_COMPOSE_TARGETS_METHOD, revision: 1, safety: 'read' }],
       },
     ]),
@@ -346,8 +357,8 @@ test('controller handles empty/truncated, journal lock, no auto-replay, reconcil
   await remounted.dispose();
   await ctrl.dispose();
 
-  // 3. Explicit dismiss clears lock and next submit issues a brand-new operationId.
-  let resolveState: 'in_progress' | 'rejected' = 'in_progress';
+  // 3. not_seen keeps lock; rejected settles; accepted keeps draft; completed clears draft & modelId; authorization_revoked transitions to revoked.
+  let resolveState: 'in_progress' | 'not_seen' | 'rejected' = 'in_progress';
   const dismissClient: ComposeGatewayClient = {
     writeAccess: { canCreate: true, reason: 'ready' },
     readTargets: async () => validTargets(),
@@ -368,6 +379,11 @@ test('controller handles empty/truncated, journal lock, no auto-replay, reconcil
   await dismissCtrl.submit();
   await dismissCtrl.checkOperationStatus();
   assert.equal(dismissCtrl.getState().noticeCode, 'in-progress');
+  resolveState = 'not_seen';
+  await dismissCtrl.checkOperationStatus();
+  assert.equal(dismissCtrl.getState().phase, 'outcome_unknown');
+  assert.ok(dismissCtrl.getState().pending);
+  assert.equal((await dismissCtrl.submit()).kind, 'blocked');
   await dismissCtrl.dismissPending();
   assert.equal(dismissCtrl.getState().phase, 'ready');
   assert.equal(dismissCtrl.getState().pending, null);
@@ -379,6 +395,127 @@ test('controller handles empty/truncated, journal lock, no auto-replay, reconcil
   assert.equal(dismissCtrl.getState().noticeCode, 'rejected');
   assert.equal(draftCleared, 1);
   await dismissCtrl.dispose();
+
+  // 4. accepted does NOT clear prompt/modelId/draft; completed clears all three.
+  const acceptedCtrl = new MobileComposeController(
+    {
+      writeAccess: { canCreate: true, reason: 'ready' },
+      readTargets: async () => validTargets(),
+      createSession: async () => ({
+        state: 'accepted',
+        resultRef: { kind: 'conversation', id: 'sess:v1:acc1' },
+      }),
+      resolveOperation: async ({ operationId }) => ({ operationId, state: 'not_seen' }),
+    },
+    {
+      pendingJournal: makeJournal(),
+      createOperationId: nextOp,
+      onDraftClear: () => {
+        draftCleared += 1;
+      },
+    },
+  );
+  await acceptedCtrl.load();
+  acceptedCtrl.setModelId('gpt-4.1');
+  acceptedCtrl.setPrompt('Keep me until completed');
+  assert.equal((await acceptedCtrl.submit()).kind, 'completed');
+  assert.equal(acceptedCtrl.getState().prompt, 'Keep me until completed');
+  assert.equal(acceptedCtrl.getState().modelId, 'gpt-4.1');
+  assert.equal(draftCleared, 1);
+  await acceptedCtrl.dispose();
+
+  const completedCtrl = new MobileComposeController(
+    {
+      writeAccess: { canCreate: true, reason: 'ready' },
+      readTargets: async () => validTargets(),
+      createSession: async () => ({
+        state: 'completed',
+        resultRef: { kind: 'conversation', id: 'sess:v1:done1' },
+      }),
+      resolveOperation: async ({ operationId }) => ({ operationId, state: 'not_seen' }),
+    },
+    {
+      pendingJournal: makeJournal(),
+      createOperationId: nextOp,
+      onDraftClear: () => {
+        draftCleared += 1;
+      },
+    },
+  );
+  await completedCtrl.load();
+  completedCtrl.setModelId('gpt-4.1');
+  completedCtrl.setPrompt('Clear me on completed');
+  assert.equal((await completedCtrl.submit()).kind, 'completed');
+  assert.equal(completedCtrl.getState().prompt, '');
+  assert.equal(completedCtrl.getState().modelId, '');
+  assert.equal(draftCleared, 2);
+  await completedCtrl.dispose();
+
+  // 5. rejected with authorization_revoked transitions to revoked.
+  const revokedCtrl = new MobileComposeController(
+    {
+      writeAccess: { canCreate: true, reason: 'ready' },
+      readTargets: async () => validTargets(),
+      createSession: async () => ({
+        state: 'rejected',
+        errorCode: 'authorization_revoked',
+      }),
+      resolveOperation: async ({ operationId }) => ({ operationId, state: 'not_seen' }),
+    },
+    {
+      pendingJournal: makeJournal(),
+      createOperationId: nextOp,
+    },
+  );
+  await revokedCtrl.load();
+  await revokedCtrl.submit();
+  assert.equal(revokedCtrl.getState().phase, 'revoked');
+  await revokedCtrl.dispose();
+
+  // 6. settle() failure keeps Compose locked with journal-unavailable.
+  const failingSettleJournal = {
+    loadPending: async () => null,
+    begin: async ({ operationId }: { operationId: string }) => ({
+      operationId,
+      mode: 'cli' as const,
+      targetId: 'ws-verified',
+      state: 'pending' as const,
+      resultRef: null,
+      recordedAt: 1,
+    }),
+    markOutcomeUnknown: async () => {},
+    settle: async () => {
+      throw new Error('disk_full');
+    },
+  };
+  const settleFailCtrl = new MobileComposeController(
+    {
+      writeAccess: { canCreate: true, reason: 'ready' },
+      readTargets: async () => validTargets(),
+      createSession: async () => ({
+        state: 'completed',
+        resultRef: { kind: 'conversation', id: 'sess:v1:stuck1' },
+      }),
+      resolveOperation: async ({ operationId }) => ({ operationId, state: 'not_seen' }),
+    },
+    {
+      pendingJournal: failingSettleJournal,
+      createOperationId: nextOp,
+      onDraftClear: () => {
+        draftCleared += 1;
+      },
+    },
+  );
+  await settleFailCtrl.load();
+  settleFailCtrl.setPrompt('Must stay locked');
+  const settleOutcome = await settleFailCtrl.submit();
+  assert.equal(settleOutcome.kind, 'outcome_unknown');
+  assert.equal(settleFailCtrl.getState().phase, 'outcome_unknown');
+  assert.equal(settleFailCtrl.getState().noticeCode, 'journal-unavailable');
+  assert.ok(settleFailCtrl.getState().pending);
+  assert.equal(settleFailCtrl.getState().prompt, 'Must stay locked');
+  assert.equal(draftCleared, 2);
+  await settleFailCtrl.dispose();
 });
 
 test('compose production modules contain zero fixture/demo/node/Buffer leaks and navigate authoritatively', () => {

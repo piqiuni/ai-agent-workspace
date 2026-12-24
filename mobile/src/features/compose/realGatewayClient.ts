@@ -99,7 +99,7 @@ export function resolveMobileComposeCapability(
       isRecord(entry) && entry.name === MOBILE_COMPOSE_CREATE_METHOD,
   );
   if (!readMethod) {
-    if (capability.methods.length === 0) {
+    if (capability.methods.length === 0 || createMethod !== undefined) {
       return {
         ok: false,
         reason: 'permission-denied',

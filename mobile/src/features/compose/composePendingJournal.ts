@@ -10,6 +10,10 @@ import type {
 } from './types';
 
 export const COMPOSE_OPERATION_METHOD = 'sessions.create';
+// Reuse domain 'composer' (filtered strictly by method: 'sessions.create' and
+// non-exclusive begin) so connectionRecovery.ts blocks reconnect replay on
+// write_outcome_unknown without modifying operationJournal.ts or colliding with
+// unknownWriteGuard.ts keys ('sovrel.composer.*').
 const COMPOSE_DOMAIN = 'composer';
 const COMPOSE_PHASE = 'dispatch';
 

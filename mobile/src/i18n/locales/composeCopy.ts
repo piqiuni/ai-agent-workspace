@@ -91,7 +91,8 @@ export const enComposeCopy = {
   dismissPending: 'Dismiss and start new',
   rejectedNotice: 'The Gateway rejected this request before creating a session. Your draft was kept.',
   sessionCreatedTitle: 'Session created',
-  assistantHandoffNotice: 'Opened from a newly created Direct Assistant chat.',
+  assistantHandoffNotice:
+    'A new Direct Assistant chat was created on the Gateway. It is not automatically loaded here; refresh history to select it.',
 };
 
 export const zhComposeCopy: Readonly<Record<keyof typeof enComposeCopy, string>> = {
@@ -187,5 +188,6 @@ export const zhComposeCopy: Readonly<Record<keyof typeof enComposeCopy, string>>
   dismissPending: '解除锁定并新建',
   rejectedNotice: '网关在创建前拒绝了此请求，草稿已保留。',
   sessionCreatedTitle: '会话已创建',
-  assistantHandoffNotice: '已从新建的 Direct Assistant 对话跳转至此。',
+  assistantHandoffNotice:
+    '已在网关创建新的 Direct Assistant 对话；当前视图不会自动加载该对话，请刷新历史记录后选择。',
 };

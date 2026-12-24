@@ -284,26 +284,32 @@ export class MobileComposeController {
         return { kind: 'blocked' };
       }
       if (receipt.state === 'completed' || receipt.state === 'accepted') {
-        await this.pendingJournal.settle(operationId).catch(() => undefined);
-        this.onDraftClear?.();
+        const settled = await this.settlePending(operationId, receipt.resultRef);
+        if (!settled) return { kind: 'outcome_unknown', resultRef: receipt.resultRef };
+        const isCompleted = receipt.state === 'completed';
+        if (isCompleted) {
+          this.onDraftClear?.();
+        }
         this.setState({
           ...this.state,
           phase: 'completed',
           pending: null,
           confirmedResult: receipt.resultRef,
+          ...(isCompleted ? { prompt: '', modelId: '' } : {}),
           errorCode: null,
           noticeCode: null,
         });
         return { kind: 'completed', resultRef: receipt.resultRef };
       }
       if (receipt.state === 'rejected') {
-        await this.pendingJournal.settle(operationId).catch(() => undefined);
+        const settled = await this.settlePending(operationId, null);
+        if (!settled) return { kind: 'outcome_unknown', resultRef: null };
         this.setState({
           ...this.state,
-          phase: 'ready',
+          phase: receipt.errorCode === 'authorization_revoked' ? 'revoked' : 'ready',
           pending: null,
           errorCode: receipt.errorCode,
-          noticeCode: 'rejected',
+          noticeCode: receipt.errorCode === 'authorization_revoked' ? 'draft-preserved' : 'rejected',
         });
         return { kind: 'rejected', errorCode: receipt.errorCode };
       }
@@ -367,13 +373,18 @@ export class MobileComposeController {
     if (resolution.state === 'completed' || resolution.state === 'accepted') {
       const ref = resolution.resultRef ? parseComposeResultRef(resolution.resultRef) : null;
       if (ref) {
-        await this.pendingJournal?.settle(pending.operationId).catch(() => undefined);
-        this.onDraftClear?.();
+        const settled = await this.settlePending(pending.operationId, ref);
+        if (!settled) return;
+        const isCompleted = resolution.state === 'completed';
+        if (isCompleted) {
+          this.onDraftClear?.();
+        }
         this.setState({
           ...this.state,
           phase: 'completed',
           pending: null,
           confirmedResult: ref,
+          ...(isCompleted ? { prompt: '', modelId: '' } : {}),
           errorCode: null,
           noticeCode: null,
         });
@@ -387,14 +398,19 @@ export class MobileComposeController {
       });
       return;
     }
-    if (resolution.state === 'rejected' || resolution.state === 'not_seen') {
-      await this.pendingJournal?.settle(pending.operationId).catch(() => undefined);
+    if (resolution.state === 'rejected') {
+      const settled = await this.settlePending(pending.operationId, null);
+      if (!settled) return;
       this.setState({
         ...this.state,
-        phase: this.hasTargets() ? 'ready' : 'empty',
+        phase: resolution.errorCode === 'authorization_revoked'
+          ? 'revoked'
+          : this.hasTargets()
+            ? 'ready'
+            : 'empty',
         pending: null,
         errorCode: resolution.errorCode,
-        noticeCode: resolution.state === 'rejected' ? 'rejected' : 'draft-preserved',
+        noticeCode: resolution.errorCode === 'authorization_revoked' ? 'draft-preserved' : 'rejected',
       });
       return;
     }
@@ -420,7 +436,8 @@ export class MobileComposeController {
     if (!pending) return;
     this.statusAbort?.abort();
     this.statusAbort = null;
-    await this.pendingJournal?.settle(pending.operationId).catch(() => undefined);
+    const settled = await this.settlePending(pending.operationId, pending.resultRef);
+    if (!settled) return;
     this.setState({
       ...this.state,
       phase: this.hasTargets() ? 'ready' : 'empty',
@@ -428,6 +445,33 @@ export class MobileComposeController {
       errorCode: null,
       noticeCode: 'draft-preserved',
     });
+  }
+
+  private async settlePending(
+    operationId: string,
+    resultRef: ComposeResultRef | null,
+  ): Promise<boolean> {
+    if (!this.pendingJournal) return true;
+    try {
+      await this.pendingJournal.settle(operationId);
+      return true;
+    } catch {
+      const current = this.state.pending;
+      this.setState({
+        ...this.state,
+        phase: 'outcome_unknown',
+        pending: Object.freeze({
+          operationId,
+          mode: current?.mode ?? this.state.mode,
+          targetId: current?.targetId ?? null,
+          state: 'outcome_unknown',
+          resultRef: resultRef ?? current?.resultRef ?? null,
+          recordedAt: current?.recordedAt ?? this.now(),
+        }),
+        noticeCode: 'journal-unavailable',
+      });
+      return false;
+    }
   }
 
   async dispose(): Promise<void> {

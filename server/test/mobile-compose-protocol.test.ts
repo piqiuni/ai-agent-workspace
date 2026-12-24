@@ -12,6 +12,7 @@ import {
 } from "../src/mobile/compose/index.js";
 import { MobileProtocolRegistry } from "../src/mobile/protocol/capabilities.js";
 import { createMobileProtocolConnection } from "../src/mobile/protocol/connection.js";
+import { MobileProtocolError } from "../src/mobile/protocol/errors.js";
 import { InMemoryOperationLedger } from "../src/mobile/protocol/operationLedger.js";
 import { registerMobileComposeProtocol } from "../src/mobile/protocol/composeAdapter.js";
 import type { MobileAuthContext } from "../src/mobile/protocol/types.js";
@@ -350,13 +351,56 @@ test("sessions.create enforces workspace/host/gateway scoping, assistant models.
   assert.deepEqual(partialAssistant.resultRef, { kind: "model_chat", id: "chat-1" });
   assert.equal(JSON.stringify(partialAssistant).includes("Alice"), false);
 
-  // Aborted signal returns authorization_revoked before creation.
-  const aborted = new AbortController();
-  aborted.abort();
+  // Aborted signal preserves MobileProtocolError reason and defaults to deadline_exceeded.
+  const abortedTimeout = new AbortController();
+  abortedTimeout.abort();
+  const timeoutRes = await service.create(
+    { mode: "cli", hostId: "host-1", workspaceId: "ws-1", provider: "codex" },
+    { ...makeCtx(wsAuth), signal: abortedTimeout.signal },
+  );
+  assert.equal(timeoutRes.state, "rejected");
+  assert.equal(timeoutRes.error?.code, "deadline_exceeded");
+
+  const abortedRevoked = new AbortController();
+  abortedRevoked.abort(new MobileProtocolError({ code: "authorization_revoked" }));
   const revokedRes = await service.create(
     { mode: "cli", hostId: "host-1", workspaceId: "ws-1", provider: "codex" },
-    { ...makeCtx(wsAuth), signal: aborted.signal },
+    { ...makeCtx(wsAuth), signal: abortedRevoked.signal },
   );
   assert.equal(revokedRes.state, "rejected");
   assert.equal(revokedRes.error?.code, "authorization_revoked");
+
+  // Claude with initialPrompt throwing after spawn/write returns outcome_unknown (never rejected) with masked error.
+  const claudeService = new ComposeSessionCreateService(authorizer, {
+    getHost: (_u, id) => (id === host.id ? host : null),
+    getWorkspace: (_u, id) => (id === ws.id ? ws : null),
+    getUserClaudeResumeMode: () => "turn-resume",
+    verifyWorkspaceScope: (_u, h, wsId) => ({
+      workspaceId: wsId,
+      hostId: h.id,
+      root: "/srv/repo",
+      semantics: { platform: "posix", caseSensitivity: "sensitive" },
+      mapping: {} as never,
+    }),
+    getLatestProbe: (_u, _h, provider) => ({
+      provider,
+      availability: "available",
+      version: "1.0.0",
+      error: null,
+      checkedAt: NOW,
+    }),
+    getHostStatus: () => "online",
+    createClaudeSession: async () => {
+      throw new Error("CLAUDE_STDIN_SECRET sk-secret999999 C:\\Users\\Alice");
+    },
+    now: () => NOW,
+  });
+  const claudeUnknown = await claudeService.create(
+    { mode: "cli", hostId: "host-1", workspaceId: "ws-1", provider: "claude", initialPrompt: "Ship it" },
+    makeCtx(wsAuth),
+  );
+  assert.equal(claudeUnknown.state, "outcome_unknown");
+  assert.equal(claudeUnknown.error?.code, "operation_outcome_unknown");
+  assert.equal(JSON.stringify(claudeUnknown).includes("CLAUDE_STDIN_SECRET"), false);
+  assert.equal(JSON.stringify(claudeUnknown).includes("Alice"), false);
 });

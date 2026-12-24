@@ -364,6 +364,9 @@ test("compose label sanitization strips secrets/paths/surrogates and budget trim
   assert.equal(hasLoneSurrogate("hello\ud800world"), true);
   assert.equal(hasLoneSurrogate("hello😀world"), false);
   assert.equal(sanitizeComposeLabel("https://secret.example/x user@192.168.1.9 \u202eok", 80, "Host"), "ok");
+  assert.equal(sanitizeComposeLabel("AIzaSyFakeKey1234567890 gsk_fakekey1234567890 xai-fakekey1234567890 AKIA1234567890ABCDEF", 80, "Host"), "Host");
+  assert.equal(sanitizeComposeLabel("fe80::1 ::1 Studio", 80, "Host"), "Studio");
+  assert.equal(sanitizeComposeLabel("A".repeat(2_000), 80, "Host").length, 80);
   assert.equal(sanitizeComposeLabel("C:\\Users\\Alice\\keys", 80, "Host"), "Host");
   assert.equal(
     sanitizeWorkspaceDisplayLabel(
@@ -372,6 +375,32 @@ test("compose label sanitization strips secrets/paths/surrogates and budget trim
     ),
     "my-app",
   );
+
+  // Unsorted hosts > 100 must sort before slicing so deterministic lowest IDs win.
+  const unsortedHosts = Array.from({ length: 120 }, (_, index) =>
+    makeHost({
+      id: `host-${String(119 - index).padStart(3, "0")}`,
+      userId: "u1",
+      config: { name: `H${119 - index}`, kind: "local", enabled: true },
+    }),
+  );
+  const sortedSlice = buildComposeTargets(
+    fullReadAuth("u1"),
+    new ComposeAuthorizer({ now: () => NOW }),
+    {
+      listHosts: () => unsortedHosts,
+      listWorkspaces: () => [],
+      listProjects: () => [],
+      getLatestProbe: () => null,
+      getHostStatus: () => "online",
+      getImageInputSupported: () => false,
+      now: () => NOW,
+    },
+    new AbortController().signal,
+  );
+  assert.equal(sortedSlice.truncated, true);
+  assert.equal(sortedSlice.hosts[0]?.id, "host-000");
+  assert.equal(sortedSlice.hosts.at(-1)?.id, "host-099");
 
   const hosts = Array.from({ length: 80 }, (_, index) =>
     makeHost({

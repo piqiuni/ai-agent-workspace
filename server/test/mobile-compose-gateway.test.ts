@@ -14,6 +14,7 @@ import type { HostRow, WorkspaceRow } from "../src/db.js";
 import { ensureModelGatewaySchema } from "../src/db/modelGatewaySchema.js";
 import { ensureModelGatewayChatSchema } from "../src/modelGateway/chat/schema.js";
 import { createDirectModelChatService } from "../src/modelGateway/chat/factory.js";
+import { registerMobileModelGateway } from "../src/mobile/models/protocolAdapter.js";
 import { createProductionMobileGatewayRuntime } from "../src/mobile/gateway/startup.js";
 import type { GatewayNoiseEngine, GatewayNoiseHandshake } from "../src/mobile/gateway/noiseTransport.js";
 import {
@@ -207,6 +208,7 @@ test("durable ledger enforces idempotent replay, fingerprint mismatch, partial-f
   let acpStarts = 0;
   let indexInvalidations = 0;
   let failNextPrompt = false;
+  let failNextClaude = false;
 
   const composeModelRef: { current: GatewayMobileComposeModel | null } = { current: null };
   const runtime = createProductionMobileGatewayRuntime({
@@ -253,6 +255,7 @@ test("durable ledger enforces idempotent replay, fingerprint mismatch, partial-f
     },
     createClaudeSession: async () => {
       claudeStarts += 1;
+      if (failNextClaude) throw new Error("claude crashed after stdin");
       return { sessionId: `claude:cl-${claudeStarts}`, nativeId: `cl-${claudeStarts}` };
     },
     createAcpSession: async () => {
@@ -405,6 +408,23 @@ test("durable ledger enforces idempotent replay, fingerprint mismatch, partial-f
     assert.equal(((partialReplay as SuccessResponse).result as unknown as OperationReceipt).state, "outcome_unknown");
     assert.equal(codexStarts, 2);
 
+    // Claude initialPrompt throw persists durable outcome_unknown and blocks replay.
+    failNextClaude = true;
+    const opClaudeFail = randomUUID();
+    const claudeFailParams = {
+      mode: "cli",
+      hostId: "host-local",
+      workspaceId: "ws-repo",
+      provider: "claude",
+      initialPrompt: "Risky stdin",
+    };
+    const claudeFailRes = await call(conn, delivered, MOBILE_COMPOSE_CREATE_METHOD, claudeFailParams, opClaudeFail);
+    assert.equal(((claudeFailRes as SuccessResponse).result as unknown as OperationReceipt).state, "outcome_unknown");
+    const claudeFailReplay = await call(conn, delivered, MOBILE_COMPOSE_CREATE_METHOD, claudeFailParams, opClaudeFail);
+    assert.equal(((claudeFailReplay as SuccessResponse).result as unknown as OperationReceipt).state, "outcome_unknown");
+    assert.equal(claudeStarts, 2);
+    failNextClaude = false;
+
     // Simulated restart: in_progress row in SQLite settles to outcome_unknown when ledger re-opens.
     const opRestart = randomUUID();
     database
@@ -448,6 +468,84 @@ test("durable ledger enforces idempotent replay, fingerprint mismatch, partial-f
     const revokedReceipt = (revokedRes as SuccessResponse).result as unknown as OperationReceipt;
     assert.equal(revokedReceipt.state, "rejected");
     assert.equal(revokedReceipt.error?.code, "authorization_revoked");
+  } finally {
+    await conn.close("test_done");
+    await runtime.close();
+    database.close();
+  }
+});
+
+test("registerMobileModelGateway automatically attaches live ModelChatService to core.compose", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL);
+    INSERT INTO users (id, username) VALUES ('${USER_ID}', 'owner');
+  `);
+  ensureModelGatewaySchema(database);
+  ensureModelGatewayChatSchema(database);
+  const runtime = createProductionMobileGatewayRuntime({
+    database,
+    masterSecret: Buffer.alloc(32, 0x63),
+    gatewayVersion: "0.1.73-test",
+    enabled: true,
+    noiseEngine: unusedNoiseEngine,
+    now: () => NOW,
+  });
+  const service = registerMobileModelGateway(runtime, { database, now: () => NOW });
+  assert.equal(runtime.getModelChatService(), service);
+  service.createEndpoint(USER_ID, {
+    displayName: "Auto Wire",
+    protocol: "openai-compatible-chat",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    networkClass: "loopback",
+    authMode: "none",
+    models: [
+      {
+        modelId: "wired-model",
+        capabilities: { streaming: "supported", toolCalling: "unsupported", imageInput: "unknown" },
+      },
+    ],
+  });
+  const assistant = service.createAssistant(USER_ID, {
+    displayName: "Wired Assistant",
+    defaultEndpointId: service.listEndpoints(USER_ID)[0]!.id,
+    defaultModelId: "wired-model",
+  });
+  const gatewayId = runtime.gateway.gatewayId;
+  registerActiveDevice(runtime, [
+    { capability: "sessions.read", resource: { kind: "gateway", id: gatewayId }, constraints: { readOnly: true } },
+    { capability: "models.read", resource: { kind: "gateway", id: gatewayId }, constraints: { readOnly: true } },
+    { capability: "sessions.create", resource: { kind: "gateway", id: gatewayId }, constraints: {} },
+    { capability: "models.chat", resource: { kind: "gateway", id: gatewayId }, constraints: {} },
+  ]);
+  const baseAuth = runtime.identityService.authContextForDevice(USER_ID, DEVICE_ID);
+  assert.ok(baseAuth);
+  const delivered: ProtocolMessage[] = [];
+  const conn = runtime.createProtocolConnection({
+    auth: { ...baseAuth, gatewayId },
+    send: (m) => {
+      delivered.push(m);
+    },
+  });
+  try {
+    await sendHello(conn);
+    const targetsRes = await call(conn, delivered, MOBILE_COMPOSE_TARGETS_METHOD, {});
+    const targets = (targetsRes as SuccessResponse).result as {
+      assistants: Array<{ id: string; available: boolean }>;
+    };
+    assert.deepEqual(targets.assistants.map((a) => [a.id, a.available]), [[assistant.id, true]]);
+
+    const createRes = await call(
+      conn,
+      delivered,
+      MOBILE_COMPOSE_CREATE_METHOD,
+      { mode: "assistant", assistantId: assistant.id },
+      randomUUID(),
+    );
+    const receipt = (createRes as SuccessResponse).result as unknown as OperationReceipt;
+    assert.equal(receipt.state, "completed");
+    assert.equal(receipt.resultRef?.kind, "model_chat");
   } finally {
     await conn.close("test_done");
     await runtime.close();

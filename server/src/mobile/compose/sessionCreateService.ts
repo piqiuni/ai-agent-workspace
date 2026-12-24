@@ -24,6 +24,7 @@ import {
   type SessionMessageInput,
 } from "../composer/sessionInputApplication.js";
 import { gatewaySessionId } from "../protocol/sessionProjection.js";
+import { MobileProtocolError } from "../protocol/errors.js";
 import type {
   MobileOperationCallContext,
   MobileOperationHandlerResult,
@@ -114,7 +115,8 @@ export class ComposeSessionCreateService {
   ): Promise<MobileOperationHandlerResult> {
     const now = (this.deps.now ?? Date.now)();
     if (context.signal.aborted) {
-      return rejected("authorization_revoked", "mobile.error.authorization_revoked");
+      const code = abortErrorCode(context.signal);
+      return rejected(code, `mobile.error.${code}`);
     }
     const authStatus = this.authorizer.checkCliCreate(
       context.auth,
@@ -176,7 +178,8 @@ export class ComposeSessionCreateService {
     }
 
     if (context.signal.aborted) {
-      return rejected("authorization_revoked", "mobile.error.authorization_revoked");
+      const code = abortErrorCode(context.signal);
+      return rejected(code, `mobile.error.${code}`);
     }
 
     let nativeId = "";
@@ -260,6 +263,16 @@ export class ComposeSessionCreateService {
         context.auth.userId,
       );
     } catch {
+      if (input.provider === "claude" && input.initialPrompt !== undefined) {
+        return {
+          state: "outcome_unknown",
+          error: {
+            code: "operation_outcome_unknown",
+            messageKey: "mobile.error.compose_prompt_outcome_unknown",
+            safeToRetrySameOperation: false,
+          },
+        };
+      }
       return rejected("upstream_failed", "mobile.error.compose_create_failed");
     }
 
@@ -268,7 +281,7 @@ export class ComposeSessionCreateService {
         return outcomeUnknownWithRef(
           "conversation",
           canonicalSessionId,
-          "authorization_revoked",
+          abortErrorCode(context.signal),
           "mobile.error.compose_prompt_outcome_unknown",
         );
       }
@@ -334,7 +347,8 @@ export class ComposeSessionCreateService {
     context: MobileOperationCallContext,
   ): Promise<MobileOperationHandlerResult> {
     if (context.signal.aborted) {
-      return rejected("authorization_revoked", "mobile.error.authorization_revoked");
+      const code = abortErrorCode(context.signal);
+      return rejected(code, `mobile.error.${code}`);
     }
     const modelService = this.deps.getModelChatService?.() ?? null;
     if (!modelService) {
@@ -392,7 +406,8 @@ export class ComposeSessionCreateService {
     }
 
     if (context.signal.aborted) {
-      return rejected("authorization_revoked", "mobile.error.authorization_revoked");
+      const code = abortErrorCode(context.signal);
+      return rejected(code, `mobile.error.${code}`);
     }
 
     let chatId = "";
@@ -410,7 +425,7 @@ export class ComposeSessionCreateService {
         return outcomeUnknownWithRef(
           "model_chat",
           chatId,
-          "authorization_revoked",
+          abortErrorCode(context.signal),
           "mobile.error.compose_prompt_outcome_unknown",
         );
       }
@@ -511,6 +526,13 @@ async function defaultOpenAgyConversation(input: {
     cwd: input.cwd,
     create: true,
   });
+}
+
+function abortErrorCode(signal: AbortSignal): ProtocolError["code"] {
+  if (signal.reason instanceof MobileProtocolError) {
+    return signal.reason.code;
+  }
+  return "deadline_exceeded";
 }
 
 function rejected(
