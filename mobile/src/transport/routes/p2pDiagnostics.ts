@@ -73,22 +73,40 @@ function readNonNegativeSafeInt(value: unknown): number | null {
  * ICE passwords, keys, prompts, paths, URLs) are dropped unconditionally.
  */
 export function sanitizeDiagnosticInput(raw: unknown): P2pDiagnosticEntry | null {
-  if (!isPlainRecord(raw)) return null;
-  // Capture each property once so getters cannot swap values between check and copy.
-  const rawAt = raw.at;
-  const rawAttemptSequence = raw.attemptSequence;
-  const rawEvent = raw.event;
-  const rawCandidateState = raw.candidateState;
-  const rawIceState = raw.iceState;
-  const rawAuthState = raw.authState;
-  const rawQualityState = raw.qualityState;
-  const rawSwitchState = raw.switchState;
-  const rawEffectivePath = raw.effectivePath;
-  const rawReason = raw.reason;
-  const rawCode = raw.code;
-  const rawRttBucket = raw.rttBucket;
-  const rawThroughputBucket = raw.throughputBucket;
-  const rawRetryable = raw.retryable;
+  let rawAt: unknown;
+  let rawAttemptSequence: unknown;
+  let rawEvent: unknown;
+  let rawCandidateState: unknown;
+  let rawIceState: unknown;
+  let rawAuthState: unknown;
+  let rawQualityState: unknown;
+  let rawSwitchState: unknown;
+  let rawEffectivePath: unknown;
+  let rawReason: unknown;
+  let rawCode: unknown;
+  let rawRttBucket: unknown;
+  let rawThroughputBucket: unknown;
+  let rawRetryable: unknown;
+  try {
+    if (!isPlainRecord(raw)) return null;
+    // Capture each property once so getters cannot swap values between check and copy.
+    rawAt = raw.at;
+    rawAttemptSequence = raw.attemptSequence;
+    rawEvent = raw.event;
+    rawCandidateState = raw.candidateState;
+    rawIceState = raw.iceState;
+    rawAuthState = raw.authState;
+    rawQualityState = raw.qualityState;
+    rawSwitchState = raw.switchState;
+    rawEffectivePath = raw.effectivePath;
+    rawReason = raw.reason;
+    rawCode = raw.code;
+    rawRttBucket = raw.rttBucket;
+    rawThroughputBucket = raw.throughputBucket;
+    rawRetryable = raw.retryable;
+  } catch {
+    return null;
+  }
 
   const at = readNonNegativeSafeInt(rawAt);
   const attemptSequence = readNonNegativeSafeInt(rawAttemptSequence);

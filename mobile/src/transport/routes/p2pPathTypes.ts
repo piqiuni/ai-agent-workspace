@@ -190,6 +190,7 @@ export type P2pStrictRoutePreference = 'auto' | 'ssh-only' | 'relay-only';
 
 export interface P2pAttemptPolicyInput {
   readonly enabled: boolean;
+  readonly disableScope?: 'policy' | 'local_scope';
   readonly policyRevision: number;
   readonly killGeneration: number;
   readonly issuedAt?: number;

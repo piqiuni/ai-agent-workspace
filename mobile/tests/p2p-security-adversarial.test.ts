@@ -62,6 +62,7 @@ import type {
 } from '../src/transport/routes/p2pPathTypes';
 import {
   P2pRolloutClient,
+  parseP2pRolloutPolicyEnvelope,
   type P2pRolloutClientTarget,
 } from '../src/transport/routes/p2pRolloutClient';
 import {
@@ -603,6 +604,17 @@ test('adversarial rollout & path control: conflict at equal (K,rev) and cleanup 
   });
   assert.equal((await client.applyEnvelope({ v: 1, policyVersion: 'p2p-rollout-policy-v1', body: ctrlBad, authContext: { algorithm: 'ed25519', signerKeyEpoch: 1, signature: '0'.repeat(128) } }, makeTarget())).reason, 'policy_malformed');
 
+  // Info-2: direct parseP2pRolloutPolicyEnvelope throws structured policy_malformed without leaking getter canary.
+  const throwingEnv = Object.defineProperty(
+    { v: 1, policyVersion: 'p2p-rollout-policy-v1', body: ctrlBad, authContext: { algorithm: 'ed25519', signerKeyEpoch: 1, signature: '0'.repeat(128) } },
+    'body',
+    { get() { throw new Error(CANARIES[4]); }, enumerable: true },
+  );
+  assert.throws(
+    () => parseP2pRolloutPolicyEnvelope(throwingEnv),
+    (err: unknown) => (err as { code?: string; message?: string }).code === 'policy_malformed' && !(err as Error).message.includes(CANARIES[4]!),
+  );
+
   // Cleanup failure poisons future attempts while Relay remains active.
   let starts = 0;
   const ctx: P2pRelayContext = {
@@ -677,7 +689,7 @@ test('adversarial privacy: canary PII, throwing/mutating getters, and clock skew
   assert.equal(reasonReads, 1);
   assertNoCanary(JSON.stringify(buf.snapshot()));
 
-  // Documented P2-1 regression check: P2pDiagnosticsSender catches throwing getters safely.
+  // P2-1 regression check: both P2pDiagnosticsSender and direct P2pDiagnosticsBuffer.record fail closed.
   const throwingEntry = Object.defineProperty({ ...baseEntry }, 'at', {
     get() { throw new Error(CANARIES[4]); },
     enumerable: true,
@@ -695,7 +707,8 @@ test('adversarial privacy: canary PII, throwing/mutating getters, and clock skew
     },
   });
   assert.equal(sender.enqueueEntries([throwingEntry], { policyRevision: 1, killGeneration: 0 }, 1_800_000_000_000).enqueued, 0);
-  assert.throws(() => buf.record(throwingEntry)); // P2-1: direct buffer call throws synchronously
+  assert.equal(buf.record(throwingEntry), null); // P2-1: direct buffer call returns null without throwing
+  assertNoCanary(JSON.stringify(buf.snapshot()));
   assert.equal(sender.enqueueEntries(buf.snapshot(), { policyRevision: 1, killGeneration: 0 }, 1_800_000_000_000).enqueued, 1);
   // Backward clock skew must not reset sampling cap.
   assert.equal(sender.enqueueEntries(buf.snapshot(), { policyRevision: 1, killGeneration: 0 }, 1_799_999_999_000).capped, true);

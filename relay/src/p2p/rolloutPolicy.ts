@@ -203,7 +203,11 @@ function capturePlainRecord(
     if (FORBIDDEN_KEYS.has(key) || !allowed.has(key)) {
       fail("policy_malformed", `Disallowed or unknown field '${key}'`);
     }
-    captured[key] = input[key];
+    try {
+      captured[key] = input[key];
+    } catch {
+      fail("policy_malformed", "Property getter threw");
+    }
   }
   for (const key of required) {
     if (!Object.prototype.hasOwnProperty.call(captured, key)) {

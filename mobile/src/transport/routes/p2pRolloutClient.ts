@@ -177,6 +177,14 @@ function hasLoneSurrogate(value: string): boolean {
   return false;
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function capturePlainRecord(
   input: unknown,
   required: readonly string[],
@@ -192,7 +200,11 @@ function capturePlainRecord(
     if (FORBIDDEN_KEYS.has(key) || !allowed.has(key)) {
       fail('policy_malformed', `Disallowed field '${key}'`);
     }
-    captured[key] = input[key];
+    try {
+      captured[key] = input[key];
+    } catch {
+      fail('policy_malformed', 'Property getter threw');
+    }
   }
   for (const key of required) {
     if (!Object.prototype.hasOwnProperty.call(captured, key)) {
@@ -338,7 +350,7 @@ function captureQualityPolicy(
       if (
         val === null || typeof val === 'boolean' ||
         (typeof val === 'number' && Number.isFinite(val) && Number.isSafeInteger(val)) ||
-        (typeof val === 'string' && val.length <= 256 && !hasLoneSurrogate(val))
+        (typeof val === 'string' && val.length <= 256 && !hasLoneSurrogate(val) && !hasControlChar(val))
       ) {
         extensions[key] = typeof val === 'number' && val === 0 ? 0 : val;
       } else {
@@ -447,15 +459,37 @@ export function parseP2pRolloutPolicyEnvelope(raw: unknown): P2pRolloutPolicyEnv
   });
 }
 
-function makeDisabledPathPolicy(body: P2pRolloutPolicyBody): P2pAttemptPolicyInput {
+function makeDisabledPathPolicy(
+  body: P2pRolloutPolicyBody,
+  disableScope: 'policy' | 'local_scope',
+): P2pAttemptPolicyInput {
   return Object.freeze({
     enabled: false,
+    disableScope,
     policyRevision: body.policyRevision,
     killGeneration: body.killGeneration,
     issuedAt: body.issuedAt,
     expiresAt: body.expiresAt,
     qualityPolicy: body.qualityPolicy ?? null,
   });
+}
+
+function captureRolloutTarget(target: P2pRolloutClientTarget): P2pRolloutClientTarget {
+  const closed: P2pRolloutClientTarget = Object.freeze({
+    platform: 'android', appVersion: '', protocolVersion: '', networkClass: 'other',
+    cohortSeed: '', deviceRevoked: true, leaseValid: false, protocolCompatible: false,
+  });
+  if (typeof target !== 'object' || target === null) return closed;
+  try {
+    return Object.freeze({
+      platform: target.platform, appVersion: target.appVersion, protocolVersion: target.protocolVersion,
+      networkClass: target.networkClass, cohortSeed: target.cohortSeed,
+      deviceRevoked: target.deviceRevoked, leaseValid: target.leaseValid,
+      protocolCompatible: target.protocolCompatible,
+    });
+  } catch {
+    return closed;
+  }
 }
 
 /**
@@ -494,18 +528,19 @@ export class P2pRolloutClient {
     rawEnvelope: unknown,
     target: P2pRolloutClientTarget,
   ): Promise<P2pRolloutApplyResult> {
+    const capturedTarget = captureRolloutTarget(target);
     // Urgent non-bypass escalations fire immediately OUTSIDE #applyQueue so an active
     // planned drain is escalated at once and revocation never waits behind queued calls.
-    if (target.deviceRevoked !== false) {
+    if (capturedTarget.deviceRevoked !== false) {
       this.#escalateUrgentFallback('revoked');
-    } else if (target.leaseValid !== true) {
+    } else if (capturedTarget.leaseValid !== true) {
       this.#escalateUrgentFallback('lease_expired');
-    } else if (target.protocolCompatible !== true) {
+    } else if (capturedTarget.protocolCompatible !== true) {
       this.#escalateUrgentFallback('protocol_error');
     }
     let result!: P2pRolloutApplyResult;
     const task = this.#applyQueue.then(async () => {
-      result = await this.#applyEnvelopeSerialized(rawEnvelope, target);
+      result = await this.#applyEnvelopeSerialized(rawEnvelope, capturedTarget);
     });
     this.#applyQueue = task.then(() => undefined, () => undefined);
     return task.then(() => result);
@@ -684,14 +719,15 @@ export class P2pRolloutClient {
 
     const disableReason = await this.#evaluateScope(body, target);
     if (disableReason !== null) {
-      await this.#disableSafely('kill_generation', makeDisabledPathPolicy(body));
+      const scope = disableReason === 'remote_disabled' || disableReason === 'policy_disabled' ? 'policy' : 'local_scope';
+      await this.#disableSafely('kill_generation', makeDisabledPathPolicy(body, scope));
       return Object.freeze({
         enabled: false, applied: true, reason: disableReason,
         policyRevision: body.policyRevision, killGeneration: body.killGeneration,
       });
     }
     if (body.qualityPolicy === undefined) {
-      await this.#disableSafely('kill_generation', makeDisabledPathPolicy(body));
+      await this.#disableSafely('kill_generation', makeDisabledPathPolicy(body, 'local_scope'));
       return Object.freeze({
         enabled: false, applied: true, reason: 'quality_policy_missing',
         policyRevision: body.policyRevision, killGeneration: body.killGeneration,

@@ -30,6 +30,26 @@
 
 ## 最近进度
 
+- 2026-12-24 M14 P2P V1–V4 波次收口与 `#534` 审计 P2 加固 / `#428` 竞态修复（Refs #468 #469 #470 #471 #534）：
+  - V1–V4 工程基线依次合入：`#468`（PR #529，`8aca46bd`）后台 P2P 路径控制器与质量滞后评估、
+    `#469`（PR #531，`625de6fc`）安全切换/排空与 `#453` 写栅栏、`#471`（PR #532，`94288411`）
+    签名灰度策略与聚合诊断、`#470`（PR #533，`58e84555`）独立对抗审计（0 个 P0/P1 漏洞）。
+  - `#534` 关闭 `#470` 的 `P2-1`–`P2-3` 与 `Info-1`–`Info-2`：`sanitizeDiagnosticInput` 捕获 getter
+    异常并返回 `null`；`P2pAttemptPolicyInput` 增加 `disableScope`（`'policy' | 'local_scope'`），
+    `decidePolicyUpdate` / `P2pPathController` 在 `setPolicy(null)` 后继续锁定同 `(K, rev)` 的策略禁用，
+    同时允许 `cellular` → `wifi` 等本地作用域恢复重新启用；`P2pRolloutClient.applyEnvelope` 单次
+    冻结读取 `target`（异常 fail closed）并补齐 `hasControlChar` 与 `capturePlainRecord` 异常包装；
+    Relay `rolloutPolicy.ts` 同步包装 `capturePlainRecord` 的 `input[key]` 读取；补充跨窗口回拨时钟
+    偏斜测试并硬化 `server/test/issue-428-image-attachments.test.ts` 的 `readFirstPromptLog` 等待 JSON 解析完整。
+  - 生产默认保持 fail-closed：`ConnectionProvider.tsx` 默认 `policy: null` 与
+    `disabledP2pHandoffCoordinator`，`server/src/mobile/p2p/nodeRuntime.ts` 默认
+    `getReliability() => null`；无用户可见 P2P 开关。真机、签名包、跨端 NAT/STUN 实网（V5）
+    以及 ADR 0039 `snow` 独立密码学审计门禁仍保持开启。
+  - 验证：`relay` `typecheck` + `test`（151/151）；`mobile` `build:contracts`、`typecheck`、
+    `test`（717/717）、`check:lines`（305 文件，max 800）、`check:i18n`（0）；根 `typecheck`、
+    `check:lines`（1485 文件，max 800）、`check:i18n`（0）；`issue-428-image-attachments.test.ts`
+    连续 3 次 33/33 通过。
+
 - 2026-12-24 Issue #454 M14 T12 生产入口禁止静默回退演示数据（Refs #454）：
   - 新增显式构建门禁：`SOVREL_MOBILE_DEMO_PREVIEW` 默认关闭且只接受精确 `1`；
     `app.config.js` 与 `metro.config.js` 共用 `config/demoPreviewFlag.cjs`（无
