@@ -38,6 +38,7 @@ const { CommandPalette } = await import('../src/components/CommandPalette');
 const { ArchivePreflightDialog } = await import('../src/components/ArchivePreflightDialog');
 const { RecentWorkspaceSwitcher } = await import('../src/components/RecentWorkspaceSwitcher');
 const { NoProjectWorkspaceGroup } = await import('../src/components/rail/NoProjectWorkspaceGroup');
+const { PaseoHostTree } = await import('../src/components/rail/PaseoHostTree');
 const { TurnNavRail } = await import('../src/components/TurnNavRail');
 const { renderMarkdown } = await import('../src/lib/markdown');
 
@@ -108,6 +109,38 @@ test('standalone "No project" partitioning sorts pinned first and excludes archi
     }),
   );
   assert.match(enHtml, /No project/);
+
+  // Regression: PaseoHostTree standalone workspaces must keep session expansion, host badge, and verify action.
+  const host: Host = {
+    id: 'h1', name: 'Win Host', kind: 'local', status: 'online', enabled: true, lastSeenAt: 1, error: null, serverVersion: '1',
+  };
+  const soloWithSession = makeNode('ws-solo', {
+    logicalProjectId: null,
+    pinned: true,
+    verification: { state: 'unverified', errorCode: null, error: null },
+    sessions: [{ id: 'sess-solo-1', hostId: 'h1', title: 'Solo Chat', cwd: '/work/ws-solo', nativeProjectId: null, projectId: null, source: null, updatedAt: 10, createdAt: 1, status: 'idle', model: null, reasoningEffort: null, preview: null, liveOwner: null, ownership: null } as SessionSummary],
+    status: { runningCount: 0, approvalCount: 0, unreadCount: 0, sessionCount: 1, latestUpdatedAt: 10 },
+  });
+  const treeHtml = renderToStaticMarkup(
+    createElement(PaseoHostTree, {
+      hostNodes: [{ host, workspaces: [soloWithSession], unmanaged: [], status: soloWithSession.status }],
+      selectedWorkspaceKey: soloWithSession.workspaceKey,
+      collapsedHosts: new Set(),
+      expandedUnmanaged: new Set(),
+      expandedWorkspaces: new Set([soloWithSession.workspaceKey]),
+      onToggleHost: () => {},
+      onToggleUnmanaged: () => {},
+      onSelectWorkspace: () => {},
+      onAddWorkspace: () => {},
+      onNewSessionForWorkspace: () => {},
+    }),
+  );
+  assert.match(treeHtml, /data-no-project-group="h1"/);
+  assert.match(treeHtml, /data-standalone="true"/);
+  assert.match(treeHtml, /data-pinned="true"/);
+  assert.match(treeHtml, /data-session-id="sess-solo-1"/);
+  assert.match(treeHtml, /data-workspace-host-badge="h1"/);
+  assert.match(treeHtml, /data-workspace-verify="ws-solo"/);
 });
 
 test('CommandPalette Archived tab lists archived workspaces & sessions and Ctrl+Y resolves outside editable fields', () => {

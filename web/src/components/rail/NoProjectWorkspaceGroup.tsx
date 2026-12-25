@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { FolderPlus, Pin, Plus, Archive } from 'lucide-react';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { IconButton } from '../ui';
@@ -8,6 +9,7 @@ export interface NoProjectWorkspaceGroupProps {
   items: readonly PaseoWorkspaceNode[];
   selectedWorkspaceKey: string | null;
   className?: string;
+  renderItem?: (node: PaseoWorkspaceNode) => ReactNode;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
   onCreateStandalone?: (hostId: string) => void;
@@ -24,6 +26,7 @@ export function NoProjectWorkspaceGroup({
   items,
   selectedWorkspaceKey,
   className = 'paseo-no-project',
+  renderItem,
   onSelectWorkspace,
   onNewSessionForWorkspace,
   onCreateStandalone,
@@ -58,6 +61,8 @@ export function NoProjectWorkspaceGroup({
 
       {items.length === 0 ? (
         <div className="paseo-host__empty">{t('workspace.noProject.empty')}</div>
+      ) : renderItem ? (
+        items.map((ws) => renderItem(ws))
       ) : (
         items.map((ws) => {
           const selected = ws.workspaceKey === selectedWorkspaceKey;

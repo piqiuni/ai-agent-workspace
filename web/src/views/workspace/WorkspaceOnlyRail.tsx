@@ -675,6 +675,7 @@ export function WorkspaceOnlyRail({
                               items={standaloneWorkspaces}
                               selectedWorkspaceKey={selectedWorkspaceKey}
                               className="ws-rail-no-project"
+                              renderItem={(ws) => renderWorkspaceCard(ws, false)}
                               onSelectWorkspace={onSelectWorkspace}
                               onNewSessionForWorkspace={onNewSessionForWorkspace}
                               onCreateStandalone={standaloneActions?.onCreate}

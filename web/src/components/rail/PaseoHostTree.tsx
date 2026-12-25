@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -8,6 +9,7 @@ import {
   FolderPlus,
   GitBranch,
   MessagesSquare,
+  Pin,
   Plus,
   ShieldCheck,
 } from 'lucide-react';
@@ -481,6 +483,8 @@ export function PaseoHostTree({
           }`}
           data-workspace-key={ws.workspaceKey}
           data-managed={unmanaged ? 'false' : 'true'}
+          data-standalone={ws.logicalProjectId === null ? 'true' : undefined}
+          data-pinned={ws.pinned ? 'true' : undefined}
           data-workspace-kind={!unmanaged ? ws.kind ?? 'checkout' : undefined}
           data-context-type="project"
           data-project-id={projectId}
@@ -518,6 +522,11 @@ export function PaseoHostTree({
             onClick={() => onSelectWorkspace(ws)}
           >
             <Icon size={unmanaged ? 12 : 13} aria-hidden="true" />
+            {ws.pinned ? (
+              <span className="ws-pin-badge" title={t('workspace.noProject.pinnedBadge')}>
+                <Pin size={11} aria-hidden="true" />
+              </span>
+            ) : null}
             <span className="paseo-workspace__copy">
               <span className="paseo-workspace__name">{ws.name}</span>
               <span
@@ -567,6 +576,24 @@ export function PaseoHostTree({
                   data-workspace-verify={ws.workspaceId}
                   disabled={verifying}
                   onClick={() => void verifyWorkspaceById(ws.workspaceId!)}
+                />
+              ) : null}
+              {ws.workspaceId && onToggleWorkspacePin ? (
+                <IconButton
+                  icon={Pin}
+                  iconSize={11}
+                  label={ws.pinned ? t('workspace.noProject.unpin') : t('workspace.noProject.pin')}
+                  data-workspace-pin={ws.workspaceId}
+                  onClick={() => onToggleWorkspacePin(ws, !ws.pinned)}
+                />
+              ) : null}
+              {ws.workspaceId && onRequestArchiveWorkspace ? (
+                <IconButton
+                  icon={Archive}
+                  iconSize={11}
+                  label={t('workspace.noProject.archive')}
+                  data-workspace-archive={ws.workspaceId}
+                  onClick={() => onRequestArchiveWorkspace(ws)}
                 />
               ) : null}
               <IconButton
@@ -687,6 +714,7 @@ export function PaseoHostTree({
                         hostId={host.id}
                         items={standaloneWorkspaces}
                         selectedWorkspaceKey={selectedWorkspaceKey}
+                        renderItem={(ws) => renderWorkspaceNode(ws, false, host)}
                         onSelectWorkspace={onSelectWorkspace}
                         onNewSessionForWorkspace={onNewSessionForWorkspace}
                         onCreateStandalone={onCreateStandaloneWorkspace}
