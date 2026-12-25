@@ -4,10 +4,16 @@ import { db as coreDb } from "../db/core.js";
 import { redactSensitiveText } from "../sessions/redaction.js";
 import { collectRecapWindow, type RecapCollectorDeps } from "./collector.js";
 import {
+  aggregateExecutorUsage,
+  createDirectModelRecapExecutor,
+  type ModelChatInvoker,
+} from "./directModelExecutor.js";
+import {
   createDefaultRecapExecutor,
   type RecapExecutor,
   type RecapMeetingDigest,
 } from "./executor.js";
+import { tryAutoMirrorDocument, type MirrorSyncResult } from "./mirror.js";
 import {
   composeRecapMarkdown,
   computeLineDiff,
@@ -35,7 +41,9 @@ import {
   type RecapDocumentRecord,
   type RecapDocumentStatus,
   type RecapExecutorDescriptor,
+  type RecapExecutorUsage,
   type RecapMicroSummary,
+  type RecapModelCallUsage,
   type RecapPeriodKind,
   type RecapRevisionRecord,
   type RecapRunRecord,
@@ -51,6 +59,8 @@ export interface RecapServiceDeps {
   database?: DatabaseSync;
   collectorDeps?: RecapCollectorDeps;
   executor?: RecapExecutor;
+  directModelExecutor?: RecapExecutor;
+  modelChatInvoker?: ModelChatInvoker;
   now?: () => number;
 }
 
@@ -62,6 +72,12 @@ export interface GenerateDailyRecapResult {
   outcome: "succeeded" | "partial" | "unknown";
   run: RecapRunRecord;
   document: RecapDocumentRecord | null;
+  mirrorStatus?: MirrorSyncResult | null;
+}
+
+export interface UpdateRecapNotesResult {
+  document: RecapDocumentRecord;
+  mirrorStatus: MirrorSyncResult | null;
 }
 
 export function computeLastTurnDigest(session: CollectedRecapSession): string {
@@ -195,7 +211,6 @@ export async function generateDailyRecap(
 ): Promise<GenerateDailyRecapResult> {
   const database = deps.database ?? coreDb;
   const nowFn = deps.now ?? (() => Date.now());
-  const executor = deps.executor ?? createDefaultRecapExecutor();
   ensureRecapSchema(database);
 
   const periodKind: RecapPeriodKind = "daily";
@@ -204,10 +219,22 @@ export async function generateDailyRecap(
   const settings = options.overrides
     ? normalizeRecapSettings(options.overrides, baseSettings)
     : baseSettings;
+  const executor =
+    settings.executorKind === "direct-model"
+      ? (deps.directModelExecutor ?? createDirectModelRecapExecutor({
+          database,
+          invoker: deps.modelChatInvoker,
+          now: nowFn,
+        }))
+      : (deps.executor ?? createDefaultRecapExecutor());
 
   const run = createRecapRun(userId, periodKind, periodKey, database, nowFn());
   let cacheHits = 0;
   let cacheMisses = 0;
+  const runUsageEntries: RecapModelCallUsage[] = [];
+  const onUsage = (entry: RecapModelCallUsage): void => {
+    runUsageEntries.push(entry);
+  };
 
   try {
     const collectorDeps: RecapCollectorDeps = {
@@ -239,6 +266,7 @@ export async function generateDailyRecap(
         session,
         lastTurnDigest: digest,
         settings,
+        onUsage,
       });
       const clean = sanitizeMicroSummary(produced, session, digest);
       upsertMicroSummary(userId, periodKey, digest, clean, database, nowFn());
@@ -272,15 +300,28 @@ export async function generateDailyRecap(
         "",
         "No matching sessions or meetings were found in this time window.",
       ].join("\n");
-      usedExecutor = {
-        kind: settings.executorKind,
-        hostId: settings.cliHostId,
-        provider: settings.cliProvider,
-        model: settings.cliModel,
-        effort: settings.cliEffort,
-        readOnly: true,
-        sessionId: null,
-      };
+      usedExecutor = settings.executorKind === "direct-model"
+        ? {
+            kind: "direct-model",
+            hostId: null,
+            provider: "direct-model",
+            endpointId: settings.directModel?.synthesisEndpointId ?? settings.directModel?.endpointId ?? null,
+            model: settings.directModel?.synthesisModel ?? null,
+            microModel: settings.directModel?.microModel ?? null,
+            synthesisModel: settings.directModel?.synthesisModel ?? null,
+            effort: null,
+            readOnly: true,
+            sessionId: null,
+          }
+        : {
+            kind: settings.executorKind,
+            hostId: settings.cliHostId,
+            provider: settings.cliProvider,
+            model: settings.cliModel,
+            effort: settings.cliEffort,
+            readOnly: true,
+            sessionId: null,
+          };
     } else {
       const synthesis = await executor.synthesizeRecap({
         userId,
@@ -295,11 +336,20 @@ export async function generateDailyRecap(
         promptTemplate: settings.promptTemplate,
         settings,
         warnings: preview.warnings,
+        onUsage,
       });
       sessionId = synthesis.sessionId ?? synthesis.executor.sessionId ?? null;
       usedExecutor = { ...synthesis.executor, readOnly: true, sessionId };
 
       if (synthesis.outcome === "unknown") {
+        const partialUsage = runUsageEntries.length > 0
+          ? aggregateExecutorUsage(runUsageEntries, {
+              endpointId: usedExecutor.endpointId ?? null,
+              model: usedExecutor.model,
+              microModel: usedExecutor.microModel ?? null,
+              synthesisModel: usedExecutor.synthesisModel ?? null,
+            })
+          : null;
         const finished = finishRecapRun(
           userId,
           run.id,
@@ -309,6 +359,7 @@ export async function generateDailyRecap(
             sessionId,
             cacheHits,
             cacheMisses,
+            usage: partialUsage,
             finishedAt: nowFn(),
           },
           database,
@@ -321,6 +372,17 @@ export async function generateDailyRecap(
       if (!generatedBody) {
         throw new RecapDomainError("empty_recap_output", "Recap executor returned empty Markdown", 502);
       }
+    }
+
+    let aggregatedUsage: RecapExecutorUsage | null = usedExecutor.usage ?? null;
+    if (runUsageEntries.length > 0) {
+      aggregatedUsage = aggregateExecutorUsage(runUsageEntries, {
+        endpointId: usedExecutor.endpointId ?? settings.directModel?.synthesisEndpointId ?? settings.directModel?.endpointId ?? null,
+        model: usedExecutor.model ?? settings.directModel?.synthesisModel ?? null,
+        microModel: usedExecutor.microModel ?? settings.directModel?.microModel ?? null,
+        synthesisModel: usedExecutor.synthesisModel ?? settings.directModel?.synthesisModel ?? null,
+      });
+      usedExecutor = { ...usedExecutor, usage: aggregatedUsage };
     }
 
     const generatedAt = new Date(nowFn()).toISOString();
@@ -365,6 +427,8 @@ export async function generateDailyRecap(
       database,
     );
 
+    const mirrorStatus = tryAutoMirrorDocument(userId, document, database);
+
     const runStatus = hasCoverageGap ? "partial" : "succeeded";
     const finished = finishRecapRun(
       userId,
@@ -374,11 +438,12 @@ export async function generateDailyRecap(
         sessionId,
         cacheHits,
         cacheMisses,
+        usage: aggregatedUsage,
         finishedAt: nowFn(),
       },
       database,
     );
-    return { outcome: runStatus, run: finished, document };
+    return { outcome: runStatus, run: finished, document, mirrorStatus };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Recap generation failed";
     finishRecapRun(
@@ -391,7 +456,30 @@ export async function generateDailyRecap(
   }
 }
 
+export function updateRecapNotesWithMirror(
+  userId: string,
+  periodKindRaw: unknown,
+  periodKeyRaw: unknown,
+  notesMarkdownRaw: unknown,
+  deps: RecapServiceDeps = {},
+): UpdateRecapNotesResult {
+  const database = deps.database ?? coreDb;
+  const document = saveUpdatedRecapNotes(userId, periodKindRaw, periodKeyRaw, notesMarkdownRaw, deps);
+  const mirrorStatus = tryAutoMirrorDocument(userId, document, database);
+  return { document, mirrorStatus };
+}
+
 export function updateRecapNotes(
+  userId: string,
+  periodKindRaw: unknown,
+  periodKeyRaw: unknown,
+  notesMarkdownRaw: unknown,
+  deps: RecapServiceDeps = {},
+): RecapDocumentRecord {
+  return updateRecapNotesWithMirror(userId, periodKindRaw, periodKeyRaw, notesMarkdownRaw, deps).document;
+}
+
+function saveUpdatedRecapNotes(
   userId: string,
   periodKindRaw: unknown,
   periodKeyRaw: unknown,

@@ -12,6 +12,7 @@ import {
   type RecapDocumentRecord,
   type RecapDocumentStatus,
   type RecapExecutorDescriptor,
+  type RecapExecutorUsage,
   type RecapMicroSummary,
   type RecapMicroSummaryRecord,
   type RecapPeriodKind,
@@ -86,11 +87,16 @@ CREATE TABLE IF NOT EXISTS recap_runs (
   error TEXT,
   session_id TEXT,
   cache_hits INTEGER NOT NULL DEFAULT 0,
-  cache_misses INTEGER NOT NULL DEFAULT 0
+  cache_misses INTEGER NOT NULL DEFAULT 0,
+  usage_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_recap_runs_user_started
   ON recap_runs(user_id, started_at DESC, id DESC);
 `);
+  const runCols = database.prepare("PRAGMA table_info(recap_runs)").all() as Array<{ name?: string }>;
+  if (!runCols.some((col) => col.name === "usage_json")) {
+    database.exec("ALTER TABLE recap_runs ADD COLUMN usage_json TEXT");
+  }
 }
 
 function parseJsonSafe<T>(raw: unknown, fallback: T): T {
@@ -337,6 +343,7 @@ function rowToRun(row: Record<string, unknown>): RecapRunRecord {
     error: row.error == null ? null : String(row.error),
     sessionId: row.session_id == null ? null : String(row.session_id),
     cacheHits: Number(row.cache_hits ?? 0), cacheMisses: Number(row.cache_misses ?? 0),
+    usage: parseJsonSafe<RecapExecutorUsage | null>(row.usage_json, null),
   };
 }
 
@@ -370,6 +377,7 @@ export function finishRecapRun(
     sessionId?: string | null;
     cacheHits?: number;
     cacheMisses?: number;
+    usage?: RecapExecutorUsage | null;
     finishedAt?: number;
   },
   database: DatabaseSync = coreDb,
@@ -377,16 +385,17 @@ export function finishRecapRun(
   ensureRecapSchema(database);
   const finishedAt = patch.finishedAt ?? Date.now();
   const safeError = patch.error ? redactSensitiveText(patch.error, 400) : null;
+  const usageJson = patch.usage ? JSON.stringify(patch.usage) : null;
   database
     .prepare(
       `UPDATE recap_runs
-       SET status = ?, finished_at = ?, error = ?, session_id = ?, cache_hits = ?, cache_misses = ?
+       SET status = ?, finished_at = ?, error = ?, session_id = ?, cache_hits = ?, cache_misses = ?, usage_json = ?
        WHERE user_id = ? AND id = ?`,
     )
     .run(
       patch.status, finishedAt, safeError, patch.sessionId ?? null,
       Math.max(0, Math.trunc(patch.cacheHits ?? 0)),
-      Math.max(0, Math.trunc(patch.cacheMisses ?? 0)), userId, runId,
+      Math.max(0, Math.trunc(patch.cacheMisses ?? 0)), usageJson, userId, runId,
     );
   const row = database
     .prepare("SELECT * FROM recap_runs WHERE user_id = ? AND id = ?")
