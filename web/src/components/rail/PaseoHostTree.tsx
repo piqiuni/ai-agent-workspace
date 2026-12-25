@@ -34,7 +34,9 @@ import { useT } from '../../i18n/store';
 import { workspaceWarningKey } from '../../lib/workspaceWarningPrefs';
 import { describeWorkspaceVerificationSnapshot, localizedWorkspaceError } from '../../lib/workspaceVerification';
 import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
+import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
 import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
+import { NoProjectWorkspaceGroup } from './NoProjectWorkspaceGroup';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
 
@@ -63,6 +65,9 @@ export interface PaseoHostTreeProps {
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onToggleWorkspaceWarning?: (node: PaseoWorkspaceNode, ignored: boolean) => void;
+  onCreateStandaloneWorkspace?: (hostId: string) => void;
+  onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
+  onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
   onOpenSettings?: () => void;
 }
 
@@ -379,6 +384,9 @@ export function PaseoHostTree({
   onNewSessionForWorkspace,
   onManageWorkspace,
   onToggleWorkspaceWarning,
+  onCreateStandaloneWorkspace,
+  onToggleWorkspacePin,
+  onRequestArchiveWorkspace,
   onOpenSettings,
 }: PaseoHostTreeProps) {
   const { t } = useT();
@@ -661,13 +669,33 @@ export function PaseoHostTree({
 
             {!hostCollapsed ? (
               <div className="paseo-workspaces" role="group">
-                {workspaces.length === 0 && unmanaged.length === 0 ? (
-                  <div className="paseo-host__empty">
-                    {t('rail.host.noWorkspaces')}
-                  </div>
-                ) : null}
+                {(() => {
+                  const { projectWorkspaces, standaloneWorkspaces } = partitionWorkspaceNodes(workspaces);
+                  return (
+                    <>
+                      {projectWorkspaces.length === 0 &&
+                      standaloneWorkspaces.length === 0 &&
+                      unmanaged.length === 0 ? (
+                        <div className="paseo-host__empty">
+                          {t('rail.host.noWorkspaces')}
+                        </div>
+                      ) : null}
 
-                {workspaces.map((ws) => renderWorkspaceNode(ws, false, host))}
+                      {projectWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host))}
+
+                      <NoProjectWorkspaceGroup
+                        hostId={host.id}
+                        items={standaloneWorkspaces}
+                        selectedWorkspaceKey={selectedWorkspaceKey}
+                        onSelectWorkspace={onSelectWorkspace}
+                        onNewSessionForWorkspace={onNewSessionForWorkspace}
+                        onCreateStandalone={onCreateStandaloneWorkspace}
+                        onTogglePin={onToggleWorkspacePin}
+                        onRequestArchive={onRequestArchiveWorkspace}
+                      />
+                    </>
+                  );
+                })()}
 
                 {unmanaged.length > 0 ? (
                   <div className="paseo-unmanaged" data-unmanaged-host={host.id}>

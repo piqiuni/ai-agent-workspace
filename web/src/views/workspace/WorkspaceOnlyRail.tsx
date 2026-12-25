@@ -32,6 +32,8 @@ import { normalizeWorkspacePath } from '../../lib/workspaceTabs';
 import { EmptyState, IconButton, StatusDot } from '../../components/ui';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
+import { NoProjectWorkspaceGroup } from '../../components/rail/NoProjectWorkspaceGroup';
+import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
 import { useT } from '../../i18n/store';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
@@ -177,6 +179,7 @@ export interface WorkspaceOnlyRailProps {
   onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
   onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
+  standaloneActions?: { onCreate?: (hostId: string) => void; onTogglePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void; onRequestArchive?: (node: PaseoWorkspaceNode) => void };
   onImportProjects: () => void;
   onAddHost: () => void;
   onOpenSettings: () => void;
@@ -217,6 +220,7 @@ export function WorkspaceOnlyRail({
   onToggleArchiveTaskWorkspace,
   onOpenTaskWorkspaceFolder,
   onOpenProjectFolder,
+  standaloneActions,
   onImportProjects,
   onAddHost,
   onOpenSettings,
@@ -661,7 +665,25 @@ export function WorkspaceOnlyRail({
                         <div className="paseo-host__empty">{t('rail.host.noWorkspaces')}</div>
                       ) : null}
 
-                      {managed.map((ws) => renderWorkspaceCard(ws, false))}
+                      {(() => {
+                        const { projectWorkspaces, standaloneWorkspaces } = partitionWorkspaceNodes(managed);
+                        return (
+                          <>
+                            {projectWorkspaces.map((ws) => renderWorkspaceCard(ws, false))}
+                            <NoProjectWorkspaceGroup
+                              hostId={host.id}
+                              items={standaloneWorkspaces}
+                              selectedWorkspaceKey={selectedWorkspaceKey}
+                              className="ws-rail-no-project"
+                              onSelectWorkspace={onSelectWorkspace}
+                              onNewSessionForWorkspace={onNewSessionForWorkspace}
+                              onCreateStandalone={standaloneActions?.onCreate}
+                              onTogglePin={standaloneActions?.onTogglePin}
+                              onRequestArchive={standaloneActions?.onRequestArchive}
+                            />
+                          </>
+                        );
+                      })()}
 
                       {(() => {
                         const managedKeys = new Set(

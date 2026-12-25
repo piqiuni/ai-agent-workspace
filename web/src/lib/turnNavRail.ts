@@ -5,6 +5,9 @@ export interface TurnNavNode {
   turnIndex: number;
   displayIndex: number;
   preview: string;
+  /** Exact original Markdown / source text preserved for copy fidelity. */
+  rawPrompt?: string;
+  isUserPrompt?: boolean;
 }
 
 export interface TurnTickGeometry {
@@ -87,6 +90,25 @@ export function sanitizeTurnPreview(raw: string): string {
     : cleaned;
 }
 
+/**
+ * Computes a safe vertical anchor (`top` px) for the TurnNavRail hover preview
+ * card so tall cards never clip above or below the rail/viewport container.
+ */
+export function computePreviewAnchorTop(
+  centerY: number,
+  containerHeight: number,
+  cardHeight = 140,
+  margin = 12,
+): number {
+  if (!Number.isFinite(containerHeight) || containerHeight <= 0) {
+    return Math.max(margin, Math.round(centerY));
+  }
+  const half = Math.max(0, cardHeight) / 2;
+  const minTop = Math.min(containerHeight / 2, half + margin);
+  const maxTop = Math.max(minTop, containerHeight - half - margin);
+  return Math.round(Math.max(minTop, Math.min(maxTop, centerY)));
+}
+
 export function extractTurnNavNodes(
   structure: readonly TurnView[],
   store: Pick<TranscriptStore, 'getItem'>,
@@ -94,11 +116,15 @@ export function extractTurnNavNodes(
 ): TurnNavNode[] {
   return structure.map((turn, turnIndex) => {
     let preview = '';
+    let rawPrompt = '';
+    let isUserPrompt = false;
     for (const itemId of turn.itemIds) {
       const item = store.getItem(itemId);
       if (!item || !item.text) continue;
       if (item.type === 'userMessage') {
         preview = sanitizeTurnPreview(item.text);
+        rawPrompt = item.text;
+        isUserPrompt = true;
         if (preview) break;
       }
     }
@@ -108,6 +134,7 @@ export function extractTurnNavNodes(
         if (!item || !item.text) continue;
         if (item.type === 'agentMessage') {
           preview = sanitizeTurnPreview(item.text);
+          if (!rawPrompt) rawPrompt = item.text;
           if (preview) break;
         }
       }
@@ -118,6 +145,8 @@ export function extractTurnNavNodes(
       turnIndex,
       displayIndex,
       preview: preview || fallbackLabel(displayIndex),
+      rawPrompt,
+      isUserPrompt,
     };
   });
 }

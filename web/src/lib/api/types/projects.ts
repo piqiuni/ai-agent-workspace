@@ -56,3 +56,44 @@ export interface WorkspaceDeletionResponse {
   ok: true;
   deletion: WorkspaceDeletionReceipt;
 }
+
+export type ArchivePreflightTargetType = 'workspace' | 'project' | 'task-workspace';
+
+export interface ArchivePreflightWarning {
+  code: 'uncommitted_changes' | 'active_agents' | 'git_status_unknown' | 'worktree_bound';
+  message: string;
+  count?: number;
+  workspaceId?: string;
+}
+
+export interface ArchivePreflightGitSummary {
+  status: 'clean' | 'dirty' | 'not_git_repo' | 'unknown';
+  isGitRepo: boolean;
+  dirty: boolean;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  totalChanged: number;
+  branch: string | null;
+  error: string | null;
+}
+
+export interface ArchivePreflightActiveAgent {
+  source: 'turn_activity' | 'turn_lease' | 'delegation';
+  hostId: string;
+  sessionId: string;
+  status: string;
+  workspaceId: string | null;
+}
+
+export interface ArchivePreflightResult {
+  targetType: ArchivePreflightTargetType;
+  targetId: string;
+  safeToArchive: boolean;
+  requiresConfirm: boolean;
+  warnings: ArchivePreflightWarning[];
+  git: ArchivePreflightGitSummary;
+  activeAgents: ArchivePreflightActiveAgent[];
+  workspacesChecked: number;
+  checkedAt: number;
+}

@@ -61,6 +61,7 @@ import {
 } from "./routes/services.js";
 import { agyRouter } from "./routes/agy.js";
 import { projectsRouter } from "./routes/projects.js";
+import { workspaceLifecycleRouter } from "./routes/workspaceArchivePreflight.js";
 import { taskWorkspacesRouter } from "./routes/taskWorkspaces.js";
 import { memoryRouter } from "./routes/memory.js";
 import { conversationsRouter } from "./routes/conversations.js";
@@ -443,6 +444,7 @@ app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
 app.use("/api/hosts", gitRouter);
 app.use("/api/services", serviceStatusRouter);
+app.use("/api", workspaceLifecycleRouter);
 app.use("/api", projectsRouter);
 app.use("/api/task-workspaces", taskWorkspacesRouter);
 app.use("/api", memoryRouter);

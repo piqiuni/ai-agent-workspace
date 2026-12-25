@@ -1,5 +1,6 @@
 import type { Project } from '../../../../server/src/contracts.js';
 import type {
+  ArchivePreflightResult,
   LogicalProject,
   PathMapping,
   ProjectInfo,
@@ -106,5 +107,60 @@ export const projectsApi = {
       ...(input ? jsonBody(input) : {}),
       method: 'DELETE',
     });
+  },
+
+  async standaloneWorkspaces(params?: {
+    hostId?: string;
+    includeArchived?: boolean;
+  }): Promise<{ workspaces: Workspace[] }> {
+    const query = new URLSearchParams();
+    if (params?.hostId) query.set('hostId', params.hostId);
+    if (params?.includeArchived) query.set('includeArchived', '1');
+    const qs = query.toString();
+    return request<{ workspaces: Workspace[] }>(`/workspaces/standalone${qs ? `?${qs}` : ''}`);
+  },
+
+  async archivedWorkspaces(params?: { hostId?: string }): Promise<{ workspaces: Workspace[] }> {
+    const query = new URLSearchParams();
+    if (params?.hostId) query.set('hostId', params.hostId);
+    const qs = query.toString();
+    return request<{ workspaces: Workspace[] }>(`/workspaces/archived${qs ? `?${qs}` : ''}`);
+  },
+
+  async createStandaloneWorkspace(input: {
+    hostId: string;
+    cwd?: string;
+    title?: string;
+    pinned?: boolean;
+  }): Promise<{ workspace: Workspace }> {
+    return request<{ workspace: Workspace }>('/workspaces/standalone', jsonBody(input));
+  },
+
+  async updateWorkspaceLifecycle(
+    id: string,
+    patch: { pinned?: boolean; archived?: boolean; confirmArchive?: boolean },
+  ): Promise<{ workspace: Workspace }> {
+    return request<{ workspace: Workspace }>(`/workspaces/${encodeURIComponent(id)}/lifecycle`, {
+      ...jsonBody(patch),
+      method: 'PATCH',
+    });
+  },
+
+  async archivePreflightWorkspace(id: string): Promise<{ preflight: ArchivePreflightResult }> {
+    return request<{ preflight: ArchivePreflightResult }>(
+      `/workspaces/${encodeURIComponent(id)}/archive-preflight`,
+    );
+  },
+
+  async archivePreflightProject(id: string): Promise<{ preflight: ArchivePreflightResult }> {
+    return request<{ preflight: ArchivePreflightResult }>(
+      `/projects/${encodeURIComponent(id)}/archive-preflight`,
+    );
+  },
+
+  async archivePreflightTaskWorkspace(id: string): Promise<{ preflight: ArchivePreflightResult }> {
+    return request<{ preflight: ArchivePreflightResult }>(
+      `/task-workspaces/${encodeURIComponent(id)}/archive-preflight`,
+    );
   },
 };

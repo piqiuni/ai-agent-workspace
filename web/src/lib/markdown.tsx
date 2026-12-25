@@ -4,6 +4,8 @@ import { desktopBridge } from './desktop';
 import type { CodeWhitespaceMode } from './prefs';
 import type { MediaRef } from './api';
 import { MediaLightbox } from '../components/MediaLightbox';
+import { MarkdownCopyButton } from '../components/markdown/MarkdownCopyButton';
+import { extractExactCodeBlockSource, stripMarkdownQuotePrefixes } from './copyFidelity';
 
 const SAFE_LINK = /^(https?:\/\/|mailto:|\/|#)/i;
 const SAFE_IMAGE = /^(https?:\/\/|\/)/i;
@@ -506,13 +508,17 @@ export function renderMarkdown(
         index += 1;
       }
       if (index < lines.length) index += 1;
+      const exactCode = extractExactCodeBlockSource(body);
       blocks.push(
         <div
           className="md-fence"
           data-code-lang={language || 'plain'}
           key={`${keyBase}-fence-${index}`}
         >
-          {language ? <div className="md-fence-lang">{language}</div> : null}
+          <div className="md-fence-head">
+            {language ? <div className="md-fence-lang">{language}</div> : <span />}
+            <MarkdownCopyButton text={exactCode} kind="code" />
+          </div>
           <pre>
             <code>{renderHighlightedCodeLines(body, language, `${keyBase}-fence-${index}`)}</code>
           </pre>
@@ -628,15 +634,22 @@ export function renderMarkdown(
     }
 
     if (/^>\s?/.test(line)) {
+      const rawQuoteLines: string[] = [];
       const quote: string[] = [];
       while (index < lines.length && /^>\s?/.test(lines[index] ?? '')) {
-        quote.push((lines[index] ?? '').replace(/^>\s?/, ''));
+        const rawLine = lines[index] ?? '';
+        rawQuoteLines.push(rawLine);
+        quote.push(rawLine.replace(/^>\s?/, ''));
         index += 1;
       }
+      const cleanQuoteCopy = stripMarkdownQuotePrefixes(rawQuoteLines.join('\n'));
       blocks.push(
-        <blockquote key={`${keyBase}-quote-${index}`}>
-          {inlineText(quote.join(' '), `${keyBase}-quote-${index}`, onOpenFile)}
-        </blockquote>,
+        <div className="md-blockquote-wrap" key={`${keyBase}-quote-${index}`}>
+          <blockquote>
+            {inlineText(quote.join(' '), `${keyBase}-quote-${index}`, onOpenFile)}
+          </blockquote>
+          <MarkdownCopyButton text={cleanQuoteCopy} kind="quote" />
+        </div>,
       );
       continue;
     }
