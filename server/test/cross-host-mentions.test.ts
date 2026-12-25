@@ -555,6 +555,14 @@ test("HTTP end-to-end: discovery, resolve, redaction, frozen fallback, cross-use
     assert.equal(filterByProvider.status, 200);
     assert.ok((filterByProvider.body.mentions as Array<{ provider: string }>).every((m) => m.provider === "direct-model"));
 
+    const filterByHostName = await call(tokenA, "/api/sessions/mentions?q=MacBook-Alpha");
+    assert.equal(filterByHostName.status, 200);
+    const hostMatches = filterByHostName.body.mentions as Array<{ provider: string; nativeId: string; hostName: string }>;
+    assert.ok(hostMatches.length >= 2);
+    assert.ok(hostMatches.every((m) => m.hostName === "MacBook-Alpha"));
+    assert.ok(hostMatches.some((m) => m.provider === "claude-code" && m.nativeId === claudeNativeId));
+    assert.ok(hostMatches.some((m) => m.provider === "paseo" && m.nativeId === `paseo:${paseoAgentId}`));
+
     // 1b. Resolve Paseo mirror citation end-to-end.
     const paseoResolve = await call(tokenA, "/api/sessions/mentions/resolve", {
       method: "POST",

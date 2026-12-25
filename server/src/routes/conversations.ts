@@ -242,9 +242,17 @@ conversationsRouter.get("/mentions", requireUser, async (req: Request, res: Resp
   }
   const query = String(req.query.q ?? "").trim().slice(0, 160);
   const allEnabledHosts = listHosts(user.id).filter((host) => host.config.enabled !== false);
+  const lowerQuery = query.toLowerCase();
   const queryMatchesProviderOrHost =
-    PROVIDER_QUERY_ALIASES.has(query.toLowerCase()) ||
-    Boolean(query && allEnabledHosts.some((host) => host.id.toLowerCase().includes(query.toLowerCase())));
+    PROVIDER_QUERY_ALIASES.has(lowerQuery) ||
+    Boolean(
+      lowerQuery &&
+        allEnabledHosts.some(
+          (host) =>
+            host.id.toLowerCase().includes(lowerQuery) ||
+            String(host.config.name ?? "").toLowerCase().includes(lowerQuery),
+        ),
+    );
   const limit = Math.min(Math.max(Number(req.query.limit ?? 50) || 50, 1), 100);
   const hosts = allEnabledHosts.filter((host) => !hostFilter || host.id === hostFilter);
   const mentions: Array<{
