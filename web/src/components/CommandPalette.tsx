@@ -1,7 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   Columns2,
   Command,
+  Folder,
   MessageSquare,
   Moon,
   PanelLeft,
@@ -11,7 +14,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import type { Host, SessionSummary } from '../lib/api';
+import type { Host, SessionSummary, TaskWorkspace, Workspace } from '../lib/api';
 import { loadThemeMode, setThemeMode, type ThemeMode } from '../lib/prefs';
 import { useDialogFocus } from '../lib/dialogFocus';
 import {
@@ -29,6 +32,39 @@ import { useT } from '../i18n/store';
 import '../i18n/settingsCatalogs';
 
 export type CommandPaletteCategory = 'action' | 'domain' | 'session';
+export type CommandPaletteTab = 'all' | 'archived';
+
+export interface CommandPaletteArchivedItem {
+  id: string;
+  kind: 'workspace' | 'task-workspace' | 'session';
+  title: string;
+  subtitle?: string;
+  keywords: string;
+  onRestore: () => void;
+}
+
+export interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  initialTab?: CommandPaletteTab;
+  activities: readonly ActivityRegistration[];
+  activeActivity: ActivityId;
+  hosts: readonly Host[];
+  sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
+  archivedSessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>;
+  workspaces?: readonly Workspace[];
+  taskWorkspaces?: readonly TaskWorkspace[];
+  onSelectActivity: (id: ActivityId) => void;
+  onSelectSession: (hostId: string, sessionId: string) => void;
+  onRestoreSession?: (hostId: string, session: SessionSummary) => void;
+  onRestoreWorkspace?: (workspace: Workspace) => void;
+  onRestoreTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onNewSession: () => void;
+  onToggleRail: () => void;
+  onOpenTerminal: () => void;
+  onToggleSplit?: () => void;
+  onOpenSettings: () => void;
+}
 
 export interface CommandPaletteItem {
   id: string;
@@ -38,22 +74,6 @@ export interface CommandPaletteItem {
   shortcut?: string;
   keywords: string;
   run: () => void;
-}
-
-export interface CommandPaletteProps {
-  open: boolean;
-  onClose: () => void;
-  activities: readonly ActivityRegistration[];
-  activeActivity: ActivityId;
-  hosts: readonly Host[];
-  sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
-  onSelectActivity: (id: ActivityId) => void;
-  onSelectSession: (hostId: string, sessionId: string) => void;
-  onNewSession: () => void;
-  onToggleRail: () => void;
-  onOpenTerminal: () => void;
-  onToggleSplit?: () => void;
-  onOpenSettings: () => void;
 }
 
 export function filterCommandPaletteItems(
@@ -78,12 +98,19 @@ function nextThemeMode(current: ThemeMode): ThemeMode {
 export function CommandPalette({
   open,
   onClose,
+  initialTab = 'all',
   activities,
   activeActivity,
   hosts,
   sessionsByHost,
+  archivedSessionsByHost,
+  workspaces = [],
+  taskWorkspaces = [],
   onSelectActivity,
   onSelectSession,
+  onRestoreSession,
+  onRestoreWorkspace,
+  onRestoreTaskWorkspace,
   onNewSession,
   onToggleRail,
   onOpenTerminal,
@@ -93,6 +120,7 @@ export function CommandPalette({
   const { t } = useT();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [activeTab, setActiveTab] = useState<CommandPaletteTab>(initialTab);
   const listId = useId();
   const activeRef = useRef<HTMLDivElement>(null);
   const { dialogRef, close, onKeyDown: navigateDialog } = useDialogFocus<HTMLDivElement>(
@@ -235,29 +263,108 @@ export function CommandPalette({
     t,
   ]);
 
+  const archivedItems = useMemo<CommandPaletteArchivedItem[]>(() => {
+    const list: CommandPaletteArchivedItem[] = [];
+    for (const ws of workspaces) {
+      if (!ws.archived) continue;
+      const hostLabel = hostNames.get(ws.hostId) ?? ws.hostId;
+      const folderName = ws.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) || ws.cwd;
+      list.push({
+        id: `archived-ws:${ws.id}`,
+        kind: 'workspace',
+        title: folderName,
+        subtitle: [t('workspace.palette.archivedWorkspace'), hostLabel, ws.cwd].filter(Boolean).join(' · '),
+        keywords: `workspace archived restore ${folderName} ${ws.cwd} ${hostLabel}`,
+        onRestore: () => onRestoreWorkspace?.(ws),
+      });
+    }
+    for (const tw of taskWorkspaces) {
+      if (!tw.archived) continue;
+      const hostLabel = hostNames.get(tw.hostId) ?? tw.hostId;
+      const dir = tw.worktreePath || tw.projectCwd;
+      list.push({
+        id: `archived-tw:${tw.id}`,
+        kind: 'task-workspace',
+        title: tw.title,
+        subtitle: [t('workspace.palette.archivedWorkspace'), hostLabel, dir].filter(Boolean).join(' · '),
+        keywords: `workspace task archived restore ${tw.title} ${dir} ${hostLabel}`,
+        onRestore: () => onRestoreTaskWorkspace?.(tw),
+      });
+    }
+    const seenSessions = new Set<string>();
+    const sources = [sessionsByHost, archivedSessionsByHost].filter(
+      (src): src is ReadonlyMap<string, readonly SessionSummary[]> => Boolean(src),
+    );
+    for (const sourceMap of sources) {
+      for (const [hostId, hostSessions] of sourceMap.entries()) {
+        const hostLabel = hostNames.get(hostId) ?? hostId;
+        for (const session of hostSessions) {
+          if (!session.archived) continue;
+          const key = `${hostId}:${session.id}`;
+          if (seenSessions.has(key)) continue;
+          seenSessions.add(key);
+          list.push({
+            id: `archived-session:${key}`,
+            kind: 'session',
+            title: session.title || session.id,
+            subtitle: [t('workspace.palette.archivedSession'), hostLabel, session.provider?.toUpperCase(), session.cwd]
+              .filter(Boolean)
+              .join(' · '),
+            keywords: `session archived restore ${session.title ?? ''} ${session.cwd ?? ''} ${hostLabel}`,
+            onRestore: () => onRestoreSession?.(hostId, session),
+          });
+        }
+      }
+    }
+    return list;
+  }, [
+    archivedSessionsByHost,
+    hostNames,
+    onRestoreSession,
+    onRestoreTaskWorkspace,
+    onRestoreWorkspace,
+    sessionsByHost,
+    t,
+    taskWorkspaces,
+    workspaces,
+  ]);
+
+  const filteredArchived = useMemo(() => {
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) return archivedItems;
+    const terms = trimmed.split(/\s+/).filter(Boolean);
+    return archivedItems.filter((item) => {
+      const haystack = `${item.title} ${item.subtitle ?? ''} ${item.keywords}`.toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }, [archivedItems, query]);
+
   const filtered = useMemo(
     () => filterCommandPaletteItems(items, query).slice(0, 24),
     [items, query],
   );
 
+  const visibleCount = activeTab === 'archived' ? filteredArchived.length : filtered.length;
+
   useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
-  }, [open]);
+    setActiveTab(initialTab);
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open || !activeRef.current) return;
     if (activeIndex === 0) activeRef.current.closest('[role="listbox"]')?.scrollTo(0, 0);
     else activeRef.current.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, query, open]);
+  }, [activeIndex, query, open, activeTab]);
 
   useEffect(() => {
     setActiveIndex((current) => {
-      if (filtered.length === 0) return 0;
-      return Math.min(current, filtered.length - 1);
+      if (visibleCount === 0) return 0;
+      return Math.min(current, visibleCount - 1);
     });
-  }, [filtered.length]);
+  }, [visibleCount]);
 
   if (!open) return null;
 
@@ -267,8 +374,19 @@ export function CommandPalette({
     item.run();
   };
 
+  const executeArchived = (item: CommandPaletteArchivedItem | undefined) => {
+    if (!item) return;
+    item.onRestore();
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(event)) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      setActiveTab((tab) => (tab === 'archived' ? 'all' : 'archived'));
+      setActiveIndex(0);
+      return;
+    }
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.stopPropagation();
       navigateDialog(event);
@@ -277,17 +395,18 @@ export function CommandPalette({
     if (!(event.target instanceof HTMLInputElement)) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      if (filtered.length > 0) setActiveIndex((i) => (i + 1) % filtered.length);
+      if (visibleCount > 0) setActiveIndex((i) => (i + 1) % visibleCount);
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      if (filtered.length > 0) setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length);
+      if (visibleCount > 0) setActiveIndex((i) => (i - 1 + visibleCount) % visibleCount);
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      execute(filtered[activeIndex]);
+      if (activeTab === 'archived') executeArchived(filteredArchived[activeIndex]);
+      else execute(filtered[activeIndex]);
     }
   };
 
@@ -377,8 +496,89 @@ export function CommandPalette({
           </button>
         </div>
 
+        <div className="cmd-palette__tabs" role="tablist" aria-label={t('workspace.palette.tabBarLabel')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'all'}
+            data-testid="cmd-palette-tab-all"
+            className={`cmd-palette__tab${activeTab === 'all' ? ' is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('all');
+              setActiveIndex(0);
+            }}
+          >
+            <span>{t('workspace.palette.tabAll')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'archived'}
+            data-testid="cmd-palette-tab-archived"
+            className={`cmd-palette__tab${activeTab === 'archived' ? ' is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('archived');
+              setActiveIndex(0);
+            }}
+          >
+            <Archive size={12} aria-hidden="true" />
+            <span>{t('workspace.palette.tabArchived')}</span>
+            {archivedItems.length > 0 ? (
+              <span className="cmd-palette__tab-count">{archivedItems.length}</span>
+            ) : null}
+            <kbd className="settings-shortcut-kbd">{`${mod}+Y`}</kbd>
+          </button>
+        </div>
+
         <div className="cmd-palette__list" id={listId} role="listbox" aria-label={t('settings.palette.title')}>
-          {filtered.length === 0 ? (
+          {activeTab === 'archived' ? (
+            filteredArchived.length === 0 ? (
+              <div className="cmd-palette__empty" data-testid="cmd-palette-archived-empty">
+                {t('workspace.palette.archivedEmpty')}
+              </div>
+            ) : (
+              filteredArchived.map((item, index) => {
+                const selected = index === activeIndex;
+                return (
+                  <div
+                    key={item.id}
+                    id={`${listId}-${index}`}
+                    ref={selected ? activeRef : undefined}
+                    role="option"
+                    aria-selected={selected}
+                    data-archived-item-id={item.id}
+                    className={`cmd-palette__item${selected ? ' is-active' : ''}`}
+                    onMouseMove={() => setActiveIndex(index)}
+                  >
+                    <span className="cmd-palette__icon">
+                      {item.kind === 'session' ? (
+                        <MessageSquare size={14} aria-hidden="true" />
+                      ) : (
+                        <Folder size={14} aria-hidden="true" />
+                      )}
+                    </span>
+                    <span className="cmd-palette__copy">
+                      <span className="cmd-palette__title">{item.title}</span>
+                      {item.subtitle ? <span className="cmd-palette__subtitle">{item.subtitle}</span> : null}
+                    </span>
+                    <button
+                      type="button"
+                      className="cmd-palette__restore-btn"
+                      data-testid="cmd-palette-restore"
+                      aria-label={t('workspace.palette.restore')}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        item.onRestore();
+                      }}
+                    >
+                      <ArchiveRestore size={12} aria-hidden="true" />
+                      <span>{t('workspace.palette.restore')}</span>
+                    </button>
+                  </div>
+                );
+              })
+            )
+          ) : filtered.length === 0 ? (
             <div className="cmd-palette__empty">{t('settings.palette.empty')}</div>
           ) : (
             (['action', 'domain', 'session'] as const).map((category) => {

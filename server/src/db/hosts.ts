@@ -72,6 +72,9 @@ export interface WorkspaceRow {
   branch: string | null;
   kind: "checkout" | "worktree";
   parentWorkspaceId: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  archivedAt?: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -115,6 +118,9 @@ function rowToWorkspace(row: Record<string, unknown>): WorkspaceRow {
     branch: row.branch == null ? null : String(row.branch),
     kind: String(row.kind) === "worktree" ? "worktree" : "checkout",
     parentWorkspaceId: row.parent_workspace_id == null ? null : String(row.parent_workspace_id),
+    pinned: Number(row.pinned ?? 0) === 1,
+    archived: Number(row.archived ?? 0) === 1,
+    archivedAt: row.archived_at == null ? null : Number(row.archived_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };

@@ -1,0 +1,410 @@
+/* Wave 2 Track W2-A: Paseo UX & Workspace Safety Suite styles.
+   Uses theme.css semantic variables exclusively (zero literal colors, zero blur,
+   zero static color/background transitions). */
+
+/* Standalone "No project" rail group */
+.paseo-no-project,
+.ws-rail-no-project {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.paseo-no-project__head,
+.ws-rail-no-project__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px 4px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.paseo-no-project__label,
+.ws-rail-no-project__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ws-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent-strong);
+  flex: none;
+}
+
+/* CommandPalette unified All / Archived tabs */
+.cmd-palette__tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.cmd-palette__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cmd-palette__tab.is-active {
+  border-color: var(--line-strong);
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.cmd-palette__tab-count {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.cmd-palette__restore-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.cmd-palette__restore-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+/* Archive preflight confirmation dialog */
+.archive-preflight__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.archive-preflight__target {
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.archive-preflight__status,
+.archive-preflight__safe {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+}
+
+.archive-preflight__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archive-preflight__warning-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+/* Arc-style recent-workspace floating switcher */
+.workspace-switcher-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--scrim-strong);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.workspace-switcher {
+  display: flex;
+  flex-direction: column;
+  width: min(460px, 100%);
+  max-height: min(420px, 72dvh);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.workspace-switcher__head {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.workspace-switcher__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.workspace-switcher__empty {
+  padding: 20px 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.workspace-switcher__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-switcher__item.is-active {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.workspace-switcher__icon {
+  color: var(--muted);
+  flex: none;
+}
+
+.workspace-switcher__copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.workspace-switcher__title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-switcher__meta {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-switcher__pin {
+  color: var(--accent-strong);
+  flex: none;
+}
+
+.workspace-switcher__hint {
+  padding: 7px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* TurnNavRail scrollable prompt outline popover & preview copy action */
+.turn-nav-rail__outline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--turn-rail-card-bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.turn-nav-rail__outline-btn:hover,
+.turn-nav-rail__outline-btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.turn-nav-rail__outline {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(300px, 46vw);
+  max-height: min(360px, 58dvh);
+  border: 1px solid var(--turn-rail-card-border);
+  border-radius: var(--radius);
+  background: var(--turn-rail-card-bg);
+  color: var(--text);
+  box-shadow: var(--shadow-menu-float);
+  overflow: hidden;
+  z-index: 9;
+}
+
+.turn-nav-rail__outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.turn-nav-rail__outline-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.turn-nav-rail__outline-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px;
+  border-radius: var(--radius);
+}
+
+.turn-nav-rail__outline-row.is-active {
+  background: var(--surface-selected);
+}
+
+.turn-nav-rail__outline-jump {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.turn-nav-rail__outline-index {
+  color: var(--accent-strong);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  flex: none;
+}
+
+.turn-nav-rail__outline-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.turn-nav-rail__copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.turn-nav-rail__copy-btn:hover {
+  color: var(--accent-strong);
+}
+
+/* Markdown exact-source copy controls */
+.md-fence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.md-blockquote-wrap {
+  position: relative;
+}
+
+.md-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.md-copy-btn:hover,
+.md-copy-btn.is-copied {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.md-copy-btn--quote {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}

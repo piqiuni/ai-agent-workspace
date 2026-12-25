@@ -250,13 +250,9 @@ export interface Project {
 export type WorkspaceKind = "checkout" | "worktree";
 
 export interface Workspace {
-  id: WorkspaceId;
-  projectId: ProjectId | null;
-  hostId: string;
-  cwd: string;
-  branch: string | null;
-  kind: WorkspaceKind;
-  parentWorkspaceId: WorkspaceId | null;
+  id: WorkspaceId; projectId: ProjectId | null; hostId: string; cwd: string;
+  branch: string | null; kind: WorkspaceKind; parentWorkspaceId: WorkspaceId | null;
+  pinned?: boolean; archived?: boolean; archivedAt?: number | null;
   verification?: PathMapping | null;
   verificationContext?: import("./workspaceVerificationContract.js").WorkspaceVerificationContext | null;
 }

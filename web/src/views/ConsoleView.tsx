@@ -10,7 +10,8 @@ import { mergeWorkspaceState, refreshWorkspaceState, subscribeWorkspaceState } f
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
 import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
-import { CommandPalette } from '../components/CommandPalette';
+import { PaseoUxOverlays } from './console/PaseoUxOverlays';
+import { usePaseoUxSuite } from './console/usePaseoUxSuite';
 import { Rail } from '../components/Rail';
 import { SessionMetaDialogs } from '../components/SessionMetaDialogs';
 import { WindowControls } from '../components/WindowControls';
@@ -121,56 +122,30 @@ export function ConsoleView({
   } = dialogs;
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const {
-    artifactOpen, setArtifactOpen, panelMode, setPanelMode, setPreview,
-    setFileOpenError, openMediaTab, artifactMediaProps,
-    terminalHandoff, setTerminalHandoff, railWidth, artifactWidth, resizing,
-    startResize, showInspector, openMedia,
+    artifactOpen, setArtifactOpen, panelMode, setPanelMode, setPreview, setFileOpenError, openMediaTab,
+    artifactMediaProps, terminalHandoff, setTerminalHandoff, railWidth, artifactWidth, resizing, startResize, showInspector, openMedia,
   } = useWorkbenchPanels();
   const { drawerOpen, setDrawerOpen, railCollapsed, setRailCollapsed, compactHeader } =
-    useConsoleNavigation({
-      onNarrowArtifact: () => setArtifactOpen(false),
-      enableCtrlKSearch: false,
-    });
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+    useConsoleNavigation({ onNarrowArtifact: () => setArtifactOpen(false), enableCtrlKSearch: false });
   useEffect(() => subscribeWorkspaceState((detail) => setWorkspaces((current) => mergeWorkspaceState(current, detail))), []);
-  useEffect(() => {
-    const onOpen = () => setCommandPaletteOpen(true);
-    window.addEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, onOpen);
-    return () => window.removeEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, onOpen);
-  }, []);
   const {
-    sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
-    projectsByHost, logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded,
-    sessionsLoadError, indexWarnings, sessionsSnapshotAt, sessionsStale,
-    sessionsRefreshing, retrySessions,
+    sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost, projectsByHost,
+    logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded, sessionsLoadError,
+    indexWarnings, sessionsSnapshotAt, sessionsStale, sessionsRefreshing, retrySessions,
   } = useSessionIndex({
-    userId: user.id,
-    hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter,
+    userId: user.id, hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter,
     onWorkspacesLoaded: setWorkspaces,
-    onSessionsMerged: (mergedSessions) =>
-      setRunningStarts((current) => mergeIndexedRunningStarts(current, mergedSessions)),
+    onSessionsMerged: (merged) => setRunningStarts((cur) => mergeIndexedRunningStarts(cur, merged)),
   });
   // Validity follows the union of the filtered index and every row this Host
   // has reported before. A search debounce or live-status refresh therefore
   // cannot turn the open tab into "missing" and swap the active session.
   const tabSessionsByHost = useMemo(
-    () =>
-      mergeKnownSessionIndex(
-        knownSessionsByHost,
-        sessionsByHost,
-        hosts.filter((host) => host.enabled !== false).map((host) => host.id),
-      ),
+    () => mergeKnownSessionIndex(knownSessionsByHost, sessionsByHost, hosts.filter((h) => h.enabled !== false).map((h) => h.id)),
     [knownSessionsByHost, sessionsByHost, hosts],
   );
 
-  const {
-    readMap,
-    markReadSession,
-    markIndexedSessionRead,
-    patchSessionStatus,
-    patchSessionSummary,
-    patchSessionSwarmSummary,
-  } = useSessionIndexWriter({ setSessionsByHost, setKnownSessionsByHost });
+  const { readMap, markReadSession, markIndexedSessionRead, patchSessionStatus, patchSessionSummary, patchSessionSwarmSummary } = useSessionIndexWriter({ setSessionsByHost, setKnownSessionsByHost });
   const allManagedWorkspaces = useMemo(
     () => [...logicalProjects.flatMap((project) => project.workspaces), ...workspaces],
     [logicalProjects, workspaces],
@@ -236,26 +211,14 @@ export function ConsoleView({
     patchSessionSwarmSummary, setSession, setRunningStarts, setError,
   });
   const {
-    structure, approvals, acpUsage, acpConfigOptions, swarmEvent, swarmSnapshot,
-    sessionLoading, hasServerOlder, loadingOlderHistory, loadFullHistory,
-    claudeCapability, claudeDetail, claudeSetup, removeApproval,
-    reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
+    structure, approvals, acpUsage, acpConfigOptions, swarmEvent, swarmSnapshot, sessionLoading,
+    hasServerOlder, loadingOlderHistory, loadFullHistory, claudeCapability, claudeDetail, claudeSetup,
+    removeApproval, reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
   } = sessionStream;
   const { approvalBusyId, acpConfigBusy, decideApproval, updateAcpConfig } = useSessionActions({
-    hostId: selectedHostId,
-    sessionId: selectedSessionId,
-    onApprovalResolved: removeApproval,
-    onConfigOptions: setAcpConfigOptions,
-    onError: setError,
+    hostId: selectedHostId, sessionId: selectedSessionId, onApprovalResolved: removeApproval, onConfigOptions: setAcpConfigOptions, onError: setError,
   });
-
-  const indexWarning = sessionsLoadError
-    ? {
-        hosts: [],
-        summary: t('console.error.sessionRefresh'),
-        detail: sessionsLoadError,
-      }
-    : summarizeSessionIndexWarnings(indexWarnings, hosts, t);
+  const indexWarning = sessionsLoadError ? { hosts: [], summary: t('console.error.sessionRefresh'), detail: sessionsLoadError } : summarizeSessionIndexWarnings(indexWarnings, hosts, t);
   const activeTabView = workspaceTabs.activeTab;
   const activeTab = activeTabView?.tab ?? null;
   const activeTabKind = activeTab?.kind ?? null;
@@ -370,7 +333,35 @@ export function ConsoleView({
   useQuickWindowBridge((hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); });
   const visibleTabItems = draft.decorateTabItems(tabItems, t);
   const effectiveActiveTabId = draft.draftTabId ?? workspaceTabs.activeId;
-  const handleCloseTab = (id: string) => { if (draft.isDraftTabId(id)) draft.clearDraftSession(); else closeWorkspaceTab(id); };
+  const ux = usePaseoUxSuite({
+    hosts: visibleHosts, workspaces, taskWorkspaces: taskWs.taskWorkspaces,
+    activeWorkspaceKey: workspaceTabs.activeWorkspaceKey,
+    activeWorkspaceName: taskWs.activeTaskWorkspace?.title ?? paseo.activeWorkspaceNode?.name ?? '',
+    activeWorkspaceHostId: taskWs.activeTaskWorkspace?.hostId ?? paseo.activeWorkspaceNode?.hostId ?? selectedHostId,
+    activeWorkspaceCwd: taskWs.activeTaskWorkspace?.worktreePath ?? taskWs.activeTaskWorkspace?.projectCwd ?? paseo.activeWorkspaceNode?.cwd ?? null,
+    activeWorkspaceKind: taskWs.activeTaskWorkspace ? (taskWs.activeTaskWorkspace.worktreePath ? 'worktree' : 'task') : (paseo.activeWorkspaceNode?.logicalProjectId === null ? 'standalone' : paseo.activeWorkspaceNode?.kind ?? null),
+    modalOpen: modalOpen || Boolean(taskWs.modalOpen),
+    onSelectWorkspaceByKey: (key) => {
+      const tw = taskWs.taskWorkspaces.find((entry) => `${entry.hostId}::task:${entry.id}` === key);
+      if (tw) { draft.clearDraftSession(); workspaceMode.selectTaskWorkspace(tw); return; }
+      const node = paseo.hostNodes.flatMap((h) => [...h.workspaces, ...h.unmanaged]).find((n) => n.workspaceKey === key);
+      if (node) { draft.clearDraftSession(); (isWorkspaceMode ? workspaceMode.selectWorkspace : paseo.selectWorkspace)(node); }
+    },
+    onReopenClosedTab: (entry) => {
+      workspaceTabs.selectWorkspace(entry.workspaceKey);
+      if (entry.tab.kind === 'agent') workspaceTabs.openAgent(entry.tab.hostId, entry.tab.sessionId, entry.workspaceKey);
+      else if (entry.tab.kind === 'terminal') workspaceTabs.openTerminal(entry.tab.hostId, entry.tab.sessionId, entry.workspaceKey);
+      else workspaceTabs.openService(entry.tab.hostId, entry.tab.serviceId, entry.workspaceKey);
+    },
+    onRefreshProjects: refreshAfterProjectImport, onTaskWorkspaceUpdated: taskWs.upsertLocal, setError,
+  });
+  useEffect(() => { const fn = () => ux.openCommandPalette('all'); window.addEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, fn); return () => window.removeEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, fn); }, [ux.openCommandPalette]);
+  const handleCloseTab = (id: string) => {
+    if (draft.isDraftTabId(id)) { draft.clearDraftSession(); return; }
+    const closing = visibleTabItems.find((item) => item.id === id), tab = workspaceTabs.tabs.find((v) => v.tab.id === id)?.tab;
+    if (tab && closing) ux.recordClosedTab(workspaceTabs.activeWorkspaceKey, tab, closing.title);
+    closeWorkspaceTab(id);
+  };
   const missingProbe = useMissingTabProbe({
     tabSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
     pruneTab: workspaceTabs.pruneTab, closeTab: handleCloseTab, selectWorkspaceTab,
@@ -394,7 +385,7 @@ export function ConsoleView({
   });
   const sessionMeta = useSessionMetaActions({
     selectedHostId, selectedSessionId, session, unread,
-    modalOpen: modalOpen || commandPaletteOpen, canSplit: splitPane.canSplit,
+    modalOpen: modalOpen || ux.commandPaletteOpen, canSplit: splitPane.canSplit,
     selectSession: selectLiveSession, openAgent: workspaceTabs.openAgent,
     openSecondaryTab: splitPane.openSecondary, toggleSessionArchive,
     markReadSession, setSessionsByHost, setKnownSessionsByHost, setSession,
@@ -491,11 +482,12 @@ export function ConsoleView({
   };
 
   useGlobalCodexShortcuts({
-    modalOpen: modalOpen || commandPaletteOpen || sessionMeta.metaModalOpen || taskWs.modalOpen,
+    modalOpen: modalOpen || ux.commandPaletteOpen || ux.switcherOpen || Boolean(ux.preflightTarget) || sessionMeta.metaModalOpen || taskWs.modalOpen,
     domainCount: activities.length,
     runningTurn: Boolean(activeTurn && selectedHostId && selectedSessionId),
     splitHandledInternally: isChatSurface,
-    onToggleCommandPalette: () => setCommandPaletteOpen((open) => !open),
+    onToggleCommandPalette: ux.toggleCommandPalette,
+    onOpenArchivedPalette: ux.toggleArchivedPalette,
     onNewSession: draft.openDraftSession,
     onToggleRail: toggleRail,
     onToggleTerminal: toggleTerminalPanel,
@@ -628,9 +620,13 @@ export function ConsoleView({
         onNewSessionForTaskWorkspace: (tw) => { workspaceMode.selectTaskWorkspace(tw); draft.openDraftSession(null, { hostId: tw.hostId, cwd: tw.worktreePath || tw.projectCwd }); },
         onCreateTaskWorkspace: taskWs.openCreateDialog, onRenameTaskWorkspace: taskWs.openRenameDialog,
         onManageTaskWorkspaceTags: taskWs.openTagsDialog,
-        onToggleArchiveTaskWorkspace: (tw, archived) => { void taskWs.toggleArchive(tw, archived); },
+        onToggleArchiveTaskWorkspace: (tw, archived) => {
+          if (archived) void ux.requestArchiveWithPreflight({ kind: 'task-workspace', id: tw.id, name: tw.title });
+          else void taskWs.toggleArchive(tw, false);
+        },
         onOpenTaskWorkspaceFolder: (tw) => { void taskWs.openFolderForTaskWorkspace(tw); },
         onOpenProjectFolder: (hostId, cwd) => { void taskWs.openFolderForDirectory(hostId, cwd); },
+        standaloneActions: { onCreate: (hostId) => { void ux.createStandaloneWorkspace(hostId); }, onTogglePin: (node, pinned) => { void ux.toggleWorkspacePin(node, pinned); }, onRequestArchive: (node) => { if (node.workspaceId) void ux.requestArchiveWithPreflight({ kind: 'workspace', id: node.workspaceId, name: node.name }); } },
         onSelectTab: handleSelectTab, onCloseTab: workspaceMode.closeTab,
         onCloseOtherTabs: (keepId) => workspaceMode.closeOtherTabs(keepId, visibleTabItems.map((item) => item.id)),
         onSelectWorkspaceSession: (hostId, sessionId) => { draft.clearDraftSession(); workspaceMode.openSession(hostId, sessionId); },
@@ -742,12 +738,20 @@ export function ConsoleView({
     dialogs, selection, user, hosts, logicalProjects, workspaces, attention,
     setHosts, setLogicalProjects, setHostFilter, setDrawerOpen, setError,
     setSessionsByHost, setAttention, reloadClaudeCapability, refreshAfterProjectImport,
-    setHostEnabled, retrySessions, markIndexedSessionRead,
-    openAgent: workspaceTabs.openAgent,
+    setHostEnabled, retrySessions, markIndexedSessionRead, openAgent: workspaceTabs.openAgent,
     onTaskWorkspaceCreated: (tw: TaskWorkspace) => { taskWs.upsertLocal(tw); workspaceMode.selectTaskWorkspace(tw); },
     onSignedOut, onOpenChatSource: openChatSource,
   };
-
+  const uxOverlayProps = {
+    commandPaletteOpen: ux.commandPaletteOpen, commandPaletteTab: ux.commandPaletteTab, onCloseCommandPalette: () => ux.setCommandPaletteOpen(false),
+    activities, activeActivity, hosts, sessionsByHost: tabSessionsByHost, workspaces, taskWorkspaces: taskWs.taskWorkspaces,
+    onSelectActivity: setActiveActivity, onSelectSession: selectLiveSession, onRestoreSession: (h: string, s: typeof recentResumeSessions[number]['session']) => { void toggleSessionArchive(h, s, false); },
+    onRestoreWorkspace: (ws: Workspace) => { void ux.restoreWorkspace(ws); }, onRestoreTaskWorkspace: (tw: TaskWorkspace) => { void taskWs.toggleArchive(tw, false); },
+    onNewSession: draft.openDraftSession, onToggleRail: toggleRail, onOpenTerminal: toggleTerminalPanel, onToggleSplit: splitPane.canSplit ? splitPane.toggleSplit : undefined, onOpenSettings: openSettings,
+    switcherOpen: ux.switcherOpen, switcherItems: ux.switcherItems, switcherIndex: ux.switcherIndex, onSwitcherHighlight: ux.setSwitcherIndex, onSwitcherSelect: ux.commitSwitcherSelection, onSwitcherClose: ux.closeSwitcher,
+    preflightTarget: ux.preflightTarget, preflightResult: ux.preflightResult, preflightLoading: ux.preflightLoading, preflightBusy: ux.preflightBusy, preflightError: ux.preflightError,
+    onCancelArchive: ux.cancelArchive, onConfirmArchive: () => { void ux.confirmArchive(); },
+  };
   return (
     <ActivityShell
       activities={activities} activeActivity={activeActivity} onSelectActivity={setActiveActivity}
@@ -757,7 +761,7 @@ export function ConsoleView({
       sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
       canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
       contextLabel={isChatSurface ? projectTitle : canvasSubtitle}
-      onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+      onOpenCommandPalette={() => ux.openCommandPalette('all')}
       windowControls={<WindowControls />}
       overlays={
         <>
@@ -771,21 +775,12 @@ export function ConsoleView({
           />
           <SessionMetaDialogs
             renameTarget={sessionMeta.renameTarget} tagsTarget={sessionMeta.tagsTarget}
-            busy={sessionMeta.busy} toast={sessionMeta.toast ?? fileActions.fileToast}
+            busy={sessionMeta.busy} toast={sessionMeta.toast ?? ux.tabUndoToast ?? fileActions.fileToast}
             onCloseRename={sessionMeta.closeRename} onSubmitRename={sessionMeta.onSubmitRename}
             onCloseTags={sessionMeta.closeTags} onSubmitTags={sessionMeta.onSubmitTags}
-            onDismissToast={() => { sessionMeta.dismissToast(); fileActions.dismissFileToast(); }}
+            onDismissToast={() => { sessionMeta.dismissToast(); ux.dismissTabUndoToast(); fileActions.dismissFileToast(); }}
           />
-          <CommandPalette
-            open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)}
-            activities={activities} activeActivity={activeActivity}
-            hosts={hosts} sessionsByHost={tabSessionsByHost}
-            onSelectActivity={setActiveActivity} onSelectSession={selectLiveSession}
-            onNewSession={draft.openDraftSession} onToggleRail={toggleRail}
-            onOpenTerminal={toggleTerminalPanel}
-            onToggleSplit={splitPane.canSplit ? splitPane.toggleSplit : undefined}
-            onOpenSettings={openSettings}
-          />
+          <PaseoUxOverlays {...uxOverlayProps} />
         </>
       }
     />

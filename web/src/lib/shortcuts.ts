@@ -45,6 +45,7 @@ export interface ShortcutKeyInput {
 
 export type GlobalShortcutAction =
   | { type: 'command-palette' }
+  | { type: 'open-archived-palette' }
   | { type: 'new-session' }
   | { type: 'toggle-rail' }
   | { type: 'toggle-terminal' }
@@ -313,6 +314,11 @@ export function resolveGlobalShortcut(
 
   if (modalOpen) return null;
 
+  // Ctrl+Y / Cmd+Y opens Command Palette on the unified Archived tab outside editable inputs.
+  if (primary && !event.altKey && !event.shiftKey && !editable && key === 'y') {
+    return { type: 'open-archived-palette' };
+  }
+
   // Ctrl+, opens Settings center.
   if (
     !custom['open-settings'] &&
@@ -461,6 +467,7 @@ export interface GlobalCodexShortcutHandlers {
   /** True when the sessions split-stage hook already handles Ctrl+\. */
   splitHandledInternally?: boolean;
   onToggleCommandPalette: () => void;
+  onOpenArchivedPalette?: () => void;
   onNewSession: () => void;
   onToggleRail: () => void;
   onToggleTerminal: () => void;
@@ -507,6 +514,9 @@ export function useGlobalCodexShortcuts(handlers: GlobalCodexShortcutHandlers): 
       switch (action.type) {
         case 'command-palette':
           current.onToggleCommandPalette();
+          break;
+        case 'open-archived-palette':
+          current.onOpenArchivedPalette?.();
           break;
         case 'new-session':
           current.onNewSession();

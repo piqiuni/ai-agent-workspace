@@ -49,6 +49,9 @@ export interface PaseoWorkspaceNode {
   kind: WorkspaceKind | null;
   branch: string | null;
   managed: boolean;
+  pinned?: boolean;
+  archived?: boolean;
+  archivedAt?: number | null;
   verification?: {
     state: string;
     errorCode: string | null;
@@ -252,6 +255,9 @@ export function groupHostWorkspaces(
         kind: workspace.kind ?? null,
         branch: workspace.branch ?? null,
         managed: true,
+        pinned: workspace.pinned === true,
+        archived: workspace.archived === true,
+        archivedAt: workspace.archivedAt ?? null,
         verification: workspace.verification
           ? {
               state: workspace.verification.state,
@@ -337,6 +343,7 @@ export function groupHostWorkspaces(
         })
         .sort(
           (left, right) =>
+            (right.pinned ? 1 : 0) - (left.pinned ? 1 : 0) ||
             right.status.latestUpdatedAt - left.status.latestUpdatedAt ||
             left.name.localeCompare(right.name),
         );

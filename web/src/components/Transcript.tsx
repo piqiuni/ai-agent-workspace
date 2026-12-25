@@ -451,6 +451,7 @@ export const Transcript = memo(function Transcript({
         activeTurnId={activeTurnId}
         onJumpToTurn={jumpToTurn}
         revealed={railScrolling || railEdgeNear}
+        paneKey={sessionId ?? null}
       />
       <div
         className="transcript-scroll"

@@ -39,6 +39,9 @@ export function publicWorkspaceWithMapping(
     branch: workspace.branch,
     kind: workspace.kind,
     parentWorkspaceId: workspace.parentWorkspaceId,
+    pinned: Boolean(workspace.pinned),
+    archived: Boolean(workspace.archived),
+    archivedAt: workspace.archivedAt ?? null,
     verification: verification ? publicPathMapping(verification) : null,
     verificationContext,
   };

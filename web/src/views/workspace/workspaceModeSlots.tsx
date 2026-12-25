@@ -37,6 +37,11 @@ export interface WorkspaceModeSlotsInput {
   onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
   onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
+  standaloneActions?: {
+    onCreate?: (hostId: string) => void;
+    onTogglePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
+    onRequestArchive?: (node: PaseoWorkspaceNode) => void;
+  };
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onCloseOtherTabs: (keepId: string) => void;
@@ -85,6 +90,7 @@ export function buildWorkspaceModeSlots(
     onToggleArchiveTaskWorkspace: input.onToggleArchiveTaskWorkspace,
     onOpenTaskWorkspaceFolder: input.onOpenTaskWorkspaceFolder,
     onOpenProjectFolder: input.onOpenProjectFolder,
+    standaloneActions: input.standaloneActions,
     onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => {
       railProps.onNewSessionForWorkspace?.(node);
     },
