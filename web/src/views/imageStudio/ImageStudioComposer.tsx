@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ChevronDown, ChevronUp, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, ChevronUp, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import './registerCatalogs';
@@ -12,6 +12,10 @@ import type {
   ImageStudioSettingsPublic,
 } from '../../lib/api';
 import type { ImageStudioTemplate } from './imageStudioTemplates';
+import {
+  isCustomImageStudioTemplate,
+  type CustomImageStudioTemplate,
+} from './imageStudioCustomTemplates';
 
 export interface ImageStudioComposerDraft {
   provider: ImageStudioProviderId;
@@ -201,11 +205,12 @@ export interface ImageStudioComposerProps {
   settings: ImageStudioSettingsPublic | null;
   generating: boolean;
   error: string;
-  template?: ImageStudioTemplate | null;
+  template?: ImageStudioTemplate | CustomImageStudioTemplate | null;
   onChange: (next: ImageStudioComposerDraft) => void;
   onGenerate: () => void;
   onRetryGenerate?: () => void;
   onClearTemplate?: () => void;
+  onSaveAsTemplate?: () => void;
   onOpenSettings?: () => void;
 }
 
@@ -229,10 +234,27 @@ export function ImageStudioComposer({
   onGenerate,
   onRetryGenerate,
   onClearTemplate,
+  onSaveAsTemplate,
   onOpenSettings,
 }: ImageStudioComposerProps) {
   const { t } = useT();
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
+
+  const templateTitle = template
+    ? isCustomImageStudioTemplate(template)
+      ? template.name
+      : t(template.titleKey)
+    : '';
+  const templateDescription = template
+    ? isCustomImageStudioTemplate(template)
+      ? template.description
+      : t(template.descriptionKey)
+    : '';
+  const templatePrompt = template
+    ? isCustomImageStudioTemplate(template)
+      ? template.prompt
+      : t(template.promptKey)
+    : '';
 
   const activeProviderCfg = settings?.providers[draft.provider];
   const needsKeyWarning =
@@ -275,13 +297,13 @@ export function ImageStudioComposer({
         <section
           className="image-studio-template-detail"
           data-image-studio-template-detail={template.id}
-          aria-label={t(template.titleKey)}
+          aria-label={templateTitle}
         >
           <div className="image-studio-template-detail-head">
             <LayoutTemplate size={14} aria-hidden="true" />
             <div>
-              <strong>{t(template.titleKey)}</strong>
-              <span>{t(template.descriptionKey)}</span>
+              <strong>{templateTitle}</strong>
+              {templateDescription ? <span>{templateDescription}</span> : null}
             </div>
             {onClearTemplate ? (
               <button
@@ -295,7 +317,7 @@ export function ImageStudioComposer({
               </button>
             ) : null}
           </div>
-          <p>{t(template.promptKey)}</p>
+          <p>{templatePrompt}</p>
         </section>
       ) : null}
 
@@ -571,20 +593,34 @@ export function ImageStudioComposer({
         </div>
       ) : null}
 
-      <button
-        type="submit"
-        className="button button--accent image-studio-submit"
-        disabled={generating}
-        aria-busy={generating}
-        data-image-studio-generate="true"
-      >
-        {generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />}
-        <span>
-          {generating
-            ? t('imageStudio.composer.generating')
-            : t('imageStudio.composer.generate')}
-        </span>
-      </button>
+      <div className="image-studio-composer-actions">
+        <button
+          type="submit"
+          className="button button--accent image-studio-submit"
+          disabled={generating}
+          aria-busy={generating}
+          data-image-studio-generate="true"
+        >
+          {generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />}
+          <span>
+            {generating
+              ? t('imageStudio.composer.generating')
+              : t('imageStudio.composer.generate')}
+          </span>
+        </button>
+
+        {onSaveAsTemplate ? (
+          <button
+            type="button"
+            className="button button--ghost button--small image-studio-save-template-btn"
+            data-image-studio-save-template="true"
+            onClick={onSaveAsTemplate}
+          >
+            <BookmarkPlus size={14} aria-hidden="true" />
+            <span>{t('imageStudio.templates.saveCurrent')}</span>
+          </button>
+        ) : null}
+      </div>
     </form>
   );
 }

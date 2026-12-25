@@ -1,0 +1,116 @@
+/* Issue 613: Provider-aware CLI model combobox */
+.recap-combobox {
+  position: relative;
+}
+
+.recap-combobox-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recap-combobox-control {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  padding-right: 4px;
+}
+
+.recap-combobox-control:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.recap-combobox-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+}
+
+.recap-combobox-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.recap-combobox-icon-btn:hover {
+  background: var(--surface-hover, var(--accent-soft));
+  color: var(--text);
+}
+
+.recap-combobox-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 8px;
+  background: var(--surface-elevated, var(--surface));
+  box-shadow: var(--shadow-card);
+}
+
+.recap-combobox-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.recap-combobox-option--active,
+.recap-combobox-option:hover {
+  background: var(--surface-hover, var(--accent-soft));
+}
+
+.recap-combobox-option--selected {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--text));
+  font-weight: 600;
+}
+
+.recap-combobox-option-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.recap-combobox-option-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line, var(--border));
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 10px;
+}

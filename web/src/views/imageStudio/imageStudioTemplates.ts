@@ -13,8 +13,6 @@ export interface ImageStudioTemplate {
   descriptionKey: MessageKey;
   promptKey: MessageKey;
   negativeKey: MessageKey;
-  size: string;
-  aspectRatio: string;
   quality: ImageStudioQuality;
   style: string;
 }
@@ -27,8 +25,6 @@ export const IMAGE_STUDIO_TEMPLATES: readonly ImageStudioTemplate[] = Object.fre
     descriptionKey: 'imageStudio.templates.architecture.description',
     promptKey: 'imageStudio.templates.architecture.prompt',
     negativeKey: 'imageStudio.templates.architecture.negative',
-    size: '1536x1024',
-    aspectRatio: '3:2',
     quality: 'high',
     style: 'natural',
   },
@@ -39,8 +35,6 @@ export const IMAGE_STUDIO_TEMPLATES: readonly ImageStudioTemplate[] = Object.fre
     descriptionKey: 'imageStudio.templates.interior.description',
     promptKey: 'imageStudio.templates.interior.prompt',
     negativeKey: 'imageStudio.templates.interior.negative',
-    size: '1536x1024',
-    aspectRatio: '3:2',
     quality: 'high',
     style: 'natural',
   },
@@ -51,8 +45,6 @@ export const IMAGE_STUDIO_TEMPLATES: readonly ImageStudioTemplate[] = Object.fre
     descriptionKey: 'imageStudio.templates.product.description',
     promptKey: 'imageStudio.templates.product.prompt',
     negativeKey: 'imageStudio.templates.product.negative',
-    size: '1024x1024',
-    aspectRatio: '1:1',
     quality: 'high',
     style: 'vivid',
   },
@@ -63,8 +55,6 @@ export const IMAGE_STUDIO_TEMPLATES: readonly ImageStudioTemplate[] = Object.fre
     descriptionKey: 'imageStudio.templates.landscape.description',
     promptKey: 'imageStudio.templates.landscape.prompt',
     negativeKey: 'imageStudio.templates.landscape.negative',
-    size: '1536x1024',
-    aspectRatio: '3:2',
     quality: 'high',
     style: 'natural',
   },
@@ -75,8 +65,6 @@ export const IMAGE_STUDIO_TEMPLATES: readonly ImageStudioTemplate[] = Object.fre
     descriptionKey: 'imageStudio.templates.portrait.description',
     promptKey: 'imageStudio.templates.portrait.prompt',
     negativeKey: 'imageStudio.templates.portrait.negative',
-    size: '1024x1536',
-    aspectRatio: '2:3',
     quality: 'high',
     style: 'vivid',
   },
@@ -100,8 +88,6 @@ export function applyTemplateToDraft(
     prompt: translate(template.promptKey),
     negativePrompt: translate(template.negativeKey),
     category: template.category,
-    size: template.size,
-    aspectRatio: template.aspectRatio,
     quality: template.quality,
     style: template.style,
   };

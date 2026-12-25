@@ -39,7 +39,8 @@ import {
 } from './rollupPeriodUtils';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
-  void import('../../styles/components/85-recap.css');
+  void import('../../styles/components/85-recap.css')
+    .then(() => import('../../styles/components/85b-recap-combobox.css'));
 }
 
 const DEFAULT_SETTINGS: RecapSettings = {
@@ -600,6 +601,7 @@ export function RecapView({
               }}
               hosts={hostOptions}
               workspaces={workspaceOptions}
+              autoLoad={autoLoad}
               saving={savingSettings}
               message={settingsMessage}
               error={settingsError}

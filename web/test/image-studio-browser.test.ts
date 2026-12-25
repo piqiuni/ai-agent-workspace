@@ -381,6 +381,8 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
     assert.match(await page.locator(`#${reasonId}`).innerText(), /Select at least one image/);
 
     const architecture = page.locator('[data-image-studio-template="architecture"]');
+    await page.getByLabel('Aspect Ratio').selectOption('16:9');
+    await page.getByLabel('Size').selectOption('1792x1024');
     await architecture.focus();
     assert.equal(
       await architecture.evaluate((node) => document.activeElement === node),
@@ -396,6 +398,45 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
       await page.locator('[data-image-studio-prompt="true"]').inputValue(),
       /architectural photograph/,
     );
+    assert.equal(
+      await page.getByLabel('Aspect Ratio').inputValue(),
+      '16:9',
+      'built-in template must preserve user aspect ratio',
+    );
+    assert.equal(
+      await page.getByLabel('Size').inputValue(),
+      '1792x1024',
+      'built-in template must preserve user size',
+    );
+
+    await page.locator('[data-image-studio-save-template="true"]').click();
+    const templateModal = page.locator('[data-image-studio-template-modal="true"]');
+    await templateModal.waitFor();
+    await page.locator('[data-image-studio-template-name-input="true"]').fill('My Studio Preset');
+    await page.locator('[data-image-studio-template-prompt-input="true"]').fill('custom studio scene');
+    await page.locator('[data-image-studio-template-save="true"]').click();
+    await templateModal.waitFor({ state: 'detached' });
+
+    const customCard = page.locator('[data-image-studio-custom-template]').first();
+    await customCard.waitFor();
+    assert.match(await customCard.innerText(), /My Studio Preset/);
+
+    await page.locator('[data-image-studio-edit-template]').first().click();
+    await templateModal.waitFor();
+    await page.locator('[data-image-studio-template-name-input="true"]').fill('My Studio Preset v2');
+    await page.locator('[data-image-studio-template-save="true"]').click();
+    await templateModal.waitFor({ state: 'detached' });
+    assert.match(await customCard.innerText(), /My Studio Preset v2/);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-image-studio-item="img-1"]').waitFor();
+    const persistedCard = page.locator('[data-image-studio-custom-template]').first();
+    await persistedCard.waitFor();
+    assert.match(await persistedCard.innerText(), /My Studio Preset v2/);
+
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.locator('[data-image-studio-delete-template]').first().click();
+    await page.locator('[data-image-studio-custom-empty="true"]').waitFor();
 
     const interior = page.locator('[data-image-studio-template="interior"]');
     await interior.focus();

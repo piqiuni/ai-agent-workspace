@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../../i18n/store';
+import '../../i18n/recapCatalogs';
 import '../../i18n/recapMirrorCatalogs';
+import { api, type HostProviderCapability, type ModelInfo } from '../../lib/api';
 import type { RecapDirectModelSettings, RecapSettings } from '../../lib/api/recap';
 import {
   recapMirrorApi,
@@ -10,16 +12,21 @@ import {
   type RecapMirrorConfig,
   type SafeDirectModelEndpoint,
 } from '../../lib/api/recapMirror';
+import { RecapCliModelCombobox } from './RecapCliModelCombobox';
 
 export interface RecapMirrorAndExecutorSettingsProps {
   draft: RecapSettings;
   onDraftChange: (next: RecapSettings) => void;
+  hosts?: ReadonlyArray<{ id: string; name: string }>;
   autoLoad?: boolean;
   initialMirrorConfig?: RecapMirrorConfig;
   initialMirrorValidation?: MirrorValidationResult | null;
   initialSyncResult?: MirrorSyncAllResult | null;
   initialEndpoints?: SafeDirectModelEndpoint[];
   initialDirectModelValidation?: DirectModelValidationResult | null;
+  initialProviderCapabilities?: readonly HostProviderCapability[];
+  initialHostModels?: readonly ModelInfo[];
+  defaultCliModelMenuOpen?: boolean;
 }
 
 const EMPTY_DM: RecapDirectModelSettings = {
@@ -42,12 +49,16 @@ function modelsForEndpoint(
 export function RecapMirrorAndExecutorSettings({
   draft,
   onDraftChange,
+  hosts = [],
   autoLoad = true,
   initialMirrorConfig = { enabled: false, rootDir: null, updatedAt: null },
   initialMirrorValidation = null,
   initialSyncResult = null,
   initialEndpoints = [],
   initialDirectModelValidation = null,
+  initialProviderCapabilities = [],
+  initialHostModels = [],
+  defaultCliModelMenuOpen = false,
 }: RecapMirrorAndExecutorSettingsProps) {
   const { t } = useT();
   const [mirrorConfig, setMirrorConfig] = useState<RecapMirrorConfig>(initialMirrorConfig);
@@ -63,6 +74,12 @@ export function RecapMirrorAndExecutorSettings({
   const [dmValidation, setDmValidation] = useState<DirectModelValidationResult | null>(initialDirectModelValidation);
   const [checkingDm, setCheckingDm] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [providerCapabilities, setProviderCapabilities] = useState<readonly HostProviderCapability[]>(
+    initialProviderCapabilities,
+  );
+  const [hostModels, setHostModels] = useState<readonly ModelInfo[]>(initialHostModels);
+
+  const effectiveCliHostId = draft.cliHostId || hosts[0]?.id || null;
 
   useEffect(() => {
     if (!autoLoad) return;
@@ -83,6 +100,40 @@ export function RecapMirrorAndExecutorSettings({
       active = false;
     };
   }, [autoLoad, t]);
+
+  useEffect(() => {
+    if (!autoLoad || draft.executorKind !== 'cli-agent') return;
+    let active = true;
+    void api
+      .providerCapabilities(effectiveCliHostId ?? undefined)
+      .then((res) => {
+        if (active) setProviderCapabilities(res.providers ?? []);
+      })
+      .catch(() => {
+        if (active) setProviderCapabilities([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, draft.executorKind, effectiveCliHostId]);
+
+  useEffect(() => {
+    if (!autoLoad || draft.executorKind !== 'cli-agent' || draft.cliProvider !== 'codex' || !effectiveCliHostId) {
+      return;
+    }
+    let active = true;
+    void api
+      .models(effectiveCliHostId)
+      .then((res) => {
+        if (active) setHostModels(res.models ?? []);
+      })
+      .catch(() => {
+        if (active) setHostModels([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, draft.executorKind, draft.cliProvider, effectiveCliHostId]);
 
   const dm: RecapDirectModelSettings = draft.directModel ?? EMPTY_DM;
   const microEndpointId = dm.microEndpointId || dm.endpointId;
@@ -302,7 +353,19 @@ export function RecapMirrorAndExecutorSettings({
               </ul>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          <div className="recap-scope-section" data-recap-cli-agent-panel="true">
+            <RecapCliModelCombobox
+              provider={draft.cliProvider}
+              hostId={effectiveCliHostId}
+              value={draft.cliModel}
+              onChange={(nextModel) => onDraftChange({ ...draft, cliModel: nextModel })}
+              providerCapabilities={providerCapabilities}
+              hostModels={hostModels}
+              defaultOpen={defaultCliModelMenuOpen}
+            />
+          </div>
+        )}
       </section>
 
       <section className="recap-scope-section" data-recap-mirror-section="true">

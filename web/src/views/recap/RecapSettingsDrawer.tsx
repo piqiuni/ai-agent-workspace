@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
 import '../../i18n/recapMirrorCatalogs';
+import type { HostProviderCapability, ModelInfo } from '../../lib/api/types';
 import type { RecapCliProvider, RecapSettings } from '../../lib/api/recap';
 import { RecapMirrorAndExecutorSettings } from './RecapMirrorAndExecutorSettings';
 import type { RecapScheduleRecord, UpdateRecapScheduleInput } from '../../lib/api/recapSchedule';
@@ -14,6 +15,9 @@ export interface RecapSettingsDrawerProps {
   onDateKeyChange: (next: string) => void;
   hosts: Array<{ id: string; name: string }>;
   workspaces: Array<{ id: string; label: string }>;
+  autoLoad?: boolean;
+  initialProviderCapabilities?: readonly HostProviderCapability[];
+  initialHostModels?: readonly ModelInfo[];
   saving?: boolean;
   message?: string | null;
   error?: string | null;
@@ -34,6 +38,9 @@ export function RecapSettingsDrawer({
   onDateKeyChange,
   hosts,
   workspaces,
+  autoLoad = true,
+  initialProviderCapabilities = [],
+  initialHostModels = [],
   saving = false,
   message = null,
   error = null,
@@ -105,7 +112,14 @@ export function RecapSettingsDrawer({
                 className="recap-scope-input"
                 data-recap-provider-select="true"
                 value={draft.cliProvider}
-                onChange={(e) => setDraft({ ...draft, cliProvider: e.target.value as RecapCliProvider })}
+                onChange={(e) => {
+                  const nextProvider = e.target.value as RecapCliProvider;
+                  setDraft({
+                    ...draft,
+                    cliProvider: nextProvider,
+                    cliModel: nextProvider === draft.cliProvider ? draft.cliModel : null,
+                  });
+                }}
               >
                 {CLI_PROVIDERS.map((provider) => (
                   <option key={provider} value={provider}>{provider}</option>
@@ -132,33 +146,27 @@ export function RecapSettingsDrawer({
         </label>
 
         {draft.executorKind === 'cli-agent' ? (
-          <>
-            <label className="recap-scope-field">
-              <span className="recap-scope-label">{t('recap.settings.modelLabel')}</span>
-              <input
-                type="text"
-                className="recap-scope-input"
-                placeholder={t('recap.settings.modelPlaceholder')}
-                value={draft.cliModel ?? ''}
-                onChange={(e) => setDraft({ ...draft, cliModel: e.target.value || null })}
-              />
-            </label>
-
-            <label className="recap-scope-field">
-              <span className="recap-scope-label">{t('recap.settings.effortLabel')}</span>
-              <input
-                type="text"
-                className="recap-scope-input"
-                placeholder={t('recap.settings.effortPlaceholder')}
-                value={draft.cliEffort ?? ''}
-                onChange={(e) => setDraft({ ...draft, cliEffort: e.target.value || null })}
-              />
-            </label>
-          </>
+          <label className="recap-scope-field">
+            <span className="recap-scope-label">{t('recap.settings.effortLabel')}</span>
+            <input
+              type="text"
+              className="recap-scope-input"
+              placeholder={t('recap.settings.effortPlaceholder')}
+              value={draft.cliEffort ?? ''}
+              onChange={(e) => setDraft({ ...draft, cliEffort: e.target.value || null })}
+            />
+          </label>
         ) : null}
       </div>
 
-      <RecapMirrorAndExecutorSettings draft={draft} onDraftChange={setDraft} />
+      <RecapMirrorAndExecutorSettings
+        draft={draft}
+        onDraftChange={setDraft}
+        hosts={hosts}
+        autoLoad={autoLoad}
+        initialProviderCapabilities={initialProviderCapabilities}
+        initialHostModels={initialHostModels}
+      />
 
       <label className="recap-scope-field">
         <span className="recap-scope-label">{t('recap.settings.promptLabel')}</span>
