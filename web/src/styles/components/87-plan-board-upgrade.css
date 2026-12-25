@@ -1,0 +1,687 @@
+/* Issue 614: Project Plan KPI summary bar, linked repo & empty guidance,
+   high-density Kanban cards with quick status transitions, and tonal polish.
+   Uses theme.css semantic variables exclusively with zero color literals. */
+
+/* 1. Top Progress KPI Summary Bar */
+.plan-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.plan-kpi__source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-subtle);
+  min-width: 0;
+}
+
+.plan-kpi__source-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plan-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.plan-source-pill--linked {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.plan-source-pill--running {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.plan-source-pill--ok {
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.plan-kpi__source-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.plan-kpi__action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.plan-kpi__action-btn:hover,
+.plan-kpi__action-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.plan-kpi__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px 16px;
+  align-items: center;
+  min-width: 0;
+}
+
+.plan-kpi__metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-kpi__tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-kpi__tile:hover,
+.plan-kpi__tile:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.plan-kpi__tile.is-active {
+  background: var(--surface-selected);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.plan-kpi__tile-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.plan-kpi__tile-value {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-kpi__tile--accent .plan-kpi__tile-value {
+  color: var(--accent-text);
+}
+
+.plan-kpi__tile--danger {
+  background: var(--danger-soft);
+}
+
+.plan-kpi__tile--danger .plan-kpi__tile-head,
+.plan-kpi__tile--danger .plan-kpi__tile-value {
+  color: var(--danger-text);
+}
+
+.plan-kpi__tile--ok .plan-kpi__tile-value {
+  color: var(--ok-text);
+}
+
+.plan-kpi__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.plan-kpi__progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-xs);
+}
+
+.plan-kpi__progress-label {
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.plan-kpi__progress-meta {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-kpi__progress-pct {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-kpi__bar {
+  display: flex;
+  align-items: stretch;
+  height: 8px;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+
+.plan-kpi__bar-seg {
+  display: block;
+  height: 100%;
+}
+
+.plan-kpi__bar-seg--done {
+  background: var(--ok-solid);
+}
+
+.plan-kpi__bar-seg--active {
+  background: var(--accent);
+}
+
+.plan-kpi__bar-seg--blocked {
+  background: var(--danger);
+}
+
+.plan-kpi__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plan-kpi__select {
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+}
+
+.plan-kpi__select:hover,
+.plan-kpi__select:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.plan-kpi__filter-count {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-kpi__clear-btn,
+.plan-kpi__jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.plan-kpi__clear-btn:hover,
+.plan-kpi__jump-btn:hover {
+  background: var(--accent-soft);
+}
+
+.plan-kpi__jump-btn {
+  margin-left: auto;
+}
+
+/* 2. Actionable Empty Guidance Card */
+.plan-empty-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.plan-empty-guide--compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+
+.plan-empty-guide__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.plan-empty-guide__head svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+
+.plan-empty-guide__head h3 {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.plan-empty-guide__head p,
+.plan-empty-guide--compact p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.plan-empty-guide--compact p {
+  margin: 0;
+}
+
+.plan-empty-guide__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 3. High-Density Borderless Kanban Board & Cards */
+.plan-board-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.plan-columns--focused {
+  grid-template-columns: minmax(0, 520px);
+}
+
+.plan-col {
+  border-color: transparent;
+  background: var(--surface-recessed);
+  padding: 10px 8px;
+  gap: 8px;
+}
+
+.plan-col-count {
+  border-color: transparent;
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card {
+  gap: 6px;
+  padding: 10px 11px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.plan-card:hover {
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.plan-card--conflict {
+  box-shadow: inset 3px 0 0 var(--warn), var(--shadow-card);
+}
+
+.plan-card--blocked {
+  box-shadow: inset 3px 0 0 var(--danger), var(--shadow-card);
+}
+
+.plan-card-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.plan-card-gh-ref {
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+}
+
+.plan-card-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.plan-prio {
+  border: 0;
+  font-weight: 600;
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+}
+
+.plan-prio--p0 {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.plan-prio--p1 {
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.plan-prio--p2 {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.plan-prio--p3 {
+  background: var(--surface-recessed);
+  color: var(--muted);
+}
+
+.plan-card-title {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.plan-card-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.plan-tag {
+  border: 0;
+  padding: 1px 7px;
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+}
+
+.plan-tag--phase {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.plan-tag--more {
+  color: var(--muted);
+}
+
+.plan-run-pill,
+.plan-pr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.plan-pr-pill {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.plan-run-pill--accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.plan-run-pill--ok {
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.plan-run-pill--warn {
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.plan-run-pill--danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.plan-run-pill--neutral {
+  background: var(--surface-recessed);
+  color: var(--muted);
+}
+
+.plan-meta-chip {
+  max-width: 100%;
+}
+
+.plan-meta-chip__truncate {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.plan-card-status-select {
+  border: 0;
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.plan-card-status-select:hover,
+.plan-card-status-select:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.plan-card-quick-next,
+.plan-card-start-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.plan-card-quick-next:hover,
+.plan-card-quick-next:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.plan-card-start-btn:hover,
+.plan-card-start-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* 4. Plan Overview & Phase Compatibility Tonal Polish */
+.plan-overview--signals section {
+  border: 0;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.plan-overview h3 {
+  border-bottom-color: var(--line-subtle);
+  background: transparent;
+}
+
+.plan-overview-row small {
+  border: 0;
+  background: var(--surface-recessed);
+}
+
+.plan-overview-row b.plan-prio {
+  flex: none;
+  font-size: var(--fs-xs);
+}
+
+.plan-overview-gh {
+  flex: none;
+  font-style: normal;
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  color: var(--accent-text);
+}
+
+.plan-overview-time {
+  flex: none;
+  font-style: normal;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.plan-overview-row--phase {
+  flex-wrap: wrap;
+}
+
+.plan-overview-phase-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.plan-overview-phase-meter progress {
+  width: 84px;
+}
+
+.plan-overview-blocked-pill {
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.plan-overview__filtered-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+}
+
+.plan-phase-card {
+  border: 0;
+  box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 900px) {
+  .plan-kpi__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plan-kpi__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .plan-kpi {
+    padding: 10px 12px;
+  }
+
+  .plan-kpi__jump-btn {
+    margin-left: 0;
+  }
+
+  .plan-columns--focused {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -14,6 +14,7 @@ import {
   type ProjectPmConfig,
   type WorkItem,
   type WorkItemInput,
+  type WorkItemPriority,
   type WorkItemStatus,
 } from '../../lib/api';
 import { Spinner } from '../../components/ui';
@@ -31,6 +32,7 @@ import { PlanArtifactsTab } from './PlanArtifactsTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
+import { PlanProgressBar } from './PlanProgressBar';
 import { PlanOkr } from './okr/PlanOkr';
 import { PlanWorkbench, RecentArtifacts } from './workbench/PlanWorkbench';
 import { useWorkbenchReturn } from './workbench/useWorkbenchReturn';
@@ -115,6 +117,17 @@ export function PlanView({
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [createFirst, setCreateFirst] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'' | WorkItemStatus>('');
+  const [priorityFilter, setPriorityFilter] = useState<'' | WorkItemPriority>('');
+  const [phaseFilter, setPhaseFilter] = useState('');
+  const clearFilters = useCallback(() => {
+    setStatusFilter('');
+    setPriorityFilter('');
+    setPhaseFilter('');
+  }, []);
+  useEffect(() => {
+    clearFilters();
+  }, [clearFilters, projectId]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener('online', update); window.addEventListener('offline', update);
@@ -503,6 +516,24 @@ export function PlanView({
         </>
       ) : tab === 'overview' ? (
         <>
+        <PlanProgressBar
+          items={items}
+          phases={phases}
+          runs={runs}
+          config={config}
+          capabilities={capabilities}
+          statusFilter={statusFilter}
+          priorityFilter={priorityFilter}
+          phaseFilter={phaseFilter}
+          onStatusFilterChange={setStatusFilter}
+          onPriorityFilterChange={setPriorityFilter}
+          onPhaseFilterChange={setPhaseFilter}
+          onClearFilters={clearFilters}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRefresh={projectId ? () => void loadProjectData(projectId) : undefined}
+          onOpenBoard={() => setTab('board')}
+          showBoardJump
+        />
         {projectId ? <React.Suspense fallback={null}>
           <ProjectExtensions key={`slot:${userId}:${projectId}`} userId={userId}
             projectId={projectId} slotOnly />
@@ -515,25 +546,83 @@ export function PlanView({
           onOpen={() => setTab('artifacts')} />
         <PlanOverview items={items} phases={phases} docs={docs} runs={runs} projectId={projectId}
           tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}
-          onSelect={item => handleSelectWorkItem(projectId, item)} onDocs={() => setTab('docs')} />
+          config={config}
+          statusFilter={statusFilter}
+          priorityFilter={priorityFilter}
+          phaseFilter={phaseFilter}
+          onSelect={item => handleSelectWorkItem(projectId, item)}
+          onDocs={() => setTab('docs')}
+          onCreateFirst={() => { setCreateFirst(true); setTab('board'); }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenIntake={projectId ? () => dispatchPmOpenIntake({ projectId, phases: phaseNames }) : undefined}
+          onRefresh={projectId ? () => void loadProjectData(projectId) : undefined}
+          onClearFilters={clearFilters} />
         </>
       ) : tab === 'board' ? (
+        <>
+        <PlanProgressBar
+          items={items}
+          phases={phases}
+          runs={runs}
+          config={config}
+          capabilities={capabilities}
+          statusFilter={statusFilter}
+          priorityFilter={priorityFilter}
+          phaseFilter={phaseFilter}
+          onStatusFilterChange={setStatusFilter}
+          onPriorityFilterChange={setPriorityFilter}
+          onPhaseFilterChange={setPhaseFilter}
+          onClearFilters={clearFilters}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRefresh={projectId ? () => void loadProjectData(projectId) : undefined}
+        />
         <PlanBoardTab
           projectId={projectId}
           initialCreating={createFirst}
           items={items}
           conflicts={conflicts}
           phases={phaseNames}
+          runs={runs}
+          config={config}
+          statusFilter={statusFilter}
+          priorityFilter={priorityFilter}
+          phaseFilter={phaseFilter}
+          onStatusFilterChange={setStatusFilter}
+          onPriorityFilterChange={setPriorityFilter}
+          onPhaseFilterChange={setPhaseFilter}
           onCreateItem={handleCreateItem}
           onUpdateStatus={handleUpdateStatus}
           onToggleDod={handleToggleDod}
           onSelectItem={(item) => handleSelectWorkItem(projectId, item)}
           onStartWorkItem={(item) => handleStartWorkItem(projectId, item)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRefresh={projectId ? () => void loadProjectData(projectId) : undefined}
+          onOpenIntake={projectId ? () => dispatchPmOpenIntake({ projectId, phases: phaseNames }) : undefined}
         />
+        </>
       ) : tab === 'phases' ? (
         <>
+        <PlanProgressBar
+          items={items}
+          phases={phases}
+          runs={runs}
+          config={config}
+          capabilities={capabilities}
+          statusFilter={statusFilter}
+          priorityFilter={priorityFilter}
+          phaseFilter={phaseFilter}
+          onStatusFilterChange={setStatusFilter}
+          onPriorityFilterChange={setPriorityFilter}
+          onPhaseFilterChange={setPhaseFilter}
+          onClearFilters={clearFilters}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRefresh={projectId ? () => void loadProjectData(projectId) : undefined}
+          onOpenBoard={() => setTab('board')}
+          showBoardJump
+        />
         <PlanMilestonesTab projectId={projectId} mode={config?.mode ?? 'markdown'}
-          onSelectItem={(item) => handleSelectWorkItem(projectId, item)} />
+          onSelectItem={(item) => handleSelectWorkItem(projectId, item)}
+          onSettings={() => setSettingsOpen(true)} />
         <h3 className="pm-milestones__compatibility">{t('pm.milestones.compatibility')}</h3>
         <PlanPhasesTab
           projectId={projectId}
