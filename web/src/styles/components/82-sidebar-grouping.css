@@ -423,6 +423,56 @@
   color: var(--text);
 }
 
+/* Collapsible WorkspaceOnlyRail controls (Issue 608) */
+.ws-only-rail__collapse-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.ws-only-rail__collapse-controls .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.ws-rail-card__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.ws-rail-card__chevron:hover,
+.ws-rail-card__chevron:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.task-ws-orphan-head--toggle {
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-ws-orphan-head--toggle:hover,
+.task-ws-orphan-head--toggle:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
 /* 5. Borderless session provider pills (subtle tint + leading dot) */
 .paseo-session-row .paseo-session-row__provider {
   display: inline-flex;
