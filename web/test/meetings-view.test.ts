@@ -13,14 +13,33 @@ import {
   type MeetingDetailPublic,
 } from '../src/lib/api/meetings';
 
+import {
+  DEFAULT_PINNED_ACTIVITY_IDS,
+  MEETINGS_PLUGIN_ID,
+  isPluginEnabled,
+  loadPluginEnabledPrefs,
+  resolveSafeActiveActivity,
+  setPluginEnabledPref,
+} from '../src/lib/pluginPrefs';
+import {
+  MEETINGS_PLUGIN_MANIFEST,
+  OPTIONAL_BUILTIN_PLUGINS,
+} from '../src/lib/pluginContributions';
+
 Object.assign(globalThis, { React });
 
 const {
   BUILT_IN_ACTIVITIES,
   BUILT_IN_ACTIVITY_IDS,
+  MEETINGS_ACTIVITY_ID,
+  createActivityRegistry,
   isBuiltInActivityId,
+  syncMeetingsActivityRegistration,
 } = await import('../src/views/shell/activityRegistry');
 const { ActivityBar } = await import('../src/views/shell/ActivityBar');
+const { ExtensionsSlotView } = await import('../src/views/shell/ExtensionsSlotView');
+const { InstalledPluginCard } = await import('../src/views/shell/extensions/InstalledPluginCard');
+const { ActivityCanvasHost } = await import('../src/views/shell/ActivityCanvasHost');
 const { MeetingsView } = await import('../src/views/meetings/MeetingsView');
 const { MeetingRecorderPanel } = await import('../src/views/meetings/MeetingRecorderPanel');
 const { MeetingTranscriptPlayer } = await import('../src/views/meetings/MeetingTranscriptPlayer');
@@ -107,13 +126,49 @@ function sampleMeeting(overrides: Partial<MeetingDetailPublic> = {}): MeetingDet
   };
 }
 
-test('meetings activity is registered in ActivityRegistry and ActivityBar', () => {
-  assert.ok(BUILT_IN_ACTIVITY_IDS.includes('meetings'));
-  assert.equal(isBuiltInActivityId('meetings'), true);
+test('meetings is an optional default-OFF extension plugin with dynamic Activity Bar registration', () => {
+  assert.equal(BUILT_IN_ACTIVITY_IDS.includes('meetings' as never), false);
+  assert.equal(isBuiltInActivityId('meetings'), false);
+  assert.equal(DEFAULT_PINNED_ACTIVITY_IDS.includes('meetings'), false);
+  assert.equal(OPTIONAL_BUILTIN_PLUGINS.some((p) => p.id === MEETINGS_PLUGIN_ID), true);
+
+  // Default OFF and safe fallback to sessions when disabled.
+  assert.equal(isPluginEnabled({}, MEETINGS_PLUGIN_ID), false);
+  assert.equal(isPluginEnabled({ meetings: false }, MEETINGS_PLUGIN_ID), false);
+  assert.equal(isPluginEnabled({ meetings: true }, MEETINGS_PLUGIN_ID), true);
+  assert.equal(resolveSafeActiveActivity('meetings', {}), 'sessions');
+  assert.equal(resolveSafeActiveActivity('meetings', { meetings: false }), 'sessions');
+  assert.equal(resolveSafeActiveActivity('meetings', { meetings: true }), 'meetings');
+
+  // Default ActivityBar hides meetings when plugin is off / unpinned.
   setLocale('en-US');
-  const html = renderToStaticMarkup(
+  const defaultBarHtml = renderToStaticMarkup(
     createElement(ActivityBar, {
       activities: BUILT_IN_ACTIVITIES,
+      activeActivity: 'sessions',
+      onSelectActivity: () => {},
+      attentionCount: 0,
+      inboxLabel: 'Approval inbox',
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.doesNotMatch(defaultBarHtml, /data-activity-id="meetings"/);
+
+  // Optional ActivityRegistry registration toggles cleanly via syncMeetingsActivityRegistration.
+  const registry = createActivityRegistry();
+  assert.equal(registry.get(MEETINGS_ACTIVITY_ID), undefined);
+  assert.equal(syncMeetingsActivityRegistration(false, true, registry), false);
+  assert.equal(registry.get(MEETINGS_ACTIVITY_ID), undefined);
+  assert.equal(syncMeetingsActivityRegistration(true, false, registry), false);
+  assert.equal(registry.get(MEETINGS_ACTIVITY_ID), undefined);
+  assert.equal(syncMeetingsActivityRegistration(true, true, registry), true);
+  assert.equal(registry.get(MEETINGS_ACTIVITY_ID)?.builtIn, false);
+
+  const pinnedBarHtml = renderToStaticMarkup(
+    createElement(ActivityBar, {
+      activities: registry.list(),
+      pinnedIds: [...DEFAULT_PINNED_ACTIVITY_IDS, MEETINGS_ACTIVITY_ID],
       activeActivity: 'meetings',
       onSelectActivity: () => {},
       attentionCount: 0,
@@ -122,7 +177,114 @@ test('meetings activity is registered in ActivityRegistry and ActivityBar', () =
       onOpenSettings: () => {},
     }),
   );
-  assert.match(html, /data-activity-id="meetings"[^>]*aria-current="page"/);
+  assert.match(pinnedBarHtml, /data-activity-id="meetings"[^>]*aria-current="page"/);
+
+  // Disabling immediately unregisters meetings from ActivityRegistry.
+  assert.equal(syncMeetingsActivityRegistration(false, false, registry), false);
+  assert.equal(registry.get(MEETINGS_ACTIVITY_ID), undefined);
+
+  // ExtensionsSlotView renders Meetings optional plugin card default OFF (no Open / Pin / Uninstall).
+  const offExtHtml = renderToStaticMarkup(
+    createElement(ExtensionsSlotView, {
+      activities: BUILT_IN_ACTIVITIES,
+      onSelectActivity: () => {},
+      user: { id: 'u-meetings-off', username: 'alice', role: 'member' },
+      initialDiscovery: {
+        schemaVersion: 'sovrel-plugin-v2',
+        plugins: [],
+        diagnostics: [],
+        scannedAt: 1_700_000_000_000,
+      },
+      autoLoad: false,
+    }),
+  );
+  assert.match(offExtHtml, /data-testid="optional-builtin-plugins"/);
+  assert.match(offExtHtml, /data-plugin-id="meetings"[^>]*data-plugin-enabled="false"/);
+  assert.doesNotMatch(offExtHtml, /data-plugin-quick-action="open-meetings"/);
+  assert.doesNotMatch(offExtHtml, /data-plugin-pin-activity="meetings"/);
+  assert.doesNotMatch(offExtHtml, /data-plugin-uninstall="meetings"/);
+
+  // Enabled card exposes Open Meetings and optional Pin/Unpin to Activity Bar toggle.
+  const enabledUnpinnedHtml = renderToStaticMarkup(
+    createElement(InstalledPluginCard, {
+      plugin: MEETINGS_PLUGIN_MANIFEST,
+      enabled: true,
+      expanded: false,
+      isConfirmingUninstall: false,
+      isBusyUninstall: false,
+      isBuiltInOptional: true,
+      showActivityPinToggle: true,
+      pinnedToActivityBar: false,
+      onToggleEnabled: () => {},
+      onToggleExpanded: () => {},
+      onTogglePinToActivityBar: () => {},
+      onRequestUninstall: () => {},
+      onCancelUninstall: () => {},
+      onConfirmUninstall: () => {},
+      onRunQuickAction: () => {},
+    }),
+  );
+  assert.match(enabledUnpinnedHtml, /data-plugin-quick-action="open-meetings"/);
+  assert.match(enabledUnpinnedHtml, /data-plugin-pin-activity="meetings"[^>]*aria-pressed="false"/);
+  assert.match(enabledUnpinnedHtml, /Pin to Activity Bar/);
+
+  setLocale('zh-CN');
+  const enabledPinnedZhHtml = renderToStaticMarkup(
+    createElement(InstalledPluginCard, {
+      plugin: MEETINGS_PLUGIN_MANIFEST,
+      enabled: true,
+      expanded: false,
+      isConfirmingUninstall: false,
+      isBusyUninstall: false,
+      isBuiltInOptional: true,
+      showActivityPinToggle: true,
+      pinnedToActivityBar: true,
+      onToggleEnabled: () => {},
+      onToggleExpanded: () => {},
+      onTogglePinToActivityBar: () => {},
+      onRequestUninstall: () => {},
+      onCancelUninstall: () => {},
+      onConfirmUninstall: () => {},
+      onRunQuickAction: () => {},
+    }),
+  );
+  assert.match(enabledPinnedZhHtml, /打开会议纪要/);
+  assert.match(enabledPinnedZhHtml, /data-plugin-pin-activity="meetings"[^>]*aria-pressed="true"/);
+  assert.match(enabledPinnedZhHtml, /取消挂载左侧栏/);
+  assert.match(enabledPinnedZhHtml, /已挂载左侧栏/);
+
+  // ActivityCanvasHost refuses to render MeetingsView when plugin is disabled.
+  const disabledCanvasHtml = renderToStaticMarkup(
+    createElement(ActivityCanvasHost, {
+      activeActivity: 'meetings',
+      activities: BUILT_IN_ACTIVITIES,
+      activeRegistration: null,
+      dialogs: {} as never,
+      user: { id: 'u-meetings-off', username: 'alice', role: 'member' },
+      hosts: [],
+      services: [],
+      onSelectActivity: () => {},
+      onOpenSession: () => {},
+      onOpenInbox: () => {},
+      onOpenWorkerInspector: () => {},
+      onOpenSettings: () => {},
+      onSetHostEnabled: async (h) => h,
+      onOpenServiceTab: () => {},
+    }),
+  );
+  assert.equal(disabledCanvasHtml, '');
+
+  // Persisted plugin prefs round-trip cleanly.
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+  };
+  assert.equal(isPluginEnabled(loadPluginEnabledPrefs('u-m', storage), MEETINGS_PLUGIN_ID), false);
+  setPluginEnabledPref('u-m', MEETINGS_PLUGIN_ID, true, storage);
+  assert.equal(isPluginEnabled(loadPluginEnabledPrefs('u-m', storage), MEETINGS_PLUGIN_ID), true);
+  setLocale('en-US');
 });
 
 test('80-meetings.css uses zero hex/rgb/hsl literals and uses --fs-* font tokens', () => {

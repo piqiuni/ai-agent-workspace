@@ -3,8 +3,15 @@ import type { Host, LogicalProject, PluginWorkflowPreset, ServiceInfo, User } fr
 import { LazyPanel } from '../../components/LazyPanel';
 import { NAVIGATE_ACTIVITY_EVENT } from '../../components/composer/AggregateMentionHelpers';
 import { useT } from '../../i18n/store';
+import { usePluginEcosystem } from '../../lib/pluginContributions';
+import { MEETINGS_PLUGIN_ID, isPluginEnabled } from '../../lib/pluginPrefs';
 import type { ConsoleDialogsController } from '../console/useConsoleDialogs';
-import { isBuiltInActivityId, type ActivityId, type ActivityRegistration } from './activityRegistry';
+import {
+  DEFAULT_ACTIVITY_ID,
+  isBuiltInActivityId,
+  type ActivityId,
+  type ActivityRegistration,
+} from './activityRegistry';
 import type { ChatSource } from '../plan/chatIntake';
 
 export interface ActivityCanvasHostProps {
@@ -51,18 +58,33 @@ export function ActivityCanvasHost({
   onOpenServiceTab,
 }: ActivityCanvasHostProps) {
   const { t } = useT();
+  const pluginEcosystem = usePluginEcosystem();
+  const meetingsEnabled = isPluginEnabled(
+    pluginEcosystem.enabledPrefs,
+    MEETINGS_PLUGIN_ID,
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onNavigate = (event: Event) => {
       const target = (event as CustomEvent<{ activity?: unknown }>).detail?.activity;
-      if (typeof target === 'string' && isBuiltInActivityId(target)) {
+      if (
+        typeof target === 'string' &&
+        (isBuiltInActivityId(target) ||
+          (target === MEETINGS_PLUGIN_ID && meetingsEnabled))
+      ) {
         onSelectActivity(target);
       }
     };
     window.addEventListener(NAVIGATE_ACTIVITY_EVENT, onNavigate);
     return () => window.removeEventListener(NAVIGATE_ACTIVITY_EVENT, onNavigate);
-  }, [onSelectActivity]);
+  }, [meetingsEnabled, onSelectActivity]);
+
+  useEffect(() => {
+    if (activeActivity === MEETINGS_PLUGIN_ID && !meetingsEnabled) {
+      onSelectActivity(DEFAULT_ACTIVITY_ID);
+    }
+  }, [activeActivity, meetingsEnabled, onSelectActivity]);
 
   if (activeActivity === 'plan') {
     return (
@@ -266,7 +288,8 @@ export function ActivityCanvasHost({
     );
   }
 
-  if (activeActivity === 'meetings') {
+  if (activeActivity === MEETINGS_PLUGIN_ID) {
+    if (!meetingsEnabled) return null;
     return (
       <LazyPanel
         cacheKey="canvas:meetings"

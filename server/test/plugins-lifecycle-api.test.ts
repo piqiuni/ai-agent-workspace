@@ -263,6 +263,35 @@ test("POST /api/plugins/install and DELETE /api/plugins/:id handle catalog insta
     });
     assert.equal(delMissing.status, 404);
     assert.equal(((await delMissing.json()) as { code: string }).code, "plugin_not_found");
+
+    // Optional built-in `meetings` plugin defaults OFF and supports enable/disable without disk install
+    const { pluginEnabled } = await import("../src/plugins/control.js");
+    assert.equal(pluginEnabled({}, "meetings"), false);
+    const enableMeetings = await fetch(`${base}/api/plugins/control/meetings/enable`, {
+      method: "POST",
+      headers: authedHeaders(base),
+      body: JSON.stringify({}),
+    });
+    assert.equal(enableMeetings.status, 200);
+    const enabledBody = (await enableMeetings.json()) as {
+      enabled: boolean;
+      preferences: Record<string, boolean>;
+    };
+    assert.equal(enabledBody.enabled, true);
+    assert.equal(pluginEnabled(enabledBody.preferences, "meetings"), true);
+
+    const disableMeetings = await fetch(`${base}/api/plugins/control/meetings/disable`, {
+      method: "POST",
+      headers: authedHeaders(base),
+      body: JSON.stringify({}),
+    });
+    assert.equal(disableMeetings.status, 200);
+    const disabledBody = (await disableMeetings.json()) as {
+      enabled: boolean;
+      preferences: Record<string, boolean>;
+    };
+    assert.equal(disabledBody.enabled, false);
+    assert.equal(pluginEnabled(disabledBody.preferences, "meetings"), false);
   } finally {
     server.close();
   }

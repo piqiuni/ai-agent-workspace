@@ -67,7 +67,7 @@ test("missing plugins directory returns empty list, v3 catalog, and does not aut
   assert.deepEqual(res.supportedSchemas, SUPPORTED_PLUGIN_SCHEMAS);
   assert.deepEqual(res.plugins, []);
   assert.deepEqual(res.diagnostics, []);
-  assert.equal(res.catalog.length, 8);
+  assert.equal(res.catalog.length, 9);
   assert.ok(res.catalog.every((entry) => entry.installed === false));
   assert.equal(fs.existsSync(path.join(emptyDataDir, "plugins")), false);
 });
@@ -295,7 +295,7 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns
       body.plugins.map((p) => p.id),
       ["route-plugin"],
     );
-    assert.equal(body.catalog.length, 8);
+    assert.equal(body.catalog.length, 9);
 
     const postAttempt = await fetch(`${base}/api/plugins`, {
       method: "POST",

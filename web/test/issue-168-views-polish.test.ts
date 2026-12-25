@@ -359,7 +359,7 @@ test('#17 Plugins page hides numeric "排序 10" and provides move-up/down + dra
   assert.doesNotMatch(html, /排序 10/);
   assert.doesNotMatch(html, /Order 10/);
   assert.match(html, /data-activity-move-up="sessions"[^>]*disabled/);
-  assert.match(html, /data-activity-move-down="meetings"[^>]*disabled/);
+  assert.match(html, /data-activity-move-down="models"[^>]*disabled/);
   assert.match(html, /data-plugin-move-up="plug-a"[^>]*disabled/);
   assert.match(html, /data-plugin-move-down="plug-b"[^>]*disabled/);
   assert.match(html, /draggable="true"/);

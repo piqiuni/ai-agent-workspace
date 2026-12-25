@@ -35,11 +35,11 @@ const activityShellCssPath = path.resolve(
 const activityShellCss = fs.readFileSync(activityShellCssPath, 'utf8');
 const fullStyles = `${loadCss('theme.css', 'components.css')}\n${activityShellCss}`;
 
-test('ActivityRegistry ships 12 built-in domains and supports dynamic extensions', () => {
+test('ActivityRegistry ships 11 built-in domains and supports dynamic extensions', () => {
   const registry = createActivityRegistry();
   assert.deepEqual(
     registry.list().map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio', 'models', 'meetings'],
+    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio', 'models'],
   );
   assert.equal(registry.get('sessions')?.keepAlive, true);
   assert.equal(registry.get('workspaces')?.keepAlive, true);
@@ -62,7 +62,7 @@ test('ActivityRegistry ships 12 built-in domains and supports dynamic extensions
   assert.equal(notifications, 1);
   assert.deepEqual(
     registry.list().map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'orchestrate', 'custom-radar', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio', 'models', 'meetings'],
+    ['sessions', 'workspaces', 'plan', 'orchestrate', 'custom-radar', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio', 'models'],
   );
   assert.equal(registry.get('custom-radar')?.builtIn, false);
 
@@ -82,7 +82,7 @@ test('ActivityRegistry ships 12 built-in domains and supports dynamic extensions
   assert.equal(notifications, 2);
   assert.deepEqual(
     registry.list().map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio', 'models', 'meetings'],
+    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio', 'models'],
   );
   unsub();
 });
@@ -188,7 +188,7 @@ test('ActivityBar and MobileTabBar preserve Inbox and Settings aria-labels with 
   assert.match(barMarkup, /data-activity-id="workspaces"/);
   assert.match(barMarkup, /data-activity-id="plan"/);
   assert.match(barMarkup, /data-activity-id="models"/);
-  assert.match(barMarkup, /data-activity-id="meetings"/);
+  assert.doesNotMatch(barMarkup, /data-activity-id="meetings"/);
   assert.match(barMarkup, /data-testid="activity-bar-more"/);
   assert.doesNotMatch(barMarkup, /data-activity-id="orchestrate"/);
   assert.doesNotMatch(barMarkup, /data-activity-id="nodes"/);

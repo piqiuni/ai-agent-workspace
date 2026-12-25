@@ -8,14 +8,18 @@ import { desktopBridge, type KeyValueStore } from './desktop';
 
 export const PLUGIN_ENABLED_PREFS_PREFIX = 'sovrel.prefs.plugins.enabled.v1.';
 export const PLUGIN_ORDER_PREFS_PREFIX = 'sovrel.prefs.plugins.order.v1.';
+export const PLUGIN_ACTIVITY_PIN_PREFS_PREFIX = 'sovrel.prefs.plugins.activityPin.v1.';
 export const ACTIVITY_ORDER_STORAGE_KEY = 'sovrel.prefs.activities.order.v1';
 export const PINNED_ACTIVITIES_STORAGE_KEY = 'sovrel.ui.pinnedActivities';
+export const MEETINGS_PLUGIN_ID = 'meetings' as const;
+export const DEFAULT_DISABLED_PLUGIN_IDS: ReadonlySet<string> = new Set([
+  MEETINGS_PLUGIN_ID,
+]);
 export const DEFAULT_PINNED_ACTIVITY_IDS: readonly string[] = Object.freeze([
   'sessions',
   'workspaces',
   'plan',
   'models',
-  'meetings',
 ]);
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{1,47}$/;
 
@@ -74,7 +78,95 @@ export function isPluginEnabled(
   prefs: PluginEnabledPrefs,
   pluginId: string,
 ): boolean {
+  if (DEFAULT_DISABLED_PLUGIN_IDS.has(pluginId)) {
+    return prefs[pluginId] === true;
+  }
   return prefs[pluginId] !== false;
+}
+
+export function resolveSafeActiveActivity<T extends string>(
+  activityId: T,
+  enabledPrefs: PluginEnabledPrefs,
+  fallback: T = 'sessions' as T,
+): T {
+  if (
+    activityId === MEETINGS_PLUGIN_ID &&
+    !isPluginEnabled(enabledPrefs, MEETINGS_PLUGIN_ID)
+  ) {
+    return fallback;
+  }
+  return activityId;
+}
+
+export function pluginActivityPinStorageKey(userId: string): string {
+  const safeUser = String(userId || 'anonymous')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${PLUGIN_ACTIVITY_PIN_PREFS_PREFIX}${safeUser || 'anonymous'}`;
+}
+
+export function loadPluginActivityPinPrefs(
+  userId: string,
+  storage: KeyValueStore = desktopBridge.storage,
+): PluginEnabledPrefs {
+  try {
+    const raw = storage.getItem(pluginActivityPinStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: PluginEnabledPrefs = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (PLUGIN_ID_RE.test(key) && typeof value === 'boolean') {
+        clean[key] = value;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function savePluginActivityPinPrefs(
+  userId: string,
+  prefs: PluginEnabledPrefs,
+  storage: KeyValueStore = desktopBridge.storage,
+): PluginEnabledPrefs {
+  const clean: PluginEnabledPrefs = {};
+  for (const [key, value] of Object.entries(prefs)) {
+    if (PLUGIN_ID_RE.test(key) && typeof value === 'boolean') {
+      clean[key] = value;
+    }
+  }
+  try {
+    storage.setItem(pluginActivityPinStorageKey(userId), JSON.stringify(clean));
+  } catch {
+    /* private / unavailable storage */
+  }
+  return clean;
+}
+
+export function isPluginActivityPinned(
+  prefs: PluginEnabledPrefs,
+  pluginId: string,
+): boolean {
+  return prefs[pluginId] === true;
+}
+
+export function setPluginActivityPinPref(
+  userId: string,
+  pluginId: string,
+  pinned: boolean,
+  storage: KeyValueStore = desktopBridge.storage,
+): PluginEnabledPrefs {
+  const current = loadPluginActivityPinPrefs(userId, storage);
+  if (!PLUGIN_ID_RE.test(pluginId)) return current;
+  return savePluginActivityPinPrefs(
+    userId,
+    { ...current, [pluginId]: Boolean(pinned) },
+    storage,
+  );
 }
 
 export function setPluginEnabledPref(

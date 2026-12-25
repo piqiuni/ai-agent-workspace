@@ -10,6 +10,7 @@ import {
 } from "./projectAccess.js";
 import { pluginManifestDigest } from "./projectGrantService.js";
 import {
+  DEFAULT_DISABLED_PLUGIN_IDS,
   PLUGIN_CAPABILITIES_V1,
   PLUGIN_CAPABILITIES_V2_ONLY,
   PLUGIN_ENTRY_SLOTS,
@@ -151,6 +152,9 @@ export function pluginEnabled(
   preferences: Record<string, boolean>,
   pluginId: string,
 ): boolean {
+  if (DEFAULT_DISABLED_PLUGIN_IDS.has(pluginId)) {
+    return preferences[pluginId] === true;
+  }
   return preferences[pluginId] !== false;
 }
 
@@ -165,7 +169,10 @@ export function setPluginEnablement(
     throw new PluginControlError(400, "invalid_plugin_id", "Plugin id is invalid");
   }
   const discovery = discoverLocalPlugins(options.discoverOptions);
-  if (!discovery.plugins.some((plugin) => plugin.id === id)) {
+  if (
+    !discovery.plugins.some((plugin) => plugin.id === id) &&
+    !DEFAULT_DISABLED_PLUGIN_IDS.has(id)
+  ) {
     throw new PluginControlError(
       404,
       "plugin_not_found",

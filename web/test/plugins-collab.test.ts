@@ -217,7 +217,6 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
     'recap',
     'image-studio',
     'models',
-    'meetings',
   ]);
   assert.equal(isBuiltInActivityId('workspaces'), true);
   assert.equal(isBuiltInActivityId('plan'), true);
@@ -225,6 +224,7 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
   assert.equal(isBuiltInActivityId('usage'), true);
   assert.equal(isBuiltInActivityId('schedules'), true);
   assert.equal(isBuiltInActivityId('models'), true);
+  assert.equal(isBuiltInActivityId('meetings'), false);
   assert.equal(isBuiltInActivityId('team-runbook'), false);
   const registry = createActivityRegistry();
   assert.equal(registry.unregister('extensions'), false);

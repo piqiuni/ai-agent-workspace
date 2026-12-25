@@ -8,6 +8,7 @@ import { MobileMoreSheet } from './MobileMoreSheet';
 import { MobileTabBar } from './MobileTabBar';
 import {
   isChatActivityId,
+  resolveActivityRegistration,
   type ActivityId,
   type ActivityRegistration,
 } from './activityRegistry';
@@ -73,7 +74,7 @@ export function ActivityShell({
 }: ActivityShellProps) {
   const { t } = useT();
   const isSessions = isChatActivityId(activeActivity);
-  const activeEntry = activities.find((entry) => entry.id === activeActivity) ?? null;
+  const activeEntry = resolveActivityRegistration(activities, activeActivity);
   const activeDomainLabel = activeEntry?.labelKey
     ? t(activeEntry.labelKey)
     : activeEntry?.label || canvasTitle || String(activeActivity);

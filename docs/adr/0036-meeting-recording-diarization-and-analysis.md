@@ -128,12 +128,27 @@ files in RAM:
   existing Plan intake contract (`POST /api/projects/:id/pm/chat-intake`). It
   never auto-creates tasks, runs tools, or modifies repositories.
 
-### 7. Activity Bar Integration
+### 7. Optional Extensions Plugin Integration
 
-- Register `meetings` as a lazy-loaded built-in domain in `ActivityRegistry`
-  and `ActivityCanvasHost` (order `85`, keeping existing `Alt+1..Alt+10` slot
-  ordering stable). On narrow mobile viewports it flows automatically into the
-  More sheet.
+- `meetings` is removed from `BUILT_IN_ACTIVITIES`, `BUILT_IN_ACTIVITY_IDS`,
+  and `DEFAULT_PINNED_ACTIVITY_IDS` so the primary Activity Bar stays focused.
+- Register `meetings` as a first-class optional extension (default **OFF**,
+  declared in `starterCatalogData.ts` / `starterCatalog.ts` with
+  `quickAction: "open-meetings"` and `defaultEnabled: false`, persisted via
+  `pluginPrefs` + `pluginControlPreferences`).
+- While disabled, persisted or navigated `meetings` activity states safely fall
+  back to `sessions`, and `ActivityCanvasHost` refuses to render `MeetingsView`.
+- Once enabled in Extensions:
+  1. The Meetings plugin card exposes a direct **Open Meetings** action that
+     launches the lazy-loaded `MeetingsView` canvas even without pinning.
+  2. An optional **Pin to Activity Bar** toggle calls
+     `activityRegistry.register(...)` / `unregister('meetings')` and updates
+     `sovrel.ui.pinnedActivities` (flowing into the mobile More sheet when
+     pinned). Disabling the plugin immediately unregisters and unpins it and
+     falls back to `sessions` if currently viewing `meetings`.
+- All ADR 0036 `/api/meetings/*` security, Vault-exclusion, consent-banner, and
+  hard-delete invariants remain unchanged, and declarative plugin boundaries
+  (ADR 0025 / ADR 0027) remain strictly fail-closed.
 
 ## Phasing Roadmap
 
@@ -142,7 +157,7 @@ files in RAM:
   delete, Deepgram / OpenAI Diarize / Gemini Audio adapters with AES-256-GCM key
   storage, BYO read-only CLI probe (`autoDownloadDisabled: true`), local
   structured analysis + Markdown export + explicit Promote-to-Plan confirmation,
-  and full `MeetingsView` Activity Bar domain.
+  and full `MeetingsView` optional extension (moved out of the default built-in Activity Bar per Issue #591).
 - **Phase 2 (Follow-up)**: Windows Tauri WASAPI loopback + microphone dual-track
   recording (native separation of "me" vs. "others"), tray recording indicator,
   and crash-safe rolling segment flush.

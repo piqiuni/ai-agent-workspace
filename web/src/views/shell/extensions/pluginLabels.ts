@@ -32,6 +32,7 @@ export const QUICK_ACTION_KEYS: Record<PluginQuickAction, MessageKey> = {
   'open-workers': 'shell.plugins.quickAction.open-workers',
   'open-inbox': 'shell.plugins.quickAction.open-inbox',
   'open-settings': 'shell.plugins.quickAction.open-settings',
+  'open-meetings': 'shell.plugins.quickAction.open-meetings',
 };
 
 export const WIDGET_SOURCE_LABEL_KEYS: Record<
@@ -84,6 +85,11 @@ export const STARTER_PLUGIN_I18N_KEYS: Record<
   'security-audit-pack': {
     nameKey: 'shell.plugins.starter.securityAuditPack.name',
     descKey: 'shell.plugins.starter.securityAuditPack.desc',
+  },
+  meetings: {
+    nameKey: 'shell.plugins.starter.meetings.name',
+    descKey: 'shell.plugins.starter.meetings.desc',
+    panelKey: 'shell.plugins.starter.meetings.panel',
   },
 };
 
