@@ -79,6 +79,7 @@ import { pluginsRouter } from "./routes/plugins.js";
 import { usageRouter } from "./routes/usage.js";
 import { relayQuotaRouter } from "./routes/relayQuota.js";
 import { mcpSkillsRouter } from "./routes/mcpSkills.js";
+import { createExternalMcpRouter, createMcpTokensRouter } from "./mcpServer/router.js";
 import { vaultRouter } from "./routes/vault.js";
 import { gitRouter } from "./routes/git.js";
 import { providerAccountsRouter } from "./routes/providerAccounts.js";
@@ -272,7 +273,15 @@ app.use((req: Request, res: Response, next) => {
   }
   next();
 });
-app.use(express.json({ limit: "8mb" }));
+const globalJsonParser = express.json({ limit: "8mb" });
+app.use((req: Request, res: Response, next) => {
+  // Let /api/mcp/external parse with its own 256 KiB limit and JSON-RPC -32700 error handler.
+  if (req.path === "/api/mcp/external" || req.path.startsWith("/api/mcp/external/")) {
+    next();
+    return;
+  }
+  globalJsonParser(req, res, next);
+});
 
 function cookies(req: Request): Record<string, string> {
   const header = req.headers.cookie;
@@ -448,6 +457,8 @@ app.use("/api", pluginsRouter);
 app.use("/api/usage", usageRouter);
 app.use("/api/usage/relay-quotas", relayQuotaRouter);
 app.use("/api/mcp-skills", mcpSkillsRouter);
+app.use("/api/mcp/external", createExternalMcpRouter());
+app.use("/api/mcp/tokens", createMcpTokensRouter());
 app.use("/api/vault", vaultRouter);
 app.use("/api/provider-accounts", providerAccountsRouter);
 app.use("/svc", serviceProxyRouter);

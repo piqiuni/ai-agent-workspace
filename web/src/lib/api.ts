@@ -110,7 +110,17 @@ import { workersApi } from './api/workers';
 
 type DevicesApi = typeof import('./api/devices').devicesApi;
 type McpSkillsApi = typeof import('./api/mcpSkills').mcpSkillsApi;
+type McpTokensApi = typeof import('./api/mcpTokens').mcpTokensApi;
 type ProfilesApi = typeof import('./api/profiles').profilesApi;
+export type {
+  CreateExternalMcpTokenInput,
+  CreateExternalMcpTokenResponse,
+  ExternalMcpScope,
+  ExternalMcpTokenStatus,
+  ExternalMcpTokensListResponse,
+  ExternalMcpTokenView,
+  UpdateExternalMcpTokenInput,
+} from './api/mcpTokens';
 
 // Device pairing is settings-only. Keep the public barrel stable while loading
 // its endpoints and implementation only when the lazy settings UI calls them.
@@ -119,6 +129,9 @@ const loadDevicesApi = async (): Promise<DevicesApi> =>
 
 const loadMcpSkillsApi = async (): Promise<McpSkillsApi> =>
   (await import('./api/mcpSkills')).mcpSkillsApi;
+
+const loadMcpTokensApi = async (): Promise<McpTokensApi> =>
+  (await import('./api/mcpTokens')).mcpTokensApi;
 
 const loadProfilesApi = async (): Promise<ProfilesApi> =>
   (await import('./api/profiles')).profilesApi;
@@ -198,6 +211,19 @@ const lazyMcpSkillsApi: McpSkillsApi = {
     loadMcpSkillsApi().then((mcpSkills) => mcpSkills.deleteSkill(...args)),
 };
 
+const lazyMcpTokensApi: McpTokensApi = {
+  listMcpTokens: (...args) =>
+    loadMcpTokensApi().then((tokens) => tokens.listMcpTokens(...args)),
+  createMcpToken: (...args) =>
+    loadMcpTokensApi().then((tokens) => tokens.createMcpToken(...args)),
+  updateMcpToken: (...args) =>
+    loadMcpTokensApi().then((tokens) => tokens.updateMcpToken(...args)),
+  revokeMcpToken: (...args) =>
+    loadMcpTokensApi().then((tokens) => tokens.revokeMcpToken(...args)),
+  deleteMcpToken: (...args) =>
+    loadMcpTokensApi().then((tokens) => tokens.deleteMcpToken(...args)),
+};
+
 export const api = {
   ...authApi,
   ...checkpointsApi,
@@ -205,6 +231,7 @@ export const api = {
   ...gitApi,
   ...lazyDevicesApi,
   ...lazyMcpSkillsApi,
+  ...lazyMcpTokensApi,
   ...lazyProfilesApi,
   ...delegationsApi,
   ...handoffApi,

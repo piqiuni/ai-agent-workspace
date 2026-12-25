@@ -161,6 +161,7 @@ import { handoffApi } from '../src/lib/api/handoff';
 import { hostsApi } from '../src/lib/api/hosts';
 import { imageStudioApi } from '../src/lib/api/imageStudio';
 import { mcpSkillsApi } from '../src/lib/api/mcpSkills';
+import { mcpTokensApi } from '../src/lib/api/mcpTokens';
 import { mediaApi } from '../src/lib/api/media';
 import { memoryApi } from '../src/lib/api/memory';
 import { pluginsApi } from '../src/lib/api/plugins';
@@ -212,6 +213,7 @@ const EXPECTED_METHODS = [
   'imageStudioSettings', 'updateImageStudioSettings', 'generateImages', 'listGeneratedImages',
   'downloadGeneratedImagesArchive', 'deleteGeneratedImage',
   'mcpServers', 'upsertMcpServer', 'deleteMcpServer',
+  'listMcpTokens', 'createMcpToken', 'updateMcpToken', 'revokeMcpToken', 'deleteMcpToken',
   'skills', 'skill', 'upsertSkill', 'deleteSkill',
   'services', 'serviceStatus', 'createService', 'deleteService',
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
@@ -273,6 +275,7 @@ const MODULES = {
   hosts: hostsApi,
   imageStudio: imageStudioApi,
   mcpSkills: mcpSkillsApi,
+  mcpTokens: mcpTokensApi,
   media: mediaApi,
   memory: memoryApi,
   plugins: pluginsApi,
