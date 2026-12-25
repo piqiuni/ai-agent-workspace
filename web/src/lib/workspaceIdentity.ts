@@ -15,6 +15,21 @@ export function workspaceEntityKey(workspace: Pick<Workspace, 'hostId' | 'cwd'>)
 }
 
 function mergeDuplicateWorkspace(existing: Workspace, incoming: Workspace): Workspace {
+  if (existing.id === incoming.id) {
+    return {
+      ...existing,
+      ...incoming,
+      projectId: incoming.projectId ?? existing.projectId ?? null,
+      verification:
+        incoming.verification === undefined
+          ? existing.verification
+          : incoming.verification,
+      verificationContext:
+        incoming.verificationContext === undefined
+          ? existing.verificationContext
+          : incoming.verificationContext,
+    };
+  }
   const incomingVerified = incoming.verification?.state === 'verified';
   const existingVerified = existing.verification?.state === 'verified';
   if (incomingVerified && !existingVerified) {
@@ -35,13 +50,6 @@ function mergeDuplicateWorkspace(existing: Workspace, incoming: Workspace): Work
       pinned: existing.pinned ?? incoming.pinned,
       archived: existing.archived ?? incoming.archived,
       archivedAt: existing.archivedAt ?? incoming.archivedAt,
-    };
-  }
-  if (existing.id === incoming.id) {
-    return {
-      ...existing,
-      ...incoming,
-      projectId: incoming.projectId ?? existing.projectId ?? null,
     };
   }
   return {

@@ -622,3 +622,70 @@ test('Issue 608 #16: WorkspaceOnlyRail renders per-workspace collapse chevron an
   // Clean up persisted state
   saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, new Set());
 });
+
+test('Issue 608 #14 regression: mergeManagedWorkspaces preserves fresher same-ID server truth while preferring verified on distinct-ID collisions', () => {
+  const staleVerified = makeWorkspace('ws-same', 'win', 'C:\\Projects\\Live', {
+    projectId: 'proj-live',
+    pinned: false,
+    archived: false,
+    verification: {
+      id: 'map-1',
+      hostId: 'win',
+      workspaceId: 'ws-same',
+      localRoot: 'C:\\Projects\\Live',
+      hostRoot: 'C:\\Projects\\Live',
+      state: 'verified',
+      platform: 'win32',
+      caseSensitivity: 'insensitive',
+      homePath: null,
+      verifiedAt: 100,
+      errorCode: null,
+      error: null,
+    },
+  });
+  const freshFailed = makeWorkspace('ws-same', 'win', 'c:/Projects/Live/', {
+    projectId: null,
+    pinned: true,
+    archived: true,
+    archivedAt: 999,
+    verification: {
+      id: 'map-1',
+      hostId: 'win',
+      workspaceId: 'ws-same',
+      localRoot: null,
+      hostRoot: null,
+      state: 'failed',
+      platform: 'win32',
+      caseSensitivity: 'insensitive',
+      homePath: null,
+      verifiedAt: null,
+      errorCode: 'path_unverified',
+      error: 'missing',
+    },
+  });
+
+  const projects: LogicalProject[] = [
+    { id: 'proj-live', name: 'Live', workspaces: [staleVerified] },
+  ];
+
+  // Same-ID fresher record from workspaces MUST overwrite stale verified snapshot and lifecycle flags
+  const mergedSameId = mergeManagedWorkspaces(projects, [freshFailed]);
+  assert.equal(mergedSameId.length, 1);
+  assert.equal(mergedSameId[0]?.id, 'ws-same');
+  assert.equal(mergedSameId[0]?.projectId, 'proj-live');
+  assert.equal(mergedSameId[0]?.verification?.state, 'failed');
+  assert.equal(mergedSameId[0]?.pinned, true);
+  assert.equal(mergedSameId[0]?.archived, true);
+  assert.equal(mergedSameId[0]?.archivedAt, 999);
+
+  // Distinct-ID collision on same (hostId, canonicalWorkspacePath) still prefers verified row
+  const distinctUnverified = makeWorkspace('ws-other', 'win', 'c:/projects/live/', {
+    projectId: null,
+    verification: null,
+  });
+  const mergedDistinct = mergeManagedWorkspaces(projects, [distinctUnverified]);
+  assert.equal(mergedDistinct.length, 1);
+  assert.equal(mergedDistinct[0]?.id, 'ws-same');
+  assert.equal(mergedDistinct[0]?.verification?.state, 'verified');
+  assert.equal(mergedDistinct[0]?.projectId, 'proj-live');
+});
