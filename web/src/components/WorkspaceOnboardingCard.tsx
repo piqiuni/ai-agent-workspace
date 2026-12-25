@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { SessionSummary } from '../lib/api';
 import { formatRelative } from '../lib/format';
+import { sanitizeSessionDisplayTitle } from '../lib/sessionTitle';
 import { isOnboardingCompleted } from '../views/onboarding/onboardingState';
 import { Spinner } from './ui';
 import { useT } from '../i18n/store';
@@ -143,34 +144,53 @@ export function WorkspaceOnboardingCard({
             <span>{t('workspace.resume.recentHeading')}</span>
           </div>
           {recentSessions.length === 0 ? (
-            <p className="workbench-guide__detail">
+            <p className="workbench-guide__detail workbench-resume__empty">
               {t('workspace.resume.noRecent')}
             </p>
           ) : (
             <ul className="workbench-resume__list">
-              {recentSessions.map((item) => (
-                <li key={`${item.hostId}:${item.session.id}`}>
-                  <button
-                    type="button"
-                    className="workbench-resume__item"
-                    onClick={() =>
-                      onSelectSession?.(item.hostId, item.session.id)
-                    }
-                  >
-                    <span className="workbench-resume__item-title">
-                      {item.session.title ||
-                        item.session.preview ||
-                        t('console.title.untitledSession')}
-                    </span>
-                    <span className="workbench-resume__item-meta">
-                      <span className="chip">{item.hostName}</span>
-                      {item.session.updatedAt ? (
-                        <span>{formatRelative(item.session.updatedAt)}</span>
-                      ) : null}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {recentSessions.map((item) => {
+                const displayTitle = sanitizeSessionDisplayTitle(item.session.title, {
+                  fallbackText: item.session.preview,
+                  cwd: item.session.cwd,
+                  updatedAt: item.session.updatedAt,
+                  untitledLabel: t('console.title.untitledSession'),
+                });
+                const relativeTime = item.session.updatedAt
+                  ? formatRelative(item.session.updatedAt)
+                  : '';
+                return (
+                  <li key={`${item.hostId}:${item.session.id}`}>
+                    <button
+                      type="button"
+                      className="workbench-resume__item"
+                      onClick={() =>
+                        onSelectSession?.(item.hostId, item.session.id)
+                      }
+                    >
+                      <span className="workbench-resume__item-title">
+                        {displayTitle}
+                      </span>
+                      <span className="workbench-resume__item-meta">
+                        <span className="workbench-resume__item-host">
+                          {item.hostName}
+                        </span>
+                        {relativeTime ? (
+                          <>
+                            <span
+                              className="workbench-resume__item-sep"
+                              aria-hidden="true"
+                            >
+                              ·
+                            </span>
+                            <span>{relativeTime}</span>
+                          </>
+                        ) : null}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

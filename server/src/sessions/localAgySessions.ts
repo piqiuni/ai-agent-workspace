@@ -455,7 +455,7 @@ function parseLocalAgySummary(
   const title =
     explicitTitle ||
     userTitle ||
-    (dbMeta?.title ? sanitizeUsageText(dbMeta.title, MAX_TITLE_CHARS) : null) ||
+    (dbMeta?.title ? extractAgyTitleFromText(dbMeta.title) : null) ||
     swarmLabel ||
     `AGY · ${file.conversationId.slice(0, 8)}`;
 

@@ -24,6 +24,7 @@ import {
   type SessionContextMenuHandlers,
 } from '../../lib/sessionContextMenu';
 import { resolveSessionMark } from '../../lib/sessionStatus';
+import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import type { WorkspaceTabKind } from '../../lib/workspaceTabs';
 import {
   AgentProviderBadge,
@@ -86,6 +87,16 @@ function statusLabel(item: WorkspaceTabItem, t: Translator['t']): string {
   if (item.running) return t('workspace.tabs.statusRunning');
   if (item.dormant) return t('workspace.tabs.statusDormant');
   return t('workspace.tabs.statusIdle');
+}
+
+function tabDisplayTitle(item: WorkspaceTabItem, untitledLabel: string): string {
+  if (item.kind !== 'agent') return item.title;
+  return sanitizeSessionDisplayTitle(item.title, {
+    fallbackText: item.session?.preview,
+    cwd: item.session?.cwd,
+    updatedAt: item.session?.updatedAt,
+    untitledLabel,
+  });
 }
 
 export function providerBadgeForSession(session: SessionSummary): {
@@ -380,7 +391,12 @@ export function WorkspaceSessionTabBar({
                 const showMark = mark === 'running' || mark === 'error';
                 const isUnread =
                   session.markedUnread === true || (unread.has(key) && !isActive);
-                const title = session.title || t('common.label.untitledSession');
+                const title = sanitizeSessionDisplayTitle(session.title, {
+                  fallbackText: session.preview,
+                  cwd: session.cwd,
+                  updatedAt: session.updatedAt,
+                  untitledLabel: t('common.label.untitledSession'),
+                });
 
                 return (
                   <button
@@ -484,7 +500,9 @@ export function WorkspaceSessionTabBar({
             <MessageSquare size={13} aria-hidden="true" />
           )}
           <span className="workspace-tabs__trigger-title">
-            {active?.title ?? t('workspace.mode.emptyTabs')}
+            {active
+              ? tabDisplayTitle(active, t('common.label.untitledSession'))
+              : t('workspace.mode.emptyTabs')}
           </span>
           {active && (
             <span role="img" aria-label={statusLabel(active, t)} title={statusLabel(active, t)}
@@ -512,7 +530,9 @@ export function WorkspaceSessionTabBar({
             {items.length === 0 ? (
               <div className="workspace-tab-menu__empty">{t('workspace.mode.emptyTabs')}</div>
             ) : (
-              items.map((item) => (
+              items.map((item) => {
+                const displayTitle = tabDisplayTitle(item, t('common.label.untitledSession'));
+                return (
                 <div
                   key={item.id}
                   className={`workspace-tab-menu__row${
@@ -534,18 +554,19 @@ export function WorkspaceSessionTabBar({
                     ) : (
                       <KindGlyph kind={item.kind} size={14} />
                     )}
-                    <span className="workspace-tab-menu__title">{item.title}</span>
+                    <span className="workspace-tab-menu__title">{displayTitle}</span>
                   </button>
                   <button
                     type="button"
                     className="workspace-tab-menu__close"
-                    aria-label={t('workspace.tabs.close', { name: item.title })}
+                    aria-label={t('workspace.tabs.close', { name: displayTitle })}
                     onClick={() => onClose(item.id)}
                   >
                     <X size={13} aria-hidden="true" />
                   </button>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         ) : null}
@@ -589,6 +610,7 @@ export function WorkspaceSessionTabBar({
         ) : (
           items.map((item) => {
             const selected = item.id === activeId;
+            const displayTitle = tabDisplayTitle(item, t('common.label.untitledSession'));
             const isSecondary = Boolean(secondaryTabId && item.id === secondaryTabId);
             const canSplit =
               Boolean(onSplitTab) &&
@@ -605,14 +627,14 @@ export function WorkspaceSessionTabBar({
                 data-split-secondary={isSecondary ? 'true' : undefined}
                 data-context-type="workspace-tab"
                 data-context-id={item.id}
-                data-context-label={item.title}
+                data-context-label={displayTitle}
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={selected}
                   className="workspace-tab__main"
-                  title={item.title}
+                  title={displayTitle}
                   onClick={() => onSelect(item.id)}
                   onKeyDown={(event) => {
                     if (
@@ -652,7 +674,7 @@ export function WorkspaceSessionTabBar({
                   ) : (
                     <KindGlyph kind={item.kind} />
                   )}
-                  <span className="workspace-tab__title">{item.title}</span>
+                  <span className="workspace-tab__title">{displayTitle}</span>
                   {liveSwarmCount(item.swarmActiveCount ?? 0, item.session?.status) > 0 ? (
                     <span
                       className="workspace-tab__swarm"
@@ -683,9 +705,9 @@ export function WorkspaceSessionTabBar({
                   <button
                     type="button"
                     className="workspace-tab__split"
-                    aria-label={t('workspace.tabs.split', { name: item.title })}
+                    aria-label={t('workspace.tabs.split', { name: displayTitle })}
                     aria-pressed={isSecondary}
-                    title={t('workspace.tabs.split', { name: item.title })}
+                    title={t('workspace.tabs.split', { name: displayTitle })}
                     onClick={() => onSplitTab?.(item.id)}
                   >
                     <Columns2 size={12} aria-hidden="true" />
@@ -694,8 +716,8 @@ export function WorkspaceSessionTabBar({
                 <button
                   type="button"
                   className="workspace-tab__close"
-                  aria-label={t('workspace.tabs.close', { name: item.title })}
-                  title={t('workspace.tabs.close', { name: item.title })}
+                  aria-label={t('workspace.tabs.close', { name: displayTitle })}
+                  title={t('workspace.tabs.close', { name: displayTitle })}
                   onClick={() => onClose(item.id)}
                 >
                   <X size={12} aria-hidden="true" />

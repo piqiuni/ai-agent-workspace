@@ -22,6 +22,7 @@ import {
 import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
 import { ensureLocalWorkspaceMappingVerified } from "../hostPathScope.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
+import { sanitizeTitleOrNull } from "./titleSanitize.js";
 import { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
 import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
 
@@ -303,7 +304,8 @@ export function importLocalPaseoForHost(
     const linkedSessions = newestByUnderlying.size;
 
     for (const entry of newestByUnderlying.values()) {
-      if (!isMeaningfulPaseoTitle(entry.title)) continue;
+      const cleanTitle = sanitizeTitleOrNull(entry.title, 140);
+      if (!cleanTitle || !isMeaningfulPaseoTitle(cleanTitle)) continue;
       const identityKey = conversationIdentityKey({
         providerId: entry.provider,
         hostId: host.id,
@@ -311,7 +313,6 @@ export function importLocalPaseoForHost(
       });
       const current = getConversationState(userId, identityKey);
       if (current?.customTitle && current.customTitle.trim().length > 0) continue;
-      const cleanTitle = entry.title.trim().slice(0, 140);
       saveConversationState({
         userId,
         conversationId: identityKey,

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { HostRow } from "../db/hosts.js";
+import { stripInternalXmlWrappers } from "../sessions/titleSanitize.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
 import {
   USAGE_PARSER_VERSION,
@@ -17,9 +18,6 @@ const AGY_CHUNK_BYTES = 64 * 1024;
 const MAX_AGY_SCAN_BYTES = 64 * 1024 * 1024;
 const MAX_AGY_TITLE_CHARS = 72;
 
-const USER_TAG_RE = /<\/?USER_REQUEST\s*>/gi;
-const XML_BLOCK_RE =
-  /<(SYSTEM_MESSAGE|CONTEXT_SUMMARY|environment_context|system_instruction|instructions|skill|attached_files)\b[^>]*>[\s\S]*?<\/\1>/gi;
 const MARKDOWN_LINK_RE = /\[([^\]\r\n]{1,120})\]\((?:file:\/\/\/[^)\r\n]+|https?:\/\/[^)\r\n]+|[^)\r\n]+)\)/gi;
 const QUOTED_ABS_PATH_RE =
   /["'](?:[A-Za-z]:[\\/]|\\\\|\/(?:Users|home|var|etc|tmp|opt|srv|mnt|root)\/)[^"'\r\n]{1,300}["']/gi;
@@ -105,9 +103,7 @@ function parseTimestampMs(value: unknown): number | null {
 }
 
 function sanitizeAgyTitleCandidate(raw: string): string | null {
-  const cleaned = raw
-    .replace(XML_BLOCK_RE, " ")
-    .replace(USER_TAG_RE, " ")
+  const cleaned = stripInternalXmlWrappers(raw)
     .replace(MARKDOWN_LINK_RE, "$1")
     .replace(QUOTED_ABS_PATH_RE, "[path-redacted]")
     .replace(BACKSLASH_SEGMENT_RE, "[path-redacted]")

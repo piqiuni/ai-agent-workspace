@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { extractCleanSessionTitleText, stripInternalXmlWrappers } from "./titleSanitize.js";
 import { sanitizeUsageText } from "../usage/pricing.js";
 import {
   type AgySummaryDbRow,
@@ -196,10 +197,6 @@ function extractAgyMediaRefs(obj: Record<string, unknown>): MediaRef[] {
   return refs;
 }
 
-const USER_REQUEST_BLOCK_RE = /<USER_REQUEST\s*>([\s\S]*?)<\/USER_REQUEST\s*>/i;
-const STRIP_WRAPPER_BLOCK_RE =
-  /<(SYSTEM_MESSAGE|CONTEXT_SUMMARY|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|environment_context|system_instruction|instructions|skill|attached_files)\b[^>]*>[\s\S]*?<\/\1>/gi;
-const USER_TAG_RE = /<\/?USER_REQUEST\s*>/gi;
 const SWARM_ASSIGNMENT_RE = /\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b/i;
 const ACTIVE_WORKSPACE_RE = /Active Workspaces:\s*\r?\n\s*-\s*([^\r\n]+)/i;
 const CMD_WORKING_DIR_RE = /Command Working Directory:\s*([^\r\n]+)/i;
@@ -207,16 +204,11 @@ const WIN_PROJECT_PATH_RE =
   /([A-Za-z]:\\(?:Projects|ldl|Users\\[^\\]+\\(?:Projects|workspace|work|dev|src))\\[^\\"'`<>|\r\n]+)/i;
 
 export function cleanAgyUserText(raw: string): string {
-  const match = raw.match(USER_REQUEST_BLOCK_RE);
-  if (match?.[1]?.trim()) return match[1].trim();
-  return raw.replace(STRIP_WRAPPER_BLOCK_RE, " ").replace(USER_TAG_RE, " ").trim();
+  return stripInternalXmlWrappers(raw);
 }
 
 export function extractAgyTitleFromText(raw: string): string | null {
-  const line = cleanAgyUserText(raw)
-    .split(/\r?\n/)
-    .map((entry) => entry.trim())
-    .find((entry) => entry.length > 0 && !entry.startsWith("<"));
+  const line = extractCleanSessionTitleText(raw);
   if (!line) return null;
   const safe = sanitizeUsageText(line, MAX_TITLE_CHARS);
   return safe && safe !== "[REDACTED]" && safe !== "[path-redacted]" ? safe : null;
@@ -502,7 +494,7 @@ export function buildLocalAgyReadResult(
   const title =
     state.explicitTitle ||
     state.userTitle ||
-    (state.dbMeta?.title ? sanitizeUsageText(state.dbMeta.title, MAX_TITLE_CHARS) : null) ||
+    (state.dbMeta?.title ? extractAgyTitleFromText(state.dbMeta.title) : null) ||
     state.swarmLabel ||
     `AGY · ${state.conversationId.slice(0, 8)}`;
 

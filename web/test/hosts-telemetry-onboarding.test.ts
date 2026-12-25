@@ -300,6 +300,17 @@ test('returning users see Quick Resume instead of 3-step onboarding and tabs rec
             updatedAt: Date.now() - 3_000,
           },
         },
+        {
+          hostId: 'win',
+          hostName: 'win',
+          session: {
+            id: 's-2',
+            title: '<chat-history-summary>truncated compaction',
+            cwd: 'C:\\Projects\\sovrel-app',
+            status: 'idle',
+            updatedAt: Date.now() - 60_000,
+          },
+        },
       ],
       onCheckCli: () => undefined,
       onAddHost: () => undefined,
@@ -309,6 +320,10 @@ test('returning users see Quick Resume instead of 3-step onboarding and tabs rec
   assert.match(resumeHtml, /data-testid="workspace-quick-resume"/);
   assert.match(resumeHtml, /快速继续/);
   assert.match(resumeHtml, /修复登录态水合/);
+  assert.match(resumeHtml, /sovrel-app · /);
+  assert.doesNotMatch(resumeHtml, /chat-history-summary/i);
+  assert.match(resumeHtml, /workbench-resume__item-host/);
+  assert.doesNotMatch(resumeHtml, /class="chip"/);
   assert.doesNotMatch(resumeHtml, /尚未检查/);
 
   // parseWorkspaceTabsStore restores a non-empty bucket when activeWorkspaceKey is null.

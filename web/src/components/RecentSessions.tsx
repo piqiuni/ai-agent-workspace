@@ -2,6 +2,7 @@ import { ArrowUpRight, MessageSquare, Plus } from 'lucide-react';
 import type { Host, SessionSummary, SessionStatus } from '../lib/api';
 import { formatRelative, normalizeTimestamp } from '../lib/format';
 import { mentionProviderLabel } from '../lib/mentions';
+import { sanitizeSessionDisplayTitle } from '../lib/sessionTitle';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { Spinner, StatusDot } from './ui';
 import { useT } from '../i18n/store';
@@ -64,7 +65,12 @@ export function RecentSessions({
                   <MessageSquare size={16} aria-hidden="true" className="recent-session__icon" />
                   <span className="recent-session__main">
                     <span className="recent-session__title">
-                      {session.title || t('console.title.untitledSession')}
+                      {sanitizeSessionDisplayTitle(session.title, {
+                        fallbackText: session.preview,
+                        cwd: session.cwd,
+                        updatedAt: session.updatedAt,
+                        untitledLabel: t('console.title.untitledSession'),
+                      })}
                     </span>
                     <span className="recent-session__meta">{sourceLabel} / {host.name}</span>
                   </span>
