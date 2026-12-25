@@ -4,8 +4,13 @@ import {
   SOVREL_CONTEXT_MENU_EVENT,
   type ContextMenuCustomEventDetail,
 } from '../../lib/contextMenu';
+import { desktopBridge } from '../../lib/desktop';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
-import { buildWorkspaceContextMenuItems } from '../../lib/workspaceContextMenu';
+import {
+  buildProjectWorkspaceContextMenuItems,
+  buildWorkspaceContextMenuItems,
+} from '../../lib/workspaceContextMenu';
+import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
 import type { Translator } from '../../i18n/store';
 
 export interface WorkspaceRailContextMenuOptions {
@@ -26,6 +31,11 @@ export interface WorkspaceRailContextMenuOptions {
   onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
   onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
+  onOpenWorkspaceTerminal?: (node: PaseoWorkspaceNode) => void;
+  onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
+  onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onVerifyWorkspace?: (workspaceId: string) => void;
+  onOpenSettings?: () => void;
   t: Translator['t'];
 }
 
@@ -42,6 +52,11 @@ export function useWorkspaceRailContextMenu({
   onToggleArchiveTaskWorkspace,
   onOpenTaskWorkspaceFolder,
   onOpenProjectFolder,
+  onOpenWorkspaceTerminal,
+  onToggleWorkspacePin,
+  onRequestArchiveWorkspace,
+  onVerifyWorkspace,
+  onOpenSettings,
   t,
 }: WorkspaceRailContextMenuOptions): void {
   useEffect(() => {
@@ -62,6 +77,7 @@ export function useWorkspaceRailContextMenu({
             archived: tw.archived,
             canOpenFolder: Boolean(isLocal && dir),
             canCreateWorktree: Boolean(isLocal && tw.projectCwd),
+            canCopyPath: Boolean(dir),
             t,
             handlers: {
               onNewChat: onNewSessionForTaskWorkspace
@@ -69,6 +85,11 @@ export function useWorkspaceRailContextMenu({
                 : undefined,
               onOpenFolder: onOpenTaskWorkspaceFolder
                 ? () => onOpenTaskWorkspaceFolder(tw)
+                : undefined,
+              onCopyPath: dir
+                ? () => {
+                    void desktopBridge.copyText(dir).catch(() => {});
+                  }
                 : undefined,
               onRename: onRenameTaskWorkspace ? () => onRenameTaskWorkspace(tw) : undefined,
               onManageTags: onManageTaskWorkspaceTags
@@ -96,14 +117,11 @@ export function useWorkspaceRailContextMenu({
         const ws = projectNodeByKey.get(detail.contextId);
         if (!ws) return;
         const host = hostById.get(ws.hostId);
-        const isLocal = host?.kind === 'local';
         detail.setItems(
-          buildWorkspaceContextMenuItems({
-            archived: false,
-            canOpenFolder: Boolean(isLocal && ws.cwd),
-            canCreateWorktree: Boolean(isLocal && ws.cwd),
-            t,
-            handlers: {
+          buildProjectWorkspaceContextMenuItems(
+            host,
+            ws,
+            {
               onNewChat: () => onNewSessionForWorkspace(ws),
               onNewTaskWorkspace:
                 ws.cwd && onCreateTaskWorkspace
@@ -114,10 +132,29 @@ export function useWorkspaceRailContextMenu({
                         projectName: ws.name,
                       })
                   : undefined,
+              onNewTerminal: onOpenWorkspaceTerminal
+                ? () => onOpenWorkspaceTerminal(ws)
+                : undefined,
               onOpenFolder:
                 ws.cwd && onOpenProjectFolder
                   ? () => onOpenProjectFolder(ws.hostId, ws.cwd!)
                   : undefined,
+              onCopyPath: ws.cwd
+                ? () => {
+                    void desktopBridge.copyText(ws.cwd!).catch(() => {});
+                  }
+                : undefined,
+              onVerifyPath: ws.workspaceId
+                ? () => {
+                    if (onVerifyWorkspace) onVerifyWorkspace(ws.workspaceId!);
+                    else void verifyWorkspaceAndRefresh(ws.workspaceId!).catch(() => {});
+                  }
+                : undefined,
+              onTogglePin:
+                ws.workspaceId && onToggleWorkspacePin
+                  ? () => onToggleWorkspacePin(ws, !ws.pinned)
+                  : undefined,
+              onManageInSettings: onOpenSettings,
               onCreateWorktree:
                 ws.cwd && onCreateTaskWorkspace
                   ? () =>
@@ -128,8 +165,13 @@ export function useWorkspaceRailContextMenu({
                         defaultWorktree: true,
                       })
                   : undefined,
+              onRequestArchive:
+                ws.workspaceId && onRequestArchiveWorkspace
+                  ? () => onRequestArchiveWorkspace(ws)
+                  : undefined,
             },
-          }),
+            t,
+          ),
         );
       }
     };
@@ -143,9 +185,14 @@ export function useWorkspaceRailContextMenu({
     onNewSessionForTaskWorkspace,
     onNewSessionForWorkspace,
     onOpenProjectFolder,
+    onOpenSettings,
     onOpenTaskWorkspaceFolder,
+    onOpenWorkspaceTerminal,
     onRenameTaskWorkspace,
+    onRequestArchiveWorkspace,
     onToggleArchiveTaskWorkspace,
+    onToggleWorkspacePin,
+    onVerifyWorkspace,
     projectNodeByKey,
     t,
     taskWorkspaceById,

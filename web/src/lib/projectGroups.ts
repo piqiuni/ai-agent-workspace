@@ -11,6 +11,7 @@ import {
   resolveWorkspaceKeyForSession,
   workspaceKeyFor,
 } from './workspaceTabs';
+import { mergeManagedWorkspaces } from './workspaceIdentity';
 import {
   isSessionActivelyRunning,
   isSessionWaitingApproval,
@@ -173,28 +174,7 @@ function collectManagedWorkspacesForHost(
   logicalProjects: readonly LogicalProject[],
   workspaces: readonly Workspace[],
 ): Workspace[] {
-  const byKey = new Map<string, Workspace>();
-  for (const project of logicalProjects) {
-    for (const workspace of project.workspaces) {
-      if (workspace.hostId !== hostId) continue;
-      const key = workspaceKeyFor(hostId, workspace.cwd);
-      byKey.set(key, {
-        ...workspace,
-        projectId: workspace.projectId ?? project.id,
-      });
-    }
-  }
-  for (const workspace of workspaces) {
-    if (workspace.hostId !== hostId) continue;
-    const key = workspaceKeyFor(hostId, workspace.cwd);
-    const existing = byKey.get(key);
-    byKey.set(key, {
-      ...existing,
-      ...workspace,
-      projectId: workspace.projectId ?? existing?.projectId ?? null,
-    });
-  }
-  return [...byKey.values()];
+  return mergeManagedWorkspaces(logicalProjects, workspaces, hostId);
 }
 
 function nativeProjectNameForSession(

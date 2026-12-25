@@ -3,6 +3,7 @@ import { desktopBridge } from '../../lib/desktop';
 export const COLLAPSED_HOSTS_KEY = 'codex.rail.collapsedHosts';
 export const COLLAPSED_PROJECTS_KEY = 'sovrel.rail.collapsedProjects';
 export const EXPANDED_WORKSPACES_KEY = 'codex.rail.expandedWorkspaces';
+export const COLLAPSED_WS_CARDS_KEY = 'sovrel.workspaceMode.collapsedWorkspaces';
 
 export function loadCollapsedSet(key: string): Set<string> {
   try {

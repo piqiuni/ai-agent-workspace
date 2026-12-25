@@ -52,7 +52,11 @@ export function StatusDot({
       ? 'ok'
       : status === 'offline' || status === 'error'
         ? 'bad'
-        : status === 'waiting' || status === 'disabled' || status === 'degraded'
+        : status === 'waiting' ||
+            status === 'disabled' ||
+            status === 'degraded' ||
+            status === 'auth-required' ||
+            status === 'auth_required'
           ? 'warn'
           : 'idle';
   const resolvedTitle = label || ariaLabel || status;

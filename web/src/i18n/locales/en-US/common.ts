@@ -78,6 +78,8 @@ export const common = {
   'common.state.muted': 'Muted',
   'common.state.online': 'Online',
   'common.state.offline': 'Offline',
+  'common.state.authRequired': 'Sign-in required',
+  'common.state.degraded': 'Degraded',
   'common.state.disabled': 'Disabled',
   'common.state.unknown': 'Unknown',
   'common.state.enabled': 'Enabled',

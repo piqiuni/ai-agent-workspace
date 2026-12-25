@@ -28,6 +28,11 @@ export type ContextMenuIconId =
   | 'eye'
   | 'download'
   | 'image'
+  | 'pin'
+  | 'pin-off'
+  | 'shield-check'
+  | 'terminal'
+  | 'settings'
   | 'none';
 
 export interface ContextMenuSeparator {

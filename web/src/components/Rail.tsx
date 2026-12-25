@@ -4,20 +4,19 @@ import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, Sess
 import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { formatRelative } from '../lib/format';
-import { SOVREL_CONTEXT_MENU_EVENT, type ContextMenuCustomEventDetail } from '../lib/contextMenu';
 import {
-  buildSessionContextMenuItems,
   dispatchSessionKeyboardAction,
   resolveSessionKeyboardAction,
   type SessionContextMenuHandlers,
 } from '../lib/sessionContextMenu';
-import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { HostWarningPopover } from './rail/HostWarningPopover';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
-import { EmptyState, IconButton, StatusDot } from './ui';
+import { findRailSessionForElement, useRailContextMenu } from './rail/useRailContextMenu';
+import { EmptyState, IconButton } from './ui';
+import { HostStatusDot } from './HostStatusDot';
 import { useT } from '../i18n/store';
 import { WORKSPACE_WARNING_PREFS_EVENT, loadIgnoredWorkspaceWarnings, setWorkspaceWarningIgnored } from '../lib/workspaceWarningPrefs';
 import { useAppearanceStudioPrefs, type SidebarGrouping } from '../lib/uiAppearancePrefs';
@@ -74,6 +73,10 @@ export interface RailProps {
   onNewSession: (projectId?: string | null) => void;
   onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
+  onOpenWorkspaceTerminal?: (node: PaseoWorkspaceNode) => void;
+  onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
+  onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onVerifyWorkspace?: (workspaceId: string) => void;
   onCreateTaskWorkspace?: (input: {
     hostId: string;
     projectCwd: string;
@@ -84,6 +87,7 @@ export interface RailProps {
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
+  onOpenProjectSettings?: () => void;
   onCloseDrawer?: () => void;
   onImportProjects?: () => void;
 }
@@ -130,10 +134,15 @@ export function Rail({
   onNewSession,
   onNewSessionForWorkspace,
   onOpenProjectFolder,
+  onOpenWorkspaceTerminal,
+  onToggleWorkspacePin,
+  onRequestArchiveWorkspace,
+  onVerifyWorkspace,
   onCreateTaskWorkspace,
   onOpenWorkspace,
   onAddHost,
   onOpenSettings,
+  onOpenProjectSettings,
   onCloseDrawer,
   onImportProjects,
 }: RailProps) {
@@ -292,114 +301,6 @@ export function Rail({
     [onSelectSession, onToggleArchive, sessionContextHandlers],
   );
 
-  const findSessionForElement = (
-    element: Element | null,
-  ): { hostId: string; session: SessionSummary } | null => {
-    const row = element?.closest('[data-context-type="session"]') ?? null;
-    if (!row) return null;
-    const hostId = row.getAttribute('data-host-id') ?? '';
-    const sessionId = row.getAttribute('data-session-id') ?? '';
-    if (!hostId || !sessionId) return null;
-    const found =
-      sessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
-    if (!found) return null;
-    return { hostId, session: found };
-  };
-
-  useEffect(() => {
-    const aside = asideRef.current;
-    if (!aside) return;
-    const onContextMenu = (event: Event) => {
-      const detail = (event as CustomEvent<ContextMenuCustomEventDetail>).detail;
-      if (!detail) return;
-      const targetEl =
-        detail.target instanceof Element
-          ? detail.target
-          : detail.target instanceof Node
-            ? detail.target.parentElement
-            : null;
-
-      if (detail.contextType === 'project') {
-        const projectEl = targetEl?.closest('[data-context-type="project"]') ?? null;
-        const wsKey = projectEl?.getAttribute('data-workspace-key') ?? '';
-        const wsNode = hostNodes
-          .flatMap((hostNode) => [...hostNode.workspaces, ...hostNode.unmanaged])
-          .find((entry) => entry.workspaceKey === wsKey);
-        if (!wsNode) return;
-        const host = hosts.find((entry) => entry.id === wsNode.hostId);
-        const isLocal = host?.kind === 'local';
-        detail.setItems(
-          buildWorkspaceContextMenuItems({
-            archived: false,
-            canOpenFolder: Boolean(isLocal && wsNode.cwd),
-            canCreateWorktree: Boolean(isLocal && wsNode.cwd),
-            t,
-            handlers: {
-              onNewChat: () => handleNewSessionForWorkspace(wsNode),
-              onNewTaskWorkspace:
-                wsNode.cwd && onCreateTaskWorkspace
-                  ? () =>
-                      onCreateTaskWorkspace({
-                        hostId: wsNode.hostId,
-                        projectCwd: wsNode.cwd!,
-                        projectName: wsNode.name,
-                      })
-                  : undefined,
-              onOpenFolder:
-                wsNode.cwd && onOpenProjectFolder
-                  ? () => onOpenProjectFolder(wsNode.hostId, wsNode.cwd!)
-                  : undefined,
-              onCreateWorktree:
-                wsNode.cwd && onCreateTaskWorkspace
-                  ? () =>
-                      onCreateTaskWorkspace({
-                        hostId: wsNode.hostId,
-                        projectCwd: wsNode.cwd!,
-                        projectName: wsNode.name,
-                        defaultWorktree: true,
-                      })
-                  : undefined,
-            },
-          }),
-        );
-        return;
-      }
-
-      if (detail.contextType !== 'session') return;
-      const match = findSessionForElement(targetEl);
-      if (!match) return;
-      const key = `${match.hostId}:${match.session.id}`;
-      const isSelected =
-        match.hostId === selectedHostId && match.session.id === selectedSessionId;
-      const isUnread =
-        match.session.markedUnread === true || (unread.has(key) && !isSelected);
-      detail.setItems(
-        buildSessionContextMenuItems({
-          hostId: match.hostId,
-          session: match.session,
-          isUnread,
-          handlers: resolvedContextHandlers,
-          t,
-          includeOpen: true,
-          includeSplit: Boolean(resolvedContextHandlers.onOpenSessionInSplit),
-        }),
-      );
-    };
-    aside.addEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
-    return () => aside.removeEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
-  }, [
-    hostNodes,
-    hosts,
-    onCreateTaskWorkspace,
-    onOpenProjectFolder,
-    resolvedContextHandlers,
-    selectedHostId,
-    selectedSessionId,
-    sessionsByHost,
-    t,
-    unread,
-  ]);
-
   const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
     if (node.workspaceKey === selectedWorkspaceKey) {
       ensureWorkspaceExpanded(node.workspaceKey);
@@ -422,6 +323,26 @@ export function Rail({
     }
     onNewSession(node.logicalProjectId);
   };
+
+  useRailContextMenu({
+    asideRef,
+    hosts,
+    hostNodes,
+    sessionsByHost,
+    selectedHostId,
+    selectedSessionId,
+    unread,
+    resolvedContextHandlers,
+    onNewSessionForWorkspace: handleNewSessionForWorkspace,
+    onCreateTaskWorkspace,
+    onOpenProjectFolder,
+    onOpenWorkspaceTerminal,
+    onToggleWorkspacePin,
+    onRequestArchiveWorkspace,
+    onVerifyWorkspace,
+    onOpenSettings: onOpenProjectSettings ?? onOpenSettings,
+    t,
+  });
 
   return (
     <aside
@@ -592,7 +513,7 @@ export function Rail({
         className="rail-list"
         onKeyDown={(event) => {
           const targetEl = event.target instanceof Element ? event.target : null;
-          const match = findSessionForElement(targetEl);
+          const match = findRailSessionForElement(targetEl, sessionsByHost);
           if (!match) return;
           const action = resolveSessionKeyboardAction(event, { allowSingleKey: true });
           if (!action) return;
@@ -701,11 +622,13 @@ export function Rail({
             onAddWorkspace={() => openImport()}
             onNewSessionForWorkspace={handleNewSessionForWorkspace}
             onManageWorkspace={onManageWorkspace}
+            onToggleWorkspacePin={onToggleWorkspacePin}
+            onRequestArchiveWorkspace={onRequestArchiveWorkspace}
             onToggleWorkspaceWarning={(node, ignored) => {
               setWorkspaceWarningIgnored(node.hostId, node.workspaceId, ignored);
               setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
             }}
-            onOpenSettings={onOpenSettings}
+            onOpenSettings={onOpenProjectSettings ?? onOpenSettings}
             hostWarnings={hostWarnings}
             onRetryHost={onRetryHost}
             onRetryAllWarnings={onRetrySessions}
@@ -730,7 +653,10 @@ export function Rail({
         className="rail-foot rail-hostbar"
         aria-label={t('common.label.hostStatus')}
       >
-        <StatusDot status={focusedHost?.status ?? 'unknown'} />
+        <HostStatusDot
+          status={focusedHost?.status ?? 'unknown'}
+          hostName={hostFilter === 'all' ? undefined : focusedHost?.name}
+        />
         {hosts.length > 0 ? (
           <select
             className="rail-hostbar__select"

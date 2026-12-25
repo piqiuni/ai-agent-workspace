@@ -1,4 +1,6 @@
+import type { Host } from './api';
 import type { ContextMenuItem } from './contextMenu';
+import type { PaseoWorkspaceNode } from './projectGroups';
 import type { Translator } from '../i18n/store';
 
 export const TASK_WORKSPACE_KEY_PREFIX = 'task:';
@@ -21,10 +23,51 @@ export function parseTaskWorkspaceKey(
   return { hostId, taskWorkspaceId };
 }
 
+export interface WorkspaceContextCapabilities {
+  canOpenFolder: boolean;
+  canCreateWorktree: boolean;
+  canOpenTerminal: boolean;
+  canVerifyPath: boolean;
+  canCopyPath: boolean;
+}
+
+/**
+ * Evaluates host reachability and remote capability gates for workspace
+ * context menu actions. Remote hosts disable local-only actions (Open folder,
+ * Create worktree), while offline/auth-required/unsupported hosts gate
+ * Verify path and New terminal.
+ */
+export function resolveWorkspaceContextCapabilities(
+  host: Host | undefined,
+  ws: Pick<PaseoWorkspaceNode, 'cwd' | 'workspaceId'>,
+): WorkspaceContextCapabilities {
+  const hasCwd = Boolean(ws.cwd && ws.cwd.trim());
+  const isLocal = host?.kind === 'local';
+  const hostEnabled = Boolean(host && host.enabled !== false && host.status !== 'disabled');
+  const hostReachable = Boolean(
+    hostEnabled && host!.status !== 'offline' && host!.status !== 'auth-required',
+  );
+  const supportsShellAndVerify = Boolean(
+    host && (host.kind === 'local' || host.kind === 'ssh'),
+  );
+  return {
+    canOpenFolder: Boolean(isLocal && hasCwd),
+    canCreateWorktree: Boolean(isLocal && hasCwd),
+    canOpenTerminal: Boolean(hostReachable && supportsShellAndVerify),
+    canVerifyPath: Boolean(ws.workspaceId && hostReachable && supportsShellAndVerify),
+    canCopyPath: hasCwd,
+  };
+}
+
 export interface WorkspaceContextMenuHandlers {
   onNewChat?: () => void;
   onNewTaskWorkspace?: () => void;
+  onNewTerminal?: () => void;
   onOpenFolder?: () => void;
+  onCopyPath?: () => void;
+  onVerifyPath?: () => void;
+  onTogglePin?: () => void;
+  onManageInSettings?: () => void;
   onRename?: () => void;
   onManageTags?: () => void;
   onCreateWorktree?: () => void;
@@ -33,16 +76,24 @@ export interface WorkspaceContextMenuHandlers {
 
 export interface BuildWorkspaceContextMenuOptions {
   archived?: boolean;
+  pinned?: boolean;
   canOpenFolder?: boolean;
   canCreateWorktree?: boolean;
+  canOpenTerminal?: boolean;
+  canVerifyPath?: boolean;
+  canCopyPath?: boolean;
   handlers: WorkspaceContextMenuHandlers;
   t: Translator['t'];
 }
 
 export function buildWorkspaceContextMenuItems({
   archived = false,
+  pinned = false,
   canOpenFolder = true,
   canCreateWorktree = true,
+  canOpenTerminal = true,
+  canVerifyPath = true,
+  canCopyPath = true,
   handlers,
   t,
 }: BuildWorkspaceContextMenuOptions): ContextMenuItem[] {
@@ -67,6 +118,16 @@ export function buildWorkspaceContextMenuItems({
     });
   }
 
+  if (handlers.onNewTerminal) {
+    items.push({
+      id: 'workspace-new-terminal',
+      label: t('workspace.contextMenu.newTerminal'),
+      icon: 'terminal',
+      disabled: !canOpenTerminal,
+      onSelect: () => handlers.onNewTerminal?.(),
+    });
+  }
+
   if (items.length > 0) {
     items.push({ kind: 'separator', id: 'workspace-primary-sep' });
   }
@@ -78,6 +139,26 @@ export function buildWorkspaceContextMenuItems({
       icon: 'folder-open',
       disabled: !canOpenFolder,
       onSelect: () => handlers.onOpenFolder?.(),
+    });
+  }
+
+  if (handlers.onCopyPath) {
+    items.push({
+      id: 'workspace-copy-path',
+      label: t('workspace.contextMenu.copyPath'),
+      icon: 'copy',
+      disabled: !canCopyPath,
+      onSelect: () => handlers.onCopyPath?.(),
+    });
+  }
+
+  if (handlers.onVerifyPath) {
+    items.push({
+      id: 'workspace-verify-path',
+      label: t('workspace.contextMenu.verifyPath'),
+      icon: 'shield-check',
+      disabled: !canVerifyPath,
+      onSelect: () => handlers.onVerifyPath?.(),
     });
   }
 
@@ -98,6 +179,26 @@ export function buildWorkspaceContextMenuItems({
       shortcut: 'T',
       icon: 'tag',
       onSelect: () => handlers.onManageTags?.(),
+    });
+  }
+
+  if (handlers.onTogglePin) {
+    items.push({
+      id: 'workspace-toggle-pin',
+      label: pinned
+        ? t('workspace.contextMenu.unpin')
+        : t('workspace.contextMenu.pin'),
+      icon: pinned ? 'pin-off' : 'pin',
+      onSelect: () => handlers.onTogglePin?.(),
+    });
+  }
+
+  if (handlers.onManageInSettings) {
+    items.push({
+      id: 'workspace-manage-settings',
+      label: t('workspace.contextMenu.manageInSettings'),
+      icon: 'settings',
+      onSelect: () => handlers.onManageInSettings?.(),
     });
   }
 
@@ -129,4 +230,52 @@ export function buildWorkspaceContextMenuItems({
   }
 
   return items;
+}
+
+export interface ProjectWorkspaceContextActions {
+  onNewChat: () => void;
+  onNewTaskWorkspace?: () => void;
+  onNewTerminal?: () => void;
+  onOpenFolder?: () => void;
+  onCopyPath?: () => void;
+  onVerifyPath?: () => void;
+  onTogglePin?: () => void;
+  onManageInSettings?: () => void;
+  onCreateWorktree?: () => void;
+  onRequestArchive?: () => void;
+}
+
+/**
+ * Shared builder for right-clicking a `project` or `project-workspace` row in
+ * either the standard Rail or WorkspaceOnlyRail.
+ */
+export function buildProjectWorkspaceContextMenuItems(
+  host: Host | undefined,
+  ws: PaseoWorkspaceNode,
+  actions: ProjectWorkspaceContextActions,
+  t: Translator['t'],
+): ContextMenuItem[] {
+  const caps = resolveWorkspaceContextCapabilities(host, ws);
+  return buildWorkspaceContextMenuItems({
+    archived: ws.archived === true,
+    pinned: ws.pinned === true,
+    canOpenFolder: caps.canOpenFolder,
+    canCreateWorktree: caps.canCreateWorktree,
+    canOpenTerminal: caps.canOpenTerminal,
+    canVerifyPath: caps.canVerifyPath,
+    canCopyPath: caps.canCopyPath,
+    t,
+    handlers: {
+      onNewChat: actions.onNewChat,
+      onNewTaskWorkspace: ws.cwd ? actions.onNewTaskWorkspace : undefined,
+      onNewTerminal: actions.onNewTerminal,
+      onOpenFolder: ws.cwd ? actions.onOpenFolder : undefined,
+      onCopyPath: ws.cwd ? actions.onCopyPath : undefined,
+      onVerifyPath: ws.workspaceId ? actions.onVerifyPath : undefined,
+      onTogglePin: ws.workspaceId ? actions.onTogglePin : undefined,
+      onManageInSettings: actions.onManageInSettings,
+      onCreateWorktree: ws.cwd ? actions.onCreateWorktree : undefined,
+      onToggleArchive: ws.workspaceId ? actions.onRequestArchive : undefined,
+    },
+  });
 }

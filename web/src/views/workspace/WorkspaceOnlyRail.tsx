@@ -1,19 +1,42 @@
-import { useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, ChevronRight, Folder, FolderKanban, FolderOpen, FolderPlus, GitBranch, Plus, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  FolderKanban,
+  FolderPlus,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
 import { groupHostWorkspaces, type PaseoHostNode, type PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { buildProjectFirstGroups } from '../../lib/projectFirstGroups';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../../lib/sessionIndexWarnings';
 import { useAppearanceStudioPrefs, type SidebarGrouping } from '../../lib/uiAppearancePrefs';
 import { normalizeWorkspacePath } from '../../lib/workspaceTabs';
-import { EmptyState, IconButton, StatusDot } from '../../components/ui';
+import {
+  HIDDEN_UNMANAGED_DIRS_EVENT,
+  hideUnmanagedDir,
+  isUnmanagedDirHidden,
+  loadHiddenUnmanagedDirs,
+  restoreHiddenUnmanagedDirs,
+} from '../../lib/hiddenUnmanagedPrefs';
+import { EmptyState, IconButton } from '../../components/ui';
+import { HostStatusDot } from '../../components/HostStatusDot';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
+import { WorkspaceRailByHostList } from './WorkspaceRailByHostList';
+import { WorkspaceRailCard } from './WorkspaceRailCard';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
-import { NoProjectWorkspaceGroup } from '../../components/rail/NoProjectWorkspaceGroup';
 import { ProjectFirstWorkspaceCards } from '../../components/rail/ProjectFirstWorkspaceTree';
 import { HostWarningPopover } from '../../components/rail/HostWarningPopover';
-import { COLLAPSED_PROJECTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from '../../components/rail/railTreeStorage';
-import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
+import {
+  COLLAPSED_PROJECTS_KEY,
+  COLLAPSED_WS_CARDS_KEY,
+  loadCollapsedSet,
+  saveCollapsedSet,
+  toggled,
+} from '../../components/rail/railTreeStorage';
 import { useT } from '../../i18n/store';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
@@ -88,14 +111,6 @@ export function filterWorkspaceHostNodes(
   return filtered;
 }
 
-function compactPathHint(cwd: string | null): string {
-  if (!cwd) return '';
-  const cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
-  const parts = cleaned.split('/').filter(Boolean);
-  if (parts.length <= 2) return cleaned;
-  return `…/${parts.slice(-2).join('/')}`;
-}
-
 function projectFolderLabel(cwd: string): string {
   const cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
   return cleaned.split('/').filter(Boolean).at(-1) || cleaned || 'Workspace';
@@ -137,16 +152,23 @@ export interface WorkspaceOnlyRailProps {
   onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
   onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
-  standaloneActions?: { onCreate?: (hostId: string) => void; onTogglePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void; onRequestArchive?: (node: PaseoWorkspaceNode) => void };
+  onOpenWorkspaceTerminal?: (node: PaseoWorkspaceNode) => void;
+  onVerifyWorkspace?: (workspaceId: string) => void;
+  standaloneActions?: {
+    onCreate?: (hostId: string) => void;
+    onTogglePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
+    onRequestArchive?: (node: PaseoWorkspaceNode) => void;
+  };
   onImportProjects: () => void;
   onAddHost: () => void;
   onOpenSettings: () => void;
+  onOpenProjectSettings?: () => void;
   onCloseDrawer?: () => void;
 }
 
 /**
  * Paseo-style Workspace Rail for "Workspace Chat" mode.
- * Renders Project directories and their independent Task Workspaces (never
+ * Renders Project directories and their collapsible Task Workspaces (never
  * expanding raw nested session trees) with full right-click context menus.
  */
 export function WorkspaceOnlyRail({
@@ -180,9 +202,13 @@ export function WorkspaceOnlyRail({
   onToggleArchiveTaskWorkspace,
   onOpenTaskWorkspaceFolder,
   onOpenProjectFolder,
+  onOpenWorkspaceTerminal,
+  onVerifyWorkspace,
   standaloneActions,
   onImportProjects,
   onAddHost,
+  onOpenSettings,
+  onOpenProjectSettings,
   onCloseDrawer,
 }: WorkspaceOnlyRailProps) {
   const { t } = useT();
@@ -197,17 +223,32 @@ export function WorkspaceOnlyRail({
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
-  const [standaloneExpanded, setStandaloneExpanded] = useState(true);
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(() =>
+    loadCollapsedSet(COLLAPSED_WS_CARDS_KEY),
+  );
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
     () => new Set<string>(),
   );
   const [unmanagedAllExpanded, setUnmanagedAllExpanded] = useState(false);
+  const [hiddenUnmanaged, setHiddenUnmanaged] = useState<Set<string>>(() =>
+    loadHiddenUnmanagedDirs(),
+  );
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () => setHiddenUnmanaged(loadHiddenUnmanagedDirs());
+    window.addEventListener(HIDDEN_UNMANAGED_DIRS_EVENT, sync);
+    return () => window.removeEventListener(HIDDEN_UNMANAGED_DIRS_EVENT, sync);
+  }, []);
 
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
-  const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
+  const hostWarnings = useMemo(
+    () => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)),
+    [indexWarning, loadingSessions],
+  );
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
 
   const hostNodes = useMemo(
@@ -265,7 +306,6 @@ export function WorkspaceOnlyRail({
     const base = filterWorkspaceHostNodes(hostNodes, query);
     const needle = query.trim().toLowerCase();
     if (!needle) return base;
-    // Also keep any project whose child task workspaces matched the query.
     const keptHostIds = new Set(base.map((entry) => entry.host.id));
     const merged = base.map((entry) => ({
       ...entry,
@@ -322,6 +362,11 @@ export function WorkspaceOnlyRail({
     onToggleArchiveTaskWorkspace,
     onOpenTaskWorkspaceFolder,
     onOpenProjectFolder,
+    onOpenWorkspaceTerminal,
+    onToggleWorkspacePin: standaloneActions?.onTogglePin,
+    onRequestArchiveWorkspace: standaloneActions?.onRequestArchive,
+    onVerifyWorkspace,
+    onOpenSettings: onOpenProjectSettings ?? onOpenSettings,
     t,
   });
 
@@ -335,6 +380,76 @@ export function WorkspaceOnlyRail({
   );
   const filtering = Boolean(query.trim());
 
+  const projectFirstModel = useMemo(
+    () => buildProjectFirstGroups(filteredHostNodes, logicalProjects),
+    [filteredHostNodes, logicalProjects],
+  );
+
+  const collapsibleWorkspaceKeys = useMemo(() => {
+    const keys: string[] = [];
+    const managedKeys = new Set<string>();
+    for (const hostNode of filteredHostNodes) {
+      for (const ws of hostNode.workspaces) {
+        const key = `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`;
+        managedKeys.add(key);
+        if ((taskWorkspacesByProjectKey.get(key)?.length ?? 0) > 0) {
+          keys.push(ws.workspaceKey);
+        }
+      }
+    }
+    for (const [projectKey, list] of taskWorkspacesByProjectKey) {
+      if (list.length > 0 && !managedKeys.has(projectKey)) {
+        keys.push(projectKey);
+      }
+    }
+    return keys;
+  }, [filteredHostNodes, taskWorkspacesByProjectKey]);
+
+  const toggleWorkspaceCard = (workspaceKey: string) => {
+    setCollapsedWorkspaces((current) => {
+      const next = toggled(current, workspaceKey);
+      saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, next);
+      return next;
+    });
+  };
+
+  const handleCollapseAll = () => {
+    if (collapsibleWorkspaceKeys.length > 0) {
+      const nextWs = new Set(collapsedWorkspaces);
+      for (const key of collapsibleWorkspaceKeys) nextWs.add(key);
+      setCollapsedWorkspaces(nextWs);
+      saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, nextWs);
+    }
+    if (effectiveGrouping === 'by-project') {
+      const nextProjects = new Set(collapsedProjects);
+      for (const item of projectFirstModel.topLevel) {
+        if (item.kind === 'project') nextProjects.add(item.group.projectId);
+      }
+      setCollapsedProjects(nextProjects);
+      saveCollapsedSet(COLLAPSED_PROJECTS_KEY, nextProjects);
+    } else if (collapsibleWorkspaceKeys.length === 0) {
+      const nextHosts = new Set(filteredHostNodes.map((entry) => entry.host.id));
+      setCollapsedHosts(nextHosts);
+      saveCollapsedSet(COLLAPSED_HOSTS_KEY, nextHosts);
+    }
+  };
+
+  const handleExpandAll = () => {
+    const emptyWs = new Set<string>();
+    setCollapsedWorkspaces(emptyWs);
+    saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, emptyWs);
+    const emptyProjects = new Set<string>();
+    setCollapsedProjects(emptyProjects);
+    saveCollapsedSet(COLLAPSED_PROJECTS_KEY, emptyProjects);
+    const emptyHosts = new Set<string>();
+    setCollapsedHosts(emptyHosts);
+    saveCollapsedSet(COLLAPSED_HOSTS_KEY, emptyHosts);
+  };
+
+  const handleHideUnmanaged = (node: PaseoWorkspaceNode) => {
+    setHiddenUnmanaged(hideUnmanagedDir(node.hostId, node.cwd));
+  };
+
   const renderOrphanTaskGroups = (hostId?: string) => {
     const managedKeys = new Set(
       filteredHostNodes
@@ -342,9 +457,13 @@ export function WorkspaceOnlyRail({
         .map((ws) => `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`),
     );
     return [...taskWorkspacesByProjectKey.entries()]
-      .filter(([key, list]) => list.length > 0 && (!hostId || key.startsWith(`${hostId}::`)) && !managedKeys.has(key))
+      .filter(
+        ([key, list]) =>
+          list.length > 0 && (!hostId || key.startsWith(`${hostId}::`)) && !managedKeys.has(key),
+      )
       .map(([projectKey, list]) => {
         const cwd = list[0]?.projectCwd ?? '';
+        const collapsed = !filtering && collapsedWorkspaces.has(projectKey);
         return (
           <TaskWorkspaceList
             key={projectKey}
@@ -354,6 +473,8 @@ export function WorkspaceOnlyRail({
             openTabCounts={openTabCounts}
             orphanLabel={projectFolderLabel(cwd)}
             orphanCwd={cwd}
+            collapsed={collapsed}
+            onToggleCollapse={() => toggleWorkspaceCard(projectKey)}
             onSelectTaskWorkspace={onSelectTaskWorkspace}
             onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
           />
@@ -366,152 +487,43 @@ export function WorkspaceOnlyRail({
     unmanaged: boolean,
     host?: Host,
     showHostBadge = false,
+    flattenedProjectId: string | null = null,
   ) => {
-    const selected = ws.workspaceKey === selectedWorkspaceKey;
-    const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
-    const { sessionCount, runningCount, approvalCount, unreadCount } = ws.status;
-    const openTabs = openTabCounts?.get(ws.workspaceKey) ?? 0;
-    const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
-    const pathHint = compactPathHint(ws.cwd);
     const projectTaskKey = `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`;
     const childTasks = taskWorkspacesByProjectKey.get(projectTaskKey) ?? [];
     const resolvedHost = host ?? hostById.get(ws.hostId);
+    const collapsed = !filtering && collapsedWorkspaces.has(ws.workspaceKey);
 
     return (
-      <div key={ws.workspaceKey} className="ws-rail-project-group">
-        <div
-          className={`ws-rail-card${selected ? ' is-selected' : ''}${
-            unmanaged ? ' ws-rail-card--unmanaged' : ''
-          }`}
-          data-workspace-card={ws.workspaceKey}
-          data-managed={unmanaged ? 'false' : 'true'}
-          data-host-id={ws.hostId}
-          data-workspace-host={ws.hostId}
-          data-context-type="project-workspace"
-          data-context-id={ws.workspaceKey}
-          data-context-label={ws.name}
-          data-context-path={ws.cwd ?? ''}
-        >
-          <button
-            type="button"
-            className="ws-rail-card__main"
-            aria-current={selected ? 'true' : undefined}
-            title={tooltip}
-            onClick={() => onSelectWorkspace(ws)}
-          >
-            <span className="ws-rail-card__top">
-              <span className="ws-rail-card__identity">
-                <Icon size={14} aria-hidden="true" className="ws-rail-card__icon" />
-                <span className="ws-rail-card__name">{ws.name}</span>
-                {showHostBadge && resolvedHost ? (
-                  <span
-                    className="paseo-workspace__host ws-rail-card__host"
-                    data-workspace-host-badge={resolvedHost.id}
-                    title={resolvedHost.name}
-                  >
-                    {resolvedHost.name}
-                  </span>
-                ) : null}
-                {!unmanaged && ws.branch ? (
-                  <span className="ws-rail-card__branch" title={ws.branch}>
-                    {ws.branch}
-                  </span>
-                ) : null}
-              </span>
-              <span className="ws-rail-card__indicators">
-                {unreadCount > 0 && !selected ? (
-                  <span
-                    className="ws-rail-card__unread"
-                    title={t('rail.workspace.unreadBadge', { count: unreadCount })}
-                    aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
-                  />
-                ) : null}
-                {approvalCount > 0 ? (
-                  <span
-                    className="ws-rail-pill ws-rail-pill--approval"
-                    title={t('rail.workspace.approvalBadge', { count: approvalCount })}
-                    aria-label={t('rail.workspace.approvalBadge', { count: approvalCount })}
-                  >
-                    {approvalCount}
-                  </span>
-                ) : null}
-                {runningCount > 0 ? (
-                  <span
-                    className="ws-rail-pill ws-rail-pill--running"
-                    title={t('rail.workspace.runningBadge', { count: runningCount })}
-                    aria-label={t('rail.workspace.runningBadge', { count: runningCount })}
-                  >
-                    {t('workspace.mode.activeSessions', { count: runningCount })}
-                  </span>
-                ) : null}
-              </span>
-            </span>
-
-            <span className="ws-rail-card__meta">
-              <span className="ws-rail-card__path" title={ws.cwd ?? ''}>
-                {pathHint}
-              </span>
-              <span className="ws-rail-card__counts">
-                {openTabs > 0 ? (
-                  <span className="ws-rail-card__tabs-count">
-                    {t('workspace.mode.openTabsCount', { count: openTabs })}
-                  </span>
-                ) : null}
-                <span className="ws-rail-card__total-count">
-                  {t('workspace.mode.totalSessions', { count: sessionCount })}
-                </span>
-              </span>
-            </span>
-          </button>
-
-          {unmanaged ? (
-            ws.cwd && onManageWorkspace ? (
-              <button
-                type="button"
-                className="ws-rail-card__adopt"
-                title={t('rail.workspace.manageTitle', { name: ws.name })}
-                aria-label={t('rail.workspace.manageTitle', { name: ws.name })}
-                onClick={() => onManageWorkspace(ws)}
-              >
-                {t('rail.workspace.manage')}
-              </button>
-            ) : null
-          ) : (
-            <IconButton
-              className="ws-rail-card__new"
-              icon={Plus}
-              iconSize={13}
-              label={
-                ws.cwd && onCreateTaskWorkspace
-                  ? t('workspace.mode.newTaskWorkspaceInProject', { name: ws.name })
-                  : t('workspace.mode.newChatInWorkspace', { name: ws.name })
-              }
-              onClick={() => {
-                if (ws.cwd && onCreateTaskWorkspace) {
-                  onCreateTaskWorkspace({
-                    hostId: ws.hostId,
-                    projectCwd: ws.cwd,
-                    projectName: ws.name,
-                  });
-                } else {
-                  onNewSessionForWorkspace(ws);
-                }
-              }}
-            />
-          )}
-        </div>
-
-        <TaskWorkspaceList
-          listKey={ws.workspaceKey}
-          items={childTasks}
-          selectedWorkspaceKey={selectedWorkspaceKey}
-          openTabCounts={openTabCounts}
-          onSelectTaskWorkspace={onSelectTaskWorkspace}
-          onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
-        />
-      </div>
+      <WorkspaceRailCard
+        key={ws.workspaceKey}
+        ws={ws}
+        unmanaged={unmanaged}
+        host={resolvedHost}
+        showHostBadge={showHostBadge}
+        flattenedProjectId={flattenedProjectId}
+        selected={ws.workspaceKey === selectedWorkspaceKey}
+        selectedWorkspaceKey={selectedWorkspaceKey}
+        openTabCounts={openTabCounts}
+        childTasks={childTasks}
+        collapsed={collapsed}
+        onToggleCollapse={toggleWorkspaceCard}
+        onSelectWorkspace={onSelectWorkspace}
+        onNewSessionForWorkspace={onNewSessionForWorkspace}
+        onManageWorkspace={onManageWorkspace}
+        onHideUnmanagedWorkspace={unmanaged ? handleHideUnmanaged : undefined}
+        onCreateTaskWorkspace={onCreateTaskWorkspace}
+        onSelectTaskWorkspace={onSelectTaskWorkspace}
+        onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+      />
     );
   };
+
+  const visibleByProjectUnmanaged = projectFirstModel.unmanaged.filter(
+    ({ node, host }) => !isUnmanagedDirHidden(hiddenUnmanaged, host.id, node.cwd),
+  );
+  const hiddenByProjectUnmanagedCount =
+    projectFirstModel.unmanaged.length - visibleByProjectUnmanaged.length;
 
   return (
     <aside
@@ -535,6 +547,24 @@ export function WorkspaceOnlyRail({
             <span className="rail-title-count">{totalWorkspaces}</span>
           ) : null}
         </div>
+        {totalWorkspaces > 0 ? (
+          <span className="ws-only-rail__collapse-controls">
+            <IconButton
+              icon={ChevronsDownUp}
+              iconSize={13}
+              label={t('workspace.mode.collapseAll')}
+              data-testid="ws-rail-collapse-all"
+              onClick={handleCollapseAll}
+            />
+            <IconButton
+              icon={ChevronsUpDown}
+              iconSize={13}
+              label={t('workspace.mode.expandAll')}
+              data-testid="ws-rail-expand-all"
+              onClick={handleExpandAll}
+            />
+          </span>
+        ) : null}
         {archivedTaskCount > 0 || showArchivedTasks ? (
           <button
             type="button"
@@ -628,138 +658,53 @@ export function WorkspaceOnlyRail({
           </div>
         ) : effectiveGrouping === 'by-project' ? (
           <ProjectFirstWorkspaceCards
-            model={buildProjectFirstGroups(filteredHostNodes, logicalProjects)}
-            selectedWorkspaceKey={selectedWorkspaceKey}
+            model={{ ...projectFirstModel, unmanaged: visibleByProjectUnmanaged }}
             collapsedProjects={collapsedProjects}
-            standaloneExpanded={standaloneExpanded}
             unmanagedExpanded={filtering || unmanagedAllExpanded}
+            hiddenUnmanagedCount={hiddenByProjectUnmanagedCount}
             onToggleProject={(projectId) => {
               const next = toggled(collapsedProjects, projectId);
               setCollapsedProjects(next);
               saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
             }}
-            onToggleStandalone={() => setStandaloneExpanded((current) => !current)}
             onToggleUnmanaged={() => setUnmanagedAllExpanded((current) => !current)}
+            onRestoreHiddenUnmanaged={() => setHiddenUnmanaged(restoreHiddenUnmanagedDirs())}
             renderCard={renderWorkspaceCard}
-            onSelectWorkspace={onSelectWorkspace}
-            onNewSessionForWorkspace={onNewSessionForWorkspace}
-            onCreateStandalone={standaloneActions?.onCreate}
-            onTogglePin={standaloneActions?.onTogglePin}
-            onRequestArchive={standaloneActions?.onRequestArchive}
-            defaultHostId={focusedHost?.id ?? null}
             orphanContent={renderOrphanTaskGroups()}
           />
         ) : (
-          <div className="ws-rail-hosts" data-sidebar-grouping="by-host">
-            {filteredHostNodes.map((hostNode) => {
-              const { host, workspaces: managed, unmanaged } = hostNode;
-              const collapsed = !filtering && collapsedHosts.has(host.id);
-              const unmanagedOpen = filtering || expandedUnmanaged.has(host.id);
-              const hostWarning = hostWarnings.find((entry) => entry.hostId === host.id);
-
-              return (
-                <section
-                  key={host.id}
-                  className="ws-rail-host"
-                  data-ws-rail-host={host.id}
-                >
-                  <div className="ws-rail-host__head">
-                    <button
-                      type="button"
-                      className="ws-rail-host__toggle"
-                      aria-expanded={!collapsed}
-                      title={host.name}
-                      onClick={() => {
-                        const next = toggled(collapsedHosts, host.id);
-                        setCollapsedHosts(next);
-                        saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
-                      }}
-                    >
-                      {collapsed ? (
-                        <ChevronRight size={12} aria-hidden="true" />
-                      ) : (
-                        <ChevronDown size={12} aria-hidden="true" />
-                      )}
-                      <StatusDot status={host.status} />
-                      <span className="ws-rail-host__name">{host.name}</span>
-                    </button>
-                    {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="right" /> : null}
-                    <IconButton
-                      className="ws-rail-host__add"
-                      icon={FolderPlus}
-                      iconSize={13}
-                      label={t('rail.host.addWorkspace', { name: host.name })}
-                      onClick={onImportProjects}
-                    />
-                  </div>
-
-                  {!collapsed ? (
-                    <div className="ws-rail-host__cards">
-                      {managed.length === 0 && unmanaged.length === 0 ? (
-                        <div className="paseo-host__empty">{t('rail.host.noWorkspaces')}</div>
-                      ) : null}
-
-                      {(() => {
-                        const { projectWorkspaces, standaloneWorkspaces } = partitionWorkspaceNodes(managed);
-                        return (
-                          <>
-                            {projectWorkspaces.map((ws) => renderWorkspaceCard(ws, false))}
-                            <NoProjectWorkspaceGroup
-                              hostId={host.id}
-                              items={standaloneWorkspaces}
-                              selectedWorkspaceKey={selectedWorkspaceKey}
-                              className="ws-rail-no-project"
-                              renderItem={(ws) => renderWorkspaceCard(ws, false)}
-                              onSelectWorkspace={onSelectWorkspace}
-                              onNewSessionForWorkspace={onNewSessionForWorkspace}
-                              onCreateStandalone={standaloneActions?.onCreate}
-                              onTogglePin={standaloneActions?.onTogglePin}
-                              onRequestArchive={standaloneActions?.onRequestArchive}
-                            />
-                          </>
-                        );
-                      })()}
-
-                      {renderOrphanTaskGroups(host.id)}
-
-                      {unmanaged.length > 0 ? (
-                        <div className="ws-rail-unmanaged" data-ws-unmanaged-host={host.id}>
-                          <button
-                            type="button"
-                            className="ws-rail-unmanaged__toggle"
-                            aria-expanded={unmanagedOpen}
-                            onClick={() =>
-                              setExpandedUnmanaged((current) => toggled(current, host.id))
-                            }
-                          >
-                            {unmanagedOpen ? (
-                              <ChevronDown size={11} aria-hidden="true" />
-                            ) : (
-                              <ChevronRight size={11} aria-hidden="true" />
-                            )}
-                            <span>
-                              {t('rail.host.unmanaged', { count: unmanaged.length })}
-                            </span>
-                          </button>
-
-                          {unmanagedOpen ? (
-                            <div className="ws-rail-unmanaged__list">
-                              {unmanaged.map((dir) => renderWorkspaceCard(dir, true))}
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
-              );
-            })}
-          </div>
+          <WorkspaceRailByHostList
+            hostNodes={filteredHostNodes}
+            filtering={filtering}
+            collapsedHosts={collapsedHosts}
+            expandedUnmanaged={expandedUnmanaged}
+            hiddenUnmanaged={hiddenUnmanaged}
+            hostWarnings={hostWarnings}
+            onToggleHost={(hostId) => {
+              const next = toggled(collapsedHosts, hostId);
+              setCollapsedHosts(next);
+              saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
+            }}
+            onToggleUnmanaged={(hostId) =>
+              setExpandedUnmanaged((current) => toggled(current, hostId))
+            }
+            onRestoreHiddenUnmanaged={(hostId) =>
+              setHiddenUnmanaged(restoreHiddenUnmanagedDirs(hostId))
+            }
+            onRetryHost={onRetryHost}
+            onRetryAllWarnings={onRetrySessions}
+            onImportProjects={onImportProjects}
+            renderCard={renderWorkspaceCard}
+            renderOrphanTaskGroups={renderOrphanTaskGroups}
+          />
         )}
       </div>
 
       <footer className="rail-foot rail-hostbar" aria-label={t('common.label.hostStatus')}>
-        <StatusDot status={focusedHost?.status ?? 'unknown'} />
+        <HostStatusDot
+          status={focusedHost?.status ?? 'unknown'}
+          hostName={hostFilter === 'all' ? undefined : focusedHost?.name}
+        />
         {hosts.length > 0 ? (
           <select
             className="rail-hostbar__select"
@@ -778,7 +723,13 @@ export function WorkspaceOnlyRail({
         ) : (
           <span className="muted rail-status">{t('rail.session.noHost')}</span>
         )}
-        <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
+        <HostWarningPopover
+          mode="aggregated"
+          warnings={hostWarnings}
+          onRetryHost={onRetryHost}
+          onRetryAll={onRetrySessions}
+          placement="top"
+        />
         <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
       </footer>
     </aside>

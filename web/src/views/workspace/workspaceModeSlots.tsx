@@ -91,6 +91,8 @@ export function buildWorkspaceModeSlots(
     onToggleArchiveTaskWorkspace: input.onToggleArchiveTaskWorkspace,
     onOpenTaskWorkspaceFolder: input.onOpenTaskWorkspaceFolder,
     onOpenProjectFolder: input.onOpenProjectFolder,
+    onOpenWorkspaceTerminal: railProps.onOpenWorkspaceTerminal,
+    onVerifyWorkspace: railProps.onVerifyWorkspace,
     standaloneActions: input.standaloneActions,
     onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => {
       railProps.onNewSessionForWorkspace?.(node);
@@ -99,6 +101,7 @@ export function buildWorkspaceModeSlots(
     onImportProjects: () => railProps.onImportProjects?.(),
     onAddHost: railProps.onAddHost,
     onOpenSettings: railProps.onOpenSettings,
+    onOpenProjectSettings: railProps.onOpenProjectSettings,
   };
 
   return {

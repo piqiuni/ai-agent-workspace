@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, FolderPlus } from 'lucide-react';
 import type { Host, LogicalProject, SessionSummary } from '../../lib/api';
 import {
@@ -13,14 +13,21 @@ import { resolveSessionMark } from '../../lib/sessionStatus';
 import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import type { SidebarGrouping } from '../../lib/uiAppearancePrefs';
 import type { SessionIndexHostWarning } from '../../lib/sessionIndexWarnings';
-import { IconButton, StatusDot } from '../ui';
+import { IconButton } from '../ui';
+import { HostStatusDot } from '../HostStatusDot';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import { AgentProviderBadge, resolveAgentProvider, tagToneIndex } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 import { localizedWorkspaceError } from '../../lib/workspaceVerification';
 import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
-import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
-import { NoProjectWorkspaceGroup } from './NoProjectWorkspaceGroup';
+import { sortWorkspaceNodesWithPins } from '../../lib/standaloneWorkspaces';
+import {
+  HIDDEN_UNMANAGED_DIRS_EVENT,
+  hideUnmanagedDir,
+  isUnmanagedDirHidden,
+  loadHiddenUnmanagedDirs,
+  restoreHiddenUnmanagedDirs,
+} from '../../lib/hiddenUnmanagedPrefs';
 import { WorkspaceTreeRow } from './WorkspaceTreeRow';
 import { ProjectFirstWorkspaceTree } from './ProjectFirstWorkspaceTree';
 import { HostWarningPopover } from './HostWarningPopover';
@@ -311,7 +318,6 @@ export function PaseoHostTree({
   onNewSessionForWorkspace,
   onManageWorkspace,
   onToggleWorkspaceWarning,
-  onCreateStandaloneWorkspace,
   onToggleWorkspacePin,
   onRequestArchiveWorkspace,
   onOpenSettings,
@@ -326,8 +332,21 @@ export function PaseoHostTree({
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
-  const [standaloneExpanded, setStandaloneExpanded] = useState(true);
   const [unmanagedAllExpanded, setUnmanagedAllExpanded] = useState(false);
+  const [hiddenUnmanaged, setHiddenUnmanaged] = useState<Set<string>>(() =>
+    loadHiddenUnmanagedDirs(),
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () => setHiddenUnmanaged(loadHiddenUnmanagedDirs());
+    window.addEventListener(HIDDEN_UNMANAGED_DIRS_EVENT, sync);
+    return () => window.removeEventListener(HIDDEN_UNMANAGED_DIRS_EVENT, sync);
+  }, []);
+
+  const handleHideUnmanaged = (node: PaseoWorkspaceNode) => {
+    setHiddenUnmanaged(hideUnmanagedDir(node.hostId, node.cwd));
+  };
 
   const verifyWorkspaceById = async (workspaceId: string) => {
     if (verifyingWorkspaceIds.has(workspaceId)) return;
@@ -374,6 +393,7 @@ export function PaseoHostTree({
     unmanaged: boolean,
     host: PaseoHostNode['host'],
     showHostBadge: boolean,
+    flattenedProjectId: string | null = null,
   ) => (
     <WorkspaceTreeRow
       key={ws.workspaceKey}
@@ -381,6 +401,7 @@ export function PaseoHostTree({
       unmanaged={unmanaged}
       host={host}
       showHostBadge={showHostBadge}
+      flattenedProjectId={flattenedProjectId}
       selected={ws.workspaceKey === selectedWorkspaceKey}
       expanded={isWorkspaceExpanded(ws.workspaceKey)}
       verifying={Boolean(ws.workspaceId && verifyingWorkspaceIds.has(ws.workspaceId))}
@@ -390,6 +411,7 @@ export function PaseoHostTree({
       onSelectWorkspace={onSelectWorkspace}
       onNewSessionForWorkspace={onNewSessionForWorkspace}
       onManageWorkspace={onManageWorkspace}
+      onHideUnmanagedWorkspace={unmanaged ? handleHideUnmanaged : undefined}
       onToggleWorkspaceWarning={onToggleWorkspaceWarning}
       onToggleWorkspacePin={onToggleWorkspacePin}
       onRequestArchiveWorkspace={onRequestArchiveWorkspace}
@@ -420,14 +442,18 @@ export function PaseoHostTree({
   );
 
   if (sidebarGrouping === 'by-project') {
-    const model = buildProjectFirstGroups(hostNodes, logicalProjects);
+    const rawModel = buildProjectFirstGroups(hostNodes, logicalProjects);
+    const visibleUnmanaged = rawModel.unmanaged.filter(
+      ({ node, host }) => !isUnmanagedDirHidden(hiddenUnmanaged, host.id, node.cwd),
+    );
+    const hiddenCount = rawModel.unmanaged.length - visibleUnmanaged.length;
+    const model = { ...rawModel, unmanaged: visibleUnmanaged };
     return (
       <ProjectFirstWorkspaceTree
         model={model}
-        selectedWorkspaceKey={selectedWorkspaceKey}
         collapsedProjects={collapsedProjects}
-        standaloneExpanded={standaloneExpanded}
         unmanagedExpanded={unmanagedAllExpanded}
+        hiddenUnmanagedCount={hiddenCount}
         onToggleProject={(projectId) => {
           setCollapsedProjects((current) => {
             const next = toggled(current, projectId);
@@ -435,18 +461,14 @@ export function PaseoHostTree({
             return next;
           });
         }}
-        onToggleStandalone={() => setStandaloneExpanded((current) => !current)}
         onToggleUnmanaged={() => setUnmanagedAllExpanded((current) => !current)}
+        onRestoreHiddenUnmanaged={() => setHiddenUnmanaged(restoreHiddenUnmanagedDirs())}
         renderWorkspace={renderWorkspaceNode}
-        onSelectWorkspace={onSelectWorkspace}
-        onNewSessionForWorkspace={onNewSessionForWorkspace}
-        onCreateStandalone={onCreateStandaloneWorkspace}
-        onToggleWorkspacePin={onToggleWorkspacePin}
-        onRequestArchiveWorkspace={onRequestArchiveWorkspace}
-        defaultHostId={hostNodes[0]?.host.id ?? null}
       />
     );
   }
+
+  const unmanagedHint = t('rail.host.unmanagedHint');
 
   return (
     <div
@@ -460,6 +482,13 @@ export function PaseoHostTree({
         const hostCollapsed = collapsedHosts.has(host.id);
         const unmanagedOpen = expandedUnmanaged.has(host.id);
         const hostWarning = hostWarnings.find((entry) => entry.hostId === host.id);
+        const activeWorkspaces = sortWorkspaceNodesWithPins(
+          workspaces.filter((ws) => ws.archived !== true),
+        );
+        const visibleUnmanaged = unmanaged.filter(
+          (dir) => !isUnmanagedDirHidden(hiddenUnmanaged, host.id, dir.cwd),
+        );
+        const hiddenHostUnmanagedCount = unmanaged.length - visibleUnmanaged.length;
 
         return (
           <section
@@ -482,7 +511,7 @@ export function PaseoHostTree({
                 ) : (
                   <ChevronDown size={12} aria-hidden="true" />
                 )}
-                <StatusDot status={host.status} />
+                <HostStatusDot status={host.status} hostName={host.name} />
                 <span className="paseo-host__name">{host.name}</span>
               </button>
               {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetryAllWarnings} placement="right" /> : null}
@@ -497,59 +526,73 @@ export function PaseoHostTree({
 
             {!hostCollapsed ? (
               <div className="paseo-workspaces" role="group">
-                {(() => {
-                  const { projectWorkspaces, standaloneWorkspaces } = partitionWorkspaceNodes(workspaces);
-                  return (
-                    <>
-                      {projectWorkspaces.length === 0 &&
-                      standaloneWorkspaces.length === 0 &&
-                      unmanaged.length === 0 ? (
-                        <div className="paseo-host__empty">
-                          {t('rail.host.noWorkspaces')}
-                        </div>
-                      ) : null}
+                {activeWorkspaces.length === 0 &&
+                visibleUnmanaged.length === 0 &&
+                hiddenHostUnmanagedCount === 0 ? (
+                  <div className="paseo-host__empty">
+                    {t('rail.host.noWorkspaces')}
+                  </div>
+                ) : null}
 
-                      {projectWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host, false))}
+                {activeWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host, false))}
 
-                      <NoProjectWorkspaceGroup
-                        hostId={host.id}
-                        items={standaloneWorkspaces}
-                        selectedWorkspaceKey={selectedWorkspaceKey}
-                        renderItem={(ws) => renderWorkspaceNode(ws, false, host, false)}
-                        onSelectWorkspace={onSelectWorkspace}
-                        onNewSessionForWorkspace={onNewSessionForWorkspace}
-                        onCreateStandalone={onCreateStandaloneWorkspace}
-                        onTogglePin={onToggleWorkspacePin}
-                        onRequestArchive={onRequestArchiveWorkspace}
-                      />
-                    </>
-                  );
-                })()}
-
-                {unmanaged.length > 0 ? (
+                {visibleUnmanaged.length > 0 || hiddenHostUnmanagedCount > 0 ? (
                   <div className="paseo-unmanaged" data-unmanaged-host={host.id}>
-                    <button
-                      type="button"
-                      className="paseo-unmanaged__toggle"
-                      aria-expanded={unmanagedOpen}
-                      data-unmanaged-toggle={host.id}
-                      onClick={() => onToggleUnmanaged(host.id)}
-                    >
-                      {unmanagedOpen ? (
-                        <ChevronDown size={11} aria-hidden="true" />
-                      ) : (
-                        <ChevronRight size={11} aria-hidden="true" />
-                      )}
-                      <span>
-                        {t('rail.host.unmanaged', { count: unmanaged.length })}
-                      </span>
-                    </button>
+                    {visibleUnmanaged.length > 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          className="paseo-unmanaged__toggle"
+                          aria-expanded={unmanagedOpen}
+                          data-unmanaged-toggle={host.id}
+                          title={unmanagedHint}
+                          onClick={() => onToggleUnmanaged(host.id)}
+                        >
+                          {unmanagedOpen ? (
+                            <ChevronDown size={11} aria-hidden="true" />
+                          ) : (
+                            <ChevronRight size={11} aria-hidden="true" />
+                          )}
+                          <span>
+                            {t('rail.host.unmanaged', { count: visibleUnmanaged.length })}
+                          </span>
+                        </button>
 
-                    {unmanagedOpen ? (
-                      <div className="paseo-unmanaged__list" role="group">
-                        {unmanaged.map((dir) => renderWorkspaceNode(dir, true, host, false))}
-                      </div>
-                    ) : null}
+                        {unmanagedOpen ? (
+                          <div className="paseo-unmanaged__list" role="group">
+                            <div className="paseo-unmanaged__hint">{unmanagedHint}</div>
+                            {visibleUnmanaged.map((dir) => renderWorkspaceNode(dir, true, host, false))}
+                            {hiddenHostUnmanagedCount > 0 ? (
+                              <button
+                                type="button"
+                                className="paseo-unmanaged__restore"
+                                data-unmanaged-restore={host.id}
+                                onClick={() =>
+                                  setHiddenUnmanaged(restoreHiddenUnmanagedDirs(host.id))
+                                }
+                              >
+                                {t('rail.host.unmanagedRestoreHidden', {
+                                  count: hiddenHostUnmanagedCount,
+                                })}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="paseo-unmanaged__restore"
+                        data-unmanaged-restore={host.id}
+                        onClick={() =>
+                          setHiddenUnmanaged(restoreHiddenUnmanagedDirs(host.id))
+                        }
+                      >
+                        {t('rail.host.unmanagedRestoreHidden', {
+                          count: hiddenHostUnmanagedCount,
+                        })}
+                      </button>
+                    )}
                   </div>
                 ) : null}
               </div>

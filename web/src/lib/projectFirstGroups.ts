@@ -4,6 +4,7 @@ import type {
   PaseoWorkspaceNode,
   WorkspaceStatusSummary,
 } from './projectGroups';
+import { workspaceKeyFor } from './workspaceTabs';
 
 export interface ProjectFirstWorkspaceEntry {
   node: PaseoWorkspaceNode;
@@ -20,10 +21,38 @@ export interface ProjectFirstGroup {
   hasPinned: boolean;
 }
 
+export type ProjectFirstTopLevelItem =
+  | {
+      kind: 'project';
+      key: string;
+      group: ProjectFirstGroup;
+      pinned: boolean;
+      latestUpdatedAt: number;
+      name: string;
+    }
+  | {
+      kind: 'workspace';
+      key: string;
+      entry: ProjectFirstWorkspaceEntry;
+      /** Non-null when flattened from a single-workspace logical project. */
+      projectId: string | null;
+      projectName: string | null;
+      pinned: boolean;
+      latestUpdatedAt: number;
+      name: string;
+    };
+
 export interface ProjectFirstTreeModel {
   projects: ProjectFirstGroup[];
   standalone: ProjectFirstWorkspaceEntry[];
   unmanaged: ProjectFirstWorkspaceEntry[];
+  /**
+   * Unified top-level list for `by-project` rendering:
+   * - Multi-workspace logical projects stay grouped under a parent header.
+   * - Single-workspace logical projects flatten directly to top-level workspace rows.
+   * - Standalone managed workspaces render as first-class top-level rows (no "No project" shell).
+   */
+  topLevel: ProjectFirstTopLevelItem[];
 }
 
 function emptyStatus(): WorkspaceStatusSummary {
@@ -70,11 +99,17 @@ function compareWorkspaceEntries(
   return left.host.name.localeCompare(right.host.name);
 }
 
+function canonicalNodeKey(hostId: string, node: PaseoWorkspaceNode): string {
+  return node.cwd ? workspaceKeyFor(hostId, node.cwd) : node.workspaceKey;
+}
+
 /**
  * Transforms Host-grouped workspace nodes into a Project-first tree model:
- * - `projects`: Level-1 Logical Projects (`logicalProjectId !== null`) merged across Hosts.
+ * - `projects`: Logical Projects (`logicalProjectId !== null`) merged across Hosts.
  * - `standalone`: Active standalone workspaces (`logicalProjectId === null`), pinned first then recent.
  * - `unmanaged`: Unmanaged directories across Hosts, kept collapsed at the bottom.
+ * - `topLevel`: Flattened single-workspace projects + multi-workspace project groups + standalone rows.
+ * Deduplicates strictly by `(hostId, canonicalWorkspacePath)` across managed and unmanaged entries.
  */
 export function buildProjectFirstGroups(
   hostNodes: readonly PaseoHostNode[],
@@ -87,11 +122,16 @@ export function buildProjectFirstGroups(
   >();
   const standalone: ProjectFirstWorkspaceEntry[] = [];
   const unmanaged: ProjectFirstWorkspaceEntry[] = [];
+  const seenManagedKeys = new Set<string>();
+  const seenUnmanagedKeys = new Set<string>();
 
   for (const hostNode of hostNodes) {
     const { host } = hostNode;
     for (const node of hostNode.workspaces) {
       if (node.archived === true) continue;
+      const canonicalKey = canonicalNodeKey(host.id, node);
+      if (seenManagedKeys.has(canonicalKey)) continue;
+      seenManagedKeys.add(canonicalKey);
       if (node.logicalProjectId === null) {
         standalone.push({ node, host });
         continue;
@@ -108,8 +148,15 @@ export function buildProjectFirstGroups(
       }
       bucket.entries.push({ node, host });
     }
+  }
+
+  for (const hostNode of hostNodes) {
+    const { host } = hostNode;
     for (const node of hostNode.unmanaged) {
       if (node.archived === true) continue;
+      const canonicalKey = canonicalNodeKey(host.id, node);
+      if (seenManagedKeys.has(canonicalKey) || seenUnmanagedKeys.has(canonicalKey)) continue;
+      seenUnmanagedKeys.add(canonicalKey);
       unmanaged.push({ node, host });
     }
   }
@@ -147,5 +194,53 @@ export function buildProjectFirstGroups(
   standalone.sort(compareWorkspaceEntries);
   unmanaged.sort(compareWorkspaceEntries);
 
-  return { projects, standalone, unmanaged };
+  const topLevel: ProjectFirstTopLevelItem[] = [];
+  for (const group of projects) {
+    if (group.workspaces.length === 1) {
+      const only = group.workspaces[0]!;
+      const flattenedNode =
+        only.node.name === group.name ? only.node : { ...only.node, name: group.name };
+      topLevel.push({
+        kind: 'workspace',
+        key: flattenedNode.workspaceKey,
+        entry: { host: only.host, node: flattenedNode },
+        projectId: group.projectId,
+        projectName: group.name,
+        pinned: flattenedNode.pinned === true,
+        latestUpdatedAt: flattenedNode.status.latestUpdatedAt,
+        name: group.name,
+      });
+    } else if (group.workspaces.length > 1) {
+      topLevel.push({
+        kind: 'project',
+        key: `project:${group.projectId}`,
+        group,
+        pinned: group.hasPinned,
+        latestUpdatedAt: group.latestUpdatedAt,
+        name: group.name,
+      });
+    }
+  }
+  for (const entry of standalone) {
+    topLevel.push({
+      kind: 'workspace',
+      key: entry.node.workspaceKey,
+      entry,
+      projectId: null,
+      projectName: null,
+      pinned: entry.node.pinned === true,
+      latestUpdatedAt: entry.node.status.latestUpdatedAt,
+      name: entry.node.name,
+    });
+  }
+  topLevel.sort((left, right) => {
+    const leftPin = left.pinned ? 1 : 0;
+    const rightPin = right.pinned ? 1 : 0;
+    if (leftPin !== rightPin) return rightPin - leftPin;
+    const delta = right.latestUpdatedAt - left.latestUpdatedAt;
+    if (delta !== 0) return delta;
+    return left.name.localeCompare(right.name);
+  });
+
+  return { projects, standalone, unmanaged, topLevel };
 }

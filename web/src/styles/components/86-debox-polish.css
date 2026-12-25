@@ -68,7 +68,7 @@
 
 .rail .paseo-host__toggle svg,
 .rail .paseo-project__toggle svg,
-.rail .paseo-workspace__main svg,
+.rail .paseo-workspace__main svg:not(.paseo-host-badge__icon),
 .rail .paseo-workspace__actions svg {
   width: 15px;
   height: 15px;

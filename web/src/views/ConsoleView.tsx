@@ -6,7 +6,8 @@ import {
 import { TranscriptStore } from '../lib/transcriptStore';
 import { resolveSessionStream } from '../lib/sessionStream';
 import { resolveWorkspaceKeyForSession } from '../lib/workspaceTabs';
-import { mergeWorkspaceState, refreshWorkspaceState, subscribeWorkspaceState } from '../lib/workspaceState';
+import { mergeManagedWorkspaces } from '../lib/workspaceIdentity';
+import { mergeWorkspaceState, refreshWorkspaceState, subscribeWorkspaceState, verifyWorkspaceAndRefresh } from '../lib/workspaceState';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
 import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
@@ -148,7 +149,7 @@ export function ConsoleView({
 
   const { readMap, markReadSession, markIndexedSessionRead, patchSessionStatus, patchSessionSummary, patchSessionSwarmSummary } = useSessionIndexWriter({ setSessionsByHost, setKnownSessionsByHost });
   const allManagedWorkspaces = useMemo(
-    () => [...logicalProjects.flatMap((project) => project.workspaces), ...workspaces],
+    () => mergeManagedWorkspaces(logicalProjects, workspaces),
     [logicalProjects, workspaces],
   );
   const [confirmedMissingRef, setConfirmedMissingRef] = useState<ReadonlySet<string>>(() => new Set());
@@ -225,7 +226,7 @@ export function ConsoleView({
   const activeTabKind = activeTab?.kind ?? null;
 
   const {
-    openClaudeTerminal, openHostTerminal, openServiceTab, openTerminalTab, handoffDraftToTerminal,
+    openClaudeTerminal, openHostTerminal, openWorkspaceTerminal, openServiceTab, openTerminalTab, handoffDraftToTerminal,
   } = useConsoleWorkspaceActions({
     activeTab, selectedHostId, selectedSessionId, workspaceTabs, tabSessionsByHost,
     setTerminalHandoff, setDrawerOpen, setArtifactOpen,
@@ -413,6 +414,10 @@ export function ConsoleView({
     sessionContextHandlers: sessionMeta.handlers,
     onNewSession: draft.openDraftSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenProjectFolder: (hostId: string, cwd: string) => { void taskWs.openFolderForDirectory(hostId, cwd); },
+    onOpenWorkspaceTerminal: (node: Parameters<typeof openWorkspaceTerminal>[0]) => { draft.clearDraftSession(); openWorkspaceTerminal(node, hosts); },
+    onToggleWorkspacePin: (node: Parameters<typeof ux.toggleWorkspacePin>[0], pinned: boolean) => { void ux.toggleWorkspacePin(node, pinned); },
+    onRequestArchiveWorkspace: (node: Parameters<typeof ux.toggleWorkspacePin>[0]) => { if (node.workspaceId) void ux.requestArchiveWithPreflight({ kind: 'workspace', id: node.workspaceId, name: node.name }); },
+    onVerifyWorkspace: (workspaceId: string) => { void verifyWorkspaceAndRefresh(workspaceId).catch(() => {}); },
     onCreateTaskWorkspace: taskWs.openCreateDialog,
     onOpenWorkspace: () => {
       draft.clearDraftSession();
@@ -428,6 +433,7 @@ export function ConsoleView({
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
+    onOpenProjectSettings: () => { setDrawerOpen(false); dialogs.openSettings('projects'); },
     onImportProjects: openProjectImport,
   };
 

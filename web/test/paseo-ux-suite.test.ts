@@ -138,8 +138,7 @@ test('standalone "No project" partitioning sorts pinned first and excludes archi
     }),
   );
   assert.match(byHostHtml, /data-sidebar-grouping="by-host"/);
-  assert.match(byHostHtml, /data-no-project-group="h1"/);
-  assert.match(byHostHtml, /data-no-project-toggle="h1"/);
+  assert.doesNotMatch(byHostHtml, /data-no-project-group=/);
   assert.match(byHostHtml, /data-standalone="true"/);
   assert.match(byHostHtml, /data-pinned="true"/);
   assert.match(byHostHtml, /data-session-id="sess-solo-1"/);
@@ -163,7 +162,7 @@ test('standalone "No project" partitioning sorts pinned first and excludes archi
     }),
   );
   assert.match(byProjectHtml, /data-sidebar-grouping="by-project"/);
-  assert.match(byProjectHtml, /data-no-project-group="standalone"/);
+  assert.doesNotMatch(byProjectHtml, /data-no-project-group=/);
   assert.match(byProjectHtml, /data-standalone="true"/);
   assert.match(byProjectHtml, /data-pinned="true"/);
   assert.match(byProjectHtml, /data-session-id="sess-solo-1"/);

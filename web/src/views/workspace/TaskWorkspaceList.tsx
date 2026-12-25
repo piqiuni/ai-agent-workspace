@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Folder, GitBranch, Layers, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, GitBranch, Layers, Plus } from 'lucide-react';
 import type { TaskWorkspace } from '../../lib/api';
 import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import { tagToneIndex } from '../../components/AgentProviderBadge';
@@ -18,6 +18,8 @@ export interface TaskWorkspaceListProps {
   openTabCounts?: ReadonlyMap<string, number>;
   orphanLabel?: string | null;
   orphanCwd?: string | null;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
 }
@@ -29,6 +31,8 @@ export function TaskWorkspaceList({
   openTabCounts,
   orphanLabel = null,
   orphanCwd = null,
+  collapsed = false,
+  onToggleCollapse,
   onSelectTaskWorkspace,
   onNewSessionForTaskWorkspace,
 }: TaskWorkspaceListProps) {
@@ -145,12 +149,31 @@ export function TaskWorkspaceList({
   if (!orphanLabel) return listNode;
 
   return (
-    <div className="ws-rail-project-group">
-      <div className="task-ws-orphan-head" title={orphanCwd ?? orphanLabel}>
-        <Folder size={12} aria-hidden="true" />
-        <span className="task-ws-orphan-head__name">{orphanLabel}</span>
-      </div>
-      {listNode}
+    <div className="ws-rail-project-group" data-ws-group={listKey}>
+      {onToggleCollapse ? (
+        <button
+          type="button"
+          className="task-ws-orphan-head task-ws-orphan-head--toggle"
+          aria-expanded={!collapsed}
+          data-ws-card-toggle={listKey}
+          title={orphanCwd ?? orphanLabel}
+          onClick={onToggleCollapse}
+        >
+          {collapsed ? (
+            <ChevronRight size={11} aria-hidden="true" />
+          ) : (
+            <ChevronDown size={11} aria-hidden="true" />
+          )}
+          <Folder size={12} aria-hidden="true" />
+          <span className="task-ws-orphan-head__name">{orphanLabel}</span>
+        </button>
+      ) : (
+        <div className="task-ws-orphan-head" title={orphanCwd ?? orphanLabel}>
+          <Folder size={12} aria-hidden="true" />
+          <span className="task-ws-orphan-head__name">{orphanLabel}</span>
+        </div>
+      )}
+      {!collapsed ? listNode : null}
     </div>
   );
 }

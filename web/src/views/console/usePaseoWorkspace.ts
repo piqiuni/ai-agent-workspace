@@ -18,6 +18,7 @@ import {
   parseWorkspaceKey,
   resolveWorkspaceKeyForSession,
 } from '../../lib/workspaceTabs';
+import { mergeManagedWorkspaces } from '../../lib/workspaceIdentity';
 import type {
   HistorySessionItem,
   WorkspaceHistoryMenuProps,
@@ -76,23 +77,10 @@ export function usePaseoWorkspace({
   );
   const [loadingArchived, setLoadingArchived] = useState(false);
 
-  const allManagedWorkspaces = useMemo(() => {
-    const byId = new Map<string, Workspace>();
-    for (const project of logicalProjects) {
-      for (const workspace of project.workspaces) {
-        byId.set(workspace.id, { ...workspace, projectId: workspace.projectId ?? project.id });
-      }
-    }
-    for (const workspace of workspaces) {
-      const existing = byId.get(workspace.id);
-      byId.set(workspace.id, {
-        ...existing,
-        ...workspace,
-        projectId: workspace.projectId ?? existing?.projectId ?? null,
-      });
-    }
-    return [...byId.values()];
-  }, [logicalProjects, workspaces]);
+  const allManagedWorkspaces = useMemo(
+    () => mergeManagedWorkspaces(logicalProjects, workspaces),
+    [logicalProjects, workspaces],
+  );
 
   const approvalCounts = useMemo(() => {
     const counts = new Map<string, number>();

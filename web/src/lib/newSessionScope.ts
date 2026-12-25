@@ -1,4 +1,5 @@
 import type { Host, LogicalProject, Workspace } from './api';
+import { dedupeWorkspaces } from './workspaceIdentity';
 
 export interface NewSessionScope {
   project: LogicalProject | null;
@@ -27,7 +28,7 @@ export function newSessionScope(
     if (initialProjectId !== null) {
       return { project: null, missingProject: true, hosts: [], workspaces: [] };
     }
-    return { project: null, missingProject: false, hosts, workspaces: allWorkspaces };
+    return { project: null, missingProject: false, hosts, workspaces: dedupeWorkspaces(allWorkspaces) };
   }
 
   const snapshotIds = new Set(project.workspaces.map((workspace) => workspace.id));
@@ -35,7 +36,7 @@ export function newSessionScope(
     (workspace) =>
       workspace.projectId === project.id || snapshotIds.has(workspace.id),
   );
-  const workspaces = loaded.length > 0 ? loaded : project.workspaces;
+  const workspaces = dedupeWorkspaces(loaded.length > 0 ? loaded : project.workspaces);
   const hostIds = new Set(workspaces.map((workspace) => workspace.hostId));
   return {
     project,

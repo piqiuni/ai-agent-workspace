@@ -9,7 +9,8 @@ import {
   type WorkspaceTabItem,
 } from '../../components/WorkspaceTabBar';
 import type { SessionContextMenuHandlers } from '../../lib/sessionContextMenu';
-import { IconButton, StatusDot } from '../../components/ui';
+import { IconButton } from '../../components/ui';
+import { HostStatusDot } from '../../components/HostStatusDot';
 import { useT } from '../../i18n/store';
 
 export interface ConsoleHeaderProps {
@@ -111,7 +112,7 @@ export function ConsoleHeader({
           className="strip-host"
           title={stripHost?.name ?? t('console.start.noHost')}
         >
-          <StatusDot status={stripHost?.status ?? 'unknown'} />
+          <HostStatusDot status={stripHost?.status ?? 'unknown'} hostName={stripHost?.name} />
           <span className="strip-host-name">
             {stripHost?.name ?? t('console.start.noHost')}
           </span>

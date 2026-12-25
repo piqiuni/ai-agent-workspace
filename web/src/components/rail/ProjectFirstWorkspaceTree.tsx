@@ -4,56 +4,37 @@ import type { Host } from '../../lib/api';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import type { ProjectFirstTreeModel } from '../../lib/projectFirstGroups';
 import { useT } from '../../i18n/store';
-import { NoProjectWorkspaceGroup } from './NoProjectWorkspaceGroup';
 
 export interface ProjectFirstWorkspaceTreeProps {
   model: ProjectFirstTreeModel;
-  selectedWorkspaceKey: string | null;
   collapsedProjects: ReadonlySet<string>;
-  standaloneExpanded: boolean;
   unmanagedExpanded: boolean;
+  hiddenUnmanagedCount?: number;
   onToggleProject: (projectId: string) => void;
-  onToggleStandalone: () => void;
   onToggleUnmanaged: () => void;
+  onRestoreHiddenUnmanaged?: () => void;
   renderWorkspace: (
     ws: PaseoWorkspaceNode,
     unmanaged: boolean,
     host: Host,
     showHostBadge: boolean,
+    flattenedProjectId?: string | null,
   ) => ReactNode;
-  onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
-  onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
-  onCreateStandalone?: (hostId: string) => void;
-  onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
-  onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
-  defaultHostId?: string | null;
 }
 
 export function ProjectFirstWorkspaceTree({
   model,
-  selectedWorkspaceKey,
   collapsedProjects,
-  standaloneExpanded,
   unmanagedExpanded,
+  hiddenUnmanagedCount = 0,
   onToggleProject,
-  onToggleStandalone,
   onToggleUnmanaged,
+  onRestoreHiddenUnmanaged,
   renderWorkspace,
-  onSelectWorkspace,
-  onNewSessionForWorkspace,
-  onCreateStandalone,
-  onToggleWorkspacePin,
-  onRequestArchiveWorkspace,
-  defaultHostId,
 }: ProjectFirstWorkspaceTreeProps) {
   const { t } = useT();
-  const standaloneHostByKey = new Map(
-    model.standalone.map((entry) => [entry.node.workspaceKey, entry.host]),
-  );
-  const createStandaloneHandler =
-    onCreateStandalone && defaultHostId
-      ? () => onCreateStandalone(defaultHostId)
-      : undefined;
+  const isEmpty = model.topLevel.length === 0 && model.unmanaged.length === 0;
+  const unmanagedHint = t('rail.host.unmanagedHint');
 
   return (
     <div
@@ -62,13 +43,21 @@ export function ProjectFirstWorkspaceTree({
       data-sidebar-grouping="by-project"
       aria-label={t('rail.title.workspaces')}
     >
-      {model.projects.length === 0 &&
-      model.standalone.length === 0 &&
-      model.unmanaged.length === 0 ? (
+      {isEmpty ? (
         <div className="paseo-host__empty">{t('rail.host.noWorkspaces')}</div>
       ) : null}
 
-      {model.projects.map((project) => {
+      {model.topLevel.map((item) => {
+        if (item.kind === 'workspace') {
+          return renderWorkspace(
+            item.entry.node,
+            false,
+            item.entry.host,
+            true,
+            item.projectId,
+          );
+        }
+        const project = item.group;
         const collapsed = collapsedProjects.has(project.projectId);
         return (
           <section
@@ -121,48 +110,56 @@ export function ProjectFirstWorkspaceTree({
         );
       })}
 
-      <NoProjectWorkspaceGroup
-        hostId="standalone"
-        items={model.standalone.map((entry) => entry.node)}
-        selectedWorkspaceKey={selectedWorkspaceKey}
-        collapsible
-        expanded={standaloneExpanded}
-        onToggleExpanded={onToggleStandalone}
-        renderItem={(ws) => {
-          const host = standaloneHostByKey.get(ws.workspaceKey);
-          if (!host) return null;
-          return renderWorkspace(ws, false, host, true);
-        }}
-        onSelectWorkspace={onSelectWorkspace}
-        onNewSessionForWorkspace={onNewSessionForWorkspace}
-        onCreateStandalone={createStandaloneHandler}
-        onTogglePin={onToggleWorkspacePin}
-        onRequestArchive={onRequestArchiveWorkspace}
-      />
-
-      {model.unmanaged.length > 0 ? (
+      {model.unmanaged.length > 0 || hiddenUnmanagedCount > 0 ? (
         <div className="paseo-unmanaged" data-unmanaged-group="by-project">
-          <button
-            type="button"
-            className="paseo-unmanaged__toggle"
-            aria-expanded={unmanagedExpanded}
-            data-unmanaged-toggle="all"
-            onClick={onToggleUnmanaged}
-          >
-            {unmanagedExpanded ? (
-              <ChevronDown size={11} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={11} aria-hidden="true" />
-            )}
-            <span>{t('rail.host.unmanaged', { count: model.unmanaged.length })}</span>
-          </button>
+          {model.unmanaged.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="paseo-unmanaged__toggle"
+                aria-expanded={unmanagedExpanded}
+                data-unmanaged-toggle="all"
+                title={unmanagedHint}
+                onClick={onToggleUnmanaged}
+              >
+                {unmanagedExpanded ? (
+                  <ChevronDown size={11} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={11} aria-hidden="true" />
+                )}
+                <span>{t('rail.host.unmanaged', { count: model.unmanaged.length })}</span>
+              </button>
 
-          {unmanagedExpanded ? (
-            <div className="paseo-unmanaged__list" role="group">
-              {model.unmanaged.map(({ node, host }) =>
-                renderWorkspace(node, true, host, true),
-              )}
-            </div>
+              {unmanagedExpanded ? (
+                <div className="paseo-unmanaged__list" role="group">
+                  <div className="paseo-unmanaged__hint">{unmanagedHint}</div>
+                  {model.unmanaged.map(({ node, host }) =>
+                    renderWorkspace(node, true, host, true),
+                  )}
+                  {hiddenUnmanagedCount > 0 && onRestoreHiddenUnmanaged ? (
+                    <button
+                      type="button"
+                      className="paseo-unmanaged__restore"
+                      data-unmanaged-restore="all"
+                      onClick={onRestoreHiddenUnmanaged}
+                    >
+                      {t('rail.host.unmanagedRestoreHidden', {
+                        count: hiddenUnmanagedCount,
+                      })}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : hiddenUnmanagedCount > 0 && onRestoreHiddenUnmanaged ? (
+            <button
+              type="button"
+              className="paseo-unmanaged__restore"
+              data-unmanaged-restore="all"
+              onClick={onRestoreHiddenUnmanaged}
+            >
+              {t('rail.host.unmanagedRestoreHidden', { count: hiddenUnmanagedCount })}
+            </button>
           ) : null}
         </div>
       ) : null}
@@ -172,61 +169,52 @@ export function ProjectFirstWorkspaceTree({
 
 export interface ProjectFirstWorkspaceCardsProps {
   model: ProjectFirstTreeModel;
-  selectedWorkspaceKey: string | null;
   collapsedProjects: ReadonlySet<string>;
-  standaloneExpanded: boolean;
   unmanagedExpanded: boolean;
+  hiddenUnmanagedCount?: number;
   onToggleProject: (projectId: string) => void;
-  onToggleStandalone: () => void;
   onToggleUnmanaged: () => void;
+  onRestoreHiddenUnmanaged?: () => void;
   renderCard: (
     ws: PaseoWorkspaceNode,
     unmanaged: boolean,
     host: Host,
     showHostBadge: boolean,
+    flattenedProjectId?: string | null,
   ) => ReactNode;
-  onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
-  onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
-  onCreateStandalone?: (hostId: string) => void;
-  onTogglePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
-  onRequestArchive?: (node: PaseoWorkspaceNode) => void;
-  defaultHostId?: string | null;
   orphanContent?: ReactNode;
 }
 
 export function ProjectFirstWorkspaceCards({
   model,
-  selectedWorkspaceKey,
   collapsedProjects,
-  standaloneExpanded,
   unmanagedExpanded,
+  hiddenUnmanagedCount = 0,
   onToggleProject,
-  onToggleStandalone,
   onToggleUnmanaged,
+  onRestoreHiddenUnmanaged,
   renderCard,
-  onSelectWorkspace,
-  onNewSessionForWorkspace,
-  onCreateStandalone,
-  onTogglePin,
-  onRequestArchive,
-  defaultHostId,
   orphanContent,
 }: ProjectFirstWorkspaceCardsProps) {
   const { t } = useT();
-  const standaloneHostByKey = new Map(
-    model.standalone.map((entry) => [entry.node.workspaceKey, entry.host]),
-  );
-  const createStandaloneHandler =
-    onCreateStandalone && defaultHostId
-      ? () => onCreateStandalone(defaultHostId)
-      : undefined;
+  const unmanagedHint = t('rail.host.unmanagedHint');
 
   return (
     <div
       className="ws-rail-hosts ws-rail-hosts--by-project"
       data-sidebar-grouping="by-project"
     >
-      {model.projects.map((project) => {
+      {model.topLevel.map((item) => {
+        if (item.kind === 'workspace') {
+          return renderCard(
+            item.entry.node,
+            false,
+            item.entry.host,
+            true,
+            item.projectId,
+          );
+        }
+        const project = item.group;
         const collapsed = collapsedProjects.has(project.projectId);
         return (
           <section
@@ -264,50 +252,57 @@ export function ProjectFirstWorkspaceCards({
         );
       })}
 
-      <NoProjectWorkspaceGroup
-        hostId="standalone"
-        items={model.standalone.map((entry) => entry.node)}
-        selectedWorkspaceKey={selectedWorkspaceKey}
-        className="ws-rail-no-project"
-        collapsible
-        expanded={standaloneExpanded}
-        onToggleExpanded={onToggleStandalone}
-        renderItem={(ws) => {
-          const host = standaloneHostByKey.get(ws.workspaceKey);
-          if (!host) return null;
-          return renderCard(ws, false, host, true);
-        }}
-        onSelectWorkspace={onSelectWorkspace}
-        onNewSessionForWorkspace={onNewSessionForWorkspace}
-        onCreateStandalone={createStandaloneHandler}
-        onTogglePin={onTogglePin}
-        onRequestArchive={onRequestArchive}
-      />
-
       {orphanContent}
 
-      {model.unmanaged.length > 0 ? (
+      {model.unmanaged.length > 0 || hiddenUnmanagedCount > 0 ? (
         <div className="ws-rail-unmanaged" data-unmanaged-group="by-project">
-          <button
-            type="button"
-            className="ws-rail-unmanaged__toggle"
-            aria-expanded={unmanagedExpanded}
-            data-unmanaged-toggle="all"
-            onClick={onToggleUnmanaged}
-          >
-            {unmanagedExpanded ? (
-              <ChevronDown size={11} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={11} aria-hidden="true" />
-            )}
-            <span>{t('rail.host.unmanaged', { count: model.unmanaged.length })}</span>
-          </button>
-          {unmanagedExpanded ? (
-            <div className="ws-rail-unmanaged__list">
-              {model.unmanaged.map(({ node, host }) =>
-                renderCard(node, true, host, true),
-              )}
-            </div>
+          {model.unmanaged.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="ws-rail-unmanaged__toggle"
+                aria-expanded={unmanagedExpanded}
+                data-unmanaged-toggle="all"
+                title={unmanagedHint}
+                onClick={onToggleUnmanaged}
+              >
+                {unmanagedExpanded ? (
+                  <ChevronDown size={11} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={11} aria-hidden="true" />
+                )}
+                <span>{t('rail.host.unmanaged', { count: model.unmanaged.length })}</span>
+              </button>
+              {unmanagedExpanded ? (
+                <div className="ws-rail-unmanaged__list">
+                  <div className="paseo-unmanaged__hint">{unmanagedHint}</div>
+                  {model.unmanaged.map(({ node, host }) =>
+                    renderCard(node, true, host, true),
+                  )}
+                  {hiddenUnmanagedCount > 0 && onRestoreHiddenUnmanaged ? (
+                    <button
+                      type="button"
+                      className="paseo-unmanaged__restore"
+                      data-unmanaged-restore="all"
+                      onClick={onRestoreHiddenUnmanaged}
+                    >
+                      {t('rail.host.unmanagedRestoreHidden', {
+                        count: hiddenUnmanagedCount,
+                      })}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : hiddenUnmanagedCount > 0 && onRestoreHiddenUnmanaged ? (
+            <button
+              type="button"
+              className="paseo-unmanaged__restore"
+              data-unmanaged-restore="all"
+              onClick={onRestoreHiddenUnmanaged}
+            >
+              {t('rail.host.unmanagedRestoreHidden', { count: hiddenUnmanagedCount })}
+            </button>
           ) : null}
         </div>
       ) : null}
