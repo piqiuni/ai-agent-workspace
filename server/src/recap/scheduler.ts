@@ -1,6 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { db as coreDb } from "../db/core.js";
 import { redactSensitiveText } from "../sessions/redaction.js";
+import { generateRollupRecap, type GenerateRollupResult } from "./rollup.js";
+import type { RollupPeriodKind } from "./rollupPeriods.js";
+import {
+  computeNextMonthlyRunAt,
+  computeNextWeeklyRunAt,
+  computeNextYearlyRunAt,
+  tickRollupSchedulesForRow,
+  type RollupScheduleTimeHelpers,
+} from "./rollupSchedule.js";
 import {
   claimRecapSchedulePeriod,
   ensureRecapScheduleSchema,
@@ -45,6 +54,12 @@ export interface TickRecapSchedulerOptions {
   onStartupRecovery?: boolean;
   serviceDeps?: RecapServiceDeps;
   generateFn?: (userId: string, periodKey: string, trigger: "scheduled" | "catch_up") => Promise<GenerateDailyRecapResult>;
+  generateRollupFn?: (
+    userId: string,
+    periodKind: RollupPeriodKind,
+    periodKey: string,
+    trigger: "scheduled" | "catch_up",
+  ) => Promise<Pick<GenerateRollupResult, "outcome" | "run">>;
 }
 
 const MAX_CATCH_UP_DAYS = 7;
@@ -159,6 +174,11 @@ export function computeNextDailyRunAt(
   return null;
 }
 
+const TIME_HELPERS: RollupScheduleTimeHelpers = {
+  localParts: (epochMs, timeZone) => localParts(epochMs, getFormatter(timeZone)),
+  resolveLocalSlotMs,
+};
+
 export function saveRecapSchedule(
   userId: string,
   raw: unknown,
@@ -169,7 +189,12 @@ export function saveRecapSchedule(
   const current = getRecapSchedule(userId, database);
   const next = normalizeScheduleInput(raw, current);
   const nextRunAt = computeNextDailyRunAt(next, nowMs);
-  return upsertRecapSchedule(userId, next, nextRunAt, database, nowMs);
+  const rollupNextRuns = {
+    weekly: computeNextWeeklyRunAt(next, nowMs, TIME_HELPERS),
+    monthly: computeNextMonthlyRunAt(next, nowMs, TIME_HELPERS),
+    yearly: computeNextYearlyRunAt(next, nowMs, TIME_HELPERS),
+  };
+  return upsertRecapSchedule(userId, next, nextRunAt, database, nowMs, rollupNextRuns);
 }
 
 /** Return missed completed logical daily periodKeys (ascending, bounded to maxDays, deduplicated, excluding existing claims). */
@@ -217,20 +242,32 @@ export async function tickRecapScheduler(
     recoverInterruptedRecapClaims(database, nowMs);
   }
 
+  const dueClause = `(
+    (enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?) OR
+    (weekly_enabled = 1 AND weekly_next_run_at IS NOT NULL AND weekly_next_run_at <= ?) OR
+    (monthly_enabled = 1 AND monthly_next_run_at IS NOT NULL AND monthly_next_run_at <= ?) OR
+    (yearly_enabled = 1 AND yearly_next_run_at IS NOT NULL AND yearly_next_run_at <= ?)
+  )`;
   const rows = options.userId
     ? (database
-        .prepare("SELECT * FROM recap_schedules WHERE user_id = ? AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?")
-        .all(options.userId, nowMs) as Array<Record<string, unknown>>)
+        .prepare(`SELECT * FROM recap_schedules WHERE user_id = ? AND ${dueClause}`)
+        .all(options.userId, nowMs, nowMs, nowMs, nowMs) as Array<Record<string, unknown>>)
     : (database
-        .prepare("SELECT * FROM recap_schedules WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?")
-        .all(nowMs) as Array<Record<string, unknown>>);
+        .prepare(`SELECT * FROM recap_schedules WHERE ${dueClause}`)
+        .all(nowMs, nowMs, nowMs, nowMs) as Array<Record<string, unknown>>);
 
   const generate = options.generateFn ?? ((uid: string, periodKey: string) =>
     generateDailyRecap(uid, periodKey, {}, { ...options.serviceDeps, database, now: () => nowMs }));
+  const generateRollup = options.generateRollupFn ?? ((uid: string, kind: RollupPeriodKind, periodKey: string) =>
+    generateRollupRecap(uid, kind, periodKey, { missingStrategy: "disclose_gaps" }, { ...options.serviceDeps, database, now: () => nowMs }));
 
   const results: RecapScheduleTickResult[] = [];
   for (const row of rows) {
     const schedule = rowToSchedule(row);
+    const rollupResults = await tickRollupSchedulesForRow(schedule, nowMs, database, TIME_HELPERS, generateRollup);
+    results.push(...rollupResults);
+    if (!schedule.enabled || schedule.nextRunAt === null || schedule.nextRunAt > nowMs) continue;
+
     const nextRunAt = computeNextDailyRunAt(schedule, nowMs);
     const missedKeys = findMissedDailyPeriodKeys(schedule, nowMs, {
       maxDays: options.maxDays,

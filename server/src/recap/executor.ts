@@ -42,6 +42,15 @@ export interface RecapMicroSummaryInput {
   onUsage?: (usage: RecapModelCallUsage) => void;
 }
 
+export interface RecapChildDigest {
+  periodKind: RecapPeriodKind;
+  periodKey: string;
+  status: string;
+  revision: number;
+  totalItems: number;
+  markdown: string;
+}
+
 export interface RecapSynthesisInput {
   userId: string;
   periodKind: RecapPeriodKind;
@@ -52,6 +61,8 @@ export interface RecapSynthesisInput {
   breakdown: RecapSourceBreakdown;
   microSummaries: RecapMicroSummary[];
   meetings: RecapMeetingDigest[];
+  childRecaps?: RecapChildDigest[];
+  missingChildPeriods?: string[];
   promptTemplate: string;
   settings: RecapSettings;
   warnings: string[];
@@ -176,6 +187,14 @@ export function buildRecapSynthesisPrompt(
   const meetingLines = input.meetings.slice(0, 30).map(
     (m) => `- Meeting: ${redactSensitiveText(m.title, 120)} (${m.segmentCount} segments) — ${redactSensitiveText(m.summary, 240)}`,
   );
+  const childRecapLines = (input.childRecaps ?? []).slice(0, 16).map((child) => {
+    const excerpt = redactSensitiveText(child.markdown, 2000).trim();
+    return [
+      `### ${child.periodKind} ${child.periodKey} (status=${child.status}, rev=${child.revision}, items=${child.totalItems})`,
+      excerpt || "(empty)",
+    ].join("\n");
+  });
+  const missingChildLines = (input.missingChildPeriods ?? []).map((key) => `- ${key}`);
 
   const mcpHint = mcpToken
     ? [
@@ -202,6 +221,12 @@ export function buildRecapSynthesisPrompt(
     "",
     "Session micro-summaries:",
     ...(digestLines.length > 0 ? digestLines : ["- none"]),
+    ...(childRecapLines.length > 0
+      ? ["", "Child recaps (pyramid rollup sources — do NOT re-read raw transcripts):", ...childRecapLines]
+      : []),
+    ...(missingChildLines.length > 0
+      ? ["", "Missing child periods (disclose these gaps explicitly in the output):", ...missingChildLines]
+      : []),
     ...(meetingLines.length > 0 ? ["", "Meeting digests:", ...meetingLines] : []),
     ...(input.warnings.length > 0 ? ["", "Warnings:", ...input.warnings.slice(0, 12).map((w) => `- ${redactSensitiveText(w, 200)}`)] : []),
   ].join("\n");

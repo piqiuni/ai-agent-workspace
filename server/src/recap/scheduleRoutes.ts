@@ -86,6 +86,8 @@ export function createRecapScheduleRouter(deps: RecapServiceDeps = {}): express.
           database: deps.database,
           collectorDeps: deps.collectorDeps,
           executor: deps.executor,
+          directModelExecutor: deps.directModelExecutor,
+          modelChatInvoker: deps.modelChatInvoker,
           now: deps.now,
           checkHostOnline: deps.checkHostOnline,
         },

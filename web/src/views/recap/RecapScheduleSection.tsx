@@ -9,6 +9,7 @@ import type {
   UpdateRecapScheduleInput,
 } from '../../lib/api/recapSchedule';
 import type { RecapRunStatus } from '../../lib/api/recap';
+import { RecapRollupScheduleControls } from './RecapRollupScheduleControls';
 
 export interface RecapScheduleSectionProps {
   schedule: RecapScheduleRecord;
@@ -44,6 +45,31 @@ function statusKeyOf(status: RecapRunStatus): RecapScheduleMessageKey {
   return 'recap.schedule.runStatusUnknown';
 }
 
+function draftFromSchedule(schedule: RecapScheduleRecord): UpdateRecapScheduleInput {
+  return {
+    enabled: schedule.enabled,
+    cadence: schedule.cadence,
+    hour: schedule.hour,
+    minute: schedule.minute,
+    timeZone: schedule.timeZone,
+    catchUpMissed: schedule.catchUpMissed,
+    weeklyEnabled: schedule.weeklyEnabled ?? false,
+    weeklyWeekday: schedule.weeklyWeekday ?? 1,
+    weeklyHour: schedule.weeklyHour ?? 9,
+    weeklyMinute: schedule.weeklyMinute ?? 0,
+    monthlyEnabled: schedule.monthlyEnabled ?? false,
+    monthlyDay: schedule.monthlyDay ?? 1,
+    monthlyEndOfMonth: schedule.monthlyEndOfMonth ?? false,
+    monthlyHour: schedule.monthlyHour ?? 9,
+    monthlyMinute: schedule.monthlyMinute ?? 0,
+    yearlyEnabled: schedule.yearlyEnabled ?? false,
+    yearlyMonth: schedule.yearlyMonth ?? 1,
+    yearlyDay: schedule.yearlyDay ?? 1,
+    yearlyHour: schedule.yearlyHour ?? 9,
+    yearlyMinute: schedule.yearlyMinute ?? 0,
+  };
+}
+
 export function RecapScheduleSection({
   schedule,
   saving = false,
@@ -52,24 +78,10 @@ export function RecapScheduleSection({
   onSave,
 }: RecapScheduleSectionProps) {
   const { locale, t } = useRecapScheduleT();
-  const [draft, setDraft] = useState<UpdateRecapScheduleInput>({
-    enabled: schedule.enabled,
-    cadence: schedule.cadence,
-    hour: schedule.hour,
-    minute: schedule.minute,
-    timeZone: schedule.timeZone,
-    catchUpMissed: schedule.catchUpMissed,
-  });
+  const [draft, setDraft] = useState<UpdateRecapScheduleInput>(() => draftFromSchedule(schedule));
 
   useEffect(() => {
-    setDraft({
-      enabled: schedule.enabled,
-      cadence: schedule.cadence,
-      hour: schedule.hour,
-      minute: schedule.minute,
-      timeZone: schedule.timeZone,
-      catchUpMissed: schedule.catchUpMissed,
-    });
+    setDraft(draftFromSchedule(schedule));
   }, [schedule]);
 
   const formattedNext = schedule.enabled
@@ -193,6 +205,13 @@ export function RecapScheduleSection({
           </span>
         ) : null}
       </div>
+
+      <RecapRollupScheduleControls
+        schedule={schedule}
+        draft={draft}
+        onDraftChange={setDraft}
+        formatStatus={(status) => t(statusKeyOf(status))}
+      />
 
       <div className="recap-meta-row">
         <button

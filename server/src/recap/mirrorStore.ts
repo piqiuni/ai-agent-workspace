@@ -87,8 +87,8 @@ export function saveRecapMirrorConfig(
   };
 }
 
-export function isMirrorablePeriodKind(kind: RecapPeriodKind): kind is Exclude<MirrorPeriodKind, "yearly"> {
-  return kind === "daily" || kind === "weekly" || kind === "monthly";
+export function isMirrorablePeriodKind(kind: RecapPeriodKind): kind is MirrorPeriodKind {
+  return kind === "daily" || kind === "weekly" || kind === "monthly" || kind === "yearly";
 }
 
 /** Non-fatal auto-mirror hook called after a Recap document is saved or generated. */

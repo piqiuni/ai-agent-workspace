@@ -3,6 +3,7 @@ import { Copy, Download, RefreshCw, Settings2 } from 'lucide-react';
 import type { Host, LogicalProject } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
+import { useRecapRollupT } from '../../i18n/recapRollupCatalogs';
 import { useRecapScheduleT } from '../../i18n/recapScheduleCatalogs';
 import {
   DEFAULT_RECAP_SCOPE,
@@ -14,6 +15,13 @@ import {
   type RecapSettings,
 } from '../../lib/api/recap';
 import {
+  recapRollupApi,
+  type GenerateRollupResponse,
+  type RecapViewPeriodKind,
+  type RollupGapReport,
+  type RollupMissingStrategy,
+} from '../../lib/api/recapRollups';
+import {
   recapScheduleApi,
   type BackfillCandidate,
   type RecapScheduleRecord,
@@ -22,7 +30,13 @@ import {
 import { RecapBackfillBanner } from './RecapBackfillBanner';
 import { RecapDocumentPane } from './RecapDocumentPane';
 import type { ParsedRecapSessionLink } from './recapMarkdown';
+import { RecapPeriodTabs } from './RecapPeriodTabs';
 import { RecapSettingsDrawer } from './RecapSettingsDrawer';
+import {
+  periodKeyForDate,
+  recentPeriodKeys,
+  todayDateKeyUtc,
+} from './rollupPeriodUtils';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/85-recap.css');
@@ -41,22 +55,18 @@ const DEFAULT_SETTINGS: RecapSettings = {
   timeoutMs: 120_000,
 };
 
-function todayDateKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function recentDateKeys(anchor: string, count = 14): string[] {
-  const baseMs = Date.parse(`${anchor}T00:00:00Z`);
-  if (!Number.isFinite(baseMs)) return [anchor];
-  const keys: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    keys.push(new Date(baseMs - i * 86_400_000).toISOString().slice(0, 10));
-  }
-  return keys;
-}
-
 function errorMessageOf(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+function initialPeriodMap(initialKind: RecapViewPeriodKind, initialKey?: string): Record<RecapViewPeriodKind, string> {
+  const today = todayDateKeyUtc();
+  return {
+    daily: initialKind === 'daily' && initialKey ? initialKey : today,
+    weekly: initialKind === 'weekly' && initialKey ? initialKey : periodKeyForDate('weekly', today),
+    monthly: initialKind === 'monthly' && initialKey ? initialKey : periodKeyForDate('monthly', today),
+    yearly: initialKind === 'yearly' && initialKey ? initialKey : periodKeyForDate('yearly', today),
+  };
 }
 
 export interface RecapViewProps {
@@ -65,6 +75,8 @@ export interface RecapViewProps {
   onOpenSession?: (hostId: string, sessionId: string) => void;
   autoLoad?: boolean;
   initialDateKey?: string;
+  initialPeriodKind?: RecapViewPeriodKind;
+  initialGapReport?: RollupGapReport | null;
   initialSettings?: RecapSettings;
   initialDocuments?: RecapDocumentRecord[];
   initialSelected?: RecapDocumentRecord | null;
@@ -82,6 +94,8 @@ export function RecapView({
   onOpenSession,
   autoLoad = true,
   initialDateKey,
+  initialPeriodKind,
+  initialGapReport = null,
   initialSettings = DEFAULT_SETTINGS,
   initialDocuments = [],
   initialSelected = null,
@@ -93,10 +107,19 @@ export function RecapView({
   initialBackfillCandidates = [],
 }: RecapViewProps) {
   const { t } = useT();
+  const { t: tr } = useRecapRollupT();
   const { t: ts } = useRecapScheduleT();
-  const [selectedDate, setSelectedDate] = useState(
-    initialDateKey || initialSelected?.periodKey || todayDateKey(),
+  const startKind: RecapViewPeriodKind =
+    initialPeriodKind ??
+    (initialSelected && initialSelected.periodKind !== 'custom' ? initialSelected.periodKind : 'daily');
+  const startKey = initialDateKey || initialSelected?.periodKey || undefined;
+  const [activeKind, setActiveKind] = useState<RecapViewPeriodKind>(startKind);
+  const [selectedByKind, setSelectedByKind] = useState<Record<RecapViewPeriodKind, string>>(
+    () => initialPeriodMap(startKind, startKey),
   );
+  const selectedKey = selectedByKind[activeKind];
+  const [gapReport, setGapReport] = useState<RollupGapReport | null>(initialGapReport);
+  const [gapNotice, setGapNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<RecapSettings>(initialSettings);
   const [documents, setDocuments] = useState<RecapDocumentRecord[]>(initialDocuments);
   const [selectedDoc, setSelectedDoc] = useState<RecapDocumentRecord | null>(initialSelected);
@@ -122,45 +145,45 @@ export function RecapView({
   const [backfillMessage, setBackfillMessage] = useState<string | null>(null);
   const [backfillError, setBackfillError] = useState<string | null>(null);
 
-  const hostOptions = useMemo(
-    () => hosts.map((host) => ({ id: host.id, name: host.name || host.id })),
-    [hosts],
-  );
+  const hostOptions = useMemo(() => hosts.map((host) => ({ id: host.id, name: host.name || host.id })), [hosts]);
   const workspaceOptions = useMemo(
-    () =>
-      logicalProjects.map((project) => ({
-        id: project.id,
-        label: project.name || project.id,
-      })),
+    () => logicalProjects.map((project) => ({ id: project.id, label: project.name || project.id })),
     [logicalProjects],
   );
 
-  const docsByDate = useMemo(() => {
+  const docsByKey = useMemo(() => {
     const map = new Map<string, RecapDocumentRecord>();
     for (const doc of documents) {
-      if (doc.periodKind === 'daily') map.set(doc.periodKey, doc);
+      if (doc.periodKind === activeKind) map.set(doc.periodKey, doc);
     }
     return map;
-  }, [documents]);
+  }, [activeKind, documents]);
 
-  const timelineDates = useMemo(() => {
-    const set = new Set<string>([selectedDate, ...recentDateKeys(todayDateKey(), 14)]);
+  const timelineKeys = useMemo(() => {
+    const anchor = periodKeyForDate(activeKind, todayDateKeyUtc());
+    const set = new Set<string>([selectedKey, ...recentPeriodKeys(activeKind, anchor)]);
     for (const doc of documents) {
-      if (doc.periodKind === 'daily') set.add(doc.periodKey);
+      if (doc.periodKind === activeKind) set.add(doc.periodKey);
     }
     return [...set].sort((a, b) => b.localeCompare(a));
-  }, [documents, selectedDate]);
+  }, [activeKind, documents, selectedKey]);
 
-  const loadDateDetails = useCallback(async (dateKey: string) => {
+  const loadPeriodDetails = useCallback(async (kind: RecapViewPeriodKind, key: string) => {
     setError(null);
     setNotesMessage(null);
     setNotesError(null);
     setUnknownWarn(false);
+    setGapNotice(null);
+    if (kind !== 'daily') {
+      void recapRollupApi.getGaps(kind, key).then((res) => setGapReport(res.gaps)).catch(() => setGapReport(null));
+    } else {
+      setGapReport(null);
+    }
     try {
       const [docRes, revRes, runRes] = await Promise.all([
-        recapApi.getDocument('daily', dateKey),
-        recapApi.listRevisions('daily', dateKey),
-        recapApi.listRuns(dateKey, 10),
+        recapApi.getDocument(kind, key),
+        recapApi.listRevisions(kind, key),
+        recapApi.listRuns(key, 10),
       ]);
       setSelectedDoc(docRes.document);
       setRevisions(revRes.revisions);
@@ -177,7 +200,7 @@ export function RecapView({
     let cancelled = false;
     void Promise.all([
       recapApi.getSettings(),
-      recapApi.listDocuments('daily', 90),
+      recapApi.listDocuments(startKind, 90),
       recapScheduleApi.getSchedule().catch(() => null),
       recapScheduleApi.getBackfillCandidates().catch(() => null),
     ])
@@ -187,39 +210,69 @@ export function RecapView({
         setDocuments(docsRes.documents);
         if (scheduleRes) setSchedule(scheduleRes.schedule);
         if (backfillRes) setBackfillCandidates(backfillRes.candidates);
-        const target = initialDateKey || docsRes.documents[0]?.periodKey || todayDateKey();
-        setSelectedDate(target);
-        if (docsRes.documents.some((doc) => doc.periodKey === target)) {
-          void loadDateDetails(target);
+        const target = initialDateKey || docsRes.documents[0]?.periodKey || periodKeyForDate(startKind, todayDateKeyUtc());
+        setSelectedByKind((prev) => ({ ...prev, [startKind]: target }));
+        if (startKind !== 'daily' || docsRes.documents.some((doc) => doc.periodKey === target)) {
+          void loadPeriodDetails(startKind, target);
         }
       })
       .catch((cause) => {
         if (!cancelled) setError(errorMessageOf(cause, t('recap.view.loadError')));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [autoLoad, initialDateKey, loadDateDetails, t]);
+    return () => { cancelled = true; };
+  }, [autoLoad, initialDateKey, loadPeriodDetails, startKind, t]);
 
-  const handleSelectDate = (dateKey: string) => {
-    setSelectedDate(dateKey);
+  const handleSelectPeriodKey = (key: string) => {
+    setSelectedByKind((prev) => ({ ...prev, [activeKind]: key }));
     setNotice(null);
     if (autoLoad) {
-      void loadDateDetails(dateKey);
+      void loadPeriodDetails(activeKind, key);
     } else {
-      const existing = docsByDate.get(dateKey) ?? null;
-      setSelectedDoc(existing);
+      setSelectedDoc(docsByKey.get(key) ?? null);
     }
   };
 
-  const handleGenerate = async () => {
+  const handleSelectKind = (nextKind: RecapViewPeriodKind) => {
+    if (nextKind === activeKind) return;
+    setActiveKind(nextKind);
+    setNotice(null);
+    setGapNotice(null);
+    const targetKey = selectedByKind[nextKind];
+    if (!autoLoad) {
+      const existing = documents.find((d) => d.periodKind === nextKind && d.periodKey === targetKey) ?? null;
+      setSelectedDoc(existing);
+      if (nextKind === 'daily') setGapReport(null);
+      return;
+    }
+    void recapApi.listDocuments(nextKind, 90)
+      .then((res) => {
+        setDocuments((prev) => [
+          ...res.documents,
+          ...prev.filter((d) => d.periodKind !== nextKind),
+        ]);
+        const key = res.documents[0]?.periodKey ?? targetKey;
+        setSelectedByKind((prev) => ({ ...prev, [nextKind]: key }));
+        void loadPeriodDetails(nextKind, key);
+      })
+      .catch(() => void loadPeriodDetails(nextKind, targetKey));
+  };
+
+  const handleGenerate = async (missingStrategy: RollupMissingStrategy = 'disclose_gaps') => {
     setGenerating(true);
     setError(null);
     setNotice(null);
+    setGapNotice(null);
     setUnknownWarn(false);
     try {
-      const result = await recapApi.generateDaily(selectedDate);
+      const result = activeKind === 'daily'
+        ? await recapApi.generateDaily(selectedKey)
+        : await recapRollupApi.generate(activeKind, selectedKey, missingStrategy);
+      const rollupResult = activeKind === 'daily' ? null : (result as GenerateRollupResponse);
       setRuns((prev) => [result.run, ...prev.filter((r) => r.id !== result.run.id)]);
+      if (rollupResult?.gaps) setGapReport(rollupResult.gaps);
+      if (rollupResult?.backfilledChildren && rollupResult.backfilledChildren.length > 0) {
+        setGapNotice(tr('recap.rollup.gapBackfilledNotice', { count: rollupResult.backfilledChildren.length }));
+      }
       if (result.outcome === 'unknown') {
         setUnknownWarn(true);
         return;
@@ -228,18 +281,15 @@ export function RecapView({
         setSelectedDoc(result.document);
         setDocuments((prev) => [
           result.document!,
-          ...prev.filter((d) => !(d.periodKind === 'daily' && d.periodKey === selectedDate)),
+          ...prev.filter((d) => !(d.periodKind === activeKind && d.periodKey === selectedKey)),
         ]);
-        const revRes = await recapApi.listRevisions('daily', selectedDate);
+        const revRes = await recapApi.listRevisions(activeKind, selectedKey);
         setRevisions(revRes.revisions);
       }
     } catch (cause) {
       const errObj = cause as { code?: string };
-      if (errObj?.code === 'operation_outcome_unknown') {
-        setUnknownWarn(true);
-      } else {
-        setError(errorMessageOf(cause, t('recap.view.generateError')));
-      }
+      if (errObj?.code === 'operation_outcome_unknown') setUnknownWarn(true);
+      else setError(errorMessageOf(cause, t('recap.view.generateError')));
     } finally {
       setGenerating(false);
     }
@@ -250,13 +300,13 @@ export function RecapView({
     setNotesMessage(null);
     setNotesError(null);
     try {
-      const res = await recapApi.updateNotes('daily', selectedDate, notesMarkdown);
+      const res = await recapApi.updateNotes(activeKind, selectedKey, notesMarkdown);
       setSelectedDoc(res.document);
       setDocuments((prev) => [
         res.document,
-        ...prev.filter((d) => !(d.periodKind === 'daily' && d.periodKey === selectedDate)),
+        ...prev.filter((d) => !(d.periodKind === activeKind && d.periodKey === selectedKey)),
       ]);
-      const revRes = await recapApi.listRevisions('daily', selectedDate);
+      const revRes = await recapApi.listRevisions(activeKind, selectedKey);
       setRevisions(revRes.revisions);
       setNotesMessage(t('recap.doc.notesSaved'));
     } catch (cause) {
@@ -315,7 +365,7 @@ export function RecapView({
           updated,
           ...prev.filter((d) => !(d.periodKind === updated.periodKind && d.periodKey === updated.periodKey)),
         ]);
-        if (updated.periodKey === selectedDate) {
+        if (updated.periodKind === activeKind && updated.periodKey === selectedKey) {
           setSelectedDoc(updated);
           setRuns((prev) => [res.run, ...prev.filter((r) => r.id !== res.run.id)]);
           const revRes = await recapApi.listRevisions(updated.periodKind, updated.periodKey);
@@ -390,6 +440,34 @@ export function RecapView({
     return t('recap.view.statusMissing');
   };
 
+  const timelineHeading =
+    activeKind === 'weekly'
+      ? tr('recap.rollup.timelineWeekly')
+      : activeKind === 'monthly'
+        ? tr('recap.rollup.timelineMonthly')
+        : activeKind === 'yearly'
+          ? tr('recap.rollup.timelineYearly')
+          : t('recap.view.timelineHeading');
+
+  const generateLabel = selectedDoc
+    ? t('recap.view.regenerate')
+    : activeKind === 'weekly'
+      ? tr('recap.rollup.generateWeekly')
+      : activeKind === 'monthly'
+        ? tr('recap.rollup.generateMonthly')
+        : activeKind === 'yearly'
+          ? tr('recap.rollup.generateYearly')
+          : t('recap.view.generate');
+
+  const emptyStateBody =
+    activeKind === 'weekly'
+      ? tr('recap.rollup.emptyWeekly')
+      : activeKind === 'monthly'
+        ? tr('recap.rollup.emptyMonthly')
+        : activeKind === 'yearly'
+          ? tr('recap.rollup.emptyYearly')
+          : t('recap.view.emptyStateBody');
+
   const latestRun = runs[0] ?? null;
 
   return (
@@ -397,7 +475,7 @@ export function RecapView({
       <header className="recap-toolbar">
         <div className="recap-toolbar-heading">
           <div className="recap-toolbar-title-row">
-            <h2 className="recap-toolbar-title">{selectedDate}</h2>
+            <h2 className="recap-toolbar-title">{selectedKey}</h2>
             <span className="recap-scope-badge recap-scope-badge--excluded">
               {statusLabel(selectedDoc?.status ?? 'missing')}
             </span>
@@ -414,13 +492,7 @@ export function RecapView({
             onClick={() => void handleGenerate()}
           >
             <RefreshCw size={14} aria-hidden="true" />
-            <span>
-              {generating
-                ? t('recap.view.generating')
-                : selectedDoc
-                  ? t('recap.view.regenerate')
-                  : t('recap.view.generate')}
-            </span>
+            <span>{generating ? t('recap.view.generating') : generateLabel}</span>
           </button>
           <button
             type="button"
@@ -467,9 +539,20 @@ export function RecapView({
       ) : null}
       {notice ? <div className="recap-banner">{notice}</div> : null}
 
+      <RecapPeriodTabs
+        activeKind={activeKind}
+        selectedKey={selectedKey}
+        onSelectKind={handleSelectKind}
+        onSelectKey={handleSelectPeriodKey}
+        gapReport={gapReport}
+        generating={generating}
+        onGenerateWithStrategy={handleGenerate}
+        backfillNotice={gapNotice}
+      />
+
       <RecapBackfillBanner
         candidates={backfillCandidates}
-        selectedDateKey={selectedDate}
+        selectedDateKey={selectedByKind.daily}
         backfillingKey={backfillingKey}
         statusMessage={backfillMessage}
         errorMessage={backfillError}
@@ -477,24 +560,24 @@ export function RecapView({
       />
 
       <div className="recap-layout">
-        <aside className="recap-sidebar" aria-label={t('recap.view.timelineHeading')}>
-          <span className="recap-scope-label">{t('recap.view.timelineHeading')}</span>
+        <aside className="recap-sidebar" aria-label={timelineHeading}>
+          <span className="recap-scope-label">{timelineHeading}</span>
           <ul className="recap-timeline" data-recap-timeline="true">
-            {timelineDates.map((dateKey) => {
-              const doc = docsByDate.get(dateKey);
+            {timelineKeys.map((periodKey) => {
+              const doc = docsByKey.get(periodKey);
               const status: RecapDocumentStatus | 'missing' = doc?.status ?? 'missing';
-              const active = dateKey === selectedDate;
+              const active = periodKey === selectedKey;
               return (
-                <li key={dateKey}>
+                <li key={periodKey}>
                   <button
                     type="button"
                     className={`recap-date-item${active ? ' recap-date-item--active' : ''}`}
-                    data-recap-date-item={dateKey}
+                    data-recap-date-item={periodKey}
                     data-recap-date-status={status}
                     aria-current={active ? 'date' : undefined}
-                    onClick={() => handleSelectDate(dateKey)}
+                    onClick={() => handleSelectPeriodKey(periodKey)}
                   >
-                    <span>{dateKey}</span>
+                    <span>{periodKey}</span>
                     <span
                       className={`recap-status-dot${status !== 'missing' ? ` recap-status-dot--${status}` : ''}`}
                       title={statusLabel(status)}
@@ -510,8 +593,11 @@ export function RecapView({
           {settingsOpen ? (
             <RecapSettingsDrawer
               settings={settings}
-              dateKey={selectedDate}
-              onDateKeyChange={handleSelectDate}
+              dateKey={selectedByKind.daily}
+              onDateKeyChange={(next) => {
+                setSelectedByKind((prev) => ({ ...prev, daily: next }));
+                if (activeKind === 'daily') handleSelectPeriodKey(next);
+              }}
               hosts={hostOptions}
               workspaces={workspaceOptions}
               saving={savingSettings}
@@ -542,14 +628,14 @@ export function RecapView({
           ) : (
             <section className="recap-empty-card" data-recap-empty-state="true">
               <h3 className="recap-card-title">{t('recap.view.emptyStateTitle')}</h3>
-              <p className="recap-scope-muted">{t('recap.view.emptyStateBody')}</p>
+              <p className="recap-scope-muted">{emptyStateBody}</p>
               <button
                 type="button"
                 className="recap-btn recap-btn--primary"
                 disabled={generating}
                 onClick={() => void handleGenerate()}
               >
-                {generating ? t('recap.view.generating') : t('recap.view.generate')}
+                {generating ? t('recap.view.generating') : generateLabel}
               </button>
             </section>
           )}

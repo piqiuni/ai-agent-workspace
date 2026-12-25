@@ -22,6 +22,32 @@ export interface RecapScheduleRecord {
   lastRunAt: number | null;
   lastPeriodKey: string | null;
   lastStatus: RecapRunStatus | null;
+  weeklyEnabled?: boolean;
+  weeklyWeekday?: number;
+  weeklyHour?: number;
+  weeklyMinute?: number;
+  weeklyNextRunAt?: number | null;
+  weeklyLastRunAt?: number | null;
+  weeklyLastPeriodKey?: string | null;
+  weeklyLastStatus?: RecapRunStatus | null;
+  monthlyEnabled?: boolean;
+  monthlyDay?: number;
+  monthlyEndOfMonth?: boolean;
+  monthlyHour?: number;
+  monthlyMinute?: number;
+  monthlyNextRunAt?: number | null;
+  monthlyLastRunAt?: number | null;
+  monthlyLastPeriodKey?: string | null;
+  monthlyLastStatus?: RecapRunStatus | null;
+  yearlyEnabled?: boolean;
+  yearlyMonth?: number;
+  yearlyDay?: number;
+  yearlyHour?: number;
+  yearlyMinute?: number;
+  yearlyNextRunAt?: number | null;
+  yearlyLastRunAt?: number | null;
+  yearlyLastPeriodKey?: string | null;
+  yearlyLastStatus?: RecapRunStatus | null;
   updatedAt: number;
 }
 
@@ -44,6 +70,20 @@ export interface UpdateRecapScheduleInput {
   minute: number;
   timeZone: string;
   catchUpMissed: boolean;
+  weeklyEnabled?: boolean;
+  weeklyWeekday?: number;
+  weeklyHour?: number;
+  weeklyMinute?: number;
+  monthlyEnabled?: boolean;
+  monthlyDay?: number;
+  monthlyEndOfMonth?: boolean;
+  monthlyHour?: number;
+  monthlyMinute?: number;
+  yearlyEnabled?: boolean;
+  yearlyMonth?: number;
+  yearlyDay?: number;
+  yearlyHour?: number;
+  yearlyMinute?: number;
 }
 
 export interface BackfillHostRef {

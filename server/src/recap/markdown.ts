@@ -17,6 +17,8 @@ export interface RecapFrontmatter {
   revision: number;
   executor: string;
   hosts: string[];
+  childPeriods?: string[];
+  missingChildPeriods?: string[];
   generatedAt: string;
 }
 
@@ -76,6 +78,12 @@ export function composeRecapMarkdown(input: {
     `revision: ${yamlScalar(fm.revision)}`,
     `executor: ${yamlScalar(fm.executor)}`,
     `hosts: [${hostItems}]`,
+    ...(fm.childPeriods !== undefined
+      ? [`childPeriods: [${fm.childPeriods.map((period) => yamlScalar(period)).join(", ")}]`]
+      : []),
+    ...(fm.missingChildPeriods !== undefined
+      ? [`missingChildPeriods: [${fm.missingChildPeriods.map((period) => yamlScalar(period)).join(", ")}]`]
+      : []),
     `generatedAt: ${yamlScalar(fm.generatedAt)}`,
     "---",
   ].join("\n");
