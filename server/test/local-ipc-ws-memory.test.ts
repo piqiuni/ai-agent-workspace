@@ -144,16 +144,62 @@ test("local IPC opt-in flag and path validators fail closed", () => {
   assert.equal(winResolved.permissions, "user-default-dacl");
   assert.match(winResolved.endpoint, /^\\\\\.\\pipe\\sovrel-[0-9a-f]{16}$/);
 
-  const linuxResolved = resolveLocalIpcPath({
-    platform: "linux",
-    env: { XDG_RUNTIME_DIR: "/run/user/1000" },
-    userIdentity: "uid:1000",
-    scope: "test",
-  });
-  assert.equal(linuxResolved.transportKind, "unix-socket");
-  assert.equal(linuxResolved.permissions, "0600");
-  assert.ok(linuxResolved.endpoint.startsWith("/run/user/1000/sovrel-ipc-"));
-  assert.ok(linuxResolved.endpoint.endsWith("/sovrel.sock"));
+  if (process.platform === "linux") {
+    const xdgDir = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-xdg-"));
+    const publicDir = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-pub-"));
+    try {
+      fs.chmodSync(xdgDir, 0o700);
+      const linuxResolved = resolveLocalIpcPath({
+        platform: "linux",
+        env: { XDG_RUNTIME_DIR: xdgDir },
+        userIdentity: "uid:1000",
+        scope: "test",
+      });
+      assert.equal(linuxResolved.transportKind, "unix-socket");
+      assert.equal(linuxResolved.permissions, "0600");
+      assert.ok(linuxResolved.endpoint.startsWith(`${xdgDir}/sovrel-ipc-`));
+      assert.ok(linuxResolved.endpoint.endsWith("/sovrel.sock"));
+
+      const tmpPrefix = path.posix.join(os.tmpdir(), "sovrel-ipc-");
+      const missingDir = path.join(xdgDir, "missing");
+      const fallbackMissing = resolveLocalIpcPath({
+        platform: "linux",
+        env: { XDG_RUNTIME_DIR: missingDir },
+        userIdentity: "uid:1000",
+        scope: "test",
+      });
+      assert.equal(fallbackMissing.transportKind, "unix-socket");
+      assert.equal(fallbackMissing.permissions, "0600");
+      assert.equal(fallbackMissing.endpoint.startsWith(`${missingDir}/`), false);
+      assert.ok(fallbackMissing.endpoint.startsWith(tmpPrefix));
+      assert.ok(fallbackMissing.endpoint.endsWith("/sovrel.sock"));
+
+      fs.chmodSync(publicDir, 0o755);
+      const fallbackPublic = resolveLocalIpcPath({
+        platform: "linux",
+        env: { XDG_RUNTIME_DIR: publicDir },
+        userIdentity: "uid:1000",
+        scope: "test",
+      });
+      assert.equal(fallbackPublic.endpoint.startsWith(`${publicDir}/`), false);
+      assert.ok(fallbackPublic.endpoint.startsWith(tmpPrefix));
+      assert.ok(fallbackPublic.endpoint.endsWith("/sovrel.sock"));
+    } finally {
+      fs.rmSync(xdgDir, { recursive: true, force: true });
+      fs.rmSync(publicDir, { recursive: true, force: true });
+    }
+  } else {
+    const linuxResolved = resolveLocalIpcPath({
+      platform: "linux",
+      env: { XDG_RUNTIME_DIR: "/run/user/1000" },
+      userIdentity: "uid:1000",
+      scope: "test",
+    });
+    assert.equal(linuxResolved.transportKind, "unix-socket");
+    assert.equal(linuxResolved.permissions, "0600");
+    assert.ok(linuxResolved.endpoint.startsWith("/run/user/1000/sovrel-ipc-"));
+    assert.ok(linuxResolved.endpoint.endsWith("/sovrel.sock"));
+  }
 });
 
 test("local IPC real round-trip, fail-closed auth parity, collision rejection, and cleanup", async () => {
