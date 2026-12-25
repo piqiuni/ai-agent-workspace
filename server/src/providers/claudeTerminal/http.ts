@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import express, { type Request, type Response } from "express";
 import { WebSocketServer } from "ws";
+import { buildBoundedWsServerOptions } from "../../wsCompression.js";
 import { readSessionToken, requireUser, type AuthenticatedRequest } from "../../auth.js";
 import { getHost } from "../../db.js";
 import {
@@ -127,10 +128,12 @@ function reject(socket: Duplex, status: number, message: string): void {
   socket.destroy();
 }
 
-const terminalSocketServer = new WebSocketServer({
-  noServer: true,
-  maxPayload: MAX_INPUT_BYTES + 2048,
-});
+const terminalSocketServer = new WebSocketServer(
+  buildBoundedWsServerOptions({
+    noServer: true,
+    maxPayload: MAX_INPUT_BYTES + 2048,
+  }),
+);
 
 export function handleClaudeTerminalUpgrade(
   request: IncomingMessage,

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import pty, { type IPty } from "node-pty";
 import { WebSocket, WebSocketServer } from "ws";
+import { buildBoundedWsServerOptions } from "./wsCompression.js";
 import { readSessionToken } from "./auth.js";
 import { getHost, type HostRow } from "./db.js";
 import { ensureHostEnabled, isHostDisabled } from "./hostDisabled.js";
@@ -51,10 +52,12 @@ export interface ShellTerminalSession {
 const sessionsByKey = new Map<string, ShellTerminalSession>();
 const sessionsById = new Map<string, ShellTerminalSession>();
 
-const terminalSocketServer = new WebSocketServer({
-  noServer: true,
-  maxPayload: MAX_INPUT_BYTES + 2048,
-});
+const terminalSocketServer = new WebSocketServer(
+  buildBoundedWsServerOptions({
+    noServer: true,
+    maxPayload: MAX_INPUT_BYTES + 2048,
+  }),
+);
 
 function sendFrame(socket: WebSocket | null, payload: Record<string, unknown>): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
