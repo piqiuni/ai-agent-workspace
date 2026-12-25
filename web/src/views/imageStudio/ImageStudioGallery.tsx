@@ -29,6 +29,7 @@ import {
   IMAGE_STUDIO_TEMPLATES,
   type ImageStudioTemplate,
 } from './imageStudioTemplates';
+import type { CustomImageStudioTemplate } from './imageStudioCustomTemplates';
 import { categoryDisplayName, ImageStudioTemplates } from './ImageStudioTemplateGrid';
 
 export function toLightboxMediaRefs(items: readonly ImageStudioItemPublic[]): MediaRef[] {
@@ -65,10 +66,15 @@ export interface ImageStudioGalleryProps {
   categories: readonly ImageStudioCategorySummary[];
   selectedIds: readonly string[];
   selectedTemplateId: string | null;
+  customTemplates?: readonly CustomImageStudioTemplate[];
   archive: ImageStudioArchiveState;
   onSearchChange: (value: string) => void;
   onCategoryChange: (category: string) => void;
   onSelectTemplate: (template: ImageStudioTemplate) => void;
+  onSelectCustomTemplate?: (template: CustomImageStudioTemplate) => void;
+  onCreateTemplate?: () => void;
+  onEditCustomTemplate?: (template: CustomImageStudioTemplate) => void;
+  onDeleteCustomTemplate?: (template: CustomImageStudioTemplate) => void;
   onRefresh: () => void;
   onLoadMore: () => void;
   onPreview: (index: number) => void;
@@ -193,10 +199,15 @@ export function ImageStudioGallery({
   categories,
   selectedIds,
   selectedTemplateId,
+  customTemplates = [],
   archive,
   onSearchChange,
   onCategoryChange,
   onSelectTemplate,
+  onSelectCustomTemplate,
+  onCreateTemplate,
+  onEditCustomTemplate,
+  onDeleteCustomTemplate,
   onRefresh,
   onLoadMore,
   onPreview,
@@ -282,7 +293,12 @@ export function ImageStudioGallery({
         searchTotal={searchTotal}
         activeCategory={categoryFilter}
         selectedTemplateId={selectedTemplateId}
+        customTemplates={customTemplates}
         onSelectTemplate={onSelectTemplate}
+        onSelectCustomTemplate={onSelectCustomTemplate}
+        onCreateTemplate={onCreateTemplate}
+        onEditCustomTemplate={onEditCustomTemplate}
+        onDeleteCustomTemplate={onDeleteCustomTemplate}
         onCategoryChange={onCategoryChange}
       />
 

@@ -425,3 +425,146 @@
   padding-top: 10px;
   border-top: 1px solid var(--line-subtle);
 }
+
+/* Issue 613: Composer template actions, custom templates, and template editor modal */
+.image-studio-composer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.image-studio-save-template-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.image-studio-template-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.image-studio-template-group + .image-studio-template-group {
+  padding-top: 10px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.image-studio-template-group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  min-width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.image-studio-custom-empty {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.image-studio-template-card-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.image-studio-template-card--custom {
+  flex: 1;
+  width: 100%;
+  padding-bottom: 34px;
+}
+
+.image-studio-template-icon--custom {
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+}
+
+.image-studio-template-tag--custom {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.image-studio-template-card-actions {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.image-studio-modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.image-studio-modal {
+  position: relative;
+  z-index: 1;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-drawer-panel);
+  overflow: hidden;
+}
+
+.image-studio-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px 18px;
+  overflow-y: auto;
+}
+
+.image-studio-template-ratio-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.image-studio-template-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.image-studio-template-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}

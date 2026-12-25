@@ -25,12 +25,24 @@ import {
   type ImageStudioArchiveState,
 } from './ImageStudioGallery';
 import { ImageStudioSettingsDrawer } from './ImageStudioSettingsDrawer';
+import { ImageStudioTemplateModal } from './ImageStudioTemplateModal';
 import {
   applyTemplateToDraft,
   templateForCategory,
   templateForId,
   type ImageStudioTemplate,
 } from './imageStudioTemplates';
+import {
+  applyCustomTemplateToDraft,
+  createCustomImageTemplate,
+  customTemplateInputFromDraft,
+  customTemplateInputFromTemplate,
+  loadCustomImageTemplates,
+  saveCustomImageTemplates,
+  updateCustomImageTemplate,
+  type CustomImageStudioTemplate,
+  type CustomImageStudioTemplateInput,
+} from './imageStudioCustomTemplates';
 import {
   IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES,
   visibleImageStudioArchiveSelection,
@@ -101,6 +113,14 @@ export function ImageStudioView() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [customTemplates, setCustomTemplates] = useState<CustomImageStudioTemplate[]>(() =>
+    loadCustomImageTemplates(),
+  );
+  const [templateModal, setTemplateModal] = useState<{
+    mode: 'create' | 'edit';
+    editingId: string | null;
+    initialValue: CustomImageStudioTemplateInput;
+  } | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -204,10 +224,14 @@ export function ImageStudioView() {
     setSelectedIds([]);
   }, [search, categoryFilter]);
 
-  const selectedTemplate = useMemo(
-    () => (selectedTemplateId ? templateForId(selectedTemplateId) : null),
-    [selectedTemplateId],
-  );
+  const selectedTemplate = useMemo<ImageStudioTemplate | CustomImageStudioTemplate | null>(() => {
+    if (!selectedTemplateId) return null;
+    return (
+      templateForId(selectedTemplateId) ??
+      customTemplates.find((tpl) => tpl.id === selectedTemplateId) ??
+      null
+    );
+  }, [selectedTemplateId, customTemplates]);
 
   const handleSelectTemplate = (template: ImageStudioTemplate) => {
     setDraft((prev) => applyTemplateToDraft(prev, template, t));
@@ -217,11 +241,94 @@ export function ImageStudioView() {
     setNotice(t('imageStudio.templates.applied', { title: t(template.titleKey) }));
   };
 
+  const handleSelectCustomTemplate = (template: CustomImageStudioTemplate) => {
+    setDraft((prev) => applyCustomTemplateToDraft(prev, template));
+    setSelectedTemplateId(template.id);
+    if (template.category) {
+      changeFilters({ categoryFilter: template.category });
+    }
+    setGenerateError('');
+    setNotice(t('imageStudio.templates.applied', { title: template.name }));
+  };
+
+  const handleOpenCreateTemplate = () => {
+    setTemplateModal({
+      mode: 'create',
+      editingId: null,
+      initialValue: {
+        name: '',
+        description: '',
+        category: '',
+        prompt: '',
+        negativePrompt: '',
+        quality: '',
+        style: '',
+        includeAspectRatio: false,
+        aspectRatio: draft.aspectRatio,
+        size: draft.size,
+      },
+    });
+  };
+
+  const handleSaveCurrentAsTemplate = () => {
+    setTemplateModal({
+      mode: 'create',
+      editingId: null,
+      initialValue: customTemplateInputFromDraft(draft),
+    });
+  };
+
+  const handleOpenEditCustomTemplate = (template: CustomImageStudioTemplate) => {
+    setTemplateModal({
+      mode: 'edit',
+      editingId: template.id,
+      initialValue: customTemplateInputFromTemplate(template, draft.aspectRatio, draft.size),
+    });
+  };
+
+  const handleSaveTemplateModal = (input: CustomImageStudioTemplateInput) => {
+    if (!templateModal) return;
+    if (templateModal.mode === 'edit' && templateModal.editingId) {
+      const existing = customTemplates.find((entry) => entry.id === templateModal.editingId);
+      if (existing) {
+        const updated = updateCustomImageTemplate(existing, input);
+        const next = customTemplates.map((entry) =>
+          entry.id === updated.id ? updated : entry,
+        );
+        saveCustomImageTemplates(next);
+        setCustomTemplates(next);
+        setNotice(t('imageStudio.templates.customUpdated', { title: updated.name }));
+      }
+    } else {
+      const created = createCustomImageTemplate(input);
+      const next = [created, ...customTemplates];
+      saveCustomImageTemplates(next);
+      setCustomTemplates(next);
+      setNotice(t('imageStudio.templates.customCreated', { title: created.name }));
+    }
+    setTemplateModal(null);
+  };
+
+  const handleDeleteCustomTemplate = (template: CustomImageStudioTemplate) => {
+    const confirmMessage = t('imageStudio.templates.deleteConfirm', { title: template.name });
+    if (typeof window !== 'undefined' && !window.confirm(confirmMessage)) {
+      return;
+    }
+    const next = customTemplates.filter((entry) => entry.id !== template.id);
+    saveCustomImageTemplates(next);
+    setCustomTemplates(next);
+    if (selectedTemplateId === template.id) {
+      setSelectedTemplateId(null);
+    }
+    setNotice(t('imageStudio.templates.customDeleted', { title: template.name }));
+  };
+
   const handleCategoryChange = (category: string) => {
     changeFilters({ categoryFilter: category });
     setSelectedTemplateId((current) => {
       if (!current) return null;
-      const applied = templateForId(current);
+      const applied =
+        templateForId(current) ?? customTemplates.find((tpl) => tpl.id === current) ?? null;
       return applied?.category === category ? current : null;
     });
   };
@@ -490,6 +597,7 @@ export function ImageStudioView() {
           onGenerate={() => void handleGenerate()}
           onRetryGenerate={() => void handleGenerate()}
           onClearTemplate={handleClearTemplate}
+          onSaveAsTemplate={handleSaveCurrentAsTemplate}
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
@@ -504,10 +612,15 @@ export function ImageStudioView() {
           categories={categories}
           selectedIds={selectedIds}
           selectedTemplateId={selectedTemplateId}
+          customTemplates={customTemplates}
           archive={archive}
           onSearchChange={(value) => changeFilters({ search: value })}
           onCategoryChange={handleCategoryChange}
           onSelectTemplate={handleSelectTemplate}
+          onSelectCustomTemplate={handleSelectCustomTemplate}
+          onCreateTemplate={handleOpenCreateTemplate}
+          onEditCustomTemplate={handleOpenEditCustomTemplate}
+          onDeleteCustomTemplate={handleDeleteCustomTemplate}
           onRefresh={() => void loadItems(0, search, categoryFilter, false)}
           onLoadMore={() => void loadItems(items.length, search, categoryFilter, true)}
           onPreview={(idx) => setLightboxIndex(idx)}
@@ -537,6 +650,16 @@ export function ImageStudioView() {
           }));
         }}
       />
+
+      {templateModal ? (
+        <ImageStudioTemplateModal
+          open={true}
+          mode={templateModal.mode}
+          initialValue={templateModal.initialValue}
+          onClose={() => setTemplateModal(null)}
+          onSave={handleSaveTemplateModal}
+        />
+      ) : null}
 
       {lightboxIndex !== null ? (
         <MediaLightbox

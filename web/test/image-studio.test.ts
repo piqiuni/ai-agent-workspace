@@ -4,6 +4,9 @@ import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../src/i18n/store';
+import { imageStudio as enImageStudio } from '../src/i18n/locales/en-US/imageStudio';
+import { imageStudio as zhImageStudio } from '../src/i18n/locales/zh-CN/imageStudio';
+import type { KeyValueStore } from '../src/lib/desktop';
 import {
   api,
   ApiError,
@@ -23,12 +26,24 @@ const {
 const { ImageStudioGallery, toLightboxMediaRefs } = await import(
   '../src/views/imageStudio/ImageStudioGallery'
 );
+const { ImageStudioTemplateModal } = await import(
+  '../src/views/imageStudio/ImageStudioTemplateModal'
+);
 const {
   IMAGE_STUDIO_TEMPLATES,
   applyTemplateToDraft,
   groupStudioItemsByBatch,
   imageResolutionLabel,
 } = await import('../src/views/imageStudio/imageStudioTemplates');
+const {
+  IMAGE_STUDIO_CUSTOM_TEMPLATES_STORAGE_KEY,
+  applyCustomTemplateToDraft,
+  createCustomImageTemplate,
+  customTemplateInputFromDraft,
+  loadCustomImageTemplates,
+  saveCustomImageTemplates,
+  updateCustomImageTemplate,
+} = await import('../src/views/imageStudio/imageStudioCustomTemplates');
 const {
   IMAGE_STUDIO_BROWSER_ARCHIVE_MAX_BYTES,
   visibleImageStudioArchiveSelection,
@@ -160,7 +175,8 @@ test('draftFromHistoryItem hydrates composer params and toLightboxMediaRefs maps
   ]);
 });
 
-test('built-in templates are general, clickable data, and helpers use real item metadata', () => {
+test('built-in templates preserve user aspectRatio/size and helpers use real item metadata', () => {
+  assert.deepEqual(Object.keys(enImageStudio).sort(), Object.keys(zhImageStudio).sort());
   assert.ok(IMAGE_STUDIO_TEMPLATES.length >= 5);
   assert.equal(
     IMAGE_STUDIO_TEMPLATES.some((template) => template.titleKey.includes('屋顶内景总览')),
@@ -168,10 +184,29 @@ test('built-in templates are general, clickable data, and helpers use real item 
   );
   assert.ok(IMAGE_STUDIO_TEMPLATES.every((template) => template.promptKey && template.category));
 
-  const applied = applyTemplateToDraft(DEFAULT_COMPOSER_DRAFT, IMAGE_STUDIO_TEMPLATES[0]!, (key) => key);
-  assert.equal(applied.category, 'architecture');
-  assert.equal(applied.prompt, 'imageStudio.templates.architecture.prompt');
-  assert.equal(applied.size, '1536x1024');
+  const userDraft = {
+    ...DEFAULT_COMPOSER_DRAFT,
+    aspectRatio: '16:9',
+    size: '1792x1024',
+  };
+  for (const template of IMAGE_STUDIO_TEMPLATES) {
+    const applied = applyTemplateToDraft(userDraft, template, (key) => key);
+    assert.equal(applied.category, template.category);
+    assert.equal(applied.prompt, template.promptKey);
+    assert.equal(applied.negativePrompt, template.negativeKey);
+    assert.equal(applied.quality, template.quality);
+    assert.equal(applied.style, template.style);
+    assert.equal(
+      applied.aspectRatio,
+      '16:9',
+      `built-in template ${template.id} must not overwrite user aspectRatio`,
+    );
+    assert.equal(
+      applied.size,
+      '1792x1024',
+      `built-in template ${template.id} must not overwrite user size`,
+    );
+  }
 
   assert.equal(imageResolutionLabel(sampleItem), '1536 × 1024');
   assert.equal(
@@ -195,6 +230,93 @@ test('built-in templates are general, clickable data, and helpers use real item 
   assert.equal(groups.length, 2);
   assert.equal(groups[0]!.multi, true);
   assert.equal(groups[0]!.items.length, 2);
+});
+
+test('custom image templates support create, edit, optional ratio opt-in, and schema-versioned persistence', () => {
+  const backing = new Map<string, string>();
+  const storage: KeyValueStore = {
+    getItem: (key) => backing.get(key) ?? null,
+    setItem: (key, value) => {
+      backing.set(key, value);
+    },
+    removeItem: (key) => {
+      backing.delete(key);
+    },
+  };
+
+  assert.deepEqual(loadCustomImageTemplates(storage), []);
+
+  const fromDraft = customTemplateInputFromDraft({
+    ...DEFAULT_COMPOSER_DRAFT,
+    prompt: 'warm ceramic studio teapot',
+    negativePrompt: 'text, watermark',
+    category: 'brand',
+    quality: 'hd',
+    style: 'natural',
+    aspectRatio: '16:9',
+    size: '1792x1024',
+  });
+  assert.equal(fromDraft.includeAspectRatio, false);
+
+  const created = createCustomImageTemplate(
+    { ...fromDraft, name: 'Brand Teapot', description: 'Warm editorial lighting' },
+    1000,
+  );
+  assert.equal(created.aspectRatio, undefined);
+  assert.equal(created.size, undefined);
+
+  const appliedNoRatio = applyCustomTemplateToDraft(
+    { ...DEFAULT_COMPOSER_DRAFT, aspectRatio: '9:16', size: '1024x1792' },
+    created,
+  );
+  assert.equal(appliedNoRatio.prompt, 'warm ceramic studio teapot');
+  assert.equal(appliedNoRatio.negativePrompt, 'text, watermark');
+  assert.equal(appliedNoRatio.category, 'brand');
+  assert.equal(appliedNoRatio.quality, 'hd');
+  assert.equal(appliedNoRatio.style, 'natural');
+  assert.equal(appliedNoRatio.aspectRatio, '9:16');
+  assert.equal(appliedNoRatio.size, '1024x1792');
+
+  const edited = updateCustomImageTemplate(
+    created,
+    {
+      ...fromDraft,
+      name: 'Brand Teapot Wide',
+      includeAspectRatio: true,
+      aspectRatio: '16:9',
+      size: '1792x1024',
+    },
+    2000,
+  );
+  assert.equal(edited.id, created.id);
+  assert.equal(edited.createdAt, 1000);
+  assert.equal(edited.updatedAt, 2000);
+  assert.equal(edited.aspectRatio, '16:9');
+  assert.equal(edited.size, '1792x1024');
+
+  const appliedWithRatio = applyCustomTemplateToDraft(
+    { ...DEFAULT_COMPOSER_DRAFT, aspectRatio: '1:1', size: '1024x1024' },
+    edited,
+  );
+  assert.equal(appliedWithRatio.aspectRatio, '16:9');
+  assert.equal(appliedWithRatio.size, '1792x1024');
+
+  saveCustomImageTemplates([edited], storage);
+  const rawStored = JSON.parse(backing.get(IMAGE_STUDIO_CUSTOM_TEMPLATES_STORAGE_KEY)!);
+  assert.equal(rawStored.version, 1);
+  assert.equal(rawStored.templates.length, 1);
+
+  const reloaded = loadCustomImageTemplates(storage);
+  assert.deepEqual(reloaded, [edited]);
+
+  backing.set(IMAGE_STUDIO_CUSTOM_TEMPLATES_STORAGE_KEY, '{corrupt json');
+  assert.deepEqual(loadCustomImageTemplates(storage), []);
+
+  backing.set(
+    IMAGE_STUDIO_CUSTOM_TEMPLATES_STORAGE_KEY,
+    JSON.stringify({ version: 99, templates: [edited] }),
+  );
+  assert.deepEqual(loadCustomImageTemplates(storage), []);
 });
 
 test('browser archive selection enforces a conservative aggregate client limit', () => {
@@ -363,4 +485,100 @@ test('ImageStudioComposer and ImageStudioGallery render localized states cleanly
   assert.match(errorHtml, /role="alert"/);
   assert.match(errorHtml, /重试加载/);
   assert.match(errorHtml, /data-image-studio-archive-state="error"/);
+});
+
+test('ImageStudio custom templates UI renders My Templates, save action, and template modal in en-US and zh-CN', () => {
+  const customTpl = createCustomImageTemplate(
+    {
+      name: 'Studio Hero',
+      description: 'Clean product backdrop',
+      category: 'brand',
+      prompt: 'studio ceramic mug on linen',
+      negativePrompt: 'watermark',
+      quality: 'high',
+      style: 'natural',
+      includeAspectRatio: false,
+    },
+    1000,
+  );
+
+  setLocale('en-US');
+  const composerHtml = renderToStaticMarkup(
+    createElement(ImageStudioComposer, {
+      draft: DEFAULT_COMPOSER_DRAFT,
+      settings: null,
+      generating: false,
+      error: '',
+      template: customTpl,
+      onChange: () => {},
+      onGenerate: () => {},
+      onSaveAsTemplate: () => {},
+    }),
+  );
+  assert.match(composerHtml, /data-image-studio-save-template="true"/);
+  assert.match(composerHtml, /Save current setup as template/);
+  assert.match(composerHtml, /Studio Hero/);
+
+  const galleryHtml = renderToStaticMarkup(
+    createElement(ImageStudioGallery, {
+      items: [],
+      total: 0,
+      searchTotal: 0,
+      loading: false,
+      loadError: '',
+      search: '',
+      categoryFilter: '',
+      categories: [],
+      selectedIds: [],
+      selectedTemplateId: customTpl.id,
+      customTemplates: [customTpl],
+      onSelectCustomTemplate: () => {},
+      onCreateTemplate: () => {},
+      onEditCustomTemplate: () => {},
+      onDeleteCustomTemplate: () => {},
+      archive: idleArchive,
+      ...galleryCallbacks,
+    }),
+  );
+  assert.match(galleryHtml, /data-image-studio-custom-templates="true"/);
+  assert.match(galleryHtml, /My Templates/);
+  assert.match(galleryHtml, /data-image-studio-builtin-templates="true"/);
+  assert.match(galleryHtml, /Built-in Templates/);
+  assert.match(galleryHtml, new RegExp(`data-image-studio-custom-template="${customTpl.id}"`));
+  assert.match(galleryHtml, new RegExp(`data-image-studio-edit-template="${customTpl.id}"`));
+  assert.match(galleryHtml, new RegExp(`data-image-studio-delete-template="${customTpl.id}"`));
+  assert.doesNotMatch(galleryHtml, /⟦imageStudio\./);
+
+  setLocale('zh-CN');
+  const modalHtml = renderToStaticMarkup(
+    createElement(ImageStudioTemplateModal, {
+      open: true,
+      mode: 'create',
+      initialValue: customTemplateInputFromDraft(DEFAULT_COMPOSER_DRAFT),
+      onClose: () => {},
+      onSave: () => {},
+    }),
+  );
+  assert.match(modalHtml, /data-image-studio-template-modal="true"/);
+  assert.match(modalHtml, /保存自定义模板/);
+  assert.match(modalHtml, /同时保存画面比例与尺寸/);
+  assert.doesNotMatch(modalHtml, /⟦imageStudio\./);
+
+  const customSizeModalHtml = renderToStaticMarkup(
+    createElement(ImageStudioTemplateModal, {
+      open: true,
+      mode: 'edit',
+      initialValue: {
+        name: 'Custom Ratio Preset',
+        prompt: 'editorial scene',
+        includeAspectRatio: true,
+        aspectRatio: '21:9',
+        size: '1200x800',
+      },
+      onClose: () => {},
+      onSave: () => {},
+    }),
+  );
+  assert.match(customSizeModalHtml, /<option value="21:9" selected="">21:9<\/option>/);
+  assert.match(customSizeModalHtml, /<option value="1200x800" selected="">1200x800<\/option>/);
 });

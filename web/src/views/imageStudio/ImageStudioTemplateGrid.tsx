@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useT, type Translator } from '../../i18n/store';
-import { Images, Sparkles } from 'lucide-react';
+import { Bookmark, Images, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type {
   ImageStudioCategorySummary,
   ImageStudioItemPublic,
@@ -11,6 +11,7 @@ import {
   templateForCategory,
   type ImageStudioTemplate,
 } from './imageStudioTemplates';
+import type { CustomImageStudioTemplate } from './imageStudioCustomTemplates';
 
 export interface ImageStudioTemplatesProps {
   categories: readonly ImageStudioCategorySummary[];
@@ -18,7 +19,12 @@ export interface ImageStudioTemplatesProps {
   searchTotal: number;
   activeCategory: string;
   selectedTemplateId: string | null;
+  customTemplates?: readonly CustomImageStudioTemplate[];
   onSelectTemplate: (template: ImageStudioTemplate) => void;
+  onSelectCustomTemplate?: (template: CustomImageStudioTemplate) => void;
+  onCreateTemplate?: () => void;
+  onEditCustomTemplate?: (template: CustomImageStudioTemplate) => void;
+  onDeleteCustomTemplate?: (template: CustomImageStudioTemplate) => void;
   onCategoryChange: (category: string) => void;
 }
 
@@ -32,13 +38,23 @@ export function ImageStudioTemplates({
   searchTotal,
   activeCategory,
   selectedTemplateId,
+  customTemplates = [],
   onSelectTemplate,
+  onSelectCustomTemplate,
+  onCreateTemplate,
+  onEditCustomTemplate,
+  onDeleteCustomTemplate,
   onCategoryChange,
 }: ImageStudioTemplatesProps) {
   const { t } = useT();
   const categoryNames = new Map<string, string>();
   for (const template of IMAGE_STUDIO_TEMPLATES) {
     categoryNames.set(template.category, t(template.titleKey));
+  }
+  for (const custom of customTemplates) {
+    if (custom.category && !categoryNames.has(custom.category)) {
+      categoryNames.set(custom.category, custom.category);
+    }
   }
   for (const entry of categories) {
     if (!categoryNames.has(entry.category)) {
@@ -51,51 +67,166 @@ export function ImageStudioTemplates({
 
   return (
     <section className="image-studio-templates" aria-labelledby="image-studio-templates-heading">
-      <div className="image-studio-section-head">
-        <div>
-          <h4 id="image-studio-templates-heading">{t('imageStudio.templates.heading')}</h4>
-          <p>{t('imageStudio.templates.hint')}</p>
+      <div
+        className="image-studio-template-group"
+        data-image-studio-custom-templates="true"
+      >
+        <div className="image-studio-section-head">
+          <div>
+            <h4>
+              {t('imageStudio.templates.myHeading')}
+              <span className="image-studio-template-group-count">
+                {customTemplates.length}
+              </span>
+            </h4>
+            <p>{t('imageStudio.templates.myHint')}</p>
+          </div>
+          {onCreateTemplate ? (
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              data-image-studio-new-template="true"
+              onClick={onCreateTemplate}
+            >
+              <Plus size={13} aria-hidden="true" />
+              <span>{t('imageStudio.templates.newTemplate')}</span>
+            </button>
+          ) : null}
         </div>
+
+        {customTemplates.length === 0 ? (
+          <p className="image-studio-custom-empty" data-image-studio-custom-empty="true">
+            {t('imageStudio.templates.myEmptyHint')}
+          </p>
+        ) : (
+          <div className="image-studio-template-grid">
+            {customTemplates.map((template) => {
+              const selected = selectedTemplateId === template.id;
+              const ratioLabel = template.aspectRatio
+                ? template.size
+                  ? `${template.aspectRatio} · ${template.size}`
+                  : template.aspectRatio
+                : template.size ?? '';
+              return (
+                <div
+                  key={template.id}
+                  className="image-studio-template-card-wrap"
+                  data-image-studio-custom-card={template.id}
+                >
+                  <button
+                    type="button"
+                    className="image-studio-template-card image-studio-template-card--custom"
+                    data-image-studio-custom-template={template.id}
+                    aria-pressed={selected}
+                    onClick={() => onSelectCustomTemplate?.(template)}
+                  >
+                    <span className="image-studio-template-card-top">
+                      <span
+                        className="image-studio-template-icon image-studio-template-icon--custom"
+                        aria-hidden="true"
+                      >
+                        <Bookmark size={14} />
+                      </span>
+                      <span className="image-studio-template-tag image-studio-template-tag--custom">
+                        {t('imageStudio.templates.customTag')}
+                      </span>
+                    </span>
+                    <span className="image-studio-template-name">{template.name}</span>
+                    <span className="image-studio-template-description">
+                      {template.description || template.prompt}
+                    </span>
+                    <span className="image-studio-template-meta">
+                      <span>
+                        {template.category || t('imageStudio.templates.uncategorized')}
+                      </span>
+                      {ratioLabel ? <span>{ratioLabel}</span> : null}
+                    </span>
+                  </button>
+                  {onEditCustomTemplate || onDeleteCustomTemplate ? (
+                    <div className="image-studio-template-card-actions">
+                      {onEditCustomTemplate ? (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          data-image-studio-edit-template={template.id}
+                          aria-label={t('imageStudio.templates.editAria', { title: template.name })}
+                          title={t('imageStudio.templates.edit')}
+                          onClick={() => onEditCustomTemplate(template)}
+                        >
+                          <Pencil size={12} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      {onDeleteCustomTemplate ? (
+                        <button
+                          type="button"
+                          className="icon-button image-studio-delete-btn"
+                          data-image-studio-delete-template={template.id}
+                          aria-label={t('imageStudio.templates.deleteAria', { title: template.name })}
+                          title={t('imageStudio.templates.delete')}
+                          onClick={() => onDeleteCustomTemplate(template)}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <div className="image-studio-template-grid">
-        {IMAGE_STUDIO_TEMPLATES.map((template) => {
-          const count = countFor(categories, template.category);
-          const latest = items.find((item) => item.params.category === template.category);
-          const resolution = latest ? imageResolutionLabel(latest) : '';
-          const selected = selectedTemplateId === template.id;
-          return (
-            <button
-              key={template.id}
-              type="button"
-              className="image-studio-template-card"
-              data-image-studio-template={template.id}
-              aria-pressed={selected}
-              onClick={() => onSelectTemplate(template)}
-            >
-              <span className="image-studio-template-card-top">
-                <span className="image-studio-template-icon" aria-hidden="true">
-                  <Sparkles size={14} />
+      <div
+        className="image-studio-template-group"
+        data-image-studio-builtin-templates="true"
+      >
+        <div className="image-studio-section-head">
+          <div>
+            <h4 id="image-studio-templates-heading">{t('imageStudio.templates.heading')}</h4>
+            <p>{t('imageStudio.templates.hint')}</p>
+          </div>
+        </div>
+
+        <div className="image-studio-template-grid">
+          {IMAGE_STUDIO_TEMPLATES.map((template) => {
+            const count = countFor(categories, template.category);
+            const latest = items.find((item) => item.params.category === template.category);
+            const resolution = latest ? imageResolutionLabel(latest) : '';
+            const selected = selectedTemplateId === template.id;
+            return (
+              <button
+                key={template.id}
+                type="button"
+                className="image-studio-template-card"
+                data-image-studio-template={template.id}
+                aria-pressed={selected}
+                onClick={() => onSelectTemplate(template)}
+              >
+                <span className="image-studio-template-card-top">
+                  <span className="image-studio-template-icon" aria-hidden="true">
+                    <Sparkles size={14} />
+                  </span>
+                  <span className="image-studio-template-tag">
+                    {t('imageStudio.templates.builtIn')}
+                  </span>
                 </span>
-                <span className="image-studio-template-tag">
-                  {t('imageStudio.templates.builtIn')}
+                <span className="image-studio-template-name">{t(template.titleKey)}</span>
+                <span className="image-studio-template-description">
+                  {t(template.descriptionKey)}
                 </span>
-              </span>
-              <span className="image-studio-template-name">{t(template.titleKey)}</span>
-              <span className="image-studio-template-description">
-                {t(template.descriptionKey)}
-              </span>
-              <span className="image-studio-template-meta">
-                <span>
-                  {count > 0
-                    ? t('imageStudio.templates.resultCount', { count: String(count) })
-                    : t('imageStudio.templates.noResults')}
+                <span className="image-studio-template-meta">
+                  <span>
+                    {count > 0
+                      ? t('imageStudio.templates.resultCount', { count: String(count) })
+                      : t('imageStudio.templates.noResults')}
+                  </span>
+                  {resolution ? <span>{resolution}</span> : null}
                 </span>
-                {resolution ? <span>{resolution}</span> : null}
-              </span>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="image-studio-category-row" aria-label={t('imageStudio.templates.categories')}>
