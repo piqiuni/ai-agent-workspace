@@ -255,7 +255,11 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       workspaceScope = matched.scope;
       workspaceCwd = matched.target;
     } catch (error) {
-      if (error instanceof WorkspaceScopeError && context.host.config.kind === "local") {
+      if (
+        error instanceof WorkspaceScopeError &&
+        error.code === "path_unverified" &&
+        context.host.config.kind === "local"
+      ) {
         if (!path.isAbsolute(requestedCwd)) {
           res.status(400).json({ error: "cwd must be an absolute directory", code: "invalid_path" });
           return;

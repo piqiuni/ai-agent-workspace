@@ -70,7 +70,7 @@ if [ ! -r "$root" ] || [ ! -x "$root" ]; then
   printf 'permission_denied\\n'
   exit 4
 fi
-cd "$root" || exit 4
+cd -- "$root" || exit 4
 printf 'root=%s\\n' "$(pwd -P)"
 printf 'platform=%s\\n' "$(uname -s)"
 printf 'home=%s\\n' "$HOME"

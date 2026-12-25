@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import express from "express";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 import type { RemoteAsyncResult } from "../src/rpc/host-connection.js";
 
 const tempBase = await realpath(os.tmpdir());
@@ -11,6 +14,7 @@ const temp = await mkdtemp(path.join(tempBase, "issue-609-auto-verify-"));
 const dataDir = path.join(temp, "data");
 fs.mkdirSync(dataDir, { recursive: true });
 process.env.CODEX_HUB_DATA = dataDir;
+process.env.CODEX_HUB_SECRET = "issue-609-test-secret";
 
 const {
   createUser,
@@ -18,6 +22,8 @@ const {
   insertHost,
   insertWorkspace,
 } = await import("../src/db.js");
+const { createSessionToken, hashPassword } = await import("../src/auth.js");
+const { sessionListRouter } = await import("../src/routes/sessions/list.js");
 const { WorkspaceScopeError, resolveScopedHostPath } = await import(
   "../src/hostPathScope.js"
 );
@@ -460,4 +466,78 @@ test("Issue #609 single-flight deduplication prevents concurrent SSH probes for 
   assert.equal(r2.mapping.state, "verified");
   assert.equal(scope.root, "/srv/sf-repo");
   assert.equal(probeCalls, 1);
+});
+
+test("Issue #609 POST /:id/sessions with bare cwd fails closed with 403 permission_denied on local host", async () => {
+  const userId = makeUser("session-bare-cwd-eacces");
+  const user = createUser({
+    id: `${userId}-http`,
+    username: `${userId}-http-name`,
+    passwordHash: hashPassword("secret-609"),
+    role: "admin",
+  });
+  const localHost = insertHost(user.id, "host-local-eacces-609", {
+    name: "Local EACCES 609",
+    kind: "local",
+  });
+  const deniedDir = path.join(temp, "local-denied-session-cwd");
+  fs.mkdirSync(deniedDir, { recursive: true });
+  const realDeniedDir = fs.realpathSync(deniedDir);
+  insertWorkspace({
+    id: "ws-local-eacces-609",
+    userId: user.id,
+    projectId: null,
+    hostId: localHost.id,
+    cwd: realDeniedDir,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const cookies: Record<string, string> = {};
+    for (const part of String(req.headers.cookie ?? "").split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0) cookies[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+    }
+    (req as { cookies?: Record<string, string> }).cookies = cookies;
+    next();
+  });
+  app.use("/api/hosts", sessionListRouter);
+  const listener = await listenOnEphemeralPort(() => http.createServer(app));
+  const cookie = `ch_session=${createSessionToken(user.id)}`;
+  const originalAccessSync = fs.accessSync;
+
+  try {
+    fs.accessSync = ((target: fs.PathLike, mode?: number) => {
+      if (path.resolve(String(target)).toLowerCase() === realDeniedDir.toLowerCase()) {
+        const err = new Error("EACCES: permission denied") as NodeJS.ErrnoException;
+        err.code = "EACCES";
+        throw err;
+      }
+      return originalAccessSync(target, mode);
+    }) as typeof fs.accessSync;
+
+    const response = await fetch(
+      `${listener.url}/api/hosts/${localHost.id}/sessions`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ provider: "codex", cwd: realDeniedDir }),
+      },
+    );
+    assert.equal(response.status, 403);
+    const body = (await response.json()) as { code?: string };
+    assert.equal(body.code, "permission_denied");
+    assert.equal(
+      getPathMappingForWorkspace(user.id, "ws-local-eacces-609")?.errorCode,
+      "permission_denied",
+    );
+  } finally {
+    fs.accessSync = originalAccessSync;
+    listener.server.closeAllConnections();
+    await new Promise<void>((resolve) => listener.server.close(() => resolve()));
+  }
 });

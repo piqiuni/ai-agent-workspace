@@ -283,6 +283,61 @@ test("Issue #609 client verifyWorkspaceAndRefresh deduplicates concurrent probes
       null,
     );
     assert.equal(verifyCalls, 1);
+
+    // Auth epoch isolation: switching users while User A's verify is in flight
+    // clears verifying state and starts a fresh probe for User B instead of
+    // reusing User A's in-flight promise.
+    const releases: Array<
+      (value: { workspace: Workspace; verification: PathMapping }) => void
+    > = [];
+    api.verifyWorkspace = () => {
+      verifyCalls += 1;
+      return new Promise((resolve) => {
+        releases.push(resolve);
+      });
+    };
+
+    const userAPending = verifyWorkspaceAndRefresh(ws.id);
+    assert.equal(verifyCalls, 2);
+    assert.equal(isWorkspaceVerifying(ws.id), true);
+
+    setWorkspaceStateAuthUser("issue-609-user-b");
+    assert.equal(
+      isWorkspaceVerifying(ws.id),
+      false,
+      "auth user transition must clear previous user's verifying state",
+    );
+
+    const userBWs = makeWorkspace(ws.id, "ssh-1", "/srv/user-b");
+    const userBVerified: Workspace = {
+      ...userBWs,
+      verification: makeMapping(userBWs, "verified"),
+    };
+    api.workspaces = async () => ({ workspaces: [userBVerified] });
+
+    const userBPending = verifyWorkspaceAndRefresh(ws.id);
+    assert.equal(
+      verifyCalls,
+      3,
+      "User B must start a fresh verification probe rather than reusing User A's promise",
+    );
+    assert.equal(isWorkspaceVerifying(ws.id), true);
+
+    // Resolve User A's stale probe first; it must not clear User B's verifying state or publish.
+    releases[0]!({ workspace: verified, verification: verified.verification! });
+    const userAResult = await userAPending;
+    assert.equal(userAResult.published, false);
+    assert.equal(isWorkspaceVerifying(ws.id), true);
+
+    // Resolve User B's probe cleanly.
+    releases[1]!({
+      workspace: userBVerified,
+      verification: userBVerified.verification!,
+    });
+    const userBResult = await userBPending;
+    assert.equal(userBResult.published, true);
+    assert.equal(userBResult.workspace.cwd, "/srv/user-b");
+    assert.equal(isWorkspaceVerifying(ws.id), false);
   } finally {
     unsubscribe();
     api.verifyWorkspace = originalVerify;
