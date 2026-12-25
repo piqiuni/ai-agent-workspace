@@ -14,7 +14,6 @@ import {
   openAgyConversation,
   snapshotAgyState,
 } from "../agy.js";
-import { discoverClaudeSessions, readClaudeTranscript } from "../claude.js";
 import { registerManagedCodexInput } from "../codexInput.js";
 import { isHostDisabled } from "../hostDisabled.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
@@ -25,7 +24,6 @@ import { executeSessionMessageInput } from "../mobile/composer/sessionInputAppli
 import { classifyProbeFailure } from "../probe.js";
 import { latestProviderProbe } from "../provider-probe.js";
 import {
-  acpSessionFor,
   acpSessionSnapshot,
   createAcpSession,
   hostSupportsAcp,
@@ -36,22 +34,16 @@ import {
   mapGenericPermissionToClaudeMode,
 } from "../providers/claude/localResume.js";
 import { startLocalEphemeralCodexThread } from "../providers/codex/ephemeralTurn.js";
-import { cachedSession, listSessions, mapThread, readSession } from "../sessions.js";
+import { mapThread } from "../sessions.js";
 import { rememberSummary } from "../sessions/cache.js";
+import { isPaseoSessionId } from "../sessions/localPaseoSessions.js";
 import {
-  discoverLocalAgySessions,
-  readLocalAgySessionTranscript,
-} from "../sessions/localAgySessions.js";
-import {
-  isPaseoSessionId,
-  readLocalPaseoSessionTranscript,
-} from "../sessions/localPaseoSessions.js";
-import {
-  discoverRemoteAgySessions,
-  readRemoteAgySessionTranscript,
-} from "../sessions/remoteAgySessions.js";
+  createDefaultTranscriptReader,
+  TranscriptReaderError,
+  type UnifiedTranscriptReader,
+  type UnifiedTranscriptReadResult,
+} from "../sessions/transcriptReader.js";
 import { peekHostTelemetry } from "../telemetry.js";
-import { pathBasenameLabel } from "./sanitize.js";
 import {
   ExternalMcpDomainError,
   type ExternalMcpApprovalOptionRecord,
@@ -176,43 +168,40 @@ function mapHostRecord(userId: string, host: HostRow): ExternalMcpHostRecord {
   };
 }
 
-function projectRawTranscript(
-  hostId: string,
-  sessionId: string,
-  provider: string,
-  raw: Record<string, unknown>,
-  maxTurns: number,
-): ExternalMcpSessionReadRecord {
-  const session = (raw.session ?? {}) as Record<string, unknown>;
-  const rawTurns = Array.isArray(raw.turns) ? (raw.turns as Record<string, unknown>[]) : [];
-  const slice = rawTurns.slice(-maxTurns);
-  const turns: ExternalMcpTranscriptTurnRecord[] = slice.map((turn, idx) => {
-    const rawItems = Array.isArray(turn.items) ? (turn.items as Record<string, unknown>[]) : [];
-    const items: ExternalMcpTranscriptItemRecord[] = rawItems.map((item) => ({
-      ...(typeof item.id === "string" ? { id: item.id } : {}),
-      ...(typeof item.role === "string" ? { role: item.role } : {}),
-      type: typeof item.type === "string" ? item.type : "unknown",
+function mapTranscriptReaderError(error: unknown): never {
+  if (error instanceof TranscriptReaderError) {
+    throw new ExternalMcpDomainError(error.code, error.message, error.status);
+  }
+  throw error;
+}
+
+function projectUnifiedTranscript(result: UnifiedTranscriptReadResult): ExternalMcpSessionReadRecord {
+  const turns: ExternalMcpTranscriptTurnRecord[] = result.turns.map((turn) => {
+    const items: ExternalMcpTranscriptItemRecord[] = turn.items.map((item) => ({
+      ...(item.id ? { id: item.id } : {}),
+      ...(item.role ? { role: item.role } : {}),
+      type: item.type,
       ...(typeof item.text === "string" ? { text: item.text } : {}),
-      ...(typeof item.name === "string" ? { name: item.name } : {}),
-      ...(typeof item.status === "string" ? { status: item.status } : {}),
+      ...(item.name ? { name: item.name } : {}),
+      ...(item.status ? { status: item.status } : {}),
       ...(typeof item.output === "string" ? { output: item.output } : {}),
     }));
     return {
-      id: typeof turn.id === "string" ? turn.id : String(idx),
-      status: typeof turn.status === "string" ? turn.status : "unknown",
+      id: turn.id,
+      status: turn.status,
       items,
     };
   });
   return {
-    hostId,
-    sessionId,
-    provider,
-    title: typeof session.title === "string" ? session.title : "",
-    status: typeof session.status === "string" ? session.status : "unknown",
-    cwd: typeof session.cwd === "string" ? session.cwd : null,
-    updatedAt: typeof session.updatedAt === "number" ? session.updatedAt : null,
+    hostId: result.hostId,
+    sessionId: result.sessionId,
+    provider: result.provider,
+    title: result.title,
+    status: result.status,
+    cwd: result.cwd,
+    updatedAt: result.updatedAt,
     turns,
-    truncated: rawTurns.length > maxTurns,
+    truncated: result.truncated,
   };
 }
 
@@ -231,7 +220,10 @@ function approvalOptionsOf(raw: unknown): ExternalMcpApprovalOptionRecord[] {
     .filter((entry): entry is ExternalMcpApprovalOptionRecord => entry !== null);
 }
 
-export function createDefaultExternalMcpBackend(): ExternalMcpBackend {
+export function createDefaultExternalMcpBackend(
+  deps: { transcriptReader?: UnifiedTranscriptReader } = {},
+): ExternalMcpBackend {
+  const transcriptReader = deps.transcriptReader ?? createDefaultTranscriptReader();
   return {
     listHosts(userId, opts) {
       const rows = listHosts(userId).filter((host) => opts.includeDisabled || host.config.enabled !== false);
@@ -261,124 +253,45 @@ export function createDefaultExternalMcpBackend(): ExternalMcpBackend {
     async listSessions(userId, opts) {
       const host = ownedEnabledHost(userId, opts.hostId);
       const enabledProviders = enabledHostProviders(host.config);
-      const sessions: ExternalMcpSessionSummaryRecord[] = [];
-      const warnings: string[] = [];
-      const needle = opts.search?.toLowerCase() ?? "";
-
-      if (enabledProviders.includes("codex")) {
-        try {
-          const connection = connectionFor(userId, host);
-          const result = await listSessions(connection, {
-            limit: opts.limit,
-            search: opts.search ?? null,
-            requestTimeoutMs: 12_000,
-          });
-          for (const entry of result.sessions) {
-            sessions.push({
-              id: entry.id,
-              provider: "codex",
-              title: entry.title,
-              cwd: entry.cwd,
-              status: entry.status,
-              updatedAt: entry.updatedAt,
-            });
-          }
-        } catch (error) {
-          warnings.push(`codex: ${error instanceof Error ? error.message : "unavailable"}`);
-        }
+      try {
+        const result = await transcriptReader.listSessions(userId, {
+          hostId: host.id,
+          limit: opts.limit,
+          search: opts.search,
+          providers: enabledProviders,
+          includePaseo: false,
+          includeDirectModel: false,
+        });
+        const sessions: ExternalMcpSessionSummaryRecord[] = result.sessions.map((entry) => ({
+          id: entry.id,
+          provider: entry.provider,
+          title: entry.title,
+          cwd: entry.cwd,
+          status: entry.status,
+          updatedAt: entry.updatedAt,
+        }));
+        return {
+          sessions,
+          warnings: result.warnings,
+          truncated: result.truncated,
+        };
+      } catch (error) {
+        mapTranscriptReaderError(error);
       }
-      if ((host.config.kind === "local" || host.config.kind === "ssh") && enabledProviders.includes("claude-code")) {
-        try {
-          const claude = await discoverClaudeSessions(host.config, opts.limit, 10_000);
-          for (const entry of claude) {
-            sessions.push({
-              id: `claude:${entry.nativeId}`,
-              provider: "claude-code",
-              title: entry.title,
-              cwd: entry.cwd,
-              status: entry.status,
-              updatedAt: entry.updatedAt,
-            });
-          }
-        } catch (error) {
-          warnings.push(`claude-code: ${error instanceof Error ? error.message : "unavailable"}`);
-        }
-      }
-      if (enabledProviders.includes("agy")) {
-        try {
-          const agy =
-            host.config.kind === "local"
-              ? discoverLocalAgySessions({ limit: opts.limit })
-              : host.config.kind === "ssh"
-                ? await discoverRemoteAgySessions(host.config, { limit: opts.limit })
-                : [];
-          for (const entry of agy) {
-            sessions.push({
-              id: entry.id,
-              provider: "agy",
-              title: entry.title,
-              cwd: entry.cwd,
-              status: entry.status,
-              updatedAt: entry.updatedAt,
-            });
-          }
-        } catch (error) {
-          warnings.push(`agy: ${error instanceof Error ? error.message : "unavailable"}`);
-        }
-      }
-
-      const filtered = needle
-        ? sessions.filter((s) => `${s.id} ${s.title} ${pathBasenameLabel(s.cwd) ?? ""}`.toLowerCase().includes(needle))
-        : sessions;
-      filtered.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-      return {
-        sessions: filtered.slice(0, opts.limit),
-        warnings,
-        truncated: filtered.length > opts.limit,
-      };
     },
 
     async readSession(userId, opts) {
       const host = ownedEnabledHost(userId, opts.hostId);
-      const sid = opts.sessionId;
-      if (isPaseoSessionId(sid)) {
-        if (host.config.kind !== "local") {
-          throw new ExternalMcpDomainError("not_found", "Paseo session not found", 404);
-        }
-        const raw = readLocalPaseoSessionTranscript(sid, { turns: opts.turns });
-        return projectRawTranscript(host.id, sid, "paseo", raw as unknown as Record<string, unknown>, opts.turns);
-      }
-      if (sid.startsWith("agy:")) {
-        const cid = sid.slice("agy:".length);
-        const acp = acpSessionFor(userId, host.id, cid);
-        if (acp) {
-          return projectRawTranscript(host.id, sid, "agy", acpSessionSnapshot(acp) as unknown as Record<string, unknown>, opts.turns);
-        }
-        if (host.config.kind === "local") {
-          const raw = readLocalAgySessionTranscript(sid, { turns: opts.turns });
-          return projectRawTranscript(host.id, sid, "agy", raw as unknown as Record<string, unknown>, opts.turns);
-        }
-        if (host.config.kind === "ssh") {
-          const raw = await readRemoteAgySessionTranscript(host.config, cid, { turns: opts.turns });
-          if (!raw) throw new ExternalMcpDomainError("not_found", "AGY session not found", 404);
-          return projectRawTranscript(host.id, sid, "agy", raw as unknown as Record<string, unknown>, opts.turns);
-        }
-        throw new ExternalMcpDomainError("unsupported_host", "AGY transcript unavailable on this host", 409);
-      }
-      if (sid.startsWith("claude:")) {
-        const raw = await readClaudeTranscript(host.config, sid.slice("claude:".length), { turns: opts.turns });
-        return projectRawTranscript(host.id, sid, "claude-code", raw as unknown as Record<string, unknown>, opts.turns);
-      }
-      const connection = connectionFor(userId, host);
       try {
-        const raw = await readSession(connection, host.id, sid, { turns: opts.turns });
-        return projectRawTranscript(host.id, sid, "codex", raw as unknown as Record<string, unknown>, opts.turns);
+        const result = await transcriptReader.readSession(userId, {
+          hostId: host.id,
+          sessionId: opts.sessionId,
+          turns: opts.turns,
+          includeToolOutput: true,
+        });
+        return projectUnifiedTranscript(result);
       } catch (error) {
-        const fallback = cachedSession(host.id, sid);
-        if (fallback) {
-          return projectRawTranscript(host.id, sid, "codex", fallback as unknown as Record<string, unknown>, opts.turns);
-        }
-        throw error;
+        mapTranscriptReaderError(error);
       }
     },
 

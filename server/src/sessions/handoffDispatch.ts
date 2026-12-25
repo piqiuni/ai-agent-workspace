@@ -2,12 +2,10 @@ import crypto from "node:crypto";
 import type { ProviderId } from "../contracts.js";
 import { getUserClaudeResumeMode, type HostRow } from "../db.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, sendAgyMessage } from "../agy.js";
-import { readClaudeTranscript } from "../claude.js";
 import { registerManagedCodexInput, withCodexInput } from "../codexInput.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
 import {
   acpSessionFor,
-  acpSessionSnapshot,
   createAcpSession,
   hostSupportsAcp,
   startAcpPrompt,
@@ -16,7 +14,6 @@ import { isLocalAgyResumeActive, sendLocalAgyResumeMessage } from "../providers/
 import {
   activeLocalClaudeTurns,
   createLocalClaudeSession,
-  getPendingLocalClaudeSession,
   inspectLocalClaudeSessionOccupancy,
   isWithinLocalClaudeHubGrace,
   mapGenericPermissionToClaudeMode,
@@ -29,10 +26,10 @@ import {
   startLocalEphemeralCodexThread,
 } from "../providers/codex/ephemeralTurn.js";
 import { inspectLocalCodexExternalBusy } from "../providers/codex/writerLock.js";
-import { cachedSession, mapThread, readSession } from "../sessions.js";
+import { mapThread } from "../sessions.js";
 import { rememberSummary } from "./cache.js";
-import { inspectLocalAgyBusyState, readLocalAgySessionTranscript } from "./localAgySessions.js";
-import { readRemoteAgySessionTranscript } from "./remoteAgySessions.js";
+import { inspectLocalAgyBusyState } from "./localAgySessions.js";
+import { createDefaultTranscriptReader } from "./transcriptReader.js";
 import type { TranscriptTurn } from "./types.js";
 
 export class HandoffError extends Error {
@@ -109,6 +106,8 @@ function codexPermissionPolicies(permission: string | null | undefined) {
   return {};
 }
 
+const defaultTranscriptReader = createDefaultTranscriptReader();
+
 export async function readSourceSessionContext(
   userId: string,
   host: HostRow,
@@ -117,53 +116,19 @@ export async function readSourceSessionContext(
   maxTurns = 500,
 ): Promise<SourceSessionContext> {
   try {
-    if (provider === "agy") {
-      const cid = sessionId.startsWith("agy:") ? sessionId.slice(4) : sessionId;
-      const acp = acpSessionFor(userId, host.id, cid);
-      if (acp) {
-        const snap = acpSessionSnapshot(acp);
-        return { provider, title: snap.session.title, cwd: snap.session.cwd, turns: snap.turns };
-      }
-      if (host.config.kind === "local") {
-        const local = readLocalAgySessionTranscript(sessionId, { turns: maxTurns });
-        return { provider, title: local.session.title, cwd: local.session.cwd, turns: local.turns };
-      }
-      if (host.config.kind === "ssh") {
-        const remote = await readRemoteAgySessionTranscript(host.config, cid, { turns: maxTurns });
-        if (remote) {
-          return { provider, title: remote.session.title, cwd: remote.session.cwd, turns: remote.turns };
-        }
-      }
-      if (hostSupportsAgy(host)) {
-        const state = await openAgyConversation(userId, host, cid);
-        return { provider, title: state.session.title, cwd: state.session.cwd, turns: state.turns };
-      }
-      return { provider, title: null, cwd: null, turns: [] };
-    }
-    if (provider === "claude-code") {
-      const nativeId = sessionId.startsWith("claude:") ? sessionId.slice(7) : sessionId;
-      const pending = getPendingLocalClaudeSession(sessionId);
-      if (pending) {
-        const active = activeLocalClaudeTurns.get(pending.nativeId);
-        return { provider, title: pending.title, cwd: pending.cwd, turns: active ? [active.turn] : [] };
-      }
-      const res = await readClaudeTranscript(host.config, nativeId, { turns: maxTurns });
-      return { provider, title: res.session.title, cwd: res.session.cwd, turns: res.turns };
-    }
-    const cached = cachedSession(host.id, sessionId);
-    if (cached && cached.turns.length >= maxTurns) {
-      return { provider, title: cached.session.title, cwd: cached.session.cwd, turns: cached.turns };
-    }
-    try {
-      const connection = connectionFor(userId, host);
-      const res = await readSession(connection, host.id, sessionId, { turns: maxTurns });
-      return { provider, title: res.session.title, cwd: res.session.cwd, turns: res.turns };
-    } catch {
-      if (cached && cached.turns.length > 0) {
-        return { provider, title: cached.session.title, cwd: cached.session.cwd, turns: cached.turns };
-      }
-      return { provider, title: null, cwd: null, turns: [] };
-    }
+    const result = await defaultTranscriptReader.readSession(userId, {
+      hostId: host.id,
+      sessionId,
+      provider,
+      turns: maxTurns,
+      preferCache: true,
+    });
+    return {
+      provider,
+      title: result.title || null,
+      cwd: result.cwd,
+      turns: result.rawTurns ?? [],
+    };
   } catch {
     return { provider, title: null, cwd: null, turns: [] };
   }

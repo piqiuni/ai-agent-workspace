@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import { agentAgy, agentSessionFor } from "./agents.js";
-import { hostSupportsAgy, listAgyConversations } from "./agy.js";
+import { hostSupportsAgy } from "./agy.js";
 import {
   conversationIdentityKey,
   type ConversationIdentity,
@@ -8,15 +7,12 @@ import {
 } from "./contracts.js";
 import { ensureHostEnabled } from "./hostDisabled.js";
 import type { HostRow } from "./db.js";
-import { connectionFor } from "./hub.js";
+import type { SessionSummary, TranscriptTurn } from "./sessions.js";
+import { redactSensitiveText } from "./sessions/redaction.js";
 import {
-  mapItem,
-  normalizeEpoch,
-  readSession,
-  type SessionSummary,
-  type TranscriptItem,
-  type TranscriptTurn,
-} from "./sessions.js";
+  createDefaultTranscriptReader,
+  TranscriptReaderError,
+} from "./sessions/transcriptReader.js";
 
 export const MAX_MENTION_TURNS = 8;
 export const MAX_MENTION_ITEMS = 32;
@@ -149,14 +145,16 @@ export function buildMentionCitation(
 
   let remaining = MAX_MENTION_CHARS;
   const items = selected.items.map((item) => {
-    const text = clip(item.text, remaining);
+    const scrubbed = redactSensitiveText(item.text);
+    const text = clip(scrubbed, remaining);
     remaining = Math.max(0, remaining - text.length);
     return { ...item, text };
   });
-  const text = items
-    .map((item) => `${item.type === "userMessage" ? "User" : "Assistant"}: ${item.text}`)
-    .join("\n\n")
-    .slice(0, MAX_MENTION_CHARS);
+  const text = redactSensitiveText(
+    items
+      .map((item) => `${item.type === "userMessage" ? "User" : "Assistant"}: ${item.text}`)
+      .join("\n\n"),
+  ).slice(0, MAX_MENTION_CHARS);
   const identityKey = conversationIdentityKey(identity);
   const href =
     identity.providerId === "agy"
@@ -182,8 +180,8 @@ export function buildMentionCitation(
       href,
     },
     summary: {
-      title: summary.title,
-      preview: summary.preview ? summary.preview.slice(0, 500) : null,
+      title: redactSensitiveText(summary.title, 240),
+      preview: summary.preview ? redactSensitiveText(summary.preview, 500) : null,
       workspaceId: options.workspaceId ?? null,
       updatedAt: summary.updatedAt,
       status: summary.status,
@@ -283,7 +281,7 @@ export function buildCitationContext(
   let remaining = MAX_CONTEXT_CHARS;
   const sections: string[] = [];
   for (const [index, citation] of citations.entries()) {
-    const body = citation.text.slice(0, Math.max(0, remaining));
+    const body = redactSensitiveText(citation.text).slice(0, Math.max(0, remaining));
     remaining = Math.max(0, remaining - body.length);
     sections.push(
       [
@@ -291,7 +289,7 @@ export function buildCitationContext(
         `Provider: ${citation.source.providerId}`,
         `Host: ${citation.source.hostId}`,
         `Conversation: ${citation.identityKey}`,
-        `Title: ${citation.summary.title}`,
+        `Title: ${redactSensitiveText(citation.summary.title, 240)}`,
         `Captured: ${new Date(citation.capturedAt).toISOString()}`,
         `Snapshot: frozen (read-only)`,
         "Content:",
@@ -328,74 +326,29 @@ export function frozenMentionCitation(
   };
 }
 
-function mapAgyTurns(raw: unknown, hostId: string, cwd: string | null): TranscriptTurn[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((entry) => {
-    const turn = (entry ?? {}) as Record<string, unknown>;
-    const rawItems = Array.isArray(turn.items) ? turn.items : [];
-    return {
-      id: String(turn.id ?? ""),
-      status: String(turn.status ?? "completed"),
-      startedAt: normalizeEpoch(turn.startedAt),
-      completedAt: normalizeEpoch(turn.completedAt),
-      durationMs: Number.isFinite(Number(turn.durationMs)) ? Number(turn.durationMs) : null,
-      items: rawItems
-        .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
-        .map((item) => mapItem(item, hostId, cwd)),
-      error: null,
-    };
-  });
-}
+const defaultTranscriptReader = createDefaultTranscriptReader();
 
-async function readAgyMention(
-  userId: string,
-  host: HostRow,
-  nativeId: string,
-  turns: number,
-): Promise<{ summary: SessionSummary; turns: TranscriptTurn[] }> {
-  if (!hostSupportsAgy(host)) {
-    throw new MentionRequestError("AGY is not available on this host", 409, "conflict");
+function mapReaderErrorToMention(error: unknown): never {
+  if (error instanceof TranscriptReaderError) {
+    if (error.code === "not_found") {
+      throw new MentionRequestError(error.message, 404, "not_found");
+    }
+    if (error.code === "validation_failed") {
+      throw new MentionRequestError(error.message, 400, "validation_failed");
+    }
+    if (error.code === "host_disabled") {
+      throw new Error("host is disabled");
+    }
+    if (
+      error.code === "host_offline" ||
+      error.code === "unsupported_host" ||
+      error.code === "provider_disabled"
+    ) {
+      throw new MentionRequestError(error.message, 409, "conflict");
+    }
+    throw new MentionRequestError(error.message, 502, "upstream_failed");
   }
-  const session = agentSessionFor(userId, host.id);
-  if (!session) throw new MentionRequestError("the agent is not connected", 409, "conflict");
-
-  const listed = await listAgyConversations(userId, host, {
-    force: true,
-    includeInternal: true,
-    includeEmpty: true,
-  });
-  const conversation = listed.conversations.find((entry) => entry.conversationId === nativeId);
-  if (!conversation) {
-    throw new MentionRequestError("AGY conversation was not found", 404, "not_found");
-  }
-  const history = (await agentAgy(
-    session,
-    host.id,
-    "history",
-    { conversationId: nativeId, limit: 400 },
-    60_000,
-  )) as { turns?: unknown[]; warning?: string | null };
-  const cwd = conversation.workspace;
-  return {
-    summary: {
-      id: conversation.id,
-      title: conversation.title,
-      cwd,
-      nativeProjectId: conversation.nativeProjectId,
-      projectId: conversation.projectId,
-      source: "agy",
-      updatedAt: conversation.updatedAt,
-      createdAt: null,
-      status: conversation.status,
-      model: null,
-      reasoningEffort: null,
-      preview: conversation.preview,
-      liveOwner: null,
-      ownership: "unknown",
-      rolloutPath: null,
-    },
-    turns: mapAgyTurns(history.turns, host.id, cwd).slice(-turns),
-  };
+  throw error;
 }
 
 /** Read only one explicitly named conversation; never write or start a turn. */
@@ -421,23 +374,38 @@ export async function readMention(
     nativeId,
   };
 
-  if (provider === "codex") {
-    const result = await readSession(connectionFor(userId, host), host.id, nativeId, {
+  if (provider !== "codex" && provider !== "agy") {
+    throw new MentionRequestError(
+      "Claude Code transcript is not readable through mentions",
+      409,
+      "conflict",
+    );
+  }
+  if (provider === "agy" && !hostSupportsAgy(host)) {
+    throw new MentionRequestError("AGY is not available on this host", 409, "conflict");
+  }
+
+  try {
+    const result = await defaultTranscriptReader.readSession(userId, {
+      hostId: host.id,
+      sessionId: provider === "agy" ? `agy:${nativeId}` : nativeId,
+      provider,
       turns,
       fresh: false,
-      timelineLimit: Math.max(turns * 250, 1_000),
+      ...(provider === "codex" ? { timelineLimit: Math.max(turns * 250, 1_000) } : {}),
     });
-    return { identity, summary: result.session, turns: result.turns.slice(-turns) };
+    if (!result.rawSummary) {
+      throw new MentionRequestError("conversation summary was unavailable", 502, "upstream_failed");
+    }
+    return {
+      identity,
+      summary: result.rawSummary,
+      turns: (result.rawTurns ?? []).slice(-turns),
+    };
+  } catch (error) {
+    if (error instanceof MentionRequestError) throw error;
+    mapReaderErrorToMention(error);
   }
-  if (provider === "agy") {
-    const result = await readAgyMention(userId, host, nativeId, turns);
-    return { identity, ...result };
-  }
-  throw new MentionRequestError(
-    "Claude Code transcript is not readable through mentions",
-    409,
-    "conflict",
-  );
 }
 
 export function boundedMentionTurns(value: unknown): number {
