@@ -31,9 +31,17 @@ export function GlobalTopBar({
   windowControls,
 }: GlobalTopBarProps) {
   const { t } = useT();
+  const trimmedDomain = domainLabel.trim();
+  const trimmedContext = (contextLabel ?? '').trim();
+  const lowerDomain = trimmedDomain.toLowerCase();
+  const lowerContext = trimmedContext.toLowerCase();
+  const isRedundantWorkspaceLabel =
+    lowerContext === t('console.title.workspace').trim().toLowerCase() ||
+    (lowerDomain === t('shell.activity.workspaces').trim().toLowerCase() &&
+      lowerContext === t('shell.activity.workspacesShort').trim().toLowerCase());
   const normalizedContext =
-    contextLabel && contextLabel.trim() && contextLabel.trim() !== domainLabel.trim()
-      ? contextLabel.trim()
+    trimmedContext && lowerContext !== lowerDomain && !isRedundantWorkspaceLabel
+      ? trimmedContext
       : '';
 
   return (

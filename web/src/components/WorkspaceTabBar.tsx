@@ -24,6 +24,7 @@ import {
   type SessionContextMenuHandlers,
 } from '../lib/sessionContextMenu';
 import { desktopBridge } from '../lib/desktop';
+import { isDraftTabId } from '../lib/draftSession';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
 import { AgentProviderBadge } from './AgentProviderBadge';
@@ -95,8 +96,40 @@ function liveSwarmBadgeCount(item: WorkspaceTabItem): number {
   return liveSwarmCount(item.swarmActiveCount ?? 0, item.session?.status);
 }
 
+/**
+ * Identify ghost placeholder agent tabs (e.g. "Untitled session •" / "未命名会话 •")
+ * that have neither a backing session record nor an explicit draft tab identity.
+ */
+export function isGhostWorkspaceTab(
+  item: WorkspaceTabItem,
+  t: Translator['t'],
+): boolean {
+  if (item.kind !== 'agent') return false;
+  if (isDraftTabId(item.id)) return false;
+  if (item.session) return false;
+  const untitledLabels = new Set(
+    [
+      t('console.title.untitledSession'),
+      t('common.label.untitledSession'),
+      'Untitled session',
+      '未命名会话',
+    ].map((value) => value.trim().toLowerCase()),
+  );
+  const title = item.title.trim().toLowerCase();
+  if (!title || untitledLabels.has(title)) return true;
+  if (item.session === null && item.dormant) return true;
+  return false;
+}
+
+export function filterGhostWorkspaceTabs(
+  items: readonly WorkspaceTabItem[],
+  t: Translator['t'],
+): WorkspaceTabItem[] {
+  return items.filter((item) => !isGhostWorkspaceTab(item, t));
+}
+
 export function WorkspaceTabBar({
-  items,
+  items: rawItems,
   activeId,
   compact,
   onSelect,
@@ -110,6 +143,7 @@ export function WorkspaceTabBar({
   sessionContextHandlers,
 }: WorkspaceTabBarProps) {
   const { t } = useT();
+  const items = filterGhostWorkspaceTabs(rawItems, t);
   const active = items.find((item) => item.id === activeId) ?? null;
   const hasTerminalTarget = items.some(
     (item) => item.kind !== 'service' && !item.dormant,

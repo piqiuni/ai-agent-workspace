@@ -21,12 +21,9 @@ import { ActivityCanvasHost } from './shell/ActivityCanvasHost';
 import { useChatSourceNavigation } from './plan/chatSourceNavigation';
 import { ActivityShell } from './shell/ActivityShell';
 import {
-  DEFAULT_ACTIVITY_ID,
-  chatLayoutModeForActivity,
-  isChatActivityId,
-  useActivityRegistry,
-  type ActivityId,
-  type ChatLayoutMode,
+  DEFAULT_ACTIVITY_ID, chatLayoutModeForActivity, isChatActivityId,
+  orderActivitiesForShortcuts, useActivityRegistry, usePinnedActivities,
+  type ActivityId, type ChatLayoutMode,
 } from './shell/activityRegistry';
 import { buildWorkspaceModeSlots } from './workspace/workspaceModeSlots';
 import { TaskWorkspaceDialogs } from './workspace/TaskWorkspaceDialogs';
@@ -91,6 +88,8 @@ export function ConsoleView({
   const { t } = useT();
   const store = useRef(new TranscriptStore()).current;
   const activities = useActivityRegistry();
+  const [pinnedActivities] = usePinnedActivities();
+  const shortcutActivities = useMemo(() => orderActivitiesForShortcuts(activities, pinnedActivities), [activities, pinnedActivities]);
   const [activeActivity, setActiveActivity] = useState<ActivityId>(
     chatLayoutMode === 'workspace' ? 'workspaces' : DEFAULT_ACTIVITY_ID,
   );
@@ -483,7 +482,7 @@ export function ConsoleView({
 
   useGlobalCodexShortcuts({
     modalOpen: modalOpen || ux.commandPaletteOpen || ux.switcherOpen || Boolean(ux.preflightTarget) || sessionMeta.metaModalOpen || taskWs.modalOpen,
-    domainCount: activities.length,
+    domainCount: shortcutActivities.length,
     runningTurn: Boolean(activeTurn && selectedHostId && selectedSessionId),
     splitHandledInternally: isChatSurface,
     onToggleCommandPalette: ux.toggleCommandPalette,
@@ -497,7 +496,7 @@ export function ConsoleView({
     },
     onOpenSettings: openSettings,
     onSelectDomain: (index) => {
-      const target = activities[index];
+      const target = shortcutActivities[index];
       if (target) setActiveActivity(target.id);
     },
     onInterruptTurn: interruptActiveTurn,
@@ -760,7 +759,7 @@ export function ConsoleView({
       onOpenInbox={openInbox} onOpenSettings={openSettings}
       sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
       canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
-      contextLabel={isChatSurface ? projectTitle : canvasSubtitle}
+      contextLabel={isChatSurface ? undefined : canvasSubtitle}
       onOpenCommandPalette={() => ux.openCommandPalette('all')}
       windowControls={<WindowControls />}
       overlays={

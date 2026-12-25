@@ -144,6 +144,8 @@ export function ConsoleHeader({
           inspectorOpen={artifactOpen}
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
+          onToggleSplit={onSplitTab && activeTabId ? () => onSplitTab(activeTabId) : undefined}
+          splitActive={Boolean(secondaryTabId)}
           sessionActions={sessionActions}
           contextLabel={stripHost?.name ?? t('console.start.noHost')}
           tabs={compactHeader ? undefined : tabBar}

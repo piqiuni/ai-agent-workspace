@@ -1,0 +1,355 @@
+/* Issue 584: Activity Bar `··· More` overflow popover, pin/unpin controls,
+   and consolidated WorkspaceHeader secondary-tools overflow menu.
+   Uses theme.css semantic variables exclusively (zero raw color literals,
+   zero backdrop blur, zero static color/background transitions). */
+
+.activity-bar__divider {
+  width: 22px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--line);
+  flex: none;
+}
+
+.activity-bar__more {
+  position: relative;
+}
+
+.activity-bar__more.has-active-overflow {
+  color: var(--accent-strong);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.activity-bar__more-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: 1px solid var(--activity-bar-bg);
+  pointer-events: none;
+}
+
+.activity-more-popover {
+  position: fixed;
+  z-index: 1080;
+  display: flex;
+  flex-direction: column;
+  width: min(296px, calc(100vw - 68px));
+  max-height: min(520px, calc(100dvh - 32px));
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-menu-float), inset 0 1px 0 var(--highlight-top);
+  overflow: hidden;
+}
+
+.activity-more-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--rail);
+  flex: none;
+}
+
+.activity-more-popover__title {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.activity-more-popover__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.activity-more-popover__close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.activity-more-popover__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.activity-more-popover__section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.activity-more-popover__section + .activity-more-popover__section {
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.activity-more-popover__section-title {
+  padding: 0 6px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.activity-more-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity-more-popover__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+
+.activity-more-popover__row:hover {
+  border-color: var(--line-subtle);
+  background: var(--surface-hover);
+}
+
+.activity-more-popover__row.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+}
+
+.activity-more-popover__launch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.activity-more-popover__row.is-active .activity-more-popover__launch {
+  color: var(--accent-strong);
+  font-weight: 500;
+}
+
+.activity-more-popover__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  flex: none;
+}
+
+.activity-more-popover__row.is-active .activity-more-popover__icon {
+  color: var(--accent-strong);
+}
+
+.activity-more-popover__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-more-popover__ext-badge {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--accent-cyan-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-cyan-soft);
+  color: var(--accent-text);
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.activity-more-popover__kbd {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+.activity-more-popover__pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  flex: none;
+}
+
+.activity-more-popover__pin:hover {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.activity-more-popover__pin.is-pinned {
+  color: var(--accent-strong);
+}
+
+.activity-more-popover__empty {
+  margin: 0;
+  padding: 8px 6px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+/* WorkspaceHeader consolidated right-hand toolbar overflow menu */
+.workspace-header__more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.workspace-header__more-trigger.is-active {
+  background: var(--hover);
+  color: var(--accent-strong);
+}
+
+.workspace-header__more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 212px;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-menu-float), inset 0 1px 0 var(--highlight-top);
+}
+
+.workspace-header__more-title {
+  padding: 4px 8px 3px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.workspace-header__more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.workspace-header__more-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.workspace-header__more-item.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+}
+
+.workspace-header__more-item:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
+.workspace-header__more-item svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.workspace-header__more-item.is-active svg {
+  color: var(--accent-strong);
+}
+
+.workspace-header__more-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-header__more-hint {
+  margin-top: 3px;
+  padding: 5px 8px 2px;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--faint);
+  font-size: 11px;
+}
+
+@media (max-width: 559px) {
+  .workspace-header__more {
+    width: 100%;
+  }
+
+  .workspace-header__more-trigger {
+    display: none;
+  }
+
+  .workspace-header__more-menu {
+    position: static;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+}
