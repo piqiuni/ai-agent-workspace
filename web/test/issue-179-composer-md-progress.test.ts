@@ -292,7 +292,7 @@ test('user message Copy/Edit buttons, optimistic spinner banner, and generating 
     }),
   );
   assert.match(generatingPillHtml, /data-speed-active="true"/);
-  assert.match(generatingPillHtml, /1 并发 · 生成中/);
+  assert.match(generatingPillHtml, /1 并发 · 思考\/执行中/);
 
   const codeBtnHtml = renderToStaticMarkup(
     createElement(ComposerCodeBlockButton, { onClick: () => {} }),
