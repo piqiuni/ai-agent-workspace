@@ -12,6 +12,7 @@ import {
   type ActivityId,
   type ActivityRegistration,
 } from './activityRegistry';
+import type { SettingsGroupId } from '../settings/groups';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/31-activity-shell.css');
@@ -26,7 +27,7 @@ export interface ActivityShellProps {
   inboxOpen?: boolean;
   settingsOpen?: boolean;
   onOpenInbox: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (group?: SettingsGroupId, section?: string) => void;
   /** Keep-alive sessions workbench subtree: never unmounted when switching domains. */
   sessionsSurface: ReactNode;
   /** Active full-canvas view when activeActivity !== 'sessions'. */
@@ -119,10 +120,13 @@ export function ActivityShell({
     onOpenInbox();
   }, [onOpenInbox]);
 
-  const handleOpenSettings = useCallback(() => {
-    setMoreOpen(false);
-    onOpenSettings();
-  }, [onOpenSettings]);
+  const handleOpenSettings = useCallback(
+    (group?: SettingsGroupId, section?: string) => {
+      setMoreOpen(false);
+      onOpenSettings(group, section);
+    },
+    [onOpenSettings],
+  );
 
   const handleToggleMore = useCallback(() => {
     setMoreOpen((current) => !current);
@@ -153,6 +157,7 @@ export function ActivityShell({
           settingsOpen={settingsOpen}
           onOpenInbox={handleOpenInbox}
           onOpenSettings={handleOpenSettings}
+          onOpenCommandPalette={onOpenCommandPalette}
         />
 
         <div className="activity-shell__stage">

@@ -450,7 +450,7 @@ export function ConsoleView({
     : t('common.label.approvalInbox');
   const openSwarmInspector = () => { setPanelMode('worker'); setArtifactOpen(true); };
   const openInbox = () => { setDrawerOpen(false); setInboxOpen(true); };
-  const openSettings = () => { setDrawerOpen(false); setSettingsOpen(true); };
+  const openSettings = (group?: Parameters<typeof dialogs.openSettings>[0], section?: string) => { setDrawerOpen(false); dialogs.openSettings(group, section); };
   const notificationTarget = useNotificationTarget({
     selectSession: (hostId, sessionId) => { draft.clearDraftSession(); ensureChatActivity(); selectSession(hostId, sessionId); },
     openInbox, onError: setError,

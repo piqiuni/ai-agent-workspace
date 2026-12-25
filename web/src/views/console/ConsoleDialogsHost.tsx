@@ -90,6 +90,7 @@ export function ConsoleDialogsHost({
           newSessionHostId={dialogs.newSessionHostId}
           newSessionCwd={dialogs.newSessionCwd}
           settingsOpen={dialogs.settingsOpen}
+          settingsTarget={dialogs.settingsTarget}
           projectImportOpen={dialogs.projectImportOpen}
           inboxOpen={dialogs.inboxOpen}
           tasksOpen={dialogs.tasksOpen}

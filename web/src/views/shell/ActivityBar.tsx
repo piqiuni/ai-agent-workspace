@@ -16,6 +16,12 @@ import {
   type ActivityRegistration,
 } from './activityRegistry';
 import { ActivityMorePopover } from './ActivityMorePopover';
+import {
+  SettingsQuickPopover,
+  computeSettingsPopoverPosition,
+  type SettingsPopoverPosition,
+} from './SettingsQuickPopover';
+import type { SettingsGroupId } from '../settings/groups';
 
 export type ActivityNavOrientation = 'vertical' | 'horizontal' | 'both';
 
@@ -152,9 +158,11 @@ export interface ActivityBarProps {
   settingsOpen?: boolean;
   pinnedIds?: readonly string[];
   defaultMoreOpen?: boolean;
+  defaultSettingsMenuOpen?: boolean;
   onTogglePin?: (id: ActivityId) => void;
   onOpenInbox: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (group?: SettingsGroupId, section?: string) => void;
+  onOpenCommandPalette?: () => void;
 }
 
 /**
@@ -172,9 +180,11 @@ export function ActivityBar({
   settingsOpen = false,
   pinnedIds,
   defaultMoreOpen = false,
+  defaultSettingsMenuOpen = false,
   onTogglePin,
   onOpenInbox,
   onOpenSettings,
+  onOpenCommandPalette,
 }: ActivityBarProps) {
   const { t } = useT();
   const [storedPinnedIds, toggleStoredPin] = usePinnedActivities();
@@ -190,6 +200,8 @@ export function ActivityBar({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const morePopoverRef = useRef<HTMLDivElement | null>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
   const shortcutActivitiesRef = useRef(shortcutActivities);
   shortcutActivitiesRef.current = shortcutActivities;
   const onSelectRef = useRef(onSelectActivity);
@@ -200,6 +212,12 @@ export function ActivityBar({
   const [morePosition, setMorePosition] = useState<{ top: number; left: number }>({
     top: 48,
     left: 56,
+  });
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(defaultSettingsMenuOpen);
+  const [settingsMenuPosition, setSettingsMenuPosition] = useState<SettingsPopoverPosition>({
+    left: 56,
+    bottom: 8,
+    maxHeight: 640,
   });
   const hasUnpinnedExtension = overflow.some((item) => item.builtIn === false);
   const visibleButtons: Array<{
@@ -308,6 +326,49 @@ export function ActivityBar({
     if (restoreFocus) moreButtonRef.current?.focus();
   }, []);
 
+  const closeSettingsMenu = useCallback((restoreFocus = false) => {
+    setSettingsMenuOpen(false);
+    if (restoreFocus) settingsButtonRef.current?.focus();
+  }, []);
+
+  const updateSettingsMenuPosition = useCallback(() => {
+    if (typeof window === 'undefined' || !settingsButtonRef.current) return;
+    const rect = settingsButtonRef.current.getBoundingClientRect();
+    setSettingsMenuPosition(
+      computeSettingsPopoverPosition(rect, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!settingsMenuOpen || typeof window === 'undefined') return;
+    updateSettingsMenuPosition();
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (settingsButtonRef.current?.contains(target)) return;
+      if (settingsPopoverRef.current?.contains(target)) return;
+      setSettingsMenuOpen(false);
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeSettingsMenu(true);
+    };
+    const onResize = () => updateSettingsMenuPosition();
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onEsc, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onEsc, true);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [closeSettingsMenu, settingsMenuOpen, updateSettingsMenuPosition]);
+
   const updateMorePosition = useCallback(() => {
     if (typeof window === 'undefined' || !moreButtonRef.current) return;
     const rect = moreButtonRef.current.getBoundingClientRect();
@@ -400,6 +461,24 @@ export function ActivityBar({
     </div>
   ) : null;
 
+  const settingsPopoverNode = settingsMenuOpen ? (
+    <div ref={settingsPopoverRef} className="settings-quick-popover__portal">
+      <SettingsQuickPopover
+        style={{
+          left: `${settingsMenuPosition.left}px`,
+          bottom: `${settingsMenuPosition.bottom}px`,
+          maxHeight: `${settingsMenuPosition.maxHeight}px`,
+        }}
+        onOpenSettings={(group, section) => {
+          setSettingsMenuOpen(false);
+          onOpenSettings(group, section);
+        }}
+        onOpenCommandPalette={onOpenCommandPalette}
+        onClose={() => closeSettingsMenu(true)}
+      />
+    </div>
+  ) : null;
+
   return (
     <aside
       className="activity-bar"
@@ -468,6 +547,7 @@ export function ActivityBar({
                 onBlur={hideTooltip}
                 onClick={() => {
                   hideTooltip();
+                  setSettingsMenuOpen(false);
                   if (!moreOpen) updateMorePosition();
                   setMoreOpen((open) => !open);
                 }}
@@ -534,6 +614,7 @@ export function ActivityBar({
                 onClick={() => {
                   hideTooltip();
                   setMoreOpen(false);
+                  setSettingsMenuOpen(false);
                   onSelectActivity(item.id);
                 }}
                 onKeyDown={(event) => handleDomainKeyDown(index, event)}
@@ -593,15 +674,19 @@ export function ActivityBar({
         </button>
 
         <button
+          ref={settingsButtonRef}
           type="button"
-          className={`activity-bar__item${settingsOpen ? ' is-active' : ''}`}
+          className={`activity-bar__item${settingsOpen || settingsMenuOpen ? ' is-active' : ''}`}
           data-activity-action="settings"
           data-tauri-drag-region="false"
           aria-label={t('common.label.settings')}
-          aria-pressed={settingsOpen || undefined}
+          aria-haspopup="menu"
+          aria-expanded={settingsMenuOpen}
+          aria-controls={settingsMenuOpen ? 'settings-quick-popover' : undefined}
           aria-describedby={activeTooltip?.id === 'footer:settings' ? TOOLTIP_ID : undefined}
           title={activeTooltip?.id === 'footer:settings' ? undefined : t('common.label.settings')}
           onMouseEnter={(event) =>
+            !settingsMenuOpen &&
             showTooltip(event.currentTarget, {
               id: 'footer:settings',
               label: t('common.label.settings'),
@@ -610,7 +695,7 @@ export function ActivityBar({
           }
           onMouseLeave={hideTooltip}
           onFocus={(event) => {
-            if (event.currentTarget.matches?.(':focus-visible')) {
+            if (!settingsMenuOpen && event.currentTarget.matches?.(':focus-visible')) {
               showTooltip(
                 event.currentTarget,
                 {
@@ -625,7 +710,9 @@ export function ActivityBar({
           onBlur={hideTooltip}
           onClick={() => {
             hideTooltip();
-            onOpenSettings();
+            setMoreOpen(false);
+            if (!settingsMenuOpen) updateSettingsMenuPosition();
+            setSettingsMenuOpen((open) => !open);
           }}
         >
           <Settings size={18} aria-hidden="true" />
@@ -636,6 +723,12 @@ export function ActivityBar({
         ? typeof document !== 'undefined'
           ? createPortal(morePopoverNode, document.body)
           : morePopoverNode
+        : null}
+
+      {settingsPopoverNode
+        ? typeof document !== 'undefined'
+          ? createPortal(settingsPopoverNode, document.body)
+          : settingsPopoverNode
         : null}
 
       {activeTooltip && typeof document !== 'undefined'

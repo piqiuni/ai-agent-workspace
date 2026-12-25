@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Folder, ListFilter, Plus, Search, Settings, SquareTerminal, X } from 'lucide-react';
+import { Folder, ListFilter, Plus, Search, SquareTerminal, X } from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, SessionSummary, User, Workspace } from '../lib/api';
 import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
@@ -754,11 +754,6 @@ export function Rail({
           icon={Plus}
           label={t('common.action.addHost')}
           onClick={onAddHost}
-        />
-        <IconButton
-          icon={Settings}
-          label={t('common.label.settings')}
-          onClick={onOpenSettings}
         />
       </footer>
     </aside>

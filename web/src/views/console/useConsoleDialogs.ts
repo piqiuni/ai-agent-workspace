@@ -4,6 +4,13 @@ import {
   type SetStateAction,
 } from 'react';
 import type { Host, PluginWorkflowPreset, SessionSummary } from '../../lib/api';
+import type { SettingsGroupId } from '../settings/groups';
+
+export interface SettingsTargetRequest {
+  group?: SettingsGroupId;
+  section?: string;
+  revision: number;
+}
 
 type HostDialog = { host: Host | null; importOpen?: boolean } | null;
 type ForkDialog =
@@ -56,6 +63,8 @@ export interface ConsoleDialogsController {
   >;
   settingsOpen: boolean;
   setSettingsOpen: Dispatch<SetStateAction<boolean>>;
+  settingsTarget: SettingsTargetRequest | null;
+  openSettings: (group?: SettingsGroupId, section?: string) => void;
   projectImportOpen: boolean;
   setProjectImportOpen: Dispatch<SetStateAction<boolean>>;
   servicesOpen: boolean;
@@ -96,6 +105,7 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     { initialId: string | null } | null
   >(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTargetRequest | null>(null);
   const [projectImportOpen, setProjectImportOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
 
@@ -119,6 +129,15 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     setNewSessionHostId(seed?.hostId ?? null);
     setNewSessionCwd(seed?.cwd ?? null);
     setNewSessionOpen(true);
+  };
+
+  const openSettings = (group?: SettingsGroupId, section?: string) => {
+    setSettingsTarget((current) => ({
+      group,
+      section,
+      revision: (current?.revision ?? 0) + 1,
+    }));
+    setSettingsOpen(true);
   };
 
   const openProjectImport = () => {
@@ -198,6 +217,8 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     setDelegationReview,
     settingsOpen,
     setSettingsOpen,
+    settingsTarget,
+    openSettings,
     projectImportOpen,
     setProjectImportOpen,
     servicesOpen,

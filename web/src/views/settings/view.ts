@@ -7,14 +7,29 @@ export type SettingsPanelProps = {
 };
 
 let pendingSettingsGroup: SettingsGroupId | null = null;
+let pendingSettingsSection: string | null = null;
 
 export function setPendingSettingsGroup(group: SettingsGroupId | null): void {
   pendingSettingsGroup = group && isSettingsGroupId(group) ? group : null;
 }
 
+export function setPendingSettingsTarget(
+  group: SettingsGroupId | null,
+  section?: string | null,
+): void {
+  setPendingSettingsGroup(group);
+  pendingSettingsSection = section?.trim() || null;
+}
+
 export function consumePendingSettingsGroup(): SettingsGroupId | null {
   const next = pendingSettingsGroup;
   pendingSettingsGroup = null;
+  return next;
+}
+
+export function consumePendingSettingsSection(): string | null {
+  const next = pendingSettingsSection;
+  pendingSettingsSection = null;
   return next;
 }
 
