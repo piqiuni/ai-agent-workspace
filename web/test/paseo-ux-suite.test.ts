@@ -110,7 +110,8 @@ test('standalone "No project" partitioning sorts pinned first and excludes archi
   );
   assert.match(enHtml, /No project/);
 
-  // Regression: PaseoHostTree standalone workspaces must keep session expansion, host badge, and verify action.
+  // Regression: PaseoHostTree standalone workspaces keep session expansion & verify in both modes,
+  // hiding the redundant host badge in by-host mode and showing it inline in by-project mode.
   const host: Host = {
     id: 'h1', name: 'Win Host', kind: 'local', status: 'online', enabled: true, lastSeenAt: 1, error: null, serverVersion: '1',
   };
@@ -121,9 +122,10 @@ test('standalone "No project" partitioning sorts pinned first and excludes archi
     sessions: [{ id: 'sess-solo-1', hostId: 'h1', title: 'Solo Chat', cwd: '/work/ws-solo', nativeProjectId: null, projectId: null, source: null, updatedAt: 10, createdAt: 1, status: 'idle', model: null, reasoningEffort: null, preview: null, liveOwner: null, ownership: null } as SessionSummary],
     status: { runningCount: 0, approvalCount: 0, unreadCount: 0, sessionCount: 1, latestUpdatedAt: 10 },
   });
-  const treeHtml = renderToStaticMarkup(
+  const byHostHtml = renderToStaticMarkup(
     createElement(PaseoHostTree, {
       hostNodes: [{ host, workspaces: [soloWithSession], unmanaged: [], status: soloWithSession.status }],
+      sidebarGrouping: 'by-host',
       selectedWorkspaceKey: soloWithSession.workspaceKey,
       collapsedHosts: new Set(),
       expandedUnmanaged: new Set(),
@@ -135,12 +137,38 @@ test('standalone "No project" partitioning sorts pinned first and excludes archi
       onNewSessionForWorkspace: () => {},
     }),
   );
-  assert.match(treeHtml, /data-no-project-group="h1"/);
-  assert.match(treeHtml, /data-standalone="true"/);
-  assert.match(treeHtml, /data-pinned="true"/);
-  assert.match(treeHtml, /data-session-id="sess-solo-1"/);
-  assert.match(treeHtml, /data-workspace-host-badge="h1"/);
-  assert.match(treeHtml, /data-workspace-verify="ws-solo"/);
+  assert.match(byHostHtml, /data-sidebar-grouping="by-host"/);
+  assert.match(byHostHtml, /data-no-project-group="h1"/);
+  assert.match(byHostHtml, /data-no-project-toggle="h1"/);
+  assert.match(byHostHtml, /data-standalone="true"/);
+  assert.match(byHostHtml, /data-pinned="true"/);
+  assert.match(byHostHtml, /data-session-id="sess-solo-1"/);
+  assert.match(byHostHtml, /data-workspace-host="h1"/);
+  assert.doesNotMatch(byHostHtml, /class="paseo-workspace__host"/);
+  assert.match(byHostHtml, /data-workspace-verify="ws-solo"/);
+
+  const byProjectHtml = renderToStaticMarkup(
+    createElement(PaseoHostTree, {
+      hostNodes: [{ host, workspaces: [soloWithSession], unmanaged: [], status: soloWithSession.status }],
+      sidebarGrouping: 'by-project',
+      selectedWorkspaceKey: soloWithSession.workspaceKey,
+      collapsedHosts: new Set(),
+      expandedUnmanaged: new Set(),
+      expandedWorkspaces: new Set([soloWithSession.workspaceKey]),
+      onToggleHost: () => {},
+      onToggleUnmanaged: () => {},
+      onSelectWorkspace: () => {},
+      onAddWorkspace: () => {},
+      onNewSessionForWorkspace: () => {},
+    }),
+  );
+  assert.match(byProjectHtml, /data-sidebar-grouping="by-project"/);
+  assert.match(byProjectHtml, /data-no-project-group="standalone"/);
+  assert.match(byProjectHtml, /data-standalone="true"/);
+  assert.match(byProjectHtml, /data-pinned="true"/);
+  assert.match(byProjectHtml, /data-session-id="sess-solo-1"/);
+  assert.match(byProjectHtml, /class="paseo-workspace__host" data-workspace-host-badge="h1"/);
+  assert.match(byProjectHtml, /data-workspace-verify="ws-solo"/);
 });
 
 test('CommandPalette Archived tab lists archived workspaces & sessions and Ctrl+Y resolves outside editable fields', () => {
