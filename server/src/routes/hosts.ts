@@ -177,7 +177,7 @@ function normalizeInput(
   return config;
 }
 
-function describe(
+export function describeHost(
   userId: string,
   hostId: string,
   config: HostConfig,
@@ -256,7 +256,7 @@ hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   res.json({
     hosts: listHosts(user.id).map((host) =>
-      describe(user.id, host.id, host.config, host.updatedAt),
+      describeHost(user.id, host.id, host.config, host.updatedAt),
     ),
   });
 });
@@ -332,7 +332,7 @@ hostsRouter.post("/local-default", requireUser, (req: Request, res: Response) =>
   const user = (req as AuthenticatedRequest).user!;
   const { host, created, restored } = ensureDefaultLocalHost(user.id);
   res.json({
-    host: describe(user.id, host.id, host.config, host.updatedAt),
+    host: describeHost(user.id, host.id, host.config, host.updatedAt),
     created,
     restored,
   });
@@ -395,7 +395,7 @@ hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Respon
   );
   const telemetryByHostId = new Map(samples);
   const candidates = hosts.map((host) => {
-    const description = describe(user.id, host.id, host.config, host.updatedAt);
+    const description = describeHost(user.id, host.id, host.config, host.updatedAt);
     return {
       id: host.id,
       name: host.config.name,
@@ -504,7 +504,7 @@ hostsRouter.post("/", requireUser, (req: Request, res: Response) => {
   }
   const id = crypto.randomUUID();
   const inserted = insertHost(user.id, id, config);
-  res.json({ host: describe(user.id, id, config, inserted.updatedAt) });
+  res.json({ host: describeHost(user.id, id, config, inserted.updatedAt) });
 });
 
 const HOST_IDENTITY_FIELDS = [
@@ -569,7 +569,7 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
   if (config.enabled === false) deletePathMappingsForHost(user.id, host.id);
   const updated = updateHost(user.id, host.id, config);
   res.json({
-    host: describe(user.id, host.id, config, updated?.updatedAt ?? host.updatedAt),
+    host: describeHost(user.id, host.id, config, updated?.updatedAt ?? host.updatedAt),
   });
 });
 

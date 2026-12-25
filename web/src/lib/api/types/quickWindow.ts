@@ -1,5 +1,10 @@
 import type { ProviderId } from './contracts';
+import type { Host } from './hosts';
+import type { ProfileV1 } from './profiles';
+import type { LogicalProject } from './projects';
+import type { HostProviderCapability } from './providers';
 import type { SessionSummary } from './sessions';
+import type { VoiceDuplexSettingsPublic } from './voice';
 
 export type QuickWindowMode = 'temporary' | 'project';
 export type QuickWindowReopenBehavior = 'new-session' | 'resume-recent';
@@ -60,4 +65,14 @@ export interface CreateQuickWindowSessionResponse {
   workspaceId: string | null;
   projectId: string | null;
   session: SessionSummary;
+}
+
+export interface QuickWindowBootstrapResponse {
+  settings: QuickWindowSettings;
+  hosts: Host[];
+  projects: LogicalProject[];
+  profiles: ProfileV1[];
+  history: QuickWindowHistoryItem[];
+  voiceDuplexSettings: VoiceDuplexSettingsPublic;
+  providerCapabilitiesByHost: Record<string, HostProviderCapability[]>;
 }

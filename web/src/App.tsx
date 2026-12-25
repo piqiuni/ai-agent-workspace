@@ -46,6 +46,11 @@ const SpotlightTour = lazy(() =>
   })),
 );
 
+const SECONDARY_BOOT_TIMEOUT_MS = 8_000;
+const SECONDARY_GATEWAY_IPC_TIMEOUT_MS = 5_000;
+const SECONDARY_STARTING_MAX_MS = 10_000;
+const SECONDARY_FALLBACK_RECOVERY_MS = 10_000;
+
 export default function App() {
   const { t } = useT();
   const [user, setUser] = useState<User | null>(null);
@@ -63,15 +68,16 @@ export default function App() {
   const checkSession = async () => {
     setChecking(true);
     setBootError('');
+    const timeoutMs = secondaryWindow ? SECONDARY_BOOT_TIMEOUT_MS : 10_000;
     try {
-      const result = await api.me();
+      const result = await api.me({ timeoutMs });
       adoptUser(result.user);
       setSetupRequired(false);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         adoptUser(null);
         try {
-          const setup = await api.setupStatus();
+          const setup = await api.setupStatus({ timeoutMs });
           setSetupRequired(setup.required);
         } catch (statusError) {
           setBootError(messageOf(statusError, t('auth.boot.checkSetupFailed')));
@@ -87,28 +93,25 @@ export default function App() {
   useEffect(() => {
     applyFontPreset(loadFontPreset());
     let active = true;
+    const readGatewayStatus = () =>
+      withTimeout(
+        desktopBridge.gatewayStatus?.() ?? Promise.resolve(null),
+        SECONDARY_GATEWAY_IPC_TIMEOUT_MS,
+        null,
+      ).catch(() => null);
     void (async () => {
       const bootStarted = performance.now();
-      let status: GatewayStatus | null = null;
-      try {
-        status = await desktopBridge.gatewayStatus?.() ?? null;
-      } catch {
-        status = null;
-      }
+      let status = await readGatewayStatus();
       if (!active) return;
       setGatewayStatus(status);
       while (active && status?.phase === 'starting') {
-        if (secondaryWindow && performance.now() - bootStarted >= 15_000) {
+        if (secondaryWindow && performance.now() - bootStarted >= SECONDARY_STARTING_MAX_MS) {
           setBootError(t('auth.boot.gatewayNotRunning'));
           setChecking(false);
           return;
         }
         await delay(250);
-        try {
-          status = await desktopBridge.gatewayStatus?.() ?? null;
-        } catch {
-          status = null;
-        }
+        status = await readGatewayStatus();
         if (active) setGatewayStatus(status);
       }
       if (!active) return;
@@ -154,7 +157,11 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (checkingStatus) return;
       checkingStatus = true;
-      void desktopBridge.gatewayStatus?.()
+      void withTimeout(
+        desktopBridge.gatewayStatus?.() ?? Promise.resolve(null),
+        SECONDARY_GATEWAY_IPC_TIMEOUT_MS,
+        null,
+      )
         .then((status) => {
           if (!status) return;
           setGatewayStatus((current) => (sameStatus(current, status) ? current : status));
@@ -176,7 +183,9 @@ export default function App() {
       return;
     }
     pluginEcosystemStore.syncUser(user.id);
-    void pluginEcosystemStore.refresh();
+    if (!secondaryWindow) {
+      void pluginEcosystemStore.refresh();
+    }
     const expectedKey = pluginPrefsStorageKey(user.id);
     const onStorage = (event: StorageEvent) => {
       if (!event.key || event.key === expectedKey) {
@@ -303,7 +312,7 @@ function RouteFallback() {
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
     if (!secondaryWindow) return;
-    const timer = window.setTimeout(() => setDelayed(true), 15_000);
+    const timer = window.setTimeout(() => setDelayed(true), SECONDARY_FALLBACK_RECOVERY_MS);
     return () => window.clearTimeout(timer);
   }, []);
   if (delayed) return <SecondaryWindowRecovery message={t('auth.boot.hubUnreachable')} />;
@@ -329,6 +338,22 @@ function SecondaryWindowRecovery({ message }: { message: string }) {
       </div>
     </div>
   );
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(fallback), timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        window.clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
 }
 
 function delay(milliseconds: number): Promise<void> {

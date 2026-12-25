@@ -293,3 +293,82 @@ test('Quick Window CSS files use only theme tokens with zero color literals or s
   assert.match(quickCss, /\.quick-compose__result-main strong\s*\{[^}]*font-size:\s*var\(--fs-sm\)/);
   assert.match(quickCss, /\.quick-window__popover-anchor\s*\{[^}]*bottom:\s*calc\(100% \+ 6px\)/);
 });
+
+test('#588 requestWithTimeout honors external abort without misreporting 504 timeout', async () => {
+  const { ApiError, configureHubClient, createHubClient, requestWithTimeout } = await import(
+    '../src/lib/api/core'
+  );
+  configureHubClient(
+    createHubClient({
+      fetcher: (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    }),
+  );
+
+  const external = new AbortController();
+  const promise = requestWithTimeout('/quick-window/bootstrap', { signal: external.signal }, 5_000);
+  external.abort();
+  await assert.rejects(
+    promise,
+    (err: unknown) => !(err instanceof ApiError && err.status === 504),
+  );
+  configureHubClient(createHubClient());
+});
+
+test('#588 shared speed stream deduplicates concurrent subscribers and releases on detach', async () => {
+  const { configureHubClient, createHubClient } = await import('../src/lib/api/core');
+  const { resetSharedSpeedStreamForTest, subscribeSharedSpeedStream } = await import(
+    '../src/lib/usageSpeedStream'
+  );
+  let openCount = 0;
+  let abortedCount = 0;
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = globalThis;
+  configureHubClient(
+    createHubClient({
+      fetcher: (url, init) => {
+        if (String(url).includes('/usage/speed/stream')) {
+          openCount += 1;
+          init?.signal?.addEventListener('abort', () => {
+            abortedCount += 1;
+          });
+          const body = new ReadableStream<Uint8Array>({
+            start() {
+              /* stay open until aborted */
+            },
+          });
+          return Promise.resolve(
+            new Response(body, {
+              status: 200,
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      },
+    }),
+  );
+
+  try {
+    const unsub1 = subscribeSharedSpeedStream({ onSnapshot: () => undefined });
+    const unsub2 = subscribeSharedSpeedStream({ onSnapshot: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(openCount, 1);
+    unsub1();
+    assert.equal(abortedCount, 0);
+    unsub2();
+    assert.equal(abortedCount, 1);
+  } finally {
+    resetSharedSpeedStreamForTest();
+    configureHubClient(createHubClient());
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
+});

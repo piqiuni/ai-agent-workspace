@@ -184,21 +184,22 @@ function validateParent(
 registerWorkspaceDeletionRoutes(projectsRouter);
 registerWorkspaceIdentityAuditRoute(projectsRouter);
 
-projectsRouter.get("/projects", requireUser, (req: Request, res: Response) => {
-  const userId = userIdOf(req);
+export function listLogicalProjects(userId: string) {
   const workspaces = listWorkspaces(userId);
   const publicById = new Map(
     publicWorkspaces(userId, workspaces).map((workspace) => [workspace.id, workspace] as const),
   );
-  res.json({
-    projects: listProjects(userId).map((project) => ({
-      id: project.id,
-      name: project.name,
-      workspaces: workspaces
-        .filter((workspace) => workspace.projectId === project.id)
-        .map((workspace) => publicById.get(workspace.id)!),
-    })),
-  });
+  return listProjects(userId).map((project) => ({
+    id: project.id,
+    name: project.name,
+    workspaces: workspaces
+      .filter((workspace) => workspace.projectId === project.id)
+      .map((workspace) => publicById.get(workspace.id)!),
+  }));
+}
+
+projectsRouter.get("/projects", requireUser, (req: Request, res: Response) => {
+  res.json({ projects: listLogicalProjects(userIdOf(req)) });
 });
 
 projectsRouter.post("/projects", requireUser, (req: Request, res: Response) => {

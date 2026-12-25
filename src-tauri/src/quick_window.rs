@@ -152,17 +152,22 @@ fn spawn_hotkey_handler(app: &AppHandle, spec: &str) -> Result<(), String> {
     app.global_shortcut()
         .on_shortcut(spec, |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
-                let app = app.clone();
-                thread::spawn(move || {
-                    let gateway = app.state::<GatewayState>();
-                    let mgr = app.state::<QuickWindowManager>();
-                    if let Err(error) = toggle_quick_window(&app, &gateway, &mgr) {
+                let app_handle = app.clone();
+                if let Err(dispatch_err) = app.run_on_main_thread(move || {
+                    let gateway = app_handle.state::<GatewayState>();
+                    let mgr = app_handle.state::<QuickWindowManager>();
+                    if let Err(error) = toggle_quick_window(&app_handle, &gateway, &mgr) {
                         log::warn!("Could not toggle Quick Window: {error}");
                         mgr.record_hotkey_result(Some(error));
                     } else {
                         mgr.record_hotkey_result(None);
                     }
-                });
+                }) {
+                    let mgr = app.state::<QuickWindowManager>();
+                    let message = format!("Could not dispatch Quick Window toggle to main thread: {dispatch_err}");
+                    log::warn!("{message}");
+                    mgr.record_hotkey_result(Some(message));
+                }
             }
         })
         .map_err(|error| error.to_string())
@@ -355,6 +360,8 @@ pub fn toggle_quick_window(
 
     let window = WebviewWindowBuilder::new(app, QUICK_COMPOSE_WINDOW_LABEL, WebviewUrl::External(url))
         .title("Sovrel Quick Window")
+        .visible(false)
+        .background_color(window_chrome::shell_background_color())
         .decorations(false)
         .shadow(true)
         .resizable(true)
@@ -366,6 +373,7 @@ pub fn toggle_quick_window(
         .map_err(|e| format!("Could not open Quick Window: {e}"))?;
 
     window_chrome::apply_frameless_chrome(&window);
+    window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
 }

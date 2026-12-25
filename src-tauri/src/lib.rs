@@ -80,8 +80,8 @@ const WEBVIEW2_LOW_MEMORY_FLAGS: &[(&str, &str)] = &[
     ),
     ("--disk-cache-size=", "--disk-cache-size=33554432"),
     ("--media-cache-size=", "--media-cache-size=16777216"),
-    ("--renderer-process-limit=", "--renderer-process-limit=2"),
-    ("--js-flags=", "--js-flags=--max-old-space-size=256"),
+    ("--renderer-process-limit=", "--renderer-process-limit=6"),
+    ("--js-flags=", "--js-flags=--max-old-space-size=512"),
 ];
 
 pub(crate) fn build_webview2_browser_args(existing: Option<&str>) -> String {
@@ -401,8 +401,10 @@ mod tests {
         assert!(args.contains("BackForwardCache"));
         assert!(args.contains("--disk-cache-size=33554432"));
         assert!(args.contains("--media-cache-size=16777216"));
-        assert!(args.contains("--renderer-process-limit=2"));
-        assert!(args.contains("--js-flags=--max-old-space-size=256"));
+        assert!(args.contains("--renderer-process-limit=6"));
+        assert!(args.contains("--js-flags=--max-old-space-size=512"));
+        assert!(!args.contains("--renderer-process-limit=2"));
+        assert!(!args.contains("--js-flags=--max-old-space-size=256"));
         assert!(!args.contains("--no-sandbox"));
         assert!(!args.contains("--disable-web-security"));
         assert!(!args.contains("--disable-gpu"));
@@ -411,13 +413,13 @@ mod tests {
     #[test]
     fn webview2_browser_args_preserve_existing_overrides_without_duplicates() {
         let args = build_webview2_browser_args(Some(
-            "--custom-flag --custom-flag --renderer-process-limit=4 --js-flags=--max-old-space-size=512 --disk-cache-size=67108864",
+            "--custom-flag --custom-flag --renderer-process-limit=8 --js-flags=--max-old-space-size=1024 --disk-cache-size=67108864",
         ));
         assert_eq!(args.matches("--custom-flag").count(), 1);
-        assert!(args.contains("--renderer-process-limit=4"));
-        assert!(!args.contains("--renderer-process-limit=2"));
-        assert!(args.contains("--js-flags=--max-old-space-size=512"));
-        assert!(!args.contains("--js-flags=--max-old-space-size=256"));
+        assert!(args.contains("--renderer-process-limit=8"));
+        assert!(!args.contains("--renderer-process-limit=6"));
+        assert!(args.contains("--js-flags=--max-old-space-size=1024"));
+        assert!(!args.contains("--js-flags=--max-old-space-size=512"));
         assert!(args.contains("--disk-cache-size=67108864"));
         assert!(!args.contains("--disk-cache-size=33554432"));
         assert!(args.contains("--disable-background-networking"));
