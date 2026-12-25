@@ -51,13 +51,13 @@ test('VAD state machine transitions from speech to silence auto-commit and ignor
   assert.equal(started.state.micActive, true);
   assert.deepEqual(started.actions, [{ type: 'start_recording' }]);
 
-  // Brief click below minSpeechMs must NOT commit a turn
+  // Brief click below minSpeechMs must NOT commit a turn and must discard buffered audio
   vad.step({ type: 'audio_frame', rms: 0.2, nowMs: 60 });
   vad.step({ type: 'audio_frame', rms: 0.01, nowMs: 120 });
   const afterNoise = vad.step({ type: 'audio_frame', rms: 0.01, nowMs: 800 });
   assert.equal(afterNoise.state.status, 'listening');
   assert.equal(afterNoise.state.turnsCommitted, 0);
-  assert.deepEqual(afterNoise.actions, []);
+  assert.deepEqual(afterNoise.actions, [{ type: 'discard_utterance' }]);
 
   // Real speech followed by silence commits once
   vad.step({ type: 'audio_frame', rms: 0.2, nowMs: 1_000 });
@@ -232,6 +232,24 @@ test('QuickWindowDuplexVoice & VoiceDuplexSettingsSection default OFF and show n
   );
   assert.match(blurStoppedHtml, /data-duplex-stop-reason="blur"/);
 
+  // Stop button stays enabled while micActive even if disabled=true
+  const activeWhileDisabledHtml = renderToStaticMarkup(
+    createElement(QuickWindowDuplexVoice, {
+      settings: { ...DEFAULT_VOICE_DUPLEX_SETTINGS, enabled: true },
+      vadState: {
+        ...createInitialVadState(),
+        status: 'listening',
+        micActive: true,
+      },
+      disabled: true,
+      onToggle: () => {},
+      onInterruptTts: () => {},
+    }),
+  );
+  const toggleBtnMatch = activeWhileDisabledHtml.match(/<button[^>]*data-duplex-toggle="true"[^>]*>/);
+  assert.ok(toggleBtnMatch, 'toggle button should render');
+  assert.equal(/\bdisabled\b/.test(toggleBtnMatch[0]!), false, 'stop button must stay clickable while micActive');
+
   setLocale('zh-CN');
   const settingsHtml = renderToStaticMarkup(
     createElement(VoiceDuplexSettingsSection, {
@@ -251,9 +269,12 @@ test('QuickWindowDuplexVoice & VoiceDuplexSettingsSection default OFF and show n
   assert.match(settingsHtml, /AES-256-GCM/);
 });
 
-test('QuickComposeView stays <= 800 lines and voice CSS stays token-compliant', () => {
+test('QuickComposeView stays <= 800 lines, keeps duplex alive during sending, and voice CSS stays token-compliant', () => {
   const qwSrc = fs.readFileSync(path.resolve(here, '../src/views/QuickComposeView.tsx'), 'utf8');
   assert.ok(qwSrc.split(/\r?\n/).length <= 800);
+  const duplexCall = qwSrc.match(/useQuickWindowDuplexVoice\(\{[\s\S]*?\}\);/);
+  assert.ok(duplexCall, 'QuickComposeView should wire useQuickWindowDuplexVoice');
+  assert.equal(/activeTab\.sending/.test(duplexCall[0]!), false, 'duplex disabled must not depend on activeTab.sending');
 
   const cssPath = path.resolve(here, '../src/styles/components/70-w20-voice-settings.css');
   const raw = fs.readFileSync(cssPath, 'utf8');

@@ -160,10 +160,28 @@ export function parseLocalExtraArgs(raw: string): string[] {
   return tokens.filter(Boolean);
 }
 
-export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored {
+interface RawVoiceSettingsRecord {
+  base: Omit<VoiceSettingsStored, "apiKey" | "apiKeyEnc" | "apiKeyHint">;
+  enc: string | null;
+  hint: string | null;
+  hasLegacyField: boolean;
+  legacyApiKey: string | null | undefined;
+}
+
+function readRawVoiceSettings(userId: string): RawVoiceSettingsRecord {
+  const defaultsBase: RawVoiceSettingsRecord["base"] = {
+    enabled: DEFAULT_VOICE_SETTINGS_STORED.enabled,
+    backend: DEFAULT_VOICE_SETTINGS_STORED.backend,
+    language: DEFAULT_VOICE_SETTINGS_STORED.language,
+    apiBaseUrl: DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
+    apiModel: DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+    localCliPath: DEFAULT_VOICE_SETTINGS_STORED.localCliPath,
+    localModelPath: DEFAULT_VOICE_SETTINGS_STORED.localModelPath,
+    localExtraArgs: DEFAULT_VOICE_SETTINGS_STORED.localExtraArgs,
+  };
   const raw = getUserSetting(userId, VOICE_STT_SETTINGS_KEY);
   if (!raw) {
-    return { ...DEFAULT_VOICE_SETTINGS_STORED, apiKeyEnc: null, apiKeyHint: null };
+    return { base: defaultsBase, enc: null, hint: null, hasLegacyField: false, legacyApiKey: undefined };
   }
   let parsed: Partial<VoiceSettingsStored> & { apiKeyEnc?: string | null; apiKeyHint?: string | null };
   try {
@@ -172,16 +190,47 @@ export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored 
       apiKeyHint?: string | null;
     };
   } catch {
-    return { ...DEFAULT_VOICE_SETTINGS_STORED, apiKeyEnc: null, apiKeyHint: null };
+    return { base: defaultsBase, enc: null, hint: null, hasLegacyField: false, legacyApiKey: undefined };
   }
 
+  return {
+    base: {
+      enabled: parsed.enabled === true,
+      backend:
+        parsed.backend === "api" || parsed.backend === "local-cli" || parsed.backend === "browser"
+          ? parsed.backend
+          : DEFAULT_VOICE_SETTINGS_STORED.backend,
+      language: typeof parsed.language === "string" && parsed.language.trim() ? parsed.language.trim() : "auto",
+      apiBaseUrl: typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
+        ? parsed.apiBaseUrl.trim()
+        : DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
+      apiModel: typeof parsed.apiModel === "string" && parsed.apiModel.trim()
+        ? parsed.apiModel.trim()
+        : DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+      localCliPath: typeof parsed.localCliPath === "string" ? parsed.localCliPath : "",
+      localModelPath: typeof parsed.localModelPath === "string" ? parsed.localModelPath : "",
+      localExtraArgs: typeof parsed.localExtraArgs === "string" ? parsed.localExtraArgs : "",
+    },
+    enc: typeof parsed.apiKeyEnc === "string" && parsed.apiKeyEnc.trim()
+      ? parsed.apiKeyEnc.trim()
+      : null,
+    hint: typeof parsed.apiKeyHint === "string" && parsed.apiKeyHint.trim()
+      ? parsed.apiKeyHint.trim()
+      : null,
+    hasLegacyField: "apiKey" in parsed,
+    legacyApiKey: "apiKey" in parsed
+      ? (typeof parsed.apiKey === "string" ? parsed.apiKey : null)
+      : undefined,
+  };
+}
+
+export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored {
+  const raw = readRawVoiceSettings(userId);
   let migratedKey: ReturnType<typeof readVoiceApiKeyWithMigration>;
   try {
     migratedKey = readVoiceApiKeyWithMigration({
-      apiKeyEnc: typeof parsed.apiKeyEnc === "string" ? parsed.apiKeyEnc : null,
-      apiKey: "apiKey" in parsed
-        ? (typeof parsed.apiKey === "string" ? parsed.apiKey : null)
-        : undefined,
+      apiKeyEnc: raw.enc,
+      apiKey: raw.legacyApiKey,
     });
   } catch (error) {
     if (error instanceof VoiceError) {
@@ -191,24 +240,10 @@ export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored 
   }
 
   const stored: VoiceSettingsStored = {
-    enabled: parsed.enabled === true,
-    backend:
-      parsed.backend === "api" || parsed.backend === "local-cli" || parsed.backend === "browser"
-        ? parsed.backend
-        : DEFAULT_VOICE_SETTINGS_STORED.backend,
-    language: typeof parsed.language === "string" && parsed.language.trim() ? parsed.language.trim() : "auto",
-    apiBaseUrl: typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
-      ? parsed.apiBaseUrl.trim()
-      : DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
-    apiModel: typeof parsed.apiModel === "string" && parsed.apiModel.trim()
-      ? parsed.apiModel.trim()
-      : DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+    ...raw.base,
     apiKey: migratedKey.plaintext,
     apiKeyEnc: migratedKey.apiKeyEnc,
     apiKeyHint: migratedKey.apiKeyHint,
-    localCliPath: typeof parsed.localCliPath === "string" ? parsed.localCliPath : "",
-    localModelPath: typeof parsed.localModelPath === "string" ? parsed.localModelPath : "",
-    localExtraArgs: typeof parsed.localExtraArgs === "string" ? parsed.localExtraArgs : "",
   };
 
   if (migratedKey.migrated) {
@@ -218,14 +253,26 @@ export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored 
 }
 
 export function getUserVoiceSettingsPublic(userId: string): VoiceSettingsPublic {
-  return toPublicVoiceSettings(getUserVoiceSettingsStored(userId));
+  const raw = readRawVoiceSettings(userId);
+  if (!raw.enc && raw.hasLegacyField) {
+    try {
+      return toPublicVoiceSettings(getUserVoiceSettingsStored(userId));
+    } catch {
+      /* surface non-secret fields without locking user out of recovery */
+    }
+  }
+  return {
+    ...raw.base,
+    apiKeyConfigured: Boolean(raw.enc),
+    apiKeyHint: raw.hint,
+  };
 }
 
 export function setUserVoiceSettings(userId: string, input: unknown): VoiceSettingsPublic {
-  const current = getUserVoiceSettingsStored(userId);
+  const raw = readRawVoiceSettings(userId);
   const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
 
-  let backend = current.backend;
+  let backend = raw.base.backend;
   if (obj.backend !== undefined) {
     if (obj.backend !== "api" && obj.backend !== "local-cli" && obj.backend !== "browser") {
       throw new VoiceSttError(400, "invalid_backend", "backend must be api, local-cli, or browser");
@@ -233,40 +280,50 @@ export function setUserVoiceSettings(userId: string, input: unknown): VoiceSetti
     backend = obj.backend;
   }
 
-  let apiKey = current.apiKey;
-  let apiKeyEnc = current.apiKeyEnc ?? null;
-  let apiKeyHint = current.apiKeyHint ?? voiceApiKeyHintOf(current.apiKey);
+  // Allow clearing or replacing a corrupted/tampered envelope without decrypting it first.
+  let apiKeyEnc = raw.enc;
+  let apiKeyHint = raw.hint;
   if (obj.clearApiKey === true) {
-    apiKey = "";
     apiKeyEnc = null;
     apiKeyHint = null;
   } else if (typeof obj.apiKey === "string" && obj.apiKey.trim().length > 0) {
-    apiKey = cleanSingleLine(obj.apiKey, 512, "apiKey", current.apiKey);
-    apiKeyEnc = encryptVoiceApiKey(apiKey);
-    apiKeyHint = voiceApiKeyHintOf(apiKey);
+    const cleaned = cleanSingleLine(obj.apiKey, 512, "apiKey", "");
+    apiKeyEnc = encryptVoiceApiKey(cleaned);
+    apiKeyHint = voiceApiKeyHintOf(cleaned);
+  } else if (!raw.enc && raw.hasLegacyField) {
+    const migrated = readVoiceApiKeyWithMigration({
+      apiKeyEnc: null,
+      apiKey: raw.legacyApiKey,
+    });
+    apiKeyEnc = migrated.apiKeyEnc;
+    apiKeyHint = migrated.apiKeyHint;
   }
 
-  const nextExtraArgs = cleanSingleLine(obj.localExtraArgs, 400, "localExtraArgs", current.localExtraArgs);
+  const nextExtraArgs = cleanSingleLine(obj.localExtraArgs, 400, "localExtraArgs", raw.base.localExtraArgs);
   parseLocalExtraArgs(nextExtraArgs);
 
-  const next: VoiceSettingsStored = {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : current.enabled,
+  const nextPersisted: VoiceSettingsPersisted = {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : raw.base.enabled,
     backend,
-    language: cleanSingleLine(obj.language, 32, "language", current.language) || "auto",
+    language: cleanSingleLine(obj.language, 32, "language", raw.base.language) || "auto",
     apiBaseUrl: obj.apiBaseUrl !== undefined
       ? validateUrl(obj.apiBaseUrl, DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl)
-      : current.apiBaseUrl,
-    apiModel: cleanSingleLine(obj.apiModel, 128, "apiModel", current.apiModel) || "whisper-1",
-    apiKey,
+      : raw.base.apiBaseUrl,
+    apiModel: cleanSingleLine(obj.apiModel, 128, "apiModel", raw.base.apiModel) || "whisper-1",
     apiKeyEnc,
     apiKeyHint,
-    localCliPath: cleanSingleLine(obj.localCliPath, 512, "localCliPath", current.localCliPath),
-    localModelPath: cleanSingleLine(obj.localModelPath, 512, "localModelPath", current.localModelPath),
+    localCliPath: cleanSingleLine(obj.localCliPath, 512, "localCliPath", raw.base.localCliPath),
+    localModelPath: cleanSingleLine(obj.localModelPath, 512, "localModelPath", raw.base.localModelPath),
     localExtraArgs: nextExtraArgs,
   };
 
-  setUserSetting(userId, VOICE_STT_SETTINGS_KEY, JSON.stringify(toPersistedVoiceSettings(next)));
-  return toPublicVoiceSettings(next);
+  setUserSetting(userId, VOICE_STT_SETTINGS_KEY, JSON.stringify(nextPersisted));
+  const { apiKeyEnc: _omitEnc, ...publicFields } = nextPersisted;
+  void _omitEnc;
+  return {
+    ...publicFields,
+    apiKeyConfigured: Boolean(nextPersisted.apiKeyEnc),
+  };
 }
 
 function findExecutableOnPath(

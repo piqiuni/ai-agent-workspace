@@ -231,11 +231,25 @@ export function useQuickWindowDuplexVoice({
     [cleanupMicResources, cleanupTtsOnly],
   );
 
+  const discardUtteranceRecorder = useCallback(() => {
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.stop();
+      } catch {
+        /* ignore recorder stop errors */
+      }
+    }
+    chunksRef.current = [];
+  }, []);
+
   const startUtteranceRecorder = useCallback((runGen: number) => {
     const stream = streamRef.current;
     if (!stream || runGenRef.current !== runGen || typeof MediaRecorder !== 'function') return;
-    const prev = recorderRef.current;
-    if (prev && prev.state !== 'inactive') return;
+    discardUtteranceRecorder();
 
     const mimeType = MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')
       ? 'audio/webm;codecs=opus'
@@ -253,7 +267,7 @@ export function useQuickWindowDuplexVoice({
     } catch {
       /* continue listening even if recorder restart is rejected */
     }
-  }, []);
+  }, [discardUtteranceRecorder]);
 
   const commitCurrentUtterance = useCallback(
     (runGen: number) => {
@@ -291,7 +305,6 @@ export function useQuickWindowDuplexVoice({
         const next = vadRef.current!.step({ type: 'commit_done', nowMs: Date.now() });
         setVadState(next.state);
         for (const action of next.actions) {
-          if (action.type === 'start_recording') startUtteranceRecorder(runGen);
           if (action.type === 'stop_mic') stop(action.reason);
         }
       };
@@ -318,12 +331,7 @@ export function useQuickWindowDuplexVoice({
     cleanupTtsOnly();
     const res = vadRef.current!.step({ type: 'barge_in', nowMs: Date.now() });
     setVadState(res.state);
-    for (const action of res.actions) {
-      if (action.type === 'start_recording') {
-        startUtteranceRecorder(runGenRef.current);
-      }
-    }
-  }, [cleanupTtsOnly, startUtteranceRecorder]);
+  }, [cleanupTtsOnly]);
 
   const speakReply = useCallback(
     (rawText: string) => {
@@ -344,9 +352,6 @@ export function useQuickWindowDuplexVoice({
         const done = vadRef.current!.step({ type: 'tts_end', nowMs: Date.now() });
         setVadState(done.state);
         for (const action of done.actions) {
-          if (action.type === 'start_recording' && runGenRef.current === runGen) {
-            startUtteranceRecorder(runGen);
-          }
           if (action.type === 'stop_mic') {
             stop(action.reason);
           }
@@ -408,11 +413,13 @@ export function useQuickWindowDuplexVoice({
         })
         .catch((cause) => {
           if (ttsGenRef.current !== ttsGen || abort.signal.aborted) return;
-          if (
+          const serverRecommended =
+            cause instanceof ApiError ? cause.payload?.fallbackRecommended : undefined;
+          const allowFallback =
             settingsRef.current.ttsFallbackToBrowser &&
-            cause instanceof ApiError &&
-            cause.status >= 500
-          ) {
+            serverRecommended !== false &&
+            (serverRecommended === true || !(cause instanceof ApiError) || cause.status >= 500);
+          if (allowFallback) {
             playBrowserFallback();
             return;
           }
@@ -463,17 +470,20 @@ export function useQuickWindowDuplexVoice({
         analyserRef.current = analyser;
         const buffer = new Float32Array(analyser.fftSize);
 
-        startUtteranceRecorder(runGen);
-
+        // Wait until speech onset before allocating MediaRecorder chunks so idle silence never accumulates.
         sampleTimerRef.current = window.setInterval(() => {
           if (runGenRef.current !== runGen || !analyserRef.current) return;
           analyserRef.current.getFloatTimeDomainData(buffer);
           const rms = computeRmsEnergy(buffer);
+          const prevStatus = vadRef.current!.getState().status;
           const res = vadRef.current!.step({ type: 'audio_frame', rms, nowMs: Date.now() });
           setVadState(res.state);
+          if (prevStatus !== 'speech' && res.state.status === 'speech') {
+            startUtteranceRecorder(runGen);
+          }
           for (const action of res.actions) {
             if (action.type === 'cancel_tts') cleanupTtsOnly();
-            if (action.type === 'start_recording') startUtteranceRecorder(runGen);
+            if (action.type === 'discard_utterance') discardUtteranceRecorder();
             if (action.type === 'commit_turn') commitCurrentUtterance(runGen);
             if (action.type === 'stop_mic') {
               cleanupTtsOnly();
@@ -489,7 +499,7 @@ export function useQuickWindowDuplexVoice({
       });
 
     return true;
-  }, [cleanupMicResources, cleanupTtsOnly, commitCurrentUtterance, disabled, startUtteranceRecorder, stop, t]);
+  }, [cleanupMicResources, cleanupTtsOnly, commitCurrentUtterance, disabled, discardUtteranceRecorder, startUtteranceRecorder, stop, t]);
 
   const toggle = useCallback(() => {
     if (vadState.micActive) {
@@ -594,7 +604,7 @@ export function QuickWindowDuplexVoice({
       <button
         type="button"
         className={`qw-duplex-toggle${vadState.micActive ? ' is-active' : ''}`}
-        disabled={disabled}
+        disabled={disabled && !vadState.micActive}
         aria-pressed={vadState.micActive}
         data-duplex-toggle="true"
         onClick={onToggle}

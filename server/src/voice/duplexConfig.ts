@@ -156,99 +156,134 @@ export function toPublicVoiceDuplexSettings(
   };
 }
 
-export function getUserVoiceDuplexSettingsStored(userId: string): VoiceDuplexSettingsStored {
+interface RawDuplexSettings {
+  base: Omit<VoiceDuplexSettingsStored, "ttsApiKey" | "ttsApiKeyEnc" | "ttsApiKeyHint">;
+  enc: string | null;
+  hint: string | null;
+  hasLegacyField: boolean;
+  legacyApiKey: string | null | undefined;
+}
+
+function readRawDuplexSettings(userId: string): RawDuplexSettings {
+  const defaultsBase: RawDuplexSettings["base"] = {
+    enabled: DEFAULT_VOICE_DUPLEX_SETTINGS.enabled,
+    autoSendEnabled: DEFAULT_VOICE_DUPLEX_SETTINGS.autoSendEnabled,
+    bargeInEnabled: DEFAULT_VOICE_DUPLEX_SETTINGS.bargeInEnabled,
+    vadSilenceMs: DEFAULT_VOICE_DUPLEX_SETTINGS.vadSilenceMs,
+    vadThreshold: DEFAULT_VOICE_DUPLEX_SETTINGS.vadThreshold,
+    maxTurnDurationSec: DEFAULT_VOICE_DUPLEX_SETTINGS.maxTurnDurationSec,
+    idleAutoStopSec: DEFAULT_VOICE_DUPLEX_SETTINGS.idleAutoStopSec,
+    maxSessionDurationMin: DEFAULT_VOICE_DUPLEX_SETTINGS.maxSessionDurationMin,
+    maxTurnsPerSession: DEFAULT_VOICE_DUPLEX_SETTINGS.maxTurnsPerSession,
+    ttsEnabled: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsEnabled,
+    ttsBackend: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsBackend,
+    ttsApiBaseUrl: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsApiBaseUrl,
+    ttsAllowLoopbackEndpoint: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsAllowLoopbackEndpoint,
+    ttsModel: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsModel,
+    ttsVoice: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsVoice,
+    ttsFormat: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsFormat,
+    ttsSpeed: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsSpeed,
+    ttsFallbackToBrowser: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsFallbackToBrowser,
+    voiceAutoApproveAllowed: false,
+  };
   const raw = getUserSetting(userId, VOICE_DUPLEX_SETTINGS_KEY);
   if (!raw) {
-    return {
-      ...DEFAULT_VOICE_DUPLEX_SETTINGS,
-      ttsApiKey: "",
-      ttsApiKeyEnc: null,
-      ttsApiKeyHint: null,
-      voiceAutoApproveAllowed: false,
-    };
+    return { base: defaultsBase, enc: null, hint: null, hasLegacyField: false, legacyApiKey: undefined };
   }
   let parsed: Record<string, unknown>;
   try {
     const json = JSON.parse(raw);
     parsed = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
   } catch {
-    return {
-      ...DEFAULT_VOICE_DUPLEX_SETTINGS,
-      ttsApiKey: "",
-      ttsApiKeyEnc: null,
-      ttsApiKeyHint: null,
-      voiceAutoApproveAllowed: false,
-    };
+    return { base: defaultsBase, enc: null, hint: null, hasLegacyField: false, legacyApiKey: undefined };
   }
 
-  const migratedKey = readVoiceApiKeyWithMigration({
-    apiKeyEnc: typeof parsed.ttsApiKeyEnc === "string" ? parsed.ttsApiKeyEnc : null,
-    apiKey: "ttsApiKey" in parsed
+  return {
+    base: {
+      enabled: parsed.enabled === true,
+      autoSendEnabled: parsed.autoSendEnabled === true,
+      bargeInEnabled: parsed.bargeInEnabled !== false,
+      vadSilenceMs: clampStoredInt(
+        parsed.vadSilenceMs,
+        VOICE_DUPLEX_LIMITS.vadSilenceMs,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.vadSilenceMs,
+      ),
+      vadThreshold: clampStoredFloat(
+        parsed.vadThreshold,
+        VOICE_DUPLEX_LIMITS.vadThreshold,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.vadThreshold,
+      ),
+      maxTurnDurationSec: clampStoredInt(
+        parsed.maxTurnDurationSec,
+        VOICE_DUPLEX_LIMITS.maxTurnDurationSec,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.maxTurnDurationSec,
+      ),
+      idleAutoStopSec: clampStoredInt(
+        parsed.idleAutoStopSec,
+        VOICE_DUPLEX_LIMITS.idleAutoStopSec,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.idleAutoStopSec,
+      ),
+      maxSessionDurationMin: clampStoredInt(
+        parsed.maxSessionDurationMin,
+        VOICE_DUPLEX_LIMITS.maxSessionDurationMin,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.maxSessionDurationMin,
+      ),
+      maxTurnsPerSession: clampStoredInt(
+        parsed.maxTurnsPerSession,
+        VOICE_DUPLEX_LIMITS.maxTurnsPerSession,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.maxTurnsPerSession,
+      ),
+      ttsEnabled: parsed.ttsEnabled === true,
+      ttsBackend: (VOICE_TTS_BACKENDS as readonly string[]).includes(String(parsed.ttsBackend))
+        ? (parsed.ttsBackend as VoiceTtsBackend)
+        : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsBackend,
+      ttsApiBaseUrl: typeof parsed.ttsApiBaseUrl === "string" && parsed.ttsApiBaseUrl.trim()
+        ? parsed.ttsApiBaseUrl.trim().replace(/\/+$/, "")
+        : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsApiBaseUrl,
+      ttsAllowLoopbackEndpoint: parsed.ttsAllowLoopbackEndpoint === true,
+      ttsModel: typeof parsed.ttsModel === "string" && parsed.ttsModel.trim()
+        ? parsed.ttsModel.trim()
+        : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsModel,
+      ttsVoice: typeof parsed.ttsVoice === "string" && parsed.ttsVoice.trim()
+        ? parsed.ttsVoice.trim()
+        : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsVoice,
+      ttsFormat: (VOICE_TTS_FORMATS as readonly string[]).includes(String(parsed.ttsFormat))
+        ? (parsed.ttsFormat as VoiceTtsFormat)
+        : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsFormat,
+      ttsSpeed: clampStoredFloat(
+        parsed.ttsSpeed,
+        VOICE_DUPLEX_LIMITS.ttsSpeed,
+        DEFAULT_VOICE_DUPLEX_SETTINGS.ttsSpeed,
+      ),
+      ttsFallbackToBrowser: parsed.ttsFallbackToBrowser !== false,
+      // Always fail-closed regardless of stored payload.
+      voiceAutoApproveAllowed: false,
+    },
+    enc: typeof parsed.ttsApiKeyEnc === "string" && parsed.ttsApiKeyEnc.trim()
+      ? parsed.ttsApiKeyEnc.trim()
+      : null,
+    hint: typeof parsed.ttsApiKeyHint === "string" && parsed.ttsApiKeyHint.trim()
+      ? parsed.ttsApiKeyHint.trim()
+      : null,
+    hasLegacyField: "ttsApiKey" in parsed,
+    legacyApiKey: "ttsApiKey" in parsed
       ? (typeof parsed.ttsApiKey === "string" ? parsed.ttsApiKey : null)
       : undefined,
+  };
+}
+
+export function getUserVoiceDuplexSettingsStored(userId: string): VoiceDuplexSettingsStored {
+  const raw = readRawDuplexSettings(userId);
+  const migratedKey = readVoiceApiKeyWithMigration({
+    apiKeyEnc: raw.enc,
+    apiKey: raw.legacyApiKey,
   });
 
   const stored: VoiceDuplexSettingsStored = {
-    enabled: parsed.enabled === true,
-    autoSendEnabled: parsed.autoSendEnabled === true,
-    bargeInEnabled: parsed.bargeInEnabled !== false,
-    vadSilenceMs: clampStoredInt(
-      parsed.vadSilenceMs,
-      VOICE_DUPLEX_LIMITS.vadSilenceMs,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.vadSilenceMs,
-    ),
-    vadThreshold: clampStoredFloat(
-      parsed.vadThreshold,
-      VOICE_DUPLEX_LIMITS.vadThreshold,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.vadThreshold,
-    ),
-    maxTurnDurationSec: clampStoredInt(
-      parsed.maxTurnDurationSec,
-      VOICE_DUPLEX_LIMITS.maxTurnDurationSec,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.maxTurnDurationSec,
-    ),
-    idleAutoStopSec: clampStoredInt(
-      parsed.idleAutoStopSec,
-      VOICE_DUPLEX_LIMITS.idleAutoStopSec,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.idleAutoStopSec,
-    ),
-    maxSessionDurationMin: clampStoredInt(
-      parsed.maxSessionDurationMin,
-      VOICE_DUPLEX_LIMITS.maxSessionDurationMin,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.maxSessionDurationMin,
-    ),
-    maxTurnsPerSession: clampStoredInt(
-      parsed.maxTurnsPerSession,
-      VOICE_DUPLEX_LIMITS.maxTurnsPerSession,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.maxTurnsPerSession,
-    ),
-    ttsEnabled: parsed.ttsEnabled === true,
-    ttsBackend: (VOICE_TTS_BACKENDS as readonly string[]).includes(String(parsed.ttsBackend))
-      ? (parsed.ttsBackend as VoiceTtsBackend)
-      : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsBackend,
-    ttsApiBaseUrl: typeof parsed.ttsApiBaseUrl === "string" && parsed.ttsApiBaseUrl.trim()
-      ? parsed.ttsApiBaseUrl.trim().replace(/\/+$/, "")
-      : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsApiBaseUrl,
-    ttsAllowLoopbackEndpoint: parsed.ttsAllowLoopbackEndpoint === true,
-    ttsModel: typeof parsed.ttsModel === "string" && parsed.ttsModel.trim()
-      ? parsed.ttsModel.trim()
-      : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsModel,
-    ttsVoice: typeof parsed.ttsVoice === "string" && parsed.ttsVoice.trim()
-      ? parsed.ttsVoice.trim()
-      : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsVoice,
-    ttsFormat: (VOICE_TTS_FORMATS as readonly string[]).includes(String(parsed.ttsFormat))
-      ? (parsed.ttsFormat as VoiceTtsFormat)
-      : DEFAULT_VOICE_DUPLEX_SETTINGS.ttsFormat,
-    ttsSpeed: clampStoredFloat(
-      parsed.ttsSpeed,
-      VOICE_DUPLEX_LIMITS.ttsSpeed,
-      DEFAULT_VOICE_DUPLEX_SETTINGS.ttsSpeed,
-    ),
-    ttsFallbackToBrowser: parsed.ttsFallbackToBrowser !== false,
+    ...raw.base,
     ttsApiKey: migratedKey.plaintext,
     ttsApiKeyEnc: migratedKey.apiKeyEnc,
     ttsApiKeyHint: migratedKey.apiKeyHint,
-    // Always fail-closed regardless of stored payload.
     voiceAutoApproveAllowed: false,
   };
 
@@ -260,14 +295,27 @@ export function getUserVoiceDuplexSettingsStored(userId: string): VoiceDuplexSet
 }
 
 export function getUserVoiceDuplexSettingsPublic(userId: string): VoiceDuplexSettingsPublic {
-  return toPublicVoiceDuplexSettings(getUserVoiceDuplexSettingsStored(userId));
+  const raw = readRawDuplexSettings(userId);
+  if (!raw.enc && raw.hasLegacyField) {
+    try {
+      return toPublicVoiceDuplexSettings(getUserVoiceDuplexSettingsStored(userId));
+    } catch {
+      /* surface non-secret fields without locking user out of recovery */
+    }
+  }
+  return {
+    ...raw.base,
+    ttsApiKeyConfigured: Boolean(raw.enc),
+    ttsApiKeyHint: raw.hint,
+    voiceAutoApproveAllowed: false,
+  };
 }
 
 export function setUserVoiceDuplexSettings(
   userId: string,
   input: unknown,
 ): VoiceDuplexSettingsPublic {
-  const current = getUserVoiceDuplexSettingsStored(userId);
+  const raw = readRawDuplexSettings(userId);
   const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
 
   if (obj.voiceAutoApproveAllowed === true) {
@@ -281,11 +329,11 @@ export function setUserVoiceDuplexSettings(
   const nextAllowLoopback =
     typeof obj.ttsAllowLoopbackEndpoint === "boolean"
       ? obj.ttsAllowLoopbackEndpoint
-      : current.ttsAllowLoopbackEndpoint;
+      : raw.base.ttsAllowLoopbackEndpoint;
 
   const rawBaseUrl = obj.ttsApiBaseUrl !== undefined
-    ? cleanSingleLine(obj.ttsApiBaseUrl, 2_048, "ttsApiBaseUrl", current.ttsApiBaseUrl)
-    : current.ttsApiBaseUrl;
+    ? cleanSingleLine(obj.ttsApiBaseUrl, 2_048, "ttsApiBaseUrl", raw.base.ttsApiBaseUrl)
+    : raw.base.ttsApiBaseUrl;
   const normalizedBaseUrl = (rawBaseUrl || DEFAULT_VOICE_DUPLEX_SETTINGS.ttsApiBaseUrl).replace(
     /\/+$/,
     "",
@@ -295,7 +343,7 @@ export function setUserVoiceDuplexSettings(
     obj.ttsBackend,
     VOICE_TTS_BACKENDS,
     "ttsBackend",
-    current.ttsBackend,
+    raw.base.ttsBackend,
   );
   if (
     obj.ttsApiBaseUrl !== undefined ||
@@ -305,92 +353,102 @@ export function setUserVoiceDuplexSettings(
     assertSafeTtsBaseUrl(normalizedBaseUrl, nextAllowLoopback);
   }
 
-  let nextKeyPlaintext = current.ttsApiKey;
-  let nextKeyEnc = current.ttsApiKeyEnc;
-  let nextKeyHint = current.ttsApiKeyHint;
+  // Allow replacing or clearing a corrupted/tampered envelope without decrypting it first.
+  let nextKeyEnc = raw.enc;
+  let nextKeyHint = raw.hint;
   if (obj.clearTtsApiKey === true) {
-    nextKeyPlaintext = "";
     nextKeyEnc = null;
     nextKeyHint = null;
   } else if (typeof obj.ttsApiKey === "string" && obj.ttsApiKey.trim().length > 0) {
     const cleaned = cleanSingleLine(obj.ttsApiKey, 512, "ttsApiKey", "");
-    nextKeyPlaintext = cleaned;
     nextKeyEnc = encryptVoiceApiKey(cleaned);
     nextKeyHint = voiceApiKeyHintOf(cleaned);
+  } else if (!raw.enc && raw.hasLegacyField) {
+    const migrated = readVoiceApiKeyWithMigration({
+      apiKeyEnc: null,
+      apiKey: raw.legacyApiKey,
+    });
+    nextKeyEnc = migrated.apiKeyEnc;
+    nextKeyHint = migrated.apiKeyHint;
   }
 
-  const next: VoiceDuplexSettingsStored = {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : current.enabled,
+  const nextPersisted: VoiceDuplexSettingsPersisted = {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : raw.base.enabled,
     autoSendEnabled:
-      typeof obj.autoSendEnabled === "boolean" ? obj.autoSendEnabled : current.autoSendEnabled,
+      typeof obj.autoSendEnabled === "boolean" ? obj.autoSendEnabled : raw.base.autoSendEnabled,
     bargeInEnabled:
-      typeof obj.bargeInEnabled === "boolean" ? obj.bargeInEnabled : current.bargeInEnabled,
+      typeof obj.bargeInEnabled === "boolean" ? obj.bargeInEnabled : raw.base.bargeInEnabled,
     vadSilenceMs: validateInt(
       obj.vadSilenceMs,
       VOICE_DUPLEX_LIMITS.vadSilenceMs,
       "vadSilenceMs",
-      current.vadSilenceMs,
+      raw.base.vadSilenceMs,
     ),
     vadThreshold: validateFloat(
       obj.vadThreshold,
       VOICE_DUPLEX_LIMITS.vadThreshold,
       "vadThreshold",
-      current.vadThreshold,
+      raw.base.vadThreshold,
     ),
     maxTurnDurationSec: validateInt(
       obj.maxTurnDurationSec,
       VOICE_DUPLEX_LIMITS.maxTurnDurationSec,
       "maxTurnDurationSec",
-      current.maxTurnDurationSec,
+      raw.base.maxTurnDurationSec,
     ),
     idleAutoStopSec: validateInt(
       obj.idleAutoStopSec,
       VOICE_DUPLEX_LIMITS.idleAutoStopSec,
       "idleAutoStopSec",
-      current.idleAutoStopSec,
+      raw.base.idleAutoStopSec,
     ),
     maxSessionDurationMin: validateInt(
       obj.maxSessionDurationMin,
       VOICE_DUPLEX_LIMITS.maxSessionDurationMin,
       "maxSessionDurationMin",
-      current.maxSessionDurationMin,
+      raw.base.maxSessionDurationMin,
     ),
     maxTurnsPerSession: validateInt(
       obj.maxTurnsPerSession,
       VOICE_DUPLEX_LIMITS.maxTurnsPerSession,
       "maxTurnsPerSession",
-      current.maxTurnsPerSession,
+      raw.base.maxTurnsPerSession,
     ),
-    ttsEnabled: typeof obj.ttsEnabled === "boolean" ? obj.ttsEnabled : current.ttsEnabled,
+    ttsEnabled: typeof obj.ttsEnabled === "boolean" ? obj.ttsEnabled : raw.base.ttsEnabled,
     ttsBackend: nextTtsBackend,
     ttsApiBaseUrl: normalizedBaseUrl,
     ttsAllowLoopbackEndpoint: nextAllowLoopback,
-    ttsModel: cleanSingleLine(obj.ttsModel, 128, "ttsModel", current.ttsModel)
+    ttsModel: cleanSingleLine(obj.ttsModel, 128, "ttsModel", raw.base.ttsModel)
       || DEFAULT_VOICE_DUPLEX_SETTINGS.ttsModel,
-    ttsVoice: cleanSingleLine(obj.ttsVoice, 64, "ttsVoice", current.ttsVoice)
+    ttsVoice: cleanSingleLine(obj.ttsVoice, 64, "ttsVoice", raw.base.ttsVoice)
       || DEFAULT_VOICE_DUPLEX_SETTINGS.ttsVoice,
     ttsFormat: validateEnum(
       obj.ttsFormat,
       VOICE_TTS_FORMATS,
       "ttsFormat",
-      current.ttsFormat,
+      raw.base.ttsFormat,
     ),
     ttsSpeed: validateFloat(
       obj.ttsSpeed,
       VOICE_DUPLEX_LIMITS.ttsSpeed,
       "ttsSpeed",
-      current.ttsSpeed,
+      raw.base.ttsSpeed,
     ),
     ttsFallbackToBrowser:
       typeof obj.ttsFallbackToBrowser === "boolean"
         ? obj.ttsFallbackToBrowser
-        : current.ttsFallbackToBrowser,
-    ttsApiKey: nextKeyPlaintext,
+        : raw.base.ttsFallbackToBrowser,
     ttsApiKeyEnc: nextKeyEnc,
     ttsApiKeyHint: nextKeyHint,
     voiceAutoApproveAllowed: false,
   };
 
-  setUserSetting(userId, VOICE_DUPLEX_SETTINGS_KEY, JSON.stringify(toPersisted(next)));
-  return toPublicVoiceDuplexSettings(next);
+  setUserSetting(userId, VOICE_DUPLEX_SETTINGS_KEY, JSON.stringify(nextPersisted));
+  const { ttsApiKeyEnc: _omitEnc, ...publicFields } = nextPersisted;
+  void _omitEnc;
+  return {
+    ...publicFields,
+    ttsApiKeyConfigured: Boolean(nextPersisted.ttsApiKeyEnc),
+    voiceAutoApproveAllowed: false,
+  };
 }

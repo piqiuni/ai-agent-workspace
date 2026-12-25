@@ -47,9 +47,11 @@ test("voice crypto encrypts with AES-256-GCM, uses unique IVs, and fails closed 
   assert.equal(voiceCrypto.voiceApiKeyHintOf("abc"), "••••");
   assert.equal(voiceCrypto.voiceApiKeyHintOf("   "), null);
 
-  // Tamper with auth tag segment
+  // Tamper deterministically with decoded auth tag byte (avoids unused base64url trailing bits)
   const parts = enc1.split(".");
-  parts[2] = parts[2]!.slice(0, -1) + (parts[2]!.endsWith("A") ? "B" : "A");
+  const tamperedTag = Buffer.from(parts[2]!, "base64url");
+  tamperedTag[0] = tamperedTag[0]! ^ 0xff;
+  parts[2] = tamperedTag.toString("base64url");
   assert.throws(() => voiceCrypto.decryptVoiceApiKey(parts.join("."), secret), /could not be decrypted/);
 
   // Wrong master key must fail closed
@@ -105,7 +107,7 @@ test("voiceStt migrates legacy plaintext apiKey to AES-256-GCM at rest and never
   assert.equal("apiKey" in pub, false);
   assert.equal("apiKeyEnc" in pub, false);
 
-  // Tampered encrypted envelope MUST fail closed even if legacy apiKey exists alongside it
+  // Tampered encrypted envelope MUST fail closed for runtime reads even if legacy apiKey exists alongside it
   dbMod.setUserSetting(
     userId,
     voiceSttMod.VOICE_STT_SETTINGS_KEY,
@@ -117,6 +119,16 @@ test("voiceStt migrates legacy plaintext apiKey to AES-256-GCM at rest and never
     }),
   );
   assert.throws(() => voiceSttMod.getUserVoiceSettingsStored(userId), /invalid|decrypted/);
+  // Recovery path: public view still loads and user can replace or clear the broken envelope
+  const sttPublicWhileBroken = voiceSttMod.getUserVoiceSettingsPublic(userId);
+  assert.equal(sttPublicWhileBroken.apiKeyConfigured, true);
+  const sttReplaced = voiceSttMod.setUserVoiceSettings(userId, { apiKey: "sk-stt-recovered-1111" });
+  assert.equal(sttReplaced.apiKeyConfigured, true);
+  assert.equal(sttReplaced.apiKeyHint, "••••1111");
+  assert.equal("apiKeyEnc" in sttReplaced, false);
+  assert.equal(voiceSttMod.getUserVoiceSettingsStored(userId).apiKey, "sk-stt-recovered-1111");
+  const sttCleared = voiceSttMod.setUserVoiceSettings(userId, { clearApiKey: true });
+  assert.equal(sttCleared.apiKeyConfigured, false);
 });
 
 test("duplexConfig defaults OFF, stores TTS key encrypted, rejects auto-approve and invalid limits", () => {
@@ -174,6 +186,29 @@ test("duplexConfig defaults OFF, stores TTS key encrypted, rejects auto-approve 
   const cleared = duplexMod.setUserVoiceDuplexSettings(userId, { clearTtsApiKey: true });
   assert.equal(cleared.ttsApiKeyConfigured, false);
   assert.equal(cleared.ttsApiKeyHint, null);
+
+  // Tampered encrypted TTS envelope fails closed on stored read, yet remains recoverable via public GET + PUT clear/replace
+  dbMod.setUserSetting(
+    userId,
+    "voice_duplex_settings",
+    JSON.stringify({
+      enabled: true,
+      ttsEnabled: true,
+      ttsBackend: "openai-compatible",
+      ttsApiBaseUrl: "https://api.openai.com/v1",
+      ttsApiKeyEnc: "v1.bad.bad.bad",
+      ttsApiKeyHint: "••••4321",
+    }),
+  );
+  assert.throws(() => duplexMod.getUserVoiceDuplexSettingsStored(userId), /invalid|decrypted/);
+  const pubBroken = duplexMod.getUserVoiceDuplexSettingsPublic(userId);
+  assert.equal(pubBroken.ttsApiKeyConfigured, true);
+  const replaced = duplexMod.setUserVoiceDuplexSettings(userId, { ttsApiKey: "sk-tts-fixed-7777" });
+  assert.equal(replaced.ttsApiKeyConfigured, true);
+  assert.equal(replaced.ttsApiKeyHint, "••••7777");
+  assert.equal(duplexMod.getUserVoiceDuplexSettingsStored(userId).ttsApiKey, "sk-tts-fixed-7777");
+  const recoveredClear = duplexMod.setUserVoiceDuplexSettings(userId, { clearTtsApiKey: true });
+  assert.equal(recoveredClear.ttsApiKeyConfigured, false);
 });
 
 test("TTS URL policy blocks SSRF targets, cleartext HTTP, redirects, and DNS rebinding", async () => {
@@ -234,6 +269,22 @@ test("TTS URL policy blocks SSRF targets, cleartext HTTP, redirects, and DNS reb
   );
   const okAddrs = await voiceUrlPolicy.assertResolvedTtsAddresses(pubUrl, false, PUBLIC_DNS_STUB);
   assert.equal(okAddrs.length, 1);
+
+  // Trailing-dot metadata/localhost hostnames are normalized identically in assertResolvedTtsAddresses
+  const trailingLocal = new URL("http://localhost.:8880/v1");
+  const localAddrs = await voiceUrlPolicy.assertResolvedTtsAddresses(
+    trailingLocal,
+    true,
+    async () => [{ address: LOOPBACK_IPV4 }],
+  );
+  assert.deepEqual(localAddrs, [LOOPBACK_IPV4]);
+  await assert.rejects(
+    () =>
+      voiceUrlPolicy.assertResolvedTtsAddresses(trailingLocal, true, async () => [
+        { address: PRIVATE_IPV4_A },
+      ]),
+    (err: unknown) => (err as { code?: string }).code === "blocked_tts_url",
+  );
 });
 
 test("synthesizeVoiceSpeech enforces opt-in, browser fallback, proxy mocking, size/MIME/redirect/timeout guards", async () => {
@@ -330,6 +381,24 @@ test("synthesizeVoiceSpeech enforces opt-in, browser fallback, proxy mocking, si
               status: 200,
               headers: { "content-type": "text/html" },
             }),
+        },
+      ),
+    (err: unknown) => (err as { code?: string }).code === "invalid_tts_content_type",
+  );
+
+  // Reject missing content-type header
+  await assert.rejects(
+    () =>
+      ttsMod.synthesizeVoiceSpeech(
+        userId,
+        { text: "Missing mime test" },
+        {
+          lookupFn: PUBLIC_DNS_STUB,
+          fetchImpl: async () => {
+            const res = new Response(Buffer.from("RAW"), { status: 200 });
+            res.headers.delete("content-type");
+            return res;
+          },
         },
       ),
     (err: unknown) => (err as { code?: string }).code === "invalid_tts_content_type",

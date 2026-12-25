@@ -288,8 +288,9 @@ export function QuickComposeView({
   const pendingAutoSendRef = useRef(false);
   const spokenItemIdsRef = useRef<Set<string>>(new Set());
   const wasDuplexActiveRef = useRef(false);
+  // Do not pass activeTab.sending into disabled: sending a turn must keep the duplex session and reply TTS alive.
   const duplex = useQuickWindowDuplexVoice({
-    disabled: !targetHostId || !canSend || activeTab.sending,
+    disabled: !targetHostId || !canSend,
     language: locale,
     resetKey: activeTab.session?.identityKey ?? `${activeTab.id}:${activeTab.mode}:${targetHostId}`,
     onCommitTranscript: (transcript, autoSend) => {

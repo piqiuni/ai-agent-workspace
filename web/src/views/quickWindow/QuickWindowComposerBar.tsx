@@ -303,7 +303,7 @@ export function QuickWindowComposerBar({
         <QuickWindowDuplexVoice
           settings={duplex.settings}
           vadState={duplex.vadState}
-          disabled={!targetHostId || !canSend || sending}
+          disabled={!targetHostId || !canSend}
           error={duplex.error}
           onToggle={duplex.toggle}
           onInterruptTts={duplex.interruptTts}

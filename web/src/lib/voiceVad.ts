@@ -88,6 +88,7 @@ export type VadEvent =
 
 export type VadAction =
   | { type: 'start_recording' }
+  | { type: 'discard_utterance' }
   | { type: 'commit_turn'; reason: VadCommitReason }
   | { type: 'cancel_tts'; reason: 'barge_in' | 'manual_barge_in' | 'stop' }
   | { type: 'stop_mic'; reason: VadStopReason };
@@ -407,7 +408,7 @@ export function createVadStateMachine(initialConfig?: Partial<VadConfig>): VadSt
             actions: [{ type: 'commit_turn', reason: 'silence' }],
           };
         }
-        // Ignore brief transient clicks/noise below minSpeechMs.
+        // Ignore brief transient clicks/noise below minSpeechMs and discard buffered audio.
         state = {
           ...state,
           status: 'listening',
@@ -415,6 +416,7 @@ export function createVadStateMachine(initialConfig?: Partial<VadConfig>): VadSt
           lastSpeechAt: null,
           voicedMs: 0,
         };
+        return { state, actions: [{ type: 'discard_utterance' }] };
       }
     }
 

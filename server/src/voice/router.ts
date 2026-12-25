@@ -27,7 +27,7 @@ function sendVoiceError(res: Response, error: unknown): void {
     return;
   }
   res.status(502).json({
-    error: error instanceof Error ? error.message : "Voice request failed",
+    error: "Voice request failed",
     code: "voice_error",
   });
 }

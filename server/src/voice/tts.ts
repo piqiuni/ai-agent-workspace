@@ -267,13 +267,13 @@ export async function synthesizeVoiceSpeech(
 
   const rawContentType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (
-    rawContentType &&
+    !rawContentType ||
     !ALLOWED_AUDIO_MIME_PREFIXES.some((prefix) => rawContentType.startsWith(prefix))
   ) {
     throw new VoiceError(
       502,
       "invalid_tts_content_type",
-      `TTS endpoint returned unexpected content-type: ${rawContentType}`,
+      `TTS endpoint returned unexpected content-type: ${rawContentType || "missing"}`,
       false,
     );
   }

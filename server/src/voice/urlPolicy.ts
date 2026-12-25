@@ -109,7 +109,7 @@ export async function assertResolvedTtsAddresses(
   allowLoopbackEndpoint: boolean,
   lookupFn?: TtsDnsLookupFn,
 ): Promise<string[]> {
-  const host = target.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = target.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (net.isIP(host) !== 0) {
     const scope = classifyIpAddress(host);
     if (allowLoopbackEndpoint && scope === "loopback") return [host];
