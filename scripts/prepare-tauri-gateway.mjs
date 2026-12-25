@@ -69,9 +69,49 @@ function npmProductionPaths() {
     .filter((entry) => entry !== repoRoot && entry.startsWith(`${nodeModulesRoot}${path.sep}`));
 }
 
+export function detectHostLibc(platform = process.platform, report) {
+  if (platform !== "linux") return null;
+  try {
+    const info = report === undefined ? process.report?.getReport?.() : report;
+    if (!info?.header) return null;
+    const glibc = info.header.glibcVersionRuntime;
+    return typeof glibc === "string" && glibc.trim() ? "glibc" : "musl";
+  } catch {
+    return null;
+  }
+}
+
+export function shouldBundleProductionPackage(pkgJson, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const libc = options.libc !== undefined ? options.libc : detectHostLibc(platform);
+  if (!libc || !Array.isArray(pkgJson?.libc) || pkgJson.libc.length === 0) {
+    return true;
+  }
+  const entries = pkgJson.libc.filter((value) => typeof value === "string");
+  const blocked = entries.filter((value) => value.startsWith("!")).map((value) => value.slice(1));
+  if (blocked.includes(libc)) return false;
+  const allowed = entries.filter((value) => !value.startsWith("!"));
+  return allowed.length === 0 || allowed.includes(libc);
+}
+
+function readPackageJson(directory) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 function copyProductionDependencies() {
+  const hostLibc = detectHostLibc();
   for (const source of npmProductionPaths()) {
     const relative = path.relative(nodeModulesRoot, source);
+    if (!shouldBundleProductionPackage(readPackageJson(source), { libc: hostLibc })) {
+      console.log(
+        `[prepare-tauri-gateway] skipping incompatible libc package ${relative} (host=${hostLibc})`,
+      );
+      continue;
+    }
     const destination = path.join(bundledModules, relative);
     copyDirectory(source, destination);
   }
@@ -131,6 +171,7 @@ function prepareTauriGateway() {
   removeDirectory(path.join(resourceRoot, "server", "dist"));
   removeDirectory(path.join(resourceRoot, "web"));
   removeDirectory(path.join(resourceRoot, "bin"));
+  removeDirectory(bundledModules);
   copyDirectory(path.join(repoRoot, "server", "dist"), path.join(resourceRoot, "server", "dist"));
   fs.copyFileSync(
     path.join(repoRoot, "server", "src", "windowsPinnedImageReader.cs"),

@@ -5,7 +5,9 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import {
   assertVersionAgreement,
+  detectHostLibc,
   normalizeBundleVersion,
+  shouldBundleProductionPackage,
 } from "./prepare-tauri-gateway.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
@@ -73,4 +75,48 @@ test("the repository version sources currently agree", () => {
     assertVersionAgreement(packageJson.version, tauriConfig.version),
     packageJson.version.trim(),
   );
+});
+
+test("detectHostLibc distinguishes glibc, musl, non-linux, and missing reports", () => {
+  assert.equal(detectHostLibc("win32", { header: {} }), null);
+  assert.equal(detectHostLibc("darwin", { header: { glibcVersionRuntime: "2.39" } }), null);
+  assert.equal(detectHostLibc("linux", { header: { glibcVersionRuntime: "2.39" } }), "glibc");
+  assert.equal(detectHostLibc("linux", { header: {} }), "musl");
+  assert.equal(detectHostLibc("linux", null), null);
+});
+
+test("shouldBundleProductionPackage excludes foreign-libc native addons on Linux", () => {
+  assert.equal(
+    shouldBundleProductionPackage({ libc: ["musl"] }, { platform: "linux", libc: "glibc" }),
+    false,
+  );
+  assert.equal(
+    shouldBundleProductionPackage({ libc: ["glibc"] }, { platform: "linux", libc: "glibc" }),
+    true,
+  );
+  assert.equal(
+    shouldBundleProductionPackage({ libc: ["glibc"] }, { platform: "linux", libc: "musl" }),
+    false,
+  );
+  assert.equal(
+    shouldBundleProductionPackage({ libc: ["!musl"] }, { platform: "linux", libc: "musl" }),
+    false,
+  );
+  assert.equal(
+    shouldBundleProductionPackage({ libc: ["!musl"] }, { platform: "linux", libc: "glibc" }),
+    true,
+  );
+  assert.equal(shouldBundleProductionPackage({}, { platform: "linux", libc: "glibc" }), true);
+  assert.equal(
+    shouldBundleProductionPackage({ libc: ["musl"] }, { platform: "win32", libc: null }),
+    true,
+  );
+});
+
+test("package-lock.json preserves libc metadata for Linux @node-datachannel prebuilds", () => {
+  const lock = readJson("package-lock.json");
+  assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-x64-gnu"].libc, ["glibc"]);
+  assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-x64-musl"].libc, ["musl"]);
+  assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-arm64-gnu"].libc, ["glibc"]);
+  assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-arm64-musl"].libc, ["musl"]);
 });
