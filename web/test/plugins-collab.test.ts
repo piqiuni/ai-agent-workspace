@@ -216,6 +216,7 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
     'schedules',
     'image-studio',
     'models',
+    'meetings',
   ]);
   assert.equal(isBuiltInActivityId('workspaces'), true);
   assert.equal(isBuiltInActivityId('plan'), true);

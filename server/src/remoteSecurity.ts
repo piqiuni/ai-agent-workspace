@@ -22,7 +22,7 @@ export function classifyBindExposure(host: string): BindExposure {
  */
 export const REMOTE_CSP_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; " +
+  "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; " +
   "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 /**

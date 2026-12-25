@@ -231,5 +231,22 @@ export function ActivityCanvasHost({
     );
   }
 
+  if (activeActivity === 'meetings') {
+    return (
+      <LazyPanel
+        cacheKey="canvas:meetings"
+        label={t('shell.activity.meetings')}
+        load={() =>
+          import('../meetings/MeetingsView').then((module) => ({
+            default: module.MeetingsView,
+          }))
+        }
+        render={(MeetingsView) => (
+          <MeetingsView logicalProjects={logicalProjects} />
+        )}
+      />
+    );
+  }
+
   return activeRegistration?.render ? activeRegistration.render() : null;
 }

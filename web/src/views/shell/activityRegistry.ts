@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import {
+  AudioLines,
   BarChart3,
   Bot,
   CalendarClock,
@@ -31,7 +32,8 @@ export type BuiltInActivityId =
   | 'usage'
   | 'schedules'
   | 'image-studio'
-  | 'models';
+  | 'models'
+  | 'meetings';
 
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
@@ -44,6 +46,7 @@ export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze
   'schedules',
   'image-studio',
   'models',
+  'meetings',
 ]);
 
 export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
@@ -170,6 +173,15 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     labelKey: 'shell.activity.models',
     shortLabelKey: 'shell.activity.modelsShort',
     descriptionKey: 'shell.activity.modelsDesc',
+    builtIn: true,
+  },
+  {
+    id: 'meetings',
+    icon: AudioLines,
+    order: 85,
+    labelKey: 'shell.activity.meetings',
+    shortLabelKey: 'shell.activity.meetingsShort',
+    descriptionKey: 'shell.activity.meetingsDesc',
     builtIn: true,
   },
 ]);
