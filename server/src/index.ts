@@ -32,7 +32,7 @@ import {
   decodeAgentGzFrame,
   logTransportDiagnostic,
 } from "./transportLimits.js";
-import { currentUser, requireUser } from "./auth.js";
+import { currentUser, requireAdmin, requireUser } from "./auth.js";
 import {
   agentSessionByToken,
   dropAgentSocket,
@@ -493,14 +493,14 @@ app.use("/api/mcp/external", createExternalMcpRouter());
 app.use("/api/mcp/tokens", createMcpTokensRouter());
 app.use("/api/vault", vaultRouter);
 app.use("/api/provider-accounts", providerAccountsRouter);
-app.get("/api/diagnostics/memory", requireUser, (_req: Request, res: Response) => {
+app.get("/api/diagnostics/memory", requireAdmin, (_req: Request, res: Response) => {
   res.json({
     ok: true,
     localIpc: getLocalIpcStatus(),
     memory: getMemoryReclaimStats(),
   });
 });
-app.post("/api/diagnostics/memory/reclaim", requireUser, (_req: Request, res: Response) => {
+app.post("/api/diagnostics/memory/reclaim", requireAdmin, (_req: Request, res: Response) => {
   const result = runMemoryReclaim();
   res.json({
     ok: true,

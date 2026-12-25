@@ -293,6 +293,10 @@ function probeUnixSocketActive(
  * Ensures the Unix socket directory is private and removes stale socket files
  * only after proving no live daemon accepts connections on them. Symlinks and
  * regular files are rejected fail-closed and never deleted.
+ *
+ * Callers supplying an explicit POSIX `SOVREL_LOCAL_IPC_PATH` should place it
+ * inside an owner-only `0o700` directory (not a shared sticky dir like `/tmp`)
+ * to avoid any brief `listen()` -> `chmod(0o600)` window.
  */
 export async function prepareUnixSocketPath(
   socketPath: string,

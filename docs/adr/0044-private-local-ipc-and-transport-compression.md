@@ -42,6 +42,10 @@ grows (following Paseo v0.20.0–v0.22.0 lessons):
      when within the `sun_path` budget, otherwise `os.tmpdir()`). Total UTF-8
      path length is strictly capped at `<= 100` bytes (under macOS 104 / Linux
      108 byte limits). Immediately after bind, socket mode is set to `0o600`.
+     Explicit `SOVREL_LOCAL_IPC_PATH` overrides on POSIX should also live
+     inside an owner-only `0o700` directory rather than a shared sticky
+     directory (such as `/tmp`) to avoid any brief `listen()` → `chmod(0o600)`
+     window.
 3. **Stale socket recovery & ownership cleanup (POSIX)**:
    - Before binding, inspect any existing path with `lstat`. Symlinks and
      non-socket files fail closed and are never unlinked.
@@ -66,9 +70,9 @@ grows (following Paseo v0.20.0–v0.22.0 lessons):
 6. **Redacted observability**:
    - Public `/api/health` remains unchanged and never exposes local IPC paths
      or usernames.
-   - Authenticated `GET /api/diagnostics/memory` returns redacted IPC status
-     (`enabled`, `listening`, `transportKind`, `permissions`, `endpointHash`,
-     `startedAt`) alongside daemon memory reclamation stats.
+   - Admin-only `GET /api/diagnostics/memory` (`requireAdmin`) returns redacted
+     IPC status (`enabled`, `listening`, `transportKind`, `permissions`,
+     `endpointHash`, `startedAt`) alongside daemon memory reclamation stats.
 7. **Startup failure isolation**:
    - Unsafe socket paths, active-instance collisions, or bind errors fail
      closed inside `startLocalIpcServer` (no unsafe listener is opened and no
@@ -105,7 +109,8 @@ grows (following Paseo v0.20.0–v0.22.0 lessons):
 ### 3. Daemon Memory Reclamation (`server/src/memoryReclaim.ts`)
 
 1. Periodic prune loop (default every `5 min`, `.unref()` timer) runs alongside
-   an authenticated manual trigger (`POST /api/diagnostics/memory/reclaim`).
+   an admin-only manual trigger (`POST /api/diagnostics/memory/reclaim`,
+   `requireAdmin`).
 2. Reclamation targets and default budgets:
    - `rolloutCache`: evict entries whose conversation is archived
      (`conversation_state.archived = 1`), whose `cwd` belongs exclusively to
