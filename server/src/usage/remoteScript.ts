@@ -18,14 +18,21 @@ CODEX_MAX_BYTES = 67108864
 CODEX_OVERFLOW_HEAD = 65536
 CLAUDE_MAX_BYTES = 16777216
 UUID_RE = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$', re.I)
-SYS_XML_RE = re.compile(
-    r'<(CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill|attached_files|image)\b[^>]*>[\s\S]*?</\1>',
-    re.I,
+INTERNAL_TAGS = (
+    r'chat-history-summary|chat_history_summary|CONTEXT_SUMMARY|SYSTEM_MESSAGE|'
+    r'ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|EPHEMERAL_MESSAGE|environment_context|'
+    r'user_instructions|instructions|permissions\s+instructions|collaboration_mode|'
+    r'system_instruction|AGENTS_MD|turn_aborted|skill|attached_files|image|'
+    r'system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|'
+    r'command-name|command-message|command-args'
 )
-SYS_OPEN_RE = re.compile(
-    r'^<\s*(?:CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill)\b[^>]*>',
-    re.I,
-)
+SYS_XML_RE = re.compile(r'<(' + INTERNAL_TAGS + r')\b[^>]*>[\s\S]*?</\1\s*>', re.I)
+USER_REQ_BLOCK_RE = re.compile(r'<USER_REQUEST\b[^>]*>([\s\S]*?)</USER_REQUEST\s*>', re.I)
+USER_REQ_TAG_RE = re.compile(r'</?USER_REQUEST\b[^>]*>', re.I)
+SYS_LEAD_CLOSE_RE = re.compile(r'^\s*</(?:' + INTERNAL_TAGS + r')\s*>', re.I)
+SYS_STRAY_CLOSE_RE = re.compile(r'</(?:' + INTERNAL_TAGS + r')\s*>', re.I)
+SYS_LEAD_OPEN_RE = re.compile(r'^\s*<(?:' + INTERNAL_TAGS + r')\b[^>]*>[\s\S]*$', re.I)
+SYS_OPEN_RE = re.compile(r'^<\s*(?:' + INTERNAL_TAGS + r')\b[^>]*>', re.I)
 AGENTS_MD_RE = re.compile(r'^#\s*AGENTS\.md\s+instructions\b', re.I)
 
 def to_ms(v):
@@ -50,13 +57,33 @@ def ws_label(raw):
         return None
     return base[:80]
 
+def strip_paired_xml(text):
+    cur = text
+    for _ in range(4):
+        nxt = SYS_XML_RE.sub(" ", cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
 def clip_title(raw):
     if not isinstance(raw, str):
         return ""
-    cleaned = SYS_XML_RE.sub(" ", raw.strip()).strip()
-    if not cleaned or SYS_OPEN_RE.match(cleaned) or AGENTS_MD_RE.match(cleaned):
+    cleaned = strip_paired_xml(raw)
+    ur = USER_REQ_BLOCK_RE.search(cleaned)
+    if ur is not None:
+        cleaned = strip_paired_xml(ur.group(1))
+    cleaned = USER_REQ_TAG_RE.sub(" ", cleaned)
+    cleaned = SYS_STRAY_CLOSE_RE.sub(" ", cleaned)
+    while SYS_LEAD_CLOSE_RE.match(cleaned):
+        cleaned = SYS_LEAD_CLOSE_RE.sub("", cleaned, count=1)
+    cleaned = SYS_LEAD_OPEN_RE.sub("", cleaned).strip()
+    if not cleaned or AGENTS_MD_RE.match(cleaned):
         return ""
-    lines = [l.strip() for l in cleaned.splitlines() if l.strip() and not SYS_OPEN_RE.match(l.strip()) and not AGENTS_MD_RE.match(l.strip())]
+    lines = [
+        l.strip() for l in cleaned.splitlines()
+        if l.strip() and not l.strip().startswith("<") and not SYS_OPEN_RE.match(l.strip()) and not AGENTS_MD_RE.match(l.strip())
+    ]
     if not lines:
         return ""
     return " ".join(lines)[:120]

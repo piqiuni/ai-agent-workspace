@@ -6,6 +6,7 @@ import {
   withExternalActivity,
 } from "./ownershipEvidence.js";
 import { reconcileStaleParentSessionStatus } from "./subagentProjection.js";
+import { sanitizeTitleOrNull } from "./titleSanitize.js";
 
 const GENERIC_NATIVE_TITLE_RE =
   /^(?:AGY · [A-Za-z0-9]{4,}|Untitled\b|New (?:AGY|Codex|Claude) |Codex · |Claude · )/i;
@@ -20,13 +21,13 @@ export function normalizeNativeSessionId(provider: ProviderId, rawId: string): s
 }
 
 export function isMeaningfulPaseoTitle(title: string | null | undefined): boolean {
-  const trimmed = typeof title === "string" ? title.trim() : "";
-  return trimmed.length > 0 && !GENERIC_PASEO_TITLE_RE.test(trimmed);
+  const cleaned = sanitizeTitleOrNull(title, 140);
+  return Boolean(cleaned && !GENERIC_PASEO_TITLE_RE.test(cleaned));
 }
 
 export function isGenericNativeTitle(title: string | null | undefined): boolean {
-  const trimmed = typeof title === "string" ? title.trim() : "";
-  return trimmed.length === 0 || GENERIC_NATIVE_TITLE_RE.test(trimmed);
+  const cleaned = sanitizeTitleOrNull(title, 140);
+  return !cleaned || GENERIC_NATIVE_TITLE_RE.test(cleaned);
 }
 
 /**
@@ -38,12 +39,12 @@ export function chooseMergedSessionTitle(
   paseoTitle: string | null | undefined,
   savedCustomTitle?: string | null,
 ): string {
-  const saved = typeof savedCustomTitle === "string" ? savedCustomTitle.trim() : "";
-  if (saved) return saved.slice(0, 140);
-  const nativeClean = typeof nativeTitle === "string" ? nativeTitle.trim() : "";
-  const paseoClean = typeof paseoTitle === "string" ? paseoTitle.trim() : "";
+  const saved = sanitizeTitleOrNull(savedCustomTitle, 140);
+  if (saved) return saved;
+  const nativeClean = sanitizeTitleOrNull(nativeTitle, 140) ?? "";
+  const paseoClean = sanitizeTitleOrNull(paseoTitle, 140) ?? "";
   if (isGenericNativeTitle(nativeClean) && isMeaningfulPaseoTitle(paseoClean)) {
-    return paseoClean.slice(0, 140);
+    return paseoClean;
   }
   if (
     isMeaningfulPaseoTitle(paseoClean) &&
@@ -52,9 +53,9 @@ export function chooseMergedSessionTitle(
     paseoClean.length > nativeClean.length &&
     nativeClean.length <= 24
   ) {
-    return paseoClean.slice(0, 140);
+    return paseoClean;
   }
-  return (nativeClean || paseoClean || "Untitled session").slice(0, 140);
+  return nativeClean || paseoClean || "Untitled session";
 }
 
 export function isPaseoAgentActivelyRunning(

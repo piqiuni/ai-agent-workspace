@@ -25,6 +25,7 @@ import {
   normalizeSessionOwnership,
 } from '../../lib/readonlySession';
 import { resolveSessionMark } from '../../lib/sessionStatus';
+import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import { IconButton, StatusDot } from '../ui';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import {
@@ -257,7 +258,7 @@ function WorkspaceSessionsList({
             : mark === 'running'
             ? t('rail.session.inProgress')
             : t('rail.session.failed');
-        const title = session.title || t('common.label.untitledSession');
+        const title = sanitizeSessionDisplayTitle(session.title, { fallbackText: session.preview, workspaceName: node.name, cwd: session.cwd, updatedAt: session.updatedAt, untitledLabel: t('common.label.untitledSession') });
         const isUnread =
           session.markedUnread === true || (unread.has(key) && !isSelected);
         const tags = session.tags ?? [];

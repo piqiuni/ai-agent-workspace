@@ -5,6 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isHarnessContextItem } from "../chatProjection.js";
 import type { HostRow } from "../db/hosts.js";
 import { parseCodexRateLimits } from "../rollout.js";
+import { isHarnessTitlePreamble, stripInternalXmlWrappers } from "../sessions/titleSanitize.js";
 import type { CodexRateLimitsSnapshot } from "../sessions.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
 import {
@@ -25,14 +26,6 @@ const MAX_CODEX_SCAN_BYTES = 64 * 1024 * 1024;
 const CODEX_OVERFLOW_HEAD_BYTES = 64 * 1024;
 const UUID_SUFFIX_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
-
-const SYSTEM_XML_BLOCK_RE =
-  /<(CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill|attached_files|image)\b[^>]*>[\s\S]*?<\/\1>/gi;
-
-const UNCLOSED_SYSTEM_TAG_RE =
-  /^<\s*(?:CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill)\b[^>]*>/i;
-
-const HARNESS_PREAMBLE_RE = /^#\s*AGENTS\.md\s+instructions\b/i;
 
 export interface ParsedCodexRolloutUsage {
   sessionId: string;
@@ -117,16 +110,16 @@ function extractCodexFilenameSessionId(fileName: string): string {
 }
 
 export function cleanCodexTitleCandidate(raw: string): string | null {
-  const text = raw.trim().replace(SYSTEM_XML_BLOCK_RE, " ").trim();
-  if (!text || UNCLOSED_SYSTEM_TAG_RE.test(text) || HARNESS_PREAMBLE_RE.test(text)) {
+  const text = stripInternalXmlWrappers(raw);
+  if (!text || isHarnessTitlePreamble(text)) {
     return null;
   }
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !UNCLOSED_SYSTEM_TAG_RE.test(l) && !HARNESS_PREAMBLE_RE.test(l));
+    .filter((l) => l.length > 0 && !l.startsWith("<") && !isHarnessTitlePreamble(l));
   if (lines.length === 0) return null;
-  const candidate = lines.join(" ");
+  const candidate = lines.join(" ").replace(/\s+/g, " ").trim();
   if (/^<[a-zA-Z_][\w\s:-]*>[\s\S]*<\/[a-zA-Z_][\w\s:-]*>$/.test(candidate)) return null;
   return sanitizeUsageText(candidate, 120) || null;
 }

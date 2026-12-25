@@ -2,6 +2,7 @@ import { withoutHarnessContext } from "../chatProjection.js";
 import { collectMedia } from "./media.js";
 import { boundTranscriptRaw } from "./transcriptBounds.js";
 import { pairToolCalls, TOOL_CALL_TYPES, toolInfoOf } from "./toolItems.js";
+import { sanitizeTitleOrNull } from "./titleSanitize.js";
 import type {
   MediaRef,
   SessionStatus,
@@ -149,8 +150,8 @@ export function mapThread(raw: unknown): SessionSummary {
       : typeof record.projectId === "string" && record.projectId
         ? record.projectId
         : null;
-  const name = typeof record.name === "string" ? record.name.trim() : "";
-  const title = name || (preview ? preview.split("\n")[0]!.slice(0, 120) : "Untitled session");
+  const name = sanitizeTitleOrNull(typeof record.name === "string" ? record.name : null, 120) ?? "";
+  const title = name || (preview ? sanitizeTitleOrNull(preview, 120) : null) || "Untitled session";
   return {
     id: String(record.id ?? record.sessionId ?? ""),
     title: title || "Untitled session",
