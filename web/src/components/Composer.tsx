@@ -183,7 +183,7 @@ function ScopedComposer({
     pickers.resetPickers();
   };
 
-  const citationSendError = mentionSendError(pickers.citations.length, !isAgy, t);
+  const citationSendError = mentionSendError(pickers.citations.length, true, t);
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
@@ -214,6 +214,9 @@ function ScopedComposer({
         effort: menus.effortOverride || undefined,
         mode: menus.agyMode || undefined,
         ...(message.attachments.length > 0 ? { images: message.attachments } : {}),
+        ...(message.citationSnapshotIds?.length
+          ? { context: { citationSnapshotIds: message.citationSnapshotIds } }
+          : {}),
       });
       return { ok: true, mode: 'start' };
     }

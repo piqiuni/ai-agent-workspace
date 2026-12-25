@@ -60,6 +60,8 @@ import { recordSpeedEvent } from "../usage/speedTracker.js";
 import { notifySessionUsageChanged } from "../usage/sync.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
 import { sessionRuntimeDefaults } from "../sessionRuntimeDefaults.js";
+import { MentionRequestError } from "../mentions.js";
+import { agyAgentCitationMaxChars, resolveBodyCitationInjection } from "../mentions/injectContext.js";
 
 export const agyRouter = express.Router();
 
@@ -588,27 +590,21 @@ agyRouter.post(
     const context = contextOf(req, res);
     if (!context?.host) return;
     const signal = requestAbortSignal(res);
-    if ((req.body ?? {}).context !== undefined) {
-      res.status(409).json({
-        error: "citation context is not supported for AGY",
-        code: "conflict",
-        capability: "citation_context",
-        support: "unsupported",
-      });
-      return;
-    }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const resolvedAttachments = await resolveSessionAttachments(body, context.userId, context.host, {
-      allowRemoteImageUrl: false,
-    });
-    if (resolvedAttachments.error) {
-      res.status(resolvedAttachments.error.status).json({
-        error: resolvedAttachments.error.error,
-        code: resolvedAttachments.error.code,
-      });
-      return;
-    }
     const text = String(body.text ?? "");
+    const resolvedAttachments = await resolveSessionAttachments(body, context.userId, context.host, { allowRemoteImageUrl: false });
+    if (resolvedAttachments.error) { res.status(resolvedAttachments.error.status).json({ error: resolvedAttachments.error.error, code: resolvedAttachments.error.code }); return; }
+    let outboundText = text;
+    try {
+      const acpForBudget = acpSessionFor(context.userId, context.host.id, String(req.params.cid));
+      const ctxObj = body.context && typeof body.context === "object" && !Array.isArray(body.context) ? (body.context as Record<string, unknown>) : null;
+      const needsAgyBudget = Array.isArray(ctxObj?.citationSnapshotIds) && ctxObj.citationSnapshotIds.length > 0 && hostSupportsAgy(context.host) && context.host.config.kind !== "local" && !acpForBudget;
+      const injected = resolveBodyCitationInjection(context.userId, body, needsAgyBudget ? { maxChars: agyAgentCitationMaxChars(text) } : undefined);
+      if (injected) outboundText = injected.textWithContext;
+    } catch (error) {
+      if (error instanceof MentionRequestError) { res.status(error.status).json({ error: error.message, code: error.code, capability: "citation_context" }); return; }
+      throw error;
+    }
     try {
       const cid = String(req.params.cid);
       const acp = acpSessionFor(context.userId, context.host.id, cid);
@@ -631,7 +627,7 @@ agyRouter.post(
           });
         }
         res.json(
-          await startAcpPrompt(context.userId, context.host.id, cid, text, {
+          await startAcpPrompt(context.userId, context.host.id, cid, outboundText, {
             images: preparedImages.map((image) => ({
               mimeType: image.mimeType,
               data: image.base64,
@@ -665,7 +661,7 @@ agyRouter.post(
             userId: context.userId,
             host: context.host,
             conversationId: cid,
-            text,
+            text: outboundText,
             images: resolvedAttachments.images,
             model:
               typeof body.model === "string"
@@ -702,7 +698,7 @@ agyRouter.post(
         context.userId,
         context.host,
         cid,
-        text,
+        outboundText,
       );
       recordSpeedEvent({ userId: context.userId, hostId: context.host.id, hostName: context.host.config.name, provider: "agy", sessionId: `agy:${bareId}`, active: true });
       res.json(result);

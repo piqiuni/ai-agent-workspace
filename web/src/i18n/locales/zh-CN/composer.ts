@@ -34,6 +34,7 @@ export const composer = {
   'composer.action.interrupt': '中断',
   'composer.picker.files': '文件',
   'composer.picker.conversations': '会话',
+  'composer.picker.searchConversationsHint': '按标题、机器或 Provider 筛选…',
   'composer.picker.searchingWorkspace': '正在搜索工作区',
   'composer.picker.noMatchingFiles': '没有匹配的文件',
   'composer.picker.noWorkspace': '当前会话没有工作区',
@@ -241,5 +242,6 @@ export const composer = {
   'composer.mentionPalette.tab.skills': '技能',
   'composer.mentionPalette.tab.mcp': 'MCP',
   'composer.mentionPalette.tab.sessions': '对话',
+  'composer.mentionPalette.provider.directModel': '直连模型',
   'composer.mentionPalette.empty': '没有匹配的文件、技能、MCP 或历史对话',
 } as const;

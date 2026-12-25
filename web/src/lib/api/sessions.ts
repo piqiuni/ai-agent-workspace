@@ -13,6 +13,7 @@ import type {
   ForkRequestInput,
   MentionCitation,
   MentionIndexResponse,
+  MentionProviderId,
   MentionResolveInput,
   MediaRef,
   ModelInfo,
@@ -103,7 +104,7 @@ export const sessionsApi = {
   async mentionIndex(options: {
     host?: string;
     project?: string;
-    provider?: ProviderId;
+    provider?: MentionProviderId;
     status?: SessionStatus;
     search?: string;
     archived?: '0' | '1' | 'all';
@@ -179,6 +180,7 @@ export const sessionsApi = {
     if (options?.model) payload.model = options.model;
     if (options?.effort) payload.effort = options.effort;
     if (options?.mode) payload.mode = options.mode;
+    if (options?.context) payload.context = options.context;
     return request<{ ok: boolean; mode: string }>(
       `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/messages`,
       jsonBody(payload),
@@ -350,6 +352,7 @@ export const sessionsApi = {
         model: input.model,
         effort: input.effort,
         permission: input.permission,
+        ...(input.context ? { context: input.context } : {}),
       }),
     );
   },

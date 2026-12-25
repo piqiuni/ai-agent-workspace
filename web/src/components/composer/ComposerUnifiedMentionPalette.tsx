@@ -7,7 +7,7 @@ import type {
   MentionHit,
 } from '../../lib/api';
 import { mentionProviderLabel } from '../../lib/mentions';
-import { useT } from '../../i18n/store';
+import { useT, type Translator } from '../../i18n/store';
 import '../../i18n/automationBridgeCatalogs';
 import type { MessageKey } from '../../i18n/types';
 import { Spinner } from '../ui';
@@ -84,6 +84,7 @@ export function buildUnifiedMentionEntries({
   mcpServers,
   sessions,
   automation = [],
+  t,
 }: {
   tab: UnifiedMentionTab;
   query: string;
@@ -92,6 +93,7 @@ export function buildUnifiedMentionEntries({
   mcpServers: readonly DiscoveredMcpEntry[];
   sessions: readonly MentionHit[];
   automation?: readonly AutomationPaletteCandidate[];
+  t?: Translator['t'];
 }): UnifiedMentionEntry[] {
   const q = query.trim().toLowerCase();
   const matches = (value: string) => !q || value.toLowerCase().includes(q);
@@ -145,12 +147,14 @@ export function buildUnifiedMentionEntries({
     const sessCap = tab === 'all' ? 5 : 20;
     for (const hit of sessions) {
       const title = hit.title || hit.nativeId;
-      if (!matches(`${title} ${hit.provider} ${hit.hostName ?? ''}`)) continue;
+      const providerLabel = mentionProviderLabel(hit.provider, t);
+      const hostLabel = hit.hostName ?? hit.hostId;
+      if (!matches(`${title} ${hit.nativeId} ${hit.provider} ${providerLabel} ${hostLabel} ${hit.hostId}`)) continue;
       items.push({
         kind: 'session',
         key: `session:${hit.identityKey}`,
         label: title,
-        detail: `${mentionProviderLabel(hit.provider)} · ${hit.hostName ?? hit.hostId}`,
+        detail: `${providerLabel} · ${hostLabel}`,
         hit,
       });
       if (items.filter((i) => i.kind === 'session').length >= sessCap) break;
@@ -253,7 +257,18 @@ export function ComposerUnifiedMentionPalette({
               <Link2 size={12} aria-hidden="true" />
             )}
             <span className="composer-picker-label">{entry.label}</span>
-            <span className="composer-picker-path">{entry.detail}</span>
+            {entry.kind === 'session' ? (
+              <>
+                <span className="composer-palette-badge" data-provider={entry.hit.provider}>
+                  {mentionProviderLabel(entry.hit.provider, t)}
+                </span>
+                <span className="composer-picker-path">
+                  {entry.hit.hostName ?? entry.hit.hostId}
+                </span>
+              </>
+            ) : (
+              <span className="composer-picker-path">{entry.detail}</span>
+            )}
           </button>
         ))
       )}

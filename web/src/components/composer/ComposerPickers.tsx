@@ -202,6 +202,7 @@ export function useComposerPickers({
             screens: automationScreens,
             t,
           }),
+          t,
         })
       : [];
 
@@ -728,7 +729,7 @@ export function ComposerPickers({
             <input
               ref={mentionInputRef}
               value={mentionQuery}
-              placeholder={t('composer.picker.conversations')}
+              placeholder={t('composer.picker.searchConversationsHint')}
               aria-label={t('composer.aria.searchCitation')}
               onChange={(event) => setMentionQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -768,8 +769,11 @@ export function ComposerPickers({
                 <span className="composer-picker-label composer-picker-label--mention">
                   {hit.title || t('composer.picker.untitled')}
                 </span>
+                <span className="composer-palette-badge" data-provider={hit.provider}>
+                  {mentionProviderLabel(hit.provider, t)}
+                </span>
                 <span className="composer-picker-path">
-                  {mentionProviderLabel(hit.provider)} · {hit.hostName ?? hit.hostId}
+                  {hit.hostName ?? hit.hostId}
                 </span>
                 {mentionBusyKey === hit.identityKey ? <Spinner size={10} /> : null}
               </button>

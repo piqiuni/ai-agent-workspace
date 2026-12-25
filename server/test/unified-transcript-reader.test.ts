@@ -744,10 +744,10 @@ test("turn normalization strips reasoning/binary payloads, normalizes timestamps
   assert.equal(ctx.text.includes("alice"), false);
   assert.equal(ctx.text.includes(SYNTH_SK), false);
 
-  // readMention keeps Claude Code guard intact for Issue #570 (Issue #571 expands it next)
+  // Issue #571 removed the old Claude Code 409 guard: readMention now routes through UnifiedTranscriptReader.
   await assert.rejects(
     () => readMention(alice.id, host, "claude-code", "c-1"),
-    (e: unknown) => e instanceof Error && /not readable through mentions/.test(e.message),
+    (e: unknown) => e instanceof Error && /host not found/i.test(e.message),
   );
 
   // readSourceSessionContext swallows errors gracefully

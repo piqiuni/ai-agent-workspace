@@ -3,6 +3,7 @@ export type ModelChatErrorCode =
   | "assistant_not_found"
   | "chat_not_found"
   | "attempt_not_found"
+  | "citation_not_found"
   | "assistant_revision_conflict"
   | "operation_payload_conflict"
   | "chat_busy"

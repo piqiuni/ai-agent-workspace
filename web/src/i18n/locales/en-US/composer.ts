@@ -34,6 +34,7 @@ export const composer = {
   'composer.action.interrupt': 'Interrupt',
   'composer.picker.files': 'Files',
   'composer.picker.conversations': 'Conversations',
+  'composer.picker.searchConversationsHint': 'Filter by title, host, or provider…',
   'composer.picker.searchingWorkspace': 'Searching workspace',
   'composer.picker.noMatchingFiles': 'No matching files',
   'composer.picker.noWorkspace': 'This session has no workspace',
@@ -241,5 +242,6 @@ export const composer = {
   'composer.mentionPalette.tab.skills': 'Skills',
   'composer.mentionPalette.tab.mcp': 'MCP',
   'composer.mentionPalette.tab.sessions': 'Sessions',
+  'composer.mentionPalette.provider.directModel': 'Direct Model',
   'composer.mentionPalette.empty': 'No matching files, skills, MCP servers, or sessions',
 } as const;
