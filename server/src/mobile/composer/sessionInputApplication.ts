@@ -3,7 +3,12 @@ import { agentQueueForConfig } from "../../agents.js";
 import { recordQueuedMessageIntent, type HostRow } from "../../db.js";
 import { env } from "../../env.js";
 import { connectionFor, newClientMessageId } from "../../hub.js";
-import { buildCitationContext, MentionRequestError } from "../../mentions.js";
+import { MentionRequestError } from "../../mentions.js";
+import {
+  agyAgentCitationMaxChars,
+  citationFailureResponse,
+  resolveBodyCitationInjection,
+} from "../../mentions/injectContext.js";
 import { ContextError } from "../../pm/context/types.js";
 import { contextForDelivery, projectForContextSession } from "../../pm/context/delivery.js";
 import {
@@ -40,6 +45,7 @@ import {
   type SessionImageAttachment,
 } from "../../sessions/imagePayload.js";
 import { isPaseoSessionId } from "../../sessions/localPaseoSessions.js";
+import { recordSovrelSessionTouch } from "../../sessions/provenance.js";
 import {
   attachmentFailure,
   failure,
@@ -154,9 +160,12 @@ async function activeTurnId(
   }
 }
 
-export async function executeSessionMessageInput(
-  input: SessionMessageInput,
-): Promise<SessionInputExecutionResult> {
+export async function executeSessionMessageInput(input: SessionMessageInput): Promise<SessionInputExecutionResult> {
+  const result = await runSessionMessageInput(input);
+  if (result.ok) try { recordSovrelSessionTouch({ userId: input.userId, hostId: input.host.id, provider: input.target.provider, nativeId: input.target.nativeId, sourceKind: "cli" }); } catch { /* ignore */ }
+  return result;
+}
+async function runSessionMessageInput(input: SessionMessageInput): Promise<SessionInputExecutionResult> {
   const { userId, host, target, body, signal } = input;
   const { provider, nativeId, threadId } = target;
   const runtimeDefaults = sessionRuntimeDefaults(userId, host.id, threadId);
@@ -206,6 +215,7 @@ export async function executeSessionMessageInput(
       );
     }
     try {
+      const citation = resolveBodyCitationInjection(userId, body);
       const payload = await claudeInputHandler.sendMessage({
         userId,
         host,
@@ -214,6 +224,7 @@ export async function executeSessionMessageInput(
         nativeId,
         body: {
           ...body,
+          ...(citation ? { text: citation.textWithContext, context: undefined } : {}),
           model: body.model ?? runtimeDefaults?.model ?? undefined,
           effort: body.effort ?? runtimeDefaults?.effort ?? undefined,
         },
@@ -222,6 +233,7 @@ export async function executeSessionMessageInput(
       });
       return { ok: true, payload };
     } catch (error) {
+      if (error instanceof MentionRequestError) return citationFailureResponse(error);
       return inputFailure(error);
     }
   }
@@ -246,6 +258,23 @@ export async function executeSessionMessageInput(
     });
     const attachmentError = attachmentFailure(resolved.error);
     if (attachmentError) return attachmentError;
+    let outboundText = text;
+    try {
+      const needsAgyBudget =
+        isAgent &&
+        !isLocal &&
+        Array.isArray(requestedContext?.citationSnapshotIds) &&
+        requestedContext.citationSnapshotIds.length > 0;
+      const citation = resolveBodyCitationInjection(
+        userId,
+        body,
+        needsAgyBudget ? { maxChars: agyAgentCitationMaxChars(text) } : undefined,
+      );
+      if (citation) outboundText = citation.textWithContext;
+    } catch (error) {
+      if (error instanceof MentionRequestError) return citationFailureResponse(error);
+      throw error;
+    }
     if (isAgent && !isLocal) {
       if (resolved.images.length > 0) {
         return failure(
@@ -263,7 +292,7 @@ export async function executeSessionMessageInput(
         label: checkpointLabelFromText(text),
       });
       try {
-        const payload = await sendAgyMessage(userId, host, cid, text);
+        const payload = await sendAgyMessage(userId, host, cid, outboundText);
         return { ok: true, payload };
       } catch (error) {
         return inputFailure(error);
@@ -304,7 +333,7 @@ export async function executeSessionMessageInput(
     });
     try {
       if (agyAcp) {
-        const payload = await startAcpPrompt(userId, host.id, cid, text, {
+        const payload = await startAcpPrompt(userId, host.id, cid, outboundText, {
           images: preparedImages.map((image) => ({
             mimeType: image.mimeType,
             data: image.base64,
@@ -317,7 +346,7 @@ export async function executeSessionMessageInput(
         userId,
         host,
         conversationId: cid,
-        text,
+        text: outboundText,
         model:
           typeof body.model === "string"
             ? body.model
@@ -345,71 +374,23 @@ export async function executeSessionMessageInput(
       { protocolCode: "invalid_params" },
     );
   }
-  let citationContext: ReturnType<typeof buildCitationContext> | null = null;
+  let citationContext: { text: string } | null = null;
   if (body.context !== undefined) {
     const contextBody = (body.context ?? {}) as Record<string, unknown>;
-    const snapshotIds = contextBody.citationSnapshotIds;
-    if (
-      (snapshotIds !== undefined && !Array.isArray(snapshotIds)) ||
-      (snapshotIds === undefined && contextBody.projectSelection === undefined)
-    ) {
-      return failure(
-        {
-          status: 400,
-          error: "context.citationSnapshotIds must be an array",
-          code: "validation_failed",
-        },
-        {
-          protocolCode: "invalid_params",
-          responseBody: {
-            error: "context.citationSnapshotIds must be an array",
-            code: "validation_failed",
-            capability: "citation_context",
-          },
-        },
-      );
-    }
     try {
-      if (Array.isArray(snapshotIds) && snapshotIds.length) {
-        citationContext = buildCitationContext(
-          userId,
-          snapshotIds.map(String),
-        );
+      const injected = resolveBodyCitationInjection(userId, body);
+      if (injected) citationContext = { text: injected.contextText };
+      else if (contextBody.citationSnapshotIds === undefined && contextBody.projectSelection === undefined) {
+        throw new MentionRequestError("context.citationSnapshotIds must be an array", 400, "validation_failed");
       }
       if (contextBody.projectSelection !== undefined) {
-        const projectText = contextForDelivery(
-          userId,
-          host,
-          threadId,
-          contextBody.projectSelection,
-        );
-        citationContext = {
-          citations: citationContext?.citations ?? [],
-          text: [citationContext?.text, projectText]
-            .filter(Boolean)
-            .join("\n\n")
-            .slice(0, 28_000),
-        };
+        const projectText = contextForDelivery(userId, host, threadId, contextBody.projectSelection);
+        citationContext = { text: [citationContext?.text, projectText].filter(Boolean).join("\n\n").slice(0, 28_000) };
       }
     } catch (error) {
-      if (error instanceof MentionRequestError) {
-        return failure(
-          { status: error.status, error: error.message, code: error.code },
-          {
-            protocolCode: "invalid_params",
-            responseBody: {
-              error: error.message,
-              code: error.code,
-              capability: "citation_context",
-            },
-          },
-        );
-      }
+      if (error instanceof MentionRequestError) return citationFailureResponse(error);
       if (error instanceof ContextError || error instanceof WorkspaceScopeError) {
-        return failure(
-          { status: error.status, error: error.message, code: error.code },
-          { protocolCode: "invalid_params" },
-        );
+        return failure({ status: error.status, error: error.message, code: error.code }, { protocolCode: "invalid_params" });
       }
       throw error;
     }

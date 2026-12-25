@@ -221,6 +221,7 @@ export interface AgySendOptions {
   effort?: string;
   mode?: AgyMode;
   images?: MediaRef[];
+  context?: SendMessageInput['context'];
 }
 
 export interface NewSessionInput {

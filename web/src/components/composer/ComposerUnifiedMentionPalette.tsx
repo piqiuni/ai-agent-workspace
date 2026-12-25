@@ -7,17 +7,24 @@ import type {
   MentionHit,
 } from '../../lib/api';
 import { mentionProviderLabel } from '../../lib/mentions';
-import { useT } from '../../i18n/store';
+import { useT, type Translator } from '../../i18n/store';
 import '../../i18n/automationBridgeCatalogs';
+import '../../i18n/aggregateMentionCatalogs';
 import type { MessageKey } from '../../i18n/types';
 import { Spinner } from '../ui';
+import {
+  aggregateKindLabel,
+  isAggregateMentionToken,
+  type AggregateMentionCandidate,
+} from './AggregateMentionHelpers';
+import { AggregateKindIcon } from './useAggregateMentions';
 import {
   AutomationKindIcon,
   isAutomationMentionToken,
   type AutomationPaletteCandidate,
 } from './AutomationMentionChips';
 
-export type UnifiedMentionTab = 'all' | 'files' | 'skills' | 'mcp' | 'sessions' | 'automation';
+export type UnifiedMentionTab = 'all' | 'files' | 'skills' | 'mcp' | 'sessions' | 'automation' | 'aggregate';
 
 export interface MentionTriggerMatch {
   start: number;
@@ -30,7 +37,8 @@ export type UnifiedMentionEntry =
   | { kind: 'skill'; key: string; label: string; detail: string; skill: DiscoveredSkillEntry }
   | { kind: 'mcp'; key: string; label: string; detail: string; server: DiscoveredMcpEntry }
   | { kind: 'session'; key: string; label: string; detail: string; hit: MentionHit }
-  | { kind: 'automation'; key: string; label: string; detail: string; candidate: AutomationPaletteCandidate };
+  | { kind: 'automation'; key: string; label: string; detail: string; candidate: AutomationPaletteCandidate }
+  | { kind: 'aggregate'; key: string; label: string; detail: string; candidate: AggregateMentionCandidate };
 
 export const MENTION_TABS: ReadonlyArray<{ id: UnifiedMentionTab; labelKey: MessageKey }> = [
   { id: 'all', labelKey: 'composer.mentionPalette.tab.all' },
@@ -39,6 +47,7 @@ export const MENTION_TABS: ReadonlyArray<{ id: UnifiedMentionTab; labelKey: Mess
   { id: 'mcp', labelKey: 'composer.mentionPalette.tab.mcp' },
   { id: 'sessions', labelKey: 'composer.mentionPalette.tab.sessions' },
   { id: 'automation', labelKey: 'composer.mentionPalette.tab.automation' },
+  { id: 'aggregate', labelKey: 'composer.mentionPalette.tab.aggregate' },
 ];
 
 export function detectMentionTrigger(value: string, caret: number): MentionTriggerMatch | null {
@@ -72,6 +81,7 @@ export function areMentionsManagedByPalette(
       token.startsWith('@skill:') ||
       token.startsWith('@mcp:') ||
       isAutomationMentionToken(token) ||
+      isAggregateMentionToken(token) ||
       insertedTokens.has(token),
   );
 }
@@ -84,6 +94,8 @@ export function buildUnifiedMentionEntries({
   mcpServers,
   sessions,
   automation = [],
+  aggregates = [],
+  t,
 }: {
   tab: UnifiedMentionTab;
   query: string;
@@ -92,6 +104,8 @@ export function buildUnifiedMentionEntries({
   mcpServers: readonly DiscoveredMcpEntry[];
   sessions: readonly MentionHit[];
   automation?: readonly AutomationPaletteCandidate[];
+  aggregates?: readonly AggregateMentionCandidate[];
+  t?: Translator['t'];
 }): UnifiedMentionEntry[] {
   const q = query.trim().toLowerCase();
   const matches = (value: string) => !q || value.toLowerCase().includes(q);
@@ -145,12 +159,14 @@ export function buildUnifiedMentionEntries({
     const sessCap = tab === 'all' ? 5 : 20;
     for (const hit of sessions) {
       const title = hit.title || hit.nativeId;
-      if (!matches(`${title} ${hit.provider} ${hit.hostName ?? ''}`)) continue;
+      const providerLabel = mentionProviderLabel(hit.provider, t);
+      const hostLabel = hit.hostName ?? hit.hostId;
+      if (!matches(`${title} ${hit.nativeId} ${hit.provider} ${providerLabel} ${hostLabel} ${hit.hostId}`)) continue;
       items.push({
         kind: 'session',
         key: `session:${hit.identityKey}`,
         label: title,
-        detail: `${mentionProviderLabel(hit.provider)} · ${hit.hostName ?? hit.hostId}`,
+        detail: `${providerLabel} · ${hostLabel}`,
         hit,
       });
       if (items.filter((i) => i.kind === 'session').length >= sessCap) break;
@@ -169,6 +185,32 @@ export function buildUnifiedMentionEntries({
         candidate,
       });
       if (items.filter((i) => i.kind === 'automation').length >= autoCap) break;
+    }
+  }
+
+  if (tab === 'all' || tab === 'aggregate') {
+    const aggCap = tab === 'all' ? 6 : 20;
+    const aggPrefix = /^@?(host|date|recap|today):?(.*)$/i.exec(q);
+    const aggSub = aggPrefix ? (aggPrefix[2] ?? '').trim() : q;
+    for (const candidate of aggregates) {
+      const hay = `${candidate.label} ${candidate.token} ${candidate.ref} ${candidate.detail} ${candidate.kind} ${candidate.hostName ?? ''} ${candidate.periodKey ?? ''}`.toLowerCase();
+      const matched =
+        !q ||
+        hay.includes(q) ||
+        Boolean(
+          aggPrefix &&
+            ((aggPrefix[1]!.toLowerCase() === 'today' && candidate.kind === 'date' && hay.includes('today')) ||
+              (aggPrefix[1]!.toLowerCase() === candidate.kind && (!aggSub || hay.includes(aggSub)))),
+        );
+      if (!matched) continue;
+      items.push({
+        kind: 'aggregate',
+        key: candidate.key,
+        label: candidate.label,
+        detail: candidate.detail,
+        candidate,
+      });
+      if (items.filter((i) => i.kind === 'aggregate').length >= aggCap) break;
     }
   }
 
@@ -249,11 +291,31 @@ export function ComposerUnifiedMentionPalette({
               <Server size={12} aria-hidden="true" />
             ) : entry.kind === 'automation' ? (
               <AutomationKindIcon kind={entry.candidate.automationKind} />
+            ) : entry.kind === 'aggregate' ? (
+              <AggregateKindIcon kind={entry.candidate.kind} />
             ) : (
               <Link2 size={12} aria-hidden="true" />
             )}
             <span className="composer-picker-label">{entry.label}</span>
-            <span className="composer-picker-path">{entry.detail}</span>
+            {entry.kind === 'session' ? (
+              <>
+                <span className="composer-palette-badge" data-provider={entry.hit.provider}>
+                  {mentionProviderLabel(entry.hit.provider, t)}
+                </span>
+                <span className="composer-picker-path">
+                  {entry.hit.hostName ?? entry.hit.hostId}
+                </span>
+              </>
+            ) : entry.kind === 'aggregate' ? (
+              <>
+                <span className="composer-palette-badge" data-aggregate-kind={entry.candidate.kind}>
+                  {aggregateKindLabel(entry.candidate.kind, t)}
+                </span>
+                <span className="composer-picker-path">{entry.detail}</span>
+              </>
+            ) : (
+              <span className="composer-picker-path">{entry.detail}</span>
+            )}
           </button>
         ))
       )}

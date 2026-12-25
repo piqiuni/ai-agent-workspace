@@ -1,4 +1,4 @@
-import type { MentionCitation, ProviderId } from './api';
+import type { MentionCitation, MentionProviderId } from './api';
 import type { Translator } from '../i18n/store';
 
 export interface MentionChipView {
@@ -11,9 +11,16 @@ export interface MentionChipView {
   truncated: boolean;
 }
 
-export function mentionProviderLabel(provider: ProviderId): string {
+export function mentionProviderLabel(
+  provider: MentionProviderId,
+  t?: Translator['t'],
+): string {
   if (provider === 'agy') return 'AGY';
   if (provider === 'claude-code') return 'Claude Code';
+  if (provider === 'paseo') return 'Paseo';
+  if (provider === 'direct-model') {
+    return t ? t('composer.mentionPalette.provider.directModel') : 'Direct Model';
+  }
   return 'Codex';
 }
 
@@ -32,8 +39,8 @@ export function mentionChipView(
     title:
       collapse(citation.summary.title) ||
       (t ? t('composer.picker.untitled') : 'Untitled conversation'),
-    source: `${mentionProviderLabel(citation.source.providerId)} · ${
-      hostName || citation.source.hostId
+    source: `${mentionProviderLabel(citation.source.providerId, t)} · ${
+      hostName || citation.source.hostName || citation.source.hostId
     }`,
     preview:
       preview.length > 160 ? `${preview.slice(0, 160).trimEnd()}…` : preview,
@@ -48,8 +55,8 @@ export function mentionChipView(
 }
 
 /**
- * AGY does not yet expose the read-only context contract. Codex can send
- * explicit snapshot IDs; neither provider receives pasted transcript text.
+ * Codex, Claude Code, and AGY all consume bounded, redacted citation snapshots
+ * server-side via the shared `<conversation-context>` injector.
  */
 export function mentionSendError(
   count: number,

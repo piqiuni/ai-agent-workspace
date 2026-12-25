@@ -16,6 +16,8 @@ import {
   type ProviderId,
   type SlashCommandItem,
 } from '../../lib/api';
+import { aggregateCitationChipView } from './AggregateMentionHelpers';
+import { useAggregateMentions } from './useAggregateMentions';
 import {
   buildAutomationMentionCandidates,
   chipFromResolvedItem,
@@ -186,6 +188,7 @@ export function useComposerPickers({
     picker?.kind === 'slash'
       ? filterSlashCommands(slashCatalog?.commands ?? [], picker.query)
       : [];
+  const agg = useAggregateMentions({ pickerOpen: picker?.kind === 'files', query: picker?.query ?? '', setCitations, setMentionBusyKey, setMentionError, t });
   const unifiedMentionItems =
     picker?.kind === 'files'
       ? buildUnifiedMentionEntries({
@@ -195,6 +198,7 @@ export function useComposerPickers({
           skills: slashCatalog?.skills ?? [],
           mcpServers: slashCatalog?.mcpServers ?? [],
           sessions: inlineSessions,
+          aggregates: agg.candidates,
           automation: buildAutomationMentionCandidates({
             query: picker.query,
             tabs: automationTabs,
@@ -202,6 +206,7 @@ export function useComposerPickers({
             screens: automationScreens,
             t,
           }),
+          t,
         })
       : [];
 
@@ -366,6 +371,7 @@ export function useComposerPickers({
       attachAutomationCandidate(entry.candidate);
       return;
     }
+    if (entry.kind === 'aggregate') { persistText(text.slice(0, picker.start) + text.slice(picker.end)); setPicker(null); void agg.resolveCandidate(entry.candidate); return; }
     persistText(text.slice(0, picker.start) + text.slice(picker.end));
     setPicker(null);
     void addCitation(entry.hit);
@@ -538,7 +544,7 @@ export function ComposerCitationsList({
   return (
     <div className="citation-list">
       {citations.map((entry) => {
-        const view = mentionChipView(entry.citation, entry.hostName, t);
+        const view = aggregateCitationChipView(entry.citation, entry.hostName, t) ?? mentionChipView(entry.citation, entry.hostName, t);
         return (
           <div className="citation-row" key={entry.identityKey}>
             <Link2 size={13} aria-hidden="true" />
@@ -709,6 +715,7 @@ export function ComposerPickers({
         />
       ) : null}
 
+      {!mentionOpen && mentionError ? <div className="composer-picker-empty composer-picker-error" role="alert">{mentionError}</div> : null}
       {mentionOpen ? (
         <div className="composer-picker composer-picker--mention" id="composer-mention-picker">
           <div className="composer-picker-head">
@@ -728,7 +735,7 @@ export function ComposerPickers({
             <input
               ref={mentionInputRef}
               value={mentionQuery}
-              placeholder={t('composer.picker.conversations')}
+              placeholder={t('composer.picker.searchConversationsHint')}
               aria-label={t('composer.aria.searchCitation')}
               onChange={(event) => setMentionQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -768,8 +775,11 @@ export function ComposerPickers({
                 <span className="composer-picker-label composer-picker-label--mention">
                   {hit.title || t('composer.picker.untitled')}
                 </span>
+                <span className="composer-palette-badge" data-provider={hit.provider}>
+                  {mentionProviderLabel(hit.provider, t)}
+                </span>
                 <span className="composer-picker-path">
-                  {mentionProviderLabel(hit.provider)} · {hit.hostName ?? hit.hostId}
+                  {hit.hostName ?? hit.hostId}
                 </span>
                 {mentionBusyKey === hit.identityKey ? <Spinner size={10} /> : null}
               </button>

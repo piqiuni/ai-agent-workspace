@@ -1,4 +1,8 @@
-import { redactAbsolutePaths } from "../probe.js";
+import {
+  pathBasenameLabel,
+  redactSecretPatterns,
+  redactSensitiveText,
+} from "../sessions/redaction.js";
 import {
   EXTERNAL_MCP_MAX_OUTPUT_BYTES,
   EXTERNAL_MCP_MAX_TEXT_CHARS,
@@ -10,42 +14,13 @@ import {
   type ExternalMcpWorkspaceRecord,
 } from "./types.js";
 
-export function redactSecretPatterns(text: string): string {
-  return text
-    .replace(
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-      "[REDACTED_KEY]",
-    )
-    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [REDACTED]")
-    .replace(/\bsvm_[A-Za-z0-9_-]{8,}/g, "[REDACTED_TOKEN]")
-    .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, "[REDACTED_SECRET]")
-    .replace(/\bgh[pousr]_[A-Za-z0-9_]{16,}/g, "[REDACTED_SECRET]")
-    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, "[REDACTED_SECRET]")
-    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_SECRET]")
-    .replace(
-      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|password|passwd|secret)\s*[:=]\s*["']?)([^\s"',;}]{6,})/gi,
-      "$1[REDACTED]",
-    );
-}
+export { pathBasenameLabel, redactSecretPatterns };
 
 export function redactExternalText(
   value: unknown,
   maxChars = EXTERNAL_MCP_MAX_TEXT_CHARS,
 ): string {
-  if (typeof value !== "string") return "";
-  const scrubbed = redactSecretPatterns(redactAbsolutePaths(value) ?? "");
-  if (scrubbed.length <= maxChars) return scrubbed;
-  return `${scrubbed.slice(0, maxChars)}…[truncated]`;
-}
-
-export function pathBasenameLabel(rawPath: string | null | undefined): string | null {
-  if (!rawPath || typeof rawPath !== "string") return null;
-  const cleaned = rawPath.replace(/\\/g, "/").replace(/\/+$/, "");
-  if (!cleaned || cleaned === "/" || /^[A-Za-z]:$/.test(cleaned)) return null;
-  const last = cleaned.split("/").filter(Boolean).pop() ?? "";
-  if (!last) return null;
-  return redactSecretPatterns(last).slice(0, 120);
+  return redactSensitiveText(value, maxChars);
 }
 
 export function sanitizeHost(host: ExternalMcpHostRecord): Record<string, unknown> {
