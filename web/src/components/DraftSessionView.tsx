@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Folder, Lock, Monitor, Send, ShieldCheck, Sparkles, SquareTerminal } from 'lucide-react';
+import { Folder, Lock, Monitor, Send, Sparkles, SquareTerminal } from 'lucide-react';
 import {
   api, ApiError, type ClaudeResumeMode, type Host, type HostProviderCapability,
   type ModelInfo, type ProviderId, type SessionSummary, type Workspace,
@@ -15,11 +15,11 @@ import {
 import { providerSelectable } from '../lib/providerSelection';
 import {
   describeWorkspaceVerification,
-  isWorkspaceRetryState,
   isWorkspaceScopeError,
   localizedWorkspaceError,
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
+import { DraftSessionWorkspaceCheck } from './DraftSessionWorkspaceCheck';
 import {
   isWorkspaceVerifying,
   subscribeVerifyingWorkspaces,
@@ -535,52 +535,16 @@ function ScopedDraftSession({
               </div>
 
               {matchedWorkspace && workspaceReadiness ? (
-                <div
-                  className={`draft-session__workspace-check draft-session__workspace-check--${workspaceReadiness.tone}`}
-                  data-workspace-verification-state={workspaceReadiness.state}
-                  role={workspaceGate.blocked ? 'alert' : 'status'}
-                >
-                  <div className="draft-session__workspace-check-head">
-                    <span className="chip">
-                      <HostStatusDot
-                        status={selectedHost?.status ?? 'unknown'}
-                        hostName={selectedHost?.name}
-                        size="sm"
-                      />
-                      {selectedHost?.name ?? effectiveHostId}
-                    </span>
-                    <strong>{workspaceReadiness.label}</strong>
-                    {(workspaceReadiness.canVerify || effectiveVerifyBusy) &&
-                    workspaceReadiness.state !== 'verified' ? (
-                      <button
-                        type="button"
-                        className="button button--small"
-                        data-workspace-verify={matchedWorkspace.id}
-                        disabled={effectiveVerifyBusy}
-                        onClick={() => void verifyWorkspace()}
-                      >
-                        {effectiveVerifyBusy ? (
-                          <Spinner size={12} />
-                        ) : (
-                          <ShieldCheck size={12} aria-hidden="true" />
-                        )}
-                        {effectiveVerifyBusy
-                          ? t('settings.projects.verifying')
-                          : isWorkspaceRetryState(workspaceReadiness.state)
-                            ? t('common.workspacePreview.retryVerify')
-                            : t('common.workspacePreview.verifyAction')}
-                      </button>
-                    ) : null}
-                  </div>
-                  {workspaceReadiness.detail ? (
-                    <p className="draft-session__hint">{workspaceReadiness.detail}</p>
-                  ) : null}
-                  {workspaceVerifyError ? (
-                    <div className="composer-error" role="alert">
-                      {workspaceVerifyError}
-                    </div>
-                  ) : null}
-                </div>
+                <DraftSessionWorkspaceCheck
+                  workspace={matchedWorkspace}
+                  hostLabel={selectedHost?.name ?? effectiveHostId}
+                  hostStatus={selectedHost?.status ?? 'unknown'}
+                  readiness={workspaceReadiness}
+                  blocked={workspaceGate.blocked}
+                  verifying={effectiveVerifyBusy}
+                  verifyError={workspaceVerifyError}
+                  onVerify={() => void verifyWorkspace()}
+                />
               ) : null}
 
               {draft.provider === 'claude-code' && claudeResumeMode === 'pty-only' ? (
