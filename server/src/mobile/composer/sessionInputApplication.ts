@@ -45,6 +45,7 @@ import {
   type SessionImageAttachment,
 } from "../../sessions/imagePayload.js";
 import { isPaseoSessionId } from "../../sessions/localPaseoSessions.js";
+import { recordSovrelSessionTouch } from "../../sessions/provenance.js";
 import {
   attachmentFailure,
   failure,
@@ -159,9 +160,12 @@ async function activeTurnId(
   }
 }
 
-export async function executeSessionMessageInput(
-  input: SessionMessageInput,
-): Promise<SessionInputExecutionResult> {
+export async function executeSessionMessageInput(input: SessionMessageInput): Promise<SessionInputExecutionResult> {
+  const result = await runSessionMessageInput(input);
+  if (result.ok) try { recordSovrelSessionTouch({ userId: input.userId, hostId: input.host.id, provider: input.target.provider, nativeId: input.target.nativeId, sourceKind: "cli" }); } catch { /* ignore */ }
+  return result;
+}
+async function runSessionMessageInput(input: SessionMessageInput): Promise<SessionInputExecutionResult> {
   const { userId, host, target, body, signal } = input;
   const { provider, nativeId, threadId } = target;
   const runtimeDefaults = sessionRuntimeDefaults(userId, host.id, threadId);
