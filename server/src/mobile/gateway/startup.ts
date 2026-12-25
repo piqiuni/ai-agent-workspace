@@ -7,8 +7,11 @@ import { registerMobileComposerProtocol } from "../protocol/composerAdapter.js";
 import { GatewayMobileRunsReadModel } from "../runs/readModel.js";
 import { GatewayMobileUsageReadModel } from "../usage/readModel.js";
 import { GatewayMobileTemplatesReadModel } from "../templates/readModel.js";
+import { GatewayMobileServicesReadModel } from "../services/readModel.js";
+import { GatewayMobileDiagnosticsReadModel } from "../diagnostics/readModel.js";
 import { GatewayMobileComposeModel } from "../compose/model.js";
 import { registerMobileComposeProtocol } from "../protocol/composeAdapter.js";
+import { registerMobileDiagnosticsProtocol } from "../protocol/diagnosticsAdapter.js";
 import { registerMobileInboxProtocol } from "../protocol/inboxAdapter.js";
 import { SshAuthorizedKeyProvisioner } from "../ssh/authorizedKeys.js";
 import { attachSshAuthorizedKeyProvisioner } from "../ssh/authorizedKeysIntegration.js";
@@ -50,7 +53,29 @@ export function createProductionMobileGatewayRuntime(
       new GatewayMobileTemplatesReadModel(
         options.now === undefined ? {} : { now: options.now },
       ),
+    servicesReadModel:
+      options.servicesReadModel ??
+      new GatewayMobileServicesReadModel(
+        options.now === undefined ? {} : { now: options.now },
+      ),
   });
+  if (!options.diagnosticsReadModel) {
+    registerMobileDiagnosticsProtocol(
+      runtime.registry,
+      new GatewayMobileDiagnosticsReadModel({
+        gatewayVersion: runtime.gatewayVersion,
+        isEnabled: () => runtime.enabled,
+        startedAt: runtime.startedAt,
+        getTransportSummary: () => runtime.getDiagnosticsTransportSummary(),
+        getCapabilities: (auth) => runtime.registry.resolve(auth).capabilities,
+        getActiveDeviceCount: (userId) =>
+          runtime.identityRepository
+            .listDevicesForUser(userId)
+            .filter((device) => device.status === "active").length,
+        ...(options.now === undefined ? {} : { now: options.now }),
+      }),
+    );
+  }
   if (!options.inboxAuthority) {
     registerMobileInboxProtocol(
       runtime.registry,

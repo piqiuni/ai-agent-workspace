@@ -227,14 +227,16 @@ export default function MoreScreen() {
           <InfoRow
             icon={Braces}
             title={copy.more.services}
-            detail={copy.more.pendingShell}
-            unavailable
+            detail={copy.services.subtitle}
+            onPress={() => router.push('/services')}
+            testID="open-services"
           />
           <InfoRow
             icon={Activity}
             title={copy.more.diagnostics}
-            detail={copy.more.pendingShell}
-            unavailable
+            detail={copy.diagnostics.subtitle}
+            onPress={() => router.push('/diagnostics')}
+            testID="open-diagnostics"
             last
           />
         </View>

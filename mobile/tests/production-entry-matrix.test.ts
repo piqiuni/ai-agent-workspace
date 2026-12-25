@@ -234,10 +234,14 @@ test('production entry matrix is complete and production app imports exclude dem
   assert.equal(productionEntryRow('compose').productionBackend, 'gateway');
   assert.equal(productionEntryRow('compose').trackingIssue, null);
   assert.equal(productionEntryRow('settings').productionBackend, 'device-local');
+  assert.equal(productionEntryRow('services').productionBackend, 'gateway');
+  assert.equal(productionEntryRow('services').route, 'app/services.tsx');
   assert.equal(productionEntryRow('services').trackingIssue, null);
+  assert.equal(productionEntryRow('services').pendingOutsideScope, undefined);
+  assert.equal(productionEntryRow('diagnostics').productionBackend, 'gateway');
+  assert.equal(productionEntryRow('diagnostics').route, 'app/diagnostics.tsx');
   assert.equal(productionEntryRow('diagnostics').trackingIssue, null);
-  assert.equal(productionEntryRow('services').pendingOutsideScope, true);
-  assert.equal(productionEntryRow('diagnostics').pendingOutsideScope, true);
+  assert.equal(productionEntryRow('diagnostics').pendingOutsideScope, undefined);
 
   for (const route of sourceFiles(path.join(mobileRoot, 'app'))) {
     const text = fs.readFileSync(route, 'utf8');

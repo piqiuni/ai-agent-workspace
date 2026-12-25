@@ -3,6 +3,7 @@ import type { AppCopy } from './english';
 import { chineseConnectSourceCopy, chineseMoreDataSourceCopy, chineseProductionEntryCopy, chineseWorkStateCopy } from './connectSourceCopy';
 import { zhTemplatesCopy } from './templatesCopy';
 import { zhComposeCopy } from './composeCopy';
+import { zhDiagnosticsCopy, zhServicesCopy } from './servicesDiagnosticsCopy';
 
 export const chinese: AppCopy = {
   tabs: {
@@ -631,6 +632,8 @@ export const chinese: AppCopy = {
     providerDelegation: '委派',
   },
   templates: zhTemplatesCopy,
+  services: zhServicesCopy,
+  diagnostics: zhDiagnosticsCopy,
   settings: {
     title: '移动端设置',
     subtitle: '仅保存在本机的轻量偏好',
@@ -652,6 +655,12 @@ export const chinese: AppCopy = {
     selectedGateway: '已配对网关',
     gatewayAutomatic: '自动',
     noPairedGateways: '当前设备没有可供选择的已配对网关。',
+    notifications: '通知与隐私',
+    hideNotificationPreviews: '隐藏通知预览',
+    hideNotificationPreviewsDetail:
+      '推送通知中省略消息文本、命令、路径和插件详情，仅保留通用事件类型与不透明目标句柄。',
+    hideNotificationPreviewsOn: '已隐藏',
+    hideNotificationPreviewsOff: '显示预览',
     desktopBoundaryTitle: '仅限 Windows 的配置',
     windowsOnly: '凭据与机器配置留在 Windows',
     desktopBoundaryBody:

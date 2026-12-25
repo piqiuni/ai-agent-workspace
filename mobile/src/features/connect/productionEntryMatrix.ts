@@ -121,19 +121,17 @@ export const MOBILE_PRODUCTION_ENTRY_MATRIX: readonly ProductionEntryMatrixRow[]
     },
     {
       id: 'services',
-      route: 'app/(tabs)/more.tsx',
-      productionBackend: 'unavailable',
+      route: 'app/services.tsx',
+      productionBackend: 'gateway',
       developmentDemo: 'not-applicable',
       trackingIssue: null,
-      pendingOutsideScope: true,
     },
     {
       id: 'diagnostics',
-      route: 'app/(tabs)/more.tsx',
-      productionBackend: 'unavailable',
+      route: 'app/diagnostics.tsx',
+      productionBackend: 'gateway',
       developmentDemo: 'not-applicable',
       trackingIssue: null,
-      pendingOutsideScope: true,
     },
   ]);
 

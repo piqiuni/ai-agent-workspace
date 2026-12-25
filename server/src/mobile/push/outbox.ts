@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   attentionDedupeKey,
+  buildProviderPushPayload,
   defaultCoalesceGroup,
   DEFAULT_ATTENTION_TTL_MS,
   DEFAULT_DELIVERY_RETENTION_MS,
@@ -14,6 +15,9 @@ import {
   type AttentionSource,
   type AttentionTargetRef,
   type GatewayPushDelivery,
+  type ProviderPushPayload,
+  type PushNotificationPreview,
+  type PushProviderFormat,
   type PushTargetDirectory,
 } from "./contracts.js";
 import {
@@ -36,6 +40,8 @@ export interface EnqueueAttentionInput {
   readonly target: AttentionTargetRef;
   readonly ttlMs?: number;
   readonly coalesceGroup?: string | null;
+  readonly hideNotificationPreviews?: boolean;
+  readonly preview?: PushNotificationPreview;
 }
 
 export type EnqueueAttentionResult =
@@ -73,6 +79,7 @@ export interface PushDeliveryView {
   readonly platform: "ios" | "android";
   readonly routeId: string;
   readonly targetHandle: string;
+  readonly hideNotificationPreviews: boolean;
   readonly state: OutboxDeliveryState;
   readonly createdAt: number;
   readonly expiresAt: number;
@@ -97,6 +104,7 @@ interface EventRecord {
   readonly createdAt: number;
   readonly expiresAt: number;
   readonly coalesceGroup: string | null;
+  readonly preview: PushNotificationPreview | null;
   readonly deliveryIds: string[];
 }
 
@@ -110,6 +118,7 @@ export interface PushOutboxOptions {
   readonly maxAttempts?: number;
   readonly retentionMs?: number;
   readonly defaultTtlMs?: number;
+  readonly hideNotificationPreviews?: boolean;
 }
 
 function validTarget(target: AttentionTargetRef): boolean {
@@ -127,6 +136,7 @@ function cloneView(record: DeliveryRecord): PushDeliveryView {
     platform: record.platform,
     routeId: record.routeId,
     targetHandle: record.targetHandle,
+    hideNotificationPreviews: record.hideNotificationPreviews,
     state: record.state,
     createdAt: record.createdAt,
     expiresAt: record.expiresAt,
@@ -156,6 +166,7 @@ export class AttentionPushOutbox {
   private readonly maxAttempts: number;
   private readonly retentionMs: number;
   private readonly defaultTtlMs: number;
+  private readonly hideNotificationPreviews: boolean;
   private readonly events = new Map<string, EventRecord>();
   private readonly deliveries = new Map<string, DeliveryRecord>();
 
@@ -170,6 +181,13 @@ export class AttentionPushOutbox {
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_PUSH_ATTEMPTS;
     this.retentionMs = options.retentionMs ?? DEFAULT_DELIVERY_RETENTION_MS;
     this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_ATTENTION_TTL_MS;
+    if (
+      options.hideNotificationPreviews !== undefined &&
+      typeof options.hideNotificationPreviews !== "boolean"
+    ) {
+      throw new TypeError("hideNotificationPreviews must be a boolean");
+    }
+    this.hideNotificationPreviews = options.hideNotificationPreviews ?? false;
     for (const value of [
       this.maxEvents,
       this.maxQueuedPerDevice,
@@ -188,7 +206,9 @@ export class AttentionPushOutbox {
       !isDomainIdentifier(input.userId) ||
       !isDomainIdentifier(input.gatewayId) ||
       !validTarget(input.target) ||
-      !Number.isSafeInteger(now)
+      !Number.isSafeInteger(now) ||
+      (input.hideNotificationPreviews !== undefined &&
+        typeof input.hideNotificationPreviews !== "boolean")
     ) {
       return { status: "invalid_event" };
     }
@@ -230,6 +250,12 @@ export class AttentionPushOutbox {
     const targets = this.directory
       .listTargets(input.gatewayId)
       .filter((target) => isPushDirectoryTarget(target) && target.userId === input.userId);
+    const eventHidesPreviews =
+      this.hideNotificationPreviews || input.hideNotificationPreviews === true;
+    const storedPreview: PushNotificationPreview | null =
+      !eventHidesPreviews && input.preview
+        ? Object.freeze({ ...input.preview })
+        : null;
     const event: EventRecord = {
       dedupeKey,
       fingerprint,
@@ -239,6 +265,7 @@ export class AttentionPushOutbox {
       createdAt: now,
       expiresAt: now + ttl,
       coalesceGroup,
+      preview: storedPreview,
       deliveryIds: [],
     };
     if (targets.length === 0) {
@@ -249,6 +276,8 @@ export class AttentionPushOutbox {
     let coalescedDeliveries = 0;
     let skippedRateLimitedTargets = 0;
     for (const target of targets) {
+      const targetHidesPreviews =
+        eventHidesPreviews || target.hideNotificationPreviews === true;
       const existing = [...this.deliveries.values()]
         .filter(
           (record) =>
@@ -266,6 +295,8 @@ export class AttentionPushOutbox {
         const replacement: DeliveryRecord = {
           ...existing,
           targetHandle: newHandle,
+          hideNotificationPreviews:
+            existing.hideNotificationPreviews || targetHidesPreviews,
           sourceDedupeKey: dedupeKey,
           nextAttemptAt: now,
           expiresAt: event.expiresAt,
@@ -301,6 +332,7 @@ export class AttentionPushOutbox {
         platform: target.platform,
         routeId: target.routeId,
         targetHandle,
+        hideNotificationPreviews: targetHidesPreviews,
         state: "queued",
         createdAt: now,
         expiresAt: event.expiresAt,
@@ -367,6 +399,7 @@ export class AttentionPushOutbox {
           deliveryId: next.deliveryId,
           targetHandle: next.targetHandle,
           expiresAt: next.expiresAt,
+          hideNotificationPreviews: next.hideNotificationPreviews,
         }),
       );
     }
@@ -410,6 +443,35 @@ export class AttentionPushOutbox {
   getDelivery(deliveryId: string): PushDeliveryView | null {
     const record = this.deliveries.get(deliveryId);
     return record ? cloneView(record) : null;
+  }
+
+  buildProviderPayload(
+    deliveryId: string,
+    provider: PushProviderFormat,
+  ): ProviderPushPayload | null {
+    const record = this.deliveries.get(deliveryId);
+    if (!record || record.state === "expired") return null;
+    const event = this.events.get(record.sourceDedupeKey);
+    if (!event) return null;
+    const delivery: GatewayPushDelivery = Object.freeze({
+      deviceId: record.deviceId,
+      gatewayId: record.gatewayId,
+      platform: record.platform,
+      routeId: record.routeId,
+      deliveryId: record.deliveryId,
+      targetHandle: record.targetHandle,
+      expiresAt: record.expiresAt,
+      hideNotificationPreviews: record.hideNotificationPreviews,
+    });
+    return buildProviderPushPayload({
+      provider,
+      delivery,
+      eventCategory: event.source.kind,
+      hideNotificationPreviews: record.hideNotificationPreviews,
+      preview: record.hideNotificationPreviews
+        ? undefined
+        : (event.preview ?? undefined),
+    });
   }
 
   prune(now: number): number {

@@ -18,9 +18,20 @@ const SAFE_GATEWAY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SECRET_VALUE =
   /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\bBearer\s+\S+|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bAKIA[0-9A-Z]{16}\b|\b(?:ch_session|sessionid|session_id)=[^\s;]+)/i;
 
-const ALLOWED_PATCH_KEYS = new Set(['theme', 'language', 'connection']);
+const ALLOWED_PATCH_KEYS = new Set([
+  'theme',
+  'language',
+  'connection',
+  'hideNotificationPreviews',
+]);
 const ALLOWED_CONNECTION_PATCH_KEYS = new Set(['gatewayId', 'preferredRoute']);
-const ALLOWED_STORED_KEYS = new Set(['schemaVersion', 'theme', 'language', 'connection']);
+const ALLOWED_STORED_KEYS = new Set([
+  'schemaVersion',
+  'theme',
+  'language',
+  'connection',
+  'hideNotificationPreviews',
+]);
 const ALLOWED_STORED_CONNECTION_KEYS = new Set(['gatewayId', 'preferredRoute']);
 
 const SECRET_KEY_TOKENS = [
@@ -193,6 +204,7 @@ export function validatePreferencePatch(value: unknown): PreferencePatchValidati
   let theme: ThemePreference | undefined;
   let language: MobileLanguagePreference | undefined;
   let connection: MobilePreferencePatch['connection'];
+  let hideNotificationPreviews: boolean | undefined;
   if ('theme' in value) {
     if (!isTheme(value.theme)) return Object.freeze({ ok: false, code: 'invalid_preference' });
     theme = value.theme;
@@ -202,6 +214,12 @@ export function validatePreferencePatch(value: unknown): PreferencePatchValidati
       return Object.freeze({ ok: false, code: 'invalid_preference' });
     }
     language = value.language;
+  }
+  if ('hideNotificationPreviews' in value) {
+    if (typeof value.hideNotificationPreviews !== 'boolean') {
+      return Object.freeze({ ok: false, code: 'invalid_preference' });
+    }
+    hideNotificationPreviews = value.hideNotificationPreviews;
   }
   if ('connection' in value) {
     if (!isPlainRecord(value.connection)) {
@@ -242,6 +260,9 @@ export function validatePreferencePatch(value: unknown): PreferencePatchValidati
       ...(theme !== undefined ? { theme } : {}),
       ...(language !== undefined ? { language } : {}),
       ...(connection !== undefined ? { connection } : {}),
+      ...(hideNotificationPreviews !== undefined
+        ? { hideNotificationPreviews }
+        : {}),
     }),
   });
 }
@@ -250,12 +271,21 @@ export function validateMobilePreferences(value: unknown): MobilePreferences | n
   if (!isPlainRecord(value)) return null;
   const keys = Object.keys(value);
   if (
-    keys.length !== ALLOWED_STORED_KEYS.size ||
     keys.some((key) => !ALLOWED_STORED_KEYS.has(key)) ||
+    !Object.hasOwn(value, 'schemaVersion') ||
+    !Object.hasOwn(value, 'theme') ||
+    !Object.hasOwn(value, 'language') ||
+    !Object.hasOwn(value, 'connection') ||
     value.schemaVersion !== MOBILE_PREFERENCES_SCHEMA_VERSION ||
     !isTheme(value.theme) ||
     !isLanguage(value.language) ||
     !isPlainRecord(value.connection)
+  ) {
+    return null;
+  }
+  if (
+    'hideNotificationPreviews' in value &&
+    typeof value.hideNotificationPreviews !== 'boolean'
   ) {
     return null;
   }
@@ -279,6 +309,7 @@ export function validateMobilePreferences(value: unknown): MobilePreferences | n
     theme: value.theme,
     language: value.language,
     connection: Object.freeze({ gatewayId, preferredRoute }),
+    hideNotificationPreviews: value.hideNotificationPreviews === true,
   });
 }
 
@@ -316,6 +347,8 @@ export function applyMobilePreferencePatch(
       preferredRoute:
         connection?.preferredRoute ?? current.connection.preferredRoute,
     }),
+    hideNotificationPreviews:
+      next.hideNotificationPreviews ?? current.hideNotificationPreviews,
   });
 }
 

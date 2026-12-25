@@ -52,15 +52,15 @@ test('More exposes direct Usage, Templates, and Settings routes while keeping la
   assert.match(settings, /onPress=\{\(\) => router\.push\('\/settings'\)\}/);
   assert.match(settings, /testID="open-settings"/);
 
-  for (const [expression, title] of [
-    ['copy.more.services', 'Services'],
-    ['copy.more.diagnostics', 'Diagnostics'],
+  for (const [expression, detail, route, testId] of [
+    ['copy.more.services', 'copy.services.subtitle', '/services', 'open-services'],
+    ['copy.more.diagnostics', 'copy.diagnostics.subtitle', '/diagnostics', 'open-diagnostics'],
   ] as const) {
     const row = infoRowFor(more, expression);
-    assert.match(row, /detail=\{copy\.more\.pendingShell\}/, title);
-    assert.doesNotMatch(row, /\bonPress=/, title);
-    assert.doesNotMatch(row, /testID=/, title);
-    assert.match(row, /\bunavailable\b/, title);
+    assert.match(row, new RegExp(`detail=\\{${detail.replace(/\./g, '\\.')}\\}`));
+    assert.match(row, new RegExp(`onPress=\\{\\(\\) => router\\.push\\('${route}'\\)\\}`));
+    assert.match(row, new RegExp(`testID="${testId}"`));
+    assert.doesNotMatch(row, /\bunavailable\b/);
   }
   assert.match(more, /accessibilityRole="button"/);
   assert.match(more, /accessibilityState=\{unavailable \? \{ disabled: true \} : undefined\}/);
@@ -69,9 +69,23 @@ test('More exposes direct Usage, Templates, and Settings routes while keeping la
 
 test('Expo routes gate development fixtures and preserve production state boundaries', () => {
   const layout = source('app/_layout.tsx');
-  for (const route of ['usage', 'templates', 'settings']) {
+  for (const route of ['usage', 'templates', 'services', 'diagnostics', 'settings']) {
     assert.match(layout, new RegExp(`<Stack\\.Screen name="${route}"`));
   }
+
+  const servicesRoute = source('app/services.tsx');
+  assert.match(servicesRoute, /useGatewaySource\(\)/);
+  assert.match(servicesRoute, /useGatewayServices\(source, true\)/);
+  assert.match(servicesRoute, /<ProductionEntryState/);
+  assert.match(servicesRoute, /<ServicesListView/);
+  assert.doesNotMatch(servicesRoute, /demoData|fixtureGateway|useFixture/);
+
+  const diagnosticsRoute = source('app/diagnostics.tsx');
+  assert.match(diagnosticsRoute, /useGatewaySource\(\)/);
+  assert.match(diagnosticsRoute, /useGatewayDiagnostics\(source, true\)/);
+  assert.match(diagnosticsRoute, /<ProductionEntryState/);
+  assert.match(diagnosticsRoute, /<DiagnosticsView/);
+  assert.doesNotMatch(diagnosticsRoute, /demoData|fixtureGateway|useFixture/);
 
   const usageRoute = source('app/usage.tsx');
   assert.match(usageRoute, /useGatewaySource\(\)/);

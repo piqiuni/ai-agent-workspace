@@ -1,6 +1,7 @@
 import { englishConnectSourceCopy, englishMoreDataSourceCopy, englishProductionEntryCopy, englishWorkStateCopy } from './connectSourceCopy';
 import { enTemplatesCopy } from './templatesCopy';
 import { enComposeCopy } from './composeCopy';
+import { enDiagnosticsCopy, enServicesCopy } from './servicesDiagnosticsCopy';
 export const english = {
   tabs: {
     work: 'Work',
@@ -625,6 +626,8 @@ export const english = {
     providerDelegation: 'Delegations',
   },
   templates: enTemplatesCopy,
+  services: enServicesCopy,
+  diagnostics: enDiagnosticsCopy,
   settings: {
     title: 'Mobile settings',
     subtitle: 'Light preferences for this device',
@@ -646,6 +649,12 @@ export const english = {
     selectedGateway: 'Paired Gateway',
     gatewayAutomatic: 'Automatic',
     noPairedGateways: 'No paired Gateway is available for selection on this device.',
+    notifications: 'Notifications and privacy',
+    hideNotificationPreviews: 'Hide notification previews',
+    hideNotificationPreviewsDetail:
+      'Omit message text, commands, paths, and plugin details from push notifications while keeping generic event alerts.',
+    hideNotificationPreviewsOn: 'Hidden',
+    hideNotificationPreviewsOff: 'Shown',
     desktopBoundaryTitle: 'Windows-only configuration',
     windowsOnly: 'Credentials and machine settings stay on Windows',
     desktopBoundaryBody:

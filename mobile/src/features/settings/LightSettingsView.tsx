@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { RefreshCw, RotateCcw, ShieldAlert, SlidersHorizontal } from 'lucide-react-native';
 import {
   ActionButton,
@@ -254,6 +254,51 @@ export function LightSettingsView({
           </Text>
         )}
 
+        <SectionHeader title={copy.settings.notifications} />
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel={copy.settings.hideNotificationPreviews}
+          accessibilityState={{
+            checked: preferences.hideNotificationPreviews,
+            disabled,
+          }}
+          disabled={disabled}
+          onPress={() =>
+            void onUpdate({
+              hideNotificationPreviews: !preferences.hideNotificationPreviews,
+            })
+          }
+          style={[
+            styles.toggleCard,
+            {
+              borderColor: palette.border,
+              backgroundColor: palette.surface,
+              opacity: disabled ? 0.52 : 1,
+            },
+          ]}
+          testID="toggle-hide-notification-previews"
+        >
+          <View style={styles.flexCopy}>
+            <Text style={[styles.boundaryTitle, { color: palette.text }]}>
+              {copy.settings.hideNotificationPreviews}
+            </Text>
+            <Text
+              style={[styles.boundaryBody, { color: palette.muted }]}
+              maxFontSizeMultiplier={1.8}
+            >
+              {copy.settings.hideNotificationPreviewsDetail}
+            </Text>
+          </View>
+          <Switch
+            value={preferences.hideNotificationPreviews}
+            disabled={disabled}
+            onValueChange={(hideNotificationPreviews) =>
+              void onUpdate({ hideNotificationPreviews })
+            }
+            accessibilityLabel={copy.settings.hideNotificationPreviews}
+          />
+        </Pressable>
+
         <SectionHeader title={copy.settings.desktopBoundaryTitle} />
         <View
           style={[
@@ -364,6 +409,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.md,
+  },
+  toggleCard: {
+    marginHorizontal: spacing.lg,
+    padding: spacing.md,
+    borderWidth: layout.hairline,
+    borderRadius: radius.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: minimumTouchTarget,
   },
   boundaryIcon: {
     width: 36,
