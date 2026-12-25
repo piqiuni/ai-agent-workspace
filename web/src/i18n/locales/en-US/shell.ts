@@ -454,6 +454,8 @@ export const shell = {
   'shell.nodes.hosts.retryTelemetry': 'Retry telemetry',
   'shell.nodes.hosts.skipTelemetry': 'Skip this telemetry refresh',
   'shell.nodes.hosts.probeNotRun': 'Connection not probed yet',
+  'shell.nodes.hosts.probeLocalConnected': 'Local Gateway · Connected',
+  'shell.nodes.hosts.probeTelemetryReachable': 'Reachable via telemetry · Probe to verify CLI',
   'shell.nodes.hosts.probingDetail': 'Probing connection · {elapsed}',
   'shell.nodes.hosts.probeTimedOut': 'Connection probe timed out',
   'shell.nodes.hosts.probeSkipped': 'Connection probe skipped',

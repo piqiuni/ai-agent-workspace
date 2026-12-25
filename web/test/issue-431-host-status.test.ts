@@ -787,3 +787,111 @@ test('#431 win/remote cards stay aligned and slow fixtures never block other Hos
     await new Promise<void>((resolve) => listener.server.close(() => resolve()));
   }
 });
+
+test('#590 HostResourceCard avoids contradictory unprobed copy for online local and telemetry-reachable remote hosts', () => {
+  const baseProps = (overrides: Partial<HostResourceCardProps>): HostResourceCardProps => ({
+    host: winHost,
+    sample: telemetryFor('win'),
+    probe: null,
+    cliGroup: null,
+    telemetryGraceMs: 15_000,
+    paused: false,
+    metrics: TELEMETRY_DEFAULT_METRICS,
+    toggleBusy: false,
+    telemetryState: idleJob(),
+    probeState: idleJob(),
+    onProbe: () => {},
+    onRefreshCli: () => {},
+    onToggleHost: () => {},
+    onEditHost: () => {},
+    ...overrides,
+  });
+
+  try {
+    for (const [locale, expectedLocal, expectedRemote, expectedUnprobed] of [
+      [
+        'zh-CN',
+        '本机直连 · 正常',
+        '遥测在线 · 可点击探测校验 CLI',
+        '尚未探测连接',
+      ],
+      [
+        'en-US',
+        'Local Gateway · Connected',
+        'Reachable via telemetry · Probe to verify CLI',
+        'Connection not probed yet',
+      ],
+    ] as const) {
+      setLocale(locale);
+
+      // Online local host without manual probe shows consistent connected state.
+      const localHtml = renderToStaticMarkup(createElement(HostResourceCard, baseProps({})));
+      assert.match(localHtml, /nodes-host-probe-line--ok/);
+      assert.match(localHtml, /data-probe-phase="idle"/);
+      assert.ok(localHtml.includes(expectedLocal), `${locale}: local connected copy`);
+      assert.equal(localHtml.includes(expectedUnprobed), false, `${locale}: local must not say unprobed`);
+
+      // Online remote host with valid telemetry shows non-contradictory reachable copy.
+      const remoteTelemetryHtml = renderToStaticMarkup(
+        createElement(
+          HostResourceCard,
+          baseProps({ host: remoteHost, sample: telemetryFor('remote') }),
+        ),
+      );
+      assert.match(remoteTelemetryHtml, /nodes-host-probe-line--ok/);
+      assert.match(remoteTelemetryHtml, /data-probe-phase="idle"/);
+      assert.ok(remoteTelemetryHtml.includes(expectedRemote), `${locale}: remote telemetry copy`);
+      assert.equal(remoteTelemetryHtml.includes(expectedUnprobed), false, `${locale}: remote with telemetry must not say unprobed`);
+
+      // Remote host without telemetry sample or unconfirmed/offline host keeps unprobed copy.
+      for (const unconfirmedProps of [
+        baseProps({ host: remoteHost, sample: null }),
+        baseProps({
+          host: { ...remoteHost, status: 'offline', hostReachable: false },
+          sample: null,
+        }),
+        baseProps({
+          host: remoteHost,
+          sample: { ...telemetryFor('remote'), status: 'offline' },
+        }),
+      ]) {
+        const unprobedHtml = renderToStaticMarkup(createElement(HostResourceCard, unconfirmedProps));
+        assert.match(unprobedHtml, /nodes-host-probe-line--muted/);
+        assert.ok(unprobedHtml.includes(expectedUnprobed), `${locale}: unconfirmed host keeps unprobed copy`);
+      }
+
+      // Disabled and explicit manual probe states still override idle fallback.
+      const disabledHtml = renderToStaticMarkup(
+        createElement(HostResourceCard, baseProps({ host: { ...winHost, enabled: false } })),
+      );
+      assert.match(disabledHtml, /data-probe-phase="disabled"/);
+      assert.equal(disabledHtml.includes(expectedLocal), false);
+
+      const errorHtml = renderToStaticMarkup(
+        createElement(
+          HostResourceCard,
+          baseProps({ probe: { ok: false, kind: 'unreachable', detail: 'boom' } }),
+        ),
+      );
+      assert.match(errorHtml, /data-probe-phase="error"/);
+      assert.equal(errorHtml.includes(expectedLocal), false);
+
+      const timeoutHtml = renderToStaticMarkup(
+        createElement(
+          HostResourceCard,
+          baseProps({ probeState: failJob(startJob(idleJob(), now - 1_000), 'timeout', 'timed out', now) }),
+        ),
+      );
+      assert.match(timeoutHtml, /data-probe-phase="timeout"/);
+      assert.equal(timeoutHtml.includes(expectedLocal), false);
+
+      const skippedHtml = renderToStaticMarkup(
+        createElement(HostResourceCard, baseProps({ probeState: skipJob(idleJob(), now) })),
+      );
+      assert.match(skippedHtml, /data-probe-phase="skipped"/);
+      assert.equal(skippedHtml.includes(expectedLocal), false);
+    }
+  } finally {
+    setLocale('en-US');
+  }
+});

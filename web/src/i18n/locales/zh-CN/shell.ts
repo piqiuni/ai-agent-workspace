@@ -453,6 +453,8 @@ export const shell = {
   'shell.nodes.hosts.retryTelemetry': '重试遥测',
   'shell.nodes.hosts.skipTelemetry': '跳过本次遥测',
   'shell.nodes.hosts.probeNotRun': '尚未探测连接',
+  'shell.nodes.hosts.probeLocalConnected': '本机直连 · 正常',
+  'shell.nodes.hosts.probeTelemetryReachable': '遥测在线 · 可点击探测校验 CLI',
   'shell.nodes.hosts.probingDetail': '正在探测连接 · {elapsed}',
   'shell.nodes.hosts.probeTimedOut': '连接探测超时',
   'shell.nodes.hosts.probeSkipped': '已跳过连接探测',
