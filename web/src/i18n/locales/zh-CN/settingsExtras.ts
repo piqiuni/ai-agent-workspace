@@ -299,4 +299,10 @@ export const settingsExtras = {
   'settings.appearance.sidebarGroupingLabel': '侧栏分组方式',
   'settings.appearance.sidebarGroupingByHost': '按机器',
   'settings.appearance.sidebarGroupingByProject': '按项目',
+  'settings.accounts.tierManualBadge': '手动',
+  'settings.accounts.tierEdit': '修正订阅等级',
+  'settings.accounts.tierOverridePlaceholder': '例如 Ultra 20x、PRO、Plus、Free',
+  'settings.accounts.tierResetAuto': '恢复自动探测',
+  'settings.accounts.feedbackTierUpdated': '订阅等级已更新为 {tier}',
+  'settings.accounts.feedbackTierReset': '已恢复订阅等级自动探测',
 } as const;

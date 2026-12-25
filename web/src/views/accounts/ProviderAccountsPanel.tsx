@@ -116,6 +116,22 @@ export function ProviderAccountsPanel({
             setSnapshot(res.snapshot);
           })
         }
+        onUpdateTier={(accountId, subscriptionTier) =>
+          void runAction(async () => {
+            const res = await api.updateAgyAccountTier(accountId, subscriptionTier);
+            setSnapshot(res.snapshot);
+            const updatedTier = res.snapshot.agy.accounts.find(
+              (a) => a.id === accountId,
+            )?.subscriptionTier;
+            setFeedback(
+              subscriptionTier
+                ? t('settings.accounts.feedbackTierUpdated', {
+                    tier: updatedTier ?? subscriptionTier,
+                  })
+                : t('settings.accounts.feedbackTierReset'),
+            );
+          })
+        }
         onDelete={(account: AgyAccountSummary) =>
           void runAction(async () => {
             const res = await api.deleteAgyAccount(account.id);

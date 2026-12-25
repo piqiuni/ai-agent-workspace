@@ -15,9 +15,15 @@ const {
   deleteAgyAccount,
   listAgyAccounts,
   refreshAgyAccountQuotas,
+  setAgyAccountTierOverride,
   snapshotCurrentAgyAccount,
   switchAgyAccount,
 } = await import("../src/accounts/agyAccounts.js");
+const {
+  normalizeAgySubscriptionTier,
+  parseAgyTierFromLoadCodeAssist,
+  probeAgyAccountTier,
+} = await import("../src/accounts/agyTierProbe.js");
 const {
   addCodexApiKeyAccount,
   deleteCodexAccount,
@@ -234,6 +240,7 @@ test("#193 AGY refresh updates every saved account without switching the active 
     probeQuota: async () => {
       throw new Error("cli timeout");
     },
+    probeTier: async () => null,
   });
   assert.equal(failed.refreshed, false);
   assert.match(failed.warning ?? "", /alpha@example\.com|beta@example\.com/);
@@ -268,6 +275,7 @@ test("#193 AGY refresh updates every saved account without switching the active 
       calls.push({ accountId: options.accountId, homeOverride: options.homeOverride });
       return bucket(options.accountId === "acc-b" ? 42 : 75);
     },
+    probeTier: async () => null,
   });
   assert.equal(refreshed.refreshed, true);
   assert.equal(refreshed.accounts.find((a) => a.id === "acc-a")?.minRemainingPercent, 75);
@@ -487,6 +495,259 @@ test("#193 autoSwitchDaemon evaluates threshold, selects best healthy candidate,
     assert.doesNotMatch(bodyText, /"webhookUrl"\s*:/);
     assert.doesNotMatch(bodyText, /"access_token"\s*:/);
     assert.doesNotMatch(bodyText, /"refresh_token"\s*:/);
+  } finally {
+    server.close();
+  }
+});
+
+test("#587 AGY tier normalization, live loadCodeAssist probe, fail-open, manual override non-clobber/reset, and PATCH API", async () => {
+  assert.equal(normalizeAgySubscriptionTier("g1-ultra-tier"), "Ultra 20x");
+  assert.equal(normalizeAgySubscriptionTier("ultra-20x"), "Ultra 20x");
+  assert.equal(normalizeAgySubscriptionTier("ultra"), "Ultra 20x");
+  assert.equal(normalizeAgySubscriptionTier("ULTRA"), "Ultra 20x");
+  assert.equal(normalizeAgySubscriptionTier("g1-pro-tier"), "PRO");
+  assert.equal(normalizeAgySubscriptionTier("g1-plus-tier"), "Plus");
+  assert.equal(normalizeAgySubscriptionTier("free-tier"), "Free");
+
+  // paidTier takes precedence over stale/desynced free currentTier
+  assert.deepEqual(
+    parseAgyTierFromLoadCodeAssist({
+      currentTier: { id: "free-tier", name: "Free" },
+      paidTier: { id: "g1-ultra-tier", name: "Google AI Ultra" },
+    }),
+    { subscriptionTier: "Ultra 20x", rawTier: "g1-ultra-tier" },
+  );
+  assert.deepEqual(
+    parseAgyTierFromLoadCodeAssist({ currentTier: { id: "g1-plus-tier" } }),
+    { subscriptionTier: "Plus", rawTier: "g1-plus-tier" },
+  );
+
+  // Live probe sends Bearer header and fails open without throwing on HTTP/network errors
+  let seenAuth = "";
+  let seenRedirect = "";
+  const probed = await probeAgyAccountTier({
+    token: { token: { access_token: "ya29.fake-test-token" } },
+    endpoint: "https://example.invalid/v1internal:loadCodeAssist",
+    fetchImpl: (async (_url, init) => {
+      const headers = init?.headers as Record<string, string>;
+      seenAuth = headers.Authorization ?? "";
+      seenRedirect = init?.redirect ?? "";
+      return new Response(
+        JSON.stringify({ paidTier: { id: "g1-ultra-tier" } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch,
+  });
+  assert.equal(seenAuth, "Bearer ya29.fake-test-token");
+  assert.equal(seenRedirect, "error");
+  assert.deepEqual(probed, { subscriptionTier: "Ultra 20x", rawTier: "g1-ultra-tier" });
+
+  assert.equal(
+    await probeAgyAccountTier({
+      token: { access_token: "ya29.fake-test-token" },
+      fetchImpl: (async () => new Response("unauthorized", { status: 401 })) as typeof fetch,
+    }),
+    null,
+  );
+  assert.equal(
+    await probeAgyAccountTier({
+      token: { access_token: "ya29.fake-test-token" },
+      fetchImpl: (async () => {
+        throw new Error("network down");
+      }) as typeof fetch,
+    }),
+    null,
+  );
+
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "agy-tier-"));
+  const paths = seedAgyFixture(dir, { activeId: "acc-a", authEmail: "alpha@example.com" });
+  const accAPath = path.join(paths.toolsDir, "accounts", "acc-a.json");
+  const accARaw = JSON.parse(fs.readFileSync(accAPath, "utf8")) as {
+    quota: Record<string, unknown>;
+  };
+  accARaw.quota.raw_tier = "g1-pro-tier";
+  fs.writeFileSync(accAPath, JSON.stringify(accARaw, null, 2));
+
+  const quotaBucket = (pct: number) => [
+    {
+      limitId: "agy-gemini",
+      groupName: "Gemini Models",
+      limitName: "Gemini Models",
+      primary: null,
+      secondary: null,
+      sampledAt: 1_800_000_000_000,
+      buckets: [
+        {
+          bucketId: "gemini-5h",
+          label: "5h",
+          windowMinutes: 300,
+          usedPercent: 100 - pct,
+          remainingPercent: pct,
+          resetsAt: 1_800_000_000_000,
+          isResetting: false,
+          projectedExhaustedAt: null,
+        },
+      ],
+    },
+  ];
+
+  // Auto-refresh updates stale PRO -> Ultra 20x for acc-a and fails open for acc-b
+  const afterProbe = await refreshAgyAccountQuotas({
+    ...paths,
+    probeQuota: async () => quotaBucket(77),
+    probeTier: async ({ token }) => {
+      const access = ((token as Record<string, unknown>).access_token as string) ?? "";
+      if (access.includes("alpha")) return { subscriptionTier: "Ultra 20x", rawTier: "g1-ultra-tier" };
+      throw new Error("transient failure");
+    },
+  });
+  const accAAfter = afterProbe.accounts.find((a) => a.id === "acc-a");
+  const accBAfter = afterProbe.accounts.find((a) => a.id === "acc-b");
+  assert.equal(accAAfter?.subscriptionTier, "Ultra 20x");
+  assert.equal(accAAfter?.subscriptionTierManual, false);
+  assert.equal(accBAfter?.subscriptionTier, "Ultra 20x"); // normalized from cached "ULTRA"
+
+  // Even when quota CLI fails, a live tier probe still updates non-overridden accounts while surfacing warning
+  const afterQuotaFail = await refreshAgyAccountQuotas({
+    ...paths,
+    probeQuota: async () => {
+      throw new Error("agy offline");
+    },
+    probeTier: async ({ token }) => {
+      const access = ((token as Record<string, unknown>).access_token as string) ?? "";
+      if (access.includes("alpha")) return { subscriptionTier: "Plus", rawTier: "g1-plus-tier" };
+      return null;
+    },
+  });
+  assert.equal(afterQuotaFail.refreshed, false);
+  assert.match(afterQuotaFail.warning ?? "", /agy offline/);
+  assert.equal(afterQuotaFail.accounts.find((a) => a.id === "acc-a")?.subscriptionTier, "Plus");
+
+  // Manual override persists (0600 on POSIX) and is NEVER clobbered by subsequent auto-refresh
+  const overridden = setAgyAccountTierOverride("acc-a", "g1-ultra-tier", paths);
+  assert.equal(overridden.accounts.find((a) => a.id === "acc-a")?.subscriptionTier, "Ultra 20x");
+  assert.equal(overridden.accounts.find((a) => a.id === "acc-a")?.subscriptionTierManual, true);
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(accAPath).mode & 0o777, 0o600);
+  }
+
+  const afterRefreshWithManual = await refreshAgyAccountQuotas({
+    ...paths,
+    probeQuota: async () => quotaBucket(66),
+    probeTier: async () => ({ subscriptionTier: "PRO", rawTier: "g1-pro-tier" }),
+  });
+  const stillManual = afterRefreshWithManual.accounts.find((a) => a.id === "acc-a");
+  assert.equal(stillManual?.subscriptionTier, "Ultra 20x");
+  assert.equal(stillManual?.subscriptionTierManual, true);
+  assert.equal(stillManual?.subscriptionTierAuto, "PRO");
+
+  // Clearing override restores the latest auto-detected tier
+  const resetAuto = setAgyAccountTierOverride("acc-a", null, paths);
+  assert.equal(resetAuto.accounts.find((a) => a.id === "acc-a")?.subscriptionTier, "PRO");
+  assert.equal(resetAuto.accounts.find((a) => a.id === "acc-a")?.subscriptionTierManual, false);
+
+  // Authenticated PATCH /api/provider-accounts/agy/:id contract tests
+  const uniq = crypto.randomUUID().slice(0, 8);
+  const uname = `tier-admin-${uniq}`;
+  const user =
+    findUserByName(uname) ??
+    createUser({
+      id: `tier-user-${uniq}`,
+      username: uname,
+      passwordHash: hashPassword("secret"),
+      role: "admin",
+    });
+  const sessionToken = createSessionToken(user.id);
+  const app = express();
+  app.use((req, _res, next) => {
+    const raw = req.headers.cookie ?? "";
+    const parsedCookies: Record<string, string> = {};
+    for (const part of raw.split(";")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) parsedCookies[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+    }
+    (req as express.Request & { cookies: Record<string, string> }).cookies = parsedCookies;
+    next();
+  });
+  app.use(express.json());
+  app.use("/api/provider-accounts", createProviderAccountsRouter({ agyOptions: paths }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}/api/provider-accounts/agy`;
+  try {
+    const unauth = await fetch(`${baseUrl}/acc-a`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ subscriptionTier: "Ultra 20x" }),
+    });
+    assert.equal(unauth.status, 401);
+
+    const missingField = await fetch(`${baseUrl}/acc-a`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        Cookie: `ch_session=${sessionToken}`,
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(missingField.status, 400);
+
+    const invalidType = await fetch(`${baseUrl}/acc-a`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        Cookie: `ch_session=${sessionToken}`,
+      },
+      body: JSON.stringify({ subscriptionTier: 123 }),
+    });
+    assert.equal(invalidType.status, 400);
+
+    const missingAcc = await fetch(`${baseUrl}/does-not-exist`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        Cookie: `ch_session=${sessionToken}`,
+      },
+      body: JSON.stringify({ subscriptionTier: "Ultra 20x" }),
+    });
+    assert.equal(missingAcc.status, 404);
+
+    const patchRes = await fetch(`${baseUrl}/acc-a`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        Cookie: `ch_session=${sessionToken}`,
+      },
+      body: JSON.stringify({ subscriptionTier: "ultra-20x" }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patchText = await patchRes.text();
+    assert.doesNotMatch(patchText, /secret-access-token|secret-refresh-token/);
+    const patchJson = JSON.parse(patchText) as {
+      snapshot: {
+        agy: {
+          accounts: Array<{ id: string; subscriptionTier: string | null; subscriptionTierManual: boolean }>;
+        };
+      };
+    };
+    const updatedAcc = patchJson.snapshot.agy.accounts.find((a) => a.id === "acc-a");
+    assert.equal(updatedAcc?.subscriptionTier, "Ultra 20x");
+    assert.equal(updatedAcc?.subscriptionTierManual, true);
+
+    const resetRes = await fetch(`${baseUrl}/acc-a`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        Cookie: `ch_session=${sessionToken}`,
+      },
+      body: JSON.stringify({ subscriptionTier: null }),
+    });
+    assert.equal(resetRes.status, 200);
+    const resetJson = (await resetRes.json()) as typeof patchJson;
+    const restoredAcc = resetJson.snapshot.agy.accounts.find((a) => a.id === "acc-a");
+    assert.equal(restoredAcc?.subscriptionTier, "PRO");
+    assert.equal(restoredAcc?.subscriptionTierManual, false);
   } finally {
     server.close();
   }

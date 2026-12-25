@@ -387,11 +387,14 @@ export async function probeAgyCliSubscriptionQuota(
 
   let pending = !options.bypassCache ? agyCliInFlight.get(cacheKey) : undefined;
   if (!pending) {
+    const cliArgs = options.homeOverride
+      ? ["--no-server", "usage", "--json"]
+      : ["usage", "--json"];
     const cliEnv = options.homeOverride
       ? { ...process.env, HOME: options.homeOverride, USERPROFILE: options.homeOverride }
       : process.env;
     const runner = options.runner ?? defaultAgyCliRunner;
-    pending = runner(binary, ["usage", "--json"], AGY_CLI_TIMEOUT_MS, cliEnv, options.signal)
+    pending = runner(binary, cliArgs, AGY_CLI_TIMEOUT_MS, cliEnv, options.signal)
       .then((stdout) => {
         const trimmed = stdout.trim();
         const groups = trimmed ? parseAgyCliUsageJson(trimmed, Date.now()) : [];

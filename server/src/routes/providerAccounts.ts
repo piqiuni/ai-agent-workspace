@@ -4,6 +4,7 @@ import {
   deleteAgyAccount,
   listAgyAccounts,
   refreshAgyAccountQuotas,
+  setAgyAccountTierOverride,
   snapshotCurrentAgyAccount,
   switchAgyAccount,
   type AgyAccountsOptions,
@@ -126,6 +127,27 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     const label = typeof body.label === "string" ? body.label : undefined;
     try {
       snapshotCurrentAgyAccount(label, deps.agyOptions);
+      res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.patch("/agy/:id", async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(body, "subscriptionTier")) {
+      sendError(
+        res,
+        new ProviderAccountError(
+          400,
+          "invalid_subscription_tier",
+          "Missing subscriptionTier field (use string or null to reset)",
+        ),
+      );
+      return;
+    }
+    try {
+      setAgyAccountTierOverride(String(req.params.id), body.subscriptionTier, deps.agyOptions);
       res.json({ snapshot: await buildSnapshot(deps, responseAbortSignal(res)) });
     } catch (error) {
       sendError(res, error);

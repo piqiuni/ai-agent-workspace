@@ -23,6 +23,8 @@ export interface AgyAccountSummary {
   activeDrift: boolean;
   tokenSynced: boolean;
   subscriptionTier: string | null;
+  subscriptionTierManual: boolean;
+  subscriptionTierAuto: string | null;
   isForbidden: boolean;
   forbiddenReason: string | null;
   disabled: boolean;

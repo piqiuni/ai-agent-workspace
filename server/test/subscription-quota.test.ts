@@ -689,3 +689,55 @@ test("AGY CLI stale-while-revalidate returns immediately even when a fixture ign
     clearSubscriptionQuotaCache();
   }
 });
+
+test("#587 probeAgyCliSubscriptionQuota passes --no-server when homeOverride is set", async () => {
+  clearSubscriptionQuotaCache();
+  try {
+    const invocations: Array<{ args: string[]; home?: string }> = [];
+    const payload = JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.8,
+                  reset_time: "2026-12-25T18:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const runner = async (_bin: string, args: string[], _timeoutMs: number, env?: NodeJS.ProcessEnv) => {
+      invocations.push({ args, home: env?.HOME });
+      return payload;
+    };
+
+    const t0 = Date.UTC(2026, 11, 25, 15, 0, 0);
+    await probeAgyCliSubscriptionQuota({
+      binaryOverride: "fake-agy",
+      now: t0,
+      bypassCache: true,
+      runner,
+    });
+    await probeAgyCliSubscriptionQuota({
+      binaryOverride: "fake-agy",
+      homeOverride: "/tmp/isolated-agy-home",
+      now: t0,
+      bypassCache: true,
+      runner,
+    });
+
+    assert.deepEqual(invocations[0]?.args, ["usage", "--json"]);
+    assert.deepEqual(invocations[1]?.args, ["--no-server", "usage", "--json"]);
+    assert.equal(invocations[1]?.home, "/tmp/isolated-agy-home");
+  } finally {
+    clearSubscriptionQuotaCache();
+  }
+});

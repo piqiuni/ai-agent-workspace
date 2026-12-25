@@ -3,14 +3,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseJsonStripBom } from "../jsonBom.js";
-import { probeAgyCliSubscriptionQuota, type AgyCliQuotaGroup } from "../usage/subscriptionQuota.js";
+import { probeAgyCliSubscriptionQuota } from "../usage/subscriptionQuota.js";
+import {
+  mergeCliGroupsIntoRawQuota,
+  parseQuotaGroups,
+  toMsTimestamp,
+} from "./agyQuota.js";
+import {
+  applyTierOverrideToRawQuota,
+  applyTierProbeToRawQuota,
+  probeAgyAccountTier,
+  resolveAgySubscriptionTier,
+  sanitizeManualTierInput,
+} from "./agyTierProbe.js";
 import {
   ProviderAccountError,
-  type AgyAccountQuotaBucket,
   type AgyAccountSummary,
   type AgyAccountsOverview,
-  type AgyQuotaGroupId,
-  type AgyQuotaGroupSummary,
 } from "./types.js";
 
 export interface AgyAccountsOptions {
@@ -22,6 +31,7 @@ export interface AgyAccountsOptions {
   now?: number;
   signal?: AbortSignal;
   probeQuota?: typeof probeAgyCliSubscriptionQuota;
+  probeTier?: typeof probeAgyAccountTier;
   restartRunningClient?: (
     signal?: AbortSignal,
   ) => Promise<{ restarted: boolean; resumedCount: number }>;
@@ -166,75 +176,6 @@ export function atomicWritePrivateFile(filePath: string, content: string, mode =
   }
 }
 
-function toMsTimestamp(raw: unknown): number | null {
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return null;
-  return raw < 1e11 ? Math.round(raw * 1000) : Math.round(raw);
-}
-
-function normalizePercentFraction(raw: unknown): number | null {
-  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
-  const pct = raw <= 1 && raw >= 0 ? raw * 100 : raw;
-  return Math.min(100, Math.max(0, Math.round(pct * 10) / 10));
-}
-
-function classifyGroupKey(displayName: string, buckets: AgyAccountQuotaBucket[]): AgyQuotaGroupId {
-  const lower = displayName.toLowerCase();
-  if (lower.includes("claude") || lower.includes("gpt")) return "claude-gpt";
-  if (buckets.some((b) => b.bucketId.toLowerCase().startsWith("3p"))) return "claude-gpt";
-  return "gemini";
-}
-
-function parseQuotaGroups(rawQuota: unknown): AgyQuotaGroupSummary[] {
-  if (!rawQuota || typeof rawQuota !== "object") return [];
-  const quotaObj = rawQuota as Record<string, unknown>;
-  const rawGroups = Array.isArray(quotaObj.quota_groups) ? quotaObj.quota_groups : [];
-  const groups: AgyQuotaGroupSummary[] = [];
-
-  for (const item of rawGroups) {
-    if (!item || typeof item !== "object") continue;
-    const group = item as Record<string, unknown>;
-    const displayName =
-      typeof group.display_name === "string" && group.display_name.trim()
-        ? group.display_name.trim()
-        : "Quota Group";
-    const rawBuckets = Array.isArray(group.buckets) ? group.buckets : [];
-    const buckets: AgyAccountQuotaBucket[] = rawBuckets
-      .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
-      .map((b) => ({
-        bucketId: typeof b.bucket_id === "string" ? b.bucket_id : "",
-        window: typeof b.window === "string" ? b.window : "",
-        remainingPercent: normalizePercentFraction(b.remaining_fraction),
-        resetsAt: typeof b.reset_time === "string" && b.reset_time.trim() ? b.reset_time.trim() : null,
-        observedAt: toMsTimestamp(b.observed_at),
-      }));
-    const validRemainings = buckets
-      .map((b) => b.remainingPercent)
-      .filter((v): v is number => v !== null);
-    groups.push({
-      groupKey: classifyGroupKey(displayName, buckets),
-      displayName,
-      minRemainingPercent: validRemainings.length > 0 ? Math.min(...validRemainings) : null,
-      buckets,
-    });
-  }
-
-  if (groups.length === 0 && Array.isArray(quotaObj.models)) {
-    const modelRemainings = (quotaObj.models as unknown[])
-      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
-      .map((m) => normalizePercentFraction(m.percentage ?? m.remaining_fraction))
-      .filter((v): v is number => v !== null);
-    if (modelRemainings.length > 0) {
-      groups.push({
-        groupKey: "gemini",
-        displayName: "Gemini Models",
-        minRemainingPercent: Math.min(...modelRemainings),
-        buckets: [],
-      });
-    }
-  }
-  return groups;
-}
-
 function readAuthTokenEmail(filePath: string): string | null {
   const parsed = readJsonSafe(filePath);
   if (!parsed || typeof parsed !== "object") return null;
@@ -346,6 +287,8 @@ export function listAgyAccounts(opts: AgyAccountsOptions = {}): AgyAccountsOverv
       ((authEmailMain !== null && !tokenMainMatches) ||
         (authEmailJetski !== null && !tokenJetskiMatches));
 
+    const resolvedTier = resolveAgySubscriptionTier(quotaObj);
+
     accounts.push({
       id,
       email,
@@ -353,10 +296,9 @@ export function listAgyAccounts(opts: AgyAccountsOptions = {}): AgyAccountsOverv
       isActive,
       activeDrift: driftDetected,
       tokenSynced: isActive && !driftDetected && (tokenMainMatches || tokenJetskiMatches),
-      subscriptionTier:
-        quotaObj && typeof quotaObj.subscription_tier === "string"
-          ? quotaObj.subscription_tier
-          : null,
+      subscriptionTier: resolvedTier.subscriptionTier,
+      subscriptionTierManual: resolvedTier.subscriptionTierManual,
+      subscriptionTierAuto: resolvedTier.subscriptionTierAuto,
       isForbidden: Boolean(quotaObj?.is_forbidden),
       forbiddenReason:
         quotaObj && typeof quotaObj.forbidden_reason === "string" && quotaObj.forbidden_reason.trim()
@@ -502,42 +444,6 @@ export async function switchAgyAccount(
   return { overview, switchedTo, restarted, resumedCount };
 }
 
-function mergeCliGroupsIntoRawQuota(
-  existingQuota: unknown,
-  liveGroups: AgyCliQuotaGroup[],
-  nowMs: number,
-): Record<string, unknown> {
-  const base =
-    existingQuota && typeof existingQuota === "object" && !Array.isArray(existingQuota)
-      ? ({ ...(existingQuota as Record<string, unknown>) } as Record<string, unknown>)
-      : {};
-  const mappedGroups = liveGroups.map((group) => ({
-    display_name: group.groupName,
-    buckets: group.buckets.map((bucket) => ({
-      bucket_id: bucket.bucketId ?? "",
-      window:
-        bucket.windowMinutes === 10080
-          ? "weekly"
-          : bucket.windowMinutes === 300
-            ? "5h"
-            : (bucket.label ?? ""),
-      remaining_fraction:
-        bucket.remainingPercent !== null
-          ? Math.round(Math.max(0, Math.min(1, bucket.remainingPercent / 100)) * 1000000) / 1000000
-          : null,
-      reset_time: bucket.resetsAt !== null ? new Date(bucket.resetsAt).toISOString() : "",
-      observed_at: nowMs,
-      display_name: bucket.label ?? "",
-    })),
-  }));
-  return {
-    ...base,
-    last_updated: Math.floor(nowMs / 1000),
-    quota_source: "agy-cli",
-    quota_groups: mappedGroups,
-  };
-}
-
 function isolatedAgyHome(token: unknown, email: string): string | null {
   if (!token || typeof token !== "object" || Array.isArray(token)) return null;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-agy-quota-"));
@@ -573,6 +479,7 @@ export async function refreshAgyAccountQuotas(
     return { ...overview, refreshed: false, warning: "no_active_account" };
   }
   const probe = opts.probeQuota ?? probeAgyCliSubscriptionQuota;
+  const probeTier = opts.probeTier ?? probeAgyAccountTier;
   const nowMs = opts.now ?? Date.now();
   const liveEmail = overview.authEmail?.trim().toLowerCase() ?? "";
   const liveAccount =
@@ -608,29 +515,55 @@ export async function refreshAgyAccountQuotas(
       continue;
     }
     try {
-      const groups = await probe({
+      const quotaTask = probe({
         binaryOverride: opts.agyBin,
         now: nowMs,
         bypassCache: true,
         accountId: account.id,
         homeOverride: isolatedHome ?? undefined,
         signal: opts.signal,
+      }).then(
+        (groups) => ({ ok: true as const, groups }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      const tierTask = probeTier({
+        token: record.token,
+        signal: opts.signal,
+      }).catch((error: unknown) => {
+        if (opts.signal?.aborted) throw error;
+        return null;
       });
+      const [quotaOutcome, tierProbe] = await Promise.all([quotaTask, tierTask]);
       if (opts.signal?.aborted) {
         const error = new Error("AGY quota refresh cancelled");
         error.name = "AbortError";
         throw error;
       }
-      if (!groups || groups.length === 0) {
+      let nextQuota = record.quota;
+      let shouldWrite = false;
+      if (quotaOutcome.ok && quotaOutcome.groups.length > 0) {
+        nextQuota = mergeCliGroupsIntoRawQuota(nextQuota, quotaOutcome.groups, nowMs);
+        shouldWrite = true;
+        refreshedCount += 1;
+      } else if (!quotaOutcome.ok) {
+        warnings.push(
+          `${account.email}: ${(quotaOutcome.error as Error).message || "quota_probe_failed"}`,
+        );
+      } else {
         warnings.push(`${account.email}: agy_usage_unavailable`);
-        continue;
       }
-      const nextRecord = {
-        ...record,
-        quota: mergeCliGroupsIntoRawQuota(record.quota, groups, nowMs),
-      };
-      atomicWritePrivateFile(accountPath, JSON.stringify(nextRecord, null, 2), 0o600);
-      refreshedCount += 1;
+      const tierApplied = applyTierProbeToRawQuota(nextQuota, tierProbe);
+      if (tierApplied.changed) {
+        nextQuota = tierApplied.quota;
+        shouldWrite = true;
+      }
+      if (shouldWrite) {
+        atomicWritePrivateFile(
+          accountPath,
+          JSON.stringify({ ...record, quota: nextQuota }, null, 2),
+          0o600,
+        );
+      }
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       warnings.push(`${account.email}: ${(error as Error).message || "quota_probe_failed"}`);
@@ -644,6 +577,31 @@ export async function refreshAgyAccountQuotas(
     refreshed: refreshedCount > 0,
     warning: warnings.length > 0 ? warnings.join("; ") : undefined,
   };
+}
+
+export function setAgyAccountTierOverride(
+  accountId: string,
+  rawTier: unknown,
+  opts: AgyAccountsOptions = {},
+): AgyAccountsOverview {
+  const safeId = assertValidAccountId(accountId);
+  const override = sanitizeManualTierInput(rawTier);
+  const paths = resolvePaths(opts);
+  const accountPath = path.join(paths.accountsDir, `${safeId}.json`);
+  const record = readJsonSafe(accountPath) as RawAgyAccountRecord | null;
+  if (!record || typeof record !== "object") {
+    throw new ProviderAccountError(
+      404,
+      "account_not_found",
+      `Antigravity account "${safeId}" not found`,
+    );
+  }
+  const nextRecord: RawAgyAccountRecord = {
+    ...record,
+    quota: applyTierOverrideToRawQuota(record.quota, override),
+  };
+  atomicWritePrivateFile(accountPath, JSON.stringify(nextRecord, null, 2), 0o600);
+  return listAgyAccounts(opts);
 }
 
 export function snapshotCurrentAgyAccount(
