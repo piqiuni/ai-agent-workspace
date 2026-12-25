@@ -433,7 +433,7 @@ test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses
 
   const t0 = 1_800_000_000_000;
 
-  // 1. Active thinking/tool execution without fresh tokens stays active well beyond old 15s TTL.
+  // 1. Active thinking/executing turn (`lifecycle: true`) stays active well beyond old 15s TTL.
   recordSpeedEvent({
     userId: user.id,
     hostId: host.id,
@@ -442,19 +442,20 @@ test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses
     sessionId: "agy:thinking-session",
     model: "gemini-4-neon",
     active: true,
+    lifecycle: true,
     activeReason: "thinking",
     timestamp: t0,
   });
 
   const thinkingSnap = getSpeedSnapshot(user.id, t0 + 45_000);
-  assert.equal(thinkingSnap.activeConcurrency, 1, "active thinking turn must not drop to 0 after 15s");
+  assert.equal(thinkingSnap.activeConcurrency, 1, "lifecycle active thinking turn must not drop to 0 after 15s");
   assert.equal(thinkingSnap.thinkingConcurrency, 1);
   assert.equal(thinkingSnap.streamingConcurrency, 0);
   assert.equal(thinkingSnap.currentTps, 0);
   assert.equal(thinkingSnap.slowdownDetected, false, "thinking with zero tokens must not flag slowdown");
   assert.equal(thinkingSnap.activeSessions[0]?.activityState, "thinking");
 
-  // 2. Streaming token deltas report live tok/s and activityState = "streaming".
+  // 2. Streaming token deltas (non-lifecycle) preserve lifecycle active state and report live tok/s.
   recordSpeedEvent({
     userId: user.id,
     hostId: host.id,
@@ -473,6 +474,11 @@ test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses
   assert.equal(streamingSnap.currentTps, 25);
   assert.equal(streamingSnap.activeSessions[0]?.activityState, "streaming");
 
+  // Subsequent silent tool/thinking pause after streaming still stays active until active: false.
+  const postStreamThinking = getSpeedSnapshot(user.id, t0 + 70_000);
+  assert.equal(postStreamThinking.activeConcurrency, 1);
+  assert.equal(postStreamThinking.thinkingConcurrency, 1);
+
   // 3. Explicit turn completion returns cleanly to idle.
   recordSpeedEvent({
     userId: user.id,
@@ -481,11 +487,28 @@ test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses
     provider: "agy",
     sessionId: "agy:thinking-session",
     active: false,
-    timestamp: t0 + 49_000,
+    timestamp: t0 + 71_000,
   });
-  const idleSnap = getSpeedSnapshot(user.id, t0 + 49_500);
+  const idleSnap = getSpeedSnapshot(user.id, t0 + 71_500);
   assert.equal(idleSnap.activeConcurrency, 0);
   assert.equal(idleSnap.thinkingConcurrency, 0);
+
+  // 3b. Non-lifecycle polled `active: true` expires cleanly after 15s ACTIVE_TTL_MS (no 30-min zombie).
+  recordSpeedEvent({
+    userId: user.id,
+    hostId: host.id,
+    hostName: host.config.name,
+    provider: "agy",
+    sessionId: "agy:polled-non-lifecycle",
+    active: true,
+    timestamp: t0 + 72_000,
+  });
+  assert.equal(getSpeedSnapshot(user.id, t0 + 80_000).activeConcurrency, 1);
+  assert.equal(
+    getSpeedSnapshot(user.id, t0 + 90_000).activeConcurrency,
+    0,
+    "non-lifecycle polled active:true must expire after 15s TTL",
+  );
 
   // 4. Authoritative `turn_activity` row with status="running" fuses into speed snapshots even without speed events.
   let notified = 0;
@@ -498,10 +521,10 @@ test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses
     threadId: "codex-turn-activity-612",
     turnId: "turn-612-a",
     status: "running",
-    at: t0 + 50_000,
+    at: t0 + 91_000,
   });
   assert.ok(notified >= 1, "turn_activity write should notify speed SSE subscribers");
-  const fusedSnap = getSpeedSnapshot(user.id, t0 + 80_000);
+  const fusedSnap = getSpeedSnapshot(user.id, t0 + 120_000);
   assert.equal(fusedSnap.activeConcurrency, 1);
   assert.equal(fusedSnap.thinkingConcurrency, 1);
   assert.equal(fusedSnap.activeSessions[0]?.sessionId, "codex-turn-activity-612");
@@ -514,14 +537,61 @@ test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses
     threadId: "codex-turn-activity-612",
     turnId: "turn-612-a",
     status: "completed",
-    at: t0 + 85_000,
+    at: t0 + 125_000,
   });
-  assert.equal(getSpeedSnapshot(user.id, t0 + 85_100).activeConcurrency, 0);
+  assert.equal(getSpeedSnapshot(user.id, t0 + 125_100).activeConcurrency, 0);
 
-  // 5. Persistent Codex HostConnection notification helper feeds speedTracker and clears on disconnect.
+  // 5. Persistent Codex HostConnection notification helper feeds speedTracker, ignores trailing
+  // tokenUsage after turn/completed (no zombie resurrection), and clears on disconnect.
   recordCodexNotificationSpeed(host, {
     method: "turn/started",
     params: { threadId: "codex-persistent-612", turn: { id: "t-p-1" } },
+  });
+  recordCodexNotificationSpeed(host, {
+    method: "thread/tokenUsage/updated",
+    params: {
+      threadId: "codex-persistent-612",
+      tokenUsage: { total: { outputTokens: 150, totalTokens: 500 } },
+    },
+  });
+  assert.equal(getSpeedSnapshot(user.id).activeConcurrency, 1);
+  recordCodexNotificationSpeed(host, {
+    method: "turn/completed",
+    params: { threadId: "codex-persistent-612", turn: { id: "t-p-1", status: "completed" } },
+  });
+  assert.equal(getSpeedSnapshot(user.id).activeConcurrency, 0);
+
+  // Trailing / replayed tokenUsage notification after completion must NOT resurrect session as active.
+  recordCodexNotificationSpeed(host, {
+    method: "thread/tokenUsage/updated",
+    params: {
+      threadId: "codex-persistent-612",
+      tokenUsage: { total: { outputTokens: 150, totalTokens: 500 } },
+    },
+  });
+  assert.equal(
+    getSpeedSnapshot(user.id).activeConcurrency,
+    0,
+    "trailing tokenUsage after turn/completed must not resurrect idle session",
+  );
+
+  // Replayed tokenUsage on a brand-new thread/resume (first cumulative snapshot = 0 delta) also stays idle.
+  recordCodexNotificationSpeed(host, {
+    method: "thread/tokenUsage/updated",
+    params: {
+      threadId: "codex-resumed-idle-612",
+      tokenUsage: { total: { outputTokens: 420, totalTokens: 1200 } },
+    },
+  });
+  assert.equal(
+    getSpeedSnapshot(user.id).activeConcurrency,
+    0,
+    "initial thread/resume tokenUsage replay must not mark idle thread active",
+  );
+
+  recordCodexNotificationSpeed(host, {
+    method: "turn/started",
+    params: { threadId: "codex-disconnect-612", turn: { id: "t-p-2" } },
   });
   assert.equal(getSpeedSnapshot(user.id).activeConcurrency, 1);
   clearHostActiveSpeedSessions(user.id, host.id, "codex");

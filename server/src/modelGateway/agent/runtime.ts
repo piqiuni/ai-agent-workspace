@@ -331,6 +331,7 @@ export class ModelAgentRuntime {
       provider: "delegation",
       sessionId: `dm-agent:${runId}`,
       active: true,
+      lifecycle: true,
       activeReason: "thinking",
       timestamp: this.clock(),
     });

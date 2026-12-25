@@ -187,6 +187,9 @@ export function AgentSpeedPill({
       if (document.hasFocus() || openRef.current) {
         connectStream();
         void run();
+      } else {
+        // Even an unfocused visible window should reflect fresh concurrency immediately.
+        void fetchSpeed();
       }
     };
 

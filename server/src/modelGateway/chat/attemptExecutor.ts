@@ -58,6 +58,7 @@ export async function executeModelChatAttempt(
       sessionId: speedSessionId,
       model: speedModelId,
       active: true,
+      lifecycle: true,
       activeReason: "thinking",
       timestamp: execution.clock(),
     });

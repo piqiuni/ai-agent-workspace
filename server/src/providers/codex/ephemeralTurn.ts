@@ -484,6 +484,8 @@ export async function sendLocalCodexEphemeralMessage(
     sessionId: options.threadId,
     model: options.model ?? null,
     active: true,
+    lifecycle: true,
+    activeReason: "thinking",
   });
   try {
     client =
@@ -536,6 +538,8 @@ export async function sendLocalCodexEphemeralMessage(
       sessionId: options.threadId,
       model: options.model ?? null,
       active: true,
+      lifecycle: true,
+      activeReason: "thinking",
     });
     return { mode: "start", turnId: worker.activeTurnId };
   } catch (error) {

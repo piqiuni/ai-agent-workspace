@@ -52,11 +52,7 @@ export function collectLiveTurnActivitySessions(
   return entries;
 }
 
-let registered = false;
-
 export function registerDefaultLiveSpeedProviders(): void {
-  if (registered) return;
-  registered = true;
   registerLiveSpeedSessionProvider(TURN_ACTIVITY_PROVIDER_ID, collectLiveTurnActivitySessions);
 }
 
@@ -147,7 +143,7 @@ export function recordCodexNotificationSpeed(
   };
 
   if (method === "turn/started") {
-    recordSpeedEvent({ ...base, active: true, activeReason: "thinking" });
+    recordSpeedEvent({ ...base, active: true, lifecycle: true, activeReason: "thinking" });
     return;
   }
   if (isTerminalTurnMethod(method)) {
@@ -166,11 +162,12 @@ export function recordCodexNotificationSpeed(
   }
   const usage = extractTokenUsage(params);
   if (usage) {
+    // Omit `active: true` so replayed `thread/resume` or trailing post-turn
+    // token usage with zero positive delta never resurrects an idle/completed thread.
     recordSpeedEvent({
       ...base,
       cumulativeOutputTokens: usage.outputTokens,
       cumulativeTotalTokens: usage.totalTokens,
-      active: true,
     });
   }
 }

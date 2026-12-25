@@ -473,6 +473,8 @@ export async function sendLocalAgyResumeMessage(
     sessionId: `agy:${cid}`,
     model: options.model ?? null,
     active: true,
+    lifecycle: true,
+    activeReason: "thinking",
   });
 
   const reportPostGraceFailure = (message: string, errorCode: string): void => {

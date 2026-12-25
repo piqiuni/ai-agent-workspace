@@ -213,7 +213,7 @@ export function recordEphemeralNotificationMetrics(options: {
       (params.turn as Record<string, unknown> | undefined)?.id ?? params.turnId ?? "",
     );
     if (startedId) options.onTurnStarted?.(startedId);
-    recordSpeedEvent({ ...speedBase, active: true });
+    recordSpeedEvent({ ...speedBase, active: true, lifecycle: true, activeReason: "thinking" });
     return;
   }
   if (isTerminalTurnNotification(method)) {

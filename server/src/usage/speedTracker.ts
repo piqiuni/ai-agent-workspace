@@ -48,6 +48,13 @@ export interface SpeedEventInput {
   cumulativeOutputTokens?: number | null;
   cumulativeTotalTokens?: number | null;
   active?: boolean;
+  /**
+   * Set to `true` ONLY from authoritative turn/process lifecycle boundaries
+   * (e.g. `turn/started`, child process spawn, in-flight model attempt).
+   * Lifecycle-active sessions survive thinking/tool pauses beyond the 15s
+   * token-delta TTL until explicitly closed with `active: false`.
+   */
+  lifecycle?: boolean;
   activeReason?: "thinking" | "executing" | "streaming";
   timestamp?: number;
 }
@@ -249,6 +256,7 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   const cleanHost = sanitizeUsageText(input.hostName, 80) || input.hostId;
   const cleanModel = input.model?.trim() ? sanitizeUsageText(input.model, 128) : null;
 
+  const isLifecycleStart = input.active === true && input.lifecycle === true;
   let sess = state.sessions.get(key);
   if (!sess) {
     sess = {
@@ -259,8 +267,8 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
       sessionId: input.sessionId,
       model: cleanModel,
       active: Boolean(input.active),
-      lifecycleActive: input.active === true,
-      activeReason: input.activeReason ?? (input.active === true ? "thinking" : null),
+      lifecycleActive: isLifecycleStart,
+      activeReason: input.activeReason ?? (isLifecycleStart ? "thinking" : null),
       lastEventAt: ts,
       lastTokenAt: 0,
       lastCumulativeOutput: null,
@@ -307,15 +315,20 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   const hasTokens = deltaTotal > 0 || deltaOutput > 0;
   if (typeof input.active === "boolean") {
     sess.active = input.active;
-    sess.lifecycleActive = input.active;
     if (!input.active) {
+      sess.lifecycleActive = false;
       sess.activeReason = null;
-    } else if (input.activeReason) {
-      sess.activeReason = input.activeReason;
-    } else if (hasTokens) {
-      sess.activeReason = "streaming";
-    } else if (!sess.activeReason) {
-      sess.activeReason = "thinking";
+    } else {
+      if (input.lifecycle === true) {
+        sess.lifecycleActive = true;
+      }
+      if (input.activeReason) {
+        sess.activeReason = input.activeReason;
+      } else if (hasTokens) {
+        sess.activeReason = "streaming";
+      } else if (!sess.activeReason) {
+        sess.activeReason = "thinking";
+      }
     }
   } else if (hasTokens) {
     sess.active = true;
