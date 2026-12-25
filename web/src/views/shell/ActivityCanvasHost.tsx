@@ -201,6 +201,27 @@ export function ActivityCanvasHost({
     );
   }
 
+  if (activeActivity === 'recap') {
+    return (
+      <LazyPanel
+        cacheKey="canvas:recap"
+        label={t('shell.activity.recap')}
+        load={() =>
+          import('../recap/RecapView').then((module) => ({
+            default: module.RecapView,
+          }))
+        }
+        render={(RecapView) => (
+          <RecapView
+            hosts={hosts}
+            logicalProjects={logicalProjects}
+            onOpenSession={onOpenSession}
+          />
+        )}
+      />
+    );
+  }
+
   if (activeActivity === 'image-studio') {
     return (
       <LazyPanel

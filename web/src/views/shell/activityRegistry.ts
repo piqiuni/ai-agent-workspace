@@ -8,6 +8,7 @@ import {
   FolderKanban,
   ImagePlus,
   MessageSquare,
+  NotebookPen,
   Puzzle,
   Server,
   Workflow,
@@ -31,6 +32,7 @@ export type BuiltInActivityId =
   | 'extensions'
   | 'usage'
   | 'schedules'
+  | 'recap'
   | 'image-studio'
   | 'models'
   | 'meetings';
@@ -44,6 +46,7 @@ export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze
   'extensions',
   'usage',
   'schedules',
+  'recap',
   'image-studio',
   'models',
   'meetings',
@@ -154,6 +157,15 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     labelKey: 'shell.activity.schedules',
     shortLabelKey: 'shell.activity.schedulesShort',
     descriptionKey: 'shell.activity.schedulesDesc',
+    builtIn: true,
+  },
+  {
+    id: 'recap',
+    icon: NotebookPen,
+    order: 65,
+    labelKey: 'shell.activity.recap',
+    shortLabelKey: 'shell.activity.recapShort',
+    descriptionKey: 'shell.activity.recapDesc',
     builtIn: true,
   },
   {

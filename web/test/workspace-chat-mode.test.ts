@@ -205,6 +205,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
     'extensions',
     'usage',
     'schedules',
+    'recap',
     'image-studio',
     'models',
     'meetings',

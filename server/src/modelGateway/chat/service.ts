@@ -4,6 +4,7 @@ import {
   prependCitationContext,
   resolveCitationContextBlock,
 } from "../../mentions/injectContext.js";
+import { DIRECT_MODEL_HOST_ID, recordSovrelSessionTouch } from "../../sessions/provenance.js";
 import type { ModelEndpointService } from "../service.js";
 import { executeModelChatAttempt } from "./attemptExecutor.js";
 import { ModelChatError } from "./errors.js";
@@ -248,6 +249,7 @@ export class ModelChatService {
       updatedAt: now,
     };
     this.store.insertChat(record);
+    try { recordSovrelSessionTouch({ userId, hostId: DIRECT_MODEL_HOST_ID, provider: "direct-model", nativeId: record.id, sourceKind: "direct-model", at: now }); } catch { /* ignore */ }
     return toChatView(record);
   }
 
@@ -389,6 +391,7 @@ export class ModelChatService {
         attempt,
         nextChatTitle: nextChatTitle || null,
       });
+      try { recordSovrelSessionTouch({ userId, hostId: DIRECT_MODEL_HOST_ID, provider: "direct-model", nativeId: chatId, sourceKind: "direct-model", at: now }); } catch { /* ignore */ }
     } catch (error) {
       const raced = this.store.getAttemptByOperation(userId, operationId);
       if (raced) return this.deduplicatedResult(userId, raced, chatId, requestHash);

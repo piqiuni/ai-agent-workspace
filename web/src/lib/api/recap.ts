@@ -189,3 +189,152 @@ export function listRecapProvenance(params?: {
   const qs = query.toString();
   return request<RecapProvenanceResponse>(`/recap/provenance${qs ? `?${qs}` : ''}`);
 }
+
+export type RecapPeriodKind = 'daily' | 'weekly' | 'monthly' | 'custom';
+export type RecapExecutorKind = 'cli-agent' | 'direct-model';
+export type RecapCliProvider = 'codex' | 'claude-code' | 'agy';
+export type RecapDocumentStatus = 'ready' | 'partial' | 'empty';
+export type RecapRunStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'unknown';
+
+export interface RecapSettings {
+  scope: RecapScopeConfig;
+  timeZone: string;
+  cutoverHour: number;
+  executorKind: RecapExecutorKind;
+  cliHostId: string | null;
+  cliProvider: RecapCliProvider;
+  cliModel: string | null;
+  cliEffort: string | null;
+  promptTemplate: string;
+  timeoutMs: number;
+}
+
+export interface RecapExecutorDescriptor {
+  kind: RecapExecutorKind;
+  hostId: string | null;
+  provider: string;
+  model: string | null;
+  effort: string | null;
+  readOnly: true;
+  sessionId?: string | null;
+}
+
+export interface RecapCoverageSnapshot {
+  windowStartIso: string;
+  windowEndIso: string;
+  durationHours: number;
+  hostCoverage: RecapHostCoverage[];
+  breakdown: RecapSourceBreakdown;
+  warnings: string[];
+}
+
+export interface RecapDocumentRecord {
+  userId: string;
+  periodKind: RecapPeriodKind;
+  periodKey: string;
+  timeZone: string;
+  cutoverHour: number;
+  scope: RecapScopeConfig;
+  coverage: RecapCoverageSnapshot;
+  executor: RecapExecutorDescriptor;
+  generatedMarkdown: string;
+  notesMarkdown: string;
+  fullMarkdown: string;
+  revision: number;
+  status: RecapDocumentStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RecapDiffLine {
+  type: 'context' | 'add' | 'remove';
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface RecapLineDiff {
+  lines: RecapDiffLine[];
+  added: number;
+  removed: number;
+  truncated: boolean;
+}
+
+export interface RecapRevisionRecord {
+  id: string;
+  userId: string;
+  periodKind: RecapPeriodKind;
+  periodKey: string;
+  revision: number;
+  previousMarkdown: string;
+  nextMarkdown: string;
+  reason: string;
+  executor: RecapExecutorDescriptor;
+  coverage: RecapCoverageSnapshot;
+  createdAt: number;
+  diff: RecapLineDiff;
+}
+
+export interface RecapRunRecord {
+  id: string;
+  userId: string;
+  periodKind: RecapPeriodKind;
+  periodKey: string;
+  status: RecapRunStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  error: string | null;
+  sessionId: string | null;
+  cacheHits: number;
+  cacheMisses: number;
+}
+
+export interface GenerateRecapResponse {
+  outcome: 'succeeded' | 'partial' | 'unknown';
+  run: RecapRunRecord;
+  document: RecapDocumentRecord | null;
+  code?: string;
+  error?: string;
+}
+
+export const recapApi = {
+  getSettings: () => request<{ settings: RecapSettings }>('/recap/settings'),
+  saveSettings: (settings: Partial<RecapSettings>) =>
+    request<{ settings: RecapSettings }>('/recap/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    }),
+  listDocuments: (periodKind: RecapPeriodKind = 'daily', limit = 90) =>
+    request<{ documents: RecapDocumentRecord[] }>(
+      `/recap/documents?periodKind=${encodeURIComponent(periodKind)}&limit=${limit}`,
+    ),
+  getDocument: (periodKind: RecapPeriodKind, periodKey: string) =>
+    request<{ document: RecapDocumentRecord }>(
+      `/recap/documents/${encodeURIComponent(periodKind)}/${encodeURIComponent(periodKey)}`,
+    ),
+  updateNotes: (periodKind: RecapPeriodKind, periodKey: string, notesMarkdown: string) =>
+    request<{ document: RecapDocumentRecord }>(
+      `/recap/documents/${encodeURIComponent(periodKind)}/${encodeURIComponent(periodKey)}/notes`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notesMarkdown }),
+      },
+    ),
+  listRevisions: (periodKind: RecapPeriodKind, periodKey: string, limit = 30) =>
+    request<{ revisions: RecapRevisionRecord[] }>(
+      `/recap/documents/${encodeURIComponent(periodKind)}/${encodeURIComponent(periodKey)}/revisions?limit=${limit}`,
+    ),
+  generateDaily: (periodKey: string, overrides?: Partial<RecapSettings>) =>
+    request<GenerateRecapResponse>('/recap/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ periodKind: 'daily', periodKey, ...(overrides ? { overrides } : {}) }),
+    }),
+  listRuns: (periodKey?: string, limit = 30) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (periodKey) query.set('periodKey', periodKey);
+    return request<{ runs: RecapRunRecord[] }>(`/recap/runs?${query.toString()}`);
+  },
+};

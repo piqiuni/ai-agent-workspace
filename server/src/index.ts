@@ -58,6 +58,7 @@ import { imageStudioRouter } from "./routes/imageStudio.js";
 import { automationRouter } from "./automation/router.js";
 import { meetingsRouter } from "./meetings/router.js";
 import { ensureMeetingsSchema } from "./meetings/store.js";
+import { mountRecapSubsystem } from "./recap/bootstrap.js";
 import { createMobileIdentityRouter } from "./routes/mobileIdentity.js";
 import { createModelGatewayRouter } from "./routes/modelGateway.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
@@ -441,6 +442,7 @@ app.use("/api/voice", voiceDuplexRouter);
 app.use("/api/image-studio", imageStudioRouter);
 app.use("/api/automation", automationRouter);
 app.use("/api/meetings", meetingsRouter);
+mountRecapSubsystem(app);
 if (mobileRuntime.sshAuthorizedKeyProvisioner) {
   app.use(
     "/api/mobile/ssh/authorized-keys",
