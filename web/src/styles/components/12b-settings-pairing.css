@@ -286,11 +286,31 @@
   overflow-wrap: anywhere;
 }
 
+/* Issue 589: static pairing guidance uses neutral info styling; reserve warn/danger for runtime errors. */
+.device-pairing-guidance {
+  margin: 4px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--line-strong);
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.device-pairing-guidance li + li {
+  margin-top: 2px;
+}
+
+.device-pairing-guidance li {
+  overflow-wrap: anywhere;
+}
+
 .device-pairing-warnings {
   margin: 6px 0 0;
-  padding: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--line-strong);
   list-style: none;
-  color: var(--warn);
+  color: var(--muted);
   font-size: var(--fs-xs);
   line-height: 1.45;
 }

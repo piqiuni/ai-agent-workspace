@@ -11,6 +11,7 @@ import { formatRelative } from '../../lib/format';
 import {
   auditScopeLabel,
   boundedDeviceAudit,
+  dedupePairingWarnings,
   describePairingScope,
   deviceGrants,
   grantScopeEntry,
@@ -55,6 +56,8 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
   const deviceRequests = snapshot.devicePairingRequests;
   const devices = snapshot.deviceRegistry?.devices ?? [];
   const audit = boundedDeviceAudit(snapshot.deviceRegistry?.audit);
+  const pairingNote = t('settings.security.pairingNote');
+  const visibleWarnings = dedupePairingWarnings(snapshot.pairingWarnings, pairingNote);
 
   return (
     <section className="settings-section" data-settings-section="device-pairing">
@@ -222,10 +225,14 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
               {t('settings.security.pairingEmpty')}
             </div>
           )}
-          <p className="device-pairing-note">{t('settings.security.pairingNote')}</p>
-          {snapshot.pairingWarnings.length > 0 ? (
+          <p className="device-pairing-note">{pairingNote}</p>
+          <ul className="device-pairing-guidance">
+            <li>{t('settings.security.pairingGuidanceCode')}</li>
+            <li>{t('settings.security.pairingGuidanceExposure')}</li>
+          </ul>
+          {visibleWarnings.length > 0 ? (
             <ul className="device-pairing-warnings">
-              {snapshot.pairingWarnings.map((warning) => (
+              {visibleWarnings.map((warning) => (
                 <li key={warning}>{warning}</li>
               ))}
             </ul>
