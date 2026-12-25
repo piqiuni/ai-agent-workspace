@@ -1,11 +1,11 @@
 # 开发进度
 
-## 当前状态（2026-12-25）
+## 当前状态（2026-12-26）
 
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已发布，`v0.1.74` 完成本地构建与隔离验收，`v0.1.75` 汇总 #552–#559/#201/#374/#375 及 PR #560（Linux AppImage glibc 打包修复）并进入本地构建与 13-gate 隔离验收；签名包、Linux SSH 复核及全新用户/VM 验收仍待现场执行。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已发布，`v0.1.74`/`v0.1.75` 完成本地构建与隔离验收，`v0.1.76` 汇总 Desktop UI 刷新史诗 `#579`（`#580`–`#585`）、跨主机 `@` 上下文 v2 与 Recap 复盘工作台（`#569`/`#570`–`#577`，ADR 0045）、Meetings 可选默认关闭扩展插件（`#591`）及现场缺陷修正（`#586`–`#590`），进入本地构建与 13-gate 隔离验收；签名包、Linux SSH 复核及全新用户/VM 验收仍待现场执行。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
 | M4 · 跨平台与加固 | In Progress | WP11（ProfileV1 实体、SecretBundle v1 端到端加密与前端显式管理/审计，Issue #12 / #54–#57）工程级完成；WP12 按 ADR 0026 保持 Node Hub，WP13 三平台发布 workflow、PWA 与签名降级流程已落地；剩余 macOS/Linux 安装态与签名实机验收。 |
@@ -29,6 +29,22 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-26 `v0.1.76` 桌面端候选发布与 UI 刷新史诗 / Recap / 现场缺陷修复汇总（Refs #29 #323 #329 #349 #409 #417 #418 #419 #420 #466 #467 #470 #472；#569–#577 #579–#591 Done）：
+  - PR #592（`dac2cbd9`，`#582`，Part of `#579`）：在服务端与客户端统一清理会话标题中的内部 XML 包装标签（解包 `<USER_REQUEST>`），并将 Quick Resume 起始页改为无边框主题化布局。
+  - PR #593（`d84567ab`，`#584`，Part of `#579`）：Activity Bar 新增 `More`（`···`）溢出菜单与钉选持久化，去重顶部面包屑，过滤空起始态幽灵草稿标签并收敛 `WorkspaceHeader` 右侧工具栏。
+  - PR #594（`bcbc595c`，`#581`，Part of `#579`）：新增侧边栏双模式分组（按机器 / 按项目，默认 `by-host`）、`ProjectFirstWorkspaceTree`、按模式显隐的 Host 徽章及 28px 紧凑树样式。
+  - PR #595（`5948a28c`，`#583`，Part of `#579`）：移除侧边栏底部全局部分会话告警条，替换为按主机与汇总态可重试的 `HostWarningPopover`。
+  - PR #596（`56f14787`，`#569` / `#570`–`#577`）：合入 ADR 0045、跨主机只读 `UnifiedTranscriptReader` 与统一脱敏、持久化 `@` 引用快照、来源追踪与时间窗预览、Recap（复盘）日/周/月/年分层汇总与自动调度/回填、聚合 `@host`/`@today`/`@date`/`@recap` 引用及本地 Markdown 镜像 / Direct Model 执行器。
+  - PR #598（`997ef381`，`#591`）：将 Meetings 迁出默认内置 Activity Bar，改为默认关闭（default-OFF）的可选扩展插件，提供直接打开与可选“挂载到左侧栏”开关，并保持 ADR 0036 安全边界不变。
+  - PR #597（`0ec58a0c`，`#587`）：新增 Antigravity 订阅等级规范化与 `loadCodeAssist` 实时探测、支持认证与 `0o600` 原子持久化的手动覆盖 `PATCH` API 与 UI，并在多账号 CLI 刷新时传入 `--no-server`。
+  - PR #599（`b4a02836`，`#586`）：将 `HostDialog` 删除二次确认条与错误提示固定在 `.dialog-body` 外、`.dialog-foot` 之上，补齐 Cancel/`Escape` 焦点管理与窄屏/矮屏 Playwright 回归测试。
+  - PR #600（`62d7ea04`，`#589`）：在设备配对面板过滤原始后端架构告警路径与内部术语，改为中性双语说明文案（保留运行时 `FieldError`）。
+  - PR #601（`ff311b7c`，`#588`）：消除 Quick Window 黑屏冻结与启动请求风暴（主线程分发创建与 window chrome、隐藏态初始化底色、放宽 WebView2 低内存参数、合并为单次有界 `/api/quick-window/bootstrap` 请求并引入引用计数共享 SSE 句柄）。
+  - PR #602（`c6919704`，`#590`）：对齐 `HostResourceCard` 在 `idle` 态的探测文案（本机直连在线、远程遥测在线与未确认/离线分离显示）。
+  - PR #604（`b0badae8`，`#580`，Part of `#579`）：新增左下角 VS Code 风格设置快捷弹出菜单（即时主题/皮肤/密度/字号/分组/语言、直达设置页签、命令面板与版本信息），并去除侧边栏底部重复齿轮按钮。
+  - PR #605（`7139835d`，`#585`，Part of `#579`）：校准深/浅表面层级与分割线对比度，去箱化嵌套边框，统一侧边栏/工具栏图标尺寸与 `by-project` 截断布局，并通过全部 864/864 主题×皮肤×表面 WCAG AA 对比度校验。
+  - 本次 `v0.1.76` 汇总 `v0.1.75` 以来的全部 13 个合入 PR，版本说明见 `docs/releases/0.1.76.md`；安装包均未签名，商业代码签名、真机、Linux 远程 SSH 与 ADR 0039 密码学审计等外部验收门禁保持开启。
 
 - 2026-12-25 `v0.1.75` 桌面端候选发布与 Wave 1/2 汇总（Refs #29 #420 #417；#201 #374 #375 #552–#554 #557–#559 Done）：
   - PR #555（`54fbab87`，`#552`）：接通移动端 Services & Diagnostics 真实 Gateway 域并新增 `hideNotificationPreviews` 推送预览隐私开关。
