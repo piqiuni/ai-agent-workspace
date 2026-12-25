@@ -361,6 +361,20 @@ export function HostResourceCard({
     probeText = [probeInfo.label, probeInfo.detail].filter(Boolean).join(' · ');
     probeTextTitle = probeText;
     probeTone = probeInfo.tone === 'ok' ? 'ok' : probeInfo.tone === 'warn' ? 'warn' : 'danger';
+  } else if (enabled && probePhase === 'idle') {
+    const hasValidTelemetry =
+      Boolean(sample?.sampledAt) &&
+      sample?.status !== 'offline' &&
+      sample?.status !== 'error';
+    if (host.kind === 'local' && hostStatus === 'online') {
+      probeText = t('shell.nodes.hosts.probeLocalConnected');
+      probeTextTitle = probeText;
+      probeTone = 'ok';
+    } else if (hostStatus === 'online' && hasValidTelemetry) {
+      probeText = t('shell.nodes.hosts.probeTelemetryReachable');
+      probeTextTitle = probeText;
+      probeTone = 'ok';
+    }
   }
 
   const cliMatrixPhase =
