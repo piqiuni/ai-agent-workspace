@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
+import { useRecapRollupT } from '../../i18n/recapRollupCatalogs';
 import type {
   RecapDocumentRecord,
   RecapHostCoverage,
@@ -36,6 +37,7 @@ export function RecapDocumentPane({
   defaultRevisionsOpen = false,
 }: RecapDocumentPaneProps) {
   const { t } = useT();
+  const { t: tr } = useRecapRollupT();
   const [notesDraft, setNotesDraft] = useState(doc.notesMarkdown);
   const [revisionsOpen, setRevisionsOpen] = useState(defaultRevisionsOpen);
   const [expandedDiffId, setExpandedDiffId] = useState<string | null>(null);
@@ -60,6 +62,7 @@ export function RecapDocumentPane({
   const reasonLabel = (reason: string): string => {
     if (reason === 'notes_updated') return t('recap.doc.revisionReasonNotes');
     if (reason === 'regenerate') return t('recap.doc.revisionReasonRegenerate');
+    if (reason === 'backfill') return tr('recap.rollup.revisionReasonBackfill');
     return t('recap.doc.revisionReasonGenerate');
   };
 
@@ -112,6 +115,24 @@ export function RecapDocumentPane({
             </span>
           ))}
         </div>
+        {doc.coverage.childPeriods && doc.coverage.childPeriods.length > 0 ? (
+          <div className="recap-meta-row" data-recap-child-sources="true">
+            <span className="recap-scope-label">
+              {tr('recap.rollup.childSourcesLabel', { count: doc.coverage.childPeriods.length })}
+            </span>
+            <span className="recap-scope-muted">{doc.coverage.childPeriods.join(', ')}</span>
+          </div>
+        ) : null}
+        {doc.coverage.missingChildPeriods && doc.coverage.missingChildPeriods.length > 0 ? (
+          <div className="recap-meta-row" data-recap-missing-children="true">
+            <span className="recap-scope-label">
+              {tr('recap.rollup.missingChildrenLabel', { count: doc.coverage.missingChildPeriods.length })}
+            </span>
+            <span className="recap-scope-badge recap-scope-badge--offline">
+              {doc.coverage.missingChildPeriods.join(', ')}
+            </span>
+          </div>
+        ) : null}
         {doc.coverage.warnings.length > 0 ? (
           <div className="recap-scope-section">
             <span className="recap-scope-label">{t('recap.doc.warningsHeading')}</span>

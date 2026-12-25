@@ -587,6 +587,91 @@
   flex-shrink: 0;
 }
 
+.recap-period-container {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.recap-period-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line, var(--border));
+  background: var(--surface);
+}
+
+.recap-period-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.recap-period-tab {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line, var(--border));
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.recap-period-tab--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.recap-period-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recap-period-input {
+  min-width: 128px;
+  font-size: 12px;
+}
+
+.recap-gap-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.recap-gap-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.recap-rollup-schedule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line, var(--border));
+}
+
+.recap-rollup-schedule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line, var(--border));
+  background: var(--bg);
+}
+
 @media (max-width: 767px) {
   .recap-layout {
     grid-template-columns: 1fr;

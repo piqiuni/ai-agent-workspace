@@ -10,13 +10,16 @@ import { observedConnectionFor } from "../hub.js";
 import { redactSensitiveText } from "../sessions/redaction.js";
 import { peekHostTelemetry } from "../telemetry.js";
 import { collectRecapWindow, type RecapCollectorDeps } from "./collector.js";
-import { createDefaultRecapExecutor, type RecapExecutor } from "./executor.js";
+import { aggregateExecutorUsage, type ModelChatInvoker } from "./directModelExecutor.js";
+import type { RecapExecutor } from "./executor.js";
 import { composeRecapMarkdown, stripRecapMarkers } from "./markdown.js";
+import { tryAutoMirrorDocument, type MirrorSyncResult } from "./mirror.js";
 import { recordClaimStatusIfPresent } from "./scheduler.js";
 import {
   computeLastTurnDigest,
   computeMeetingDigest,
   executorLabel,
+  resolveRecapExecutor,
   sanitizeMicroSummary,
 } from "./service.js";
 import {
@@ -35,7 +38,9 @@ import {
   type RecapDocumentRecord,
   type RecapDocumentStatus,
   type RecapExecutorDescriptor,
+  type RecapExecutorUsage,
   type RecapMicroSummary,
+  type RecapModelCallUsage,
   type RecapPeriodKind,
   type RecapRunRecord,
 } from "./store.js";
@@ -62,6 +67,8 @@ export interface BackfillRecapDeps {
   database?: DatabaseSync;
   collectorDeps?: RecapCollectorDeps;
   executor?: RecapExecutor;
+  directModelExecutor?: RecapExecutor;
+  modelChatInvoker?: ModelChatInvoker;
   now?: () => number;
   checkHostOnline?: (userId: string, hostId: string) => boolean;
 }
@@ -70,6 +77,7 @@ export interface BackfillRecapResult {
   outcome: "succeeded" | "partial" | "unknown";
   run: RecapRunRecord;
   document: RecapDocumentRecord | null;
+  mirrorStatus?: MirrorSyncResult | null;
   recoveredHostIds: string[];
   stillMissingHostIds: string[];
   cacheHits: number;
@@ -163,7 +171,6 @@ export async function backfillRecap(
 ): Promise<BackfillRecapResult> {
   const database = deps.database ?? coreDb;
   const nowFn = deps.now ?? (() => Date.now());
-  const executor = deps.executor ?? createDefaultRecapExecutor();
   ensureRecapSchema(database);
 
   const periodKind = validatePeriodKind(periodKindRaw);
@@ -182,9 +189,14 @@ export async function backfillRecap(
       .map((h) => h.hostId),
   );
   const settings = getRecapSettings(userId, database);
+  const executor = resolveRecapExecutor(settings, deps);
   const run = createRecapRun(userId, periodKind, periodKey, database, nowFn());
   let cacheHits = 0;
   let cacheMisses = 0;
+  const runUsageEntries: RecapModelCallUsage[] = [];
+  const onUsage = (entry: RecapModelCallUsage): void => {
+    runUsageEntries.push(entry);
+  };
 
   try {
     const preview = await collectRecapWindow(
@@ -212,6 +224,7 @@ export async function backfillRecap(
         session,
         lastTurnDigest: digest,
         settings,
+        onUsage,
       });
       const clean = sanitizeMicroSummary(produced, session, digest);
       upsertMicroSummary(userId, periodKey, digest, clean, database, nowFn());
@@ -263,6 +276,7 @@ export async function backfillRecap(
         promptTemplate: settings.promptTemplate,
         settings,
         warnings: preview.warnings,
+        onUsage,
       });
       sessionId = synthesis.sessionId ?? synthesis.executor.sessionId ?? null;
       usedExecutor = { ...synthesis.executor, readOnly: true, sessionId };
@@ -297,6 +311,17 @@ export async function backfillRecap(
       if (!generatedBody) {
         throw new RecapDomainError("empty_recap_output", "Recap executor returned empty Markdown", 502);
       }
+    }
+
+    let aggregatedUsage: RecapExecutorUsage | null = usedExecutor.usage ?? null;
+    if (runUsageEntries.length > 0) {
+      aggregatedUsage = aggregateExecutorUsage(runUsageEntries, {
+        endpointId: usedExecutor.endpointId ?? settings.directModel?.synthesisEndpointId ?? settings.directModel?.endpointId ?? null,
+        model: usedExecutor.model ?? settings.directModel?.synthesisModel ?? null,
+        microModel: usedExecutor.microModel ?? settings.directModel?.microModel ?? null,
+        synthesisModel: usedExecutor.synthesisModel ?? settings.directModel?.synthesisModel ?? null,
+      });
+      usedExecutor = { ...usedExecutor, usage: aggregatedUsage };
     }
 
     const finishedAt = nowFn();
@@ -338,11 +363,13 @@ export async function backfillRecap(
       database,
     );
 
+    const mirrorStatus = tryAutoMirrorDocument(userId, document, database);
+
     const runStatus = hasCoverageGap ? "partial" : "succeeded";
     const finished = finishRecapRun(
       userId,
       run.id,
-      { status: runStatus, sessionId, cacheHits, cacheMisses, finishedAt },
+      { status: runStatus, sessionId, cacheHits, cacheMisses, usage: aggregatedUsage, finishedAt },
       database,
     );
     recordClaimStatusIfPresent(userId, periodKind, periodKey, runStatus, finished.id, database, finishedAt);
@@ -351,6 +378,7 @@ export async function backfillRecap(
       outcome: runStatus,
       run: finished,
       document,
+      mirrorStatus,
       recoveredHostIds,
       stillMissingHostIds,
       cacheHits,

@@ -204,6 +204,21 @@ export function listRecapRunViews(
   return listRecapRuns(userId, options, deps.database ?? coreDb);
 }
 
+export function resolveRecapExecutor(
+  settings: RecapSettings,
+  deps: Pick<RecapServiceDeps, "database" | "executor" | "directModelExecutor" | "modelChatInvoker" | "now"> = {},
+): RecapExecutor {
+  const database = deps.database ?? coreDb;
+  const nowFn = deps.now ?? (() => Date.now());
+  return settings.executorKind === "direct-model"
+    ? (deps.directModelExecutor ?? createDirectModelRecapExecutor({
+        database,
+        invoker: deps.modelChatInvoker,
+        now: nowFn,
+      }))
+    : (deps.executor ?? createDefaultRecapExecutor());
+}
+
 export async function generateDailyRecap(
   userId: string,
   dateKeyRaw: unknown,
@@ -220,14 +235,7 @@ export async function generateDailyRecap(
   const settings = options.overrides
     ? normalizeRecapSettings(options.overrides, baseSettings)
     : baseSettings;
-  const executor =
-    settings.executorKind === "direct-model"
-      ? (deps.directModelExecutor ?? createDirectModelRecapExecutor({
-          database,
-          invoker: deps.modelChatInvoker,
-          now: nowFn,
-        }))
-      : (deps.executor ?? createDefaultRecapExecutor());
+  const executor = resolveRecapExecutor(settings, deps);
 
   const run = createRecapRun(userId, periodKind, periodKey, database, nowFn());
   let cacheHits = 0;

@@ -2,6 +2,12 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { createRecapMirrorRouter } from "./mirrorRoutes.js";
 import { createRecapPreviewRouter } from "./previewRouter.js";
+import {
+  generateRollupRecap,
+  inspectMissingChildPeriods,
+  validateMissingStrategy,
+  validateRollupPeriodKind,
+} from "./rollup.js";
 import { createRecapScheduleRouter } from "./scheduleRoutes.js";
 import {
   generateDailyRecap,
@@ -129,30 +135,68 @@ export function createRecapRouter(deps: RecapServiceDeps = {}): express.Router {
     }
   });
 
+  router.get("/rollups/:periodKind/:periodKey/gaps", (req: Request, res: Response) => {
+    try {
+      const gaps = inspectMissingChildPeriods(
+        userIdOf(req),
+        req.params.periodKind,
+        req.params.periodKey,
+        deps,
+      );
+      res.status(200).json({ gaps });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   router.post("/generate", async (req: Request, res: Response) => {
     try {
       const body = bodyOf(req);
-      const periodKind = body.periodKind === undefined ? "daily" : String(body.periodKind);
-      if (periodKind !== "daily") {
-        throw new RecapDomainError(
-          "validation_failed",
-          "Only periodKind 'daily' is supported in Recap MVP",
-          400,
+      const periodKind = body.periodKind === undefined ? "daily" : String(body.periodKind).trim();
+      if (periodKind === "daily") {
+        const result = await generateDailyRecap(
+          userIdOf(req),
+          body.periodKey,
+          { overrides: body.overrides },
+          deps,
         );
+        if (result.outcome === "unknown") {
+          res.status(502).json({
+            error: result.run.error ?? "Recap generation outcome is unknown",
+            code: "operation_outcome_unknown",
+            outcome: "unknown",
+            run: result.run,
+            document: result.document,
+          });
+          return;
+        }
+        res.status(200).json({
+          outcome: result.outcome,
+          run: result.run,
+          document: result.document,
+          ...(result.mirrorStatus ? { mirrorStatus: result.mirrorStatus } : {}),
+        });
+        return;
       }
-      const result = await generateDailyRecap(
+
+      const rollupKind = validateRollupPeriodKind(periodKind);
+      const missingStrategy = validateMissingStrategy(body.missingStrategy);
+      const result = await generateRollupRecap(
         userIdOf(req),
+        rollupKind,
         body.periodKey,
-        { overrides: body.overrides },
+        { missingStrategy, overrides: body.overrides },
         deps,
       );
       if (result.outcome === "unknown") {
         res.status(502).json({
-          error: result.run.error ?? "Recap generation outcome is unknown",
+          error: result.run.error ?? "Recap rollup outcome is unknown",
           code: "operation_outcome_unknown",
           outcome: "unknown",
           run: result.run,
           document: result.document,
+          gaps: result.gaps,
+          backfilledChildren: result.backfilledChildren,
         });
         return;
       }
@@ -160,6 +204,8 @@ export function createRecapRouter(deps: RecapServiceDeps = {}): express.Router {
         outcome: result.outcome,
         run: result.run,
         document: result.document,
+        gaps: result.gaps,
+        backfilledChildren: result.backfilledChildren,
         ...(result.mirrorStatus ? { mirrorStatus: result.mirrorStatus } : {}),
       });
     } catch (error) {

@@ -190,7 +190,7 @@ export function listRecapProvenance(params?: {
   return request<RecapProvenanceResponse>(`/recap/provenance${qs ? `?${qs}` : ''}`);
 }
 
-export type RecapPeriodKind = 'daily' | 'weekly' | 'monthly' | 'custom';
+export type RecapPeriodKind = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 export type RecapExecutorKind = 'cli-agent' | 'direct-model';
 export type RecapCliProvider = 'codex' | 'claude-code' | 'agy';
 export type RecapDocumentStatus = 'ready' | 'partial' | 'empty';
@@ -261,6 +261,8 @@ export interface RecapCoverageSnapshot {
   hostCoverage: RecapHostCoverage[];
   breakdown: RecapSourceBreakdown;
   warnings: string[];
+  childPeriods?: string[];
+  missingChildPeriods?: string[];
 }
 
 export interface RecapDocumentRecord {

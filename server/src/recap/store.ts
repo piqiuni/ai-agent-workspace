@@ -24,6 +24,43 @@ import {
 
 export * from "./storeTypes.js";
 
+function tableNeedsYearlyCheckConstraint(database: DatabaseSync, tableName: string): boolean {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(tableName) as { sql?: string } | undefined;
+  return Boolean(row?.sql && !row.sql.includes("'yearly'"));
+}
+
+/** Rebuild a SQLite table safely to widen a CHECK constraint while preserving all rows and indexes. */
+export function rebuildTableWithUpdatedCheck(
+  database: DatabaseSync,
+  tableName: string,
+  createNewSql: string,
+  copySql: string,
+  indexSql: string,
+): void {
+  const fkRow = database.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: number } | undefined;
+  const hadForeignKeys = Number(fkRow?.foreign_keys ?? 0) === 1;
+  if (hadForeignKeys) database.exec("PRAGMA foreign_keys = OFF");
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database.exec(`DROP TABLE IF EXISTS ${tableName}_new;`);
+      database.exec(createNewSql);
+      database.exec(copySql);
+      database.exec(`DROP TABLE ${tableName};`);
+      database.exec(`ALTER TABLE ${tableName}_new RENAME TO ${tableName};`);
+      database.exec(indexSql);
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    if (hadForeignKeys) database.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
 export function ensureRecapSchema(database: DatabaseSync = coreDb): void {
   database.exec(`
 CREATE TABLE IF NOT EXISTS recap_settings (
@@ -42,7 +79,7 @@ CREATE TABLE IF NOT EXISTS recap_micro_summaries (
 );
 CREATE TABLE IF NOT EXISTS recap_documents (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'custom')),
+  period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'yearly', 'custom')),
   period_key TEXT NOT NULL,
   time_zone TEXT NOT NULL,
   cutover_hour INTEGER NOT NULL,
@@ -63,7 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_recap_documents_user_updated
 CREATE TABLE IF NOT EXISTS recap_revisions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'custom')),
+  period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'yearly', 'custom')),
   period_key TEXT NOT NULL,
   revision INTEGER NOT NULL,
   previous_markdown TEXT NOT NULL,
@@ -79,7 +116,7 @@ CREATE INDEX IF NOT EXISTS idx_recap_revisions_doc
 CREATE TABLE IF NOT EXISTS recap_runs (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'custom')),
+  period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'yearly', 'custom')),
   period_key TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'partial', 'failed', 'unknown')),
   started_at INTEGER NOT NULL,
@@ -96,6 +133,104 @@ CREATE INDEX IF NOT EXISTS idx_recap_runs_user_started
   const runCols = database.prepare("PRAGMA table_info(recap_runs)").all() as Array<{ name?: string }>;
   if (!runCols.some((col) => col.name === "usage_json")) {
     database.exec("ALTER TABLE recap_runs ADD COLUMN usage_json TEXT");
+  }
+
+  if (tableNeedsYearlyCheckConstraint(database, "recap_documents")) {
+    rebuildTableWithUpdatedCheck(
+      database,
+      "recap_documents",
+      `CREATE TABLE recap_documents_new (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'yearly', 'custom')),
+        period_key TEXT NOT NULL,
+        time_zone TEXT NOT NULL,
+        cutover_hour INTEGER NOT NULL,
+        scope_json TEXT NOT NULL,
+        coverage_json TEXT NOT NULL,
+        executor_json TEXT NOT NULL,
+        generated_markdown TEXT NOT NULL,
+        notes_markdown TEXT NOT NULL,
+        full_markdown TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('ready', 'partial', 'empty')),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, period_kind, period_key)
+      );`,
+      `INSERT INTO recap_documents_new (
+        user_id, period_kind, period_key, time_zone, cutover_hour,
+        scope_json, coverage_json, executor_json,
+        generated_markdown, notes_markdown, full_markdown,
+        revision, status, created_at, updated_at
+      ) SELECT
+        user_id, period_kind, period_key, time_zone, cutover_hour,
+        scope_json, coverage_json, executor_json,
+        generated_markdown, notes_markdown, full_markdown,
+        revision, status, created_at, updated_at
+      FROM recap_documents;`,
+      `CREATE INDEX IF NOT EXISTS idx_recap_documents_user_updated
+        ON recap_documents(user_id, period_kind, period_key DESC);`,
+    );
+  }
+
+  if (tableNeedsYearlyCheckConstraint(database, "recap_revisions")) {
+    rebuildTableWithUpdatedCheck(
+      database,
+      "recap_revisions",
+      `CREATE TABLE recap_revisions_new (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'yearly', 'custom')),
+        period_key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        previous_markdown TEXT NOT NULL,
+        next_markdown TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        executor_json TEXT NOT NULL,
+        coverage_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (user_id, period_kind, period_key, revision)
+      );`,
+      `INSERT INTO recap_revisions_new (
+        id, user_id, period_kind, period_key, revision,
+        previous_markdown, next_markdown, reason, executor_json, coverage_json, created_at
+      ) SELECT
+        id, user_id, period_kind, period_key, revision,
+        previous_markdown, next_markdown, reason, executor_json, coverage_json, created_at
+      FROM recap_revisions;`,
+      `CREATE INDEX IF NOT EXISTS idx_recap_revisions_doc
+        ON recap_revisions(user_id, period_kind, period_key, revision DESC);`,
+    );
+  }
+
+  if (tableNeedsYearlyCheckConstraint(database, "recap_runs")) {
+    rebuildTableWithUpdatedCheck(
+      database,
+      "recap_runs",
+      `CREATE TABLE recap_runs_new (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        period_kind TEXT NOT NULL CHECK (period_kind IN ('daily', 'weekly', 'monthly', 'yearly', 'custom')),
+        period_key TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'partial', 'failed', 'unknown')),
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        error TEXT,
+        session_id TEXT,
+        cache_hits INTEGER NOT NULL DEFAULT 0,
+        cache_misses INTEGER NOT NULL DEFAULT 0,
+        usage_json TEXT
+      );`,
+      `INSERT INTO recap_runs_new (
+        id, user_id, period_kind, period_key, status, started_at,
+        finished_at, error, session_id, cache_hits, cache_misses, usage_json
+      ) SELECT
+        id, user_id, period_kind, period_key, status, started_at,
+        finished_at, error, session_id, cache_hits, cache_misses, usage_json
+      FROM recap_runs;`,
+      `CREATE INDEX IF NOT EXISTS idx_recap_runs_user_started
+        ON recap_runs(user_id, started_at DESC, id DESC);`,
+    );
   }
 }
 

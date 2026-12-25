@@ -1,3 +1,4 @@
+import { validateMonthKey, validateWeekKey, validateYearKey } from "./rollupPeriods.js";
 import { validateCutoverHour, validateDateKey, validateTimeZone } from "./timeWindow.js";
 import {
   DEFAULT_RECAP_SCOPE,
@@ -8,13 +9,13 @@ import {
   type RecapSourceBreakdown,
 } from "./types.js";
 
-export type RecapPeriodKind = "daily" | "weekly" | "monthly" | "custom";
+export type RecapPeriodKind = "daily" | "weekly" | "monthly" | "yearly" | "custom";
 export type RecapExecutorKind = "cli-agent" | "direct-model";
 export type RecapCliProvider = "codex" | "claude-code" | "agy";
 export type RecapDocumentStatus = "ready" | "partial" | "empty";
 export type RecapRunStatus = "running" | "succeeded" | "partial" | "failed" | "unknown";
 
-export const VALID_PERIOD_KINDS = new Set<RecapPeriodKind>(["daily", "weekly", "monthly", "custom"]);
+export const VALID_PERIOD_KINDS = new Set<RecapPeriodKind>(["daily", "weekly", "monthly", "yearly", "custom"]);
 export const VALID_CLI_PROVIDERS = new Set<RecapCliProvider>(["codex", "claude-code", "agy"]);
 export const DEFAULT_RECAP_TIMEOUT_MS = 120_000;
 export const MIN_RECAP_TIMEOUT_MS = 5_000;
@@ -134,6 +135,8 @@ export interface RecapCoverageSnapshot {
   hostCoverage: RecapHostCoverage[];
   breakdown: RecapSourceBreakdown;
   warnings: string[];
+  childPeriods?: string[];
+  missingChildPeriods?: string[];
 }
 
 export interface RecapDocumentRecord {
@@ -235,6 +238,9 @@ export function validatePeriodKind(raw: unknown): RecapPeriodKind {
 
 export function validatePeriodKey(periodKind: RecapPeriodKind, raw: unknown): string {
   if (periodKind === "daily") return validateDateKey(raw);
+  if (periodKind === "weekly") return validateWeekKey(raw);
+  if (periodKind === "monthly") return validateMonthKey(raw);
+  if (periodKind === "yearly") return validateYearKey(raw);
   if (typeof raw !== "string") {
     throw new RecapDomainError("invalid_date", "periodKey must be a string", 400);
   }
