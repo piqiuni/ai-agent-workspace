@@ -32,7 +32,8 @@ export type PluginQuickAction =
   | "open-collab"
   | "open-workers"
   | "open-inbox"
-  | "open-settings";
+  | "open-settings"
+  | "open-meetings";
 
 export type PluginTargetProvider = "any" | "codex" | "claude" | "agy";
 
@@ -237,6 +238,7 @@ export interface PluginCatalogEntry {
   entrySlot: PluginEntrySlot;
   capabilities: PluginCapability[];
   installed: boolean;
+  defaultEnabled?: boolean;
   manifest: Record<string, unknown>;
 }
 

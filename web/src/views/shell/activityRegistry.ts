@@ -39,8 +39,7 @@ export type BuiltInActivityId =
   | 'schedules'
   | 'recap'
   | 'image-studio'
-  | 'models'
-  | 'meetings';
+  | 'models';
 
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
@@ -54,7 +53,6 @@ export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze
   'recap',
   'image-studio',
   'models',
-  'meetings',
 ]);
 
 export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
@@ -192,16 +190,19 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     descriptionKey: 'shell.activity.modelsDesc',
     builtIn: true,
   },
-  {
-    id: 'meetings',
-    icon: AudioLines,
-    order: 85,
-    labelKey: 'shell.activity.meetings',
-    shortLabelKey: 'shell.activity.meetingsShort',
-    descriptionKey: 'shell.activity.meetingsDesc',
-    builtIn: true,
-  },
 ]);
+
+export const MEETINGS_ACTIVITY_ID = 'meetings' as const;
+
+export const MEETINGS_ACTIVITY_REGISTRATION: ActivityRegistration = Object.freeze({
+  id: MEETINGS_ACTIVITY_ID,
+  icon: AudioLines,
+  order: 85,
+  labelKey: 'shell.activity.meetings',
+  shortLabelKey: 'shell.activity.meetingsShort',
+  descriptionKey: 'shell.activity.meetingsDesc',
+  builtIn: false,
+});
 
 function sortActivities(
   items: Iterable<ActivityRegistration>,
@@ -385,6 +386,52 @@ function notifyPinnedActivitiesChange(next: readonly string[]): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(
     new CustomEvent<string[]>(PINNED_ACTIVITIES_CHANGE_EVENT, { detail: [...next] }),
+  );
+}
+
+/**
+ * Add or remove an activity ID from `sovrel.ui.pinnedActivities` and broadcast
+ * the update so ActivityBar updates immediately across shell components.
+ */
+export function setPinnedActivityPref(id: ActivityId, pinned: boolean): string[] {
+  const key = String(id).trim();
+  const current = loadPinnedActivitiesPref();
+  if (!key) return current;
+  const has = current.includes(key);
+  if (pinned === has) return current;
+  const next = pinned ? [...current, key] : current.filter((entry) => entry !== key);
+  const saved = savePinnedActivitiesPref(next);
+  notifyPinnedActivitiesChange(saved);
+  return saved;
+}
+
+/**
+ * Dynamically register or unregister the optional Meetings activity entry in
+ * ActivityRegistry based on plugin enablement and Activity Bar pin choice.
+ */
+export function syncMeetingsActivityRegistration(
+  enabled: boolean,
+  pinned: boolean,
+  registry: ActivityRegistry = activityRegistry,
+): boolean {
+  if (enabled && pinned) {
+    if (!registry.get(MEETINGS_ACTIVITY_ID)) {
+      registry.register(MEETINGS_ACTIVITY_REGISTRATION);
+    }
+    return true;
+  }
+  registry.unregister(MEETINGS_ACTIVITY_ID);
+  return false;
+}
+
+/** Resolve metadata for an active view even when an optional plugin is unpinned. */
+export function resolveActivityRegistration(
+  activities: readonly ActivityRegistration[],
+  activeActivity: ActivityId,
+): ActivityRegistration | null {
+  return (
+    activities.find((entry) => entry.id === activeActivity) ??
+    (activeActivity === MEETINGS_ACTIVITY_ID ? MEETINGS_ACTIVITY_REGISTRATION : null)
   );
 }
 

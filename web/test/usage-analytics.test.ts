@@ -541,7 +541,7 @@ test('usage API client sends exact ADR 0028 paths, query params, and HTTP method
   assert.equal(calls[7]?.body, JSON.stringify({ url: 'https://prices.example.com/list.json' }));
 });
 
-test('ActivityRegistry registers built-in usage domain with Alt+9 shortcut after default pinned domains', () => {
+test('ActivityRegistry registers built-in usage domain with Alt+8 shortcut after default pinned domains', () => {
   setLocale('en-US');
   assert.deepEqual([...BUILT_IN_ACTIVITY_IDS], [
     'sessions',
@@ -555,7 +555,6 @@ test('ActivityRegistry registers built-in usage domain with Alt+9 shortcut after
     'recap',
     'image-studio',
     'models',
-    'meetings',
   ]);
   assert.equal(isBuiltInActivityId('usage'), true);
 
@@ -566,10 +565,10 @@ test('ActivityRegistry registers built-in usage domain with Alt+9 shortcut after
   assert.equal(usageEntry.order, 50);
   assert.equal(registry.unregister('usage'), false);
 
-  assert.equal(formatActivityShortcut(8), 'Alt+9');
+  assert.equal(formatActivityShortcut(7), 'Alt+8');
   assert.equal(
-    resolveActivityShortcutIndex({ key: '9', altKey: true }, BUILT_IN_ACTIVITIES.length),
-    8,
+    resolveActivityShortcutIndex({ key: '8', altKey: true }, BUILT_IN_ACTIVITIES.length),
+    7,
   );
 
   const barHtml = renderToStaticMarkup(
@@ -585,9 +584,9 @@ test('ActivityRegistry registers built-in usage domain with Alt+9 shortcut after
   );
   assert.match(
     barHtml,
-    /data-activity-id="usage"[^>]*data-activity-transient="true"[^>]*data-shortcut="Alt\+9"[^>]*aria-current="page"/,
+    /data-activity-id="usage"[^>]*data-activity-transient="true"[^>]*data-shortcut="Alt\+8"[^>]*aria-current="page"/,
   );
-  assert.match(barHtml, /aria-keyshortcuts="Alt\+9"/);
+  assert.match(barHtml, /aria-keyshortcuts="Alt\+8"/);
 });
 
 test('QuotaRemainingBar distinguishes native-rate-limit vs user-budget with warn/exceeded/unconfigured states', () => {

@@ -17,6 +17,8 @@ import type {
 } from '../../../lib/api';
 import type { ContributedStatusWidget } from '../../../lib/pluginContributions';
 import {
+  MEETINGS_PLUGIN_ID,
+  isPluginActivityPinned,
   isPluginEnabled,
   moveIdByStep,
   reorderIds,
@@ -38,9 +40,11 @@ import { StatusWidgetsGrid } from './StatusWidgetsGrid';
 
 export interface InstalledPluginsTabProps {
   plugins: readonly PluginManifestSummary[];
+  optionalPlugins?: readonly PluginManifestSummary[];
   diagnostics: readonly PluginDiagnostic[];
   activities: readonly ActivityRegistration[];
   enabledPrefs: PluginEnabledPrefs;
+  activityPinPrefs?: PluginEnabledPrefs;
   extensionWidgets: readonly ContributedStatusWidget[];
   hosts?: readonly Host[];
   loading: boolean;
@@ -48,6 +52,7 @@ export interface InstalledPluginsTabProps {
   notice: string;
   uninstallingId: string | null;
   onTogglePlugin: (pluginId: string, nextEnabled: boolean) => void;
+  onTogglePinToActivityBar?: (pluginId: string, nextPinned: boolean) => void;
   onReorderPlugins?: (orderedIds: string[]) => void;
   onReorderActivities?: (orderedIds: ActivityId[]) => void;
   onUninstallPlugin: (pluginId: string) => Promise<void>;
@@ -61,9 +66,11 @@ type StateFilter = 'all' | 'enabled' | 'disabled';
 
 export function InstalledPluginsTab({
   plugins,
+  optionalPlugins = [],
   diagnostics,
   activities,
   enabledPrefs,
+  activityPinPrefs = {},
   extensionWidgets,
   hosts = [],
   loading,
@@ -71,6 +78,7 @@ export function InstalledPluginsTab({
   notice,
   uninstallingId,
   onTogglePlugin,
+  onTogglePinToActivityBar,
   onReorderPlugins,
   onReorderActivities,
   onUninstallPlugin,
@@ -169,6 +177,13 @@ export function InstalledPluginsTab({
     });
   }, [enabledPrefs, plugins, search, slotFilter, stateFilter, t]);
 
+  const optionalEnabledCount = useMemo(
+    () =>
+      optionalPlugins.filter((plugin) => isPluginEnabled(enabledPrefs, plugin.id))
+        .length,
+    [enabledPrefs, optionalPlugins],
+  );
+
   const customActivities = activities.filter((item) => !item.builtIn);
 
   const toggleExpanded = (pluginId: string) => {
@@ -185,6 +200,52 @@ export function InstalledPluginsTab({
             autoLoad={autoLoad}
           />
         </div>
+      ) : null}
+
+      {optionalPlugins.length > 0 ? (
+        <section
+          className="canvas-card canvas-card--wide"
+          aria-label={t('shell.plugins.optionalTitle')}
+          data-testid="optional-builtin-plugins"
+        >
+          <header className="canvas-card__head">
+            <div className="canvas-card__title-group">
+              <Puzzle size={14} aria-hidden="true" />
+              <h2 className="canvas-card__title">
+                {t('shell.plugins.optionalTitle')}
+              </h2>
+            </div>
+            <span className="canvas-chip">
+              {t('shell.plugins.discoveredCount', {
+                enabled: optionalEnabledCount,
+                total: optionalPlugins.length,
+              })}
+            </span>
+          </header>
+          <p className="canvas-note">{t('shell.plugins.optionalSubtitle')}</p>
+          <div className="plugin-manifest-grid" data-testid="optional-plugin-grid">
+            {optionalPlugins.map((plugin) => (
+              <InstalledPluginCard
+                key={plugin.id}
+                plugin={plugin}
+                enabled={isPluginEnabled(enabledPrefs, plugin.id)}
+                expanded={Boolean(expandedIds[plugin.id])}
+                isConfirmingUninstall={false}
+                isBusyUninstall={false}
+                isBuiltInOptional
+                showActivityPinToggle={plugin.id === MEETINGS_PLUGIN_ID}
+                pinnedToActivityBar={isPluginActivityPinned(activityPinPrefs, plugin.id)}
+                onToggleEnabled={onTogglePlugin}
+                onToggleExpanded={toggleExpanded}
+                onTogglePinToActivityBar={onTogglePinToActivityBar}
+                onRequestUninstall={() => {}}
+                onCancelUninstall={() => {}}
+                onConfirmUninstall={() => {}}
+                onRunQuickAction={onRunQuickAction}
+              />
+            ))}
+          </div>
+        </section>
       ) : null}
 
       <section
@@ -298,6 +359,9 @@ export function InstalledPluginsTab({
                 }}
                 onToggleEnabled={onTogglePlugin}
                 onToggleExpanded={toggleExpanded}
+                showActivityPinToggle={plugin.id === MEETINGS_PLUGIN_ID}
+                pinnedToActivityBar={isPluginActivityPinned(activityPinPrefs, plugin.id)}
+                onTogglePinToActivityBar={onTogglePinToActivityBar}
                 onRequestUninstall={(id) => setConfirmUninstallId(id)}
                 onCancelUninstall={() => setConfirmUninstallId(null)}
                 onConfirmUninstall={(id) => {

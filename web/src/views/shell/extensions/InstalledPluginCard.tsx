@@ -6,6 +6,8 @@ import {
   ChevronUp,
   ExternalLink,
   GripVertical,
+  Pin,
+  PinOff,
   Trash2,
 } from 'lucide-react';
 import {
@@ -52,6 +54,10 @@ export interface InstalledPluginCardProps {
   onCancelUninstall: () => void;
   onConfirmUninstall: (pluginId: string) => void;
   onRunQuickAction: (action: PluginQuickAction) => void;
+  isBuiltInOptional?: boolean;
+  showActivityPinToggle?: boolean;
+  pinnedToActivityBar?: boolean;
+  onTogglePinToActivityBar?: (pluginId: string, nextPinned: boolean) => void;
 }
 
 export function InstalledPluginCard({
@@ -76,6 +82,10 @@ export function InstalledPluginCard({
   onCancelUninstall,
   onConfirmUninstall,
   onRunQuickAction,
+  isBuiltInOptional = false,
+  showActivityPinToggle = false,
+  pinnedToActivityBar = false,
+  onTogglePinToActivityBar,
 }: InstalledPluginCardProps) {
   const { t } = useT();
   const safeUrl =
@@ -210,6 +220,16 @@ export function InstalledPluginCard({
             ? t('shell.plugins.slotCollab')
             : t('shell.plugins.slotExtensions')}
         </span>
+        {isBuiltInOptional ? (
+          <span className="canvas-chip">
+            {t('shell.plugins.optionalBadge')}
+          </span>
+        ) : null}
+        {enabled && showActivityPinToggle && pinnedToActivityBar ? (
+          <span className="canvas-chip canvas-chip--ok">
+            {t('shell.plugins.activityPinnedBadge')}
+          </span>
+        ) : null}
         {plugin.capabilities.map((cap) => (
           <span className="canvas-chip canvas-chip--accent" key={cap}>
             {t(CAPABILITY_LABEL_KEYS[cap])}
@@ -356,6 +376,7 @@ export function InstalledPluginCard({
             <button
               type="button"
               className="button button--small"
+              data-plugin-quick-action={quickAction}
               onClick={() => onRunQuickAction(quickAction)}
             >
               <ArrowUpRight size={12} aria-hidden="true" />
@@ -366,6 +387,28 @@ export function InstalledPluginCard({
                   plugin.quickActionLabel,
                   t,
                 )}
+              </span>
+            </button>
+          ) : null}
+          {enabled && showActivityPinToggle && onTogglePinToActivityBar ? (
+            <button
+              type="button"
+              className={`button button--small${
+                pinnedToActivityBar ? ' button--accent' : ' button--ghost'
+              }`}
+              data-plugin-pin-activity={plugin.id}
+              aria-pressed={pinnedToActivityBar}
+              onClick={() => onTogglePinToActivityBar(plugin.id, !pinnedToActivityBar)}
+            >
+              {pinnedToActivityBar ? (
+                <PinOff size={12} aria-hidden="true" />
+              ) : (
+                <Pin size={12} aria-hidden="true" />
+              )}
+              <span>
+                {pinnedToActivityBar
+                  ? t('shell.plugins.unpinActivityBar')
+                  : t('shell.plugins.pinActivityBar')}
               </span>
             </button>
           ) : null}
@@ -390,47 +433,49 @@ export function InstalledPluginCard({
           ) : null}
         </div>
 
-        <div className="canvas-row__actions">
-          {isConfirmingUninstall ? (
-            <>
-              <span className="plugin-confirm-label">
-                {t('shell.plugins.uninstallConfirmPrompt', { id: plugin.id })}
-              </span>
+        {isBuiltInOptional ? null : (
+          <div className="canvas-row__actions">
+            {isConfirmingUninstall ? (
+              <>
+                <span className="plugin-confirm-label">
+                  {t('shell.plugins.uninstallConfirmPrompt', { id: plugin.id })}
+                </span>
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  disabled={isBusyUninstall}
+                  onClick={onCancelUninstall}
+                >
+                  {t('common.action.cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--danger"
+                  disabled={isBusyUninstall}
+                  onClick={() => onConfirmUninstall(plugin.id)}
+                >
+                  {isBusyUninstall ? <Spinner size={12} /> : null}
+                  <span>
+                    {isBusyUninstall
+                      ? t('shell.plugins.uninstalling')
+                      : t('shell.plugins.uninstallConfirmAction')}
+                  </span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 className="button button--small button--ghost"
+                data-plugin-uninstall={plugin.id}
                 disabled={isBusyUninstall}
-                onClick={onCancelUninstall}
+                onClick={() => onRequestUninstall(plugin.id)}
               >
-                {t('common.action.cancel')}
+                <Trash2 size={12} aria-hidden="true" />
+                <span>{t('shell.plugins.uninstall')}</span>
               </button>
-              <button
-                type="button"
-                className="button button--small button--danger"
-                disabled={isBusyUninstall}
-                onClick={() => onConfirmUninstall(plugin.id)}
-              >
-                {isBusyUninstall ? <Spinner size={12} /> : null}
-                <span>
-                  {isBusyUninstall
-                    ? t('shell.plugins.uninstalling')
-                    : t('shell.plugins.uninstallConfirmAction')}
-                </span>
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              data-plugin-uninstall={plugin.id}
-              disabled={isBusyUninstall}
-              onClick={() => onRequestUninstall(plugin.id)}
-            >
-              <Trash2 size={12} aria-hidden="true" />
-              <span>{t('shell.plugins.uninstall')}</span>
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );

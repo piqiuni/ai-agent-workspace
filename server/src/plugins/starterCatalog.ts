@@ -1,4 +1,4 @@
-import { validatePluginManifest } from "./schema.js";
+import { DEFAULT_DISABLED_PLUGIN_IDS, validatePluginManifest } from "./schema.js";
 import { RAW_STARTER_MANIFESTS } from "./starterCatalogData.js";
 import type {
   PluginCapability,
@@ -22,6 +22,7 @@ export const STARTER_CATALOG_IDS = [
   "pair-coding-presets",
   "three-file-planning",
   "security-audit-pack",
+  "meetings",
 ] as const;
 
 export type StarterCatalogId = (typeof STARTER_CATALOG_IDS)[number];
@@ -84,6 +85,7 @@ export function buildPluginCatalog(installedIds: ReadonlySet<string>): PluginCat
     entrySlot: entry.entrySlot,
     capabilities: [...entry.capabilities],
     installed: installedIds.has(entry.id),
+    defaultEnabled: !DEFAULT_DISABLED_PLUGIN_IDS.has(entry.id),
     manifest: structuredClone(entry.manifest),
   }));
 }

@@ -394,9 +394,9 @@ test("text fields redact embedded secrets and absolute local paths via output fi
   assert.equal(res.plugin.promptTemplates[0]?.prompt.includes("C:\\Users\\alice"), false);
 });
 
-test("all 8 built-in curated starter catalog manifests pass strict schema validation and <= 16 KiB", () => {
+test("all 9 built-in curated starter catalog manifests pass strict schema validation and <= 16 KiB", () => {
   const manifests = listStarterCatalogManifests();
-  assert.equal(manifests.length, 8);
+  assert.equal(manifests.length, 9);
   assert.deepEqual(
     manifests.map((m) => m.id),
     [...STARTER_CATALOG_IDS],
@@ -421,6 +421,9 @@ test("all 8 built-in curated starter catalog manifests pass strict schema valida
   assert.equal(byId.get("pair-coding-presets")?.installed, false);
   assert.equal(byId.get("three-file-planning")?.installed, false);
   assert.equal(byId.get("security-audit-pack")?.installed, true);
+  assert.equal(byId.get("meetings")?.installed, false);
+  assert.equal(byId.get("meetings")?.defaultEnabled, false);
+  assert.equal(byId.get("incident-runbook")?.defaultEnabled, true);
 
   const securityPack = validatePluginManifest(byId.get("security-audit-pack")!.manifest);
   assert.equal(securityPack.valid, true);

@@ -64,7 +64,7 @@ export const PLUGIN_CAPABILITIES = [
 ] as const;
 export const PLUGIN_QUICK_ACTIONS = [
   "open-sessions", "open-orchestrate", "open-nodes", "open-collab",
-  "open-workers", "open-inbox", "open-settings",
+  "open-workers", "open-inbox", "open-settings", "open-meetings",
 ] as const;
 export const PLUGIN_TARGET_PROVIDERS = ["any", "codex", "claude", "agy"] as const;
 export const PLUGIN_STATUS_WIDGET_SOURCES = [
@@ -81,6 +81,9 @@ export const RESERVED_PLUGIN_IDS = new Set<string>([
   "usage",
   "schedules",
 ]);
+
+/** First-party optional plugins that ship disabled by default until opted in. */
+export const DEFAULT_DISABLED_PLUGIN_IDS = new Set<string>(["meetings"]);
 
 export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{1,47}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;

@@ -22,9 +22,10 @@ import { useChatSourceNavigation } from './plan/chatSourceNavigation';
 import { ActivityShell } from './shell/ActivityShell';
 import {
   DEFAULT_ACTIVITY_ID, chatLayoutModeForActivity, isChatActivityId,
-  orderActivitiesForShortcuts, useActivityRegistry, usePinnedActivities,
+  orderActivitiesForShortcuts, resolveActivityRegistration, useActivityRegistry, usePinnedActivities,
   type ActivityId, type ChatLayoutMode,
 } from './shell/activityRegistry';
+import { useOptionalMeetingsActivity } from './shell/useOptionalMeetingsActivity';
 import { buildWorkspaceModeSlots } from './workspace/workspaceModeSlots';
 import { TaskWorkspaceDialogs } from './workspace/TaskWorkspaceDialogs';
 import { ConsoleArtifacts } from './console/ConsoleArtifacts';
@@ -93,6 +94,7 @@ export function ConsoleView({
   const [activeActivity, setActiveActivity] = useState<ActivityId>(
     chatLayoutMode === 'workspace' ? 'workspaces' : DEFAULT_ACTIVITY_ID,
   );
+  useOptionalMeetingsActivity(user.id, activeActivity, setActiveActivity);
   const isChatSurface = isChatActivityId(activeActivity);
   const effectiveChatMode: ChatLayoutMode =
     chatLayoutMode ?? chatLayoutModeForActivity(activeActivity);
@@ -501,7 +503,7 @@ export function ConsoleView({
     },
     onInterruptTurn: interruptActiveTurn,
   });
-  const activeRegistration = activities.find((entry) => entry.id === activeActivity) ?? null;
+  const activeRegistration = resolveActivityRegistration(activities, activeActivity);
   const canvasTitle = activeRegistration?.labelKey ? t(activeRegistration.labelKey) : activeRegistration?.label ?? String(activeActivity);
   const canvasSubtitle = activeRegistration?.descriptionKey ? t(activeRegistration.descriptionKey) : activeRegistration?.description ?? '';
 

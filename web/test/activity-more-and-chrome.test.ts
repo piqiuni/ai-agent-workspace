@@ -63,11 +63,11 @@ function makeStorage(): KeyValueStore & { map: Map<string, string> } {
   };
 }
 
-test('default pinned activities partition 5 primary + 6 secondary domains and persist pin/unpin under sovrel.ui.pinnedActivities', () => {
+test('default pinned activities partition 4 primary + 7 secondary domains and persist pin/unpin under sovrel.ui.pinnedActivities', () => {
   assert.equal(PINNED_ACTIVITIES_STORAGE_KEY, 'sovrel.ui.pinnedActivities');
   assert.deepEqual(
     [...DEFAULT_PINNED_ACTIVITY_IDS],
-    ['sessions', 'workspaces', 'plan', 'models', 'meetings'],
+    ['sessions', 'workspaces', 'plan', 'models'],
   );
 
   const storage = makeStorage();
@@ -76,7 +76,6 @@ test('default pinned activities partition 5 primary + 6 secondary domains and pe
     'workspaces',
     'plan',
     'models',
-    'meetings',
   ]);
 
   // Corrupt JSON safely falls back to defaults.
@@ -86,25 +85,24 @@ test('default pinned activities partition 5 primary + 6 secondary domains and pe
     'workspaces',
     'plan',
     'models',
-    'meetings',
   ]);
 
-  // Pin a secondary domain (`usage`) and unpin a primary domain (`meetings`).
+  // Pin a secondary domain (`usage`) and unpin a primary domain (`models`).
   const afterPin = togglePinnedActivityPref('usage', storage);
   assert.ok(afterPin.includes('usage'));
   assert.equal(
     storage.getItem(PINNED_ACTIVITIES_STORAGE_KEY),
     JSON.stringify(afterPin),
   );
-  const afterUnpin = togglePinnedActivityPref('meetings', storage);
-  assert.equal(afterUnpin.includes('meetings'), false);
+  const afterUnpin = togglePinnedActivityPref('models', storage);
+  assert.equal(afterUnpin.includes('models'), false);
   assert.deepEqual(loadPinnedActivitiesPref(storage), afterUnpin);
 
   // Explicit empty array stays empty rather than silently reverting.
   savePinnedActivitiesPref([], storage);
   assert.deepEqual(loadPinnedActivitiesPref(storage), []);
 
-  // Partition built-in activities into 5 pinned + 6 overflow.
+  // Partition built-in activities into 4 pinned + 7 overflow (meetings moved to optional plugin).
   const partitioned = partitionActivitiesByPinned(
     BUILT_IN_ACTIVITIES,
     DEFAULT_PINNED_ACTIVITY_IDS,
@@ -112,15 +110,15 @@ test('default pinned activities partition 5 primary + 6 secondary domains and pe
   );
   assert.deepEqual(
     partitioned.pinned.map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'models', 'meetings'],
+    ['sessions', 'workspaces', 'plan', 'models'],
   );
   assert.deepEqual(
     partitioned.overflow.map((entry) => entry.id),
-    ['orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio'],
+    ['orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'recap', 'image-studio'],
   );
   assert.equal(partitioned.activeOverflow, null);
 
-  // Shortcut ordering aligns pinned slots first (Alt+1..Alt+5), then overflow (Alt+6..Alt+9).
+  // Shortcut ordering aligns pinned slots first (Alt+1..Alt+4), then overflow (Alt+5..Alt+9).
   const ordered = orderActivitiesForShortcuts(
     BUILT_IN_ACTIVITIES,
     DEFAULT_PINNED_ACTIVITY_IDS,
@@ -132,16 +130,16 @@ test('default pinned activities partition 5 primary + 6 secondary domains and pe
       'workspaces',
       'plan',
       'models',
-      'meetings',
       'orchestrate',
       'nodes',
       'extensions',
       'usage',
+      'schedules',
     ],
   );
 });
 
-test('ActivityBar renders 5 pinned icons, More overflow trigger, active unpinned indicator, dynamic extension reachability, and Inbox+Settings-only footer', () => {
+test('ActivityBar renders 4 pinned icons, More overflow trigger, active unpinned indicator, dynamic extension reachability, and Inbox+Settings-only footer', () => {
   setLocale('en-US');
   const registry = createActivityRegistry();
   registry.register({
@@ -165,13 +163,13 @@ test('ActivityBar renders 5 pinned icons, More overflow trigger, active unpinned
     }),
   );
 
-  // Exactly 5 pinned buttons + More trigger in nav (no overflow built-in IDs directly in bar).
-  assert.equal((barHtml.match(/data-activity-id="/g) ?? []).length, 5);
+  // Exactly 4 pinned buttons + More trigger in nav (no overflow built-in IDs directly in bar).
+  assert.equal((barHtml.match(/data-activity-id="/g) ?? []).length, 4);
   assert.match(barHtml, /data-activity-id="sessions"[^>]*data-shortcut="Alt\+1"/);
   assert.match(barHtml, /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"/);
   assert.match(barHtml, /data-activity-id="plan"[^>]*data-shortcut="Alt\+3"/);
   assert.match(barHtml, /data-activity-id="models"[^>]*data-shortcut="Alt\+4"/);
-  assert.match(barHtml, /data-activity-id="meetings"[^>]*data-shortcut="Alt\+5"/);
+  assert.doesNotMatch(barHtml, /data-activity-id="meetings"/);
   assert.match(barHtml, /data-testid="activity-bar-more"/);
   assert.match(barHtml, /activity-bar__more-dot/);
   assert.doesNotMatch(barHtml, /data-activity-id="orchestrate"/);
@@ -226,7 +224,7 @@ test('ActivityBar renders 5 pinned icons, More overflow trigger, active unpinned
   assert.match(popoverHtml, /data-more-activity-id="orchestrate"[^>]*data-pinned="false"/);
   assert.match(popoverHtml, /data-more-activity-id="custom-radar"[^>]*data-pinned="false"/);
   assert.match(popoverHtml, /activity-more-popover__ext-badge[^>]*>Extension</);
-  assert.match(popoverHtml, /Alt\+6/);
+  assert.match(popoverHtml, /Alt\+5/);
   assert.match(popoverHtml, /data-activity-pin-toggle="orchestrate"[^>]*aria-pressed="false"/);
   assert.match(popoverHtml, /data-activity-pin-toggle="sessions"[^>]*aria-pressed="true"/);
 

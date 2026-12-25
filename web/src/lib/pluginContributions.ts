@@ -12,6 +12,7 @@ import {
   type PluginWorkflowPreset,
 } from './api';
 import {
+  MEETINGS_PLUGIN_ID,
   isPluginEnabled,
   isSafePluginExternalUrl,
   loadPluginEnabledPrefs,
@@ -20,6 +21,31 @@ import {
 } from './pluginPrefs';
 
 export const PLUGIN_MANIFEST_MAX_BYTES = 16_384;
+
+export const MEETINGS_PLUGIN_MANIFEST: PluginManifestSummary = Object.freeze({
+  schemaVersion: PLUGIN_SCHEMA_V2,
+  id: MEETINGS_PLUGIN_ID,
+  version: '1.0.0',
+  displayName: 'Meetings',
+  description:
+    'Optional chunked audio import, speaker diarization, synced playback, and structured analysis (default OFF; excluded from Vault).',
+  entrySlot: 'extensions',
+  capabilities: ['readonly-panel', 'quick-action'],
+  panelSummary:
+    'Optional ADR 0036 meetings workbench. Audio is isolated under CODEX_HUB_DATA/meetings/, excluded from Vault backups, requires explicit recording consent, and supports one-click hard delete.',
+  externalUrl: null,
+  externalLabel: null,
+  quickAction: 'open-meetings',
+  quickActionLabel: 'Open Meetings',
+  promptTemplates: [],
+  workflowPresets: [],
+  statusWidgets: [],
+  links: [],
+  dirName: MEETINGS_PLUGIN_ID,
+}) as PluginManifestSummary;
+
+export const OPTIONAL_BUILTIN_PLUGINS: readonly PluginManifestSummary[] =
+  Object.freeze([MEETINGS_PLUGIN_MANIFEST]);
 
 export interface ContributedPromptTemplate extends PluginPromptTemplate {
   pluginId: string;

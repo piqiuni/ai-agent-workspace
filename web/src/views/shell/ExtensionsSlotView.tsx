@@ -18,23 +18,31 @@ import {
   type User,
 } from '../../lib/api';
 import {
+  OPTIONAL_BUILTIN_PLUGINS,
   aggregatePluginContributions,
   filterStatusWidgetsBySlot,
   pluginEcosystemStore,
 } from '../../lib/pluginContributions';
 import {
+  MEETINGS_PLUGIN_ID,
   applyStoredOrder,
   isPluginEnabled,
+  loadPluginActivityPinPrefs,
   loadPluginEnabledPrefs,
   loadPluginOrderPrefs,
   savePluginEnabledPrefs,
   savePluginOrderPrefs,
-  setPluginEnabledPref,
+  setPluginActivityPinPref,
   type PluginEnabledPrefs,
 } from '../../lib/pluginPrefs';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
-import type { ActivityId, ActivityRegistration } from './activityRegistry';
+import {
+  setPinnedActivityPref,
+  syncMeetingsActivityRegistration,
+  type ActivityId,
+  type ActivityRegistration,
+} from './activityRegistry';
 import { CollabRoomPanel } from './CollabRoomPanel';
 import { CatalogStudioTab } from './extensions/CatalogStudioTab';
 import { InstalledPluginsTab } from './extensions/InstalledPluginsTab';
@@ -112,6 +120,9 @@ export function ExtensionsSlotView({
   const [enabledPrefs, setEnabledPrefs] = useState<PluginEnabledPrefs>(() =>
     loadPluginEnabledPrefs(userId),
   );
+  const [activityPinPrefs, setActivityPinPrefs] = useState<PluginEnabledPrefs>(() =>
+    loadPluginActivityPinPrefs(userId),
+  );
   const [pluginOrder, setPluginOrder] = useState<string[]>(() =>
     loadPluginOrderPrefs(userId),
   );
@@ -119,6 +130,7 @@ export function ExtensionsSlotView({
 
   useEffect(() => {
     setEnabledPrefs(loadPluginEnabledPrefs(userId));
+    setActivityPinPrefs(loadPluginActivityPinPrefs(userId));
     setPluginOrder(loadPluginOrderPrefs(userId));
   }, [userId]);
 
@@ -140,6 +152,7 @@ export function ExtensionsSlotView({
           };
           savePluginEnabledPrefs(userId, merged);
           setEnabledPrefs(merged);
+          pluginEcosystemStore.syncUser(userId);
         }
       } catch {
         // Discovery remains usable when Agent control preference sync is unavailable.
@@ -165,6 +178,10 @@ export function ExtensionsSlotView({
     () => applyStoredOrder(rawPlugins, pluginOrder),
     [pluginOrder, rawPlugins],
   );
+  const optionalPlugins = useMemo(() => {
+    const installedIds = new Set(rawPlugins.map((plugin) => plugin.id));
+    return OPTIONAL_BUILTIN_PLUGINS.filter((plugin) => !installedIds.has(plugin.id));
+  }, [rawPlugins]);
   const diagnostics: readonly PluginDiagnostic[] = discovery?.diagnostics ?? [];
   const catalog: readonly PluginCatalogEntry[] = discovery?.catalog ?? [];
 
@@ -202,14 +219,34 @@ export function ExtensionsSlotView({
 
   const handleTogglePlugin = useCallback(
     (pluginId: string, nextEnabled: boolean) => {
-      const updated = setPluginEnabledPref(userId, pluginId, nextEnabled);
-      setEnabledPrefs(updated);
       pluginEcosystemStore.syncUser(userId);
+      const updated = pluginEcosystemStore.togglePlugin(pluginId, nextEnabled);
+      setEnabledPrefs(updated);
+      if (pluginId === MEETINGS_PLUGIN_ID && !nextEnabled) {
+        setActivityPinPrefs(
+          setPluginActivityPinPref(userId, MEETINGS_PLUGIN_ID, false),
+        );
+        syncMeetingsActivityRegistration(false, false);
+        setPinnedActivityPref(MEETINGS_PLUGIN_ID, false);
+      }
       void api.setPluginEnabled(pluginId, nextEnabled).catch(cause => {
         setError(pluginErrorMessage(cause, t('shell.plugins.enablementSyncError')));
       });
     },
     [t, userId],
+  );
+
+  const handleTogglePinToActivityBar = useCallback(
+    (pluginId: string, nextPinned: boolean) => {
+      if (!isPluginEnabled(enabledPrefs, pluginId)) return;
+      const updated = setPluginActivityPinPref(userId, pluginId, nextPinned);
+      setActivityPinPrefs(updated);
+      if (pluginId === MEETINGS_PLUGIN_ID) {
+        syncMeetingsActivityRegistration(true, nextPinned);
+        setPinnedActivityPref(MEETINGS_PLUGIN_ID, nextPinned);
+      }
+    },
+    [enabledPrefs, userId],
   );
 
   const handleCopyAiPrompt = useCallback(async () => {
@@ -290,6 +327,9 @@ export function ExtensionsSlotView({
           break;
         case 'open-settings':
           onOpenSettings?.();
+          break;
+        case 'open-meetings':
+          onSelectActivity(MEETINGS_PLUGIN_ID);
           break;
       }
     },
@@ -429,9 +469,11 @@ export function ExtensionsSlotView({
       ) : (
         <InstalledPluginsTab
           plugins={plugins}
+          optionalPlugins={optionalPlugins}
           diagnostics={diagnostics}
           activities={activities}
           enabledPrefs={enabledPrefs}
+          activityPinPrefs={activityPinPrefs}
           extensionWidgets={extensionWidgets}
           hosts={hosts}
           loading={loading}
@@ -439,6 +481,7 @@ export function ExtensionsSlotView({
           notice={notice}
           uninstallingId={uninstallingId}
           onTogglePlugin={handleTogglePlugin}
+          onTogglePinToActivityBar={handleTogglePinToActivityBar}
           onReorderPlugins={handleReorderPlugins}
           onUninstallPlugin={handleUninstallPlugin}
           onRunQuickAction={handleQuickAction}

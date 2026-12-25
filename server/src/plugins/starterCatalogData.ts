@@ -428,6 +428,21 @@ const SECURITY_AUDIT_PACK_MANIFEST: Record<string, unknown> = {
   ],
 };
 
+const MEETINGS_MANIFEST: Record<string, unknown> = {
+  schemaVersion: PLUGIN_SCHEMA_V2,
+  id: "meetings",
+  version: "1.0.0",
+  displayName: "Meetings",
+  description:
+    "Optional chunked audio import, speaker diarization, synced playback, and structured analysis (default OFF; excluded from Vault).",
+  entrySlot: "extensions",
+  capabilities: ["readonly-panel", "quick-action"],
+  panelSummary:
+    "Optional ADR 0036 meetings workbench. Audio is isolated under CODEX_HUB_DATA/meetings/, excluded from Vault backups, requires explicit recording consent, and supports one-click hard delete.",
+  quickAction: "open-meetings",
+  quickActionLabel: "Open Meetings",
+};
+
 export const RAW_STARTER_MANIFESTS: readonly Record<string, unknown>[] = [
   INCIDENT_RUNBOOK_MANIFEST,
   PR_REVIEW_PROMPTS_MANIFEST,
@@ -437,4 +452,5 @@ export const RAW_STARTER_MANIFESTS: readonly Record<string, unknown>[] = [
   PAIR_CODING_PRESETS_MANIFEST,
   THREE_FILE_PLANNING_MANIFEST,
   SECURITY_AUDIT_PACK_MANIFEST,
+  MEETINGS_MANIFEST,
 ];
