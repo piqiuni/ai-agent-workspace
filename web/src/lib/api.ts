@@ -70,6 +70,21 @@ export type {
   CodexRateLimitsSummary,
   ProviderAccountsSnapshot,
 } from './api/providerAccounts';
+export type {
+  AutomationActionKind,
+  AutomationApprovalRecord,
+  AutomationBrowserTab,
+  AutomationDesktopScreen,
+  AutomationDesktopStatus,
+  AutomationDesktopWindow,
+  AutomationMentionKind,
+  AutomationMentionRequest,
+  AutomationPolicy,
+  AutomationPolicyUpdate,
+  AutomationResolvedContextItem,
+  AutomationStatusResponse,
+  DesktopBridgeMode,
+} from './api/automation';
 export {
   ApiError,
   configureHubClient,
@@ -106,6 +121,7 @@ import { usageApi } from './api/usage';
 import { vaultApi } from './api/vault';
 import { voiceApi } from './api/voice';
 import { imageStudioApi } from './api/imageStudio';
+import { automationApi } from './api/automation';
 import { workersApi } from './api/workers';
 
 type DevicesApi = typeof import('./api/devices').devicesApi;
@@ -254,6 +270,7 @@ export const api = {
   ...vaultApi,
   ...voiceApi,
   ...imageStudioApi,
+  ...automationApi,
   ...workersApi,
   ...mediaApi,
 };

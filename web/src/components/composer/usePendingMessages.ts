@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MediaRef } from '../../lib/api';
+import type { AutomationContextChip } from './AutomationMentionChips';
 import { desktopBridge } from '../../lib/desktop';
 
 export interface PendingMessage {
@@ -7,6 +8,7 @@ export interface PendingMessage {
   text: string;
   attachments: MediaRef[];
   citationSnapshotIds?: string[];
+  automationChips?: AutomationContextChip[];
   projectSelection?: { projectId: string; selectionId: string };
   queued?: boolean;
 }

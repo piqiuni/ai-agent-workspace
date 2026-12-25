@@ -152,6 +152,7 @@ import type {
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
+import { automationApi } from '../src/lib/api/automation';
 import { checkpointsApi } from '../src/lib/api/checkpoints';
 import { githubAuthApi } from '../src/lib/api/githubAuth';
 import { gitApi } from '../src/lib/api/git';
@@ -185,6 +186,10 @@ import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
   'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
+  'getAutomationPolicy', 'updateAutomationPolicy', 'getAutomationStatus',
+  'listAutomationTabs', 'listAutomationWindows', 'listAutomationScreens',
+  'resolveAutomationContext', 'listAutomationApprovals',
+  'requestAutomationApproval', 'decideAutomationApproval', 'executeAutomationAction',
   'listTurnCheckpoints', 'diffTurnCheckpoint', 'restoreTurnCheckpoint', 'runCodexSessionAction',
   'devicePairingRequests', 'approveDevicePairingRequest', 'denyDevicePairingRequest', 'devices', 'revokeDevice',
   'profiles', 'profile', 'createProfile', 'updateProfile', 'deleteProfile',
@@ -266,6 +271,7 @@ const EXPECTED_METHODS = [
 
 const MODULES = {
   auth: authApi,
+  automation: automationApi,
   checkpoints: checkpointsApi,
   githubAuth: githubAuthApi,
   git: gitApi,

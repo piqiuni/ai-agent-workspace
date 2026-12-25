@@ -4,6 +4,9 @@ import { AtSign, Link2, Search, Trash2, X, ImagePlus } from 'lucide-react';
 import {
   api,
   ApiError,
+  type AutomationBrowserTab,
+  type AutomationDesktopScreen,
+  type AutomationDesktopWindow,
   type FileHit,
   type HostProviderCapability,
   type HostSlashCommandsResponse,
@@ -13,6 +16,12 @@ import {
   type ProviderId,
   type SlashCommandItem,
 } from '../../lib/api';
+import {
+  buildAutomationMentionCandidates,
+  chipFromResolvedItem,
+  type AutomationContextChip,
+  type AutomationPaletteCandidate,
+} from './AutomationMentionChips';
 import { basename, formatBytes } from '../../lib/format';
 import { mentionChipView, mentionProviderLabel } from '../../lib/mentions';
 import { tNow, useT } from '../../i18n/store';
@@ -76,6 +85,7 @@ export interface ComposerPickersState {
   fileHits: FileHit[];
   filesLoading: boolean;
   citations: CitationDraft[];
+  automationChips?: AutomationContextChip[];
   mentionOpen: boolean;
   mentionQuery: string;
   mentionHits: MentionHit[];
@@ -93,12 +103,14 @@ export interface ComposerPickersState {
   toggleMentionPicker: () => void;
   addCitation: (hit: MentionHit) => Promise<void>;
   removeCitation: (identityKey: string) => void;
+  removeAutomationChip?: (token: string) => void;
   handleTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   suppressSlashBlock?: (draft: string) => boolean;
   suppressNativeHandoff?: (draft: string) => boolean;
   closePickers: () => void;
   resetPickers: () => void;
   restoreCitations: (entries: CitationDraft[]) => void;
+  restoreAutomationChips?: (entries: AutomationContextChip[]) => void;
   clearFilePicker: () => void;
 }
 
@@ -130,6 +142,10 @@ export function useComposerPickers({
   const [fileHits, setFileHits] = useState<FileHit[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [citations, setCitations] = useState<CitationDraft[]>([]);
+  const [automationChips, setAutomationChips] = useState<AutomationContextChip[]>([]);
+  const [automationTabs, setAutomationTabs] = useState<AutomationBrowserTab[]>([]);
+  const [automationWindows, setAutomationWindows] = useState<AutomationDesktopWindow[]>([]);
+  const [automationScreens, setAutomationScreens] = useState<AutomationDesktopScreen[]>([]);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [mentionHits, setMentionHits] = useState<MentionHit[]>([]);
@@ -179,8 +195,31 @@ export function useComposerPickers({
           skills: slashCatalog?.skills ?? [],
           mcpServers: slashCatalog?.mcpServers ?? [],
           sessions: inlineSessions,
+          automation: buildAutomationMentionCandidates({
+            query: picker.query,
+            tabs: automationTabs,
+            windows: automationWindows,
+            screens: automationScreens,
+            t,
+          }),
         })
       : [];
+
+  useEffect(() => {
+    if (picker?.kind !== 'files') return;
+    let active = true;
+    void Promise.all([
+      api.listAutomationTabs().catch(() => ({ tabs: [] as AutomationBrowserTab[] })),
+      api.listAutomationWindows().catch(() => ({ windows: [] as AutomationDesktopWindow[] })),
+      api.listAutomationScreens().catch(() => ({ screens: [] as AutomationDesktopScreen[] })),
+    ]).then(([tabRes, winRes, screenRes]) => {
+      if (!active) return;
+      setAutomationTabs(tabRes.tabs);
+      setAutomationWindows(winRes.windows);
+      setAutomationScreens(screenRes.screens);
+    });
+    return () => { active = false; };
+  }, [picker?.kind === 'files']);
 
   useEffect(() => {
     if (picker?.kind !== 'files' || !hostId || !sessionId) return;
@@ -270,6 +309,36 @@ export function useComposerPickers({
     setPicker(null);
   };
 
+  const attachAutomationCandidate = (candidate: AutomationPaletteCandidate) => {
+    const loadingChip: AutomationContextChip = {
+      token: candidate.token,
+      kind: candidate.automationKind,
+      targetId: candidate.targetId ?? null,
+      label: candidate.token,
+      summary: candidate.detail,
+      status: 'loading',
+      text: '',
+      truncated: false,
+      errorMessage: null,
+    };
+    setAutomationChips((cur) => cur.some((c) => c.token === candidate.token) ? cur : [...cur, loadingChip]);
+    void api.resolveAutomationContext([{ kind: candidate.automationKind, targetId: candidate.targetId, token: candidate.token }])
+      .then((res) => {
+        const resolved = res.items[0];
+        if (!resolved) return;
+        const nextChip = chipFromResolvedItem(resolved);
+        setAutomationChips((cur) => cur.map((c) => (c.token === candidate.token ? nextChip : c)));
+      })
+      .catch((cause) => {
+        const msg = pickerMessageOf(cause, t('composer.automation.status.error'));
+        setAutomationChips((cur) => cur.map((c) => (c.token === candidate.token ? { ...c, status: 'error', errorMessage: msg } : c)));
+      });
+  };
+
+  const removeAutomationChip = (token: string) => {
+    setAutomationChips((current) => current.filter((chip) => chip.token !== token));
+  };
+
   const chooseUnifiedMention = (entry: UnifiedMentionEntry) => {
     if (!picker) return;
     if (entry.kind === 'file') {
@@ -288,6 +357,13 @@ export function useComposerPickers({
       insertedMentionsRef.current.add(token);
       persistText(text.slice(0, picker.start) + `${token} ` + text.slice(picker.end));
       setPicker(null);
+      return;
+    }
+    if (entry.kind === 'automation') {
+      insertedMentionsRef.current.add(entry.candidate.token);
+      persistText(text.slice(0, picker.start) + `${entry.candidate.token} ` + text.slice(picker.end));
+      setPicker(null);
+      attachAutomationCandidate(entry.candidate);
       return;
     }
     persistText(text.slice(0, picker.start) + text.slice(picker.end));
@@ -392,6 +468,7 @@ export function useComposerPickers({
   const resetPickers = () => {
     setPicker(null);
     setCitations([]);
+    setAutomationChips([]);
     setMentionOpen(false);
     insertedMentionsRef.current.clear();
   };
@@ -419,6 +496,7 @@ export function useComposerPickers({
     fileHits,
     filesLoading,
     citations,
+    automationChips,
     mentionOpen,
     mentionQuery,
     mentionHits,
@@ -436,12 +514,14 @@ export function useComposerPickers({
     toggleMentionPicker,
     addCitation,
     removeCitation,
+    removeAutomationChip,
     handleTextareaKeyDown,
     suppressSlashBlock,
     suppressNativeHandoff,
     closePickers,
     resetPickers,
     restoreCitations: setCitations,
+    restoreAutomationChips: setAutomationChips,
     clearFilePicker: () => setPicker(null),
   };
 }
