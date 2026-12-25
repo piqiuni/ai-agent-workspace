@@ -1,0 +1,282 @@
+/* Issue 585: Global border restraint (de-boxing), tonal hierarchy polish,
+   and unified sidebar/toolbar icon sizing (15-16px, stroke width 1.6).
+   Uses theme.css semantic variables exclusively with zero color literals. */
+
+/* 1. Calmer chrome structural dividers */
+.global-top-bar {
+  border-bottom-color: var(--line-subtle);
+}
+
+.activity-bar {
+  border-right-color: var(--line-subtle);
+}
+
+.activity-bar__footer {
+  border-top-color: var(--line-subtle);
+}
+
+.rail {
+  border-right-color: var(--line);
+}
+
+.rail-top,
+.rail-search,
+.rail-filters,
+.rail-providers,
+.workspace-header {
+  border-bottom-color: var(--line-subtle);
+}
+
+.workspace-header--with-tabs .workspace-header__title {
+  border-right-color: var(--line);
+}
+
+/* 2. Unified sidebar and toolbar icon sizing (15-16px) and stroke weight (1.6) */
+.activity-bar__item svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+
+.activity-bar__item.is-active svg {
+  stroke-width: 1.85;
+}
+
+.global-top-bar__command-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+
+.workspace-header__rail svg,
+.workspace-header__actions .icon-button svg,
+.inspector-switch__button svg,
+.workspace-header__more-item svg,
+.rail-top .icon-button svg,
+.rail-search > svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+
+.workspace-header__title svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+  color: var(--muted);
+}
+
+.rail .paseo-host__toggle svg,
+.rail .paseo-project__toggle svg,
+.rail .paseo-workspace__main svg,
+.rail .paseo-workspace__actions svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+
+/* 3. De-box nested solid borders on keycaps, controls, and badges */
+.rail-search-key,
+.global-top-bar__kbd,
+.activity-bar-tooltip__kbd,
+.settings-quick-popover__kbd,
+.activity-more-popover__kbd {
+  border-color: transparent;
+  background: var(--surface-raised);
+  color: var(--muted);
+}
+
+.global-top-bar__kbd,
+.rail-search-key {
+  background: var(--surface-hover);
+}
+
+.settings-quick-popover__segmented,
+.settings-quick-popover__stepper,
+.workspace-history__tabs {
+  border-color: transparent;
+  background: var(--surface-recessed);
+}
+
+.settings-quick-popover__seg.is-active,
+.workspace-history__tab.is-active {
+  border-color: transparent;
+  background: var(--surface-hover);
+  color: var(--text);
+  box-shadow: var(--shadow-selected);
+}
+
+.settings-quick-popover__swatch {
+  border-width: 1px;
+  border-color: var(--line-strong);
+}
+
+.settings-quick-popover__swatch-check {
+  border-color: transparent;
+}
+
+.settings-quick-popover__sep {
+  background: var(--line-subtle);
+}
+
+.activity-more-popover__head,
+.workspace-history__head,
+.ws-sessions-picker__head {
+  border-bottom-color: var(--line-subtle);
+}
+
+.activity-more-popover__row,
+.activity-more-popover__row:hover,
+.activity-more-popover__row.is-active,
+.activity-more-popover__pin:hover {
+  border-color: transparent;
+}
+
+.activity-more-popover__ext-badge {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.host-warning-trigger {
+  border-color: transparent;
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.host-warning-trigger:hover,
+.host-warning-trigger:focus-visible,
+.host-warning-trigger.is-open {
+  border-color: var(--warn-border);
+}
+
+.host-warning-popover__provider {
+  border-color: transparent;
+}
+
+.host-warning-popover__item {
+  border-color: transparent;
+  background: var(--surface-recessed);
+}
+
+.workspace-header__more-item.is-active {
+  border-color: transparent;
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+}
+
+/* 4. Borderless sidebar badges, hover icon buttons, and subtle active states */
+.paseo-badge--running,
+.paseo-badge--approval,
+.paseo-badge--delegation {
+  border-color: transparent;
+}
+
+.paseo-badge--running::before {
+  box-shadow: none;
+}
+
+.icon-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--surface-hover);
+}
+
+.icon-button--solid {
+  border-color: var(--line-subtle);
+}
+
+.rail .rail-list :is(.paseo-host__head, .ws-rail-host__head) {
+  border-bottom-color: transparent;
+}
+
+.rail .paseo-workspace__name {
+  flex: 1 1 auto;
+  min-width: 36px;
+}
+
+.rail .paseo-workspace__host {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 60px;
+}
+
+.rail .rail-list .paseo-workspace__branch {
+  flex: 0 3 auto;
+  min-width: 0;
+  max-width: 56px;
+}
+
+.rail .paseo-workspace-sessions {
+  border-left-color: var(--line-subtle);
+}
+
+.session-row--selected {
+  border-color: transparent;
+}
+
+.rail-mode-tab--active,
+.provider-tab--active {
+  border-color: transparent;
+}
+
+.workspace-tab {
+  border-color: transparent;
+}
+
+.workspace-tab.is-active {
+  border-color: transparent;
+  background: var(--surface-selected);
+  box-shadow: none;
+}
+
+.workspace-tab.is-active::after {
+  box-shadow: none;
+}
+
+.workspace-tab__dot--running {
+  box-shadow: none;
+}
+
+/* 5. Soften chrome elevation and keep saturated accent focused */
+.button:not(.button--accent):not(.button--danger):not(.button--ghost) {
+  border-color: var(--line);
+}
+
+.button--ghost {
+  border-color: transparent;
+}
+
+.chip {
+  border-color: transparent;
+  background: var(--surface-raised);
+}
+
+.chip--ok {
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.chip--bad {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.chip--warn {
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.chip--accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.activity-bar__item.is-active::before {
+  width: 2px;
+  box-shadow: none;
+}
+
+.activity-bar__more.has-active-overflow {
+  border-color: transparent;
+  background: var(--accent-soft);
+}
