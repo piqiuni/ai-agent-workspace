@@ -139,15 +139,37 @@ function isProtectedGitInvocation(command: string): string | null {
   if (exe !== "git") return null;
   i += 1;
 
-  // Skip git global options (including options taking an argument like -C /path or -c k=v)
-  const takesArg = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix"]);
+  // Block git config/exec override flags that enable arbitrary command execution
+  // even under a broad rule such as `git *`.
+  const blockedGlobalFlags = [
+    "--config-env",
+    "--exec-path",
+    "--ext-diff",
+    "--upload-pack",
+    "--receive-pack",
+    "--git-dir",
+    "--work-tree",
+    "--alias",
+    "--pager",
+    "--paginate",
+  ];
+  const takesSafeArg = new Set(["-C", "--namespace", "--super-prefix"]);
   while (i < tokens.length) {
     const tok = tokens[i]!;
     if (tok === "--") {
       i += 1;
       break;
     }
-    if (takesArg.has(tok)) {
+    if (tok === "-c" || (tok.startsWith("-c") && tok.length > 2 && !tok.startsWith("--"))) {
+      return "git -c config override is a protected boundary operation";
+    }
+    const matchedBlocked = blockedGlobalFlags.find(
+      (flag) => tok === flag || tok.startsWith(`${flag}=`),
+    );
+    if (matchedBlocked) {
+      return `git ${matchedBlocked} is a protected boundary operation`;
+    }
+    if (takesSafeArg.has(tok)) {
       i += 2;
       continue;
     }
@@ -161,6 +183,23 @@ function isProtectedGitInvocation(command: string): string | null {
   const sub = (tokens[i] ?? "").toLowerCase();
   if (!sub) return null;
   const rest = tokens.slice(i + 1);
+  if (
+    rest.some(
+      (t) =>
+        t === "--ext-diff" ||
+        t.startsWith("--ext-diff=") ||
+        t === "--upload-pack" ||
+        t.startsWith("--upload-pack=") ||
+        t === "--receive-pack" ||
+        t.startsWith("--receive-pack=") ||
+        t === "--exec-path" ||
+        t.startsWith("--exec-path=") ||
+        t === "--config-env" ||
+        t.startsWith("--config-env="),
+    )
+  ) {
+    return "git exec/config override flag is a protected boundary operation";
+  }
   if (PROTECTED_GIT_SUBCOMMANDS.has(sub)) {
     return `git ${sub} is a protected ADR 0019 boundary operation`;
   }

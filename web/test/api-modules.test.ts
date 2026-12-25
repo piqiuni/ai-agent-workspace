@@ -185,6 +185,7 @@ import { storageApi } from '../src/lib/api/storage';
 import { tasksApi } from '../src/lib/api/tasks';
 import { taskWorkspacesApi } from '../src/lib/api/taskWorkspaces';
 import { terminalApi } from '../src/lib/api/terminal';
+import { toolPolicyApi } from '../src/lib/api/toolPolicy';
 import { usageApi } from '../src/lib/api/usage';
 import { vaultApi } from '../src/lib/api/vault';
 import { voiceApi } from '../src/lib/api/voice';
@@ -221,6 +222,7 @@ const EXPECTED_METHODS = [
   'deleteHost', 'probeHost', 'hostTelemetry', 'hostConfigInventory',
   'hostProviderAuth', 'refreshHostProviderAuth', 'importPaseoHost',
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'claudeModeSettings', 'updateClaudeModeSettings', 'slashCommands', 'sshConfigHosts',
+  'toolPolicies', 'saveToolPolicies', 'evaluateToolPolicy', 'hostMetadataInstructions', 'saveHostMetadataInstructions', 'deleteHostMetadataInstructions',
   'imageStudioSettings', 'updateImageStudioSettings', 'generateImages', 'listGeneratedImages',
   'downloadGeneratedImagesArchive', 'deleteGeneratedImage',
   'mcpServers', 'upsertMcpServer', 'deleteMcpServer',
@@ -308,6 +310,7 @@ const MODULES = {
   tasks: tasksApi,
   taskWorkspaces: taskWorkspacesApi,
   terminal: terminalApi,
+  toolPolicy: toolPolicyApi,
   usage: usageApi,
   vault: vaultApi,
   voice: voiceApi,

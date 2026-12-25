@@ -6,7 +6,7 @@
   padding: 0 4px;
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-pill);
-  background: var(--surface-elevated, transparent);
+  background: var(--surface-elevated);
   color: var(--muted);
   font-weight: 600;
 }
@@ -42,7 +42,7 @@
   height: 15px;
   padding: 0 4px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   color: var(--muted);
   font-family: var(--mono-font);
   font-size: 10px;
@@ -61,7 +61,7 @@
   padding: 8px 12px;
   overflow-x: auto;
   border-radius: var(--radius-sm, 6px);
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.08));
+  background: var(--surface-raised);
   text-align: center;
 }
 
@@ -81,7 +81,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm, 6px);
 }
 
@@ -104,7 +104,7 @@
 .tool-policy-row__cmd {
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.1));
+  background: var(--surface-raised);
   font-family: var(--mono-font);
   font-size: 12px;
 }
@@ -153,5 +153,5 @@
 }
 
 .tool-policy-feedback--error {
-  color: var(--danger, #e5534b);
+  color: var(--danger-text);
 }

@@ -333,12 +333,54 @@ test("crash-recovery clears stale running subagents and ghost Paseo statuses", (
 test("toolPolicy enforces per-user/per-host allowlists and non-overridable ADR 0019 boundaries", () => {
   assert.ok(isProtectedBoundaryOperation("bash", "git push origin main"));
   assert.ok(isProtectedBoundaryOperation("bash", "git -C /repo merge feat"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git -c alias.x='!cmd' x"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git -c core.fsmonitor=/tmp/evil status"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git -ccore.pager=cat status"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git --config-env=core.pager=MYPAGER status"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git --exec-path=/tmp/bin status"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git --git-dir=/tmp/g status"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git --work-tree=/tmp/w status"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git diff --ext-diff"));
+  assert.ok(isProtectedBoundaryOperation("bash", "git status --upload-pack=/tmp/evil"));
   assert.ok(isProtectedBoundaryOperation("bash", "git status && git push"));
   assert.ok(isProtectedBoundaryOperation("bash", "git branch -D feat/x"));
   assert.ok(isProtectedBoundaryOperation("bash", "gh pr merge 123"));
   assert.ok(isProtectedBoundaryOperation("bash", "rm -rf /tmp/foo"));
   assert.ok(isProtectedBoundaryOperation("git_merge", null));
   assert.equal(isProtectedBoundaryOperation("bash", "git status"), null);
+  assert.equal(isProtectedBoundaryOperation("bash", "git -C /repo status"), null);
+
+  // Even a broad `git *` rule cannot bypass git config/exec override flags.
+  const broadGitPolicy = {
+    rules: [
+      {
+        id: "r-git",
+        hostId: "*",
+        toolPattern: "bash",
+        commandPattern: "git *",
+        label: "Broad git",
+        enabled: true,
+        createdAt: 1,
+      },
+    ],
+    updatedAt: 1,
+  };
+  for (const dangerousCmd of [
+    "git -c alias.x='!cmd' x",
+    "git -c core.fsmonitor=/tmp/evil status",
+    "git --config-env=core.fsmonitor=X status",
+    "git --exec-path=/tmp status",
+    "git diff --ext-diff",
+    "git fetch --upload-pack=/tmp/evil",
+  ]) {
+    const verdict = evaluateToolPreapproval(broadGitPolicy, {
+      hostId: "host-a",
+      toolName: "bash",
+      command: dangerousCmd,
+    });
+    assert.equal(verdict.allowed, false, `must block: ${dangerousCmd}`);
+    assert.equal(verdict.decision, "blocked_boundary", `must be blocked_boundary: ${dangerousCmd}`);
+  }
 
   assert.throws(
     () =>
