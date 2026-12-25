@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { createRecapPreviewRouter } from "./previewRouter.js";
+import { createRecapScheduleRouter } from "./scheduleRoutes.js";
 import {
   generateDailyRecap,
   getRecapDocumentView,
@@ -37,6 +38,7 @@ export function createRecapRouter(deps: RecapServiceDeps = {}): express.Router {
   router.use(requireUser);
 
   router.use("/", createRecapPreviewRouter(deps.collectorDeps));
+  router.use("/", createRecapScheduleRouter(deps));
 
   router.get("/settings", (req: Request, res: Response) => {
     try {

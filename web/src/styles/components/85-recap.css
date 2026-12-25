@@ -543,6 +543,50 @@
   background: var(--surface);
 }
 
+.recap-schedule-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, var(--border));
+}
+
+.recap-schedule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.recap-backfill-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recap-backfill-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.recap-backfill-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.recap-backfill-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 767px) {
   .recap-layout {
     grid-template-columns: 1fr;
