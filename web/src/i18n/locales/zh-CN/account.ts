@@ -1,5 +1,5 @@
 export const account = {
-  'settings.group.account': '账号与登录',
+  'settings.group.account': 'Sovrel 账号与登录',
   'account.profile.heading': '账号资料',
   'account.profile.roleAdmin': '管理员',
   'account.profile.roleMember': '成员',
@@ -74,6 +74,6 @@ export const account = {
   'account.login.githubSubtitle': '打开 GitHub 验证页面并输入下方一次性授权码：',
   'account.login.githubBack': '返回密码登录',
   'account.login.githubRetry': '重新获取授权码',
-  'account.login.githubUnlinked': '该 GitHub 账号尚未绑定任何本地账号，请先使用密码登录后在「设置 → 账号与登录」中绑定。',
+  'account.login.githubUnlinked': '该 GitHub 账号尚未绑定任何本地账号，请先使用密码登录后在「设置 → Sovrel 账号与登录」中绑定。',
   'account.login.githubOAuthError': 'GitHub OAuth 登录未完成，请重试或使用密码登录。',
 } as const;

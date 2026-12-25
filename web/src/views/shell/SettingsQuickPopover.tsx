@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  UserRound,
 } from 'lucide-react';
 import { setLocale, useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
@@ -136,6 +137,13 @@ const LEVEL1_SHORTCUTS: readonly SectionShortcut[] = [
     section: 'provider-accounts',
   },
   {
+    id: 'account',
+    labelKey: 'shell.settingsMenu.sectionAccount',
+    Icon: UserRound,
+    group: 'account',
+    section: 'account-profile',
+  },
+  {
     id: 'hosts',
     labelKey: 'shell.settingsMenu.sectionHosts',
     Icon: Server,
@@ -152,7 +160,7 @@ const LEVEL1_SHORTCUTS: readonly SectionShortcut[] = [
     id: 'voice',
     labelKey: 'shell.settingsMenu.sectionVoice',
     Icon: Mic,
-    group: 'general',
+    group: 'voice',
     section: 'voice-input',
   },
 ];

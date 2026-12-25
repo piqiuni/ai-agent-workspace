@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { Inbox, MoreHorizontal, Settings } from 'lucide-react';
 import { useT } from '../../i18n/store';
 import {
+  activityRegistry,
   orderActivitiesForShortcuts,
   partitionActivitiesByPinned,
   usePinnedActivities,
@@ -160,6 +161,7 @@ export interface ActivityBarProps {
   defaultMoreOpen?: boolean;
   defaultSettingsMenuOpen?: boolean;
   onTogglePin?: (id: ActivityId) => void;
+  onReorderActivities?: (orderedIds: ActivityId[]) => void;
   onOpenInbox: () => void;
   onOpenSettings: (group?: SettingsGroupId, section?: string) => void;
   onOpenCommandPalette?: () => void;
@@ -182,6 +184,7 @@ export function ActivityBar({
   defaultMoreOpen = false,
   defaultSettingsMenuOpen = false,
   onTogglePin,
+  onReorderActivities,
   onOpenInbox,
   onOpenSettings,
   onOpenCommandPalette,
@@ -190,6 +193,16 @@ export function ActivityBar({
   const [storedPinnedIds, toggleStoredPin] = usePinnedActivities();
   const effectivePinnedIds = pinnedIds ?? storedPinnedIds;
   const handleTogglePin = onTogglePin ?? toggleStoredPin;
+  const handleReorderActivities = useCallback(
+    (orderedIds: ActivityId[]) => {
+      if (onReorderActivities) {
+        onReorderActivities(orderedIds);
+      } else {
+        activityRegistry.reorder(orderedIds);
+      }
+    },
+    [onReorderActivities],
+  );
   const { pinned, overflow, activeOverflow } = partitionActivitiesByPinned(
     activities,
     effectivePinnedIds,
@@ -456,6 +469,7 @@ export function ActivityBar({
         style={{ top: `${morePosition.top}px`, left: `${morePosition.left}px` }}
         onSelectActivity={onSelectActivity}
         onTogglePin={handleTogglePin}
+        onReorderActivities={handleReorderActivities}
         onClose={() => closeMore(true)}
       />
     </div>

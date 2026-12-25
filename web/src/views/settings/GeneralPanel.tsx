@@ -5,7 +5,6 @@ import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
 import { AppearanceControls } from './AppearanceControls';
 import { NotificationSettingsPanel } from './NotificationSettingsPanel';
-import { VoiceSettingsPanel } from './VoiceSettingsPanel';
 import { AutomationPolicyPanel } from './AutomationPolicyPanel';
 import { openSpotlightTour, reopenOnboardingWizard } from '../onboarding/onboardingState';
 import { useT } from '../../i18n/store';
@@ -103,7 +102,6 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
       </section>
 
       <NotificationSettingsPanel />
-      <VoiceSettingsPanel />
       <AutomationPolicyPanel />
 
       <section className="settings-section" data-settings-section="onboarding-guide">

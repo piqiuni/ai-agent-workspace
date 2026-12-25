@@ -27,6 +27,8 @@ import { usePluginEcosystem, type ContributedWorkflowPreset } from '../../lib/pl
 import { Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
+import { NAVIGATE_ACTIVITY_EVENT } from '../../components/composer/AggregateMentionHelpers';
+import { OrchestrateGuidanceCard } from './OrchestrateGuidanceCard';
 import { OrchestrateTasksCard } from './OrchestrateTasksCard';
 import { WorkflowPresetsCard } from './WorkflowPresetsCard';
 import { DelegationPresetPanel } from './DelegationPresetPanel';
@@ -43,6 +45,7 @@ export interface OrchestrateViewProps {
   onOpenDelegationReview: (delegationId: string | null) => void;
   onOpenWorkerInspector: () => void;
   onOpenSettings: () => void;
+  onOpenChatDelegation?: () => void;
   workflowPresets?: readonly ContributedWorkflowPreset[];
   initialTab?: OrchestrateTabId;
   initialDelegations?: DelegationPlanRecord[];
@@ -97,6 +100,7 @@ export function OrchestrateView({
   onOpenDelegationReview,
   onOpenWorkerInspector,
   onOpenSettings,
+  onOpenChatDelegation,
   workflowPresets,
   initialTab = 'all',
   initialDelegations,
@@ -223,8 +227,25 @@ export function OrchestrateView({
     setExpandedWorkers((cur) => ({ ...cur, [executionId]: !cur[executionId] }));
   };
 
+  const handleOpenChatDelegation = () => {
+    if (onOpenChatDelegation) {
+      onOpenChatDelegation();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(NAVIGATE_ACTIVITY_EVENT, { detail: { activity: 'sessions' } }),
+      );
+    }
+  };
+
   return (
     <div className="activity-canvas-stack" data-testid="orchestrate-view">
+      <OrchestrateGuidanceCard
+        onApplyTemplate={(preset) => onOpenDelegationCompose(preset)}
+        onOpenChatDelegation={handleOpenChatDelegation}
+      />
+
       <section className="canvas-card orchestrate-hero" data-testid="orchestrate-hero">
         <div className="orchestrate-hero__top">
           <div className="orchestrate-hero__copy">

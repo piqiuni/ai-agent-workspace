@@ -312,4 +312,9 @@ export const settingsExtras = {
   'settings.accounts.feedbackTierReset': 'Subscription tier reset to auto-detect',
   'settings.security.pairingGuidanceCode': 'Pairing codes are short-lived and single-use. Submitting one only creates a request pending owner confirmation.',
   'settings.security.pairingGuidanceExposure': 'No public entrypoint or relay is created automatically. Remote access requires an operator-managed tunnel or firewall.',
+  'settings.group.voice': 'Voice & Input',
+  'settings.groupDesc.voice': 'Hold-to-talk speech-to-text input, local Whisper CLI detection, and Quick Window hands-free duplex & TTS playback.',
+  'settings.groupSublabel.providerAccounts': 'Codex, AGY, Claude CLI & API accounts',
+  'settings.groupSublabel.account': 'Local login, GitHub & device sessions',
+  'settings.hosts.agentsAdvancedBadge': 'Advanced: Reverse proxy for machines without SSH / intranet',
 } as const;
