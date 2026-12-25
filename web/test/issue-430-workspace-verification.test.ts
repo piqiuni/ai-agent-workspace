@@ -157,9 +157,10 @@ test("Issue #430 same-named roots on different Hosts stay distinct and visibly a
     [],
     { workspaces },
   );
-  const html = renderToStaticMarkup(
+  const htmlByHost = renderToStaticMarkup(
     createElement(PaseoHostTree, {
       hostNodes: nodes,
+      sidebarGrouping: "by-host",
       selectedWorkspaceKey: null,
       collapsedHosts: new Set(),
       expandedUnmanaged: new Set(),
@@ -170,13 +171,37 @@ test("Issue #430 same-named roots on different Hosts stay distinct and visibly a
       onNewSessionForWorkspace: () => {},
     }),
   );
-  assert.match(html, /data-workspace-host-badge="win"/);
-  assert.match(html, /data-workspace-host-badge="zgca"/);
-  assert.match(html, /data-workspace-verify="ws-zgca"/);
-  assert.match(html, /class="paseo-workspace__host"[^>]*>win</);
-  assert.match(html, /class="paseo-workspace__host"[^>]*>zgca</);
-  assert.match(html, /data-workspace-key="win::c:\/projects\/ai创作"/);
-  assert.match(html, /data-workspace-key="zgca::\/home\/gestalt\/AI创作"/);
+  assert.match(htmlByHost, /data-sidebar-grouping="by-host"/);
+  assert.doesNotMatch(htmlByHost, /data-workspace-host-badge="win"/);
+  assert.doesNotMatch(htmlByHost, /data-workspace-host-badge="zgca"/);
+  assert.match(htmlByHost, /data-workspace-host="win"/);
+  assert.match(htmlByHost, /data-workspace-host="zgca"/);
+  assert.match(htmlByHost, /data-workspace-verify="ws-zgca"/);
+  assert.match(htmlByHost, /data-workspace-key="win::c:\/projects\/ai创作"/);
+  assert.match(htmlByHost, /data-workspace-key="zgca::\/home\/gestalt\/AI创作"/);
+
+  const htmlByProject = renderToStaticMarkup(
+    createElement(PaseoHostTree, {
+      hostNodes: nodes,
+      sidebarGrouping: "by-project",
+      selectedWorkspaceKey: null,
+      collapsedHosts: new Set(),
+      expandedUnmanaged: new Set(),
+      onToggleHost: () => {},
+      onToggleUnmanaged: () => {},
+      onSelectWorkspace: () => {},
+      onAddWorkspace: () => {},
+      onNewSessionForWorkspace: () => {},
+    }),
+  );
+  assert.match(htmlByProject, /data-sidebar-grouping="by-project"/);
+  assert.match(htmlByProject, /data-workspace-host-badge="win"/);
+  assert.match(htmlByProject, /data-workspace-host-badge="zgca"/);
+  assert.match(htmlByProject, /data-workspace-verify="ws-zgca"/);
+  assert.match(htmlByProject, /class="paseo-workspace__host"[^>]*>win</);
+  assert.match(htmlByProject, /class="paseo-workspace__host"[^>]*>zgca</);
+  assert.match(htmlByProject, /data-workspace-key="win::c:\/projects\/ai创作"/);
+  assert.match(htmlByProject, /data-workspace-key="zgca::\/home\/gestalt\/AI创作"/);
 });
 
 test("Issue #430 verification states are distinct and never leak raw scope errors", () => {

@@ -301,4 +301,7 @@ export const settingsExtras = {
   'settings.hostMeta.saved': 'Host metadata instructions saved.',
   'settings.hostMeta.cleared': 'Host metadata instructions cleared.',
   'settings.hostMeta.saveError': 'Could not save Host metadata instructions.',
+  'settings.appearance.sidebarGroupingLabel': 'Sidebar grouping',
+  'settings.appearance.sidebarGroupingByHost': 'By host',
+  'settings.appearance.sidebarGroupingByProject': 'By project',
 } as const;

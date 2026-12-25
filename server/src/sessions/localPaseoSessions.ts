@@ -15,6 +15,7 @@ import {
   recordOf,
 } from "./localSessionUtils.js";
 import { TOOL_OUTPUT_LIMIT } from "./toolItems.js";
+import { sanitizeTitleOrNull } from "./titleSanitize.js";
 import type {
   SessionReadResult,
   SessionStatus,
@@ -181,7 +182,7 @@ function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: num
   const runtimeInfo = recordOf(data.runtimeInfo);
   const persistenceMeta = recordOf(recordOf(data.persistence)?.metadata);
   const cwd = nonEmptyStr(data.cwd) ?? nonEmptyStr(persistenceMeta?.cwd);
-  const title = nonEmptyStr(data.title) ?? `Paseo · ${agentId.slice(0, 8)}`;
+  const title = sanitizeTitleOrNull(nonEmptyStr(data.title), 140) ?? `Paseo · ${agentId.slice(0, 8)}`;
   const createdAt = parseEpochMs(data.createdAt) ?? mtimeMs;
   const updatedAt = parseEpochMs(data.lastActivityAt) ?? parseEpochMs(data.updatedAt) ?? createdAt;
   const archivedAt = parseEpochMs(data.archivedAt);

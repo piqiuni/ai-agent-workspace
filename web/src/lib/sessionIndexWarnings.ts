@@ -19,10 +19,19 @@ export interface SessionIndexWarningHost {
   hostReachable?: boolean;
 }
 
+export interface SessionIndexHostWarning {
+  hostId: string;
+  hostName: string;
+  failedProviders: ProviderId[];
+  reason: string;
+  retryable: boolean;
+}
+
 export interface SessionIndexWarningSummary {
   hosts: string[];
   summary: string;
   detail: string;
+  byHost?: SessionIndexHostWarning[];
 }
 
 const MAX_HOSTS = 3;
@@ -31,6 +40,8 @@ const CLI_MISSING_WARNING_RE =
   /codex cli was not found|provider cli was not found|claude(?: code)? cli was not found|command not found|cli-missing/i;
 const REAL_CONNECTIVITY_FAILURE_RE =
   /timed? ?out|host key|authentication|permission denied|unauthori[sz]ed|login required|econnrefused|ehostunreach|enetunreach/i;
+const NON_RETRYABLE_WARNING_RE =
+  /host key verification failed|remote host identification has changed|cli-not-executable|provider cli is not executable/i;
 
 function isBenignCliMissingWarning(
   warning: SessionIndexWarning,
@@ -47,6 +58,17 @@ function isBenignCliMissingWarning(
   return hostCliMissing && host.hostReachable !== false;
 }
 
+function isWarningRetryable(warning: SessionIndexWarning): boolean {
+  if (
+    warning.kind === 'cli-missing' ||
+    warning.kind === 'not-configured' ||
+    warning.kind === 'cli-not-executable'
+  ) {
+    return false;
+  }
+  return !NON_RETRYABLE_WARNING_RE.test(warning.message);
+}
+
 function bounded(value: string): string {
   const clean = value.replace(/\s+/g, ' ').trim();
   return clean.length > MAX_MESSAGE ? `${clean.slice(0, MAX_MESSAGE - 1)}...` : clean;
@@ -59,9 +81,96 @@ function hostLabel(hostId: string, t: Translator['t']): string {
 }
 
 /**
+ * Aggregates partial-failure index warnings into structured per-Host records.
+ * Repeated reports for the same Host/Provider collapse, and benign cli-missing
+ * / not-configured states stay suppressed to match summarizeSessionIndexWarnings.
+ */
+export function aggregateSessionIndexWarningsByHost(
+  warnings: readonly SessionIndexWarning[],
+  hosts: readonly SessionIndexWarningHost[],
+  t: Translator['t'] = tNow,
+): SessionIndexHostWarning[] {
+  if (warnings.length === 0) return [];
+
+  const seen = new Set<string>();
+  const grouped = new Map<
+    string,
+    {
+      hostId: string;
+      hostName: string;
+      failedProviders: ProviderId[];
+      reasons: string[];
+      retryable: boolean;
+    }
+  >();
+
+  for (const warning of warnings) {
+    const key = `${warning.hostId}:${warning.provider}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const host = hosts.find((entry) => entry.id === warning.hostId);
+    if (isBenignCliMissingWarning(warning, host)) continue;
+
+    const name = host?.name?.trim() || hostLabel(warning.hostId, t);
+    const localized = bounded(localizeHostError(warning.message, t));
+    const retryable = isWarningRetryable(warning);
+    const existing = grouped.get(warning.hostId);
+    if (existing) {
+      if (!existing.failedProviders.includes(warning.provider)) {
+        existing.failedProviders.push(warning.provider);
+      }
+      if (localized && !existing.reasons.includes(localized)) {
+        existing.reasons.push(localized);
+      }
+      if (retryable) existing.retryable = true;
+    } else {
+      grouped.set(warning.hostId, {
+        hostId: warning.hostId,
+        hostName: name,
+        failedProviders: [warning.provider],
+        reasons: localized ? [localized] : [],
+        retryable,
+      });
+    }
+  }
+
+  return [...grouped.values()].map((entry) => ({
+    hostId: entry.hostId,
+    hostName: entry.hostName,
+    failedProviders: entry.failedProviders,
+    reason: entry.reasons.join(' · '),
+    retryable: entry.retryable,
+  }));
+}
+
+/**
+ * Resolves structured per-Host warnings from a summary object. Legacy or
+ * top-level refresh errors without `byHost` become a single fallback record so
+ * they remain discoverable in the footer indicator popover.
+ */
+export function resolveSessionIndexHostWarnings(
+  warning: SessionIndexWarningSummary | null | undefined,
+): SessionIndexHostWarning[] {
+  if (!warning) return [];
+  if (warning.byHost && warning.byHost.length > 0) return [...warning.byHost];
+  const fallbackReason = bounded(warning.detail || warning.summary);
+  const hostName = warning.hosts.join(', ') || warning.summary;
+  if (!hostName && !fallbackReason) return [];
+  return [
+    {
+      hostId: '',
+      hostName,
+      failedProviders: [],
+      reason: fallbackReason,
+      retryable: true,
+    },
+  ];
+}
+
+/**
  * Projects the index partial-failure list into one quiet line plus tooltip
- * detail. Repeated reports for the same Host/Provider collapse so a single
- * Provider retry loop cannot stack duplicates in the rail.
+ * detail and structured per-Host warning records. Repeated reports for the same
+ * Host/Provider collapse so a single Provider retry loop cannot stack duplicates.
  */
 export function summarizeSessionIndexWarnings(
   warnings: readonly SessionIndexWarning[],
@@ -69,6 +178,9 @@ export function summarizeSessionIndexWarnings(
   t: Translator['t'] = tNow,
 ): SessionIndexWarningSummary | null {
   if (warnings.length === 0) return null;
+
+  const byHost = aggregateSessionIndexWarningsByHost(warnings, hosts, t);
+  if (byHost.length === 0) return null;
 
   const seen = new Set<string>();
   const names: string[] = [];
@@ -105,6 +217,7 @@ export function summarizeSessionIndexWarnings(
         ? t('console.warnings.partialSessions', { hosts: listed })
         : t('console.warnings.partialSessionsGeneric'),
     detail: details.join('\n'),
+    byHost,
   };
 }
 

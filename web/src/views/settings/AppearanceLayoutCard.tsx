@@ -4,6 +4,7 @@ import {
   CHAT_WIDTH_PRESETS,
   CORNER_RADIUS_PRESETS,
   MESSAGE_STYLE_PRESETS,
+  SIDEBAR_GROUPINGS,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
   UI_DENSITIES,
@@ -11,6 +12,7 @@ import {
   type ChatWidthPreset,
   type CornerRadiusPreset,
   type MessageStylePreset,
+  type SidebarGrouping,
   type UiDensity,
   useAppearanceStudioPrefs,
 } from '../../lib/uiAppearancePrefs';
@@ -52,6 +54,11 @@ const STYLE_LABELS: Record<MessageStylePreset, MessageKey> = {
   cards: 'settings.appearance.messageCards',
   flat: 'settings.appearance.messageFlat',
   bubbles: 'settings.appearance.messageBubbles',
+};
+
+const GROUPING_LABELS: Record<SidebarGrouping, MessageKey> = {
+  'by-host': 'settings.appearance.sidebarGroupingByHost',
+  'by-project': 'settings.appearance.sidebarGroupingByProject',
 };
 
 export function AppearanceLayoutCard() {
@@ -181,6 +188,28 @@ export function AppearanceLayoutCard() {
           <span className="settings-pref-state appearance-width-badge">
             {t('settings.appearance.sidebarWidthVal', { width: studio.sidebarWidth })}
           </span>
+        </div>
+      </div>
+
+      <div className="settings-pref-row">
+        <span className="settings-pref-label">{t('settings.appearance.sidebarGroupingLabel')}</span>
+        <div
+          className="segmented"
+          data-testid="settings-sidebar-grouping"
+          aria-label={t('settings.appearance.sidebarGroupingLabel')}
+        >
+          {SIDEBAR_GROUPINGS.map((grouping) => (
+            <button
+              type="button"
+              key={grouping}
+              data-sidebar-grouping-option={grouping}
+              className={`segment${studio.sidebarGrouping === grouping ? ' segment--active' : ''}`}
+              aria-pressed={studio.sidebarGrouping === grouping}
+              onClick={() => updateStudio({ sidebarGrouping: grouping })}
+            >
+              {t(GROUPING_LABELS[grouping])}
+            </button>
+          ))}
         </div>
       </div>
 

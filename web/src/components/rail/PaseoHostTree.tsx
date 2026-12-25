@@ -1,49 +1,37 @@
 import { useState } from 'react';
-import {
-  AlertTriangle,
-  Archive,
-  ChevronDown,
-  ChevronRight,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  GitBranch,
-  MessagesSquare,
-  Pin,
-  Plus,
-  ShieldCheck,
-} from 'lucide-react';
-import type { Host, SessionSummary } from '../../lib/api';
-import { swarmLiveActiveCount } from '../../lib/agySwarmModel';
+import { ChevronDown, ChevronRight, FolderPlus } from 'lucide-react';
+import type { Host, LogicalProject, SessionSummary } from '../../lib/api';
 import {
   formatAbsoluteTimestamp,
   formatRelative,
   normalizeTimestamp,
 } from '../../lib/format';
 import type { PaseoHostNode, PaseoWorkspaceNode } from '../../lib/projectGroups';
-import {
-  normalizeSessionOwnership,
-} from '../../lib/readonlySession';
+import { buildProjectFirstGroups } from '../../lib/projectFirstGroups';
+import { normalizeSessionOwnership } from '../../lib/readonlySession';
 import { resolveSessionMark } from '../../lib/sessionStatus';
+import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
+import type { SidebarGrouping } from '../../lib/uiAppearancePrefs';
+import type { SessionIndexHostWarning } from '../../lib/sessionIndexWarnings';
 import { IconButton, StatusDot } from '../ui';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
-import {
-  AgentProviderBadge,
-  resolveAgentProvider,
-  tagToneIndex,
-} from '../AgentProviderBadge';
+import { AgentProviderBadge, resolveAgentProvider, tagToneIndex } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
-import { workspaceWarningKey } from '../../lib/workspaceWarningPrefs';
-import { describeWorkspaceVerificationSnapshot, localizedWorkspaceError } from '../../lib/workspaceVerification';
+import { localizedWorkspaceError } from '../../lib/workspaceVerification';
 import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
 import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
-import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
 import { NoProjectWorkspaceGroup } from './NoProjectWorkspaceGroup';
+import { WorkspaceTreeRow } from './WorkspaceTreeRow';
+import { ProjectFirstWorkspaceTree } from './ProjectFirstWorkspaceTree';
+import { HostWarningPopover } from './HostWarningPopover';
+import { COLLAPSED_PROJECTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './railTreeStorage';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
 
 export interface PaseoHostTreeProps {
   hostNodes: readonly PaseoHostNode[];
+  logicalProjects?: readonly LogicalProject[];
+  sidebarGrouping?: SidebarGrouping;
   selectedWorkspaceKey: string | null;
   selectedHostId?: string | null;
   selectedSessionId?: string | null;
@@ -58,11 +46,7 @@ export interface PaseoHostTreeProps {
   onToggleWorkspace?: (workspaceKey: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onSelectSession?: (hostId: string, sessionId: string) => void;
-  onOpenSessionInNewTab?: (
-    hostId: string,
-    sessionId: string,
-    workspaceKey: string,
-  ) => void;
+  onOpenSessionInNewTab?: (hostId: string, sessionId: string, workspaceKey: string) => void;
   onAddWorkspace: (host: Host) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -71,6 +55,9 @@ export interface PaseoHostTreeProps {
   onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
   onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
   onOpenSettings?: () => void;
+  hostWarnings?: readonly SessionIndexHostWarning[];
+  onRetryHost?: (hostId: string) => void;
+  onRetryAllWarnings?: () => void;
 }
 
 export function visibleWorkspaceSessions(
@@ -89,104 +76,6 @@ export function visibleWorkspaceSessions(
 
 export function providerBadgeOf(session: SessionSummary): { id: string; label: string } {
   return resolveAgentProvider(session);
-}
-
-function WorkspaceBadges({
-  node,
-  selected,
-}: {
-  node: PaseoWorkspaceNode;
-  selected: boolean;
-}) {
-  const { t } = useT();
-  const { runningCount, waitingCount, approvalCount, unreadCount, sessionCount, heartbeatActive } = node.status;
-  const swarmActiveCount = node.sessions.reduce(
-    (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, normalizeSessionOwnership(session).status),
-    0,
-  );
-  const delegationActiveCount = node.sessions.reduce(
-    (sum, session) => sum + Math.max(0, session.activeDelegationCount ?? 0),
-    0,
-  );
-
-  return (
-    <span className="paseo-workspace__badges">
-      {swarmActiveCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--swarm"
-          title={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
-          aria-label={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
-        >
-          {swarmActiveCount}
-        </span>
-      ) : null}
-      {delegationActiveCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--delegation"
-          title={t('rail.workspace.activeDelegations', {
-            count: delegationActiveCount,
-          })}
-          aria-label={t('rail.workspace.activeDelegations', {
-            count: delegationActiveCount,
-          })}
-        >
-          {delegationActiveCount}
-        </span>
-      ) : null}
-      {heartbeatActive ? (
-        <span
-          className="paseo-heartbeat-dot"
-          title={t('rail.workspace.heartbeatActive')}
-          aria-label={t('rail.workspace.heartbeatActive')}
-          role="img"
-        />
-      ) : null}
-      {waitingCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--waiting"
-          title={t('rail.workspace.waitingBadge', { count: waitingCount })}
-          aria-label={t('rail.workspace.waitingBadge', { count: waitingCount })}
-        >
-          {waitingCount}
-        </span>
-      ) : null}
-      {runningCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--running"
-          title={t('rail.workspace.runningBadge', { count: runningCount })}
-          aria-label={t('rail.workspace.runningBadge', { count: runningCount })}
-        >
-          {runningCount}
-        </span>
-      ) : null}
-      {approvalCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--approval"
-          title={t('rail.workspace.approvalBadge', { count: approvalCount })}
-          aria-label={t('rail.workspace.approvalBadge', { count: approvalCount })}
-        >
-          {approvalCount}
-        </span>
-      ) : null}
-      {unreadCount > 0 && !selected ? (
-        <span
-          className="paseo-badge paseo-badge--unread"
-          title={t('rail.workspace.unreadBadge', { count: unreadCount })}
-          aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
-        />
-      ) : null}
-      {sessionCount > 0 ? (
-        <span
-          className="paseo-workspace__count"
-          title={t('rail.workspace.sessionsCount', { count: sessionCount })}
-          aria-label={t('rail.workspace.sessionsCount', { count: sessionCount })}
-        >
-          <MessagesSquare size={12} aria-hidden="true" />
-          {sessionCount}
-        </span>
-      ) : null}
-    </span>
-  );
 }
 
 function WorkspaceSessionsList({
@@ -257,7 +146,7 @@ function WorkspaceSessionsList({
             : mark === 'running'
             ? t('rail.session.inProgress')
             : t('rail.session.failed');
-        const title = session.title || t('common.label.untitledSession');
+        const title = sanitizeSessionDisplayTitle(session.title, { fallbackText: session.preview, workspaceName: node.name, cwd: session.cwd, updatedAt: session.updatedAt, untitledLabel: t('common.label.untitledSession') });
         const isUnread =
           session.markedUnread === true || (unread.has(key) && !isSelected);
         const tags = session.tags ?? [];
@@ -401,6 +290,8 @@ function WorkspaceSessionsList({
 
 export function PaseoHostTree({
   hostNodes,
+  logicalProjects = [],
+  sidebarGrouping = 'by-host',
   selectedWorkspaceKey,
   selectedHostId = null,
   selectedSessionId = null,
@@ -424,6 +315,7 @@ export function PaseoHostTree({
   onToggleWorkspacePin,
   onRequestArchiveWorkspace,
   onOpenSettings,
+  hostWarnings = [], onRetryHost, onRetryAllWarnings,
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
@@ -431,6 +323,11 @@ export function PaseoHostTree({
     () => new Set(),
   );
   const [verifyErrors, setVerifyErrors] = useState<Record<string, string>>({});
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
+    loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
+  );
+  const [standaloneExpanded, setStandaloneExpanded] = useState(true);
+  const [unmanagedAllExpanded, setUnmanagedAllExpanded] = useState(false);
 
   const verifyWorkspaceById = async (workspaceId: string) => {
     if (verifyingWorkspaceIds.has(workspaceId)) return;
@@ -476,224 +373,93 @@ export function PaseoHostTree({
     ws: PaseoWorkspaceNode,
     unmanaged: boolean,
     host: PaseoHostNode['host'],
-  ) => {
-    const selected = ws.workspaceKey === selectedWorkspaceKey;
-    const expanded = isWorkspaceExpanded(ws.workspaceKey);
-    const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
-    const tooltip = ws.cwd
-      ? `${ws.name}\n${host.name}\n${ws.cwd}`
-      : `${ws.name}\n${host.name}`;
-    const projectId = ws.logicalProjectId ?? ws.workspaceId ?? ws.workspaceKey;
-    const warningKey = workspaceWarningKey(ws.hostId, ws.workspaceId);
-    const warningIgnored = Boolean(
-      warningKey && ignoredWorkspaceWarnings.has(warningKey),
-    );
-    const verifying = Boolean(
-      ws.workspaceId && verifyingWorkspaceIds.has(ws.workspaceId),
-    );
-    const rawState =
-      ws.verification?.context?.state ??
-      ws.verification?.state ??
-      (unmanaged ? 'verified' : 'unverified');
-    const verificationView = describeWorkspaceVerificationSnapshot(
-      verifying ? 'verifying' : rawState,
-      ws.verification?.context ?? null,
-      t,
-      host.name,
-    );
-    const unverified = !unmanaged && verificationView.state !== 'verified';
-    const unverifiedTooltip = verificationView.detail ?? verificationView.label;
+    showHostBadge: boolean,
+  ) => (
+    <WorkspaceTreeRow
+      key={ws.workspaceKey}
+      ws={ws}
+      unmanaged={unmanaged}
+      host={host}
+      showHostBadge={showHostBadge}
+      selected={ws.workspaceKey === selectedWorkspaceKey}
+      expanded={isWorkspaceExpanded(ws.workspaceKey)}
+      verifying={Boolean(ws.workspaceId && verifyingWorkspaceIds.has(ws.workspaceId))}
+      verifyError={ws.workspaceId ? verifyErrors[ws.workspaceId] : undefined}
+      ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
+      onToggleWorkspace={onToggleWorkspace}
+      onSelectWorkspace={onSelectWorkspace}
+      onNewSessionForWorkspace={onNewSessionForWorkspace}
+      onManageWorkspace={onManageWorkspace}
+      onToggleWorkspaceWarning={onToggleWorkspaceWarning}
+      onToggleWorkspacePin={onToggleWorkspacePin}
+      onRequestArchiveWorkspace={onRequestArchiveWorkspace}
+      onVerifyWorkspace={(workspaceId) => void verifyWorkspaceById(workspaceId)}
+      onVerifyingChange={(id, active) =>
+        setVerifyingWorkspaceIds((current) => {
+          const next = new Set(current);
+          if (active) next.add(id);
+          else next.delete(id);
+          return next;
+        })
+      }
+      onOpenSettings={onOpenSettings}
+      renderSessions={() => (
+        <WorkspaceSessionsList
+          node={ws}
+          selectedHostId={selectedHostId}
+          selectedSessionId={selectedSessionId}
+          archivedView={archivedView}
+          unread={unread}
+          visibleLimit={visibleLimits[ws.workspaceKey] ?? INLINE_SESSION_PAGE_SIZE}
+          onShowMore={() => showMoreFor(ws.workspaceKey)}
+          onSelectSession={onSelectSession}
+          onOpenSessionInNewTab={onOpenSessionInNewTab}
+        />
+      )}
+    />
+  );
 
+  if (sidebarGrouping === 'by-project') {
+    const model = buildProjectFirstGroups(hostNodes, logicalProjects);
     return (
-      <div
-        key={ws.workspaceKey}
-        className={`paseo-workspace-node${expanded ? ' is-expanded' : ''}`}
-        role="treeitem"
-        aria-expanded={expanded}
-      >
-        <div
-          className={`paseo-workspace${unmanaged ? ' paseo-workspace--unmanaged' : ''}${
-            selected ? ' is-selected' : ''
-          }`}
-          data-workspace-key={ws.workspaceKey}
-          data-managed={unmanaged ? 'false' : 'true'}
-          data-standalone={ws.logicalProjectId === null ? 'true' : undefined}
-          data-pinned={ws.pinned ? 'true' : undefined}
-          data-workspace-kind={!unmanaged ? ws.kind ?? 'checkout' : undefined}
-          data-context-type="project"
-          data-project-id={projectId}
-          data-host-id={ws.hostId}
-          data-workspace-host={host.id}
-          data-workspace-verification-state={verificationView.state}
-          data-cwd={ws.cwd ?? ''}
-        >
-          <button
-            type="button"
-            className="paseo-workspace__chevron"
-            aria-expanded={expanded}
-            aria-label={
-              expanded
-                ? t('rail.workspace.collapseSessions', { name: ws.name })
-                : t('rail.workspace.expandSessions', { name: ws.name })
-            }
-            data-workspace-toggle={ws.workspaceKey}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleWorkspace?.(ws.workspaceKey);
-            }}
-          >
-            {expanded ? (
-              <ChevronDown size={11} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={11} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            className="paseo-workspace__main"
-            aria-current={selected ? 'true' : undefined}
-            title={tooltip}
-            onClick={() => onSelectWorkspace(ws)}
-          >
-            <Icon size={unmanaged ? 12 : 13} aria-hidden="true" />
-            {ws.pinned ? (
-              <span className="ws-pin-badge" title={t('workspace.noProject.pinnedBadge')}>
-                <Pin size={11} aria-hidden="true" />
-              </span>
-            ) : null}
-            <span className="paseo-workspace__copy">
-              <span className="paseo-workspace__name">{ws.name}</span>
-              <span
-                className="paseo-workspace__host"
-                data-workspace-host-badge={host.id}
-                title={host.name}
-              >
-                {host.name}
-              </span>
-              {!unmanaged && ws.branch ? (
-                <span className="paseo-workspace__branch" title={ws.branch}>
-                  {ws.branch}
-                </span>
-              ) : null}
-            </span>
-            {unverified && !warningIgnored ? (
-              <span
-                className="paseo-workspace__warning"
-                title={unverifiedTooltip}
-                aria-label={unverifiedTooltip}
-              >
-                <AlertTriangle size={11} aria-hidden="true" />
-              </span>
-            ) : null}
-            <WorkspaceBadges node={ws} selected={selected} />
-          </button>
-          {unmanaged ? (
-            ws.cwd && onManageWorkspace ? (
-              <button
-                type="button"
-                className="paseo-workspace__adopt"
-                title={t('rail.workspace.manageTitle', { name: ws.name })}
-                aria-label={t('rail.workspace.manageTitle', { name: ws.name })}
-                onClick={() => onManageWorkspace(ws)}
-              >
-                {t('rail.workspace.manage')}
-              </button>
-            ) : null
-          ) : (
-            <>
-              {unverified && verificationView.canVerify && ws.workspaceId ? (
-                <IconButton
-                  className="paseo-workspace__new paseo-workspace__verify"
-                  icon={ShieldCheck}
-                  iconSize={12}
-                  label={t('common.workspacePreview.verifyAction')}
-                  data-workspace-verify={ws.workspaceId}
-                  disabled={verifying}
-                  onClick={() => void verifyWorkspaceById(ws.workspaceId!)}
-                />
-              ) : null}
-              {ws.workspaceId && onToggleWorkspacePin ? (
-                <IconButton
-                  icon={Pin}
-                  iconSize={11}
-                  label={ws.pinned ? t('workspace.noProject.unpin') : t('workspace.noProject.pin')}
-                  data-workspace-pin={ws.workspaceId}
-                  onClick={() => onToggleWorkspacePin(ws, !ws.pinned)}
-                />
-              ) : null}
-              {ws.workspaceId && onRequestArchiveWorkspace ? (
-                <IconButton
-                  icon={Archive}
-                  iconSize={11}
-                  label={t('workspace.noProject.archive')}
-                  data-workspace-archive={ws.workspaceId}
-                  onClick={() => onRequestArchiveWorkspace(ws)}
-                />
-              ) : null}
-              <IconButton
-                className="paseo-workspace__new"
-                icon={Plus}
-                iconSize={12}
-                label={t('rail.workspace.newSession', { name: ws.name })}
-                onClick={() => onNewSessionForWorkspace(ws)}
-              />
-            </>
-          )}
-        </div>
-        {ws.workspaceId && verifyErrors[ws.workspaceId] ? (
-          <div className="paseo-workspace__verify-error" role="alert">
-            {verifyErrors[ws.workspaceId]}
-          </div>
-        ) : null}
-
-        {expanded && unverified && ws.workspaceId ? (
-          <WorkspaceDirectoryPreview
-            workspaceId={ws.workspaceId}
-            hostId={ws.hostId}
-            hostName={host.name}
-            cwd={ws.cwd ?? ''}
-            compact
-            verificationState={rawState}
-            verificationContext={ws.verification?.context ?? null}
-            warningIgnored={warningIgnored}
-            onToggleWarning={(ignored) =>
-              onToggleWorkspaceWarning?.(ws, ignored)
-            }
-            onOpenSettings={onOpenSettings}
-            onVerifyingChange={(id, active) =>
-              setVerifyingWorkspaceIds((current) => {
-                const next = new Set(current);
-                if (active) next.add(id);
-                else next.delete(id);
-                return next;
-              })
-            }
-          />
-        ) : null}
-
-        {expanded ? (
-          <WorkspaceSessionsList
-            node={ws}
-            selectedHostId={selectedHostId}
-            selectedSessionId={selectedSessionId}
-            archivedView={archivedView}
-            unread={unread}
-            visibleLimit={visibleLimits[ws.workspaceKey] ?? INLINE_SESSION_PAGE_SIZE}
-            onShowMore={() => showMoreFor(ws.workspaceKey)}
-            onSelectSession={onSelectSession}
-            onOpenSessionInNewTab={onOpenSessionInNewTab}
-          />
-        ) : null}
-      </div>
+      <ProjectFirstWorkspaceTree
+        model={model}
+        selectedWorkspaceKey={selectedWorkspaceKey}
+        collapsedProjects={collapsedProjects}
+        standaloneExpanded={standaloneExpanded}
+        unmanagedExpanded={unmanagedAllExpanded}
+        onToggleProject={(projectId) => {
+          setCollapsedProjects((current) => {
+            const next = toggled(current, projectId);
+            saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
+            return next;
+          });
+        }}
+        onToggleStandalone={() => setStandaloneExpanded((current) => !current)}
+        onToggleUnmanaged={() => setUnmanagedAllExpanded((current) => !current)}
+        renderWorkspace={renderWorkspaceNode}
+        onSelectWorkspace={onSelectWorkspace}
+        onNewSessionForWorkspace={onNewSessionForWorkspace}
+        onCreateStandalone={onCreateStandaloneWorkspace}
+        onToggleWorkspacePin={onToggleWorkspacePin}
+        onRequestArchiveWorkspace={onRequestArchiveWorkspace}
+        defaultHostId={hostNodes[0]?.host.id ?? null}
+      />
     );
-  };
+  }
 
   return (
-    <div className="paseo-tree" role="tree" aria-label={t('rail.title.workspaces')}>
+    <div
+      className="paseo-tree paseo-tree--by-host"
+      role="tree"
+      data-sidebar-grouping="by-host"
+      aria-label={t('rail.title.workspaces')}
+    >
       {hostNodes.map((hostNode) => {
         const { host, workspaces, unmanaged } = hostNode;
         const hostCollapsed = collapsedHosts.has(host.id);
         const unmanagedOpen = expandedUnmanaged.has(host.id);
+        const hostWarning = hostWarnings.find((entry) => entry.hostId === host.id);
 
         return (
           <section
@@ -719,6 +485,7 @@ export function PaseoHostTree({
                 <StatusDot status={host.status} />
                 <span className="paseo-host__name">{host.name}</span>
               </button>
+              {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetryAllWarnings} placement="right" /> : null}
               <IconButton
                 className="paseo-host__add"
                 icon={FolderPlus}
@@ -742,13 +509,13 @@ export function PaseoHostTree({
                         </div>
                       ) : null}
 
-                      {projectWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host))}
+                      {projectWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host, false))}
 
                       <NoProjectWorkspaceGroup
                         hostId={host.id}
                         items={standaloneWorkspaces}
                         selectedWorkspaceKey={selectedWorkspaceKey}
-                        renderItem={(ws) => renderWorkspaceNode(ws, false, host)}
+                        renderItem={(ws) => renderWorkspaceNode(ws, false, host, false)}
                         onSelectWorkspace={onSelectWorkspace}
                         onNewSessionForWorkspace={onNewSessionForWorkspace}
                         onCreateStandalone={onCreateStandaloneWorkspace}
@@ -780,7 +547,7 @@ export function PaseoHostTree({
 
                     {unmanagedOpen ? (
                       <div className="paseo-unmanaged__list" role="group">
-                        {unmanaged.map((dir) => renderWorkspaceNode(dir, true, host))}
+                        {unmanaged.map((dir) => renderWorkspaceNode(dir, true, host, false))}
                       </div>
                     ) : null}
                   </div>

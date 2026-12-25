@@ -97,15 +97,24 @@ test('ActivityBar renders Alt+1..4 tooltips, aria-keyshortcuts, and preserves fo
   );
 
   const orchestrateHtml = tNow('shell.activity.orchestrate').replace(/&/g, '&amp;');
+  const modelsHtml = tNow('shell.activity.models').replace(/&/g, '&amp;');
   assert.match(enHtml, /data-activity-id="sessions"[^>]*data-shortcut="Alt\+1"/);
   assert.match(enHtml, /aria-keyshortcuts="Alt\+1"[^>]*title="Sessions \(Alt\+1\)"/);
   assert.match(enHtml, /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"/);
   assert.match(enHtml, /data-activity-id="plan"[^>]*data-shortcut="Alt\+3"/);
-  assert.match(enHtml, /data-activity-id="orchestrate"[^>]*aria-current="page"/);
+  assert.match(enHtml, /data-activity-id="models"[^>]*data-shortcut="Alt\+4"/);
   assert.match(
     enHtml,
     new RegExp(
-      `aria-keyshortcuts="Alt\\+4"[^>]*title="${orchestrateHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+4\\)"`,
+      `aria-keyshortcuts="Alt\\+4"[^>]*title="${modelsHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+4\\)"`,
+    ),
+  );
+  assert.match(enHtml, /data-activity-id="meetings"[^>]*data-shortcut="Alt\+5"/);
+  assert.match(enHtml, /data-activity-id="orchestrate"[^>]*data-activity-transient="true"[^>]*data-shortcut="Alt\+6"[^>]*aria-current="page"/);
+  assert.match(
+    enHtml,
+    new RegExp(
+      `aria-keyshortcuts="Alt\\+6"[^>]*title="${orchestrateHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+6\\)"`,
     ),
   );
   assert.match(enHtml, /aria-keyshortcuts="Alt\+4"/);

@@ -1,0 +1,136 @@
+/* Issue 582: Borderless centered Quick Resume Start Page.
+ * Strictly uses theme.css semantic variables (zero color literals). */
+
+.workbench-guide.workbench-resume {
+  gap: 20px;
+  width: min(640px, 100%);
+  max-width: 640px;
+  margin: clamp(32px, 10vh, 96px) auto 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.workbench-guide.workbench-resume .workbench-guide__head {
+  min-height: auto;
+  padding: 0 10px;
+  border-bottom: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.workbench-guide.workbench-resume .workbench-guide__head h1 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.workbench-guide.workbench-resume .workbench-guide__head span {
+  color: var(--muted);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__status {
+  padding: 0 10px 14px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__recent {
+  gap: 6px;
+  padding: 0;
+}
+
+.workbench-guide.workbench-resume .workbench-resume__recent-head {
+  padding: 0 10px;
+  color: var(--faint);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__list {
+  gap: 2px;
+}
+
+.workbench-guide.workbench-resume .workbench-resume__item {
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__item:hover {
+  border: 0;
+  background: var(--hover);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__item:focus-visible {
+  border: 0;
+  background: var(--hover);
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__item-meta {
+  gap: 6px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.workbench-guide.workbench-resume .workbench-resume__item-host {
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__item-sep {
+  color: var(--line-strong);
+}
+
+.workbench-guide.workbench-resume .workbench-resume__empty {
+  margin: 0;
+  padding: 6px 10px;
+}
+
+.workbench-guide.workbench-resume .workbench-resume__guide-toggle {
+  padding: 0 2px;
+}
+
+.workbench-guide.workbench-resume .workbench-guide__steps {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.workbench-guide.workbench-resume .workbench-guide__step {
+  padding: 12px 10px;
+  border-top: 1px solid var(--line-subtle);
+  background: transparent;
+}
+
+.workbench-guide.workbench-resume .workbench-guide__step:first-child {
+  border-top: 0;
+}
+
+.workbench-guide.workbench-resume .workbench-guide__step:last-child {
+  border-radius: 0;
+}
+
+@media (max-width: 639px) {
+  .workbench-guide.workbench-resume {
+    width: 100%;
+    margin: 20px auto 24px;
+    gap: 16px;
+  }
+
+  .workbench-guide.workbench-resume .workbench-guide__head,
+  .workbench-guide.workbench-resume .workbench-resume__status,
+  .workbench-guide.workbench-resume .workbench-resume__recent-head,
+  .workbench-guide.workbench-resume .workbench-resume__item,
+  .workbench-guide.workbench-resume .workbench-resume__empty,
+  .workbench-guide.workbench-resume .workbench-guide__step {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+}

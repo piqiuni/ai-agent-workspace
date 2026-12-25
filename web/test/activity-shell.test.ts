@@ -113,9 +113,25 @@ test('WorkspaceHeader removes duplicate global buttons, exposes 4-in-1 inspector
   assert.doesNotMatch(enMarkup, /data-testid="wc-slot"/);
   assert.match(enMarkup, /data-inspector-mode="changes"/);
   assert.match(enMarkup, /data-inspector-mode="terminal"/);
-  assert.match(enMarkup, /data-inspector-mode="preview"/);
+  assert.match(enMarkup, /data-testid="workspace-header-more"/);
+  assert.doesNotMatch(enMarkup, /data-inspector-mode="preview"/);
   assert.match(enMarkup, /data-inspector-mode="worker"/);
   assert.match(enMarkup, /Show Orchestration \/ Agents/);
+  const enMoreMarkup = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      inspector: 'changes',
+      inspectorOpen: false,
+      defaultMoreOpen: true,
+      onInspector: () => {},
+    }),
+  );
+  assert.match(enMoreMarkup, /data-testid="workspace-header-more-menu"/);
+  assert.match(enMoreMarkup, /data-inspector-menu-mode="git"/);
+  assert.match(enMoreMarkup, /data-inspector-menu-mode="preview"/);
+  assert.match(enMoreMarkup, /data-inspector-menu-mode="worker"/);
   assert.match(enMarkup, /<header[^>]*data-tauri-drag-region=""/);
   assert.match(enMarkup, /workspace-header__title"[^>]*data-tauri-drag-region=""/);
   assert.match(enMarkup, /workspace-header__actions"[^>]*data-tauri-drag-region="false"/);
@@ -169,9 +185,14 @@ test('ActivityBar and MobileTabBar preserve Inbox and Settings aria-labels with 
     }),
   );
   assert.match(barMarkup, /data-activity-id="sessions"[^>]*aria-current="page"/);
-  assert.match(barMarkup, /data-activity-id="orchestrate"/);
-  assert.match(barMarkup, /data-activity-id="nodes"/);
-  assert.match(barMarkup, /data-activity-id="extensions"/);
+  assert.match(barMarkup, /data-activity-id="workspaces"/);
+  assert.match(barMarkup, /data-activity-id="plan"/);
+  assert.match(barMarkup, /data-activity-id="models"/);
+  assert.match(barMarkup, /data-activity-id="meetings"/);
+  assert.match(barMarkup, /data-testid="activity-bar-more"/);
+  assert.doesNotMatch(barMarkup, /data-activity-id="orchestrate"/);
+  assert.doesNotMatch(barMarkup, /data-activity-id="nodes"/);
+  assert.doesNotMatch(barMarkup, /data-activity-id="extensions"/);
   assert.match(barMarkup, /aria-label="Approval inbox \(4\)"/);
   assert.match(barMarkup, /class="activity-bar__badge"[^>]*>4</);
   assert.match(barMarkup, /aria-label="Settings"/);

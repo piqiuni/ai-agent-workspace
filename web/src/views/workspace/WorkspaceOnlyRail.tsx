@@ -1,38 +1,18 @@
 import { useMemo, useRef, useState } from 'react';
-import {
-  Archive,
-  ChevronDown,
-  ChevronRight,
-  Folder,
-  FolderKanban,
-  FolderOpen,
-  FolderPlus,
-  GitBranch,
-  Plus,
-  Search,
-  Settings,
-  X,
-} from 'lucide-react';
-import type {
-  Host,
-  LogicalProject,
-  ProjectInfo,
-  SessionSummary,
-  TaskWorkspace,
-  Workspace,
-} from '../../lib/api';
-import { desktopBridge } from '../../lib/desktop';
-import {
-  groupHostWorkspaces,
-  type PaseoHostNode,
-  type PaseoWorkspaceNode,
-} from '../../lib/projectGroups';
-import type { SessionIndexWarningSummary } from '../../lib/sessionIndexWarnings';
+import { Archive, ChevronDown, ChevronRight, Folder, FolderKanban, FolderOpen, FolderPlus, GitBranch, Plus, Search, Settings, X } from 'lucide-react';
+import type { Host, LogicalProject, ProjectInfo, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
+import { groupHostWorkspaces, type PaseoHostNode, type PaseoWorkspaceNode } from '../../lib/projectGroups';
+import { buildProjectFirstGroups } from '../../lib/projectFirstGroups';
+import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../../lib/sessionIndexWarnings';
+import { useAppearanceStudioPrefs, type SidebarGrouping } from '../../lib/uiAppearancePrefs';
 import { normalizeWorkspacePath } from '../../lib/workspaceTabs';
 import { EmptyState, IconButton, StatusDot } from '../../components/ui';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
 import { NoProjectWorkspaceGroup } from '../../components/rail/NoProjectWorkspaceGroup';
+import { ProjectFirstWorkspaceCards } from '../../components/rail/ProjectFirstWorkspaceTree';
+import { HostWarningPopover } from '../../components/rail/HostWarningPopover';
+import { COLLAPSED_PROJECTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from '../../components/rail/railTreeStorage';
 import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
 import { useT } from '../../i18n/store';
 
@@ -41,30 +21,6 @@ if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
 }
 
 const COLLAPSED_HOSTS_KEY = 'sovrel.workspaceMode.collapsedHosts';
-
-function loadCollapsedSet(key: string): Set<string> {
-  try {
-    const raw = desktopBridge.storage.getItem(key);
-    return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
-  } catch {
-    return new Set<string>();
-  }
-}
-
-function saveCollapsedSet(key: string, value: Set<string>): void {
-  try {
-    desktopBridge.storage.setItem(key, JSON.stringify([...value]));
-  } catch {
-    /* private mode */
-  }
-}
-
-function toggled(current: Set<string>, key: string): Set<string> {
-  const next = new Set(current);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  return next;
-}
 
 function workspaceMatchesQuery(
   node: PaseoWorkspaceNode,
@@ -159,10 +115,12 @@ export interface WorkspaceOnlyRailProps {
   approvalCounts?: ReadonlyMap<string, number>;
   openTabCounts?: ReadonlyMap<string, number>;
   indexWarning: SessionIndexWarningSummary | null;
+  sidebarGrouping?: SidebarGrouping;
   drawer?: boolean;
   initialFilter?: string;
   onHostFilter: (value: string) => void;
   onRetrySessions: () => void;
+  onRetryHost?: (hostId: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -205,10 +163,12 @@ export function WorkspaceOnlyRail({
   approvalCounts,
   openTabCounts,
   indexWarning,
+  sidebarGrouping,
   drawer = false,
   initialFilter = '',
   onHostFilter,
   onRetrySessions,
+  onRetryHost,
   onSelectWorkspace,
   onNewSessionForWorkspace,
   onManageWorkspace,
@@ -227,20 +187,28 @@ export function WorkspaceOnlyRail({
   onCloseDrawer,
 }: WorkspaceOnlyRailProps) {
   const { t } = useT();
+  const { studio } = useAppearanceStudioPrefs();
+  const effectiveGrouping = sidebarGrouping ?? studio.sidebarGrouping;
   const asideRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState(initialFilter);
   const [showArchivedTasks, setShowArchivedTasks] = useState(false);
   const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_HOSTS_KEY),
   );
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
+    loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
+  );
+  const [standaloneExpanded, setStandaloneExpanded] = useState(true);
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
     () => new Set<string>(),
   );
+  const [unmanagedAllExpanded, setUnmanagedAllExpanded] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
+  const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
 
   const hostNodes = useMemo(
@@ -368,7 +336,38 @@ export function WorkspaceOnlyRail({
   );
   const filtering = Boolean(query.trim());
 
-  const renderWorkspaceCard = (ws: PaseoWorkspaceNode, unmanaged: boolean) => {
+  const renderOrphanTaskGroups = (hostId?: string) => {
+    const managedKeys = new Set(
+      filteredHostNodes
+        .flatMap((entry) => entry.workspaces)
+        .map((ws) => `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`),
+    );
+    return [...taskWorkspacesByProjectKey.entries()]
+      .filter(([key, list]) => list.length > 0 && (!hostId || key.startsWith(`${hostId}::`)) && !managedKeys.has(key))
+      .map(([projectKey, list]) => {
+        const cwd = list[0]?.projectCwd ?? '';
+        return (
+          <TaskWorkspaceList
+            key={projectKey}
+            listKey={projectKey}
+            items={list}
+            selectedWorkspaceKey={selectedWorkspaceKey}
+            openTabCounts={openTabCounts}
+            orphanLabel={projectFolderLabel(cwd)}
+            orphanCwd={cwd}
+            onSelectTaskWorkspace={onSelectTaskWorkspace}
+            onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+          />
+        );
+      });
+  };
+
+  const renderWorkspaceCard = (
+    ws: PaseoWorkspaceNode,
+    unmanaged: boolean,
+    host?: Host,
+    showHostBadge = false,
+  ) => {
     const selected = ws.workspaceKey === selectedWorkspaceKey;
     const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
     const { sessionCount, runningCount, approvalCount, unreadCount } = ws.status;
@@ -377,6 +376,7 @@ export function WorkspaceOnlyRail({
     const pathHint = compactPathHint(ws.cwd);
     const projectTaskKey = `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`;
     const childTasks = taskWorkspacesByProjectKey.get(projectTaskKey) ?? [];
+    const resolvedHost = host ?? hostById.get(ws.hostId);
 
     return (
       <div key={ws.workspaceKey} className="ws-rail-project-group">
@@ -387,6 +387,7 @@ export function WorkspaceOnlyRail({
           data-workspace-card={ws.workspaceKey}
           data-managed={unmanaged ? 'false' : 'true'}
           data-host-id={ws.hostId}
+          data-workspace-host={ws.hostId}
           data-context-type="project-workspace"
           data-context-id={ws.workspaceKey}
           data-context-label={ws.name}
@@ -403,6 +404,15 @@ export function WorkspaceOnlyRail({
               <span className="ws-rail-card__identity">
                 <Icon size={14} aria-hidden="true" className="ws-rail-card__icon" />
                 <span className="ws-rail-card__name">{ws.name}</span>
+                {showHostBadge && resolvedHost ? (
+                  <span
+                    className="paseo-workspace__host ws-rail-card__host"
+                    data-workspace-host-badge={resolvedHost.id}
+                    title={resolvedHost.name}
+                  >
+                    {resolvedHost.name}
+                  </span>
+                ) : null}
                 {!unmanaged && ws.branch ? (
                   <span className="ws-rail-card__branch" title={ws.branch}>
                     {ws.branch}
@@ -617,12 +627,36 @@ export function WorkspaceOnlyRail({
               </button>
             </div>
           </div>
+        ) : effectiveGrouping === 'by-project' ? (
+          <ProjectFirstWorkspaceCards
+            model={buildProjectFirstGroups(filteredHostNodes, logicalProjects)}
+            selectedWorkspaceKey={selectedWorkspaceKey}
+            collapsedProjects={collapsedProjects}
+            standaloneExpanded={standaloneExpanded}
+            unmanagedExpanded={filtering || unmanagedAllExpanded}
+            onToggleProject={(projectId) => {
+              const next = toggled(collapsedProjects, projectId);
+              setCollapsedProjects(next);
+              saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
+            }}
+            onToggleStandalone={() => setStandaloneExpanded((current) => !current)}
+            onToggleUnmanaged={() => setUnmanagedAllExpanded((current) => !current)}
+            renderCard={renderWorkspaceCard}
+            onSelectWorkspace={onSelectWorkspace}
+            onNewSessionForWorkspace={onNewSessionForWorkspace}
+            onCreateStandalone={standaloneActions?.onCreate}
+            onTogglePin={standaloneActions?.onTogglePin}
+            onRequestArchive={standaloneActions?.onRequestArchive}
+            defaultHostId={focusedHost?.id ?? null}
+            orphanContent={renderOrphanTaskGroups()}
+          />
         ) : (
-          <div className="ws-rail-hosts">
+          <div className="ws-rail-hosts" data-sidebar-grouping="by-host">
             {filteredHostNodes.map((hostNode) => {
               const { host, workspaces: managed, unmanaged } = hostNode;
               const collapsed = !filtering && collapsedHosts.has(host.id);
               const unmanagedOpen = filtering || expandedUnmanaged.has(host.id);
+              const hostWarning = hostWarnings.find((entry) => entry.hostId === host.id);
 
               return (
                 <section
@@ -650,6 +684,7 @@ export function WorkspaceOnlyRail({
                       <StatusDot status={host.status} />
                       <span className="ws-rail-host__name">{host.name}</span>
                     </button>
+                    {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="right" /> : null}
                     <IconButton
                       className="ws-rail-host__add"
                       icon={FolderPlus}
@@ -686,33 +721,7 @@ export function WorkspaceOnlyRail({
                         );
                       })()}
 
-                      {(() => {
-                        const managedKeys = new Set(
-                          managed.map((ws) => `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`),
-                        );
-                        const orphanGroups = [...taskWorkspacesByProjectKey.entries()].filter(
-                          ([key, list]) =>
-                            list.length > 0 &&
-                            key.startsWith(`${host.id}::`) &&
-                            !managedKeys.has(key),
-                        );
-                        return orphanGroups.map(([projectKey, list]) => {
-                          const cwd = list[0]?.projectCwd ?? '';
-                          return (
-                            <TaskWorkspaceList
-                              key={projectKey}
-                              listKey={projectKey}
-                              items={list}
-                              selectedWorkspaceKey={selectedWorkspaceKey}
-                              openTabCounts={openTabCounts}
-                              orphanLabel={projectFolderLabel(cwd)}
-                              orphanCwd={cwd}
-                              onSelectTaskWorkspace={onSelectTaskWorkspace}
-                              onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
-                            />
-                          );
-                        });
-                      })()}
+                      {renderOrphanTaskGroups(host.id)}
 
                       {unmanaged.length > 0 ? (
                         <div className="ws-rail-unmanaged" data-ws-unmanaged-host={host.id}>
@@ -748,19 +757,6 @@ export function WorkspaceOnlyRail({
             })}
           </div>
         )}
-
-        {indexWarning && !loadingSessions ? (
-          <div className="rail-loading" title={indexWarning.detail}>
-            <span>{indexWarning.summary}</span>
-            <button
-              type="button"
-              className="button button--small"
-              onClick={onRetrySessions}
-            >
-              {t('rail.empty.retry')}
-            </button>
-          </div>
-        ) : null}
       </div>
 
       <footer className="rail-foot rail-hostbar" aria-label={t('common.label.hostStatus')}>
@@ -783,6 +779,7 @@ export function WorkspaceOnlyRail({
         ) : (
           <span className="muted rail-status">{t('rail.session.noHost')}</span>
         )}
+        <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
         <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
         <IconButton
           icon={Settings}

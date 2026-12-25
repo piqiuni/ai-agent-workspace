@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AudioLines,
   BarChart3,
@@ -16,9 +16,14 @@ import {
 } from 'lucide-react';
 import type { MessageKey } from '../../i18n/types';
 import {
+  DEFAULT_PINNED_ACTIVITY_IDS,
+  PINNED_ACTIVITIES_STORAGE_KEY,
   loadActivityOrderPref,
+  loadPinnedActivitiesPref,
   moveIdByStep,
   saveActivityOrderPref,
+  savePinnedActivitiesPref,
+  togglePinnedActivityPref,
 } from '../../lib/pluginPrefs';
 
 export type ChatLayoutMode = 'native' | 'workspace';
@@ -330,4 +335,102 @@ export function useActivityRegistry(
     registry.getSnapshot,
     registry.getSnapshot,
   );
+}
+
+export const PINNED_ACTIVITIES_CHANGE_EVENT = 'sovrel:pinned-activities-change';
+
+export interface PartitionedActivities {
+  pinned: ActivityRegistration[];
+  overflow: ActivityRegistration[];
+  activeOverflow: ActivityRegistration | null;
+}
+
+/**
+ * Split registered activities into pinned primary bar icons and secondary
+ * overflow items while keeping any active unpinned activity clearly surfaced.
+ */
+export function partitionActivitiesByPinned(
+  activities: readonly ActivityRegistration[],
+  pinnedIds: readonly string[] = DEFAULT_PINNED_ACTIVITY_IDS,
+  activeActivity?: ActivityId,
+): PartitionedActivities {
+  const pinnedSet = new Set(pinnedIds.map((id) => String(id).trim()).filter(Boolean));
+  const pinned: ActivityRegistration[] = [];
+  const overflow: ActivityRegistration[] = [];
+  let activeOverflow: ActivityRegistration | null = null;
+
+  for (const item of activities) {
+    if (pinnedSet.has(String(item.id))) {
+      pinned.push(item);
+    } else {
+      overflow.push(item);
+      if (activeActivity !== undefined && item.id === activeActivity) {
+        activeOverflow = item;
+      }
+    }
+  }
+  return { pinned, overflow, activeOverflow };
+}
+
+/** Order activities so Alt+1..Alt+9 / Ctrl+1..Ctrl+9 follow pinned icons first, then overflow. */
+export function orderActivitiesForShortcuts(
+  activities: readonly ActivityRegistration[],
+  pinnedIds: readonly string[] = DEFAULT_PINNED_ACTIVITY_IDS,
+): ActivityRegistration[] {
+  const { pinned, overflow } = partitionActivitiesByPinned(activities, pinnedIds);
+  return [...pinned, ...overflow];
+}
+
+function notifyPinnedActivitiesChange(next: readonly string[]): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<string[]>(PINNED_ACTIVITIES_CHANGE_EVENT, { detail: [...next] }),
+  );
+}
+
+/**
+ * Shared client-side pinned activity preferences persisted under
+ * `sovrel.ui.pinnedActivities` and synced across shell components & tabs.
+ */
+export function usePinnedActivities(): [
+  string[],
+  (id: ActivityId) => string[],
+  (nextIds: readonly string[]) => string[],
+] {
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadPinnedActivitiesPref());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLocalChange = (event: Event) => {
+      const detail = (event as CustomEvent<string[]>).detail;
+      setPinnedIds(Array.isArray(detail) ? [...detail] : loadPinnedActivitiesPref());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === PINNED_ACTIVITIES_STORAGE_KEY) {
+        setPinnedIds(loadPinnedActivitiesPref());
+      }
+    };
+    window.addEventListener(PINNED_ACTIVITIES_CHANGE_EVENT, onLocalChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(PINNED_ACTIVITIES_CHANGE_EVENT, onLocalChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const togglePin = useCallback((id: ActivityId): string[] => {
+    const next = togglePinnedActivityPref(String(id));
+    setPinnedIds(next);
+    notifyPinnedActivitiesChange(next);
+    return next;
+  }, []);
+
+  const replacePinned = useCallback((nextIds: readonly string[]): string[] => {
+    const next = savePinnedActivitiesPref(nextIds);
+    setPinnedIds(next);
+    notifyPinnedActivitiesChange(next);
+    return next;
+  }, []);
+
+  return [pinnedIds, togglePin, replacePinned];
 }
