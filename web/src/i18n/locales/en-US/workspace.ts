@@ -19,6 +19,8 @@ export const workspace = {
   'workspace.tabs.statusRunning': 'Running',
   'workspace.tabs.statusDormant': 'Dormant',
   'workspace.tabs.statusIdle': 'Idle',
+  'workspace.tabs.waitingCount': 'Waiting on {count}',
+  'workspace.tabs.heartbeatActive': 'Heartbeat active',
   'workspace.onboarding.title': 'Start a workspace',
   'workspace.onboarding.detectCli': 'Detect an agent CLI',
   'workspace.onboarding.checkCli': 'Check CLI',

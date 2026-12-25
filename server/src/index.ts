@@ -72,6 +72,7 @@ import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
 import { claudeResumeRouter, claudeSettingsRouter } from "./routes/claudeResume.js";
+import { toolPolicyRouter } from "./routes/toolPolicy.js";
 import { handoffRouter } from "./routes/handoff.js";
 import { checkpointsRouter } from "./routes/checkpoints.js";
 import {
@@ -421,6 +422,7 @@ app.use("/api/hosts", claudeResumeRouter);
 app.use("/api/hosts", handoffRouter);
 app.use("/api/hosts", sessionsRouter);
 app.use("/api/settings", claudeSettingsRouter);
+app.use("/api/settings", toolPolicyRouter);
 app.use("/api/hosts", claudeTerminalRouter);
 app.use("/api/hosts", codexTerminalRouter);
 app.use("/api/hosts", shellTerminalRouter);

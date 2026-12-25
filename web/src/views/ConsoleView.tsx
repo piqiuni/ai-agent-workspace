@@ -216,7 +216,7 @@ export function ConsoleView({
     removeApproval, reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
   } = sessionStream;
   const { approvalBusyId, acpConfigBusy, decideApproval, updateAcpConfig } = useSessionActions({
-    hostId: selectedHostId, sessionId: selectedSessionId, onApprovalResolved: removeApproval, onConfigOptions: setAcpConfigOptions, onError: setError,
+    hostId: selectedHostId, sessionId: selectedSessionId, configOptions: acpConfigOptions, onApprovalResolved: removeApproval, onConfigOptions: setAcpConfigOptions, onError: setError,
   });
   const indexWarning = sessionsLoadError ? { hosts: [], summary: t('console.error.sessionRefresh'), detail: sessionsLoadError } : summarizeSessionIndexWarnings(indexWarnings, hosts, t);
   const activeTabView = workspaceTabs.activeTab;

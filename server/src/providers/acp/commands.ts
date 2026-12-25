@@ -8,7 +8,79 @@ import {
 import { notify } from "./projection.js";
 import type { AcpSessionState } from "./sessionStore.js";
 
-export function applyConfigOptions(state: AcpSessionState, values: unknown): void {
+const THINKING_ID_RE = /^(?:thought_level|thinking_level|thinking|reasoning_effort|reasoning)$/i;
+
+export function isAcpModelOption(option: Pick<AcpConfigOption, "id" | "category">): boolean {
+  return option.category === "model" || option.id.toLowerCase() === "model";
+}
+
+export function isAcpThinkingOption(option: Pick<AcpConfigOption, "id" | "category">): boolean {
+  return (
+    option.category === "thought_level" ||
+    option.category === "thinking_level" ||
+    THINKING_ID_RE.test(option.id)
+  );
+}
+
+function activeModelValue(options: readonly AcpConfigOption[]): string | null {
+  const modelOption = options.find(isAcpModelOption);
+  return modelOption && typeof modelOption.currentValue === "string" && modelOption.currentValue
+    ? modelOption.currentValue
+    : null;
+}
+
+/**
+ * Clears or re-normalizes stale thinking-level metadata when switching models
+ * so a previous model's thinking option ID never breaks subsequent ACP turns.
+ */
+export function resetStaleAcpThinkingOptions(
+  previousOptions: readonly AcpConfigOption[],
+  nextOptions: readonly AcpConfigOption[],
+  options: { forceReset?: boolean } = {},
+): { configOptions: AcpConfigOption[]; thinkingReset: boolean } {
+  const prevModel = activeModelValue(previousOptions);
+  const nextModel = activeModelValue(nextOptions);
+  const modelChanged =
+    Boolean(options.forceReset) || (prevModel !== null && nextModel !== null && prevModel !== nextModel);
+  if (!modelChanged) {
+    return { configOptions: [...nextOptions], thinkingReset: false };
+  }
+  let thinkingReset = false;
+  const sanitized: AcpConfigOption[] = [];
+  for (const option of nextOptions) {
+    if (!isAcpThinkingOption(option)) {
+      sanitized.push(option);
+      continue;
+    }
+    if (option.type !== "select") {
+      thinkingReset = true;
+      continue;
+    }
+    const choices = option.options ?? [];
+    if (choices.length === 0) {
+      thinkingReset = true;
+      continue;
+    }
+    const current = typeof option.currentValue === "string" ? option.currentValue : "";
+    const stillValid = choices.some((entry) => entry.value === current);
+    if (!stillValid) {
+      thinkingReset = true;
+      sanitized.push({
+        ...option,
+        currentValue: "",
+      });
+    } else {
+      sanitized.push(option);
+    }
+  }
+  return { configOptions: sanitized, thinkingReset };
+}
+
+export function applyConfigOptions(
+  state: AcpSessionState,
+  values: unknown,
+  meta: { forceThinkingReset?: boolean } = {},
+): void {
   if (!Array.isArray(values)) return;
   const options: AcpConfigOption[] = [];
   for (const entry of values.slice(0, MAX_CONFIG_OPTIONS)) {
@@ -51,8 +123,17 @@ export function applyConfigOptions(state: AcpSessionState, values: unknown): voi
       options: type === "select" ? flat.filter((entry) => entry.value) : null,
     });
   }
-  state.configOptions = options;
-  notify(state, "config", { configOptions: options });
+  const { configOptions, thinkingReset } = resetStaleAcpThinkingOptions(
+    state.configOptions,
+    options,
+    { forceReset: meta.forceThinkingReset },
+  );
+  state.configOptions = configOptions;
+  notify(
+    state,
+    "config",
+    thinkingReset ? { configOptions, thinkingReset: true } : { configOptions },
+  );
 }
 
 export function applyCommands(state: AcpSessionState, values: unknown): void {

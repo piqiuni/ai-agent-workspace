@@ -38,7 +38,11 @@ import {
   pushTurnPatch,
   updateStatus,
 } from "./projection.js";
-import { applyConfigOptions } from "./commands.js";
+import {
+  applyConfigOptions,
+  isAcpModelOption,
+  isAcpThinkingOption,
+} from "./commands.js";
 import { attachSession, handleSessionUpdate } from "./updates.js";
 import { setLocalAgyHubTurnActive } from "../../sessions/localAgySessions.js";
 
@@ -610,6 +614,7 @@ export async function setAcpConfigOption(
   }
   clearIdleReleaseTimer(state);
   try {
+    const switchingModel = isAcpModelOption(option) && option.currentValue !== value;
     const result = (await state.adapter.request(
       "session/set_config_option",
       {
@@ -620,7 +625,17 @@ export async function setAcpConfigOption(
       },
       20_000,
     )) as Record<string, unknown>;
-    applyConfigOptions(state, result?.configOptions);
+    if (Array.isArray(result?.configOptions)) {
+      applyConfigOptions(state, result.configOptions, { forceThinkingReset: switchingModel });
+    } else if (switchingModel) {
+      // Adapter omitted updated configOptions on model switch: update model value
+      // and drop stale thinking-level metadata so old options cannot break turns.
+      const next = state.configOptions
+        .filter((entry) => !isAcpThinkingOption(entry))
+        .map((entry) => (entry.id === configId ? { ...entry, currentValue: value } : entry));
+      state.configOptions = next;
+      notify(state, "config", { configOptions: next, thinkingReset: true });
+    }
     return state.configOptions;
   } finally {
     scheduleIdleRelease(state);

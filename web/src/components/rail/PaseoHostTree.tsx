@@ -99,7 +99,7 @@ function WorkspaceBadges({
   selected: boolean;
 }) {
   const { t } = useT();
-  const { runningCount, approvalCount, unreadCount, sessionCount } = node.status;
+  const { runningCount, waitingCount, approvalCount, unreadCount, sessionCount, heartbeatActive } = node.status;
   const swarmActiveCount = node.sessions.reduce(
     (sum, session) => sum + swarmLiveActiveCount(session.swarmSummary, normalizeSessionOwnership(session).status),
     0,
@@ -131,6 +131,23 @@ function WorkspaceBadges({
           })}
         >
           {delegationActiveCount}
+        </span>
+      ) : null}
+      {heartbeatActive ? (
+        <span
+          className="paseo-heartbeat-dot"
+          title={t('rail.workspace.heartbeatActive')}
+          aria-label={t('rail.workspace.heartbeatActive')}
+          role="img"
+        />
+      ) : null}
+      {waitingCount > 0 ? (
+        <span
+          className="paseo-badge paseo-badge--waiting"
+          title={t('rail.workspace.waitingBadge', { count: waitingCount })}
+          aria-label={t('rail.workspace.waitingBadge', { count: waitingCount })}
+        >
+          {waitingCount}
         </span>
       ) : null}
       {runningCount > 0 ? (
@@ -323,6 +340,23 @@ function WorkspaceSessionsList({
                 count={session.delegationCount}
                 activeCount={session.activeDelegationCount}
               />
+              {session.heartbeatActive === true ? (
+                <span
+                  className="paseo-heartbeat-dot"
+                  title={t('rail.session.heartbeatActive')}
+                  aria-label={t('rail.session.heartbeatActive')}
+                  role="img"
+                />
+              ) : null}
+              {(session.waitingCount ?? 0) > 0 ? (
+                <span
+                  className="paseo-badge paseo-badge--waiting"
+                  title={t('rail.session.waitingCount', { count: session.waitingCount ?? 0 })}
+                  aria-label={t('rail.session.waitingCount', { count: session.waitingCount ?? 0 })}
+                >
+                  {session.waitingCount}
+                </span>
+              ) : null}
               <span
                 className="paseo-session-row__time"
                 title={formatAbsoluteTimestamp(session.updatedAt)}

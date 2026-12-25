@@ -5,6 +5,7 @@ import {
   type SessionExternalActivityEvidence,
   withExternalActivity,
 } from "./ownershipEvidence.js";
+import { reconcileStaleParentSessionStatus } from "./subagentProjection.js";
 
 const GENERIC_NATIVE_TITLE_RE =
   /^(?:AGY · [A-Za-z0-9]{4,}|Untitled\b|New (?:AGY|Codex|Claude) |Codex · |Claude · )/i;
@@ -85,6 +86,9 @@ export interface MergeableNativeSession {
   paseoProvider?: string | null;
   externalBusy?: boolean;
   externalActivity?: SessionExternalActivityEvidence | null;
+  heartbeatAt?: number | null;
+  heartbeatActive?: boolean;
+  staleSubagentsCleared?: number;
 }
 
 export function enrichNativeSessionWithPaseo<T extends MergeableNativeSession>(
@@ -134,6 +138,13 @@ export function enrichNativeSessionWithPaseo<T extends MergeableNativeSession>(
     normalizedNative.updatedAt !== null || paseo.updatedAt !== null
       ? Math.max(normalizedNative.updatedAt ?? 0, paseo.updatedAt ?? 0) || null
       : null;
+  const paseoWasStaleRunning =
+    (paseo.status === "running" || paseo.status === "waiting") && !paseoRunning;
+  const heartbeat = reconcileStaleParentSessionStatus(
+    mergedStatus === "running" || mergedStatus === "waiting" ? mergedStatus : "idle",
+    mergedUpdatedAt,
+    { staleAfterMs: PASEO_RUNNING_STALE_MS, now },
+  );
 
   return {
     ...normalizedNative,
@@ -143,10 +154,15 @@ export function enrichNativeSessionWithPaseo<T extends MergeableNativeSession>(
     reasoningEffort:
       normalizedNative.reasoningEffort || paseo.reasoningEffort || null,
     updatedAt: mergedUpdatedAt,
-    status: mergedStatus,
-    liveOwner: mergedLiveOwner,
-    externalBusy: mergedExternalBusy,
-    externalActivity: mergedExternalBusy ? externalBase.externalActivity : null,
+    status: heartbeat.staleCleared && !hubOwnedRunning ? "idle" : mergedStatus,
+    liveOwner: heartbeat.staleCleared && !hubOwnedRunning ? null : mergedLiveOwner,
+    externalBusy: heartbeat.staleCleared ? false : mergedExternalBusy,
+    externalActivity: heartbeat.staleCleared ? null : (mergedExternalBusy ? externalBase.externalActivity : null),
+    heartbeatAt: heartbeat.heartbeatActive ? mergedUpdatedAt : null,
+    heartbeatActive: heartbeat.heartbeatActive,
+    ...(paseoWasStaleRunning || heartbeat.staleCleared
+      ? { staleSubagentsCleared: (normalizedNative.staleSubagentsCleared ?? 0) + 1 }
+      : {}),
     originSource: "paseo",
     paseoAgentId: paseo.agentId,
     paseoProvider: paseo.paseoProvider,

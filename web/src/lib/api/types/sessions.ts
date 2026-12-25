@@ -103,6 +103,10 @@ export interface SessionSummary {
   externalBusy?: boolean;
   externalActivity?: SessionExternalActivityEvidence | null;
   canDirectResume?: boolean;
+  waitingCount?: number;
+  heartbeatAt?: number | null;
+  heartbeatActive?: boolean;
+  staleSubagentsCleared?: number;
   turnCount?: number;
   forkOrigin?: ConversationForkOrigin | null;
   swarmSummary?: AgySwarmSummary | null;
