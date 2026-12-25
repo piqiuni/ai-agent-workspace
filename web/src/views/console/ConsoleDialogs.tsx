@@ -14,6 +14,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { resolveWorkspaceKeyForSession } from '../../lib/workspaceTabs';
 import { LazyPanel, preloadLazyPanel } from '../../components/LazyPanel';
+import type { SettingsTargetRequest } from './useConsoleDialogs';
 
 const loadSettingsDrawer = () =>
   import('../SettingsDrawer').then((module) => ({
@@ -92,6 +93,7 @@ export interface ConsoleDialogsProps {
   newSessionHostId?: string | null;
   newSessionCwd?: string | null;
   settingsOpen: boolean;
+  settingsTarget?: SettingsTargetRequest | null;
   projectImportOpen: boolean;
   inboxOpen: boolean;
   tasksOpen: boolean;
@@ -187,6 +189,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     newSessionHostId = null,
     newSessionCwd = null,
     settingsOpen,
+    settingsTarget = null,
     projectImportOpen,
     inboxOpen,
     tasksOpen,
@@ -264,6 +267,9 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
               onDelegateTask={() => {
                 setDelegationComposeOpen(true);
               }}
+              initialGroup={settingsTarget?.group}
+              initialSection={settingsTarget?.section}
+              settingsTargetRevision={settingsTarget?.revision}
             />
           )}
         />

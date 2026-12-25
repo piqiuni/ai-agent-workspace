@@ -32,7 +32,10 @@ import {
   settingsGroupDefinition,
   type SettingsGroupId,
 } from './settings/groups';
-import { consumePendingSettingsGroup } from './settings/view';
+import {
+  consumePendingSettingsGroup,
+  consumePendingSettingsSection,
+} from './settings/view';
 import { SettingsGroupTabs } from './settings/SettingsGroupTabs';
 import { HostsPanel } from './settings/HostsPanel';
 import { ProviderAccountsPanel } from './accounts/ProviderAccountsPanel';
@@ -137,6 +140,8 @@ export function SettingsDrawer({
   onNewSession,
   onDelegateTask,
   initialGroup = DEFAULT_SETTINGS_GROUP,
+  initialSection = null,
+  settingsTargetRevision = 0,
 }: {
   user: User;
   hosts: Host[];
@@ -153,6 +158,8 @@ export function SettingsDrawer({
   onNewSession: (projectId: string) => void;
   onDelegateTask: () => void;
   initialGroup?: SettingsGroupId;
+  initialSection?: string | null;
+  settingsTargetRevision?: number;
 }) {
   const { t } = useT();
   const admin = user.role === 'admin';
@@ -160,12 +167,55 @@ export function SettingsDrawer({
     const pending = consumePendingSettingsGroup();
     return pending ?? (isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP);
   });
+  const [sectionTarget, setSectionTarget] = useState<{ section: string; revision: number } | null>(
+    () => {
+      const pendingSection = consumePendingSettingsSection() ?? initialSection ?? null;
+      return pendingSection ? { section: pendingSection, revision: settingsTargetRevision } : null;
+    },
+  );
+  const lastRevisionRef = useRef(settingsTargetRevision);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = 0;
+    if (settingsTargetRevision === lastRevisionRef.current) return;
+    lastRevisionRef.current = settingsTargetRevision;
+    if (isSettingsGroupId(initialGroup)) {
+      setGroup(initialGroup);
     }
-  }, [group]);
+    if (initialSection) {
+      setSectionTarget({ section: initialSection, revision: settingsTargetRevision });
+    } else {
+      setSectionTarget(null);
+    }
+  }, [initialGroup, initialSection, settingsTargetRevision]);
+  useEffect(() => {
+    if (!sectionTarget) {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+      return;
+    }
+    if (typeof requestAnimationFrame === 'undefined') return;
+    const safeSection = /^[a-z0-9-]+$/i.test(sectionTarget.section) ? sectionTarget.section : null;
+    if (!safeSection) return;
+    const raf = requestAnimationFrame(() => {
+      const content = scrollContainerRef.current;
+      if (!content) return;
+      const anchor = content.querySelector(`[data-settings-section="${safeSection}"]`);
+      if (anchor) {
+        anchor.scrollIntoView({ block: 'start' });
+        if (anchor instanceof HTMLElement) {
+          if (!anchor.hasAttribute('tabindex')) anchor.setAttribute('tabindex', '-1');
+          anchor.focus({ preventScroll: true });
+        }
+      } else {
+        content.scrollTop = 0;
+      }
+      setSectionTarget(null);
+    });
+    return () => {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+    };
+  }, [group, sectionTarget]);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchIndex, setSearchIndex] = useState(0);
   const [mcpDestination, setMcpDestination] = useState<{ tab: 'mcp' | 'skills'; revision: number }>({

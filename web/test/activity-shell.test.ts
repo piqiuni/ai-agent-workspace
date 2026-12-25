@@ -195,7 +195,29 @@ test('ActivityBar and MobileTabBar preserve Inbox and Settings aria-labels with 
   assert.doesNotMatch(barMarkup, /data-activity-id="extensions"/);
   assert.match(barMarkup, /aria-label="Approval inbox \(4\)"/);
   assert.match(barMarkup, /class="activity-bar__badge"[^>]*>4</);
-  assert.match(barMarkup, /aria-label="Settings"/);
+  assert.match(
+    barMarkup,
+    /data-activity-action="settings"[^>]*aria-label="Settings"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/,
+  );
+  assert.doesNotMatch(barMarkup, /data-testid="settings-quick-popover"/);
+
+  const settingsOpenMarkup = renderToStaticMarkup(
+    createElement(ActivityBar, {
+      activities: BUILT_IN_ACTIVITIES,
+      activeActivity: 'sessions',
+      onSelectActivity: () => {},
+      attentionCount: 0,
+      inboxLabel: 'Approval inbox',
+      defaultSettingsMenuOpen: true,
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.match(
+    settingsOpenMarkup,
+    /data-activity-action="settings"[^>]*aria-expanded="true"[^>]*aria-controls="settings-quick-popover"/,
+  );
+  assert.match(settingsOpenMarkup, /data-testid="settings-quick-popover"/);
 
   const mobileMarkup = renderToStaticMarkup(
     createElement(MobileTabBar, {

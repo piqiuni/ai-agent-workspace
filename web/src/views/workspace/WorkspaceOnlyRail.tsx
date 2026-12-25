@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, ChevronRight, Folder, FolderKanban, FolderOpen, FolderPlus, GitBranch, Plus, Search, Settings, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, Folder, FolderKanban, FolderOpen, FolderPlus, GitBranch, Plus, Search, X } from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
 import { groupHostWorkspaces, type PaseoHostNode, type PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { buildProjectFirstGroups } from '../../lib/projectFirstGroups';
@@ -183,7 +183,6 @@ export function WorkspaceOnlyRail({
   standaloneActions,
   onImportProjects,
   onAddHost,
-  onOpenSettings,
   onCloseDrawer,
 }: WorkspaceOnlyRailProps) {
   const { t } = useT();
@@ -781,11 +780,6 @@ export function WorkspaceOnlyRail({
         )}
         <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
         <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
-        <IconButton
-          icon={Settings}
-          label={t('common.label.settings')}
-          onClick={onOpenSettings}
-        />
       </footer>
     </aside>
   );
