@@ -68,6 +68,37 @@ import {
   type ExternalMcpTranscriptTurnRecord,
 } from "./types.js";
 
+export interface InitialPromptDispatchOptions {
+  userId: string;
+  host: HostRow;
+  target: { provider: "codex" | "agy" | "claude-code"; nativeId: string; threadId: string };
+  prompt: string | undefined;
+  fallbackStatus: string;
+  sendMessage?: typeof executeSessionMessageInput;
+}
+
+export async function dispatchInitialSessionPrompt(
+  options: InitialPromptDispatchOptions,
+): Promise<string> {
+  if (!options.prompt) return options.fallbackStatus;
+  const send = options.sendMessage ?? executeSessionMessageInput;
+  const result = await send({
+    userId: options.userId,
+    host: options.host,
+    target: options.target,
+    body: { text: options.prompt },
+    signal: new AbortController().signal,
+  });
+  if (!result.ok) {
+    throw new ExternalMcpDomainError(
+      "initial_prompt_failed",
+      `session ${options.target.threadId} was created, but initial prompt delivery failed: ${result.error}`,
+      result.status,
+    );
+  }
+  return String(result.payload.status ?? "accepted");
+}
+
 function ownedEnabledHost(userId: string, hostId: string): HostRow {
   const host = getHost(userId, hostId);
   if (!host) throw new ExternalMcpDomainError("not_found", "host not found", 404);
@@ -400,12 +431,21 @@ export function createDefaultExternalMcpBackend(): ExternalMcpBackend {
       if (input.provider === "agy") {
         if (hostSupportsAcp(host) && host.config.kind !== "agent") {
           const state = await createAcpSession(userId, host, cwd);
+          const sessionId = state.canonicalId;
+          const nativeId = sessionId.startsWith("agy:") ? sessionId.slice("agy:".length) : sessionId;
+          const status = await dispatchInitialSessionPrompt({
+            userId,
+            host,
+            target: { provider: "agy", nativeId, threadId: sessionId },
+            prompt: input.prompt,
+            fallbackStatus: String(acpSessionSnapshot(state).session.status ?? "ready"),
+          });
           return {
             provider: "agy",
-            sessionId: state.canonicalId,
+            sessionId,
             hostId: host.id,
             workspaceId: workspace.id,
-            status: String(acpSessionSnapshot(state).session.status ?? "ready"),
+            status,
           };
         }
         if (!hostSupportsAgy(host)) {
@@ -413,12 +453,20 @@ export function createDefaultExternalMcpBackend(): ExternalMcpBackend {
         }
         const cid = crypto.randomUUID();
         const state = await openAgyConversation(userId, host, cid, { cwd, create: true });
+        const sessionId = agySessionId(cid);
+        const status = await dispatchInitialSessionPrompt({
+          userId,
+          host,
+          target: { provider: "agy", nativeId: cid, threadId: sessionId },
+          prompt: input.prompt,
+          fallbackStatus: String(snapshotAgyState(state).session.status ?? "ready"),
+        });
         return {
           provider: "agy",
-          sessionId: agySessionId(cid),
+          sessionId,
           hostId: host.id,
           workspaceId: workspace.id,
-          status: String(snapshotAgyState(state).session.status ?? "ready"),
+          status,
         };
       }
 
@@ -446,12 +494,19 @@ export function createDefaultExternalMcpBackend(): ExternalMcpBackend {
       }
       registerManagedCodexInput(host, sessionId);
       rememberSummary(host.id, sessionId, mapThread(thread));
+      const status = await dispatchInitialSessionPrompt({
+        userId,
+        host,
+        target: { provider: "codex", nativeId: sessionId, threadId: sessionId },
+        prompt: input.prompt,
+        fallbackStatus: "ready",
+      });
       return {
         provider: "codex",
         sessionId,
         hostId: host.id,
         workspaceId: workspace.id,
-        status: "ready",
+        status,
       };
     },
 

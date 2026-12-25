@@ -32,6 +32,7 @@ const {
   JSON_RPC_ERRORS,
 } = await import("../src/mcpServer/types.js");
 const { boundOutputPayload, redactExternalText, redactSecretPatterns } = await import("../src/mcpServer/tools.js");
+const { dispatchInitialSessionPrompt } = await import("../src/mcpServer/backend.js");
 const { hashExternalMcpToken } = await import("../src/mcpServer/tokenStore.js");
 
 ensureMcpTokensSchema(rawSqlite);
@@ -346,9 +347,10 @@ test("JSON-RPC protocol, scope enforcement, user isolation, sanitization, and al
     assert.equal(JSON.parse((await h.rpc(fullAlice.plaintextToken, { jsonrpc: "2.0", id: 15, method: "tools/call", params: { name: "sovrel_create_session", arguments: { hostId: "host-alice-1", provider: "codex", workspaceId: "ws-alice-1", permission: "full" } } })).text).error.code, JSON_RPC_ERRORS.invalidParams);
     assert.equal(JSON.parse((await h.rpc(fullAlice.plaintextToken, { jsonrpc: "2.0", id: 16, method: "tools/call", params: { name: "sovrel_create_session", arguments: { hostId: "host-alice-1", provider: "codex", workspaceId: "ws-bob-1" } } })).text).result.isError, true);
 
-    const validCreate = JSON.parse((await h.rpc(fullAlice.plaintextToken, { jsonrpc: "2.0", id: 17, method: "tools/call", params: { name: "sovrel_create_session", arguments: { hostId: "host-alice-1", provider: "codex", workspaceId: "ws-alice-1", permission: "workspace" } } })).text);
+    const validCreate = JSON.parse((await h.rpc(fullAlice.plaintextToken, { jsonrpc: "2.0", id: 17, method: "tools/call", params: { name: "sovrel_create_session", arguments: { hostId: "host-alice-1", provider: "codex", workspaceId: "ws-alice-1", permission: "workspace", prompt: "Inspect status" } } })).text);
     assert.equal(validCreate.result.structuredContent.sessionId, "sess-created-1");
     assert.equal(h.fake.lastCreateCall?.userId, alice.id);
+    assert.equal(h.fake.lastCreateCall?.input.prompt, "Inspect status");
 
     // Send prompt guards: length limit, paseo read-only, valid write.
     assert.equal(JSON.parse((await h.rpc(fullAlice.plaintextToken, { jsonrpc: "2.0", id: 18, method: "tools/call", params: { name: "sovrel_send_prompt", arguments: { hostId: "host-alice-1", sessionId: "sess-1", text: "a".repeat(EXTERNAL_MCP_MAX_PROMPT_CHARS + 1) } } })).text).error.code, JSON_RPC_ERRORS.invalidParams);
@@ -377,6 +379,70 @@ test("sanitization helpers and output size bounding work cleanly", () => {
   const bounded = boundOutputPayload({ turns: Array.from({ length: 100 }, (_, i) => ({ id: String(i), text: "x".repeat(4_000) })) }, 8_192);
   assert.equal(bounded.truncated, true);
   assert.ok(Buffer.byteLength(JSON.stringify(bounded), "utf8") <= 8_192);
+});
+
+test("dispatchInitialSessionPrompt forwards prompt for codex/agy and surfaces delivery errors clearly", async () => {
+  const host = { id: "host-1", userId: alice.id, config: { name: "Local", kind: "local" as const }, createdAt: 0, updatedAt: 0 };
+  const calls: Array<{ provider: string; nativeId: string; threadId: string; text: unknown }> = [];
+  const codexStatus = await dispatchInitialSessionPrompt({
+    userId: alice.id,
+    host,
+    target: { provider: "codex", nativeId: "t-1", threadId: "t-1" },
+    prompt: "Run checks",
+    fallbackStatus: "ready",
+    sendMessage: async (input) => {
+      calls.push({ ...input.target, text: input.body.text });
+      return { ok: true, payload: { status: "running" } };
+    },
+  });
+  assert.equal(codexStatus, "running");
+
+  const agyStatus = await dispatchInitialSessionPrompt({
+    userId: alice.id,
+    host,
+    target: { provider: "agy", nativeId: "cid-1", threadId: "agy:cid-1" },
+    prompt: "Explain diff",
+    fallbackStatus: "ready",
+    sendMessage: async (input) => {
+      calls.push({ ...input.target, text: input.body.text });
+      return { ok: true, payload: {} };
+    },
+  });
+  assert.equal(agyStatus, "accepted");
+  assert.deepEqual(calls, [
+    { provider: "codex", nativeId: "t-1", threadId: "t-1", text: "Run checks" },
+    { provider: "agy", nativeId: "cid-1", threadId: "agy:cid-1", text: "Explain diff" },
+  ]);
+
+  const noPromptStatus = await dispatchInitialSessionPrompt({
+    userId: alice.id,
+    host,
+    target: { provider: "codex", nativeId: "t-2", threadId: "t-2" },
+    prompt: undefined,
+    fallbackStatus: "ready",
+    sendMessage: async () => {
+      throw new Error("should not be called");
+    },
+  });
+  assert.equal(noPromptStatus, "ready");
+
+  await assert.rejects(
+    () =>
+      dispatchInitialSessionPrompt({
+        userId: alice.id,
+        host,
+        target: { provider: "codex", nativeId: "t-3", threadId: "t-3" },
+        prompt: "Failing prompt",
+        fallbackStatus: "ready",
+        sendMessage: async () => ({ ok: false, status: 409, code: "host_offline", error: "host offline" }),
+      }),
+    (error: unknown) =>
+      error instanceof ExternalMcpDomainError &&
+      error.code === "initial_prompt_failed" &&
+      error.status === 409 &&
+      error.message.includes("t-3") &&
+      error.message.includes("host offline"),
+  );
 });
 
 test("stdio bridge script forwards JSON-RPC over loopback and enforces security guards", async () => {

@@ -273,7 +273,15 @@ app.use((req: Request, res: Response, next) => {
   }
   next();
 });
-app.use(express.json({ limit: "8mb" }));
+const globalJsonParser = express.json({ limit: "8mb" });
+app.use((req: Request, res: Response, next) => {
+  // Let /api/mcp/external parse with its own 256 KiB limit and JSON-RPC -32700 error handler.
+  if (req.path === "/api/mcp/external" || req.path.startsWith("/api/mcp/external/")) {
+    next();
+    return;
+  }
+  globalJsonParser(req, res, next);
+});
 
 function cookies(req: Request): Record<string, string> {
   const header = req.headers.cookie;
