@@ -4,6 +4,7 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  EyeOff,
   Folder,
   FolderOpen,
   GitBranch,
@@ -20,6 +21,7 @@ import { workspaceWarningKey } from '../../lib/workspaceWarningPrefs';
 import { describeWorkspaceVerificationSnapshot } from '../../lib/workspaceVerification';
 import { IconButton } from '../ui';
 import { useT } from '../../i18n/store';
+import { HostBadge } from './HostBadge';
 import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
 
 export function WorkspaceBadges({
@@ -123,6 +125,7 @@ export interface WorkspaceTreeRowProps {
   unmanaged: boolean;
   host: Host;
   showHostBadge: boolean;
+  flattenedProjectId?: string | null;
   selected: boolean;
   expanded: boolean;
   verifying: boolean;
@@ -132,6 +135,7 @@ export interface WorkspaceTreeRowProps {
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onHideUnmanagedWorkspace?: (node: PaseoWorkspaceNode) => void;
   onToggleWorkspaceWarning?: (node: PaseoWorkspaceNode, ignored: boolean) => void;
   onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
   onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -146,6 +150,7 @@ export function WorkspaceTreeRow({
   unmanaged,
   host,
   showHostBadge,
+  flattenedProjectId = null,
   selected,
   expanded,
   verifying,
@@ -155,6 +160,7 @@ export function WorkspaceTreeRow({
   onSelectWorkspace,
   onNewSessionForWorkspace,
   onManageWorkspace,
+  onHideUnmanagedWorkspace,
   onToggleWorkspaceWarning,
   onToggleWorkspacePin,
   onRequestArchiveWorkspace,
@@ -197,6 +203,7 @@ export function WorkspaceTreeRow({
         data-workspace-key={ws.workspaceKey}
         data-managed={unmanaged ? 'false' : 'true'}
         data-standalone={ws.logicalProjectId === null ? 'true' : undefined}
+        data-flattened-project={flattenedProjectId ?? undefined}
         data-pinned={ws.pinned ? 'true' : undefined}
         data-workspace-kind={!unmanaged ? ws.kind ?? 'checkout' : undefined}
         data-context-type="project"
@@ -242,15 +249,7 @@ export function WorkspaceTreeRow({
           ) : null}
           <span className="paseo-workspace__copy">
             <span className="paseo-workspace__name">{ws.name}</span>
-            {showHostBadge ? (
-              <span
-                className="paseo-workspace__host"
-                data-workspace-host-badge={host.id}
-                title={host.name}
-              >
-                {host.name}
-              </span>
-            ) : null}
+            {showHostBadge ? <HostBadge host={host} /> : null}
             {!unmanaged && ws.branch ? (
               <span className="paseo-workspace__branch" title={ws.branch}>
                 {ws.branch}
@@ -269,17 +268,33 @@ export function WorkspaceTreeRow({
           <WorkspaceBadges node={ws} selected={selected} />
         </button>
         {unmanaged ? (
-          ws.cwd && onManageWorkspace ? (
-            <button
-              type="button"
-              className="paseo-workspace__adopt"
-              title={t('rail.workspace.manageTitle', { name: ws.name })}
-              aria-label={t('rail.workspace.manageTitle', { name: ws.name })}
-              onClick={() => onManageWorkspace(ws)}
-            >
-              {t('rail.workspace.manage')}
-            </button>
-          ) : null
+          <span className="paseo-workspace__unmanaged-actions">
+            {ws.cwd && onManageWorkspace ? (
+              <button
+                type="button"
+                className="paseo-workspace__adopt"
+                data-unmanaged-manage={ws.workspaceKey}
+                title={t('rail.workspace.manageTitle', { name: ws.name })}
+                aria-label={t('rail.workspace.manageTitle', { name: ws.name })}
+                onClick={() => onManageWorkspace(ws)}
+              >
+                {t('rail.workspace.manage')}
+              </button>
+            ) : null}
+            {onHideUnmanagedWorkspace ? (
+              <button
+                type="button"
+                className="paseo-workspace__hide"
+                data-unmanaged-hide={ws.workspaceKey}
+                title={t('rail.workspace.hideUnmanagedTitle', { name: ws.name })}
+                aria-label={t('rail.workspace.hideUnmanagedTitle', { name: ws.name })}
+                onClick={() => onHideUnmanagedWorkspace(ws)}
+              >
+                <EyeOff size={11} aria-hidden="true" />
+                <span>{t('rail.workspace.hideUnmanaged')}</span>
+              </button>
+            ) : null}
+          </span>
         ) : (
           <span className="paseo-workspace__actions">
             {unverified && verificationView.canVerify && ws.workspaceId ? (

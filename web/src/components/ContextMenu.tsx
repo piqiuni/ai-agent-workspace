@@ -29,8 +29,13 @@ import {
   MailOpen,
   MessageSquare,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   Scissors,
+  Settings,
+  ShieldCheck,
+  SquareTerminal,
   Tag,
   X,
 } from 'lucide-react';
@@ -98,6 +103,11 @@ const ICON_COMPONENTS = {
   eye: Eye,
   download: Download,
   image: ImageIcon,
+  pin: Pin,
+  'pin-off': PinOff,
+  'shield-check': ShieldCheck,
+  terminal: SquareTerminal,
+  settings: Settings,
 } as const;
 
 function MenuIcon({ icon }: { icon?: ContextMenuIconId }): JSX.Element | null {

@@ -1,4 +1,5 @@
 import type { LogicalProject, Workspace } from './api';
+import { normalizeWorkspacePath } from './workspaceTabs';
 
 /**
  * A Workspace row is identified by Host plus its canonical path and project
@@ -6,24 +7,63 @@ import type { LogicalProject, Workspace } from './api';
  * basenames can point at unrelated directories.
  */
 export function canonicalWorkspacePath(cwd: string): string {
-  const unified = (cwd ?? '').trim().replace(/\\/g, '/');
-  const prefix = unified.startsWith('//') ? '//' : unified.startsWith('/') ? '/' : '';
-  const rest = unified
-    .slice(prefix.length)
-    .replace(/\/+/g, '/')
-    .replace(/\/+$/, '');
-  const path = `${prefix}${rest}` || '/';
-  if (/^[A-Za-z]:\//.test(path) || path.startsWith('//')) return path.toLowerCase();
-  return path;
+  return normalizeWorkspacePath(cwd) || '/';
 }
 
-export function workspaceEntityKey(workspace: Workspace): string {
+export function workspaceEntityKey(workspace: Pick<Workspace, 'hostId' | 'cwd'>): string {
   return `${workspace.hostId}::${canonicalWorkspacePath(workspace.cwd)}`;
 }
 
+function mergeDuplicateWorkspace(existing: Workspace, incoming: Workspace): Workspace {
+  if (existing.id === incoming.id) {
+    return {
+      ...existing,
+      ...incoming,
+      projectId: incoming.projectId ?? existing.projectId ?? null,
+      verification:
+        incoming.verification === undefined
+          ? existing.verification
+          : incoming.verification,
+      verificationContext:
+        incoming.verificationContext === undefined
+          ? existing.verificationContext
+          : incoming.verificationContext,
+    };
+  }
+  const incomingVerified = incoming.verification?.state === 'verified';
+  const existingVerified = existing.verification?.state === 'verified';
+  if (incomingVerified && !existingVerified) {
+    return {
+      ...existing,
+      ...incoming,
+      projectId: incoming.projectId ?? existing.projectId ?? null,
+      pinned: incoming.pinned ?? existing.pinned,
+      archived: incoming.archived ?? existing.archived,
+      archivedAt: incoming.archivedAt ?? existing.archivedAt,
+    };
+  }
+  if (existingVerified && !incomingVerified) {
+    return {
+      ...incoming,
+      ...existing,
+      projectId: existing.projectId ?? incoming.projectId ?? null,
+      pinned: existing.pinned ?? incoming.pinned,
+      archived: existing.archived ?? incoming.archived,
+      archivedAt: existing.archivedAt ?? incoming.archivedAt,
+    };
+  }
+  return {
+    ...existing,
+    projectId: existing.projectId ?? incoming.projectId ?? null,
+    pinned: existing.pinned === true || incoming.pinned === true ? true : existing.pinned,
+    archived: existing.archived ?? incoming.archived,
+    archivedAt: existing.archivedAt ?? incoming.archivedAt,
+  };
+}
+
 /**
- * Remove only byte-for-byte duplicate entities. Distinct directories that
- * happen to share a name are preserved.
+ * Remove duplicate entities that resolve to the same `(hostId, canonicalWorkspacePath)`.
+ * Distinct directories that happen to share a name are preserved.
  */
 export function dedupeWorkspaces(workspaces: readonly Workspace[]): Workspace[] {
   const indexByKey = new Map<string, number>();
@@ -32,18 +72,39 @@ export function dedupeWorkspaces(workspaces: readonly Workspace[]): Workspace[] 
     const key = workspaceEntityKey(workspace);
     const existingIndex = indexByKey.get(key);
     if (existingIndex !== undefined) {
-      if (
-        workspace.verification?.state === 'verified' &&
-        rows[existingIndex]?.verification?.state !== 'verified'
-      ) {
-        rows[existingIndex] = workspace;
-      }
+      rows[existingIndex] = mergeDuplicateWorkspace(rows[existingIndex]!, workspace);
       continue;
     }
     indexByKey.set(key, rows.length);
     rows.push(workspace);
   }
   return rows;
+}
+
+/**
+ * Merge workspaces from logical projects and standalone workspace records,
+ * strictly deduplicating by `(hostId, canonicalWorkspacePath)`.
+ */
+export function mergeManagedWorkspaces(
+  logicalProjects: readonly LogicalProject[],
+  workspaces: readonly Workspace[],
+  hostId?: string,
+): Workspace[] {
+  const combined: Workspace[] = [];
+  for (const project of logicalProjects) {
+    for (const workspace of project.workspaces) {
+      if (hostId && workspace.hostId !== hostId) continue;
+      combined.push({
+        ...workspace,
+        projectId: workspace.projectId ?? project.id,
+      });
+    }
+  }
+  for (const workspace of workspaces) {
+    if (hostId && workspace.hostId !== hostId) continue;
+    combined.push(workspace);
+  }
+  return dedupeWorkspaces(combined);
 }
 
 function baseNameOf(path: string): string {

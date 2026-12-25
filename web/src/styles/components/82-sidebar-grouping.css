@@ -246,7 +246,81 @@
   pointer-events: none;
 }
 
-/* 4. Borderless inline Host pill (rendered only in by-project mode) */
+/* 4. Tinted compact Host badge (rendered only in by-project mode) */
+.rail .paseo-host-badge,
+.paseo-host-badge,
+.ws-rail-card__host-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 118px;
+  min-height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-surface);
+  color: var(--accent-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.rail .paseo-workspace.is-selected .paseo-host-badge,
+.paseo-workspace.is-selected .paseo-host-badge,
+.ws-rail-card.is-selected .ws-rail-card__host-badge {
+  border-color: var(--accent-border);
+  background: var(--accent-surface-strong);
+  color: var(--accent-text);
+}
+
+.rail .paseo-workspace__main .paseo-host-badge__icon,
+.paseo-host-badge__icon {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: currentColor;
+}
+
+.host-status-dot--sm .status-dot__dot {
+  width: 5px;
+  height: 5px;
+}
+
+.host-select-with-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.host-select-with-dot select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rail .paseo-host-badge .paseo-workspace__host,
+.paseo-host-badge .paseo-workspace__host,
+.ws-rail-card__host-badge .paseo-workspace__host {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 76px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rail .paseo-workspace__host,
 .paseo-workspace__host,
 .ws-rail-card__host {
@@ -257,8 +331,8 @@
   padding: 0 5px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--surface-raised);
-  color: var(--muted);
+  background: var(--accent-surface);
+  color: var(--accent-text);
   font-size: 10px;
   font-weight: 500;
   line-height: 16px;
@@ -271,8 +345,132 @@
 .paseo-workspace.is-selected .paseo-workspace__host,
 .ws-rail-card.is-selected .ws-rail-card__host {
   border: 0;
-  background: var(--accent-soft);
+  background: var(--accent-surface-strong);
   color: var(--accent-text);
+}
+
+.rail .paseo-workspace.is-selected .paseo-host-badge .paseo-workspace__host,
+.paseo-workspace.is-selected .paseo-host-badge .paseo-workspace__host,
+.ws-rail-card.is-selected .ws-rail-card__host-badge .paseo-workspace__host {
+  background: transparent;
+  color: inherit;
+}
+
+/* Unmanaged directories hint, hide, and restore controls (Issue 608) */
+.paseo-unmanaged__hint {
+  padding: 2px 6px 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.paseo-workspace__unmanaged-actions,
+.ws-rail-card__unmanaged-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  margin-right: 3px;
+}
+
+.paseo-workspace__unmanaged-actions .paseo-workspace__adopt,
+.ws-rail-card__unmanaged-actions .ws-rail-card__adopt {
+  margin-right: 0;
+}
+
+.paseo-workspace__hide,
+.ws-rail-card__hide {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.paseo-workspace__hide:hover,
+.paseo-workspace__hide:focus-visible,
+.ws-rail-card__hide:hover,
+.ws-rail-card__hide:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.paseo-unmanaged__restore {
+  align-self: flex-start;
+  margin: 2px 6px 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.paseo-unmanaged__restore:hover,
+.paseo-unmanaged__restore:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* Collapsible WorkspaceOnlyRail controls (Issue 608) */
+.ws-only-rail__collapse-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.ws-only-rail__collapse-controls .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.ws-rail-card__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.ws-rail-card__chevron:hover,
+.ws-rail-card__chevron:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.task-ws-orphan-head--toggle {
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-ws-orphan-head--toggle:hover,
+.task-ws-orphan-head--toggle:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 /* 5. Borderless session provider pills (subtle tint + leading dot) */

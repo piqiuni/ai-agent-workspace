@@ -78,6 +78,8 @@ export const common = {
   'common.state.muted': '已静音',
   'common.state.online': '在线',
   'common.state.offline': '离线',
+  'common.state.authRequired': '需要认证',
+  'common.state.degraded': '降级',
   'common.state.disabled': '已禁用',
   'common.state.unknown': '未知',
   'common.state.enabled': '已启用',

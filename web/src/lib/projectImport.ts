@@ -8,6 +8,7 @@ import type {
 } from './api';
 import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
+import { normalizeWorkspacePath } from './workspaceTabs';
 
 export type ProjectImportCandidateState =
   | 'new'
@@ -58,10 +59,7 @@ export interface ProjectImportCandidateInput {
 }
 
 export function normalizeImportPath(value: string): string {
-  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
-  return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//')
-    ? normalized.toLowerCase()
-    : normalized;
+  return normalizeWorkspacePath(value);
 }
 
 export function isAbsoluteImportPath(value: string): boolean {

@@ -1,0 +1,267 @@
+import * as React from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  EyeOff,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  Pin,
+  Plus,
+} from 'lucide-react';
+import type { Host, TaskWorkspace } from '../../lib/api';
+import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
+import { IconButton } from '../../components/ui';
+import { HostBadge } from '../../components/rail/HostBadge';
+import { TaskWorkspaceList } from './TaskWorkspaceList';
+import { useT } from '../../i18n/store';
+
+function compactPathHint(cwd: string | null): string {
+  if (!cwd) return '';
+  const cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = cleaned.split('/').filter(Boolean);
+  if (parts.length <= 2) return cleaned;
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
+export interface WorkspaceRailCardProps {
+  ws: PaseoWorkspaceNode;
+  unmanaged: boolean;
+  host?: Host;
+  showHostBadge?: boolean;
+  flattenedProjectId?: string | null;
+  selected: boolean;
+  selectedWorkspaceKey: string | null;
+  openTabCounts?: ReadonlyMap<string, number>;
+  childTasks: readonly TaskWorkspace[];
+  collapsed: boolean;
+  onToggleCollapse: (workspaceKey: string) => void;
+  onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
+  onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
+  onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onHideUnmanagedWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onCreateTaskWorkspace?: (input: {
+    hostId: string;
+    projectCwd: string;
+    projectName: string;
+    defaultWorktree?: boolean;
+  }) => void;
+  onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
+}
+
+export function WorkspaceRailCard({
+  ws,
+  unmanaged,
+  host,
+  showHostBadge = false,
+  flattenedProjectId = null,
+  selected,
+  selectedWorkspaceKey,
+  openTabCounts,
+  childTasks,
+  collapsed,
+  onToggleCollapse,
+  onSelectWorkspace,
+  onNewSessionForWorkspace,
+  onManageWorkspace,
+  onHideUnmanagedWorkspace,
+  onCreateTaskWorkspace,
+  onSelectTaskWorkspace,
+  onNewSessionForTaskWorkspace,
+}: WorkspaceRailCardProps) {
+  const { t } = useT();
+  const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
+  const { sessionCount, runningCount, approvalCount, unreadCount } = ws.status;
+  const openTabs = openTabCounts?.get(ws.workspaceKey) ?? 0;
+  const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
+  const pathHint = compactPathHint(ws.cwd);
+  const hasSubItems = childTasks.length > 0;
+
+  return (
+    <div
+      className={`ws-rail-project-group${collapsed && hasSubItems ? ' is-collapsed' : ''}`}
+      data-ws-group={ws.workspaceKey}
+    >
+      <div
+        className={`ws-rail-card${selected ? ' is-selected' : ''}${
+          unmanaged ? ' ws-rail-card--unmanaged' : ''
+        }`}
+        data-workspace-card={ws.workspaceKey}
+        data-managed={unmanaged ? 'false' : 'true'}
+        data-standalone={ws.logicalProjectId === null ? 'true' : undefined}
+        data-flattened-project={flattenedProjectId ?? undefined}
+        data-pinned={ws.pinned ? 'true' : undefined}
+        data-host-id={ws.hostId}
+        data-workspace-host={ws.hostId}
+        data-context-type="project-workspace"
+        data-context-id={ws.workspaceKey}
+        data-context-label={ws.name}
+        data-context-path={ws.cwd ?? ''}
+      >
+        {hasSubItems ? (
+          <button
+            type="button"
+            className="ws-rail-card__chevron"
+            aria-expanded={!collapsed}
+            aria-label={
+              collapsed
+                ? t('workspace.mode.expandWorkspace', { name: ws.name })
+                : t('workspace.mode.collapseWorkspace', { name: ws.name })
+            }
+            title={
+              collapsed
+                ? t('workspace.mode.expandWorkspace', { name: ws.name })
+                : t('workspace.mode.collapseWorkspace', { name: ws.name })
+            }
+            data-ws-card-toggle={ws.workspaceKey}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleCollapse(ws.workspaceKey);
+            }}
+          >
+            {collapsed ? (
+              <ChevronRight size={12} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={12} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          className="ws-rail-card__main"
+          aria-current={selected ? 'true' : undefined}
+          title={tooltip}
+          onClick={() => onSelectWorkspace(ws)}
+        >
+          <span className="ws-rail-card__top">
+            <span className="ws-rail-card__identity">
+              <Icon size={14} aria-hidden="true" className="ws-rail-card__icon" />
+              {ws.pinned ? (
+                <span className="ws-pin-badge" title={t('workspace.noProject.pinnedBadge')}>
+                  <Pin size={11} aria-hidden="true" />
+                </span>
+              ) : null}
+              <span className="ws-rail-card__name">{ws.name}</span>
+              {showHostBadge && host ? (
+                <HostBadge host={host} className="ws-rail-card__host-badge" />
+              ) : null}
+              {!unmanaged && ws.branch ? (
+                <span className="ws-rail-card__branch" title={ws.branch}>
+                  {ws.branch}
+                </span>
+              ) : null}
+            </span>
+            <span className="ws-rail-card__indicators">
+              {unreadCount > 0 && !selected ? (
+                <span
+                  className="ws-rail-card__unread"
+                  title={t('rail.workspace.unreadBadge', { count: unreadCount })}
+                  aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
+                />
+              ) : null}
+              {approvalCount > 0 ? (
+                <span
+                  className="ws-rail-pill ws-rail-pill--approval"
+                  title={t('rail.workspace.approvalBadge', { count: approvalCount })}
+                  aria-label={t('rail.workspace.approvalBadge', { count: approvalCount })}
+                >
+                  {approvalCount}
+                </span>
+              ) : null}
+              {runningCount > 0 ? (
+                <span
+                  className="ws-rail-pill ws-rail-pill--running"
+                  title={t('rail.workspace.runningBadge', { count: runningCount })}
+                  aria-label={t('rail.workspace.runningBadge', { count: runningCount })}
+                >
+                  {t('workspace.mode.activeSessions', { count: runningCount })}
+                </span>
+              ) : null}
+            </span>
+          </span>
+
+          <span className="ws-rail-card__meta">
+            <span className="ws-rail-card__path" title={ws.cwd ?? ''}>
+              {pathHint}
+            </span>
+            <span className="ws-rail-card__counts">
+              {openTabs > 0 ? (
+                <span className="ws-rail-card__tabs-count">
+                  {t('workspace.mode.openTabsCount', { count: openTabs })}
+                </span>
+              ) : null}
+              <span className="ws-rail-card__total-count">
+                {t('workspace.mode.totalSessions', { count: sessionCount })}
+              </span>
+            </span>
+          </span>
+        </button>
+
+        {unmanaged ? (
+          <span className="ws-rail-card__unmanaged-actions">
+            {ws.cwd && onManageWorkspace ? (
+              <button
+                type="button"
+                className="ws-rail-card__adopt"
+                data-unmanaged-manage={ws.workspaceKey}
+                title={t('rail.workspace.manageTitle', { name: ws.name })}
+                aria-label={t('rail.workspace.manageTitle', { name: ws.name })}
+                onClick={() => onManageWorkspace(ws)}
+              >
+                {t('rail.workspace.manage')}
+              </button>
+            ) : null}
+            {onHideUnmanagedWorkspace ? (
+              <button
+                type="button"
+                className="ws-rail-card__hide"
+                data-unmanaged-hide={ws.workspaceKey}
+                title={t('rail.workspace.hideUnmanagedTitle', { name: ws.name })}
+                aria-label={t('rail.workspace.hideUnmanagedTitle', { name: ws.name })}
+                onClick={() => onHideUnmanagedWorkspace(ws)}
+              >
+                <EyeOff size={11} aria-hidden="true" />
+                <span>{t('rail.workspace.hideUnmanaged')}</span>
+              </button>
+            ) : null}
+          </span>
+        ) : (
+          <IconButton
+            className="ws-rail-card__new"
+            icon={Plus}
+            iconSize={13}
+            label={
+              ws.cwd && onCreateTaskWorkspace
+                ? t('workspace.mode.newTaskWorkspaceInProject', { name: ws.name })
+                : t('workspace.mode.newChatInWorkspace', { name: ws.name })
+            }
+            onClick={() => {
+              if (ws.cwd && onCreateTaskWorkspace) {
+                onCreateTaskWorkspace({
+                  hostId: ws.hostId,
+                  projectCwd: ws.cwd,
+                  projectName: ws.name,
+                });
+              } else {
+                onNewSessionForWorkspace(ws);
+              }
+            }}
+          />
+        )}
+      </div>
+
+      {hasSubItems && !collapsed ? (
+        <TaskWorkspaceList
+          listKey={ws.workspaceKey}
+          items={childTasks}
+          selectedWorkspaceKey={selectedWorkspaceKey}
+          openTabCounts={openTabCounts}
+          onSelectTaskWorkspace={onSelectTaskWorkspace}
+          onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+        />
+      ) : null}
+    </div>
+  );
+}

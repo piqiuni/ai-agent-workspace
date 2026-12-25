@@ -1,4 +1,5 @@
 import type { Host, ServiceInfo, SessionSummary } from '../../lib/api';
+import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import type { WorkspaceTab } from '../../lib/workspaceTabs';
 import type { WorkspaceTabsController } from './useWorkspaceTabs';
@@ -84,6 +85,23 @@ export function useConsoleWorkspaceActions({
     onOpenNewSession?.();
   };
 
+  const openWorkspaceTerminal = (node: PaseoWorkspaceNode, hosts: readonly Host[]) => {
+    onOpenSessionsActivity?.();
+    setDrawerOpen(false);
+    setArtifactOpen(false);
+    const candidate =
+      node.sessions.find((entry) => !entry.archived && !entry.id.startsWith('agy:')) ??
+      node.sessions.find((entry) => !entry.archived) ??
+      node.sessions[0] ??
+      null;
+    if (candidate) {
+      workspaceTabs.openTerminal(node.hostId, candidate.id, node.workspaceKey);
+      return;
+    }
+    const host = hosts.find((entry) => entry.id === node.hostId);
+    if (host) openHostTerminal(host);
+  };
+
   const handoffDraftToTerminal = (draft: string) => {
     if (!selectedHostId || !selectedSessionId) return;
     setTerminalHandoff({
@@ -100,6 +118,7 @@ export function useConsoleWorkspaceActions({
   return {
     openClaudeTerminal,
     openHostTerminal,
+    openWorkspaceTerminal,
     openServiceTab,
     openTerminalTab,
     handoffDraftToTerminal,

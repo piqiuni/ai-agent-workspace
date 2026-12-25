@@ -170,10 +170,13 @@ export function normalizeWorkspacePath(value: string | null | undefined): string
   if (!trimmed) return '';
   const slashed = trimmed.replace(/\\/g, '/');
   if (/^\/+$/.test(slashed)) return '/';
-  const withoutTrailing = slashed.replace(/\/+$/, '');
-  return /^[A-Za-z]:/.test(withoutTrailing) || withoutTrailing.startsWith('//')
-    ? withoutTrailing.toLowerCase()
-    : withoutTrailing;
+  const prefix = slashed.startsWith('//') ? '//' : slashed.startsWith('/') ? '/' : '';
+  const rest = slashed.slice(prefix.length).replace(/\/+/g, '/').replace(/\/+$/, '');
+  const collapsed = `${prefix}${rest}`;
+  if (!collapsed) return prefix === '/' ? '/' : '';
+  return /^[A-Za-z]:(?:\/|$)/.test(collapsed) || collapsed.startsWith('//')
+    ? collapsed.toLowerCase()
+    : collapsed;
 }
 
 export function workspaceKeyFor(

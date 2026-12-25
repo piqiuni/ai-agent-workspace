@@ -20,6 +20,7 @@ import {
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
 import { verifyWorkspaceAndRefresh } from '../lib/workspaceState';
+import { dedupeWorkspaces } from '../lib/workspaceIdentity';
 import {
   findMatchingWorkspaceForCwd, scheduleDraftInputFocus, submitDraftSession,
   type DraftSessionState, type PendingCreatedDraftSession,
@@ -28,6 +29,7 @@ import { basename } from '../lib/format';
 import { beginOptimisticSend, dispatchSendActivity } from '../lib/optimisticSend';
 import { OptimisticProgressBanner } from './composer/OptimisticSendCard';
 import { Spinner } from './ui';
+import { HostStatusDot } from './HostStatusDot';
 import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } from './composer/DraftComposerExtras';
 import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
@@ -159,7 +161,7 @@ function ScopedDraftSession({
   });
 
   const hostWorkspaces = useMemo(
-    () => workspaces.filter((ws) => ws.hostId === effectiveHostId),
+    () => dedupeWorkspaces(workspaces.filter((ws) => ws.hostId === effectiveHostId)),
     [workspaces, effectiveHostId],
   );
   const matchedWorkspace = useMemo(
@@ -433,6 +435,11 @@ function ScopedDraftSession({
                 <label className="draft-session__field">
                   <Monitor size={12} aria-hidden="true" />
                   <span>{t('console.draft.hostLabel')}</span>
+                  <HostStatusDot
+                    status={selectedHost.status}
+                    hostName={selectedHost.name}
+                    size="sm"
+                  />
                   {draft.lockWorkspace || enabledHosts.length <= 1 ? (
                     <span className="draft-session__value">{selectedHost.name}</span>
                   ) : (
@@ -497,6 +504,11 @@ function ScopedDraftSession({
                 >
                   <div className="draft-session__workspace-check-head">
                     <span className="chip">
+                      <HostStatusDot
+                        status={selectedHost?.status ?? 'unknown'}
+                        hostName={selectedHost?.name}
+                        size="sm"
+                      />
                       {selectedHost?.name ?? effectiveHostId}
                     </span>
                     <strong>{workspaceReadiness.label}</strong>
@@ -608,7 +620,16 @@ function ScopedDraftSession({
                 <ComposerVoiceTrigger state={voice.state} disabled={sending || !selectedHost} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
               </div>
               <span className="draft-session__composer-meta">
-                {selectedHost ? `${selectedHost.name}` : ''}
+                {selectedHost ? (
+                  <>
+                    <HostStatusDot
+                      status={selectedHost.status}
+                      hostName={selectedHost.name}
+                      size="sm"
+                    />
+                    <span>{selectedHost.name}</span>
+                  </>
+                ) : null}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}
               </span>
               <button type="button" className="icon-button icon-button--accent" disabled={!canSubmit} onClick={() => void handleSend()}

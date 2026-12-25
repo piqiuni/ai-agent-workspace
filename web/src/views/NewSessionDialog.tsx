@@ -3,7 +3,6 @@ import '../i18n/dialogCatalogs';
 import { X } from 'lucide-react';
 import {
   api,
-  ApiError,
   type Host,
   type LogicalProject,
   type ModelInfo,
@@ -16,6 +15,8 @@ import {
   type Workspace,
 } from '../lib/api';
 import { FieldError, IconButton, Spinner } from '../components/ui';
+import { HostStatusDot } from '../components/HostStatusDot';
+import { normalizeWorkspacePath } from '../lib/workspaceTabs';
 import {
   recommendationBanner,
   recommendationEligible,
@@ -26,7 +27,6 @@ import { newSessionScope, projectLaunchGate } from '../lib/newSessionScope';
 import { codexCliPathLabel, codexReadinessView } from '../lib/codexReadiness';
 import {
   describeWorkspaceVerification,
-  isWorkspaceScopeError,
   localizedWorkspaceError,
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
@@ -38,87 +38,20 @@ import {
 } from '../lib/workspaceState';
 import { useDialogFocus } from '../lib/dialogFocus';
 import { useClaudeResumeMode } from '../lib/claudeMode';
-import { providerSelectable } from '../lib/providerSelection';
-import { tNow, useT, type Translator } from '../i18n/store';
+import { useT } from '../i18n/store';
 import { NewSessionProfileControls } from './NewSessionProfileControls';
+import {
+  canStartOnHost,
+  hostStartBlock,
+  initialProvider,
+  loginStatusLabel,
+  newSessionErrorMessage as messageOf,
+  supportsProvider,
+} from './newSessionHelpers';
 
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
 
-function supportsProvider(
-  host: Host,
-  provider: ProviderId,
-  descriptors: HostProviderCapability[],
-  claudeResumeMode: 'turn-resume' | 'pty-only',
-): boolean {
-  return providerSelectable(host, provider, descriptors, claudeResumeMode);
-}
-
-function canStartOnHost(host: Host): boolean {
-  return host.status !== 'offline' && host.status !== 'auth-required';
-}
-
-function normalizePath(value: string | null | undefined): string {
-  return (value ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-}
-
-function initialProvider(
-  requested: ProviderId,
-  hosts: Host[],
-  descriptors: HostProviderCapability[],
-  claudeResumeMode: 'turn-resume' | 'pty-only',
-): ProviderId {
-  if (hosts.some((host) => supportsProvider(host, requested, descriptors, claudeResumeMode))) {
-    return requested;
-  }
-  if (hosts.some((host) => supportsProvider(host, 'codex', descriptors, claudeResumeMode))) {
-    return 'codex';
-  }
-  if (hosts.some((host) => supportsProvider(host, 'agy', descriptors, claudeResumeMode))) {
-    return 'agy';
-  }
-  if (hosts.some((host) => supportsProvider(host, 'claude-code', descriptors, claudeResumeMode))) {
-    return 'claude-code';
-  }
-  return 'codex';
-}
-
-function messageOf(cause: unknown, fallback: string): string {
-  if (isWorkspaceScopeError(cause)) return localizedWorkspaceError(cause, tNow);
-  if (cause instanceof ApiError) return cause.message;
-  if (cause instanceof Error && cause.message) return cause.message;
-  return fallback;
-}
-
-function providerLabel(provider: ProviderId): string {
-  return provider === 'agy' ? 'AGY' : provider === 'claude-code' ? 'Claude Code' : 'Codex';
-}
-
-function hostStartBlock(
-  host: Host,
-  descriptor: HostProviderCapability | undefined,
-  provider: ProviderId,
-  t: Translator['t'],
-): string | null {
-  if (host.status === 'offline' || descriptor?.runtimeStatus === 'offline') {
-    return t('dialog.newSession.offline');
-  }
-  if (host.status === 'auth-required' || descriptor?.runtimeStatus === 'auth-required') {
-    return t('dialog.newSession.signInRequired');
-  }
-  if (descriptor?.availability === 'missing') {
-    return t('dialog.newSession.cliMissing', { provider: providerLabel(provider) });
-  }
-  return null;
-}
-
-function loginStatusLabel(
-  status: ProviderProbe['loginStatus'] | undefined,
-  t: Translator['t'],
-): string {
-  if (status === 'authenticated') return t('dialog.newSession.loginSignedIn');
-  if (status === 'unauthenticated') return t('dialog.newSession.loginNotSignedIn');
-  return t('dialog.newSession.loginUnknown');
-}
+const normalizePath = normalizeWorkspacePath;
 
 export function NewSessionDialog({
   hosts,
@@ -587,33 +520,39 @@ export function NewSessionDialog({
             <label className="field-label" htmlFor="new-session-host">
               {t('dialog.newSession.host')}
             </label>
-            <select
-              id="new-session-host"
-              title={selectedHost?.name}
-              value={hostId}
-              onChange={(event) => changeHost(event.target.value)}
-              disabled={providerHosts.length === 0}
-            >
-              {providerHosts.length === 0 ? (
-                <option value="">{t('dialog.newSession.noSupportedHosts')}</option>
-              ) : null}
-              {providerHosts.map((host) => {
-                const descriptor = providerCapabilities.find(
-                  (entry) => entry.hostId === host.id && entry.provider === provider,
-                );
-                const runtime = descriptor?.runtimeStatus;
-                const status = runtime === 'unknown' ? 'unverified' : runtime ?? host.status;
-                const recommendation = recommendationEligible(host, descriptor)
-                  ? recommendationForHost(recommendations, host.id)
-                  : null;
-                const score = recommendationScoreLabel(recommendation);
-                return (
-                  <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
-                    {host.name} · {status}{score}{descriptor?.version ? ` · ${descriptor.version}` : ''}
-                  </option>
-                );
-              })}
-            </select>
+            <div className="host-select-with-dot">
+              <HostStatusDot
+                status={selectedHost?.status ?? 'unknown'}
+                hostName={selectedHost?.name}
+              />
+              <select
+                id="new-session-host"
+                title={selectedHost?.name}
+                value={hostId}
+                onChange={(event) => changeHost(event.target.value)}
+                disabled={providerHosts.length === 0}
+              >
+                {providerHosts.length === 0 ? (
+                  <option value="">{t('dialog.newSession.noSupportedHosts')}</option>
+                ) : null}
+                {providerHosts.map((host) => {
+                  const descriptor = providerCapabilities.find(
+                    (entry) => entry.hostId === host.id && entry.provider === provider,
+                  );
+                  const runtime = descriptor?.runtimeStatus;
+                  const status = runtime === 'unknown' ? 'unverified' : runtime ?? host.status;
+                  const recommendation = recommendationEligible(host, descriptor)
+                    ? recommendationForHost(recommendations, host.id)
+                    : null;
+                  const score = recommendationScoreLabel(recommendation);
+                  return (
+                    <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
+                      {host.name} · {status}{score}{descriptor?.version ? ` · ${descriptor.version}` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
           </div>
 
           {providerHosts.length === 0 ? (
