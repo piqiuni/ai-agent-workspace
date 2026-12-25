@@ -27,6 +27,7 @@ import {
   BASE_BRANCH_CANDIDATES,
   buildSafeGitArgs,
   disambiguateBaseRefCandidates,
+  parseSymbolicHeadBranch,
 } from "./safeGitArgs.js";
 
 const execFileAsync = promisify(execFile);
@@ -587,12 +588,13 @@ export async function createSshSessionWorktree(
   if (!repoRoot) {
     throw new GitInspectorError(409, "not_git_repo", "selected directory is not a Git repository");
   }
-  const currentHead = (
-    await execGitForHost(host, repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])
-  ).stdout.trim();
+  const currentHead =
+    parseSymbolicHeadBranch(
+      (await execGitForHost(host, repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"])).stdout,
+    ) ?? "HEAD";
   const baseBranch = options.baseBranch?.trim()
     ? validateGitRefName(options.baseBranch, "baseBranch")
-    : currentHead || "HEAD";
+    : currentHead;
   let baseCommit = "";
   let lastBaseErr: unknown;
   for (const candidate of disambiguateBaseRefCandidates(baseBranch)) {

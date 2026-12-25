@@ -8,17 +8,20 @@ import {
   buildSafeGitArgs,
   disambiguateBaseRefCandidates,
   isValidGitBranchName,
+  parseSymbolicHeadBranch,
   SAFE_GIT_CONFIG_ARGS,
   toBranchRef,
 } from "../src/git/safeGitArgs.js";
 import {
+  commitGitChanges,
   createSessionWorktree,
   GitInspectorError,
   inspectGitDiff,
   pushGitChanges,
   validateGitRefName,
 } from "../src/git/inspector.js";
-import { buildSshGitArgv } from "../src/git/worktrees.js";
+import { buildSshGitArgv, createSshSessionWorktree } from "../src/git/worktrees.js";
+import type { HostRow } from "../src/db.js";
 import { captureTurnCheckpoint, diffFromCheckpoint } from "../src/git/checkpoints.js";
 import { parseJsonStripBom, stripUtf8Bom } from "../src/jsonBom.js";
 import { readClaudeJson } from "../src/mcpSkills/claudeMcp.js";
@@ -159,6 +162,10 @@ test("branch name validation supports legal '#', '+', '@', and non-ASCII names w
     "refs/tags/main",
   ]);
   assert.deepEqual(disambiguateBaseRefCandidates("HEAD"), ["HEAD"]);
+  assert.equal(parseSymbolicHeadBranch("refs/heads/main\n"), "main");
+  assert.equal(parseSymbolicHeadBranch("refs/heads/feat/#42+中文\n"), "feat/#42+中文");
+  assert.equal(parseSymbolicHeadBranch("HEAD\n"), null);
+  assert.equal(parseSymbolicHeadBranch("\n"), null);
 });
 
 test("branch refs are never shadowed by same-named tags, and '#', '+', non-ASCII branches work in real git", async () => {
@@ -202,6 +209,60 @@ test("branch refs are never shadowed by same-named tags, and '#', '+', non-ASCII
     const pushed = await pushGitChanges(fixture.repo);
     assert.equal(pushed.ok, true);
     assert.equal(pushed.branch, "feat/#42+中文");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("HEAD on branch 'main' with a same-named tag 'main' never produces 'heads/main' across diff, commit, and worktrees", async () => {
+  const fixture = makeTempRepo();
+  const worktreeRoot = path.join(fixture.root, "worktrees");
+  const bareRemote = path.join(fixture.root, "remote.git");
+  try {
+    const initialCommit = git(fixture.repo, ["rev-parse", "HEAD"]);
+    fs.mkdirSync(bareRemote, { recursive: true });
+    git(bareRemote, ["init", "--bare"]);
+    git(fixture.repo, ["remote", "add", "origin", bareRemote]);
+    git(fixture.repo, ["push", "-u", "origin", "refs/heads/main"]);
+
+    // Place a same-named tag "main" on the initial commit BEFORE committing on main.
+    git(fixture.repo, ["tag", "main", initialCommit]);
+    assert.equal(git(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"]), "heads/main");
+
+    // Advance main locally; commitGitChanges must report "main", not "heads/main".
+    fs.writeFileSync(path.join(fixture.repo, "on-main.txt"), "new commit on main\n", "utf8");
+    const committed = await commitGitChanges(fixture.repo, {
+      message: "feat: commit on shadowed main",
+      stageAll: true,
+    });
+    assert.equal(committed.branch, "main");
+
+    // resolveBranchBaseRef via inspectGitDiff(branch) must fall through to origin/main, not self-diff refs/heads/main.
+    const branchDiff = await inspectGitDiff(fixture.repo, "branch");
+    assert.equal(branchDiff.baseRef, "origin/main");
+    assert.deepEqual(branchDiff.files.map((item) => item.path), ["on-main.txt"]);
+
+    // createSessionWorktree with omitted baseBranch must succeed and base off mainTip (not fail on heads/main).
+    const wt = await createSessionWorktree(fixture.repo, {
+      branchName: "feat/from-shadowed-main",
+      worktreeRootDir: worktreeRoot,
+    });
+    assert.equal(wt.baseBranch, "main");
+    assert.equal(wt.baseCommit, committed.sha);
+
+    // createSshSessionWorktree (local host path) with omitted baseBranch must also resolve "main", not "heads/main".
+    const localHostStub = {
+      id: "host-local-shadow",
+      userId: "user-1",
+      createdAt: 1,
+      updatedAt: 1,
+      config: { name: "Local", kind: "local", enabled: true },
+    } as HostRow;
+    const wt2 = await createSshSessionWorktree(localHostStub, fixture.repo, {
+      branchName: "feat/ssh-from-shadowed-main",
+    });
+    assert.equal(wt2.baseBranch, "main");
+    assert.equal(wt2.baseCommit, committed.sha);
   } finally {
     fixture.cleanup();
   }

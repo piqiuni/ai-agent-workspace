@@ -9,6 +9,7 @@ import {
   BASE_BRANCH_CANDIDATES,
   disambiguateBaseRefCandidates,
   isValidGitBranchName,
+  parseSymbolicHeadBranch,
   toBranchRef,
 } from "./safeGitArgs.js";
 import {
@@ -247,7 +248,10 @@ async function resolveBranchBaseRef(
 ): Promise<{ baseRef: string; mergeBase: string } | null> {
   let currentBranch = "";
   try {
-    currentBranch = (await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+    const headRef = (
+      await execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"])
+    ).stdout;
+    currentBranch = parseSymbolicHeadBranch(headRef) ?? "";
   } catch {
     return null;
   }
@@ -413,24 +417,25 @@ export async function commitGitChanges(
   const [shaRes, shortRes, branchRes] = await Promise.all([
     execGit(repoRoot, ["rev-parse", "HEAD"]),
     execGit(repoRoot, ["rev-parse", "--short", "HEAD"]),
-    execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]),
+    execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"]),
   ]);
   return {
     ok: true,
     sha: shaRes.stdout.trim(),
     shortSha: shortRes.stdout.trim(),
-    branch: branchRes.stdout.trim(),
+    branch: parseSymbolicHeadBranch(branchRes.stdout) ?? "HEAD",
     summary: message.split(/\r?\n/)[0] ?? message,
   };
 }
 
 export async function pushGitChanges(cwd: string): Promise<GitPushResult> {
   const repoRoot = requireRepoRoot(await resolveRepoRoot(cwd));
-  const fullHead = (await execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"])).stdout.trim();
-  if (!fullHead || fullHead === "HEAD" || !fullHead.startsWith("refs/heads/")) {
+  const branch = parseSymbolicHeadBranch(
+    (await execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"])).stdout,
+  );
+  if (!branch) {
     fail(409, "detached_head", "cannot push from a detached HEAD state");
   }
-  const branch = fullHead.slice("refs/heads/".length);
 
   let hasUpstream = false;
   let remote = "origin";
@@ -502,10 +507,13 @@ export async function createSessionWorktree(
   options: { branchName?: string; baseBranch?: string; worktreeRootDir?: string } = {},
 ): Promise<SessionWorktreeResult> {
   const repoRoot = requireRepoRoot(await resolveRepoRoot(cwd));
-  const currentHead = (await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+  const currentHead =
+    parseSymbolicHeadBranch(
+      (await execGit(repoRoot, ["rev-parse", "--symbolic-full-name", "HEAD"])).stdout,
+    ) ?? "HEAD";
   const resolvedBaseBranch = options.baseBranch?.trim()
     ? validateGitRefName(options.baseBranch, "baseBranch")
-    : currentHead || "HEAD";
+    : currentHead;
   const baseCommit = await resolveBaseCommit(repoRoot, resolvedBaseBranch);
   if (!/^[0-9a-f]{40,64}$/i.test(baseCommit)) {
     fail(409, "worktree_identity_missing", "base branch does not resolve to a commit");

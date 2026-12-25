@@ -111,6 +111,19 @@ export function toBranchRef(branch: string): string {
 }
 
 /**
+ * Extract the short branch name from `git rev-parse --symbolic-full-name HEAD`.
+ * Unlike `--abbrev-ref HEAD`, `--symbolic-full-name HEAD` never returns
+ * `heads/<branch>` when a same-named tag shadows the branch.
+ * Returns `null` when HEAD is detached (`"HEAD"`) or empty.
+ */
+export function parseSymbolicHeadBranch(stdout: string): string | null {
+  const full = stdout.trim();
+  if (!full || full === "HEAD" || !full.startsWith("refs/heads/")) return null;
+  const branch = full.slice("refs/heads/".length);
+  return branch || null;
+}
+
+/**
  * Build ordered candidate refs for a base branch/ref name, always checking
  * local branches before remotes and tags so tags never shadow branches.
  */
