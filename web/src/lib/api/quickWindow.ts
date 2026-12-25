@@ -2,11 +2,15 @@ import { jsonBody, request, requestWithTimeout } from './core';
 import type {
   CreateQuickWindowSessionInput,
   CreateQuickWindowSessionResponse,
+  QuickWindowBootstrapResponse,
   QuickWindowHistoryItem,
   QuickWindowSettings,
 } from './types/quickWindow';
 
 export const quickWindowApi = {
+  quickWindowBootstrap: (): Promise<QuickWindowBootstrapResponse> =>
+    requestWithTimeout('/quick-window/bootstrap', {}, 8_000),
+
   quickWindowSettings: (): Promise<{ settings: QuickWindowSettings }> =>
     requestWithTimeout('/quick-window/settings'),
 

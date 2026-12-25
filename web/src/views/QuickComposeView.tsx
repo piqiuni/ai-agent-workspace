@@ -1,15 +1,13 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { RefreshCw } from 'lucide-react';
 import '../i18n/dialogCatalogs';
 import '../i18n/quickWindowCatalogs';
 import {
   api,
   ApiError,
-  type Host,
   type HostProviderCapability,
-  type LogicalProject,
   type ModelInfo,
-  type ProfileV1,
   type ProviderId,
   type QuickWindowHistoryItem,
   type SessionSummary,
@@ -21,6 +19,7 @@ import { nativeSlashBlockReason } from '../lib/providerCapability';
 import { quickComposeCanSend } from '../lib/quickCompose';
 import { providerSelectable } from '../lib/providerSelection';
 import {
+  pluginEcosystemStore,
   usePluginEcosystem,
   type ContributedPromptTemplate,
 } from '../lib/pluginContributions';
@@ -40,6 +39,7 @@ import {
   type QuickWindowPopoverKind,
 } from './quickWindow/QuickWindowComposerBar';
 import { captureCurrentScreen } from './quickWindow/QuickWindowScreenCaptureChip';
+import { useQuickWindowBootstrap } from './quickWindow/useQuickWindowBootstrap';
 import { useQuickWindowTabs } from './quickWindow/useQuickWindowTabs';
 import { QUICK_WINDOW_PROVIDER_ORDER } from './quickWindow/types';
 
@@ -74,11 +74,6 @@ export function QuickComposeView({
   const activeTemplates =
     promptTemplates ?? ecosystem.contributions.promptTemplates;
 
-  const [hosts, setHosts] = useState<Host[]>([]);
-  const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
-  const [ephemeralItems, setEphemeralItems] = useState<QuickWindowHistoryItem[]>([]);
-  const [projectSessions, setProjectSessions] = useState<SessionSummary[]>([]);
-  const [profiles, setProfiles] = useState<ProfileV1[]>([]);
   const [modelsByHost, setModelsByHost] = useState<Record<string, ModelInfo[]>>({});
 
   const [pinned, setPinned] = useState(false);
@@ -91,7 +86,6 @@ export function QuickComposeView({
 
   const [hostCapabilities, setHostCapabilities] = useState<HostProviderCapability[]>([]);
   const [capabilitySettledHost, setCapabilitySettledHost] = useState('');
-  const [loading, setLoading] = useState(true);
   const [capabilityLoading, setCapabilityLoading] = useState(false);
   const [globalWarning, setGlobalWarning] = useState('');
   const [globalError, setGlobalError] = useState('');
@@ -99,7 +93,6 @@ export function QuickComposeView({
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const initialFocusDone = useRef(false);
-  const settingsApplied = useRef(false);
 
   const tabState = useQuickWindowTabs({
     mode: 'temporary',
@@ -108,80 +101,43 @@ export function QuickComposeView({
   });
   const { activeTab, activeStore, structure, updateTab, getStore } = tabState;
 
-  useEffect(() => {
-    let active = true;
-    void api.hosts()
-      .then(({ hosts: result }) => {
-        if (active) setHosts(result);
-      })
-      .catch((cause) => {
-        if (active) setGlobalError(messageOf(cause, t('dialog.quick.error.hosts')));
+  const {
+    hosts,
+    logicalProjects,
+    ephemeralItems,
+    setEphemeralItems,
+    projectSessions,
+    profiles,
+    capabilitiesByHost,
+    setCapabilitiesByHost,
+    bootstrapLoading,
+    bootstrapError,
+    historyLoading,
+    loadBootstrap,
+  } = useQuickWindowBootstrap({
+    t,
+    historyOpen,
+    search,
+    onApplySettings: (settings) => {
+      tabState.applyDefaultsToInitialBlankTab({
+        mode: settings.defaultMode,
+        project: settings.defaultProject,
+        provider: settings.defaultProvider,
       });
-    void api.logicalProjects()
-      .then(({ projects }) => {
-        if (active) setLogicalProjects(projects);
-      })
-      .catch(() => undefined);
-    void api.quickWindowHistory('', 50)
-      .then(({ items }) => {
-        if (active) setEphemeralItems(items);
-      })
-      .catch(() => undefined);
-    void api.profiles()
-      .then(({ profiles: result }) => {
-        if (active) setProfiles(result);
-      })
-      .catch(() => {
-        if (active) setProfiles([]);
-      });
-    void api.quickWindowSettings()
-      .then(({ settings }) => {
-        if (!active || settingsApplied.current) return;
-        settingsApplied.current = true;
-        tabState.applyDefaultsToInitialBlankTab({
-          mode: settings.defaultMode,
-          project: settings.defaultProject,
-          provider: settings.defaultProvider,
-        });
-        setPinned(settings.alwaysOnTop);
-        const startExpanded = !settings.startCompact;
-        setExpanded(startExpanded);
-        void quickWindowDesktop.setPinned(settings.alwaysOnTop);
-        if (startExpanded) {
-          void quickWindowDesktop.resizeWindow({ expanded: true, anchor: 'top' });
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [t, tabState.applyDefaultsToInitialBlankTab]);
+      setPinned(settings.alwaysOnTop);
+      setExpanded(!settings.startCompact);
+    },
+    setGlobalWarning,
+    setGlobalError,
+  });
 
   useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      void api.indexedSessions({ search, archived: '0', ephemeral: 'exclude', limit: 30 })
-        .then((result) => {
-          if (!active) return;
-          setProjectSessions(result.sessions);
-          setGlobalWarning(result.warnings.length > 0 ? t('dialog.quick.someHostsUnavailable') : '');
-        })
-        .catch((cause) => {
-          if (active) {
-            setProjectSessions([]);
-            setGlobalError(messageOf(cause, t('dialog.quick.error.search')));
-          }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }, 120);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [search, t]);
+    if (openPopover !== 'templates' || promptTemplates !== undefined) return;
+    const snap = pluginEcosystemStore.getSnapshot();
+    if (!snap.discovery && !snap.loading) {
+      void pluginEcosystemStore.refresh();
+    }
+  }, [openPopover, promptTemplates]);
 
   const fallbackHostId = useMemo(() => {
     const enabled = hosts.filter((host) => host.enabled !== false);
@@ -195,13 +151,23 @@ export function QuickComposeView({
   useEffect(() => {
     if (!targetHostId) {
       setHostCapabilities([]);
+      setCapabilitySettledHost('');
       return;
     }
+    const cached = capabilitiesByHost[targetHostId];
+    if (cached) {
+      setHostCapabilities(cached);
+      setCapabilitySettledHost(targetHostId);
+      setCapabilityLoading(false);
+      return;
+    }
+    if (bootstrapLoading) return;
     let active = true;
     setCapabilityLoading(true);
     void api.providerCapabilities(targetHostId)
       .then(({ providers }) => {
         if (!active) return;
+        setCapabilitiesByHost((prev) => ({ ...prev, [targetHostId]: providers }));
         setHostCapabilities(providers);
         setCapabilitySettledHost(targetHostId);
       })
@@ -216,7 +182,7 @@ export function QuickComposeView({
     return () => {
       active = false;
     };
-  }, [targetHostId]);
+  }, [targetHostId, capabilitiesByHost, bootstrapLoading]);
 
   const effectiveProvider = useMemo<ProviderId | undefined>(() => {
     if (activeTab.session?.provider) return activeTab.session.provider;
@@ -293,6 +259,7 @@ export function QuickComposeView({
     disabled: !targetHostId || !canSend,
     language: locale,
     resetKey: activeTab.session?.identityKey ?? `${activeTab.id}:${activeTab.mode}:${targetHostId}`,
+    autoFetchSettings: false,
     onCommitTranscript: (transcript, autoSend) => {
       updateTab(activeTab.id, (tab) => ({
         ...tab,
@@ -331,11 +298,11 @@ export function QuickComposeView({
   }, [duplex.active, duplex.settings.ttsEnabled, duplex.speakReply, structure, activeStore]);
 
   useEffect(() => {
-    if (initialFocusDone.current || loading) return;
+    if (initialFocusDone.current || bootstrapLoading) return;
     if (targetHostId && capabilitySettledHost !== targetHostId) return;
     initialFocusDone.current = true;
     messageRef.current?.focus();
-  }, [loading, targetHostId, capabilitySettledHost]);
+  }, [bootstrapLoading, targetHostId, capabilitySettledHost]);
 
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
 
@@ -666,7 +633,7 @@ export function QuickComposeView({
         open={historyOpen}
         tab={historyTab}
         search={search}
-        loading={loading}
+        loading={historyLoading}
         warning={globalWarning}
         ephemeralItems={ephemeralItems}
         projectSessions={projectSessions}
@@ -692,6 +659,20 @@ export function QuickComposeView({
         structure={structure}
         onInterrupt={handleInterrupt}
       />
+
+      {bootstrapError ? (
+        <div className="quick-compose__error" role="alert" data-qw-bootstrap-error="true">
+          <span>{bootstrapError}</span>{' '}
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            onClick={() => void loadBootstrap()}
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+            {t('auth.boot.retryConnection')}
+          </button>
+        </div>
+      ) : null}
 
       <QuickWindowComposerBar
         userId={user.id}

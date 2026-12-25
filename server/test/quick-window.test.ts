@@ -167,6 +167,30 @@ test("HTTP /api/quick-window enforces auth, isolates temporary sessions, promote
     // Rejects unauthenticated
     const unauth = await fetch(`${baseUrl}/settings`);
     assert.equal(unauth.status, 401);
+    const unauthBootstrap = await fetch(`${baseUrl}/bootstrap`);
+    assert.equal(unauthBootstrap.status, 401);
+
+    // 0. Aggregated bootstrap returns settings, hosts, projects, profiles, history, voiceDuplexSettings & capabilities
+    const bootRes = await fetch(`${baseUrl}/bootstrap`, { headers: { cookie } });
+    assert.equal(bootRes.status, 200);
+    assert.equal(bootRes.headers.get("cache-control"), "no-store");
+    const bootBody = (await bootRes.json()) as {
+      settings: { shortcut: string };
+      hosts: Array<{ id: string }>;
+      projects: Array<{ id: string; workspaces: Array<{ id: string }> }>;
+      profiles: unknown[];
+      history: unknown[];
+      voiceDuplexSettings: { enabled: boolean; voiceAutoApproveAllowed: boolean };
+      providerCapabilitiesByHost: Record<string, Array<{ hostId: string; provider: string }>>;
+    };
+    assert.equal(bootBody.settings.shortcut, "Ctrl+Shift+Space");
+    assert.ok(bootBody.hosts.some((h) => h.id === "h-local"));
+    assert.ok(bootBody.projects.some((p) => p.id === "proj-1" && p.workspaces.some((w) => w.id === "ws-1")));
+    assert.ok(Array.isArray(bootBody.profiles));
+    assert.ok(Array.isArray(bootBody.history));
+    assert.equal(bootBody.voiceDuplexSettings.voiceAutoApproveAllowed, false);
+    assert.ok((bootBody.providerCapabilitiesByHost["h-local"] ?? []).length > 0);
+    assert.ok(bootBody.providerCapabilitiesByHost["h-local"]?.every((c) => c.hostId === "h-local"));
 
     // 1. Temporary session created in scratch dir and marked ephemeral
     const tempRes = await fetch(`${baseUrl}/sessions`, {

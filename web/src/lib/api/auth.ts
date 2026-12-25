@@ -6,19 +6,23 @@ import type {
   User,
   UsersResponse,
 } from './types';
-import { request, jsonBody } from './core';
+import { request, requestWithTimeout, jsonBody } from './core';
 
 export const authApi = {
-  async me(): Promise<MeResponse> {
-    return request<MeResponse>('/me');
+  async me(options?: { timeoutMs?: number }): Promise<MeResponse> {
+    return requestWithTimeout<MeResponse>('/me', {}, options?.timeoutMs ?? 10_000);
   },
 
   async remoteEntry(): Promise<RemoteEntryDescriptor> {
     return request<RemoteEntryDescriptor>('/auth/remote-entry');
   },
 
-  async setupStatus(): Promise<SetupStatus> {
-    return request<SetupStatus>('/auth/setup-status');
+  async setupStatus(options?: { timeoutMs?: number }): Promise<SetupStatus> {
+    return requestWithTimeout<SetupStatus>(
+      '/auth/setup-status',
+      {},
+      options?.timeoutMs ?? 10_000,
+    );
   },
 
   async setup(username: string, password: string): Promise<MeResponse> {

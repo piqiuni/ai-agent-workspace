@@ -1,15 +1,37 @@
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::Mutex;
-use tauri::{Emitter, Manager, State, WebviewWindow, Window};
+use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
+use tauri::{Emitter, Manager, State, WebviewWindow, Window, window::Color};
 use tauri_plugin_window_state::StateFlags;
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const QUICK_COMPOSE_WINDOW_LABEL: &str = "quick-compose";
 pub const MAXIMIZED_EVENT_NAME: &str = "window-maximized-changed";
 
+/// Explicit dark shell background matching `web/index.html` boot color so
+/// WebView2 never flashes an unpainted black frame before first paint.
+pub const SHELL_BACKGROUND_RGBA: (u8, u8, u8, u8) = (0x14, 0x14, 0x16, 0xff);
+
 /// Window style bits required on Windows for frameless Snap Layout and edge resize.
 pub const WINDOWS_FRAMELESS_SNAP_STYLE_MASK: isize = 0x0004_0000 | 0x0002_0000 | 0x0001_0000;
+
+static MAIN_UI_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
+
+pub fn shell_background_color() -> Color {
+    let (r, g, b, a) = SHELL_BACKGROUND_RGBA;
+    Color(r, g, b, a)
+}
+
+pub fn record_main_ui_thread() {
+    let _ = MAIN_UI_THREAD_ID.set(std::thread::current().id());
+}
+
+fn is_on_main_ui_thread() -> bool {
+    MAIN_UI_THREAD_ID
+        .get()
+        .map_or(true, |id| *id == std::thread::current().id())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,20 +127,34 @@ fn apply_windows_chrome_compat(window: &WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 fn apply_windows_chrome_compat(_window: &WebviewWindow) {}
 
-pub fn apply_frameless_chrome(window: &WebviewWindow) {
-    if !is_frameless_chrome_target(window.label()) {
-        return;
-    }
+fn apply_frameless_chrome_inner(window: &WebviewWindow) {
     if let Err(error) = window.set_decorations(false) {
-        log::warn!("Could not disable native decorations on main window: {error}");
+        log::warn!("Could not disable native decorations on {}: {error}", window.label());
     }
     if let Err(error) = window.set_shadow(true) {
-        log::warn!("Could not enable window shadow on main window: {error}");
+        log::warn!("Could not enable window shadow on {}: {error}", window.label());
     }
     apply_windows_chrome_compat(window);
 }
 
+pub fn apply_frameless_chrome(window: &WebviewWindow) {
+    if !is_frameless_chrome_target(window.label()) {
+        return;
+    }
+    if is_on_main_ui_thread() {
+        apply_frameless_chrome_inner(window);
+        return;
+    }
+    let handle = window.clone();
+    if let Err(error) = window.run_on_main_thread(move || {
+        apply_frameless_chrome_inner(&handle);
+    }) {
+        log::warn!("Could not dispatch frameless chrome update to main thread: {error}");
+    }
+}
+
 pub fn configure_main_window(app: &tauri::App) {
+    record_main_ui_thread();
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         apply_frameless_chrome(&window);
         if let Ok(maximized) = window.is_maximized() {
@@ -222,6 +258,12 @@ mod tests {
 
         assert!(tracker.record_maximized(false));
         assert_eq!(tracker.last_maximized(), Some(false));
+    }
+
+    #[test]
+    fn shell_background_color_matches_dark_boot_surface() {
+        let color = shell_background_color();
+        assert_eq!((color.0, color.1, color.2, color.3), (0x14, 0x14, 0x16, 0xff));
     }
 
     #[test]

@@ -89,6 +89,7 @@ export interface UseQuickWindowDuplexVoiceOptions {
   resetKey: string;
   onCommitTranscript: (transcript: string, autoSend: boolean) => void;
   settingsOverride?: VoiceDuplexSettingsPublic;
+  autoFetchSettings?: boolean;
 }
 
 export interface QuickWindowDuplexVoiceHandle {
@@ -111,9 +112,10 @@ export function useQuickWindowDuplexVoice({
   resetKey,
   onCommitTranscript,
   settingsOverride,
+  autoFetchSettings = true,
 }: UseQuickWindowDuplexVoiceOptions): QuickWindowDuplexVoiceHandle {
   const { t } = useT();
-  const storeSettings = useVoiceDuplexSettings(!settingsOverride);
+  const storeSettings = useVoiceDuplexSettings(!settingsOverride && autoFetchSettings);
   const settings = settingsOverride ?? storeSettings;
   const supported = isDuplexVoiceCaptureSupported();
 

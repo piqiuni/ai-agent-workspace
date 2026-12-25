@@ -39,9 +39,13 @@ import {
   enabledHostProviders,
   hostProviderEnabled,
 } from "../hostProviderEnablement.js";
-import { getProfile } from "../profileStore.js";
+import { getProfile, listProfiles } from "../profileStore.js";
 import { applyRuntimeProfile, RuntimeProfileError } from "../cliRuntimeConfigs.js";
 import { rememberSessionRuntimeDefaults } from "../sessionRuntimeDefaults.js";
+import { providerCapabilityDescriptors } from "../providers.js";
+import { getUserVoiceDuplexSettingsPublic } from "../voice/duplexConfig.js";
+import { describeHost } from "./hosts.js";
+import { listLogicalProjects } from "./projects.js";
 
 export interface QuickWindowSessionCreateDeps {
   startProviderSession?: (input: {
@@ -155,9 +159,54 @@ function resolveRequestedProvider(raw: unknown, host: HostRow, fallback: "auto" 
   return enabledHostProviders(host.config)[0] ?? "codex";
 }
 
+function listQuickWindowHistoryItems(userId: string, q = "", limit = 100) {
+  const rows = listEphemeralConversations(userId, { q, limit });
+  return rows.map((row) => {
+    const cached = cachedSummary(row.hostId, row.nativeId);
+    const host = getHost(userId, row.hostId);
+    return {
+      identityKey: row.conversationId,
+      hostId: row.hostId,
+      hostName: host?.config.name ?? row.hostId,
+      provider: row.provider as ProviderId,
+      sessionId: row.nativeId,
+      title: row.customTitle || cached?.title || row.nativeId,
+      preview: cached?.preview || "",
+      updatedAt: row.updatedAt,
+      tags: row.tags,
+    };
+  });
+}
+
 export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {}): Router {
   const router = express.Router();
   const startSession = deps.startProviderSession ?? defaultStartProviderSession;
+
+  router.get("/bootstrap", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    res.setHeader("Cache-Control", "no-store");
+    const settings = getUserQuickWindowSettings(user.id);
+    const hostRows = listHosts(user.id);
+    const hosts = hostRows.map((host) =>
+      describeHost(user.id, host.id, host.config, host.updatedAt),
+    );
+    const providerCapabilitiesByHost: Record<string, Array<Record<string, unknown>>> = {};
+    for (const host of hostRows) {
+      if (host.config.enabled === false) continue;
+      providerCapabilitiesByHost[host.id] = providerCapabilityDescriptors(host, {
+        sessionId: null,
+      }).map((descriptor) => ({ hostId: host.id, ...descriptor }));
+    }
+    res.json({
+      settings,
+      hosts,
+      projects: listLogicalProjects(user.id),
+      profiles: listProfiles(user.id),
+      history: listQuickWindowHistoryItems(user.id, "", 50),
+      voiceDuplexSettings: getUserVoiceDuplexSettingsPublic(user.id),
+      providerCapabilitiesByHost,
+    });
+  });
 
   router.get("/settings", requireUser, (req: Request, res: Response) => {
     const user = (req as AuthenticatedRequest).user!;
@@ -356,22 +405,7 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
     const user = (req as AuthenticatedRequest).user!;
     const q = String(req.query.q ?? "").trim().slice(0, 160);
     const limit = Math.min(Math.max(Number(req.query.limit ?? 100) || 100, 1), 300);
-    const rows = listEphemeralConversations(user.id, { q, limit });
-    const items = rows.map((row) => {
-      const cached = cachedSummary(row.hostId, row.nativeId);
-      const host = getHost(user.id, row.hostId);
-      return {
-        identityKey: row.conversationId,
-        hostId: row.hostId,
-        hostName: host?.config.name ?? row.hostId,
-        provider: row.provider as ProviderId,
-        sessionId: row.nativeId,
-        title: row.customTitle || cached?.title || row.nativeId,
-        preview: cached?.preview || "",
-        updatedAt: row.updatedAt,
-        tags: row.tags,
-      };
-    });
+    const items = listQuickWindowHistoryItems(user.id, q, limit);
     res.json({ items, total: items.length });
   });
 
