@@ -30,7 +30,10 @@ import {
   AgentProviderBadge,
   resolveAgentProvider,
 } from '../../components/AgentProviderBadge';
-import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
+import {
+  filterGhostWorkspaceTabs,
+  type WorkspaceTabItem,
+} from '../../components/WorkspaceTabBar';
 import { useRevealWorkspaceTab } from '../../components/useRevealWorkspaceTab';
 import { buildWorkspaceTabBarContextMenu } from './workspaceTabMenu';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
@@ -143,7 +146,7 @@ export function filterWorkspacePickerSessions(
 export function WorkspaceSessionTabBar({
   workspaceName,
   workspaceKey,
-  items,
+  items: rawItems,
   activeId,
   compact,
   workspaceSessions,
@@ -164,6 +167,7 @@ export function WorkspaceSessionTabBar({
   sessionContextHandlers,
 }: WorkspaceSessionTabBarProps) {
   const { t } = useT();
+  const items = filterGhostWorkspaceTabs(rawItems, t);
   const [compactMenuOpen, setCompactMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(defaultPickerOpen);
   const [pickerTab, setPickerTab] = useState<'active' | 'archived'>('active');

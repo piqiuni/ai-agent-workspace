@@ -232,8 +232,9 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
     barHtml,
     /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"[^>]*aria-label="工作区对话"[^>]*aria-current="page"/,
   );
-  assert.match(barHtml, /data-activity-id="orchestrate"[^>]*data-shortcut="Alt\+4"/);
-  assert.match(barHtml, /data-activity-id="usage"[^>]*data-shortcut="Alt\+7"/);
+  assert.match(barHtml, /data-testid="activity-bar-more"/);
+  assert.doesNotMatch(barHtml, /data-activity-id="orchestrate"/);
+  assert.doesNotMatch(barHtml, /data-activity-id="usage"/);
 
   const shellHtml = renderToStaticMarkup(
     createElement(ActivityShell, {

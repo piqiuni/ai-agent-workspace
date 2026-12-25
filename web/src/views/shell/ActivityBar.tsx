@@ -6,9 +6,16 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Inbox, Settings } from 'lucide-react';
+import { Inbox, MoreHorizontal, Settings } from 'lucide-react';
 import { useT } from '../../i18n/store';
-import type { ActivityId, ActivityRegistration } from './activityRegistry';
+import {
+  orderActivitiesForShortcuts,
+  partitionActivitiesByPinned,
+  usePinnedActivities,
+  type ActivityId,
+  type ActivityRegistration,
+} from './activityRegistry';
+import { ActivityMorePopover } from './ActivityMorePopover';
 
 export type ActivityNavOrientation = 'vertical' | 'horizontal' | 'both';
 
@@ -143,14 +150,17 @@ export interface ActivityBarProps {
   inboxLabel: string;
   inboxOpen?: boolean;
   settingsOpen?: boolean;
+  pinnedIds?: readonly string[];
+  defaultMoreOpen?: boolean;
+  onTogglePin?: (id: ActivityId) => void;
   onOpenInbox: () => void;
   onOpenSettings: () => void;
 }
 
 /**
- * Desktop 48px leftmost Activity Bar (>= 768px). Hosts top-level registered
- * domains at the top and the two global footer controls (Approval inbox with
- * red badge + Settings) at the bottom.
+ * Desktop 48px leftmost Activity Bar (>= 768px). Hosts pinned primary domains
+ * plus a `··· More` overflow popover for secondary/custom domains, and keeps
+ * the footer strictly to Approval inbox + Settings.
  */
 export function ActivityBar({
   activities,
@@ -160,18 +170,62 @@ export function ActivityBar({
   inboxLabel,
   inboxOpen = false,
   settingsOpen = false,
+  pinnedIds,
+  defaultMoreOpen = false,
+  onTogglePin,
   onOpenInbox,
   onOpenSettings,
 }: ActivityBarProps) {
   const { t } = useT();
+  const [storedPinnedIds, toggleStoredPin] = usePinnedActivities();
+  const effectivePinnedIds = pinnedIds ?? storedPinnedIds;
+  const handleTogglePin = onTogglePin ?? toggleStoredPin;
+  const { pinned, overflow, activeOverflow } = partitionActivitiesByPinned(
+    activities,
+    effectivePinnedIds,
+    activeActivity,
+  );
+  const shortcutActivities = orderActivitiesForShortcuts(activities, effectivePinnedIds);
   const navRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const activitiesRef = useRef(activities);
-  activitiesRef.current = activities;
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const morePopoverRef = useRef<HTMLDivElement | null>(null);
+  const shortcutActivitiesRef = useRef(shortcutActivities);
+  shortcutActivitiesRef.current = shortcutActivities;
   const onSelectRef = useRef(onSelectActivity);
   onSelectRef.current = onSelectActivity;
   const tooltipTimerRef = useRef<number | null>(null);
   const [activeTooltip, setActiveTooltip] = useState<ActiveTooltipState | null>(null);
+  const [moreOpen, setMoreOpen] = useState(defaultMoreOpen);
+  const [morePosition, setMorePosition] = useState<{ top: number; left: number }>({
+    top: 48,
+    left: 56,
+  });
+  const hasUnpinnedExtension = overflow.some((item) => item.builtIn === false);
+  const visibleButtons: Array<{
+    key: string;
+    kind: 'pinned' | 'transient' | 'more';
+    item?: ActivityRegistration;
+    shortcutIndex?: number;
+  }> = [
+    ...pinned.map((item, idx) => ({
+      key: String(item.id),
+      kind: 'pinned' as const,
+      item,
+      shortcutIndex: idx,
+    })),
+    ...(activeOverflow
+      ? [
+          {
+            key: `transient:${activeOverflow.id}`,
+            kind: 'transient' as const,
+            item: activeOverflow,
+            shortcutIndex: shortcutActivities.findIndex((entry) => entry.id === activeOverflow.id),
+          },
+        ]
+      : []),
+    { key: 'action:more', kind: 'more' as const },
+  ];
 
   const clearTooltipTimer = useCallback(() => {
     if (tooltipTimerRef.current !== null && typeof window !== 'undefined') {
@@ -249,12 +303,55 @@ export function ActivityBar({
     return () => observer.disconnect();
   }, [activeActivity, activities]);
 
+  const closeMore = useCallback((restoreFocus = false) => {
+    setMoreOpen(false);
+    if (restoreFocus) moreButtonRef.current?.focus();
+  }, []);
+
+  const updateMorePosition = useCallback(() => {
+    if (typeof window === 'undefined' || !moreButtonRef.current) return;
+    const rect = moreButtonRef.current.getBoundingClientRect();
+    const estimatedHeight = 420;
+    const maxTop = Math.max(48, window.innerHeight - Math.min(estimatedHeight, window.innerHeight - 24) - 12);
+    setMorePosition({
+      top: Math.round(Math.min(Math.max(48, rect.top), maxTop)),
+      left: Math.round(Math.min(rect.right + 10, Math.max(52, window.innerWidth - 310))),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!moreOpen || typeof window === 'undefined') return;
+    updateMorePosition();
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (moreButtonRef.current?.contains(target)) return;
+      if (morePopoverRef.current?.contains(target)) return;
+      setMoreOpen(false);
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeMore(true);
+    };
+    const onResize = () => updateMorePosition();
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onEsc, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onEsc, true);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [closeMore, moreOpen, updateMorePosition]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return;
       if (isEditableShortcutTarget(event.target) || hasBlockingModalOverlay()) return;
-      const list = activitiesRef.current;
+      const list = shortcutActivitiesRef.current;
       const slot = resolveActivityShortcutIndex(event, list.length);
       if (slot === null) return;
       const target = list[slot];
@@ -279,7 +376,7 @@ export function ActivityBar({
     }
     const nextIndex = computeActivityNavIndex(
       index,
-      activities.length,
+      visibleButtons.length,
       event.key,
       orientation,
     );
@@ -287,6 +384,21 @@ export function ActivityBar({
     event.preventDefault();
     itemRefs.current[nextIndex]?.focus();
   };
+
+  const morePopoverNode = moreOpen ? (
+    <div ref={morePopoverRef} className="activity-more-popover__portal">
+      <ActivityMorePopover
+        pinned={pinned}
+        overflow={overflow}
+        activeActivity={activeActivity}
+        formatShortcut={formatActivityShortcut}
+        style={{ top: `${morePosition.top}px`, left: `${morePosition.left}px` }}
+        onSelectActivity={onSelectActivity}
+        onTogglePin={handleTogglePin}
+        onClose={() => closeMore(true)}
+      />
+    </div>
+  ) : null;
 
   return (
     <aside
@@ -300,7 +412,76 @@ export function ActivityBar({
         aria-label={t('shell.activityBar.domains')}
         data-tauri-drag-region="false"
       >
-        {activities.map((item, index) => {
+        {visibleButtons.map((entry, index) => {
+          if (entry.kind === 'more') {
+            const moreLabel = activeOverflow
+              ? `${t('shell.activityBar.more')} · ${t('shell.activityBar.activeOverflowHint', {
+                  name: activeOverflow.labelKey
+                    ? t(activeOverflow.labelKey)
+                    : activeOverflow.label ?? String(activeOverflow.id),
+                })}`
+              : t('shell.activityBar.more');
+            const tipActive = activeTooltip?.id === 'nav:more';
+            return (
+              <button
+                key={entry.key}
+                ref={(node) => {
+                  itemRefs.current[index] = node;
+                  moreButtonRef.current = node;
+                }}
+                type="button"
+                className={`activity-bar__item activity-bar__more${
+                  moreOpen ? ' is-active' : ''
+                }${activeOverflow ? ' has-active-overflow' : ''}`}
+                data-activity-action="more"
+                data-testid="activity-bar-more"
+                data-active-overflow={activeOverflow ? String(activeOverflow.id) : undefined}
+                data-tauri-drag-region="false"
+                aria-label={moreLabel}
+                aria-haspopup="dialog"
+                aria-expanded={moreOpen}
+                aria-controls="activity-more-popover"
+                aria-describedby={tipActive ? TOOLTIP_ID : undefined}
+                title={tipActive ? undefined : moreLabel}
+                onMouseEnter={(event) =>
+                  !moreOpen &&
+                  showTooltip(event.currentTarget, {
+                    id: 'nav:more',
+                    label: t('shell.activityBar.more'),
+                    description: t('shell.activityBar.moreDesc'),
+                  })
+                }
+                onMouseLeave={hideTooltip}
+                onFocus={(event) => {
+                  if (!moreOpen && event.currentTarget.matches?.(':focus-visible')) {
+                    showTooltip(
+                      event.currentTarget,
+                      {
+                        id: 'nav:more',
+                        label: t('shell.activityBar.more'),
+                        description: t('shell.activityBar.moreDesc'),
+                      },
+                      true,
+                    );
+                  }
+                }}
+                onBlur={hideTooltip}
+                onClick={() => {
+                  hideTooltip();
+                  if (!moreOpen) updateMorePosition();
+                  setMoreOpen((open) => !open);
+                }}
+                onKeyDown={(event) => handleDomainKeyDown(index, event)}
+              >
+                <MoreHorizontal size={18} aria-hidden="true" />
+                {activeOverflow || hasUnpinnedExtension ? (
+                  <span className="activity-bar__more-dot" aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          }
+
+          const item = entry.item!;
           const Glyph = item.icon;
           const active = item.id === activeActivity;
           const label = item.labelKey
@@ -309,48 +490,57 @@ export function ActivityBar({
           const description = item.descriptionKey
             ? t(item.descriptionKey)
             : item.description ?? '';
-          const shortcut = formatActivityShortcut(index);
+          const shortcut =
+            entry.shortcutIndex !== undefined && entry.shortcutIndex >= 0
+              ? formatActivityShortcut(entry.shortcutIndex)
+              : undefined;
           const tooltip = formatActivityTooltip(label, shortcut);
           const tipId = `domain:${item.id}`;
           const tipActive = activeTooltip?.id === tipId;
           return (
-            <button
-              ref={(node) => {
-                itemRefs.current[index] = node;
-              }}
-              type="button"
-              key={item.id}
-              className={`activity-bar__item${active ? ' is-active' : ''}`}
-              data-activity-id={item.id}
-              data-shortcut={shortcut}
-              data-tauri-drag-region="false"
-              aria-label={label}
-              aria-current={active ? 'page' : undefined}
-              aria-keyshortcuts={shortcut}
-              aria-describedby={tipActive ? TOOLTIP_ID : undefined}
-              title={tipActive ? undefined : tooltip}
-              onMouseEnter={(event) =>
-                showTooltip(event.currentTarget, { id: tipId, label, description, shortcut })
-              }
-              onMouseLeave={hideTooltip}
-              onFocus={(event) => {
-                if (event.currentTarget.matches?.(':focus-visible')) {
-                  showTooltip(
-                    event.currentTarget,
-                    { id: tipId, label, description, shortcut },
-                    true,
-                  );
+            <div key={entry.key} className="activity-bar__slot">
+              {entry.kind === 'transient' ? (
+                <div className="activity-bar__divider" aria-hidden="true" />
+              ) : null}
+              <button
+                ref={(node) => {
+                  itemRefs.current[index] = node;
+                }}
+                type="button"
+                className={`activity-bar__item${active ? ' is-active' : ''}`}
+                data-activity-id={item.id}
+                data-activity-transient={entry.kind === 'transient' ? 'true' : undefined}
+                data-shortcut={shortcut}
+                data-tauri-drag-region="false"
+                aria-label={label}
+                aria-current={active ? 'page' : undefined}
+                aria-keyshortcuts={shortcut}
+                aria-describedby={tipActive ? TOOLTIP_ID : undefined}
+                title={tipActive ? undefined : tooltip}
+                onMouseEnter={(event) =>
+                  showTooltip(event.currentTarget, { id: tipId, label, description, shortcut })
                 }
-              }}
-              onBlur={hideTooltip}
-              onClick={() => {
-                hideTooltip();
-                onSelectActivity(item.id);
-              }}
-              onKeyDown={(event) => handleDomainKeyDown(index, event)}
-            >
-              <Glyph size={18} aria-hidden="true" />
-            </button>
+                onMouseLeave={hideTooltip}
+                onFocus={(event) => {
+                  if (event.currentTarget.matches?.(':focus-visible')) {
+                    showTooltip(
+                      event.currentTarget,
+                      { id: tipId, label, description, shortcut },
+                      true,
+                    );
+                  }
+                }}
+                onBlur={hideTooltip}
+                onClick={() => {
+                  hideTooltip();
+                  setMoreOpen(false);
+                  onSelectActivity(item.id);
+                }}
+                onKeyDown={(event) => handleDomainKeyDown(index, event)}
+              >
+                <Glyph size={18} aria-hidden="true" />
+              </button>
+            </div>
           );
         })}
       </nav>
@@ -441,6 +631,12 @@ export function ActivityBar({
           <Settings size={18} aria-hidden="true" />
         </button>
       </div>
+
+      {morePopoverNode
+        ? typeof document !== 'undefined'
+          ? createPortal(morePopoverNode, document.body)
+          : morePopoverNode
+        : null}
 
       {activeTooltip && typeof document !== 'undefined'
         ? createPortal(

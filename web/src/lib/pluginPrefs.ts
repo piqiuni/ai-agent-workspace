@@ -9,6 +9,14 @@ import { desktopBridge, type KeyValueStore } from './desktop';
 export const PLUGIN_ENABLED_PREFS_PREFIX = 'sovrel.prefs.plugins.enabled.v1.';
 export const PLUGIN_ORDER_PREFS_PREFIX = 'sovrel.prefs.plugins.order.v1.';
 export const ACTIVITY_ORDER_STORAGE_KEY = 'sovrel.prefs.activities.order.v1';
+export const PINNED_ACTIVITIES_STORAGE_KEY = 'sovrel.ui.pinnedActivities';
+export const DEFAULT_PINNED_ACTIVITY_IDS: readonly string[] = Object.freeze([
+  'sessions',
+  'workspaces',
+  'plan',
+  'models',
+  'meetings',
+]);
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{1,47}$/;
 
 export type PluginEnabledPrefs = Record<string, boolean>;
@@ -217,4 +225,44 @@ export function saveActivityOrderPref(
     /* private / unavailable storage */
   }
   return clean;
+}
+
+export function loadPinnedActivitiesPref(
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  try {
+    const raw = storage.getItem(PINNED_ACTIVITIES_STORAGE_KEY);
+    if (raw === null || raw === '') return [...DEFAULT_PINNED_ACTIVITY_IDS];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [...DEFAULT_PINNED_ACTIVITY_IDS];
+    return [...new Set(parsed.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter(Boolean))];
+  } catch {
+    return [...DEFAULT_PINNED_ACTIVITY_IDS];
+  }
+}
+
+export function savePinnedActivitiesPref(
+  pinnedIds: readonly string[],
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  const clean = [...new Set(pinnedIds.map((v) => String(v).trim()).filter(Boolean))];
+  try {
+    storage.setItem(PINNED_ACTIVITIES_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    /* private / unavailable storage */
+  }
+  return clean;
+}
+
+export function togglePinnedActivityPref(
+  activityId: string,
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  const id = String(activityId).trim();
+  const current = loadPinnedActivitiesPref(storage);
+  if (!id) return current;
+  const next = current.includes(id)
+    ? current.filter((entry) => entry !== id)
+    : [...current, id];
+  return savePinnedActivitiesPref(next, storage);
 }

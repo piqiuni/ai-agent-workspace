@@ -34,28 +34,33 @@ export function buildWorkspaceTabItems({
   unread?: ReadonlySet<string>;
   t: Translator['t'];
 }): WorkspaceTabItem[] {
-  return views.map((view) => {
+  return views.flatMap<WorkspaceTabItem>((view) => {
     const { tab } = view;
     if (tab.kind === 'service') {
       const service = services.find(
         (entry) => entry.hostId === tab.hostId && entry.id === tab.serviceId,
       );
-      return {
+      return [{
         id: tab.id,
         kind: tab.kind,
         title: service?.label ?? `Service ${tab.serviceId.slice(0, 6)}`,
         running: false,
         approval: false,
         dormant: view.dormant,
-      };
+      }];
     }
     const row =
       tabSessionsByHost.get(tab.hostId)?.find(
         (entry) => entry.id === tab.sessionId,
       ) ?? null;
     const indexed = row ? normalizeSessionOwnership(row) : null;
+    // Suppress ghost agent tabs with no backing session record so the empty
+    // start view never displays a phantom "Untitled session •" tab.
+    if (tab.kind === 'agent' && !indexed) {
+      return [];
+    }
     const key = sessionKey(tab.hostId, tab.sessionId);
-    return {
+    return [{
       id: tab.id,
       kind: tab.kind,
       title:
@@ -79,7 +84,7 @@ export function buildWorkspaceTabItems({
       session: indexed,
       isUnread:
         indexed?.markedUnread === true || Boolean(unread?.has(key)),
-    };
+    }];
   });
 }
 
