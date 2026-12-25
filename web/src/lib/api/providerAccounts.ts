@@ -25,6 +25,8 @@ export interface AgyAccountSummary {
   activeDrift: boolean;
   tokenSynced: boolean;
   subscriptionTier: string | null;
+  subscriptionTierManual: boolean;
+  subscriptionTierAuto: string | null;
   isForbidden: boolean;
   forbiddenReason: string | null;
   disabled: boolean;
@@ -132,6 +134,11 @@ export const providerAccountsApi = {
     request<{ snapshot: ProviderAccountsSnapshot }>(
       '/provider-accounts/agy/snapshot-current',
       jsonBody({ label }),
+    ),
+  updateAgyAccountTier: (id: string, subscriptionTier: string | null) =>
+    request<{ snapshot: ProviderAccountsSnapshot }>(
+      `/provider-accounts/agy/${encodeURIComponent(id)}`,
+      { method: 'PATCH', ...jsonBody({ subscriptionTier }) },
     ),
   deleteAgyAccount: (id: string, force = false) =>
     request<{ snapshot: ProviderAccountsSnapshot }>(

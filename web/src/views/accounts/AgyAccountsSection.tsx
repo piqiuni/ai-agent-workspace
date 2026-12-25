@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, Users } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, CheckCircle2, Pencil, RefreshCw, RotateCcw, ShieldAlert, Trash2, Users } from 'lucide-react';
 import type { AgyAccountsOverview, AgyAccountSummary } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import { Spinner } from '../../components/ui';
@@ -27,6 +28,40 @@ function bucketTitle(window: string, t: ReturnType<typeof useT>['t']): string {
   return window || t('settings.accounts.windowUnknown');
 }
 
+const TIER_DISPLAY_MAP: Record<string, string> = {
+  'g1-ultra-tier': 'Ultra 20x',
+  'g1_ultra_tier': 'Ultra 20x',
+  'ultra-20x': 'Ultra 20x',
+  'ultra_20x': 'Ultra 20x',
+  'ultra 20x': 'Ultra 20x',
+  ultra: 'Ultra 20x',
+  'google-ai-ultra': 'Ultra 20x',
+  'google ai ultra': 'Ultra 20x',
+  'google ai ultra 20x': 'Ultra 20x',
+  'g1-pro-tier': 'PRO',
+  'g1_pro_tier': 'PRO',
+  pro: 'PRO',
+  'google-ai-pro': 'PRO',
+  'google ai pro': 'PRO',
+  'g1-plus-tier': 'Plus',
+  'g1_plus_tier': 'Plus',
+  plus: 'Plus',
+  'google-ai-plus': 'Plus',
+  'google ai plus': 'Plus',
+  'free-tier': 'Free',
+  'free_tier': 'Free',
+  free: 'Free',
+};
+
+const TIER_PRESETS = ['Ultra 20x', 'PRO', 'Plus', 'Free'] as const;
+
+export function normalizeAgyTierLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+  return TIER_DISPLAY_MAP[cleaned.toLowerCase()] ?? cleaned;
+}
+
 export interface AgyAccountsSectionProps {
   agy: AgyAccountsOverview;
   busy: boolean;
@@ -35,6 +70,7 @@ export interface AgyAccountsSectionProps {
   onSwitch: (account: AgyAccountSummary) => void;
   onRefresh: () => void;
   onSnapshotCurrent: () => void;
+  onUpdateTier: (accountId: string, subscriptionTier: string | null) => void;
   onDelete: (account: AgyAccountSummary) => void;
 }
 
@@ -46,9 +82,12 @@ export function AgyAccountsSection({
   onSwitch,
   onRefresh,
   onSnapshotCurrent,
+  onUpdateTier,
   onDelete,
 }: AgyAccountsSectionProps) {
   const { t } = useT();
+  const [editingTierId, setEditingTierId] = useState<string | null>(null);
+  const [tierDraft, setTierDraft] = useState('');
 
   return (
     <section
@@ -108,7 +147,15 @@ export function AgyAccountsSection({
         <p className="accounts-empty">{t('settings.accounts.agyEmpty')}</p>
       ) : (
         <div className="accounts-grid">
-          {agy.accounts.map((acc) => (
+          {agy.accounts.map((acc) => {
+            const displayTier = normalizeAgyTierLabel(acc.subscriptionTier);
+            const isEditingTier = editingTierId === acc.id;
+            const tierListId = `agy-tier-presets-${acc.id}`;
+            const saveTier = () => {
+              onUpdateTier(acc.id, tierDraft.trim() || null);
+              setEditingTierId(null);
+            };
+            return (
             <article
               key={acc.id}
               className={`account-card${acc.isActive ? ' is-active' : ''}`}
@@ -122,8 +169,22 @@ export function AgyAccountsSection({
                   {acc.name ? <span className="account-card__sub">{acc.name}</span> : null}
                 </div>
                 <div className="account-card__badges">
-                  {acc.subscriptionTier ? (
-                    <span className="chip">{t('settings.accounts.tierLabel', { tier: acc.subscriptionTier })}</span>
+                  {displayTier ? (
+                    <span
+                      className="chip"
+                      data-agy-tier-badge={acc.id}
+                      data-agy-tier-manual={acc.subscriptionTierManual ? 'true' : 'false'}
+                      title={
+                        acc.subscriptionTierManual
+                          ? t('settings.accounts.tierManualBadge')
+                          : undefined
+                      }
+                    >
+                      {t('settings.accounts.tierLabel', { tier: displayTier })}
+                      {acc.subscriptionTierManual
+                        ? ` · ${t('settings.accounts.tierManualBadge')}`
+                        : ''}
+                    </span>
                   ) : null}
                   {acc.isActive ? (
                     <span className="chip chip--ok">
@@ -142,6 +203,45 @@ export function AgyAccountsSection({
                   ) : null}
                 </div>
               </header>
+
+              {isEditingTier ? (
+                <div className="accounts-rename-row" data-agy-tier-editor={acc.id}>
+                  <input
+                    type="text"
+                    className="settings-text-input"
+                    list={tierListId}
+                    value={tierDraft}
+                    placeholder={t('settings.accounts.tierOverridePlaceholder')}
+                    aria-label={t('settings.accounts.tierOverridePlaceholder')}
+                    onChange={(e) => setTierDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') saveTier();
+                      if (e.key === 'Escape') setEditingTierId(null);
+                    }}
+                  />
+                  <datalist id={tierListId}>
+                    {TIER_PRESETS.map((preset) => (
+                      <option key={preset} value={preset} />
+                    ))}
+                  </datalist>
+                  <button
+                    type="button"
+                    className="button button--small button--primary"
+                    disabled={busy}
+                    data-agy-tier-save-btn={acc.id}
+                    onClick={saveTier}
+                  >
+                    {t('settings.accounts.save')}
+                  </button>
+                  <button
+                    type="button"
+                    className="button button--small button--ghost"
+                    onClick={() => setEditingTierId(null)}
+                  >
+                    {t('settings.accounts.cancel')}
+                  </button>
+                </div>
+              ) : null}
 
               {acc.quotaGroups.length > 0 ? (
                 <div className="account-quotas">
@@ -208,6 +308,36 @@ export function AgyAccountsSection({
                   {acc.lastUsedAt ? formatRelative(acc.lastUsedAt) : '—'}
                 </span>
                 <div className="account-card__actions">
+                  <button
+                    type="button"
+                    className="button button--small button--ghost"
+                    disabled={busy}
+                    data-agy-edit-tier-btn={acc.id}
+                    aria-label={t('settings.accounts.tierEdit')}
+                    title={t('settings.accounts.tierEdit')}
+                    onClick={() => {
+                      setEditingTierId(acc.id);
+                      setTierDraft(displayTier ?? '');
+                    }}
+                  >
+                    <Pencil size={11} aria-hidden="true" />
+                  </button>
+                  {acc.subscriptionTierManual ? (
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      disabled={busy}
+                      data-agy-tier-reset-btn={acc.id}
+                      aria-label={t('settings.accounts.tierResetAuto')}
+                      title={t('settings.accounts.tierResetAuto')}
+                      onClick={() => {
+                        setEditingTierId(null);
+                        onUpdateTier(acc.id, null);
+                      }}
+                    >
+                      <RotateCcw size={11} aria-hidden="true" />
+                    </button>
+                  ) : null}
                   {!acc.isActive ? (
                     <>
                       <button
@@ -237,7 +367,8 @@ export function AgyAccountsSection({
                 </div>
               </footer>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

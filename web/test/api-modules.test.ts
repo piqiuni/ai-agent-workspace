@@ -268,7 +268,7 @@ const EXPECTED_METHODS = [
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
   'runWorkerCheck', 'workerSupervisor',
   'setWorkerSupervisor',
-  'providerAccounts', 'switchAgyAccount', 'refreshAgyQuotas', 'snapshotCurrentAgyAccount', 'deleteAgyAccount',
+  'providerAccounts', 'switchAgyAccount', 'refreshAgyQuotas', 'snapshotCurrentAgyAccount', 'updateAgyAccountTier', 'deleteAgyAccount',
   'snapshotCurrentCodexAccount', 'addCodexApiKeyAccount', 'switchCodexAccount', 'renameCodexAccount', 'deleteCodexAccount',
   'updateAutoSwitchConfig', 'checkAutoSwitchNow',
   'schedules', 'createSchedule', 'updateSchedule', 'deleteSchedule', 'runScheduleNow', 'scheduleRuns', 'codexAutomations', 'importCodexAutomations',

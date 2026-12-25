@@ -304,4 +304,10 @@ export const settingsExtras = {
   'settings.appearance.sidebarGroupingLabel': 'Sidebar grouping',
   'settings.appearance.sidebarGroupingByHost': 'By host',
   'settings.appearance.sidebarGroupingByProject': 'By project',
+  'settings.accounts.tierManualBadge': 'Manual',
+  'settings.accounts.tierEdit': 'Override tier',
+  'settings.accounts.tierOverridePlaceholder': 'e.g. Ultra 20x, PRO, Plus, Free',
+  'settings.accounts.tierResetAuto': 'Reset to auto-detect',
+  'settings.accounts.feedbackTierUpdated': 'Subscription tier set to {tier}',
+  'settings.accounts.feedbackTierReset': 'Subscription tier reset to auto-detect',
 } as const;

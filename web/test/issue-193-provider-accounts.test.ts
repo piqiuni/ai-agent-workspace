@@ -12,6 +12,7 @@ import type { ProviderAccountsSnapshot } from '../src/lib/api';
 Object.assign(globalThis, { React });
 
 const { ProviderAccountsPanel } = await import('../src/views/accounts/ProviderAccountsPanel');
+const { normalizeAgyTierLabel } = await import('../src/views/accounts/AgyAccountsSection');
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const stylesDir = path.resolve(testDir, '../src/styles');
@@ -31,6 +32,8 @@ const SAMPLE_SNAPSHOT: ProviderAccountsSnapshot = {
         activeDrift: true,
         tokenSynced: false,
         subscriptionTier: 'PRO',
+        subscriptionTierManual: false,
+        subscriptionTierAuto: 'PRO',
         isForbidden: false,
         forbiddenReason: null,
         disabled: false,
@@ -90,7 +93,9 @@ const SAMPLE_SNAPSHOT: ProviderAccountsSnapshot = {
         isActive: false,
         activeDrift: false,
         tokenSynced: false,
-        subscriptionTier: 'ULTRA',
+        subscriptionTier: 'g1-ultra-tier',
+        subscriptionTierManual: true,
+        subscriptionTierAuto: 'PRO',
         isForbidden: false,
         forbiddenReason: null,
         disabled: false,
@@ -177,7 +182,26 @@ test('#193 ProviderAccountsPanel renders AGY accounts, drift alert, Codex cards,
   assert.match(html, /Team OAuth/);
   assert.match(html, /Webhook 已配置/);
   assert.match(html, /data-testid="auto-switch-policy-card"/);
+  assert.match(html, /订阅 Ultra 20x · 手动/);
+  assert.match(html, /data-agy-edit-tier-btn="acc-1"/);
+  assert.doesNotMatch(html, /data-agy-tier-reset-btn="acc-1"/);
+  assert.match(html, /data-agy-tier-reset-btn="acc-2"/);
+
   setLocale('en-US');
+  const enHtml = renderToStaticMarkup(
+    createElement(ProviderAccountsPanel, { initialSnapshot: SAMPLE_SNAPSHOT }),
+  );
+  assert.match(enHtml, /Tier Ultra 20x · Manual/);
+  assert.match(enHtml, /Override tier/);
+  assert.match(enHtml, /Reset to auto-detect/);
+
+  assert.equal(normalizeAgyTierLabel('g1-ultra-tier'), 'Ultra 20x');
+  assert.equal(normalizeAgyTierLabel('ultra-20x'), 'Ultra 20x');
+  assert.equal(normalizeAgyTierLabel('ultra'), 'Ultra 20x');
+  assert.equal(normalizeAgyTierLabel('ULTRA'), 'Ultra 20x');
+  assert.equal(normalizeAgyTierLabel('g1-pro-tier'), 'PRO');
+  assert.equal(normalizeAgyTierLabel('g1-plus-tier'), 'Plus');
+  assert.equal(normalizeAgyTierLabel('free-tier'), 'Free');
 });
 
 test('#193 62-provider-accounts.css obeys zero literal colors, zero static transitions, and theme.css token contract', () => {
