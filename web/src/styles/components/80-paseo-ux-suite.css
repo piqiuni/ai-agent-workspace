@@ -63,7 +63,7 @@
 }
 
 .cmd-palette__tab.is-active {
-  border-color: var(--line-strong);
+  border-color: transparent;
   background: var(--surface-selected);
   color: var(--text);
 }
@@ -82,16 +82,16 @@
   gap: 4px;
   flex: none;
   padding: 3px 8px;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-raised);
   color: var(--text);
   font-size: var(--fs-xs);
   cursor: pointer;
 }
 
 .cmd-palette__restore-btn:hover {
-  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-strong);
 }
 
@@ -114,7 +114,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--text-soft);
@@ -389,7 +389,7 @@
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--muted);
@@ -399,7 +399,7 @@
 
 .md-copy-btn:hover,
 .md-copy-btn.is-copied {
-  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-strong);
 }
 

@@ -116,9 +116,9 @@
   min-width: 18px;
   height: 16px;
   padding: 0 5px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-raised);
   color: var(--muted);
   font-family: var(--mono-font);
   font-size: var(--fs-xs);
@@ -142,13 +142,11 @@
 /* 4. User message bubble: remove nested box-in-box artifact and elevate surface */
 .user-message {
   padding: 11px 14px;
-  border: 1px solid var(--line);
+  border: 0;
   border-left: 2px solid var(--accent);
   border-radius: 10px;
   background: var(--surface-user-bubble);
-  box-shadow:
-    var(--shadow-bubble),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: var(--shadow-bubble);
 }
 
 .user-content {
@@ -220,12 +218,10 @@
 }
 
 .composer {
-  border-color: var(--line-strong);
+  border-color: var(--line);
   border-radius: 10px;
   background: var(--surface-elevated);
-  box-shadow:
-    var(--shadow-composer),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: var(--shadow-composer);
   transition:
     border-color var(--motion-fast),
     box-shadow var(--motion-fast);
@@ -307,7 +303,7 @@
 
 /* 8. Workspace tabs & 4-in-1 inspector switch refinement */
 .workspace-header {
-  border-bottom-color: var(--line);
+  border-bottom-color: var(--line-subtle);
   background: var(--surface);
 }
 
@@ -318,7 +314,7 @@
 }
 
 .workspace-header__title svg {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 @media (min-width: 768px) {
@@ -330,7 +326,7 @@
 .inspector-switch {
   gap: 2px;
   padding: 2px;
-  border-color: var(--line);
+  border-color: transparent;
   border-radius: var(--radius);
   background: var(--surface-recessed);
 }
@@ -359,11 +355,9 @@
 }
 
 .workspace-tab.is-active {
-  border-color: var(--accent-border);
+  border-color: transparent;
   background: var(--surface-selected);
-  box-shadow:
-    var(--shadow-selected),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: none;
 }
 
 .workspace-tab.is-active::after {
@@ -372,12 +366,12 @@
   height: 2px;
   border-radius: var(--radius-pill);
   background: var(--accent-gradient);
-  box-shadow: 0 1px 6px var(--accent-glow-soft);
+  box-shadow: none;
 }
 
 .workspace-tab__dot--running {
   background: var(--accent-cyan);
-  box-shadow: 0 0 5px var(--accent-glow-soft);
+  box-shadow: none;
 }
 
 /* 9. Elevated depth shadows and zero GPU backdrop-filter blur for lean WebView2 RAM */
@@ -412,7 +406,7 @@
 }
 
 .workbench-guide {
-  border-color: var(--line-strong);
+  border-color: var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-card);
@@ -464,10 +458,10 @@
   left: -6px;
   top: 7px;
   bottom: 7px;
-  width: 3px;
+  width: 2px;
   border-radius: 0 3px 3px 0;
   background: var(--accent-gradient-v);
-  box-shadow: 0 0 10px var(--accent-glow-soft);
+  box-shadow: none;
 }
 
 /* 11. Toast / status banner elevation, empty-state rhythm & loading skeleton shimmer */
