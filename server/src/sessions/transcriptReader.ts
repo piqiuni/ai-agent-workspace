@@ -70,7 +70,7 @@ export interface TranscriptReaderDeps {
   discoverClaude?: typeof discoverClaudeSessions;
   readClaude?: typeof readClaudeTranscript;
   getPendingClaudeSession?: typeof getPendingLocalClaudeSession;
-  getActiveClaudeTurn?: (nativeId: string) => { turn: TranscriptTurn } | undefined;
+  getActiveClaudeTurn?: (nativeId: string) => { userId: string; hostId: string; turn: TranscriptTurn } | undefined;
   hostSupportsAgy?: typeof hostSupportsAgy;
   getAgentSession?: (userId: string, hostId: string) => AgentSession | null;
   callAgentAgy?: typeof agentAgy;
@@ -165,6 +165,10 @@ export function createDefaultTranscriptReader(deps: TranscriptReaderDeps = {}): 
       };
     }
 
+    if (!resolveEnabledProviders(host.config).includes(provider)) {
+      throw new TranscriptReaderError("provider_disabled", `${provider} is disabled for this host`, 409);
+    }
+
     if (provider === "agy") {
       const canonicalId = sid.startsWith("agy:") ? sid : `agy:${nativeId}`;
       const acp = getAcp(userId, host.id, nativeId);
@@ -195,25 +199,32 @@ export function createDefaultTranscriptReader(deps: TranscriptReaderDeps = {}): 
       if (supportsAgy(host)) {
         const session = getAgent(userId, host.id);
         if (!session) throw new TranscriptReaderError("host_offline", "the agent is not connected", 409);
-        const listed = await listAgy(userId, host, { force: true, includeInternal: true, includeEmpty: true, signal: options.signal });
-        const conversation = listed.conversations.find((entry) => entry.conversationId === nativeId);
-        if (!conversation) throw new TranscriptReaderError("not_found", "AGY conversation was not found", 404);
-        const history = (await callAgy(session, host.id, "history", { conversationId: nativeId, limit: 400 }, 60_000)) as {
-          turns?: unknown[]; warning?: string | null;
-        };
-        const cwd = conversation.workspace;
-        return {
-          backend: "agy-agent", provider: "agy", sessionId: canonicalId, nativeId, readOnly: true,
-          summary: {
-            id: conversation.id, title: conversation.title, cwd, nativeProjectId: conversation.nativeProjectId,
-            projectId: conversation.projectId, source: "agy", updatedAt: conversation.updatedAt, createdAt: null,
-            status: conversation.status, model: null, reasoningEffort: null, preview: conversation.preview,
-            liveOwner: null, ownership: "unknown", rolloutPath: null,
-          },
-          turns: mapAgyHistoryTurns(history.turns, host.id, cwd),
-          warnings: history.warning ? [history.warning] : listed.warning ? [listed.warning] : [],
-          hasOlder: false,
-        };
+        try {
+          const listed = await listAgy(userId, host, { force: true, includeInternal: true, includeEmpty: true, signal: options.signal });
+          const conversation = listed.conversations.find((entry) => entry.conversationId === nativeId);
+          if (!conversation) throw new TranscriptReaderError("not_found", "AGY conversation was not found", 404);
+          const history = (await callAgy(session, host.id, "history", { conversationId: nativeId, limit: 400 }, 60_000)) as {
+            turns?: unknown[]; warning?: string | null;
+          };
+          const cwd = conversation.workspace;
+          return {
+            backend: "agy-agent", provider: "agy", sessionId: canonicalId, nativeId, readOnly: true,
+            summary: {
+              id: conversation.id, title: conversation.title, cwd, nativeProjectId: conversation.nativeProjectId,
+              projectId: conversation.projectId, source: "agy", updatedAt: conversation.updatedAt, createdAt: null,
+              status: conversation.status, model: null, reasoningEffort: null, preview: conversation.preview,
+              liveOwner: null, ownership: "unknown", rolloutPath: null,
+            },
+            turns: mapAgyHistoryTurns(history.turns, host.id, cwd),
+            warnings: history.warning ? [history.warning] : listed.warning ? [listed.warning] : [],
+            hasOlder: false,
+          };
+        } catch (error) {
+          if (error instanceof TranscriptReaderError) throw error;
+          if (options.signal?.aborted) throw options.signal.reason ?? error;
+          const offline = isOfflineError(error);
+          throw new TranscriptReaderError(offline ? "host_offline" : "upstream_failed", errMsg(error), offline ? 409 : 502);
+        }
       }
       throw new TranscriptReaderError("unsupported_host", "AGY transcript unavailable on this host", 409);
     }
@@ -221,15 +232,19 @@ export function createDefaultTranscriptReader(deps: TranscriptReaderDeps = {}): 
     if (provider === "claude-code") {
       const pending = getPendingClaude(sid);
       if (pending) {
+        if (pending.userId !== userId || pending.hostId !== host.id) {
+          throw new TranscriptReaderError("not_found", "Claude session not found", 404);
+        }
         const active = getActiveClaude(pending.nativeId);
+        const ownedActive = active && active.userId === userId && active.hostId === host.id ? active : undefined;
         return {
           backend: "claude-transcript", provider: "claude-code", sessionId: sid, nativeId: pending.nativeId, readOnly: true,
           summary: {
             id: sid, title: pending.title, cwd: pending.cwd, nativeProjectId: null, projectId: null,
-            source: "claude-code", updatedAt: null, createdAt: null, status: active ? "running" : "idle",
+            source: "claude-code", updatedAt: null, createdAt: null, status: ownedActive ? "running" : "idle",
             model: null, reasoningEffort: null, preview: null, liveOwner: null, ownership: "unknown", rolloutPath: null,
           },
-          turns: active ? [active.turn] : [], warnings: [], hasOlder: false,
+          turns: ownedActive ? [ownedActive.turn] : [], warnings: [], hasOlder: false,
         };
       }
       if (host.config.kind !== "local" && host.config.kind !== "ssh") {

@@ -185,8 +185,13 @@ test("redaction covers secrets, headers, JWT, query params, private IPv4, and OS
     assert.equal(scrubbed.includes(forbidden), false, `leaked forbidden substring: ${forbidden}`);
   }
   assert.ok(scrubbed.includes("page=2"), "non-sensitive query parameter should stay intact");
-  assert.ok(scrubbed.includes("127.0.0.1"), "loopback IPv4 should stay intact");
-  assert.ok(scrubbed.includes("8.8.8.8"), "public IPv4 should stay intact");
+  assert.equal(scrubbed.includes("127.0.0.1"), true, "loopback IPv4 should stay intact");
+  assert.equal(scrubbed.includes("8.8.8.8"), true, "public IPv4 should stay intact");
+
+  // Windows home regex must not greedily swallow prose before a later slash path.
+  const prose = redactSensitiveText("C:\\Users\\alice failed reading /tmp/error.log");
+  assert.equal(prose.includes("alice"), false);
+  assert.ok(prose.includes("failed reading"), `expected prose preserved, got: ${prose}`);
 
   // Shared re-exports in mcpServer/sanitize.ts delegate to redaction.ts
   assert.equal(sanitize.redactSecretPatterns, redactSecretPatterns);
@@ -213,18 +218,22 @@ test("unified reader covers codex (rpc/cache/offline), claude-code (local/pendin
   const localHost = makeHost(alice.id, "local-1", "local", { providers: ["codex", "claude-code", "agy"] });
   const sshHost = makeHost(alice.id, "ssh-1", "ssh", { providers: ["codex", "claude-code", "agy"], sshTarget: "user@ssh" });
   const agentHost = makeHost(alice.id, "agent-1", "agent", { providers: ["agy"] });
+  const agentClaudeHost = makeHost(alice.id, "agent-claude-1", "agent", { providers: ["codex", "claude-code", "agy"] });
   const disabledHost = makeHost(alice.id, "disabled-1", "local", { enabled: false });
   const bobHost = makeHost(bob.id, "bob-1", "local");
   const hosts = new Map([
     [localHost.id, localHost],
     [sshHost.id, sshHost],
     [agentHost.id, agentHost],
+    [agentClaudeHost.id, agentClaudeHost],
     [disabledHost.id, disabledHost],
     [bobHost.id, bobHost],
   ]);
 
   let codexLiveFail = false;
   let agentOnline = true;
+  let agentHistoryError: Error | null = null;
+  let pendingActiveOwner: { userId: string; hostId: string } = { userId: alice.id, hostId: localHost.id };
   const fakeAgentCalls: string[] = [];
 
   const reader = createDefaultTranscriptReader({
@@ -271,20 +280,35 @@ test("unified reader covers codex (rpc/cache/offline), claude-code (local/pendin
     getPendingClaudeSession: (sid) =>
       sid === "claude:pending-1"
         ? {
-            sessionId: sid,
             nativeId: "pending-1",
             title: "Pending Claude",
             cwd: SYNTH_MAC,
             hostId: localHost.id,
             userId: alice.id,
             createdAt: 1,
+            updatedAt: 1,
             model: null,
             effort: null,
             permissionMode: null,
           }
-        : null,
+        : sid === "claude:pending-bob"
+          ? {
+              nativeId: "pending-bob",
+              title: "Bob Pending Secret",
+              cwd: SYNTH_MAC,
+              hostId: localHost.id,
+              userId: bob.id,
+              createdAt: 1,
+              updatedAt: 1,
+              model: null,
+              effort: null,
+              permissionMode: null,
+            }
+          : null,
     getActiveClaudeTurn: (nativeId) =>
-      nativeId === "pending-1" ? { turn: sampleTurn("pend-t1", "running q", "") } : undefined,
+      nativeId === "pending-1"
+        ? { userId: pendingActiveOwner.userId, hostId: pendingActiveOwner.hostId, turn: sampleTurn("pend-t1", "running q", "") }
+        : undefined,
     getAcpSession: (_u, hostId, cid) =>
       hostId === agentHost.id && cid === "acp-1" ? ({ id: "acp-1" } as never) : null,
     listAcpSessions: (_u, hostId) => (hostId === agentHost.id ? [{ id: "acp-1" } as never] : []),
@@ -374,6 +398,7 @@ test("unified reader covers codex (rpc/cache/offline), claude-code (local/pendin
     }),
     callAgentAgy: async (_s, _h, action) => {
       fakeAgentCalls.push(action);
+      if (agentHistoryError) throw agentHistoryError;
       return {
         turns: [{ id: "ag-t1", status: "completed", startedAt: 100, completedAt: 200, items: [{ id: "i1", type: "userMessage", text: "agent q" }] }],
       };
@@ -453,15 +478,38 @@ test("unified reader covers codex (rpc/cache/offline), claude-code (local/pendin
   assert.ok(degradedList.sessions.some((s) => s.provider === "claude-code"));
   codexLiveFail = false;
 
-  // 6. Claude-code (local, missing completedAt -> timestampApproximate=true, pending, unsupported on agent)
+  // 6. Claude-code (local, missing completedAt -> timestampApproximate=true, pending ownership, provider_disabled, unsupported_host)
   const claudeRead = await reader.readSession(alice.id, { hostId: localHost.id, sessionId: "claude:c-1" });
   assert.equal(claudeRead.backend, "claude-transcript");
   assert.equal(claudeRead.turns[0]!.completedAt, null);
   assert.equal(claudeRead.turns[0]!.timestampApproximate, true);
   const claudePending = await reader.readSession(alice.id, { hostId: localHost.id, sessionId: "claude:pending-1" });
   assert.equal(claudePending.turns[0]!.items[0]!.text, "running q");
+  // Cross-user pending Claude session must return not_found (404).
+  await assert.rejects(
+    () => reader.readSession(alice.id, { hostId: localHost.id, sessionId: "claude:pending-bob" }),
+    (e: unknown) => e instanceof TranscriptReaderError && e.code === "not_found" && e.status === 404,
+  );
+  // Wrong hostId for pending Claude session must return not_found (404).
+  await assert.rejects(
+    () => reader.readSession(alice.id, { hostId: sshHost.id, sessionId: "claude:pending-1" }),
+    (e: unknown) => e instanceof TranscriptReaderError && e.code === "not_found" && e.status === 404,
+  );
+  // Mismatched active turn userId/hostId must be omitted from pending session read.
+  pendingActiveOwner = { userId: bob.id, hostId: localHost.id };
+  const claudePendingMismatchUser = await reader.readSession(alice.id, { hostId: localHost.id, sessionId: "claude:pending-1" });
+  assert.equal(claudePendingMismatchUser.turns.length, 0);
+  pendingActiveOwner = { userId: alice.id, hostId: sshHost.id };
+  const claudePendingMismatchHost = await reader.readSession(alice.id, { hostId: localHost.id, sessionId: "claude:pending-1" });
+  assert.equal(claudePendingMismatchHost.turns.length, 0);
+  pendingActiveOwner = { userId: alice.id, hostId: localHost.id };
+  // Disabled provider returns provider_disabled (409); enabled provider on unsupported host returns unsupported_host (409).
   await assert.rejects(
     () => reader.readSession(alice.id, { hostId: agentHost.id, sessionId: "claude:c-1" }),
+    (e: unknown) => e instanceof TranscriptReaderError && e.code === "provider_disabled" && e.status === 409,
+  );
+  await assert.rejects(
+    () => reader.readSession(alice.id, { hostId: agentClaudeHost.id, sessionId: "claude:c-1" }),
     (e: unknown) => e instanceof TranscriptReaderError && e.code === "unsupported_host" && e.status === 409,
   );
 
@@ -479,6 +527,17 @@ test("unified reader covers codex (rpc/cache/offline), claude-code (local/pendin
   const agyAgent = await reader.readSession(alice.id, { hostId: agentHost.id, sessionId: "agy:ag-1" });
   assert.equal(agyAgent.backend, "agy-agent");
   assert.deepEqual(fakeAgentCalls, ["history"], "agent read must be strictly read-only history");
+  agentHistoryError = new Error("agent history boom");
+  await assert.rejects(
+    () => reader.readSession(alice.id, { hostId: agentHost.id, sessionId: "agy:ag-1" }),
+    (e: unknown) => e instanceof TranscriptReaderError && e.code === "upstream_failed" && e.status === 502,
+  );
+  agentHistoryError = new Error("the agent is not connected");
+  await assert.rejects(
+    () => reader.readSession(alice.id, { hostId: agentHost.id, sessionId: "agy:ag-1" }),
+    (e: unknown) => e instanceof TranscriptReaderError && e.code === "host_offline" && e.status === 409,
+  );
+  agentHistoryError = null;
   agentOnline = false;
   await assert.rejects(
     () => reader.readSession(alice.id, { hostId: agentHost.id, sessionId: "agy:ag-1" }),

@@ -24,9 +24,9 @@ const SESSION_EQ_RE =
   /(\bsession\s*=\s*["']?)(?!\[REDACTED)([^\s"'&,;)}]{4,})/gi;
 const IPV4_LITERAL_RE = /\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g;
 const WIN_HOME_RE =
-  /[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n\s]+(?:\s+[^\\/:*?"<>|\r\n\s]+)*(?=[\\/])|[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n\s'"`),;]+/gi;
+  /[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n\s'"`),;]+(?: [A-Z][^\\/:*?"<>|\r\n\s'"`),;]+)?(?=[\\/])|[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n\s'"`),;]+/g;
 const WIN_HOME_SLASH_RE =
-  /[A-Za-z]:\/Users\/[^/:*?"<>|\r\n\s]+(?:\s+[^/:*?"<>|\r\n\s]+)*(?=\/)|[A-Za-z]:\/Users\/[^/:*?"<>|\r\n\s'"`),;]+/gi;
+  /[A-Za-z]:\/Users\/[^/:*?"<>|\r\n\s'"`),;]+(?: [A-Z][^/:*?"<>|\r\n\s'"`),;]+)?(?=\/)|[A-Za-z]:\/Users\/[^/:*?"<>|\r\n\s'"`),;]+/g;
 const POSIX_HOME_RE = /\/(?:home|Users)\/[^/\\:*?"<>|\r\n\s'"`),;]+/g;
 
 function redactNonLoopbackIpv4(text: string): string {
