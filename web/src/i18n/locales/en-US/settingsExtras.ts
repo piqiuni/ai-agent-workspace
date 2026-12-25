@@ -310,4 +310,6 @@ export const settingsExtras = {
   'settings.accounts.tierResetAuto': 'Reset to auto-detect',
   'settings.accounts.feedbackTierUpdated': 'Subscription tier set to {tier}',
   'settings.accounts.feedbackTierReset': 'Subscription tier reset to auto-detect',
+  'settings.security.pairingGuidanceCode': 'Pairing codes are short-lived and single-use. Submitting one only creates a request pending owner confirmation.',
+  'settings.security.pairingGuidanceExposure': 'No public entrypoint or relay is created automatically. Remote access requires an operator-managed tunnel or firewall.',
 } as const;

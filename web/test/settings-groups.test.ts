@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import * as React from 'react';
 import { createElement } from 'react';
@@ -201,4 +203,138 @@ test('device pairing note is rendered once even when a warning repeats it', () =
   assert.equal((markup.match(/Pairing metadata is not a login/gi) ?? []).length, 1);
   assert.doesNotMatch(markup, /It cannot create a session/);
   assert.equal((markup.match(/Pairing stays review-only/g) ?? []).length, 1);
+});
+
+test('device pairing strips raw backend technical warnings in zh-CN and en-US and keeps neutral guidance', () => {
+  const backendWarnings = [
+    'Pairing metadata is not a login. It cannot create a session, set a cookie, or grant Host access.',
+    'A pending code is short-lived and single-use. Redeeming it creates only a pending owner-confirmation request.',
+    'No public entrypoint or Relay is created. Exposure still depends on an operator-managed tunnel or firewall.',
+    'CSRF, CSP, and the existing session cookie are unchanged; /api/auth/remote-entry remains the authoritative posture descriptor.',
+    'Cookie ch_session must not leak into operator copy.',
+  ];
+  assert.deepEqual(dedupePairingWarnings(backendWarnings), []);
+
+  try {
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      setLocale(locale);
+      const snapshot = {
+        user: { id: 'user-1', username: 'groups', role: 'admin' },
+        hosts: [],
+        displayHosts: [],
+        hostCounts: { online: 0, offline: 0, disabled: 0 },
+        logicalProjects: [],
+        telemetry: {},
+        probes: {},
+        samplingResources: false,
+        probeBusyId: null,
+        busy: false,
+        providerAuth: null,
+        providerAuthBusy: false,
+        providerAuthError: '',
+        agents: [],
+        agentName: '',
+        agentToken: null,
+        copied: false,
+        revokeAgentFor: null,
+        users: [],
+        loadingUsers: false,
+        username: '',
+        password: '',
+        role: 'member',
+        passwordFor: null,
+        newPassword: '',
+        deleteFor: null,
+        fontPreset: 'medium',
+        attentionMuted: false,
+        diagnostics: {
+          rows: [],
+          phase: 'unknown',
+          canRestartGateway: false,
+          canOpenLogs: false,
+          canQuitApp: false,
+        },
+        pairingView: {
+          state: 'blocked',
+          stateLabel: locale === 'zh-CN' ? '已阻止' : 'Blocked',
+          rows: [],
+          pending: null,
+          warnings: backendWarnings,
+        },
+        // Pass raw unfiltered warnings directly to verify panel-level defense-in-depth too.
+        pairingWarnings: backendWarnings,
+        pairingBusy: false,
+        devicePairingError: '',
+        devicePairingErrorCode: '',
+        devicePairing: null,
+        pairingScope: [],
+        pairingProfiles: [],
+        pairingCode: '',
+        pairingCopied: false,
+        devicePairingRequests: [],
+        deviceRegistry: null,
+        deviceRegistryBusy: false,
+        deviceRegistryError: '',
+        deviceApprovalScopes: {},
+        deviceApproveFor: null,
+        deviceDenyFor: null,
+        deviceRevokeFor: null,
+        remoteEntry: null,
+        remoteEntryError: '',
+        gatewayStatus: null,
+        gatewayBusy: false,
+        gatewayError: '',
+        logsError: '',
+        quitConfirm: false,
+        quitBusy: false,
+        quitError: '',
+      } as unknown as SettingsPanelSnapshot;
+
+      const markup = renderToStaticMarkup(
+        createElement(DevicePairingPanel, {
+          snapshot,
+          actions: {},
+        }),
+      );
+      assert.doesNotMatch(markup, /\/api\/auth\/remote-entry/);
+      assert.doesNotMatch(markup, /\bCSRF\b/);
+      assert.doesNotMatch(markup, /\bCSP\b/);
+      assert.doesNotMatch(markup, /\bch_session\b/);
+      assert.doesNotMatch(markup, /short-lived and single-use\. Redeeming/i);
+      assert.doesNotMatch(markup, /No public entrypoint or Relay is created\. Exposure/i);
+      assert.doesNotMatch(markup, /device-pairing-warnings/);
+      assert.match(markup, /class="device-pairing-guidance"/);
+      if (locale === 'zh-CN') {
+        assert.match(markup, /配对码短期且单次有效/);
+        assert.match(markup, /系统不会自动创建公网入口或中继服务/);
+      } else {
+        assert.match(markup, /Pairing codes are short-lived and single-use/);
+        assert.match(markup, /No public entrypoint or relay is created automatically/);
+      }
+
+      // Real runtime errors continue to surface through FieldError with error code.
+      const errorMarkup = renderToStaticMarkup(
+        createElement(DevicePairingPanel, {
+          snapshot: {
+            ...snapshot,
+            devicePairingError: locale === 'zh-CN' ? '创建配对请求失败' : 'Failed to create pairing intent',
+            devicePairingErrorCode: 'pairing_intent_active',
+          },
+          actions: {},
+        }),
+      );
+      assert.match(errorMarkup, /class="field-error"/);
+      assert.match(errorMarkup, /pairing_intent_active/);
+    }
+  } finally {
+    setLocale('en-US');
+  }
+
+  const css = fs.readFileSync(path.resolve('web/src/styles/components/12b-settings-pairing.css'), 'utf8');
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+  const guidanceBlock = css.match(/\.device-pairing-guidance\s*\{[^}]*\}/)?.[0] ?? '';
+  const warningsBlock = css.match(/\.device-pairing-warnings\s*\{[^}]*\}/)?.[0] ?? '';
+  assert.match(guidanceBlock, /color:\s*var\(--muted\)/);
+  assert.match(warningsBlock, /color:\s*var\(--muted\)/);
+  assert.doesNotMatch(warningsBlock, /var\(--warn\)|var\(--danger/);
 });

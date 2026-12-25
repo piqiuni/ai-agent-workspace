@@ -236,27 +236,38 @@ export function describePairingScope(
 export const DEVICE_PAIRING_NOTE =
   'Pairing metadata is not a login and grants no session, cookie, or Host access.';
 
+const STATIC_PAIRING_WARNING_PREFIXES = [
+  'pairing metadata is not a login',
+  'a pending code is short-lived and single-use',
+  'no public entrypoint or relay is created',
+  'csrf, csp, and the existing session cookie are unchanged',
+] as const;
+
+const INTERNAL_PAIRING_DETAIL_PATTERN =
+  /\/api\/auth\/remote-entry|\bcsrf\b|\bcsp\b|\bch_session\b/i;
+
 /** Compare operator copy ignoring whitespace, case, and trailing punctuation. */
 export function normalizePairingText(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase().replace(/[\s.;!]+$/, '');
 }
 
 /**
- * The server may echo the persistent note as a warning. Keep the note in its
- * fixed location and render only genuinely different warnings below it.
+ * Strip static backend architecture notes and internal implementation details
+ * so the UI never presents English internal posture prose as a warning.
  */
 export function dedupePairingWarnings(
   warnings: readonly string[],
   note: string = DEVICE_PAIRING_NOTE,
 ): string[] {
   const normalizedNote = normalizePairingText(note);
-  const hasNote = normalizedNote.length > 0;
   return warnings.filter((warning) => {
     const normalized = normalizePairingText(warning);
-    if (normalized === normalizedNote) return false;
-    // The server restates the same "not a login" boundary in slightly
-    // different words. One operator-facing note is enough.
-    if (hasNote && normalized.startsWith("pairing metadata is not a login")) {
+    if (!normalized) return false;
+    if (normalizedNote && normalized === normalizedNote) return false;
+    if (STATIC_PAIRING_WARNING_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+      return false;
+    }
+    if (INTERNAL_PAIRING_DETAIL_PATTERN.test(warning)) {
       return false;
     }
     return true;

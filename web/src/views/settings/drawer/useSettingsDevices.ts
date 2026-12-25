@@ -227,7 +227,9 @@ export function useSettingsDevices({
   };
 
   const pairingView = devicePairing ? describeDevicePairingView(devicePairing, Date.now(), t) : null;
-  const pairingWarnings = pairingView ? dedupePairingWarnings(pairingView.warnings) : [];
+  const pairingWarnings = pairingView
+    ? dedupePairingWarnings(pairingView.warnings, t('settings.security.pairingNote'))
+    : [];
 
   return {
     remoteEntry,
