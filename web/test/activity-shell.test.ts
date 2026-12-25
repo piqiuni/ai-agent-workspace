@@ -35,11 +35,11 @@ const activityShellCssPath = path.resolve(
 const activityShellCss = fs.readFileSync(activityShellCssPath, 'utf8');
 const fullStyles = `${loadCss('theme.css', 'components.css')}\n${activityShellCss}`;
 
-test('ActivityRegistry ships 10 built-in domains and supports dynamic extensions', () => {
+test('ActivityRegistry ships 11 built-in domains and supports dynamic extensions', () => {
   const registry = createActivityRegistry();
   assert.deepEqual(
     registry.list().map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio', 'models'],
+    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio', 'models', 'meetings'],
   );
   assert.equal(registry.get('sessions')?.keepAlive, true);
   assert.equal(registry.get('workspaces')?.keepAlive, true);
@@ -62,7 +62,7 @@ test('ActivityRegistry ships 10 built-in domains and supports dynamic extensions
   assert.equal(notifications, 1);
   assert.deepEqual(
     registry.list().map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'orchestrate', 'custom-radar', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio', 'models'],
+    ['sessions', 'workspaces', 'plan', 'orchestrate', 'custom-radar', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio', 'models', 'meetings'],
   );
   assert.equal(registry.get('custom-radar')?.builtIn, false);
 
@@ -82,7 +82,7 @@ test('ActivityRegistry ships 10 built-in domains and supports dynamic extensions
   assert.equal(notifications, 2);
   assert.deepEqual(
     registry.list().map((entry) => entry.id),
-    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio', 'models'],
+    ['sessions', 'workspaces', 'plan', 'orchestrate', 'nodes', 'extensions', 'usage', 'schedules', 'image-studio', 'models', 'meetings'],
   );
   unsub();
 });

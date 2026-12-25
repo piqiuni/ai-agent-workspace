@@ -16,6 +16,7 @@ import { settings } from './settings';
 import { settingsExtras } from './settingsExtras';
 import { shell } from './shell';
 import { imageStudio } from './imageStudio';
+import { meetings } from './meetings';
 import { models } from './models';
 import { swarm } from './swarm';
 import { usage } from './usage';
@@ -42,6 +43,7 @@ export const enUS: Catalog = {
   ...sessionRelations,
   ...shell,
   ...imageStudio,
+  ...meetings,
   ...models,
   ...swarm,
   ...usage,
