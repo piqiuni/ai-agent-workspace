@@ -456,6 +456,7 @@ conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, 
     return;
   }
 
+  let sourceReadSucceeded = false;
   try {
     const turns = boundedMentionTurns(body.turns);
     const itemIds = boundedMentionItemIds(body.itemIds);
@@ -490,6 +491,7 @@ conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, 
       return;
     }
     const source = await readMention(user.id, host, mentionProvider, nativeId, turns);
+    sourceReadSucceeded = true;
     const workspace = host ? workspaceFor(host.id, source.summary.cwd, listWorkspaces(user.id)) : null;
     const citation = buildMentionCitation(source.identity, source.summary, source.turns, {
       itemIds,
@@ -500,7 +502,7 @@ conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, 
     res.json({ citation });
   } catch (error) {
     if (error instanceof MentionRequestError) {
-      if (error.code === "conflict" || error.code === "upstream_failed") {
+      if (!sourceReadSucceeded && (error.code === "conflict" || error.code === "upstream_failed")) {
         const frozen = frozenMentionCitation(user.id, identityKey);
         if (frozen) {
           res.json({ citation: frozen });
@@ -510,7 +512,7 @@ conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, 
       res.status(error.status).json({ error: error.message, code: error.code });
       return;
     }
-    if (error instanceof Error && /host is disabled/.test(error.message)) {
+    if (!sourceReadSucceeded && error instanceof Error && /host is disabled/.test(error.message)) {
       const frozen = frozenMentionCitation(user.id, identityKey);
       if (frozen) {
         res.json({ citation: frozen });
@@ -519,10 +521,12 @@ conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, 
       res.status(409).json(disabledHostPayload());
       return;
     }
-    const frozen = frozenMentionCitation(user.id, identityKey);
-    if (frozen) {
-      res.json({ citation: frozen });
-      return;
+    if (!sourceReadSucceeded) {
+      const frozen = frozenMentionCitation(user.id, identityKey);
+      if (frozen) {
+        res.json({ citation: frozen });
+        return;
+      }
     }
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
   }

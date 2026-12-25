@@ -3,10 +3,10 @@
   flex-direction: column;
   gap: 14px;
   padding: 16px;
-  border: 1px solid var(--border, #2a2f3a);
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--surface, #151922);
-  color: var(--text, #e6e9ef);
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
 }
 
@@ -32,7 +32,7 @@
 .recap-scope-label {
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted, #9aa4b2);
+  color: var(--muted);
 }
 
 .recap-scope-segmented {
@@ -43,15 +43,15 @@
 .recap-scope-mode-btn {
   padding: 6px 12px;
   border-radius: 6px;
-  border: 1px solid var(--border, #2a2f3a);
+  border: 1px solid var(--line);
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
 .recap-scope-mode-btn--active {
-  border-color: var(--accent, #4f8cff);
-  background: var(--accent-soft, rgba(79, 140, 255, 0.16));
+  border-color: var(--accent);
+  background: var(--accent-soft);
   font-weight: 600;
 }
 
@@ -84,17 +84,17 @@
 .recap-scope-input {
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid var(--border, #2a2f3a);
-  background: var(--bg, #0f131a);
+  border: 1px solid var(--line);
+  background: var(--bg);
   color: inherit;
 }
 
 .recap-scope-preview-btn {
   padding: 6px 14px;
   border-radius: 6px;
-  border: 1px solid var(--accent, #4f8cff);
-  background: var(--accent, #4f8cff);
-  color: #fff;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
   cursor: pointer;
 }
@@ -105,12 +105,12 @@
 }
 
 .recap-scope-muted {
-  color: var(--muted, #9aa4b2);
+  color: var(--muted);
   font-size: 12px;
 }
 
 .recap-scope-error {
-  color: var(--danger, #f87171);
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -123,7 +123,7 @@
 .recap-scope-stat {
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border, #2a2f3a);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -141,7 +141,7 @@
 .recap-scope-item {
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border, #2a2f3a);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -158,27 +158,27 @@
 }
 
 .recap-scope-badge--collected {
-  color: #4ade80;
-  border-color: rgba(74, 222, 128, 0.35);
-  background: rgba(74, 222, 128, 0.12);
+  color: var(--ok-text);
+  border-color: var(--ok-border);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
 
 .recap-scope-badge--offline {
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.12);
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
 }
 
 .recap-scope-badge--error {
-  color: #f87171;
-  border-color: rgba(248, 113, 113, 0.35);
-  background: rgba(248, 113, 113, 0.12);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .recap-scope-badge--excluded {
-  color: var(--muted, #9aa4b2);
-  border-color: var(--border, #2a2f3a);
-  background: rgba(148, 163, 184, 0.1);
+  color: var(--muted);
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
 }
 
 .recap-view {
@@ -252,7 +252,7 @@
 .recap-btn--primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--accent-ink, #fff);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -342,12 +342,12 @@
 }
 
 .recap-status-dot--ready {
-  background: var(--ok, #4ade80);
+  background: var(--ok);
   opacity: 1;
 }
 
 .recap-status-dot--partial {
-  background: var(--warn, #fbbf24);
+  background: var(--warn);
   opacity: 1;
 }
 
@@ -515,11 +515,11 @@
 }
 
 .recap-diff-line--add {
-  background: var(--ok-soft, rgba(74, 222, 128, 0.14));
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
 .recap-diff-line--remove {
-  background: var(--danger-soft, rgba(248, 113, 113, 0.14));
+  background: var(--danger-soft);
 }
 
 .recap-settings-drawer {
