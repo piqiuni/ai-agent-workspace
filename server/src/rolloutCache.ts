@@ -113,6 +113,37 @@ export function clearRolloutCache(hostId?: string): void {
   }
 }
 
+export interface RolloutCacheMetadata {
+  key: string;
+  hostId: string;
+  threadId: string;
+  cwd: string | null;
+  lastAccessAt: number;
+}
+
+/** Evict matching rollout cache entries without exposing transcript contents. */
+export function pruneRolloutCache(
+  shouldEvict: (entry: RolloutCacheMetadata) => boolean,
+): { evicted: number; remaining: number } {
+  let evicted = 0;
+  for (const [key, entry] of [...cache]) {
+    if (inFlightLoads.has(key)) continue;
+    if (
+      shouldEvict({
+        key: entry.key,
+        hostId: entry.hostId,
+        threadId: entry.threadId,
+        cwd: entry.cwd,
+        lastAccessAt: entry.lastAccessAt,
+      })
+    ) {
+      cache.delete(key);
+      evicted += 1;
+    }
+  }
+  return { evicted, remaining: cache.size };
+}
+
 function hashOf(text: string): string {
   return crypto.createHash("sha1").update(text).digest("hex");
 }

@@ -1,6 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
+import {
+  buildBoundedWsServerOptions,
+  DEFAULT_WS_SERVICE_MAX_PAYLOAD_BYTES,
+} from "./wsCompression.js";
 import { readSessionToken } from "./auth.js";
 import { findUserById, getHost, touchServiceRow, type HostRow } from "./db.js";
 import { connectionFor } from "./hub.js";
@@ -39,10 +43,13 @@ let nextTunnelId = 1;
  * with small JSON frames. The agent connects to the service locally, or over
  * an SSH -L forward when it is the aggregator for another machine.
  */
-export const serviceSocketServer = new WebSocketServer({
-  noServer: true,
-  handleProtocols: (protocols) => protocols.values().next().value ?? false,
-});
+export const serviceSocketServer = new WebSocketServer(
+  buildBoundedWsServerOptions({
+    noServer: true,
+    maxPayload: DEFAULT_WS_SERVICE_MAX_PAYLOAD_BYTES,
+    handleProtocols: (protocols) => protocols.values().next().value ?? false,
+  }),
+);
 
 function cookieValue(header: string | undefined, name: string): string {
   for (const part of String(header ?? "").split(";")) {

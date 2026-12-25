@@ -2,15 +2,37 @@ import express, { type Request, type Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import zlib from "node:zlib";
+import { BoundedCache } from "./boundedCache.js";
+import {
+  getLocalIpcStatus,
+  isLocalIpcEnabled,
+  LocalIpcError,
+  startLocalIpcServer,
+  type LocalIpcHandle,
+} from "./localIpc.js";
+import {
+  DEFAULT_MEMORY_RECLAIM_BUDGETS,
+  getMemoryReclaimStats,
+  registerMemoryReclaimTarget,
+  runMemoryReclaim,
+  startMemoryReclaimLoop,
+  stopMemoryReclaimLoop,
+} from "./memoryReclaim.js";
+import {
+  buildBoundedWsServerOptions,
+  DEFAULT_WS_AGENT_MAX_PAYLOAD_BYTES,
+} from "./wsCompression.js";
 import {
   bindAgentSocketLifecycle,
   createBufferedBodyMiddleware,
   decodeAgentGzFrame,
   logTransportDiagnostic,
 } from "./transportLimits.js";
-import { currentUser, requireUser } from "./auth.js";
+import { currentUser, requireAdmin, requireUser } from "./auth.js";
 import {
   agentSessionByToken,
   dropAgentSocket,
@@ -471,6 +493,21 @@ app.use("/api/mcp/external", createExternalMcpRouter());
 app.use("/api/mcp/tokens", createMcpTokensRouter());
 app.use("/api/vault", vaultRouter);
 app.use("/api/provider-accounts", providerAccountsRouter);
+app.get("/api/diagnostics/memory", requireAdmin, (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    localIpc: getLocalIpcStatus(),
+    memory: getMemoryReclaimStats(),
+  });
+});
+app.post("/api/diagnostics/memory/reclaim", requireAdmin, (_req: Request, res: Response) => {
+  const result = runMemoryReclaim();
+  res.json({
+    ok: true,
+    reclaim: result,
+    memory: getMemoryReclaimStats(),
+  });
+});
 app.use("/svc", serviceProxyRouter);
 
 app.use("/api", (_req: Request, res: Response) => {
@@ -489,7 +526,26 @@ const COMPRESSIBLE: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".map": "application/json; charset=utf-8",
 };
-const gzipCache = new Map<string, { at: number; body: Buffer }>();
+const gzipCache = new BoundedCache<string, { at: number; body: Buffer }>({
+  maxEntries: DEFAULT_MEMORY_RECLAIM_BUDGETS.maxGzipCacheEntries,
+  maxBytes: DEFAULT_MEMORY_RECLAIM_BUDGETS.maxGzipCacheBytes,
+  sizeOf: (entry) => entry.body.byteLength,
+});
+registerMemoryReclaimTarget({
+  id: "gzipAssets",
+  prune: (_ctx, budgets) => {
+    const overWatermark =
+      gzipCache.size > Math.floor(budgets.maxGzipCacheEntries * 0.75) ||
+      gzipCache.byteSize > Math.floor(budgets.maxGzipCacheBytes * 0.75);
+    if (!overWatermark) {
+      return { evicted: 0, remaining: gzipCache.size, bytes: gzipCache.byteSize };
+    }
+    const evicted = gzipCache.size;
+    gzipCache.clear();
+    return { evicted, remaining: 0, bytes: 0 };
+  },
+  stats: () => ({ entries: gzipCache.size, bytes: gzipCache.byteSize }),
+});
 
 app.use((req: Request, res: Response, next) => {
   if (req.method !== "GET" || req.path.startsWith("/api/")) {
@@ -566,11 +622,21 @@ const server = app.listen(env.port, env.host, () => {
   startAutoSwitchDaemon();
   startScheduleEngine();
   startProjectAutomation();
+  startMemoryReclaimLoop();
 });
 
-const agentSocketServer = new WebSocketServer({ noServer: true });
+const agentSocketServer = new WebSocketServer(
+  buildBoundedWsServerOptions({
+    noServer: true,
+    maxPayload: DEFAULT_WS_AGENT_MAX_PAYLOAD_BYTES,
+  }),
+);
 
-server.on("upgrade", (request, socket, head) => {
+const handleServerUpgrade = (
+  request: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+): void => {
   let pathname = "/";
   let token = "";
   try {
@@ -623,7 +689,30 @@ server.on("upgrade", (request, socket, head) => {
     // instead of a 60 second request timeout.
     bindAgentSocketLifecycle(ws, () => dropAgentSocket(session.agentId, session));
   });
-});
+};
+
+server.on("upgrade", handleServerUpgrade);
+
+let localIpc: LocalIpcHandle | null = null;
+if (isLocalIpcEnabled(process.env)) {
+  try {
+    localIpc = await startLocalIpcServer(app, {
+      dataDir: env.dataDir,
+      onUpgrade: handleServerUpgrade,
+    });
+    process.stderr.write(`${JSON.stringify({
+      event: "local_ipc_listener_ready",
+      transportKind: localIpc.transportKind,
+      permissions: localIpc.permissions,
+      endpointHash: localIpc.endpointHash,
+    })}\n`);
+  } catch (error) {
+    process.stderr.write(`${JSON.stringify({
+      event: "local_ipc_listener_failed",
+      code: error instanceof LocalIpcError ? error.code : "local_ipc_bind_failed",
+    })}\n`);
+  }
+}
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 70_000;
@@ -646,6 +735,7 @@ const shutdown = (): void => {
   stopAutoSwitchDaemon();
   stopScheduleEngine();
   stopProjectAutomation();
+  stopMemoryReclaimLoop();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {
@@ -683,6 +773,7 @@ const shutdown = (): void => {
     supervisorStopped,
     mobileRuntime.close(),
     mobileSshIngress?.close() ?? Promise.resolve(),
+    localIpc?.close() ?? Promise.resolve(),
     closeWindowsPinnedImageReaderHost(),
   ]).then(() => {
     clearTimeout(forceClose);
