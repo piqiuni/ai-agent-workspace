@@ -572,8 +572,13 @@ test("ACP thinking-level metadata resets on model switch and sandbox: traversal 
     mapping: {} as never,
   };
   assert.equal(resolveScopedHostPath("sandbox:/srv/workspace/src/app.ts", scope), "/srv/workspace/src/app.ts");
+  assert.equal(resolveScopedHostPath("sandbox:///srv/workspace/src/app.ts", scope), "/srv/workspace/src/app.ts");
   assert.throws(
     () => resolveScopedHostPath("sandbox://evil.example/etc/passwd", scope),
+    (err: unknown) => err instanceof WorkspaceScopeError && err.code === "invalid_path",
+  );
+  assert.throws(
+    () => resolveScopedHostPath("sandbox:////evil.example/share/file", scope),
     (err: unknown) => err instanceof WorkspaceScopeError && err.code === "invalid_path",
   );
   assert.throws(

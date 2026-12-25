@@ -472,11 +472,18 @@ function stripFileScheme(value: string): string {
   let without = value;
   if (/^sandbox:/i.test(without)) {
     without = without.slice("sandbox:".length);
-    if (without.startsWith("//") && !/^\/\/[A-Za-z]:[\\/]/.test(without)) {
+    if (
+      without.startsWith("//") &&
+      !/^\/\/\/(?![/\\])/.test(without) &&
+      !/^\/\/[A-Za-z]:[\\/]/.test(without)
+    ) {
       throw new WorkspaceScopeError(
         "invalid_path",
         "sandbox link must not include a remote authority host",
       );
+    }
+    if (/^\/\/\/(?![/\\])/.test(without)) {
+      without = without.slice(2);
     }
   } else if (without.startsWith("file://")) {
     without = without.slice(7);

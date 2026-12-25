@@ -49,6 +49,13 @@ test('resolveSandboxFileLink handles workspace files and blocks traversal / secr
   const absContained = resolveSandboxFileLink('sandbox:/repo/project/lib/util.ts', '/repo/project');
   assert.equal(absContained?.path, '/repo/project/lib/util.ts');
 
+  const winTripleSlash = resolveSandboxFileLink(
+    'sandbox:///C:/Projects/demo/dual_cam_rgbd_compare.png#L12',
+    'C:/Projects/demo',
+  );
+  assert.equal(winTripleSlash?.path, 'C:/Projects/demo/dual_cam_rgbd_compare.png');
+  assert.equal(winTripleSlash?.lineStart, 12);
+
   const siblingPrefixEscape = resolveSandboxFileLink('sandbox:/repo/project-evil/secret.ts', '/repo/project');
   assert.equal(siblingPrefixEscape, null);
 
@@ -56,6 +63,8 @@ test('resolveSandboxFileLink handles workspace files and blocks traversal / secr
   assert.equal(resolveSandboxFileLink('sandbox:/%2e%2e/%2e%2e/etc/passwd', '/repo/project'), null);
   assert.equal(resolveSandboxFileLink('sandbox:/%252e%252e/secret.key', '/repo/project'), null);
   assert.equal(resolveSandboxFileLink('sandbox://evil.example/a.ts', '/repo/project'), null);
+  assert.equal(resolveSandboxFileLink('sandbox:////evil.example/share/a.ts', '/repo/project'), null);
+  assert.equal(resolveSandboxFileLink('sandbox:/%2f/evil.example/a.ts', '/repo/project'), null);
   assert.equal(resolveSandboxFileLink('sandbox:/src/.env', '/repo/project'), null);
   assert.equal(resolveSandboxFileLink('sandbox:/src/id_rsa', '/repo/project'), null);
   assert.equal(resolveSandboxFileLink('sandbox:/C:/Windows/System32/config', 'C:/repo'), null);

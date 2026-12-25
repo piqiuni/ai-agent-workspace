@@ -185,14 +185,24 @@ export function resolveSandboxFileLink(
   if (!raw || UNSAFE_SCHEME_RE.test(raw) || hasControlChars(raw)) return null;
   if (!/^sandbox:/i.test(raw)) return null;
 
-  let afterScheme = raw.slice('sandbox:'.length);
-  // Reject remote host authority injection like sandbox://evil.com/secret
-  if (afterScheme.startsWith('//') && !/^\/\/[A-Za-z]:[\\/]/.test(afterScheme)) {
+  const afterScheme = raw.slice('sandbox:'.length);
+  const rawIsEmptyAuthority = /^\/\/\/(?![/\\])/.test(afterScheme);
+  const rawIsDriveAuthority = /^\/\/[A-Za-z]:[\\/]/.test(afterScheme);
+  // Reject remote host authority injection (sandbox://evil.com/secret) or UNC (sandbox:////host/share),
+  // while allowing RFC 8089 empty-authority triples (sandbox:///C:/path, sandbox:///home/user/path).
+  if (afterScheme.startsWith('//') && !rawIsEmptyAuthority && !rawIsDriveAuthority) {
     return null;
   }
 
   const decoded = safeDecodeMulti(afterScheme);
   if (decoded === null || hasControlChars(decoded)) return null;
+  if (
+    decoded.startsWith('//') &&
+    !(rawIsEmptyAuthority && /^\/\/\/(?![/\\])/.test(decoded)) &&
+    !(rawIsDriveAuthority && /^\/\/[A-Za-z]:[\\/]/.test(decoded))
+  ) {
+    return null;
+  }
 
   const { body, lineStart, lineEnd } = extractLineRange(decoded.trim());
   if (!body) return null;
