@@ -147,6 +147,56 @@ test("safeGitArgs rejects control chars and leading-dash pathspecs", () => {
   const statusArgs = buildSafeGitStatusArgs(cleanRepoDir);
   assert.equal(statusArgs.includes("--no-optional-locks"), true);
   assert.equal(statusArgs.includes("--porcelain=v2"), true);
+  assert.equal(statusArgs.includes("core.fsmonitor=false"), true);
+  assert.equal(statusArgs.includes("safe.bareRepository=explicit"), true);
+});
+
+test("archive preflight disables core.fsmonitor and fails closed on unowned turn leases", async () => {
+  const fsMonitorRepo = path.join(tempRoot, "repo-fsmonitor");
+  fs.mkdirSync(fsMonitorRepo, { recursive: true });
+  initGitRepo(fsMonitorRepo);
+  const markerPath = path.join(tempRoot, "fsmonitor-executed.marker");
+  const scriptPath = path.join(tempRoot, "fsmonitor.mjs");
+  fs.writeFileSync(
+    scriptPath,
+    `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(markerPath)}, "ran");\n`,
+    "utf8",
+  );
+  const hookCmd = `"${process.execPath.replace(/\\/g, "/")}" "${scriptPath.replace(/\\/g, "/")}"`;
+  execFileSync("git", ["config", "core.fsmonitor", hookCmd], {
+    cwd: fsMonitorRepo,
+    windowsHide: true,
+  });
+
+  const gitResult = await inspectDirectoryGitForPreflight(fsMonitorRepo, { hostKind: "local" });
+  assert.equal(gitResult.status, "clean");
+  assert.equal(fs.existsSync(markerPath), false, "core.fsmonitor hook must never execute during preflight");
+
+  const tw = taskWsDb.createTaskWorkspace({
+    userId: userA.id,
+    hostId: localHostA.id,
+    projectCwd: cleanRepoDir,
+    title: "Tenant Lease Check",
+    initialSessions: [{ hostId: localHostA.id, sessionId: "thr-unowned-1", provider: "codex" }],
+  });
+  const unownedLease = turnLeaseCoordinator.acquire(turnLeaseKey(localHostA.id, "thr-unowned-1"), {
+    kind: "hub",
+    label: "codex",
+  });
+  const otherUserLease = turnLeaseCoordinator.acquire(turnLeaseKey(localHostA.id, "thr-other-1"), {
+    kind: "hub",
+    label: "codex",
+    userId: userB.id,
+  });
+  try {
+    const preflight = await runArchivePreflight(userA.id, "task-workspace", tw.id);
+    assert.ok(preflight);
+    assert.equal(preflight.activeAgents.length, 0, "unowned and cross-user leases must be excluded");
+  } finally {
+    turnLeaseCoordinator.release(unownedLease.key, unownedLease.leaseId);
+    turnLeaseCoordinator.release(otherUserLease.key, otherUserLease.leaseId);
+    taskWsDb.deleteTaskWorkspace(userA.id, tw.id);
+  }
 });
 
 test("workspaceLifecycle columns are idempotent and manage standalone pin/archive/restore with user isolation", () => {

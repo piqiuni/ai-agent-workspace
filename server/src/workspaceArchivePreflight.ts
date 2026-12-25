@@ -119,6 +119,10 @@ export function buildSafeGitStatusArgs(cwd: string): string[] {
     cleanDir,
     "-c",
     "core.quotepath=false",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "safe.bareRepository=explicit",
     "--no-optional-locks",
     "status",
     "--porcelain=v2",
@@ -312,7 +316,8 @@ export function findActiveAgentsForTarget(
     const leaseHostId = lease.key.slice(0, sep);
     const leaseSessionId = lease.key.slice(sep + 1);
     if (leaseHostId !== target.hostId) continue;
-    if (lease.owner.userId && lease.owner.userId !== userId) continue;
+    // Fail closed on missing or cross-user lease ownership so active runs never leak across tenants.
+    if (lease.owner.userId !== userId) continue;
     if (sessionSet.size > 0 && !sessionSet.has(leaseSessionId)) continue;
     if (sessionSet.size === 0 && !target.matchByCwd) continue;
     push({

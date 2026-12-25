@@ -27,7 +27,7 @@ import { useT } from '../../i18n/store';
 import { messageOf } from './sessionEvents';
 
 export interface ArchivePreflightTarget {
-  kind: 'workspace' | 'project' | 'task-workspace';
+  kind: 'workspace' | 'task-workspace';
   id: string;
   name: string;
 }
@@ -289,9 +289,7 @@ export function usePaseoUxSuite({
       const res =
         target.kind === 'workspace'
           ? await api.archivePreflightWorkspace(target.id)
-          : target.kind === 'project'
-            ? await api.archivePreflightProject(target.id)
-            : await api.archivePreflightTaskWorkspace(target.id);
+          : await api.archivePreflightTaskWorkspace(target.id);
       setPreflightResult(res.preflight);
     } catch (cause) {
       setPreflightError(messageOf(cause, t('workspace.archivePreflight.unknownGitWarning')));
