@@ -37,6 +37,7 @@ import {
 import { FieldError, Spinner } from '../components/ui';
 import { tNow, useT } from '../i18n/store';
 import {
+  isWorkspaceRetryState,
   isWorkspaceScopeError,
   localizedWorkspaceError,
   describeWorkspaceVerification,
@@ -44,7 +45,9 @@ import {
 import {
   mergeWorkspaceState,
   refreshWorkspaceState,
+  subscribeVerifyingWorkspaces,
   subscribeWorkspaceState,
+  triggerBackgroundWorkspaceVerify,
   verifyWorkspaceAndRefresh,
 } from '../lib/workspaceState';
 import { MemoryIndexSection } from './settings/projects/MemoryIndexSection';
@@ -86,6 +89,7 @@ export function ProjectWorkspaceSettings({
   const [busy, setBusy] = useState(false);
   const [busyWorkspaceId, setBusyWorkspaceId] = useState<string | null>(null);
   const [verifyingWorkspaceId, setVerifyingWorkspaceId] = useState<string | null>(null);
+  const [globalVerifyingIds, setGlobalVerifyingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [removeWorkspace, setRemoveWorkspace] = useState<Workspace | null>(null);
   const [error, setError] = useState('');
   const [statusNote, setStatusNote] = useState('');
@@ -113,6 +117,7 @@ export function ProjectWorkspaceSettings({
 
   useEffect(() => subscribeProjectRulePrefs(setRules), []);
   useEffect(() => subscribeWorkspaceState((detail) => setWorkspaces((current) => mergeWorkspaceState(current, detail))), []);
+  useEffect(() => subscribeVerifyingWorkspaces(setGlobalVerifyingIds), []);
 
   const localHost = useMemo(
     () => hosts.find((host) => host.kind === 'local' && host.enabled !== false) ?? null,
@@ -217,7 +222,7 @@ export function ProjectWorkspaceSettings({
           projectId = created.project.id;
         }
       }
-      await api.createWorkspace({
+      const created = await api.createWorkspace({
         projectId,
         hostId: manualHostId,
         cwd,
@@ -230,6 +235,7 @@ export function ProjectWorkspaceSettings({
       setManualOpen(false);
       await refresh();
       onProjectsImported?.();
+      void triggerBackgroundWorkspaceVerify(created.workspace, hostById.get(manualHostId));
     } catch (cause) {
       setError(messageOf(cause, t('settings.projects.error.addWorkspace')));
     } finally {
@@ -359,9 +365,12 @@ export function ProjectWorkspaceSettings({
               const host = hostById.get(workspace.hostId);
               const displayName =
                 workspaceNames.get(workspace.id) || workspace.cwd;
+              const isVerifying =
+                verifyingWorkspaceId === workspace.id ||
+                globalVerifyingIds.has(workspace.id);
               const verificationView = describeWorkspaceVerification(host, workspace, {
                 t,
-                verifying: verifyingWorkspaceId === workspace.id,
+                verifying: isVerifying,
                 allWorkspaces: visibleWorkspaces,
                 hosts,
               });
@@ -433,21 +442,20 @@ export function ProjectWorkspaceSettings({
                         type="button"
                         className="button button--small"
                         data-workspace-verify={workspace.id}
-                        disabled={
-                          !verificationView.canVerify ||
-                          verifyingWorkspaceId === workspace.id
-                        }
+                        disabled={!verificationView.canVerify || isVerifying}
                         onClick={() => void handleVerifyWorkspace(workspace)}
                       >
-                        {verifyingWorkspaceId === workspace.id ? (
+                        {isVerifying ? (
                           <Spinner size={12} />
                         ) : (
                           <ShieldCheck size={13} aria-hidden="true" />
                         )}
                         <span>
-                          {verifyingWorkspaceId === workspace.id
+                          {isVerifying
                             ? t('settings.projects.verifying')
-                            : t('settings.projects.verifyPath')}
+                            : isWorkspaceRetryState(vState)
+                              ? t('common.workspacePreview.retryVerify')
+                              : t('settings.projects.verifyPath')}
                         </span>
                       </button>
                     ) : null}

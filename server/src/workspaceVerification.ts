@@ -298,7 +298,10 @@ export function buildWorkspaceVerificationContexts(
           state: "missing_path",
           reasonCode: mapping.errorCode,
         });
-      } else if (mapping.errorCode === "host_offline") {
+      } else if (
+        mapping.errorCode === "host_offline" ||
+        mapping.errorCode === "host_auth_required"
+      ) {
         contexts.set(workspace.id, {
           ...base,
           state: "host_offline",

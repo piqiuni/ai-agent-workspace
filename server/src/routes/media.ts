@@ -34,6 +34,7 @@ import {
   WorkspaceScopeError,
   type VerifiedWorkspaceScope,
 } from "../hostPathScope.js";
+import { ensureVerifiedWorkspaceScope } from "../workspaceAutoVerify.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
 import {
   ensureSshWorkspaceForCwd,
@@ -301,7 +302,7 @@ async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
       if (workspace && workspace.hostId === host.id && isLocal) {
         ensureLocalWorkspaceMappingVerified(user.id, host, workspace);
       }
-      scope = verifiedWorkspaceScope(user.id, host, workspaceId);
+      scope = await ensureVerifiedWorkspaceScope(user.id, host, workspaceId);
       absolutePath = resolveMountLocalCandidate(raw, scope, cwd, isLocal);
     } else if (isLocal && cwd) {
       ({ scope } = ensureLocalWorkspaceForCwd(user.id, host, cwd));

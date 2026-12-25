@@ -16,10 +16,13 @@ import { Spinner } from '../ui';
 import { useT } from '../../i18n/store';
 import {
   describeWorkspaceVerificationSnapshot,
+  isWorkspaceRetryState,
   localizedWorkspaceError,
 } from '../../lib/workspaceVerification';
 import {
+  isWorkspaceVerifying,
   refreshWorkspaceState,
+  subscribeVerifyingWorkspaces,
   verifyWorkspaceAndRefresh,
 } from '../../lib/workspaceState';
 
@@ -57,9 +60,21 @@ export function WorkspaceDirectoryPreview({
   const [preview, setPreview] = useState<WorkspaceReadOnlyPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [verifying, setVerifying] = useState(false);
+  const [verifying, setVerifying] = useState(() => isWorkspaceVerifying(workspaceId));
+  const [globalVerifying, setGlobalVerifying] = useState(() =>
+    isWorkspaceVerifying(workspaceId),
+  );
   const [verifyNotice, setVerifyNotice] = useState('');
   const [verifyError, setVerifyError] = useState('');
+
+  useEffect(() => {
+    setGlobalVerifying(isWorkspaceVerifying(workspaceId));
+    return subscribeVerifyingWorkspaces((ids) =>
+      setGlobalVerifying(ids.has(workspaceId)),
+    );
+  }, [workspaceId]);
+
+  const effectiveVerifying = verifying || globalVerifying;
 
   const load = async (refreshServerState: boolean) => {
     if (!workspaceId) return;
@@ -87,7 +102,7 @@ export function WorkspaceDirectoryPreview({
   };
 
   const verifyPath = async () => {
-    if (!workspaceId || verifying) return;
+    if (!workspaceId || effectiveVerifying) return;
     setVerifying(true);
     onVerifyingChange?.(workspaceId, true);
     setVerifyError('');
@@ -134,7 +149,7 @@ export function WorkspaceDirectoryPreview({
     t,
     hostName ?? hostId,
   );
-  const view = verifying
+  const view = effectiveVerifying
     ? {
         ...baseView,
         state: 'verifying' as const,
@@ -149,6 +164,7 @@ export function WorkspaceDirectoryPreview({
     : baseView;
   const verified = view.state === 'verified';
   const unverified = !verified;
+  const isRetry = isWorkspaceRetryState(baseView.state);
   const showWarningBadge = unverified && !warningIgnored;
 
   return (
@@ -222,17 +238,19 @@ export function WorkspaceDirectoryPreview({
             type="button"
             className="button button--small button--accent"
             data-workspace-verify={workspaceId}
-            disabled={verifying || !view.canVerify}
+            disabled={effectiveVerifying || !view.canVerify}
             onClick={() => void verifyPath()}
           >
-            {verifying ? (
+            {effectiveVerifying ? (
               <Spinner size={12} />
             ) : (
               <ShieldCheck size={12} aria-hidden="true" />
             )}
-            {verifying
+            {effectiveVerifying
               ? t('common.workspacePreview.verifying')
-              : t('common.workspacePreview.verifyAction')}
+              : isRetry
+                ? t('common.workspacePreview.retryVerify')
+                : t('common.workspacePreview.verifyAction')}
           </button>
           {onToggleWarning ? (
             <button

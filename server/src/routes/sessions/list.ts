@@ -25,9 +25,11 @@ import {
   pathWithinVerifiedScope,
   type VerifiedWorkspaceScope,
   WorkspaceScopeError,
-  verifiedWorkspaceScope,
-  verifiedWorkspaceScopeForCwd,
 } from "../../hostPathScope.js";
+import {
+  ensureVerifiedWorkspaceScope,
+  ensureVerifiedWorkspaceScopeForCwd,
+} from "../../workspaceAutoVerify.js";
 import {
   createLocalClaudeSession,
   LocalClaudeResumeError,
@@ -228,7 +230,11 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       return;
     }
     try {
-      workspaceScope = verifiedWorkspaceScope(context.userId, context.host, workspaceId);
+      workspaceScope = await ensureVerifiedWorkspaceScope(
+        context.userId,
+        context.host,
+        workspaceId,
+      );
       workspaceCwd = requestedCwd
         ? pathWithinVerifiedScope(requestedCwd, workspaceScope)
         : workspaceScope.root;
@@ -241,7 +247,11 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     }
   } else if (requestedCwd) {
     try {
-      const matched = verifiedWorkspaceScopeForCwd(context.userId, context.host, requestedCwd);
+      const matched = await ensureVerifiedWorkspaceScopeForCwd(
+        context.userId,
+        context.host,
+        requestedCwd,
+      );
       workspaceScope = matched.scope;
       workspaceCwd = matched.target;
     } catch (error) {

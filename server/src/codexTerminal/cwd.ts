@@ -9,6 +9,7 @@ import {
   verifiedWorkspaceScopes,
   WorkspaceScopeError,
 } from "../hostPathScope.js";
+import { ensureVerifiedWorkspaceScopeForCwd } from "../workspaceAutoVerify.js";
 import {
   verifyScopedHostRealPath,
   type HostPathRealPathRuntime,
@@ -167,7 +168,31 @@ async function authorizedSshTerminalCwd(
   providerCwd: string,
   runtime: HostPathRealPathRuntime,
 ): Promise<string> {
-  const scope = verifiedWorkspaceScopeContaining(userId, host, providerCwd);
+  let scope;
+  try {
+    scope = verifiedWorkspaceScopeContaining(userId, host, providerCwd);
+  } catch (error) {
+    if (
+      error instanceof WorkspaceScopeError &&
+      (error.code === "path_unverified" || error.code === "path_outside_scope")
+    ) {
+      try {
+        scope = (
+          await ensureVerifiedWorkspaceScopeForCwd(userId, host, providerCwd, runtime)
+        ).scope;
+      } catch (autoError) {
+        if (
+          autoError instanceof WorkspaceScopeError &&
+          autoError.code === "path_unverified"
+        ) {
+          throw error;
+        }
+        throw autoError;
+      }
+    } else {
+      throw error;
+    }
+  }
   try {
     return await verifyScopedHostRealPath(host.config, scope, providerCwd, runtime);
   } catch (error) {

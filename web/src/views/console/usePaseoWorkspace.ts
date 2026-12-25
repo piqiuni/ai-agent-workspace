@@ -19,6 +19,10 @@ import {
   resolveWorkspaceKeyForSession,
 } from '../../lib/workspaceTabs';
 import { mergeManagedWorkspaces } from '../../lib/workspaceIdentity';
+import {
+  triggerBackgroundWorkspaceVerifies,
+  triggerBackgroundWorkspaceVerify,
+} from '../../lib/workspaceState';
 import type {
   HistorySessionItem,
   WorkspaceHistoryMenuProps,
@@ -262,6 +266,13 @@ export function usePaseoWorkspace({
 
   const selectWorkspace = useCallback(
     (node: PaseoWorkspaceNode) => {
+      if (node.workspaceId) {
+        const managed = allManagedWorkspaces.find((entry) => entry.id === node.workspaceId);
+        const host = hosts.find((entry) => entry.id === node.hostId);
+        if (managed) {
+          void triggerBackgroundWorkspaceVerify(managed, host);
+        }
+      }
       const latestActive =
         node.sessions.find((entry) => entry.archived !== true) ?? null;
       workspaceTabs.selectWorkspace(
@@ -283,6 +294,8 @@ export function usePaseoWorkspace({
       }
     },
     [
+      allManagedWorkspaces,
+      hosts,
       workspaceTabs,
       setDrawerOpen,
       setSelectedHostId,
@@ -301,14 +314,15 @@ export function usePaseoWorkspace({
           name: node.name,
           workspaces: [{ hostId: node.hostId, cwd: node.cwd }],
         })
-        .then(() => {
+        .then((result) => {
+          void triggerBackgroundWorkspaceVerifies(result.workspaces, hosts);
           refreshAfterProjectImport();
         })
         .catch((cause: unknown) => {
           setError(messageOf(cause, t('console.error.refreshProjects')));
         });
     },
-    [refreshAfterProjectImport, setError, t],
+    [hosts, refreshAfterProjectImport, setError, t],
   );
 
   const resolveWorkspaceKey = useCallback(

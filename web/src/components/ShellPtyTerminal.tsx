@@ -10,6 +10,10 @@ import {
   type ShellTerminalContext,
 } from '../lib/api/terminal';
 import { terminalTheme } from '../lib/prefs';
+import {
+  isWorkspaceScopeError,
+  localizedWorkspaceError,
+} from '../lib/workspaceVerification';
 import { Spinner } from './ui';
 import { useT } from '../i18n/store';
 
@@ -242,9 +246,11 @@ export function ShellPtyTerminal({
               }
             }
             setNotice(
-              error instanceof ApiError || error instanceof Error
-                ? error.message
-                : t('console.terminal.connectFailed'),
+              isWorkspaceScopeError(error)
+                ? localizedWorkspaceError(error, t, 'console.terminal.connectFailed')
+                : error instanceof ApiError || error instanceof Error
+                  ? error.message
+                  : t('console.terminal.connectFailed'),
             );
           },
         );
@@ -295,8 +301,9 @@ export function ShellPtyTerminal({
               fallbackCwd: context?.defaultCwd ?? null,
             });
           }
-          const message =
-            cause instanceof ApiError || cause instanceof Error
+          const message = isWorkspaceScopeError(cause)
+            ? localizedWorkspaceError(cause, t, 'console.terminal.connectFailed')
+            : cause instanceof ApiError || cause instanceof Error
               ? cause.message
               : t('console.terminal.connectFailed');
           terminal.write(`\r\n${message}`);
@@ -522,6 +529,17 @@ export function ShellPtyTerminal({
                 {registering
                   ? t('console.terminal.registering')
                   : t('console.terminal.registerAndOpen')}
+              </button>
+            ) : null}
+            {!recovery.canRegisterWorkspace ? (
+              <button
+                type="button"
+                className="button button--small button--accent"
+                disabled={registering}
+                onClick={handleReconnect}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {t('common.workspacePreview.retryVerify')}
               </button>
             ) : null}
             {recovery.fallbackCwd ? (

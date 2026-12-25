@@ -1,4 +1,5 @@
-import { api, type PathMapping, type Workspace } from './api';
+import { api, type Host, type PathMapping, type Workspace } from './api';
+import { isHostOnlineForWorkspaceVerify } from './workspaceVerification';
 
 export const WORKSPACE_STATE_EVENT = 'sovrel:workspace-state-changed';
 
@@ -46,6 +47,29 @@ let issuedWorkspaceStateGeneration = 0;
 let publishedWorkspaceStateGeneration = 0;
 let activeWorkspaceStateAuthEpoch = 0;
 let activeWorkspaceStateUserId: string | null = null;
+const inFlightVerifications = new Map<string, Promise<WorkspaceVerificationResult>>();
+const verifyingWorkspaceIds = new Set<string>();
+const verifyingListeners = new Set<(ids: ReadonlySet<string>) => void>();
+
+function notifyVerifyingListeners(): void {
+  const snapshot = new Set(verifyingWorkspaceIds);
+  for (const listener of verifyingListeners) {
+    listener(snapshot);
+  }
+}
+
+export function isWorkspaceVerifying(workspaceId: string): boolean {
+  return verifyingWorkspaceIds.has(workspaceId);
+}
+
+export function subscribeVerifyingWorkspaces(
+  listener: (ids: ReadonlySet<string>) => void,
+): () => void {
+  verifyingListeners.add(listener);
+  return () => {
+    verifyingListeners.delete(listener);
+  };
+}
 
 function nextWorkspaceStateGeneration(): number {
   issuedWorkspaceStateGeneration += 1;
@@ -87,6 +111,9 @@ export function setWorkspaceStateAuthUser(userId: string | null): void {
   activeWorkspaceStateAuthEpoch += 1;
   issuedWorkspaceStateGeneration = 0;
   publishedWorkspaceStateGeneration = 0;
+  inFlightVerifications.clear();
+  verifyingWorkspaceIds.clear();
+  notifyVerifyingListeners();
   publishWorkspaceState({
     source: 'auth_reset',
     workspaceId: null,
@@ -193,70 +220,146 @@ export async function loadWorkspaceSnapshot(): Promise<WorkspaceSnapshotReadResu
 
 /**
  * Verify through the Host, then re-read the server's Workspace list even on
- * failure because failed mappings are persisted server-side. The published
- * snapshot is the single source consumed by rail, settings, dialogs and
- * delegation selectors.
+ * failure because failed mappings are persisted server-side. Deduplicated
+ * single-flight per `(authEpoch, workspaceId)` so rapid clicks, renders, or
+ * background auto-verifications never spam concurrent probes.
  */
-export async function verifyWorkspaceAndRefresh(
+export function verifyWorkspaceAndRefresh(
   workspaceId: string,
 ): Promise<WorkspaceVerificationResult> {
+  const flightKey = `${activeWorkspaceStateAuthEpoch}:${workspaceId}`;
+  const existing = inFlightVerifications.get(flightKey);
+  if (existing) return existing;
+
   const operation = currentWorkspaceStateOperation();
-  let verified: { workspace: Workspace; verification: PathMapping };
-  try {
-    verified = await api.verifyWorkspace(workspaceId);
-  } catch (error) {
+  verifyingWorkspaceIds.add(workspaceId);
+  notifyVerifyingListeners();
+
+  const task = (async (): Promise<WorkspaceVerificationResult> => {
+    let verified: { workspace: Workspace; verification: PathMapping };
+    try {
+      verified = await api.verifyWorkspace(workspaceId);
+    } catch (error) {
+      try {
+        const refreshed = await api.workspaces();
+        publishWorkspaceState(
+          {
+            source: 'verify_failed',
+            workspaceId,
+            workspace: refreshed.workspaces.find((entry) => entry.id === workspaceId) ?? null,
+            workspaces: refreshed.workspaces,
+          },
+          operation,
+        );
+      } catch {
+        // Preserve the authoritative verification failure for the caller.
+      }
+      throw error;
+    }
+
     try {
       const refreshed = await api.workspaces();
-      publishWorkspaceState(
+      const published = publishWorkspaceState(
         {
-          source: 'verify_failed',
+          source: 'verify',
           workspaceId,
-          workspace: refreshed.workspaces.find((entry) => entry.id === workspaceId) ?? null,
+          workspace:
+            refreshed.workspaces.find((entry) => entry.id === workspaceId) ??
+            verified.workspace,
           workspaces: refreshed.workspaces,
         },
         operation,
       );
-    } catch {
-      // Preserve the authoritative verification failure for the caller.
-    }
-    throw error;
-  }
-
-  try {
-    const refreshed = await api.workspaces();
-    const published = publishWorkspaceState(
-      {
-        source: 'verify',
-        workspaceId,
-        workspace:
-          refreshed.workspaces.find((entry) => entry.id === workspaceId) ??
-          verified.workspace,
+      return {
+        ...verified,
         workspaces: refreshed.workspaces,
-      },
-      operation,
-    );
-    return {
-      ...verified,
-      workspaces: refreshed.workspaces,
-      generation: operation.generation,
-      authEpoch: operation.authEpoch,
-      published,
-    };
-  } catch (refreshError) {
-    const published = publishWorkspaceState(
-      {
-        source: 'verify',
-        workspaceId,
-        workspace: verified.workspace,
-      },
-      operation,
-    );
-    return {
-      ...verified,
-      refreshError,
-      generation: operation.generation,
-      authEpoch: operation.authEpoch,
-      published,
-    };
+        generation: operation.generation,
+        authEpoch: operation.authEpoch,
+        published,
+      };
+    } catch (refreshError) {
+      const published = publishWorkspaceState(
+        {
+          source: 'verify',
+          workspaceId,
+          workspace: verified.workspace,
+        },
+        operation,
+      );
+      return {
+        ...verified,
+        refreshError,
+        generation: operation.generation,
+        authEpoch: operation.authEpoch,
+        published,
+      };
+    }
+  })().finally(() => {
+    if (inFlightVerifications.get(flightKey) === task) {
+      inFlightVerifications.delete(flightKey);
+    }
+    if (operation.authEpoch === activeWorkspaceStateAuthEpoch) {
+      verifyingWorkspaceIds.delete(workspaceId);
+      notifyVerifyingListeners();
+    }
+  });
+
+  inFlightVerifications.set(flightKey, task);
+  return task;
+}
+
+export function canAutoVerifyWorkspace(
+  host: Host | undefined,
+  workspace: Workspace | null | undefined,
+): boolean {
+  if (!workspace || !isHostOnlineForWorkspaceVerify(host)) return false;
+  if (workspace.verification?.state === 'verified') return false;
+  const ctxState = workspace.verificationContext?.state;
+  if (
+    ctxState &&
+    ctxState !== 'unverified' &&
+    ctxState !== 'host_offline'
+  ) {
+    return false;
   }
+  if (
+    workspace.verification?.state === 'failed' &&
+    workspace.verification.errorCode !== 'host_offline' &&
+    workspace.verification.errorCode !== 'host_auth_required'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Trigger a single-flight background verification for an `unverified` Workspace
+ * when its Host is online. Safe to fire-and-forget on add/import/select.
+ */
+export async function triggerBackgroundWorkspaceVerify(
+  workspace: Workspace | null | undefined,
+  host: Host | undefined,
+): Promise<WorkspaceVerificationResult | null> {
+  if (!workspace || !canAutoVerifyWorkspace(host, workspace)) return null;
+  try {
+    return await verifyWorkspaceAndRefresh(workspace.id);
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerBackgroundWorkspaceVerifies(
+  workspaces: readonly Workspace[],
+  hosts: readonly Host[],
+): Promise<void> {
+  const hostById = new Map(hosts.map((entry) => [entry.id, entry] as const));
+  const eligible = workspaces.filter((entry) =>
+    canAutoVerifyWorkspace(hostById.get(entry.hostId), entry),
+  );
+  if (eligible.length === 0) return;
+  await Promise.allSettled(
+    eligible.map((entry) =>
+      triggerBackgroundWorkspaceVerify(entry, hostById.get(entry.hostId)),
+    ),
+  );
 }

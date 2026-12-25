@@ -22,7 +22,10 @@ import {
 } from '../../lib/recentWorkspaces';
 import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import { workspaceKeyFor, type WorkspaceTab } from '../../lib/workspaceTabs';
-import { publishWorkspaceState } from '../../lib/workspaceState';
+import {
+  publishWorkspaceState,
+  triggerBackgroundWorkspaceVerify,
+} from '../../lib/workspaceState';
 import { useT } from '../../i18n/store';
 import { messageOf } from './sessionEvents';
 
@@ -354,12 +357,16 @@ export function usePaseoUxSuite({
       try {
         const res = await api.createStandaloneWorkspace({ hostId });
         publishWorkspaceState({ source: 'mutation', workspaceId: res.workspace.id, workspace: res.workspace });
+        void triggerBackgroundWorkspaceVerify(
+          res.workspace,
+          hosts.find((entry) => entry.id === hostId),
+        );
         onRefreshProjects();
       } catch (cause) {
         setError(messageOf(cause, t('workspace.taskDialog.errorCreate')));
       }
     },
-    [onRefreshProjects, setError, t],
+    [hosts, onRefreshProjects, setError, t],
   );
 
   return {

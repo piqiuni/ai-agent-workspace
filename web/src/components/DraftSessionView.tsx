@@ -15,11 +15,17 @@ import {
 import { providerSelectable } from '../lib/providerSelection';
 import {
   describeWorkspaceVerification,
+  isWorkspaceRetryState,
   isWorkspaceScopeError,
   localizedWorkspaceError,
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
-import { verifyWorkspaceAndRefresh } from '../lib/workspaceState';
+import {
+  isWorkspaceVerifying,
+  subscribeVerifyingWorkspaces,
+  triggerBackgroundWorkspaceVerify,
+  verifyWorkspaceAndRefresh,
+} from '../lib/workspaceState';
 import { dedupeWorkspaces } from '../lib/workspaceIdentity';
 import {
   findMatchingWorkspaceForCwd, scheduleDraftInputFocus, submitDraftSession,
@@ -103,7 +109,9 @@ function ScopedDraftSession({
   const [sendingStartedAt, setSendingStartedAt] = useState<number>(0);
   const [error, setError] = useState('');
   const [workspaceVerifyBusy, setWorkspaceVerifyBusy] = useState(false);
+  const [verifyingIds, setVerifyingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [workspaceVerifyError, setWorkspaceVerifyError] = useState('');
+  useEffect(() => subscribeVerifyingWorkspaces(setVerifyingIds), []);
   const [userPickedProvider, setUserPickedProvider] = useState(false);
   const [pendingCreated, setPendingCreated] =
     useState<PendingCreatedDraftSession | null>(null);
@@ -174,10 +182,17 @@ function ScopedDraftSession({
       ),
     [effectiveHostId, draft.cwd, hostWorkspaces, draft.workspaceId],
   );
+  const effectiveVerifyBusy =
+    workspaceVerifyBusy ||
+    Boolean(
+      matchedWorkspace &&
+        (verifyingIds.has(matchedWorkspace.id) ||
+          isWorkspaceVerifying(matchedWorkspace.id)),
+    );
   const workspaceReadiness = matchedWorkspace
     ? describeWorkspaceVerification(selectedHost ?? undefined, matchedWorkspace, {
         t,
-        verifying: workspaceVerifyBusy,
+        verifying: effectiveVerifyBusy,
         allWorkspaces: workspaces,
         hosts,
       })
@@ -313,6 +328,10 @@ function ScopedDraftSession({
     if (draft.lockWorkspace) return;
     updatePendingCreated(null);
     const target = hostWorkspaces.find((ws) => ws.id === nextWorkspaceId) ?? null;
+    setWorkspaceVerifyError('');
+    if (target) {
+      void triggerBackgroundWorkspaceVerify(target, selectedHost ?? undefined);
+    }
     updateDraft({
       ...draft,
       workspaceId: target?.id ?? null,
@@ -337,9 +356,28 @@ function ScopedDraftSession({
     setSendingStartedAt(startedAt);
     setSending(true);
     setError('');
+    setWorkspaceVerifyError('');
     dispatchSendActivity(true, selectedHost.id);
     try {
-      const resolved = await worktree.resolveTarget({ host: selectedHost, draft, matchedWorkspace });
+      let activeWorkspace = matchedWorkspace;
+      if (activeWorkspace && workspaceGate.autoVerify) {
+        setWorkspaceVerifyBusy(true);
+        try {
+          const verified = await verifyWorkspaceAndRefresh(activeWorkspace.id);
+          activeWorkspace = verified.workspace;
+        } finally {
+          setWorkspaceVerifyBusy(false);
+        }
+        if (!activeView.current) {
+          dispatchSendActivity(false, selectedHost.id);
+          return;
+        }
+      }
+      const resolved = await worktree.resolveTarget({
+        host: selectedHost,
+        draft,
+        matchedWorkspace: activeWorkspace,
+      });
       if (!activeView.current) {
         dispatchSendActivity(false, selectedHost.id);
         return;
@@ -512,23 +550,25 @@ function ScopedDraftSession({
                       {selectedHost?.name ?? effectiveHostId}
                     </span>
                     <strong>{workspaceReadiness.label}</strong>
-                    {(workspaceReadiness.canVerify || workspaceVerifyBusy) &&
+                    {(workspaceReadiness.canVerify || effectiveVerifyBusy) &&
                     workspaceReadiness.state !== 'verified' ? (
                       <button
                         type="button"
                         className="button button--small"
                         data-workspace-verify={matchedWorkspace.id}
-                        disabled={workspaceVerifyBusy}
+                        disabled={effectiveVerifyBusy}
                         onClick={() => void verifyWorkspace()}
                       >
-                        {workspaceVerifyBusy ? (
+                        {effectiveVerifyBusy ? (
                           <Spinner size={12} />
                         ) : (
                           <ShieldCheck size={12} aria-hidden="true" />
                         )}
-                        {workspaceVerifyBusy
+                        {effectiveVerifyBusy
                           ? t('settings.projects.verifying')
-                          : t('common.workspacePreview.verifyAction')}
+                          : isWorkspaceRetryState(workspaceReadiness.state)
+                            ? t('common.workspacePreview.retryVerify')
+                            : t('common.workspacePreview.verifyAction')}
                       </button>
                     ) : null}
                   </div>

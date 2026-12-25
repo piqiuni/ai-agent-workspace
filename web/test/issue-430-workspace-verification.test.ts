@@ -269,9 +269,25 @@ test("Issue #430 verification states are distinct and never leak raw scope error
   );
   assert.doesNotMatch(opaque, /workspace root has not been verified/);
   assert.match(opaque, /尚未验证/);
-  const blocked = workspaceLaunchGate(online, base, { t: tNow });
-  assert.equal(blocked.blocked, true);
-  assert.doesNotMatch(blocked.message ?? "", /workspace root has not been verified/);
+  const autoLaunch = workspaceLaunchGate(online, base, { t: tNow });
+  assert.equal(autoLaunch.blocked, false);
+  assert.equal(autoLaunch.autoVerify, true);
+  const blockedOffline = workspaceLaunchGate(offline, base, { t: tNow });
+  assert.equal(blockedOffline.blocked, true);
+  assert.doesNotMatch(blockedOffline.message ?? "", /workspace root has not been verified/);
+  const blockedMissing = workspaceLaunchGate(
+    online,
+    {
+      ...base,
+      verification: mapping(base, "failed", {
+        errorCode: "path_unverified",
+        error: "workspace root has not been verified on this Host",
+      }),
+    },
+    { t: tNow },
+  );
+  assert.equal(blockedMissing.blocked, true);
+  assert.doesNotMatch(blockedMissing.message ?? "", /workspace root has not been verified/);
   setLocale("en-US");
 });
 

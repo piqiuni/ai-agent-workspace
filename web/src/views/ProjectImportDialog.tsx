@@ -26,6 +26,7 @@ import {
   mergeWorkspaceState,
   refreshWorkspaceState,
   subscribeWorkspaceState,
+  triggerBackgroundWorkspaceVerifies,
   type WorkspaceStateChangeDetail,
 } from '../lib/workspaceState';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
@@ -374,6 +375,7 @@ export function ProjectImportDialog({
         name: name.trim() || undefined,
         workspaces: summary.workspaces,
       });
+      void triggerBackgroundWorkspaceVerifies(result.workspaces, hosts);
       onImported(result);
       onClose();
     } catch (cause) {
