@@ -373,7 +373,9 @@ export function archiveSnapshot(
   hash: string,
   replacedAt: number,
 ): UserMemoryIndexHistorySnapshot {
-  let timestamp = replacedAt;
+  const existing = snapshotFiles(historyDir);
+  const maxExisting = existing.length > 0 ? existing[existing.length - 1]!.replacedAt : 0;
+  let timestamp = Math.max(replacedAt, maxExisting + 1);
   let id = snapshotIdFor(hash, timestamp);
   for (let attempt = 0; attempt < 100; attempt += 1) {
     if (!fs.lstatSync(path.join(historyDir, id), { throwIfNoEntry: false })) break;

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { atomicWritePrivateFile } from "../accounts/agyAccounts.js";
 import { getUserSetting, setUserSetting } from "../db.js";
+import { parseJsonStripBom } from "../jsonBom.js";
 import { env } from "../env.js";
 import {
   type RelayQuotaAdapterId,
@@ -115,7 +116,7 @@ function secretPath(userId: string, monitorId: string): string {
 
 function readSecret(userId: string, monitorId: string): StoredSecret | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(secretPath(userId, monitorId), "utf8")) as unknown;
+    const parsed = parseJsonStripBom(fs.readFileSync(secretPath(userId, monitorId), "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const key = (parsed as Record<string, unknown>).apiKey;
     return typeof key === "string" && key.trim() ? { apiKey: key.trim() } : null;

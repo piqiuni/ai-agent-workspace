@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseJsonStripBom } from "../jsonBom.js";
 import { env } from "../env.js";
 import { sniffCodexRolloutRateLimits } from "../usage/subscriptionQuota.js";
 import { sniffCodexRolloutDetailsAsync } from "../usage/codexRolloutSniff.js";
@@ -60,7 +61,7 @@ function resolveCodexPaths(opts: CodexAccountsOptions = {}) {
 function readJsonSafe(filePath: string): unknown {
   if (!fs.existsSync(filePath)) return null;
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    return parseJsonStripBom(fs.readFileSync(filePath, "utf8"));
   } catch {
     return null;
   }

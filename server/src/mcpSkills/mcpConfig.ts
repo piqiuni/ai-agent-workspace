@@ -1,4 +1,5 @@
 import path from "node:path";
+import { stripUtf8Bom } from "../jsonBom.js";
 import {
   deleteClaudeMcpEntry,
   parseClaudeMcpServers,
@@ -282,7 +283,7 @@ export function listMcpServers(): McpListResponse {
   const codexLoc = sourceLocation("codex");
   assertNotSymlinkFile(codexLoc.filePath);
   const codexRead = readBoundedFile(codexLoc.filePath, MCP_CONFIG_MAX_BYTES);
-  const codexParsed = codexRead ? parseCodexMcpServers(codexRead.content) : [];
+  const codexParsed = codexRead ? parseCodexMcpServers(stripUtf8Bom(codexRead.content)) : [];
   for (const rec of codexParsed) {
     servers.push(toView("codex", codexLoc.sourceLabel, rec));
   }
@@ -320,7 +321,7 @@ export function upsertMcpServer(
   if (source === "codex") {
     assertNotSymlinkFile(loc.filePath);
     const read = readBoundedFile(loc.filePath, MCP_CONFIG_MAX_BYTES);
-    const currentText = read?.content ?? "";
+    const currentText = read ? stripUtf8Bom(read.content) : "";
     const existing = parseCodexMcpServers(currentText).find((entry) => entry.name === name);
     const validated = validateUpsertBody({
       ...input,
@@ -434,7 +435,7 @@ export function deleteMcpServer(source: McpSource, rawName: string): {
     if (!read) {
       throw new McpSkillsError("MCP server not found", 404, "not_found");
     }
-    const { nextText, deleted } = deleteCodexMcpServer(read.content, name);
+    const { nextText, deleted } = deleteCodexMcpServer(stripUtf8Bom(read.content), name);
     if (!deleted) {
       throw new McpSkillsError("MCP server not found", 404, "not_found");
     }

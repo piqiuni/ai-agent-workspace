@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { env } from "../env.js";
+import { parseJsonStripBom } from "../jsonBom.js";
 import {
   SERVER_PLUGIN_TEXT_SANITIZER,
   hasUnsafeDirName,
@@ -280,7 +281,7 @@ function inspectExistingPluginsRoot(
     const read = readBoundedRegularFile(manifestPath, MAX_MANIFEST_BYTES);
     if (!read.ok) continue;
     try {
-      const parsed = JSON.parse(read.text) as Record<string, unknown>;
+      const parsed = parseJsonStripBom<Record<string, unknown>>(read.text);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.id === targetId) {
         conflictingDirName = sanitizeDirName(entry.name, SERVER_PLUGIN_TEXT_SANITIZER);
       }

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { parseJsonStripBom } from "../jsonBom.js";
 import { env } from "../env.js";
 import {
   atomicWritePrivateFile,
@@ -99,7 +100,7 @@ export function loadStoredAutoSwitchConfig(opts: AutoSwitchOptions = {}): Stored
   const filePath = resolveConfigPath(opts);
   if (!fs.existsSync(filePath)) return { ...DEFAULT_CONFIG };
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    const raw = parseJsonStripBom<Record<string, unknown>>(fs.readFileSync(filePath, "utf8"));
     const webhookUrl =
       typeof raw.webhookUrl === "string" && isSafeWebhookUrl(raw.webhookUrl.trim())
         ? raw.webhookUrl.trim()

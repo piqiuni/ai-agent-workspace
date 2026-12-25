@@ -60,9 +60,7 @@ export function buildPowerShellSshRawCommand(script: string): string {
   return buildPowerShellSshArgs(script).join(" ");
 }
 
-export function stripUtf8Bom(value: string): string {
-  return value.replace(/^\uFEFF/, "");
-}
+export { stripUtf8Bom } from "../jsonBom.js";
 
 export function isWindowsAbsolutePath(value: string): boolean {
   const trimmed = String(value ?? "").trim();

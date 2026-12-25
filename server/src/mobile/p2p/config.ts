@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { parseJsonStripBom } from "../../jsonBom.js";
 import { validateGatewayP2pStunServers } from "./ice.js";
 import type {
   GatewayP2pProductionPolicy,
@@ -35,7 +36,7 @@ export function loadGatewayP2pRuntimeConfigurationFromText(
 ): GatewayP2pRuntimeConfiguration {
   let input: unknown;
   try {
-    input = JSON.parse(text);
+    input = parseJsonStripBom(text);
   } catch {
     throw new Error("gateway_p2p_policy_invalid");
   }

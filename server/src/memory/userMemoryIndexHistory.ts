@@ -214,9 +214,11 @@ export async function rollbackUserMemoryIndex(
       }
 
       let archivedSnapshotId: string | null = null;
+      let archivedReplacedAt: number | null = null;
       if (current.present && current.data) {
         const archived = archiveSnapshot(history, current.data, current.hash, Date.now());
         archivedSnapshotId = archived.id;
+        archivedReplacedAt = archived.replacedAt;
       }
 
       writeAtomicFile(target, data);
@@ -247,7 +249,7 @@ export async function rollbackUserMemoryIndex(
           snapshotId: input.snapshotId,
           beforeBytes: current.bytes,
           restoredBytes: data.byteLength,
-          replacedAt: Date.now(),
+          replacedAt: archivedReplacedAt ?? Date.now(),
           archivedSnapshotId,
           historyCount: historySnapshotCount(directory),
         },

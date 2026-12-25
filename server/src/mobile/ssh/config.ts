@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { parseJsonStripBom } from "../../jsonBom.js";
 import {
   createSshDirectPolicy,
   assertVerifiedSshDirectPolicy,
@@ -88,7 +89,7 @@ export function loadSshDirectPolicyConfigFromText(
 ): SshDirectPolicy {
   let input: unknown;
   try {
-    input = JSON.parse(text);
+    input = parseJsonStripBom(text);
   } catch {
     throw new Error("mobile_ssh_direct_policy_invalid");
   }
