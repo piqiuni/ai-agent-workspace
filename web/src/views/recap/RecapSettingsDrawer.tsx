@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
+import '../../i18n/recapMirrorCatalogs';
 import type { RecapCliProvider, RecapSettings } from '../../lib/api/recap';
+import { RecapMirrorAndExecutorSettings } from './RecapMirrorAndExecutorSettings';
 import { RecapScopePicker } from './RecapScopePicker';
 
 export interface RecapSettingsDrawerProps {
@@ -60,38 +62,42 @@ export function RecapSettingsDrawer({
             }
           >
             <option value="cli-agent">{t('recap.settings.executorCliAgent')}</option>
-            <option value="direct-model" disabled>{t('recap.settings.executorDirectModel')}</option>
+            <option value="direct-model">{t('recap.mirror.executorDirectModel')}</option>
           </select>
         </label>
 
-        <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.settings.hostLabel')}</span>
-          <select
-            className="recap-scope-input"
-            data-recap-host-select="true"
-            value={draft.cliHostId ?? ''}
-            onChange={(e) => setDraft({ ...draft, cliHostId: e.target.value || null })}
-          >
-            <option value="">{t('recap.settings.hostAuto')}</option>
-            {hosts.map((host) => (
-              <option key={host.id} value={host.id}>{host.name}</option>
-            ))}
-          </select>
-        </label>
+        {draft.executorKind === 'cli-agent' ? (
+          <>
+            <label className="recap-scope-field">
+              <span className="recap-scope-label">{t('recap.settings.hostLabel')}</span>
+              <select
+                className="recap-scope-input"
+                data-recap-host-select="true"
+                value={draft.cliHostId ?? ''}
+                onChange={(e) => setDraft({ ...draft, cliHostId: e.target.value || null })}
+              >
+                <option value="">{t('recap.settings.hostAuto')}</option>
+                {hosts.map((host) => (
+                  <option key={host.id} value={host.id}>{host.name}</option>
+                ))}
+              </select>
+            </label>
 
-        <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.settings.providerLabel')}</span>
-          <select
-            className="recap-scope-input"
-            data-recap-provider-select="true"
-            value={draft.cliProvider}
-            onChange={(e) => setDraft({ ...draft, cliProvider: e.target.value as RecapCliProvider })}
-          >
-            {CLI_PROVIDERS.map((provider) => (
-              <option key={provider} value={provider}>{provider}</option>
-            ))}
-          </select>
-        </label>
+            <label className="recap-scope-field">
+              <span className="recap-scope-label">{t('recap.settings.providerLabel')}</span>
+              <select
+                className="recap-scope-input"
+                data-recap-provider-select="true"
+                value={draft.cliProvider}
+                onChange={(e) => setDraft({ ...draft, cliProvider: e.target.value as RecapCliProvider })}
+              >
+                {CLI_PROVIDERS.map((provider) => (
+                  <option key={provider} value={provider}>{provider}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : null}
 
         <label className="recap-scope-field">
           <span className="recap-scope-label">{t('recap.settings.timeoutLabel')}</span>
@@ -109,28 +115,34 @@ export function RecapSettingsDrawer({
           />
         </label>
 
-        <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.settings.modelLabel')}</span>
-          <input
-            type="text"
-            className="recap-scope-input"
-            placeholder={t('recap.settings.modelPlaceholder')}
-            value={draft.cliModel ?? ''}
-            onChange={(e) => setDraft({ ...draft, cliModel: e.target.value || null })}
-          />
-        </label>
+        {draft.executorKind === 'cli-agent' ? (
+          <>
+            <label className="recap-scope-field">
+              <span className="recap-scope-label">{t('recap.settings.modelLabel')}</span>
+              <input
+                type="text"
+                className="recap-scope-input"
+                placeholder={t('recap.settings.modelPlaceholder')}
+                value={draft.cliModel ?? ''}
+                onChange={(e) => setDraft({ ...draft, cliModel: e.target.value || null })}
+              />
+            </label>
 
-        <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.settings.effortLabel')}</span>
-          <input
-            type="text"
-            className="recap-scope-input"
-            placeholder={t('recap.settings.effortPlaceholder')}
-            value={draft.cliEffort ?? ''}
-            onChange={(e) => setDraft({ ...draft, cliEffort: e.target.value || null })}
-          />
-        </label>
+            <label className="recap-scope-field">
+              <span className="recap-scope-label">{t('recap.settings.effortLabel')}</span>
+              <input
+                type="text"
+                className="recap-scope-input"
+                placeholder={t('recap.settings.effortPlaceholder')}
+                value={draft.cliEffort ?? ''}
+                onChange={(e) => setDraft({ ...draft, cliEffort: e.target.value || null })}
+              />
+            </label>
+          </>
+        ) : null}
       </div>
+
+      <RecapMirrorAndExecutorSettings draft={draft} onDraftChange={setDraft} />
 
       <label className="recap-scope-field">
         <span className="recap-scope-label">{t('recap.settings.promptLabel')}</span>

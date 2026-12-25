@@ -196,6 +196,36 @@ export type RecapCliProvider = 'codex' | 'claude-code' | 'agy';
 export type RecapDocumentStatus = 'ready' | 'partial' | 'empty';
 export type RecapRunStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'unknown';
 
+export interface RecapDirectModelSettings {
+  endpointId: string | null;
+  microEndpointId?: string | null;
+  microModel: string | null;
+  synthesisEndpointId?: string | null;
+  synthesisModel: string | null;
+}
+
+export interface RecapModelCallUsage {
+  stage: 'micro' | 'synthesis';
+  endpointId: string;
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  durationMs: number;
+}
+
+export interface RecapExecutorUsage {
+  endpointId: string | null;
+  model: string | null;
+  microModel: string | null;
+  synthesisModel: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  calls: RecapModelCallUsage[];
+}
+
 export interface RecapSettings {
   scope: RecapScopeConfig;
   timeZone: string;
@@ -205,6 +235,7 @@ export interface RecapSettings {
   cliProvider: RecapCliProvider;
   cliModel: string | null;
   cliEffort: string | null;
+  directModel?: RecapDirectModelSettings | null;
   promptTemplate: string;
   timeoutMs: number;
 }
@@ -217,6 +248,10 @@ export interface RecapExecutorDescriptor {
   effort: string | null;
   readOnly: true;
   sessionId?: string | null;
+  endpointId?: string | null;
+  microModel?: string | null;
+  synthesisModel?: string | null;
+  usage?: RecapExecutorUsage | null;
 }
 
 export interface RecapCoverageSnapshot {
@@ -287,12 +322,14 @@ export interface RecapRunRecord {
   sessionId: string | null;
   cacheHits: number;
   cacheMisses: number;
+  usage?: RecapExecutorUsage | null;
 }
 
 export interface GenerateRecapResponse {
   outcome: 'succeeded' | 'partial' | 'unknown';
   run: RecapRunRecord;
   document: RecapDocumentRecord | null;
+  mirrorStatus?: import('./recapMirror').MirrorSyncResult | null;
   code?: string;
   error?: string;
 }

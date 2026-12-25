@@ -12,6 +12,7 @@ import type {
   RecapCliProvider,
   RecapExecutorDescriptor,
   RecapMicroSummary,
+  RecapModelCallUsage,
   RecapPeriodKind,
   RecapSettings,
 } from "./store.js";
@@ -38,6 +39,7 @@ export interface RecapMicroSummaryInput {
   session: CollectedRecapSession;
   lastTurnDigest: string;
   settings: RecapSettings;
+  onUsage?: (usage: RecapModelCallUsage) => void;
 }
 
 export interface RecapSynthesisInput {
@@ -53,6 +55,7 @@ export interface RecapSynthesisInput {
   promptTemplate: string;
   settings: RecapSettings;
   warnings: string[];
+  onUsage?: (usage: RecapModelCallUsage) => void;
 }
 
 export interface RecapSynthesisResult {

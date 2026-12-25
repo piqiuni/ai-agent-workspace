@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import { createRecapMirrorRouter } from "./mirrorRoutes.js";
 import { createRecapPreviewRouter } from "./previewRouter.js";
 import {
   generateDailyRecap,
@@ -9,7 +10,7 @@ import {
   listRecapRevisionViews,
   listRecapRunViews,
   saveRecapSettingsView,
-  updateRecapNotes,
+  updateRecapNotesWithMirror,
   type RecapServiceDeps,
 } from "./service.js";
 import { RecapDomainError } from "./types.js";
@@ -37,6 +38,7 @@ export function createRecapRouter(deps: RecapServiceDeps = {}): express.Router {
   router.use(requireUser);
 
   router.use("/", createRecapPreviewRouter(deps.collectorDeps));
+  router.use("/", createRecapMirrorRouter({ database: deps.database, now: deps.now }));
 
   router.get("/settings", (req: Request, res: Response) => {
     try {
@@ -90,14 +92,17 @@ export function createRecapRouter(deps: RecapServiceDeps = {}): express.Router {
   router.put("/documents/:periodKind/:periodKey/notes", (req: Request, res: Response) => {
     try {
       const body = bodyOf(req);
-      const document = updateRecapNotes(
+      const result = updateRecapNotesWithMirror(
         userIdOf(req),
         req.params.periodKind,
         req.params.periodKey,
         body.notesMarkdown,
         deps,
       );
-      res.status(200).json({ document });
+      res.status(200).json({
+        document: result.document,
+        ...(result.mirrorStatus ? { mirrorStatus: result.mirrorStatus } : {}),
+      });
     } catch (error) {
       sendError(res, error);
     }
@@ -153,6 +158,7 @@ export function createRecapRouter(deps: RecapServiceDeps = {}): express.Router {
         outcome: result.outcome,
         run: result.run,
         document: result.document,
+        ...(result.mirrorStatus ? { mirrorStatus: result.mirrorStatus } : {}),
       });
     } catch (error) {
       sendError(res, error);

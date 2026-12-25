@@ -29,6 +29,36 @@ export const DEFAULT_RECAP_PROMPT_TEMPLATE = [
   "Only report facts present in the provided session digests, meeting digests, or read-only MCP lookups.",
 ].join("\n");
 
+export interface RecapDirectModelSettings {
+  endpointId: string | null;
+  microEndpointId?: string | null;
+  microModel: string | null;
+  synthesisEndpointId?: string | null;
+  synthesisModel: string | null;
+}
+
+export interface RecapModelCallUsage {
+  stage: "micro" | "synthesis";
+  endpointId: string;
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  durationMs: number;
+}
+
+export interface RecapExecutorUsage {
+  endpointId: string | null;
+  model: string | null;
+  microModel: string | null;
+  synthesisModel: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  calls: RecapModelCallUsage[];
+}
+
 export interface RecapSettings {
   scope: RecapScopeConfig;
   timeZone: string;
@@ -38,6 +68,7 @@ export interface RecapSettings {
   cliProvider: RecapCliProvider;
   cliModel: string | null;
   cliEffort: string | null;
+  directModel?: RecapDirectModelSettings | null;
   promptTemplate: string;
   timeoutMs: number;
 }
@@ -90,6 +121,10 @@ export interface RecapExecutorDescriptor {
   effort: string | null;
   readOnly: true;
   sessionId?: string | null;
+  endpointId?: string | null;
+  microModel?: string | null;
+  synthesisModel?: string | null;
+  usage?: RecapExecutorUsage | null;
 }
 
 export interface RecapCoverageSnapshot {
@@ -145,6 +180,7 @@ export interface RecapRunRecord {
   sessionId: string | null;
   cacheHits: number;
   cacheMisses: number;
+  usage?: RecapExecutorUsage | null;
 }
 
 export const EMPTY_COVERAGE: RecapCoverageSnapshot = {
@@ -209,6 +245,26 @@ export function validatePeriodKey(periodKind: RecapPeriodKind, raw: unknown): st
   return trimmed;
 }
 
+function normalizeDirectModelSettings(
+  raw: unknown,
+  fallback: RecapDirectModelSettings | null | undefined,
+): RecapDirectModelSettings | null {
+  if (raw === undefined) return fallback ? { ...fallback } : null;
+  if (raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new RecapDomainError("validation_failed", "directModel must be an object or null", 400);
+  }
+  const obj = raw as Record<string, unknown>;
+  const base = fallback ?? { endpointId: null, microModel: null, synthesisModel: null };
+  return {
+    endpointId: obj.endpointId === undefined ? base.endpointId : cleanOptionalToken(obj.endpointId, "directModel.endpointId", 160),
+    microEndpointId: obj.microEndpointId === undefined ? (base.microEndpointId ?? null) : cleanOptionalToken(obj.microEndpointId, "directModel.microEndpointId", 160),
+    microModel: obj.microModel === undefined ? base.microModel : cleanOptionalToken(obj.microModel, "directModel.microModel", 160),
+    synthesisEndpointId: obj.synthesisEndpointId === undefined ? (base.synthesisEndpointId ?? null) : cleanOptionalToken(obj.synthesisEndpointId, "directModel.synthesisEndpointId", 160),
+    synthesisModel: obj.synthesisModel === undefined ? base.synthesisModel : cleanOptionalToken(obj.synthesisModel, "directModel.synthesisModel", 160),
+  };
+}
+
 export function normalizeRecapSettings(
   raw: unknown,
   fallback: RecapSettings = DEFAULT_RECAP_SETTINGS,
@@ -263,6 +319,7 @@ export function normalizeRecapSettings(
     cliProvider: cliProviderRaw as RecapCliProvider,
     cliModel: obj.cliModel === undefined ? fallback.cliModel : cleanOptionalToken(obj.cliModel, "cliModel", 160),
     cliEffort: obj.cliEffort === undefined ? fallback.cliEffort : cleanOptionalToken(obj.cliEffort, "cliEffort", 64),
+    directModel: normalizeDirectModelSettings(obj.directModel, fallback.directModel),
     promptTemplate: promptTemplateRaw.trim() || DEFAULT_RECAP_PROMPT_TEMPLATE,
     timeoutMs: Math.round(timeoutRaw),
   };
