@@ -6,6 +6,9 @@ import type { MediaRef } from './api';
 import { MediaLightbox } from '../components/MediaLightbox';
 import { MarkdownCopyButton } from '../components/markdown/MarkdownCopyButton';
 import { extractExactCodeBlockSource, stripMarkdownQuotePrefixes } from './copyFidelity';
+import { MathFormula } from '../components/MathFormula';
+import { tokenizeInlineMath } from './mathRender';
+import { isSandboxSchemeUrl, resolveSandboxFileLink } from './sandboxLinks';
 
 const SAFE_LINK = /^(https?:\/\/|mailto:|\/|#)/i;
 const SAFE_IMAGE = /^(https?:\/\/|\/)/i;
@@ -132,18 +135,16 @@ export function renderHighlightedCodeLines(
   });
 }
 
-export function localPathOf(url: string): string | null {
+export function localPathOf(url: string, workspaceRoot?: string | null): string | null {
   let raw = url.trim();
   if (raw.startsWith('<') && raw.endsWith('>')) {
     raw = raw.slice(1, -1).trim();
   }
   if (!raw || UNSAFE_SCHEME.test(raw)) return null;
-  if (/^sandbox:/i.test(raw)) {
-    raw = raw.replace(/^sandbox:/i, '');
-    if (/^\/+[A-Za-z]:[\\/]/.test(raw)) {
-      raw = raw.replace(/^\/+([A-Za-z]:[\\/])/, '$1');
-    }
-  } else if (/^file:\/\//i.test(raw)) {
+  if (isSandboxSchemeUrl(raw)) {
+    return resolveSandboxFileLink(raw, workspaceRoot)?.path ?? null;
+  }
+  if (/^file:\/\//i.test(raw)) {
     raw = raw.replace(/^file:\/\//i, '');
     if (/^\/+[A-Za-z]:[\\/]/.test(raw)) {
       raw = raw.replace(/^\/+([A-Za-z]:[\\/])/, '$1');
@@ -253,44 +254,66 @@ function MarkdownImage({ src, label }: { src: string; label: string }) {
 const BARE_LOCAL_PATH_RE =
   /((?:file:\/\/\/?|sandbox:\/\/\/?)?(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/][^\\/\s]+|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes)\/|~[\\/])[^\s<>()'"`\]]+)/g;
 
+function renderPlainTextWithMathAndPaths(
+  text: string,
+  keyBase: string,
+  onOpenFile?: (path: string) => void,
+): ReactNode[] {
+  const segments = tokenizeInlineMath(text);
+  const out: ReactNode[] = [];
+  segments.forEach((segment, segIdx) => {
+    if (segment.kind === 'math') {
+      out.push(
+        <MathFormula
+          key={`${keyBase}-math-${segIdx}`}
+          tex={segment.tex}
+          display={segment.display}
+        />,
+      );
+      return;
+    }
+    const chunk = segment.value;
+    let cursor = 0;
+    let match: RegExpExecArray | null;
+    BARE_LOCAL_PATH_RE.lastIndex = 0;
+    while ((match = BARE_LOCAL_PATH_RE.exec(chunk)) !== null) {
+      const rawMatched = match[1] ?? match[0];
+      const hasValidBoundary =
+        match.index === 0 || /[\s(>'"：:，,（\[]/.test(chunk[match.index - 1] ?? '');
+      if (!hasValidBoundary) continue;
+      if (match.index > cursor) {
+        out.push(chunk.slice(cursor, match.index));
+      }
+      const trimmed = rawMatched.replace(/[.,;:!?。，；！？、]+$/, '');
+      const trailing = rawMatched.slice(trimmed.length);
+      const parsedPath = localPathOf(trimmed);
+      if (parsedPath && parsedPath.length > 3) {
+        const base = parsedPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || parsedPath;
+        out.push(
+          <LocalFilePill
+            key={`${keyBase}-bare-${segIdx}-${match.index}`}
+            label={base}
+            filePath={parsedPath}
+            onOpenFile={onOpenFile}
+          />,
+        );
+        if (trailing) out.push(trailing);
+      } else {
+        out.push(rawMatched);
+      }
+      cursor = match.index + rawMatched.length;
+    }
+    if (cursor < chunk.length) out.push(chunk.slice(cursor));
+  });
+  return out;
+}
+
 function renderPlainTextWithBarePaths(
   text: string,
   keyBase: string,
   onOpenFile?: (path: string) => void,
 ): ReactNode[] {
-  const out: ReactNode[] = [];
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-  BARE_LOCAL_PATH_RE.lastIndex = 0;
-  while ((match = BARE_LOCAL_PATH_RE.exec(text)) !== null) {
-    const rawMatched = match[1] ?? match[0];
-    const hasValidBoundary =
-      match.index === 0 || /[\s(>'"：:，,（\[]/.test(text[match.index - 1] ?? '');
-    if (!hasValidBoundary) continue;
-    if (match.index > cursor) {
-      out.push(text.slice(cursor, match.index));
-    }
-    const trimmed = rawMatched.replace(/[.,;:!?。，；！？、]+$/, '');
-    const trailing = rawMatched.slice(trimmed.length);
-    const parsedPath = localPathOf(trimmed);
-    if (parsedPath && parsedPath.length > 3) {
-      const base = parsedPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || parsedPath;
-      out.push(
-        <LocalFilePill
-          key={`${keyBase}-bare-${match.index}`}
-          label={base}
-          filePath={parsedPath}
-          onOpenFile={onOpenFile}
-        />,
-      );
-      if (trailing) out.push(trailing);
-    } else {
-      out.push(rawMatched);
-    }
-    cursor = match.index + rawMatched.length;
-  }
-  if (cursor < text.length) out.push(text.slice(cursor));
-  return out;
+  return renderPlainTextWithMathAndPaths(text, keyBase, onOpenFile);
 }
 
 const MAX_INLINE_DEPTH = 3;
@@ -462,6 +485,7 @@ function isTableStart(lines: readonly string[], index: number): boolean {
 function startsNonTableBlock(line: string): boolean {
   return (
     /^\s*```/.test(line) ||
+    /^\s*\$\$/.test(line) ||
     /^#{1,4}\s/.test(line) ||
     /^\s*[-*+]\s/.test(line) ||
     /^\s*\d+\.\s/.test(line) ||
@@ -489,6 +513,30 @@ export function renderMarkdown(
 
     if (!line.trim()) {
       index += 1;
+      continue;
+    }
+
+    if (/^\s*\$\$(.+)\$\$\s*$/.test(line)) {
+      const singleTex = /^\s*\$\$(.+)\$\$\s*$/.exec(line)?.[1]?.trim() ?? '';
+      if (singleTex) {
+        blocks.push(<MathFormula key={`${keyBase}-dmath-${index}`} tex={singleTex} display />);
+        index += 1;
+        continue;
+      }
+    }
+
+    if (/^\s*\$\$\s*$/.test(line)) {
+      const body: string[] = [];
+      index += 1;
+      while (index < lines.length && !/^\s*\$\$\s*$/.test(lines[index] ?? '')) {
+        body.push(lines[index] ?? '');
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      const blockTex = body.join(' ').trim();
+      if (blockTex) {
+        blocks.push(<MathFormula key={`${keyBase}-dmathb-${index}`} tex={blockTex} display />);
+      }
       continue;
     }
 

@@ -33,9 +33,11 @@ export interface ProjectSessionGroup {
 
 export interface WorkspaceStatusSummary {
   runningCount: number;
+  waitingCount: number;
   approvalCount: number;
   unreadCount: number;
   sessionCount: number;
+  heartbeatActive: boolean;
   latestUpdatedAt: number;
 }
 
@@ -122,14 +124,25 @@ export function summarizeWorkspaceStatus(
   approvalCounts: ReadonlyMap<string, number> = new Map(),
 ): WorkspaceStatusSummary {
   let runningCount = 0;
+  let waitingCount = 0;
   let approvalCount = 0;
   let unreadCount = 0;
+  let heartbeatActive = false;
   let latestUpdatedAt = 0;
 
   for (const session of sessions) {
     const key = `${hostId}:${session.id}`;
     if (isSessionActivelyRunning(session)) {
       runningCount += 1;
+    }
+    const explicitWaiting = Math.max(0, Math.trunc(session.waitingCount ?? 0));
+    if (explicitWaiting > 0) {
+      waitingCount += explicitWaiting;
+    } else if (isSessionWaitingApproval(session)) {
+      waitingCount += 1;
+    }
+    if (session.heartbeatActive === true) {
+      heartbeatActive = true;
     }
     const explicitApprovals = approvalCounts.get(key) ?? 0;
     if (explicitApprovals > 0) {
@@ -146,9 +159,11 @@ export function summarizeWorkspaceStatus(
 
   return {
     runningCount,
+    waitingCount,
     approvalCount,
     unreadCount,
     sessionCount: sessions.length,
+    heartbeatActive,
     latestUpdatedAt,
   };
 }
@@ -276,9 +291,11 @@ export function groupHostWorkspaces(
         sessions: [],
         status: {
           runningCount: 0,
+          waitingCount: 0,
           approvalCount: 0,
           unreadCount: 0,
           sessionCount: 0,
+          heartbeatActive: false,
           latestUpdatedAt: 0,
         },
       });
@@ -321,9 +338,11 @@ export function groupHostWorkspaces(
         sessions: [session],
         status: {
           runningCount: 0,
+          waitingCount: 0,
           approvalCount: 0,
           unreadCount: 0,
           sessionCount: 0,
+          heartbeatActive: false,
           latestUpdatedAt: 0,
         },
       });

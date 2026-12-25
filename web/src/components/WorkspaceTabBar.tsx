@@ -41,6 +41,8 @@ export interface WorkspaceTabItem {
   approval: boolean;
   dormant: boolean;
   swarmActiveCount?: number;
+  waitingCount?: number;
+  heartbeatActive?: boolean;
   hostId?: string;
   session?: SessionSummary | null;
   isUnread?: boolean;
@@ -298,6 +300,23 @@ export function WorkspaceTabBar({
                         {liveSwarmBadgeCount(item)}
                       </span>
                     ) : null}
+                    {(item.waitingCount ?? 0) > 0 ? (
+                      <span
+                        className="workspace-tab__waiting"
+                        title={t('workspace.tabs.waitingCount', { count: item.waitingCount ?? 0 })}
+                        aria-label={t('workspace.tabs.waitingCount', { count: item.waitingCount ?? 0 })}
+                      >
+                        {item.waitingCount}
+                      </span>
+                    ) : null}
+                    {item.heartbeatActive ? (
+                      <span
+                        className="paseo-heartbeat-dot"
+                        title={t('workspace.tabs.heartbeatActive')}
+                        aria-label={t('workspace.tabs.heartbeatActive')}
+                        role="img"
+                      />
+                    ) : null}
                     <span
                       className={`workspace-tab__dot${
                         item.approval
@@ -413,6 +432,23 @@ export function WorkspaceTabBar({
                     >
                       {liveSwarmBadgeCount(item)}
                     </span>
+                  ) : null}
+                  {(item.waitingCount ?? 0) > 0 ? (
+                    <span
+                      className="workspace-tab__waiting"
+                      title={t('workspace.tabs.waitingCount', { count: item.waitingCount ?? 0 })}
+                      aria-label={t('workspace.tabs.waitingCount', { count: item.waitingCount ?? 0 })}
+                    >
+                      {item.waitingCount}
+                    </span>
+                  ) : null}
+                  {item.heartbeatActive ? (
+                    <span
+                      className="paseo-heartbeat-dot"
+                      title={t('workspace.tabs.heartbeatActive')}
+                      aria-label={t('workspace.tabs.heartbeatActive')}
+                      role="img"
+                    />
                   ) : null}
                   <span
                     className={`workspace-tab__dot${

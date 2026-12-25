@@ -19,6 +19,8 @@ export const workspace = {
   'workspace.tabs.statusRunning': '运行中',
   'workspace.tabs.statusDormant': '休眠',
   'workspace.tabs.statusIdle': '空闲',
+  'workspace.tabs.waitingCount': '等待 {count} 项',
+  'workspace.tabs.heartbeatActive': '后台心跳活跃',
   'workspace.onboarding.title': '开始工作区',
   'workspace.onboarding.detectCli': '检测 Agent CLI',
   'workspace.onboarding.checkCli': '检查 CLI',

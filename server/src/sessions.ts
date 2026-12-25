@@ -35,3 +35,25 @@ export {
 } from "./sessions/transcript.js";
 export { cachedSession, cachedSummary } from "./sessions/cache.js";
 export { listSessions, readSession, searchFiles } from "./sessions/read.js";
+export {
+  DEFAULT_SUBAGENT_STALE_MS,
+  HEARTBEAT_FRESH_MS,
+  cleanupStaleRunningSubagents,
+  normalizeSubagentStatus,
+  normalizeTodoStatus,
+  projectSessionSubagentTimeline,
+  projectWaitingState,
+  reconcileStaleParentSessionStatus,
+  type ExternalWaitSignal,
+  type NormalizedSubagentRun,
+  type NormalizedTodoItem,
+  type StaleSubagentReason,
+  type SubagentCleanupContext,
+  type SubagentProvider,
+  type SubagentRunStatus,
+  type SubagentTimelineProjection,
+  type TodoItemStatus,
+  type WaitingProjection,
+  type WaitingTarget,
+  type WaitingTargetKind,
+} from "./sessions/subagentProjection.js";

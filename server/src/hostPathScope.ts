@@ -469,9 +469,20 @@ function isAbsolutePathLike(value: string): boolean {
 }
 
 function stripFileScheme(value: string): string {
-  let without = value.startsWith("file://") ? value.slice(7) : value;
-  if (/^\/[A-Za-z]:[\\/]/.test(without)) {
-    without = without.slice(1);
+  let without = value;
+  if (/^sandbox:/i.test(without)) {
+    without = without.slice("sandbox:".length);
+    if (without.startsWith("//") && !/^\/\/[A-Za-z]:[\\/]/.test(without)) {
+      throw new WorkspaceScopeError(
+        "invalid_path",
+        "sandbox link must not include a remote authority host",
+      );
+    }
+  } else if (without.startsWith("file://")) {
+    without = without.slice(7);
+  }
+  if (/^\/+[A-Za-z]:[\\/]/.test(without)) {
+    without = without.replace(/^\/+([A-Za-z]:[\\/])/, "$1");
   }
   return without;
 }

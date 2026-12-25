@@ -6,18 +6,21 @@ import {
   type ApprovalDecision,
   type ApprovalEvent,
 } from '../../lib/api';
+import { reconcileAcpConfigAfterModelSwitch } from '../../lib/acpModelThinking';
 import { useT } from '../../i18n/store';
 import { messageOf } from './sessionEvents';
 
 export function useSessionActions({
   hostId,
   sessionId,
+  configOptions,
   onApprovalResolved,
   onConfigOptions,
   onError,
 }: {
   hostId: string | null;
   sessionId: string | null;
+  configOptions?: readonly AcpConfigOption[];
   onApprovalResolved: (approvalId: string) => void;
   onConfigOptions: (options: AcpConfigOption[]) => void;
   onError: (message: string) => void;
@@ -49,7 +52,13 @@ export function useSessionActions({
     onError('');
     try {
       const result = await api.agySetConfig(hostId, sessionId, configId, value);
-      onConfigOptions(result.configOptions);
+      const reconciled = reconcileAcpConfigAfterModelSwitch(
+        configOptions ?? [],
+        result.configOptions,
+        configId,
+        value,
+      );
+      onConfigOptions(reconciled.configOptions);
     } catch (cause) {
       onError(messageOf(cause, t('console.error.stream')));
     } finally {

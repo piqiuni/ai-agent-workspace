@@ -41,6 +41,14 @@ export interface SessionSummary {
   /** Bounded evidence for an external writer; required by ownership-aware UI. */
   externalActivity?: SessionExternalActivityEvidence | null;
   canDirectResume?: boolean;
+  /** Number of active wait targets (background tasks, subagents, PR checks, approvals). */
+  waitingCount?: number;
+  /** Epoch ms of most recent live heartbeat while running/waiting. */
+  heartbeatAt?: number | null;
+  /** True only when live activity/waiting heartbeat is fresh and daemon is active. */
+  heartbeatActive?: boolean;
+  /** Count of stale "running" subagents cleared during crash/exit recovery. */
+  staleSubagentsCleared?: number;
 }
 
 export interface TranscriptItem {

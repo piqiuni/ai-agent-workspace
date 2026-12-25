@@ -14,6 +14,7 @@ import { describeRemoteEntryView } from '../../lib/remoteEntry';
 import type { SettingsPanelProps } from './view';
 import { VaultBackupPanel } from './VaultBackupPanel';
 import { ExternalMcpTokensSection } from './ExternalMcpTokensSection';
+import { ToolPolicySettingsCard } from './ToolPolicySettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
@@ -247,6 +248,8 @@ export function SecurityPanel({ snapshot, actions, onOpenDevices }: SecurityPane
       ) : null}
 
       <ExternalMcpTokensSection />
+
+      <ToolPolicySettingsCard hosts={snapshot.hosts} />
 
       <VaultBackupPanel onRestored={actions.onProjectsImported} />
     </>

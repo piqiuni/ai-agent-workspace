@@ -69,6 +69,10 @@ export function buildWorkspaceTabItems({
         tab.sessionId === selectedSessionId &&
         approvals.length > 0,
       dormant: view.dormant,
+      waitingCount:
+        tab.kind === 'agent' ? Math.max(0, Math.trunc(indexed?.waitingCount ?? 0)) : 0,
+      heartbeatActive:
+        tab.kind === 'agent' ? Boolean(indexed?.heartbeatActive) : false,
       swarmActiveCount:
         tab.kind === 'agent' ? swarmLiveActiveCount(indexed?.swarmSummary, indexed?.status) : 0,
       hostId: tab.hostId,

@@ -108,7 +108,16 @@ import { memoryApi } from './api/memory';
 import { pluginsApi } from './api/plugins';
 import { pmApi } from './api/pm';
 import { projectsApi } from './api/projects';
+export type {
+  HostMetadataInstructions,
+  ProtectedBoundaryDescriptor,
+  ToolPolicyEvaluation,
+  ToolPolicyResponse,
+  ToolPreapprovalPolicy,
+  ToolPreapprovalRule,
+} from './api/toolPolicy';
 import { providersApi } from './api/providers';
+import { toolPolicyApi } from './api/toolPolicy';
 import { quickWindowApi } from './api/quickWindow';
 import { schedulesApi } from './api/schedules';
 import { servicesApi } from './api/services';
@@ -253,6 +262,7 @@ export const api = {
   ...handoffApi,
   ...hostsApi,
   ...providersApi,
+  ...toolPolicyApi,
   ...quickWindowApi,
   ...schedulesApi,
   ...servicesApi,

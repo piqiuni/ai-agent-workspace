@@ -2,6 +2,7 @@ import { api, type MediaRef, type SessionSummary, type Workspace } from '../../l
 import type { InspectorMode } from '../../components/WorkspaceHeader';
 import { basename } from '../../lib/format';
 import { useT } from '../../i18n/store';
+import { isSandboxSchemeUrl, resolveSandboxFileLink } from '../../lib/sandboxLinks';
 import { messageOf } from './sessionEvents';
 
 export function workspaceIdForSession(
@@ -32,8 +33,12 @@ export function workspaceIdForSession(
   );
 }
 
-export function normalizeLocalFileInput(rawPath: string): string {
-  let cleaned = rawPath.trim().replace(/^sandbox:/i, '').replace(/^file:\/\//i, '');
+export function normalizeLocalFileInput(rawPath: string, workspaceRoot?: string | null): string {
+  const trimmed = rawPath.trim();
+  if (isSandboxSchemeUrl(trimmed)) {
+    return resolveSandboxFileLink(trimmed, workspaceRoot)?.path ?? '';
+  }
+  let cleaned = trimmed.replace(/^file:\/\//i, '');
   if (/^\/+[A-Za-z]:[\\/]/.test(cleaned)) {
     cleaned = cleaned.replace(/^\/+([A-Za-z]:[\\/])/, '$1');
   }
@@ -77,9 +82,16 @@ export function useConsoleFileOpener({
 
   return (rawPath: string) => {
     if (!selectedHostId) return;
-    const path = normalizeLocalFileInput(rawPath);
-    if (!path) return;
     const effectiveCwd = session?.cwd ?? activeCwd ?? null;
+    const path = normalizeLocalFileInput(rawPath, effectiveCwd);
+    if (!path) {
+      if (isSandboxSchemeUrl(rawPath)) {
+        const message = t('console.error.openFile');
+        setFileOpenError?.(message);
+        setError(message);
+      }
+      return;
+    }
     const workspaceId =
       workspaceIdForSession(selectedHostId, effectiveCwd, workspaces) ??
       session?.workspaceId ??
