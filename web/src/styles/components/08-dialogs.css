@@ -771,3 +771,17 @@
   flex: 1;
 }
 
+/* Issue 586: keep delete confirmation and action errors pinned above dialog-foot. */
+.dialog-foot-bar {
+  display: flex; flex: none; flex-direction: column; gap: 6px;
+  padding: 8px 14px; background: var(--surface); border-top: 1px solid var(--line);
+}
+.dialog-foot-bar .field-error { margin: 0; overflow-wrap: anywhere; }
+.dialog-foot-bar .confirm-bar { margin-top: 0; padding: 6px 8px; }
+@media (max-width: 540px) {
+  .dialog-foot-bar { padding: 8px 10px; }
+  .dialog-foot-bar .confirm-bar { flex-wrap: wrap; }
+  .dialog-foot-bar .confirm-bar span { flex: 1 1 100%; }
+  .dialog-foot-bar .confirm-bar .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
+
