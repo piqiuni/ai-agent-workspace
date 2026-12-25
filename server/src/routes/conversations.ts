@@ -16,7 +16,13 @@ import {
   type ProviderId,
 } from "../contracts.js";
 import { cachedSummary } from "../sessions.js";
-import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import { disabledHostPayload, HostDisabledError, isHostDisabled } from "../hostDisabled.js";
+import { RecapDomainError } from "../recap/types.js";
+import {
+  listAggregateMentionCandidates,
+  resolveAggregateMention,
+  type AggregateMentionKind,
+} from "../mentions/aggregateResolver.js";
 import { db as coreDb } from "../db/core.js";
 import {
   boundedMentionItemIds,
@@ -516,6 +522,66 @@ conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, 
     const frozen = frozenMentionCitation(user.id, identityKey);
     if (frozen) {
       res.json({ citation: frozen });
+      return;
+    }
+    res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+  }
+});
+
+const AGGREGATE_KINDS = new Set<AggregateMentionKind>(["host", "date", "recap"]);
+
+conversationsRouter.get("/mentions/aggregates", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const kindRaw = String(req.query.kind ?? "").trim();
+  if (kindRaw && !AGGREGATE_KINDS.has(kindRaw as AggregateMentionKind)) {
+    res.status(400).json({ error: "aggregate kind is invalid", code: "validation_failed" });
+    return;
+  }
+  const query = String(req.query.q ?? "").trim().slice(0, 160);
+  const limitValue = Number(req.query.limit ?? 40);
+  const limit = Number.isFinite(limitValue) ? Math.min(Math.max(Math.trunc(limitValue), 1), 80) : 40;
+  try {
+    const result = listAggregateMentionCandidates(user.id, query, {
+      ...(kindRaw ? { kind: kindRaw as AggregateMentionKind } : {}),
+      limit,
+    });
+    res.json(result);
+  } catch (error) {
+    if (error instanceof RecapDomainError || error instanceof MentionRequestError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+  }
+});
+
+conversationsRouter.post("/mentions/aggregates/resolve", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const kind = String(body.kind ?? "").trim();
+  if (!AGGREGATE_KINDS.has(kind as AggregateMentionKind)) {
+    res.status(400).json({ error: "aggregate mention kind is invalid", code: "validation_failed" });
+    return;
+  }
+  if (typeof body.ref !== "string" || !body.ref.trim() || body.ref.length > 200 || /[\u0000-\u001f\u007f]/.test(body.ref)) {
+    res.status(400).json({ error: "aggregate mention ref is invalid", code: "validation_failed" });
+    return;
+  }
+  try {
+    const citation = await resolveAggregateMention(user.id, {
+      kind: kind as AggregateMentionKind,
+      ref: body.ref.trim(),
+      ...(body.timeZone !== undefined ? { timeZone: String(body.timeZone) } : {}),
+      ...(body.cutoverHour !== undefined ? { cutoverHour: Number(body.cutoverHour) } : {}),
+    });
+    res.json({ citation });
+  } catch (error) {
+    if (error instanceof HostDisabledError) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+    if (error instanceof MentionRequestError || error instanceof RecapDomainError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
       return;
     }
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });

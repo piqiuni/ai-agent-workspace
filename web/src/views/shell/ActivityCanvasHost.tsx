@@ -1,8 +1,10 @@
+import { useEffect } from 'react';
 import type { Host, LogicalProject, PluginWorkflowPreset, ServiceInfo, User } from '../../lib/api';
 import { LazyPanel } from '../../components/LazyPanel';
+import { NAVIGATE_ACTIVITY_EVENT } from '../../components/composer/AggregateMentionHelpers';
 import { useT } from '../../i18n/store';
 import type { ConsoleDialogsController } from '../console/useConsoleDialogs';
-import type { ActivityId, ActivityRegistration } from './activityRegistry';
+import { isBuiltInActivityId, type ActivityId, type ActivityRegistration } from './activityRegistry';
 import type { ChatSource } from '../plan/chatIntake';
 
 export interface ActivityCanvasHostProps {
@@ -49,6 +51,18 @@ export function ActivityCanvasHost({
   onOpenServiceTab,
 }: ActivityCanvasHostProps) {
   const { t } = useT();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onNavigate = (event: Event) => {
+      const target = (event as CustomEvent<{ activity?: unknown }>).detail?.activity;
+      if (typeof target === 'string' && isBuiltInActivityId(target)) {
+        onSelectActivity(target);
+      }
+    };
+    window.addEventListener(NAVIGATE_ACTIVITY_EVENT, onNavigate);
+    return () => window.removeEventListener(NAVIGATE_ACTIVITY_EVENT, onNavigate);
+  }, [onSelectActivity]);
 
   if (activeActivity === 'plan') {
     return (

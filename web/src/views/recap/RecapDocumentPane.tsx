@@ -8,6 +8,7 @@ import type {
   RecapRunRecord,
 } from '../../lib/api/recap';
 import { RecapMarkdown, type ParsedRecapSessionLink } from './recapMarkdown';
+import { RecapDiscussButton } from './RecapDiscussButton';
 
 export interface RecapDocumentPaneProps {
   document: RecapDocumentRecord;
@@ -18,6 +19,7 @@ export interface RecapDocumentPaneProps {
   notesError?: string | null;
   onSaveNotes: (notesMarkdown: string) => void | Promise<void>;
   onOpenSessionLink: (link: ParsedRecapSessionLink) => void;
+  onDiscussInChat?: () => void;
   defaultRevisionsOpen?: boolean;
 }
 
@@ -30,6 +32,7 @@ export function RecapDocumentPane({
   notesError = null,
   onSaveNotes,
   onOpenSessionLink,
+  onDiscussInChat,
   defaultRevisionsOpen = false,
 }: RecapDocumentPaneProps) {
   const { t } = useT();
@@ -80,6 +83,13 @@ export function RecapDocumentPane({
                 {t('recap.doc.cacheBadge', { hits: latestRun.cacheHits, misses: latestRun.cacheMisses })}
               </span>
             ) : null}
+            <RecapDiscussButton
+              periodKind={doc.periodKind}
+              periodKey={doc.periodKey}
+              timeZone={doc.timeZone}
+              cutoverHour={doc.cutoverHour}
+              onDiscussInChat={onDiscussInChat}
+            />
           </div>
         </div>
         <div className="recap-scope-muted">
